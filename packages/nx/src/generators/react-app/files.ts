@@ -97,6 +97,15 @@ createRoot(rootElement).render(
 );
 `;
 
+/** The lines of vite.config.ts that take the port from portless. An empty PORT means not set. */
+export function devPortTs(port: number): string {
+  return `      port:
+        underPortless && (process.env.PORT ?? '') !== ''
+          ? Number(process.env.PORT)
+          : ${port},
+`;
+}
+
 export function viteConfig(
   name: string,
   projectRoot: string,
@@ -123,8 +132,7 @@ export default defineConfig(({ mode }) => {
     root: import.meta.dirname,
     cacheDir: '${rootOffset}node_modules/.vite/${projectRoot}',
     server: {
-      port: underPortless && process.env.PORT ? Number(process.env.PORT) : 5173,
-      // portless dials 127.0.0.1; 'localhost' binds ::1-only on macOS (IPv6
+${devPortTs(5173)}      // portless dials 127.0.0.1; 'localhost' binds ::1-only on macOS (IPv6
       // first) so the proxy can't reach it. Bind IPv4 explicitly under
       // portless.
       host: underPortless ? '127.0.0.1' : 'localhost',

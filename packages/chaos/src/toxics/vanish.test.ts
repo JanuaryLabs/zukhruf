@@ -100,3 +100,35 @@ test('at the removal, later chunks and the end pass again, and what it dropped s
   await eventually(() => atServer.ended, 'the end passes');
   assert.equal(atServer.text, 'later');
 });
+
+void test.each(
+  [
+    { gone: 'end', error: undefined },
+    { gone: 'resetAndDestroy', error: 'ECONNRESET' },
+  ] as const,
+  ({ gone, error }) =>
+    test(`at the removal, the ${gone}() of a client that came before it reaches the server, and what it dropped stays dropped`, async () => {
+      await using hop = await proxied();
+      const { client, server } = await hop.connect();
+      const atServer = new Received(server);
+      const reached = new Recorder('upstream');
+      hop.proxy.add(reached);
+      const vanish = hop.proxy.add(new Vanish({ stream: 'upstream' }));
+      const passed = new Recorder('upstream');
+      hop.proxy.add(passed);
+      client.write('dropped');
+      await eventually(() => reached.text === 'dropped', 'the chunk arrives');
+      client[gone]();
+      await eventually(() => reached.ended, 'the end reaches the vanish');
+      await setImmediate();
+      assert.equal(passed.ended, false, 'the vanish holds the end');
+
+      vanish[Symbol.dispose]();
+
+      await eventually(
+        () => atServer.ended || atServer.closed,
+        'the server sees it',
+      );
+      assert.deepEqual([atServer.text, atServer.error], ['', error]);
+    }),
+);

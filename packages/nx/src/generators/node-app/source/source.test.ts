@@ -1,0 +1,105 @@
+import assert from 'node:assert/strict';
+import { join } from 'node:path';
+import { test } from 'node:test';
+
+import * as ts from 'typescript';
+
+import { TemporaryFiles } from '@zukhruf/fs';
+
+import {
+  generatedFile,
+  generatorTree,
+} from '../../../testing/generator-tree.ts';
+import { linkPackages } from '../../../testing/link-packages.ts';
+import nodeAppGenerator from '../generator.ts';
+
+test('writes the Hono boot files and removes the scaffolding of @nx/node', async () => {
+  const tree = generatorTree();
+
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+
+  const server = tree.read('apps/backend/src/server.ts', 'utf-8') ?? '';
+  assert.match(
+    server,
+    /^#!\/usr\/bin\/env node\n\/\/ @nx-target-name: serve\nimport '\.\/startup\.ts';/,
+  );
+  assert.match(server, /createTerminus\(/);
+  assert.match(server, /await flushLogs\(\)/);
+  assert.match(
+    tree.read('apps/backend/src/startup.ts', 'utf-8') ?? '',
+    /^import '\.\/env\.ts';/,
+  );
+  const app = tree.read('apps/backend/src/app.ts', 'utf-8') ?? '';
+  assert.match(app, /app\.route\('\/api', api\);/);
+  assert.match(app, /import\('\.\/routes\/healthz\.route\.ts'\)/);
+  assert.doesNotMatch(app, /ui\.route\.ts/);
+  const logging = tree.read('apps/backend/src/logging.ts', 'utf-8') ?? '';
+  assert.match(logging, /service: 'backend'/);
+  assert.ok(!tree.exists('apps/backend/src/main.ts'), 'main.ts of @nx/node');
+  assert.ok(!tree.exists('apps/backend/src/assets/.gitkeep'));
+  assert.ok(!tree.exists('.vscode/launch.json'), 'launch.json of @nx/node');
+});
+
+// The modules that node-app writes type-check against @zukhruf/evlog's
+// source, through its @zukhruf/source condition, with the tsconfigs of
+// node-app and init: what a new app's typecheck sees once npm installs the
+// release.
+test('the app, env and logging modules that node-app writes type-check against @zukhruf/evlog', async () => {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  const files: Record<string, string> = {};
+  for (const path of [
+    'tsconfig.base.json',
+    'apps/backend/tsconfig.app.json',
+    'apps/backend/src/app.ts',
+    'apps/backend/src/env.ts',
+    'apps/backend/src/logging.ts',
+    'apps/backend/src/routes/healthz.route.ts',
+  ]) {
+    files[path] = generatedFile(tree, path);
+  }
+  await using folder = await new TemporaryFiles().directory('zukhruf-nx-', {
+    files,
+  });
+  await linkPackages(folder.path, [
+    '@zukhruf/evlog',
+    'evlog',
+    'hono',
+    '@sdk-it/hono',
+    'zod',
+    '@types/node',
+  ]);
+  const configPath = join(folder.path, 'apps/backend/tsconfig.app.json');
+  const config = ts.getParsedCommandLineOfConfigFile(
+    configPath,
+    { customConditions: ['@zukhruf/source'], noEmit: true },
+    { ...ts.sys, onUnRecoverableConfigFileDiagnostic: () => {} },
+  );
+  assert.ok(config, `${configPath} does not parse`);
+  // server.ts imports @godaddy/terminus, which zukhruf does not install, and
+  // startup.ts only server.ts imports.
+  const roots = config.fileNames.filter(
+    (file) => !/\/src\/(?:server|startup)\.ts$/.test(file),
+  );
+
+  const program = ts.createProgram(roots, config.options);
+
+  const appFolder = join(folder.path, 'apps/backend/');
+  const diagnostics = ts
+    .getPreEmitDiagnostics(program)
+    .filter((diagnostic) => diagnostic.file?.fileName.startsWith(appFolder));
+  assert.deepEqual(
+    diagnostics.map((diagnostic) =>
+      ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n'),
+    ),
+    [],
+  );
+  assert.ok(
+    program
+      .getSourceFiles()
+      .some((file) =>
+        file.fileName.endsWith('/packages/evlog/src/hono/request-logging.ts'),
+      ),
+    'the program did not read the source of @zukhruf/evlog',
+  );
+});

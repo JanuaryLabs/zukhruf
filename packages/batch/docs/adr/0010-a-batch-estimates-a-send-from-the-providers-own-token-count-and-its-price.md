@@ -4,6 +4,8 @@ Changed on 2026-12-17 (#9062) by [ADR 0012](./0012-a-stalled-batch-fails-over-to
 
 Status: Accepted 2026-12-11 (backlog #7910).
 
+Changed 2026-12-24 (#10038): `AnthropicTokenCounter` starts each request as a batch of one inside that `experimental_startBatch`, so its `fetch` keeps one request's body at a time and no string holds a whole send ([ADR 0013](./0013-a-start-is-saved-before-its-provider-is-asked-and-an-unknown-start-is-never-sent-again.md)). Each count call still carries the betas that the whole batch needs, and has the same body.
+
 Changed 2026-12-11 (#7970): `AnthropicTokenCounter`'s `apiKey` is optional, and so is its options object (`new AnthropicTokenCounter()`). With no `apiKey`, the counter gives its `createAnthropic({ baseURL, fetch })` no key, so `@ai-sdk/anthropic`'s `loadApiKey` reads `ANTHROPIC_API_KEY` when `startBatch` builds the batch request's headers, and the count calls reuse those headers. A missing key rejects the count with the AI SDK's `LoadAPIKeyError`, and nothing is sent. The package never reads `process.env` itself. The reason: a host had to read the key and declare it in a startup schema only to build a counter (retrieval-eval #7962), while its batch provider read it on its own. The consequence that a host gives the key twice holds only for a host that passes one.
 
 Decision-makers: Ezz, on the API (his go on 2026-12-11, after the before and after in chat) and on the source of the count ("It's important not to use any kind of tokenizers to actually measure this, unless the API can tell you how much this would cost, then just skip it."); the session that implemented #7910, on the rest from the evidence below.

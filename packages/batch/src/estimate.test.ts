@@ -20,6 +20,8 @@ import { z } from 'zod';
 
 import { Latch } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
+import { TcpEndpoint } from '@zukhruf/net';
+import { HttpServer } from '@zukhruf/net/http';
 
 import { AnthropicTokenCounter } from './anthropic/index.ts';
 import { BatchMismatchError } from './batch-mismatch-error.ts';
@@ -320,6 +322,61 @@ describe('estimate', () => {
       }),
       [expected, expected],
     );
+  });
+
+  test('the Anthropic counter counts a send whose batch body is longer than a JavaScript string can be, each request with the betas that the whole batch needs', async () => {
+    // Arrange
+    let calls = 0;
+    const betas = new Set<string>();
+    const server = new HttpServer(async (request, response) => {
+      for await (const _ of request);
+      calls++;
+      betas.add(String(request.headers['anthropic-beta']));
+      response.end('{"input_tokens":3}');
+    });
+    await using site = await server.serve(new TcpEndpoint());
+    const prompt = 'x'.repeat(2 ** 20);
+    const counter = new AnthropicTokenCounter({
+      apiKey: 'test-key',
+      baseURL: `${site.origin}/v1`,
+    });
+
+    // Act
+    const counts = await counter.count({
+      requests: [
+        // A PDF needs a beta; the other requests need none.
+        {
+          id: 'pdf',
+          type: 'text',
+          model: 'claude-haiku-5-5',
+          messages: [
+            {
+              role: 'user',
+              content: [
+                {
+                  type: 'file',
+                  mediaType: 'application/pdf',
+                  data: new Uint8Array([37, 80, 68, 70]),
+                },
+              ],
+            },
+          ],
+        },
+        ...Array.from({ length: 519 }, (_, index) => ({
+          id: `q${index}`,
+          type: 'text' as const,
+          model: 'claude-haiku-5-5',
+          prompt,
+        })),
+      ],
+      output: Output.text(),
+      signal: undefined,
+    });
+
+    // Assert
+    assert.equal(counts.size, 520);
+    assert.equal(calls, 520);
+    assert.deepEqual([...betas], ['pdfs-2024-09-25']);
   });
 
   test('an Anthropic counter with no apiKey sends the ANTHROPIC_API_KEY of its environment as x-api-key on each count call', async () => {

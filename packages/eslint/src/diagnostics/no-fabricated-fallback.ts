@@ -18,14 +18,15 @@ import { isRecord, stringsAt } from '../unknown-values.ts';
  * whether `message` can be empty at all. Each reads as harmless until someone
  * reads it aloud.
  *
- * The rule is deliberately narrow: it fires only on text containing whitespace,
- * because that is what separates a sentence a reader will believe from a machine
- * value. Single tokens (`'production'`, `'utf8'`), identifier-shaped templates
- * (`` `session:${id}` ``) and the empty string are left alone. That last
- * exclusion is measured, not assumed: flagging `''` on a real backend produced
- * dozens of hits and nearly all were boundary coercion (`message.text || ''`
- * before `.trim()`, `match[1] ?? ''`, `sql[i] ?? ''` past the end), which is the
- * identity element for a string operation rather than an invented answer.
+ * The rule is deliberately narrow: it fires only on text that has whitespace
+ * beside other characters, because that is what separates a sentence a reader
+ * will believe from a machine value. Single tokens (`'production'`, `'utf8'`),
+ * identifier-shaped templates (`` `session:${id}` ``) and the empty string are
+ * left alone. That last exclusion is measured, not assumed: flagging `''` on a
+ * real backend produced dozens of hits and nearly all were boundary coercion
+ * (`message.text || ''` before `.trim()`, `match[1] ?? ''`, `sql[i] ?? ''` past
+ * the end), which is the identity element for a string operation rather than an
+ * invented answer.
  * Narrow beats complete here: a rule that cries wolf gets disabled.
  */
 
@@ -57,11 +58,13 @@ function templateText(node: AstNode): string | undefined {
  * sentence someone will read as a finding; `''`, `'utf8'` and `` `session:${id}` ``
  * are normalization and identifiers. The empty string in particular is just
  * the identity for a string operation, and flagging it drowns this rule in
- * boundary coercions (`message.text || ''` before `.trim()`).
+ * boundary coercions (`message.text || ''` before `.trim()`). Text of nothing
+ * but whitespace (`indent = '\t'`) is formatting: it says nothing a reader could
+ * believe.
  */
 function isProse(text: string, allowed: readonly string[]): boolean {
   if (allowed.includes(text)) return false;
-  return /\s/.test(text);
+  return /\s/.test(text) && /\S/.test(text);
 }
 
 function isFabricatedProse(node: unknown, allowed: readonly string[]): boolean {
@@ -79,7 +82,7 @@ const rule: Rule.RuleModule = {
     type: 'problem',
     docs: {
       description:
-        'Forbid fallbacks that fabricate prose (a sentence, or a template whose literal text has whitespace) for a value the code failed to obtain.',
+        'Forbid fallbacks that fabricate prose (a sentence, or a template whose literal text has whitespace beside other characters) for a value the code failed to obtain.',
     },
     schema: [
       {

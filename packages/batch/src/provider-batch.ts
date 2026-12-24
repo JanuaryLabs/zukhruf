@@ -1,7 +1,3 @@
-import { hash } from 'node:crypto';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { dirname } from 'node:path';
-
 import {
   APICallError,
   type Experimental_BatchStatus,
@@ -9,7 +5,6 @@ import {
   experimental_getBatchStatus as getBatchStatus,
   experimental_startBatch as startBatch,
 } from 'ai';
-import { z } from 'zod';
 
 import { type WallClock, delay } from '@zukhruf/async';
 
@@ -21,6 +16,7 @@ import {
   Running,
   type Sent,
   Stalled,
+  type Starting,
 } from './attempt.ts';
 import { countedEstimate, freeEstimate, sum } from './batch-estimates.ts';
 import { BatchMismatchError } from './batch-mismatch-error.ts';
@@ -33,8 +29,12 @@ import type {
   TokenCounter,
 } from './batch.ts';
 import { ModelPrices, noUsage } from './model-prices.ts';
-import type { Route } from './route.ts';
+import { nothingStarted } from './nothing-started.ts';
+import { Reference, type SavedEntry } from './reference.ts';
+import { type Format, requestsSha256 } from './requests-sha256.ts';
+import type { BatchApi, Route } from './route.ts';
 import type { Refusal, Sending } from './sending.ts';
+import { UnknownStartError } from './unknown-start-error.ts';
 
 // A result of a provider batch, with the route whose batch answered it and
 // the model that batch sent the request to: the request's own model, or else
@@ -48,7 +48,9 @@ export type RoutedResult = BatchResult & {
 // not keep a caller waiting with no sign): an attempt started on a route,
 // the status of a running or stalled attempt at each poll, with the time
 // since its completed count last rose, an attempt that stalled and the batch
-// of its successor, and an attempt that ended.
+// of its successor, an attempt that ended, and a start that gave no batch:
+// the provider's status code and message, and whether they prove that nothing
+// started or leave it unknown (ADR 0013).
 export type BatchProgress =
   | {
       readonly kind: 'started';
@@ -79,7 +81,10 @@ export type BatchProgress =
   | {
       readonly kind: 'refused';
       readonly route: Route;
-      readonly error: APICallError;
+      readonly outcome: 'nothing-started' | 'unknown';
+      readonly statusCode: number | undefined;
+      readonly message: string;
+      readonly error: unknown;
     };
 
 // Sends the requests through a provider's batch API (Anthropic's Message
@@ -87,14 +92,16 @@ export type BatchProgress =
 // until the batch ends, and gives one result for each request. sending holds
 // the routes, each a batch API with its model: WaitForEnd waits for the
 // provider's own end, and Failover starts the next route when an attempt
-// stalls, and races the two (ADR 0012). Every attempt is saved to reference
-// with the sha256 of the requests it holds as its route filled them, so a
-// rerun after a crash reattaches to each and pays nothing twice; the file is
-// deleted once every result was given.
+// stalls, and races the two (ADR 0012). Every start is saved to reference
+// before its provider is asked, with the sha256 of the requests it holds as
+// its route filled them, and its batch is added once the provider answered. So
+// a rerun after a crash reattaches to each batch, and throws UnknownStartError
+// for a start whose batch it does not know (ADR 0013); the file is deleted
+// once every result was given.
 export class ProviderBatch implements Batch {
   readonly #sending: Sending;
   readonly #prices = new ModelPrices({ processing: 'batch' });
-  readonly #reference: string;
+  readonly #reference: Reference;
   readonly #interval: number;
   readonly #clock: WallClock;
   readonly #progress: (progress: BatchProgress) => void;
@@ -113,7 +120,7 @@ export class ProviderBatch implements Batch {
     readonly progress: (progress: BatchProgress) => void;
   }) {
     this.#sending = sending;
-    this.#reference = reference;
+    this.#reference = new Reference(reference, clock);
     this.#interval = interval;
     this.#clock = clock;
     this.#progress = progress;
@@ -139,45 +146,99 @@ export class ProviderBatch implements Batch {
     // Whether every route after the newest attempt's refused its start, so
     // no route follows the live attempts: they are waited for to their end.
     let exhausted = false;
-    // Starts ids on lane, or, when its provider refuses the start (#9138),
-    // says so and starts them on the next lane at once. A refused start has
-    // no batch, so nothing is paid or saved for it. Once the last lane
-    // refused too, it gives that refusal, and gone() decides what follows.
+    // Starts ids on lane, and join adds the attempt to attempts. When the
+    // error of a start proves that no batch exists (#9138), its entry leaves
+    // the file, and start says so and starts them on the next lane at once.
+    // Once the last lane refused too, it gives that refusal, and gone()
+    // decides what follows. Any other error of an asked provider leaves the
+    // entry with no batch and rejects the send: another route could pay twice.
     const start = async (
       lane: Lane,
       ids: ReadonlySet<string>,
+      join: (running: Running) => void,
     ): Promise<Running | Refusal> => {
+      const { route, index } = lane;
       const sent = lane.requests.filter(({ id }) => ids.has(id));
+      const call: { state: 'idle' | 'saved' | 'asked' | Running } = {
+        state: 'idle',
+      };
+      // startBatch calls doStartBatch last, and then logs the warnings, which
+      // can throw. So the file is saved around the provider's own call.
+      const doStartBatch: BatchApi['doStartBatch'] = async (options) => {
+        const starting: Starting = {
+          route,
+          index,
+          ids,
+          sha256: requestsSha256(sent, format),
+          startedAt: this.#wallTime(),
+        };
+        await this.#reference.save(attempts, starting);
+        call.state = 'saved';
+        options.abortSignal?.throwIfAborted();
+        call.state = 'asked';
+        const started = await route.api.doStartBatch(options);
+        const { provider } = route.api;
+        const batch = { version: 2, id: started.batchId, provider } as const;
+        const running = new Running(
+          { ...starting, batch },
+          started.requestCounts,
+          now(),
+        );
+        call.state = running;
+        join(running);
+        try {
+          await this.#reference.save(attempts);
+        } catch (cause) {
+          throw new Error(
+            `Batch ${batch.id} started on ${route.model} on ${provider}, but ${this.#reference.path} could not be saved with it. Add "batch": ${JSON.stringify(batch)} to its entry with no batch, and the next send attaches to it.`,
+            { cause },
+          );
+        }
+        return started;
+      };
       try {
-        const started = await startBatch({
-          provider: lane.route.api,
+        await startBatch({
+          provider: {
+            specificationVersion: route.api.specificationVersion,
+            provider: route.api.provider,
+            supportedUrls: route.api.supportedUrls,
+            doStartBatch,
+            doGetBatchStatus: (options) => route.api.doGetBatchStatus(options),
+            doGetBatchResults: (options) =>
+              route.api.doGetBatchResults(options),
+          },
           requests: sent,
           output,
           ...abort,
         });
-        const { version, id, provider } = started;
-        return new Running(
-          {
-            route: lane.route,
-            index: lane.index,
-            batch: { version, id, provider },
-            ids,
-            sha256: sha256(sent, format),
-          },
-          started.requestCounts,
-          now(),
-        );
       } catch (error) {
-        // An answer of the provider is a refusal; an abort or a request
-        // that the AI SDK cannot build is not, and fails on every route.
-        if (!APICallError.isInstance(error)) throw error;
-        const refusal = { route: lane.route, error };
-        const next = lanes[lane.index + 1];
+        if (call.state instanceof Running) throw error;
+        const isRefused = nothingStarted(error);
+        if (call.state === 'asked' && !isRefused) {
+          this.#unstarted(route, error, 'unknown');
+          throw error;
+        }
+        try {
+          if (call.state !== 'idle') await this.#reference.save(attempts);
+        } catch (unsaved) {
+          if (isRefused) this.#unstarted(route, error, 'nothing-started');
+          throw new AggregateError(
+            [error, unsaved],
+            `Nothing started on ${route.model} on ${route.api.provider}: ${String(error)}. But the entry of that start could not be removed from ${this.#reference.path}: ${String(unsaved)}. Delete the entry with no batch: until then, each send throws UnknownStartError for it.`,
+            { cause: unsaved },
+          );
+        }
+        if (!isRefused) throw error;
+        const refusal = { route, error };
+        const next = lanes[index + 1];
         if (next === undefined) return refusal;
         refusals.push(refusal);
-        this.#progress({ kind: 'refused', ...refusal });
-        return start(next, ids);
+        this.#unstarted(route, error, 'nothing-started');
+        return start(next, ids, join);
       }
+      if (!(call.state instanceof Running))
+        throw new TypeError('startBatch did not call doStartBatch');
+      return call.state;
     };
     // The last route refused: a send with no live attempt rejects with the
     // error that the sending gives for its refusals; one with a live attempt
@@ -186,7 +247,7 @@ export class ProviderBatch implements Batch {
       if (!attempts.some(({ state }) => state !== 'ended'))
         throw this.#sending.refused(last, refusals);
       refusals.push(last);
-      this.#progress({ kind: 'refused', ...last });
+      this.#unstarted(last.route, last.error, 'nothing-started');
       exhausted = true;
     };
     const read = (sent: Sent) =>
@@ -206,15 +267,14 @@ export class ProviderBatch implements Batch {
         }
       };
 
-    const saved = await this.#saved();
-    const attempts: Attempt[] =
-      saved === undefined ? [] : [...this.#attached(saved, lanes, format, all)];
+    const saved = await this.#reference.read();
+    const attempts: Attempt[] = [...this.#attached(saved, lanes, format, all)];
     if (attempts.length === 0) {
-      const running = await start(lanes[0], all);
+      const running = await start(lanes[0], all, (first) => {
+        attempts.push(first);
+      });
       if (!(running instanceof Running))
         throw this.#sending.refused(running, refusals);
-      attempts.push(running);
-      await this.#save(attempts);
       this.#started(running);
     }
     // The lane after the newest attempt's: attempts start in route order,
@@ -310,12 +370,15 @@ export class ProviderBatch implements Batch {
       else {
         const orphans = unheld('running');
         if (orphans.length > 0) {
-          const running = await start(next, new Set(orphans.map(([id]) => id)));
-          if (running instanceof Running) {
-            attempts.push(running);
-            await this.#save(attempts);
-            this.#started(running);
-          } else gone(running);
+          const running = await start(
+            next,
+            new Set(orphans.map(([id]) => id)),
+            (successor) => {
+              attempts.push(successor);
+            },
+          );
+          if (running instanceof Running) this.#started(running);
+          else gone(running);
         }
       }
       if (answered.size === all.size) break;
@@ -326,14 +389,19 @@ export class ProviderBatch implements Batch {
         after !== undefined &&
         this.#sending.stalled(newest, now())
       ) {
-        const successor = await start(after, all.difference(answered));
+        const stalledAt = this.#wallTime();
+        const successor = await start(
+          after,
+          all.difference(answered),
+          (running) => {
+            attempts[attempts.length - 1] = newest.stalled(
+              stalledAt,
+              running.sent,
+            );
+            attempts.push(running);
+          },
+        );
         if (successor instanceof Running) {
-          attempts[attempts.length - 1] = newest.stalled(
-            new Date(this.#clock.Date.now()).toISOString(),
-            successor.sent,
-          );
-          attempts.push(successor);
-          await this.#save(attempts);
           this.#progress({
             kind: 'stalled',
             route: newest.sent.route,
@@ -346,7 +414,7 @@ export class ProviderBatch implements Batch {
       }
       await delay(this.#interval, { clock: this.#clock, signal });
     }
-    await rm(this.#reference);
+    await this.#reference.delete();
   }
 
   // What send would pay for the same options, before it pays (ADR 0010): the
@@ -363,8 +431,8 @@ export class ProviderBatch implements Batch {
     if (requests.length === 0)
       return freeEstimate({ requests: 0, attempts: 0 });
     const lanes = this.#lanes(requests);
-    const saved = await this.#saved();
-    if (saved !== undefined) {
+    const saved = await this.#reference.read();
+    if (saved.length > 0) {
       // The same check as a send's attach, so a file that send refuses
       // is refused here too.
       this.#attached(
@@ -430,42 +498,60 @@ export class ProviderBatch implements Batch {
     return [lane(head, 0), ...tail.map((route, i) => lane(route, i + 1))];
   }
 
-  // The saved attempts, each checked against the route it names: a route
-  // the sending does not have or that does not follow the route of the
-  // attempt before it, ids that are not these requests (the first attempt
-  // holds them all), a sha256 of other requests, or a stalled attempt with
-  // no successor is a file for another send. A route may be skipped: one
-  // that refused its start has no attempt (#9138). A resumed attempt's
-  // stall clock starts again at the attach: the file keeps no time of
-  // progress (ADR 0012).
+  // The saved attempts. A start with no batch is found first, and rejects
+  // whatever the requests are: a mismatch would not say that its batch is
+  // unknown (ADR 0013). It names its own provider and model, because the
+  // sending may have another route in its place by now. Then each is checked
+  // against the route it names: a route the sending does not have or that
+  // does not follow the route of the attempt before it, ids that are not
+  // these requests (the first attempt holds them all), a sha256 of other
+  // requests, or a stalled attempt with no successor is a file for another
+  // send. A route may be skipped: one that refused its start has no attempt
+  // (#9138). A resumed attempt's stall clock starts again at the attach: the
+  // file keeps no time of progress (ADR 0012).
   #attached(
-    saved: Saved,
+    saved: readonly SavedEntry[],
     lanes: readonly Lane[],
     format: Format,
     all: ReadonlySet<string>,
   ): readonly (Running | Stalled)[] {
-    const attached = saved.attempts.map((entry, index) => {
+    const started = saved.map((entry) => {
+      if ('batch' in entry) return entry;
+      if (lanes[entry.route] === undefined)
+        throw new BatchMismatchError(this.#reference.path);
+      throw new UnknownStartError({
+        path: this.#reference.path,
+        provider: entry.provider,
+        model: entry.model,
+        startedAt: entry.startedAt,
+        requests: entry.ids.length,
+      });
+    });
+    const attached = started.map((entry, index) => {
       const lane = lanes[entry.route];
       const ids = new Set(entry.ids);
-      const previous = saved.attempts[index - 1];
+      const previous = started[index - 1];
       if (
         lane === undefined ||
         (previous === undefined
           ? ids.size !== all.size
           : entry.route <= previous.route) ||
         !ids.isSubsetOf(all) ||
-        sha256(
+        requestsSha256(
           lane.requests.filter(({ id }) => ids.has(id)),
           format,
         ) !== entry.sha256
       )
-        throw new BatchMismatchError(this.#reference);
+        throw new BatchMismatchError(this.#reference.path);
       const sent: Sent = {
         route: lane.route,
         index: lane.index,
         batch: entry.batch,
         ids,
         sha256: entry.sha256,
+        ...(entry.startedAt === undefined
+          ? {}
+          : { startedAt: entry.startedAt }),
       };
       return { sent, entry };
     });
@@ -474,7 +560,7 @@ export class ProviderBatch implements Batch {
       if (!('stalledAt' in entry)) return new Running(sent, undefined, now);
       const successor = attached[index + 1];
       if (successor === undefined)
-        throw new BatchMismatchError(this.#reference);
+        throw new BatchMismatchError(this.#reference.path);
       return new Stalled(sent, undefined, now, entry.stalledAt, successor.sent);
     });
   }
@@ -489,29 +575,24 @@ export class ProviderBatch implements Batch {
     });
   }
 
-  async #save(attempts: readonly Attempt[]): Promise<void> {
-    const entries = attempts.map((attempt) => ({
-      route: attempt.sent.index,
-      batch: attempt.sent.batch,
-      ids: [...attempt.sent.ids],
-      sha256: attempt.sent.sha256,
-      ...(attempt.state === 'stalled' ? { stalledAt: attempt.at } : {}),
-    }));
-    await mkdir(dirname(this.#reference), { recursive: true });
-    await writeFile(
-      this.#reference,
-      `${JSON.stringify({ attempts: entries }, undefined, 2)}\n`,
-    );
+  // Says what a person needs to diagnose a start that gave no batch.
+  #unstarted(
+    route: Route,
+    error: unknown,
+    outcome: 'nothing-started' | 'unknown',
+  ): void {
+    this.#progress({
+      kind: 'refused',
+      route,
+      outcome,
+      statusCode: APICallError.isInstance(error) ? error.statusCode : undefined,
+      message: Error.isError(error) ? error.message : String(error),
+      error,
+    });
   }
 
-  async #saved(): Promise<Saved | undefined> {
-    try {
-      return saved.parse(JSON.parse(await readFile(this.#reference, 'utf8')));
-    } catch (error) {
-      if (Error.isError(error) && 'code' in error && error.code === 'ENOENT')
-        return undefined;
-      throw error;
-    }
+  #wallTime(): string {
+    return new Date(this.#clock.Date.now()).toISOString();
   }
 
   // An item with its lane's route and the model its request was sent to,
@@ -589,35 +670,3 @@ function missing(
     },
   };
 }
-
-type Format = Awaited<BatchOptions['output']['responseFormat']>;
-
-// The SHA-256 that a saved attempt carries (ADR 0012): of the requests it
-// sent, as its route filled them, and the output's response format.
-function sha256(requests: readonly ModelRequest[], format: Format): string {
-  return hash('sha256', JSON.stringify({ requests, format }));
-}
-
-const entry = z.object({
-  route: z.int().nonnegative(),
-  batch: z.object({
-    version: z.literal(2),
-    id: z.string(),
-    provider: z.string(),
-  }),
-  ids: z.array(z.string()).min(1),
-  sha256: z.string(),
-});
-
-const saved = z.object({
-  attempts: z
-    .array(
-      z.union([
-        entry.extend({ stalledAt: z.string() }).strict(),
-        entry.strict(),
-      ]),
-    )
-    .min(1),
-});
-
-type Saved = z.infer<typeof saved>;

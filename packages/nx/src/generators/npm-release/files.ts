@@ -6,13 +6,6 @@ import { checkAndTestYml } from '../dokploy/files.ts';
 /** The release policy that nx.json extends (ADR 0031 decision 2). */
 export const releaseConfig = '@zukhruf/nx/release.json';
 
-/** The step of check-and-test.yml that a repo which releases each push needs (ADR 0031 decision 4). */
-const affectedRangeStepName = '      - name: Find what changed';
-const affectedRangeStepAction = `        uses: JanuaryLabs/zukhruf/.github/actions/affected-range@main
-        with:
-          tested-tags: ''`;
-export const affectedRangeStep = `${affectedRangeStepName}\n${affectedRangeStepAction}`;
-
 export const releaseYml = `name: Release
 
 # Releases each push to main and does not wait for CI (Ezz, 2026-11-22: "I want
@@ -102,7 +95,7 @@ export const libraryCheckAndTestYml = checkAndTestYml({
 # run, and a newer push replaces it. Each push holds the code of the pushes
 # before it, and affected-range starts at the last green run, so the next run
 # checks every commit it skipped. A release tag can be on a commit that CI has
-# not checked yet, so no tag moves that base (tested-tags: ''). On a pull
+# not checked yet, so no tag moves that base. On a pull
 # request a new push cancels the run in progress. A full run is a group of its
 # own, so it never waits behind a push run or replaces one.
 concurrency:
@@ -116,9 +109,9 @@ env:
   findChanges: `      # The release tags each push, also one that CI has not checked yet, so a
       # release tag is no base: the base is the last green run only. A full
       # run needs no base.
-${affectedRangeStepName}
+      - name: Find what changed
         if: env.SELECTION == 'affected'
-${affectedRangeStepAction}`,
+        uses: JanuaryLabs/zukhruf/.github/actions/affected-range@main`,
   nx: 'npx nx "$SELECTION"',
 });
 

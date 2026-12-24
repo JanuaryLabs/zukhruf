@@ -1,5 +1,7 @@
 # A refused message rejects only its own send, and only a lost peer is a loss
 
+Superseded in part on 2026-12-24 (#10033) for a refused answer that is a thrown error. The error crosses without the fields that the channel refuses; `RemoteSerializationError` stays for a returned value and for a thrown value that is not an error ([ADR 0008](./0008-a-thrown-error-crosses-without-the-fields-that-its-channel-refuses-and-names-them.md)).
+
 Status: Accepted 2026-11-28 (backlog #6336).
 
 Decision-makers: the zukhruf session of #6336, with Ezz's go ("Go", 2026-11-28) on the design.

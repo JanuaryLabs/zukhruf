@@ -40,10 +40,10 @@ export class OidcIssuer {
 }
 
 // @public
-export interface OidcIssuerService {
-    readonly environment: Readonly<Record<string, string>>;
+export type OidcIssuerService = {
     readonly image: string;
-}
+    readonly environment: Readonly<Record<string, string>>;
+};
 
 // @public (undocumented)
 export interface OidcIssuerSettings {

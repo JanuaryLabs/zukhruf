@@ -74,6 +74,76 @@ test('a commit that pins npm by number, or sets engines, is stopped', async () =
   assert.match(result.stderr, /release\.yml:4/);
 });
 
+test('a commit whose devEngines gives node or npm a version with a number is stopped, and the hook names each one', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await repository(folder.path, pinsOnly);
+  const manifests = {
+    'npm-object': {
+      packageManager: { name: 'npm', version: '>=12', onFail: 'error' },
+    },
+    'node-object': { runtime: { name: 'node', version: '^24.0.0' } },
+    arrays: {
+      runtime: [{ name: 'bun' }, { name: 'node', version: '24.x' }],
+      packageManager: [
+        { name: 'pnpm', version: '>=10' },
+        { name: 'npm', version: '12' },
+      ],
+    },
+  };
+  for (const [name, devEngines] of Object.entries(manifests)) {
+    await mkdir(join(repo.root, name));
+    await repo.write(`${name}/package.json`, JSON.stringify({ devEngines }));
+  }
+  await repo.git('add', '.');
+
+  // Act
+  const result = await repo.commit('pin devEngines');
+
+  // Assert
+  assert.notEqual(result.code, 0);
+  assert.deepEqual(result.stderr.match(/\S+\/package\.json {2}.*/g)?.sort(), [
+    'arrays/package.json  devEngines.packageManager npm 12',
+    'arrays/package.json  devEngines.runtime node 24.x',
+    'node-object/package.json  devEngines.runtime node ^24.0.0',
+    'npm-object/package.json  devEngines.packageManager npm >=12',
+  ]);
+  assert.match(result.stderr, /drop .*each devEngines version/);
+});
+
+test('a commit whose devEngines names node and npm without a number, or numbers another tool, passes', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await repository(folder.path, pinsOnly);
+  const manifests = {
+    'no-version': {
+      runtime: { name: 'node' },
+      packageManager: [{ name: 'npm', onFail: 'warn' }],
+    },
+    alias: {
+      runtime: { name: 'node', version: 'lts' },
+      packageManager: { name: 'npm', version: '*' },
+    },
+    'other-tools': {
+      runtime: { name: 'bun', version: '>=1.2' },
+      packageManager: { name: 'pnpm', version: '>=10' },
+    },
+    'not-objects': { runtime: null, packageManager: ['npm', null, 7] },
+    null: null,
+  };
+  for (const [name, devEngines] of Object.entries(manifests)) {
+    await mkdir(join(repo.root, name));
+    await repo.write(`${name}/package.json`, JSON.stringify({ devEngines }));
+  }
+  await repo.git('add', '.');
+
+  // Act
+  const result = await repo.commit('devEngines without a number');
+
+  // Assert
+  assert.equal(result.code, 0, result.stderr);
+});
+
 test('a commit with lts aliases, npm@latest, an @types/node range and the known exceptions passes', async () => {
   // Arrange
   await using folder = await new TemporaryFiles().directory('git-hooks-');

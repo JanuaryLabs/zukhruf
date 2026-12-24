@@ -7,9 +7,12 @@ import {
 } from '@nx/devkit';
 
 import { appDirectory, projectNameOf } from '../app-directory.ts';
+import { insertAt } from '../insert-at.ts';
 import { writeDockerfile } from '../node-app/image/image.ts';
 import { nodeAppDirectory, portOf } from '../node-app/node-app.ts';
 import { serverBuildOf } from '../node-app/server-build/server-builds.ts';
+import { notFoundMarker } from '../node-app/source/app.ts';
+import { envSchemaMarker } from '../node-app/source/env.ts';
 import { appPackageVersions as versions } from '../versions.ts';
 import {
   apiTs,
@@ -40,22 +43,23 @@ function mountUi(tree: Tree, apiRoot: string): void {
   if (app.includes(legacyUiMount)) {
     tree.write(appPath, app.replace(legacyUiMount, uiMount));
   } else if (!app.includes(uiRouteImport)) {
-    const marker = '\napp.notFound((c) =>';
-    if (!app.includes(marker)) {
-      throw new Error(`${appPath} has no app.notFound registration.`);
-    }
-    tree.write(appPath, app.replace(marker, `\n${uiMount}\n${marker}`));
+    insertAt(
+      tree,
+      appPath,
+      notFoundMarker,
+      `\n${uiMount}\n${notFoundMarker}`,
+      'mount the UI route in it',
+    );
   }
   const envPath = `${apiRoot}/src/env.ts`;
-  const env = tree.read(envPath, 'utf-8') ?? '';
-  if (!env.includes('UI_ROOT:')) {
-    const marker = 'const env = z.object({\n';
-    if (!env.includes(marker)) {
-      throw new Error(
-        `${envPath} has no ${JSON.stringify(marker)}, so the generator cannot declare UI_ROOT in it.`,
-      );
-    }
-    tree.write(envPath, env.replace(marker, `${marker}${uiRootEnvTs}`));
+  if (!tree.read(envPath, 'utf-8')?.includes('UI_ROOT:')) {
+    insertAt(
+      tree,
+      envPath,
+      envSchemaMarker,
+      `${envSchemaMarker}${uiRootEnvTs}`,
+      'declare UI_ROOT in it',
+    );
   }
   tree.write(`${apiRoot}/src/routes/ui.route.ts`, uiRouteTs);
 }
@@ -85,10 +89,13 @@ export default async function pairGenerator(
   const serverBuild = serverBuildOf(tree, apiRoot);
   const apiName = projectNameOf(tree, apiRoot);
   const webName = projectNameOf(tree, webRoot);
-  const client = readJson<{ name: string }>(
-    tree,
-    `${apiRoot}/.sdk-it/package.json`,
-  );
+  const clientPath = `${apiRoot}/.sdk-it/package.json`;
+  if (!tree.exists(clientPath)) {
+    throw new Error(
+      `${apiRoot} has no .sdk-it/package.json, the generated client that pair gives to the web app. Run @zukhruf/nx:node-app ${apiRoot} first, which writes it.`,
+    );
+  }
+  const client = readJson<{ name: string }>(tree, clientPath);
 
   updateJson(
     tree,

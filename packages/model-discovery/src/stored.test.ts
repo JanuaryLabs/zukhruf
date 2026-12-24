@@ -1185,13 +1185,11 @@ test('app folders give each folder of ~/Models as an owner model of the app it n
 test('a folder of ~/Models that a named row of the table also reaches keeps the app of the named row', async (t) => {
   // Arrange
   await using home = await new TemporaryFiles().directory('home-', {
-    files: { 'models/handy/whisper.gguf': 'x' },
+    files: { 'Library/Application Support/Codex/whisper.gguf': 'x' },
   });
+  const named = join(home.path, 'Library/Application Support/Codex');
   await mkdir(join(home.path, 'Models'));
-  await symlink(
-    join(home.path, 'models/handy'),
-    join(home.path, 'Models/Speech'),
-  );
+  await symlink(named, join(home.path, 'Models/Speech'));
 
   // Act
   const findings = await discover(
@@ -1203,12 +1201,10 @@ test('a folder of ~/Models that a named row of the table also reaches keeps the 
   assert.deepEqual(findings, [
     {
       kind: 'stored',
-      source: 'Handy',
+      source: 'Codex',
       id: 'whisper',
       claim: 'owner',
-      parts: [
-        { path: join(home.path, 'models/handy/whisper.gguf'), role: 'model' },
-      ],
+      parts: [{ path: join(named, 'whisper.gguf'), role: 'model' }],
     },
   ] satisfies Finding[]);
 });

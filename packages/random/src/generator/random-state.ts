@@ -33,10 +33,14 @@ export class RandomState {
 
   // randint(low, high, size) of int64 for a range high - low from 1 to 2^32:
   // masked rejection on 32-bit draws (random_bounded_uint64_fill with
-  // use_masked), which is random_interval.
+  // use_masked), which is random_interval. A size of 0 draws nothing and
+  // checks no bounds, as _rand_int64 returns before its checks.
   randint(low: number, high: number, size: number): number[] {
+    if (size === 0) return [];
     const range = high - low;
-    if (!(range > 0)) throw new RangeError('low >= high');
+    // format_bounds_error: NumPy names high alone when low is 0.
+    if (!(range > 0))
+      throw new RangeError(low === 0 ? 'high <= 0' : 'low >= high');
     if (range > 2 ** 32)
       throw new RangeError(
         `This port draws ranges of at most 2^32, not ${range}`,

@@ -30,6 +30,23 @@ function collectionPaths(manifest: Record<string, unknown>): string[] {
   ].filter((path) => typeof path === 'string');
 }
 
+/**
+ * The parsed collection file, or `undefined` when the path names a folder, such
+ * as a database package's `migrations` folder of SQL files. Nx registers no
+ * migrations for a folder it cannot resolve to a file
+ * (`readPackageMigrationConfig` of nx 24.1
+ * `command-line/migrate/execute-migration.js`), but throws for such a
+ * `generators` or `executors` folder when it runs one.
+ */
+function readCollection(path: string): unknown {
+  try {
+    return readJson(path);
+  } catch (error) {
+    if (isRecord(error) && error['code'] === 'EISDIR') return undefined;
+    throw error;
+  }
+}
+
 const COLLECTION_KEYS = ['generators', 'schematics', 'executors', 'builders'];
 
 /**
@@ -40,7 +57,7 @@ const COLLECTION_KEYS = ['generators', 'schematics', 'executors', 'builders'];
  * names another package's executor.
  */
 function implementationPaths(collectionPath: string): string[] {
-  const collection = readJson(collectionPath);
+  const collection = readCollection(collectionPath);
   if (!isRecord(collection)) return [];
   return COLLECTION_KEYS.flatMap((key) => {
     const entries = collection[key];

@@ -13,8 +13,12 @@
     },
     "port": {
       "type": "number",
-      "description": "The port of the server in development: PORT in .env.example, portless --app-port and EXPOSE.",
-      "default": 3000
+      "description": "The port of the server in development: PORT in .env.example, portless --app-port and EXPOSE. A new app gets 3000 when it is unset, and an app that is there keeps its port."
+    },
+    "bundler": {
+      "type": "string",
+      "enum": ["esbuild", "none"],
+      "description": "What the image runs: esbuild for one bundle, none for the TypeScript source. A new app gets esbuild when it is unset, and an app that is there keeps what it has. Another value than the app has replaces its build target and its Dockerfile."
     }
   },
   "required": ["directory"],

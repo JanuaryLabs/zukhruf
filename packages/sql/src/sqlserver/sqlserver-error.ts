@@ -74,7 +74,7 @@ export class SqlServerLockTimeoutError extends SqlServerError {}
 /** The login has no permission: 229, 230, 262, 300. */
 export class SqlServerPermissionDeniedError extends SqlServerError {}
 
-/** The server or the network ended the session: SQL Server's 596, or the driver's ECONNRESET, EINVALIDSTATE, ECONNCLOSED or ESOCKET. The package does not borrow again. */
+/** The server or the network ended the session: SQL Server's 596, or the driver's ECONNRESET, ECLOSE, EINVALIDSTATE, ECONNCLOSED or ESOCKET. The package does not borrow again. */
 export class SqlServerConnectionClosedError extends Error {
   override readonly cause: unknown;
 
@@ -209,6 +209,10 @@ const TRANSIENT = new Set([
  * - ECONNRESET: the socket ended under a running request. tedious makes the
  *   error (tedious/lib/connection.js:1482-1485) and fails the request with it
  *   (:2868-2874).
+ * - ECLOSE: the connection closed under a running request with no socket error
+ *   before it: the socket's 'close' event, or a call of `connection.close()`
+ *   (tedious/lib/connection.js:1064-1068, :1208-1228, :1540-1544). No test
+ *   asserts this code against a server.
  * - EINVALIDSTATE: a request on a connection that tedious moved to its Final
  *   state, as the next request of a transaction after a KILL
  *   (tedious/lib/connection.js:2290-2295). The code also marks a second
@@ -225,6 +229,7 @@ const CLOSED = new Set([
   'ESOCKET',
   'ECONNCLOSED',
   'ECONNRESET',
+  'ECLOSE',
   'EINVALIDSTATE',
 ]);
 

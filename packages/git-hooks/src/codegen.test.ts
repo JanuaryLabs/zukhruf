@@ -319,6 +319,32 @@ await preCommit([new Codegen({ run: ['@probe/backend:broken'], stage: ['openapi.
   );
 });
 
+test('a codegen target that fails in a commit that an AI agent makes, where nx prints no task output by default, stops the commit with the reason the target gave', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  // nx reads CLAUDECODE to find that an agent runs it.
+  const repo = await workspace(
+    folder.path,
+    `import { Codegen, preCommit } from '@zukhruf/git-hooks';
+process.env.CLAUDECODE = '1';
+await preCommit([new Codegen({ run: ['@probe/backend:broken'], stage: ['openapi.json'] })]);
+`,
+  );
+  await repo.write('packages/other/src/index.ts', 'export const value = 2;\n');
+  await repo.git('add', 'packages/other/src/index.ts');
+
+  // Act
+  const result = await repo.commit('change other');
+
+  // Assert
+  assert.notEqual(result.code, 0, 'The build failed');
+  assert.match(
+    result.stderr,
+    /the spec build failed/,
+    'The hook must show the reason the target gave',
+  );
+});
+
 test('a codegen target that runs git init and git config in its own temp folder makes a repo there, and the git config of the committing repo does not change', async () => {
   // Arrange
   await using folder = await new TemporaryFiles().directory('git-hooks-');

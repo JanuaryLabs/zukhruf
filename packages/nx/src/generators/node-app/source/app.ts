@@ -1,3 +1,16 @@
+/** The line of app.ts above which a generator registers a route. */
+export const notFoundMarker = '\napp.notFound((c) =>';
+
+/** The lines of app.ts that mount the route modules on /api. `modules` is their list, each an `import()`. */
+export function apiRoutesTs(modules: string): string {
+  return `const api = new Hono();
+for (const route of await Promise.all([${modules}])) {
+  route.default(api);
+}
+app.route('/api', api);
+`;
+}
+
 export const appTs = `import { requestLogging } from '@zukhruf/evlog/hono';
 import { Hono } from 'hono';
 import { compress } from 'hono/compress';
@@ -35,11 +48,7 @@ app.use('/api/*', compress());
 // Route modules register on the /api base path. Add new modules to this list;
 // sdk-it documents each route that passes \`validate\` or \`openapi\` of
 // @sdk-it/hono/runtime.
-for await (const route of [import('./routes/healthz.route.ts')]) {
-  route.default(app.basePath('/api'));
-}
-
-app.notFound((c) =>
+${apiRoutesTs("import('./routes/healthz.route.ts')")}${notFoundMarker}
   c.json(
     {
       error: 'Not Found',

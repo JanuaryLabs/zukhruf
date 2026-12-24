@@ -118,7 +118,7 @@ The report of hosts (`../host-eslint-offs-2026-12-15.md`) counted 31 concept ent
 
 The Nx program scope of #8442 applies to all five library rules of island: `no-process-env`, `no-console`, `no-ambient-time`, `jsdom-virtual-console` and `no-runtime-ddl`. It reads the field names and the field order of nx 24.1: `generators` or `schematics`, `executors` or `builders`, and `ng-update`, then `nx-migrations`, then `migrations`, with `implementation` or `factory` and without the `#export` part. It maps a build path back to its source with TypeScript's `getOutputFileNames`. The review of #8442 (`~/.claude/scratch/review-8442/review-8442.md`) found gaps, and each one is still true at de7da18b:
 
-Its open gaps (the docs, an `EISDIR` crash on a folder entry, `batchImplementation` and `hasher`, `index` resolution, esbuild and swc builds, and missing tests) are backlog #8542.
+Its open gaps (the docs, `batchImplementation` and `hasher`, `index` resolution, esbuild and swc builds, and missing tests) are backlog #8542. The `EISDIR` crash on a folder entry is fixed since 2026-12-24 (9166fa3bb): the rules pass over a collection path that names a folder. A collection file that is not JSON still fails the lint run with a `SyntaxError`, by decision: Nx also throws when it reads such a file.
 
 ### 5. A host chooses where a preset applies only for a preset of a place
 

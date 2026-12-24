@@ -10,11 +10,14 @@ import { Command, ExitError } from '@zukhruf/process';
  * process resolves each path through the exports of package.json, the way an
  * installed copy resolves it.
  */
-const run = async (source: string): Promise<unknown> => {
+const run = async (
+  source: string,
+  env: Record<string, string> = {},
+): Promise<unknown> => {
   const consumer = await new Command(
     process.execPath,
     ['--input-type=module', '--eval', source],
-    { env: process.env, clock: globalThis },
+    { env: { ...process.env, ...env }, clock: globalThis },
   ).run();
   if (consumer.exitCode !== 0) throw new ExitError('the consumer', consumer);
   return JSON.parse(consumer.stdout);
@@ -139,13 +142,15 @@ test('a consumer imports each subpath by its package name, the package declares 
       'wrapTranscriptionModel',
     ],
     middlewares: ['v4', 'v4', 'v4', 'v4', 'v4', 'v4', 'v4'],
-    calls: ['embedEach', 'rerankEach'],
+    calls: ['ModelCallError', 'embedEach', 'modelCallError', 'rerankEach'],
     opentelemetry: ['imageOpenTelemetryMiddleware'],
     dependencies: [
+      '@ai-sdk/gateway',
       '@ai-sdk/provider',
       '@ai-sdk/provider-utils',
       '@zukhruf/async',
       '@zukhruf/database',
+      '@zukhruf/errors',
       '@zukhruf/single-flight',
       '@zukhruf/sql',
       'ai',
@@ -159,6 +164,32 @@ test('a consumer imports each subpath by its package name, the package declares 
     },
   });
 });
+
+void test.each(['development', 'production'], (mode) =>
+  test(`with NODE_ENV=${mode}, where generateText replaces the error of a gateway with no key, modelCallError still gives not-configured`, async () => {
+    // Act
+    const result = await run(
+      `
+      import { createGateway } from '@ai-sdk/gateway';
+      import { generateText } from 'ai';
+      import { modelCallError } from '@zukhruf/model-middleware/calls';
+      const gateway = createGateway({ apiKey: async () => '' });
+      try {
+        await generateText({ model: gateway('openai/gpt-5-mini'), prompt: 'hi' });
+      } catch (error) {
+        console.log(JSON.stringify([error.name, modelCallError(error)?.failure]));
+      }
+    `,
+      { NODE_ENV: mode },
+    );
+
+    // Assert
+    assert.deepEqual(result, [
+      mode === 'production' ? 'GatewayError' : 'GatewayAuthenticationError',
+      { kind: 'not-configured' },
+    ]);
+  }),
+);
 
 void test.each(
   [
@@ -184,11 +215,14 @@ void test.each(
         specifier === '@zukhruf/sql/sqlserver',
     },
     {
-      name: 'the built /calls subpath imports only ai, @ai-sdk/provider for APICallError and its own files at run time',
+      name: 'the built /calls subpath imports only ai, @ai-sdk/provider, @ai-sdk/gateway and @zukhruf/errors for the errors of a call, and its own files at run time',
       folder: ['calls'],
       found: 'ai',
       allowed: (specifier: string) =>
-        specifier === 'ai' || specifier === '@ai-sdk/provider',
+        specifier === 'ai' ||
+        specifier === '@ai-sdk/provider' ||
+        specifier === '@ai-sdk/gateway' ||
+        specifier === '@zukhruf/errors',
     },
     {
       name: 'the built /opentelemetry subpath imports only @opentelemetry/api, @ai-sdk/provider for APICallError, the image metadata of the root and its own files at run time',

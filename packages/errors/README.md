@@ -4,6 +4,8 @@ Make `error instanceof SomeError` true for an error of any copy of its package. 
 
 The compiler checks each key: a package declares its scope once, and each class gives its own literal `name` ([ADR 0002](./docs/adr/0002-each-package-declares-one-private-error-scope-and-the-key-is-the-package-and-the-literal-name-of-the-class.md)). Only a leaf is thrown: a class with subclasses is an abstract family ([ADR 0005](./docs/adr/0005-a-class-with-subclasses-is-an-abstract-family-and-only-a-leaf-is-thrown.md)). A class keeps its own base, `Error`, `TypeError` or `RangeError` ([ADR 0003](./docs/adr/0003-a-class-is-branded-by-a-call-in-its-static-block-with-no-base-class-mixin-or-decorator.md)).
 
+A class can also say that a person can fix its error: no key, no file, a refused call. `report` turns any thrown value into what a host may print: the message of such an error, or the stack text of any other ([ADR 0006](./docs/adr/0006-a-class-says-that-a-person-can-fix-its-error-and-report-gives-a-host-the-message-or-the-stack-text.md)).
+
 The words in these documents have one meaning each. See [GLOSSARY.md](./GLOSSARY.md).
 
 ## Use it
@@ -130,9 +132,148 @@ function next(error: PoolError): 'reopen' | 'retry' {
 
 The probe passes with `noImplicitReturns`: the compiler knows that the two cases cover the union. A family's `name` is already this union, so a `switch (error.name)` over a `DockerError` is exhaustive with its three leaves (probe `tsprobe/tree2.ts`). Narrow first with `instanceof`, not with `name`: a plain `Error` can carry any name.
 
+## Say that a person can fix an error
+
+An **operational** error is one where the program is right and the world said no. A person fixes it from its message, so a stack only hides the line that helps. Brand its class with `brandOperational` in place of `brand`. A mistake in the code, such as a call after a disposal, keeps `brand`.
+
+The host calls `report` in its one `catch` and keeps no list of classes. This program runs two stages that fail, one for each kind:
+
+```ts title="read-settings.ts"
+import { readFile } from 'node:fs/promises';
+
+import { ErrorScope, report } from '@zukhruf/errors';
+
+const errors = new ErrorScope('@example/settings');
+
+class SettingsMissingError extends Error {
+  override readonly name = 'SettingsMissingError';
+  static {
+    errors.brandOperational(this, 'SettingsMissingError');
+  }
+}
+
+async function readSettings(path: string): Promise<string> {
+  try {
+    return await readFile(path, 'utf8');
+  } catch (error) {
+    if (Error.isError(error) && 'code' in error && error.code === 'ENOENT') {
+      throw new SettingsMissingError(`${path} is missing: create it`, {
+        cause: error,
+      });
+    }
+    throw error;
+  }
+}
+
+async function callModel(): Promise<string> {
+  throw Object.assign(new TypeError('reply.text is undefined'), {
+    requestBodyValues: { prompt: 'a private prompt' },
+  });
+}
+
+const stages = { settings: () => readSettings('settings.json'), callModel };
+
+for (const [name, run] of Object.entries(stages)) {
+  try {
+    await run();
+  } catch (cause) {
+    const reported = report(new Error(`${name} failed`, { cause }));
+    console.log(
+      reported.kind === 'operational' ? reported.message : reported.stack,
+    );
+  }
+}
+```
+
+Output (Node 26.15.0; the paths change from machine to machine):
+
+```
+settings failed: settings.json is missing: create it
+Error: callModel failed
+    at file:///tmp/claude-1001/s/872684764860/scratchpad/settings/read-settings.ts:39:29
+Caused by: TypeError: reply.text is undefined
+    at callModel (file:///tmp/claude-1001/s/872684764860/scratchpad/settings/read-settings.ts:28:23)
+    at file:///tmp/claude-1001/s/872684764860/scratchpad/settings/read-settings.ts:37:11
+```
+
+The first stage gives one line: the messages from the outside in, down to the first marked error. The `ENOENT` below it does not print. The second gives the stack text of each error, and the prompt in `requestBodyValues` is not in it.
+
+- **The message must be safe to print.** `report` prints no other field of an error, but `message` and `stack` both hold the error's message. A class that wraps the failure of a provider writes its own message, and does not copy a key or a request body into it. The same holds for a wrapper that is not marked, as its message prints too.
+- **A library's own message can quote a secret.** `new Headers({ authorization })` with a key that holds a newline throws a `TypeError` whose message quotes the whole value, and `unexpected` prints it. Validate the key where you read it, or wrap the error in a class you own that has its own message and is marked.
+- **A message prints as it was written.** `report` escapes nothing, so a message can hold newlines and terminal escapes. The class that writes the message keeps them out; a host that needs one line replaces them. Only a text of more than 10,000 characters is cut, and a character that the cut splits prints as `�` (see [What prints of many errors](#what-prints-of-many-errors)).
+- **A cause or a member that is no error prints its type only**, such as `Caused by: a value of type string`, as it can be a response body. Only a primitive that is itself thrown prints its text, so a string that you throw must be safe to print too. The text is `String(value)`: `throw 'boom'` gives `Thrown: boom`, and `42`, `true`, `10n`, `null`, `undefined` and `Symbol('q')` give `Thrown: 42`, `Thrown: true`, `Thrown: 10`, `Thrown: null`, `Thrown: undefined` and `Thrown: Symbol(q)`. A thrown object or function gives `Thrown: a value of type object` or `function`.
+- **An error with no readable stack prints its name and its message**, such as `TypeError: x is undefined` and then `(no readable stack)`: its `stack` is no string, is empty, or throws when it is read.
+- **Do not brand a class of another package.** The mark goes on the prototype, so it changes that class for every user of it. Catch the foreign error, and wrap it in a class you own, as `SettingsMissingError` wraps `ENOENT`.
+- **An `AggregateError` or a `SuppressedError` is operational only when it has members and each member is.** One bug among them prints the stack of all. The `cause` of such an error does not decide. A marked subclass of `AggregateError` decides for itself. The members print also when the `AggregateError` has no message: the one below Node's `fetch failed` has none, and only its members say what was refused. An `AggregateError` of another realm, such as a `vm` context, prints its members too, but they do not decide: here it is an error of another class. Of the `errors` array of such a class, only the errors print, and nothing is said of its other values.
+- **`unexpected` does not mean a bug.** It means that no class said that a person can fix the error: a raw `ENOENT` is unexpected too.
+
+### What prints of many errors
+
+An error can hold any graph of errors: a retry loop that keeps each failure, two stages that fail for one reason, a cycle. `report` reads the links of each error once to decide and once to print, and its text has a limit:
+
+| Limit                                                                                     | Value  | From                                       |
+| ----------------------------------------------------------------------------------------- | ------ | ------------------------------------------ |
+| Errors that print, at most; a back-reference counts as one                                | 100    | `maxArrayLength` of Node's `util.inspect`  |
+| Links from the thrown error down to an error that prints; an error with no text adds none | 10     | `max_group_depth` of Python's `traceback`  |
+| Characters of one error that print, half from its start and half from its end             | 10,000 | `maxStringLength` of Node's `util.inspect` |
+
+So no text is longer than 1,010,000 characters. This program prints a retry loop of 3 attempts and the last error of one of 200, where each attempt has the one before it as its cause:
+
+```ts title="retry.ts"
+import { ErrorScope, report } from '@zukhruf/errors';
+
+const errors = new ErrorScope('@example/client');
+
+class KeyRefusedError extends Error {
+  override readonly name = 'KeyRefusedError';
+  static {
+    errors.brandOperational(this, 'KeyRefusedError');
+  }
+}
+
+function retry(attempts: number): Error[] {
+  const failures: Error[] = [];
+  let cause: Error = new KeyRefusedError('the key is refused');
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    cause = new Error(`attempt ${attempt} failed`, { cause });
+    failures.push(cause);
+  }
+  return failures;
+}
+
+for (const thrown of [
+  new AggregateError(retry(3), 'every attempt failed'),
+  retry(200).at(-1),
+]) {
+  const reported = report(thrown);
+  if (reported.kind === 'operational') console.log(reported.message);
+}
+```
+
+Output (Node 26.15.0):
+
+```
+every attempt failed
+attempt 1 failed: the key is refused
+attempt 2 failed: errors printed above, from "attempt 1 failed"
+attempt 3 failed: errors printed above, from "attempt 2 failed"
+attempt 200 failed: attempt 199 failed: attempt 198 failed: attempt 197 failed: attempt 196 failed: attempt 195 failed: attempt 194 failed: attempt 193 failed: attempt 192 failed: attempt 191 failed: attempt 190 failed
+... 189 more left out
+the key is refused
+```
+
+- **The second mention of an error is a back-reference**: `errors printed above, from "…"`, with the first line of that error, or of the first error below it that has a message. It says `errors left out above` when the limits left that error out. A marked error prints its message again, as the message is the reason and a back-reference would name it by the same text; each repeat takes one of the 100 places.
+- **Where errors are left out, one line says how many**, and the last of them prints after it: the innermost cause is most often the reason. A back-reference that has no room is not counted, as it names no new error.
+- **What makes the text `unexpected` is not lost among marked errors.** Where errors are left out, the first unexpected one prints too, and each one after it while there is a place, and the line counts the others. Of 199 marked members and one bug at index 150, the text ends with `... 53 more left out`, the stack of the bug, `... 48 more left out` and the last member; with ten bugs from index 150, the second line is `... 48 more left out, 9 of them unexpected`. A wrapper of a bug is not counted, only the bug.
+- **A text of more than 10,000 characters is cut in its middle**, with `... 40 more characters ...` on a line of its own. A stack text has its message first and its outermost frames last, so both stay.
+- **The limits do not change the kind.** `report` first decides, from every error. An `AggregateError` of 1,000,000 marked members is operational: its message is its own line, the first 98 members, `... 999901 more left out` and the last member.
+- **A getter for `cause`, `errors`, `error` or `suppressed` is not called.** The constructors of the language put a value there. A getter can make a new error at each read, and such a graph has no end. The error then counts as one without that field, so it is `unexpected` unless it is marked. Node's `util.inspect` does not call it either: it prints `[Getter]`.
+
 ## Send an error to another thread
 
-No brand crosses a thread. `structuredClone` and `postMessage` turn an error of a custom class into a plain `Error`: the name becomes `Error`, own fields are dropped and symbol keys never cross (survey, Node 26.14.0). [@zukhruf/rpc](../rpc/README.md) sends an error as data and rebuilds it from a list of classes with `Reflect.construct`, without its constructor ([rpc ADR 0002](../rpc/docs/adr/0002-an-error-crosses-as-data-and-is-rebuilt-from-a-list-of-classes-without-its-constructor.md)). The key is on the prototype, so the rebuilt error is an instance of the class of every copy (probe `brandprobe/run.ts`: `proto rebuilt w/o ctor true`).
+No brand crosses a thread. `structuredClone` and `postMessage` turn an error of a custom class into a plain `Error`: the name becomes `Error`, own fields are dropped and symbol keys never cross (survey, Node 26.14.0). [@zukhruf/rpc](../rpc/README.md) sends an error as data and rebuilds it from a list of classes with `Reflect.construct`, without its constructor ([rpc ADR 0002](../rpc/docs/adr/0002-an-error-crosses-as-data-and-is-rebuilt-from-a-list-of-classes-without-its-constructor.md)). The key is on the prototype, so the rebuilt error is an instance of the class of every copy (probe `brandprobe/run.ts`: `proto rebuilt w/o ctor true`). The mark of `brandOperational` is on the prototype too, so it goes and comes back in the same way: a plain clone of an operational error is `unexpected`.
+
+An error that a worker thread does not catch reaches the parent in the `error` event as no real error: Node gives an object with the prototype of the native class and the fields of the error, for which `Error.isError` and `util.types.isNativeError` are false and `instanceof Error` is true (probe, Node 26.15.0). `report` prints its stack text, its causes and its members. The class is lost, so it is `unexpected`.
 
 ## API
 
@@ -167,6 +308,18 @@ export class ErrorScope<const P extends `@${string}/${string}`> {
     name: NoInfer<NameOf<C>>,
   ): void;
   /**
+   * Brands a leaf as `brand` does, and marks it as operational: the program is
+   * right, and a person can fix what stopped it (no key, no file, a refused
+   * call). `report` gives the message of such an error, so the message must
+   * hold no secret.
+   */
+  brandOperational<const C extends AnyErrorClass>(
+    errorClass: C &
+      (C extends Concrete ? unknown : never) &
+      (OneLiteral<NameOf<C>> extends true ? unknown : never),
+    name: NoInfer<NameOf<C>>,
+  ): void;
+  /**
    * Brands a family: an abstract class whose `name` is the union of its
    * leaves' names. Its key is `name`, which is none of its leaves' names.
    */
@@ -177,23 +330,42 @@ export class ErrorScope<const P extends `@${string}/${string}`> {
     name: K & (K extends NameOf<C> ? never : unknown),
   ): void;
 }
+
+/** What a host may print of a thrown value. */
+export type ErrorReport =
+  | { readonly kind: 'operational'; readonly message: string }
+  | { readonly kind: 'unexpected'; readonly stack: string };
+
+/**
+ * Turns any thrown value into what a host may print, and never throws.
+ * `operational`: the messages from the outside in, down to the first error of a
+ * class that `brandOperational` marked. `unexpected`: the stack text of the
+ * error and of each error below it. No other field of an error is in either. A
+ * cause or a member that is no error gives its type only; a primitive that is
+ * itself thrown gives its text. The text is bounded: at most 100 errors print,
+ * to 10 links down and 10000 characters of one error, and it says how much it
+ * left out. The limits do not change the kind.
+ */
+export function report(error: unknown): ErrorReport;
 ```
 
 ### Each call and what it does
 
-| Call                                                         | What happens underneath                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `new ErrorScope('@zukhruf/pool')`                            | Keeps the package name. Nothing global changes.                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `errors.brand(this, 'DisposedError')`                        | Defines `Symbol.for('@zukhruf/pool/DisposedError')` on `DisposedError.prototype` with the value `true`, and defines `DisposedError[Symbol.hasInstance]`. Both are non-writable and non-configurable. `name` is left to the class.                                                                                                                                                                                                                 |
-| `errors.brandFamily(this, 'DockerError')`                    | The same as `brand`, with the key `Symbol.for('@zukhruf/docker/DockerError')`. The key is on the family's prototype, so every leaf below it carries it.                                                                                                                                                                                                                                                                                           |
-| `value instanceof DisposedError`                             | `Error.isError(value) && value[key] === true`. The key is read through the prototype chain, so an error of a leaf passes the check of each family above it ([ADR 0004](./docs/adr/0004-the-instanceof-check-holds-only-for-a-real-error-by-error-is-error.md)).                                                                                                                                                                                   |
-| `value instanceof Unbranded`                                 | A class with no brand of its own inherits the `Symbol.hasInstance` of its base. With `this` not the branded class, the check is the prototype chain: `Unbranded.prototype` is in the chain of `value`. This is Temporal's fallback. Every thrown class is a branded leaf, but TypeScript has no `final`, so a class that extends a leaf and keeps its name compiles; `zukhruf/no-leaf-error-subclass` reports it (see [Lint rules](#lint-rules)). |
-| `errors.brand(this, 'DisposedError')` for a second class     | The same as the first brand: the key goes on the second class's prototype, and the class gets its own `Symbol.hasInstance`. The scope keeps no names. See [Errors](#errors).                                                                                                                                                                                                                                                                      |
-| `errors.brand(DisposedError, 'DisposedError')` a second time | `Object.defineProperty` throws the runtime's `TypeError`, `Cannot redefine property: Symbol(Symbol.hasInstance)`: the property is non-configurable.                                                                                                                                                                                                                                                                                               |
+| Call                                                         | What happens underneath                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `new ErrorScope('@zukhruf/pool')`                            | Keeps the package name. Nothing global changes.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `errors.brand(this, 'DisposedError')`                        | Defines `Symbol.for('@zukhruf/pool/DisposedError')` on `DisposedError.prototype` with the value `true`, and defines `DisposedError[Symbol.hasInstance]`. Both are non-writable and non-configurable. `name` is left to the class.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `errors.brandOperational(this, 'KeyMissingError')`           | The same as `brand`, and defines the mark `Symbol.for('@zukhruf/errors/operational')` on the same prototype, with the value `true`, non-writable and non-configurable. Every copy of this package reads the same mark, and a subclass with no brand of its own inherits it.                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `report(error)`                                              | Decides first: walks `cause` from the outside in, and the members at an unmarked `AggregateError` or `SuppressedError`, and reads `message` and the mark of each error once. Then prints: walks the errors again, each once, and gives the message or the `stack` of at most 100 (see [What prints of many errors](#what-prints-of-many-errors)). A read that throws counts as no value, so `report` does not throw. A value is an error when `Error.isError` is true for it, or when it inherits from `Error` and has a string `stack`, as the uncaught error of a worker thread. A thrown value that is no error gives `Thrown: ` and its text, or only its type when it is an object. A cause or a member that is no error gives only its type. |
+| `errors.brandFamily(this, 'DockerError')`                    | The same as `brand`, with the key `Symbol.for('@zukhruf/docker/DockerError')`. The key is on the family's prototype, so every leaf below it carries it.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `value instanceof DisposedError`                             | `Error.isError(value) && value[key] === true`. The key is read through the prototype chain, so an error of a leaf passes the check of each family above it ([ADR 0004](./docs/adr/0004-the-instanceof-check-holds-only-for-a-real-error-by-error-is-error.md)).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `value instanceof Unbranded`                                 | A class with no brand of its own inherits the `Symbol.hasInstance` of its base. With `this` not the branded class, the check is the prototype chain: `Unbranded.prototype` is in the chain of `value`. This is Temporal's fallback. Every thrown class is a branded leaf, but TypeScript has no `final`, so a class that extends a leaf and keeps its name compiles; `zukhruf/no-leaf-error-subclass` reports it (see [Lint rules](#lint-rules)).                                                                                                                                                                                                                                                                                                  |
+| `errors.brand(this, 'DisposedError')` for a second class     | The same as the first brand: the key goes on the second class's prototype, and the class gets its own `Symbol.hasInstance`. The scope keeps no names. See [Errors](#errors).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `errors.brand(DisposedError, 'DisposedError')` a second time | `Object.defineProperty` throws the runtime's `TypeError`, `Cannot redefine property: Symbol(Symbol.hasInstance)`: the property is non-configurable.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 
 ## Errors
 
-`brand` and `brandFamily` throw no error class of the package. The scope keeps no names, so a second brand of one name brands the new class as the first ([ADR 0002](./docs/adr/0002-each-package-declares-one-private-error-scope-and-the-key-is-the-package-and-the-literal-name-of-the-class.md), changed 2026-12-18). The scope cannot tell two cases apart:
+`brand`, `brandOperational` and `brandFamily` throw no error class of the package. The scope keeps no names, so a second brand of one name brands the new class as the first ([ADR 0002](./docs/adr/0002-each-package-declares-one-private-error-scope-and-the-key-is-the-package-and-the-literal-name-of-the-class.md), changed 2026-12-18). The scope cannot tell two cases apart:
 
 - **The same module evaluated again** while the module of its scope is not: a test that imports one module under a second URL (`?copy`), or hot module reload of an edited file of error classes. This is legal, and the errors of each evaluation are instances of the other's class.
 - **Two classes with one name**, such as two leaves in two modules of one package that declare the same literal. This is a bug: each class answers `instanceof` for the other's errors. The compiler cannot see it, since it checks one call at a time. The lint rule `zukhruf/unique-error-name` reports it (see [Lint rules](#lint-rules)).
@@ -202,13 +374,15 @@ One class branded twice throws the runtime's `TypeError`, `Cannot redefine prope
 
 ## The same concepts in other systems
 
-| Concept                                       | Other systems                                                                                                                                                                                                       |
-| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| An error's own identity                       | Go: a type defines `Is(error) bool`, and `errors.Is`/`errors.As` ask it; .NET: `catch (T e)` matches `T` and its derived types, and a filter `when (cond)` runs before the unwind                                   |
-| `Symbol.for` + `hasInstance` on the prototype | Temporal `SymbolBasedInstanceOfError` (`type-helpers.ts` 193-245, a decorator); rushstack `TypeUuid` ("version-independent instanceof"); Piscina `PiscinaError` (on the base only); undici's errors (root ADR 0011) |
-| `Symbol.for` key on the instance              | LangChain.js `createNamespace('langchain').sub('error').brand(Base)` (a mixin with an own field); `@portable/errors` (an own array of kinds, set in the constructor)                                                |
-| A string identity                             | Node core: a `code` field per error (`makeNodeErrorWithCode`), "Use `error.code` to identify an error"; Effect 4 `Data.TaggedError(tag)` with `_tag` and `Effect.catchTag`; TC39 Error `code` property (stage 2)    |
-| Error from a non-error                        | `Error.isError` (ES2026, TC39 stage 4); Node `util.types.isNativeError` (`util.isNativeError` is gone in Node 26)                                                                                                   |
+| Concept                                       | Other systems                                                                                                                                                                                                                                                                                       |
+| --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| An error's own identity                       | Go: a type defines `Is(error) bool`, and `errors.Is`/`errors.As` ask it; .NET: `catch (T e)` matches `T` and its derived types, and a filter `when (cond)` runs before the unwind                                                                                                                   |
+| `Symbol.for` + `hasInstance` on the prototype | Temporal `SymbolBasedInstanceOfError` (`type-helpers.ts` 193-245, a decorator); rushstack `TypeUuid` ("version-independent instanceof"); Piscina `PiscinaError` (on the base only); undici's errors (root ADR 0011)                                                                                 |
+| `Symbol.for` key on the instance              | LangChain.js `createNamespace('langchain').sub('error').brand(Base)` (a mixin with an own field); `@portable/errors` (an own array of kinds, set in the constructor)                                                                                                                                |
+| A string identity                             | Node core: a `code` field per error (`makeNodeErrorWithCode`), "Use `error.code` to identify an error"; Effect 4 `Data.TaggedError(tag)` with `_tag` and `Effect.catchTag`; TC39 Error `code` property (stage 2)                                                                                    |
+| An operational error                          | Bluebird `OperationalError` (a key on the error); Python DB-API (PEP 249) `OperationalError`: "not necessarily under the control of the programmer"; the "operational vs programmer errors" of Node practice; clipanion and oclif (a field on the error decides if the CLI prints the message only) |
+| `report`                                      | Go `errors.As` (the first match from the outside); VError `fullStack` (the stack, then `caused by: ` for each cause); cargo (a bug anywhere in the chain shows); Node `util.inspect` and Python `traceback` (a limit, and a line that says how much more there is)                                  |
+| Error from a non-error                        | `Error.isError` (ES2026, TC39 stage 4); Node `util.types.isNativeError` (`util.isNativeError` is gone in Node 26)                                                                                                                                                                                   |
 
 The libraries that solve cross-copy `instanceof` agree on `Symbol.for` with `Symbol.hasInstance`, and split on where the key lives. The prototype wins here because @zukhruf/rpc rebuilds an error without its constructor ([ADR 0001](./docs/adr/0001-an-error-is-recognized-across-copies-by-a-symbol-for-key-on-its-prototype.md)).
 
@@ -247,8 +421,8 @@ The package imports nothing, so it is a base package, `std:base` ([root ADR 0001
 
 | Now (first release)                                                                                                               | Later                                                                                                                                       | Never                                                                                                     |
 | --------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| `ErrorScope`, `brand` and `brandFamily`; pool, capricious cli and deepagents text2sql move onto it                                | `errors.as(error, Class)` that walks `cause`, `AggregateError.errors` and `SuppressedError`, as Go's `errors.As`, at a counted third caller | A base class of this package, a mixin or a class factory (ADR 0003)                                       |
-| The 18 requirement rows and pool ADR 0027's 11 mutations, as tests; the four `@zukhruf/eslint` rules of [Lint rules](#lint-rules) |                                                                                                                                             | A decorator (ADR 0003); a thrown class with subclasses, or a concrete base with a union `name` (ADR 0005) |
+| `ErrorScope`, `brand`, `brandOperational`, `brandFamily` and `report`; pool, capricious cli and deepagents text2sql move onto it  | `errors.as(error, Class)` that walks `cause`, `AggregateError.errors` and `SuppressedError`, as Go's `errors.As`, at a counted third caller | A base class of this package, a mixin or a class factory (ADR 0003)                                       |
+| The 30 requirement rows and pool ADR 0027's 11 mutations, as tests; the four `@zukhruf/eslint` rules of [Lint rules](#lint-rules) |                                                                                                                                             | A decorator (ADR 0003); a thrown class with subclasses, or a concrete base with a union `name` (ADR 0005) |
 |                                                                                                                                   | TC39's Error `code` (`new Error(m, { code })`) once it is stage 4 and in V8                                                                 | A key set on the instance (ADR 0001)                                                                      |
 |                                                                                                                                   | Every other zukhruf error class (#6274), when Ezz unparks it                                                                                | A fixed `value is Base` predicate on `Symbol.hasInstance`: it narrows `instanceof Sub` to `Base`          |
 |                                                                                                                                   |                                                                                                                                             | A brand that survives `structuredClone`: symbols do not cross; @zukhruf/rpc owns that                     |
@@ -276,16 +450,36 @@ The tests of the code step, one row each. Rows 1 to 12 are from the survey of 20
 17. A second brand of one class throws the runtime's `TypeError: Cannot redefine property: Symbol(Symbol.hasInstance)`.
 18. A module of errors evaluated again (`import(url + '?copy')`) while the module of its scope is not loads without an error, and an error of either evaluation is an instance of the other's class; the key is non-writable and non-configurable on each prototype.
 
+Rows 19 to 35 are from the design review of 2026-12-24 ([ADR 0006](./docs/adr/0006-a-class-says-that-a-person-can-fix-its-error-and-report-gives-a-host-the-message-or-the-stack-text.md), #10149).
+
+19. The first marked error from the outside decides, and the messages join with `: ` down to it; the message of an unmarked wrapper prints, also of a `TypeError`.
+20. An unmarked `AggregateError` or `SuppressedError` is operational only when it has members and each is; its own cause does not decide. Its members print also when it has no message.
+21. `report` gives no field of an error but its message or its stack text, each as it was written. A cause or a member that is no error gives its type only, also a string; a thrown primitive gives its text. An error whose `stack` is no string gives its name and its message.
+22. `report` does not throw, and ends on a cycle: a plain object, a string, `null`, a revoked proxy, an error whose fields throw when they are read, an error that makes a new cause at each read, a chain of 100000 causes, 100000 nested `AggregateError`s, the `SuppressedError`s of 100000 disposers that throw, and a cycle through members and causes.
+23. The mark holds across two copies of this package, for an unbranded subclass and with a native base such as `RangeError`; it does not reach a family or a sibling.
+24. A structured clone of an operational error is `unexpected`, and prints its stack text and the one of its cause.
+25. `brandOperational` refuses what `brand` refuses, and an `ErrorReport` holds a message or a stack, never both (type tests).
+26. For any graph, each link is read at most once to decide and once to print. Random graphs of 1,000, 10,000 and 100,000 errors, with shared errors and cycles, hold to it.
+27. No text is longer than 1,010,000 characters, also for 99 messages of 10,000,000 characters each.
+28. Each error of an unexpected graph prints once or is counted in a `more left out` line, and the last error of each run that is left out prints.
+29. The kind is the one of the rule for every graph, whatever prints: a graph of 1,000,000 marked members is operational, and one more member that is a bug makes it unexpected.
+30. A second mention of an error is a back-reference that names it, and says if it printed or was left out; a marked error prints its message again, within the limit of 100. An error with no message is named by the first message below it.
+31. One bug among 1,000 marked members prints at each of the 1,001 positions, and also below the depth limit. A `more left out` line counts the unexpected ones that do not print, and an error below a marked one is none of them.
+32. The uncaught error of a worker thread, an error of another `vm` context and a structured clone each print their stack text and the one of their cause.
+33. An `AggregateError` of another realm prints its members; of the `errors` array of another class, only the errors print.
+34. A getter for `cause`, `errors`, `error` or `suppressed` is never called.
+35. A cut text keeps its start and its end, says on a line of its own how much is cut, and is well formed.
+
 ## Lint rules
 
 The compiler checks one call at a time, so four states pass it. Four rules of [@zukhruf/eslint](../eslint/README.md) report them, in its `base` config, for every file but tests, `src/testing` and fixtures ([eslint ADR 0023](../eslint/docs/adr/0023-the-error-scope-rules-read-the-program-of-the-linted-file.md)). Ezz approved shipping them with this release on 2026-12-18.
 
-| Rule                             | What it reports                                                                                                                                                                                                                                               | What it does not see                                                                                                                                                                  |
-| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `zukhruf/no-leaf-error-subclass` | A class that `extends` a leaf. TypeScript has no `final`, so it compiles when it keeps the leaf's `name` (any other literal is TS2416, probe `tsprobe/leaf-sub.ts`); unbranded, it is an instance of the leaf and its own `instanceof` is the prototype chain | A leaf that only a `.d.ts` declares, such as one of a package installed from npm: the declaration has no static block. A workspace that resolves its packages to their source is read |
-| `zukhruf/one-error-scope`        | A second `new ErrorScope(…)` in one package, with the file and line of the first: the package declares its prefix once, in the one literal that `zukhruf/no-foreign-error-scope` checks                                                                       | A scope in a file of another TypeScript program: the rule counts the files of the linted file's program                                                                               |
-| `zukhruf/no-foreign-error-scope` | A scope whose package is not the `name` of the nearest `package.json` with a name, or is not a string literal                                                                                                                                                 |                                                                                                                                                                                       |
-| `zukhruf/unique-error-name`      | Two `brand` or `brandFamily` calls with one name in one package: two classes then answer `instanceof` for each other's errors. The scope cannot refuse it at run time, since a module evaluated again brands the same name legally                            | A brand in a file of another TypeScript program, or in a test, `src/testing` or a fixture: a test that imports a module again (`?copy`) brands its names again, legally               |
+| Rule                             | What it reports                                                                                                                                                                                                                                                                                           | What it does not see                                                                                                                                                                  |
+| -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `zukhruf/no-leaf-error-subclass` | A class that `extends` a leaf, branded with `brand` or `brandOperational`. TypeScript has no `final`, so it compiles when it keeps the leaf's `name` (any other literal is TS2416, probe `tsprobe/leaf-sub.ts`); unbranded, it is an instance of the leaf and its own `instanceof` is the prototype chain | A leaf that only a `.d.ts` declares, such as one of a package installed from npm: the declaration has no static block. A workspace that resolves its packages to their source is read |
+| `zukhruf/one-error-scope`        | A second `new ErrorScope(…)` in one package, with the file and line of the first: the package declares its prefix once, in the one literal that `zukhruf/no-foreign-error-scope` checks                                                                                                                   | A scope in a file of another TypeScript program: the rule counts the files of the linted file's program                                                                               |
+| `zukhruf/no-foreign-error-scope` | A scope whose package is not the `name` of the nearest `package.json` with a name, or is not a string literal                                                                                                                                                                                             |                                                                                                                                                                                       |
+| `zukhruf/unique-error-name`      | Two `brand`, `brandOperational` or `brandFamily` calls with one name in one package: two classes then answer `instanceof` for each other's errors. The scope cannot refuse it at run time, since a module evaluated again brands the same name legally                                                    | A brand in a file of another TypeScript program, or in a test, `src/testing` or a fixture: a test that imports a module again (`?copy`) brands its names again, legally               |
 
 ## Documentation
 
@@ -296,3 +490,4 @@ The compiler checks one call at a time, so four states pass it. Four rules of [@
 - [ADR 0003](./docs/adr/0003-a-class-is-branded-by-a-call-in-its-static-block-with-no-base-class-mixin-or-decorator.md): a class is branded by a call in its static block, with no base class, mixin or decorator.
 - [ADR 0004](./docs/adr/0004-the-instanceof-check-holds-only-for-a-real-error-by-error-is-error.md): the `instanceof` check holds only for a real error, by `Error.isError`.
 - [ADR 0005](./docs/adr/0005-a-class-with-subclasses-is-an-abstract-family-and-only-a-leaf-is-thrown.md): a class with subclasses is an abstract family, and only a leaf is thrown.
+- [ADR 0006](./docs/adr/0006-a-class-says-that-a-person-can-fix-its-error-and-report-gives-a-host-the-message-or-the-stack-text.md): a class says that a person can fix its error, and `report` gives a host the message or the stack text.

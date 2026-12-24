@@ -7,6 +7,7 @@ export type Format =
   | 'onnx'
   | 'pytorch'
   | 'tflite'
+  | 'litertlm'
   | 'keras'
   | 'coreml';
 

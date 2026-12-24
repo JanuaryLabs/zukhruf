@@ -22,14 +22,13 @@ export interface ProjectPackageJson {
 /** The targets of a project, with the fields of `serve` that node-app reads. */
 type ProjectTargets = Record<string, unknown> & {
   serve?: {
-    executor?: string;
     dependsOn?: string[];
     options?: { env?: Record<string, string> };
   };
 };
 
 /** The image tag of a project name, as @nx/node sanitizes it: `@acme/backend` gives `acme-backend`. */
-export function imageTagFor(projectName: string): string {
+function imageTagFor(projectName: string): string {
   return projectName
     .toLowerCase()
     .replace(/[@/]/g, '-')
@@ -44,12 +43,10 @@ export function imageTagFor(projectName: string): string {
  * loads the project's .env into it. @nx/node writes serve as continuous,
  * which a project value overrides over the discrete target default. NODE_ENV
  * is production, as in every setup (ADR 0016), and NODE_NO_WARNINGS is 1, as
- * logging.ts logs each warning. A serve that node-app wrote before has no
- * executor, and keeps what other generators added to it, such as the `^up`
- * of prisma (#4868). The serve of @nx/node, with its executor, is replaced.
+ * logging.ts logs each warning. The serve that an app has keeps what other
+ * generators added to it, such as the `^up` of prisma (#4868).
  */
-function serveTarget(previous: ProjectTargets['serve']) {
-  const own = previous?.executor === undefined ? previous : undefined;
+function serveTarget(own: ProjectTargets['serve']) {
   return {
     ...own,
     dependsOn: unique([...(own?.dependsOn ?? []), '^build']),
@@ -64,20 +61,21 @@ function serveTarget(previous: ProjectTargets['serve']) {
 }
 
 /**
- * The app manifest is its deploy manifest: `prune-lockfile` copies its
- * dependencies into dist/package.json, and @nx/dependency-checks keeps them
- * right, because the bundle leaves each npm package external.
+ * The app manifest is its deploy manifest: the image installs its
+ * dependencies, and manifest/dependency-checks keeps them right for its server
+ * build.
  */
-export function writeProjectPackageJson(
-  tree: Tree,
-  app: App,
-  previousServe: ProjectTargets['serve'],
-): void {
+export function writeProjectPackageJson(tree: Tree, app: App): void {
   const imageTag = imageTagFor(app.projectName);
   updateJson(
     tree,
     `${app.projectRoot}/package.json`,
     (packageJson: ProjectPackageJson) => {
+      const targets = { ...packageJson.nx?.targets };
+      // The image installs from the root lockfile, and not from the output of these.
+      delete targets['prune-lockfile'];
+      delete targets['copy-workspace-modules'];
+      delete targets['prune'];
       packageJson.type = 'module';
       packageJson.scripts = {};
       packageJson.dependencies = {
@@ -99,13 +97,13 @@ export function writeProjectPackageJson(
       packageJson.nx = {
         ...packageJson.nx,
         // @nx/node writes no projectType into package.json. @zukhruf/eslint
-        // reads it: an application bundles, so its manifest declares the npm
-        // packages of each workspace package it imports, not the package.
+        // reads it: a bundled application declares the npm packages of each
+        // workspace package it imports, not the package.
         projectType: 'application',
         targets: {
-          ...packageJson.nx?.targets,
+          ...targets,
           'build-deps': buildDepsTarget,
-          serve: serveTarget(previousServe),
+          serve: serveTarget(undefined),
           portless: {
             command: `portless --name ${app.name}.${app.scope} --app-port ${app.port} -- nx run ${app.projectName}:serve --output-style=stream-without-prefixes`,
           },
@@ -120,5 +118,58 @@ export function writeProjectPackageJson(
       };
       return packageJson;
     },
+  );
+}
+
+/** Writes the `build` target of an app, as a whole. */
+export function writeBuildTarget(
+  tree: Tree,
+  projectRoot: string,
+  build: unknown,
+): void {
+  updateJson(
+    tree,
+    `${projectRoot}/package.json`,
+    (packageJson: ProjectPackageJson) => ({
+      ...packageJson,
+      nx: {
+        ...packageJson.nx,
+        targets: { ...packageJson.nx?.targets, build },
+      },
+    }),
+  );
+}
+
+/**
+ * Adds what the manifest of a new app has and the manifest of the app lacks.
+ * A target that is there stays as a whole, except that serve gets each
+ * variable and dependency that it lacks.
+ */
+export function completeProjectPackageJson(
+  tree: Tree,
+  projectRoot: string,
+  newApp: ProjectPackageJson,
+): void {
+  updateJson(
+    tree,
+    `${projectRoot}/package.json`,
+    (own: ProjectPackageJson) => ({
+      ...addMissingKeys<unknown>({ ...own }, { ...newApp }),
+      dependencies: addMissingKeys(own.dependencies, {
+        ...newApp.dependencies,
+      }),
+      devDependencies: addMissingKeys(own.devDependencies, {
+        ...newApp.devDependencies,
+      }),
+      nx: {
+        ...addMissingKeys<unknown>({ ...own.nx }, { ...newApp.nx }),
+        targets: {
+          ...addMissingKeys<unknown>(own.nx?.targets, {
+            ...newApp.nx?.targets,
+          }),
+          serve: serveTarget(own.nx?.targets?.serve),
+        },
+      },
+    }),
   );
 }

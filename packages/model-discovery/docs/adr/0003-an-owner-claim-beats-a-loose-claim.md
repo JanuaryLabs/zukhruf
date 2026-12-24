@@ -1,5 +1,7 @@
 # An owner claim beats a loose claim
 
+Amended on 2026-12-24 (#8918) for the names in item 2 of the decision. `Model.names` holds each pair of source and id once: a `Stored` whose source and id the model already has adds no name. Before, a model file that one source reached under one id through several hard links got the same name once for each link. Two owners still keep both names.
+
 Status: Accepted 2026-12-17 by Ezz (backlog #8876).
 
 Decision-makers: the zukhruf session 1b97a075, from LocalAI's rule and the Mac mini walk below. Ezz agreed on 2026-12-17 (#8876, DESIGN AGREED: "an owner Stored beats a scanner Stored").

@@ -13,7 +13,7 @@ import {
 } from 'node:http';
 import { type Socket, connect } from 'node:net';
 import { join } from 'node:path';
-import type { Duplex } from 'node:stream';
+import { type Duplex, pipeline } from 'node:stream';
 
 import { Cond, Latch } from '@zukhruf/async';
 import { type TemporaryDirectory, TemporaryFiles, isErrno } from '@zukhruf/fs';
@@ -28,9 +28,10 @@ interface ProxiedRequest {
 
 /**
  * Runs before the proxy forwards a matching request: await to hold or delay
- * it, throw to refuse it. `left` aborts when the client of the request closes
- * its connection before the answer, as a client does at the abort of its
- * signal.
+ * it, throw to refuse it. `left` aborts when the response ends before its
+ * answer is complete: the client closed its connection, as a client does at
+ * the abort of its signal, or the proxy destroyed the response because the
+ * engine died or the proxy closed.
  */
 type Intercept = (request: ProxiedRequest, left: AbortSignal) => unknown;
 
@@ -121,7 +122,8 @@ export class EngineProxy implements AsyncDisposable {
   /**
    * Holds the first request with this method and path that `when` accepts,
    * until release(). `reached` resolves with that request when it arrives,
-   * and `left` when its client then closes its connection.
+   * and `left` when its response then ends before its answer is complete: the
+   * client closed its connection, or the engine died or the proxy closed.
    */
   hold(
     method: string,
@@ -236,21 +238,25 @@ export class EngineProxy implements AsyncDisposable {
     upstream.on('socket', (socket) => this.#track(socket));
     upstream.once('close', answered);
     // A client that left ends its long poll, such as a wait. The engine
-    // keeps an intercepted request: it already has it.
+    // keeps an intercepted request until it answers: it already has it.
     if (matching.length === 0)
       response.once('close', () => {
         upstream.destroy();
       });
     upstream.on('response', (answer) => {
+      // pipeline() throws on a response that its client already closed.
       if (response.destroyed) {
-        answer.resume();
+        answer.destroy();
         return;
       }
       response.writeHead(answer.statusCode ?? 502, answer.rawHeaders);
       // The engine sends the headers of a long poll, such as a wait, before
       // its body, and the Docker CLI waits for them.
       response.flushHeaders();
-      answer.pipe(response);
+      // The body of a long poll can have no end of its own, so the answer ends
+      // with its client. An engine that dies ends the response, and the client
+      // sees that as its error, so the callback has nothing to report.
+      pipeline(answer, response, () => {});
     });
     upstream.on('error', () => {
       response.destroy();

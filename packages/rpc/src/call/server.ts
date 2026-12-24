@@ -1,5 +1,8 @@
+import { serialize } from 'node:v8';
+
 import type { ConnectionSupervisor } from '../connection/connection-supervisor.ts';
 import type { ErrorCodec } from '../error/error-codec.ts';
+import { type Serializer, omitRefused } from '../error/omit-refused.ts';
 import { RemoteSerializationError } from '../error/remote-serialization-error.ts';
 import { ServerWarning } from '../error/server-warning.ts';
 import type { Methods, ParamChecks } from './methods.ts';
@@ -7,8 +10,21 @@ import {
   type RpcMessage,
   type RpcNotification,
   type RpcRequest,
+  type RpcResponse,
   isRpcCall,
 } from './rpc-message.ts';
+
+/**
+ * The serializers of Node's channels: a worker's or a port's, an
+ * `'advanced'` IPC channel's, and that of a `'json'` IPC channel or a JSON
+ * line. No connection tells which one it has, so the server tries them in
+ * turn (rpc ADR 0008).
+ */
+const serializers: readonly Serializer[] = [
+  (value) => structuredClone(value),
+  serialize,
+  (value) => JSON.stringify(value),
+];
 
 export interface ServerOptions<Local extends Methods<Local>> {
   /** The methods of `target` that a peer may call, each with the check of its parameters. Any other name, also one that `target` has, is refused. */
@@ -57,27 +73,34 @@ export class Server<Local extends Methods<Local>> {
 
   /**
    * A send that does not reach the link drops the answer: the caller is
-   * gone, and nobody waits for it. An answer that the channel refuses goes
-   * as a `RemoteSerializationError` in its place, with the refusal as its
-   * cause, so the caller does not wait for ever (rpc ADR 0005).
+   * gone, and nobody waits for it. A thrown error that the channel refuses
+   * goes without the fields that it cannot carry (rpc ADR 0008). Any other
+   * answer that the channel refuses goes as a `RemoteSerializationError` in
+   * its place, with the refusal as its cause, so the caller does not wait for
+   * ever (rpc ADR 0005).
    */
   async #answer(link: ConnectionSupervisor<RpcMessage>, request: RpcRequest) {
-    let response: RpcMessage;
+    let response: RpcResponse;
     try {
       response = { id: request.id, result: await this.#invoke(request) };
     } catch (error) {
       response = { id: request.id, error: this.#errors.encode(error) };
     }
-    try {
-      link.send(response);
-    } catch (refusal) {
-      link.send({
-        id: request.id,
-        error: this.#errors.encode(
-          new RemoteSerializationError({ cause: refusal }),
-        ),
-      });
+    const refusals: unknown[] = [];
+    for (const answer of carriable(response)) {
+      try {
+        link.send(answer);
+        return;
+      } catch (refusal) {
+        refusals.push(refusal);
+      }
     }
+    link.send({
+      id: request.id,
+      error: this.#errors.encode(
+        new RemoteSerializationError({ cause: refusals[0] }),
+      ),
+    });
   }
 
   async #run(notification: RpcNotification) {
@@ -105,5 +128,17 @@ export class Server<Local extends Methods<Local>> {
       );
     }
     return Reflect.apply(run, this.#target, params);
+  }
+}
+
+/**
+ * `response`, and then, for a thrown error, the same without what each
+ * serializer refuses. The channel's own send decides which one goes.
+ */
+function* carriable(response: RpcResponse): Generator<RpcResponse> {
+  yield response;
+  if (!('error' in response)) return;
+  for (const serializer of serializers) {
+    yield { id: response.id, error: omitRefused(response.error, serializer) };
   }
 }

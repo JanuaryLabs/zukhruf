@@ -83,7 +83,8 @@ When a `before` target fails, the commit stops, and the hook names the target an
 - an `.nvmrc` such as `22`, and a `node-version: '22.x'` of a workflow; write `lts/*`;
 - an image such as `FROM node:22-alpine`; write `node:lts-alpine`;
 - `npm@11` in a workflow or a Dockerfile, a `packageManager` such as `npm@11.0.0`, and an `allowScripts` key such as `esbuild@0.25.0`; write `npm@latest`, and name the package without a version;
-- `engines.node` and `engines.npm` in a `package.json`; drop them.
+- `engines.node` and `engines.npm` in a `package.json`; drop them;
+- a `version` with a number, such as `>=12`, for `node` or `npm` in `devEngines`, in one object or in an array of them; drop the `version`.
 
 Other files that hold versions stay out: `package-lock.json` keeps the engines of its dependencies, EAS requires an exact build Node in `eas.json`, an `@types/node` range is a dependency, `engines.vscode` names the editor, and dated docs record what ran.
 
@@ -268,6 +269,7 @@ interface StagedCommit {
   readonly installRoot: string;
   tree(): Promise<Tree>;
   changes(): Promise<readonly DiffEntry[]>;
+  ownPaths(): Promise<readonly string[]>; // differ from every parent
   touches(globs: readonly string[]): Promise<boolean>;
   gitCommonDirectory(): Promise<string>; // a real path, the same in each worktree
   snapshot(options?: { readonly packages?: false }): Promise<Snapshot>;
@@ -363,6 +365,8 @@ interface ProcessResult {
 `tree.entries(globs?)` lists the tree entries, without folders. Each entry has its `path` and its `kind`: `file` (also an executable file), `link` or `submodule`. With `globs`, it lists only the paths that match one of them, as `path.matchesGlob` of Node matches them. `tree.read(path)` gives the content of an entry as UTF-8 text, or `undefined` when the tree has no file or link at `path`. The content of a link is the path that it points to, so a step that checks content reads only the entries of the kind `file`.
 
 `commit.changes()` gives the diff entries from the tree of `HEAD` to the staged tree. Each entry has its `path` and its `change`: `added`, `modified`, `deleted` or `type-changed`. An entry that is not deleted also has the `kind` of its new entry. A rename is a deleted entry and an added entry. A step that checks content skips the deleted entries. `commit.touches(globs)` says whether a diff entry matches one of the globs, and deleted entries count. Thus a commit that only deletes `package-lock.json` touches `package-lock.json`.
+
+`commit.ownPaths()` gives the paths whose staged content differs from every parent of the commit. While a merge is in progress, `changes()` also has the paths that the merge takes from the merged commits, and `ownPaths()` does not. For any other commit, both have the same paths. Both also have the same paths in a `pre-merge-commit` hook: git writes `MERGE_HEAD`, the file that names the merged commits, only after that hook, so there the paths from the merged commits count as own paths.
 
 `commit.gitCommonDirectory()` gives the common folder of the repo as a real path: the `.git` folder of its main checkout, which each worktree shares, so a step that asks a tool about the repo names it the same way from each checkout.
 
@@ -655,7 +659,7 @@ bump      @zukhruf packages moved to 0.8.348 in 1 lockfile as a1b2c3d; push agai
           ran the @zukhruf/nx migrations after 0.8.346 up to 0.8.348 in .
 ```
 
-A file that a migration writes must have no changes that are not committed, as for the files of the move. When a migration throws, the push stops with the output of nx, and nothing is committed: nothing goes out until a release fixes the migration.
+A file that a migration writes must have no changes that are not committed, as for the files of the move. When a migration throws, the push stops with the output of nx, and nothing is committed: nothing goes out until a release fixes the migration. Any other failure of `nx migrate` stops the push too, except a package of the scopes that is still reaching npm, which skips the step (below).
 
 ```text
 bump      nx migrate of @zukhruf/nx failed in .:
@@ -694,6 +698,12 @@ Apart from a migration or a pre-commit hook that fails, the step never stops a p
 
   ```text
   bump      skipped: @zukhruf 0.8.493 is still reaching npm: npm error 404 Not Found - GET https://registry.npmjs.org/@zukhruf/sqlite-open/-/sqlite-open-0.8.493.tgz - Not found; the next push takes it
+  ```
+
+- When `nx migrate` asks for a package of the scopes that npm does not serve yet, a version or a tarball (#9164). The packages of one release do not reach npm at the same moment, and Nx fetches each package of the `packageGroup` of `@zukhruf/nx` that the repo installs. For a package outside the scopes, the push stops with the output of nx:
+
+  ```text
+  bump      skipped: @zukhruf 0.8.739 is still reaching npm: npm error notarget No matching version found for @zukhruf/git-hooks@0.8.739; the next push takes it
   ```
 
 - When a new release asks for a peer at a range that npm has no version for, so the pin the repo holds cannot move (#7710). The message names each pin to move by hand:
@@ -982,7 +992,7 @@ When several packages lack a test, the step writes one sentence for each. A pack
 
 ## Name the items of the consumers of an API change
 
-`ConsumerItems` stops a commit that changes the public API of a published package unless its message names, in a `Consumers` trailer, the agent-backlog item that the author filed in each repo that uses the package, so each consumer gets the migration as work ([ADR 0013](./docs/adr/0013-a-commit-that-changes-a-public-api-names-the-items-of-its-consumers.md)). The public API of a package is its API Extractor report: `etc/<name>[.<subpath>].api.md` in the folder of its project, one for each entry point, as the `api-report` target of `@zukhruf/nx` writes it. A commit that adds, changes or deletes a report of a project in the repo's release group changes the API.
+`ConsumerItems` stops a commit that changes the public API of a published package unless its message names, in a `Consumers` trailer, the agent-backlog item that the author filed in each repo that uses the package, so each consumer gets the migration as work ([ADR 0013](./docs/adr/0013-a-commit-that-changes-a-public-api-names-the-items-of-its-consumers.md)). The public API of a package is its API Extractor report: `etc/<name>[.<subpath>].api.md` in the folder of its project, one for each entry point, as the `api-report` target of `@zukhruf/nx` writes it. A commit that adds, changes or deletes a report of a project in the repo's release group changes the API. A merge does so only when the report differs from that of every parent, as each merged commit carries its own trailer.
 
 ```text
 consumers this commit changes the public API of @zukhruf/fs (packages/fs/etc/fs.api.md). File an item in each repo that uses it and name them in a trailer: Consumers: meddit#8123, elt#8124
@@ -1120,6 +1130,7 @@ interface StagedCommit {
   readonly installRoot: string;
   tree(): Promise<Tree>;
   changes(): Promise<readonly DiffEntry[]>;
+  ownPaths(): Promise<readonly string[]>; // differ from every parent
   touches(globs: readonly string[]): Promise<boolean>;
   gitCommonDirectory(): Promise<string>; // a real path, the same in each worktree
   snapshot(options?: { readonly packages?: false }): Promise<Snapshot>;

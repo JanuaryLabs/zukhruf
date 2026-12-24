@@ -51,10 +51,9 @@ export type FileAssertion =
 // so on Windows the drive of the path ends the path: a defect of promptfoo.
 export class AssertionModule<Name extends string> {
   // promptfoo reads a function by the name in its reference, so the names are
-  // keys, and assert holds the type of each name. A scorer reports under its
-  // metric, else its name; a breakdown labels its groups with its name.
+  // keys.
   readonly functions: Readonly<
-    Record<string, (output: unknown, context: VarsContext) => GradingResult>
+    Record<Name, (output: unknown, context: VarsContext) => GradingResult>
   >;
   readonly #path: string;
   readonly #assertions: Readonly<Record<Name, ModuleAssertion>>;
@@ -65,14 +64,7 @@ export class AssertionModule<Name extends string> {
   ) {
     this.#path = fileURLToPath(url);
     this.#assertions = assertions;
-    this.functions = Object.fromEntries(
-      Object.entries<ModuleAssertion>(assertions).map(([name, assertion]) => [
-        name,
-        assertion instanceof ScorerAssertion
-          ? assertion.grade(assertion.metric ?? name)
-          : assertion.grade(name),
-      ]),
-    );
+    this.functions = gradeByName(assertions);
   }
 
   // One assertion for each name.
@@ -90,4 +82,23 @@ export class AssertionModule<Name extends string> {
         : { type: 'javascript', weight: 0, value };
     });
   }
+}
+
+// The grade of each name. A scorer reports under its metric, else its name; a
+// breakdown labels its groups with its name. Object.fromEntries types its keys
+// as string, so the overload holds the names.
+function gradeByName<Name extends string>(
+  assertions: Readonly<Record<Name, ModuleAssertion>>,
+): AssertionModule<Name>['functions'];
+function gradeByName(
+  assertions: Readonly<Record<string, ModuleAssertion>>,
+): AssertionModule<string>['functions'] {
+  return Object.fromEntries(
+    Object.entries(assertions).map(([name, assertion]) => [
+      name,
+      assertion instanceof ScorerAssertion
+        ? assertion.grade(assertion.metric ?? name)
+        : assertion.grade(name),
+    ]),
+  );
 }

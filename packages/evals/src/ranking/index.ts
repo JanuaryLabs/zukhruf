@@ -38,7 +38,7 @@ export { JsonQrels } from './json-qrels.ts';
 export { JsonVerdicts } from './json-verdicts.ts';
 export { JsonQrelsLayout } from './json-qrels-layout.ts';
 export type { Layout } from './layout.ts';
-export type { Measure, MeasureName } from './measure.ts';
+export type { Measure, MeasureName, NoOptions } from './measure.ts';
 export { NormalizedDcg, type NormalizedDcgOptions } from './normalized-dcg.ts';
 export { parseMeasure } from './parse-measure.ts';
 export { type Pair, Pool } from './pool.ts';

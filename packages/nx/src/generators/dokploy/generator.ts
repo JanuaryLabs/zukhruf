@@ -9,6 +9,7 @@ import {
 import { addLines } from '../add-lines.ts';
 import { appDirectory, projectNameOf } from '../app-directory.ts';
 import { pluginName } from '../init/nx-json.ts';
+import { builtProjects } from '../node-app/image/image.ts';
 import { portOf } from '../node-app/node-app.ts';
 import { workspaceScope } from '../workspace-scope.ts';
 import {
@@ -126,12 +127,6 @@ function hostOf(options: DokployOptions): DnsHost | SslipHost {
     );
   }
   return { kind: 'dns', host, zone, record: host.slice(0, -zone.length - 1) };
-}
-
-/** The projects that the image builds: the `--projects` list of the Dockerfile that node-app and pair write. */
-function builtProjects(dockerfile: string, projectName: string): string[] {
-  const list = /--projects (\S+)/.exec(dockerfile)?.[1];
-  return list === undefined ? [projectName] : list.split(',');
 }
 
 function databaseOf(tree: Tree, root: string, name: string): Database {

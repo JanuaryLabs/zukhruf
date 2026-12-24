@@ -149,7 +149,7 @@ The package `@<scope>/<app>-client` in `<app>/.sdk-it`, which `sdk-it generate` 
 _Avoid_: SDK (the CLI is sdk-it), API client package
 
 **Server build**:
-How the image of a backend gets the server's code: the `build` target of the backend, its default in `nx.json`, the root packages it needs, what the backend's manifest declares for a workspace package, and the Dockerfile. The one server build of today is the esbuild bundle. `pair` and `prisma` read which one a backend has from the executor of its `build` target, and stop on an executor that no server build has.
+How the image of a backend gets the server's code: the `build` target of the backend, its default in `nx.json`, the root packages it needs, what the backend's manifest declares for a workspace package, and the Dockerfile. There are two, by the `--bundler` of `node-app`: `esbuild`, one bundle of the server and the workspace packages it imports, and `none`, the TypeScript source beside the built workspace packages. `pair`, `prisma` and a second run of `node-app` read which one a backend has from the executor of its `build` target, and stop on an executor that no server build has. `node-app` with the other `--bundler` switches it.
 _Avoid_: Bundler (a server build need not bundle), build target (that is one part of it), deploy mode
 
 **Build sha**:
@@ -157,7 +157,7 @@ The commit that an image is built from: the `BUILD_SHA` build arg of the Dockerf
 _Avoid_: Version, revision, git hash
 
 **Residue**:
-A root package that a generator of Nx adds and no project loads, for example `@swc/core` or `eslint-plugin-react`. An app generator deletes a residue package only when its own run added it.
+A root package that a generator of Nx adds and no project loads, for example `@swc/helpers` or `@vitest/ui`. An app generator deletes a residue package only when its own run added it.
 _Avoid_: Junk, leftovers, extra dependency
 
 **Infra project**:
@@ -177,7 +177,7 @@ The `dokploy_registry` that logs the Dokploy server in to GHCR, so a compose dep
 _Avoid_: Image registry (GHCR is the registry), docker login
 
 **Db package**:
-The package that the `prisma` generator writes, `@<scope>/<name>`: the Prisma schema, the migrations, `createPrisma` and the test helper. Its generated client in `src/prisma` is not committed; the `generate` target writes it. A backend bundles it.
+The package that the `prisma` generator writes, `@<scope>/<name>`: the Prisma schema, the migrations, `createPrisma` and the test helper. Its generated client in `src/prisma` is not committed; the `generate` target writes it. A bundled backend inlines it; a backend of `--bundler=none` declares it, and its image holds the `dist` of the package.
 _Avoid_: Prisma project, persistence layer, ORM package
 
 **Prisma migration**:

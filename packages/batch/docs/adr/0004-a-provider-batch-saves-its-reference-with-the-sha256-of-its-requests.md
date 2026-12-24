@@ -1,5 +1,7 @@
 # A provider batch saves its reference with the sha256 of its requests
 
+Superseded in part on 2026-12-24 (#10038) for when the file is written and what a rerun may delete. The start is saved before the provider is asked, not only before the first wait, and its batch is added once the provider answered; a rerun over a start with no batch throws `UnknownStartError`; `BatchMismatchError` no longer advises to delete the file ([ADR 0013](./0013-a-start-is-saved-before-its-provider-is-asked-and-an-unknown-start-is-never-sent-again.md)). The sha256, attaching and the delete after the last result stand.
+
 Superseded in part on 2026-12-17 (#9062) by [ADR 0012](./0012-a-stalled-batch-fails-over-to-the-next-route-and-races-the-stalled-one.md): the file records every attempt of a send, `{ attempts: [{ route, batch, ids, sha256, stalledAt? }] }`, each with the sha256 of the requests it holds as its route filled them; a rerun attaches to every attempt, and a route the sending does not have is a `BatchMismatchError`. Attaching, the mismatch error and the delete after the last result stand.
 
 Status: accepted by Ezz on 2026-12-09 (#7713).

@@ -19,6 +19,7 @@ import { workspaceScope } from '../../generators/workspace-scope.ts';
 import {
   type ProjectManifest,
   envValue,
+  nodeAppRoots,
   projectRootsWith,
   sourceFiles,
   updateJsonIfChanged,
@@ -148,7 +149,7 @@ function localDatabase(
 function backendsOf(tree: Tree, packageName: string): string[] {
   const escaped = packageName.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
   const imports = new RegExp(`['"]${escaped}(?:/[^'"]*)?['"]`);
-  return projectRootsWith(tree, 'sdk-it.config.ts').filter((root) =>
+  return nodeAppRoots(tree).filter((root) =>
     sourceFiles(tree, joinPathFragments(root, 'src')).some((path) =>
       imports.test(tree.read(path, 'utf-8') ?? ''),
     ),

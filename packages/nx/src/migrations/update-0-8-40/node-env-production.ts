@@ -12,6 +12,7 @@ import { addProductionNodeEnvDefaults } from '../../generators/init/nx-json.ts';
 import {
   type ProjectManifest,
   hasPlugin,
+  nodeAppRoots,
   projectRootsWith,
   sourceFiles,
   updateJsonIfChanged,
@@ -34,7 +35,7 @@ export default async function nodeEnvProduction(
   tree: Tree,
 ): Promise<{ nextSteps: string[] }> {
   const nextSteps: string[] = [];
-  const backends = projectRootsWith(tree, 'sdk-it.config.ts');
+  const backends = nodeAppRoots(tree);
   const dbPackages = projectRootsWith(tree, 'prisma.config.ts');
   // A react-app has an index.html beside its vite.config.ts; a ui-package, a
   // Vite library, has none and gets no dev server.

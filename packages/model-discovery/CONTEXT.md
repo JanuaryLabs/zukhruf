@@ -73,7 +73,7 @@ One set of files that one or more stored findings name, with every name and ever
 _Avoid_: Entry, item
 
 **Name**:
-One stored finding's name for a model: its source, its id and its claim. A model has one name for each source that keeps it.
+One stored finding's name for a model: its source, its id and its claim. A model has one name for each distinct pair of source and id, so one source can give it several names.
 _Avoid_: Alias, label
 
 **File identity**:

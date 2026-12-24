@@ -27,14 +27,25 @@ export interface TypeOrValueSpecifier {
   path?: string;
 }
 
-// node:test's test/it/describe/suite return a Promise the runner owns.
+// node:test's calls return a Promise the runner owns. typescript-eslint
+// matches a member call such as `test.todo()` by the member's own name.
 const NODE_TEST_CALLS: TypeOrValueSpecifier = {
   from: 'package',
   package: 'node:test',
-  name: ['test', 'it', 'describe', 'suite'],
+  name: ['test', 'it', 'describe', 'suite', 'todo', 'skip', 'only'],
 };
 
-/** Options for `@typescript-eslint/no-floating-promises`: node:test's calls are safe. */
+// `test.each()` and `suite.each()` return the Promises of the node:test calls
+// they make.
+const PARAMETERIZED_TEST_CALLS: TypeOrValueSpecifier = {
+  from: 'package',
+  package: '@zukhruf/parameterized-test',
+  name: 'each',
+};
+
+/** Options for `@typescript-eslint/no-floating-promises`: the calls of node:test and `@zukhruf/parameterized-test` are safe. */
 export function noFloatingPromises() {
-  return { allowForKnownSafeCalls: [NODE_TEST_CALLS] };
+  return {
+    allowForKnownSafeCalls: [NODE_TEST_CALLS, PARAMETERIZED_TEST_CALLS],
+  };
 }

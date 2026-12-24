@@ -10,7 +10,7 @@ import { loggingTs } from '../../generators/node-app/source/logging.ts';
 import { uiRouteTs } from '../../generators/pair/files.ts';
 import { zukhrufVersion } from '../../generators/versions.ts';
 import {
-  projectRootsWith,
+  nodeAppRoots,
   sourceFiles,
   updateJsonIfChanged,
 } from '../workspace.ts';
@@ -125,21 +125,19 @@ const serverEdits: Edits = [
 
 /**
  * #6701: node-app's logging.ts imports @zukhruf/evlog, whose serverPreset()
- * sets the level from the status and redacts, and whose requestLogging()
- * stamps the request id and the route, in place of the copy it wrote. In each
- * backend that node-app wrote (a project with sdk-it.config.ts), logging.ts,
- * app.ts, env.ts, server.ts and the ui.route.ts of pair get what the
- * generators write now, the package.json gets @zukhruf/evlog, and .env.example
- * and .env get DEPLOYMENT_ENVIRONMENT, which env.ts now requires. A file that
- * lost the shape a generator wrote, or another module that imports an export
- * that logging.ts loses, leaves the whole backend as it is, each file a next
- * step
- * (ADR 0017 decision 5).
+ * sets the level from the status and redacts, and whose requestLogging() stamps
+ * the request id and the route, in place of the copy it wrote. In each backend
+ * that node-app wrote, logging.ts, app.ts, env.ts, server.ts and the
+ * ui.route.ts of pair get what the generators write now, the package.json gets
+ * @zukhruf/evlog, and .env.example and .env get DEPLOYMENT_ENVIRONMENT, which
+ * env.ts now requires. A file that lost the shape a generator wrote, or another
+ * module that imports an export that logging.ts loses, leaves the whole backend
+ * as it is, each file a next step (ADR 0017 decision 5).
  */
 export default async function moveBackendsToZukhrufEvlog(
   tree: Tree,
 ): Promise<{ nextSteps: string[] }> {
-  const nextSteps = projectRootsWith(tree, 'sdk-it.config.ts').flatMap((root) =>
+  const nextSteps = nodeAppRoots(tree).flatMap((root) =>
     moveBackend(tree, root),
   );
   await formatFiles(tree);

@@ -272,6 +272,41 @@ await preCommit([new Sync({ before: ['@probe/a:missing-target'], stage: ['mirror
   );
 });
 
+test('a before target that fails in a commit that an AI agent makes, where nx prints no task output by default, stops the commit with the reason the target gave', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  // nx reads CLAUDECODE to find that an agent runs it.
+  const repo = await workspace(
+    folder.path,
+    `import { Sync, preCommit } from '@zukhruf/git-hooks';
+process.env.CLAUDECODE = '1';
+await preCommit([new Sync({ before: ['@probe/a:broken'] })]);
+`,
+  );
+  await repo.write(
+    'packages/a/broken.mjs',
+    `console.error('the client build failed');
+process.exit(3);
+`,
+  );
+  await repo.write(
+    'packages/a/package.json',
+    `${JSON.stringify({ name: '@probe/a', version: '0.0.0', type: 'module', nx: { targets: { broken: { command: 'node packages/a/broken.mjs' } } } })}\n`,
+  );
+  await repo.git('add', 'packages/a/broken.mjs', 'packages/a/package.json');
+
+  // Act
+  const result = await repo.commit('add a target that fails');
+
+  // Assert
+  assert.notEqual(result.code, 0, 'the before target failed');
+  assert.match(
+    result.stderr,
+    /the client build failed/,
+    'The hook must show the reason the target gave',
+  );
+});
+
 test('an nx sync that fails stops the commit with the reason nx gave, and nothing is committed', async () => {
   // Arrange
   await using folder = await new TemporaryFiles().directory('git-hooks-');

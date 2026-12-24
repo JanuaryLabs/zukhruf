@@ -5,7 +5,6 @@ export type Change = 'modified' | 'deleted' | 'new';
 /** Why a stage is stale. */
 export type Reason =
   | { readonly kind: 'never-run' }
-  | { readonly kind: 'lock-format'; readonly found: number }
   | { readonly kind: 'definition' }
   | {
       readonly kind: 'module';
@@ -41,17 +40,6 @@ export type Reason =
       readonly before: string;
       readonly after: string;
       readonly version: string;
-    }
-  /**
-   * A package that a lock of format 1 recorded at another version than the
-   * one installed now: `before` is that version, `after` the version now.
-   */
-  | {
-      readonly kind: 'package';
-      readonly name: string;
-      readonly change: 'migrated';
-      readonly before: string;
-      readonly after: string;
     }
   | {
       readonly kind: 'untracked-code';

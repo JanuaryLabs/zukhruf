@@ -25,6 +25,7 @@ const stages: Stage[] = [
   {
     name: 'run:bm25',
     trigger: 'automatic',
+    removalPolicy: 'delete',
     inputs: [{ glob: 'corpus/*.jsonl' }],
     outputs: ['runs/bm25.txt'],
     definition: { depth: 100 },
@@ -34,6 +35,7 @@ const stages: Stage[] = [
   {
     name: 'judge',
     trigger: 'manual',
+    removalPolicy: 'retain', // the grades cost money
     inputs: ['runs/bm25.txt'],
     outputs: ['judgments'],
     definition: { pool: 20, model: 'claude-haiku-5-5', prompt: 'umbrela' },
@@ -43,6 +45,7 @@ const stages: Stage[] = [
   {
     name: 'score',
     trigger: 'automatic',
+    removalPolicy: 'delete',
     inputs: [
       'runs/bm25.txt',
       { glob: 'judgments/*.json', exclude: ['judgments/*.batch.json'] },
@@ -70,15 +73,16 @@ The first call runs `run:bm25`, then `score`. It does not run `judge`: a manual 
 
 A stage is data with one function. Each field says one thing that the stage uses or makes:
 
-| Field        | What it is                                                                                                                                                                                     |
-| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `name`       | Unique in the pipeline. A target names a stage by it.                                                                                                                                          |
-| `trigger`    | `'automatic'`: runs when it is stale and selected. `'manual'`: runs only when it is a target ([ADR 0004](./docs/adr/0004-every-cycle-is-refused-and-a-manual-stage-runs-only-as-a-target.md)). |
-| `inputs`     | Paths and globs under the root. A path to a folder holds every file under it. A glob with no match is a valid, empty input.                                                                    |
-| `outputs`    | Paths of files and folders under the root that the stage writes. Each must exist after the run.                                                                                                |
-| `definition` | A JSON value of the settings that change the result beyond the files, such as a model name or a depth. It is hashed as canonical JSON (RFC 8785, with the npm package `canonicalize`).         |
-| `code`       | The entry modules of the code that the stage runs, at least one. The package fingerprints their static import closure.                                                                         |
-| `run`        | The work. It gets the input files that the package fingerprinted, a signal, and the stage's identity.                                                                                          |
+| Field           | What it is                                                                                                                                                                                                                                                                                                                                                      |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`          | Unique in the pipeline. A target names a stage by it.                                                                                                                                                                                                                                                                                                           |
+| `trigger`       | `'automatic'`: runs when it is stale and selected. `'manual'`: runs only when it is a target ([ADR 0004](./docs/adr/0004-every-cycle-is-refused-and-a-manual-stage-runs-only-as-a-target.md)).                                                                                                                                                                  |
+| `removalPolicy` | What a prune does with the outputs when no stage declares them any more: `'delete'` when they are free to make again, `'retain'` when they are not ([ADR 0013](./docs/adr/0013-a-prune-deletes-the-outputs-of-undeclared-stages-only-when-the-host-asks.md)). It is required, so a forgotten line cannot delete paid work. A change of it makes no stage stale. |
+| `inputs`        | Paths and globs under the root. A path to a folder holds every file under it. A glob with no match is a valid, empty input.                                                                                                                                                                                                                                     |
+| `outputs`       | Paths of files and folders under the root that the stage writes. Each must exist after the run.                                                                                                                                                                                                                                                                 |
+| `definition`    | A JSON value of the settings that change the result beyond the files, such as a model name or a depth. It is hashed as canonical JSON (RFC 8785, with the npm package `canonicalize`).                                                                                                                                                                          |
+| `code`          | The entry modules of the code that the stage runs, at least one. The package fingerprints their static import closure.                                                                                                                                                                                                                                          |
+| `run`           | The work. It gets the input files that the package fingerprinted, a signal, and the stage's identity.                                                                                                                                                                                                                                                           |
 
 - **A file that a stage reads with `fs` is an input.** Declare it, or a change of it changes nothing. Code is the modules of `code` and what they import.
 - **Settings that the code reads from elsewhere go in the definition.** A collection that a stage loads through its declaration, and not as a file, is in neither its inputs nor its code. Put its snapshot id in the definition.
@@ -93,7 +97,7 @@ The order comes from the files only ([ADR 0003](./docs/adr/0003-the-order-of-the
 - A glob input overlaps an output when the output is inside the glob's literal base (the leading folders with no pattern character), or is a folder that holds that base. Each path that the glob matches is inside its base, so the order needs no `path.matchesGlob`; an output that the glob or its `exclude` would skip still orders its reader, which errs on the safe side.
 - Stages with no file between them keep the order of the list.
 
-The constructor refuses a list that cannot be ordered, with every problem at once: a name used twice, two stages that write one path, an output inside another output, a path that is absolute, goes outside the root through `..` or is the root itself (the lock's path too), a stage that reads its own output, and a cycle. Every cycle is refused, also one through a manual stage. DVC, doit, go-task, Gradle, Bazel, Nx, Turborepo and wireit refuse one; Make drops the edge with a warning ([ADR 0004](./docs/adr/0004-every-cycle-is-refused-and-a-manual-stage-runs-only-as-a-target.md)).
+The constructor refuses a list that cannot be ordered, with every problem at once: a name used twice, a removal policy that is not `delete` or `retain` (a stage from code that was built without types), two stages that write one path, an output inside another output, a path that is absolute, goes outside the root through `..` or is the root itself (the lock's path too), a stage that reads its own output, and a cycle. Every cycle is refused, also one through a manual stage. DVC, doit, go-task, Gradle, Bazel, Nx, Turborepo and wireit refuse one; Make drops the edge with a warning ([ADR 0004](./docs/adr/0004-every-cycle-is-refused-and-a-manual-stage-runs-only-as-a-target.md)).
 
 ## Select what to run
 
@@ -119,23 +123,34 @@ A target that names no stage is an `UnknownTargetError`, which names the known s
 
 A stage is up to date when its lock entry matches what it uses now. The package compares in DVC's order, and reports every reason, not only the first ([ADR 0005](./docs/adr/0005-a-stage-is-stale-when-a-content-fingerprint-of-what-it-used-changed.md)):
 
-| Reason           | When                                                                                                                                                                                                                                                                                      |
-| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `never-run`      | The lock has no entry for the stage.                                                                                                                                                                                                                                                      |
-| `lock-format`    | The lock was written in a format version that the package does not read. A lock of format 1 is read and migrated (see "Commit the lock file").                                                                                                                                            |
-| `definition`     | The canonical JSON of the definition has another sha256.                                                                                                                                                                                                                                  |
-| `module`         | A module of the code closure that is not under `node_modules` is new, modified or deleted.                                                                                                                                                                                                |
-| `package`        | A package that the closure reaches, or a package that it depends on in the installed tree, is `new`, `deleted`, or `modified` (other installed bytes, with both hashes and the version now), or `migrated`: a lock of format 1 recorded it at another version than the one installed now. |
-| `untracked-code` | The closure cannot be known: an `import()` of an expression, a specifier that does not resolve, a URL that is not a file, a module that Node runs as CommonJS, or a call that requires. The stage is stale at every call.                                                                 |
-| `input`          | An input file is new, modified or deleted.                                                                                                                                                                                                                                                |
-| `output`         | An output file is modified or deleted.                                                                                                                                                                                                                                                    |
-| `upstream`       | A stage upstream will run. The run checks this stage again after it.                                                                                                                                                                                                                      |
+| Reason           | When                                                                                                                                                                                                                      |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `never-run`      | The lock has no entry for the stage.                                                                                                                                                                                      |
+| `definition`     | The canonical JSON of the definition has another sha256.                                                                                                                                                                  |
+| `module`         | A module of the code closure that is not under `node_modules` is new, modified or deleted.                                                                                                                                |
+| `package`        | A package that the closure reaches, or a package that it depends on in the installed tree, is `new`, `deleted` or `modified` (other installed bytes, with both hashes and the version now).                               |
+| `untracked-code` | The closure cannot be known: an `import()` of an expression, a specifier that does not resolve, a URL that is not a file, a module that Node runs as CommonJS, or a call that requires. The stage is stale at every call. |
+| `input`          | An input file is new, modified or deleted.                                                                                                                                                                                |
+| `output`         | An output file is modified or deleted.                                                                                                                                                                                    |
+| `upstream`       | A stage upstream will run. The run checks this stage again after it.                                                                                                                                                      |
 
 The input fingerprints are taken before the stage runs, and the output fingerprints after it. An input edited during a run is thus stale at the next call.
 
 ## Run the stages
 
-`run` takes the pipeline's file lock, then runs the plan one stage at a time, and gives an object-mode `Readable` of events:
+`run` takes the pipeline's file lock, then runs the plan one stage at a time, and gives an `EventStream<RunEvent>`: an object-mode `Readable` of Node whose `for await` types each event, so `event.type` narrows it. It goes wherever a `Readable` goes, and has Node's stream operators, such as `take()` and `find()`. In the callback of an operator an event is `any`, because the `Readable` of `@types/node` has no type parameter.
+
+The stream reads one event ahead, so a stage runs while the host handles its `start`. How a host stops decides which stages start (eight stages, stopped at the first `done`, Node 26.15.0):
+
+| The host stops with                                    | Stages that started |
+| ------------------------------------------------------ | ------------------- |
+| `break` in the `for await`                             | The first.          |
+| `take(2)`: the `start` and the `done`                  | The first.          |
+| `find()` of a `done`                                   | The first two.      |
+| `filter()` of every `done`, then `take(1)`             | The first three.    |
+| `filter()` of the first stage's `done`, then `take(1)` | All eight.          |
+
+Only `break` and `take()` on the stream itself stop a run at once. An operator that buffers, such as `filter()`, `map()` or `find()`, reads more events before the host gets one, and can let every remaining stage start. A host that stops at an event uses `for await` with `break`, which is exact also after an `await` in the loop.
 
 | Event    | Meaning                                                                                          |
 | -------- | ------------------------------------------------------------------------------------------------ |
@@ -149,10 +164,40 @@ The input fingerprints are taken before the stage runs, and the output fingerpri
 - A stage that throws, or that does not write a declared output, ends the stream with `StageFailedError`. The lock keeps the stages before it. The failed stage keeps its old entry, and no stage after it runs.
 - The `signal` stops the run before the next stage, and the running stage gets it. An abort ends the stream with the signal's reason, between two stages and during one, as Node's functions that take a signal end; the aborted stage writes no lock entry. A stage that throws while the signal is not aborted fails as `StageFailedError`, with its error as the `cause`.
 - A manual stage that is not a target gives no event: it never runs, and `plan` shows it as `hold`.
-- The lock is written after each stage that ran. A run in which every stage is skipped or cut off does not write it, unless the lock was of format 1: the run writes it in format 2 before any stage.
+- The lock is written after each stage that ran. A run in which every stage is skipped or cut off does not write it, unless the removal policy of a stage changed: the run records the policies before any stage.
 - The file lock `<lock>.lock` is a SQLite file that stays beside the lock. The host keeps it out of git.
-- The package never deletes an output, before or after a run ([ADR 0008](./docs/adr/0008-the-package-never-deletes-an-output.md)).
+- A run never deletes an output, before or after a stage ([ADR 0008](./docs/adr/0008-the-package-never-deletes-an-output.md)). Only a prune does (see "Delete the outputs that no stage declares any more").
 - A stage gets its `identity`. A stage with tracked code gets `{ kind: 'tracked', fingerprint }`: the sha256 of the canonical JSON of the definition, modules, packages and inputs that its lock entry records after the run, without the outputs. A stage that keeps partial progress, such as a journal of the queries it answered, keys it by this fingerprint, so a stage that failed reads its progress when it runs again, and a changed stage never reads the progress of an earlier one. A stage with untracked code gets `{ kind: 'untracked' }` and keeps no partial progress, as DVC keeps no run-cache for an `always_changed` stage ([ADR 0012](./docs/adr/0012-a-stage-gets-its-own-fingerprint-to-key-its-partial-progress.md)).
+
+## Delete the outputs that no stage declares any more
+
+When the host removes a stage from its list, or a stage lists fewer outputs, the old files stay on the disk, and a glob input reads them beside the current ones. A run deletes nothing. The host calls `prune` when it wants them gone, as `npm prune` and Ninja's `cleandead` do ([ADR 0013](./docs/adr/0013-a-prune-deletes-the-outputs-of-undeclared-stages-only-when-the-host-asks.md)):
+
+```ts
+console.log(String(await pipeline.planPrune())); // lists, and writes nothing
+for await (const event of pipeline.prune()) console.log(event);
+```
+
+A prune looks at each file that the lock records and that its stage no longer declares:
+
+| The stage's policy | The file                                                       | What happens                       |
+| ------------------ | -------------------------------------------------------------- | ---------------------------------- |
+| `delete`           | Has the bytes that the lock records.                           | It is deleted.                     |
+| `delete`           | Is outside the root through a symbolic link.                   | It stays: `outside`.               |
+| `delete`           | Is an output, an input path or a module of a stage that stays. | It stays: `used`, `by` that stage. |
+| `delete`           | Has other bytes: an edit, or a run that failed after it wrote. | It stays: `modified`.              |
+| `retain`           | Any.                                                           | It stays, and so does the entry.   |
+
+- **Paths are compared as the disk resolves them.** A file is `used` whatever name reaches it, such as a folder that you renamed with a link from the old name. A prune deletes nothing outside the real path of the root. Of a file that is itself a link inside the root, it deletes the link. A recorded link that leads to nothing stays as `modified`, unless this prune deleted its target.
+- **A file that changes during the prune stays.** The prune first renames a file to `.prune-<uuid>` in its own folder, and deletes it only when it is still the file whose bytes it has just read. Otherwise the file gets its name back. A prune that is killed between the two leaves the renamed file, which you delete by hand.
+- **The entry goes with the files.** The entry of an undeclared stage leaves the lock when each of its files is deleted, absent, or an output in another entry (a `forget` event). A stage whose entry went runs again when it is declared again. One whose entry stays is up to date when nothing it uses changed.
+- **A target limits the prune.** `prune({ targets: ['score'] })` leaves each other stage as it is. A target with nothing to prune is an `UnknownTargetError` with the prunable stages.
+- **You delete a retained output by hand.** Then name its stage in `targets`, and the prune drops the entry. While the file is there, the entry goes only when another `retain` stage records the file: a `delete` stage that wrote the same file never frees it. A prune with no targets never does, because on a fresh clone the files can be absent.
+- **A glob is no use of a file,** for a declared stage: a glob that reads old outputs is the defect that a prune removes. The files that an undeclared stage read stay as long as its entry does, also those that a glob matched.
+- **A prune that stops is completed by the next one.** The files go before the records, and the lock is written after each stage. The `signal` ends the stream with its reason before the next file.
+- **A prune reads no event ahead.** A host that leaves the `for await` at a file has lost no file after it. An operator that buffers reads ahead, and so deletes ahead: `filter()` can delete every remaining file.
+- **Give each lock one list of stages and its own output folder.** A prune takes the stages of another list on the same lock as undeclared. It does not see the stages of another lock over the same folder.
+- **A file in no lock entry is invisible to a prune,** such as one that a stage writes and does not declare.
 
 ## Commit the lock file
 
@@ -160,24 +205,40 @@ The lock file is the record of what made each output: for each stage, the hash o
 
 ```json
 {
-  "version": 2,
+  "version": 3,
   "stages": {
     "run:bm25": {
+      "removalPolicy": "delete",
       "definition": "sha256:…",
       "modules": { "systems/bm25.ts": "sha256:…" },
       "packages": { "better-sqlite3": "sha256:…" },
       "inputs": { "corpus/docs.jsonl": "sha256:…" },
-      "outputs": { "runs/bm25.txt": "sha256:…" }
+      "outputs": { "runs/bm25.txt": "sha256:…" },
+      "formerOutputs": {}
     }
   }
 }
 ```
 
-- The stage names and the keys of `modules`, `packages`, `inputs` and `outputs` are sorted, and each entry has its fields in the order above, as JSON indented by two spaces with a newline at the end. A run that changed nothing writes the same bytes, so git shows no diff.
+- The stage names and the keys of `modules`, `packages`, `inputs`, `outputs` and `formerOutputs` are sorted, and each entry has its fields in the order above, as JSON indented by two spaces with a newline at the end. A run that changed nothing writes the same bytes, so git shows no diff.
 - `modules`, `packages`, `inputs` and `outputs` are four snapshots of `@zukhruf/snapshot-differential`. Their keys are plain paths and package names, as in `dvc.lock`, so a git diff of the lock reads plainly; at the boundary each becomes the differential's key, the JSON array of the primary key values ([ADR 0009](./docs/adr/0009-the-lock-compares-its-snapshots-with-zukhruf-snapshot-differential.md)).
-- A stage that the list no longer declares has no entry after the next write, as DVC rewrites `dvc.lock` from the stages it knows.
+- `removalPolicy` and `formerOutputs` are for a prune, and make no stage stale. `formerOutputs` holds each file that an earlier run of the stage wrote, that its last run no longer lists, and that was still on the disk.
+- A stage that the list no longer declares keeps its entry until a prune drops it. DVC does the same: `dump_stages` updates the stages it is given and drops none ([`dvc/dvcfile.py` lines 427-453](https://github.com/iterative/dvc/blob/3.67.1/dvc/dvcfile.py#L427-L453), DVC 3.67.1), and `dvc remove` drops one.
 - The lock's path is an input of the `Pipeline`, under its root. Its file lock is `<lock>.lock` beside it.
-- A lock of format 1 recorded each package by its version. The package reads it and migrates each entry against the packages installed now: a package installed at the recorded version counts as unchanged, and takes the hash of its installed bytes; a package at another version is a `package` reason with the change `migrated`, which names both versions. So a lock of format 1 makes no stage stale by its format alone. A run writes the lock in format 2, with every entry it holds, also of a stage it did not select ([ADR 0011](./docs/adr/0011-a-package-is-fingerprinted-by-its-installed-bytes.md)). A package that the migration found at another version keeps its old version in place of the hash, such as `"pkg": "0.9.0"`, until its stage runs: a value with no `sha256:` prefix is a version of format 1, so every later plan still says `migrated` with both versions. A stage whose code does not parse keeps its entry of format 1 as it is, and does not fail a run that does not select it.
+- The lock is format 3. A lock of any other format is a `LockFileError` in `plan`, `run`, `planPrune` and `prune`: no stage runs, and the lock stays as it is. The package migrates none, so a person converts a lock once, or deletes it, and every stage runs again, the paid ones too.
+
+**Convert a lock of format 2** (the message says `is of format 2, and this version of the package reads only format 3`). Edit it by hand:
+
+1. Add `"removalPolicy"` to each entry, with the policy that its stage declares.
+2. Add an empty `"formerOutputs": {}` to each entry.
+3. Set `"version"` to 3.
+4. Call `plan` before any `run`, and read which stages are stale.
+
+**Convert a lock of format 1** (the message says `is of format 1`). It records each package by its version, and format 3 needs the hash of the installed bytes, so an edit alone makes each stage that uses a package stale. Let 0.8.754, which reads format 1 and writes format 2, convert it first. When the entries record `@zukhruf/incremental` itself, as those of a host whose stages import it do, this saves no run, because the new version of the package makes those stages stale: edit the lock from format 1 to format 3 directly. Otherwise:
+
+1. Install `@zukhruf/incremental@0.8.754`, with the packages at the versions that the lock records.
+2. Run the pipeline once with its whole list of stages and a signal that is already aborted: `pipeline.run({ signal: AbortSignal.abort() })`. It writes the lock in format 2, runs no stage, and ends with an `AbortError`. That release drops the entry of a stage that is not in the list.
+3. Install the new version, and convert the lock from format 2 as above. A package that was not at its recorded version still has the version in place of a hash, and its stages run again.
 
 ## How the package knows the code of a stage
 
@@ -194,14 +255,14 @@ The package resolves with `oxc-resolver`, and reads the imports of a module with
 
 ## Errors
 
-| Error                  | When                                                                                                                                                                        |
-| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `InvalidPipelineError` | The constructor got a list that cannot be ordered: a name used twice, two writers of one path, nested outputs, a path outside the root, a cycle. `problems` lists each one. |
-| `UnknownTargetError`   | A target names no stage. `known` lists the stage names. A command line answers it as a usage error.                                                                         |
-| `StageFailedError`     | A stage threw, or did not write a declared output. `stage` names it. `cause` is the stage's own error, or a `MissingOutputError`.                                           |
-| `MissingOutputError`   | The `cause` of a `StageFailedError`: `path` is the declared output that is not there after the run.                                                                         |
-| `LockFileError`        | The lock file is not JSON, or not of this package's shape. A person reads it, or deletes it. `path` names it.                                                               |
-| `PipelineBusyError`    | Another run holds the pipeline's file lock. `lock` names the file.                                                                                                          |
+| Error                  | When                                                                                                                                                                                                                      |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `InvalidPipelineError` | The constructor got a list that cannot be ordered: a name used twice, a removal policy that is not one of the two, two writers of one path, nested outputs, a path outside the root, a cycle. `problems` lists each one.  |
+| `UnknownTargetError`   | A target names no stage, or in a prune no prunable one. `known` lists the names it can take. A command line answers it as a usage error.                                                                                  |
+| `StageFailedError`     | A stage threw, or did not write a declared output. `stage` names it. `cause` is the stage's own error, or a `MissingOutputError`.                                                                                         |
+| `MissingOutputError`   | The `cause` of a `StageFailedError`: `path` is the declared output that is not there after the run.                                                                                                                       |
+| `LockFileError`        | The lock file is not JSON, is of another format than 3, or is not of this package's shape, such as a recorded output outside the root. A person converts it (see "Commit the lock file"), or deletes it. `path` names it. |
+| `PipelineBusyError`    | Another run or prune holds the pipeline's file lock. `lock` names the file.                                                                                                                                               |
 
 ## What the package does not do
 
@@ -209,7 +270,7 @@ The package resolves with `oxc-resolver`, and reads the imports of a module with
 - **It runs no shell commands.** A stage is an in-process function, as a python-action of doit is. A host that needs a command closes a function over it.
 - **It does not watch files.** Each call plans from the disk and the lock.
 - **It does not compare modification times.** A checkout or a copy changes them. It compares sha256 fingerprints of the content.
-- **It never deletes an output** ([ADR 0008](./docs/adr/0008-the-package-never-deletes-an-output.md)).
+- **A run never deletes an output** ([ADR 0008](./docs/adr/0008-the-package-never-deletes-an-output.md)). Only `prune` does, and only the host calls it.
 - **It runs one stage at a time.** Parallel stages, as Make's `-j`, wait for a need.
 - **It takes no glob as an output.** Two output globs cannot be checked for overlap by their paths. Outputs are files and folders, as in DVC, Gradle, Bazel and MSBuild.
 - **It has no order by name.** No `dependsOn`: a stage that must run after another without a file between them is not a relation of this package ([ADR 0003](./docs/adr/0003-the-order-of-the-stages-comes-from-their-files-only.md)).
@@ -251,6 +312,8 @@ The stages of `@capricious/stages` (one per split of a collection since capricio
 | Manual stage      | Bazel's `tags = ["manual"]`, out of wildcard builds; DVC's frozen stage, whose outputs are read as they are                                               |
 | Early cutoff      | Mokhov, Mitchell and Peyton Jones, "Build Systems à la Carte" (2018); Bazel's action keys from input digests; DVC checks deps again after an upstream ran |
 | Plan              | `dvc status`; `make -n`; `task --dry`                                                                                                                     |
+| Removal policy    | AWS CDK `RemovalPolicy`; CloudFormation `DeletionPolicy`; Kubernetes reclaim policies                                                                     |
+| Prune             | `npm prune`; `tar_prune()` of targets; Ninja `-t cleandead`; `dvc remove --outs`                                                                          |
 | Run events        | `run()` of `node:test` gives a `TestsStream`                                                                                                              |
 | One run at a time | DVC's repository lock; wireit's lock file                                                                                                                 |
 
@@ -294,8 +357,12 @@ type StageIdentity =
   | { readonly kind: 'tracked'; readonly fingerprint: string }
   | { readonly kind: 'untracked' };
 
+/** What happens to a stage's outputs when they are no longer declared. */
+type RemovalPolicy = 'delete' | 'retain';
+
 type StageFields = {
   readonly name: string; // unique in the pipeline
+  readonly removalPolicy: RemovalPolicy;
   readonly inputs: readonly Input[];
   readonly outputs: readonly Output[];
   readonly definition: JsonValue;
@@ -315,7 +382,6 @@ type Change = 'modified' | 'deleted' | 'new';
 /** Why a stage is stale. */
 type Reason =
   | { readonly kind: 'never-run' }
-  | { readonly kind: 'lock-format'; readonly found: number }
   | { readonly kind: 'definition' }
   | {
       readonly kind: 'module';
@@ -345,15 +411,6 @@ type Reason =
       readonly before: string;
       readonly after: string;
       readonly version: string;
-    }
-  // A lock of format 1 recorded the package at the version `before`; `after`
-  // is the version installed now.
-  | {
-      readonly kind: 'package';
-      readonly name: string;
-      readonly change: 'migrated';
-      readonly before: string;
-      readonly after: string;
     }
   | {
       readonly kind: 'untracked-code';
@@ -447,6 +504,68 @@ type Selection = {
   readonly targets?: readonly [string, ...string[]];
 };
 
+/** Prunable stages by name. No targets: every prunable stage. */
+type PruneSelection = {
+  readonly targets?: readonly [string, ...string[]];
+};
+
+/** One recorded file that is on the disk and that its stage no longer declares. */
+type PruneFile =
+  | { readonly action: 'delete'; readonly path: RelativePath }
+  | {
+      readonly action: 'leave';
+      readonly path: RelativePath;
+      /** The lock has no record of its bytes: an edit, a run that failed after it wrote, or a link that leads to nothing. */
+      readonly why: 'modified';
+    }
+  | {
+      readonly action: 'leave';
+      readonly path: RelativePath;
+      /** A symbolic link puts it outside the root. */
+      readonly why: 'outside';
+    }
+  | {
+      readonly action: 'leave';
+      readonly path: RelativePath;
+      readonly why: 'used';
+      /** The first stage by name that uses the file. */
+      readonly by: string;
+    };
+
+/** One prunable stage. */
+type PruneStep = {
+  readonly stage: string;
+  /** Whether the stage's entry leaves the lock. That of a declared stage stays. */
+  readonly entry: 'forget' | 'keep';
+} & (
+  | { readonly policy: 'delete'; readonly files: readonly PruneFile[] }
+  | {
+      readonly policy: 'retain';
+      /** The files on the disk, which stay. */
+      readonly retained: readonly RelativePath[];
+    }
+);
+
+/** One item of the stream that a prune gives. */
+type PruneEvent =
+  /** A file was deleted, or left with its reason. */
+  | { readonly type: 'file'; readonly stage: string; readonly file: PruneFile }
+  /** The policy is `retain` and the stage has files on the disk: they stay. */
+  | { readonly type: 'retain'; readonly stage: string }
+  /** The stage's entry left the lock. */
+  | { readonly type: 'forget'; readonly stage: string };
+
+class PrunePlan {
+  readonly steps: readonly PruneStep[]; // by stage name
+  toJSON(): { readonly steps: readonly PruneStep[] };
+  toString(): string; // one line for each file, and one for each entry that goes
+}
+
+/** An object-mode Readable of Node whose iteration types each event. */
+interface EventStream<Event> extends Readable {
+  [Symbol.asyncIterator](): NodeJS.AsyncIterator<Event>;
+}
+
 class Pipeline {
   /** Checks the list and builds the graph, with no I/O. Throws InvalidPipelineError. */
   constructor(options: {
@@ -457,7 +576,13 @@ class Pipeline {
 
   graph(): StageGraph; // no I/O
   plan(selection?: Selection): Promise<Plan>; // reads, never writes
-  run(selection?: Selection & { readonly signal?: AbortSignal }): Readable; // object mode, RunEvent
+  run(
+    selection?: Selection & { readonly signal?: AbortSignal },
+  ): EventStream<RunEvent>;
+  planPrune(selection?: PruneSelection): Promise<PrunePlan>; // reads, never writes
+  prune(
+    selection?: PruneSelection & { readonly signal?: AbortSignal },
+  ): EventStream<PruneEvent>;
 }
 
 class InvalidPipelineError extends Error {
@@ -483,12 +608,14 @@ class PipelineBusyError extends Error {
 
 ## What a call does underneath
 
-| Call                  | What happens                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `new Pipeline({...})` | Normalizes each path to POSIX under the root. Builds an edge from each writer to each reader whose input overlaps its output, also from a manual stage. Sorts the stages with Kahn's algorithm, ties in list order. Throws `InvalidPipelineError` with every problem at once. No I/O.                                                                                                                                                             |
-| `graph()`             | Gives the nodes and edges that the constructor built.                                                                                                                                                                                                                                                                                                                                                                                             |
-| `plan(selection)`     | Checks the targets. Selects the targets and the automatic stages upstream of them. Reads the lock. For each stage in order, compares the lock entry with the definition, the code closure, the inputs and the outputs, and collects every reason. A stage downstream of one that will run gets `upstream`. Writes nothing.                                                                                                                        |
-| `run(selection)`      | `FileLock.tryLock()` of `@zukhruf/fs` on `<lock>.lock`, else `PipelineBusyError`. For each selected stage in order: computes the status again; up to date gives `skip`, or `cutoff` when an upstream stage ran in this call; stale fingerprints the code and the inputs, calls `run`, checks each output, fingerprints the outputs, then writes the lock with `atomicWrite`. A throw or a missing output ends the stream with `StageFailedError`. |
+| Call                   | What happens                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `new Pipeline({...})`  | Normalizes each path to POSIX under the root. Builds an edge from each writer to each reader whose input overlaps its output, also from a manual stage. Sorts the stages with Kahn's algorithm, ties in list order. Throws `InvalidPipelineError` with every problem at once. No I/O.                                                                                                                                                             |
+| `graph()`              | Gives the nodes and edges that the constructor built.                                                                                                                                                                                                                                                                                                                                                                                             |
+| `plan(selection)`      | Checks the targets. Selects the targets and the automatic stages upstream of them. Reads the lock. For each stage in order, compares the lock entry with the definition, the code closure, the inputs and the outputs, and collects every reason. A stage downstream of one that will run gets `upstream`. Writes nothing.                                                                                                                        |
+| `run(selection)`       | `FileLock.tryLock()` of `@zukhruf/fs` on `<lock>.lock`, else `PipelineBusyError`. For each selected stage in order: computes the status again; up to date gives `skip`, or `cutoff` when an upstream stage ran in this call; stale fingerprints the code and the inputs, calls `run`, checks each output, fingerprints the outputs, then writes the lock with `atomicWrite`. A throw or a missing output ends the stream with `StageFailedError`. |
+| `planPrune(selection)` | Reads the lock. Finds the prunable stages, checks the targets against them, and decides each recorded file from the disk, by its real path. Writes nothing.                                                                                                                                                                                                                                                                                       |
+| `prune(selection)`     | Takes the file lock as `run` does. For each prunable stage by name: decides each file with the code of `planPrune`, takes it with a rename and deletes it when its fate is `delete` and it is still the file that was read, then drops the records that are safe to forget and writes the lock with `atomicWrite`.                                                                                                                                |
 
 ## Why not an npm package
 
@@ -503,6 +630,11 @@ class PipelineBusyError extends Error {
 
 ## Documentation
 
+**Recipes**
+
+- [Delete the outputs of a removed stage](./docs/recipes/delete-the-outputs-of-a-removed-stage.md).
+- [Keep going past a failed stage](./docs/recipes/keep-going-past-a-failed-stage.md) (proposed, not built).
+
 **Decisions**
 
 - [ADR 0001](./docs/adr/0001-one-public-package-runs-the-stages-and-keeps-their-lock-and-it-is-zukhruf-incremental.md): one public package runs the stages and keeps their lock, and it is @zukhruf/incremental.
@@ -512,8 +644,10 @@ class PipelineBusyError extends Error {
 - [ADR 0005](./docs/adr/0005-a-stage-is-stale-when-a-content-fingerprint-of-what-it-used-changed.md): a stage is stale when a content fingerprint of what it used changed (superseded in part by ADR 0010; changed by ADR 0011 for packages).
 - [ADR 0006](./docs/adr/0006-the-package-prints-nothing-and-a-run-is-a-stream-of-events.md): the package prints nothing, and a run is a stream of events.
 - [ADR 0007](./docs/adr/0007-one-run-at-a-time-holds-the-file-lock-of-the-lock.md): one run at a time holds the file lock of the lock.
-- [ADR 0008](./docs/adr/0008-the-package-never-deletes-an-output.md): the package never deletes an output.
+- [ADR 0008](./docs/adr/0008-the-package-never-deletes-an-output.md): the package never deletes an output (superseded in part by ADR 0013).
 - [ADR 0009](./docs/adr/0009-the-lock-compares-its-snapshots-with-zukhruf-snapshot-differential.md): the lock compares its snapshots with @zukhruf/snapshot-differential.
 - [ADR 0010](./docs/adr/0010-the-runtime-is-not-part-of-a-stages-fingerprint.md): the runtime is not part of a stage's fingerprint.
-- [ADR 0011](./docs/adr/0011-a-package-is-fingerprinted-by-its-installed-bytes.md): a package is fingerprinted by its installed bytes, and the lock is format 2.
+- [ADR 0011](./docs/adr/0011-a-package-is-fingerprinted-by-its-installed-bytes.md): a package is fingerprinted by its installed bytes, and the lock is format 2 (format 3 since ADR 0013).
 - [ADR 0012](./docs/adr/0012-a-stage-gets-its-own-fingerprint-to-key-its-partial-progress.md): a stage gets its own fingerprint to key its partial progress.
+- [ADR 0013](./docs/adr/0013-a-prune-deletes-the-outputs-of-undeclared-stages-only-when-the-host-asks.md): a prune deletes the outputs of undeclared stages, only when the host asks.
+- [ADR 0014](./docs/adr/0014-a-run-keeps-going-past-a-failed-stage-only-when-the-host-asks.md): a run keeps going past a failed stage, only when the host asks (proposed, not built).

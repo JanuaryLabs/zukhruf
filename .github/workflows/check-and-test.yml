@@ -22,7 +22,7 @@ on:
 # run, and a newer push replaces it. Each push holds the code of the pushes
 # before it, and affected-range starts at the last green run, so the next run
 # checks every commit it skipped. A release tag can be on a commit that CI has
-# not checked yet, so no tag moves that base (tested-tags: ''). On a pull
+# not checked yet, so no tag moves that base. On a pull
 # request a new push cancels the run in progress. A run again of an older
 # commit of main replaces the pending run of the newest. A full run has a
 # group of its own, so it never replaces or waits for a run of a push, nor
@@ -91,8 +91,6 @@ jobs:
       - name: Find what changed
         if: env.SELECTION == 'affected'
         uses: $/.github/actions/affected-range
-        with:
-          tested-tags: ''
 
       # The checks of the whole tree run beside the affected targets.
       - name: Check Nx workspace sync
@@ -181,8 +179,6 @@ jobs:
       - name: Find what changed
         if: env.SELECTION == 'affected'
         uses: $/.github/actions/affected-range
-        with:
-          tested-tags: ''
 
       # A full run takes every platform:darwin project.
       - name: Find whether a platform:darwin project changed
@@ -356,8 +352,6 @@ jobs:
       - name: Find what changed
         if: env.SELECTION == 'affected'
         uses: $/.github/actions/affected-range
-        with:
-          tested-tags: ''
 
       - name: Wait for Zig
         wait: zig

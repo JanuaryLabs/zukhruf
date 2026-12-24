@@ -7,7 +7,7 @@ A Python program that seeds NumPy draws the same numbers on each run. A TypeScri
 ## Language
 
 **Seed**:
-An integer from 0 up that a user gives to start a stream. Here it is a `number` or a `bigint`.
+An integer from 0 up that starts a stream. Here it is a `number` or a `bigint`. The user gives it, or `defaultRng()` takes a fresh one of 128 bits from the operating system.
 _Avoid_: entropy (the word of `SeedSequence` for its input, which NumPy also takes as a list)
 
 **Stream**:

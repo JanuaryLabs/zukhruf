@@ -36,7 +36,7 @@ test('a backend that is not a node-app stops the generator', async () => {
     authGenerator(tree, { backend: 'apps/api', db: 'packages/db' }),
     {
       message:
-        'apps/api has no sdk-it.config.ts, so it is not a node-app. Run @zukhruf/nx:node-app apps/api first.',
+        'apps/api has no src/server.ts with the line "// @nx-target-name: serve", so it is not a node-app. Run @zukhruf/nx:node-app apps/api first.',
     },
   );
 });
@@ -64,6 +64,29 @@ test('a backend that the db package is not wired into stops the generator', asyn
       'apps/backend/src/startup.ts does not create the client of @acme/db. Run @zukhruf/nx:prisma packages/db --backend apps/backend first.',
   });
 });
+
+void test.each(
+  [
+    ['src/app.ts', '\napp.notFound((c) =>'],
+    ['src/env.ts', 'const env = z.object({\n'],
+    ['src/testing/server.ts', "        HOST: '127.0.0.1',\n"],
+  ] as const,
+  ([path, marker]) =>
+    test(`a backend whose ${path} has no ${JSON.stringify(marker)} stops the generator, which names both`, async () => {
+      const tree = generatorTree();
+      await nodeAppGenerator(tree, { directory: 'apps/backend' });
+      await prismaGenerator(tree, {
+        directory: 'packages/db',
+        backend: 'apps/backend',
+      });
+      const file = `apps/backend/${path}`;
+      tree.write(file, (tree.read(file, 'utf-8') ?? '').replaceAll(marker, ''));
+
+      await assert.rejects(authGenerator(tree, options), {
+        message: `${file} has no ${JSON.stringify(marker)}, so the generator cannot wire auth into it.`,
+      });
+    }),
+);
 
 test('a second run adds nothing twice and keeps the secret of .env', async () => {
   const tree = generatorTree();
@@ -132,10 +155,7 @@ test('the factory and the CLI config load no env.ts and no startup.ts', async ()
   assert.doesNotMatch(auth, /process\.env|env\.ts'|startup\.ts'/);
   const cli = tree.read('apps/backend/src/auth.cli.ts', 'utf-8') ?? '';
   assert.match(cli, /^export const auth = createAuth\(\{/m);
-  assert.match(
-    cli,
-    /createPrisma\(\{\n\s+connectionString: process\.env\.CONNECTION_STRING \?\? '',\n\s+\}\)/,
-  );
+  assert.doesNotMatch(cli, /process\.env/);
   assert.match(cli, /import \{ createAuth \} from '\.\/auth\.ts';/);
   assert.doesNotMatch(cli, /env\.ts'|startup\.ts'/);
 });

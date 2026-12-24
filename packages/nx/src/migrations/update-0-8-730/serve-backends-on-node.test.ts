@@ -1,29 +1,61 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { type Tree, writeJson } from '@nx/devkit';
+import { type PluginConfiguration, type Tree, writeJson } from '@nx/devkit';
 
-import { backendToday } from '../../testing/backend-today.ts';
+import prismaGenerator from '../../generators/prisma/generator.ts';
+import reactAppGenerator from '../../generators/react-app/generator.ts';
+import { type Stack, backendToday } from '../../testing/backend-today.ts';
 import { readManifest, readNxJson } from '../../testing/generated-json.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
 import serveBackendsOnNode from './serve-backends-on-node.ts';
 
 const serverPath = 'apps/backend/src/server.ts';
 
+/**
+ * The plugins of nx.json as init and then node-app wrote them before 0.8.731:
+ * literal, because an old workspace keeps its order when today's node-app
+ * registers its plugin at another place (#10170).
+ */
+const pluginsOfOldNodeApp: PluginConfiguration[] = [
+  {
+    plugin: '@nx/js/typescript',
+    options: {
+      typecheck: { targetName: 'typecheck' },
+      build: {
+        targetName: 'build',
+        configName: 'tsconfig.lib.json',
+        buildDepsName: 'build-deps',
+        watchDepsName: 'watch-deps',
+      },
+    },
+  },
+  { plugin: '@nx/eslint/plugin', options: { targetName: 'lint' } },
+  '@zukhruf/nx/lint',
+  '@zukhruf/nx/format',
+  '@zukhruf/nx/test',
+  '@zukhruf/nx/api-report',
+  '@zukhruf/nx/dataset',
+  '@nx/js/tsx',
+];
+
+/** The generators that ran after node-app, and the plugins that they added to nx.json before 0.8.731. */
+interface LaterGenerators {
+  stack: Stack;
+  plugins: PluginConfiguration[];
+}
+
 /** A workspace as node-app wrote it before #9834: a tsx header, @nx/js/tsx and the root tsx. */
-async function servedByTsx(): Promise<Tree> {
-  const tree = await backendToday();
+async function servedByTsx(later?: LaterGenerators): Promise<Tree> {
+  const tree = await backendToday(later?.stack);
   const server = tree.read(serverPath, 'utf-8') ?? '';
   tree.write(
     serverPath,
     server.replace('#!/usr/bin/env node\n', '#!/usr/bin/env tsx\n'),
   );
-  const nxJson = readNxJson(tree);
   writeJson(tree, 'nx.json', {
-    ...nxJson,
-    plugins: nxJson.plugins.map((entry: unknown) =>
-      entry === '@nx/js/node' ? '@nx/js/tsx' : entry,
-    ),
+    ...readNxJson(tree),
+    plugins: [...pluginsOfOldNodeApp, ...(later?.plugins ?? [])],
   });
   const manifest = readManifest(tree, 'package.json');
   writeJson(tree, 'package.json', {
@@ -54,6 +86,54 @@ test('a backend that tsx served gets the server.ts, nx.json and root package.jso
   assert.deepEqual(nextSteps, [
     `serve-backends-on-node: ${serverPath} serves on node`,
   ]);
+});
+
+test('nx.json gets @nx/js/node where @nx/js/tsx was, before the plugins of the generators that ran after node-app, as a fresh workspace has it (#10170)', async () => {
+  const webAndDb: LaterGenerators = {
+    stack: async (tree) => {
+      await reactAppGenerator(tree, { directory: 'apps/web' });
+      await prismaGenerator(tree, {
+        directory: 'packages/db',
+        backend: 'apps/backend',
+      });
+    },
+    plugins: [
+      {
+        plugin: '@nx/vite/plugin',
+        options: {
+          buildTargetName: 'build',
+          serveTargetName: 'serve',
+          devTargetName: 'dev',
+          previewTargetName: 'preview',
+          serveStaticTargetName: 'serve-static',
+          typecheckTargetName: 'typecheck',
+          buildDepsTargetName: 'build-deps',
+          watchDepsTargetName: 'watch-deps',
+        },
+      },
+      {
+        plugin: '@nx/vitest',
+        options: {
+          testTargetName: 'test',
+          ciTargetName: 'test-ci',
+          testMode: 'run',
+        },
+      },
+      '@zukhruf/nx/prisma',
+    ],
+  };
+  const fresh = await backendToday(webAndDb.stack);
+  const tree = await servedByTsx(webAndDb);
+
+  await serveBackendsOnNode(tree);
+
+  const { plugins } = readNxJson(tree);
+  assert.deepEqual(plugins, [
+    ...pluginsOfOldNodeApp.slice(0, -1),
+    '@nx/js/node',
+    ...webAndDb.plugins,
+  ]);
+  assert.deepEqual(plugins, readNxJson(fresh).plugins);
 });
 
 test('a backend with src/instrumentation.ts imports it before the server', async () => {

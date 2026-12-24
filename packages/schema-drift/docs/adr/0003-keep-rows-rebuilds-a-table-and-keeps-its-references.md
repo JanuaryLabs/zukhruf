@@ -1,5 +1,13 @@
 # Keep rows rebuilds a table and keeps its references
 
+Amended on 2026-12-24 (#5316): `apply` asks SQLite whether the new table has a counter, and does not look for the keyword `AUTOINCREMENT` in the CREATE text. SQLite writes the row of a table in `sqlite_sequence` at the first write to a table with `AUTOINCREMENT` ([autoinc.html](https://sqlite.org/autoinc.html)), and the copy is that write, also when it copies no row. After the copy, one `UPDATE` puts the old value in the row that has the declared name. The owner accepted three results of this change:
+
+- **The two tables share no column, and the columns of one of them take the three names `rowid`, `_rowid_` and `oid`.** There is no copy, so there is no row, and the ids start again at 1. No row was kept in this case before the change either. The owner: "Replace the scan (Recommended)".
+- **The stored table is `WITHOUT ROWID`, shares no column with the declared table, and has a leftover row.** A leftover row is a row of `sqlite_sequence` that belongs to no current table with `AUTOINCREMENT`. An older version of this package could leave one, and so could a hand edit. There is no copy here too, so the ids start at 1, and the value of the leftover row is not used. The owner, for this case and the next one: "Accept both (Recommended)".
+- **The stored table has a counter, the declared table has no `AUTOINCREMENT`, and a leftover row has the declared name in another letter case than the stored name.** The `UPDATE` puts the true counter of the table in the leftover row. Without a leftover row, the `UPDATE` changes nothing for a table with no `AUTOINCREMENT`.
+
+The rule below that a table with `AUTOINCREMENT` keeps its old value, and does not give an old id again, holds in all cases but the first two.
+
 Superseded in part on 2026-12-03 (#7069): `apply` drops the indexes and triggers on a declared table that the declaration does not name before it rebuilds the table, so a rebuild makes none of them again ([ADR 0002](./0002-a-stale-object-replaces-the-whole-declaration.md)).
 
 [ADR 0002](./0002-a-stale-object-replaces-the-whole-declaration.md) lets `apply` replace every object of a stale declaration, and the rows are gone. Six callers in other repositories must keep their rows. Each one has its own code that makes a stored table fit its declaration and keeps the rows. Three of these copies have bugs. One copy deletes the rows of child tables through an `ON DELETE CASCADE`. Thus `new Declaration(statements, { rows })` takes `rows: 'keep'`, and `apply` then rebuilds each stale table. `rows` has no default, so no caller loses rows because it forgot an option.

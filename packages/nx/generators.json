@@ -13,7 +13,7 @@
     "node-app": {
       "implementation": "./dist/generators/node-app/generator.js",
       "schema": "./src/generators/node-app/schema.json",
-      "description": "Add a Hono backend: one ESM esbuild bundle, evlog, a zod env, an sdk-it client and a Dockerfile whose image reports its commit."
+      "description": "Add a Hono backend: evlog, a zod env, an sdk-it client and a Dockerfile whose image runs one ESM esbuild bundle or the source, and reports its commit."
     },
     "react-app": {
       "implementation": "./dist/generators/react-app/generator.js",

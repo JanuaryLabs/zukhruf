@@ -1,5 +1,7 @@
 # An error crosses as data and is rebuilt from a list of classes, without its constructor
 
+Amended on 2026-12-24 (#10033): an encoded error and an encoded `DOMException` can carry `omitted`, the names of the fields that were left out because a channel refused the error with them ([ADR 0008](./0008-a-thrown-error-crosses-without-the-fields-that-its-channel-refuses-and-names-them.md)).
+
 Amended on 2026-11-28 (#6337): a `DOMException` crosses as `{ domException: { name, message, stack, cause } }` and arrives as a `DOMException` with its name, so with its `code`, as the DOMException serialization steps of WebIDL give it; see "Amendment: a DOMException" below.
 
 Status: Accepted 2026-11-27 (backlog #4984).

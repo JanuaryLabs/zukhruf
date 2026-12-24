@@ -93,6 +93,7 @@ const signatures: readonly Signature[] = [
         pickleProtocols.some((protocol) => holds(head, 0, [0x80, protocol]))),
   },
   { format: 'tflite', matches: (head) => holds(head, 4, 'TFL3') },
+  { format: 'litertlm', matches: (head) => holds(head, 0, 'LITERTLM') },
   {
     // An HDF5 file (Keras 2 `.h5`), or the zip of a Keras 3 `.keras` file.
     format: 'keras',

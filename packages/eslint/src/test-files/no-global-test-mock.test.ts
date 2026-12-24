@@ -26,6 +26,9 @@ test('no-global-test-mock reports the mock of node:test that belongs to no test'
       `import { mock as nodeMock } from 'node:test';`,
       `import { test } from 'node:test';\ntest.mock.method(api, 'fetch');`,
       `import { it } from 'node:test';\nit.mock.fn();`,
+      `import * as nt from 'node:test';\nnt.mock.fn();`,
+      `import nt from 'node:test';\nnt.mock.fn();`,
+      `import * as nt from 'node:test';\nnt.test.mock.fn();`,
     ].map((code) => ({ code, errors: [{ messageId: 'matched' }] })),
   });
 });
@@ -45,6 +48,7 @@ test('no-global-test-mock allows mock.module as a top-level statement, which liv
           describe('rss', () => { it('reads', () => {}); });
         `,
       },
+      { code: `import * as nt from 'node:test';\nnt.mock.module('pg', {});` },
     ],
     invalid: [
       `import { mock, test } from 'node:test';\ntest('x', () => { mock.module('pg', {}); });`,

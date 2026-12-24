@@ -23,6 +23,7 @@ const query = [
   '.pth',
   '.ckpt',
   '.tflite',
+  '.litertlm',
   '.h5',
   '.hdf5',
   '.keras',

@@ -11,7 +11,7 @@ The two copies disagree (#8876, LEDGER). agent-plugin `apps/personal/cli/models`
 ## Decision
 
 - The inventory classifies each file identity once, after the merge. A discoverer gives paths and roles, never a format.
-- It reads the first 16 bytes and matches the formats of today's `formats/`: `gguf` (`GGUF`), `ggml` (`lmgg`, `fmgg`, `tjgg`), `safetensors`, `onnx`, `pytorch`, `tflite`, `keras`, `coreml`. Two formats have no magic, so their own naming rule decides: Core ML (`.mlmodel`, `.mlmodelc`, `.mlpackage`) and ONNX external data (`.onnx_data`, `.onnx.data`).
+- It reads the first 16 bytes and matches the formats of today's `formats/`: `gguf` (`GGUF`), `ggml` (`lmgg`, `fmgg`, `tjgg`), `safetensors`, `onnx`, `pytorch`, `tflite`, `keras`, `coreml`; and, since #9930, `litertlm` (`LITERTLM`, [LiteRT-LM's own reader](https://github.com/google-ai-edge/LiteRT-LM/blob/main/schema/core/litertlm_read.cc)). Two formats have no magic, so their own naming rule decides: Core ML (`.mlmodel`, `.mlmodelc`, `.mlpackage`) and ONNX external data (`.onnx_data`, `.onnx.data`).
 - For `gguf` it reads the header with `@huggingface/gguf` (0.4.6): `general.architecture` and `general.file_type`.
 - The result is a union by `format`: only `gguf` has `architecture` and `quantization`.
 - A part whose bytes match no format leaves its `Stored`. A `Stored` with no `model` part left is no model (a dataset repo, a tokenizer-only folder).

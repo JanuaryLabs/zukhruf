@@ -1,0 +1,67 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import { readManifest } from '../../../testing/generated-json.ts';
+import { generatorTree } from '../../../testing/generator-tree.ts';
+import prismaGenerator from '../../prisma/generator.ts';
+import { appPackageVersions, zukhrufVersion } from '../../versions.ts';
+import nodeAppGenerator from '../generator.ts';
+
+test('the manifest and the portless domain come from the app and the workspace scope', async () => {
+  const tree = generatorTree('@meddit/source');
+
+  await nodeAppGenerator(tree, { directory: 'apps/backend', port: 8080 });
+
+  const packageJson = readManifest(tree, 'apps/backend/package.json');
+  assert.equal(packageJson.name, '@meddit/backend');
+  assert.equal(packageJson.type, 'module');
+  // @zukhruf/eslint reads it to tell a bundled app from a library.
+  assert.equal(packageJson.nx.projectType, 'application');
+  assert.deepEqual(packageJson.dependencies, {
+    '@godaddy/terminus': appPackageVersions['@godaddy/terminus'],
+    '@hono/node-server': appPackageVersions['@hono/node-server'],
+    '@sdk-it/hono': appPackageVersions['@sdk-it/hono'],
+    '@zukhruf/evlog': zukhrufVersion,
+    evlog: appPackageVersions.evlog,
+    hono: appPackageVersions.hono,
+    zod: appPackageVersions.zod,
+  });
+  assert.deepEqual(packageJson.devDependencies, {
+    '@zukhruf/process': zukhrufVersion,
+  });
+  assert.equal(
+    packageJson.nx.targets.portless.command,
+    'portless --name backend.meddit --app-port 8080 -- nx run @meddit/backend:serve --output-style=stream-without-prefixes',
+  );
+  assert.match(
+    tree.read('apps/backend/.env.example', 'utf-8') ?? '',
+    /^PORT=8080$/m,
+  );
+  assert.match(
+    tree.read('apps/backend/src/env.ts', 'utf-8') ?? '',
+    /default\('8080'\)/,
+  );
+  assert.match(
+    tree.read('apps/backend/Dockerfile', 'utf-8') ?? '',
+    /^EXPOSE 8080$/m,
+  );
+});
+
+test('node-app run again on a backend that prisma wired keeps the ^up of its serve', async () => {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  await prismaGenerator(tree, {
+    directory: 'packages/db',
+    backend: 'apps/backend',
+  });
+
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+
+  assert.deepEqual(
+    readManifest(tree, 'apps/backend/package.json').nx.targets.serve,
+    {
+      dependsOn: ['^build', '^up'],
+      options: { env: { NODE_ENV: 'production', NODE_NO_WARNINGS: '1' } },
+    },
+  );
+});

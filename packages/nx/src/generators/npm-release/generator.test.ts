@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 
 import { type NxJsonConfiguration, readJson, updateJson } from '@nx/devkit';
+import { parseDocument, visit } from 'yaml';
 
 import { test } from '@zukhruf/parameterized-test';
 
 import { changes, initializedTree } from '../../testing/generator-tree.ts';
-import { captureLogs } from '../../testing/logger.ts';
 import npmReleaseGenerator from './generator.ts';
 
 test('a first run writes the release and CI workflows, the zizmor config, and nx.json extending the release config', async () => {
@@ -45,16 +45,24 @@ test('the release workflow calls the four release actions of zukhruf at @main an
   assert.match(release, /token: \$\{\{ secrets\.NPM_ACCESS_TOKEN \}\}\n$/);
 });
 
-test('the CI workflow takes no release tag as its base and reads the shared Nx cache', async () => {
+test('the CI workflow gives affected-range no input and reads the shared Nx cache', async () => {
   const tree = await initializedTree();
 
   await npmReleaseGenerator(tree);
 
   const ci = tree.read('.github/workflows/check-and-test.yml', 'utf-8') ?? '';
-  assert.match(
-    ci,
-    /uses: JanuaryLabs\/zukhruf\/\.github\/actions\/affected-range@main\n {8}with:\n {10}tested-tags: ''\n/,
-  );
+  const givesInput: boolean[] = [];
+  visit(parseDocument(ci), {
+    Map(_key, step) {
+      const action = step.get('uses');
+      if (
+        action === 'JanuaryLabs/zukhruf/.github/actions/affected-range@main'
+      ) {
+        givesInput.push(step.has('with'));
+      }
+    },
+  });
+  assert.deepEqual(givesInput, [false]);
   assert.match(
     ci,
     /\n {2}check-and-test:\n {4}runs-on: ubuntu-latest\n(?: {4}#.*\n)* {4}environment:\n {6}name: \$\{\{ github\.event_name == 'push' && 'nx-cache' \|\| '' \}\}\n {6}deployment: false\n/,
@@ -129,21 +137,6 @@ void test.each(
       assert.equal(tree.read(path, 'utf-8'), 'name: Mine\n');
     }),
 );
-
-test('a CI workflow that is there gets a warning that names tested-tags', async () => {
-  const tree = await initializedTree();
-  tree.write('.github/workflows/check-and-test.yml', 'name: Check and test\n');
-
-  const logs = await captureLogs(() => npmReleaseGenerator(tree));
-
-  assert.ok(
-    logs.warn.some(([message]) =>
-      /\.github\/workflows\/check-and-test\.yml[\s\S]*tested-tags: ''/.test(
-        String(message),
-      ),
-    ),
-  );
-});
 
 test('a second run changes nothing', async () => {
   const tree = await initializedTree();

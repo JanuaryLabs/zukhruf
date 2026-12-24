@@ -20,6 +20,7 @@ function stage(
   return {
     name,
     trigger: declared.trigger ?? 'automatic',
+    removalPolicy: 'delete',
     inputs: declared.inputs ?? [],
     outputs: declared.outputs ?? [],
     definition: null,
@@ -408,6 +409,7 @@ test('a stage with no code module cannot be written', () => {
   const declared: Stage = {
     name: 'a',
     trigger: 'automatic',
+    removalPolicy: 'delete',
     inputs: [],
     outputs: [],
     definition: null,
@@ -418,4 +420,38 @@ test('a stage with no code module cannot be written', () => {
 
   // Act, Assert
   assert.equal(declared.name, 'a');
+});
+
+test('a stage with no removal policy cannot be written', () => {
+  // Arrange
+  // @ts-expect-error a stage says what happens to its outputs when it goes
+  const declared: Stage = {
+    name: 'a',
+    trigger: 'automatic',
+    inputs: [],
+    outputs: [],
+    definition: null,
+    code: [new URL(import.meta.url)],
+    run: () => Promise.resolve(),
+  };
+
+  // Act, Assert
+  assert.equal(declared.name, 'a');
+});
+
+test('the constructor names each stage whose removal policy is not one of the two, as a stage that was built without types can have', () => {
+  // Arrange
+  const without = stage('without', {});
+  Reflect.deleteProperty(without, 'removalPolicy');
+  const misspelt = stage('misspelt', {});
+  Reflect.set(misspelt, 'removalPolicy', 'Retain');
+
+  // Act
+  const problems = problemsOf(() => pipeline([without, misspelt]));
+
+  // Assert
+  assert.deepEqual(problems, [
+    'the removal policy of "without" is undefined, not "delete" or "retain"',
+    `the removal policy of "misspelt" is 'Retain', not "delete" or "retain"`,
+  ]);
 });

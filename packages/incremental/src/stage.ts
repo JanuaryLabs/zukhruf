@@ -39,9 +39,17 @@ export type StageIdentity =
   | { readonly kind: 'tracked'; readonly fingerprint: string }
   | { readonly kind: 'untracked' };
 
+/**
+ * What happens to a stage's outputs when they are no longer declared:
+ * `delete` when they are free to make again, `retain` when they are not. Only
+ * a prune deletes (ADR 0013).
+ */
+export type RemovalPolicy = 'delete' | 'retain';
+
 type StageFields = {
   /** Unique in the pipeline. */
   readonly name: string;
+  readonly removalPolicy: RemovalPolicy;
   readonly inputs: readonly Input[];
   readonly outputs: readonly Output[];
   readonly definition: JsonValue;

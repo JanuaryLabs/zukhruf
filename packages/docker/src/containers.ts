@@ -1,5 +1,6 @@
 import type { IncomingHttpHeaders, IncomingMessage } from 'node:http';
 import { posix } from 'node:path';
+import { arrayBuffer } from 'node:stream/consumers';
 
 import {
   type TarEntry,
@@ -935,8 +936,15 @@ export class Container {
       }
       const { header, body } = first.value;
       if (header.type === 'file') {
-        const data = await new Response(body).bytes();
-        await entries.cancel();
+        const data = new Uint8Array(await arrayBuffer(body));
+        // Read to its end, the answer leaves an idle connection for the next request of the caller.
+        for (
+          let rest = await entries.read();
+          !rest.done;
+          rest = await entries.read()
+        ) {
+          await rest.value.body.cancel();
+        }
         return data;
       }
       await entries.cancel();

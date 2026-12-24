@@ -65,6 +65,27 @@
 }
 
 /*
+ * the RTL mode of the shadcn CLI writes origin-left and origin-right of the
+ * Drawer as origin-start and origin-end, which Tailwind does not have.
+ * transform-origin has no logical keywords, so the rtl variant flips the side.
+ */
+@utility origin-start {
+  transform-origin: left;
+
+  @variant rtl {
+    transform-origin: right;
+  }
+}
+
+@utility origin-end {
+  transform-origin: right;
+
+  @variant rtl {
+    transform-origin: left;
+  }
+}
+
+/*
  * Control density and tone are theme tokens (ADR 0006). A host sets
  * --control-height, --control-height-sm and --control-background, and each
  * patch below reads them with nova's own value as the fallback, so a host that

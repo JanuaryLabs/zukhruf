@@ -1,28 +1,45 @@
 import { stat } from 'node:fs/promises';
-import { join, posix, resolve, win32 } from 'node:path';
+import { join, resolve } from 'node:path';
 import { Readable } from 'node:stream';
+import { fileURLToPath } from 'node:url';
+import { inspect } from 'node:util';
 
 import { FileLock, isErrno } from '@zukhruf/fs';
 
 import { CodeReader, codeIdentity } from './code-identity.ts';
+import type { EventStream } from './event-stream.ts';
 import {
   definitionFingerprint,
   inputFingerprints,
+  isFile,
   outputFingerprints,
 } from './fingerprint.ts';
+import type { Found } from './found.ts';
+import { isRemovalPolicy } from './guards.ts';
 import { InvalidPipelineError } from './invalid-pipeline-error.ts';
-import { type Lock, type LockEntry, readLock, writeLock } from './lock.ts';
+import {
+  type Fingerprints,
+  type LockEntry,
+  readLock,
+  writeLock,
+} from './lock.ts';
 import { MissingOutputError } from './missing-output-error.ts';
+import { inside, normalized, pathProblem } from './paths.ts';
 import { PipelineBusyError } from './pipeline-busy-error.ts';
 import { Plan } from './plan.ts';
+import {
+  type PruneEvent,
+  PrunePlan,
+  type PruneSelection,
+  type PruneStep,
+} from './prune-plan.ts';
+import { type DeclaredStage, Pruning } from './pruning.ts';
 import { StageFailedError } from './stage-failed-error.ts';
 import { type GraphEdge, type GraphNode, StageGraph } from './stage-graph.ts';
 import type { Glob, RelativePath, Stage } from './stage.ts';
 import {
   type Current,
   entryOf,
-  holdsVersions,
-  migrated,
   reasonsAgainst,
   stageIdentity,
 } from './staleness.ts';
@@ -73,6 +90,7 @@ export class Pipeline {
       problems.push(`the lock "${options.lock}" ${lockProblem}`);
 
     problems.push(...duplicateNames(options.stages));
+    problems.push(...options.stages.flatMap(policyProblems));
     const checked = options.stages.map((stage) => checkPaths(stage, problems));
     problems.push(...outputProblems(checked));
     const linked = linkedStages(checked);
@@ -101,7 +119,12 @@ export class Pipeline {
     for (const ordered of this.#ordered) {
       const role = roles.get(ordered);
       if (role === undefined) continue;
-      const reasons = await this.#reasons(ordered, lock, reader);
+      const entry = lock.get(ordered.stage.name);
+      // A stage with no entry is not fingerprinted: nothing compares with it.
+      const reasons: Reason[] =
+        entry === undefined
+          ? [{ kind: 'never-run' }]
+          : await reasonsAgainst(entry, await this.#current(ordered, reader));
       for (const upstream of ordered.upstream)
         if (runs.has(upstream))
           reasons.push({ kind: 'upstream', stage: upstream.stage.name });
@@ -157,7 +180,7 @@ export class Pipeline {
     for (const target of targets) {
       const ordered = named.get(target);
       if (ordered === undefined)
-        throw new UnknownTargetError(target, this.#names);
+        throw new UnknownTargetError(target, this.#names, 'declared');
       roles.set(ordered, 'select');
       walk.push(ordered);
     }
@@ -179,7 +202,10 @@ export class Pipeline {
    * its events. The status of each stage is computed again just before it,
    * so an upstream that wrote the same bytes cuts the run off there.
    */
-  run(selection: Selection & { readonly signal?: AbortSignal } = {}): Readable {
+  run(
+    selection: Selection & { readonly signal?: AbortSignal } = {},
+  ): EventStream<RunEvent> {
+    // Reads one event ahead, so a stage runs while the host handles its start.
     return Readable.from(this.#events(selection));
   }
 
@@ -191,11 +217,9 @@ export class Pipeline {
     const lockPath = join(this.#root, this.#lock);
     using fileLock = FileLock.open(`${lockPath}.lock`);
     if (!fileLock.tryLock()) throw new PipelineBusyError(`${this.#lock}.lock`);
-    const lock = await readLock(lockPath, this.#lock);
+    const entries = await readLock(lockPath, this.#lock);
+    if (this.#recordPolicies(entries)) await writeLock(lockPath, entries);
     const reader = new CodeReader();
-    const entries = await this.#entries(lock, reader);
-    // A lock of format 1 is written in this format before any stage runs.
-    if (lock.kind === 'versioned') await writeLock(lockPath, entries);
     const ran = new Set<Linked>();
     for (const ordered of this.#ordered) {
       if (roles.get(ordered) !== 'select') continue;
@@ -203,9 +227,9 @@ export class Pipeline {
       const { stage } = ordered;
       const current = await this.#current(ordered, reader);
       const entry = entries.get(stage.name);
-      const [first, ...rest] =
+      const [first, ...rest]: Reason[] =
         entry === undefined
-          ? [missingEntry(lock)]
+          ? [{ kind: 'never-run' }]
           : await reasonsAgainst(entry, current);
       if (first === undefined) {
         const cutoff = ordered.upstream.some((upstream) => ran.has(upstream));
@@ -229,7 +253,17 @@ export class Pipeline {
         throw new StageFailedError(stage.name, { cause: error });
       }
       const outputs = await outputFingerprints(this.#root, ordered.outputs);
-      entries.set(stage.name, await entryOf(entry, { ...current, outputs }));
+      entries.set(
+        stage.name,
+        await entryOf(
+          entry,
+          { ...current, outputs },
+          {
+            removalPolicy: stage.removalPolicy,
+            formerOutputs: await this.#formerOutputs(entry, outputs),
+          },
+        ),
+      );
       await writeLock(lockPath, entries);
       ran.add(ordered);
       yield { type: 'done', stage: stage.name };
@@ -247,55 +281,135 @@ export class Pipeline {
       }
   }
 
-  // The entry of each declared stage that has one: a stage that the list no
-  // longer declares has none after the next write. A package of lock format
-  // 1 is migrated against the code of its stage now, also when the run does
-  // not select the stage, so the lock it writes holds the hashes. A stage
-  // whose code does not parse keeps its entry as it is: its run would fail,
-  // and it does not fail a run that does not select it.
-  async #entries(
-    lock: Lock,
-    reader: CodeReader,
-  ): Promise<Map<string, LockEntry>> {
-    const entries = new Map<string, LockEntry>();
+  // Puts the policy of each declared stage in its entry, also of a stage that
+  // the run does not select, and says whether one differed. The entries of
+  // undeclared stages stay: only a prune drops one (ADR 0013).
+  #recordPolicies(entries: Map<string, LockEntry>): boolean {
+    let changed = false;
     for (const { stage } of this.#ordered) {
-      const entry = savedEntry(lock, stage);
-      if (entry === undefined) continue;
-      entries.set(
-        stage.name,
-        holdsVersions(entry)
-          ? await this.#migrated(entry, stage, reader)
-          : entry,
-      );
+      const entry = entries.get(stage.name);
+      if (entry === undefined || entry.removalPolicy === stage.removalPolicy)
+        continue;
+      entries.set(stage.name, { ...entry, removalPolicy: stage.removalPolicy });
+      changed = true;
     }
-    return entries;
+    return changed;
   }
 
-  async #migrated(
-    entry: LockEntry,
-    stage: Stage,
-    reader: CodeReader,
-  ): Promise<LockEntry> {
-    try {
-      return migrated(
-        entry,
-        await codeIdentity(this.#root, reader, stage.code),
-      );
-    } catch (error) {
-      if (error instanceof SyntaxError) return entry;
-      throw error;
+  // The files that earlier runs of the stage recorded, that this run does not
+  // list, and that are still on the disk, each as it was recorded.
+  async #formerOutputs(
+    entry: LockEntry | undefined,
+    outputs: ReadonlyMap<RelativePath, string>,
+  ): Promise<Fingerprints> {
+    const former: [RelativePath, string][] = [];
+    for (const [path, fingerprint] of Object.entries({
+      ...entry?.formerOutputs,
+      ...entry?.outputs,
+    }))
+      if (!outputs.has(path) && (await isFile(join(this.#root, path))))
+        former.push([path, fingerprint]);
+    return Object.fromEntries(former);
+  }
+
+  /** Lists what a prune would do. Reads the lock and the files, writes nothing. */
+  async planPrune(selection: PruneSelection = {}): Promise<PrunePlan> {
+    const pruning = await this.#pruning(selection.targets);
+    const steps: PruneStep[] = [];
+    for (const stage of pruning.stages)
+      if (stage.policy === 'delete') {
+        const files = await Array.fromAsync(
+          pruning.files(stage, () => Promise.resolve(true)),
+        );
+        const left = files.filter(({ action }) => action === 'leave');
+        const entry = pruning.settle(
+          stage,
+          new Set(left.map(({ path }) => path)),
+        );
+        steps.push({ stage: stage.name, entry, policy: 'delete', files });
+      } else {
+        const retained = await pruning.retained(stage);
+        const entry = pruning.settle(stage, new Set(retained));
+        steps.push({ stage: stage.name, entry, policy: 'retain', retained });
+      }
+    return new PrunePlan(steps);
+  }
+
+  /**
+   * Takes the file lock, decides again from the disk, deletes the files that
+   * no stage declares any more under each stage's removal policy, and gives
+   * the events. The lock is written after each stage, so a prune that stops
+   * leaves the records of the stage it was at, and the next one completes it.
+   */
+  prune(
+    selection: PruneSelection & { readonly signal?: AbortSignal } = {},
+  ): EventStream<PruneEvent> {
+    // Reads no event ahead: a host that stops at a file has lost none after it.
+    return Readable.from(this.#pruneEvents(selection), { highWaterMark: 0 });
+  }
+
+  async *#pruneEvents({
+    targets,
+    signal = new AbortController().signal,
+  }: PruneSelection & {
+    readonly signal?: AbortSignal;
+  }): AsyncGenerator<PruneEvent> {
+    const lockPath = join(this.#root, this.#lock);
+    using fileLock = FileLock.open(`${lockPath}.lock`);
+    if (!fileLock.tryLock()) throw new PipelineBusyError(`${this.#lock}.lock`);
+    const pruning = await this.#pruning(targets);
+    const remove = (found: Found) => {
+      signal.throwIfAborted();
+      return found.remove();
+    };
+    for (const stage of pruning.stages) {
+      signal.throwIfAborted();
+      const left = new Set<RelativePath>();
+      if (stage.policy === 'delete')
+        for await (const file of pruning.files(stage, remove)) {
+          // A deleted file always gets its event, also when the signal aborts
+          // during the deletion.
+          if (file.action === 'leave') {
+            signal.throwIfAborted();
+            left.add(file.path);
+          }
+          yield { type: 'file', stage: stage.name, file };
+        }
+      else {
+        for (const path of await pruning.retained(stage)) left.add(path);
+        if (left.size > 0) yield { type: 'retain', stage: stage.name };
+      }
+      const before = pruning.entries.get(stage.name);
+      const entry = pruning.settle(stage, left);
+      if (pruning.entries.get(stage.name) !== before)
+        await writeLock(lockPath, pruning.entries);
+      if (entry === 'forget') yield { type: 'forget', stage: stage.name };
     }
   }
 
-  // Every reason the stage is stale, in DVC's order, before the upstream.
-  async #reasons(
-    checked: Checked,
-    lock: Lock,
-    reader: CodeReader,
-  ): Promise<Reason[]> {
-    const entry = savedEntry(lock, checked.stage);
-    if (entry === undefined) return [missingEntry(lock)];
-    return reasonsAgainst(entry, await this.#current(checked, reader));
+  async #pruning(targets: PruneSelection['targets']): Promise<Pruning> {
+    return new Pruning({
+      root: this.#root,
+      lock: await readLock(join(this.#root, this.#lock), this.#lock),
+      declared: new Map(
+        this.#ordered.map(
+          ({ stage, reads, outputs }): [string, DeclaredStage] => [
+            stage.name,
+            {
+              removalPolicy: stage.removalPolicy,
+              outputs,
+              inputPaths: reads.flatMap((read) =>
+                read.kind === 'path' ? [read.path] : [],
+              ),
+              code: stage.code
+                .filter(({ protocol }) => protocol === 'file:')
+                .map((module) => fileURLToPath(module)),
+            },
+          ],
+        ),
+      ),
+      targets,
+    });
   }
 
   // What the stage uses now: the inputs before its run.
@@ -315,40 +429,24 @@ export class Pipeline {
   }
 }
 
-// The entry of the stage in the lock, or undefined when the lock has none.
-function savedEntry(lock: Lock, { name }: Stage): LockEntry | undefined {
-  if (lock.kind !== 'current' && lock.kind !== 'versioned') return undefined;
-  return Object.hasOwn(lock.stages, name) ? lock.stages[name] : undefined;
-}
-
-// Why a stage has no entry to compare with: a lock of another format, or none.
-function missingEntry(lock: Lock): Reason {
-  return lock.kind === 'other-format'
-    ? { kind: 'lock-format', found: lock.found }
-    : { kind: 'never-run' };
-}
-
-// Why a declared path is not a path under the root, or undefined when it is.
-function pathProblem(path: string): string | undefined {
-  if (posix.isAbsolute(path) || win32.isAbsolute(path)) return 'is absolute';
-  if (path.split(/[/\\]/).includes('..'))
-    return 'goes outside the root through ".."';
-  if (normalized(path) === '.') return 'is the root itself';
-  return undefined;
-}
-
-function normalized(path: string): RelativePath {
-  const result = posix.normalize(path);
-  return result.length > 1 && result.endsWith('/')
-    ? result.slice(0, -1)
-    : result;
-}
-
 function duplicateNames(stages: readonly Stage[]): string[] {
   const counts = Map.groupBy(stages, (stage) => stage.name);
   return [...counts]
     .filter(([, named]) => named.length > 1)
     .map(([name, named]) => `${named.length} stages are named "${name}"`);
+}
+
+// The type allows only the two policies, but a stage can come from code that
+// was built without types, and a lock with another policy cannot be read back.
+function policyProblems(stage: {
+  readonly name: string;
+  readonly removalPolicy: unknown;
+}): string[] {
+  return isRemovalPolicy(stage.removalPolicy)
+    ? []
+    : [
+        `the removal policy of "${stage.name}" is ${inspect(stage.removalPolicy)}, not "delete" or "retain"`,
+      ];
 }
 
 function checkPaths(stage: Stage, problems: string[]): Checked {
@@ -389,10 +487,6 @@ function literalBase(glob: string): RelativePath {
   return segments
     .slice(0, literal === -1 ? segments.length - 1 : literal)
     .join('/');
-}
-
-function inside(path: RelativePath, folder: RelativePath): boolean {
-  return folder === '' || path === folder || path.startsWith(`${folder}/`);
 }
 
 function overlap(a: RelativePath, b: RelativePath): boolean {

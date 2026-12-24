@@ -159,7 +159,11 @@ export class ModelInventory {
         };
         drafts.set(key, draft);
       } else {
-        draft.names.push(name);
+        if (
+          !draft.names.some((each) => each.source === source && each.id === id)
+        ) {
+          draft.names.push(name);
+        }
         for (const { identity, file } of files) {
           if (draft.identities.has(identity)) continue;
           draft.identities.set(identity, file);

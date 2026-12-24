@@ -5,6 +5,7 @@ import type { CommitMsg } from './commit-message.ts';
 import type { StagedCommit } from './commit.ts';
 import { changedApiReports } from './shipped-paths.ts';
 import { type Outcome, Step } from './step.ts';
+import { matches } from './tree.ts';
 
 // The trailer key, in lower case: git reads trailer keys without case.
 const TRAILER = 'consumers';
@@ -25,16 +26,24 @@ interface BacklogItem {
 // each repo that uses the package, so each consumer gets the migration as
 // work (ADR 0013). `Consumers: none` says that no repo uses the change. Each
 // item must exist in the repo that the trailer names, and that repo is not
-// the one of the commit. The step cannot tell whether the list is complete:
-// a package does not know its consumers.
+// the one of the commit. A merge answers only for a report that differs from
+// every parent, as each merged commit carries its own trailer. The step cannot
+// tell whether the list is complete: a package does not know its consumers.
 export class ConsumerItems extends Step<CommitMsg> {
   readonly name = 'consumers';
 
   async run({ message, commit }: CommitMsg): Promise<Outcome> {
+    const ownReports = (await commit.ownPaths()).filter((path) =>
+      matches(path, ['**/etc/*.api.md']),
+    );
     // Asking nx costs a second; a commit with no report path skips it.
-    if (!(await commit.touches(['**/etc/*.api.md'])))
-      return this.pass('no API report changes');
-    const reports = await changedApiReports(commit);
+    if (ownReports.length === 0) return this.pass('no API report changes');
+    const reports = (await changedApiReports(commit))
+      .map(({ packageName, paths }) => ({
+        packageName,
+        paths: paths.filter((path) => ownReports.includes(path)),
+      }))
+      .filter(({ paths }) => paths.length > 0);
     if (reports.length === 0)
       return this.pass('no API report of a published package changes');
     const changes = `this commit changes the public API of ${new Intl.ListFormat('en-GB').format(reports.map(({ packageName, paths }) => `${packageName} (${paths.join(', ')})`))}.`;

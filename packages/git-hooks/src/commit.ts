@@ -1,7 +1,7 @@
-import { copyFile, realpath } from 'node:fs/promises';
+import { copyFile, readFile, realpath } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 
-import { TemporaryFiles } from '@zukhruf/fs';
+import { TemporaryFiles, isErrno } from '@zukhruf/fs';
 import { ExitError } from '@zukhruf/process';
 
 import { store, written } from './clone-changes.ts';
@@ -107,6 +107,27 @@ export class StagedCommit {
     );
   }
 
+  // The paths whose staged content differs from every parent of the commit. A
+  // merge takes the other paths as a parent has them, so the commit that
+  // changed them answers for them. With more than two trees, git diff gives a
+  // combined diff, which lists only the paths that differ from each parent.
+  async ownPaths(): Promise<readonly string[]> {
+    const merged = await this.#mergeHeads();
+    if (merged.length === 0)
+      return (await this.changes()).map(({ path }) => path);
+    const output = await this.git(
+      'diff',
+      '--name-only',
+      '--no-renames',
+      '-z',
+      await this.stagedTree(),
+      'HEAD',
+      ...merged,
+      '--',
+    );
+    return output.split('\0').filter((path) => path !== '');
+  }
+
   // Whether a diff entry of the commit matches one of the globs. A deleted
   // path counts, so a commit that only deletes a file that a step watches
   // still starts the step.
@@ -177,6 +198,20 @@ export class StagedCommit {
         tree,
       )
     ).trim();
+  }
+
+  // The commits that the merge in progress brings in, or none. An octopus
+  // merge has several, and `git rev-parse MERGE_HEAD` gives only the first, so
+  // the file is read.
+  async #mergeHeads(): Promise<readonly string[]> {
+    const file = await this.git('rev-parse', '--git-path', 'MERGE_HEAD');
+    try {
+      const heads = await readFile(resolve(this.root, file.trim()), 'utf8');
+      return heads.trim().split('\n');
+    } catch (error) {
+      if (isErrno(error, 'ENOENT')) return [];
+      throw error;
+    }
   }
 
   // The object that `revision` names, or undefined before the first commit.

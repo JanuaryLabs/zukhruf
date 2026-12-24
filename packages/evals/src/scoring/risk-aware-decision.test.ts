@@ -95,6 +95,37 @@ test('RiskAwareDecision decides one change against its baseline experiment, each
   );
 });
 
+test('RiskAwareDecision refuses a rule with no success measure and no guardrail, which a host can read from a file past the type', () => {
+  const comparison = new PairedComparison({
+    nResamples: 500,
+    stream: () => {
+      const generator = defaultRng(31957);
+      return (n) => generator.integers(0, n, 1)[0] ?? Number.NaN;
+    },
+    interval: new BcaInterval({ alpha: 0.05, method: new Linear() }),
+  });
+  // @ts-expect-error The type refuses the rule too.
+  const rule: DecisionRule = {
+    success: [],
+    guardrails: [],
+    secondaries: ['MRR'],
+  };
+
+  assert.throws(
+    () =>
+      new RiskAwareDecision({
+        rule,
+        measures: [{ name: 'MRR', higherIsBetter: true }],
+        comparison,
+      }),
+    {
+      name: 'RangeError',
+      message:
+        'A decision rule has a success measure or a guardrail, not {"success":[],"guardrails":[],"secondaries":["MRR"]}',
+    },
+  );
+});
+
 test('A decision rule declares a success measure or a guardrail, and a margin is absolute or relative', () => {
   const guardrail: Guardrail = {
     measure: 'latency',

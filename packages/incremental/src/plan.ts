@@ -36,8 +36,6 @@ function textOf(reason: Reason): string {
   switch (reason.kind) {
     case 'never-run':
       return 'never run';
-    case 'lock-format':
-      return `lock format ${reason.found}`;
     case 'definition':
       return 'definition';
     case 'module':
@@ -62,7 +60,5 @@ function packageText(reason: Extract<Reason, { kind: 'package' }>): string {
       return `package ${reason.name}@${reason.version} ${reason.change}`;
     case 'deleted':
       return `package ${reason.name} deleted`;
-    case 'migrated':
-      return `package ${reason.name} ${reason.before} -> ${reason.after}`;
   }
 }

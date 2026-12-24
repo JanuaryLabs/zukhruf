@@ -1,5 +1,7 @@
 # Every repository releases each push with no git writes
 
+Amended on 2026-12-24 (#8378), by the owner ("Delete the input"): `affected-range` has no input `tested-tags` any more, because every repository that releases gave it `''`. Its base is the commit of the last successful run, or the empty tree when there is none, so a workflow gives nothing to keep a release tag out of its range ([ADR 0007](./0007-release-does-not-wait-for-ci.md)).
+
 zukhruf released without git writes from 22080c22 ([ADR 0008](./0008-the-release-writes-no-commit-and-tags-the-pushed-commit.md)), and its first two releases ran in 2 min 39 s and 2 min 47 s, against 13 and 17 minutes before. deepagents, sdk-it and elt still released after a green CI run: `tested-commit` skipped a release when `main` had moved past the tested commit, and `nx release version` committed `chore(release): publish <version>` on top of it, tagged that commit and pushed both, so every session pulled the bot commit before its next push.
 
 ## Decision

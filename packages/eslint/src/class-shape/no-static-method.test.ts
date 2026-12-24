@@ -11,7 +11,7 @@ const asyncStatic: RuleUnderTest = {
   configs: ['zukhruf/base'],
   lib: ['esnext'],
   message:
-    /^Do not make an async static method\. .* Export a factory function that gives the opened object.* This rule is a warning now, and it becomes an error soon\.$/,
+    /^Do not make an async static method\. Hang the act on the object that owns the resource \(an instance method of that owner, or a constructor that does the work\)\. This rule is a warning now, and it becomes an error soon\.$/,
 };
 
 const formatByName: RuleUnderTest = {

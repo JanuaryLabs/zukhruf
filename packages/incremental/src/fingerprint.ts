@@ -2,6 +2,7 @@ import { createHash, hash } from 'node:crypto';
 import { type Stats, createReadStream } from 'node:fs';
 import { glob, readdir, stat } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
+import type { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
 import canonicalize from 'canonicalize';
@@ -23,10 +24,29 @@ export function definitionFingerprint(definition: JsonValue): string {
   return canonicalFingerprint(definition);
 }
 
-export async function fileFingerprint(path: string): Promise<string> {
+export function fileFingerprint(path: string): Promise<string> {
+  return streamFingerprint(createReadStream(path));
+}
+
+export async function streamFingerprint(bytes: Readable): Promise<string> {
   const sha256 = createHash('sha256');
-  await pipeline(createReadStream(path), sha256);
+  await pipeline(bytes, sha256);
   return `sha256:${sha256.digest('hex')}`;
+}
+
+/** Whether a file is at the path. */
+export async function isFile(path: string): Promise<boolean> {
+  try {
+    return (await stat(path)).isFile();
+  } catch (error) {
+    if (isAbsent(error)) return false;
+    throw error;
+  }
+}
+
+/** Whether nothing is at the path: it is missing, or a folder of it is a file now. */
+export function isAbsent(error: unknown): boolean {
+  return isErrno(error, 'ENOENT') || isErrno(error, 'ENOTDIR');
 }
 
 /** Each file of the inputs, by its path under the root, with its sha256. */

@@ -50,7 +50,6 @@ export default async function addApiReportChecks(
   tree: Tree,
 ): Promise<{ nextSteps: string[] }> {
   const nextSteps: string[] = [];
-  let changed = false;
   if (ranInit(tree)) {
     if (!hasPlugin(tree, PLUGIN)) {
       updateJson<NxJsonConfiguration>(tree, 'nx.json', (nxJson) => {
@@ -77,13 +76,12 @@ export default async function addApiReportChecks(
     );
   } else if (steps.kind === 'added') {
     nextSteps.push(`${name}: ${COMMIT_MSG} runs ${stepCalls(steps.steps)}`);
-    changed = true;
   }
 
   const registered = hasPlugin(tree, PLUGIN);
-  if (registered) changed = addBuildTarget(tree, nextSteps) || changed;
+  if (registered) addBuildTarget(tree, nextSteps);
 
-  if (changed) await formatFiles(tree);
+  await formatFiles(tree);
 
   const published = publishedPackages(tree);
   if (registered && published.length > 0) {
@@ -100,9 +98,9 @@ export default async function addApiReportChecks(
  * `['build', 'api-report']`. A Build whose targets are no array literal, or a
  * hook with no Build of @zukhruf/git-hooks, is a next step and left.
  */
-function addBuildTarget(tree: Tree, nextSteps: string[]): boolean {
+function addBuildTarget(tree: Tree, nextSteps: string[]): void {
   const before = tree.read(PRE_PUSH, 'utf8');
-  if (before === null) return false;
+  if (before === null) return;
   const source = ts.createSourceFile(
     PRE_PUSH,
     before,
@@ -110,16 +108,15 @@ function addBuildTarget(tree: Tree, nextSteps: string[]): boolean {
     true,
   );
   const change = buildEdit(source);
-  if (change === 'present') return false;
+  if (change === 'present') return;
   if (change === undefined) {
     nextSteps.push(
       `${name}: ${PRE_PUSH} has no new Build({ targets: […] }) of @zukhruf/git-hooks, so it stays; add '${TARGET}' to the targets it builds by hand (ADR 0034).`,
     );
-    return false;
+    return;
   }
   tree.write(PRE_PUSH, applyChangesToString(before, [change]));
   nextSteps.push(`${name}: ${PRE_PUSH} builds '${TARGET}'`);
-  return true;
 }
 
 function buildEdit(

@@ -31,7 +31,7 @@ A decision that the package already made on a rule wins over the set. For exampl
 - `require-assertion` reports a test that asserts through a helper or through `run()` of a RuleTester, and step 2 of "Add a check" tells the author of a rule to write that. The rule has no options.
 - `no-skip-test` reports `{ skip: condition }`. A suite has no other form to skip its tests where Docker or an engine is missing.
 - `prefer-test-context-assert` asks for `t.assert`, and the tests assert with `node:assert`.
-- `prefer-context-mock` reports the shared `mock`, as `tests/no-global-test-mock` does, and it advises `t.mock`, which `tests/no-monkey-patch` refuses on a shared object. One case has no rule now: `nt.mock.fn()` on a namespace import, which `tests/no-global-test-mock` does not see yet.
+- `prefer-context-mock` reports the shared `mock`, as `tests/no-global-test-mock` does, and it advises `t.mock`, which `tests/no-monkey-patch` refuses on a shared object.
 
 **Three rules of `typescript-eslint` stay off.**
 

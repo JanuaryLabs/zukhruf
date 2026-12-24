@@ -1,4 +1,5 @@
 import { isRecord } from '../shared/is-record.ts';
+import { isNames, markOmitted, omittedFields } from './omitted-fields.ts';
 import { RemoteSerializationError } from './remote-serialization-error.ts';
 import { ServerError } from './server-error.ts';
 
@@ -14,6 +15,8 @@ export interface EncodedError {
   /** The error's own properties other than `message`, `stack` and `cause`, such as `code`. */
   fields: Record<string, unknown>;
   cause?: EncodedReason;
+  /** The names of the fields left out because a channel refused the error with them, and `cause` for a refused cause (rpc ADR 0008). */
+  omitted?: readonly string[];
 }
 
 /** A thrown value that is not an error crosses as it is. */
@@ -35,6 +38,8 @@ export interface EncodedDOMException {
     message: string;
     stack: string | undefined;
     cause?: EncodedReason;
+    /** `['cause']` when a channel refused the cause. */
+    omitted?: readonly string[];
   };
 }
 
@@ -72,6 +77,7 @@ const carried = new Set(['message', 'stack', 'cause']);
  * and side effects do not matter. A `DOMException` arrives as a
  * `DOMException` with its name, so its `code` too. An error of any other class
  * arrives as a `ServerError` that keeps the peer's name and fields.
+ * `omittedFields` names what was left out of an error that a channel refused.
  */
 export class ErrorCodec {
   readonly #classes = new Map<string, ErrorClass>();
@@ -102,6 +108,8 @@ export class ErrorCodec {
       if (Object.hasOwn(reason, 'cause')) {
         encoded.domException.cause = this.encode(reason.cause);
       }
+      const omitted = omittedFields(reason);
+      if (omitted.length > 0) encoded.domException.omitted = omitted;
       return encoded;
     }
     if (!Error.isError(reason)) return { value: reason };
@@ -118,18 +126,21 @@ export class ErrorCodec {
     if (Object.hasOwn(reason, 'cause')) {
       encoded.cause = this.encode(reason.cause);
     }
+    const omitted = omittedFields(reason);
+    if (omitted.length > 0) encoded.omitted = omitted;
     return encoded;
   }
 
   decode(encoded: EncodedReason): unknown {
     if ('value' in encoded) return encoded.value;
     if ('domException' in encoded) {
-      const { name, message, stack, cause } = encoded.domException;
+      const { name, message, stack, cause, omitted } = encoded.domException;
       const error = new DOMException(
         message,
         cause ? { name, cause: this.decode(cause) } : { name },
       );
       define(error, 'stack', stack, false);
+      if (omitted) markOmitted(error, omitted);
       return error;
     }
     const known = this.#classes.get(encoded.name);
@@ -145,6 +156,7 @@ export class ErrorCodec {
     for (const [key, value] of Object.entries(encoded.fields)) {
       define(error, key, value, true);
     }
+    if (encoded.omitted) markOmitted(error, encoded.omitted);
     return error;
   }
 }
@@ -161,7 +173,9 @@ export function isEncodedReason(value: unknown): value is EncodedReason {
       typeof domException.message === 'string' &&
       (domException.stack === undefined ||
         typeof domException.stack === 'string') &&
-      (domException.cause === undefined || isEncodedReason(domException.cause))
+      (domException.cause === undefined ||
+        isEncodedReason(domException.cause)) &&
+      (domException.omitted === undefined || isNames(domException.omitted))
     );
   }
   return (
@@ -169,7 +183,8 @@ export function isEncodedReason(value: unknown): value is EncodedReason {
     typeof value.message === 'string' &&
     (value.stack === undefined || typeof value.stack === 'string') &&
     isRecord(value.fields) &&
-    (value.cause === undefined || isEncodedReason(value.cause))
+    (value.cause === undefined || isEncodedReason(value.cause)) &&
+    (value.omitted === undefined || isNames(value.omitted))
   );
 }
 

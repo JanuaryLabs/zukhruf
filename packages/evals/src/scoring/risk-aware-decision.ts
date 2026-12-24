@@ -273,10 +273,11 @@ const worseThanBaseline = (
  * the level of a superiority test.
  *
  * Each measure takes the direction of the score of `measures` that has its
- * name. A measure named twice in the rule or in `measures`, a margin that is
- * not a finite number above 0, a relative margin of a measure whose baseline
- * mean is not above 0, and two experiments with one id are a RangeError; a
- * measure of the rule that no score names is a TypeError.
+ * name. A measure named twice in the rule or in `measures`, a rule with no
+ * success measure and no guardrail, a margin that is not a finite number above
+ * 0, a relative margin of a measure whose baseline mean is not above 0, and two
+ * experiments with one id are a RangeError; a measure of the rule that no score
+ * names is a TypeError.
  */
 export class RiskAwareDecision {
   readonly #rule: DecisionRule;
@@ -301,6 +302,10 @@ export class RiskAwareDecision {
     if (twice.length > 0)
       throw new RangeError(
         `A decision rule names each measure once, in one role; named again: ${[...new Set(twice)].join(', ')}`,
+      );
+    if (rule.success.length === 0 && rule.guardrails.length === 0)
+      throw new RangeError(
+        `A decision rule has a success measure or a guardrail, not ${JSON.stringify(rule)}`,
       );
     for (const { measure, margin } of rule.guardrails) {
       const value = margin.relative ?? margin.absolute;

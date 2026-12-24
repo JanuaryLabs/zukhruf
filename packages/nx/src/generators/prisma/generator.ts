@@ -17,9 +17,11 @@ import { appDirectory } from '../app-directory.ts';
 import { addEnvEntry } from '../env-file.ts';
 import initGenerator from '../init/generator.ts';
 import { pluginName, unique, updateTargetDefault } from '../init/nx-json.ts';
+import { insertAt } from '../insert-at.ts';
 import { dockerignore } from '../node-app/image/dockerignore.ts';
 import { nodeAppDirectory } from '../node-app/node-app.ts';
 import { serverBuildOf } from '../node-app/server-build/server-builds.ts';
+import { envSchemaMarker } from '../node-app/source/env.ts';
 import {
   harnessEnvMarker,
   harnessServerMarker,
@@ -332,22 +334,6 @@ export function addMigrateCheck(nxJson: NxJsonConfiguration): void {
   }));
 }
 
-/** Replaces `marker` in a file of the backend, or stops when the file has no marker. */
-function insert(
-  tree: Tree,
-  path: string,
-  marker: string,
-  replacement: string,
-): void {
-  const content = tree.read(path, 'utf-8');
-  if (!content?.includes(marker)) {
-    throw new Error(
-      `${path} has no ${JSON.stringify(marker)}, so the generator cannot wire the database into it.`,
-    );
-  }
-  tree.write(path, content.replace(marker, replacement));
-}
-
 /**
  * The backend declares CONNECTION_STRING, connects the client in startup.ts
  * before it serves, and disconnects it when terminus gets SIGTERM. Its serve
@@ -361,13 +347,15 @@ function wireBackend(
   database: LocalDatabase,
 ) {
   const serverBuild = serverBuildOf(tree, backendRoot);
+  const purpose = 'wire the database into it';
   const envPath = `${backendRoot}/src/env.ts`;
   if (!tree.read(envPath, 'utf-8')?.includes('CONNECTION_STRING:')) {
-    insert(
+    insertAt(
       tree,
       envPath,
-      'const env = z.object({\n',
-      `const env = z.object({\n  // The Postgres database of ${packageName}.\n  CONNECTION_STRING: z.string().min(1),\n`,
+      envSchemaMarker,
+      `${envSchemaMarker}  // The Postgres database of ${packageName}.\n  CONNECTION_STRING: z.string().min(1),\n`,
+      purpose,
     );
   }
   const connectionString = localConnectionString(database);
@@ -404,39 +392,44 @@ function wireBackend(
   const harness = tree.read(harnessPath, 'utf-8');
   if (harness !== null && !harness.includes('CONNECTION_STRING:')) {
     const processImport = "import { NodeCommand } from '@zukhruf/process';";
-    insert(
+    insertAt(
       tree,
       harnessPath,
       processImport,
       `import { migrated } from '${packageName}/testing';\n${processImport}`,
+      purpose,
     );
-    insert(
+    insertAt(
       tree,
       harnessPath,
       harnessServerMarker,
       `${harnessDatabaseTs}${harnessServerMarker}`,
+      purpose,
     );
-    insert(
+    insertAt(
       tree,
       harnessPath,
       harnessEnvMarker,
       `${harnessEnvMarker}${harnessConnectionTs}`,
+      purpose,
     );
   }
 
   const serverPath = `${backendRoot}/src/server.ts`;
   if (!tree.read(serverPath, 'utf-8')?.includes('prisma.$disconnect()')) {
-    insert(
+    insertAt(
       tree,
       serverPath,
       "import './startup.ts';",
       "import { prisma } from './startup.ts';",
+      purpose,
     );
-    insert(
+    insertAt(
       tree,
       serverPath,
       '    await flushLogs();\n',
       '    await prisma.$disconnect();\n    await flushLogs();\n',
+      purpose,
     );
   }
 
@@ -446,7 +439,10 @@ function wireBackend(
     (packageJson: PackageJson) => {
       packageJson.dependencies = {
         ...packageJson.dependencies,
-        ...serverBuild.dependenciesOn({ dependencies: packageDependencies }),
+        ...serverBuild.dependenciesOn({
+          name: packageName,
+          dependencies: packageDependencies,
+        }),
       };
       // serve starts the local Postgres and migrates it first, so the
       // backend and its portless target start on a machine with no database.

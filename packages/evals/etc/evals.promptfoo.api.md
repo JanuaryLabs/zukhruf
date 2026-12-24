@@ -10,7 +10,7 @@ export class AssertionModule<Name extends string> {
     // (undocumented)
     assert(...names: Name[]): FileAssertion[];
     // (undocumented)
-    readonly functions: Readonly<Record<string, (output: unknown, context: VarsContext) => GradingResult>>;
+    readonly functions: Readonly<Record<Name, (output: unknown, context: VarsContext) => GradingResult>>;
 }
 
 // Warning: (ae-forgotten-export) The symbol "Weighted" needs to be exported by the entry point index.d.ts

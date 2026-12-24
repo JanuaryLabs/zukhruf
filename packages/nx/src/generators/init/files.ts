@@ -330,6 +330,24 @@ export const hooksTsconfig = {
   include: ['*.ts'],
 };
 
+/**
+ * The type-check-only tsconfig.scripts.json of the config files outside src:
+ * no other tsconfig includes them, and the tsconfig.json beside it references
+ * it (ADR 0022).
+ */
+export function scriptsTsconfig(rootOffset: string, include: string[]) {
+  return {
+    extends: `${rootOffset}tsconfig.base.json`,
+    compilerOptions: {
+      outDir: 'out-tsc/scripts',
+      rootDir: '.',
+      tsBuildInfoFile: 'out-tsc/tsconfig.scripts.tsbuildinfo',
+      types: ['node'],
+    },
+    include,
+  };
+}
+
 export const vscodeSettings = {
   'explorer.fileNesting.enabled': true,
   'explorer.fileNesting.expand': false,

@@ -4,7 +4,6 @@
 
 ```ts
 
-import { APICallError } from 'ai';
 import type { EmbeddingModelUsage } from 'ai';
 import type { Experimental_BatchProvider } from 'ai';
 import type { Experimental_BatchReference } from 'ai';
@@ -92,7 +91,10 @@ export type BatchProgress = {
 } | {
     readonly kind: 'refused';
     readonly route: Route;
-    readonly error: APICallError;
+    readonly outcome: 'nothing-started' | 'unknown';
+    readonly statusCode: number | undefined;
+    readonly message: string;
+    readonly error: unknown;
 };
 
 // @public (undocumented)
@@ -182,7 +184,7 @@ export type ProviderOptions = NonNullable<ModelRequest['providerOptions']>;
 // @public (undocumented)
 export type Refusal = {
     readonly route: Route;
-    readonly error: APICallError;
+    readonly error: Error;
 };
 
 // @public (undocumented)
@@ -248,6 +250,7 @@ export type Sent = {
     readonly batch: Experimental_BatchReference;
     readonly ids: ReadonlySet<string>;
     readonly sha256: string;
+    readonly startedAt?: string;
 };
 
 // @public (undocumented)
@@ -301,6 +304,27 @@ export class UnknownPriceError extends Error {
     readonly model: string;
     // (undocumented)
     readonly provider: string;
+}
+
+// @public (undocumented)
+export class UnknownStartError extends Error {
+    constructor(input: {
+        readonly path: string;
+        readonly provider: string;
+        readonly model: string;
+        readonly startedAt: string;
+        readonly requests: number;
+    });
+    // (undocumented)
+    readonly model: string;
+    // (undocumented)
+    readonly path: string;
+    // (undocumented)
+    readonly provider: string;
+    // (undocumented)
+    readonly requests: number;
+    // (undocumented)
+    readonly startedAt: string;
 }
 
 // @public (undocumented)

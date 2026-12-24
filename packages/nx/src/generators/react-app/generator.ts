@@ -4,6 +4,7 @@ import {
   type Tree,
   formatFiles,
   installPackagesTask,
+  logger,
   readJson,
   runTasksInSerial,
   updateJson,
@@ -40,6 +41,7 @@ import {
   stylesCss,
   viteConfig,
 } from './files.ts';
+import { typeCheckRootVitestConfig } from './root-vitest-config.ts';
 
 export interface ReactAppOptions {
   /** The project root, for example `apps/web`. */
@@ -85,7 +87,11 @@ export default async function reactAppGenerator(
     directory: projectRoot,
     bundler: 'vite',
     style: 'css',
-    linter: 'eslint',
+    // react-app writes eslint.config.mjs. In a workspace whose root has a lint
+    // target, the linter of Nx also rewrites the one of every other project.
+    linter: 'none',
+    // Nx would store that linter as the default of the next nx g @nx/react:app.
+    skipNxJson: true,
     unitTestRunner: 'none',
     e2eTestRunner: 'none',
     routing: false,
@@ -219,6 +225,7 @@ async function addComponentTests(
     skipViteConfig: true,
     skipFormat: true,
   });
+  for (const step of typeCheckRootVitestConfig(tree)) logger.warn(step);
 
   updateJson(tree, 'nx.json', (nxJson: NxJsonConfiguration) => {
     // In a TS solution workspace, @nx/vitest adds ^build to the test default.

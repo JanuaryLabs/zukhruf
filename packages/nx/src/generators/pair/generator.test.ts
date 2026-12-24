@@ -42,15 +42,10 @@ test('the web gets the client of the api, and the api serves the web build', asy
     tree.read('apps/backend/src/routes/ui.route.ts', 'utf-8') ?? '';
   assert.match(uiRoute, /serveStatic\(\{\n\s+root,\n\s+precompressed: true,/);
   const dockerfile = tree.read('apps/backend/Dockerfile', 'utf-8') ?? '';
-  assert.match(dockerfile, /--projects @acme\/backend,@acme\/web \\\n/);
+  assert.match(dockerfile, /--projects @acme\/backend,@acme\/web$/m);
   assert.match(
     dockerfile,
-    /^COPY --from=build \/workspace\/apps\/web\/dist \.\/apps\/web\/dist$/m,
-  );
-  assert.match(dockerfile, /^ARG BUILD_SHA$/m);
-  assert.match(
-    dockerfile,
-    /^COPY --parents apps\/\*\/package\.json packages\/\*\/package\.json tools\/\*\/package\.json apps\/backend\/\.sdk-it\/package\.json \.\/\nRUN npm ci --ignore-scripts\n/m,
+    /^COPY --parents apps\/\*\/package\.json packages\/\*\/package\.json tools\/\*\/package\.json apps\/backend\/\.sdk-it\/package\.json \.\/\n\nFROM manifests AS dependencies\n/m,
   );
 });
 
@@ -87,14 +82,31 @@ test('an api that is not a node-app stops the generator', async () => {
   const tree = generatorTree();
   await reactAppGenerator(tree, { directory: 'apps/web' });
   writeJson(tree, 'apps/backend/package.json', { name: '@acme/backend' });
+  tree.write('apps/backend/src/server.ts', "import './startup.ts';\n");
 
   await assert.rejects(
     pairGenerator(tree, { api: 'apps/backend', web: 'apps/web' }),
-    /apps\/backend has no sdk-it\.config\.ts, so it is not a node-app\. Run @zukhruf\/nx:node-app apps\/backend first\./,
+    /apps\/backend has no src\/server\.ts with the line "\/\/ @nx-target-name: serve", so it is not a node-app\. Run @zukhruf\/nx:node-app apps\/backend first\./,
   );
 });
 
-test('an api whose build has an executor of no server build stops the generator, which names both and the ones it knows', async () => {
+test('an api that dropped its generated client stops the generator, which names the client', async () => {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  await reactAppGenerator(tree, { directory: 'apps/web' });
+  tree.delete('apps/backend/sdk-it.config.ts');
+  tree.delete('apps/backend/.sdk-it');
+
+  await assert.rejects(
+    pairGenerator(tree, { api: 'apps/backend', web: 'apps/web' }),
+    {
+      message:
+        'apps/backend has no .sdk-it/package.json, the generated client that pair gives to the web app. Run @zukhruf/nx:node-app apps/backend first, which writes it.',
+    },
+  );
+});
+
+test('an api whose build has an executor of no server build stops the generator, which names both and the way out', async () => {
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
   await reactAppGenerator(tree, { directory: 'apps/web' });
@@ -111,7 +123,7 @@ test('an api whose build has an executor of no server build stops the generator,
     pairGenerator(tree, { api: 'apps/backend', web: 'apps/web' }),
     {
       message:
-        "The build target of apps/backend has the executor @nx/webpack:webpack, so the generator does not know how its image gets the server's code. It knows @nx/esbuild:esbuild.",
+        "The build target of apps/backend has the executor @nx/webpack:webpack, so the generator does not know how its image gets the server's code. Run @zukhruf/nx:node-app apps/backend --bundler=esbuild|none to replace that target and the Dockerfile.",
     },
   );
 });
@@ -133,7 +145,61 @@ test('an api with no build target stops the generator', async () => {
     pairGenerator(tree, { api: 'apps/backend', web: 'apps/web' }),
     {
       message:
-        "The build target of apps/backend has no executor, so the generator does not know how its image gets the server's code. It knows @nx/esbuild:esbuild.",
+        "The build target of apps/backend has no executor, so the generator does not know how its image gets the server's code. Run @zukhruf/nx:node-app apps/backend --bundler=esbuild|none to replace that target and the Dockerfile.",
+    },
+  );
+});
+
+test('an api whose app.ts registers no app.notFound that the generator knows stops the generator', async () => {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  await reactAppGenerator(tree, { directory: 'apps/web' });
+  tree.write(
+    'apps/backend/src/app.ts',
+    (tree.read('apps/backend/src/app.ts', 'utf-8') ?? '').replace(
+      '\napp.notFound((c) =>',
+      '\napp.notFound((context) =>',
+    ),
+  );
+
+  await assert.rejects(
+    pairGenerator(tree, { api: 'apps/backend', web: 'apps/web' }),
+    {
+      message:
+        'apps/backend/src/app.ts has no "\\napp.notFound((c) =>", so the generator cannot mount the UI route in it.',
+    },
+  );
+});
+
+test('an api with no app.ts stops the generator', async () => {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  await reactAppGenerator(tree, { directory: 'apps/web' });
+  tree.delete('apps/backend/src/app.ts');
+
+  await assert.rejects(
+    pairGenerator(tree, { api: 'apps/backend', web: 'apps/web' }),
+    { message: 'apps/backend/src/app.ts does not exist.' },
+  );
+});
+
+test('an api whose env.ts has no schema that the generator knows stops the generator, which names UI_ROOT', async () => {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  await reactAppGenerator(tree, { directory: 'apps/web' });
+  tree.write(
+    'apps/backend/src/env.ts',
+    (tree.read('apps/backend/src/env.ts', 'utf-8') ?? '').replace(
+      'const env = z.object({\n',
+      'const env = z.strictObject({\n',
+    ),
+  );
+
+  await assert.rejects(
+    pairGenerator(tree, { api: 'apps/backend', web: 'apps/web' }),
+    {
+      message:
+        'apps/backend/src/env.ts has no "const env = z.object({\\n", so the generator cannot declare UI_ROOT in it.',
     },
   );
 });
@@ -147,7 +213,6 @@ test('the port of the api goes into the image', async () => {
 
   const dockerfile = tree.read('apps/backend/Dockerfile', 'utf-8') ?? '';
   assert.match(dockerfile, /^EXPOSE 8080$/m);
-  assert.match(dockerfile, /PORT=8080 BUILD_SHA=\$BUILD_SHA /);
 });
 
 test('what pair writes lints clean under @zukhruf/eslint', async () => {
@@ -198,25 +263,6 @@ test('the UI route reads index.html of UI_ROOT at startup, and the process exits
     /error\.code === 'ENOENT'\)\)\s+\{\n\s+throw error;\n\s+\}\n\s+log\.error\(\{\n\s+event: 'ui\.build\.missing',\n\s+message: `UI_ROOT names no web build: \$\{path\} does not exist\. Build the web app, or unset UI_ROOT\.`,\n\s+error,\n\s+\}\);\n\s+await flushLogs\(\);\n\s+process\.exit\(1\);/,
   );
   assert.doesNotMatch(uiRoute, /process\.env/);
-});
-
-test('the image sets UI_ROOT to the folder it copies the web build into', async () => {
-  const tree = generatorTree();
-  await nodeAppGenerator(tree, { directory: 'apps/backend' });
-  await reactAppGenerator(tree, { directory: 'apps/web' });
-
-  await pairGenerator(tree, { api: 'apps/backend', web: 'apps/web' });
-
-  const dockerfile = tree.read('apps/backend/Dockerfile', 'utf-8') ?? '';
-  assert.match(
-    dockerfile,
-    /^ENV NODE_ENV=production HOST=0\.0\.0\.0 PORT=3000 BUILD_SHA=\$BUILD_SHA UI_ROOT=\/app\/apps\/web\/dist$/m,
-  );
-  assert.match(dockerfile, /^WORKDIR \/app$/m);
-  assert.match(
-    dockerfile,
-    /^COPY --from=build \/workspace\/apps\/web\/dist \.\/apps\/web\/dist$/m,
-  );
 });
 
 test('a mount that pair wrote before UI_ROOT is replaced, not doubled', async () => {

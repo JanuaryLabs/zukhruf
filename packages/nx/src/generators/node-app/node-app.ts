@@ -17,20 +17,40 @@ export interface App {
   port: number;
 }
 
+/**
+ * The line of src/server.ts from which @nx/js/node infers `serve`, and the mark
+ * of a node-app: a backend can drop sdk-it.config.ts with its generated client,
+ * but it needs this line to serve (#10124).
+ */
+export const serveHeader = '// @nx-target-name: serve';
+
+/** Whether node-app wrote the project in the folder. */
+export function isNodeApp(tree: Tree, projectRoot: string): boolean {
+  const server = tree.read(`${projectRoot}/src/server.ts`, 'utf-8') ?? '';
+  return server.split(/\r?\n/).includes(serveHeader);
+}
+
 /** Reads an option that names a node-app, or stops when the folder is not one. */
 export function nodeAppDirectory(tree: Tree, directory: string): AppDirectory {
   const app = appDirectory(directory);
-  if (!tree.exists(`${app.projectRoot}/sdk-it.config.ts`)) {
+  if (!isNodeApp(tree, app.projectRoot)) {
     throw new Error(
-      `${app.projectRoot} has no sdk-it.config.ts, so it is not a node-app. Run @zukhruf/nx:node-app ${app.projectRoot} first.`,
+      `${app.projectRoot} has no src/server.ts with the line "${serveHeader}", so it is not a node-app. Run @zukhruf/nx:node-app ${app.projectRoot} first.`,
     );
   }
   return app;
 }
 
 /** PORT is the generator's line in .env.example, so it is the one line worth reading. */
-export function portOf(tree: Tree, projectRoot: string): number {
+export function declaredPort(
+  tree: Tree,
+  projectRoot: string,
+): number | undefined {
   const example = tree.read(`${projectRoot}/.env.example`, 'utf-8') ?? '';
   const match = /^PORT=(\d+)$/m.exec(example);
-  return match ? Number(match[1]) : 3000;
+  return match ? Number(match[1]) : undefined;
+}
+
+export function portOf(tree: Tree, projectRoot: string): number {
+  return declaredPort(tree, projectRoot) ?? 3000;
 }

@@ -1,19 +1,31 @@
 import assert from 'node:assert/strict';
+import type { ChildProcess } from 'node:child_process';
 
 import { untilAborted } from '@zukhruf/async';
 import { describe, test } from '@zukhruf/parameterized-test';
 
 import {
+  ChildProcessConnection,
   Client,
   ConnectionSupervisor,
   ErrorCodec,
+  RemoteSerializationError,
   type RpcMessage,
   ServerError,
   isEncodedReason,
+  omittedFields,
 } from '../index.ts';
 import { isVoid } from '../testing/is-void.ts';
 import { present } from '../testing/present.ts';
-import { report, serving, threadConnector } from '../testing/threads.ts';
+import {
+  report,
+  serving,
+  startServer,
+  tag,
+  threadConnector,
+} from '../testing/threads.ts';
+
+const threadsUrl = new URL('../testing/threads.ts', import.meta.url);
 
 /** A thread whose `fail(kind)` throws the thrown value of that kind, and first reports the stack of an error. */
 const failing = serving(
@@ -318,6 +330,343 @@ describe('An error that crosses from a thread', () => {
   });
 });
 
+describe('An error with a field that the channel refuses', () => {
+  void test.each(
+    [
+      { value: 'a Response', source: `new Response('busy')` },
+      { value: 'a function', source: `() => {}` },
+    ],
+    ({ value, source }) =>
+      test(`arrives with its class, message, name, code and every field that clones, when the field is ${value}, and the thread answers the next call`, async (t) => {
+        // Arrange: a BigInt clones, but it is no JSON.
+        await using threads = threadConnector<RpcMessage>(
+          serving(
+            `{
+							fail() {
+								const error = new TypeError('the real message');
+								error.name = 'APICallError';
+								throw Object.assign(error, { code: 'E_API', attempts: 3n, refused: ${source} });
+							},
+							ping() {},
+						}`,
+            `{ fail: (p) => p.length === 0, ping: (p) => p.length === 0 }`,
+          ),
+        );
+        await using client = new Client<{ fail(): void; ping(): void }>(
+          new ConnectionSupervisor(threads.connector),
+          {
+            errors: new ErrorCodec([]),
+            answers: { fail: isVoid, ping: isVoid },
+          },
+        );
+
+        // Act
+        const failure: unknown = await untilAborted(
+          client.call('fail', []),
+          t.signal,
+        ).catch((error: unknown) => error);
+
+        // Assert
+        assert.ok(failure instanceof TypeError, String(failure));
+        assert.equal(failure.message, 'the real message');
+        assert.deepEqual(Object.fromEntries(Object.entries(failure)), {
+          name: 'APICallError',
+          code: 'E_API',
+          attempts: 3n,
+        });
+        assert.deepEqual(omittedFields(failure), ['refused']);
+        await untilAborted(client.call('ping', []), t.signal);
+      }),
+  );
+
+  void test.each(
+    [
+      { of: 'an Error', source: `new Error('stopped', { cause: () => {} })` },
+      {
+        of: 'a DOMException',
+        source: `new DOMException('stopped', { name: 'AbortError', cause: () => {} })`,
+      },
+    ],
+    ({ of, source }) =>
+      test(`as the cause of ${of} arrives without that cause, and names it`, async (t) => {
+        // Arrange
+        await using threads = threadConnector<RpcMessage>(
+          serving(
+            `{ fail() { throw ${source}; } }`,
+            `{ fail: (p) => p.length === 0 }`,
+          ),
+        );
+        await using client = new Client<{ fail(): void }>(
+          new ConnectionSupervisor(threads.connector),
+          { errors: new ErrorCodec([]), answers: { fail: isVoid } },
+        );
+
+        // Act
+        const failure: unknown = await untilAborted(
+          client.call('fail', []),
+          t.signal,
+        ).catch((error: unknown) => error);
+
+        // Assert
+        assert.ok(Error.isError(failure), String(failure));
+        assert.equal(failure.message, 'stopped');
+        assert.equal(Object.hasOwn(failure, 'cause'), false);
+        assert.deepEqual(omittedFields(failure), ['cause']);
+      }),
+  );
+
+  test('as its cause arrives whole, with a cause that lost only that field, and keeps the names when it crosses again', async (t) => {
+    // Arrange
+    await using threads = threadConnector<RpcMessage>(
+      serving(
+        `{
+					fail() {
+						const cause = Object.assign(new RangeError('busy'), { code: 'E_BUSY', retry: () => {} });
+						throw Object.assign(new Error('the job stopped', { cause }), { code: 'E_JOB' });
+					},
+				}`,
+        `{ fail: (p) => p.length === 0 }`,
+      ),
+    );
+    const errors = new ErrorCodec([]);
+    await using client = new Client<{ fail(): void }>(
+      new ConnectionSupervisor(threads.connector),
+      { errors, answers: { fail: isVoid } },
+    );
+
+    // Act
+    const failure: unknown = await untilAborted(
+      client.call('fail', []),
+      t.signal,
+    ).catch((error: unknown) => error);
+    const again: unknown = errors.decode(
+      structuredClone(errors.encode(failure)),
+    );
+
+    // Assert
+    for (const arrived of [failure, again]) {
+      assert.ok(Error.isError(arrived), String(arrived));
+      assert.equal(Reflect.get(arrived, 'code'), 'E_JOB');
+      assert.deepEqual(omittedFields(arrived), []);
+      const { cause } = arrived;
+      assert.ok(cause instanceof RangeError, String(cause));
+      assert.equal(cause.message, 'busy');
+      assert.equal(Reflect.get(cause, 'code'), 'E_BUSY');
+      assert.deepEqual(omittedFields(cause), ['retry']);
+    }
+  });
+
+  test('is not left out of a thrown value that is no error: the caller gets RemoteSerializationError', async (t) => {
+    // Arrange
+    await using threads = threadConnector<RpcMessage>(
+      serving(
+        `{ fail() { throw { message: 'no error', retry: () => {} }; } }`,
+        `{ fail: (p) => p.length === 0 }`,
+      ),
+    );
+    await using client = new Client<{ fail(): void }>(
+      new ConnectionSupervisor(threads.connector),
+      { errors: new ErrorCodec([]), answers: { fail: isVoid } },
+    );
+
+    // Act
+    const failure: unknown = await untilAborted(
+      client.call('fail', []),
+      t.signal,
+    ).catch((error: unknown) => error);
+
+    // Assert
+    assert.ok(failure instanceof RemoteSerializationError, String(failure));
+    assert.ok(failure.cause instanceof DOMException, String(failure.cause));
+    assert.equal(failure.cause.name, 'DataCloneError');
+  });
+
+  void test.each(
+    [
+      {
+        channel: "'advanced' IPC channel, which refuses a SharedArrayBuffer",
+        send: 'process.send.bind(process)',
+        kept: 'attempts',
+        omitted: 'shared',
+      },
+      {
+        channel: 'IPC channel of JSON, which refuses a BigInt',
+        send: '(message, ...rest) => process.send(JSON.parse(JSON.stringify(message)), ...rest)',
+        kept: 'shared',
+        omitted: 'attempts',
+      },
+    ],
+    ({ channel, send, kept, omitted }) =>
+      test(`arrives without that field alone over an ${channel}`, async (t) => {
+        // Arrange: the port of a thread would carry both fields.
+        const admitted = Promise.withResolvers<ChildProcess>();
+        await using _server = await startServer(
+          `{
+						fail() {
+							throw Object.assign(new RangeError('the real message'), { code: 'E_API', attempts: 3n, shared: new SharedArrayBuffer(1) });
+						},
+					}`,
+          `{ fail: (p) => p.length === 0 }`,
+          { admit: admitted.resolve, signal: t.signal },
+          send,
+        );
+        await using client = new Client<{ fail(): void }>(
+          new ConnectionSupervisor(
+            new ChildProcessConnection(await admitted.promise, { tag }),
+          ),
+          { errors: new ErrorCodec([]), answers: { fail: isVoid } },
+        );
+
+        // Act
+        const failure: unknown = await untilAborted(
+          client.call('fail', []),
+          t.signal,
+        ).catch((error: unknown) => error);
+
+        // Assert
+        assert.ok(failure instanceof RangeError, String(failure));
+        assert.equal(failure.message, 'the real message');
+        assert.deepEqual(Object.keys(failure), ['code', kept]);
+        assert.deepEqual(omittedFields(failure), [omitted]);
+      }),
+  );
+
+  void test.each(
+    [
+      {
+        of: 'an Error that loses a field on each',
+        source: `Object.assign(new Error('stopped'), { shared: new SharedArrayBuffer(1), retry: () => {} })`,
+        omitted: ['retry', 'shared'],
+      },
+      {
+        of: 'a DOMException that loses its cause on the first',
+        source: `new DOMException('stopped', { name: 'AbortError', cause: () => {} })`,
+        omitted: ['cause'],
+      },
+    ],
+    ({ of, source, omitted }) =>
+      test(`crosses two channels as ${of}, and names what both left out`, async (t) => {
+        // Arrange: a process that serves the method of its own thread. The thread's port refuses the function, and the IPC channel the SharedArrayBuffer.
+        const admitted = Promise.withResolvers<ChildProcess>();
+        const thread = serving(
+          `{ fail() { throw ${source}; } }`,
+          `{ fail: (p) => p.length === 0 }`,
+        );
+        await using _server = await startServer(
+          `{
+						async fail() {
+							const { threadConnector } = await import(${JSON.stringify(threadsUrl.href)});
+							const { connector } = threadConnector(${JSON.stringify(thread)});
+							const client = new rpc.Client(new rpc.ConnectionSupervisor(connector), {
+								errors: new rpc.ErrorCodec([]),
+								answers: { fail: (answer) => answer === undefined },
+							});
+							await client.call('fail', []);
+						},
+					}`,
+          `{ fail: (p) => p.length === 0 }`,
+          { admit: admitted.resolve, signal: t.signal },
+        );
+        await using client = new Client<{ fail(): void }>(
+          new ConnectionSupervisor(
+            new ChildProcessConnection(await admitted.promise, { tag }),
+          ),
+          { errors: new ErrorCodec([]), answers: { fail: isVoid } },
+        );
+
+        // Act
+        const failure: unknown = await untilAborted(
+          client.call('fail', []),
+          t.signal,
+        ).catch((error: unknown) => error);
+
+        // Assert
+        assert.ok(Error.isError(failure), String(failure));
+        assert.equal(failure.message, 'stopped');
+        assert.deepEqual(omittedFields(failure), omitted);
+      }),
+  );
+
+  test('that Node would carry gives the caller RemoteSerializationError, with the first refusal as its cause', async (t) => {
+    // Arrange: a channel that refuses every answer but the RemoteSerializationError.
+    const admitted = Promise.withResolvers<ChildProcess>();
+    await using _server = await startServer(
+      `{ fail() { throw Object.assign(new Error('the real message'), { code: 'E_API' }); } }`,
+      `{ fail: (p) => p.length === 0 }`,
+      { admit: admitted.resolve, signal: t.signal },
+      `((refusals) => (message, ...rest) => {
+				if (message[${JSON.stringify(tag)}].error.name !== 'RemoteSerializationError') throw new Error('refusal ' + ++refusals);
+				return process.send(message, ...rest);
+			})(0)`,
+    );
+    await using client = new Client<{ fail(): void }>(
+      new ConnectionSupervisor(
+        new ChildProcessConnection(await admitted.promise, { tag }),
+      ),
+      { errors: new ErrorCodec([]), answers: { fail: isVoid } },
+    );
+
+    // Act
+    const failure: unknown = await untilAborted(
+      client.call('fail', []),
+      t.signal,
+    ).catch((error: unknown) => error);
+
+    // Assert
+    assert.ok(failure instanceof RemoteSerializationError, String(failure));
+    assert.ok(Error.isError(failure.cause), String(failure.cause));
+    assert.equal(failure.cause.message, 'refusal 1');
+  });
+});
+
+describe('An error with a value that the channel changes and does not refuse', () => {
+  void test.each(
+    [
+      {
+        channel: "an 'advanced' IPC channel, which gives a Response as {}",
+        send: 'process.send.bind(process)',
+        source: `new Response('busy')`,
+        arrived: { code: 'E_API', value: {} },
+      },
+      {
+        channel: 'an IPC channel of JSON, which drops a function',
+        send: '(message, ...rest) => process.send(JSON.parse(JSON.stringify(message)), ...rest)',
+        source: '() => {}',
+        arrived: { code: 'E_API' },
+      },
+    ],
+    ({ channel, send, source, arrived }) =>
+      test(`arrives as the channel gives it, and names no field, over ${channel}`, async (t) => {
+        // Arrange
+        const admitted = Promise.withResolvers<ChildProcess>();
+        await using _server = await startServer(
+          `{ fail() { throw Object.assign(new RangeError('the real message'), { code: 'E_API', value: ${source} }); } }`,
+          `{ fail: (p) => p.length === 0 }`,
+          { admit: admitted.resolve, signal: t.signal },
+          send,
+        );
+        await using client = new Client<{ fail(): void }>(
+          new ConnectionSupervisor(
+            new ChildProcessConnection(await admitted.promise, { tag }),
+          ),
+          { errors: new ErrorCodec([]), answers: { fail: isVoid } },
+        );
+
+        // Act
+        const failure: unknown = await untilAborted(
+          client.call('fail', []),
+          t.signal,
+        ).catch((error: unknown) => error);
+
+        // Assert
+        assert.ok(failure instanceof RangeError, String(failure));
+        assert.equal(failure.message, 'the real message');
+        assert.deepEqual(Object.fromEntries(Object.entries(failure)), arrived);
+        assert.deepEqual(omittedFields(failure), []);
+      }),
+  );
+});
+
 describe('A received reason', () => {
   void test.each(
     [
@@ -350,6 +699,36 @@ describe('A received reason', () => {
 
         // Assert
         assert.equal(accepted, false);
+      }),
+  );
+
+  void test.each(
+    [
+      {
+        of: 'an error',
+        reason: {
+          name: 'Error',
+          message: 'stopped',
+          stack: undefined,
+          fields: {},
+        },
+        wrap: (reason: object) => reason,
+      },
+      {
+        of: 'a DOMException',
+        reason: { name: 'AbortError', message: 'stopped', stack: undefined },
+        wrap: (domException: object) => ({ domException }),
+      },
+    ],
+    ({ of, reason, wrap }) =>
+      test(`is accepted as ${of} whose omitted fields are names, and refused when they are not`, () => {
+        // Act and Assert
+        assert.equal(
+          isEncodedReason(wrap({ ...reason, omitted: ['a'] })),
+          true,
+        );
+        assert.equal(isEncodedReason(wrap({ ...reason, omitted: [1] })), false);
+        assert.equal(isEncodedReason(wrap({ ...reason, omitted: 'a' })), false);
       }),
   );
 

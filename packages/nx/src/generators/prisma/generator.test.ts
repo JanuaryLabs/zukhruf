@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 
 import { updateJson, writeJson } from '@nx/devkit';
 
+import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
+import { Command } from '@zukhruf/process';
 
 import {
   type GeneratedManifest,
@@ -10,7 +12,11 @@ import {
   readNxJson,
   readTsconfig,
 } from '../../testing/generated-json.ts';
-import { changes, generatorTree } from '../../testing/generator-tree.ts';
+import {
+  changes,
+  generatedFile,
+  generatorTree,
+} from '../../testing/generator-tree.ts';
 import { lintManifests } from '../../testing/lint-manifests.ts';
 import nodeAppGenerator from '../node-app/generator.ts';
 import { appPackageVersions, zukhrufVersion } from '../versions.ts';
@@ -29,14 +35,6 @@ test('writes a db package whose client is generated into src/prisma and not comm
   const config = tree.read('packages/db/prisma.config.ts', 'utf-8') ?? '';
   assert.match(config, /schema: '\.'/);
   assert.match(config, /migrations: \{ path: 'migrations' \}/);
-  assert.match(
-    config,
-    /url: process\.env\.CONNECTION_STRING \? env\('CONNECTION_STRING'\) : undefined/,
-  );
-  assert.match(
-    config,
-    /shadowDatabaseUrl: process\.env\.SHADOW_CONNECTION_STRING/,
-  );
   assert.doesNotMatch(config, /dotenv/);
   assert.match(
     tree.read('packages/db/migrations/migration_lock.toml', 'utf-8') ?? '',
@@ -547,12 +545,31 @@ test('a backend that is not a node-app stops the generator', async () => {
     prismaGenerator(tree, { directory: 'packages/db', backend: 'apps/api' }),
     {
       message:
-        'apps/api has no sdk-it.config.ts, so it is not a node-app. Run @zukhruf/nx:node-app apps/api first.',
+        'apps/api has no src/server.ts with the line "// @nx-target-name: serve", so it is not a node-app. Run @zukhruf/nx:node-app apps/api first.',
     },
   );
 });
 
-test('a backend whose build has an executor of no server build stops the generator, which names both and the ones it knows', async () => {
+test('a backend whose image runs its source declares the db package, and no npm package of it', async () => {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: 'apps/backend', bundler: 'none' });
+  const { dependencies } = readManifest(tree, 'apps/backend/package.json');
+
+  await prismaGenerator(tree, {
+    directory: 'packages/db',
+    backend: 'apps/backend',
+  });
+
+  assert.deepEqual(
+    readManifest(tree, 'apps/backend/package.json').dependencies,
+    {
+      ...dependencies,
+      '@acme/db': '*',
+    },
+  );
+});
+
+test('a backend whose build has an executor of no server build stops the generator, which names both and the way out', async () => {
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
   updateJson(
@@ -571,10 +588,41 @@ test('a backend whose build has an executor of no server build stops the generat
     }),
     {
       message:
-        "The build target of apps/backend has the executor @nx/webpack:webpack, so the generator does not know how its image gets the server's code. It knows @nx/esbuild:esbuild.",
+        "The build target of apps/backend has the executor @nx/webpack:webpack, so the generator does not know how its image gets the server's code. Run @zukhruf/nx:node-app apps/backend --bundler=esbuild|none to replace that target and the Dockerfile.",
     },
   );
 });
+
+void test.each(
+  [
+    ['src/env.ts', 'const env = z.object({\n'],
+    [
+      'src/testing/server.ts',
+      "import { NodeCommand } from '@zukhruf/process';",
+    ],
+    ['src/testing/server.ts', '  const server = resources.use(\n'],
+    ['src/testing/server.ts', "        HOST: '127.0.0.1',\n"],
+    ['src/server.ts', "import './startup.ts';"],
+    ['src/server.ts', '    await flushLogs();\n'],
+  ] as const,
+  ([path, marker]) =>
+    test(`a backend whose ${path} has no ${JSON.stringify(marker)} stops the generator, which names both`, async () => {
+      const tree = generatorTree();
+      await nodeAppGenerator(tree, { directory: 'apps/backend' });
+      const file = `apps/backend/${path}`;
+      tree.write(file, (tree.read(file, 'utf-8') ?? '').replaceAll(marker, ''));
+
+      await assert.rejects(
+        prismaGenerator(tree, {
+          directory: 'packages/db',
+          backend: 'apps/backend',
+        }),
+        {
+          message: `${file} has no ${JSON.stringify(marker)}, so the generator cannot wire the database into it.`,
+        },
+      );
+    }),
+);
 
 test('what prisma writes lints clean under @zukhruf/eslint', async () => {
   const tree = generatorTree();
@@ -601,3 +649,57 @@ test('the .env.example of the db package, and the .env written from it, set NODE
     );
   }
 });
+
+// This repo does not install prisma, so a module with the two exports stands
+// in. Its env() throws for a variable with no value, as prisma/config does.
+void test.each(
+  [
+    ['unset', {}, {}],
+    ['empty', { CONNECTION_STRING: '', SHADOW_CONNECTION_STRING: '' }, {}],
+    [
+      'set',
+      {
+        CONNECTION_STRING: 'postgresql://localhost/app',
+        SHADOW_CONNECTION_STRING: 'postgresql://localhost/shadow',
+      },
+      {
+        url: 'postgresql://localhost/app',
+        shadowDatabaseUrl: 'postgresql://localhost/shadow',
+      },
+    ],
+  ] as const,
+  ([state, variables, datasource]) =>
+    test(`the datasource of prisma.config.ts when both variables are ${state}`, async (t) => {
+      const tree = generatorTree();
+      await prismaGenerator(tree, { directory: 'packages/db' });
+      await using folder = await new TemporaryFiles().directory('zukhruf-nx-', {
+        files: {
+          'package.json': '{ "type": "module" }\n',
+          'prisma.config.ts': generatedFile(
+            tree,
+            'packages/db/prisma.config.ts',
+          ),
+          'node_modules/prisma/package.json':
+            '{ "name": "prisma", "type": "module", "exports": { "./config": "./config.js" } }\n',
+          'node_modules/prisma/config.js': `export const defineConfig = (config) => config;
+export function env(name) {
+  if (!process.env[name]) throw new Error(name + ' is not set');
+  return process.env[name];
+}
+`,
+          'print.js': `import config from './prisma.config.ts';
+console.log(JSON.stringify(config.datasource));
+`,
+        },
+      });
+
+      const run = await new Command(process.execPath, ['print.js'], {
+        cwd: folder.path,
+        env: variables,
+        clock: globalThis,
+      }).run({ signal: t.signal });
+
+      assert.equal(run.exitCode, 0, run.output);
+      assert.deepEqual(JSON.parse(run.stdout), datasource);
+    }),
+);

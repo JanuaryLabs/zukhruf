@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { mkdir, writeFile } from 'node:fs/promises';
-import { createServer } from 'node:net';
+import { Socket, connect, createServer } from 'node:net';
 import { userInfo } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -76,16 +76,42 @@ async function reaching(
   return { PATH: `${bin}:/usr/bin:/bin` };
 }
 
-/** A port on 127.0.0.1 where nothing listens: a connect to it is refused. */
-async function closedPort(): Promise<number> {
-  const server = createServer().listen(0, '127.0.0.1');
+/**
+ * A port on 127.0.0.1 where nothing listens until it is disposed: a connect to
+ * it is refused. It is the local port of an open client connection, so the
+ * kernel gives it to no listener on port 0, such as the sshd of another test.
+ * Without the localAddress, Linux can also give the port to the connect under
+ * test as its source port, and that connect then reaches itself.
+ */
+async function closedPort(): Promise<
+  { readonly port: number } & AsyncDisposable
+> {
+  await using resources = new AsyncDisposableStack();
+  const server = resources.use(createServer());
+  const accepted: Promise<unknown[]> = once(server, 'connection');
+  server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const address = server.address();
   if (address === null || typeof address === 'string')
     throw new Error('the server has no port');
-  server.close();
-  await once(server, 'close');
-  return address.port;
+  const client = connect({
+    port: address.port,
+    host: '127.0.0.1',
+    localAddress: '127.0.0.1',
+  });
+  resources.defer(() => {
+    client.destroy();
+  });
+  await once(client, 'connect');
+  const [peer] = await accepted;
+  if (!(peer instanceof Socket)) throw new Error('the server got no socket');
+  resources.defer(() => {
+    peer.destroy();
+  });
+  const port = client.localPort;
+  if (port === undefined) throw new Error('the client has no local port');
+  const holder = resources.move();
+  return { port, [Symbol.asyncDispose]: () => holder.disposeAsync() };
 }
 
 /** A Node process that runs `body` with `DockerHost` in scope. */
@@ -133,8 +159,9 @@ test(
   async () => {
     // Arrange: the config names a port where nothing listens.
     await using sshd = await startSshd();
+    await using closed = await closedPort();
     const host = new DockerHost(ENGINE_HOST, {
-      environment: await reaching(sshd, await closedPort()),
+      environment: await reaching(sshd, closed.port),
     });
 
     // Act

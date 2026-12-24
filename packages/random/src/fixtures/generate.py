@@ -228,6 +228,9 @@ random_state_cases = [
         ["choice_weights32", 4, 20000, 0.5, 0.0, 0.2503, 0.25], ["randint", 0, 3 * 2**30 + 1, 20],
     ]),
     random_state_case("more than 624 words: the state twists again", 1, [["random_sample", 400], ["randint", 0, 1000, 10]]),
+    random_state_case("no items of an empty array, and randint of size 0 for any bounds, draw nothing", 13, [
+        ["choice", 0, 0], ["randint", 5, 5, 0], ["randint", 5, 4, 0], ["randint", 0, 2**33, 0], ["randint", 0, 10, 3],
+    ]),
 ]
 
 generator_cases = [
@@ -343,6 +346,8 @@ refusals = [
     refusal("RandomState of a seed above 2^32 - 1", "RandomState", 2**32),
     refusal("RandomState of a float seed", "RandomState", 1.5),
     refusal("randint with low = high", "RandomState", 0, ["randint", 5, 5, 1]),
+    refusal("randint with low 0 = high", "RandomState", 0, ["randint", 0, 0, 1]),
+    refusal("randint with low 0 > high", "RandomState", 0, ["randint", 0, -3, 1]),
     refusal("RandomState.choice of more items than the population", "RandomState", 0, ["choice_no_replace", 3, 4]),
     refusal("RandomState.choice from an empty array", "RandomState", 0, ["choice", 0, 1]),
     refusal("RandomState.choice of 0 items", "RandomState", 0, ["choice_n", 0, 1]),

@@ -1,6 +1,6 @@
 # Model middleware
 
-Decorators of an AI SDK model: a cache in front of a model of each kind (embedding, reranking, language, decision, image, speech, transcription), so that an input that the model answered before costs no model call, request batching in front of a decision, an embedding and a reranking model, request coalescing in front of a language, an image, a speech and a transcription model, the wrap of each model type that the AI SDK cannot wrap, the default settings of each model type, the middlewares that shape the input and the output of one call, attempt timeouts, rate limits, a usage budget that a run shares, fallback to the next model, the host's own error for an error of a language call, a retry of an empty response, image tracing, a model that the host cannot build, and a call layer that gives one result for each text. The words below have one meaning each in its documents.
+Decorators of an AI SDK model: a cache in front of a model of each kind (embedding, reranking, language, decision, image, speech, transcription), so that an input that the model answered before costs no model call, request batching in front of a decision, an embedding and a reranking model, request coalescing in front of a language, an image, a speech and a transcription model, the wrap of each model type that the AI SDK cannot wrap, the default settings of each model type, the middlewares that shape the input and the output of one call, attempt timeouts, rate limits, a usage budget that a run shares, fallback to the next model, the host's own error for an error of a language call, a retry of an empty response, image tracing, a model that the host cannot build, a call layer that gives one result for each text, and one error for a failed model call. The words below have one meaning each in its documents.
 
 ## Language
 
@@ -89,8 +89,16 @@ The record of each call of an image model, which the AI SDK does not trace: `ima
 _Avoid_: Image logging (the hooks log nothing themselves), generateImage telemetry (the operation of `generateImage`, retries included, which only the AI SDK can trace), image metrics (no metric is written)
 
 **Call layer**:
-The functions of `@zukhruf/model-middleware/calls`, `embedEach` and `rerankEach`, which call a model through `embedMany` or `rerank` of `ai` and give one result for each text, as `Promise.allSettled` does. A middleware cannot: an AI SDK model call gives a vector or a score for every value, or throws for all of them. The call layer sits above the model and its middlewares, and the host maps its results to its own rows.
+The functions `embedEach` and `rerankEach` of `@zukhruf/model-middleware/calls`, which call a model through `embedMany` or `rerank` of `ai` and give one result for each text, as `Promise.allSettled` does. A middleware cannot: an AI SDK model call gives a vector or a score for every value, or throws for all of them. The call layer sits above the model and its middlewares, and the host maps its results to its own rows.
 _Avoid_: Middleware (for the call layer), wrapper, helper
+
+**Failed model call**:
+A model call that failed in a way that a person can fix: no key, no such model, a refusal of the provider, or no answer. `modelCallError` of `/calls` gives it as a `ModelCallError`, whose `failure` names which. It is an operational error of `@zukhruf/errors`. A bug of the caller, an answer that the AI SDK cannot use, and an abort are not one.
+_Avoid_: API error (a missing key calls no API), provider error (the network can fail too), model error (the model gave no answer)
+
+**Refusal**:
+An error that the provider answers with, in place of an answer of the model. It is the kind `refused` of a failed model call. Its status is an HTTP status of 400 or more, or `undefined` when the provider sent the error inside its stream and gave none. A refused text is the narrow case, a 400 for one text.
+_Avoid_: Rejection (the state of a promise), refusal of the model (an answer in which the model declines)
 
 **Refused text**:
 A text or a document that the model rejects with an `APICallError` of status 400 when it is asked alone, or that is left alone in a half that holds a refusal while the other half succeeded. Its result is `rejected` with that 400. Any other failure is not a refusal, and rejects the whole call.

@@ -86,7 +86,7 @@ export type Endpoint = {
 export type Finding = Stored | Served | DiscoveryProblem;
 
 // @public (undocumented)
-export type Format = 'gguf' | 'ggml' | 'safetensors' | 'onnx' | 'pytorch' | 'tflite' | 'keras' | 'coreml';
+export type Format = 'gguf' | 'ggml' | 'safetensors' | 'onnx' | 'pytorch' | 'tflite' | 'litertlm' | 'keras' | 'coreml';
 
 // Warning: (ae-forgotten-export) The symbol "FileBase" needs to be exported by the entry point index.d.ts
 //

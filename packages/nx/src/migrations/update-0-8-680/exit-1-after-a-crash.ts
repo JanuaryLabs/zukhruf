@@ -12,7 +12,7 @@ import {
   crashRecord,
   onShutdownOption,
 } from '../../generators/node-app/source/server.ts';
-import { projectRootsWith } from '../workspace.ts';
+import { nodeAppRoots } from '../workspace.ts';
 
 const name = 'exit-1-after-a-crash';
 
@@ -34,20 +34,20 @@ class LeftByHand {
  * The server.ts of node-app set `useExit0: true` on terminus, and its crash
  * handlers sent SIGTERM to the process, so terminus ran the drain and called
  * `process.exit(0)` after a crash, and a supervisor saw a clean stop. In each
- * backend that node-app wrote (a project with sdk-it.config.ts), a
- * `src/server.ts` whose top-level `createTerminus(server, { …, useExit0: true
- * })` has no `onShutdown` gets what node-app writes now: the `crashed`
- * AbortController above it, the `onShutdown` option that throws the recorded
- * crash, so terminus exits 1, and `crashed.abort(<error>)` before the
- * `process.kill(process.pid, 'SIGTERM')` of each crash handler. A file that
- * lost the shape node-app wrote stays as it is, with a next step that names its line (ADR 0017
- * decision 5); a file with an onShutdown already is left alone.
+ * backend that node-app wrote, a `src/server.ts` whose top-level
+ * `createTerminus(server, { …, useExit0: true })` has no `onShutdown` gets what
+ * node-app writes now: the `crashed` AbortController above it, the `onShutdown`
+ * option that throws the recorded crash, so terminus exits 1, and
+ * `crashed.abort(<error>)` before the `process.kill(process.pid, 'SIGTERM')` of
+ * each crash handler. A file that lost the shape node-app wrote stays as it is,
+ * with a next step that names its line (ADR 0017 decision 5); a file with an
+ * onShutdown already is left alone.
  */
 export default async function exit1AfterACrash(
   tree: Tree,
 ): Promise<{ nextSteps: string[] }> {
   const nextSteps: string[] = [];
-  for (const root of projectRootsWith(tree, 'sdk-it.config.ts')) {
+  for (const root of nodeAppRoots(tree)) {
     const path = joinPathFragments(root, 'src/server.ts');
     const before = tree.read(path, 'utf-8');
     if (before === null) continue;

@@ -1,3 +1,10 @@
+import { parseEnv } from 'node:util';
+
+import type { Tree } from '@nx/devkit';
+
+import { addEnvEntry } from '../../env-file.ts';
+import type { App } from '../node-app.ts';
+
 /**
  * The lines of .env.example that set the environment on each log event. The
  * generator ends the file with them, and a migration adds them to a file
@@ -24,4 +31,15 @@ LOG_DIR=.evlog/logs/${name}
 # true prints readable logs; unset prints JSON lines.
 LOG_PRETTY=true
 ${deploymentEnvironmentEntry}`;
+}
+
+/** Adds each variable of a new app that the .env.example does not have. */
+export function completeEnvExample(
+  tree: Tree,
+  { projectRoot, name, port }: App,
+): void {
+  const variables = parseEnv(envExample(port, name));
+  for (const [key, value = ''] of Object.entries(variables)) {
+    addEnvEntry(tree, `${projectRoot}/.env.example`, key, value);
+  }
 }

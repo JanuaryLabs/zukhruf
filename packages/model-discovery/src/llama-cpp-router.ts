@@ -77,7 +77,7 @@ function runs({ id, status }: Entry): Runs {
   const flag = args.findIndex((arg) => arg === '--model' || arg === '-m');
   const argument = flag === -1 ? undefined : args[flag + 1];
   if (argument !== undefined) return { kind: 'file', path: argument };
-  const preset = /^\s*model\s*=\s*(?<path>\S.*)$/m
+  const preset = /^\s*model\s*=[ \t]*(?<path>\S.*)$/m
     .exec(status?.preset ?? '')
     ?.groups?.['path']?.trimEnd();
   if (preset !== undefined) return { kind: 'file', path: preset };

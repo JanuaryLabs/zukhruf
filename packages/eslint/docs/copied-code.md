@@ -8,7 +8,7 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 
 - Places: `packageScopes` in `src/errors/one-error-scope.ts` and `packageRepeats` in `src/errors/unique-error-name.ts`.
 - Same: each caches by program in a `WeakMap` and then by package root, keeps the source files of the program that are not declarations, not of an external library, not tests, `src/testing` or fixtures, and whose `nearestPackage` is the package, orders them by path, and walks each with `ts.forEachChild`.
-- Differs: what the walk collects. `packageScopes` keeps each `new ErrorScope(…)`; `packageRepeats` keeps each `brand` or `brandFamily` call whose name an earlier one took, with that earlier one.
+- Differs: what the walk collects. `packageScopes` keeps each `new ErrorScope(…)`; `packageRepeats` keeps each `brand`, `brandOperational` or `brandFamily` call whose name an earlier one took, with that earlier one.
 - Extraction waits for a third place (backlog item in the zukhruf repo, "a third consumer").
 
 **Running Nx's `dependency-checks` per project.**
@@ -44,7 +44,8 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 - Places: `viteConfig` and `vitestConfig` in `packages/nx/test.json` (read by `packages/nx/src/test/plugin.ts` and, through `src/test-files/test-target.ts`, by `tests/no-own-test-timeout`), and `VITE_CONFIG` and `VITEST_CONFIG` in `src/test-files/one-test-runner.ts`.
 - Same: each matches `vite.config.*` or `vitest.config.*` with the extensions `js`, `ts`, `mjs`, `mts`, `cjs` and `cts`.
 - Differs: nothing. The owner of the list is Vite and Vitest, but neither exports it: Vite 8.3.8 keeps `DEFAULT_CONFIG_FILES` in `dist/node/chunks/node.js`, which no entry of its `exports` map exports, and Vitest 4.1 keeps `configFiles` in `dist/chunks/constants.*.js`, which `vitest/config` and `vitest/node` do not export. `tests/one-test-runner` runs in workspaces without `@zukhruf/nx`, so it cannot read `test.json`.
-- Extraction waits for a third place (backlog item in the zukhruf repo, "a third consumer").
+- Not a third place: `rootVitestConfig` in `packages/nx/src/generators/react-app/root-vitest-config.ts`. It matches the root files that `@nx/vitest` writes or leaves in place, in the extensions that `tsc` reads: also `vitest.workspace` and `vitest.projects`, which Vitest 4 does not load, and no JavaScript file. Its owner is the `configuration` generator of `@nx/vitest`, so it changes when that generator does, not when Vite or Vitest loads one more file name.
+- Extraction waits for a third place (backlog #8520, "a third consumer").
 
 ## Found when copy-check began to read shipped code (2026-12-16)
 

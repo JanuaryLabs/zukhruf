@@ -479,14 +479,14 @@ export class SqliteDeclaration {
     // AUTOINCREMENT gives no id that the table gave before, also when its row
     // is gone. sqlite_sequence keeps the largest such id. The copy gives no
     // id larger than the old counter.
-    if (counter !== undefined && /\bAUTOINCREMENT\b/i.test(object.sql)) {
+    // The copy makes SQLite write a row only for a table with AUTOINCREMENT, so
+    // for any other table the UPDATE can change only a leftover row that already
+    // has its name. A rebuild with nothing to copy writes no row, so its ids
+    // start again at 1 (ADR 0003).
+    if (counter !== undefined)
       database
-        .prepare('DELETE FROM sqlite_sequence WHERE "name" = ?')
-        .run(object.name);
-      database
-        .prepare('INSERT INTO sqlite_sequence ("name", "seq") VALUES (?, ?)')
-        .run(object.name, counter);
-    }
+        .prepare('UPDATE sqlite_sequence SET "seq" = ? WHERE "name" = ?')
+        .run(counter, object.name);
     database.exec(`DROP TABLE ${quoteIdentifier(old)}`);
   }
 }

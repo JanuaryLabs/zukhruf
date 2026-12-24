@@ -16,15 +16,21 @@ export type RequestCounts = NonNullable<
 
 // One provider batch that a send started: the route it runs on and that
 // route's place among the sending's routes, the AI SDK's reference to it,
-// the ids of the requests that it holds, and the sha256 of those requests as
-// the route filled them, with the output's response format (ADR 0012).
+// the ids of the requests that it holds, the sha256 of those requests as the
+// route filled them, with the output's response format (ADR 0012), and the
+// wall time just before the provider was asked, which a file saved before
+// ADR 0013 does not have.
 export type Sent = {
   readonly route: Route;
   readonly index: number;
   readonly batch: Experimental_BatchReference;
   readonly ids: ReadonlySet<string>;
   readonly sha256: string;
+  readonly startedAt?: string;
 };
+
+// A start that a route's provider is asked for, before it gave a batch.
+export type Starting = Required<Omit<Sent, 'batch'>>;
 
 // An attempt whose batch the provider still runs, the counts of its last
 // status, and the clock time (performance.now()) at which its completed

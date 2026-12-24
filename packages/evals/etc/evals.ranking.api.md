@@ -29,7 +29,6 @@ export type AllPairsResult = Omit<Declared, 'test'> & {
     }[];
 };
 
-// Warning: (ae-forgotten-export) The symbol "NoOptions" needs to be exported by the entry point index.d.ts
 // Warning: (ae-forgotten-export) The symbol "EveryOption" needs to be exported by the entry point index.d.ts
 //
 // @public (undocumented)
@@ -399,6 +398,11 @@ export class MemoryCorpus implements Corpus {
     // (undocumented)
     get size(): number;
 }
+
+// @public
+export type NoOptions<Allowed> = {
+    readonly [Key in keyof Allowed]?: never;
+};
 
 // @public (undocumented)
 export class NormalizedDcg<const O extends NormalizedDcgOptions = NormalizedDcgOptions> implements Measure<MeasureName<'nDCG', O, 'k' | 'judgedOnly'>> {

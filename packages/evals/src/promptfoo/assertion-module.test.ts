@@ -170,7 +170,7 @@ test('assert gives each name a promptfoo javascript assertion of JSON only: the 
   assert.deepEqual(
     ['{"a": 1}', '{"a": 2}'].map(
       (output) =>
-        module.functions['exact_match']?.(output, {
+        module.functions.exact_match(output, {
           vars: { expected: '{"a": 1}' },
         }).score,
     ),
@@ -178,7 +178,7 @@ test('assert gives each name a promptfoo javascript assertion of JSON only: the 
   );
 });
 
-test('a config cannot list a scorer assertion as a promptfoo assertion, a scorer assertion has no name and may give a metric, and assert takes only the names of its module', () => {
+test('a config cannot list a scorer assertion as a promptfoo assertion, a scorer assertion has no name and may give a metric, assert takes only the names of its module, and functions has a function for each of them and for no other name', () => {
   const module = new AssertionModule('file:///evals/scorers.ts', {
     exact_match: new ScorerAssertion(new ExactMatch(), {
       weight: 1,
@@ -189,10 +189,16 @@ test('a config cannot list a scorer assertion as a promptfoo assertion, a scorer
   });
   type Not<Claim extends boolean> = Claim extends true ? false : true;
   type Names = Parameters<typeof module.assert>[number];
+  const grade = module.functions.exact_match;
+  type FunctionNames = keyof typeof module.functions;
   type Rule = ConstructorParameters<typeof ScorerAssertion>[1];
 
   type IsAssertion<T> = [T] extends [Assertion] ? true : false;
   type IsAllowed<Name extends string> = [Name] extends [Names] ? true : false;
+  type HasFunction<Name extends string> = [Name] extends [FunctionNames]
+    ? true
+    : false;
+  type MayBeMissing = [undefined] extends [typeof grade] ? true : false;
   type FirstIsScorer = [
     ConstructorParameters<typeof ScorerAssertion>[0],
   ] extends [Scorer<Comparison>]
@@ -204,6 +210,9 @@ test('a config cannot list a scorer assertion as a promptfoo assertion, a scorer
   holds(true satisfies IsAssertion<ReturnType<typeof module.assert>[number]>);
   holds(true satisfies IsAllowed<'exact_match'>);
   holds(true satisfies Not<IsAllowed<'key_f1'>>);
+  holds(true satisfies HasFunction<'exact_match'>);
+  holds(true satisfies Not<HasFunction<'key_f1'>>);
+  holds(true satisfies Not<MayBeMissing>);
   holds(true satisfies FirstIsScorer);
   holds(true satisfies MetricIsOptional);
 });

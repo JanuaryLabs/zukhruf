@@ -42,6 +42,25 @@ test('a subclass of a leaf in the same file is reported, as a class declaration 
   });
 });
 
+test('a subclass of a leaf that brandOperational brands is reported', async () => {
+  // Arrange
+  await using fixture = await errorsWorkspace('.', caseFile);
+
+  // Act + Assert
+  typedRuleTester(fixture.root).run('no-leaf-error-subclass', rule, {
+    valid: [],
+    invalid: [
+      {
+        filename: fixture.path('src/case.ts'),
+        code: `${scope} export class KeyMissingError extends Error { override readonly name = 'KeyMissingError'; static { errors.brandOperational(this, 'KeyMissingError'); } } export class HostKeyMissingError extends KeyMissingError {}`,
+        errors: [
+          { messageId: 'leafSubclass', data: { leaf: 'KeyMissingError' } },
+        ],
+      },
+    ],
+  });
+});
+
 test('a subclass of a leaf that another file of the program declares is reported, by a named, a renamed and a namespace import', async () => {
   // Arrange
   await using fixture = await errorsWorkspace('.', {

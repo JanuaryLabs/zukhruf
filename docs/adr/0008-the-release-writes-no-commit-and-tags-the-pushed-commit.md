@@ -1,5 +1,7 @@
 # The release writes no commit and tags the pushed commit
 
+Amended on 2026-12-24 (#8378): `.github/actions/affected-range` no longer reads the release tags. Its base is the commit of the last successful run ([ADR 0007](./0007-release-does-not-wait-for-ci.md)). The test gate of `AGENTS.md` still reads them.
+
 Superseded in part on 2026-11-22 (#4985) for `@zukhruf/nx/release.json`. It writes no git now, and deepagents, sdk-it and elt release this way too ([ADR 0009](./0009-every-repository-releases-each-push-with-no-git-writes.md)).
 
 Until 2026-11-22, the release committed the versions on top of the pushed commit, pushed the tag of that commit, and merged it into `main` ([ADR 0007](./0007-release-does-not-wait-for-ci.md)). A push took 10 to 14 minutes to reach npm, and 17 minutes when it waited behind another release (the run of 15d7a454, 2026-11-22):

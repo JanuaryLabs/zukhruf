@@ -4,7 +4,7 @@
 
 ```ts
 
-import { Readable } from 'node:stream';
+import type { Readable } from 'node:stream';
 
 // Warning: (ae-forgotten-export) The symbol "StageFields" needs to be exported by the entry point index.d.ts
 //
@@ -15,6 +15,12 @@ export type AutomaticStage = StageFields & {
 
 // @public (undocumented)
 export type Change = 'modified' | 'deleted' | 'new';
+
+// @public
+export interface EventStream<Event> extends Readable {
+    // (undocumented)
+    [Symbol.asyncIterator](): NodeJS.AsyncIterator<Event>;
+}
 
 // @public
 export type Glob = {
@@ -85,9 +91,13 @@ export class Pipeline {
     });
     graph(): StageGraph;
     plan(selection?: Selection): Promise<Plan>;
+    planPrune(selection?: PruneSelection): Promise<PrunePlan>;
+    prune(selection?: PruneSelection & {
+        readonly signal?: AbortSignal;
+    }): EventStream<PruneEvent>;
     run(selection?: Selection & {
         readonly signal?: AbortSignal;
-    }): Readable;
+    }): EventStream<RunEvent>;
 }
 
 // @public (undocumented)
@@ -129,11 +139,75 @@ export type PlanStep = {
 };
 
 // @public
+export type PruneEvent =
+/** A file was deleted, or left with its reason. */
+    {
+    readonly type: 'file';
+    readonly stage: string;
+    readonly file: PruneFile;
+}
+/** The policy is `retain` and the stage has files on the disk: they stay. */
+| {
+    readonly type: 'retain';
+    readonly stage: string;
+}
+/** The stage's entry left the lock. */
+| {
+    readonly type: 'forget';
+    readonly stage: string;
+};
+
+// @public
+export type PruneFile = {
+    readonly action: 'delete';
+    readonly path: RelativePath;
+} | {
+    readonly action: 'leave';
+    readonly path: RelativePath;
+    readonly why: 'modified';
+} | {
+    readonly action: 'leave';
+    readonly path: RelativePath;
+    readonly why: 'outside';
+} | {
+    readonly action: 'leave';
+    readonly path: RelativePath;
+    readonly why: 'used';
+    readonly by: string;
+};
+
+// @public
+export class PrunePlan {
+    constructor(steps: readonly PruneStep[]);
+    // (undocumented)
+    readonly steps: readonly PruneStep[];
+    // (undocumented)
+    toJSON(): {
+        readonly steps: readonly PruneStep[];
+    };
+    toString(): string;
+}
+
+// @public
+export type PruneSelection = {
+    readonly targets?: readonly [string, ...string[]];
+};
+
+// @public
+export type PruneStep = {
+    readonly stage: string;
+    readonly entry: 'forget' | 'keep';
+} & ({
+    readonly policy: 'delete';
+    readonly files: readonly PruneFile[];
+} | {
+    readonly policy: 'retain';
+    readonly retained: readonly RelativePath[];
+});
+
+// @public
 export type Reason = {
     readonly kind: 'never-run';
-} | {
-    readonly kind: 'lock-format';
-    readonly found: number;
 } | {
     readonly kind: 'definition';
 } | {
@@ -170,17 +244,6 @@ export type Reason = {
     readonly before: string;
     readonly after: string;
     readonly version: string;
-}
-/**
-* A package that a lock of format 1 recorded at another version than the
-* one installed now: `before` is that version, `after` the version now.
-*/
-| {
-    readonly kind: 'package';
-    readonly name: string;
-    readonly change: 'migrated';
-    readonly before: string;
-    readonly after: string;
 } | {
     readonly kind: 'untracked-code';
     readonly module: string;
@@ -210,6 +273,9 @@ export type Reasons = readonly [Reason, ...Reason[]];
 
 // @public
 export type RelativePath = string;
+
+// @public
+export type RemovalPolicy = 'delete' | 'retain';
 
 // @public
 export type RunEvent = {
@@ -280,7 +346,7 @@ export type Status = {
 
 // @public (undocumented)
 export class UnknownTargetError extends Error {
-    constructor(target: string, known: readonly string[]);
+    constructor(target: string, known: readonly string[], kind: 'declared' | 'prunable');
     // (undocumented)
     readonly known: readonly string[];
     // (undocumented)

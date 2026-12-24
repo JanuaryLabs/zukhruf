@@ -15,6 +15,17 @@ datasource db {
 }
 `;
 
+/** The two URLs of prisma.config.ts. .env.example leaves SHADOW_CONNECTION_STRING empty, and an empty value means not set. */
+export const datasourceUrlsTs = `    url:
+      (process.env.CONNECTION_STRING ?? '') === ''
+        ? undefined
+        : env('CONNECTION_STRING'),
+    shadowDatabaseUrl:
+      (process.env.SHADOW_CONNECTION_STRING ?? '') === ''
+        ? undefined
+        : env('SHADOW_CONNECTION_STRING'),
+`;
+
 export const prismaConfigTs = `import { defineConfig, env } from 'prisma/config';
 
 // Nx loads the .env of this project into each task, and the migration image
@@ -24,11 +35,7 @@ export default defineConfig({
   schema: '.',
   migrations: { path: 'migrations' },
   datasource: {
-    url: process.env.CONNECTION_STRING ? env('CONNECTION_STRING') : undefined,
-    shadowDatabaseUrl: process.env.SHADOW_CONNECTION_STRING
-      ? env('SHADOW_CONNECTION_STRING')
-      : undefined,
-  },
+${datasourceUrlsTs}  },
 });
 `;
 

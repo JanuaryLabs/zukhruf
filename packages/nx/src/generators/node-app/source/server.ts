@@ -1,3 +1,5 @@
+import { serveHeader } from '../node-app.ts';
+
 /**
  * The lines of server.ts that record a crash, above createTerminus. The
  * generator writes them, and a migration adds them to a server.ts that has
@@ -16,13 +18,16 @@ export const onShutdownOption = `async onShutdown() {
   },
 `;
 
+/** The line of server.ts that reads the port. env.ts gives PORT its default. */
+export const portTs = 'const port = Number.parseInt(process.env.PORT, 10);';
+
 /**
  * The entry of the backend. Its header names the serve target that
  * @nx/js/node infers, `node --watch src/server.ts`: Node runs the TypeScript
  * itself, so serve needs no tsx (#9834).
  */
 export const serverTs = `#!/usr/bin/env node
-// @nx-target-name: serve
+${serveHeader}
 import './startup.ts';
 
 import { createTerminus } from '@godaddy/terminus';
@@ -31,7 +36,7 @@ import { serve } from '@hono/node-server';
 import app from './app.ts';
 import { flushLogs, log } from './logging.ts';
 
-const port = Number.parseInt(process.env.PORT ?? '3000', 10);
+${portTs}
 // HOST is required (env.ts). .env binds 127.0.0.1: the dual-stack wildcard
 // leaves the IPv4 address free for a stray local server to capture proxy
 // traffic. The image binds 0.0.0.0.

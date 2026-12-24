@@ -13,6 +13,7 @@ import {
 import { type SemVer, coerce, lt } from 'semver';
 
 import { type TargetOptions, pluginName } from '../generators/init/nx-json.ts';
+import { isNodeApp } from '../generators/node-app/node-app.ts';
 
 /** The package.json of a generated project: its targets are in its `nx` key. */
 export interface ProjectManifest {
@@ -86,18 +87,26 @@ export function updateJsonIfChanged<T extends object>(
 
 /**
  * The root of each project that holds `marker`, the file a generator leaves
- * in the projects of its kind: `sdk-it.config.ts` for a node-app and
- * `prisma.config.ts` for a db package. Only a project root with a package.json
- * counts, because the generators write their targets there.
+ * in the projects of its kind: `prisma.config.ts` for a db package and
+ * `sdk-it.config.ts` for a backend with a generated client. A backend can have
+ * no client, so `nodeAppRoots` finds the node-apps.
  */
 export function projectRootsWith(tree: Tree, marker: string): string[] {
+  return manifestRoots(tree).filter((root) =>
+    tree.exists(joinPathFragments(root, marker)),
+  );
+}
+
+/** The root of each backend that node-app wrote, with a generated client or without. */
+export function nodeAppRoots(tree: Tree): string[] {
+  return manifestRoots(tree).filter((root) => isNodeApp(tree, root));
+}
+
+/** Each project root with a package.json: the generators write their targets there. */
+function manifestRoots(tree: Tree): string[] {
   return [...getProjects(tree).values()]
     .map((project) => project.root)
-    .filter(
-      (root) =>
-        tree.exists(joinPathFragments(root, marker)) &&
-        tree.exists(joinPathFragments(root, 'package.json')),
-    )
+    .filter((root) => tree.exists(joinPathFragments(root, 'package.json')))
     .toSorted();
 }
 

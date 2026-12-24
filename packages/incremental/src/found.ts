@@ -1,0 +1,188 @@
+import { randomUUID } from 'node:crypto';
+import {
+  type FileHandle,
+  link,
+  lstat,
+  open,
+  readlink,
+  realpath,
+  rename,
+  stat,
+  symlink,
+  unlink,
+} from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+
+import { isErrno } from '@zukhruf/fs';
+
+import { isAbsent, streamFingerprint } from './fingerprint.ts';
+
+/** What a prune read at a recorded path, and the deletion of exactly that. */
+export interface Found extends AsyncDisposable {
+  /** That of its bytes; undefined when no bytes can be read. */
+  readonly fingerprint: string | undefined;
+  /** False when the path holds something else by now, which then stays there. */
+  remove(): Promise<boolean>;
+}
+
+/** A file, or a link that leads to one, held open from its read to its deletion. */
+export class FoundFile implements Found {
+  readonly fingerprint: string;
+  readonly #entry: string;
+  readonly #handle: FileHandle;
+  readonly #identity: string;
+
+  constructor(options: {
+    readonly entry: string;
+    readonly handle: FileHandle;
+    readonly identity: string;
+    readonly fingerprint: string;
+  }) {
+    this.fingerprint = options.fingerprint;
+    this.#entry = options.entry;
+    this.#handle = options.handle;
+    this.#identity = options.identity;
+  }
+
+  // The open handle keeps the inode, so no new file can have its number.
+  remove(): Promise<boolean> {
+    return removeIf(
+      this.#entry,
+      async (held) =>
+        statIdentity(await stat(held, { bigint: true })) === this.#identity,
+    );
+  }
+
+  [Symbol.asyncDispose](): Promise<void> {
+    return this.#handle.close();
+  }
+}
+
+/** A link whose target is gone. */
+export class DanglingLink implements Found {
+  readonly fingerprint: string | undefined;
+  readonly #entry: string;
+  readonly #text: string;
+
+  /** `fingerprint` is that of the target, when this prune deleted it. */
+  constructor(options: {
+    readonly entry: string;
+    readonly text: string;
+    readonly fingerprint: string | undefined;
+  }) {
+    this.fingerprint = options.fingerprint;
+    this.#entry = options.entry;
+    this.#text = options.text;
+  }
+
+  remove(): Promise<boolean> {
+    return removeIf(
+      this.#entry,
+      async (held) =>
+        (await lstat(held)).isSymbolicLink() &&
+        (await readlink(held)) === this.#text,
+    );
+  }
+
+  // It holds nothing open.
+  [Symbol.asyncDispose](): Promise<void> {
+    return Promise.resolve();
+  }
+}
+
+// The stat data that a rename keeps and a write changes, as Git's index
+// compares it. A rename changes the change time, so it is no part of this.
+function statIdentity(stats: {
+  readonly dev: bigint;
+  readonly ino: bigint;
+  readonly size: bigint;
+  readonly mtimeNs: bigint;
+}): string {
+  return `${stats.dev}:${stats.ino}:${stats.size}:${stats.mtimeNs}`;
+}
+
+/**
+ * Takes the entry first and decides on what it took (ADR 0013, point 13). The
+ * rename gives the entry a name that nothing else has, in the folder that it is
+ * in, so the check and the deletion can only reach that entry: when a folder of
+ * the path leads elsewhere by then, nothing there has the name.
+ */
+async function removeIf(
+  entry: string,
+  isDecided: (held: string) => Promise<boolean>,
+): Promise<boolean> {
+  const folder = dirname(entry);
+  const held = join(folder, `.prune-${randomUUID()}`);
+  try {
+    await rename(entry, held);
+  } catch (error) {
+    if (isAbsent(error)) return false;
+    throw error;
+  }
+  let decided = false;
+  try {
+    // `entry` is a real path. When its folder has another one now, the rename
+    // went through a link.
+    decided = (await realpath(folder)) === folder && (await isDecided(held));
+  } catch (error) {
+    // Such as a link that leads to nothing by now.
+    if (!isAbsent(error)) throw error;
+  } finally {
+    if (!decided) await putBack(held, entry);
+  }
+  if (decided) await unlink(held);
+  return decided;
+}
+
+// Never replaces what is at the path by now: a link, hard or symbolic, fails
+// with EEXIST, whose message has both names. No system links a folder, and a
+// rename of one replaces no file and no folder that holds something.
+async function putBack(held: string, entry: string): Promise<void> {
+  const stats = await lstat(held);
+  if (stats.isDirectory()) {
+    await rename(held, entry);
+    return;
+  }
+  // link() of macOS follows a symbolic link, so that one is made again.
+  if (stats.isSymbolicLink()) await symlink(await readlink(held), entry);
+  else await link(held, entry);
+  await unlink(held);
+}
+
+async function readFile(entry: string): Promise<FoundFile | undefined> {
+  await using stack = new AsyncDisposableStack();
+  const handle = stack.use(await open(entry));
+  const stats = await handle.stat({ bigint: true });
+  if (!stats.isFile()) return undefined;
+  const fingerprint = await streamFingerprint(
+    handle.createReadStream({ autoClose: false }),
+  );
+  // The found file closes the handle.
+  stack.move();
+  const identity = statIdentity(stats);
+  return new FoundFile({ entry, handle, identity, fingerprint });
+}
+
+/** What is at a real path, or undefined when it is no file and no dangling link. */
+export async function find(
+  entry: string,
+  deletedTarget: (entry: string) => Promise<string | undefined>,
+): Promise<Found | undefined> {
+  try {
+    return await readFile(entry);
+  } catch (error) {
+    if (isErrno(error, 'EISDIR')) return undefined;
+    if (!isAbsent(error)) throw error;
+  }
+  try {
+    const text = await readlink(entry);
+    return new DanglingLink({
+      entry,
+      text,
+      fingerprint: await deletedTarget(entry),
+    });
+  } catch (error) {
+    if (isAbsent(error)) return undefined;
+    throw error;
+  }
+}
