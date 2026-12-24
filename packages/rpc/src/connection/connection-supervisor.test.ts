@@ -12,6 +12,7 @@ import { TestClock } from '@zukhruf/testing/clock';
 import { ChildProcessConnection } from '../channel/child-process-connection.ts';
 import { WorkerConnection } from '../channel/worker-connection.ts';
 import { isRecord } from '../shared/is-record.ts';
+import { present } from '../testing/present.ts';
 import { scriptedConnector, scriptedPeer } from '../testing/scripted-peer.ts';
 import { startThread, tag } from '../testing/threads.ts';
 import { watch } from '../testing/watch.ts';
@@ -510,10 +511,3 @@ describe('A supervisor of one connection', () => {
     }
   });
 });
-
-/** The value, or an error when there is none. */
-function present<T>(value: T | null | undefined): T {
-  if (value === null || value === undefined)
-    throw new Error('The test expects a value here.');
-  return value;
-}
