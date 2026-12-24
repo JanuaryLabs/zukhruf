@@ -223,6 +223,9 @@
     },
     {
       "path": "./packages/json"
+    },
+    {
+      "path": "./packages/linux/systemd"
     }
   ]
 }

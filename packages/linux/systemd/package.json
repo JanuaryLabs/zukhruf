@@ -1,0 +1,50 @@
+{
+  "name": "@zukhruf/systemd",
+  "version": "0.8.70",
+  "description": "Ask a service manager of systemd, the service manager of Linux, for facts of itself, with the systemctl of the machine.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/JanuaryLabs/zukhruf",
+    "directory": "packages/linux/systemd"
+  },
+  "bugs": {
+    "url": "https://github.com/JanuaryLabs/zukhruf/issues"
+  },
+  "homepage": "https://github.com/JanuaryLabs/zukhruf/tree/main/packages/linux/systemd#readme",
+  "keywords": [
+    "systemd",
+    "systemctl",
+    "service",
+    "linux"
+  ],
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./package.json": "./package.json",
+    ".": {
+      "@zukhruf/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "!dist/spec/**",
+    "!**/*.tsbuildinfo",
+    "!**/*.test.*"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@zukhruf/async": "*",
+    "@zukhruf/process": "*"
+  },
+  "devDependencies": {
+    "@zukhruf/parameterized-test": "*",
+    "@zukhruf/testing": "*",
+    "zod": "^4.6.7"
+  }
+}
