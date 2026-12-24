@@ -22,7 +22,8 @@ A test fails with "expected 200, got 500". The cause is in the log of the app. T
 
 - A test that disposes its stack early and then reads the directory can still assert on a log. That takes an effort that a review sees.
 - The caller clears the directory. A killed process writes no log.
+- The caller keeps the directory out of the build context of its images, for example with `.dockerignore`. Otherwise each run changes the context, and the next run builds the app again.
 
 ## Confirmation
 
-meddit's own stack has the same need: `saveLog(service, path)` of its `tools/test-stack/stack.ts`. Nothing is built or probed yet.
+meddit's own stack has the same need: `saveLog(service, path)` of its `tools/test-stack/stack.ts`. Nothing is built or probed yet. The cost of a changed file in the context was measured in semantic-layer on 2026-12-24: a cached build took 0.7 s, and 6.6 s after one changed line in a test report.

@@ -116,7 +116,7 @@ It sends the stop signal of the service, waits for the end and gives the exit co
 ## Find out why it failed
 
 - A start that fails rejects with `ComposeStackStartError`. Its message has the last lines of each failed service, for a person to read.
-- The disposal writes the full output of each service to `<logDirectory>/<project>/<service>.log`. A running test has no log to assert on ([ADR 0008](./docs/adr/0008-the-output-of-the-services-goes-to-a-directory-at-the-disposal.md)).
+- The disposal writes the full output of each service to `<logDirectory>/<project>/<service>.log`. Keep that directory out of the build context of your images, or each run builds them again. A running test has no log to assert on ([ADR 0008](./docs/adr/0008-the-output-of-the-services-goes-to-a-directory-at-the-disposal.md)).
 
 ## API
 
