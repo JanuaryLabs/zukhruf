@@ -530,14 +530,14 @@ jobs:
       - name: Prepare the image
         uses: $/.github/actions/sqlserver-image
 
-      - name: The image runs, the later steps hold no token of the cache, and a missing package fails
+      - name: The image has Full-Text Search, the later steps hold no token of the cache, and a missing package fails
         env:
           ABSENT: ${{ steps.absent.outcome }}
         run: |
           [ "$ABSENT" = failure ] || { echo "a missing package passed" >&2; exit 1; }
           [ -z "${ACTIONS_RUNTIME_TOKEN:-}" ] || { echo "the token of the cache reaches the later steps" >&2; exit 1; }
           image="$(docker image ls zukhruf-testing-sqlserver-fts --format '{{.Repository}}:{{.Tag}}')"
-          docker run --rm --entrypoint /opt/mssql/bin/sqlservr "$image" --version
+          docker run --rm --entrypoint dpkg-query "$image" --show mssql-server-fts
 
   setup-workspace:
     runs-on: ubuntu-latest
