@@ -18,13 +18,14 @@ const publish = join(
 
 // The script waits up to ten minutes twice. This preload makes each wait of
 // node:timers/promises return at once and moves Date.now ahead by its length,
-// so a wait for a version that never comes ends in a moment.
+// so a wait for a version that never comes ends in a moment. Nothing else moves
+// Date.now, so the seconds that the script prints do not depend on the machine.
 const fastClock = `data:text/javascript,${encodeURIComponent(`
 import timers from 'node:timers/promises';
 import { syncBuiltinESMExports } from 'node:module';
 let ahead = 0;
-const now = Date.now;
-Date.now = () => now() + ahead;
+const start = Date.now();
+Date.now = () => start + ahead;
 timers.setTimeout = async (ms, value) => {
   ahead += ms;
   return value;
