@@ -1480,16 +1480,18 @@ The tests use a virtual `Tree` from `createTreeWithEmptyWorkspace` of `@nx/devki
 
 ### Test the preset
 
-A commit to main is a release (root [ADR 0007](../../docs/adr/0007-release-does-not-wait-for-ci.md)), so a test of the generators runs on a published version. Two targets do it, and `.github/workflows/nightly.yml` runs them each day and on `workflow_dispatch`, and no release waits for them ([ADR 0020](./docs/adr/0020-two-nightly-checks-run-the-generated-workspace-and-compare-an-upgraded-one-with-a-fresh-one.md)):
+A commit to main is a release (root [ADR 0007](../../docs/adr/0007-release-does-not-wait-for-ci.md)), so a test of the generators runs on a published version. `e2e:smoke` and `e2e:upgrade` do it. `e2e:image` runs the generators of the checkout, so run it by hand before a change of the generators ships. `.github/workflows/nightly.yml` runs the three each day and on `workflow_dispatch`, and no release waits for them ([ADR 0020](./docs/adr/0020-two-nightly-checks-run-the-generated-workspace-and-compare-an-upgraded-one-with-a-fresh-one.md)):
 
 ```sh
 npx nx run nx:e2e:smoke                         # latest
 npx nx run nx:e2e:smoke --args="--version=0.8.57"
 npx nx run nx:e2e:upgrade
+npx nx run nx:e2e:image
 ```
 
 - `e2e:smoke` makes a workspace with the preset, `node-app`, `react-app`, `pair`, `prisma`, `auth` and `ui-package`, commits it through its hooks, removes what Git ignores except `node_modules`, and runs `nx run-many -t lint typecheck build test --skip-nx-cache`. The tests of the db package need Docker. Give the version in `--args`: Nx reads a `--version` of its own command line.
 - `e2e:upgrade` makes the same workspace with the newest release older than a day, moves it to `latest` with `nx migrate` and its migrations, and compares it with a workspace made with `latest`: `targetDefaults`, `namedInputs` and `plugins` of `nx.json`, the `nx` key and `project.json` of each project, and the edges of the task graph. It prints each difference with its two values.
+- `e2e:image` needs Docker. It writes two workspaces, gives them the newest published `@zukhruf/*` versions, builds the Dockerfile of the backend and tests the containers. The first is a `node-app` that imports a `library`: the start without `BUILD_SHA`, the health check, the port, the answer of the library, the process, the stop, and the source line of an error in the log. The second adds `react-app`, `pair`, `prisma` and `auth`: the page of the web app, the start on a Postgres, and a route of better-auth.
 
 ### Who uses the generators
 

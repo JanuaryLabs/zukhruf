@@ -5,8 +5,10 @@ name: Nightly
 # commits a generated workspace through its hooks and runs lint, typecheck,
 # build and test on a fresh checkout of it. upgrade moves a workspace of an
 # older release to latest with nx migrate and compares its Nx configuration
-# with a fresh one. Each reports and gates nothing: a release never waits for
-# CI (docs/adr/0007). They read npm, not this commit, so no push runs them.
+# with a fresh one. image builds and runs the Docker images of the apps that
+# the generators of this commit write. Each reports and gates nothing: a
+# release never waits for CI (docs/adr/0007). They read npm, so no push runs
+# them.
 on:
   schedule:
     - cron: '17 3 * * *'
@@ -67,3 +69,29 @@ jobs:
 
       - name: Compare a migrated workspace with a fresh one
         run: npx nx run nx:e2e:upgrade
+
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # The target builds @zukhruf/fs, which builds sqlite-open's native
+      # libraries with zig cc (packages/sqlite/open/docs/adr/0006).
+      - name: Set up Zig
+        id: zig
+        background: true
+        uses: $/.github/actions/setup-zig
+
+      - name: Set up the workspace
+        uses: $/.github/actions/setup-workspace
+
+      - name: Wait for Zig
+        wait: zig
+
+      # The images are built and run in the Docker of the runner.
+      - name: Build and run the images of generated apps
+        run: npx nx run nx:e2e:image
