@@ -10,6 +10,7 @@ import {
   type Token,
   readOptions,
 } from './getopt.ts';
+import { nth } from './nth.ts';
 import {
   type ShellOptions,
   type ZshOptions,
@@ -214,7 +215,7 @@ const ZSH_LETTERS = '0123456789BCDEFGHIJKLMNOPQRSTUVWXYZabdefghiklmnprtuvwxy';
 
 // What an `-o` read by getopt names: the name, 'lists' where no word follows (the shell
 // prints its options), or null where the walk does not know the word.
-const optionName = (option: Option, words: Words): string | null | 'lists' =>
+const optionName = (option: Option, words: Words): string | null =>
   option.value ?? (words[option.at + 1] === undefined ? 'lists' : null);
 
 // zsh's `set`: each letter of a `-` or `+` cluster as it comes, and `-o`, whose name is
@@ -494,7 +495,7 @@ export function shellFlags(
       if (
         runsString ||
         word === undefined ||
-        SCRIPT_FILE.test(tokens[i]!.written)
+        SCRIPT_FILE.test(nth(tokens, i).written)
       ) {
         operand = i;
         break;
@@ -517,7 +518,7 @@ export function shellFlags(
       i += 1;
       continue;
     }
-    if (/^(?:--|\+-)[A-Za-z]/.test(word)) {
+    if (/^(?:--|\+-)[a-z]/i.test(word)) {
       if (word === '--posix' && variant !== 'zsh')
         changes.push((options) => setNamed(options, 'posix', true));
       if (word === '--login' && variant !== 'zsh') login = true;
@@ -539,7 +540,7 @@ export function shellFlags(
     const on = word.startsWith('-');
     let taken = 0;
     for (let k = 0; k < word.length - 1; k += 1) {
-      const letter = word[k + 1]!;
+      const letter = word.charAt(k + 1);
       if (letter === 'c' && on) runsString = true;
       else if (letter === 's' && on) readsStdin = true;
       else if (letter === 'o' && variant === 'zsh') {
@@ -614,7 +615,7 @@ export function arraySet(
     if (word === null) return 'unknown';
     if (!/^[-+]./.test(word)) break;
     for (let i = 1; i < word.length; i += 1) {
-      const letter = word[i]!;
+      const letter = word.charAt(i);
       if (letter === 's') sorted = true;
       else if (letter === 'o') {
         if (i + 1 === word.length) at += 1;

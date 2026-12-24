@@ -54,15 +54,13 @@ const contexts = (scope: Scope, name: string): Context[] =>
       ]
     : [
         { held: scope.variables.get(name), maybe: false },
-        ...scope.locals
-          .toReversed()
-          .flatMap((frame): Context[] =>
-            frame.hidden.has(name)
-              ? [{ held: frame.hidden.get(name)!, maybe: false }]
-              : frame.unnamed === null
-                ? []
-                : [{ held: frame.unnamed.get(name) ?? UNSET, maybe: true }],
-          ),
+        ...scope.locals.toReversed().flatMap((frame): Context[] => {
+          const held = frame.hidden.get(name);
+          if (held !== undefined) return [{ held, maybe: false }];
+          return frame.unnamed === null
+            ? []
+            : [{ held: frame.unnamed.get(name) ?? UNSET, maybe: true }];
+        }),
       ];
 
 // What the environment holds of a name from its contexts. bash builds the environment from

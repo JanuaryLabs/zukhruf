@@ -5,6 +5,7 @@ import {
   type Maintained,
   type MaintainedVariables,
 } from './maintained.ts';
+import { nth } from './nth.ts';
 import {
   type ShellOptions,
   isBashOptions,
@@ -240,7 +241,10 @@ function startExports(
     exports.set(name, value);
   }
   if (variant !== 'zsh') return;
-  values.set('OLDPWD', values.get('PWD')!);
+  const pwd = values.get('PWD');
+  if (pwd === undefined)
+    throw new Error('zsh sets OLDPWD to PWD, which has no value');
+  values.set('OLDPWD', pwd);
   exports.set('OLDPWD', unknown);
   for (const name of ['HOME', 'LOGNAME']) {
     const given = exports.get(name);
@@ -413,12 +417,7 @@ export function startScope(
     unknownAliases: null,
     options,
     importsAny: imports && environment.rest === 'unknown',
-    passedIFS:
-      ifs === undefined || imports
-        ? undefined
-        : variant === 'zsh'
-          ? ifs
-          : { kind: 'maybe-unset' },
+    passedIFS: imports ? undefined : ifs,
   };
 }
 
@@ -525,7 +524,7 @@ const samePositional = (a: Positional, b: Positional): boolean =>
 // The positional parameters where two paths meet: as many as both give, each the value
 // both give it or unknown, or unknown in number where the paths give two numbers.
 const joinPositional = (a: Positional, b: Positional): Positional =>
-  a === null || b === null || a.length !== b.length
+  b === null || a?.length !== b.length
     ? null
     : samePositional(a, b)
       ? a
@@ -540,7 +539,7 @@ export const same = (a: Scope, b: Scope): boolean =>
   sameEach(a.exportedFunctions, b.exportedFunctions, (x, y) => x === y) &&
   sameTraps(a.exit, b.exit) &&
   a.locals.length === b.locals.length &&
-  a.locals.every((frame, i) => sameFrame(frame, b.locals[i]!)) &&
+  a.locals.every((frame, i) => sameFrame(frame, nth(b.locals, i))) &&
   ('since' in a.shadowed || 'since' in b.shadowed
     ? 'since' in a.shadowed &&
       'since' in b.shadowed &&
@@ -665,7 +664,9 @@ function joinFunction(
   const paths = everyPath(x) && everyPath(y) ? 'all' : 'some';
   if (x?.kind === 'unknown' || y?.kind === 'unknown')
     return { kind: 'unknown', paths };
-  const declared = x ?? y!;
+  const declared = x ?? y;
+  if (declared === undefined)
+    throw new Error('two paths join a function that neither declares');
   if (
     x !== undefined &&
     y !== undefined &&

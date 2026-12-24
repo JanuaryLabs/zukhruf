@@ -10,7 +10,7 @@ The copy has one place in this package, so the Rule of Three counts one place. A
 
 - The pass edits an array of the words that follow `exec`, not `process.argv`, so the loop starts at index 1 where npx starts at index 3.
 - Each word the pass gives npm keeps the index of the word it came from, or null for `exec` and the `--` it adds, so the walk can give the command its own words.
-- A shorthand is looked up among the object's own keys (`Object.hasOwn`), so `--constructor` is not a shorthand. npx crashes on it, and npm runs nothing either way.
+- The table of shorthands has no prototype, so `--constructor` is not a shorthand. npx crashes on it, and npm runs nothing either way.
 - npx prints a message for each removed option it drops; the copy drops it silently.
 - `!/^-/.test(process.argv[i + 1])` reads `undefined` as the text `undefined` after the last word; the copy reads a missing word as one that does not start with `-`, which is the same.
 

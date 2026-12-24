@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 
 import { test } from '@zukhruf/parameterized-test';
 
+import { nth } from '../nth.ts';
 import type { Scalar } from '../space.ts';
 import { type Ban, type Column, cover } from './covering-array-core.ts';
 
@@ -56,7 +57,7 @@ const legalRows = (columns: readonly Column[], bans: readonly Ban[]) => {
       if (legal(columns, bans, row)) rows.push(row);
       return;
     }
-    const column = columns[index]!;
+    const column = nth(columns, index);
     if ('parent' in column) walk(index + 1, row);
     for (const value of columnValues(column))
       walk(index + 1, { ...row, [column.name]: value });
@@ -78,7 +79,7 @@ const rowTuples = (columns: readonly Column[], row: Row, strength: number) => {
       return;
     }
     for (let index = start; index < columns.length; index++)
-      pick(index + 1, [...chosen, columns[index]!.name]);
+      pick(index + 1, [...chosen, nth(columns, index).name]);
   };
   pick(0, []);
   return tuples;
@@ -253,10 +254,12 @@ void test('a ban that removes the row covering a pair leaves that pair covered b
     { name: 'b', values: [1, 2] },
     { name: 'c', values: ['p', 'q'] },
   ];
-  const removed = cover(columns, [], 2)[0]!;
+  const removed = nth(cover(columns, [], 2), 0);
   const bans: Ban[] = [
     {
-      when: { a: [removed['a']!], b: [removed['b']!], c: [removed['c']!] },
+      when: Object.fromEntries(
+        Object.entries(removed).map(([name, value]) => [name, [value]]),
+      ),
     },
   ];
 

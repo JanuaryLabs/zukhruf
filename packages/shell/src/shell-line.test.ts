@@ -21,6 +21,7 @@ import {
   type Start,
   type Word,
 } from './index.ts';
+import { nth } from './nth.ts';
 
 // sh-syntax's main.wasm, compiled once: the test file is the host that loads it.
 const SH_SYNTAX = await WebAssembly.compile(
@@ -103,7 +104,7 @@ async function commands(
     .walk(start)) {
     if (item.kind !== 'program' && item.kind !== 'unknown-program') continue;
     const place =
-      item.place.kind === 'local' ? `${item.place.cwd}` : item.place.via;
+      item.place.kind === 'local' ? String(item.place.cwd) : item.place.via;
     seen.push(
       `${item.depth}:${item.script.variant} ${place} ${item.stdout} ${[item.program, ...item.args].map(wordText).join(' ')}`,
     );
@@ -205,15 +206,15 @@ suite('ShellParser.parse', () => {
 
     // Act
     for (let depth = 0; depth < 9000; depth += 61) {
-      let parsed = false;
+      const tried = { parse: false };
       try {
         at(depth, () => {
-          parsed = true;
+          tried.parse = true;
           shell.parse(deep, 'bash');
         });
       } catch (error) {
         // The stack ran out before the parse: no deeper start is left to try.
-        if (!parsed) break;
+        if (!tried.parse) break;
         if (!(error instanceof RangeError)) later.push(String(error));
       }
       try {
@@ -305,8 +306,11 @@ console.log(JSON.stringify(later));
 
     // Assert
     assert.equal(run.exitCode, 0, run.output);
-    const later: unknown = JSON.parse(run.stdout.trim().split('\n').at(-1)!);
-    assert.ok(Array.isArray(later) && later.length >= 100, run.output);
+    const later: unknown = JSON.parse(
+      run.stdout.trim().split('\n').at(-1) ?? '',
+    );
+    assert.ok(Array.isArray(later), run.output);
+    assert.ok(later.length >= 100, run.output);
     assert.deepEqual(
       later.filter((result) => result !== 'File'),
       [],
@@ -360,7 +364,7 @@ console.log(JSON.stringify([...resolved].sort()));
         // Assert
         assert.equal(run.exitCode, 0, run.output);
         const resolved: unknown = JSON.parse(
-          run.stdout.trim().split('\n').at(-1)!,
+          run.stdout.trim().split('\n').at(-1) ?? '',
         );
         assert.deepEqual(resolved, expected);
       }),
@@ -478,7 +482,7 @@ suite('walk', () => {
 
         // Assert
         const last = items.at(-1);
-        assert.ok(last?.kind === 'unwalked');
+        assert.equal(last?.kind, 'unwalked');
         assert.deepEqual([last.reason, last.by.name], ['unknown-text', by]);
       }),
   );
@@ -1174,7 +1178,7 @@ suite('walk', () => {
           .map((item) =>
             item.kind === 'unknown-program'
               ? `unknown ${[item.program, ...item.args].map(wordText).join(' ')}`
-              : `${item.depth}:${item.script.variant} ${item.place.kind === 'local' ? item.place.cwd : item.place.via} ${item.stdout} ${[item.program, ...item.args].map(wordText).join(' ')}`,
+              : `${item.depth}:${item.script.variant} ${item.place.kind === 'local' ? String(item.place.cwd) : item.place.via} ${item.stdout} ${[item.program, ...item.args].map(wordText).join(' ')}`,
           );
 
         // Assert
@@ -2834,7 +2838,7 @@ suite('wrappers', () => {
               : item.kind === 'unwalked'
                 ? [`unwalked ${item.reason}`]
                 : [
-                    `${item.place.kind === 'local' ? item.place.cwd : item.place.via} ${[item.program, ...item.args].map(wordText).join(' ')}`,
+                    `${item.place.kind === 'local' ? String(item.place.cwd) : item.place.via} ${[item.program, ...item.args].map(wordText).join(' ')}`,
                   ],
           ),
           seen,
@@ -3447,7 +3451,7 @@ suite('nested scripts', () => {
           .filter((item) => item.kind === 'script')
           .map(
             (script) =>
-              `${script.depth}:${script.variant} ${script.place.kind === 'local' ? script.place.cwd : script.place.via} ${script.text}`,
+              `${script.depth}:${script.variant} ${script.place.kind === 'local' ? String(script.place.cwd) : script.place.via} ${script.text}`,
           );
 
         // Assert
@@ -3466,7 +3470,7 @@ suite('nested scripts', () => {
     ).filter((item) => item.kind === 'script');
     assert.ok(nested);
     const [stmt] = nested.stmts;
-    assert.ok(stmt?.cmd?.type === 'CallExpr');
+    assert.equal(stmt?.cmd?.type, 'CallExpr');
 
     // Act
     const words = stmt.cmd.args.map((node) => nested.word(node));
@@ -3571,7 +3575,7 @@ suite('folder', () => {
         // Act
         const seen = (await programs(text)).map(
           (command) =>
-            `${command.place.kind === 'local' ? command.place.cwd : 'remote'} ${command.name}`,
+            `${command.place.kind === 'local' ? String(command.place.cwd) : 'remote'} ${command.name}`,
         );
 
         // Assert
@@ -5881,7 +5885,7 @@ suite('environment', () => {
           .at(-1);
 
         // Assert
-        assert.ok(command?.place.kind === 'local');
+        assert.equal(command?.place.kind, 'local');
         assert.deepEqual(command.place.environment.variables.get('G'), value);
       }),
   );
@@ -5905,7 +5909,7 @@ suite('environment', () => {
           .at(-1);
 
         // Assert
-        assert.ok(command?.place.kind === 'local');
+        assert.equal(command?.place.kind, 'local');
         assert.deepEqual(command.place.environment.variables.get('G'), value);
       }),
   );
@@ -6016,7 +6020,7 @@ suite('environment', () => {
           .at(-1);
 
         // Assert
-        assert.ok(command?.place.kind === 'local');
+        assert.equal(command?.place.kind, 'local');
         assert.deepEqual(command.place.environment.variables.get(name), value);
       }),
   );
@@ -6112,7 +6116,7 @@ suite('environment', () => {
           .at(-1);
 
         // Assert
-        assert.ok(command?.place.kind === 'local');
+        assert.equal(command?.place.kind, 'local');
         assert.deepEqual(command.place.environment.variables.get(name), value);
       }),
   );
@@ -6258,7 +6262,7 @@ suite('environment', () => {
         ).filter((item) => item.kind === 'program')[0];
 
         // Assert
-        assert.ok(command?.place.kind === 'local');
+        assert.equal(command?.place.kind, 'local');
         assert.deepEqual(
           Object.fromEntries(command.place.environment.variables),
           expected,
@@ -6301,7 +6305,7 @@ suite('environment', () => {
         ).filter((item) => item.kind === 'program')[0];
 
         // Assert
-        assert.ok(command?.place.kind === 'local');
+        assert.equal(command?.place.kind, 'local');
         assert.deepEqual(
           {
             word:
@@ -7146,7 +7150,7 @@ suite('environment', () => {
         ).at(-1);
 
         // Assert
-        assert.ok(command?.place.kind === 'local');
+        assert.equal(command?.place.kind, 'local');
         assert.deepEqual(
           [
             Object.fromEntries(command.place.environment.variables),
@@ -7173,7 +7177,7 @@ suite('environment', () => {
         ).at(-1);
 
         // Assert
-        assert.ok(command?.place.kind === 'local');
+        assert.equal(command?.place.kind, 'local');
         assert.equal(command.place.environment.rest, rest);
       }),
   );
@@ -7668,7 +7672,7 @@ suite('environment', () => {
         assert.deepEqual(
           items.flatMap((item) =>
             item.kind === 'program'
-              ? [`${item.name} ${item.mayBeShadowed}`]
+              ? [`${item.name} ${String(item.mayBeShadowed)}`]
               : item.kind === 'unwalked'
                 ? [`unwalked ${item.reason}`]
                 : [],
@@ -7739,7 +7743,7 @@ suite('environment', () => {
         assert.deepEqual(
           items.flatMap((item) =>
             item.kind === 'program'
-              ? [`${item.name} ${item.mayBeShadowed}`]
+              ? [`${item.name} ${String(item.mayBeShadowed)}`]
               : item.kind === 'unknown-program'
                 ? [item.kind]
                 : [],
@@ -7942,7 +7946,7 @@ suite('environment', () => {
         assert.deepEqual(
           items.flatMap((item) =>
             item.kind === 'program'
-              ? [`${item.name} ${item.mayBeShadowed}`]
+              ? [`${item.name} ${String(item.mayBeShadowed)}`]
               : item.kind === 'unwalked'
                 ? [`unwalked ${item.reason}`]
                 : item.kind === 'unknown-program'
@@ -8129,7 +8133,7 @@ suite('environment', () => {
     assert.deepEqual(
       items.flatMap((item) =>
         item.kind === 'program'
-          ? [`${item.name} ${item.mayBeShadowed}`]
+          ? [`${item.name} ${String(item.mayBeShadowed)}`]
           : item.kind === 'unwalked'
             ? [`unwalked ${item.reason}`]
             : [],
@@ -8178,7 +8182,7 @@ suite('environment', () => {
     ).at(-1);
 
     // Assert
-    assert.ok(command?.place.kind === 'local');
+    assert.equal(command?.place.kind, 'local');
     assert.deepEqual(Object.fromEntries(command.place.environment.variables), {
       ...BASH_EXPORTS,
       HOME: setTo('/home/me'),
@@ -8192,7 +8196,7 @@ suite('environment', () => {
     const command = (await programs('export A=1; B=2; git push')).at(-1);
 
     // Assert
-    assert.ok(command?.place.kind === 'local');
+    assert.equal(command?.place.kind, 'local');
     assert.deepEqual(Object.fromEntries(command.place.variables), {
       HOME: '/home/me',
       IFS: ' \t\n',
@@ -8708,8 +8712,8 @@ suite('path and substitution', () => {
           );
           const frames = command.path.map((frame) =>
             frame.kind === 'list'
-              ? `;${frame.index}/${frame.list.length}${frame.list[frame.index]!.background ? '&' : ''}`
-              : `${OPERATORS.get(frame.cmd.op)}${frame.side}`,
+              ? `;${frame.index}/${frame.list.length}${nth(frame.list, frame.index).background ? '&' : ''}`
+              : `${String(OPERATORS.get(frame.cmd.op))}${frame.side}`,
           );
           return `${command.depth} ${command.name}: ${frames.join(' ')}`;
         });
@@ -8778,7 +8782,7 @@ suite('path and substitution', () => {
         const line = new ShellParser(SH_SYNTAX).parse(text, 'bash');
         const holding = (frame: PathFrame) =>
           frame.kind === 'list'
-            ? frame.list[frame.index]!
+            ? nth(frame.list, frame.index)
             : frame.cmd[frame.side];
 
         // Act
@@ -8795,8 +8799,8 @@ suite('path and substitution', () => {
           );
           for (const [i, frame] of path.entries())
             if (i > 0 && frame.kind === 'binary')
-              assert.equal(holding(path[i - 1]!)?.cmd, frame.cmd);
-          assert.equal(holding(path.at(-1)!), stmt);
+              assert.equal(holding(nth(path, i - 1))?.cmd, frame.cmd);
+          assert.equal(holding(nth(path, path.length - 1)), stmt);
         }
       }),
   );
@@ -9986,7 +9990,7 @@ suite('control flow', () => {
             .map((item) =>
               item.kind === 'unknown-program'
                 ? `unknown ${[item.program, ...item.args].map(wordText).join(' ')}`
-                : `${item.depth}:${item.script.variant} ${item.place.kind === 'local' ? item.place.cwd : item.place.via} ${item.stdout} ${[item.program, ...item.args].map(wordText).join(' ')}`,
+                : `${item.depth}:${item.script.variant} ${item.place.kind === 'local' ? String(item.place.cwd) : item.place.via} ${item.stdout} ${[item.program, ...item.args].map(wordText).join(' ')}`,
             );
 
           // Assert
@@ -10151,7 +10155,7 @@ suite('control flow', () => {
         const [, command] = await programs(text);
 
         // Assert
-        assert.ok(command?.place.kind === 'local');
+        assert.equal(command?.place.kind, 'local');
         assert.deepEqual(
           [
             command.name,
@@ -10281,7 +10285,7 @@ suite('control flow', () => {
               ? `unwalked ${item.reason} by ${wordText(item.by.program)}`
               : item.kind === 'unknown-program'
                 ? `unknown ${[item.program, ...item.args].map(wordText).join(' ')}`
-                : `${item.depth}:${item.script.variant} ${item.place.kind === 'local' ? item.place.cwd : item.place.via} ${[item.program, ...item.args].map(wordText).join(' ')}`,
+                : `${item.depth}:${item.script.variant} ${item.place.kind === 'local' ? String(item.place.cwd) : item.place.via} ${[item.program, ...item.args].map(wordText).join(' ')}`,
           );
 
         // Assert
@@ -10399,7 +10403,7 @@ suite('control flow', () => {
         item.kind === 'unwalked'
           ? `unwalked ${item.reason} by ${wordText(item.by.program)}`
           : item.kind === 'program'
-            ? `${[item.program, ...item.args].map(wordText).join(' ')} ${item.mayBeShadowed}`
+            ? `${[item.program, ...item.args].map(wordText).join(' ')} ${String(item.mayBeShadowed)}`
             : item.kind,
       );
 
@@ -10420,7 +10424,7 @@ suite('control flow', () => {
     );
 
     // Assert
-    assert.ok(command?.place.kind === 'local');
+    assert.equal(command?.place.kind, 'local');
     assert.deepEqual(
       [command.name, command.place.environment.variables.get('GIT_INDEX_FILE')],
       ['git', MAYBE_UNSET],
@@ -10720,7 +10724,7 @@ suite('files the host reads', () => {
     ).flatMap((item) => {
       if (item.kind === 'unwalked') return [`unwalked ${item.reason}`];
       if (item.kind === 'script') return [];
-      const place = item.place.kind === 'local' ? `${item.place.cwd}` : '';
+      const place = item.place.kind === 'local' ? String(item.place.cwd) : '';
       const g =
         item.place.kind === 'local'
           ? item.place.environment.variables.get('G')

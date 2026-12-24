@@ -1,3 +1,4 @@
+import { nth } from '../nth.ts';
 import {
   type Clause,
   type Configuration,
@@ -56,7 +57,7 @@ function mergeable(occurrences: readonly Occurrence[]): boolean {
   for (const { node } of occurrences)
     for (const [index, value] of domain(node).entries()) {
       const owns =
-        node.kind === 'levels' && node.levels[index]!.factors.length > 0;
+        node.kind === 'levels' && nth(node.levels, index).factors.length > 0;
       if (seen.has(value) && (owns || owning.has(value))) return false;
       seen.add(value);
       if (owns) owning.add(value);
@@ -137,10 +138,10 @@ export function coveringArray<const F extends Factors>(
   return cover(columns, bans, options.strength).map((row) => {
     const values: Record<string, Scalar> = {};
     for (const [column, value] of Object.entries(row))
-      values[names[Number(column)]!] = value;
+      values[nth(names, Number(column))] = value;
     if (space.contains(values)) return space.configuration(values);
     throw new Error(
-      `covertable gave a row this space does not contain: ${whyRefused(space, values)}.`,
+      `covertable gave a row this space does not contain: ${String(whyRefused(space, values))}.`,
     );
   });
 }

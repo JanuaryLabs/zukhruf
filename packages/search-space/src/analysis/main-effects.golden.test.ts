@@ -19,11 +19,17 @@ const matches = (
   actual: Estimate,
   expected: Expected,
   level: keyof Expected['intervals'],
-) =>
-  close(actual.estimate, expected.estimate) &&
-  close(actual.standardError, expected.standardError) &&
-  close(actual.interval.low, expected.intervals[level][0]!) &&
-  close(actual.interval.high, expected.intervals[level][1]!);
+) => {
+  const [low, high] = expected.intervals[level];
+  return (
+    low !== undefined &&
+    high !== undefined &&
+    close(actual.estimate, expected.estimate) &&
+    close(actual.standardError, expected.standardError) &&
+    close(actual.interval.low, low) &&
+    close(actual.interval.high, high)
+  );
+};
 
 void test.each(['0.95', '0.9'] as const, (level) =>
   test(`mainEffects gives the mean and each level's effect, the reference level's included, as statsmodels' sum-coded fit at the level ${level}`, () => {
@@ -46,13 +52,14 @@ void test.each(['0.95', '0.9'] as const, (level) =>
 
     const [result] = mainEffects(space, responses, { level: Number(level) });
 
-    assert.equal(result!.residualDf, fixture.residualDf);
+    assert.ok(result);
+    assert.equal(result.residualDf, fixture.residualDf);
     assert.ok(
-      matches(result!.mean, fixture.mean, level),
-      `mean ${JSON.stringify(result!.mean)}`,
+      matches(result.mean, fixture.mean, level),
+      `mean ${JSON.stringify(result.mean)}`,
     );
     assert.deepEqual(
-      result!.factors.map(({ name, levels }) => ({
+      result.factors.map(({ name, levels }) => ({
         name,
         levels: levels.map(({ value }) => value),
       })),
@@ -61,13 +68,19 @@ void test.each(['0.95', '0.9'] as const, (level) =>
         levels: levels.map(({ value }) => value),
       })),
     );
-    for (const [at, { name, levels }] of fixture.factors.entries())
-      for (const [index, { value, effect }] of levels.entries()) {
-        const actual = result!.factors[at]!.levels[index]!.effect;
-        assert.ok(
-          matches(actual, effect, level),
-          `${name}=${value}: ${JSON.stringify(actual)} != ${JSON.stringify(effect)}`,
-        );
-      }
+    const effects = result.factors.flatMap(({ levels }) =>
+      levels.map(({ effect }) => effect),
+    );
+    const expected = fixture.factors.flatMap(({ name, levels }) =>
+      levels.map(({ value, effect }) => ({ name, value, effect })),
+    );
+    for (const [at, { name, value, effect }] of expected.entries()) {
+      const actual = effects[at];
+      assert.ok(actual);
+      assert.ok(
+        matches(actual, effect, level),
+        `${name}=${value}: ${JSON.stringify(actual)} != ${JSON.stringify(effect)}`,
+      );
+    }
   }),
 );

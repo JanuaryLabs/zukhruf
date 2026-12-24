@@ -48,8 +48,8 @@ export { Response_2 as Response }
 
 // Warnings were encountered during analysis:
 //
-// src/analysis/main-effects.ts:23:3 - (ae-forgotten-export) The symbol "Scalar" needs to be exported by the entry point index.d.ts
-// src/analysis/main-effects.ts:40:3 - (ae-forgotten-export) The symbol "Configuration" needs to be exported by the entry point index.d.ts
+// src/analysis/main-effects.ts:24:3 - (ae-forgotten-export) The symbol "Scalar" needs to be exported by the entry point index.d.ts
+// src/analysis/main-effects.ts:41:3 - (ae-forgotten-export) The symbol "Configuration" needs to be exported by the entry point index.d.ts
 
 // (No @packageDocumentation comment for this package)
 

@@ -146,10 +146,19 @@ void test.each([...BASH_ROWS, ...WRAPPER_ROWS], ([line, start, programs]) =>
   test(`bash starts no program the walk misses in ${JSON.stringify(line)}${programs === undefined ? '' : `, with ${JSON.stringify(programs)} real`}`, async (t) => {
     // Arrange
     const shell = await findShell('bash', t.signal);
-    if (shell.kind === 'missing') return skip(t, shell.reason);
+    if (shell.kind === 'missing') {
+      skip(t, shell.reason);
+      return;
+    }
     const real = await findPrograms(programs ?? {}, t.signal);
-    if (real.kind === 'missing') return skip(t, real.reason);
-    if (real.kind === 'elsewhere') return t.skip(real.reason);
+    if (real.kind === 'missing') {
+      skip(t, real.reason);
+      return;
+    }
+    if (real.kind === 'elsewhere') {
+      t.skip(real.reason);
+      return;
+    }
 
     // Act
     const ran = await runIn(shell, line, start, t.signal, real);
@@ -179,7 +188,10 @@ void test.each(
     test(`${name} starts no program the walk misses in ${JSON.stringify(line)}`, async (t) => {
       // Arrange
       const shell = await findShell(name, t.signal);
-      if (shell.kind === 'missing') return skip(t, shell.reason);
+      if (shell.kind === 'missing') {
+        skip(t, shell.reason);
+        return;
+      }
 
       // Act
       const ran = await runIn(shell, line, start, t.signal);
@@ -272,7 +284,10 @@ void test.each(
     test(`against bash's run, a walk with ${shape} leaves ${expected.length === 0 ? 'nothing' : expected.join(', ')} unexplained`, async (t) => {
       // Arrange
       const shell = await findShell('bash', t.signal);
-      if (shell.kind === 'missing') return skip(t, shell.reason);
+      if (shell.kind === 'missing') {
+        skip(t, shell.reason);
+        return;
+      }
       const ran = await runIn(shell, run, start, t.signal);
       const reached = await walked(walk, shell.name, start);
 
@@ -349,10 +364,19 @@ void test.each(
     test(`against bash's run of ${JSON.stringify(run)} with ${JSON.stringify(programs)} real, a walk of ${JSON.stringify(walk)} leaves ${expected.join(', ')} unexplained`, async (t) => {
       // Arrange
       const shell = await findShell('bash', t.signal);
-      if (shell.kind === 'missing') return skip(t, shell.reason);
+      if (shell.kind === 'missing') {
+        skip(t, shell.reason);
+        return;
+      }
       const real = await findPrograms(programs, t.signal);
-      if (real.kind === 'missing') return skip(t, real.reason);
-      if (real.kind === 'elsewhere') return t.skip(real.reason);
+      if (real.kind === 'missing') {
+        skip(t, real.reason);
+        return;
+      }
+      if (real.kind === 'elsewhere') {
+        t.skip(real.reason);
+        return;
+      }
       const ran = await runIn(shell, run, {}, t.signal, real);
       const reached = await walked(walk, shell.name, {});
 
@@ -370,10 +394,19 @@ void test.each(
 void test('real watch ends after the first program it starts', async (t) => {
   // Arrange
   const shell = await findShell('bash', t.signal);
-  if (shell.kind === 'missing') return skip(t, shell.reason);
+  if (shell.kind === 'missing') {
+    skip(t, shell.reason);
+    return;
+  }
   const real = await findPrograms({ watch: 'procps-ng' }, t.signal);
-  if (real.kind === 'missing') return skip(t, real.reason);
-  if (real.kind === 'elsewhere') return t.skip(real.reason);
+  if (real.kind === 'missing') {
+    skip(t, real.reason);
+    return;
+  }
+  if (real.kind === 'elsewhere') {
+    t.skip(real.reason);
+    return;
+  }
 
   // Act
   const ran = await runIn(shell, 'watch -n 1 -x git push', {}, t.signal, real);
@@ -388,10 +421,19 @@ void test('real watch ends after the first program it starts', async (t) => {
 void test('real npm runs offline, with its config, cache and temporary folder in the tree', async (t) => {
   // Arrange
   const shell = await findShell('bash', t.signal);
-  if (shell.kind === 'missing') return skip(t, shell.reason);
+  if (shell.kind === 'missing') {
+    skip(t, shell.reason);
+    return;
+  }
   const real = await findPrograms({ npx: 'npm 12' }, t.signal);
-  if (real.kind === 'missing') return skip(t, real.reason);
-  if (real.kind === 'elsewhere') return t.skip(real.reason);
+  if (real.kind === 'missing') {
+    skip(t, real.reason);
+    return;
+  }
+  if (real.kind === 'elsewhere') {
+    t.skip(real.reason);
+    return;
+  }
   const variables = [
     'npm_config_offline',
     'npm_config_registry',

@@ -1,3 +1,4 @@
+import { nth } from '../nth.ts';
 import {
   type Ban,
   type Clause,
@@ -43,6 +44,30 @@ const WALK = 2 ** 16;
 // every machine, so the same seed gives the same design.
 type Work = { pairs: number };
 
+// The entries of the typed arrays of the loops below, which keep each index inside its array. One
+// function for each kind of array, and the error built apart, so that V8 sees one kind in each and
+// inlines them: one function for both kinds took up to 1.8 times as long (measured 2026-12-24).
+const outside = (length: number, index: number) =>
+  new RangeError(`The index ${index} is outside ${length} entries.`);
+
+function int32(entries: Int32Array, index: number): number {
+  const entry = entries[index];
+  if (entry === undefined) throw outside(entries.length, index);
+  return entry;
+}
+
+function bigint(entries: readonly bigint[], index: number): bigint {
+  const entry = entries[index];
+  if (entry === undefined) throw outside(entries.length, index);
+  return entry;
+}
+
+function float64(entries: Float64Array, index: number): number {
+  const entry = entries[index];
+  if (entry === undefined) throw outside(entries.length, index);
+  return entry;
+}
+
 const gcd = (a: number, b: number): number => (b === 0 ? a : gcd(b, a % b));
 const lcm = (a: number, b: number) => (a / gcd(a, b)) * b;
 const roundUp = (value: number, step: number) => Math.ceil(value / step) * step;
@@ -67,7 +92,7 @@ type PlacedBan = readonly {
 // Whether `levels`, placed up to the place of the last clause of each of `bans`, match one of them.
 const matched = (bans: readonly PlacedBan[], levels: readonly number[]) =>
   bans.some((clauses) =>
-    clauses.every(({ place, holds }) => holds[levels[place]!]),
+    clauses.every(({ place, holds }) => holds[nth(levels, place)]),
   );
 
 // The sum-coded rows of a component, reduced to an echelon form by exact fraction-free elimination
@@ -85,11 +110,13 @@ class Echelon {
   add(row: readonly number[]): boolean {
     let reduced = row.map(BigInt);
     for (const [index, kept] of this.#rows.entries()) {
-      const pivot = this.#pivots[index]!;
-      const factor = reduced[pivot]!;
+      const pivot = nth(this.#pivots, index);
+      const factor = nth(reduced, pivot);
       if (factor === 0n) continue;
-      const head = kept[pivot]!;
-      reduced = reduced.map((entry, at) => entry * head - factor * kept[at]!);
+      const head = nth(kept, pivot);
+      reduced = reduced.map(
+        (entry, at) => entry * head - factor * nth(kept, at),
+      );
     }
     const pivot = reduced.findIndex((entry) => entry !== 0n);
     if (pivot === -1) return false;
@@ -134,13 +161,15 @@ function* walk(
   const last = counts.length - 1;
   let place = 0;
   while (place >= 0) {
-    if ((levels[place]! += step) === after[place]) {
-      levels[place] = before[place]!;
+    const level = nth(levels, place) + step;
+    levels[place] = level;
+    if (level === after[place]) {
+      levels[place] = nth(before, place);
       place--;
     } else if (++budget.placed > WALK) {
       budget.cut = true;
       return;
-    } else if (!matched(ends[place]!, levels)) {
+    } else if (!matched(nth(ends, place), levels)) {
       if (place < last) place++;
       else yield [...levels];
     }
@@ -173,12 +202,12 @@ class Component {
     bans: readonly ColumnBan[],
   ) {
     this.columns = columns;
-    this.counts = columns.map((column) => counts[column]!);
+    this.counts = columns.map((column) => nth(counts, column));
     this.bans = bans;
     this.parameters = minimumRuns(this.counts);
     const ends = columns.map((): PlacedBan[] => []);
     for (const { clauses } of bans)
-      ends[columns.indexOf(clauses.at(-1)!.column)]!.push(
+      nth(ends, columns.indexOf(nth(clauses, clauses.length - 1).column)).push(
         clauses.map(({ column, holds }) => ({
           place: columns.indexOf(column),
           holds,
@@ -236,10 +265,10 @@ class Component {
       const levels: number[] = [];
       for (const [place, size] of this.counts.entries()) {
         const open = Array.from({ length: size }, (_, level) => level).filter(
-          (level) => !matched(this.#ends[place]!, [...levels, level]),
+          (level) => !matched(nth(this.#ends, place), [...levels, level]),
         );
         if (open.length === 0) break;
-        levels.push(open[random.integers(0, open.length, 1)[0]!]!);
+        levels.push(nth(open, nth(random.integers(0, open.length, 1), 0)));
       }
       if (levels.length === this.counts.length) rows.push(levels);
       else rejected++;
@@ -253,7 +282,7 @@ class Component {
     const rows = this.basis.map((levels) => coded(levels, this.counts));
     let first = 1;
     return this.columns.filter((_, place) => {
-      const width = this.counts[place]! - 1;
+      const width = nth(this.counts, place) - 1;
       const without = new Echelon();
       for (const row of rows) without.add(row.toSpliced(first, width));
       first += width;
@@ -317,17 +346,18 @@ function rank(matrix: bigint[][]): number {
   let previous = 1n;
   for (let column = 0; column < width && found < matrix.length; column++) {
     let row = found;
-    while (row < matrix.length && matrix[row]![column] === 0n) row++;
+    while (row < matrix.length && nth(matrix, row)[column] === 0n) row++;
     if (row === matrix.length) continue;
-    [matrix[found], matrix[row]] = [matrix[row]!, matrix[found]!];
-    const top = matrix[found]!;
-    const head = top[column]!;
+    [matrix[found], matrix[row]] = [nth(matrix, row), nth(matrix, found)];
+    const top = nth(matrix, found);
+    const head = bigint(top, column);
     for (let below = found + 1; below < matrix.length; below++) {
-      const current = matrix[below]!;
-      const factor = current[column]!;
+      const current = nth(matrix, below);
+      const factor = bigint(current, column);
       for (let other = column + 1; other < width; other++)
         current[other] =
-          (head * current[other]! - factor * top[other]!) / previous;
+          (head * bigint(current, other) - factor * bigint(top, other)) /
+          previous;
       current[column] = 0n;
     }
     previous = head;
@@ -341,15 +371,14 @@ function fullRank(
   columns: readonly Int32Array[],
   counts: readonly number[],
 ): boolean {
-  const n = columns[0]!.length;
+  const n = nth(columns, 0).length;
   const width = minimumRuns(counts);
   if (width > n) return false;
-  const matrix = Array.from({ length: n }, (_, row) =>
-    coded(
-      columns.map((column) => column[row]!),
-      counts,
-    ).map(BigInt),
-  );
+  const matrix = Array.from({ length: n }, (_, row) => {
+    const levels: number[] = [];
+    for (const column of columns) levels.push(int32(column, row));
+    return coded(levels, counts).map(BigInt);
+  });
   return rank(matrix) === width;
 }
 
@@ -372,15 +401,15 @@ function search(
     const placing = counts.slice(0, placed + 1);
     const bound = lowerBound(n, placing);
     // banned[row·levels + level]: 1 when that level in this column completes a ban in that row.
-    const banned = new Uint8Array(n * levels);
+    const banned = new Int32Array(n * levels);
     for (const { clauses } of bans) {
-      const last = clauses.at(-1)!;
+      const last = nth(clauses, clauses.length - 1);
       if (last.column !== placed) continue;
       for (let row = 0; row < n; row++)
         if (
           clauses.every(
             ({ column, holds }) =>
-              column === placed || holds[columns[column]![row]!],
+              column === placed || holds[int32(nth(columns, column), row)],
           )
         )
           for (const [level, holds] of last.holds.entries())
@@ -416,12 +445,15 @@ function search(
     columns.push(column);
     for (let row = 0; row < n; row++)
       for (let other = 0; other < n; other++)
-        if (column[row] === column[other]) matches[row * n + other]!++;
+        if (column[row] === column[other]) {
+          const pair = row * n + other;
+          matches[pair] = int32(matches, pair) + 1;
+        }
   }
   let j2 = 0;
   for (let row = 0; row < n; row++)
     for (let other = row + 1; other < n; other++)
-      j2 += matches[row * n + other]! ** 2;
+      j2 += int32(matches, row * n + other) ** 2;
   return { columns, j2 };
 }
 
@@ -468,7 +500,7 @@ function bestColumn(
   levels: number,
   placed: number,
   matches: Int32Array,
-  banned: Uint8Array,
+  banned: Int32Array,
   bound: number,
   random: Random,
   acceptable: (column: Int32Array) => boolean,
@@ -508,7 +540,7 @@ function interchange(
   levels: number,
   placed: number,
   matches: Int32Array,
-  banned: Uint8Array,
+  banned: Int32Array,
   bound: number,
   column: Int32Array,
   work: Work,
@@ -519,12 +551,15 @@ function interchange(
   let badness = 0;
   work.pairs += (n * (n - 1)) / 2;
   for (let row = 0; row < n; row++) {
-    badness += banned[row * levels + column[row]!]!;
+    const own = int32(column, row);
+    badness += int32(banned, row * levels + own);
     for (let other = 0; other < n; other++) {
-      sums[row * levels + column[other]!]! += matches[row * n + other]!;
+      const level = int32(column, other);
+      const matched = int32(matches, row * n + other);
+      const held = row * levels + level;
+      sums[held] = int32(sums, held) + matched;
       if (other > row) {
-        const delta =
-          matches[row * n + other]! + (column[row] === column[other] ? 1 : 0);
+        const delta = matched + (own === level ? 1 : 0);
         j2 += delta * delta;
       }
     }
@@ -532,33 +567,41 @@ function interchange(
   while (badness > 0 || j2 > bound) {
     work.pairs += (n * (n - 1)) / 2;
     let [first, second, fewer, lower] = [-1, -1, 0, 0];
-    for (let a = 0; a < n; a++)
+    for (let a = 0; a < n; a++) {
+      const x = int32(column, a);
+      const [bannedNow, sumNow] = [
+        int32(banned, a * levels + x),
+        int32(sums, a * levels + x),
+      ];
       for (let b = a + 1; b < n; b++) {
-        const [x, y] = [column[a]!, column[b]!];
+        const y = int32(column, b);
         if (x === y) continue;
         const banRelief =
-          banned[a * levels + x]! +
-          banned[b * levels + y]! -
-          banned[a * levels + y]! -
-          banned[b * levels + x]!;
+          bannedNow +
+          int32(banned, b * levels + y) -
+          int32(banned, a * levels + y) -
+          int32(banned, b * levels + x);
         // Xu's reduction Δ(a, b) = 2 Σ_{j≠a,b} (δc_aj − δc_bj)(δ_aj − δ_bj), from the level sums.
         const relief =
           2 *
-          (sums[a * levels + x]! -
-            sums[b * levels + x]! -
-            sums[a * levels + y]! +
-            sums[b * levels + y]! +
-            2 * matches[a * n + b]! -
+          (sumNow -
+            int32(sums, b * levels + x) -
+            int32(sums, a * levels + y) +
+            int32(sums, b * levels + y) +
+            2 * int32(matches, a * n + b) -
             2 * placed);
         if (banRelief > fewer || (banRelief === fewer && relief > lower))
           [first, second, fewer, lower] = [a, b, banRelief, relief];
       }
+    }
     if (first === -1) break;
-    const [x, y] = [column[first]!, column[second]!];
+    const [x, y] = [int32(column, first), int32(column, second)];
     for (let row = 0; row < n; row++) {
-      const shift = matches[row * n + second]! - matches[row * n + first]!;
-      sums[row * levels + x]! += shift;
-      sums[row * levels + y]! -= shift;
+      const shift =
+        int32(matches, row * n + second) - int32(matches, row * n + first);
+      const [held, freed] = [row * levels + x, row * levels + y];
+      sums[held] = int32(sums, held) + shift;
+      sums[freed] = int32(sums, freed) - shift;
     }
     [column[first], column[second]] = [y, x];
     badness -= fewer;
@@ -576,19 +619,19 @@ function components(
   const parent = counts.map((_, column) => column);
   const root = (column: number) => {
     let top = column;
-    while (parent[top] !== top) top = parent[top]!;
+    while (parent[top] !== top) top = nth(parent, top);
     return top;
   };
   for (const { clauses } of bans)
     for (const { column } of clauses)
-      parent[root(column)] = root(clauses[0]!.column);
+      parent[root(column)] = root(nth(clauses, 0).column);
   const groups = Map.groupBy(counts.keys(), root);
   return [...groups.values()].map(
     (columns) =>
       new Component(
         columns,
         counts,
-        bans.filter((ban) => columns.includes(ban.clauses[0]!.column)),
+        bans.filter((ban) => columns.includes(nth(ban.clauses, 0).column)),
       ),
   );
 }
@@ -596,7 +639,7 @@ function components(
 const named = (indices: readonly number[], names: readonly string[]) =>
   indices
     .toSorted((a, b) => a - b)
-    .map((index) => `"${names[index]!}"`)
+    .map((index) => `"${nth(names, index)}"`)
     .join(', ');
 
 const banList = (bans: readonly ColumnBan[]) =>
@@ -626,7 +669,7 @@ function checkEstimable(
   );
   const bans = `${touching.length === 1 ? 'The ban' : 'The bans'} ${banList(touching)} ${touching.length === 1 ? 'leaves' : 'leave'}`;
   const factors = named(
-    [...columns].map((column) => order[column]!),
+    [...columns].map((column) => nth(order, column)),
     names,
   );
   const found = parts.reduce((sum, part) => sum + part.rank - 1, 1);
@@ -648,16 +691,16 @@ function candidates(
     const levels = new Array<number>(counts.length);
     for (const [index, part] of parts.entries())
       for (const [place, column] of part.columns.entries())
-        levels[column] = choice[index]![place]!;
+        levels[column] = nth(nth(choice, index), place);
     return levels;
   };
   const lists = parts.map((part) => part.listed(CANDIDATES));
   const sizes = lists.map((list) => list?.length ?? Infinity);
   if (sizes.reduce((product, size) => product * size, 1) <= CANDIDATES)
     return fullFactorial(sizes).map((choice) =>
-      row(choice.map((index, part) => lists[part]![index]!)),
+      row(choice.map((index, part) => nth(nth(lists, part), index))),
     );
-  const base = parts.map((part) => part.basis[0]!);
+  const base = parts.map((part) => nth(part.basis, 0));
   const changed = parts.flatMap((part, index) =>
     part.basis.slice(1).map((other) => row(base.with(index, other))),
   );
@@ -665,11 +708,11 @@ function candidates(
     const list = lists[index];
     return list === undefined
       ? part.drawn(random, CANDIDATES)
-      : random.integers(0, list.length, CANDIDATES).map((at) => list[at]!);
+      : random.integers(0, list.length, CANDIDATES).map((at) => nth(list, at));
   });
   const drawn = Array.from(
     { length: Math.min(...draws.map((draw) => draw.length)) },
-    (_, draw) => row(draws.map((rows) => rows[draw]!)),
+    (_, draw) => row(draws.map((rows) => nth(rows, draw))),
   );
   return [row(base), ...changed, ...drawn];
 }
@@ -698,25 +741,27 @@ function inverted(
     let pivot = column;
     for (let row = column + 1; row < width; row++)
       if (
-        Math.abs(rows[row * span + column]!) >
-        Math.abs(rows[pivot * span + column]!)
+        Math.abs(float64(rows, row * span + column)) >
+        Math.abs(float64(rows, pivot * span + column))
       )
         pivot = row;
     if (pivot !== column)
       for (let index = 0; index < span; index++)
         [rows[column * span + index], rows[pivot * span + index]] = [
-          rows[pivot * span + index]!,
-          rows[column * span + index]!,
+          float64(rows, pivot * span + index),
+          float64(rows, column * span + index),
         ];
-    const head = rows[column * span + column]!;
+    const head = float64(rows, column * span + column);
     logDeterminant += Math.log(Math.abs(head));
     for (let index = 0; index < span; index++)
-      rows[column * span + index]! /= head;
+      rows[column * span + index] = float64(rows, column * span + index) / head;
     for (let row = 0; row < width; row++) {
-      const factor = rows[row * span + column]!;
+      const factor = float64(rows, row * span + column);
       if (row === column || factor === 0) continue;
       for (let index = 0; index < span; index++)
-        rows[row * span + index]! -= factor * rows[column * span + index]!;
+        rows[row * span + index] =
+          float64(rows, row * span + index) -
+          factor * float64(rows, column * span + index);
     }
   }
   const inverse = new Float64Array(width * width);
@@ -734,10 +779,12 @@ function information(x: Model, design: readonly number[]): Float64Array {
   const sums = new Float64Array(width * width);
   for (const index of design)
     for (let a = 0; a < width; a++) {
-      const entry = values[index * width + a]!;
+      const entry = float64(values, index * width + a);
       if (entry !== 0)
         for (let b = 0; b < width; b++)
-          sums[a * width + b]! += entry * values[index * width + b]!;
+          sums[a * width + b] =
+            float64(sums, a * width + b) +
+            entry * float64(values, index * width + b);
     }
   return sums;
 }
@@ -749,22 +796,25 @@ function start(x: Model, n: number, random: Random): number[] {
   const residual = Float64Array.from(x.values);
   const unit = new Float64Array(width);
   const design: number[] = [];
-  let next = random.integers(0, count, 1)[0]!;
+  let next = nth(random.integers(0, count, 1), 0);
   while (design.length < width) {
     design.push(next);
     let norm = 0;
-    for (let a = 0; a < width; a++) norm += residual[next * width + a]! ** 2;
     for (let a = 0; a < width; a++)
-      unit[a] = residual[next * width + a]! / Math.sqrt(norm);
+      norm += float64(residual, next * width + a) ** 2;
+    for (let a = 0; a < width; a++)
+      unit[a] = float64(residual, next * width + a) / Math.sqrt(norm);
     let longest = -1;
     for (let row = 0; row < count; row++) {
       let along = 0;
       for (let a = 0; a < width; a++)
-        along += unit[a]! * residual[row * width + a]!;
+        along += float64(unit, a) * float64(residual, row * width + a);
       let length = 0;
       for (let a = 0; a < width; a++) {
-        residual[row * width + a]! -= along * unit[a]!;
-        length += residual[row * width + a]! ** 2;
+        const left =
+          float64(residual, row * width + a) - along * float64(unit, a);
+        residual[row * width + a] = left;
+        length += left ** 2;
       }
       if (length > longest) [next, longest] = [row, length];
     }
@@ -790,18 +840,23 @@ function exchange(
       for (let a = 0; a < width; a++) {
         let sum = 0;
         for (let b = 0; b < width; b++)
-          sum += inverse[a * width + b]! * values[row * width + b]!;
+          sum +=
+            float64(inverse, a * width + b) * float64(values, row * width + b);
         toward[row * width + a] = sum;
-        spread[row]! += sum * values[row * width + a]!;
+        spread[row] =
+          float64(spread, row) + sum * float64(values, row * width + a);
       }
     let [out, into, gain] = [-1, -1, 1 + GAIN];
     for (const [place, index] of design.entries()) {
-      const own = spread[index]!;
+      const own = float64(spread, index);
       for (let candidate = 0; candidate < count; candidate++) {
         let cross = 0;
         for (let a = 0; a < width; a++)
-          cross += toward[index * width + a]! * values[candidate * width + a]!;
-        const factor = (1 + spread[candidate]!) * (1 - own) + cross * cross;
+          cross +=
+            float64(toward, index * width + a) *
+            float64(values, candidate * width + a);
+        const factor =
+          (1 + float64(spread, candidate)) * (1 - own) + cross * cross;
         if (factor > gain) [out, into, gain] = [place, candidate, factor];
       }
     }
@@ -828,14 +883,12 @@ function optimal(
     count: rows.length,
     width,
   };
-  let kept:
-    { readonly design: number[]; readonly logDeterminant: number } | undefined;
-  for (let attempt = 0; attempt < STARTS; attempt++) {
+  let kept = exchange(x, start(x, n, random));
+  for (let attempt = 1; attempt < STARTS; attempt++) {
     const next = exchange(x, start(x, n, random));
-    if (kept === undefined || next.logDeterminant > kept.logDeterminant)
-      kept = next;
+    if (next.logDeterminant > kept.logDeterminant) kept = next;
   }
-  return kept!.design.map((index) => rows[index]!);
+  return kept.design.map((index) => nth(rows, index));
 }
 
 // The levels a free slot screens: a factor's levels, or a range's low and high.
@@ -863,17 +916,17 @@ function screenBranch<F extends Factors>(
       values[slot.name] =
         slot.kind === 'fixed'
           ? slot.value
-          : free[column]!.values[row[column++]!]!;
+          : nth(nth(free, column).values, nth(row, column++));
     return values;
   };
   // Columns in decreasing level count (Lekivetz 2006, p. 52); a stable sort keeps declaration order.
   const order = free
     .map((_, index) => index)
-    .sort((a, b) => free[b]!.values.length - free[a]!.values.length);
+    .sort((a, b) => nth(free, b).values.length - nth(free, a).values.length);
   const position = new Map(
-    order.map((index, column) => [free[index]!.name, column]),
+    order.map((index, column) => [nth(free, index).name, column]),
   );
-  const counts = order.map((index) => free[index]!.values.length);
+  const counts = order.map((index) => nth(free, index).values.length);
   const declared = new Map<string, Factor>();
   chosen(space.factors, fixed, declared);
   const bans: ColumnBan[] = [];
@@ -889,7 +942,7 @@ function screenBranch<F extends Factors>(
       else if (column === undefined)
         applies = clauseHolds(factor, clause, fixed.get(name));
       else {
-        const holds = free[order[column]!]!.values.map((value) =>
+        const holds = nth(free, nth(order, column)).values.map((value) =>
           clauseHolds(factor, clause, value),
         );
         applies = holds.includes(true);
@@ -913,7 +966,7 @@ function screenBranch<F extends Factors>(
   if (tied !== undefined)
     throw new SearchSpaceError(
       `Too many factors are tied together by bans to check that their main effects can be estimated: the bans ${banList(tied.bans)} join ${named(
-        tied.columns.map((column) => order[column]!),
+        tied.columns.map((column) => nth(order, column)),
         free.map((slot) => slot.name),
       )}, and ${WALK.toLocaleString('en-US')} levels placed in a walk of their grid reached ${tied.rank} of their ${tied.parameters} parameters.`,
     );
@@ -932,7 +985,8 @@ function screenBranch<F extends Factors>(
     runs ?? runSize(counts),
   ).flatMap((row) => {
     const levels: number[] = [];
-    for (const [column, index] of order.entries()) levels[index] = row[column]!;
+    for (const [column, index] of order.entries())
+      levels[index] = nth(row, column);
     const values = configuration(levels);
     return space.contains(values) ? [space.configuration(values)] : [];
   });
@@ -952,13 +1006,13 @@ function rows(
   const columns = best(n, counts, bans, random);
   if (columns !== undefined)
     return Array.from({ length: n }, (_, row) =>
-      columns.map((column) => column[row]!),
+      columns.map((column) => int32(column, row)),
     );
   const declaration = order.map((_, index) => order.indexOf(index));
   return optimal(n, counts, candidates(counts, parts, random), random).sort(
     (a, b) => {
       const column = declaration.find((other) => a[other] !== b[other]);
-      return column === undefined ? 0 : a[column]! - b[column]!;
+      return column === undefined ? 0 : nth(a, column) - nth(b, column);
     },
   );
 }
@@ -984,7 +1038,7 @@ export function screening<const F extends Factors>(
       throw new RangeError(
         `runs sets the run size of a flat space; this space has ${split.length} branches, each with its own run size.`,
       );
-    const counts = split[0]!.flatMap((slot) =>
+    const counts = nth(split, 0).flatMap((slot) =>
       slot.kind === 'fixed' ? [] : [screened(slot).length],
     );
     const step = balancedStep(counts);

@@ -8,6 +8,7 @@ import type {
 } from 'sh-syntax/sync';
 import { BinAritOperator, RedirOperator, UnAritOperator } from 'sh-syntax/sync';
 
+import { nth } from './nth.ts';
 import type { OptionState, ShellOptions } from './options.ts';
 import type { Script, ScriptSource, Word } from './reached.ts';
 import type { Variables } from './variables.ts';
@@ -49,8 +50,8 @@ type Tildes = 'none' | 'colons' | 'equals' | 'unknown';
 // follow: there such a word is unknown.
 // A subscript the walk does not read (an expansion in it, an `=` in it) is unknown.
 // Checked against each shell (see shell-line.test.ts).
-const ASSIGNMENT_SHAPE = /^[A-Za-z_]\w*(?:\[[^\]=]*\])?\+?=/;
-const SUBSCRIPTED = /^[A-Za-z_]\w*\[/;
+const ASSIGNMENT_SHAPE = /^[a-z_]\w*(?:\[[^\]=]*\])?\+?=/i;
+const SUBSCRIPTED = /^[a-z_]\w*\[/i;
 
 function tildes(
   word: { readonly parts: readonly WordPart[] },
@@ -197,44 +198,47 @@ const ANSI_C: Record<string, string> = {
 const ANSI_C_ESCAPE =
   /\\(?:([0-7]{1,3})|x([\dA-Fa-f]{1,2})|u([\dA-Fa-f]{1,4})|U([\dA-Fa-f]{1,8})|c(.)|(.))/gs;
 export const unescapeAnsiC = (text: string): string =>
-  text
-    .replaceAll(
-      ANSI_C_ESCAPE,
-      (
-        escape: string,
-        octal?: string,
-        hex?: string,
-        u4?: string,
-        u8?: string,
-        control?: string,
-        other?: string,
-      ) => {
-        if (octal !== undefined)
-          return String.fromCharCode(Number.parseInt(octal, 8) & 0xff);
-        if (hex !== undefined)
-          return String.fromCharCode(Number.parseInt(hex, 16));
-        const point = u4 ?? u8;
-        if (point !== undefined) {
-          const code = Number.parseInt(point, 16);
-          return code <= 0x10_ff_ff ? String.fromCodePoint(code) : escape;
-        }
-        // \cX is the control character of X: \c[ is ESC, \c? is DEL.
-        if (control !== undefined)
-          return control === '?'
-            ? '\x7f'
-            : String.fromCharCode(control.charCodeAt(0) & 0x1f);
-        return ANSI_C[other ?? ''] ?? escape;
-      },
-    )
-    // An argument is a C string: bash cuts it at a decoded NUL, `$'a\0b'` is `a`.
-    .split('\0')[0]!;
+  // An argument is a C string: bash cuts it at a decoded NUL, `$'a\0b'` is `a`.
+  nth(
+    text
+      .replaceAll(
+        ANSI_C_ESCAPE,
+        (
+          escape: string,
+          octal?: string,
+          hex?: string,
+          u4?: string,
+          u8?: string,
+          control?: string,
+          other?: string,
+        ) => {
+          if (octal !== undefined)
+            return String.fromCharCode(Number.parseInt(octal, 8) & 0xff);
+          if (hex !== undefined)
+            return String.fromCharCode(Number.parseInt(hex, 16));
+          const point = u4 ?? u8;
+          if (point !== undefined) {
+            const code = Number.parseInt(point, 16);
+            return code <= 0x10_ff_ff ? String.fromCodePoint(code) : escape;
+          }
+          // \cX is the control character of X: \c[ is ESC, \c? is DEL.
+          if (control !== undefined)
+            return control === '?'
+              ? '\x7f'
+              : String.fromCharCode(control.charCodeAt(0) & 0x1f);
+          return ANSI_C[other ?? ''] ?? escape;
+        },
+      )
+      .split('\0'),
+    0,
+  );
 
 // The parameter a plain expansion names: `$NAME`, `${NAME}`, `$1`, `${10}`, `$#`, `$@`,
 // `$*`, with zsh's `=` and `~` flags (`${=NAME}`, `${~NAME}`) and no other operator.
 // Null for any other expansion.
 function parameterName(source: Buffer, part: WordPart): string | null {
   const name =
-    /^\$(?:([A-Za-z_]\w*|[1-9#@*])|\{[=~]*([A-Za-z_]\w*|\d+|[#@*])\})$/.exec(
+    /^\$(?:([a-z_]\w*|[1-9#@*])|\{[=~]*([a-z_]\w*|\d+|[#@*])\})$/i.exec(
       nodeText(source, part),
     );
   return name?.[1] ?? name?.[2] ?? null;
@@ -258,7 +262,7 @@ function positionalValue(key: string, known: Known): string | null {
   const { positional } = known;
   if (positional === null) return null;
   if (key === '#') return String(positional.length);
-  if (key === '@') return positional.length === 1 ? positional[0]! : null;
+  if (key === '@') return positional.length === 1 ? nth(positional, 0) : null;
   if (key === '*') {
     const between = joiner(known);
     return between === null || positional.includes(null)
@@ -267,7 +271,7 @@ function positionalValue(key: string, known: Known): string | null {
   }
   const at = Number(key);
   if (at === 0) return null;
-  return at > positional.length ? '' : positional[at - 1]!;
+  return at > positional.length ? '' : nth(positional, at - 1);
 }
 
 function paramValue(
@@ -277,7 +281,7 @@ function paramValue(
 ): string | null {
   const key = parameterName(source, part);
   if (key === null) return null;
-  if (!/^[A-Za-z_]/.test(key)) return positionalValue(key, known);
+  if (!/^[a-z_]/i.test(key)) return positionalValue(key, known);
   return known.variables.value(key) ?? null;
 }
 
@@ -300,7 +304,7 @@ export function arithmValue(
     const value =
       part.type === 'ParamExp'
         ? paramValue(source, part, known)
-        : part.type === 'Lit' && /^[A-Za-z_]\w*$/.test(part.value)
+        : part.type === 'Lit' && /^[a-z_]\w*$/i.test(part.value)
           ? (known.variables.value(part.value) ?? null)
           : part.type === 'Lit'
             ? part.value
@@ -397,7 +401,7 @@ function partsValue(
 // An unquoted `*`, `?` or `[…]`: a pattern that the files of the machine resolve.
 const PATTERN = /[*?]|\[.*\]/s;
 // A `{a,b}` or `{1..3}` that bash's brace expansion makes into several words.
-const BRACES = /\{[^{}]*(?:,|\.\.)[^{}]*\}/;
+const BRACES = /\{(?:[^{},.]|\.(?!\.))*(?:,|\.\.)[^{}]*\}/;
 
 // The IFS bash and sh start with, whatever the environment holds.
 export const DEFAULT_IFS = ' \t\n';
@@ -410,8 +414,7 @@ function splitOnIfs(
   value: string,
   ifs: string,
 ): { readonly piece: string; readonly hard: boolean }[] {
-  const escaped = (chars: string[]) =>
-    chars.map((ch) => String.raw`\u{${ch.codePointAt(0)!.toString(16)}}`);
+  const escaped = (chars: string[]) => chars.map((ch) => RegExp.escape(ch));
   const chars = [...new Set(ifs)];
   const white = escaped(chars.filter((ch) => IFS_WHITESPACE.has(ch))).join('');
   const hard = escaped(chars.filter((ch) => !IFS_WHITESPACE.has(ch))).join('');
@@ -683,10 +686,9 @@ const unescapeHeredoc = (text: string) =>
 
 // A heredoc whose delimiter is quoted in any way (`'EOF'`, `"EOF"`, `\EOF`) is literal.
 const literalHeredoc = (delimiter: SyntaxWord | null) =>
-  delimiter !== null &&
-  delimiter.parts.some(
+  delimiter?.parts.some(
     (part) => part.type !== 'Lit' || part.value.includes('\\'),
-  );
+  ) ?? false;
 
 // What a redirection of a statement's stdin feeds it: nothing, a text that this shell fills
 // in (a heredoc, whose expansions it fills unless its delimiter is quoted, or a

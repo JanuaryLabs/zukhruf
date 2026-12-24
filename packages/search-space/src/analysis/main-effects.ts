@@ -1,6 +1,7 @@
 import { LeastSquares, RankDeficientError } from '@zukhruf/statistics';
 
 import { type Slot, branches } from '../designs/branches.ts';
+import { nth } from '../nth.ts';
 import {
   type Configuration,
   type Factors,
@@ -143,7 +144,8 @@ function fitBranch(
   const x = runs.map(({ values: row }) => [
     1,
     ...coded.flatMap(({ name, values }) => {
-      const at = values.indexOf(row.get(name)!);
+      const held = row.get(name);
+      const at = values.findIndex((value) => value === held);
       const reference = values.length - 1;
       return values
         .slice(0, reference)
@@ -170,17 +172,23 @@ function fitBranch(
     const levels = values.slice(0, reference).map((value, at) => ({
       value,
       effect: estimate(
-        fit.coefficients[first + at]!,
-        fit.standardErrors[first + at]!,
+        nth(fit.coefficients, first + at),
+        nth(fit.standardErrors, first + at),
       ),
     }));
     // The reference level's effect is −Σ of the others; its variance is 1ᵀCᵢ1, the sum of the factor's
     // block of the covariance.
-    const sum = columns.reduce((total, at) => total + fit.coefficients[at]!, 0);
+    const sum = columns.reduce(
+      (total, at) => total + nth(fit.coefficients, at),
+      0,
+    );
     const variance = columns.reduce(
       (total, row) =>
         total +
-        columns.reduce((inner, at) => inner + fit.covariance[row]![at]!, 0),
+        columns.reduce(
+          (inner, at) => inner + nth(nth(fit.covariance, row), at),
+          0,
+        ),
       0,
     );
     return {
@@ -188,7 +196,7 @@ function fitBranch(
       levels: [
         ...levels,
         {
-          value: values[reference]!,
+          value: nth(values, reference),
           effect: estimate(-sum, Math.sqrt(variance)),
         },
       ],
@@ -196,7 +204,7 @@ function fitBranch(
   });
   return {
     branch,
-    mean: estimate(fit.coefficients[0]!, fit.standardErrors[0]!),
+    mean: estimate(nth(fit.coefficients, 0), nth(fit.standardErrors, 0)),
     factors,
     residualDf: fit.residualDf,
   };
@@ -214,7 +222,7 @@ function fitModel(
     if (error instanceof RankDeficientError) {
       const aliased = [
         ...new Set(
-          error.dependentColumns.map((column) => factorOf[column - 1]!),
+          error.dependentColumns.map((column) => nth(factorOf, column - 1)),
         ),
       ];
       throw new SearchSpaceError(
@@ -224,7 +232,7 @@ function fitModel(
     }
     // LeastSquares refuses fewer rows than columns, and as many rows as columns, which leave the fit no
     // residual degrees of freedom to estimate the standard errors.
-    const parameters = x[0]!.length;
+    const parameters = nth(x, 0).length;
     if (error instanceof RangeError && x.length <= parameters)
       throw new RangeError(
         x.length === parameters

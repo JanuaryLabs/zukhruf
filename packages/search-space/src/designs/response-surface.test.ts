@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 
 import { test } from '@zukhruf/parameterized-test';
 
+import { nth } from '../nth.ts';
 import { type Factors, SearchSpace, SearchSpaceError } from '../space.ts';
 import { responseSurface } from './response-surface.ts';
 
@@ -113,7 +114,7 @@ void test('the middle of a log range is the geometric mean of its bounds', () =>
   );
   assert.equal(rates.length, 3);
   assert.deepEqual([rates[0], rates[1]], [1e-4, 1e-2]);
-  assert.ok(Math.abs(rates[2]! - 1e-3) < 1e-15);
+  assert.ok(Math.abs(nth(rates, 2) - 1e-3) < 1e-15);
 });
 
 void test('the middle of an int range is an integer the space holds', () => {
@@ -124,7 +125,7 @@ void test('the middle of an int range is an integer the space holds', () => {
 
   const configurations = responseSurface(space, { design: 'face-centered' });
 
-  const centre = configurations.at(-1)!.values;
+  const centre = nth(configurations, configurations.length - 1).values;
   assert.equal(centre.concurrency, 3);
   assert.equal(centre.batch, 8);
   for (const configuration of configurations)

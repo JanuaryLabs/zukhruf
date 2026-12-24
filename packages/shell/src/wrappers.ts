@@ -29,6 +29,7 @@ import {
   XARGS as XARGS_GRAMMAR,
 } from './grammars.generated.ts';
 import { type NpmParser, UNKNOWN, npmExec } from './npm-exec.ts';
+import { nth } from './nth.ts';
 
 // A word of a simple command as the wrapper table reads it: its value (null when the walk
 // does not know it), and `written`, the value when known, else the word as written.
@@ -36,7 +37,8 @@ export interface Lexeme extends Token {
   readonly node: SyntaxWord;
 }
 
-export const baseName = (path: string): string => path.split('/').at(-1)!;
+export const baseName = (path: string): string =>
+  path.slice(path.lastIndexOf('/') + 1);
 
 // What an option of a wrapper does besides its grammar: its value is the folder the
 // command starts in (env -C, sudo -D, pnpm -C), a string env splits into words that it
@@ -1103,7 +1105,7 @@ export function npmRunner(
     if (value !== null) texts.push(value);
     else if (!text.startsWith('-')) texts.push(`${UNKNOWN}${text}`);
     // An option whose name the walk knows and whose value it does not: --call="$s".
-    else if (/^--?[\w.:@/-]+=/.test(text)) {
+    else if (/^-[\w.:@/-]+=/.test(text)) {
       const at = text.indexOf('=') + 1;
       texts.push(`${text.slice(0, at)}${UNKNOWN}${text.slice(at)}`);
     } else return { kind: 'unknown-option', option: text };
@@ -1130,7 +1132,7 @@ export function npmRunner(
     words: [
       ...words.slice(0, from),
       ...own,
-      ...exec.words.map((i) => given[i]!),
+      ...exec.words.map((i) => nth(given, i)),
     ],
     // npm exports a key its command line gives as npm_config_* (@npmcli/config
     // set-envs.js).
@@ -1161,14 +1163,14 @@ type Meant =
 // The word before `at` is the `--` that ended the options, as getopt's callers test it
 // (ssh's opt_terminated, sudo's got_end_of_args).
 const ended = (words: readonly Token[], at: number): boolean =>
-  at > 0 && unquote(words[at - 1]!.written) === '--';
+  at > 0 && unquote(nth(words, at - 1).written) === '--';
 
 // What one -E or --preserve-env option keeps: the names it lists, a value the walk could
 // not split off (it has an `=`) is names it does not know, and a bare one keeps all.
 function preservedBy(option: Option, words: readonly Token[]): Preserved {
   if (option.value !== null)
     return { kind: 'names', names: option.value.split(',') };
-  if (unquote(words[option.at]!.written).includes('='))
+  if (unquote(nth(words, option.at).written).includes('='))
     return { kind: 'unknown' };
   return { kind: 'all' };
 }
@@ -1182,7 +1184,7 @@ function meant(
   if (wrapper.kind === 'command' && wrapper.legacy !== undefined)
     while (
       at < words.length &&
-      wrapper.legacy.test(unquote(words[at]!.written))
+      wrapper.legacy.test(unquote(nth(words, at).written))
     )
       at += 1;
   const options: Option[] = [];
@@ -1201,7 +1203,7 @@ function meant(
       among === null ||
       at >= words.length ||
       ended(words, at) ||
-      !among.test(unquote(words[at]!.written))
+      !among.test(unquote(nth(words, at).written))
     )
       break;
     assigned.push({ kind: 'set', at });
@@ -1391,7 +1393,7 @@ export function unwrapSubcommand(
 // A duration as timeout reads it: a number strtod takes (a decimal or hex float with its
 // exponent, inf or infinity), then one of the units s, m, h and d; or a variable's value.
 const DURATION =
-  /^(?:\s*\+?(?:(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?|0x(?:[\da-f]+\.?[\da-f]*|\.[\da-f]+)(?:p[+-]?\d+)?|inf(?:inity)?)[smhd]?|\$\{?[A-Z_]\w*\}?)$/i;
+  /^(?:\s*\+?(?:(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?|0x(?:[\da-f]+(?:\.[\da-f]*)?|\.[\da-f]+)(?:p[+-]?\d+)?|inf(?:inity)?)[smhd]?|\$\{?[A-Z_]\w*\}?)$/i;
 
 // A word that looks like an option, before a `--`, from `at` on: where the owners' getopts
 // disagree on reading options after an operand, the line can be read both ways.
@@ -1400,7 +1402,7 @@ const optionAfterOperand = (
   at: number,
 ): string | null => {
   for (let i = at; i < words.length; i += 1) {
-    const word = unquote(words[i]!.written);
+    const word = unquote(nth(words, i).written);
     if (word === '--') return null;
     if (/^-./.test(word)) return word;
   }
@@ -1439,7 +1441,7 @@ function commandOptions(
       break;
     case 'root':
       if (j >= words.length) return null;
-      if (!options.stay) folders.push(words[j]!.value);
+      if (!options.stay) folders.push(nth(words, j).value);
       j += 1;
       break;
     case 'lock-file':
@@ -1638,11 +1640,10 @@ const aliased = (
   options: readonly { name: string; arg: 'optional' | 'required' }[],
   aliases: Readonly<Record<string, string>>,
 ) =>
-  options.map((option) =>
-    aliases[option.name] === undefined
-      ? option
-      : { ...option, alias: aliases[option.name]! },
-  );
+  options.map((option) => {
+    const alias = aliases[option.name];
+    return alias === undefined ? option : { ...option, alias };
+  });
 
 // docker's own options before the subcommand (`docker --help`, Docker 28): --help and
 // --version print and exit.

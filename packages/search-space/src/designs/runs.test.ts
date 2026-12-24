@@ -92,9 +92,9 @@ void test('each replicate is a permutation of the design, shuffled on its own', 
     replicates: 4,
   });
 
-  const orders = Object.values(
-    Object.groupBy(list, (run) => run.replicate),
-  ).map((replicate) => replicate!.map((run) => run.standardOrder));
+  const orders = [...Map.groupBy(list, (run) => run.replicate).values()].map(
+    (replicate) => replicate.map((run) => run.standardOrder),
+  );
   assert.equal(orders.length, 4);
   for (const order of orders)
     assert.deepEqual(

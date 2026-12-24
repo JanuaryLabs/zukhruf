@@ -204,9 +204,9 @@ export type Values<F extends Factors> = Flatten<BoxedIntersection<F> extends rea
 
 // Warnings were encountered during analysis:
 //
-// src/space.ts:70:3 - (ae-forgotten-export) The symbol "Factor" needs to be exported by the entry point index.d.ts
-// src/space.ts:153:3 - (ae-forgotten-export) The symbol "Declared" needs to be exported by the entry point index.d.ts
-// src/space.ts:153:3 - (ae-forgotten-export) The symbol "ClauseFor" needs to be exported by the entry point index.d.ts
+// src/space.ts:72:3 - (ae-forgotten-export) The symbol "Factor" needs to be exported by the entry point index.d.ts
+// src/space.ts:155:3 - (ae-forgotten-export) The symbol "Declared" needs to be exported by the entry point index.d.ts
+// src/space.ts:155:3 - (ae-forgotten-export) The symbol "ClauseFor" needs to be exported by the entry point index.d.ts
 
 // (No @packageDocumentation comment for this package)
 

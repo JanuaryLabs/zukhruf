@@ -4,6 +4,7 @@ import type { Assign } from 'sh-syntax/sync';
 
 import { MAYBE_UNSET } from './environment.ts';
 import { replaced } from './maintained.ts';
+import { nth } from './nth.ts';
 import {
   type OptionState,
   type ShellOptions,
@@ -176,8 +177,10 @@ export function forgetNumber(scope: Scope, name: string): void {
 export function elementName(
   word: string | null,
 ): { readonly name: string; readonly index: string } | null {
-  const element = /^([A-Za-z_]\w*)\[(.*)\]$/s.exec(word ?? '');
-  return element === null ? null : { name: element[1]!, index: element[2]! };
+  const element = /^([a-z_]\w*)\[(.*)\]$/is.exec(word ?? '');
+  return element === null
+    ? null
+    : { name: nth(element, 1), index: nth(element, 2) };
 }
 
 // How deep `holdsNoWrite` follows a name whose value is another name.
@@ -190,9 +193,9 @@ const NAME_DEPTH = 16;
 // `set -u`).
 export function holdsNoWrite(scope: Scope, text: string, depth = 0): boolean {
   const value = text.trim();
-  if (value === '' || /^(?:0[Xx][\dA-Fa-f]+|\d+(?:#[\w@]+)?)$/.test(value))
+  if (value === '' || /^(?:0x[\da-f]+|\d+(?:#[\w@]+)?)$/i.test(value))
     return true;
-  if (!/^[A-Za-z_]\w*$/.test(value) || depth === NAME_DEPTH) return false;
+  if (!/^[a-z_]\w*$/i.test(value) || depth === NAME_DEPTH) return false;
   if (scope.variables.surelyUnset(value)) return true;
   const named = scope.variables.value(value) ?? null;
   return named !== null && holdsNoWrite(scope, named, depth + 1);

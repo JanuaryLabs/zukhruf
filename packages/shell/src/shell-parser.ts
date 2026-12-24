@@ -16,6 +16,7 @@ import {
   walk,
 } from 'sh-syntax/sync';
 
+import { nth } from './nth.ts';
 import { type ShellLine, parsedLine } from './shell-line.ts';
 import { ShellSyntaxError } from './shell-syntax-error.ts';
 import type { ShellVariant } from './shell-variant.ts';
@@ -58,7 +59,7 @@ function syntaxError(
       variant,
       line: Number(place[1]),
       column: Number(place[2]),
-      reason: place[3]!,
+      reason: nth(place, 3),
     },
     { cause: error },
   );
@@ -66,7 +67,9 @@ function syntaxError(
 
 // A declaration whose body mvdan/sh read as the rest of its and-or list:
 // `f() { :; } && echo yes` is one declaration whose body is `{ :; } && echo yes`.
-function swallows(stmt: Stmt | null): stmt is Stmt & { cmd: FuncDecl } {
+function swallows(
+  stmt: Stmt | null,
+): stmt is Stmt & { cmd: FuncDecl & { body: Stmt } } {
   return (
     stmt?.cmd?.type === 'FuncDecl' && stmt.cmd.body?.cmd?.type === 'BinaryCmd'
   );
@@ -121,7 +124,7 @@ function pipeline(stmt: Stmt): { readonly stmt: Stmt; readonly rest: Link[] } {
     };
   }
   if (!swallows(stmt)) return { stmt, rest: [] };
-  const [first, ...rest] = andOr(stmt.cmd.body!);
+  const [first, ...rest] = andOr(stmt.cmd.body);
   return {
     stmt: { ...declaredFirst(first, stmt.cmd), negated: stmt.negated },
     rest,

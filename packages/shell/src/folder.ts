@@ -76,8 +76,7 @@ export const unknownMove = (shell: FolderShell): FolderChange => ({
 function mayHold(variables: Variables, name: string): boolean {
   const { set } = variables.get(name);
   if (set === undefined) return !variables.surelyUnset(name);
-  if (set.elements !== undefined)
-    return set.elements === null || set.elements.length > 0;
+  if (set.elements !== undefined) return set.elements.length > 0;
   return set.text !== '';
 }
 
@@ -133,7 +132,7 @@ function cdOptions(
         flag = 'P';
       } else if (letter === 'L') {
         physical = false;
-        if (flag === undefined) flag = 'L';
+        flag ??= 'L';
       } else if (letters === null && letter !== 'e') return 'fails';
     }
   }

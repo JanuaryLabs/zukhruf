@@ -6,10 +6,12 @@ import { test } from 'node:test';
 import { SearchSpace, SearchSpaceError, grid } from './index.ts';
 
 type Equal<A, B> =
-  (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2
+  (<T>(given: T) => T extends A ? 1 : 2) extends <T>(
+    given: T,
+  ) => T extends B ? 1 : 2
     ? true
     : false;
-const holds = <T extends true>(): T | undefined => undefined;
+const holds = <T extends true>(proof?: T): T | undefined => proof;
 
 const space = new SearchSpace({
   reranker: [
@@ -34,14 +36,13 @@ const space = new SearchSpace({
 void test('a conditional factor is readable only after narrowing to its level, with literal types', () => {
   const { values } = grid(space).at(0);
 
-  // @ts-expect-error depth does not exist where the reranker is off
-  void values.depth;
-
   if (values.reranker === 'minilm-l6') {
     holds<Equal<typeof values.depth, 40 | 100>>();
   }
   holds<Equal<typeof values.rrfK, 60 | 2>>();
   holds<Equal<typeof values.reranker, 'off' | 'minilm-l6'>>();
+  // @ts-expect-error depth does not exist where the reranker is off
+  assert.equal(values.depth, undefined);
 });
 
 void test('a level without a source does not compile, and is refused when it runs', () => {
@@ -120,8 +121,7 @@ void test('configuration() takes only the values of a configuration, and contain
   const stored: unknown = JSON.parse(
     '{"reranker":"minilm-l6","depth":40,"rrfK":2}',
   );
-  if (space.contains(stored)) {
-    holds<Equal<typeof stored.reranker, 'off' | 'minilm-l6'>>();
-    assert.equal(space.configuration(stored).values.reranker, 'minilm-l6');
-  } else assert.fail('the stored values are a configuration of the space');
+  assert.ok(space.contains(stored));
+  holds<Equal<typeof stored.reranker, 'off' | 'minilm-l6'>>();
+  assert.equal(space.configuration(stored).values.reranker, 'minilm-l6');
 });
