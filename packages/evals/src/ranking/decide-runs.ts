@@ -23,9 +23,10 @@ import type { RunScores } from './run-scores.ts';
  * scores, a measure of the rule that no score of `measures` names, a run that
  * lacks a measure of the rule, and runs over other queries for a measure are
  * each a TypeError that names them; a baseline and a change that name one
- * run, a measure named twice in the rule or in `measures`, a margin that is
- * not a finite number above 0, and a relative margin of a measure whose
- * baseline mean is not above 0 are a RangeError.
+ * run, a measure named twice in the rule or in `measures`, a rule with no
+ * success measure and no guardrail, a margin that is not a finite number above
+ * 0, and a relative margin of a measure whose baseline mean is not above 0 are
+ * a RangeError.
  */
 export function decideRuns(
   declared: DeclaredDecision,
