@@ -2,6 +2,8 @@
 
 Changed on 2026-12-24 (#10164) by the status of [ADR 0007](./0007-the-images-of-a-stack-are-built-once-in-each-process-under-a-tag-of-its-own.md): the engine keeps one image of each built service, the kept image, which has no label of the owner and stays. Each image that a stack runs still has the labels and goes.
 
+Changed on 2026-12-25 (#10012): a refused create can leave a container until the owner ends. `docker compose create` makes the containers at the same time. When the engine refuses one, the CLI ends at once, the start runs `down`, and the engine still finishes a create that it already had. Proven with a proxy that held the create of the ingress for 2.5 s: `down` saw nothing, the container was there later, and it went when the owner ended. It is in the state `created` and never runs. Not seen in 122 refused creates without the proxy, 14 of them on an engine with a quarter of a CPU. `--parallel 1` would prevent it and is rejected: the create of eight services took 313 ms in place of 139 ms (median of 7), and the pulls of a new machine would run one after the other.
+
 Status: Accepted 2026-12-24 (backlog #6585, #9883).
 
 Decision-makers: the zukhruf session of 2026-12-24. The [README of `@zukhruf/docker-reaper`](../../../docker-reaper/README.md) names Docker Compose as a tool that takes its labels.

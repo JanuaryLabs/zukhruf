@@ -215,6 +215,10 @@ One kept image for each built service stays on the engine after the process, as 
 docker image prune --all --filter label=dev.zukhruf.compose-stack.kept=shop
 ```
 
+Give the build folders of two apps different names, or files of different sizes or times. BuildKit names a build folder by its last part only, and takes a file with the size and the time of the last build as unchanged. So `a/app` and `b/app`, each with a file that was written at the same moment with the same size, can get the file of the other. No setting of Docker changes that ([docker/buildx#4269](https://github.com/docker/buildx/issues/4269), #10305). A file that a person edits has a new time.
+
+When the engine refuses to create a container, the start rejects and its containers, network and volumes go at once. On a machine that is very slow, the engine can finish the create of another container after that. That container never runs, and the reaper removes it when the process ends (#10012).
+
 The machine needs the Docker CLI with the Compose v2 plugin ([ADR 0004](./docs/adr/0004-the-package-runs-the-compose-cli-through-command-of-zukhruf-process.md)).
 
 ## Now, later, never
