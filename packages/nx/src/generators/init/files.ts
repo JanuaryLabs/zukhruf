@@ -17,6 +17,7 @@ dist/
 out-tsc/
 coverage/
 test-results.xml
+test-cpu.jsonl
 *.tsbuildinfo
 vite.config.*.timestamp*
 vitest.config.*.timestamp*

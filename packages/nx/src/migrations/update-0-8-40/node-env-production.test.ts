@@ -3,6 +3,7 @@ import { test } from 'node:test';
 
 import { type Tree, readJson, updateJson } from '@nx/devkit';
 
+import { checkAndTestPath } from '../../generators/dokploy/files.ts';
 import dokployGenerator from '../../generators/dokploy/generator.ts';
 import nodeAppGenerator from '../../generators/node-app/generator.ts';
 import prismaGenerator from '../../generators/prisma/generator.ts';
@@ -20,7 +21,7 @@ interface NxJson {
   targetDefaults: Record<string, Target>;
 }
 
-/** A backend, its db package, a web and the dokploy delivery, as the generators write them now. */
+/** A backend, its db package, a web and the dokploy delivery, with the workflows as ADR 0016 wrote them. */
 async function workspace(): Promise<Tree> {
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
@@ -30,6 +31,22 @@ async function workspace(): Promise<Tree> {
     backend: 'apps/backend',
   });
   await dokployGenerator(tree, { api: 'apps/backend', owner: 'acme' });
+  tree.rename(checkAndTestPath, '.github/workflows/ci.yml');
+  for (const path of [
+    '.github/workflows/ci.yml',
+    '.github/workflows/deploy.yml',
+  ]) {
+    tree.write(
+      path,
+      (tree.read(path, 'utf-8') ?? '').replace(
+        '  NODE_ENV: production\n',
+        `  NODE_ENV: production
+  # npm omits devDependencies under NODE_ENV=production.
+  npm_config_include: dev
+`,
+      ),
+    );
+  }
   return tree;
 }
 

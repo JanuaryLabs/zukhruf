@@ -12,8 +12,9 @@ import { pluginName } from '../init/nx-json.ts';
 import { portOf } from '../pair/generator.ts';
 import { workspaceScope } from '../workspace-scope.ts';
 import {
+  appCheckAndTestYml,
   backendTf,
-  ciYml,
+  checkAndTestPath,
   composeYml,
   deployYml,
   dnsTf,
@@ -257,7 +258,7 @@ export default async function dokployGenerator(
     [`${environment}/outputs.tf`, outputsTf(stack)],
     [`${environment}/variables.tf`, variablesTf(stack)],
     [`${environment}/.terraform.lock.hcl`, lockHcl],
-    ['.github/workflows/ci.yml', ciYml(stack)],
+    [checkAndTestPath, appCheckAndTestYml(stack)],
     ['.github/workflows/deploy.yml', deployYml(stack)],
     ['.github/zizmor.yml', zizmorYml],
   ] as const) {

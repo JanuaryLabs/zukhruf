@@ -7,15 +7,14 @@ import {
   writeJson,
 } from '@nx/devkit';
 
+import { checkAndTestPath } from '../dokploy/files.ts';
 import {
   affectedRangeStep,
-  ciYml,
+  libraryCheckAndTestYml,
   releaseConfig,
   releaseYml,
   zizmorYml,
 } from './files.ts';
-
-const ciPath = '.github/workflows/ci.yml';
 
 /**
  * Nx's `extends` is a shallow merge, so a `release` key of nx.json hides the
@@ -46,22 +45,22 @@ function extendReleaseConfig(tree: Tree): void {
 
 /**
  * The CI and the npm release of a library repo: release.yml releases each
- * push to main through zukhruf's actions, ci.yml checks what changed, zizmor
- * audits both, and nx.json extends the shared release policy. Each file is
+ * push to main through zukhruf's actions, check-and-test.yml checks what
+ * changed, zizmor audits both, and nx.json extends the shared release policy. Each file is
  * written once: a second run changes nothing and keeps the repo's edits
  * (ADR 0031).
  */
 export default async function npmReleaseGenerator(tree: Tree): Promise<void> {
   extendReleaseConfig(tree);
 
-  if (tree.exists(ciPath)) {
+  if (tree.exists(checkAndTestPath)) {
     logger.warn(
-      `${ciPath} is there, so npm-release keeps it. A repo that releases each push needs tested-tags: '' on its affected-range step, because a release tag can be on a commit that CI has not checked:\n${affectedRangeStep}`,
+      `${checkAndTestPath} is there, so npm-release keeps it. A repo that releases each push needs tested-tags: '' on its affected-range step, because a release tag can be on a commit that CI has not checked:\n${affectedRangeStep}`,
     );
   }
   for (const [path, content] of [
     ['.github/workflows/release.yml', releaseYml],
-    [ciPath, ciYml],
+    [checkAndTestPath, libraryCheckAndTestYml],
     ['.github/zizmor.yml', zizmorYml],
   ] as const) {
     if (!tree.exists(path)) {

@@ -1,5 +1,7 @@
 # A migration and the dokploy template wire CI to the shared Nx remote cache
 
+Amended on 2026-12-24 (#9902, #9906): the generators write the CI workflow as `.github/workflows/check-and-test.yml`, named `Check and test`, with the job `check-and-test`. For decision 1, `checkAndTestYml` in `src/generators/dokploy/files.ts` renders the wiring for both generators in place of `ciYml`. For decision 5, it renders the three exported values, and the migration still imports them. `add-nx-remote-cache` (0.8.263) still edits `ci.yml`: it runs before `name-ci-workflow-check-and-test` (0.8.735), which renames the file.
+
 Status: Accepted 2026-11-30 (backlog #6678).
 
 Decision-makers: Ezz, who chose "a migration plus the template" over hand edits in each repo (AskUserQuestion, 2026-11-30); the zukhruf session d5422351, which chose the jobs that the migration edits and the cases it leaves alone.

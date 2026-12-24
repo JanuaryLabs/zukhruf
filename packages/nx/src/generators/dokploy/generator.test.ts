@@ -11,6 +11,7 @@ import {
   readJson,
   writeJson,
 } from '@nx/devkit';
+import { parse } from 'yaml';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
@@ -544,11 +545,14 @@ test('a second run keeps each file of infra/ that the repo edited, and deletes n
 
 test('a CI workflow that is there stays', async () => {
   const tree = await workspace();
-  tree.write('.github/workflows/ci.yml', 'name: CI\n');
+  tree.write('.github/workflows/check-and-test.yml', 'name: Check and test\n');
 
   await dokployGenerator(tree, { api: 'apps/backend', owner: 'acme' });
 
-  assert.equal(read(tree, '.github/workflows/ci.yml'), 'name: CI\n');
+  assert.equal(
+    read(tree, '.github/workflows/check-and-test.yml'),
+    'name: Check and test\n',
+  );
 });
 
 test('a deploy workflow that is there stays', async () => {
@@ -590,8 +594,8 @@ test('a new CI workflow checks the infra project with OpenTofu and audits the wo
 
   await dokployGenerator(tree, { api: 'apps/backend', owner: 'acme' });
 
-  const ci = read(tree, '.github/workflows/ci.yml');
-  assert.match(ci, /^name: CI$/m);
+  const ci = read(tree, '.github/workflows/check-and-test.yml');
+  assert.match(ci, /^name: Check and test$/m);
   assert.match(
     ci,
     /id: tofu\n {8}background: true\n {8}uses: opentofu\/setup-opentofu@v2/,
@@ -607,7 +611,7 @@ test('a new CI workflow checks the infra project with OpenTofu and audits the wo
   assert.match(ci, /uses: zizmorcore\/zizmor-action@v0\.8\.1/);
   assert.match(
     ci,
-    /\n {2}ci:\n {4}runs-on: ubuntu-latest\n(?: {4}#.*\n)* {4}environment:\n {6}name: \$\{\{ github\.event_name == 'push' && 'nx-cache' \|\| '' \}\}\n {6}deployment: false\n {4}steps:\n/,
+    /\n {2}check-and-test:\n {4}runs-on: ubuntu-latest\n(?: {4}#.*\n)* {4}environment:\n {6}name: \$\{\{ github\.event_name == 'push' && 'nx-cache' \|\| '' \}\}\n {6}deployment: false\n {4}steps:\n/,
   );
   assert.match(
     ci,
@@ -619,6 +623,16 @@ test('a new CI workflow checks the infra project with OpenTofu and audits the wo
     ci,
     /wait: tofu\n[\s\S]*npx nx affected -t lint typecheck test build\n/,
   );
+});
+
+test('a new deploy workflow starts on the CI workflow that the generator writes', async () => {
+  const tree = await workspace();
+
+  await dokployGenerator(tree, { api: 'apps/backend', owner: 'acme' });
+
+  const ci = parse(read(tree, '.github/workflows/check-and-test.yml'));
+  const deploy = parse(read(tree, '.github/workflows/deploy.yml'));
+  assert.deepEqual(deploy.on.workflow_run.workflows, [ci.name]);
 });
 
 test('an api that is not a node-app stops the generator', async () => {
@@ -821,13 +835,13 @@ test('what dokploy writes lints clean under @zukhruf/eslint', async () => {
   assert.deepEqual(await lintManifests(tree), []);
 });
 
-test('the workflows run under production with the devDependencies installed, and the .env.example of infra sets NODE_ENV=production', async () => {
+test('the workflows run under production and leave the devDependencies to setup-workspace, and the .env.example of infra sets NODE_ENV=production', async () => {
   const tree = await workspace();
 
   await dokployGenerator(tree, { api: 'apps/backend', owner: 'acme' });
 
   for (const path of [
-    '.github/workflows/ci.yml',
+    '.github/workflows/check-and-test.yml',
     '.github/workflows/deploy.yml',
   ]) {
     assert.match(
@@ -835,13 +849,7 @@ test('the workflows run under production with the devDependencies installed, and
       /^env:\n(?: {2}.*\n)*? {2}NODE_ENV: production\n/m,
       path,
     );
-    // npm omits devDependencies under NODE_ENV=production (meddit 2399cf1
-    // failed CI on it); npm_config_include=dev keeps them.
-    assert.match(
-      read(tree, path),
-      /^env:\n(?: {2}.*\n)*? {2}npm_config_include: dev\n/m,
-      path,
-    );
+    assert.doesNotMatch(read(tree, path), /npm_config_include/, path);
   }
   assert.match(
     read(tree, 'infra/.env.example'),

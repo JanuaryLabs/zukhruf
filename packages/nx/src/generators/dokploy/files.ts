@@ -481,9 +481,9 @@ rules:
 `;
 
 /**
- * The shared Nx cache wiring of a CI job that runs Nx tasks (#6678): ciYml
- * writes it, and the add-nx-remote-cache migration writes the same values into
- * the ci.yml of a repo that ran the generator before (ADR 0017 decision 6).
+ * The shared Nx cache wiring of a CI job that runs Nx tasks (#6678):
+ * checkAndTestYml writes it, and the add-nx-remote-cache migration writes the
+ * same values into the ci.yml of a repo that ran the generator before (ADR 0017 decision 6).
  */
 export const nxCacheEnvironment = {
   name: "${{ github.event_name == 'push' && 'nx-cache' || '' }}",
@@ -498,34 +498,39 @@ export const nxCacheInputs = {
   'nx-cache-token': '${{ secrets.NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN }}',
 };
 
-export function ciYml(stack: Stack): string {
-  return `name: CI
+export const checkAndTestPath = '.github/workflows/check-and-test.yml';
+/** The deploy starts on this name, so both templates read it here. */
+export const checkAndTestName = 'Check and test';
 
-on:
-  pull_request:
-    branches: [main]
-  push:
-    branches: [main]
+/** What differs between the check-and-test.yml of a deployed app and that of a library. */
+interface CheckAndTestParts {
+  /** The `on` and `concurrency` keys. */
+  triggers: string;
+  /** The `env` key with its comment. */
+  env: string;
+  /** A tool that installs in the background until the Nx tasks need it. */
+  tool?: { setUp: string; wait: string };
+  /** The comment and the step that find the base of nx affected. */
+  findChanges: string;
+  /** The nx command that gets the targets. */
+  nx: string;
+}
 
-# A new push to a pull request replaces its run; every commit on main keeps
-# its own run, because the deploy ships a commit only after CI passes for it.
-concurrency:
-  group: \${{ github.workflow }}-\${{ case(github.event_name == 'pull_request', github.ref, github.sha) }}
-  cancel-in-progress: \${{ github.event_name == 'pull_request' }}
+export function checkAndTestYml(parts: CheckAndTestParts): string {
+  const { triggers, env, tool, findChanges, nx } = parts;
+  return `name: ${checkAndTestName}
+
+${triggers}
 
 permissions:
   # affected-range reads this workflow's runs to find the last green commit.
   actions: read
   contents: read
 
-# Every setup runs under production, CI too (ADR 0016 of @zukhruf/nx).
-env:
-  NODE_ENV: production
-  # npm omits devDependencies under NODE_ENV=production; CI needs them.
-  npm_config_include: dev
+${env}
 
 jobs:
-  ci:
+  check-and-test:
     runs-on: ubuntu-latest
 ${nxCacheEnvironmentComment.map((line) => `    # ${line}`).join('\n')}
     environment:
@@ -538,25 +543,14 @@ ${nxCacheEnvironmentComment.map((line) => `    # ${line}`).join('\n')}
           fetch-depth: 0
           persist-credentials: false
 
-      # ${stack.projectName}:typecheck runs tofu fmt and validate.
-      - name: Set up OpenTofu
-        id: tofu
-        background: true
-        uses: opentofu/setup-opentofu@v2
-        with:
-          tofu_version: latest
-          tofu_wrapper: false
-
-      - name: Set up the workspace
+${tool === undefined ? '' : `${tool.setUp}\n\n`}      - name: Set up the workspace
         uses: JanuaryLabs/zukhruf/.github/actions/setup-workspace@main
         with:
 ${Object.entries(nxCacheInputs)
   .map(([input, value]) => `          ${input}: ${value}`)
   .join('\n')}
 
-      # Before the first green run, everything counts as changed.
-      - name: Find what changed
-        uses: JanuaryLabs/zukhruf/.github/actions/affected-range@main
+${findChanges}
 
       # The checks of the whole tree run beside the affected targets.
       - name: Check Nx workspace sync
@@ -574,15 +568,47 @@ ${Object.entries(nxCacheInputs)
           advanced-security: false
           annotations: true
 
-      - name: Wait for OpenTofu
-        wait: tofu
-
-      - name: Lint, type check, test and build what changed
-        run: npx nx affected -t lint typecheck test build
+${tool === undefined ? '' : `${tool.wait}\n\n`}      - name: Lint, type check, test and build what changed
+        run: ${nx} -t lint typecheck test build
 
       - name: Wait for the checks of the whole tree
         wait-all:
 `;
+}
+
+export function appCheckAndTestYml(stack: Stack): string {
+  return checkAndTestYml({
+    triggers: `on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+# A new push to a pull request replaces its run; every commit on main keeps
+# its own run, because the deploy ships a commit only after CI passes for it.
+concurrency:
+  group: \${{ github.workflow }}-\${{ case(github.event_name == 'pull_request', github.ref, github.sha) }}
+  cancel-in-progress: \${{ github.event_name == 'pull_request' }}`,
+    env: `# Every setup runs under production, CI too (ADR 0016 of @zukhruf/nx).
+env:
+  NODE_ENV: production`,
+    tool: {
+      setUp: `      # ${stack.projectName}:typecheck runs tofu fmt and validate.
+      - name: Set up OpenTofu
+        id: tofu
+        background: true
+        uses: opentofu/setup-opentofu@v2
+        with:
+          tofu_version: latest
+          tofu_wrapper: false`,
+      wait: `      - name: Wait for OpenTofu
+        wait: tofu`,
+    },
+    findChanges: `      # Before the first green run, everything counts as changed.
+      - name: Find what changed
+        uses: JanuaryLabs/zukhruf/.github/actions/affected-range@main`,
+    nx: 'npx nx affected',
+  });
 }
 
 export function deployYml(stack: Stack): string {
@@ -626,7 +652,7 @@ name: Deploy
 
 on:
   workflow_run:
-    workflows: [CI]
+    workflows: [${checkAndTestName}]
     types: [completed]
     branches: [main]
 
@@ -647,8 +673,6 @@ cache-mode: read
 env:
   # Every setup runs under production (ADR 0016 of @zukhruf/nx).
   NODE_ENV: production
-  # npm omits devDependencies under NODE_ENV=production; the deploy needs them.
-  npm_config_include: dev
   SHA: \${{ github.event.workflow_run.head_sha }}
 
 jobs:

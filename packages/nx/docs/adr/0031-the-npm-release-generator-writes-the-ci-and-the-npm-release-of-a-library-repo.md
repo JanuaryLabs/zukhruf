@@ -4,6 +4,8 @@ Amended on 2026-12-13 (#7081): decision 2.2's `ci.yml` also takes the full run b
 
 Amended on 2026-12-23 (#9654), after elt 4786c66e, a `feat` that only added a private package, released 15 public packages as 0.24.49: `release.json` also sets `pluginsConfig["@nx/js"].projectsAffectedByDependencyUpdates: "auto"` (decision 9).
 
+Amended on 2026-12-24 (#9902, #9896, #9906): the CI workflow of decisions 2.2, 4 and 5 is `.github/workflows/check-and-test.yml`, named `Check and test`, with the job `check-and-test`. Neither workflow sets `NX_PARALLEL` (decisions 2.1 and 2.2), because `setup-workspace` sets it to 100% for the job. The `dokploy` generator and this one render one template, `checkAndTestYml` in `src/generators/dokploy/files.ts`. It takes only what differs on purpose: the triggers and the concurrency, the `env`, the OpenTofu steps, the `affected-range` step and the nx command.
+
 Status: Accepted 2026-12-06 by the owner (#7081, #7386, #4677), after the paper was shown in full. The owner asked for this ADR before a go, ruled that `perf` is a patch in every repo (#4677), that only elt moves onto the generator now and its switch is the live proof, and that Nx moves to 24.1.1 first (#7384).
 
 ## Context

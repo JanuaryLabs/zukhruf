@@ -244,6 +244,11 @@
       "version": "0.8.730",
       "description": "node-app wrote #!/usr/bin/env tsx as the first line of a backend's src/server.ts, and @nx/node registered @nx/js/tsx in nx.json and tsx in the root package.json, so serve ran tsx watch src/server.ts (#9834). Node runs the TypeScript itself: node-app writes #!/usr/bin/env node now, and @nx/js/node infers serve as node --watch src/server.ts in the project root, with the .env that Nx loads. In each backend that node-app wrote (a project with sdk-it.config.ts), a src/server.ts whose first line is a tsx shebang with no arguments gets #!/usr/bin/env node, or #!/usr/bin/env -S node --import ./src/instrumentation.ts when the project has that module, and nx.json registers @nx/js/node. Once no file runs tsx (a tsx shebang, an import of tsx in source, a tsx command in a package.json, project.json or nx.json), @nx/js/tsx leaves nx.json and tsx the root package.json; otherwise both stay and each use is logged. A tsx shebang with arguments stays and is logged.",
       "implementation": "./dist/migrations/update-0-8-730/serve-backends-on-node.js"
+    },
+    "name-ci-workflow-check-and-test": {
+      "version": "0.8.735",
+      "description": "The CI workflow gets a name that says what it does (#9902). A .github/workflows/ci.yml named CI becomes check-and-test.yml named Check and test; each workflow_run trigger on CI starts on Check and test, because a deploy that keeps the old name never starts again, with no error; and each ci.yml that names the workflow in the workflows and in .github/zizmor.yml follows. JanuaryLabs/zukhruf/.github/actions/setup-workspace@main installs the devDependencies and sets NX_PARALLEL=100% itself (#9896), so npm_config_include: dev and NX_PARALLEL: 100% leave the env of each workflow and job that calls it, with their comments. The root .gitignore lists test-cpu.jsonl after test-results.xml, which run-planned-tests needs (#9906). Job names stay. A ci.yml with another name keeps it, and a repo that already has check-and-test.yml gets no change. GitHub keeps the runs of ci.yml under the old file, so the first run of check-and-test.yml finds no last green run and checks everything.",
+      "implementation": "./dist/migrations/update-0-8-735/name-ci-workflow-check-and-test.js"
     }
   },
   "packageJsonUpdates": {

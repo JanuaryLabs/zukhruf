@@ -5,6 +5,7 @@ import { type Tree, readJsonFile } from '@nx/devkit';
 
 import { test } from '@zukhruf/parameterized-test';
 
+import { checkAndTestPath } from '../../generators/dokploy/files.ts';
 import dokployGenerator from '../../generators/dokploy/generator.ts';
 import nodeAppGenerator from '../../generators/node-app/generator.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
@@ -12,11 +13,12 @@ import addNxRemoteCache from './add-nx-remote-cache.ts';
 
 const ciYml = '.github/workflows/ci.yml';
 
-/** A workspace with the ci.yml that today's dokploy generator writes. */
+/** A workspace whose ci.yml has the text of today's check-and-test.yml of the dokploy generator. */
 async function dokployWorkspace(): Promise<Tree> {
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
   await dokployGenerator(tree, { api: 'apps/backend', owner: 'acme' });
+  tree.rename(checkAndTestPath, ciYml);
   return tree;
 }
 
