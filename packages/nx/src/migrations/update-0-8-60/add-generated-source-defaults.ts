@@ -33,20 +33,26 @@ export default async function addGeneratedSourceDefaultsMigration(
   tree: Tree,
 ): Promise<{ nextSteps: string[] }> {
   if (!ranInit(tree)) return { nextSteps: [] };
-  updateJsonIfChanged<NxJsonConfiguration>(
+  updateJsonIfChanged(
     tree,
     'nx.json',
+    readJson<NxJsonConfiguration>(tree, 'nx.json'),
     addGeneratedSourceDefaults,
   );
   for (const project of getProjects(tree).values()) {
     const path = joinPathFragments(project.root, 'package.json');
     if (!tree.exists(path)) continue;
-    updateJsonIfChanged<ProjectManifest>(tree, path, (manifest) => {
-      const test = manifest.nx?.targets?.['test'];
-      if (test !== undefined && isDeepStrictEqual(test.dependsOn, ['^sdk'])) {
-        delete test.dependsOn;
-      }
-    });
+    updateJsonIfChanged(
+      tree,
+      path,
+      readJson<ProjectManifest>(tree, path),
+      (manifest) => {
+        const test = manifest.nx?.targets?.['test'];
+        if (test !== undefined && isDeepStrictEqual(test.dependsOn, ['^sdk'])) {
+          delete test.dependsOn;
+        }
+      },
+    );
   }
   const nextSteps = shadows(tree);
   await formatFiles(tree);

@@ -1,4 +1,9 @@
-import { type Tree, formatFiles, joinPathFragments } from '@nx/devkit';
+import {
+  type Tree,
+  formatFiles,
+  joinPathFragments,
+  readJson,
+} from '@nx/devkit';
 
 import {
   deploymentEnvironmentEntry,
@@ -199,9 +204,13 @@ function moveBackend(tree: Tree, root: string): string[] {
       `${name}: ${root} stays on its own evlog setup; move it to @zukhruf/evlog by hand, as node-app writes it now`,
     ];
   for (const [file, content] of rewrites) tree.write(file, content);
-  updateJsonIfChanged<{ dependencies?: Record<string, string> }>(
+  updateJsonIfChanged(
     tree,
     path('package.json'),
+    readJson<{ dependencies?: Record<string, string> }>(
+      tree,
+      path('package.json'),
+    ),
     (manifest) => {
       manifest.dependencies = {
         ...manifest.dependencies,

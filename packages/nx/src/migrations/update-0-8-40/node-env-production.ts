@@ -3,6 +3,7 @@ import {
   type Tree,
   formatFiles,
   joinPathFragments,
+  readJson,
 } from '@nx/devkit';
 
 import { envMarker, infraRoot } from '../../generators/dokploy/files.ts';
@@ -46,9 +47,10 @@ export default async function nodeEnvProduction(
     return { nextSteps };
 
   if (tree.exists('nx.json')) {
-    updateJsonIfChanged<NxJsonConfiguration>(
+    updateJsonIfChanged(
       tree,
       'nx.json',
+      readJson<NxJsonConfiguration>(tree, 'nx.json'),
       addProductionNodeEnvDefaults,
     );
   }
@@ -94,17 +96,22 @@ function setTargetEnv(
 ): void {
   const path = joinPathFragments(root, 'package.json');
   if (!tree.exists(path)) return;
-  updateJsonIfChanged<ProjectManifest>(tree, path, (manifest) => {
-    for (const name of targets) {
-      const target = manifest.nx?.targets?.[name];
-      if (target === undefined) continue;
-      const env: Record<string, string> = { ...target.options?.env };
-      if (env['NODE_ENV'] === undefined || env['NODE_ENV'] === replaces) {
-        env['NODE_ENV'] = value;
+  updateJsonIfChanged(
+    tree,
+    path,
+    readJson<ProjectManifest>(tree, path),
+    (manifest) => {
+      for (const name of targets) {
+        const target = manifest.nx?.targets?.[name];
+        if (target === undefined) continue;
+        const env: Record<string, string> = { ...target.options?.env };
+        if (env['NODE_ENV'] === undefined || env['NODE_ENV'] === replaces) {
+          env['NODE_ENV'] = value;
+        }
+        target.options = { ...target.options, env };
       }
-      target.options = { ...target.options, env };
-    }
-  });
+    },
+  );
 }
 
 /**
@@ -115,22 +122,27 @@ function setTargetEnv(
  */
 function addWebExceptions(tree: Tree, root: string): void {
   const path = joinPathFragments(root, 'package.json');
-  updateJsonIfChanged<ProjectManifest>(tree, path, (manifest) => {
-    const targets = { ...manifest.nx?.targets };
-    for (const [name, value] of [
-      ['dev', 'development'],
-      ['serve', 'development'],
-      ['test', 'test'],
-    ] as const) {
-      const target = targets[name] ?? {};
-      if (target.options?.env !== undefined) continue;
-      targets[name] = {
-        ...target,
-        options: { ...target.options, env: { NODE_ENV: value } },
-      };
-    }
-    manifest.nx = { ...manifest.nx, targets };
-  });
+  updateJsonIfChanged(
+    tree,
+    path,
+    readJson<ProjectManifest>(tree, path),
+    (manifest) => {
+      const targets = { ...manifest.nx?.targets };
+      for (const [name, value] of [
+        ['dev', 'development'],
+        ['serve', 'development'],
+        ['test', 'test'],
+      ] as const) {
+        const target = targets[name] ?? {};
+        if (target.options?.env !== undefined) continue;
+        targets[name] = {
+          ...target,
+          options: { ...target.options, env: { NODE_ENV: value } },
+        };
+      }
+      manifest.nx = { ...manifest.nx, targets };
+    },
+  );
 }
 
 /** NODE_ENV=production in the .env.example of `root`, and in its .env where it is. */

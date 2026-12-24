@@ -63,31 +63,38 @@ export default async function moveZukhrufPinsInProjectManifests(
   for (const [, project] of getProjects(tree)) {
     const path = joinPathFragments(project.root, 'package.json');
     if (!tree.exists(path)) continue;
-    updateJsonIfChanged<Manifest>(tree, path, (manifest) => {
-      for (const pins of [manifest.dependencies, manifest.devDependencies]) {
-        if (pins === undefined) continue;
-        for (const [pkg, pin] of Object.entries(pins)) {
-          const style = PIN.exec(pin)?.groups?.['style'];
-          // file:, workspace: and other non-version pins have no style and stay.
-          if (!group.has(pkg) || style === undefined) continue;
-          const moved = `${style}${version}`;
-          if (pin === moved) continue;
-          pins[pkg] = moved;
-          nextSteps.push(`${name}: ${path} ${pkg} ${pin} -> ${moved} (#5688)`);
+    updateJsonIfChanged(
+      tree,
+      path,
+      readJson<Manifest>(tree, path),
+      (manifest) => {
+        for (const pins of [manifest.dependencies, manifest.devDependencies]) {
+          if (pins === undefined) continue;
+          for (const [pkg, pin] of Object.entries(pins)) {
+            const style = PIN.exec(pin)?.groups?.['style'];
+            // file:, workspace: and other non-version pins have no style and stay.
+            if (!group.has(pkg) || style === undefined) continue;
+            const moved = `${style}${version}`;
+            if (pin === moved) continue;
+            pins[pkg] = moved;
+            nextSteps.push(
+              `${name}: ${path} ${pkg} ${pin} -> ${moved} (#5688)`,
+            );
+          }
         }
-      }
-      for (const [pkg, range] of Object.entries(
-        manifest.peerDependencies ?? {},
-      ))
-        if (
-          group.has(pkg) &&
-          validRange(range) !== null &&
-          !satisfies(version, range)
-        )
-          nextSteps.push(
-            `${name}: ${path} peerDependencies ${pkg} ${range} excludes ${version}: widen it by hand (#5688)`,
-          );
-    });
+        for (const [pkg, range] of Object.entries(
+          manifest.peerDependencies ?? {},
+        ))
+          if (
+            group.has(pkg) &&
+            validRange(range) !== null &&
+            !satisfies(version, range)
+          )
+            nextSteps.push(
+              `${name}: ${path} peerDependencies ${pkg} ${range} excludes ${version}: widen it by hand (#5688)`,
+            );
+      },
+    );
   }
   await formatFiles(tree);
   return { nextSteps };

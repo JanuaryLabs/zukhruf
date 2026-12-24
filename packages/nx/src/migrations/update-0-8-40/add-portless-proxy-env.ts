@@ -3,6 +3,7 @@ import {
   type Tree,
   formatFiles,
   getProjects,
+  readJson,
 } from '@nx/devkit';
 
 import { addPortlessProxyEnv } from '../../generators/portless-env.ts';
@@ -21,8 +22,13 @@ export default async function addPortlessProxyEnvMigration(
     .values()
     .some((project) => project.targets?.['portless'] !== undefined);
   if (!portless) return;
-  updateJsonIfChanged<NxJsonConfiguration>(tree, 'nx.json', (nxJson) => {
-    addPortlessProxyEnv(nxJson);
-  });
+  updateJsonIfChanged(
+    tree,
+    'nx.json',
+    readJson<NxJsonConfiguration>(tree, 'nx.json'),
+    (nxJson) => {
+      addPortlessProxyEnv(nxJson);
+    },
+  );
   await formatFiles(tree);
 }

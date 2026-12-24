@@ -5,6 +5,7 @@ import {
   type Tree,
   formatFiles,
   joinPathFragments,
+  readJson,
   visitNotIgnoredFiles,
 } from '@nx/devkit';
 
@@ -105,17 +106,26 @@ export default async function serveBackendsOnNode(
   }
 
   const uses = tsxUses(tree);
-  updateJsonIfChanged<NxJsonConfiguration>(tree, 'nx.json', (nxJson) => {
-    const plugins = registerNodeScripts(nxJson.plugins ?? []);
-    nxJson.plugins =
-      uses.length === 0
-        ? plugins.filter((entry) => pluginName(entry) !== tsxPlugin)
-        : plugins;
-  });
+  updateJsonIfChanged(
+    tree,
+    'nx.json',
+    readJson<NxJsonConfiguration>(tree, 'nx.json'),
+    (nxJson) => {
+      const plugins = registerNodeScripts(nxJson.plugins ?? []);
+      nxJson.plugins =
+        uses.length === 0
+          ? plugins.filter((entry) => pluginName(entry) !== tsxPlugin)
+          : plugins;
+    },
+  );
   if (uses.length === 0) {
-    updateJsonIfChanged<Record<string, Record<string, string> | undefined>>(
+    updateJsonIfChanged(
       tree,
       'package.json',
+      readJson<Record<string, Record<string, string> | undefined>>(
+        tree,
+        'package.json',
+      ),
       (manifest) => {
         for (const section of ['dependencies', 'devDependencies']) {
           const packages = manifest[section];

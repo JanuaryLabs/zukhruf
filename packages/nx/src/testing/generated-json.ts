@@ -1,8 +1,9 @@
 import { type Tree, readJson } from '@nx/devkit';
+import { parse } from 'yaml';
 
 /**
- * The JSON files that the generators write, each with the keys that the tests
- * read. A key that is not optional is one that the file has in each test that
+ * The JSON and YAML files that the generators write, each with the keys that
+ * the tests read. A key that is not optional is one that the file has in each test that
  * reads through it: without it that test ends with a TypeError.
  */
 
@@ -76,6 +77,33 @@ export function readNxJson(tree: Tree): GeneratedNxJson {
 
 export function readTsconfig(tree: Tree, path: string): GeneratedTsconfig {
   return readJson<GeneratedTsconfig>(tree, path);
+}
+
+/** A GitHub Actions workflow. Each trigger of `on` is what a test compares as a whole. */
+export interface GeneratedWorkflow {
+  name: string;
+  on: Record<string, unknown>;
+}
+
+/** Reads a workflow. A file that is no valid YAML, such as one with a key two times, throws. */
+export function readWorkflow(tree: Tree, path: string): GeneratedWorkflow {
+  const workflow: unknown = parse(tree.read(path, 'utf8') ?? '');
+  if (!isWorkflow(workflow))
+    throw new TypeError(`${path} has no \`name\` or no \`on\` with triggers.`);
+  return workflow;
+}
+
+function isWorkflow(value: unknown): value is GeneratedWorkflow {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'name' in value &&
+    typeof value.name === 'string' &&
+    'on' in value &&
+    typeof value.on === 'object' &&
+    value.on !== null &&
+    !Array.isArray(value.on)
+  );
 }
 
 /** Any other JSON file, such as a `project.json` or `.prettierrc`, whose keys a test compares as a whole. */

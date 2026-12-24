@@ -1,4 +1,9 @@
-import { type NxJsonConfiguration, type Tree, formatFiles } from '@nx/devkit';
+import {
+  type NxJsonConfiguration,
+  type Tree,
+  formatFiles,
+  readJson,
+} from '@nx/devkit';
 
 import { addMaxCacheSize } from '../../generators/init/nx-json.ts';
 import { ranInit, updateJsonIfChanged } from '../workspace.ts';
@@ -11,6 +16,11 @@ export default async function addMaxCacheSizeMigration(
   tree: Tree,
 ): Promise<void> {
   if (!ranInit(tree)) return;
-  updateJsonIfChanged<NxJsonConfiguration>(tree, 'nx.json', addMaxCacheSize);
+  updateJsonIfChanged(
+    tree,
+    'nx.json',
+    readJson<NxJsonConfiguration>(tree, 'nx.json'),
+    addMaxCacheSize,
+  );
   await formatFiles(tree);
 }

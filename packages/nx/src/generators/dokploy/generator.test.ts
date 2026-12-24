@@ -11,13 +11,12 @@ import {
   readJson,
   writeJson,
 } from '@nx/devkit';
-import { parse } from 'yaml';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 import { Command } from '@zukhruf/process';
 
-import { readKeys } from '../../testing/generated-json.ts';
+import { readKeys, readWorkflow } from '../../testing/generated-json.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
 import { lintManifests } from '../../testing/lint-manifests.ts';
 import { tofuOnPath } from '../../testing/tofu.ts';
@@ -635,18 +634,14 @@ test('a new deploy workflow starts on the CI workflow that the generator writes'
 
   await dokployGenerator(tree, { api: 'apps/backend', owner: 'acme' });
 
-  // parse() refuses a file that is no valid YAML, such as one with a key two times.
-  const ci: unknown = parse(read(tree, '.github/workflows/check-and-test.yml'));
-  const deploy: unknown = parse(read(tree, '.github/workflows/deploy.yml'));
-  assert.ok(typeof ci === 'object' && ci !== null && 'name' in ci);
+  const ci = readWorkflow(tree, '.github/workflows/check-and-test.yml');
+  const deploy = readWorkflow(tree, '.github/workflows/deploy.yml');
   assert.equal(ci.name, 'Check and test');
-  assert.ok(typeof deploy === 'object' && deploy !== null && 'on' in deploy);
-  assert.ok(typeof deploy.on === 'object' && deploy.on !== null);
-  assert.ok('workflow_run' in deploy.on);
-  assert.ok(typeof deploy.on.workflow_run === 'object');
-  assert.ok(deploy.on.workflow_run !== null);
-  assert.ok('workflows' in deploy.on.workflow_run);
-  assert.deepEqual(deploy.on.workflow_run.workflows, [ci.name]);
+  assert.deepEqual(deploy.on['workflow_run'], {
+    workflows: [ci.name],
+    types: ['completed'],
+    branches: ['main'],
+  });
 });
 
 test('an api that is not a node-app stops the generator', async () => {

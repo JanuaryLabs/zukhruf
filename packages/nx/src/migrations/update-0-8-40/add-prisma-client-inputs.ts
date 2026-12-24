@@ -1,4 +1,9 @@
-import { type NxJsonConfiguration, type Tree, formatFiles } from '@nx/devkit';
+import {
+  type NxJsonConfiguration,
+  type Tree,
+  formatFiles,
+  readJson,
+} from '@nx/devkit';
 
 import { addGeneratedSourceDefaults } from '../../generators/init/nx-json.ts';
 import { hasPlugin, updateJsonIfChanged } from '../workspace.ts';
@@ -13,9 +18,10 @@ import { hasPlugin, updateJsonIfChanged } from '../workspace.ts';
  */
 export default async function addPrismaClientInputs(tree: Tree): Promise<void> {
   if (!hasPlugin(tree, '@zukhruf/nx/prisma')) return;
-  updateJsonIfChanged<NxJsonConfiguration>(
+  updateJsonIfChanged(
     tree,
     'nx.json',
+    readJson<NxJsonConfiguration>(tree, 'nx.json'),
     addGeneratedSourceDefaults,
   );
   await formatFiles(tree);

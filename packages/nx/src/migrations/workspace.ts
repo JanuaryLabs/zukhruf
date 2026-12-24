@@ -46,7 +46,7 @@ export function raiseDeclaredPins(
   pins: Record<string, string>,
 ): string[] {
   const moves: string[] = [];
-  updateJsonIfChanged<Pins>(tree, path, (manifest) => {
+  updateJsonIfChanged(tree, path, readJson<Pins>(tree, path), (manifest) => {
     for (const section of pinSections)
       for (const [name, pin] of Object.entries(pins)) {
         const version = manifest[section]?.[name];
@@ -69,19 +69,19 @@ function pinnedVersion(name: string, pin: string): SemVer {
 }
 
 /**
- * Changes a JSON file of the Tree only when `update` changes its value, so a
- * second run writes nothing, and a file whose keys are in another order keeps
- * its text. `update` changes the value it gets.
+ * Writes a JSON file of the Tree, whose value is `value`, only when `update`
+ * changes that value, so a second run writes nothing, and a file whose keys
+ * are in another order keeps its text. `update` changes a copy of the value.
  */
 export function updateJsonIfChanged<T extends object>(
   tree: Tree,
   path: string,
+  value: T,
   update: (value: T) => void,
 ): void {
-  const before = readJson<T>(tree, path);
-  const after = structuredClone(before);
+  const after = structuredClone(value);
   update(after);
-  if (!isDeepStrictEqual(before, after)) writeJson(tree, path, after);
+  if (!isDeepStrictEqual(value, after)) writeJson(tree, path, after);
 }
 
 /**

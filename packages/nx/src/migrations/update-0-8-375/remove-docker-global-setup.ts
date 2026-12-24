@@ -79,7 +79,7 @@ export default async function removeDockerGlobalSetup(
         named.add(setup);
     if (basename(path) === 'nx.json' || !text.includes(TAG)) continue;
     if (parsed(tree, path, nextSteps) === undefined) continue;
-    updateJsonIfChanged<Tagged>(tree, path, (config) => {
+    updateJsonIfChanged(tree, path, readJson<Tagged>(tree, path), (config) => {
       if (basename(path) === 'project.json') {
         if (config.tags !== undefined) config.tags = withoutTag(config.tags);
       } else if (config.nx?.tags !== undefined)

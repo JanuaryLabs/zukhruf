@@ -53,9 +53,13 @@ export default async function addLocalPostgres(
   const connectionString = localConnectionString(database);
 
   for (const db of packages) {
-    updateJsonIfChanged<ProjectManifest>(
+    updateJsonIfChanged(
       tree,
       joinPathFragments(db.root, 'package.json'),
+      readJson<ProjectManifest>(
+        tree,
+        joinPathFragments(db.root, 'package.json'),
+      ),
       (manifest) => {
         manifest.nx = {
           ...manifest.nx,
@@ -161,11 +165,16 @@ function addUpToServe(tree: Tree, backend: string, nextSteps: string[]): void {
     );
     return;
   }
-  updateJsonIfChanged<ProjectManifest>(tree, path, (manifest) => {
-    const target = manifest.nx?.targets?.['serve'];
-    if (target === undefined) return;
-    target.dependsOn = unique([...(target.dependsOn ?? []), '^up']);
-  });
+  updateJsonIfChanged(
+    tree,
+    path,
+    readJson<ProjectManifest>(tree, path),
+    (manifest) => {
+      const target = manifest.nx?.targets?.['serve'];
+      if (target === undefined) return;
+      target.dependsOn = unique([...(target.dependsOn ?? []), '^up']);
+    },
+  );
 }
 
 /**
