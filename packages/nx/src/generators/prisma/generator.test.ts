@@ -439,24 +439,45 @@ test('a second run with the backend adds nothing twice', async () => {
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
   const options = { directory: 'packages/db', backend: 'apps/backend' };
   await prismaGenerator(tree, options);
-  const files = [
-    'apps/backend/src/env.ts',
-    'apps/backend/src/startup.ts',
-    'apps/backend/src/server.ts',
-    'apps/backend/src/testing/server.ts',
-    'apps/backend/.env.example',
-    'apps/backend/package.json',
-    '.gitignore',
-    'nx.json',
-  ];
-  const first = files.map((path) => tree.read(path, 'utf-8'));
+  const firstRun = changes(tree);
 
   await prismaGenerator(tree, options);
 
-  assert.deepEqual(
-    files.map((path) => tree.read(path, 'utf-8')),
-    first,
+  assert.deepEqual(changes(tree), firstRun);
+});
+
+test('a second run keeps the versions and targets that a person changed and adds what the backend lacks', async () => {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  const options = { directory: 'packages/db', backend: 'apps/backend' };
+  await prismaGenerator(tree, options);
+  updateJson(
+    tree,
+    'apps/backend/package.json',
+    (manifest: GeneratedManifest) => {
+      manifest.dependencies['@prisma/client'] = '99.0.0';
+      Reflect.deleteProperty(manifest.dependencies, 'pg');
+      return manifest;
+    },
   );
+  updateJson(
+    tree,
+    'packages/db/package.json',
+    (manifest: GeneratedManifest) => {
+      manifest.dependencies['@prisma/client'] = '99.0.0';
+      manifest.devDependencies.prisma = '99.0.0';
+      manifest.nx.targets.up = { command: 'node up.ts' };
+      return manifest;
+    },
+  );
+  const backend = readManifest(tree, 'apps/backend/package.json');
+  const db = readManifest(tree, 'packages/db/package.json');
+
+  await prismaGenerator(tree, options);
+
+  backend.dependencies.pg = appPackageVersions.pg;
+  assert.deepEqual(readManifest(tree, 'apps/backend/package.json'), backend);
+  assert.deepEqual(readManifest(tree, 'packages/db/package.json'), db);
 });
 
 test('a .env of the backend with a CONNECTION_STRING keeps its value', async () => {

@@ -1,7 +1,7 @@
 {
   "name": "@zukhruf/errors",
   "version": "0.8.70",
-  "description": "Makes error instanceof SomeError true for an error of any copy of its package (another version, the source and the build, another bundle or realm): an ErrorScope per package brands each class with a Symbol.for key on its prototype.",
+  "description": "Makes error instanceof SomeError true for an error of any copy of its package, by a Symbol.for key that an ErrorScope brands on its class, lets a class say that a person can fix its error, and gives a host the message or the stack text to print (report).",
   "license": "MIT",
   "repository": {
     "type": "git",
