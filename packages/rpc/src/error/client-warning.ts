@@ -1,3 +1,5 @@
+import { readText } from './error-codec.ts';
+
 /**
  * A notification waited for the connection, and the channel refused it when
  * it went out. Nothing waits for a notification, so the refusal goes to the
@@ -8,8 +10,11 @@ export class ClientWarning extends Error {
   readonly detail: string;
 
   constructor(refusal: unknown, { method }: { method: string }) {
+    const text = readText(refusal);
     super(
-      `The channel refused a notification that waited for the connection, and the client drops it: ${Error.isError(refusal) ? refusal.message : String(refusal)}`,
+      text === undefined
+        ? 'The channel refused a notification that waited for the connection with a value that has no readable message, and the client drops it.'
+        : `The channel refused a notification that waited for the connection, and the client drops it: ${text}`,
       { cause: refusal },
     );
     this.name = 'ClientWarning';

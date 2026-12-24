@@ -24,6 +24,7 @@ import { scriptedPeer } from '../testing/scripted-peer.ts';
 import {
   report,
   serving,
+  servingPeers,
   startAsker,
   startThread,
   tag,
@@ -41,6 +42,7 @@ const pipes = (resources: unknown) =>
     : Number.NaN;
 const noParams = (params: readonly unknown[]): params is [] =>
   params.length === 0;
+const noPrototype: unknown = Object.create(null);
 const isAnything = (_answer: unknown): _answer is unknown => true;
 /** The error that a worker's port throws for a value that the structured clone refuses. */
 const isDataCloneError = (error: unknown) =>
@@ -807,4 +809,81 @@ describe('A value that the channel refuses', () => {
       process.off('warning', onWarning);
     }
   });
+
+  void test.each(
+    servingPeers.flatMap((peer) => [
+      {
+        ...peer,
+        refusal: 'an error whose message is a symbol',
+        thrown: Object.assign(new Error('m'), { message: Symbol('s') }),
+        message:
+          'The channel refused a notification that waited for the connection, and the client drops it: Symbol(s)',
+      },
+      {
+        ...peer,
+        refusal: 'an error whose message has a toString that throws',
+        thrown: Object.assign(new Error('m'), {
+          message: {
+            toString() {
+              throw new Error('no text');
+            },
+          },
+        }),
+        message:
+          'The channel refused a notification that waited for the connection with a value that has no readable message, and the client drops it.',
+      },
+      {
+        ...peer,
+        refusal: 'an object with no prototype',
+        thrown: noPrototype,
+        message:
+          'The channel refused a notification that waited for the connection with a value that has no readable message, and the client drops it.',
+      },
+    ]),
+    ({ channel, start, refusal, thrown, message }) =>
+      test(`in a notification that waited for the connection is dropped with a ClientWarning, and the next call is answered, when a getter in it throws ${refusal}, over ${channel}`, async (t) => {
+        // Arrange
+        const warnings: unknown[] = [];
+        const onWarning = (warning: unknown) => {
+          warnings.push(warning);
+        };
+        process.on('warning', onWarning);
+        try {
+          await using peer = await start(
+            `{ record() {}, ping: () => 'pong' }`,
+            `{ record: (p) => p.length === 1, ping: (p) => p.length === 0 }`,
+            t.signal,
+          );
+          await using client = new Client<{
+            record(word: unknown): void;
+            ping(): string;
+          }>(new ConnectionSupervisor(peer.connection), {
+            errors: new ErrorCodec([]),
+            answers: { record: isVoid, ping: isString },
+          });
+
+          // Act
+          client.notify('record', [
+            {
+              get value() {
+                throw thrown;
+              },
+            },
+          ]);
+
+          // Assert
+          assert.equal(
+            await untilAborted(client.call('ping', []), t.signal),
+            'pong',
+          );
+          const warning = warnings.find((w) => w instanceof ClientWarning);
+          assert.ok(warning, `${warnings.length} other warnings`);
+          assert.equal(warning.message, message);
+          assert.equal(warning.detail, 'method: record');
+          assert.equal(warning.cause, thrown);
+        } finally {
+          process.off('warning', onWarning);
+        }
+      }),
+  );
 });

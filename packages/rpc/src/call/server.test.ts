@@ -203,6 +203,74 @@ describe('A server', () => {
   });
 });
 
+describe('A notification whose method throws a value that a template cannot print', () => {
+  void test.each(
+    servingPeers.flatMap((peer) => [
+      {
+        ...peer,
+        thrown: 'an error whose message is a symbol',
+        source: `Object.assign(new Error('m'), { message: Symbol('s') })`,
+        message:
+          "A notification's method failed, and the server goes on: Symbol(s)",
+      },
+      {
+        ...peer,
+        thrown: 'an error whose message has a toString that throws',
+        source: `Object.assign(new Error('m'), { message: { toString() { throw new Error('no text'); } } })`,
+        message:
+          "A notification's method threw a value that has no readable message, and the server goes on.",
+      },
+      {
+        ...peer,
+        thrown: 'an object with no prototype',
+        source: 'Object.create(null)',
+        message:
+          "A notification's method threw a value that has no readable message, and the server goes on.",
+      },
+    ]),
+    ({ channel, start, thrown, source, message }) =>
+      test(`gives the serving process a ServerWarning, and the next calls are answered, when it throws ${thrown}, over ${channel}`, async (t) => {
+        // Arrange: the peer keeps the warnings that its own process gets, and `warnings` answers them.
+        await using peer = await start(
+          `(() => {
+					const warnings = [];
+					process.on('warning', ({ name, message, detail }) => warnings.push({ name, message, detail }));
+					return { fail() { throw ${source}; }, ping: () => 'pong', warnings: () => warnings };
+				})()`,
+          `{ fail: (p) => p.length === 0, ping: (p) => p.length === 0, warnings: (p) => p.length === 0 }`,
+          t.signal,
+        );
+        await using client = new Client<{
+          fail(): void;
+          ping(): string;
+          warnings(): unknown[];
+        }>(new ConnectionSupervisor(peer.connection), {
+          errors: new ErrorCodec([]),
+          answers: { fail: isVoid, ping: isString, warnings: Array.isArray },
+        });
+
+        // Act
+        client.notify('fail', []);
+
+        // Assert: a child process that ends can still answer the first call, so the second one tells that it goes on.
+        assert.equal(
+          await untilAborted(client.call('ping', []), t.signal),
+          'pong',
+        );
+        assert.deepEqual(
+          await untilAborted(client.call('warnings', []), t.signal),
+          [
+            {
+              name: 'ServerWarning',
+              message,
+              detail: 'method: fail',
+            },
+          ],
+        );
+      }),
+  );
+});
+
 describe('A thread that serves', () => {
   test("answers its parent's next call after the last call of a client on the same link", async (t) => {
     // Arrange: the thread serves `ping` and asks `add` through one link; this process does both on its end.
