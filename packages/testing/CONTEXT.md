@@ -155,3 +155,15 @@ _Avoid_: Busy resource, hold
 **Preload**:
 A module that Node.js runs in a child process before the entry point of the child, from the `--import` flag. A preload of this package is a file of the package. Its URL gives it its settings.
 _Avoid_: Loader, shim
+
+**TypeScript consumer**:
+A project in memory that uses built packages as a project that installed them does, and that a test type-checks: `TypeScriptConsumer` of the `typescript` area opens it beside a `node_modules`, without the packages of `notInstalled`, with one strict configuration (ADR 0061).
+_Avoid_: Host (it names the machine of a Docker engine), type test (the test, not the project)
+
+**Diagnostic**:
+One error that TypeScript gives in a file of a TypeScript consumer or in the declarations of a workspace package, as data: file, line, code and message. An error that TypeScript gives only for the declarations that it writes, such as TS2883, is one too.
+_Avoid_: Compile error, tsc output
+
+**Third-party declaration**:
+A declaration file of an installed package that is not a link to a folder of the workspace: its real path, relative to the repository, goes through a `node_modules`. Its errors are no diagnostics.
+_Avoid_: External types

@@ -38,6 +38,7 @@ const drivers: [string, ...string[]] = [
   'mysql2',
   'pg',
   'msw',
+  '@typescript/native',
 ];
 
 void test.each(
@@ -66,6 +67,7 @@ void test.each(
     ['duckdb', '@duckdb/node-api'],
     ['bigquery', '@google-cloud/bigquery'],
     ['msw', 'msw'],
+    ['typescript', '@typescript/native'],
   ] as const,
   ([area, driver]) =>
     test(`the ${area} area needs only its own driver, ${driver}`, async () => {
