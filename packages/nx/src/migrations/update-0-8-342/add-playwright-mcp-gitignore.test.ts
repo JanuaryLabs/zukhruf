@@ -37,6 +37,15 @@ test('a second run writes nothing', async () => {
   assert.equal(first, 'node_modules/\n.playwright-mcp/\n');
 });
 
+test('a .gitignore that has .playwright-mcp without the slash gets no second line', async () => {
+  const tree = await initializedTree();
+  tree.write('.gitignore', 'node_modules/\n.playwright-mcp\n');
+
+  addPlaywrightMcpGitignore(tree);
+
+  assert.equal(read(tree), 'node_modules/\n.playwright-mcp\n');
+});
+
 test('a repo whose nx.json init did not write keeps its .gitignore', () => {
   const tree = generatorTree();
   tree.write('.gitignore', 'node_modules/\n');

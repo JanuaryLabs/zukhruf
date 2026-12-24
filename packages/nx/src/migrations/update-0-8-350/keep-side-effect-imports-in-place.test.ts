@@ -28,6 +28,22 @@ test('a repo that ran init before the option gets the .prettierrc that init writ
   );
 });
 
+test('an override on one line keeps its layout', async () => {
+  const tree = await initializedTree();
+  const options = `  "singleQuote": true,
+  "overrides": [{ "files": "*.css", "options": { "singleQuote": false } }]
+}
+`;
+  tree.write('.prettierrc', `{\n${options}`);
+
+  await keepSideEffectImportsInPlace(tree);
+
+  assert.equal(
+    tree.read('.prettierrc', 'utf8'),
+    `{\n  "importOrderSideEffects": false,\n${options}`,
+  );
+});
+
 test('a value that is there stays', async () => {
   const tree = await initializedTree();
   updateJson(tree, '.prettierrc', (config: object) => ({
