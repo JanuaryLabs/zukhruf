@@ -557,9 +557,8 @@ test(
   async (t) => {
     // Arrange: the waiter reaches the engine through a proxy, which tells when
     // it waits: it opens the events of the lease of the builder, and then
-    // inspects that lease. The proxy intercepts the inspect, because its
-    // disposal waits for the end of each request that it intercepted. The
-    // builder builds only after the waiter settled.
+    // inspects that lease. The proxy intercepts the inspect, because the events
+    // are open only then. The builder builds only after the waiter settled.
     const builder = new DockerTestbed({ environment: process.env });
     const client = await builder.client();
     await client.images.pull('busybox:1.37.0');
