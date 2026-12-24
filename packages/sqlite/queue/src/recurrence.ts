@@ -274,8 +274,9 @@ function toIcs(expression: string): { ics: string; rule: string } {
       continue;
     }
     const property = propertyShape.exec(text)?.[1]?.toUpperCase();
-    const name = property || 'RRULE';
-    const value = property ? text.slice(text.indexOf(':') + 1) : text;
+    const name = property ?? 'RRULE';
+    const value =
+      property === undefined ? text : text.slice(text.indexOf(':') + 1);
     assert(
       name !== 'BEGIN' && name !== 'END',
       'rrule expression should be the DTSTART, RRULE, RDATE and EXDATE lines of a calendar entry, without the BEGIN and END lines around them',
@@ -296,12 +297,12 @@ function toIcs(expression: string): { ics: string; rule: string } {
     if (name === 'RDATE' || name === 'EXDATE') {
       dates.push([name, value]);
     }
-    lines.push(property ? text : `RRULE:${text}`);
+    lines.push(property === undefined ? `RRULE:${text}` : text);
   }
   assert(rule !== null, 'rrule expression has no RRULE to recur on');
   if (dtstart === null) {
     assert(
-      !/(^|;)COUNT=/i.test(rule),
+      !/(?:^|;)COUNT=/i.test(rule),
       'rrule expression uses COUNT, which counts occurrences from DTSTART, so it needs a DTSTART of its own',
     );
     lines.unshift(`DTSTART:${epochDtstart}`);

@@ -13,7 +13,7 @@ import { setImmediate } from 'node:timers/promises';
 
 import { type Clock, TestClock, systemClock } from 'pg-boss';
 
-import { untilAborted } from '@zukhruf/async';
+import { Latch, untilAborted } from '@zukhruf/async';
 import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { it } from '@zukhruf/parameterized-test';
@@ -130,10 +130,10 @@ async function startHost(
         host.lines()[Symbol.asyncIterator]().next(),
         signal,
       );
-      assert.ok(
-        next.done !== true,
-        `The host ended before its report: ${host.stderrTail()}`,
-      );
+      if (next.done === true)
+        throw new Error(
+          `The host ended before its report: ${host.stderrTail()}`,
+        );
       return JSON.parse(next.value);
     },
     /** How the host ended by itself, and what it wrote to stderr. */
@@ -230,7 +230,7 @@ describe('SqliteJobQueueThread', () => {
         ...small,
         ${clock}
       });
-      queue.on('error', (error) => errors.push(error.code ?? error.name));
+      queue.on('error', (error) => { errors.push(error.code ?? error.name); });
       await mkdir(join(dir, 'db'));
       await queue.start();
     `;
@@ -530,7 +530,7 @@ describe('SqliteJobQueueThread', () => {
     [
       {
         claim: 'aborts the signal, with the reason of the engine',
-        reasonOf: (reason: unknown) => ({
+        reasonOf: (reason: unknown): Record<string, unknown> => ({
           message: Reflect.get(Object(reason), 'message'),
         }),
         expected: { message: 'This operation was aborted' },
@@ -538,7 +538,7 @@ describe('SqliteJobQueueThread', () => {
       {
         claim:
           'gives the reason as the DOMException named AbortError that the main thread gives',
-        reasonOf: (reason: unknown) => ({
+        reasonOf: (reason: unknown): Record<string, unknown> => ({
           domException: reason instanceof DOMException,
           name: Reflect.get(Object(reason), 'name'),
         }),
@@ -864,13 +864,13 @@ describe('SqliteJobQueueThread', () => {
               warnings.push(warning);
           };
           const errors: unknown[] = [];
-          const heard = Promise.withResolvers<void>();
+          const heard = new Latch();
           const onError = (error: unknown) => {
             errors.push(error);
-            heard.resolve();
+            heard.open();
           };
           process.on('warning', onWarning);
-          const release = Promise.withResolvers<void>();
+          const release = new Latch();
           await using queue = new SqliteJobQueueThread({
             path: join(dir.path, 'queue.db'),
             schedule: false,
@@ -889,19 +889,19 @@ describe('SqliteJobQueueThread', () => {
             }
             await queue.createQueue('jobs');
             await queue.send('jobs', { n: 1 });
-            const started = Promise.withResolvers<void>();
+            const started = new Latch();
             const worker = await queue.work('jobs', async () => {
-              started.resolve();
-              await release.promise;
+              started.open();
+              await release.wait();
             });
-            await untilAborted(started.promise, t.signal);
+            await untilAborted(started.wait(), t.signal);
             await queue.deleteQueue('jobs');
             const ours = () => ofWorker(warnings, worker);
 
             // Act
             await queue.stop({ graceful: false, close: false });
             if (hears === "an 'error' event") {
-              await untilAborted(heard.promise, t.signal);
+              await untilAborted(heard.wait(), t.signal);
               // A warning of the thread comes in a later message than its
               // error; the answer of a call comes after every message the
               // thread posted before it.
@@ -932,17 +932,19 @@ describe('SqliteJobQueueThread', () => {
               // The stop's error comes first; the worker's poll of the
               // deleted queue may fail after it.
               const [first] = errors;
-              assert.deepEqual(
-                {
-                  message: Reflect.get(Object(first), 'message'),
-                  queue: Reflect.get(Object(first), 'queue'),
-                  worker: Reflect.get(Object(first), 'worker'),
-                },
-                { message: 'Queue jobs does not exist', queue: 'jobs', worker },
-              );
+              const reported: Record<string, unknown> = {
+                message: Reflect.get(Object(first), 'message'),
+                queue: Reflect.get(Object(first), 'queue'),
+                worker: Reflect.get(Object(first), 'worker'),
+              };
+              assert.deepEqual(reported, {
+                message: 'Queue jobs does not exist',
+                queue: 'jobs',
+                worker,
+              });
             }
           } finally {
-            release.resolve();
+            release.open();
             process.off('warning', onWarning);
           }
         }),

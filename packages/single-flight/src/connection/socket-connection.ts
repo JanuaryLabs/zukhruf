@@ -33,14 +33,23 @@ export class SocketConnection<Outgoing>
   constructor(socket: Socket) {
     super();
     this.#socket = socket;
-    this.#write = promisify<string, void>(socket.write).bind(socket);
+    // Bound now: once the peer ends its side, Node replaces `socket.write` with
+    // one that destroys the socket with EPIPE.
+    const write = socket.write.bind(socket);
+    this.#write = promisify(
+      (line: string, done: (error?: Error | null) => void) => {
+        write(line, done);
+      },
+    );
     // The socket's errors (e.g. EPIPE when the peer died, or a reset after the
     // half-close) are left to its 'close'; Node's `Readable.toWeb()` listens
     // for them only by its own internals.
     leaveErrorsToClose(socket);
     void this.#read();
     // Every error of the socket comes before its 'close', and `errored` keeps it.
-    socket.once('close', () => this.emit('close', socket.errored ?? undefined));
+    socket.once('close', () => {
+      this.emit('close', socket.errored ?? undefined);
+    });
   }
 
   /**

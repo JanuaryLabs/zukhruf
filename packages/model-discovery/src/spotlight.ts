@@ -130,7 +130,7 @@ export class Spotlight implements Discoverer {
     const run = await this.#run('df', ['-P', this.#home], signal);
     if (run.exitCode !== 0) throw new ExitError('df', run);
     const line = run.stdout.trimEnd().split('\n').at(-1) ?? '';
-    const volume = /\s\d+%\s+(?<volume>.+)$/.exec(line)?.groups?.['volume'];
+    const volume = /\s\d+%\s+(?<volume>\S.*)$/.exec(line)?.groups?.['volume'];
     if (volume === undefined)
       throw new Error(`df -P printed no mount point: ${JSON.stringify(line)}`);
     return volume;

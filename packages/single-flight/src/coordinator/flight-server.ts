@@ -62,7 +62,9 @@ export class FlightServer {
     const server = await endpoint.listen((socket) => {
       socket.unref();
       connections.add(socket);
-      socket.once('close', () => connections.delete(socket));
+      socket.once('close', () => {
+        connections.delete(socket);
+      });
       // Only a process that speaks this protocol is served, so this coordinator never reads a message it would misread.
       void welcome(socket).then((speaksOurs) => {
         if (!speaksOurs) return;

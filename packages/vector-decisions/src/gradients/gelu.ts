@@ -7,7 +7,7 @@ import { Matrix } from './matrix.ts';
 
 // The CommonJS entry of cephes compiles its WebAssembly synchronously, so
 // GELU requires it at its first pass (as PreparedQuestion does).
-const require = createRequire(import.meta.url);
+const require: (id: 'cephes') => typeof Cephes = createRequire(import.meta.url);
 
 // φ(0), the normal density at 0: 1 / √(2π).
 const DENSITY_AT_ZERO = 1 / Math.sqrt(2 * Math.PI);
@@ -16,7 +16,7 @@ const DENSITY_AT_ZERO = 1 / Math.sqrt(2 * Math.PI);
 // as PyTorch's CPU kernel writes it.
 export class GELU {
   forward(input: Matrix): Differentiable<Matrix, Matrix> {
-    const cephes: typeof Cephes = require('cephes');
+    const cephes = require('cephes');
     const output = new Matrix(
       input.rows,
       input.columns,

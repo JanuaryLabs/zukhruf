@@ -93,6 +93,12 @@ const golden: {
   (_key, value: unknown) => (value === 'NaN' ? Number.NaN : value),
 );
 
+function record(value: unknown): Record<string, unknown> {
+  if (typeof value !== 'object' || value === null)
+    throw new TypeError(`Expected an object, got ${JSON.stringify(value)}`);
+  return { ...value };
+}
+
 // The reader that Venn's service had, with the vectors of `extra` too.
 function venn(
   extra: Readonly<Record<string, readonly number[]>> = {},
@@ -149,7 +155,7 @@ function assertAnswer(
   name: string,
 ): void {
   const expected = answered.answers[name];
-  assert.ok(expected !== undefined, `Venn has no answer to ${name}`);
+  assert.ok(expected, `Venn has no answer to ${name}`);
   assertClose(decision.answers[name], expected, `answers.${name}`, TOLERANCE);
 }
 
@@ -161,10 +167,14 @@ test('load refuses the config.json of a head that reads another reader', async (
     join(VENN_HEAD, 'universal.safetensors'),
     join(copy.path, 'universal.safetensors'),
   );
-  const config: { readonly reader: Readonly<Record<string, unknown>> } =
-    JSON.parse(await readFile(join(VENN_HEAD, 'config.json'), 'utf8'));
-  const manifest: { readonly sha256: Readonly<Record<string, string>> } =
-    JSON.parse(await readFile(join(VENN_HEAD, 'manifest.json'), 'utf8'));
+  const config = record(
+    JSON.parse(await readFile(join(VENN_HEAD, 'config.json'), 'utf8')),
+  );
+  const configured = record(config['reader']);
+  const manifest = record(
+    JSON.parse(await readFile(join(VENN_HEAD, 'manifest.json'), 'utf8')),
+  );
+  const digests = record(manifest['sha256']);
   // Writes config.json with its SHA-256 in manifest.json, as the publisher
   // of a head does.
   const publish = async (text: string) => {
@@ -172,7 +182,7 @@ test('load refuses the config.json of a head that reads another reader', async (
     await writeFile(
       join(copy.path, 'manifest.json'),
       JSON.stringify({
-        sha256: { ...manifest.sha256, 'config.json': hash('sha256', text) },
+        sha256: { ...digests, 'config.json': hash('sha256', text) },
       }),
     );
   };
@@ -192,9 +202,9 @@ test('load refuses the config.json of a head that reads another reader', async (
   await load();
 
   for (const reader of [
-    { ...config.reader, id: 'google/embeddinggemma-300m' },
-    { ...config.reader, revision: 'main' },
-    { ...config.reader, dimensions: 512 },
+    { ...configured, id: 'google/embeddinggemma-300m' },
+    { ...configured, revision: 'main' },
+    { ...configured, dimensions: 512 },
   ]) {
     await publish(JSON.stringify({ ...config, reader }));
     await assert.rejects(load(), {
@@ -634,7 +644,8 @@ void test.each(['kinds', 'thresholds', 'index texts'] as const, (name) =>
 
     const { vector } = await decisions.decide(answered.request);
 
-    assert.ok(vector !== null && answered.vector !== null);
+    assert.ok(vector);
+    assert.ok(answered.vector);
     const values = answered.vector.flat();
     const got = vector.flat();
     assert.equal(got.length, values.length);

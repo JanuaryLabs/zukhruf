@@ -4,7 +4,6 @@ import { test } from '@zukhruf/parameterized-test';
 
 import {
   BitVector,
-  DimensionMismatchError,
   HalfVector,
   Int8Vector,
   Vector,
@@ -25,10 +24,11 @@ void test.each(
       const three = Vector.from([1, 2, 3]);
 
       // Act and Assert
-      assert.throws(
-        () => distance(two, three),
-        new DimensionMismatchError(2, 3),
-      );
+      assert.throws(() => distance(two, three), {
+        name: 'DimensionMismatchError',
+        expected: 2,
+        actual: 3,
+      });
     }),
 );
 
@@ -38,10 +38,11 @@ test('hammingDistance refuses two bit vectors of other dimensions', () => {
   const sixteen = BitVector.from(Array.from({ length: 16 }, () => true));
 
   // Act and Assert
-  assert.throws(
-    () => hammingDistance(eight, sixteen),
-    new DimensionMismatchError(8, 16),
-  );
+  assert.throws(() => hammingDistance(eight, sixteen), {
+    name: 'DimensionMismatchError',
+    expected: 8,
+    actual: 16,
+  });
 });
 
 test('cosineDistance is 0 for one direction, 1 for orthogonal, 2 for opposite', () => {

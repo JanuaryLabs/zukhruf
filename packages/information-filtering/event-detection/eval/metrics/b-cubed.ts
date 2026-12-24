@@ -1,3 +1,4 @@
+import { at } from '../present.ts';
 import type { Contingency } from './contingency.ts';
 import { type Score, ratio, score } from './f-measure.ts';
 
@@ -11,8 +12,8 @@ export function bCubed(table: Contingency): Score {
   let precision = 0;
   let recall = 0;
   for (const { key, response, count } of table.cells) {
-    precision += count ** 2 / table.responseSizes[response]!;
-    recall += count ** 2 / table.keySizes[key]!;
+    precision += count ** 2 / at(table.responseSizes, response);
+    recall += count ** 2 / at(table.keySizes, key);
   }
   const mentions = (sizes: readonly number[]) =>
     sizes.reduce((total, size) => total + size, 0);

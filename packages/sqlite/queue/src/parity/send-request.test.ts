@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
+import { callUntyped } from '../testing/call-untyped.ts';
 import { id } from '../testing/job-id.ts';
 import { ParityRun } from './backends.ts';
 import * as Parity from './parity.ts';
@@ -39,38 +40,42 @@ describe('send(request)', () => {
           queue.send({ name: 'jobs', data: () => 1, options: { id: id(3) } }),
         ),
         extraField: await outcome(() =>
-          queue.send(
-            JSON.parse(
-              `{"name":"jobs","data":{"b":2},"options":{"id":"${id(4)}"},"extra":1}`,
-            ),
-          ),
+          callUntyped(queue, 'send', {
+            name: 'jobs',
+            data: { b: 2 },
+            options: { id: id(4) },
+            extra: 1,
+          }),
         ),
         stringOptions: await outcome(() =>
-          queue.send(JSON.parse('{"name":"jobs","options":"fast"}')),
+          callUntyped(queue, 'send', { name: 'jobs', options: 'fast' }),
         ),
         badPriority: await outcome(() =>
           queue.send({ name: 'jobs', options: { priority: 1.5 } }),
         ),
         secondArgument: await outcome(() =>
-          queue.send(JSON.parse('{"name":"jobs"}'), { a: 1 }),
+          callUntyped(queue, 'send', { name: 'jobs' }, { a: 1 }),
         ),
         secondArgumentUndefined: await outcome(() =>
-          queue.send(JSON.parse('{"name":"jobs"}'), undefined),
+          callUntyped(queue, 'send', { name: 'jobs' }, undefined),
         ),
-        nullRequest: await outcome(() => queue.send(JSON.parse('null'))),
-        noName: await outcome(() => queue.send(JSON.parse('{}'))),
-        numberName: await outcome(() => queue.send(JSON.parse('{"name":5}'))),
+        nullRequest: await outcome(() => callUntyped(queue, 'send', null)),
+        noName: await outcome(() => callUntyped(queue, 'send', {})),
+        numberName: await outcome(() =>
+          callUntyped(queue, 'send', { name: 5 }),
+        ),
         badName: await outcome(() => queue.send({ name: 'bad name!' })),
         missingQueue: await outcome(() => queue.send({ name: 'missing' })),
-        numberFirst: await outcome(() => queue.send(JSON.parse('5'))),
+        numberFirst: await outcome(() => callUntyped(queue, 'send', 5)),
         numberFirstFunctionData: await outcome(() =>
-          queue.send(JSON.parse('5'), () => 1),
+          callUntyped(queue, 'send', 5, () => 1),
         ),
       };
       // A request without options gets an id pg-boss generates.
-      const generated = await queue.send(
-        JSON.parse('{"name":"jobs","options":null}'),
-      );
+      const generated = await callUntyped(queue, 'send', {
+        name: 'jobs',
+        options: null,
+      });
       const jobs = (await queue.findJobs('jobs'))
         .map(({ id, data, priority, startAfter }) => ({
           id: id === generated ? 'generated' : id,
@@ -125,15 +130,17 @@ describe('send(request)', () => {
     const observed = await Parity.assertSame(async ({ queue }) => {
       await queue.start();
       await queue.createQueue('jobs');
-      const inherited = (n: number) =>
+      const inherited = (n: number): unknown =>
         Object.assign(Object.create({ priority: 1.5, retryLimit: -1 }), {
           id: id(n),
         });
       const results = {
         request: await outcome(() =>
-          queue.send({ name: 'jobs', options: inherited(1) }),
+          callUntyped(queue, 'send', { name: 'jobs', options: inherited(1) }),
         ),
-        positional: await outcome(() => queue.send('jobs', null, inherited(2))),
+        positional: await outcome(() =>
+          callUntyped(queue, 'send', 'jobs', null, inherited(2)),
+        ),
       };
       const jobs = (await queue.findJobs('jobs'))
         .map(({ id, priority, retryLimit }) => ({ id, priority, retryLimit }))

@@ -10,6 +10,7 @@ import {
 } from 'ai';
 import { Experimental_DecisionMockModelV4 } from 'ai/test';
 
+import { untilAborted } from '@zukhruf/async';
 import { TestClock } from '@zukhruf/testing/clock';
 
 import { decisionBatchingMiddleware, wrapDecisionModel } from './index.ts';
@@ -51,12 +52,14 @@ function model(
         part.type === 'text' ? part.text : JSON.stringify(part),
       );
       calls.push({ texts, questions, abortSignal, maxOutputTokens });
-      const [text] = texts;
+      const [text = ''] = texts;
       const answers = Object.fromEntries(
         Object.entries(questions).map(([id, question]) => {
-          const probability = probabilities
-            .get(String(question.instructions))
-            ?.get(text ?? '');
+          const instructions =
+            typeof question.instructions === 'string'
+              ? question.instructions
+              : JSON.stringify(question.instructions);
+          const probability = probabilities.get(instructions)?.get(text);
           if (probability === undefined)
             throw new Error(`The test has no answer for ${id} about ${text}.`);
           return [
@@ -205,10 +208,12 @@ describe('decisionBatchingMiddleware', () => {
 
     assert.deepEqual(probabilities, expected);
     assert.equal(calls.length, 5);
-    for (const call of calls.slice(0, 4))
-      assert.deepEqual(Object.keys(call.questions), ['relevant']);
+    assert.deepEqual(
+      calls.slice(0, 4).map((call) => Object.keys(call.questions)),
+      [['relevant'], ['relevant'], ['relevant'], ['relevant']],
+    );
     assert.deepEqual(calls[4]?.questions, questions);
-    assert.equal(calls[4]?.abortSignal, own);
+    assert.equal(calls[4].abortSignal, own);
   });
 
   test('two calls whose provider options list the same keys in another order ask the inner model once (#8207)', async () => {
@@ -284,7 +289,10 @@ describe('decisionBatchingMiddleware', () => {
     ]);
 
     assert.equal(calls.length, 10);
-    for (const call of calls) assert.deepEqual(call.questions, questions);
+    assert.deepEqual(
+      calls.map((call) => call.questions),
+      calls.map(() => questions),
+    );
   });
 
   // Only the abort of a caller settles its call: the timeout fails a wrapper
@@ -308,7 +316,7 @@ describe('decisionBatchingMiddleware', () => {
     assert.deepEqual(calls[0]?.questions, {
       relevant: { type: 'boolean', instructions: question(SECURITY) },
     });
-    assert.equal(calls[0]?.abortSignal, own);
+    assert.equal(calls[0].abortSignal, own);
   });
 
   // Only the abort of a caller settles its call: the timeout fails a wrapper
@@ -351,7 +359,9 @@ describe('decisionBatchingMiddleware', () => {
 
     const [stopped, kept] = await Promise.allSettled(
       ask(batching, [stop.signal, running]).map((decision, n) =>
-        decision.finally(() => settled.push(`caller ${n} settles`)),
+        decision.finally(() => {
+          settled.push(`caller ${n} settles`);
+        }),
       ),
     );
 
@@ -384,13 +394,7 @@ describe('decisionBatchingMiddleware', () => {
           seen.push(abortSignal?.aborted === true);
         }, 10);
         setTimeout(() => first.abort(reason), 20);
-        return new Promise((_resolve, reject) =>
-          abortSignal?.addEventListener(
-            'abort',
-            () => reject(abortSignal.reason),
-            { once: true },
-          ),
-        );
+        return untilAborted(new Promise<never>(() => {}), abortSignal);
       }),
     );
 
@@ -472,12 +476,9 @@ describe('decisionBatchingMiddleware', () => {
       score(batching, [SECURITY]),
     ]);
 
-    assert.equal(security?.status, 'rejected');
-    assert.ok(
-      security?.status === 'rejected' &&
-        security.reason instanceof Experimental_DecisionRefusalError,
-    );
-    assert.deepEqual(chips?.status === 'fulfilled' && chips.value, [expected]);
+    assert.equal(security.status, 'rejected');
+    assert.ok(security.reason instanceof Experimental_DecisionRefusalError);
+    assert.deepEqual(chips.status === 'fulfilled' && chips.value, [expected]);
     assert.equal(calls.length, 4);
   });
 
@@ -571,10 +572,12 @@ describe('decisionBatchingMiddleware', () => {
     const failure = { code: 'DOWN', message: 'The decision server is down.' };
     const calls: Call[] = [];
     const batching = batch(
-      model(PROBABILITIES, calls, () =>
+      model(PROBABILITIES, calls, () => {
         // A provider can reject with any value.
-        Promise.reject(failure),
-      ),
+        const down = Promise.withResolvers<undefined>();
+        down.reject(failure);
+        return down.promise;
+      }),
     );
 
     const merged = await Promise.allSettled(ask(batching, [running, running]));

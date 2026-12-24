@@ -45,11 +45,8 @@ export interface MysqlStoreOptions {
  * MySQL database shares the locks.
  */
 export class MysqlStore extends SessionLockStore<MysqlSession> {
-  constructor({ connect, table, heartbeatInterval, clock }: MysqlStoreOptions) {
-    super(
-      { connect, heartbeatInterval, clock },
-      getLockDialect(mysqlServer(quoteName(table))),
-    );
+  constructor(input: MysqlStoreOptions) {
+    super(input, getLockDialect(mysqlServer(quoteName(input.table))));
   }
 }
 

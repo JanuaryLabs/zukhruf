@@ -8,16 +8,16 @@ test('pair scores of one publisher and of two publishers split the pairs by the 
   // Gold events x = {a, c, d} and y = {b}; the detector made {a, b} and
   // {c, d}. a and c are of publisher p, b and d of publisher q.
   const rows: AnswerRow[] = [
-    ['a', 'x', 'p'],
-    ['b', 'y', 'q'],
-    ['c', 'x', 'p'],
-    ['d', 'x', 'q'],
-  ].map(([id, event, publisher]) => ({
-    id: id!,
+    { id: 'a', event: 'x', publisher: 'p' },
+    { id: 'b', event: 'y', publisher: 'q' },
+    { id: 'c', event: 'x', publisher: 'p' },
+    { id: 'd', event: 'x', publisher: 'q' },
+  ].map(({ id, event, publisher }) => ({
+    id,
     source: `https://example.com/${id}`,
     publishedAt: '2026-10-27T00:00:00Z',
-    publisher: publisher!,
-    event: event!,
+    publisher,
+    event,
     textSha256: '',
   }));
   const eventOf = new Map([

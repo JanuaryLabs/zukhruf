@@ -5,7 +5,7 @@ import { setImmediate } from 'node:timers/promises';
 
 import { type Job, TestClock } from 'pg-boss';
 
-import { untilAborted } from '@zukhruf/async';
+import { Latch, untilAborted } from '@zukhruf/async';
 import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { type Notification, Notifications } from '@zukhruf/sqlite-notify';
@@ -71,11 +71,11 @@ describe('SqliteJobQueue', () => {
     assert.ok(firstJobId);
     assert.equal(jobs.length, 1);
     assert.equal(jobs[0]?.state, 'created');
-    assert.equal(field(jobs[0]?.data, 'streamId'), 'stream-1');
-    assert.equal(jobs[0]?.retryLimit, 2);
-    assert.equal(jobs[0]?.retryDelay, 5);
-    assert.equal(jobs[0]?.expireInSeconds, 1800);
-    assert.equal(jobs[0]?.heartbeatSeconds, 30);
+    assert.equal(field(jobs[0].data, 'streamId'), 'stream-1');
+    assert.equal(jobs[0].retryLimit, 2);
+    assert.equal(jobs[0].retryDelay, 5);
+    assert.equal(jobs[0].expireInSeconds, 1800);
+    assert.equal(jobs[0].heartbeatSeconds, 30);
 
     await queue.cancel('chat-run', firstJobId);
     const replacementJobId = await queue.send(
@@ -149,7 +149,7 @@ describe('SqliteJobQueue', () => {
       { streamId: 'stream-1' },
       { singletonKey: 'chat-1' },
     );
-    assert.ok(cancelledJobId);
+    if (cancelledJobId === null) throw new Error('The queue stored no job');
     await queue.cancel('chat-run', cancelledJobId);
 
     const failedJobId = await queue.send(
@@ -157,7 +157,7 @@ describe('SqliteJobQueue', () => {
       { streamId: 'stream-2' },
       { singletonKey: 'chat-1' },
     );
-    assert.ok(failedJobId);
+    if (failedJobId === null) throw new Error('The queue stored no job');
     await queue.fail('chat-run', failedJobId, {
       message: 'startup recovery failed active job',
     });
@@ -184,7 +184,7 @@ describe('SqliteJobQueue', () => {
     await queue.start();
     await queue.createQueue('chat-run', { retryLimit: 0 });
     const jobId = await queue.send('chat-run', { streamId: 'stream-1' });
-    assert.ok(jobId);
+    if (jobId === null) throw new Error('The queue stored no job');
     const handledJobs: Job<unknown>[] = [];
 
     await queue.work('chat-run', { localConcurrency: 1 }, async (jobs) => {
@@ -203,8 +203,8 @@ describe('SqliteJobQueue', () => {
 
     assert.equal(handledJobs.length, 1);
     assert.equal(handledJobs[0]?.id, jobId);
-    assert.equal(field(handledJobs[0]?.data, 'streamId'), 'stream-1');
-    assert.ok(handledJobs[0]?.signal instanceof AbortSignal);
+    assert.equal(field(handledJobs[0].data, 'streamId'), 'stream-1');
+    assert.ok(handledJobs[0].signal instanceof AbortSignal);
     await queue.stop({ graceful: true });
   });
 
@@ -215,7 +215,9 @@ describe('SqliteJobQueue', () => {
     const database = open(':memory:');
     const queue = new SqliteJobQueue(new SqliteDatabase(database));
     const errors: string[] = [];
-    queue.on('error', (error) => errors.push(error.message));
+    queue.on('error', (error) => {
+      errors.push(error.message);
+    });
     try {
       await queue.start();
       await queue.createQueue('jobs');
@@ -223,7 +225,7 @@ describe('SqliteJobQueue', () => {
         ON pgboss_job WHEN NEW.state = 'active'
         BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END`);
       const jobId = await queue.send('jobs', {});
-      assert.ok(jobId);
+      if (jobId === null) throw new Error('The queue stored no job');
 
       await queue.work('jobs', {}, async () => {});
       await waitFor(() => assert.notEqual(errors.length, 0), {
@@ -259,7 +261,9 @@ describe('SqliteJobQueue', () => {
       queueCacheIntervalSeconds: 1,
     });
     const errors: string[] = [];
-    queue.on('error', (error) => errors.push(error.message));
+    queue.on('error', (error) => {
+      errors.push(error.message);
+    });
     try {
       await queue.start();
       await queue.createQueue('jobs');
@@ -299,7 +303,9 @@ describe('SqliteJobQueue', () => {
     const database = open(':memory:');
     const queue = new SqliteJobQueue(new SqliteDatabase(database));
     const errors: string[] = [];
-    queue.on('error', (error) => errors.push(error.message));
+    queue.on('error', (error) => {
+      errors.push(error.message);
+    });
     try {
       await queue.start();
       await queue.createQueue('jobs');
@@ -307,7 +313,7 @@ describe('SqliteJobQueue', () => {
         ON pgboss_job WHEN NEW.state = 'active'
         BEGIN SELECT RAISE(ROLLBACK, 'boom'); END`);
       const jobId = await queue.send('jobs', {});
-      assert.ok(jobId);
+      if (jobId === null) throw new Error('The queue stored no job');
 
       await queue.work('jobs', {}, async () => {});
       await waitFor(() => assert.notEqual(errors.length, 0), {
@@ -316,9 +322,7 @@ describe('SqliteJobQueue', () => {
       });
 
       const [job] = await queue.findJobs('jobs', { id: jobId });
-      const [error] = errors;
-      assert.ok(error);
-      assert.match(error, /^boom \(Queue: jobs, Worker: /);
+      assert.match(String(errors[0]), /^boom \(Queue: jobs, Worker: /);
       assert.ok(job);
       assert.equal(job.state, 'created');
     } finally {
@@ -490,28 +494,26 @@ describe('SqliteJobQueue', () => {
     queue.on('wip', (workers) => {
       wip.push(workers.map((worker) => worker.state));
     });
-    const release = Promise.withResolvers<void>();
+    const release = new Latch();
     await queue.start();
     try {
       await queue.createQueue('jobs');
-      await queue.work(
-        'jobs',
-        { pollingIntervalSeconds: 2.5 },
-        () => release.promise,
+      await queue.work('jobs', { pollingIntervalSeconds: 2.5 }, () =>
+        release.wait(),
       );
       await queue.send('jobs', null, { id: id(1) });
       await clock.tick(2500);
 
       const stopping = queue.stop({ graceful: true });
       await clock.tick(3600);
-      release.resolve();
+      release.open();
       await stopping;
 
       // The batch's start, then its end from a worker now stopping, and no
       // emit of the interval at 6000 between them.
       assert.deepStrictEqual(wip, [['active'], ['stopping']]);
     } finally {
-      release.resolve();
+      release.open();
       await queue.stop({ graceful: false });
     }
   });
@@ -527,23 +529,23 @@ describe('SqliteJobQueue', () => {
       await queue.createQueue('jobs', { notify: true });
       // The first job ends the first fetch, so the worker then waits.
       await queue.send('jobs', null, { id: id(1) });
-      const first = Promise.withResolvers<void>();
-      const second = Promise.withResolvers<void>();
+      const first = new Latch();
+      const second = new Latch();
       await queue.work(
         'jobs',
         { pollingIntervalSeconds: 3600 },
         async (jobs) => {
           for (const job of jobs) {
-            if (job.id === id(1)) first.resolve();
-            if (job.id === id(2)) second.resolve();
+            if (job.id === id(1)) first.open();
+            if (job.id === id(2)) second.open();
           }
         },
       );
-      await untilAborted(first.promise, t.signal);
+      await untilAborted(first.wait(), t.signal);
 
       await queue.send('jobs', null, { id: id(2) });
 
-      await untilAborted(second.promise, t.signal);
+      await untilAborted(second.wait(), t.signal);
     } finally {
       await queue.stop();
     }
@@ -568,7 +570,9 @@ describe('SqliteJobQueue', () => {
         clock: globalThis,
       });
       const errors: unknown[] = [];
-      listener.on('error', (error) => errors.push(error));
+      listener.on('error', (error) => {
+        errors.push(error);
+      });
       const heard = Promise.withResolvers<Notification>();
       listener.on('notification', heard.resolve);
       await listener.listen('pgboss_454650302e472074f72063fd');
@@ -593,17 +597,16 @@ describe('SqliteJobQueue', () => {
     await queue.createQueue('chat-run', { retryLimit: 0 });
     const firstJobId = await queue.send('chat-run', { streamId: 'stream-1' });
     const secondJobId = await queue.send('chat-run', { streamId: 'stream-2' });
-    assert.ok(firstJobId);
-    assert.ok(secondJobId);
+    if (firstJobId === null || secondJobId === null)
+      throw new Error('The queue stored no job');
 
     const activeJobs: Job<unknown>[] = [];
-    const { promise: handlersReleased, resolve: releaseHandlers } =
-      Promise.withResolvers<void>();
+    const release = new Latch();
 
     await queue.work('chat-run', { localConcurrency: 2 }, async ([job]) => {
       assert.ok(job);
       activeJobs.push(job);
-      await handlersReleased;
+      await release.wait();
     });
 
     await waitFor(() => assert.equal(activeJobs.length, 2), {
@@ -615,7 +618,7 @@ describe('SqliteJobQueue', () => {
       [firstJobId, secondJobId].sort(),
     );
 
-    releaseHandlers();
+    release.open();
     await waitFor(
       async () => {
         const jobs = await queue.findJobs('chat-run');
@@ -637,7 +640,7 @@ describe('SqliteJobQueue', () => {
       retryDelay: 0,
     });
     const jobId = await queue.send('automation-run', { automationId: 'a-1' });
-    assert.ok(jobId);
+    if (jobId === null) throw new Error('The queue stored no job');
     let attempts = 0;
 
     await queue.work('automation-run', { localConcurrency: 1 }, async () => {
@@ -661,7 +664,7 @@ describe('SqliteJobQueue', () => {
 
     assert.equal(attempts, 2);
     assert.equal(job?.retryCount, 1);
-    assert.partialDeepStrictEqual(job?.output, {
+    assert.partialDeepStrictEqual(job.output, {
       name: 'Error',
       message: 'handler failed',
     });
@@ -681,13 +684,12 @@ describe('SqliteJobQueue', () => {
       { streamId: 'stream-1' },
       { singletonKey: 'chat-1' },
     );
-    assert.ok(jobId);
+    if (jobId === null) throw new Error('The queue stored no job');
 
-    const { promise: handlerBlocked, resolve: resolveHandler } =
-      Promise.withResolvers<void>();
+    const release = new Latch();
 
     await queue.work('chat-run', { localConcurrency: 1 }, async () => {
-      await handlerBlocked;
+      await release.wait();
     });
 
     await waitFor(
@@ -720,13 +722,13 @@ describe('SqliteJobQueue', () => {
       id: jobId,
     });
     assert.equal(failedJob?.state, 'failed');
-    assert.deepEqual(failedJob?.output, {
+    assert.deepEqual(failedJob.output, {
       message:
         'Marked stale active chat-run job as failed during backend startup recovery',
       code: 'chat/recovery-stale-active-job',
     });
 
-    resolveHandler();
+    release.open();
     await queue.stop({ graceful: true });
   });
 
@@ -798,17 +800,17 @@ describe('SqliteJobQueue', () => {
       schedule: false,
       supervise: false,
     });
-    const release = Promise.withResolvers<void>();
+    const release = new Latch();
     try {
       await queue.start();
       await queue.createQueue('jobs');
       await queue.send('jobs', { n: 1 });
-      const started = Promise.withResolvers<void>();
+      const started = new Latch();
       const worker = await queue.work('jobs', async () => {
-        started.resolve();
-        await release.promise;
+        started.open();
+        await release.wait();
       });
-      await started.promise;
+      await started.wait();
       await queue.deleteQueue('jobs');
 
       // Act
@@ -833,7 +835,7 @@ describe('SqliteJobQueue', () => {
       assert.ok(Error.isError(warning.cause));
       assert.equal(warning.cause.message, 'Queue jobs does not exist');
     } finally {
-      release.resolve();
+      release.open();
       process.off('warning', onWarning);
       await queue.stop({ graceful: false });
     }
@@ -856,17 +858,17 @@ describe('SqliteJobQueue', () => {
     queue.on('error', () => {
       throw listenerError;
     });
-    const release = Promise.withResolvers<void>();
+    const release = new Latch();
     try {
       await queue.start();
       await queue.createQueue('jobs');
       await queue.send('jobs', { n: 1 });
-      const started = Promise.withResolvers<void>();
+      const started = new Latch();
       const worker = await queue.work('jobs', async () => {
-        started.resolve();
-        await release.promise;
+        started.open();
+        await release.wait();
       });
-      await started.promise;
+      await started.wait();
       await queue.deleteQueue('jobs');
 
       // Act
@@ -890,7 +892,7 @@ describe('SqliteJobQueue', () => {
       );
       assert.equal(warning.cause, listenerError);
     } finally {
-      release.resolve();
+      release.open();
       process.off('warning', onWarning);
       await queue.stop({ graceful: false });
     }

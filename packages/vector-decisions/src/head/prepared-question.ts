@@ -11,7 +11,7 @@ const NORM_EPSILON = 1e-12;
 
 // The CommonJS entry of cephes compiles its WebAssembly synchronously, so
 // erf requires it at its first call.
-const require = createRequire(import.meta.url);
+const require: (id: 'cephes') => typeof Cephes = createRequire(import.meta.url);
 
 // A question whose options are centered and whose part of the "none" network
 // is computed once, so that each state costs only its own part, as Venn's
@@ -101,7 +101,7 @@ export class PreparedQuestion {
 
   // nn.GELU of PyTorch, the exact form: x · Φ(x).
   static #gelu(x: number): number {
-    const cephes: typeof Cephes = require('cephes');
+    const cephes = require('cephes');
     return 0.5 * x * (1 + cephes.erf(x / Math.SQRT2));
   }
 }

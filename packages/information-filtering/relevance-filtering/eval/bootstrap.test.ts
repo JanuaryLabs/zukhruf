@@ -22,13 +22,17 @@ test('each replicate of the article bootstrap draws as many articles of each str
   const weights = articleWeights(relevantToAny, 31958);
 
   assert.equal(weights.length, 2000);
-  for (const row of weights) {
-    const drawn = (inStratum: boolean) =>
+  const drawn = weights.map((row) =>
+    [true, false].map((inStratum) =>
       row.reduce(
         (sum, weight, index) =>
           relevantToAny[index] === inStratum ? sum + weight : sum,
         0,
-      );
-    assert.deepEqual([drawn(true), drawn(false)], [2, 5]);
-  }
+      ),
+    ),
+  );
+  assert.deepEqual(
+    drawn,
+    weights.map(() => [2, 5]),
+  );
 });

@@ -210,7 +210,10 @@ test('each model call of one generateImage gets its own callId', async () => {
   await generateImage({ model, prompt: 'a red cat', n: 3, maxRetries: 0 });
 
   // Assert
-  assert.deepEqual(starts.map(({ n }) => n).toSorted(), [1, 2]);
+  assert.deepEqual(
+    starts.map(({ n }) => n).toSorted((a, b) => a - b),
+    [1, 2],
+  );
   assert.equal(new Set(starts.map(({ callId }) => callId)).size, 2);
   assert.deepEqual(
     ends.map(({ callId }) => callId).toSorted(),
@@ -270,8 +273,8 @@ test('recordInputs: false blanks the prompt, the provider options and the input 
   // Assert
   assert.equal(starts[0]?.prompt, undefined);
   assert.deepEqual(starts[0]?.providerOptions, {});
-  assert.deepEqual(starts[0]?.files, []);
-  assert.equal(starts[0]?.recordInputs, false);
+  assert.deepEqual(starts[0].files, []);
+  assert.equal(starts[0].recordInputs, false);
 });
 
 test('isEnabled: false calls no hook', async () => {

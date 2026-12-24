@@ -108,9 +108,71 @@ type Design = {
   };
 };
 
-// The files of a round, as the round wrote them.
-function read<T>(round: string, path: string): T {
-  return JSON.parse(readFileSync(join(round, path), 'utf8'));
+// A file of a round, as the round wrote it.
+function read<T>(
+  round: string,
+  path: string,
+  is: (value: unknown) => value is T,
+): T {
+  const value: unknown = JSON.parse(readFileSync(join(round, path), 'utf8'));
+  if (!is(value)) throw new TypeError(`${path} has another shape`);
+  return value;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+function areStrings(value: unknown): value is string[] {
+  return (
+    Array.isArray(value) && value.every((item) => typeof item === 'string')
+  );
+}
+
+function hasInputs(value: unknown): value is { inputs: string[] } {
+  return isRecord(value) && areStrings(value['inputs']);
+}
+
+function areRows(value: unknown): value is Row[] {
+  return (
+    Array.isArray(value) &&
+    value.every(
+      (row: unknown) =>
+        isRecord(row) &&
+        (row['title'] === null || typeof row['title'] === 'string') &&
+        areStrings([row['id'], row['body'], row['published'], row['event']]),
+    )
+  );
+}
+
+function hasDesign(value: unknown): value is { design: Design } {
+  if (!isRecord(value) || !isRecord(value['design'])) return false;
+  const { features, threshold, model } = value['design'];
+  return (
+    areStrings(features) &&
+    typeof threshold === 'number' &&
+    isRecord(model) &&
+    typeof model['intercept'] === 'number' &&
+    isRecord(model['terms']) &&
+    Object.values(model['terms']).every(
+      (term) =>
+        isRecord(term) &&
+        typeof term['weight'] === 'number' &&
+        typeof term['mean'] === 'number' &&
+        typeof term['sd'] === 'number',
+    )
+  );
+}
+
+// The functions that the test calls of a module of a round.
+function hasFunctions<T>(
+  module: unknown,
+  ...names: (keyof T & string)[]
+): module is T {
+  return (
+    isRecord(module) &&
+    names.every((name) => typeof module[name] === 'function')
+  );
 }
 
 // The EmbeddingGemma 2 vectors of round #3130, by input text.
@@ -120,7 +182,7 @@ function researchVectors(): Map<string, number[]> {
   for (const file of readdirSync(folder).filter((name) =>
     name.endsWith('.json'),
   )) {
-    const { inputs } = read<{ inputs: string[] }>(folder, file);
+    const { inputs } = read(folder, file, hasInputs);
     const bytes = readFileSync(join(folder, file.replace('.json', '.bin')));
     const all = new Float32Array(
       bytes.buffer,
@@ -144,12 +206,25 @@ async function replicaGroups(
   vectors: ReadonlyMap<string, number[]>,
   publisherOf: (row: Row) => string | undefined,
 ): Promise<string[][]> {
-  const replica: Replica = {
-    ...(await import(join(round3152, 'scripts/features.ts'))),
-    ...(await import(join(round3152, 'scripts/detector.ts'))),
-    ...(await import(join(round3130, 'scripts/model.ts'))),
-  };
-  const { design } = read<{ design: Design }>(round3152b, 'plan.json');
+  const files = [
+    join(round3152, 'scripts/features.ts'),
+    join(round3152, 'scripts/detector.ts'),
+    join(round3130, 'scripts/model.ts'),
+  ];
+  const modules: unknown[] = await Promise.all(
+    files.map((file): Promise<unknown> => import(file)),
+  );
+  const replica: unknown = Object.assign({}, ...modules);
+  assert.ok(
+    hasFunctions<Replica>(
+      replica,
+      'Context',
+      'similarityMatrix',
+      'runDetector',
+      'probability',
+    ),
+  );
+  const { design } = read(round3152b, 'plan.json', hasDesign);
   const terms = design.features.map((feature) => {
     const term = design.model.terms[feature];
     if (term === undefined) throw new Error(`plan.json has no ${feature}`);
@@ -265,10 +340,18 @@ test(
       'the bundles of rounds #3130 and #3152 are not on this machine',
   },
   async () => {
-    const research: Research = await import(
+    const research: unknown = await import(
       join(round3130, 'scripts/common.ts')
     );
-    const rows = read<Row[]>(round3130, 'data/gvc.json');
+    assert.ok(
+      hasFunctions<Research>(
+        research,
+        'shuffle',
+        'metrics',
+        'partitionDifference',
+      ),
+    );
+    const rows = read(round3130, 'data/gvc.json', areRows);
     const vectors = researchVectors();
     // The model gives the vector of the round for each text, and fails on a
     // text that the round did not embed. So each vector text of the detector

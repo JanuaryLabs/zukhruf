@@ -50,12 +50,12 @@ export default async function addNxRemoteCache(
     if (!isSeq(steps)) continue;
     const setup = steps.items.find(
       (step): step is YAMLMap =>
-        isMap(step) && setupWorkspace.test(String(step.get('uses') ?? '')),
+        isMap(step) && setupWorkspace.test(stepText(step, 'uses')),
     );
     if (
       setup === undefined ||
       !steps.items.some(
-        (step) => isMap(step) && runsNxTasks(String(step.get('run') ?? '')),
+        (step) => isMap(step) && runsNxTasks(stepText(step, 'run')),
       )
     ) {
       continue;
@@ -146,6 +146,12 @@ function sameValue(
   );
 }
 
+/** The text of a key of a step, or none when the step has no text there. */
+function stepText(step: YAMLMap, key: string): string {
+  const value = step.get(key);
+  return typeof value === 'string' ? value : '';
+}
+
 /**
  * Whether a run script starts Nx tasks: nx affected, run-many or run with a
  * target, or nx run <project>:<target>. nx show, nx sync:check and a --graph
@@ -161,7 +167,7 @@ function runsNxTasks(script: string): boolean {
       const [, verb, rest = ''] = nx;
       if (/\s--graph\b/.test(rest)) return false;
       return (
-        /\s(-t|--targets?)[\s=]/.test(rest) ||
+        /\s(?:-t|--targets?)[\s=]/.test(rest) ||
         (verb === 'run' && /^\s+[^\s-]\S*:\S+/.test(rest))
       );
     });

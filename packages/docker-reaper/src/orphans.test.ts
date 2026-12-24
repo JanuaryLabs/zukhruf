@@ -23,7 +23,7 @@ import { endedOwner, killedOwner, reap } from './testing/orphans.ts';
 import { CREATE_EACH_KIND, STAY, owner } from './testing/owner-process.ts';
 import { findReaper, readTurns, watchActions } from './testing/reapers.ts';
 import { relayTo } from './testing/relay.ts';
-import { left } from './testing/waits.ts';
+import { left, nextLine } from './testing/waits.ts';
 
 describe('the reaper of another owner', () => {
   void test.each(
@@ -47,9 +47,9 @@ describe('the reaper of another owner', () => {
             t.signal,
             { DOCKER_HOST: own.docker.host },
           );
-          const id = (await child.lines()[Symbol.asyncIterator]().next()).value;
+          const id = await nextLine(child.lines()[Symbol.asyncIterator]());
           const reaper = await findReaper(own.docker, {
-            [OWNER_LABEL]: String(id),
+            [OWNER_LABEL]: id,
           });
           // A process that runs would start a new reaper.
           child.signal('SIGSTOP');

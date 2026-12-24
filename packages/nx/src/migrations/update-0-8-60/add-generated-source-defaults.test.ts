@@ -11,6 +11,7 @@ import {
 import nodeAppGenerator from '../../generators/node-app/generator.ts';
 import prismaGenerator from '../../generators/prisma/generator.ts';
 import reactAppGenerator from '../../generators/react-app/generator.ts';
+import { readManifest } from '../../testing/generated-json.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
 import type { ProjectManifest } from '../workspace.ts';
 import addGeneratedSourceDefaults from './add-generated-source-defaults.ts';
@@ -111,12 +112,12 @@ test('a repo from 0.8.57 gets the target defaults and the web test target that t
   const { nextSteps } = await addGeneratedSourceDefaults(tree);
 
   assert.deepEqual(
-    asSets(readJson(tree, 'nx.json')),
-    asSets(readJson(today, 'nx.json')),
+    asSets(readJson<NxJsonConfiguration>(tree, 'nx.json')),
+    asSets(readJson<NxJsonConfiguration>(today, 'nx.json')),
   );
   assert.deepEqual(
-    readJson(tree, 'apps/web/package.json').nx.targets.test,
-    readJson(today, 'apps/web/package.json').nx.targets.test,
+    readManifest(tree, 'apps/web/package.json').nx.targets.test,
+    readManifest(today, 'apps/web/package.json').nx.targets.test,
   );
   assert.deepEqual(nextSteps, []);
 });
@@ -162,7 +163,7 @@ test('a target that hides the rule in another way is named in a next step and st
     };
     return manifest;
   });
-  const before = readJson(tree, 'packages/db/package.json');
+  const before = readManifest(tree, 'packages/db/package.json');
 
   const { nextSteps } = await addGeneratedSourceDefaults(tree);
 
@@ -171,5 +172,5 @@ test('a target that hides the rule in another way is named in a next step and st
   assert.match(nextSteps.join('\n'), /@acme\/db:generate depends on/);
   assert.match(nextSteps.join('\n'), /executor nx:run-commands/);
   assert.match(nextSteps.join('\n'), /executor @nx\/js:tsc/);
-  assert.deepEqual(readJson(tree, 'packages/db/package.json'), before);
+  assert.deepEqual(readManifest(tree, 'packages/db/package.json'), before);
 });

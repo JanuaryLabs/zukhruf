@@ -3,7 +3,7 @@ import { createServer } from 'node:net';
 
 import { createClock } from '@sinonjs/fake-timers';
 
-import { type Clock, delay } from '@zukhruf/async';
+import { type Clock, delay, untilAborted } from '@zukhruf/async';
 import { SqlServerDatabase } from '@zukhruf/database/sqlserver';
 import { test } from '@zukhruf/parameterized-test';
 import { SchemaDriftError } from '@zukhruf/schema-drift';
@@ -184,7 +184,7 @@ test('a store refuses a lease duration that is not larger than two heartbeat int
 
   // Assert: a renewal must have more than one interval to answer.
   assert.throws(atTwo, RangeError);
-  assert.doesNotThrow(aboveTwo);
+  assert.ok(aboveTwo() instanceof SqlServerStore);
 });
 
 test('the default lease duration is 30 seconds', () => {
@@ -194,7 +194,7 @@ test('the default lease duration is 30 seconds', () => {
 
   // Assert
   assert.throws(atTwo, RangeError);
-  assert.doesNotThrow(belowTwo);
+  assert.ok(belowTwo() instanceof SqlServerStore);
 });
 
 /** The tables and the sequences of the database, as `<schema>.<name>`, in name order. */
@@ -345,12 +345,7 @@ test('the first acquire on a database with a schema makes the table, the sequenc
 
 test('a cancel of an acquire whose first provision gets no answer rejects at once with the reason of its signal', async (t) => {
   // Arrange: a database whose server never answers, as one behind a dead link.
-  const unanswered = () =>
-    new Promise<never>((_, reject) =>
-      t.signal.addEventListener('abort', () => reject(t.signal.reason), {
-        once: true,
-      }),
-    );
+  const unanswered = () => untilAborted(new Promise<never>(() => {}), t.signal);
   const store = new SqlServerStore(
     new SqlServerDatabase(
       { query: unanswered, transaction: unanswered },
@@ -480,7 +475,10 @@ test('a holder that stops renewing loses its key to a waiter leaseDuration after
     `SELECT CONVERT(nvarchar(27), renewed, 121) AS renewed FROM dbo.zukhruf_mutex_leases WHERE name = CONVERT(binary(16), @name, 2)`,
     { name: leaseName(key) },
   );
-  assert.ok(typeof before?.renewed === 'string');
+  const renewed = before?.renewed;
+  if (typeof renewed !== 'string') {
+    throw new TypeError('The lease has no renewal time');
+  }
 
   // Act
   await using _taken = await storeOver(server).acquire(key, {
@@ -491,7 +489,7 @@ test('a holder that stops renewing loses its key to a waiter leaseDuration after
   const [after] = await observe(
     server,
     `SELECT DATEDIFF(millisecond, CAST(@before AS datetime2), renewed) AS waited FROM dbo.zukhruf_mutex_leases WHERE name = CONVERT(binary(16), @name, 2)`,
-    { name: leaseName(key), before: before.renewed },
+    { name: leaseName(key), before: renewed },
   );
   assert.ok(
     Number(after?.waited) >= leaseDuration,
@@ -734,13 +732,17 @@ test('a holder whose renewals take longer than one heartbeat interval keeps its 
  */
 async function refusedConnect(server: Server): Promise<unknown> {
   const listener = createServer();
-  await new Promise<void>((resolve) =>
-    listener.listen(0, '127.0.0.1', resolve),
-  );
+  await new Promise<void>((resolve) => {
+    listener.listen(0, '127.0.0.1', resolve);
+  });
   const address = listener.address();
-  assert.ok(typeof address === 'object' && address !== null);
+  if (address === null || typeof address === 'string') {
+    throw new Error('The listener has no port');
+  }
   const { port } = address;
-  await new Promise((resolve) => listener.close(resolve));
+  await new Promise((resolve) => {
+    listener.close(resolve);
+  });
   return sqlServerQueryable({ ...server, host: '127.0.0.1', port })
     .query('SELECT 1 AS one', {})
     .then(
@@ -785,7 +787,9 @@ test(
       { name: leaseName(key) },
     );
     const granted = row?.renewed;
-    assert.ok(typeof granted === 'string');
+    if (typeof granted !== 'string') {
+      throw new TypeError('The lease has no renewal time');
+    }
     tries = 0;
 
     // Act: the first renewal fails, and the second try reaches the server

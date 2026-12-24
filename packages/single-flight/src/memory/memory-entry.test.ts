@@ -16,7 +16,7 @@ parentPort.postMessage(process.moduleLoadList.filter((loaded) => loaded.includes
   );
 
   // Act
-  const [loaded] = await once(worker, 'message');
+  const loaded: unknown = (await once(worker, 'message'))[0];
 
   // Assert
   assert.deepEqual(loaded, []);

@@ -30,8 +30,11 @@ describe('a bundle that holds this package', () => {
       },
     });
 
-    const bundled = await import(pathToFileURL(outfile).href);
+    const bundled: unknown = await import(pathToFileURL(outfile).href);
 
-    assert.equal(typeof bundled.SqliteJobQueue, 'function');
+    assert.equal(
+      typeof Reflect.get(Object(bundled), 'SqliteJobQueue'),
+      'function',
+    );
   });
 });

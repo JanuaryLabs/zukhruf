@@ -15,9 +15,9 @@ import { IMAGE, IMAGES, SLEEP } from './testing/images.ts';
 import { OWNER_LABEL, TEST_LABEL } from './testing/labels.ts';
 import { traffic, volumeInUse } from './testing/objects.ts';
 import { CREATE_EACH_KIND, STAY, owner } from './testing/owner-process.ts';
-import { findReaper, readTurns } from './testing/reapers.ts';
+import { findReaper, ownerId, readTurns } from './testing/reapers.ts';
 import { REAPER_ATTACH, relayTo } from './testing/relay.ts';
-import { left, objectsLeft } from './testing/waits.ts';
+import { left, nextLine, objectsLeft } from './testing/waits.ts';
 
 /** The path of a socket file that nobody listens on. */
 async function deadSocket(directory: string) {
@@ -139,7 +139,9 @@ describe('the reaper of an owner', () => {
     let given = false;
 
     // Act
-    const labels = mine.labels().finally(() => (given = true));
+    const labels = mine.labels().finally(() => {
+      given = true;
+    });
     await relay.seen;
 
     // Assert
@@ -331,7 +333,7 @@ describe('the reaper of an owner', () => {
       Image: IMAGES.reaper,
       Entrypoint: ['sh'],
       Cmd: ['/reaper.sh'],
-      Env: [`OWNER=${Labels[OWNER_LABEL]}`],
+      Env: [`OWNER=${ownerId(Labels)}`],
       Labels: Config?.Labels ?? {},
       HostConfig: { Mounts: HostConfig?.Mounts ?? [] },
     });
@@ -381,7 +383,7 @@ describe('the reaper of an owner', () => {
       const silent = await own.docker.volumes.create({ Labels });
       const { user } = await volumeInUse(own.docker, Labels, scene.labels);
       const filters = {
-        label: [`${OWNER_LABEL}=${Labels[OWNER_LABEL]}`],
+        label: [`${OWNER_LABEL}=${ownerId(Labels)}`],
       };
       const objects = async () => [
         ...(await own.docker.volumes.list({ filters })),
@@ -430,8 +432,8 @@ describe('the reaper of an owner', () => {
         { DOCKER_HOST: relay.host },
       );
       relay.keepBack('/volumes/create', 'request');
-      const id = (await child.lines()[Symbol.asyncIterator]().next()).value;
-      const Labels = { [OWNER_LABEL]: String(id) };
+      const id = await nextLine(child.lines()[Symbol.asyncIterator]());
+      const Labels = { [OWNER_LABEL]: id };
       await relay.seen;
       const early = await own.docker.volumes.create({ Labels });
       const volumes = () => own.docker.volumes.list();

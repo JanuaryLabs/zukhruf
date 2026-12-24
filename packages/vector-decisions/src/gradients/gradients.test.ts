@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 
 import { test } from '@zukhruf/parameterized-test';
 
 import { AdamW } from './adamw.ts';
 import { AttentionPooling } from './attention-pooling.ts';
 import { CrossEntropyLoss } from './cross-entropy-loss.ts';
+import expected from './fixtures/expected.json' with { type: 'json' };
 import { GELU } from './gelu.ts';
 import { Linear } from './linear.ts';
 import { LowRankBilinear } from './low-rank-bilinear.ts';
@@ -58,9 +57,7 @@ const golden: {
     readonly weightDecay: number;
   })[];
   readonly adamwDefaults: AdamWSteps;
-} = JSON.parse(
-  readFileSync(join(import.meta.dirname, 'fixtures/expected.json'), 'utf8'),
-);
+} = expected;
 
 // The outputs of the modules differ from PyTorch's by at most 6e-16 of
 // max(1, |value|), and AdamW gives PyTorch's parameters bit for bit
@@ -404,11 +401,13 @@ void test.each(
         GRADIENT_TOLERANCE,
         `${rows} × ${columns}`,
       );
-      for (const [row, column] of masked.entries())
-        assert.ok(
-          logitsGradient.values[row * columns + column] === 0,
-          `${rows} × ${columns}: masked logit of row ${row}`,
-        );
+      assert.deepEqual(
+        masked.filter(
+          (column, row) => logitsGradient.values[row * columns + column] !== 0,
+        ),
+        [],
+        `${rows} × ${columns}: masked logits`,
+      );
     }),
 );
 

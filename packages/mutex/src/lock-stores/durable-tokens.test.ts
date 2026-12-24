@@ -60,7 +60,7 @@ describe('Durable tokens', () => {
             // Assert: the restart did not reset the token sequence.
             assert.ok(
               after.isNewerThan(before),
-              `The token after a restart (${after}) must be newer than before it (${before})`,
+              `The token after a restart (${after.value}) must be newer than before it (${before.value})`,
             );
           }),
         );

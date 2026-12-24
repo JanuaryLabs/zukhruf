@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
+import { Latch } from '@zukhruf/async';
+
 import { flush } from '../testing/flush.ts';
 import { id } from '../testing/job-id.ts';
 import { ParityRun } from './backends.ts';
@@ -16,7 +18,7 @@ async function outcome(call: () => Promise<unknown>) {
     if (!Error.isError(error)) {
       return String(error);
     }
-    const code = 'code' in error ? ` (${error.code})` : '';
+    const code = 'code' in error ? ` (${String(error.code)})` : '';
     return `${error.name}: ${error.message}${code}`;
   }
 }
@@ -352,15 +354,15 @@ describe('fail', () => {
       await queue.send('stately', null, { id: id(1), singletonKey: 'k' });
       await queue.fail('stately', id(1));
       await queue.send('stately', null, { id: id(2), singletonKey: 'k' });
-      const release = Promise.withResolvers<void>();
-      await queue.work('stately', {}, async () => release.promise);
+      const release = new Latch();
+      await queue.work('stately', {}, async () => release.wait());
       await flush(clock);
       await clock.tick(3000);
       const failed = await outcome(() =>
         queue.fail('stately', id(2), { boom: 1 }),
       );
       const jobs = await queue.findJobs('stately');
-      release.resolve();
+      release.open();
       await flush(clock);
       return {
         failed,

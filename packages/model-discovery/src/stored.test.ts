@@ -39,7 +39,7 @@ async function jsonServer(
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const address = server.address();
-  assert.ok(address !== null && typeof address === 'object');
+  assert.ok(address instanceof Object);
   return {
     origin: `http://127.0.0.1:${address.port}`,
     async [Symbol.asyncDispose]() {
@@ -255,7 +255,7 @@ async function closedPort(): Promise<number> {
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const address = server.address();
-  assert.ok(address !== null && typeof address === 'object');
+  assert.ok(address instanceof Object);
   server.close();
   await once(server, 'close');
   return address.port;

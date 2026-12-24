@@ -106,10 +106,14 @@ await prePush([new Show()]);
   // Assert
   assert.equal(result.code, 0, result.stderr);
   const { hook, tool } = environments(result.stderr);
-  for (const name of ['GIT_DIR', 'GIT_WORK_TREE'])
-    assert.ok(name in hook, `git must give the hook ${name}`);
+  assert.deepEqual(
+    ['GIT_DIR', 'GIT_WORK_TREE'].filter((name) => !(name in hook)),
+    [],
+    'git must give the hook both',
+  );
   const { NX_CACHE_DIRECTORY, NX_WORKSPACE_DATA_DIRECTORY, ...rest } = tool;
-  assert.ok(NX_CACHE_DIRECTORY, 'nx must get the cache of the state folder');
+  if (NX_CACHE_DIRECTORY === undefined || NX_CACHE_DIRECTORY === '')
+    throw new Error('nx must get the cache of the state folder');
   assert.equal(
     NX_WORKSPACE_DATA_DIRECTORY,
     join(NX_CACHE_DIRECTORY, 'workspace-data'),

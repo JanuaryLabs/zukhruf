@@ -31,7 +31,10 @@ function pointwise(): {
         .map((document, index) => {
           const text =
             typeof document === 'string' ? document : JSON.stringify(document);
-          return { index, relevanceScore: text.codePointAt(0)! / 1000 };
+          const first = text.codePointAt(0);
+          if (first === undefined)
+            throw new RangeError('An empty document has no score.');
+          return { index, relevanceScore: first / 1000 };
         })
         .sort((a, b) => b.relevanceScore - a.relevanceScore);
       return {

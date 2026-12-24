@@ -88,7 +88,8 @@ test('a missing file is the UnavailableError of @zukhruf/sqlite-open, and a file
       assert.equal(UnavailableError, sqliteOpen.UnavailableError);
       assert.ok(error instanceof sqliteOpen.UnavailableError);
       assert.equal(error.path, missing);
-      assert.ok(Error.isError(error.cause) && 'errcode' in error.cause);
+      assert.ok(Error.isError(error.cause));
+      assert.ok('errcode' in error.cause);
       assert.equal(error.cause.errcode, 14);
       return true;
     },
@@ -125,17 +126,16 @@ test('a read that hits a corrupt page reaches the caller as it is, and the snaps
   bytes.fill(0xff, (root - 1) * size, root * size);
   await writeFile(path, bytes);
   const snapshot = new Snapshot(path);
+  const readAndClose = () => {
+    using read = snapshot;
+    read.all('SELECT title FROM notes');
+  };
 
-  assert.throws(
-    () => {
-      using read = snapshot;
-      read.all('SELECT title FROM notes');
-    },
-    (error: unknown) => {
-      assert.ok(Error.isError(error) && 'errcode' in error);
-      assert.equal(error.errcode, 11);
-      return true;
-    },
-  );
+  assert.throws(readAndClose, (error: unknown) => {
+    assert.ok(Error.isError(error));
+    assert.ok('errcode' in error);
+    assert.equal(error.errcode, 11);
+    return true;
+  });
   assert.throws(() => snapshot.all('SELECT 1'), /not open/);
 });

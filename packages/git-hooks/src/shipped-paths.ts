@@ -108,7 +108,7 @@ async function releaseChanges(
   const run = await snapshot.run(process.execPath, [worker, request, result]);
   if (run.status !== 0)
     throw new Error(
-      `nx could not tell which staged paths a published package ships (exit ${run.status}):\n${run.stderr.trimEnd()}`,
+      `nx could not tell which staged paths a published package ships (exit ${String(run.status)}):\n${run.stderr.trimEnd()}`,
     );
   const found: unknown = JSON.parse(await readFile(result, 'utf8'));
   if (found === null) return undefined;

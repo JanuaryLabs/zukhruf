@@ -63,7 +63,7 @@ export async function lintManifests(tree: Tree): Promise<string[]> {
     });
     for (const message of result?.messages ?? []) {
       messages.push(
-        `${path}:${message.line}:${message.column} ${message.ruleId} ${message.message}`,
+        `${path}:${message.line}:${message.column} ${String(message.ruleId)} ${message.message}`,
       );
     }
   }

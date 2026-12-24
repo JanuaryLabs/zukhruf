@@ -18,7 +18,7 @@ export function serialize(data: unknown): string | null {
 // An output the payload leaves out or holds as JSON null is SQL NULL.
 export function serializeAll(data: unknown[]): (string | null)[] {
   const outputs = data.map((item) => map(item));
-  const texts = outputs.map((output) => JSON.stringify(output));
+  const texts = outputs.map((output) => Jsonb.stringify(output));
   return texts.map((text) =>
     text === undefined || text === 'null' ? null : Jsonb.parameter(text),
   );

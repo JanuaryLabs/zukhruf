@@ -16,7 +16,9 @@ test('an uncontrolled Preview click opens the edit and reports it, and after a c
     root.render(
       createElement(Editable, {
         value: 'Draft',
-        onEditingChange: (editing: boolean) => editingChanges.push(editing),
+        onEditingChange: (editing: boolean) => {
+          editingChanges.push(editing);
+        },
         onValueCommit: async () => undefined,
         children: [
           createElement(Editable.Preview, {

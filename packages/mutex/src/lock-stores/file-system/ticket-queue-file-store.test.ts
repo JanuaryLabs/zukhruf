@@ -6,6 +6,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import { describe } from 'node:test';
 
+import { Latch } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 import { NodeCommand } from '@zukhruf/process';
@@ -44,12 +45,12 @@ describe('TicketQueueFileStore', () => {
     });
     const queue = join(directory.path, 'product%3A42.lock');
     const holder = await store.acquire('product:42');
-    const renaming = Promise.withResolvers<void>();
-    const proceed = Promise.withResolvers<void>();
+    const renaming = new Latch();
+    const proceed = new Latch();
     const pausing: Rename = async (from, to) => {
       if (to === queue) {
-        renaming.resolve();
-        await proceed.promise;
+        renaming.open();
+        await proceed.wait();
       }
       return realRename(from, to);
     };
@@ -59,28 +60,29 @@ describe('TicketQueueFileStore', () => {
       const released = renames.run(pausing, () =>
         holder[Symbol.asyncDispose](),
       );
-      await renaming.promise;
+      await renaming.wait();
       // A waiter appends its ticket to the file that the rename is about to replace.
       const waiter = store.acquire('product:42', {
         signal: t.signal,
       });
       await waitFor(
         () =>
-          assert.ok(
-            ticketsIn(queue) === 2,
+          assert.equal(
+            ticketsIn(queue),
+            2,
             'The waiter must append its ticket',
           ),
         { signal: t.signal },
       );
       // The rename replaces the queue with a copy that has no ticket for the waiter.
-      proceed.resolve();
+      proceed.open();
       await released;
 
       // Assert: the waiter notices its lost ticket, appends it again, and gets the key.
       const lease = await waiter;
       await lease[Symbol.asyncDispose]();
     } finally {
-      proceed.resolve();
+      proceed.open();
     }
   });
 });
@@ -112,8 +114,9 @@ describe('TicketQueueFileStore holder check', () => {
     // No operation says that a waiter is in line, so the wait reads the queue.
     await waitFor(
       () =>
-        assert.ok(
-          ticketsIn(queue) === 2,
+        assert.equal(
+          ticketsIn(queue),
+          2,
           `The waiter must join the line.\n${waiter.process.stderrTail()}`,
         ),
       { signal: t.signal },

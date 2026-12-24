@@ -20,8 +20,10 @@ export async function openThrough(
     agent: false,
     signal,
   });
-  const [response]: http.IncomingMessage[] = await once(request, 'response');
-  if (response === undefined) throw new Error('The proxy gave no response.');
+  const answered: unknown[] = await once(request, 'response');
+  const response = answered[0];
+  if (!(response instanceof http.IncomingMessage))
+    throw new Error('The proxy gave no response.');
   return response;
 }
 

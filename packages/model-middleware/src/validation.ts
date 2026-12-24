@@ -18,8 +18,8 @@ export function embeddingValidationMiddleware(): EmbeddingModelV4Middleware {
         if (vector.length !== width)
           throw new Error(
             params.dimensions === undefined
-              ? `The model gave vectors of ${width} and of ${vector.length} numbers in one call.`
-              : `The model gave a vector of ${vector.length} numbers for a call that asks for ${width}.`,
+              ? `The model gave vectors of ${String(width)} and of ${vector.length} numbers in one call.`
+              : `The model gave a vector of ${vector.length} numbers for a call that asks for ${String(width)}.`,
           );
         if (!vector.every(Number.isFinite))
           throw new Error(

@@ -99,12 +99,11 @@ function normalize(value: unknown): string | undefined {
 }
 
 function timestamp(value: string, original: string): Date {
-  const match = dateTime.exec(value);
-  if (!match) {
+  const [, date, hour = '00', minute = '00', second = '00', fraction, zone] =
+    dateTime.exec(value) ?? [];
+  if (date === undefined) {
     throw new UnsupportedStartAfterError(original);
   }
-  const [, date, hour = '00', minute = '00', second = '00', fraction, zone] =
-    match;
   const offset =
     zone === undefined || zone === 'Z'
       ? 'Z'

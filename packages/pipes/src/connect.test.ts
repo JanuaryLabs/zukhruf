@@ -15,9 +15,9 @@ const linuxOnly =
   process.platform === 'linux'
     ? false
     : 'only Linux resets a connection that its server did not accept';
-const notRoot =
-  posixOnly ||
-  (process.getuid?.() === 0 ? 'root ignores the mode of a socket' : false);
+const asRoot =
+  process.getuid?.() === 0 ? 'root ignores the mode of a socket' : false;
+const notRoot = posixOnly === false ? asRoot : posixOnly;
 
 /** The code of the error of Node.js under a `NoServerError`. */
 function noServerCode(error: unknown): unknown {
@@ -150,8 +150,12 @@ Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);`,
       signal: controller.signal,
     });
     const errors: unknown[] = [];
-    socket.on('error', (error) => errors.push(error));
-    const closed = new Promise((resolve) => socket.once('close', resolve));
+    socket.on('error', (error) => {
+      errors.push(error);
+    });
+    const closed = new Promise<void>((resolve) => {
+      socket.once('close', () => resolve());
+    });
 
     // Act
     controller.abort();
@@ -160,7 +164,7 @@ Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);`,
     // Assert
     assert.ok(socket.destroyed);
     assert.deepEqual(
-      errors.map((error) => Reflect.get(Object(error), 'code')),
+      errors.map((error): unknown => Reflect.get(Object(error), 'code')),
       ['ABORT_ERR'],
     );
   });

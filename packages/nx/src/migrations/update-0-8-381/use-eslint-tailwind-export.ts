@@ -40,7 +40,7 @@ export default async function useEslintTailwindExport(
   tree: Tree,
 ): Promise<{ nextSteps: string[] }> {
   const nextSteps: string[] = [];
-  let moved = false;
+  const moved: string[] = [];
   visitNotIgnoredFiles(tree, '', (path) => {
     if (!ESLINT_CONFIG.test(posix.basename(path))) return;
     const before = tree.read(path, 'utf8');
@@ -68,9 +68,9 @@ export default async function useEslintTailwindExport(
         `${name}: ${path}:${line} ${JSON.stringify(from)} -> ${JSON.stringify(to)}`,
       );
     }
-    moved = true;
+    moved.push(path);
   });
-  if (moved) addPeer(tree, nextSteps);
+  if (moved.length > 0) addPeer(tree, nextSteps);
   await formatFiles(tree);
   return { nextSteps };
 }

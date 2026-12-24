@@ -55,7 +55,7 @@ export async function lintBlackBoxTests(tree: Tree): Promise<string[]> {
   return results.flatMap(({ filePath, messages }) =>
     messages.map(
       ({ line, ruleId }) =>
-        `${relative(folder.path, filePath)}:${line} ${ruleId}`,
+        `${relative(folder.path, filePath)}:${line} ${String(ruleId)}`,
     ),
   );
 }

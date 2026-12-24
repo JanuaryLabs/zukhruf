@@ -34,7 +34,7 @@ import {
   systemClock,
 } from 'pg-boss';
 
-import { WaitGroup, isAttachable } from '@zukhruf/async';
+import { Latch, WaitGroup, isAttachable } from '@zukhruf/async';
 import type { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { Notifications } from '@zukhruf/sqlite-notify';
 import { transaction } from '@zukhruf/sqlite-transaction';
@@ -45,6 +45,7 @@ import type { SuperviseIntervals } from './attorney.ts';
 import * as Constraints from './constraints.ts';
 import { DatabaseError } from './database-error.ts';
 import { CurrentOperation } from './in-flight.ts';
+import { isGiven } from './is-given.ts';
 import * as JobFetcher from './job-fetcher.ts';
 import type {
   FetchOptions,
@@ -222,11 +223,11 @@ export class SqliteJobQueue
   // When wip last went out, first read at construction
   // (node_modules/pg-boss/dist/manager.js:248).
   #wipTs: number;
-  #wipInterval: ClockTimer | undefined;
+  #wipInterval: ClockTimer;
   readonly #queueCache = new QueueCache();
   readonly #queueCacheIntervalSeconds: number;
   readonly #intervals: SuperviseIntervals;
-  #queueCacheInterval: ClockTimer | undefined;
+  #queueCacheInterval: ClockTimer;
   // The offWork() cleanups a stop waits for, each counted until it settles.
   readonly #pendingCleanups = new WaitGroup();
   readonly #localGroups = new LocalGroups();
@@ -258,9 +259,13 @@ export class SqliteJobQueue
       warningQueueSize: options.warningQueueSize,
     });
     // index.js:112-113, 128-131
-    this.#supervisor.on('error', (error) => this.emit('error', error));
-    this.#supervisor.on('warning', (warning) => this.emit('warning', warning));
-    this.#schedule = Boolean('schedule' in options ? options.schedule : true);
+    this.#supervisor.on('error', (error) => {
+      this.emit('error', error);
+    });
+    this.#supervisor.on('warning', (warning) => {
+      this.emit('warning', warning);
+    });
+    this.#schedule = 'schedule' in options ? options.schedule : true;
     this.#timekeeper = new Timekeeper(
       this.#clock,
       this.#activity,
@@ -282,8 +287,12 @@ export class SqliteJobQueue
       },
     );
     // index.js:114
-    this.#timekeeper.on('error', (error) => this.emit('error', error));
-    this.#timekeeper.on('warning', (warning) => this.emit('warning', warning));
+    this.#timekeeper.on('error', (error) => {
+      this.emit('error', error);
+    });
+    this.#timekeeper.on('warning', (warning) => {
+      this.emit('warning', warning);
+    });
     this.#wipTs = this.#clock.now();
     // node_modules/pg-boss/dist/attorney.js:419
     this.#useListenNotify = options.useListenNotify ?? false;
@@ -362,13 +371,14 @@ export class SqliteJobQueue
     attempts: number,
     retry: AbortController,
   ): Promise<this> {
+    const isEnded = () => retry.signal.aborted;
     for (let attempt = 1; ; attempt++) {
       try {
         return await this.#doStart();
       } catch (error) {
         if (
           attempt >= attempts ||
-          retry.signal.aborted ||
+          isEnded() ||
           error instanceof AssertionError
         ) {
           throw error;
@@ -376,7 +386,7 @@ export class SqliteJobQueue
         const message = Error.isError(error) ? error.message : undefined;
         if (attempt === 1) {
           this.emit('warning', {
-            message: `start() failed and will try again, up to ${attempts - 1} more times: ${message}`,
+            message: `start() failed and will try again, up to ${attempts - 1} more times: ${String(message)}`,
             data: { type: 'start_retry', attempts, error: message },
           });
         }
@@ -386,7 +396,7 @@ export class SqliteJobQueue
           undefined,
           retry,
         );
-        if (retry.signal.aborted) {
+        if (isEnded()) {
           throw error;
         }
       }
@@ -448,7 +458,9 @@ export class SqliteJobQueue
       },
     });
     // The notifier's errors are the instance's (index.js:117).
-    notifications.on('error', (error) => this.emit('error', toError(error)));
+    notifications.on('error', (error) => {
+      this.emit('error', toError(error));
+    });
     return { kind: 'file', notifications };
   }
 
@@ -571,7 +583,7 @@ export class SqliteJobQueue
     // The system clock of pg-boss, not the configured clock: the deadline
     // bounds shutdown, and under a test clock nothing would tick it while
     // stop() waits. pg-boss runs this deadline on the real timers too.
-    let deadlineTimer: ClockTimer | undefined;
+    let deadlineTimer: ClockTimer;
     const deadline = new Promise<void>((resolve) => {
       deadlineTimer = systemClock.setTimeout(resolve, timeout);
     });
@@ -738,9 +750,10 @@ export class SqliteJobQueue
     const workers = Array.from(this.workers.values()).filter(
       (worker) =>
         worker.name === name &&
-        (options?.id
-          ? worker.id === options.id || worker.workId === options.id
-          : true),
+        (!isGiven(options) ||
+          !isGiven(options.id) ||
+          worker.id === options.id ||
+          worker.workId === options.id),
     );
     if (workers.length === 0) {
       return;
@@ -784,10 +797,10 @@ export class SqliteJobQueue
     // storage layout (a table per queue): the jobs stay in pgboss_job, and the
     // queue keeps only the flag that getQueues gives.
     Attorney.assertQueueName(name);
-    const policy = options.policy || policies.standard;
+    const policy = isGiven(options.policy) ? options.policy : policies.standard;
     assert(policy in policies, `${policy} is not a valid queue policy`);
     Attorney.validateQueueArgs(options);
-    if (options.deadLetter) {
+    if (isGiven(options.deadLetter)) {
       Attorney.assertQueueName(options.deadLetter);
       assert.notStrictEqual(
         name,
@@ -1067,7 +1080,7 @@ export class SqliteJobQueue
         // node_modules/pg-boss/dist/manager.js:1726-1728
         if (
           queue.policy === policies.key_strict_fifo &&
-          !options.singletonKey
+          !isGiven(options.singletonKey)
         ) {
           throw new Error(
             `${policies.key_strict_fifo} queues require a singletonKey`,
@@ -1339,7 +1352,7 @@ export class SqliteJobQueue
           name,
           // pg-boss sends the job as JSON.stringify([job]), where a payload
           // JSON cannot hold drops to null (manager.js:1730).
-          JSON.stringify(data) ?? 'null',
+          Jsonb.stringify(data) ?? 'null',
           queue.policy,
           options.priority ?? 0,
           options.retryLimit ?? queue.retry_limit,
@@ -1365,7 +1378,7 @@ export class SqliteJobQueue
       // (manager.js:1102-1104).
       if (Constraints.isForeignKeyViolation(error)) {
         throw new Error(
-          `Dead letter queue ${options.deadLetter ?? queue.dead_letter} does not exist`,
+          `Dead letter queue ${String(options.deadLetter ?? queue.dead_letter)} does not exist`,
           { cause: error },
         );
       }
@@ -1387,7 +1400,9 @@ export class SqliteJobQueue
   ): Promise<string>;
   async work(
     name: string,
-    ...args: [WorkHandler<unknown>] | [WorkOptions, WorkHandler<unknown>]
+    ...args:
+      | [WorkHandler<unknown>]
+      | [WorkOptions | null | undefined, WorkHandler<unknown>]
   ): Promise<string> {
     // The arguments are checked before the stopped state, as pg-boss does
     // (node_modules/pg-boss/dist/manager.js:1176-1180).
@@ -1399,7 +1414,7 @@ export class SqliteJobQueue
       throw new Error('Workers are disabled. pg-boss is stopped');
     }
     const handler = args.length === 1 ? args[0] : args[1];
-    const options: WorkOptions = args.length === 1 ? {} : args[0] || {};
+    const options: WorkOptions = args.length === 1 ? {} : (args[0] ?? {});
     // checkWorkArgs' copy, own properties only, which work() reads and every
     // worker of this call reports in wip (node_modules/pg-boss/dist/
     // attorney.js:371, manager.js:1177-1181).
@@ -1610,7 +1625,7 @@ export class SqliteJobQueue
             this.db,
             queue,
             {
-              batchSize: batchSize || 1,
+              batchSize: batchSize ?? 1,
               ignoreStartAfter,
               minPriority,
               maxPriority,
@@ -1786,7 +1801,7 @@ export class SqliteJobQueue
     // timekeeper.js:1296-1299 (12.39.0): missed and precision tell the pass
     // what it owes and how finely to send, and are no send options.
     const { tz: requestedTz, key = '', missed, precision, ...rest } = persisted;
-    const tz = requestedTz || 'UTC';
+    const tz = isGiven(requestedTz) ? requestedTz : 'UTC';
     const kind = Recurrence.isRrule(cron)
       ? scheduleKinds.rrule
       : scheduleKinds.cron;
@@ -2024,8 +2039,8 @@ export class SqliteJobQueue
     );
     // The handler's own promise: the timeout stops the wait for it, not the
     // handler (manager.js:665, 698-702).
-    let handling: Promise<unknown> | null = null;
-    let handlerSettled = false;
+    // Null before the handler starts and once it has settled.
+    const invocation: { running: Promise<unknown> | null } = { running: null };
     try {
       try {
         // A fetch can land after stop() has spent its grace for running
@@ -2033,16 +2048,13 @@ export class SqliteJobQueue
         if (worker.graceExpired) {
           throw new Error('pg-boss shut down before the handler started');
         }
-        handling = Promise.resolve(handler(jobs));
-        handling.then(
-          () => {
-            handlerSettled = true;
-          },
-          () => {
-            handlerSettled = true;
-          },
-        );
-        const result = await Timers.resolveWithinSeconds(
+        const handling = Promise.resolve(handler(jobs));
+        invocation.running = handling;
+        const settled = () => {
+          invocation.running = null;
+        };
+        handling.then(settled, settled);
+        const result: unknown = await Timers.resolveWithinSeconds(
           this.#clock,
           handling,
           maxExpiration,
@@ -2070,7 +2082,7 @@ export class SqliteJobQueue
           JobSettler.fail(this.db, name, ids, error, attempts, now),
         );
       } finally {
-        if (heartbeatTimer) {
+        if (heartbeatTimer !== null) {
           this.#clock.clearInterval(heartbeatTimer);
         }
         worker.abortController = null;
@@ -2078,16 +2090,11 @@ export class SqliteJobQueue
     } finally {
       // Still running after its batch was failed: the worker waits for it,
       // even when that fail threw (manager.js:761-773).
-      if (handling !== null && !handlerSettled) {
-        await this.#awaitHandlerOverrun(
-          name,
-          ids,
-          maxExpiration,
-          handling,
-          worker,
-        );
-        if (!handlerSettled) {
-          overrun.abandoned = handling;
+      const late = invocation.running;
+      if (late !== null) {
+        await this.#awaitHandlerOverrun(name, ids, maxExpiration, late, worker);
+        if (invocation.running !== null) {
+          overrun.abandoned = late;
         }
       }
     }
@@ -2124,12 +2131,12 @@ export class SqliteJobQueue
         expireInSeconds,
       },
     });
-    const over = Promise.withResolvers<void>();
-    const onEnded = () => over.resolve();
+    const over = new Latch();
+    const onEnded = () => over.open();
     ended.addEventListener('abort', onEnded, { once: true });
     handling.then(onEnded, onEnded);
     try {
-      await over.promise;
+      await over.wait();
     } finally {
       ended.removeEventListener('abort', onEnded);
     }
@@ -2163,7 +2170,8 @@ export class SqliteJobQueue
     }
     // Keyed by whatever id an entry names: only the batch's own ids are read.
     const dispositions = new Map<unknown, object>();
-    for (const item of result) {
+    const entries: unknown[] = result;
+    for (const item of entries) {
       if (
         (typeof item === 'object' || typeof item === 'function') &&
         item !== null &&

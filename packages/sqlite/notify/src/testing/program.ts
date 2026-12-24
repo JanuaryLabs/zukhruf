@@ -209,7 +209,7 @@ export async function startProgram(
   const watchers = new Set<() => void>();
   void (async () => {
     for await (const line of started.lines()) {
-      printed.push(JSON.parse(line));
+      printed.push(parsePrinted(line));
       for (const watcher of watchers) watcher();
     }
   })();
@@ -302,7 +302,9 @@ function stallReported<T>(
       process.stderr.write(`${stalled.message}\n`);
       throw stalled;
     })
-    .finally(() => watchers.delete(watcher));
+    .finally(() => {
+      watchers.delete(watcher);
+    });
 }
 
 /** One line per series of payloads (a payload without its trailing digits): its count and its last payload. */
@@ -320,6 +322,18 @@ function series(payloads: readonly unknown[]): string[] {
   );
 }
 
+function parsePrinted(line: string): Printed {
+  const value: unknown = JSON.parse(line);
+  if (
+    typeof value !== 'object' ||
+    value === null ||
+    !('event' in value) ||
+    typeof value.event !== 'string'
+  )
+    throw new TypeError(`The program printed ${line}, which names no event`);
+  return { ...value, event: value.event };
+}
+
 function describeEvent(printed: Printed): string {
   return printed.event === 'error'
     ? `error (${String(printed['message'])})`
@@ -333,6 +347,12 @@ export function listenerAddresses(path: string, processId: number): string[] {
     .prepare('SELECT address FROM zukhruf_notify_listener WHERE process_id = ?')
     .all(processId)
     .map((row) => String(row['address']));
+}
+
+/** The first of `items`, such as the address of a program with one listener; throws when there is none. */
+export function first<T>(items: readonly T[]): T {
+  for (const item of items) return item;
+  throw new Error('There is no first item: the list is empty');
 }
 
 /** The notifications and errors that a `Notifications` of the test process gets. */
@@ -356,7 +376,9 @@ export function hear(
     heard.push(notification);
     for (const watcher of watchers) watcher();
   });
-  notifications.on('error', (error) => errors.push(error));
+  notifications.on('error', (error) => {
+    errors.push(error);
+  });
   return {
     notifications: heard,
     errors,

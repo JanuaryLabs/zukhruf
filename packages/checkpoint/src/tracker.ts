@@ -119,7 +119,8 @@ export class CappedTracker<P> {
 
   async #wait(signal: AbortSignal | undefined): Promise<void> {
     signal?.throwIfAborted();
-    const { promise, resolve, reject } = Promise.withResolvers<void>();
+    const { promise, resolve, reject }: PromiseWithResolvers<void> =
+      Promise.withResolvers();
     const abort = () => reject(signal?.reason);
     signal?.addEventListener('abort', abort, { once: true });
     this.#waiting.push(resolve);

@@ -38,20 +38,25 @@ test('each migration points at a module that exports a generator', async () => {
   );
 
   assert.ok(Object.keys(generators).length > 0);
+  const broken: string[] = [];
   for (const [name, migration] of Object.entries(generators)) {
-    assert.match(migration.version, /^\d+\.\d+\.\d+$/, name);
+    if (!/^\d+\.\d+\.\d+$/.test(migration.version)) {
+      broken.push(`${name}: the version ${migration.version}`);
+    }
     const source = migration.implementation
       .replace(/^\.\/dist\//, './src/')
       .replace(/\.js$/, '.ts');
     const module: unknown = await import(join(packageRoot, source));
-    assert.ok(
-      typeof module === 'object' &&
-        module !== null &&
-        'default' in module &&
-        typeof module.default === 'function',
-      name,
-    );
+    if (
+      typeof module !== 'object' ||
+      module === null ||
+      !('default' in module) ||
+      typeof module.default !== 'function'
+    ) {
+      broken.push(`${name}: ${source} exports no generator`);
+    }
   }
+  assert.deepEqual(broken, []);
 });
 
 // tools/peer-dependencies checks that packageJsonUpdates move each
@@ -71,7 +76,9 @@ test("move-peers-in-project-manifests runs at or after the newest packageJsonUpd
     .map(({ version }) => version)
     .toSorted(rcompare);
   assert.ok(migration, 'migrations.json has move-peers-in-project-manifests');
-  assert.ok(newest, 'migrations.json has a packageJsonUpdates entry');
+  if (newest === undefined) {
+    throw new Error('migrations.json has no packageJsonUpdates entry');
+  }
   assert.ok(
     gte(migration.version, newest),
     `move-peers-in-project-manifests runs at ${migration.version}, before the packageJsonUpdates of ${newest}: move it to the release of that entry`,

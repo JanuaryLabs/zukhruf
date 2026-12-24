@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import { type Socket, connect, createServer } from 'node:net';
 import { join } from 'node:path';
 
+import { Latch } from '@zukhruf/async';
 import { Docker } from '@zukhruf/docker';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { DockerTestbed } from '@zukhruf/testing/docker';
@@ -10,6 +11,7 @@ import type { DatabaseOptions } from '@zukhruf/testing/postgres';
 
 import { DockerEngineStore } from '../../lock-stores/docker/docker-engine-store.ts';
 import type { LockStore } from '../../mutex/lock-store.ts';
+import { isRecord } from '../../shared/is-record.ts';
 import {
   type Fixture,
   type Host,
@@ -36,6 +38,23 @@ interface DockerEngineLocation {
    * environment would reach argv.
    */
   environment: { DOCKER_HOST: string };
+}
+
+/** Reads the location that `dockerEngineFixture` wrote. */
+export function engineLocation(location: string): DockerEngineLocation {
+  const parsed: unknown = JSON.parse(location);
+  if (
+    !isRecord(parsed) ||
+    typeof parsed.namespace !== 'string' ||
+    !isRecord(parsed.environment) ||
+    typeof parsed.environment.DOCKER_HOST !== 'string'
+  ) {
+    throw new TypeError(`Not the location of an engine: ${location}`);
+  }
+  return {
+    namespace: parsed.namespace,
+    environment: { DOCKER_HOST: parsed.environment.DOCKER_HOST },
+  };
 }
 
 /** The image of each DockerEngineStore container. */
@@ -97,8 +116,7 @@ export async function dockerEngineFixture(
  * never disposes its client can exit.
  */
 export function dockerEngineStore(location: string) {
-  const { namespace, environment: engine }: DockerEngineLocation =
-    JSON.parse(location);
+  const { namespace, environment: engine } = engineLocation(location);
   // The location names the engine; the process gives what reaches it, such
   // as the PATH and HOME of `ssh -G` for an ssh:// engine.
   const environment = { ...process.env, ...engine };
@@ -136,7 +154,7 @@ const module: StoreModule = {
   export: 'openInProcess',
 };
 
-export const subject: Subject<Host> = {
+export const subject: Subject = {
   name: 'DockerEngineStore',
   fixture: dockerEngineFixture,
   open: async (location) => {
@@ -182,11 +200,11 @@ export async function engineProxy(docker: Docker) {
   const queues = new Map<Socket, Buffer[]>();
   let trigger: ({ request: RegExp } | { conflictOf: RegExp }) | undefined;
   const answers: { request: RegExp; answer: string }[] = [];
-  let reached = Promise.withResolvers<void>();
+  let reached = new Latch();
   let holding = false;
   const startHolding = () => {
     holding = true;
-    reached.resolve();
+    reached.open();
   };
   const server = createServer((client) => {
     const upstream = connect(enginePath);
@@ -197,8 +215,12 @@ export async function engineProxy(docker: Docker) {
       sockets.add(socket);
       socket.on('error', () => {});
     }
-    client.on('close', () => upstream.destroy());
-    upstream.on('close', () => client.destroy());
+    client.on('close', () => {
+      upstream.destroy();
+    });
+    upstream.on('close', () => {
+      client.destroy();
+    });
     client.on('data', (chunk: Buffer) => {
       if (partitioned.signal.aborted) return;
       const line = /^[A-Z]+ \S+ HTTP\/1\.1/.exec(chunk.toString('latin1'));
@@ -241,9 +263,9 @@ export async function engineProxy(docker: Docker) {
   await once(server, 'listening');
   const holdFrom = (next: { request: RegExp } | { conflictOf: RegExp }) => {
     trigger = next;
-    reached = Promise.withResolvers<void>();
+    reached = new Latch();
     return {
-      reached: reached.promise,
+      reached: reached.wait(),
       release: () => {
         holding = false;
         trigger = undefined;
@@ -280,8 +302,7 @@ export const partitionable: Partitionable = {
     return 2 * this.heartbeatInterval;
   },
   async partitionable(location, clock) {
-    const { namespace, environment }: DockerEngineLocation =
-      JSON.parse(location);
+    const { namespace, environment } = engineLocation(location);
     const stack = new AsyncDisposableStack();
     const direct = stack.use(
       await Docker.connect({ clock: globalThis, environment }),

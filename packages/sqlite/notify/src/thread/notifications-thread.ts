@@ -272,7 +272,7 @@ export class NotificationsThread
       const exit = await thread.exited();
       throw exit.kind === 'crashed' ? exit.error : error;
     }
-    if (ended.aborted) {
+    if (this.#ended.signal.aborted) {
       await thread.close();
       throw new DisposedError();
     }

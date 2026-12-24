@@ -8,6 +8,7 @@ import type {
 import { type RerankingModel, rerank } from 'ai';
 import { MockRerankingModelV4 } from 'ai/test';
 
+import { untilAborted } from '@zukhruf/async';
 import { test } from '@zukhruf/parameterized-test';
 
 import { rerankingBatchingMiddleware, wrapRerankingModel } from './index.ts';
@@ -213,7 +214,7 @@ test('a lone call reaches the inner model unchanged, with its topN and its own s
   // Assert
   assert.equal(calls.length, 1);
   assert.equal(calls[0]?.topN, 1);
-  assert.equal(calls[0]?.abortSignal, own);
+  assert.equal(calls[0].abortSignal, own);
 });
 
 void test.each(
@@ -341,11 +342,7 @@ test('a merged call gets a signal of its own, which aborts only when every calle
       seen.push(abortSignal?.aborted === true);
     }, 10);
     setTimeout(() => second.abort(reason), 20);
-    return new Promise((_resolve, reject) =>
-      abortSignal?.addEventListener('abort', () => reject(abortSignal.reason), {
-        once: true,
-      }),
-    );
+    return untilAborted(new Promise<never>(() => {}), abortSignal);
   });
 
   // Act

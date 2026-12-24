@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 
-import { type Tree, readJson, writeJson } from '@nx/devkit';
+import { type Tree, writeJson } from '@nx/devkit';
 
 import { test } from '@zukhruf/parameterized-test';
 
+import { readManifest } from '../../testing/generated-json.ts';
 import { generatorTree } from '../../testing/generator-tree.ts';
 import moveMutexDatabaseStoresToDatabase from './move-mutex-database-stores-to-database.ts';
 
@@ -65,7 +66,7 @@ try {
 }
 `,
       );
-      assert.deepEqual(readJson(tree, 'package.json'), {
+      assert.deepEqual(readManifest(tree, 'package.json'), {
         name: '@acme/source',
         dependencies: { '@zukhruf/mutex': '^0.8.70' },
       });
@@ -160,7 +161,7 @@ export async function open(pool: Pool, schema: string): Promise<Mutex> {
 }
 `,
   );
-  assert.deepEqual(readJson(tree, 'package.json'), {
+  assert.deepEqual(readManifest(tree, 'package.json'), {
     name: '@acme/source',
     dependencies: {
       '@zukhruf/database': '^0.8.70',
@@ -365,7 +366,7 @@ class WriterLockStore implements LockStore {
 }
 `,
   );
-  assert.deepEqual(readJson(tree, 'package.json'), {
+  assert.deepEqual(readManifest(tree, 'package.json'), {
     name: '@acme/source',
     dependencies: {
       '@zukhruf/database': '^0.8.70',
@@ -636,11 +637,11 @@ export const sqlServer = await SqlServerStore.open({
   const { nextSteps: first } = await moveMutexDatabaseStoresToDatabase(tree);
   const once = tree.read(path, 'utf8');
   assert.equal(first.length, 6);
-  const manifest = readJson(tree, 'package.json');
+  const manifest = readManifest(tree, 'package.json');
 
   const { nextSteps } = await moveMutexDatabaseStoresToDatabase(tree);
 
   assert.equal(tree.read(path, 'utf8'), once);
-  assert.deepEqual(readJson(tree, 'package.json'), manifest);
+  assert.deepEqual(readManifest(tree, 'package.json'), manifest);
   assert.deepEqual(nextSteps, []);
 });

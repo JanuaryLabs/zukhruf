@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { describe } from 'node:test';
 
+import { Latch } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 
@@ -94,9 +95,9 @@ describe('docker.watch() ends the stream when the caller or the engine ends it',
       scratch.path,
       (request, response) => {
         response.writeHead(200, { 'Content-Type': 'application/json' });
-        response.write(line({ Type: 'container', Action: 'start' }), () =>
-          request.socket.destroy(),
-        );
+        response.write(line({ Type: 'container', Action: 'start' }), () => {
+          request.socket.destroy();
+        });
       },
     );
     await using docker = await Docker.connect({
@@ -140,7 +141,7 @@ describe('docker.watch() ends the stream when the caller or the engine ends it',
     const events = await docker.watch();
     try {
       // Act
-      const found = await events.find(
+      const found: unknown = await events.find(
         (event: EngineApi.EventMessage) => event.Action === 'die',
       );
 
@@ -176,16 +177,16 @@ describe('docker.watch() starts at an instant of the engine clock', () => {
     // Act
     const events = await docker.watch({ filters });
     try {
-      const destroyed = await events.find(
+      const destroyed: unknown = await events.find(
         (event: EngineApi.EventMessage) => event.Action === 'destroy',
       );
 
       // Assert
-      assert.equal(destroyed?.Actor?.ID, 'c1');
+      assert.partialDeepStrictEqual(destroyed, { Actor: { ID: 'c1' } });
       assert.deepEqual(engine.paths, [
         '/_ping',
         '/v1.51/info',
-        `/v1.51/events?${new URLSearchParams({ since: '1577826000.5', filters: JSON.stringify(filters) })}`,
+        `/v1.51/events?${String(new URLSearchParams({ since: '1577826000.5', filters: JSON.stringify(filters) }))}`,
       ]);
     } finally {
       events.destroy();
@@ -209,7 +210,7 @@ describe('docker.watch() starts at an instant of the engine clock', () => {
     // Assert
     assert.deepEqual(engine.paths, [
       '/_ping',
-      `/v1.51/events?${new URLSearchParams({ since: '1700000000.25', filters: JSON.stringify(filters) })}`,
+      `/v1.51/events?${String(new URLSearchParams({ since: '1700000000.25', filters: JSON.stringify(filters) }))}`,
     ]);
   });
 });
@@ -288,11 +289,11 @@ describe('docker.watch() fails before the stream opens', () => {
   test('an abort while the engine has not answered GET /events rejects watch() with its reason and closes the connection of the request', async () => {
     // Arrange: the engine never answers GET /events.
     await using scratch = await new TemporaryFiles().directory('docker-test-');
-    const eventsArrived = Promise.withResolvers<void>();
-    const eventsClosed = Promise.withResolvers<void>();
+    const eventsArrived = new Latch();
+    const eventsClosed = new Latch();
     await using engine = await eventsEngine(scratch.path, (request) => {
-      request.socket.once('close', () => eventsClosed.resolve());
-      eventsArrived.resolve();
+      request.socket.once('close', () => eventsClosed.open());
+      eventsArrived.open();
     });
     await using docker = await Docker.connect({
       clock: globalThis,
@@ -304,14 +305,14 @@ describe('docker.watch() fails before the stream opens', () => {
       docker.watch({ signal: controller.signal }),
       (error: unknown) => error === reason,
     );
-    await eventsArrived.promise;
+    await eventsArrived.wait();
 
     // Act
     controller.abort(reason);
 
     // Assert
     await watching;
-    await eventsClosed.promise;
+    await eventsClosed.wait();
   });
 });
 
@@ -320,7 +321,7 @@ describe('docker.watch() gives one EventMessage for each line of the engine', ()
     // Arrange: the engine writes the rest of the split event only after the
     // test read the events before it, so the two parts come in two chunks.
     await using scratch = await new TemporaryFiles().directory('docker-test-');
-    const rest = Promise.withResolvers<void>();
+    const rest = new Latch();
     await using engine = await eventsEngine(
       scratch.path,
       (_request, response) => {
@@ -340,7 +341,7 @@ describe('docker.watch() gives one EventMessage for each line of the engine', ()
             split.subarray(0, cut),
           ]),
         );
-        void rest.promise.then(() => response.write(split.subarray(cut)));
+        void rest.wait().then(() => response.write(split.subarray(cut)));
       },
     );
     await using docker = await Docker.connect({
@@ -356,15 +357,17 @@ describe('docker.watch() gives one EventMessage for each line of the engine', ()
         await reader.next();
 
       // Act
-      rest.resolve();
+      rest.open();
       const started: IteratorResult<EngineApi.EventMessage> =
         await reader.next();
 
       // Assert
-      assert.equal(created.value?.Action, 'create');
-      assert.equal(attached.value?.Action, 'attach');
-      assert.equal(started.value?.Action, 'start');
-      assert.equal(started.value?.Actor?.Attributes?.name, 'café');
+      assert.partialDeepStrictEqual(created.value, { Action: 'create' });
+      assert.partialDeepStrictEqual(attached.value, { Action: 'attach' });
+      assert.partialDeepStrictEqual(started.value, { Action: 'start' });
+      assert.partialDeepStrictEqual(started.value, {
+        Actor: { Attributes: { name: 'café' } },
+      });
     } finally {
       events.destroy();
     }
@@ -387,12 +390,12 @@ describe('docker.watch() gives one EventMessage for each line of the engine', ()
     const events = await docker.watch();
     try {
       // Act
-      const died = await events.find(
+      const died: unknown = await events.find(
         (event: EngineApi.EventMessage) => event.Action === 'die',
       );
 
       // Assert
-      assert.equal(died?.Action, 'die');
+      assert.partialDeepStrictEqual(died, { Action: 'die' });
     } finally {
       events.destroy();
     }
@@ -449,12 +452,12 @@ describe('docker.watch() on the engine of the environment', () => {
           Cmd: ['true'],
           Labels: labels,
         });
-        const created = await events.find(
+        const created: unknown = await events.find(
           (event: EngineApi.EventMessage) => event.Action === 'create',
         );
 
         // Assert
-        assert.equal(created?.Actor?.ID, after.id);
+        assert.partialDeepStrictEqual(created, { Actor: { ID: after.id } });
       } finally {
         events.destroy();
       }
@@ -474,7 +477,8 @@ describe('docker.watch() on the engine of the environment', () => {
         Labels: { [TEST_LABEL]: run },
       });
       const { Created } = await container.inspect();
-      assert.ok(Created, 'the engine gives the Created of the container');
+      if (Created === undefined)
+        throw new Error('the engine gives no Created of the container');
 
       // Act
       const events = await docker.watch({
@@ -483,12 +487,12 @@ describe('docker.watch() on the engine of the environment', () => {
         signal: t.signal,
       });
       try {
-        const created = await events.find(
+        const created: unknown = await events.find(
           (event: EngineApi.EventMessage) => event.Action === 'create',
         );
 
         // Assert
-        assert.equal(created?.Actor?.ID, container.id);
+        assert.partialDeepStrictEqual(created, { Actor: { ID: container.id } });
       } finally {
         events.destroy();
       }
@@ -502,11 +506,11 @@ describe('docker.watch() closes the connection of its stream', () => {
   test('a disposal of the client destroys an open stream with ClientDisposedError and closes its connection', async () => {
     // Arrange
     await using scratch = await new TemporaryFiles().directory('docker-test-');
-    const eventsClosed = Promise.withResolvers<void>();
+    const eventsClosed = new Latch();
     await using engine = await eventsEngine(
       scratch.path,
       (request, response) => {
-        request.socket.once('close', () => eventsClosed.resolve());
+        request.socket.once('close', () => eventsClosed.open());
         quiet(request, response);
       },
     );
@@ -526,7 +530,7 @@ describe('docker.watch() closes the connection of its stream', () => {
 
       // Assert
       await found;
-      await eventsClosed.promise;
+      await eventsClosed.wait();
     } finally {
       events.destroy();
     }
@@ -535,11 +539,11 @@ describe('docker.watch() closes the connection of its stream', () => {
   test('a destroy of the stream after find() gave its event closes the connection of the stream', async () => {
     // Arrange: the engine writes one event and keeps its answer open.
     await using scratch = await new TemporaryFiles().directory('docker-test-');
-    const eventsClosed = Promise.withResolvers<void>();
+    const eventsClosed = new Latch();
     await using engine = await eventsEngine(
       scratch.path,
       (request, response) => {
-        request.socket.once('close', () => eventsClosed.resolve());
+        request.socket.once('close', () => eventsClosed.open());
         response.writeHead(200, { 'Content-Type': 'application/json' });
         response.write(line({ Type: 'container', Action: 'destroy' }));
       },
@@ -549,7 +553,7 @@ describe('docker.watch() closes the connection of its stream', () => {
       host: engine.host,
     });
     const events = await docker.watch();
-    const found = await events.find(
+    const found: unknown = await events.find(
       (event: EngineApi.EventMessage) => event.Action === 'destroy',
     );
 
@@ -557,18 +561,18 @@ describe('docker.watch() closes the connection of its stream', () => {
     events.destroy();
 
     // Assert
-    assert.equal(found?.Action, 'destroy');
-    await eventsClosed.promise;
+    assert.partialDeepStrictEqual(found, { Action: 'destroy' });
+    await eventsClosed.wait();
   });
 
   test('a destroy of the stream while no event comes closes the connection of the stream', async () => {
     // Arrange
     await using scratch = await new TemporaryFiles().directory('docker-test-');
-    const eventsClosed = Promise.withResolvers<void>();
+    const eventsClosed = new Latch();
     await using engine = await eventsEngine(
       scratch.path,
       (request, response) => {
-        request.socket.once('close', () => eventsClosed.resolve());
+        request.socket.once('close', () => eventsClosed.open());
         quiet(request, response);
       },
     );
@@ -584,6 +588,6 @@ describe('docker.watch() closes the connection of its stream', () => {
 
     // Assert
     await assert.rejects(found, { code: 'ERR_STREAM_PREMATURE_CLOSE' });
-    await eventsClosed.promise;
+    await eventsClosed.wait();
   });
 });

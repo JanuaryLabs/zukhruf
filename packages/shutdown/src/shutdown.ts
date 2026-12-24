@@ -53,7 +53,10 @@ export class Shutdown implements Disposable {
         cause.terminationSignal,
       );
     } else if (this.#controller.signal.aborted) {
-      process.exitCode ||= 1;
+      // The program may have set another failure; 0 is no failure.
+      const { exitCode } = process;
+      if (exitCode === undefined || exitCode === null || exitCode === 0)
+        process.exitCode = 1;
     }
   };
 

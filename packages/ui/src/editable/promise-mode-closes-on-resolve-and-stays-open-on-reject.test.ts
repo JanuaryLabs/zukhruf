@@ -18,9 +18,11 @@ test('promise mode closes the edit when the save resolves and stays open with th
       createElement(Editable, {
         value: 'Draft',
         defaultEditing: true,
-        onEditingChange: (editing: boolean) => editingChanges.push(editing),
+        onEditingChange: (editing: boolean) => {
+          editingChanges.push(editing);
+        },
         onValueCommit: () => {
-          const save = Promise.withResolvers<void>();
+          const save: PromiseWithResolvers<void> = Promise.withResolvers();
           saves.push(save);
           return save.promise;
         },

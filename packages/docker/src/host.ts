@@ -30,7 +30,7 @@ export function parseHost(host: string): ParsedHost {
     if (socketPath) return { kind: 'npipe', host, socketPath };
   } else if (host.startsWith('ssh://')) {
     const url = URL.parse(host);
-    if (url?.hostname) return sshHost(host, url);
+    if (url !== null && url.hostname !== '') return sshHost(host, url);
   }
   throw new UnsupportedHostError(host);
 }

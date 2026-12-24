@@ -123,7 +123,7 @@ async function backlogItems(
   ]);
   if (listed.status !== 0)
     throw new Error(
-      `agent-backlog could not list the items of the Consumers trailer (exit ${listed.status}):\n${listed.stderr.trimEnd()}`,
+      `agent-backlog could not list the items of the Consumers trailer (exit ${String(listed.status)}):\n${listed.stderr.trimEnd()}`,
     );
   const parsed: unknown = JSON.parse(listed.stdout);
   if (!isItemList(parsed))

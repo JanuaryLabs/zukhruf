@@ -18,6 +18,7 @@ import { type PairFeature, pairFeatures } from '../../src/pair-score.ts';
 import { vectorCache } from '../embedding-model.ts';
 import { Corpus } from '../feed.ts';
 import type { Partition } from '../metrics/contingency.ts';
+import { lookUp } from '../present.ts';
 import { analysedAsFed } from './analysed.ts';
 import type { Fold } from './folds.ts';
 
@@ -81,7 +82,7 @@ export class Stream {
             return [
               {
                 id,
-                vector: cache.fetch([id]).get(id)!,
+                vector: lookUp(cache.fetch([id]), id),
                 publishedAt: new Date(
                   Math.floor(publishedAt.getTime() / DAY_MS) * DAY_MS,
                 ),
@@ -147,8 +148,8 @@ export class FilledStream {
         seen.add(key);
         const values = pairFeatures(
           neighbour.similarity,
-          reports.get(id)!,
-          reports.get(neighbour.id)!,
+          lookUp(reports, id),
+          lookUp(reports, neighbour.id),
         );
         pairs.push({
           features: features.map((feature) => values[feature]),

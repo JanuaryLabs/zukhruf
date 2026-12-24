@@ -19,6 +19,7 @@ import { transaction } from '@zukhruf/sqlite-transaction';
 import type { Activity } from './activity.ts';
 import { ClaimTimer } from './claim-timer.ts';
 import { CurrentOperation } from './in-flight.ts';
+import { isGiven } from './is-given.ts';
 import type { WorkOptions } from './job-queue.ts';
 import * as LockWait from './lock-wait.ts';
 import * as NaiveTimestamp from './naive-timestamp.ts';
@@ -191,7 +192,7 @@ export class Timekeeper extends EventEmitter<
   // start(); no other instance reads them.
   #secondCronCache: SecondEntry[] = [];
   #leaseUntil = 0;
-  #secondTickTimer: ClockTimer | undefined;
+  #secondTickTimer: ClockTimer;
   #secondTickOrigin = 0;
   // pg-boss's _secondTicking: the tick in flight.
   readonly #secondTick = new CurrentOperation<void>();
@@ -546,7 +547,8 @@ export class Timekeeper extends EventEmitter<
         // send() refuses the job up front, where the cron statement would
         // fail on the CHECK.
         assert(
-          policy !== policies.key_strict_fifo || job.options.singletonKey,
+          policy !== policies.key_strict_fifo ||
+            isGiven(job.options.singletonKey),
           `${policies.key_strict_fifo} queues require a singletonKey`,
         );
         entries.set(id, { schedule, id, interval, job });
@@ -771,9 +773,10 @@ export class Timekeeper extends EventEmitter<
         return await this.#manager.send({ ...request, options });
       }),
     );
-    for (const [index, result] of results.entries()) {
-      if (result.status === 'rejected') {
-        this.#reportSendItError(result.reason, jobs[index]!);
+    for (const [index, job] of jobs.entries()) {
+      const result = results[index];
+      if (result?.status === 'rejected') {
+        this.#reportSendItError(result.reason, job);
       }
     }
   }
@@ -866,7 +869,7 @@ function getSchedules(
       : db
           .prepare(`${columns} WHERE queue_name = ? AND key = ?`)
           .all(only.name, only.key)
-  ).map((value) => {
+  ).map((value): Schedule => {
     const row = Row.parse(value, 'schedule');
     const data = Row.readNullableString(row, 'data');
     const options = Row.readNullableString(row, 'options');

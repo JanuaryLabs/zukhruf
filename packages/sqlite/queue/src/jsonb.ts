@@ -36,10 +36,10 @@ export function contains(haystack: unknown, needle: unknown): boolean {
 // surrogate as U+FFFD, as node:sqlite binds it too. Postgres's jsonb input
 // then rejects text that is not JSON and the first escape it cannot store.
 export function parameter(value: unknown): string {
-  const serialized: string | undefined =
+  const serialized =
     typeof value === 'string'
       ? value
-      : JSON.stringify(value, (_, item: unknown) =>
+      : stringify(value, (_, item) =>
           typeof item === 'bigint' ? item.toString() : item,
         );
   if (serialized === undefined) {
@@ -52,6 +52,15 @@ export function parameter(value: unknown): string {
   }
   assertEscapes(serialized);
   return serialized;
+}
+
+// JSON.stringify, which gives undefined for a value that JSON cannot hold,
+// such as a function; its type in TypeScript leaves the undefined out.
+export function stringify(
+  value: unknown,
+  replacer?: (key: string, item: unknown) => unknown,
+): string | undefined {
+  return JSON.stringify(value, replacer);
 }
 
 // Postgres's JSON lexer reads the \u escapes in text order and refuses the

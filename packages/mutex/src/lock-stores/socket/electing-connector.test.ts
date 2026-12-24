@@ -40,7 +40,9 @@ describe('Electing connector', () => {
     const onSocket = (message: unknown) => {
       if (getTestContext() !== t) return;
       if (!isRecord(message) || !(message.socket instanceof Socket)) return;
-      message.socket.once('connect', () => connects++);
+      message.socket.once('connect', () => {
+        connects++;
+      });
     };
     subscribe('net.client.socket', onSocket);
     const connector = new ElectingConnector({
@@ -102,7 +104,9 @@ describe('Electing connector', () => {
     const held = await election.campaign();
     assert.ok(held, 'The test must hold the term');
     await using welcoming = await new Server((peer) => {
-      linesOf(peer).once('line', () => peer.write('{"op":"welcome"}\n'));
+      linesOf(peer).once('line', () => {
+        peer.write('{"op":"welcome"}\n');
+      });
     }).serve(
       new PipeEndpoint(join(directory.path, 'lock.sock'), {
         prefix: 'zukhruf-mutex',
@@ -138,7 +142,8 @@ describe('Electing connector', () => {
           { signal: t.signal },
         );
         const [toServer, toLeader] = sockets;
-        assert.ok(toServer && toLeader);
+        assert.ok(toServer);
+        assert.ok(toLeader);
         const observerClosed = once(toLeader, 'close');
 
         // Act: the leader leaves, and its server keeps the connection open.
@@ -169,7 +174,9 @@ describe('Electing connector', () => {
     const election = socketElection(directory.path, globalThis);
     const held = await election.campaign();
     assert.ok(held, 'The test must hold the term');
-    await using silent = await new Server((peer) => peer.resume()).serve(
+    await using silent = await new Server((peer) => {
+      peer.resume();
+    }).serve(
       new PipeEndpoint(join(directory.path, 'lock.sock'), {
         prefix: 'zukhruf-mutex',
       }),
@@ -180,7 +187,9 @@ describe('Electing connector', () => {
     const onSocket = (message: unknown) => {
       if (getTestContext() !== t) return;
       if (!isRecord(message) || !(message.socket instanceof Socket)) return;
-      message.socket.once('connect', () => connects++);
+      message.socket.once('connect', () => {
+        connects++;
+      });
     };
     subscribe('net.client.socket', onSocket);
     const connector = new ElectingConnector({
@@ -288,11 +297,8 @@ describe('Electing connector', () => {
         1,
         'The process must win the term at its next try',
       );
-      const [first, second, ...more] = triedAt;
-      assert.ok(
-        first !== undefined && second !== undefined && more.length === 0,
-        `The process must try two times, not ${triedAt.length}`,
-      );
+      assert.equal(triedAt.length, 2, 'The process must try two times');
+      const [first = NaN, second = NaN] = triedAt;
       assert.ok(
         second - first >= 20,
         `The next try must wait the first step, 25 ms less 20 % at the least, not ${second - first} ms`,
@@ -440,7 +446,7 @@ describe('Electing connector', () => {
       connecting.catch(() => {});
       const reached = await Promise.race([
         connecting.then(async (connection) => {
-          await connection?.close();
+          await connection.close();
           return 'the successor';
         }),
         waitFor(() => assert.equal(clock.countTimers(), 1), {
@@ -474,7 +480,9 @@ describe('Electing connector', () => {
     const leader = createServer((peer) => {
       peers.add(peer);
       peer.on('error', () => {});
-      linesOf(peer).once('line', () => peer.destroy());
+      linesOf(peer).once('line', () => {
+        peer.destroy();
+      });
     });
     leader.listen(socketPath);
     await once(leader, 'listening');
@@ -519,7 +527,9 @@ describe('Electing connector', () => {
     } finally {
       unsubscribe('net.client.socket', onSocket);
       for (const peer of peers) peer.destroy();
-      await new Promise<void>((resolve) => leader.close(() => resolve()));
+      await new Promise<void>((resolve) => {
+        leader.close(() => resolve());
+      });
     }
   });
 });

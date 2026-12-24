@@ -1,5 +1,6 @@
 import type { Database } from '@zukhruf/testing/sqlserver';
 
+import { isRecord } from '../../shared/is-record.ts';
 import type { Fixture } from '../contract/subject.ts';
 
 /** How a store of a server case reaches its database. The location of the fixture is this object as JSON. */
@@ -25,7 +26,27 @@ export const serverOf = ({
   database,
 });
 
-export const serverAt = (location: string): Server => JSON.parse(location);
+/** Reads the location that `serverFixture` wrote. */
+export function serverAt(location: string): Server {
+  const parsed: unknown = JSON.parse(location);
+  if (
+    !isRecord(parsed) ||
+    typeof parsed.host !== 'string' ||
+    typeof parsed.port !== 'number' ||
+    typeof parsed.user !== 'string' ||
+    typeof parsed.password !== 'string' ||
+    typeof parsed.database !== 'string'
+  ) {
+    throw new TypeError('The location of the fixture names no server.');
+  }
+  return {
+    host: parsed.host,
+    port: parsed.port,
+    user: parsed.user,
+    password: parsed.password,
+    database: parsed.database,
+  };
+}
 
 /**
  * Makes a new database with `prepare`, which creates what the app creates

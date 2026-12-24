@@ -266,8 +266,7 @@ export class MemoryGroupedSnapshotIndex implements GroupedSnapshotIndex {
   // no fingerprint whose records did not change: the store has it already.
   #unchanged(key: string, group: SavedGroup): boolean {
     const before = this.#groups.get(key);
-    if (before === undefined || before.fingerprint !== group.fingerprint)
-      return false;
+    if (before?.fingerprint !== group.fingerprint) return false;
     const records = Object.entries(group.snapshot);
     return (
       records.length === Object.keys(before.snapshot).length &&

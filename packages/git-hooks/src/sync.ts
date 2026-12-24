@@ -32,13 +32,13 @@ export class Sync extends Step<Commit> {
           const ran = await snapshot.bin('nx', ['run', target]);
           if (ran.status !== 0)
             throw new Error(
-              `nx run ${target} exited with ${ran.status}:\n${`${ran.stdout}${ran.stderr}`.trimEnd()}`,
+              `nx run ${target} exited with ${String(ran.status)}:\n${`${ran.stdout}${ran.stderr}`.trimEnd()}`,
             );
         }
         const { status, stdout, stderr } = await snapshot.bin('nx', ['sync']);
         if (status !== 0)
           throw new Error(
-            `nx sync exited with ${status}:\n${`${stdout}${stderr}`.trimEnd()}`,
+            `nx sync exited with ${String(status)}:\n${`${stdout}${stderr}`.trimEnd()}`,
           );
       });
     } catch (error) {

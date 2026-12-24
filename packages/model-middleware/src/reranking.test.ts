@@ -131,9 +131,9 @@ test('a partial hit calls the model once with the distinct misses only, without 
   const call = calls[1];
   assert.equal(call?.topN, undefined);
   assert.equal(call?.query, 'q');
-  assert.equal(call?.abortSignal, controller.signal);
-  assert.equal(call?.headers?.['x-tenant'], 'acme');
-  assert.deepEqual(call?.providerOptions, providerOptions);
+  assert.equal(call.abortSignal, controller.signal);
+  assert.equal(call.headers?.['x-tenant'], 'acme');
+  assert.deepEqual(call.providerOptions, providerOptions);
 });
 
 test('the answer holds every document, duplicates too, sorted by score with ties by the original index, and cut to topN, the same for a hit and a miss', async () => {
@@ -306,17 +306,20 @@ void test.each(
 test('response, provider metadata and warnings come from the miss call, and a full hit has none', async () => {
   // Arrange
   const model = new MockRerankingModelV4({
-    doRerank: async ({ documents }) => ({
-      ranking: documents.values.map((_, index) => ({
-        index,
-        relevanceScore: 1 - index / 10,
-      })),
-      response: { id: `response ${documents.values.join()}` },
-      providerMetadata: { mock: { request: documents.values.join() } },
-      warnings: [
-        { type: 'other', message: `reranked ${documents.values.join()}` },
-      ],
-    }),
+    doRerank: async ({ documents }) => {
+      const texts = documents.values
+        .map((value) => (typeof value === 'string' ? value : ''))
+        .join();
+      return {
+        ranking: documents.values.map((_, index) => ({
+          index,
+          relevanceScore: 1 - index / 10,
+        })),
+        response: { id: `response ${texts}` },
+        providerMetadata: { mock: { request: texts } },
+        warnings: [{ type: 'other', message: `reranked ${texts}` }],
+      };
+    },
   });
   const cached = wrapRerankingModel({
     model,

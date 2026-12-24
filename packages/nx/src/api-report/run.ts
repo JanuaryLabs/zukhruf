@@ -17,7 +17,12 @@ import {
 } from '@microsoft/api-extractor';
 import * as ts from 'typescript';
 
-import { type TypesEntry, reportName, typesEntries } from './exports.ts';
+import {
+  type Manifest,
+  type TypesEntry,
+  reportName,
+  typesEntries,
+} from './exports.ts';
 
 const {
   values: { update, 'temp-folder': tempFolder },
@@ -35,18 +40,24 @@ if (tempFolder === undefined) {
 
 const projectFolder = process.cwd();
 const packageJsonFullPath = join(projectFolder, 'package.json');
-const manifest = JSON.parse(await readFile(packageJsonFullPath, 'utf8'));
+const parsed: unknown = JSON.parse(await readFile(packageJsonFullPath, 'utf8'));
+if (typeof parsed !== 'object' || parsed === null) {
+  throw new TypeError(`${packageJsonFullPath} is not a JSON object`);
+}
+const manifest: Manifest = parsed;
+// A package with no name has no entry, so no report takes this name.
+const packageName = String(manifest.name);
 const reportFolder = join(projectFolder, 'etc');
 const lib = projectLib();
 
 const entries = await expand(typesEntries(manifest));
 const reports = new Map<string, TypesEntry>();
 for (const entry of entries) {
-  const name = reportName(manifest.name, entry.subpath);
+  const name = reportName(packageName, entry.subpath);
   const other = reports.get(name);
   if (other !== undefined) {
     throw new Error(
-      `The exports ${other.subpath} and ${entry.subpath} of ${manifest.name} give the same API report, etc/${name}.api.md: a report replaces each / of a subpath with -. Rename one of the subpaths.`,
+      `The exports ${other.subpath} and ${entry.subpath} of ${packageName} give the same API report, etc/${name}.api.md: a report replaces each / of a subpath with -. Rename one of the subpaths.`,
     );
   }
   reports.set(name, entry);
@@ -140,14 +151,14 @@ for await (const file of glob('*.api.md', { cwd: reportFolder })) {
       );
     } else {
       failures.push(
-        `etc/${file} has no entry in the exports of ${manifest.name}.`,
+        `etc/${file} has no entry in the exports of ${packageName}.`,
       );
     }
   }
 }
 if (failures.length > 0) {
   process.stderr.write(
-    `${[...failures, ...(update ? [] : [`Run the api-report:update target of ${manifest.name} and commit the reports.`])].join('\n')}\n`,
+    `${[...failures, ...(update ? [] : [`Run the api-report:update target of ${packageName} and commit the reports.`])].join('\n')}\n`,
   );
   process.exitCode = 1;
 }
@@ -158,7 +169,9 @@ if (failures.length > 0) {
 // the compiler takes its default lib for the target, as tsc does.
 function projectLib() {
   const path = join(projectFolder, 'tsconfig.lib.json');
-  const { config, error } = ts.readConfigFile(path, ts.sys.readFile);
+  const read = ts.readConfigFile(path, (file) => ts.sys.readFile(file));
+  const config: unknown = read.config;
+  const { error } = read;
   // TypeScript's "Cannot read file" diagnostic.
   if (error?.code === 5083) {
     return undefined;

@@ -26,6 +26,7 @@ import {
   MockSpeechModelV4,
 } from 'ai/test';
 
+import { Latch } from '@zukhruf/async';
 import { test } from '@zukhruf/parameterized-test';
 import { TestClock } from '@zukhruf/testing/clock';
 
@@ -175,9 +176,7 @@ const KINDS: readonly Kind[] = [
         ...options,
       });
       const { relevant } = answers;
-      return relevant.type === 'boolean'
-        ? Math.round(relevant.probability * 10)
-        : Number.NaN;
+      return Math.round(relevant.probability * 10);
     },
   },
   {
@@ -270,13 +269,13 @@ function hung(): {
   readonly started: Promise<void>;
 } {
   const signals: (AbortSignal | undefined)[] = [];
-  const started = Promise.withResolvers<void>();
+  const started = new Latch();
   return {
     signals,
-    started: started.promise,
+    started: started.wait(),
     respond: (abortSignal) => {
       signals.push(abortSignal);
-      started.resolve();
+      started.open();
       return new Promise(() => {});
     },
   };
@@ -317,8 +316,9 @@ void test.each(KINDS, ({ name, call }) =>
       assert.equal(error.isRetryable, true);
       assert.match(error.message, /test-model/);
       assert.match(error.message, /1000 ms/);
+      assert.ok(error.requestBodyValues instanceof Object);
       assert.equal(
-        Object.hasOwn(Object(error.requestBodyValues), 'abortSignal'),
+        Object.hasOwn(error.requestBodyValues, 'abortSignal'),
         false,
       );
       return true;
@@ -460,7 +460,7 @@ test("timeoutMiddleware with streamText: an abort of the caller's signal ends th
 test('timeoutMiddleware does not cut a stream that started within the time', async (t) => {
   // Arrange
   await using clock = new TestClock(t, 0);
-  const rest = Promise.withResolvers<void>();
+  const rest = new Latch();
   let signal: AbortSignal | undefined;
   const model = wrapLanguageModel({
     model: new MockLanguageModelV4({
@@ -471,7 +471,7 @@ test('timeoutMiddleware does not cut a stream that started within the time', asy
           stream: ReadableStream.from(
             (async function* () {
               yield* [start, textStart].filter((part) => part !== undefined);
-              await rest.promise;
+              await rest.wait();
               yield* after;
             })(),
           ),
@@ -485,7 +485,7 @@ test('timeoutMiddleware does not cut a stream that started within the time', asy
 
   // Act
   await clock.tick(MS * 2);
-  rest.resolve();
+  rest.open();
 
   // Assert
   assert.equal(await text, 'late');

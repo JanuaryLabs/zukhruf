@@ -234,7 +234,7 @@ test('mode immediate takes the write lock at BEGIN, and mode deferred takes it a
   transaction(
     database,
     () => {
-      assert.doesNotThrow(write);
+      write();
       database.exec("INSERT INTO notes VALUES ('own')");
       assert.throws(write, { errcode: 5, message: 'database is locked' });
     },

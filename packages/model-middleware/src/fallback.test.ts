@@ -22,6 +22,7 @@ import {
   MockSpeechModelV4,
 } from 'ai/test';
 
+import { Latch } from '@zukhruf/async';
 import { test } from '@zukhruf/parameterized-test';
 import { TestClock } from '@zukhruf/testing/clock';
 
@@ -72,7 +73,8 @@ function split<Model>(
   models: readonly Model[],
 ): readonly [Model, readonly [Model, ...Model[]]] {
   const [first, second, ...rest] = models;
-  assert.ok(first !== undefined && second !== undefined);
+  if (first === undefined || second === undefined)
+    throw new Error('split needs two models or more.');
   return [first, [second, ...rest]];
 }
 
@@ -451,11 +453,11 @@ void test.each(
       // Arrange
       const caller = new AbortController();
       const reason = new DOMException('The caller stopped', 'AbortError');
-      const started = Promise.withResolvers<void>();
+      const started = new Latch();
       const second = model({ answer: 2 });
       const call = wrap([
         (abortSignal) => {
-          started.resolve();
+          started.open();
           // The model rejects at the abort, as fetch does, with an error of
           // its own.
           return new Promise((_, reject) => {
@@ -466,7 +468,7 @@ void test.each(
       ]);
       const answer = call({ abortSignal: caller.signal });
       answer.catch(() => {});
-      await started.promise;
+      await started.wait();
 
       // Act
       caller.abort(reason);
@@ -480,13 +482,13 @@ void test.each(
 test("fallbackMiddleware with streamText: an abort of the caller's signal ends the stream with an abort part, and calls no other model", async () => {
   // Arrange
   const caller = new AbortController();
-  const started = Promise.withResolvers<void>();
+  const started = new Latch();
   const second = model({ answer: 2 });
   const [first, models] = split(
     languageModels(
       [
         (abortSignal) => {
-          started.resolve();
+          started.open();
           return new Promise((_, reject) => {
             abortSignal?.addEventListener('abort', () => reject(failure(500)));
           });
@@ -506,7 +508,7 @@ test("fallbackMiddleware with streamText: an abort of the caller's signal ends t
     abortSignal: caller.signal,
   });
   const types = Array.fromAsync(stream, ({ type }) => type);
-  await started.promise;
+  await started.wait();
 
   // Act
   caller.abort(new DOMException('The caller stopped', 'AbortError'));
@@ -578,9 +580,9 @@ void test.each(['errors', 'gives an error part'] as const, (how) =>
       languageModels([model({ answer: 1 }).respond, second.respond], true),
     );
     const [start, textStart, delta] = streamParts('1');
-    assert.ok(
-      start !== undefined && textStart !== undefined && delta !== undefined,
-    );
+    assert.ok(start);
+    assert.ok(textStart);
+    assert.ok(delta);
     const { stream } = streamText({
       model: wrapLanguageModel({
         model: failingStream([start, textStart, delta], late, how),
@@ -687,7 +689,7 @@ test('fallbackMiddleware: an answer between two failures starts the count of fai
     ],
     { failures: 2, milliseconds: MS, clock },
   );
-  assert.ok(call !== undefined);
+  assert.ok(call);
 
   // Act
   const answers = [];

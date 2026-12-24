@@ -4,6 +4,7 @@ import { describe } from 'node:test';
 import { it } from '@zukhruf/parameterized-test';
 
 import type { JobQueue } from '../index.ts';
+import { callUntyped } from '../testing/call-untyped.ts';
 import { id } from '../testing/job-id.ts';
 import { outcome } from '../testing/outcome.ts';
 import { supervised } from '../testing/supervised.ts';
@@ -34,7 +35,7 @@ async function list(
 // The names a read gives, in its order, from arguments as an untyped caller
 // sends them.
 async function names(queue: JobQueue, ...args: unknown[]) {
-  const queues: unknown = await Reflect.apply(queue.getQueues, queue, args);
+  const queues = await callUntyped(queue, 'getQueues', ...args);
   assert.ok(Array.isArray(queues));
   return queues.map((found: { name: string }) => found.name);
 }
@@ -168,7 +169,7 @@ describe('getQueues()', () => {
         const observed = await Parity.assertSame(async ({ queue }) => {
           await queue.start();
           await queue.createQueue('jobs');
-          return outcome(() => Reflect.apply(queue.getQueues, queue, row.args));
+          return outcome(() => callUntyped(queue, 'getQueues', ...row.args));
         });
 
         assert.equal(observed, row.refusal);

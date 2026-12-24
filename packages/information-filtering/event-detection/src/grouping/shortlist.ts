@@ -56,8 +56,7 @@ export class Shortlist {
   // first: the neighbours for this.#k. Each next ask doubles k.
   #widen(id: string, first: readonly Neighbour[]): Neighbour[] {
     let neighbours = first;
-    let k = this.#k;
-    while (true) {
+    for (let k = this.#k; ;) {
       const kept = neighbours
         .values()
         .filter((neighbour) => this.#table.has(neighbour.id))

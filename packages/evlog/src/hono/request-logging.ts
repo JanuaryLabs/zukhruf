@@ -24,7 +24,7 @@ declare module 'hono' {
 export function requestLogging(config: EvlogConfig): MiddlewareHandler {
   const logging = evlog(toMiddlewareOptions(config));
   const echoId = requestId({ generator: evlogRequestId });
-  return (c, next) =>
+  return (c: Context<EvlogVariables, string>, next) =>
     logging(c, async () => {
       await echoId(c, () => afterHandler(c, next));
     });
@@ -93,39 +93,44 @@ function watchAnsweringRoute(c: Context): {
   readonly index: number | undefined;
   [Symbol.dispose](): void;
 } {
-  const { get, set } = resAccessor(c);
+  const res = resAccessor(c);
   let index: number | undefined;
   const unwatch = () => Reflect.deleteProperty(c, 'res');
   Object.defineProperty(c, 'res', {
     configurable: true,
-    get: () => get.call(c),
+    get: res.get,
     set: (response: Response) => {
       index = c.req.routeIndex;
       unwatch();
-      set.call(c, response);
+      res.set(response);
     },
   });
   return {
     get index() {
       return index;
     },
-    [Symbol.dispose]: unwatch,
+    [Symbol.dispose]: () => {
+      unwatch();
+    },
   };
 }
 
 function resAccessor(c: Context): {
-  get: (this: Context) => Response;
-  set: (this: Context, response: Response) => void;
+  readonly get: () => unknown;
+  readonly set: (response: Response) => void;
 } {
   const prototype: unknown = Object.getPrototypeOf(c);
-  const descriptor =
-    typeof prototype === 'object' && prototype !== null
-      ? Object.getOwnPropertyDescriptor(prototype, 'res')
-      : undefined;
-  if (descriptor?.get === undefined || descriptor.set === undefined) {
-    throw new TypeError(
-      "Hono's Context has no res accessor on its prototype: this version of Hono is not supported",
-    );
+  if (typeof prototype === 'object' && prototype !== null) {
+    const descriptor = Object.getOwnPropertyDescriptor(prototype, 'res');
+    if (descriptor?.get !== undefined && descriptor.set !== undefined)
+      return {
+        get: (): unknown => Reflect.get(prototype, 'res', c),
+        set: (response) => {
+          Reflect.set(prototype, 'res', response, c);
+        },
+      };
   }
-  return { get: descriptor.get, set: descriptor.set };
+  throw new TypeError(
+    "Hono's Context has no res accessor on its prototype: this version of Hono is not supported",
+  );
 }

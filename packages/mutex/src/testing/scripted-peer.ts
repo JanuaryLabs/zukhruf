@@ -2,10 +2,20 @@ import { EventEmitter, addAbortListener } from 'node:events';
 
 import type { Connection, ConnectionEvents } from '@zukhruf/rpc';
 
+/** One end of a connection, and what its peer does and saw. */
+interface ScriptedPeer<Outgoing, Incoming> {
+  readonly connection: Connection<Outgoing>;
+  readonly sent: Outgoing[];
+  readonly refs: ('ref' | 'unref')[];
+  readonly closes: number;
+  deliver: (message: Incoming) => boolean;
+  drop: () => boolean;
+}
+
 /** One end of a connection whose peer is driven by the test. */
 export function scriptedPeer<Outgoing, Incoming>(
   onSend: (message: Outgoing) => Promise<void> = async () => {},
-) {
+): ScriptedPeer<Outgoing, Incoming> {
   const sent: Outgoing[] = [];
   const refs: ('ref' | 'unref')[] = [];
   let closes = 0;

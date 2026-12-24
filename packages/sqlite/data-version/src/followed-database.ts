@@ -35,8 +35,9 @@ class OpenFile implements Disposable {
   }
 
   get observation(): string {
-    // PRAGMA data_version always gives one row.
-    return `${this.identity}|${String(this.#version.get()!.data_version)}`;
+    const row = this.#version.get();
+    if (row === undefined) throw new Error('PRAGMA data_version gave no row');
+    return `${String(this.identity)}|${String(row.data_version)}`;
   }
 
   [Symbol.dispose](): void {

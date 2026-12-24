@@ -99,7 +99,9 @@ test('a second generate call with the same params calls no model, gives the answ
       store: new ModelCacheStore(new SqliteDatabase(open(':memory:')), {
         table: 'model_cache',
       }),
-      onHit: (hit) => hits.push(hit),
+      onHit: (hit) => {
+        hits.push(hit);
+      },
     }),
   });
   const first = await model.doGenerate({ prompt: PROMPT });
@@ -114,12 +116,12 @@ test('a second generate call with the same params calls no model, gives the answ
   assert.ok(second.response?.timestamp instanceof Date);
   assert.equal(fake.doGenerateCalls.length, 1);
   assert.deepEqual(hits, [{ type: 'generate', result: stored }]);
-  assert.ok(request !== undefined);
+  assert.ok(request);
 });
 
 test('generateText with other headers and another signal hits, and another prompt or temperature misses', async () => {
   // Arrange
-  const fake = new MockLanguageModelV4({
+  const fake: MockLanguageModelV4 = new MockLanguageModelV4({
     doGenerate: async ({ prompt }) =>
       answer(`answer ${fake.doGenerateCalls.length} to ${prompt.length}`),
   });
@@ -270,7 +272,9 @@ test('a second stream with the same params replays the parts and the response of
       store: new ModelCacheStore(new SqliteDatabase(open(':memory:')), {
         table: 'model_cache',
       }),
-      onHit: (hit) => hits.push(hit),
+      onHit: (hit) => {
+        hits.push(hit);
+      },
     }),
   });
   const first = await model.doStream({ prompt: PROMPT });

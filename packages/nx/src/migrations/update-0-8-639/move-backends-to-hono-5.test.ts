@@ -101,8 +101,8 @@ test('a pin above node-app’s stays, a range below it moves, and a hono package
     manifestPath,
   );
   assert.equal(dependencies?.['evlog'], '2.99.0');
-  assert.equal(dependencies?.['@hono/node-server'], undefined);
-  assert.equal(dependencies?.['hono'], undefined);
+  assert.equal(dependencies['@hono/node-server'], undefined);
+  assert.equal(dependencies['hono'], undefined);
   assert.deepEqual(devDependencies, { hono: '5.0.3' });
 });
 

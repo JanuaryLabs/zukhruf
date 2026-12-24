@@ -145,7 +145,9 @@ export class ElectingConnector implements ClientConnector {
     }
     using following = new DisposableStack();
     // Nobody will use this socket, and an open one would keep the process alive.
-    following.defer(() => socket.destroy());
+    following.defer(() => {
+      socket.destroy();
+    });
     this.#options.connected();
     following.move();
     return new SocketConnection<LockRequest>(socket);
@@ -286,7 +288,9 @@ async function greetUnlessAborted(
   signal: AbortSignal,
 ): Promise<Greeting> {
   using greeting = new DisposableStack();
-  greeting.defer(() => socket.destroy());
+  greeting.defer(() => {
+    socket.destroy();
+  });
   const greeted = await untilAborted(greet(socket, session), signal);
   greeting.move();
   return greeted;

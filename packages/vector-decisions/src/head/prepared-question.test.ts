@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { test } from '@zukhruf/parameterized-test';
@@ -10,6 +9,7 @@ import {
   type Tensor,
   loadWeights,
 } from '../index.ts';
+import tiny from './fixtures/tiny-head.json' with { type: 'json' };
 
 const TINY_HEAD = join(import.meta.dirname, 'fixtures/tiny-head.safetensors');
 // Venn's logits in float64 (fixtures/generate.py) and the package's differ
@@ -23,10 +23,6 @@ type GoldenCase = {
   readonly states: number[][];
   readonly logits: number[][];
 };
-
-const tiny: { readonly cases: readonly GoldenCase[] } = JSON.parse(
-  readFileSync(join(import.meta.dirname, 'fixtures/tiny-head.json'), 'utf8'),
-);
 
 function goldenCase(name: string): GoldenCase {
   const golden = tiny.cases.find((candidate) => candidate.name === name);
@@ -142,7 +138,9 @@ test('weights that lack a tensor of the head, or do not fit together, are refuse
       ),
     });
   assert.ok(
-    CosineAbstention.fromWeights(new Map([...weights, ['extra', scalar(1)]])),
+    CosineAbstention.fromWeights(
+      new Map([...weights, ['extra', scalar(1)]]),
+    ) instanceof CosineAbstention,
   );
 });
 

@@ -25,7 +25,7 @@ export type ResetLockSubject<E extends Engine> = {
       write(row: string): Write<E>;
       clear(during: () => Promise<void>): Write<E>;
       outputs(): Promise<readonly string[]>;
-      waiting(): Promise<number>;
+      waiting: () => Promise<number>;
     }
   >;
 };
@@ -145,11 +145,12 @@ async function waits(
   call: Promise<unknown>,
   waiting: () => Promise<number>,
 ): Promise<boolean> {
-  let ended = false;
+  // An object, because the compiler keeps `false` of a variable that only a callback sets.
+  const state = { ended: false };
   const end = () => {
-    ended = true;
+    state.ended = true;
   };
   void call.then(end, end);
-  while (!ended) if ((await waiting()) > 0) return true;
+  while (!state.ended) if ((await waiting()) > 0) return true;
   return false;
 }

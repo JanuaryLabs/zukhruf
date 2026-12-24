@@ -8,10 +8,16 @@ export interface DefaultFolder extends AsyncDisposable {
   readonly path: string;
 }
 
+/** The id of the user that runs the tests. */
+export function currentUid(): number {
+  if (process.getuid === undefined) throw new Error('Windows has no user ids');
+  return process.getuid();
+}
+
 /** A fresh prefix, and the removal of its default folder at the end of the test. */
 export function defaultFolder(): DefaultFolder {
   const prefix = `pipes-test-${randomUUID().slice(0, 8)}`;
-  const path = `/tmp/${prefix}-${process.getuid!()}`;
+  const path = `/tmp/${prefix}-${currentUid()}`;
   return {
     prefix,
     path,

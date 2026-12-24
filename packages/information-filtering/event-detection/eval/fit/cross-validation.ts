@@ -2,6 +2,7 @@ import type { Design } from '../../src/index.ts';
 import type { PairFeature } from '../../src/pair-score.ts';
 import type { Partition } from '../metrics/contingency.ts';
 import { mainScore } from '../metrics/metrics.ts';
+import { at, lookUp } from '../present.ts';
 import { partitions } from '../score.ts';
 import type { Fold } from './folds.ts';
 import { type Fitted, fit } from './irls.ts';
@@ -58,7 +59,7 @@ export class CrossValidation {
     if (model === undefined) {
       const pairs = this.#streams
         .filter(({ fold }) => !excluded.includes(fold.name))
-        .flatMap(({ fold }) => this.#pairs.get(fold.name)!);
+        .flatMap(({ fold }) => lookUp(this.#pairs, fold.name));
       model = fit(
         pairs.map((pair) => pair.features),
         pairs.map((pair) => pair.label),
@@ -75,9 +76,9 @@ export class CrossValidation {
     const term = (feature: PairFeature) => {
       const index = features.indexOf(feature);
       return {
-        weight: model.weights[index + 1]!,
-        mean: model.mean[index]!,
-        sd: model.sd[index]!,
+        weight: at(model.weights, index + 1),
+        mean: at(model.mean, index),
+        sd: at(model.sd, index),
       };
     };
     const optional = features.includes('samePublisherSimilarity')
@@ -88,7 +89,7 @@ export class CrossValidation {
       planSha256: '',
       threshold,
       pairScore: {
-        intercept: model.weights[0]!,
+        intercept: at(model.weights, 0),
         similarity: term('similarity'),
         agreeingNumbers: term('agreeingNumbers'),
         disagreeingNumbers: term('disagreeingNumbers'),
@@ -111,7 +112,7 @@ export class CrossValidation {
     return this.#candidate.thresholds.map((threshold, index) => ({
       threshold,
       value: this.objective(
-        new Map([...scores].map(([fold, values]) => [fold, values[index]!])),
+        new Map([...scores].map(([fold, values]) => [fold, at(values, index)])),
       ),
     }));
   }
@@ -134,7 +135,9 @@ export class CrossValidation {
         this.#candidate.thresholds.map((threshold, index) => ({
           threshold,
           value: this.objective(
-            new Map([...inner].map(([fold, values]) => [fold, values[index]!])),
+            new Map(
+              [...inner].map(([fold, values]) => [fold, at(values, index)]),
+            ),
           ),
         })),
       );

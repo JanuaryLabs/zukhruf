@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
+import { Latch } from '@zukhruf/async';
 import { NetworkDirectoryError, TemporaryFiles } from '@zukhruf/fs';
 
 import {
@@ -30,23 +31,23 @@ function countingConnector() {
  * holds each such answer until `release`, as a slow mount would.
  */
 function slowMount(directory: string, type: bigint) {
-  const asked = Promise.withResolvers<void>();
-  const released = Promise.withResolvers<void>();
+  const asked = new Latch();
+  const released = new Latch();
   const mounted = mountAs(directory, type);
   const slow: Statfs = async (...args) => {
     const stats = await mounted(...args);
     if (within(directory, String(args[0]))) {
-      asked.resolve();
-      await released.promise;
+      asked.open();
+      await released.wait();
     }
     return stats;
   };
   return {
     statfs: slow,
-    asked: asked.promise,
-    release: () => released.resolve(),
+    asked: asked.wait(),
+    release: () => released.open(),
     [Symbol.dispose]() {
-      released.resolve();
+      released.open();
     },
   };
 }

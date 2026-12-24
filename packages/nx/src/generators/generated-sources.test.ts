@@ -3,7 +3,11 @@ import { basename, dirname, join, matchesGlob } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual, stripVTControlCharacters } from 'node:util';
 
-import type { NxJsonConfiguration, PluginConfiguration } from '@nx/devkit';
+import {
+  type NxJsonConfiguration,
+  type PluginConfiguration,
+  parseJson,
+} from '@nx/devkit';
 
 import { test } from '@zukhruf/parameterized-test';
 import { Command, ExitError } from '@zukhruf/process';
@@ -134,8 +138,8 @@ async function generatedFiles() {
 async function generatedWorkspace(signal: AbortSignal) {
   const files = await generatedFiles();
   const nxJsonText = files['nx.json'];
-  assert.ok(nxJsonText !== undefined, 'init writes nx.json');
-  const nxJson: NxJsonConfiguration = JSON.parse(nxJsonText);
+  if (nxJsonText === undefined) throw new Error('init writes no nx.json');
+  const nxJson = parseJson<NxJsonConfiguration>(nxJsonText);
   await using resources = new AsyncDisposableStack();
   const probe = resources.use(
     await workspace({
@@ -169,16 +173,16 @@ async function generatedWorkspace(signal: AbortSignal) {
   );
   const shown = await probe.nx('graph', '--file=stdout');
   assert.equal(shown.exitCode, 0, shown.output);
-  const { graph }: ProjectGraph = JSON.parse(shown.stdout);
+  const { graph } = parseJson<ProjectGraph>(shown.stdout);
   // Nx hashes a task only when the lockfile has a node for each of its
   // externalDependencies; the generated manifests give their versions.
   const declared = new Map<string, string>();
   for (const [path, content] of Object.entries(files)) {
     if (!path.endsWith('package.json')) continue;
-    const manifest: {
+    const manifest = parseJson<{
       dependencies?: Record<string, string>;
       devDependencies?: Record<string, string>;
-    } = JSON.parse(content);
+    }>(content);
     for (const [name, version] of Object.entries({
       ...manifest.dependencies,
       ...manifest.devDependencies,
@@ -203,7 +207,9 @@ async function generatedWorkspace(signal: AbortSignal) {
     Object.fromEntries(
       [...external].map((name) => {
         const version = declared.get(name);
-        assert.ok(version !== undefined, `no manifest declares ${name}`);
+        if (version === undefined) {
+          throw new Error(`no manifest declares ${name}`);
+        }
         return [`node_modules/${name}`, { version }];
       }),
     ),
@@ -235,7 +241,7 @@ test('each task that reads generated code runs its generator first', async (t) =
   );
 
   assert.equal(run.exitCode, 0, run.output);
-  const { tasks }: TaskGraph = JSON.parse(run.stdout);
+  const { tasks } = parseJson<TaskGraph>(run.stdout);
   const projectDependencies = (project: string, seen = new Set([project])) => {
     for (const { target } of graph.dependencies[project] ?? []) {
       if (!seen.has(target)) {
@@ -272,7 +278,7 @@ test('each task that reads generated code runs its generator first', async (t) =
     }
     const configuration =
       graph.nodes[target.project]?.data.targets[target.target];
-    assert.ok(configuration !== undefined, id);
+    assert.ok(configuration, id);
     if (
       read.length > 0 &&
       hashedReaders.includes(target.target) &&
@@ -306,12 +312,9 @@ test('the sdk-it client runs after the db generator and hashes its output', asyn
   );
 
   assert.equal(run.exitCode, 0, run.output);
-  const {
-    tasks,
-    taskPlans,
-  }: TaskGraph & { taskPlans: Record<string, string[]> } = JSON.parse(
-    run.stdout,
-  );
+  const { tasks, taskPlans } = parseJson<
+    TaskGraph & { taskPlans: Record<string, string[]> }
+  >(run.stdout);
   const upstream = new Set<string>();
   const walk = (id: string) => {
     for (const dependency of tasks.dependencies[id] ?? []) {
@@ -324,7 +327,7 @@ test('the sdk-it client runs after the db generator and hashes its output', asyn
   walk('@acme/backend-client:sdk');
   assert.ok(upstream.has('@acme/db:generate'), [...upstream].join('\n'));
   const plan = taskPlans['@acme/backend-client:sdk'];
-  assert.ok(plan !== undefined, 'nx prints the plan of the sdk task');
+  assert.ok(plan, 'nx prints the plan of the sdk task');
   assert.ok(
     plan.some((input) => input.includes('packages/db/src/prisma')),
     plan.join('\n'),
@@ -353,7 +356,9 @@ void test.each(
           clock: globalThis,
           cwd: probe.path,
         }).run({ signal: t.signal });
-        if (run.exitCode !== 0) throw new ExitError(`git ${args[0]}`, run);
+        if (run.exitCode !== 0) {
+          throw new ExitError(`git ${args.join(' ')}`, run);
+        }
       };
       await git('init', '--quiet');
       await git('add', '--all');
@@ -368,7 +373,7 @@ void test.each(
       );
 
       assert.equal(shown.exitCode, 0, shown.output);
-      const affected: string[] = JSON.parse(shown.stdout);
+      const affected = parseJson<string[]>(shown.stdout);
       for (const project of ['@acme/backend-client', '@acme/web']) {
         assert.ok(
           affected.includes(project),
@@ -409,7 +414,7 @@ void test.each(configFiles, ({ project, file }) =>
     );
 
     assert.equal(planned.exitCode, 0, planned.output);
-    const { taskPlans }: { taskPlans: Record<string, string[]> } = JSON.parse(
+    const { taskPlans } = parseJson<{ taskPlans: Record<string, string[]> }>(
       planned.stdout,
     );
     // A plan line of the project's files is `<project>:<glob>,<glob>,…`.
@@ -452,9 +457,10 @@ void test.each(configFiles, ({ file }) =>
     ).run({ signal: t.signal });
 
     assert.notEqual(run.stdout, '', run.stderr);
-    const [result]: { messages: { fatal?: boolean; message: string }[] }[] =
-      JSON.parse(run.stdout);
-    assert.ok(result !== undefined, run.stdout);
+    const [result] = parseJson<
+      { messages: { fatal?: boolean; message: string }[] }[]
+    >(run.stdout);
+    assert.ok(result, run.stdout);
     assert.deepEqual(
       result.messages.filter((message) => message.fatal === true),
       [],

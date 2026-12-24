@@ -58,19 +58,17 @@ test('a stack runs each service in a project of its own, with the labels of the 
     const { State, NetworkSettings, HostConfig, Config, Name } =
       (await scene.docker.containers.inspect(id)) ?? {};
     assert.equal(State?.Running, true);
-    assert.deepEqual(Object.keys(NetworkSettings?.Networks ?? {}), [own?.name]);
+    assert.deepEqual(Object.keys(NetworkSettings?.Networks ?? {}), [own.name]);
     assert.deepEqual(HostConfig?.PortBindings ?? {}, {});
     assert.equal(Name, `/${project}-${service}-1`);
     for (const [key, value] of ownerLabels)
       assert.equal(Config?.Labels?.[key], value);
     if (service === 'web') assert.equal(Config?.Labels?.['app.role'], 'web');
   }
-  const network = await (
-    await scene.docker.networks.find(own?.name ?? '')
-  )?.inspect();
+  const network = await (await scene.docker.networks.find(own.name))?.inspect();
   assert.equal(network?.Internal, true);
   assert.match(
-    network?.IPAM?.Config?.[0]?.Subnet ?? '',
+    network.IPAM?.Config?.[0]?.Subnet ?? '',
     /^10\.237\.\d+\.(0|64|128|192)\/26$/,
   );
   assert.deepEqual(await scene.volumes(), [`${project}_data`]);
@@ -78,7 +76,7 @@ test('a stack runs each service in a project of its own, with the labels of the 
     await scene.docker.volumes.find(`${project}_data`)
   )?.inspect();
   for (const [key, value] of ownerLabels) {
-    assert.equal(network?.Labels?.[key], value);
+    assert.equal(network.Labels?.[key], value);
     assert.equal(volume?.Labels?.[key], value);
   }
 });
@@ -122,7 +120,7 @@ test('two starts at once give two stacks with nothing in common, also when the f
 
   const [left, ...others] = await scene.containers();
   assert.deepEqual(others, []);
-  assert.deepEqual(await scene.volumes(), [`${left?.project}_data`]);
+  assert.deepEqual(await scene.volumes(), [`${String(left?.project)}_data`]);
   assert.deepEqual(
     (await scene.networks()).map(({ project }) => project),
     [left?.project],
@@ -338,7 +336,11 @@ test('a variable reaches the files character for character, and neither a .env f
     name: 'shop',
     files: [shop.file],
   });
-  assert.ok(process.env['HOME'], 'the process has the variable HOME');
+  assert.notEqual(
+    process.env['HOME'] ?? '',
+    '',
+    'the process has the variable HOME',
+  );
   const greeting = `it's "quoted", $HOME, \${PATH}, back\\slash\\n,\nand a second line`;
 
   // Act

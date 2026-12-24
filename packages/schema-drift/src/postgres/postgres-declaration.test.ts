@@ -15,13 +15,13 @@ type Pool = ReturnType<PostgresDatabase['pool']>;
 const database = () => new Postgres({ environment: process.env }).database();
 
 async function rows(pool: Pool, sql: string): Promise<unknown[]> {
-  return (await pool.query(sql)).rows;
+  return (await pool.query<Record<string, unknown>>(sql)).rows;
 }
 
 // The relations of a schema, as the catalog names them.
 async function relations(pool: Pool, schema: string): Promise<unknown[]> {
   return (
-    await pool.query(
+    await pool.query<Record<string, unknown>>(
       `SELECT c.relname AS name, c.relkind AS kind FROM pg_class AS c JOIN pg_namespace AS n ON n.oid = c.relnamespace
        WHERE n.nspname = $1 ORDER BY c.relname`,
       [schema],
@@ -107,7 +107,7 @@ test('apply on a database with no ledger succeeds through a session whose transa
   // query at the end of the transaction, even one the work caught (#7010).
   const ending: PostgresQueryable = {
     query: async (sql, parameters) =>
-      (await pool.query(sql, [...parameters])).rows,
+      (await pool.query<Record<string, unknown>>(sql, [...parameters])).rows,
     transaction: async (work) => {
       const client = await pool.connect();
       try {
@@ -115,7 +115,10 @@ test('apply on a database with no ledger succeeds through a session whose transa
         const inner: PostgresQueryable = {
           query: async (sql, parameters) => {
             try {
-              return (await client.query(sql, [...parameters])).rows;
+              const result = await client.query<Record<string, unknown>>(sql, [
+                ...parameters,
+              ]);
+              return result.rows;
             } catch (error) {
               await client.query('ROLLBACK');
               throw error;
@@ -1681,7 +1684,7 @@ void test.each(
       assert.throws(
         () => new PostgresDeclaration(statements, { name: 'test' }),
         {
-          message: `A comment of a declaration describes an object that an earlier statement makes: ${comment}`,
+          message: `A comment of a declaration describes an object that an earlier statement makes: ${String(comment)}`,
         },
       );
     }),

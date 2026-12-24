@@ -23,7 +23,7 @@ test('a Co-authored-by trailer stops the commit, and the hook names the trailer 
 
   // Assert
   assert.notEqual(result.code, 0);
-  assert.match(result.stderr, /trailer\s+.*attribution trailer/);
+  assert.match(result.stderr, /trailer\s+(?:\S.*)?attribution trailer/);
   assert.match(result.stderr, /^\s+Co-authored-by: B <b@c>$/m);
   assert.doesNotMatch(result.stderr, /Signed-off-by/);
   assert.match(result.stderr, /Remove/);

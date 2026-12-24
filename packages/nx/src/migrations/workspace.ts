@@ -12,12 +12,12 @@ import {
 } from '@nx/devkit';
 import { type SemVer, coerce, lt } from 'semver';
 
-import { pluginName } from '../generators/init/nx-json.ts';
+import { type TargetOptions, pluginName } from '../generators/init/nx-json.ts';
 
 /** The package.json of a generated project: its targets are in its `nx` key. */
 export interface ProjectManifest {
   name?: string;
-  nx?: { targets?: Record<string, TargetConfiguration> };
+  nx?: { targets?: Record<string, TargetConfiguration<TargetOptions>> };
 }
 
 interface Pins {

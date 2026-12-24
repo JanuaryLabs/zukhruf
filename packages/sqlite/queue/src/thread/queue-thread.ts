@@ -111,11 +111,16 @@ class QueueThread implements ThreadMethods {
 
   async invoke(method: QueueMethod, args: readonly unknown[]) {
     const queue = this.#queue();
-    return Reflect.apply(
-      queue[method],
+    const run: unknown = Reflect.get(queue, method);
+    if (typeof run !== 'function') {
+      throw new TypeError(`The queue has no method ${method}`);
+    }
+    const answer: unknown = Reflect.apply(
+      run,
       queue,
       args.map((arg) => unpack(arg)),
     );
+    return answer;
   }
 
   /**

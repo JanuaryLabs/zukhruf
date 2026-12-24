@@ -1,3 +1,5 @@
+import { at, lookUp } from '../present.ts';
+
 // A partition gives each mention its entity: the report id and its event.
 // The key (the answer key) and the response (the detector) can hold other
 // mentions, as in the reference scorer.
@@ -60,12 +62,12 @@ class Entities {
     for (const entity of partition.values()) {
       const number = this.#numbers.getOrInsert(entity, this.sizes.length);
       if (number === this.sizes.length) this.sizes.push(0);
-      this.sizes[number]!++;
+      this.sizes[number] = at(this.sizes, number) + 1;
     }
   }
 
   number(entity: string): number {
-    return this.#numbers.get(entity)!;
+    return lookUp(this.#numbers, entity);
   }
 }
 
@@ -75,6 +77,9 @@ function sum(
   of: (cell: Contingency['cells'][number]) => number,
 ): number[] {
   const totals = new Array<number>(length).fill(0);
-  for (const cell of cells) totals[of(cell)]! += cell.count;
+  for (const cell of cells) {
+    const index = of(cell);
+    totals[index] = at(totals, index) + cell.count;
+  }
   return totals;
 }

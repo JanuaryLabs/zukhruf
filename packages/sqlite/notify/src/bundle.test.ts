@@ -25,8 +25,11 @@ describe('a bundle that holds this package', () => {
       logLevel: 'silent',
     });
 
-    const bundled = await import(pathToFileURL(outfile).href);
+    const bundled: unknown = await import(pathToFileURL(outfile).href);
 
-    assert.equal(typeof bundled.Notifications, 'function');
+    assert.equal(
+      typeof Reflect.get(Object(bundled), 'Notifications'),
+      'function',
+    );
   });
 });

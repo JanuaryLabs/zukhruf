@@ -234,7 +234,7 @@ test('a generateImage of 3 images through a model of 2 images per call gives a s
         attributes['gen_ai.response.image.count'],
         attributes['gen_ai.usage.input_tokens'],
       ])
-      .toSorted(),
+      .toSorted(([, a], [, b]) => Number(a) - Number(b)),
     [
       [undefined, 1, undefined],
       [2, 2, undefined],

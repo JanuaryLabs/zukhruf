@@ -1,6 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { z } from 'zod';
+
 import type { EvalSet } from './answer-key.ts';
 import type { Partition } from './metrics/contingency.ts';
 
@@ -10,10 +12,11 @@ import type { Partition } from './metrics/contingency.ts';
 // was not scored; the numbers are in the order of first appearance.
 const ACCEPTED_FOLDER = join(import.meta.dirname, 'accepted');
 
-type Events = {
-  readonly labelsSha256: string;
-  readonly events: readonly (number | null)[];
-};
+const eventsOfSet = z.object({
+  labelsSha256: z.string(),
+  events: z.array(z.number().nullable()),
+});
+const acceptedFile = z.object({ sets: z.record(z.string(), eventsOfSet) });
 
 export function writeEvents(
   design: string,
@@ -25,10 +28,12 @@ export function writeEvents(
     const events = set.rows.map((row) => {
       const event = eventOf.get(row.id);
       if (event === undefined) return null;
-      if (!number.has(event)) number.set(event, number.size);
-      return number.get(event)!;
+      return number.getOrInsert(event, number.size);
     });
-    const value: Events = { labelsSha256: set.metadata.labelsSha256, events };
+    const value: z.infer<typeof eventsOfSet> = {
+      labelsSha256: set.metadata.labelsSha256,
+      events,
+    };
     return `    ${JSON.stringify(set.name)}: ${JSON.stringify(value)}`;
   });
   writeFileSync(
@@ -42,12 +47,9 @@ export function writeEvents(
 export function readEvents(design: string, set: EvalSet): Partition | null {
   const file = join(ACCEPTED_FOLDER, `${design}.json`);
   if (!existsSync(file)) return null;
-  const { sets }: { sets: Record<string, Events> } = JSON.parse(
-    readFileSync(file, 'utf8'),
-  );
+  const { sets } = acceptedFile.parse(JSON.parse(readFileSync(file, 'utf8')));
   const stored = sets[set.name];
-  if (stored === undefined || stored.labelsSha256 !== set.metadata.labelsSha256)
-    return null;
+  if (stored?.labelsSha256 !== set.metadata.labelsSha256) return null;
   return new Map(
     set.rows.flatMap((row, index) => {
       const event = stored.events[index];

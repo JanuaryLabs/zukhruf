@@ -58,9 +58,9 @@ export async function welcome(socket: Socket): Promise<string | undefined> {
     return hello.session;
   }
   // Destroyed once the answer is written: a paused socket would never see a silent process hang up.
-  socket.end(jsonLine({ op: 'refused', version: PROTOCOL_VERSION }), () =>
-    socket.destroy(),
-  );
+  socket.end(jsonLine({ op: 'refused', version: PROTOCOL_VERSION }), () => {
+    socket.destroy();
+  });
   return undefined;
 }
 

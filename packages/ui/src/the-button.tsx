@@ -129,7 +129,7 @@ function IconButtonContent({
   const spinnerMounted = useSpinnerMounted(showSpinner);
   return (
     <span className="relative size-4 overflow-hidden">
-      {icon && (
+      {Boolean(icon) && (
         <span
           className={cn(
             'absolute inset-0 flex items-center justify-center transition-all duration-300 ease-in-out',
@@ -172,7 +172,7 @@ function TextButtonContent({
   const spinnerMounted = useSpinnerMounted(showSpinner);
   return (
     <span className="inline-flex items-center gap-2">
-      {icon && (
+      {Boolean(icon) && (
         <span
           className={cn(
             'overflow-hidden transition-all duration-300 ease-in-out',
@@ -188,7 +188,7 @@ function TextButtonContent({
           className={cn(
             'overflow-hidden transition-all duration-300 ease-in-out starting:-ms-2 starting:w-0 starting:opacity-0',
             showSpinner ? 'w-4 opacity-100' : '-ms-2 w-0 opacity-0',
-            icon ? '-ms-2' : '',
+            Boolean(icon) && '-ms-2',
           )}
         >
           {spinner}
@@ -206,7 +206,7 @@ function WithTooltip({
   tooltip: string | undefined;
   children: React.ReactElement;
 }) {
-  if (!tooltip) {
+  if (tooltip === undefined || tooltip === '') {
     return children;
   }
 
@@ -322,7 +322,7 @@ export function TheButton({
   return (
     <WithTooltip tooltip={tooltip}>
       <Button
-        disabled={disabled || loading}
+        disabled={disabled === true || loading === true}
         size={size}
         {...props}
         className={cn('cursor-pointer', props.className)}

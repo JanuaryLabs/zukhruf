@@ -12,12 +12,6 @@ The workspace root is an Nx project when its `package.json` has an `nx` key or i
 **`src/generators/node-app/files.ts` (`scriptsTsconfig`, `include: ['openapi.ts', 'sdk-it.config.ts']`) → `src/generators/prisma/files.ts` (`scriptsTsconfig`, `include: ['prisma.config.ts']`).**
 A node-app and a db package each type-check a config file outside `src` with a `tsconfig.scripts.json` that writes to `out-tsc/scripts` (ADR 0022). The two differ only in the file they include. The `type-check-config-files` migration imports both, so it is no third copy. A third generator that writes one extracts the function, with the file as its parameter (#5649).
 
-## A compiler option set in the root tsconfig.base.json (migration)
-
-**`src/migrations/update-0-8-382/use-erasable-syntax-only.ts` and its test → `src/migrations/update-0-8-544/use-no-unused-flags.ts` and its test.**
-Both run only where init ran and the file exists, log and leave a `tsconfig.base.json` that Nx cannot parse, keep and log a `false` value, and write a missing flag into the text with jsonc-parser's `modify` and `applyEdits`, before the keys that are there, so the file keeps its comments and formatting. The second sets two flags and still adds a missing one when the other is `false`. A third migration that sets a `tsconfig.base.json` compiler option extracts them into one module of `src/migrations` (backlog #8460).
-The unparsable-file test and the comment test are copied too: `src/migrations/update-0-8-382/use-erasable-syntax-only.test.ts` → `src/migrations/update-0-8-544/use-no-unused-flags.test.ts`.
-
 ## The drop of the apply of a store's declaration (migration)
 
 **`src/migrations/update-0-8-642/move-model-cache-to-database.ts` → `src/migrations/update-0-8-649/move-checkpoint-stores-to-database.ts`: `Rewrite.#dropApply`, with the tail of `Rewrite.visit` and `Rewrite.finish` around it.**

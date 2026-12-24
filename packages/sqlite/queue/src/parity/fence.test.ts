@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
+import { Latch } from '@zukhruf/async';
+
+import { callUntyped } from '../testing/call-untyped.ts';
 import { flush } from '../testing/flush.ts';
 import { id } from '../testing/job-id.ts';
 import * as Parity from './parity.ts';
@@ -27,23 +30,23 @@ function sortSettled(response: unknown) {
   ) {
     return response;
   }
-  return { ...response, settled: response.settled.toSorted() };
+  return { ...response, settled: response.settled.map(String).toSorted() };
 }
 
 describe('attempt fence', () => {
   it('settle a batch only at the attempt its worker claimed', async () => {
     const observed = await Parity.assertSame(async ({ queue, clock }) => {
       await queue.start();
-      const releases = new Map<string, PromiseWithResolvers<void>>();
+      const releases = new Map<string, Latch>();
       const settle = (name: string, retryCount: number) =>
-        releases.get(`${name}:${retryCount}`)?.resolve();
+        releases.get(`${name}:${retryCount}`)?.open();
       for (const name of ['completes', 'throws']) {
         await queue.createQueue(name, { retryLimit: 2 });
         await queue.send(name, null, { id: id(1) });
         await queue.work(name, { localConcurrency: 2 }, async ([job]) => {
-          const release = Promise.withResolvers<void>();
-          releases.set(`${name}:${job?.retryCount}`, release);
-          await release.promise;
+          const release = new Latch();
+          releases.set(`${name}:${String(job?.retryCount)}`, release);
+          await release.wait();
           if (name === 'throws' && job?.retryCount === 0) {
             throw new Error('stale');
           }
@@ -112,8 +115,8 @@ describe('attempt fence', () => {
       for (const n of [1, 2, 3, 4]) {
         await queue.send('jobs', null, { id: id(n) });
       }
-      const release = Promise.withResolvers<void>();
-      await queue.work('jobs', { batchSize: 3 }, async () => release.promise);
+      const release = new Latch();
+      await queue.work('jobs', { batchSize: 3 }, async () => release.wait());
       await queue.send('jobs', null, { id: id(5) });
       await flush(clock);
       const results = {
@@ -135,13 +138,12 @@ describe('attempt fence', () => {
         duplicate: await outcome(() => queue.fail('jobs', [id(4), id(4)])),
         emptyId: await outcome(() => queue.fail('jobs', '')),
         noIdsOnMissingQueue: await outcome(() => queue.cancel('missing', [])),
-        // A mix arrives the way an untyped caller sends it: as parsed JSON,
-        // which the id types cannot reject at compile time.
+        // The types refuse a mix, so it goes as an untyped caller sends it.
         mixed: await outcome(() =>
-          queue.fail(
-            'jobs',
-            JSON.parse(JSON.stringify([id(1), { id: id(2), retryCount: 0 }])),
-          ),
+          callUntyped(queue, 'fail', 'jobs', [
+            id(1),
+            { id: id(2), retryCount: 0 },
+          ]),
         ),
         negative: await outcome(() =>
           queue.cancel('jobs', { id: id(1), retryCount: -1 }),
@@ -153,7 +155,7 @@ describe('attempt fence', () => {
           await outcome(() => queue.cancel('jobs', [id(5), id(4)])),
         ),
       };
-      release.resolve();
+      release.open();
       await flush(clock);
       const jobs = await queue.findJobs('jobs');
       return {

@@ -142,8 +142,9 @@ describe('Flight server', () => {
         // Assert: the server dropped its follower, which then won the next term.
         await waitFor(
           () =>
-            assert.ok(
-              epochOf(directory.path) === String(term.epoch + 1n),
+            assert.equal(
+              epochOf(directory.path),
+              String(term.epoch + 1n),
               `The follower must coordinate once the server of the lost term closes; flight.epoch is ${JSON.stringify(epochOf(directory.path))}`,
             ),
           { signal: t.signal },

@@ -55,6 +55,15 @@ export interface HijackedConnection {
   endInput(): void;
 }
 
+/**
+ * A stream that an abort destroys with its reason. Node gives the reason to the
+ * reader of the stream. The reason of an abort can be any value, and Node takes
+ * any value here, but its types name only an Error.
+ */
+export interface Abortable {
+  destroy(reason: unknown): unknown;
+}
+
 /** What #open gives: an answer, or an answer that upgraded the connection. */
 type Opened =
   | { response: IncomingMessage; upgrade?: never }
@@ -187,7 +196,9 @@ export class EngineClient {
 
   #hold(stream: Readable): void {
     this.#streams.add(stream);
-    stream.once('close', () => this.#streams.delete(stream));
+    stream.once('close', () => {
+      this.#streams.delete(stream);
+    });
   }
 
   /** Sends a request. A status that is not 2xx rejects with DockerEngineError. */
@@ -332,16 +343,20 @@ export class EngineClient {
       (payload === undefined || payload instanceof Uint8Array);
     let request = this.#transport.request(requestOptions);
     const responses: IncomingMessage[] = [];
+    const destroyResponses = (reason: unknown) => {
+      const open: readonly Abortable[] = responses;
+      for (const response of open) response.destroy(reason);
+    };
     const abort = () => {
       reject(signal?.reason);
       request.destroy();
-      for (const response of responses) response.destroy(signal?.reason);
+      destroyResponses(signal?.reason);
     };
     // The disposal ends the exchange as an abort of the signal does, with the ClientDisposedError of the disposal.
     const dispose = () => {
       reject(disposal.reason);
       request.destroy();
-      for (const response of responses) response.destroy(disposal.reason);
+      destroyResponses(disposal.reason);
     };
     signal?.addEventListener('abort', abort, { once: true });
     disposal.addEventListener('abort', dispose, { once: true });

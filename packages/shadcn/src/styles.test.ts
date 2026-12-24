@@ -11,7 +11,7 @@ import { buildAppStylesheet } from './testing/build-app-stylesheet.ts';
  */
 function blocksAround(css: string, rule: RegExp) {
   const match = rule.exec(css);
-  assert.ok(match, `The stylesheet must contain ${rule}`);
+  assert.ok(match, `The stylesheet must contain ${String(rule)}`);
   const enclosing: string[] = [];
   let prelude = '';
   for (const character of css.slice(0, match.index)) {
@@ -444,15 +444,17 @@ describe('the stylesheet of @zukhruf/shadcn', () => {
       [h(kit.FieldTitle), 'field-label', ['text-sm']],
     ] as const;
 
+    // Act
+    const missing: string[] = [];
     for (const [element, slot, classes] of anchors) {
-      // Act
       const rendered = classesOf(renderToStaticMarkup(element), slot);
-
-      // Assert
       for (const name of classes) {
-        assert.ok(rendered.has(name), `${slot} must have the class ${name}`);
+        if (!rendered.has(name)) missing.push(`${slot} has no class ${name}`);
       }
     }
+
+    // Assert
+    assert.deepEqual(missing, []);
   });
 
   // happy-dom (20.14.5 and 21.0.4) drops each rule in a @layer block from
@@ -476,7 +478,7 @@ describe('the stylesheet of @zukhruf/shadcn', () => {
     );
     assert.equal(layerOf(css, host), 'base');
     assert.ok(
-      defaultTheme.exec(css)!.index < host.exec(css)!.index,
+      css.search(defaultTheme) < css.search(host),
       'In one layer, the later rule wins, so the default must come before the host theme',
     );
   });
@@ -521,7 +523,7 @@ describe('the stylesheet of @zukhruf/shadcn', () => {
     assert.equal(layerOf(css, light), 'base');
     assert.equal(layerOf(css, dark), 'base');
     assert.ok(
-      light.exec(css)!.index < dark.exec(css)!.index,
+      css.search(light) < css.search(dark),
       ':root and .dark have the same specificity, so .dark must come later to win',
     );
   });

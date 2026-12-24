@@ -29,7 +29,7 @@ import { STAY, owner } from './testing/owner-process.ts';
 import { findReaper, readTurns } from './testing/reapers.ts';
 import { relayTo } from './testing/relay.ts';
 import { sh } from './testing/shared-server.ts';
-import { aborted, left } from './testing/waits.ts';
+import { aborted, left, nextLine } from './testing/waits.ts';
 
 /** The id of the container that a process with this body shares, once it started it. */
 const SHARE = `
@@ -114,17 +114,15 @@ describe('a shared container', () => {
           scene,
           t.signal,
         );
-        const { value } = await child.lines()[Symbol.asyncIterator]().next();
+        const id = await nextLine(child.lines()[Symbol.asyncIterator]());
 
         // Act
         if (signal) child.signal(signal);
         if (signal || then === '') await child.ended;
 
         // Assert
-        assert.match(String(value), /^[0-9a-f]{64}$/);
-        while (
-          (await scene.docker.containers.find(String(value))) !== undefined
-        )
+        assert.match(id, /^[0-9a-f]{64}$/);
+        while ((await scene.docker.containers.find(id)) !== undefined)
           t.signal.throwIfAborted();
       }),
   );

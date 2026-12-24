@@ -62,8 +62,8 @@ export function settleRootDependencies(
     }
     for (const name of settings.residue ?? []) {
       if (before.has(name)) continue;
-      delete dependencies[name];
-      delete devDependencies[name];
+      Reflect.deleteProperty(dependencies, name);
+      Reflect.deleteProperty(devDependencies, name);
     }
     pinNxFamily(dependencies);
     pinNxFamily(devDependencies);

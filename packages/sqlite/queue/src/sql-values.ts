@@ -1,3 +1,5 @@
+import { isGiven } from './is-given.ts';
+
 export function asIso(value: Date): string {
   return value.toISOString();
 }
@@ -5,7 +7,7 @@ export function asIso(value: Date): string {
 export function parseNullableDate(
   value: string | null | undefined,
 ): Date | null {
-  return value ? new Date(value) : null;
+  return isGiven(value) ? new Date(value) : null;
 }
 
 export function addSeconds(date: Date, seconds: number): Date {
@@ -22,7 +24,8 @@ export function plusSecondsSql(timestamp: string, seconds: string): string {
 // String() (probed on PGlite: 0 as '0', false as 'false'), where node:sqlite
 // would bind a number as REAL ('0.0').
 export function text(value: unknown): string | null {
-  return value === null || value === undefined ? null : String(value);
+  const string = String(value);
+  return value === null || value === undefined ? null : string;
 }
 
 export function toSqlBool(value: boolean | undefined): number | undefined {

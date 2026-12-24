@@ -9,6 +9,7 @@ import { Server } from '@zukhruf/net';
 import { test } from '@zukhruf/parameterized-test';
 import { waitFor } from '@zukhruf/testing/async';
 
+import { isRecord } from '../../shared/is-record.ts';
 import { directorySocket } from '../../testing/directory-socket.ts';
 import { linesOf } from '../../testing/lines-of.ts';
 import { onUnixSockets } from '../../testing/on-unix-sockets.ts';
@@ -38,7 +39,9 @@ async function askLeader(directory: string, line: string, signal: AbortSignal) {
   await once(socket, 'connect');
   socket.write(`${line}\n`);
   const lines: string[] = [];
-  linesOf(socket).on('line', (answer) => lines.push(answer));
+  linesOf(socket).on('line', (answer) => {
+    lines.push(answer);
+  });
   // A leader that wrongly keeps the peer never hangs up, and the test's limit ends the wait.
   await untilAborted(once(socket, 'close'), signal);
   socket.destroy();
@@ -75,11 +78,16 @@ describe('Socket store protocol handshake', () => {
         directory.path,
         globalThis,
       ).campaign();
-      await using _leader = await standInLeader(directory.path, (peer, line) =>
-        // It answers only a well-formed hello, so a store that sends anything else fails another way.
-        isHello(line)
-          ? peer.end(`${JSON.stringify({ op: 'refused', version: 99 })}\n`)
-          : peer.destroy(),
+      await using _leader = await standInLeader(
+        directory.path,
+        (peer, line) => {
+          // It answers only a well-formed hello, so a store that sends anything else fails another way.
+          if (isHello(line)) {
+            peer.end(`${JSON.stringify({ op: 'refused', version: 99 })}\n`);
+          } else {
+            peer.destroy();
+          }
+        },
       );
       await using store = new SocketStore(directory.path, {
         clock: globalThis,
@@ -115,7 +123,9 @@ describe('Socket store protocol handshake', () => {
         clock: globalThis,
       });
       const roles: SocketRole[] = [];
-      store.on('role', (role) => roles.push(role));
+      store.on('role', (role) => {
+        roles.push(role);
+      });
 
       try {
         // Act
@@ -142,14 +152,16 @@ describe('Socket store protocol handshake', () => {
       await using directory = await new TemporaryFiles().directory(
         'mutex-test-',
       );
-      await using _leader = await standInLeader(directory.path, (peer) =>
-        peer.destroy(),
-      );
+      await using _leader = await standInLeader(directory.path, (peer) => {
+        peer.destroy();
+      });
       await using store = new SocketStore(directory.path, {
         clock: globalThis,
       });
       const roles: SocketRole[] = [];
-      store.on('role', (role) => roles.push(role));
+      store.on('role', (role) => {
+        roles.push(role);
+      });
 
       // Act
       const result = await outcome(
@@ -224,18 +236,12 @@ describe('Socket store protocol handshake', () => {
 
           // Assert: the leader names its own version and hangs up on that process only.
           assert.equal(answers.length, 1);
-          const [answer] = answers;
-          assert.ok(answer);
+          // The parse of an empty text throws.
+          const [answer = ''] = answers;
           const refusal: unknown = JSON.parse(answer);
-          assert.ok(
-            typeof refusal === 'object' &&
-              refusal !== null &&
-              'op' in refusal &&
-              refusal.op === 'refused' &&
-              'version' in refusal &&
-              refusal.version === PROTOCOL_VERSION,
-            answer,
-          );
+          assert.ok(isRecord(refusal), answer);
+          assert.equal(refusal.op, 'refused', answer);
+          assert.equal(refusal.version, PROTOCOL_VERSION, answer);
           assert.equal(
             await outcome(follower.acquire('product:42')),
             'granted',
@@ -263,7 +269,10 @@ describe('Socket store protocol handshake', () => {
       let stopping = true;
       await using _leader = await standInLeader(directory.path, (peer) => {
         // Only the store's hello finds the leader stopping; it hangs up on everyone after that.
-        if (!stopping) return peer.destroy();
+        if (!stopping) {
+          peer.destroy();
+          return;
+        }
         stopping = false;
         void (async () => {
           await (await successor.acquire('warm-up'))[Symbol.asyncDispose]();
@@ -274,7 +283,9 @@ describe('Socket store protocol handshake', () => {
         clock: globalThis,
       });
       const roles: SocketRole[] = [];
-      store.on('role', (role) => roles.push(role));
+      store.on('role', (role) => {
+        roles.push(role);
+      });
 
       // Act
       const result = await outcome(
@@ -348,7 +359,7 @@ describe('Socket store protocol handshake', () => {
           return granted;
         }),
       );
-      const [role] = await leading;
+      const role: unknown = (await leading)[0];
       assert.equal(
         role,
         'leader',
@@ -389,7 +400,9 @@ describe('Socket store protocol handshake', () => {
       const socket = connect(directorySocket(directory.path).address.path);
       await once(socket, 'connect');
       const answers: string[] = [];
-      linesOf(socket).on('line', (line) => answers.push(line));
+      linesOf(socket).on('line', (line) => {
+        answers.push(line);
+      });
 
       try {
         // Act: the hello and an acquire leave in one write.
@@ -403,7 +416,10 @@ describe('Socket store protocol handshake', () => {
           { signal: t.signal },
         );
         assert.deepEqual(
-          answers.map((line) => JSON.parse(line).op),
+          answers.map((line) => {
+            const answer: unknown = JSON.parse(line);
+            return isRecord(answer) ? answer.op : answer;
+          }),
           ['welcome', 'granted'],
         );
       } finally {

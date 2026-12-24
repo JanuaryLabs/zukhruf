@@ -4,6 +4,7 @@ import { describe, it } from 'node:test';
 
 import { TestClock } from 'pg-boss';
 
+import { Latch } from '@zukhruf/async';
 import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { open } from '@zukhruf/sqlite-open';
@@ -68,7 +69,9 @@ describe('a queue file an earlier release made', () => {
       supervise: false,
     });
     const errors: string[] = [];
-    queue.on('error', (error) => errors.push(error.message));
+    queue.on('error', (error) => {
+      errors.push(error.message);
+    });
     try {
       await queue.start();
       const ran: string[] = [];
@@ -168,7 +171,9 @@ describe('a queue file an earlier release made', () => {
       schedule: false,
     });
     const errors: string[] = [];
-    queue.on('error', (error) => errors.push(error.message));
+    queue.on('error', (error) => {
+      errors.push(error.message);
+    });
     try {
       await queue.start();
       const ran: string[] = [];
@@ -239,7 +244,9 @@ describe('a queue file an earlier release made', () => {
       supervise: false,
     });
     const errors: string[] = [];
-    queue.on('error', (error) => errors.push(error.message));
+    queue.on('error', (error) => {
+      errors.push(error.message);
+    });
     try {
       await queue.start();
       await queue.createQueue('ticks');
@@ -286,17 +293,17 @@ describe('a queue file an earlier release made', () => {
       clock,
       schedule: false,
     });
-    const release = Promise.withResolvers<void>();
+    const release = new Latch();
     try {
       await queue.start();
       await queue.createQueue('singles', { policy: 'singleton' });
       await queue.send('singles', null, { id: id(1), singletonKey: 'k' });
-      const firstStarted = Promise.withResolvers<void>();
+      const firstStarted = new Latch();
       await queue.work('singles', { localConcurrency: 2 }, async () => {
-        firstStarted.resolve();
-        await release.promise;
+        firstStarted.open();
+        await release.wait();
       });
-      await firstStarted.promise;
+      await firstStarted.wait();
       await queue.send('singles', null, { id: id(2), singletonKey: 'k' });
       // The idle slot tries to claim the queued job while the key runs.
       await clock.tick(2000);
@@ -306,7 +313,7 @@ describe('a queue file an earlier release made', () => {
         { id: id(2), state: 'created' },
       ]);
     } finally {
-      release.resolve();
+      release.open();
       await queue.stop({ graceful: false });
     }
   });

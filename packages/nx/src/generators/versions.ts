@@ -1,5 +1,7 @@
 import { readFileSync } from 'node:fs';
 
+import { parseJson } from '@nx/devkit';
+
 /**
  * The one exact version of `nx` and each `@nx/*` that a generator writes. A
  * generator sets it also over another version, so npm installs one `nx`
@@ -124,7 +126,7 @@ export const zukhrufPackages = [
   '@zukhruf/nx',
 ];
 
-const ownPackageJson: { version: string } = JSON.parse(
+const ownPackageJson = parseJson<{ version: string }>(
   readFileSync(new URL('../../package.json', import.meta.url), 'utf-8'),
 );
 

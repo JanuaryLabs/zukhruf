@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 
 import type { Job, WorkOptions } from 'pg-boss';
 
+import { callUntyped } from '../testing/call-untyped.ts';
 import { flush } from '../testing/flush.ts';
 import { holding } from '../testing/holding.ts';
 import { id } from '../testing/job-id.ts';
@@ -210,10 +211,12 @@ describe('transactional workers', () => {
       }
       const batches: string[][] = [];
       const registered = await outcome(() =>
-        queue.work(
+        callUntyped(
+          queue,
+          'work',
           'jobs',
           Object.create({ transactional: true, batchSize: 2 }),
-          async (jobs) => {
+          async (jobs: Job<unknown>[]) => {
             batches.push(jobs.map((job) => job.id).sort());
           },
         ),

@@ -141,7 +141,9 @@ export class SqliteCheckpointDriver implements CheckpointDriver<'sqlite'> {
    * the commit or the reset rolls back.
    */
   write(transaction: SqliteDatabaseTransaction, write: Write<'sqlite'>): void {
-    const written: unknown = write(transaction);
+    // The type says undefined; a host whose types are looser can give more.
+    const run: (transaction: SqliteDatabaseTransaction) => unknown = write;
+    const written = run(transaction);
     if (written !== undefined)
       throw new TypeError(
         'The write of a SQLite commit or reset runs synchronously in its transaction, as node:sqlite does: it must return undefined, not a promise.',

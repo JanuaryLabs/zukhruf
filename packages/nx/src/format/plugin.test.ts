@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import { parseJson } from '@nx/devkit';
+
 import { workspace as temporaryWorkspace } from '../testing/workspace.ts';
 
 const pluginEntry = fileURLToPath(import.meta.resolve('@zukhruf/nx/format'));
@@ -65,7 +67,7 @@ test('no folder outside the projects of Nx becomes a project', async (t) => {
   const excluded = await probe.targets('excluded');
 
   assert.equal(listed.exitCode, 0, listed.output);
-  const projects: string[] = JSON.parse(listed.stdout);
+  const projects = parseJson<string[]>(listed.stdout);
   assert.deepEqual(projects.sort(), ['a', 'excluded']);
   assert.deepEqual(
     Object.keys(excluded).filter((name) => name.startsWith('format')),
@@ -80,7 +82,7 @@ test('a workspace root with an nx key gets no format targets, so each file is ch
     'packages/a/index.ts': unformatted,
   });
 
-  const projects: unknown = JSON.parse(
+  const projects = parseJson<string[]>(
     (await probe.nx('show', 'projects', '--json')).output,
   );
   const root = await probe.targets('probe');
@@ -91,7 +93,7 @@ test('a workspace root with an nx key gets no format targets, so each file is ch
     '--skip-nx-cache',
   );
 
-  assert.ok(Array.isArray(projects) && projects.includes('probe'));
+  assert.ok(projects.includes('probe'));
   assert.deepEqual(
     [root['format'], root['format:check']],
     [undefined, undefined],
@@ -143,9 +145,9 @@ test('format:check reads the Prettier plugins that the config names', async (t) 
 
   const shown = await probe.nx('show', 'project', 'a', '--json');
 
-  const configuration: {
+  const configuration = parseJson<{
     targets: { 'format:check': { inputs: unknown[] } };
-  } = JSON.parse(shown.stdout);
+  }>(shown.stdout);
   assert.deepEqual(
     configuration.targets['format:check'].inputs.filter(
       (input) => typeof input === 'object',

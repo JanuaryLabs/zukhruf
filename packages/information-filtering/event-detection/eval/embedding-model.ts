@@ -4,6 +4,7 @@ import { join } from 'node:path';
 
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import { cosineSimilarity, embed } from 'ai';
+import { z } from 'zod';
 
 import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { Collection, type CollectionOptions } from '@zukhruf/embeddings';
@@ -11,6 +12,9 @@ import { open } from '@zukhruf/sqlite-open';
 
 import type { Design } from '../src/index.ts';
 import { CACHE_FOLDER } from './texts/text-source.ts';
+
+// The vector that the model of a design gives for a text.
+const probeFile = z.object({ text: z.string(), vector: z.array(z.number()) });
 
 // The environment variable with the OpenAI-compatible base URL of the
 // llama.cpp server of a model: EVAL_EMBEDDING_URL_ and the model name in
@@ -38,10 +42,12 @@ async function embeddingModel(
     name: 'llama.cpp',
     baseURL,
   }).embeddingModel(design.embeddingModel);
-  const probe: { text: string; vector: number[] } = JSON.parse(
-    readFileSync(
-      join(import.meta.dirname, 'probes', `${design.embeddingModel}.json`),
-      'utf8',
+  const probe = probeFile.parse(
+    JSON.parse(
+      readFileSync(
+        join(import.meta.dirname, 'probes', `${design.embeddingModel}.json`),
+        'utf8',
+      ),
     ),
   );
   const { embedding } = await embed({ model, value: probe.text });

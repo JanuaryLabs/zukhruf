@@ -68,9 +68,9 @@ export class DiskWalk implements Discoverer {
     const configured = new Set<string>();
     const onlyFolders = new Set<string>();
     const problems: DiscoveryProblem[] = [];
-    let killed = false;
+    const killed = new AbortController();
     const kill = () => {
-      killed = true;
+      killed.abort();
       child.signal('SIGKILL', { to: 'group' });
     };
     signal.addEventListener('abort', kill, { once: true });
@@ -91,12 +91,12 @@ export class DiskWalk implements Discoverer {
 
     try {
       for await (const line of child.lines()) {
-        let json;
+        let json: unknown;
         try {
           json = JSON.parse(line);
         } catch (error) {
           // A SIGKILL can cut the walker's last line; the lines before it stand.
-          if (killed && error instanceof SyntaxError) break;
+          if (killed.signal.aborted && error instanceof SyntaxError) break;
           throw error;
         }
         const event = walkEvent.parse(json);
@@ -127,7 +127,7 @@ export class DiskWalk implements Discoverer {
         }
       }
       const end = await child.ended;
-      if (!killed && end.exitCode !== 0)
+      if (!killed.signal.aborted && end.exitCode !== 0)
         throw new ExitError('walker', { ...end, stderr: child.stderrTail() });
     } finally {
       clock.clearTimeout(timer);

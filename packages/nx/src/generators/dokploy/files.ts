@@ -535,7 +535,7 @@ jobs:
 ${nxCacheEnvironmentComment.map((line) => `    # ${line}`).join('\n')}
     environment:
       name: ${nxCacheEnvironment.name}
-      deployment: ${nxCacheEnvironment.deployment}
+      deployment: ${String(nxCacheEnvironment.deployment)}
     steps:
       - name: Checkout
         uses: actions/checkout@v7

@@ -4,6 +4,7 @@ import { describe, it } from 'node:test';
 import type { JobAttempt } from 'pg-boss';
 
 import type { JobQueue } from '../index.ts';
+import { callUntyped } from '../testing/call-untyped.ts';
 import { id } from '../testing/job-id.ts';
 import { outcome } from '../testing/outcome.ts';
 import { sortSettled } from '../testing/sort-settled.ts';
@@ -118,7 +119,7 @@ describe('touch()', () => {
       const refusals: Record<string, string> = {};
       for (const [key, args] of Object.entries(refused)) {
         refusals[key] = await outcome(() =>
-          Reflect.apply(queue.touch, queue, args),
+          callUntyped(queue, 'touch', ...args),
         );
       }
       const afterRefusals = await beats(queue, 'jobs');
@@ -152,9 +153,12 @@ describe('touch()', () => {
       fractional: notAMix,
       noIdsOnMissingQueue: requires,
     };
-    for (const [key, message] of Object.entries(checks)) {
-      assert.equal(observed.refusals[key], message, key);
-    }
+    assert.deepStrictEqual(
+      Object.fromEntries(
+        Object.keys(checks).map((key) => [key, observed.refusals[key]]),
+      ),
+      checks,
+    );
     assert.ok(
       Object.values(observed.refusals).every(
         (refusal) => refusal !== 'resolved',
@@ -288,7 +292,9 @@ describe('touch()', () => {
         'jobs',
         [1, 2, 3, 4, 5, 6],
       );
-      assert.ok(one && three && four, 'the batch is short');
+      assert.ok(one, 'the batch is short');
+      assert.ok(three, 'the batch is short');
+      assert.ok(four, 'the batch is short');
       const responses: Record<string, unknown> = {};
       const touch = async (
         key: string,
@@ -471,36 +477,31 @@ describe('touch()', () => {
     });
 
     // state = 'active' (plans.js:3142-3155).
-    for (const [by, base] of [
-      [observed.byId, 100],
-      [observed.byJob, 200],
-    ] as const) {
-      assert.deepStrictEqual(
-        by.responses,
-        Object.fromEntries(
-          states.map((state, index) => {
-            const jobId = id(base + index);
-            const touched = state === 'active';
-            return [
-              state,
-              {
-                jobs: [jobId],
-                requested: 1,
-                affected: touched ? 1 : 0,
-                settled: touched ? [jobId] : [],
-              },
-            ];
-          }),
-        ),
+    const onlyActive = (base: number) =>
+      Object.fromEntries(
+        states.map((state, index) => {
+          const jobId = id(base + index);
+          const touched = state === 'active';
+          return [
+            state,
+            {
+              jobs: [jobId],
+              requested: 1,
+              affected: touched ? 1 : 0,
+              settled: touched ? [jobId] : [],
+            },
+          ];
+        }),
       );
-      const changed = by.after.filter(
-        (row, index) =>
-          JSON.stringify(row) !== JSON.stringify(by.before[index]),
-      );
-      assert.deepStrictEqual(
-        changed.map(({ state }) => state),
-        ['active'],
-      );
-    }
+    const changed = ({ before, after }: typeof observed.byId) =>
+      after
+        .filter(
+          (row, index) => JSON.stringify(row) !== JSON.stringify(before[index]),
+        )
+        .map(({ state }) => state);
+    assert.deepStrictEqual(observed.byId.responses, onlyActive(100));
+    assert.deepStrictEqual(observed.byJob.responses, onlyActive(200));
+    assert.deepStrictEqual(changed(observed.byId), ['active']);
+    assert.deepStrictEqual(changed(observed.byJob), ['active']);
   });
 });

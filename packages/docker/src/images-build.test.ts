@@ -165,8 +165,10 @@ describe('docker.images.build()', () => {
         assert.equal(error.status, undefined);
         // The step that resolves the base, by its name; never the message, whose text differs by engine.
         assert.ok(
-          `${error.vertex}\n${error.output}`.includes(`zukhruf-missing-${run}`),
-          `${error.vertex}\n${error.output}`,
+          `${String(error.vertex)}\n${error.output}`.includes(
+            `zukhruf-missing-${run}`,
+          ),
+          `${String(error.vertex)}\n${error.output}`,
         );
         return true;
       });
@@ -278,13 +280,17 @@ describe('docker.images.build()', () => {
         new Uint8Array(await container.readFile('/ctx/text.txt')),
         new TextEncoder().encode(text),
       );
-      for (const path of ['/ctx/text.txt', '/ctx/data.bin', '/ctx/bin']) {
-        assert.equal(
-          (await container.stat(path))?.mtime,
-          '2003-05-06T07:08:09Z',
+      const mtimes = await Promise.all(
+        ['/ctx/text.txt', '/ctx/data.bin', '/ctx/bin'].map(async (path) => ({
           path,
-        );
-      }
+          mtime: (await container.stat(path))?.mtime,
+        })),
+      );
+      assert.deepEqual(mtimes, [
+        { path: '/ctx/text.txt', mtime: '2003-05-06T07:08:09Z' },
+        { path: '/ctx/data.bin', mtime: '2003-05-06T07:08:09Z' },
+        { path: '/ctx/bin', mtime: '2003-05-06T07:08:09Z' },
+      ]);
       assert.equal(
         new TextDecoder().decode(await container.readFile('/ctx/bin/run.sh')),
         '#!/bin/sh\necho run\n',
@@ -336,11 +342,13 @@ describe('docker.images.build()', () => {
       );
 
       // Assert
-      for (const name of [fromFiles, fromFolder]) {
-        assert.deepEqual(await readText(docker, name, run, `/ctx/${long}`), [
-          'long\n',
-        ]);
-      }
+      assert.deepEqual(await readText(docker, fromFiles, run, `/ctx/${long}`), [
+        'long\n',
+      ]);
+      assert.deepEqual(
+        await readText(docker, fromFolder, run, `/ctx/${long}`),
+        ['long\n'],
+      );
     } finally {
       await removeOwn(docker, run);
     }
@@ -394,9 +402,14 @@ describe('docker.images.build()', () => {
       assert.equal(await text('/ctx/docs/keep.md'), 'keep\n');
       assert.match(await text('/ctx/Dockerfile'), /^FROM /);
       assert.match(await text('/ctx/.dockerignore'), /^Dockerfile\n/);
-      for (const excluded of ['/ctx/docs/other.md', '/ctx/app.log']) {
-        await assert.rejects(container.readFile(excluded), PathNotFoundError);
-      }
+      await assert.rejects(
+        container.readFile('/ctx/docs/other.md'),
+        PathNotFoundError,
+      );
+      await assert.rejects(
+        container.readFile('/ctx/app.log'),
+        PathNotFoundError,
+      );
       await assert.rejects(container.readFile('/ctx/link'), (error) => {
         assert.ok(error instanceof NotAFileError);
         assert.equal(error.kind, 'symlink');
@@ -506,10 +519,10 @@ describe('docker.images.build()', () => {
       assert.match(ID, /^sha256:[0-9a-f]{64}$/);
       assert.equal(a?.Id, ID);
       assert.equal(b?.Id, ID);
-      assert.equal(a?.Architecture, architecture);
-      assert.equal(a?.Config?.Labels?.stage, 'first');
-      assert.equal(a?.Config?.Labels?.greeting, `hello ${run}`);
-      assert.equal(a?.Config?.Labels?.['dev.zukhruf.test.build'], run);
+      assert.equal(a.Architecture, architecture);
+      assert.equal(a.Config?.Labels?.stage, 'first');
+      assert.equal(a.Config.Labels.greeting, `hello ${run}`);
+      assert.equal(a.Config.Labels['dev.zukhruf.test.build'], run);
     } finally {
       await removeOwn(docker, run);
     }

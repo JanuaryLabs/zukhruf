@@ -48,16 +48,8 @@ const oneYear = 31_536_000;
  * reaches one MariaDB database shares the locks.
  */
 export class MariadbStore extends SessionLockStore<MariadbSession> {
-  constructor({
-    connect,
-    sequence,
-    heartbeatInterval,
-    clock,
-  }: MariadbStoreOptions) {
-    super(
-      { connect, heartbeatInterval, clock },
-      getLockDialect(mariadbServer(quoteName(sequence))),
-    );
+  constructor(input: MariadbStoreOptions) {
+    super(input, getLockDialect(mariadbServer(quoteName(input.sequence))));
   }
 }
 

@@ -29,18 +29,17 @@ describe('Socket connection', () => {
     const socket = connect(socketPath);
     await once(socket, 'connect');
     const connection = new SocketConnection<{ n: number }>(socket);
-    let closed = false;
-    let reason: unknown;
+    const seen: { closed: boolean; reason?: unknown } = { closed: false };
     const closing = new Latch();
     connection.once('close', (why) => {
-      closed = true;
-      reason = why;
+      seen.closed = true;
+      seen.reason = why;
       closing.open();
     });
 
     try {
       // Act: keep writing until the dead peer makes a write fail.
-      for (let n = 0; n < 1000 && !closed; n++) {
+      for (let n = 0; n < 1000 && !seen.closed; n++) {
         try {
           await connection.send({ n });
         } catch (error) {
@@ -51,10 +50,10 @@ describe('Socket connection', () => {
       // Assert: the loss arrives as `close`, and the process did not crash.
       // The connection must report the dead peer as closed.
       await untilAborted(closing.wait(), t.signal);
-      assert.equal(closed, true);
+      assert.equal(seen.closed, true);
       // rpc ADR 0007: the reason is the error that ended the socket.
-      assert.ok(Error.isError(reason));
-      assert.equal(reason, socket.errored);
+      assert.ok(Error.isError(seen.reason));
+      assert.equal(seen.reason, socket.errored);
     } finally {
       socket.destroy();
       server.close();
@@ -160,10 +159,14 @@ describe('Socket connection', () => {
       const outcomes = await untilAborted(sending, t.signal);
 
       // Assert
-      for (const outcome of outcomes) {
-        assert.ok(outcome.status === 'rejected');
-        assert.ok(outcome.reason instanceof ConnectionClosedError);
-      }
+      assert.deepEqual(
+        outcomes.map(
+          (outcome) =>
+            outcome.status === 'rejected' &&
+            outcome.reason instanceof ConnectionClosedError,
+        ),
+        [true, true],
+      );
     } finally {
       peer.destroy();
       socket.destroy();
@@ -186,22 +189,22 @@ describe('Socket connection', () => {
     await once(socket, 'connect');
     const connection = new SocketConnection<{ n: number }>(socket);
     const messages: unknown[] = [];
-    const second = Promise.withResolvers<void>();
+    const second = new Latch();
     let closed = false;
     connection.once('close', () => {
       closed = true;
-      second.resolve();
+      second.open();
     });
     connection.on('message', (message) => {
       messages.push(message);
-      if (messages.length === 2) second.resolve();
+      if (messages.length === 2) second.open();
     });
     const peer = await untilAborted(accepted.promise, t.signal);
 
     try {
       // Act
       peer.write('{"n":1}\n\n \t\n{"n":2}\n');
-      await untilAborted(second.promise, t.signal);
+      await untilAborted(second.wait(), t.signal);
 
       // Assert
       assert.deepEqual(messages, [{ n: 1 }, { n: 2 }]);
@@ -229,22 +232,22 @@ describe('Socket connection', () => {
     await once(socket, 'connect');
     const connection = new SocketConnection<{ n: number }>(socket);
     const messages: unknown[] = [];
-    const second = Promise.withResolvers<void>();
+    const second = new Latch();
     let closed = false;
     connection.once('close', () => {
       closed = true;
-      second.resolve();
+      second.open();
     });
     connection.on('message', (message) => {
       messages.push(message);
-      if (messages.length === 2) second.resolve();
+      if (messages.length === 2) second.open();
     });
     const peer = await untilAborted(accepted.promise, t.signal);
 
     try {
       // Act
       peer.write('null\n{"n":1}\n');
-      await untilAborted(second.promise, t.signal);
+      await untilAborted(second.wait(), t.signal);
 
       // Assert
       assert.deepEqual(messages, [null, { n: 1 }]);
@@ -271,19 +274,19 @@ describe('Socket connection', () => {
     await once(socket, 'connect');
     const connection = new SocketConnection<{ n: number }>(socket);
     const messages: unknown[] = [];
-    const first = Promise.withResolvers<void>();
+    const first = new Latch();
     let closed = false;
     connection.once('close', () => {
       closed = true;
-      first.resolve();
+      first.open();
     });
     connection.on('message', (message) => {
       messages.push(message);
-      first.resolve();
+      first.open();
     });
     // Listens after the connection's own reader, so a chunk seen here was read by the connection first.
-    const headRead = Promise.withResolvers<void>();
-    socket.once('data', () => headRead.resolve());
+    const headRead = new Latch();
+    socket.once('data', () => headRead.open());
     const peer = await untilAborted(accepted.promise, t.signal);
     // A connection that closed at the head fails the assertions, not the peer's next write.
     peer.on('error', () => {});
@@ -291,9 +294,9 @@ describe('Socket connection', () => {
     try {
       // Act
       peer.write('{"n":');
-      await untilAborted(headRead.promise, t.signal);
+      await untilAborted(headRead.wait(), t.signal);
       peer.write('1}\n');
-      await untilAborted(first.promise, t.signal);
+      await untilAborted(first.wait(), t.signal);
 
       // Assert
       assert.deepEqual(messages, [{ n: 1 }]);
@@ -322,10 +325,10 @@ describe('Socket connection', () => {
     const connection = new SocketConnection<{ n: number | bigint }>(socket);
     const peer = await untilAborted(accepted.promise, t.signal);
     let received = '';
-    const lineRead = Promise.withResolvers<void>();
+    const lineRead = new Latch();
     peer.on('data', (chunk: Buffer) => {
       received += chunk.toString();
-      if (received.includes('\n')) lineRead.resolve();
+      if (received.includes('\n')) lineRead.open();
     });
 
     try {
@@ -335,7 +338,7 @@ describe('Socket connection', () => {
       // Assert
       assert.throws(refused, TypeError);
       await connection.send({ n: 2 });
-      await untilAborted(lineRead.promise, t.signal);
+      await untilAborted(lineRead.wait(), t.signal);
       assert.equal(received, '{"n":2}\n');
     } finally {
       peer.destroy();

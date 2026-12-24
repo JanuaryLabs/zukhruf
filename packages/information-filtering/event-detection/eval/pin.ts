@@ -21,12 +21,16 @@ export async function committed(env: Environment): Promise<boolean> {
   return (await git(env, 'status', '--porcelain', '--', 'src')) === '';
 }
 
-async function git(env: Environment, ...args: string[]): Promise<string> {
-  const run = await new Command('git', args, {
+async function git(
+  env: Environment,
+  command: string,
+  ...args: string[]
+): Promise<string> {
+  const run = await new Command('git', [command, ...args], {
     env,
     clock: globalThis,
     cwd: PACKAGE_FOLDER,
   }).run();
-  if (run.exitCode !== 0) throw new ExitError(`git ${args[0]}`, run);
+  if (run.exitCode !== 0) throw new ExitError(`git ${command}`, run);
   return run.stdout.trim();
 }

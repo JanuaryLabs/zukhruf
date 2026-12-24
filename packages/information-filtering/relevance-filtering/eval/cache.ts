@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 
 import { MockEmbeddingModelV4 } from 'ai/test';
+import { z } from 'zod';
 
 import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { Collection } from '@zukhruf/embeddings';
@@ -16,7 +17,8 @@ import type { EvalProfile } from './profiles.ts';
 // from the research bundle (README.md, "Cache").
 export const CACHE_FOLDER = join(EVAL_FOLDER, 'cache');
 
-export type Text = { readonly title: string; readonly lead: string };
+const text = z.object({ title: z.string(), lead: z.string() });
+export type Text = z.infer<typeof text>;
 
 // The frozen vectors of the research stand in for the model: no model runs
 // in the eval. The text of each document is its article id, and the stand-in
@@ -53,9 +55,16 @@ export class SetCache {
   }
 
   texts(): ReadonlyMap<string, Text> {
-    const texts: Record<string, Text> = JSON.parse(
-      readFileSync(join(CACHE_FOLDER, 'texts', `${this.#name}.json`), 'utf8'),
-    );
+    const texts = z
+      .record(z.string(), text)
+      .parse(
+        JSON.parse(
+          readFileSync(
+            join(CACHE_FOLDER, 'texts', `${this.#name}.json`),
+            'utf8',
+          ),
+        ),
+      );
     return new Map(Object.entries(texts));
   }
 
@@ -92,9 +101,13 @@ export class DescriptionVectors {
   readonly #vectors: ReadonlyMap<string, readonly number[]>;
 
   constructor() {
-    const vectors: Record<string, number[]> = JSON.parse(
-      readFileSync(join(CACHE_FOLDER, 'descriptions.json'), 'utf8'),
-    );
+    const vectors = z
+      .record(z.string(), z.array(z.number()))
+      .parse(
+        JSON.parse(
+          readFileSync(join(CACHE_FOLDER, 'descriptions.json'), 'utf8'),
+        ),
+      );
     this.#vectors = new Map(Object.entries(vectors));
   }
 

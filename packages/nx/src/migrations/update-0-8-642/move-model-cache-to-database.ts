@@ -250,8 +250,7 @@ class Rewrite {
         const database = initializer(options?.get('database'));
         const table = initializer(options?.get('table'));
         if (
-          options === undefined ||
-          options.size !== 2 ||
+          options?.size !== 2 ||
           database === undefined ||
           table === undefined
         ) {
@@ -347,12 +346,7 @@ class Rewrite {
     }
     const queryable = initializer(options?.get('queryable'));
     const table = initializer(options?.get('table'));
-    if (
-      options === undefined ||
-      options.size !== 2 ||
-      queryable === undefined ||
-      table === undefined
-    ) {
+    if (options?.size !== 2 || queryable === undefined || table === undefined) {
       this.#file.byHand(
         call,
         'SqlServerModelCacheStore.open(…) takes options other than { queryable, table }',
@@ -368,10 +362,9 @@ class Rewrite {
       );
       return false;
     }
-    const parts = /^([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)$/.exec(
-      table.text,
-    );
-    if (parts === null) {
+    const [, schema, name] =
+      /^([a-z_]\w*)\.([a-z_]\w*)$/i.exec(table.text) ?? [];
+    if (schema === undefined || name === undefined) {
       this.#file.byHand(
         call,
         `SqlServerModelCacheStore.open(…) names the table ${this.#file.text(table)}, which is not <schema>.<name>: the old store refused it`,
@@ -382,11 +375,11 @@ class Rewrite {
     const quote = this.#file.text(table).startsWith('"') ? '"' : "'";
     this.#file.replace(
       node,
-      `new ${this.#file.imports.value('ModelCacheStore')}(new ${this.#file.imports.value('SqlServerDatabase')}(${this.#file.text(queryable)}, { schema: ${quote}${parts[1]}${quote} }), { table: ${quote}${parts[2]}${quote} })`,
+      `new ${this.#file.imports.value('ModelCacheStore')}(new ${this.#file.imports.value('SqlServerDatabase')}(${this.#file.text(queryable)}, { schema: ${quote}${schema}${quote} }), { table: ${quote}${name}${quote} })`,
     );
     this.#file.nextStep(
       node,
-      `await SqlServerModelCacheStore.open({ queryable, table: '${table.text}' }) becomes new ModelCacheStore(new SqlServerDatabase(queryable, { schema: '${parts[1]}' }), { table: '${parts[2]}' })`,
+      `await SqlServerModelCacheStore.open({ queryable, table: '${table.text}' }) becomes new ModelCacheStore(new SqlServerDatabase(queryable, { schema: '${schema}' }), { table: '${name}' })`,
     );
     return true;
   }
@@ -493,16 +486,18 @@ class Rewrite {
 
   /** `import * as m from '<gone subpath>'` reads a store this cannot follow. */
   #goneImport(node: ts.ImportDeclaration): void {
+    const module = moduleName(node);
     const bindings = node.importClause?.namedBindings;
     if (
-      !goneModules.has(moduleName(node) ?? '') ||
+      module === undefined ||
+      !goneModules.has(module) ||
       bindings === undefined ||
       !ts.isNamespaceImport(bindings)
     )
       return;
     this.#file.nextStep(
       node,
-      `imports ${moduleName(node)} as a namespace, a subpath that @zukhruf/model-middleware no longer has, so it stays; import ModelCacheStore from '${modelMiddleware}' and build it over a Database of @zukhruf/database by hand.`,
+      `imports ${module} as a namespace, a subpath that @zukhruf/model-middleware no longer has, so it stays; import ModelCacheStore from '${modelMiddleware}' and build it over a Database of @zukhruf/database by hand.`,
     );
   }
 

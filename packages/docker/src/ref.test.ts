@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { describe } from 'node:test';
 
+import { Latch } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 
@@ -39,19 +40,24 @@ function json(response: ServerResponse, status: number, body: unknown): void {
  * from then on only that request can keep it running.
  */
 function silentAt(silent: RegExp) {
-  const reached = Promise.withResolvers<void>();
+  const reached = new Latch();
   return (request: IncomingMessage, response: ServerResponse) => {
-    const asked = `${request.method} ${request.url}`;
-    if (silent.test(asked)) return reached.resolve();
-    if (asked.endsWith('/info')) {
-      void reached.promise.then(() => json(response, 200, {}));
+    const asked = `${String(request.method)} ${String(request.url)}`;
+    if (silent.test(asked)) {
+      reached.open();
       return;
     }
-    if (/^POST \S+\/(containers\/create|exec)(\?|$)/.test(asked)) {
-      return json(response, 201, { Id: CONTAINER });
+    if (asked.endsWith('/info')) {
+      void reached.wait().then(() => json(response, 200, {}));
+      return;
+    }
+    if (/^POST \S+\/(?:containers\/create|exec)(?:\?|$)/.test(asked)) {
+      json(response, 201, { Id: CONTAINER });
+      return;
     }
     if (request.method === 'DELETE') {
-      return json(response, 409, { message: 'removal is in progress' });
+      json(response, 409, { message: 'removal is in progress' });
+      return;
     }
     json(response, 200, {
       Id: CONTAINER,
@@ -186,22 +192,26 @@ describe('a call with ref: false', () => {
         await using scratch = await new TemporaryFiles().directory(
           'docker-test-',
         );
-        const reached = Promise.withResolvers<void>();
+        const reached = new Latch();
         let refusals = 0;
         await using engine = await fakeEngine({
           directory: scratch.path,
           apiVersion: '1.51',
           answer: (request, response) => {
-            const asked = `${request.method} ${request.url}`;
+            const asked = `${String(request.method)} ${String(request.url)}`;
             if (refused.test(asked)) {
               refusals += 1;
-              return json(response, 409, { message: 'refused' });
-            }
-            if (asked.endsWith('/info')) {
-              void reached.promise.then(() => json(response, 200, {}));
+              json(response, 409, { message: 'refused' });
               return;
             }
-            if (refusals > 0) return reached.resolve();
+            if (asked.endsWith('/info')) {
+              void reached.wait().then(() => json(response, 200, {}));
+              return;
+            }
+            if (refusals > 0) {
+              reached.open();
+              return;
+            }
             json(response, 200, { Id: CONTAINER });
           },
         });
@@ -222,22 +232,23 @@ describe('a call with ref: false', () => {
   test('covers the request that goes again on a new connection', async (t) => {
     // Arrange: the engine closes the kept connection of the first list, and never answers the second.
     await using scratch = await new TemporaryFiles().directory('docker-test-');
-    const again = Promise.withResolvers<void>();
+    const again = new Latch();
     let lists = 0;
     await using engine = await fakeEngine({
       directory: scratch.path,
       apiVersion: '1.51',
       answer: (request, response) => {
         if (request.url?.endsWith('/info')) {
-          void again.promise.then(() => json(response, 200, {}));
+          void again.wait().then(() => json(response, 200, {}));
           return;
         }
         if (!request.url?.includes('/containers/json')) {
-          return json(response, 200, { Id: CONTAINER });
+          json(response, 200, { Id: CONTAINER });
+          return;
         }
         lists += 1;
         if (lists === 1) request.socket.destroy();
-        else again.resolve();
+        else again.open();
       },
     });
 
@@ -311,20 +322,20 @@ void docker.info({ ref: false });
  * has the list, and the list gets its answer at the second info().
  */
 function answersAtSecondInfo() {
-  const reached = Promise.withResolvers<void>();
-  const second = Promise.withResolvers<void>();
+  const reached = new Latch();
+  const second = new Latch();
   let infos = 0;
   return {
     info(response: ServerResponse): void {
       infos += 1;
-      if (infos === 2) second.resolve();
-      void (infos === 1 ? reached : second).promise.then(() =>
-        json(response, 200, {}),
-      );
+      if (infos === 2) second.open();
+      void (infos === 1 ? reached : second)
+        .wait()
+        .then(() => json(response, 200, {}));
     },
     list(response: ServerResponse): void {
-      reached.resolve();
-      void second.promise.then(() => json(response, 200, []));
+      reached.open();
+      void second.wait().then(() => json(response, 200, []));
     },
   };
 }
@@ -338,7 +349,10 @@ describe('a call without ref', () => {
       directory: scratch.path,
       apiVersion: '1.51',
       answer: (request, response) => {
-        if (request.url?.endsWith('/info')) return answers.info(response);
+        if (request.url?.endsWith('/info')) {
+          answers.info(response);
+          return;
+        }
         answers.list(response);
       },
     });
@@ -365,10 +379,16 @@ describe('a call without ref', () => {
       directory: scratch.path,
       apiVersion: '1.51',
       answer: (request, response) => {
-        if (request.url?.endsWith('/info')) return answers.info(response);
+        if (request.url?.endsWith('/info')) {
+          answers.info(response);
+          return;
+        }
         connections.add(request.socket);
         lists += 1;
-        if (lists === 1) return json(response, 200, []);
+        if (lists === 1) {
+          json(response, 200, []);
+          return;
+        }
         answers.list(response);
       },
     });
@@ -403,7 +423,9 @@ describe('container.spawn({ ref: false }) on an engine that stopped answering', 
       directory: scratch.path,
       apiVersion: '1.51',
       answer: silentAt(/^GET \S+\/exec\/\S+\/json/),
-      hijack: (_request, socket) => socket.end(),
+      hijack: (_request, socket) => {
+        socket.end();
+      },
     });
 
     // Act

@@ -76,7 +76,7 @@ export class ImportAdder<Name extends string> {
     let local = imported ?? name;
     if (imported === undefined && this.#taken.has(name)) {
       const alias = /^[a-z]/.test(name)
-        ? `zukhruf${name[0]?.toUpperCase()}${name.slice(1)}`
+        ? `zukhruf${name.charAt(0).toUpperCase()}${name.slice(1)}`
         : `Zukhruf${name}`;
       local = alias;
       for (let suffix = 2; this.#taken.has(local); suffix += 1)

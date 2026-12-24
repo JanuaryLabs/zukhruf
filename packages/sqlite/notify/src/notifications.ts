@@ -123,7 +123,9 @@ export class Notifications
         listening.read();
         return true;
       },
-      (error) => this.emit('error', error),
+      (error) => {
+        this.emit('error', error);
+      },
     );
   }
 
@@ -146,7 +148,9 @@ export class Notifications
             listeners: this.#listeners,
             clock: this.#clock,
             deliver: (row) => this.#deliver(row),
-            fail: (error) => this.emit('error', error),
+            fail: (error) => {
+              this.emit('error', error);
+            },
           }).register(channel);
           this.#listener = { kind: 'listening', listening };
         } catch (error) {
@@ -264,8 +268,12 @@ export class Notifications
   #prepared(): Prepared {
     this.#database.provision(notifyDeclaration, { rows: 'keep' });
     if (this.#sender.kind === 'prepared') return this.#sender.prepared;
-    const prepared = prepare(this.#database.connection, this.#wakes, (error) =>
-      this.emit('error', error),
+    const prepared = prepare(
+      this.#database.connection,
+      this.#wakes,
+      (error) => {
+        this.emit('error', error);
+      },
     );
     this.#sender = { kind: 'prepared', prepared };
     return prepared;

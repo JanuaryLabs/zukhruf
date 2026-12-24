@@ -37,12 +37,12 @@ export default async function usePackageJsonRepositoryRules(
   tree: Tree,
 ): Promise<{ nextSteps: string[] }> {
   const nextSteps: string[] = [];
-  let importsNx = false;
+  const importsNx: string[] = [];
   visitNotIgnoredFiles(tree, '', (path) => {
     if (!ESLINT_CONFIG.test(posix.basename(path))) return;
     const before = tree.read(path, 'utf8');
     if (before === null) return;
-    if (SUBPATH.test(before)) importsNx = true;
+    if (SUBPATH.test(before)) importsNx.push(path);
     const after = before.replaceAll(
       OLD_KEY,
       (_, quote: string) => `${quote}${NEW_KEY}${quote}`,
@@ -53,7 +53,7 @@ export default async function usePackageJsonRepositoryRules(
       `${name}: ${path} "manifest/provenance-repository" -> "${NEW_KEY}"`,
     );
   });
-  if (importsNx) updateManifests(tree, nextSteps);
+  if (importsNx.length > 0) updateManifests(tree, nextSteps);
   await formatFiles(tree);
   return { nextSteps };
 }

@@ -1,5 +1,6 @@
 import { munkres } from 'munkres';
 
+import { at } from '../present.ts';
 import type { Contingency } from './contingency.ts';
 import { type Score, ratio, score } from './f-measure.ts';
 
@@ -16,11 +17,11 @@ export function ceafE(table: Contingency): Score {
     new Float64Array(responseSizes.length).fill(1),
   );
   for (const { key, response, count } of table.cells)
-    cost[key]![response] =
-      1 - phi4(count, keySizes[key]!, responseSizes[response]!);
+    at(cost, key)[response] =
+      1 - phi4(count, at(keySizes, key), at(responseSizes, response));
   let similarity = 0;
   for (const [key, response] of munkres(cost, { finite: true }))
-    similarity += 1 - cost[key]![response]!;
+    similarity += 1 - at(at(cost, key), response);
   return score(
     ratio(similarity, responseSizes.length),
     ratio(similarity, keySizes.length),

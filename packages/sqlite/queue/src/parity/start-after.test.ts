@@ -6,6 +6,7 @@ import { it } from '@zukhruf/parameterized-test';
 import { open } from '@zukhruf/sqlite-open';
 
 import { SqliteJobQueue, UnsupportedStartAfterError } from '../index.ts';
+import { callUntyped } from '../testing/call-untyped.ts';
 import { DateFollowsClock } from '../testing/date-follows-clock.ts';
 import { PgBossBackend } from './backends.ts';
 import * as Observe from './observe.ts';
@@ -52,9 +53,15 @@ describe('startAfter', () => {
     const observed = await Parity.assertSame(async ({ queue, clock }) => {
       await queue.start();
       await queue.createQueue('jobs');
-      const at = async (form: Date | number | string, n: number) => {
+      const at = async (form: unknown, n: number) => {
         const id = `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
-        await queue.send('jobs', { n }, { id, startAfter: form });
+        await callUntyped(
+          queue,
+          'send',
+          'jobs',
+          { n },
+          { id, startAfter: form },
+        );
         const [job] = await queue.findJobs('jobs', { id });
         assert.ok(job, `job ${n} was not stored`);
         return Observe.job(job).startAfter;
@@ -66,9 +73,9 @@ describe('startAfter', () => {
         results[label] = await at(form, ++n);
       }
       // Values that mean "now" in pg-boss, arriving untyped.
-      results.nullValue = await at(JSON.parse('null'), ++n);
-      results.falseValue = await at(JSON.parse('false'), ++n);
-      results.emptyArray = await at(JSON.parse('[]'), ++n);
+      results.nullValue = await at(null, ++n);
+      results.falseValue = await at(false, ++n);
+      results.emptyArray = await at([], ++n);
       // Calendar months clamp to the end of a shorter month.
       await clock.setTime('2026-01-31T10:00:00.000Z');
       results.monthFromJanuary31 = await at('1 month', n + 1);
@@ -118,8 +125,13 @@ describe('startAfter', () => {
                 form,
               );
             else
-              assert.ok(
-                await pgBoss.queue.send('jobs', { n: 1 }, { startAfter: form }),
+              assert.equal(
+                typeof (await pgBoss.queue.send(
+                  'jobs',
+                  { n: 1 },
+                  { startAfter: form },
+                )),
+                'string',
                 `pg-boss accepts ${form}`,
               );
           } finally {

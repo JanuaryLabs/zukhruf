@@ -2,6 +2,8 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 
+import { z } from 'zod';
+
 import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { Collection } from '@zukhruf/embeddings';
 import { open } from '@zukhruf/sqlite-open';
@@ -26,11 +28,21 @@ const eventDetection = join(
   '../../event-detection/eval/cache/vectors/embeddinggemma-2/f61725d2f34c/deepmind-outlets.sqlite',
 );
 
-type Item = { id: string; title: string; lead: string };
-type VectorRow = { id: string; set?: string; vector: number[] };
+const itemsFile = z.array(
+  z.object({ id: z.string(), title: z.string(), lead: z.string() }),
+);
+const vectorsFile = z.object({
+  rows: z.array(
+    z.object({
+      id: z.string(),
+      set: z.string().optional(),
+      vector: z.array(z.number()),
+    }),
+  ),
+});
 
-const read = <T>(path: string): T => JSON.parse(readFileSync(path, 'utf8'));
-const rows = (path: string) => read<{ rows: VectorRow[] }>(path).rows;
+const read = (path: string): unknown => JSON.parse(readFileSync(path, 'utf8'));
+const rows = (path: string) => vectorsFile.parse(read(path)).rows;
 
 const collectionVectors = new Map(
   rows(join(biology, 'pooled/vectors.json')).map((row) => [row.id, row.vector]),
@@ -98,7 +110,7 @@ const sources: Record<
 };
 
 for (const [set, source] of Object.entries(sources)) {
-  const items = read<Item[]>(join(research, source.items));
+  const items = itemsFile.parse(read(join(research, source.items)));
   const texts: Record<string, Text> = Object.fromEntries(
     items.map(({ id, title, lead }) => [id, { title, lead }]),
   );

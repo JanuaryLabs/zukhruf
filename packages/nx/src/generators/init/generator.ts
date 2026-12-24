@@ -68,16 +68,20 @@ export default async function initGenerator(
 
   mergeRootPackageJson(tree);
   // The schema cannot ask for both or neither, so a command line can give one.
-  if (options.license !== undefined || options.copyrightHolder !== undefined) {
-    if (
-      options.license === undefined ||
-      options.copyrightHolder === undefined
-    ) {
+  const {
+    license,
+    copyrightHolder,
+  }: {
+    license?: LicenseOptions['license'] | undefined;
+    copyrightHolder?: string | undefined;
+  } = options;
+  if (license !== undefined || copyrightHolder !== undefined) {
+    if (license === undefined || copyrightHolder === undefined) {
       throw new Error(
         'init writes a LICENSE only with both --license and --copyrightHolder. Run it again with both.',
       );
     }
-    writeLicense(tree, options, globalThis);
+    writeLicense(tree, { license, copyrightHolder }, globalThis);
   }
   if (options.repository !== undefined) {
     writeRepository(tree, options.repository);

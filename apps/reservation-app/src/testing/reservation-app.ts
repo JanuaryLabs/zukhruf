@@ -88,8 +88,8 @@ export async function startReservationApp({
     },
     /** Holds the key of the product as another program of the directory does, until its disposal. */
     async holdKey(): Promise<AsyncDisposable> {
-      const entered = Promise.withResolvers<void>();
-      const release = Promise.withResolvers<void>();
+      const entered: PromiseWithResolvers<void> = Promise.withResolvers();
+      const release: PromiseWithResolvers<void> = Promise.withResolvers();
       const held = queue.acquire(PRODUCT, async () => {
         entered.resolve();
         await release.promise;

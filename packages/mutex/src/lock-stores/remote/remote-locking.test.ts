@@ -34,9 +34,9 @@ function grantingPeer() {
   let tokens = 0;
   const peer = scriptedPeer<LockRequest, LockResponse>(async (request) => {
     if (request.op === 'acquire' || request.op === 'try') {
-      queueMicrotask(() =>
-        peer.deliver({ op: 'granted', id: request.id, token: `${++tokens}` }),
-      );
+      queueMicrotask(() => {
+        peer.deliver({ op: 'granted', id: request.id, token: `${++tokens}` });
+      });
     }
   });
   return peer;
@@ -211,7 +211,7 @@ describe('A coordinator that recovers the sessions of the term before', () => {
     );
     assert.ok(
       lease.token.value > BigInt(staleToken),
-      `The waiter's token ${lease.token} must be higher than the fenced holder's ${staleToken}`,
+      `The waiter's token ${lease.token.value} must be higher than the fenced holder's ${staleToken}`,
     );
   });
 
@@ -375,22 +375,25 @@ describe('Remote lock client connection lifecycle', () => {
     const second = grantingPeer();
     const acquiring = client.acquire('product:42');
     await waitFor(
-      () => assert.ok(calls.length === 1, 'The client must connect'),
+      () => assert.equal(calls.length, 1, 'The client must connect'),
       { signal: t.signal },
     );
 
     try {
       // Act
-      calls[0]!.resolve(first.connection);
+      calls[0]?.resolve(first.connection);
       await waitFor(
-        () => assert.ok(calls.length === 2, 'The client must reconnect'),
+        () => assert.equal(calls.length, 2, 'The client must reconnect'),
         { signal: t.signal },
       );
-      calls[1]!.resolve(second.connection);
+      calls[1]?.resolve(second.connection);
       const lease = await acquiring;
 
       // Assert
-      assert.ok(lease, 'The acquire must be granted on the next connection');
+      assert.ok(
+        lease.token.value > 0n,
+        'The acquire must be granted on the next connection',
+      );
       assert.deepEqual(
         second.sent.map((request) => request.op),
         ['reasserted', 'acquire'],
@@ -418,8 +421,9 @@ describe('A request whose token cannot be minted', () => {
     peer.deliver({ op: 'acquire', id: 'a', key: 'product:42' });
     await waitFor(
       () =>
-        assert.ok(
-          peer.sent.length === 1,
+        assert.equal(
+          peer.sent.length,
+          1,
           'The coordinator must answer the acquire',
         ),
       { signal: t.signal },
@@ -427,8 +431,9 @@ describe('A request whose token cannot be minted', () => {
     peer.deliver({ op: 'acquire', id: 'a', key: 'product:42' });
     await waitFor(
       () =>
-        assert.ok(
-          peer.sent.length === 2,
+        assert.equal(
+          peer.sent.length,
+          2,
           'The coordinator must answer the acquire that is sent again',
         ),
       { signal: t.signal },
@@ -461,8 +466,9 @@ describe('A request whose token cannot be minted', () => {
     failed.deliver({ op: 'reassert', id: 'f', key: 'product:42', token: '9' });
     await waitFor(
       () =>
-        assert.ok(
-          failed.sent.length === 1,
+        assert.equal(
+          failed.sent.length,
+          1,
           'The coordinator must answer the failed reassertion',
         ),
       { signal: t.signal },
@@ -512,7 +518,9 @@ describe('A request whose epoch has no tokens left', () => {
     let reports = 0;
     const coordinator = new LockCoordinator({
       tokens: exhausted,
-      onTokensExhausted: () => reports++,
+      onTokensExhausted: () => {
+        reports++;
+      },
     });
     const peer = scriptedPeer<LockResponse, LockRequest>();
     coordinator.serve(peer.connection);
@@ -521,8 +529,9 @@ describe('A request whose epoch has no tokens left', () => {
     peer.deliver({ op: 'acquire', id: 'a', key: 'product:42' });
     await waitFor(
       () =>
-        assert.ok(
-          reports === 1,
+        assert.equal(
+          reports,
+          1,
           'The coordinator must report the exhausted epoch',
         ),
       { signal: t.signal },

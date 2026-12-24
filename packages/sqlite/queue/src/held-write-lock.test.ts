@@ -4,7 +4,7 @@ import { describe, it } from 'node:test';
 
 import type { Warning } from 'pg-boss';
 
-import { untilAborted } from '@zukhruf/async';
+import { Latch, untilAborted } from '@zukhruf/async';
 import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
@@ -192,7 +192,9 @@ describe(
               supervise: false,
               useListenNotify: true,
             });
-            queue.on('warning', (warning) => warnings.push(warning));
+            queue.on('warning', (warning) => {
+              warnings.push(warning);
+            });
             return {
               queue,
               [Symbol.asyncDispose]: async () => {
@@ -211,7 +213,9 @@ describe(
               supervise: false,
               useListenNotify: true,
             });
-            queue.on('warning', (warning) => warnings.push(warning));
+            queue.on('warning', (warning) => {
+              warnings.push(warning);
+            });
             return {
               queue,
               [Symbol.asyncDispose]: () => queue[Symbol.asyncDispose](),
@@ -374,21 +378,23 @@ describe(
         supervise: false,
       });
       const errors: unknown[] = [];
-      queue.on('error', (error) => errors.push(error));
+      queue.on('error', (error) => {
+        errors.push(error);
+      });
       try {
         await queue.start();
         await queue.createQueue('q');
-        const started = Promise.withResolvers<void>();
-        const finish = Promise.withResolvers<void>();
+        const started = new Latch();
+        const finish = new Latch();
         await queue.work('q', async () => {
-          started.resolve();
-          await finish.promise;
+          started.open();
+          await finish.wait();
         });
         const id = String(await queue.send('q', { n: 1 }));
-        await started.promise;
+        await started.wait();
         {
           await using _lock = await new Sqlite().writeLock(path, 7000);
-          finish.resolve();
+          finish.open();
 
           await waitFor(
             async () => {
@@ -417,7 +423,9 @@ describe(
         supervise: false,
       });
       const errors: unknown[] = [];
-      queue.on('error', (error) => errors.push(error));
+      queue.on('error', (error) => {
+        errors.push(error);
+      });
       try {
         await queue.start();
         await queue.createQueue('q');

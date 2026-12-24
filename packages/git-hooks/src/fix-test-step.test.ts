@@ -3,7 +3,7 @@ import { test } from 'node:test';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 
-import { FixTest } from './fix-test.ts';
+import { FixTest } from './fix-test-step.ts';
 import { releaseWorkspace } from './testing/release-workspace.ts';
 
 // An Nx workspace of npm with two published packages, @probe/fs and

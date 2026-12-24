@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
+import { callUntyped } from '../testing/call-untyped.ts';
 import * as Parity from './parity.ts';
 
 const lower = '0000000a-0000-4000-8000-00000000000b';
@@ -21,7 +22,7 @@ async function outcome(call: () => Promise<unknown>) {
     if (!Error.isError(error)) {
       return String(error);
     }
-    const code = 'code' in error ? ` (${error.code})` : '';
+    const code = 'code' in error ? ` (${String(error.code)})` : '';
     return `${error.name}: ${error.message}${code}`;
   }
 }
@@ -54,19 +55,19 @@ describe('job ids', () => {
         shortByOne: await send(hex.slice(1)),
         longByOne: await send(`${hex}0`),
       };
-      // Untyped callers' ids arrive as parsed JSON.
+      // Ids that the types refuse, as an untyped caller sends them.
       const untyped = {
         sendArray: await outcome(() =>
-          queue.send('jobs', null, { id: JSON.parse(`["${lower}"]`) }),
+          callUntyped(queue, 'send', 'jobs', null, { id: [lower] }),
         ),
         sendObject: await outcome(() =>
-          queue.send('jobs', null, { id: JSON.parse('{}') }),
+          callUntyped(queue, 'send', 'jobs', null, { id: {} }),
         ),
         sendNumber: await outcome(() =>
-          queue.send('jobs', null, { id: JSON.parse('5') }),
+          callUntyped(queue, 'send', 'jobs', null, { id: 5 }),
         ),
         findNull: await outcome(() =>
-          queue.findJobs('jobs', { id: JSON.parse('null') }),
+          callUntyped(queue, 'findJobs', 'jobs', { id: null }),
         ),
       };
       const found = {

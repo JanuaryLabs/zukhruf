@@ -122,7 +122,7 @@ function queuePathStep(path: string): string {
 export default async function moveSqliteQueueAndNotifyToDatabase(
   tree: Tree,
 ): Promise<{ nextSteps: string[] }> {
-  let changed = false;
+  const changed: ts.SourceFile[] = [];
   const { nextSteps } = await rewriteTypeScript(tree, {
     name,
     reads: [queue, notify],
@@ -137,10 +137,10 @@ export default async function moveSqliteQueueAndNotifyToDatabase(
       const rewrite = new Rewrite(file);
       rewrite.visit(file.source);
       rewrite.finish();
-      if (file.changes.length > 0) changed = true;
+      if (file.changes.length > 0) changed.push(file.source);
     },
   });
-  if (changed)
+  if (changed.length > 0)
     nextSteps.push(
       `${name}: a SQLite file that @zukhruf/sqlite-notify or @zukhruf/sqlite-queue 0.8.x made holds the table zukhruf_notify_version, which the notifications of this release refuse with SchemaDriftError (sqlite-notify ADR 0017): each listen or notify on it, and a queue's send to a notify queue, throws, and a queue's start with useListenNotify warns listen_notify_unavailable and polls; run DROP TABLE zukhruf_notify_version once on each such file, or delete the file, which loses the jobs that still wait in it, by hand.`,
     );
@@ -295,7 +295,7 @@ class Rewrite {
   /** Whether a statement calls install of a store, and whether it can go. */
   #install(statement: ts.ExpressionStatement): Install | undefined {
     const called = statementCall(statement);
-    if (called === undefined || called.method !== 'install') return undefined;
+    if (called?.method !== 'install') return undefined;
     const store = this.#store(called.receiver);
     if (store === undefined) return undefined;
     const call = ts.isAwaitExpression(statement.expression)
@@ -717,7 +717,12 @@ function declarationInScope(
   const declares = (
     node: ts.ParameterDeclaration | ts.VariableDeclaration,
   ): boolean => ts.isIdentifier(node.name) && node.name.text === name.text;
-  for (let scope = name.parent; scope !== undefined; scope = scope.parent) {
+  const scopes: ts.Node[] = [];
+  ts.findAncestor(name.parent, (node) => {
+    scopes.push(node);
+    return false;
+  });
+  for (const scope of scopes) {
     if (ts.isFunctionLike(scope)) {
       const parameter = scope.parameters.find(declares);
       if (parameter !== undefined) return parameter;
@@ -931,8 +936,7 @@ function effectFree(node: ts.Expression): boolean {
     );
   const found = members(node);
   return (
-    found !== undefined &&
-    found.values().every((member) => effectFree(initializer(member)))
+    found?.values().every((member) => effectFree(initializer(member))) === true
   );
 }
 

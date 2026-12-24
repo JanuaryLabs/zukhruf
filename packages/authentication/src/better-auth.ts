@@ -11,7 +11,10 @@ import {
   isAPIError,
 } from 'better-auth/api';
 import { makeSignature } from 'better-auth/crypto';
-import { TWO_FACTOR_ERROR_CODES } from 'better-auth/plugins/two-factor';
+import {
+  TWO_FACTOR_ERROR_CODES,
+  type TwoFactorOptions,
+} from 'better-auth/plugins/two-factor';
 
 /** The endpoint of better-auth's two-factor plugin that checks a TOTP code. */
 const VERIFY_TOTP = '/two-factor/verify-totp';
@@ -50,7 +53,11 @@ function totpPeriod(context: AuthContext): number {
     throw new BetterAuthError(
       'totpReplayGuard needs the twoFactor plugin of better-auth',
     );
-  return twoFactor.options?.totpOptions?.period || 30;
+  return totpStep(twoFactor.options);
+}
+
+function totpStep(options: TwoFactorOptions | undefined): number {
+  return (options?.totpOptions?.period ?? 30) || 30;
 }
 
 /**
@@ -66,7 +73,7 @@ async function verifyingUser(
   if (session !== null) return session.user.id;
   const cookie = ctx.context.createAuthCookie(TWO_FACTOR_COOKIE);
   const challenge = await ctx.getSignedCookie(cookie.name, ctx.context.secret);
-  if (!challenge) return null;
+  if (typeof challenge !== 'string' || challenge === '') return null;
   const pending =
     await ctx.context.internalAdapter.findVerificationValue(challenge);
   return pending === null ? null : pending.value;
@@ -79,7 +86,10 @@ async function verifyingUser(
 async function usedCodeIdentifier(
   ctx: GenericEndpointContext,
 ): Promise<string | null> {
-  const code: unknown = ctx.body?.code;
+  const body: unknown = ctx.body;
+  if (typeof body !== 'object' || body === null || !('code' in body))
+    return null;
+  const { code } = body;
   if (typeof code !== 'string') return null;
   const userId = await verifyingUser(ctx);
   if (userId === null) return null;

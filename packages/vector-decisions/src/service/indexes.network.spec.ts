@@ -214,24 +214,26 @@ function referenced(
     ...request,
     state: referencedState(request.state, handles),
     questions: Object.fromEntries(
-      Object.entries(request.questions).map(([name, question]) => {
-        if (question.questionRef !== undefined)
-          return [
-            name,
-            {
-              ...question,
-              questionRef:
-                handles.questions.get(question.questionRef) ??
-                question.questionRef,
-            },
-          ];
-        if (question.type === 'NearestReference')
-          return [
-            name,
-            { ...question, indexRef: handle(question.indexRef, handles) },
-          ];
-        return [name, question];
-      }),
+      Object.entries(request.questions).map(
+        ([name, question]): [string, DecisionRequest['questions'][string]] => {
+          if (question.questionRef !== undefined)
+            return [
+              name,
+              {
+                ...question,
+                questionRef:
+                  handles.questions.get(question.questionRef) ??
+                  question.questionRef,
+              },
+            ];
+          if (question.type === 'NearestReference')
+            return [
+              name,
+              { ...question, indexRef: handle(question.indexRef, handles) },
+            ];
+          return [name, question];
+        },
+      ),
     ),
   };
 }
@@ -816,7 +818,8 @@ test('a NearestReference question keeps its outcome at a threshold equal to its 
   };
   const first = (await decisions.decide({ state, questions: { question } }))
     .answers['question'];
-  assert.ok(first !== undefined && 'margin' in first);
+  assert.ok(first);
+  assert.ok('margin' in first);
 
   const { answers } = await decisions.decide({
     state,
@@ -824,7 +827,8 @@ test('a NearestReference question keeps its outcome at a threshold equal to its 
   });
 
   const atThreshold = answers['question'];
-  assert.ok(atThreshold !== undefined && 'margin' in atThreshold);
+  assert.ok(atThreshold);
+  assert.ok('margin' in atThreshold);
   assert.notEqual(first.answer, 'none');
   assert.equal(atThreshold.answer, first.answer);
 });

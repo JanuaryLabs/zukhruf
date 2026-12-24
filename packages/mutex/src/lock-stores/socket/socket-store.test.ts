@@ -191,7 +191,9 @@ describe('Socket lock server failover', () => {
       clock: globalThis,
     });
     const leaderRoles: SocketRole[] = [];
-    leaderStore.on('role', (role) => leaderRoles.push(role));
+    leaderStore.on('role', (role) => {
+      leaderRoles.push(role);
+    });
     await new Mutex(leaderStore).acquire('warm-up', async () => {});
     assert.deepEqual(leaderRoles, ['leader']);
     // The follower must enter.
@@ -420,7 +422,9 @@ describe('Socket lock server failover', () => {
         clock: globalThis,
       });
       const roles: SocketRole[] = [];
-      store.on('role', (role) => roles.push(role));
+      store.on('role', (role) => {
+        roles.push(role);
+      });
 
       // Act
       const entered = await new Mutex(store).acquire(
@@ -479,7 +483,9 @@ describe('Socket lock server failover', () => {
         clock: globalThis,
       });
       const roles: SocketRole[] = [];
-      store.on('role', (role) => roles.push(role));
+      store.on('role', (role) => {
+        roles.push(role);
+      });
       assert.equal(await store.isHeld('product:42'), true);
       assert.deepEqual(roles, ['follower']);
 
@@ -523,7 +529,9 @@ describe('Socket store disposal', () => {
       clock: globalThis,
     });
     const roles: SocketRole[] = [];
-    store.on('role', (role) => roles.push(role));
+    store.on('role', (role) => {
+      roles.push(role);
+    });
     const acquiring = watch(store.acquire('product:42'));
 
     // Act
@@ -533,7 +541,9 @@ describe('Socket store disposal', () => {
     const nextRoles: SocketRole[] = [];
     {
       await using next = new SocketStore(directory.path, { clock: globalThis });
-      next.on('role', (role) => nextRoles.push(role));
+      next.on('role', (role) => {
+        nextRoles.push(role);
+      });
       await using _lease = await next.acquire('product:42');
     }
 
@@ -582,12 +592,10 @@ describe('Socket store lock server failure', () => {
         );
 
         // Assert
-        assert.ok(
-          Error.isError(failure) &&
-            'path' in failure &&
-            failure.path === socketPath,
-          `The acquire must fail with the lock server's own start error, got ${String(failure)}`,
-        );
+        const other = `The acquire must fail with the lock server's own start error, got ${String(failure)}`;
+        assert.ok(Error.isError(failure), other);
+        assert.ok('path' in failure, other);
+        assert.equal(failure.path, socketPath, other);
         await using term = await socketElection(
           directory.path,
           globalThis,
@@ -625,7 +633,9 @@ describe('Socket store lock server failure', () => {
       clock: globalThis,
     });
     const roles: SocketRole[] = [];
-    otherLeader.on('role', (role) => roles.push(role));
+    otherLeader.on('role', (role) => {
+      roles.push(role);
+    });
     try {
       const lease = await otherLeader.acquire('product:42');
       await lease[Symbol.asyncDispose]();
@@ -648,7 +658,9 @@ describe('Socket store roles', () => {
       clock: globalThis,
     });
     const roles: SocketRole[] = [];
-    store.on('role', (role) => roles.push(role));
+    store.on('role', (role) => {
+      roles.push(role);
+    });
 
     // Act: the first acquire in the directory wins the election.
     const lease = await store.acquire('product:42');
@@ -673,7 +685,9 @@ describe('Socket store roles', () => {
       clock: globalThis,
     });
     const roles: SocketRole[] = [];
-    follower.on('role', (role) => roles.push(role));
+    follower.on('role', (role) => {
+      roles.push(role);
+    });
 
     // Act
     const lease = await follower.acquire('product:42');
@@ -702,7 +716,9 @@ describe('Socket store roles', () => {
       await using _held = await leader.acquire('product:42');
       await using viaLink = new SocketStore(link, { clock: globalThis });
       const roles: SocketRole[] = [];
-      viaLink.on('role', (role) => roles.push(role));
+      viaLink.on('role', (role) => {
+        roles.push(role);
+      });
 
       // Act: a store that never reaches the leader would wait for it until the test's limit.
       const whileHeld = await untilAborted(
@@ -734,7 +750,9 @@ describe('Socket store roles', () => {
       [second, []],
     ]);
     for (const [store, seen] of roles) {
-      store.on('role', (role) => seen.push(role));
+      store.on('role', (role) => {
+        seen.push(role);
+      });
       await (await store.acquire('warm-up'))[Symbol.asyncDispose]();
     }
 
@@ -751,8 +769,9 @@ describe('Socket store roles', () => {
     const stayed = roles.values().find((seen) => !seen.includes('leader'));
     await waitFor(
       () =>
-        assert.ok(
-          stayed?.length === 2,
+        assert.equal(
+          stayed?.length,
+          2,
           'The other follower must follow the new leader',
         ),
       { signal: t.signal },
@@ -821,9 +840,9 @@ describe('Socket store follower failure', () => {
       await using _leader = await new Server((peer) => {
         peer.once('close', () => peerClosed.open());
         // It speaks this protocol, so the follower gets as far as reporting its role.
-        peer.once('data', () =>
-          peer.write(`${JSON.stringify({ op: 'welcome' })}\n`),
-        );
+        peer.once('data', () => {
+          peer.write(`${JSON.stringify({ op: 'welcome' })}\n`);
+        });
       }).serve(directorySocket(directory.path));
       await using store = new SocketStore(directory.path, {
         clock: globalThis,
@@ -1068,7 +1087,9 @@ describe('Socket store sessions', () => {
       const clock = createClock();
       await using store = new SocketStore(directory.path, { clock });
       const roles: SocketRole[] = [];
-      store.on('role', (role) => roles.push(role));
+      store.on('role', (role) => {
+        roles.push(role);
+      });
       const acquiring = store.acquire('product:42', { signal: t.signal });
       await waitFor(
         () => assert.deepEqual(roles, ['leader'], 'This store must lead'),
@@ -1142,7 +1163,9 @@ describe('Socket store sessions', () => {
       clock: createClock(),
     });
     const roles: SocketRole[] = [];
-    store.on('role', (role) => roles.push(role));
+    store.on('role', (role) => {
+      roles.push(role);
+    });
 
     // Act
     const lease = await store.acquire('product:42', { signal: t.signal });
@@ -1182,7 +1205,9 @@ describe('Socket store sessions', () => {
       clock: createClock(),
     });
     const roles: SocketRole[] = [];
-    store.on('role', (role) => roles.push(role));
+    store.on('role', (role) => {
+      roles.push(role);
+    });
 
     // Act
     const lease = await store.acquire('product:42', { signal: t.signal });
@@ -1222,7 +1247,9 @@ describe('Socket store sessions', () => {
       clock: createClock(),
     });
     const roles: SocketRole[] = [];
-    store.on('role', (role) => roles.push(role));
+    store.on('role', (role) => {
+      roles.push(role);
+    });
 
     // Act
     const lease = await store.acquire('product:42', { signal: t.signal });
@@ -1274,7 +1301,9 @@ describe('Socket store sessions', () => {
         const clock = createClock();
         await using store = new SocketStore(directory.path, { clock });
         const roles: SocketRole[] = [];
-        store.on('role', (role) => roles.push(role));
+        store.on('role', (role) => {
+          roles.push(role);
+        });
         const acquiring = store.acquire('product:42', { signal: t.signal });
         await waitFor(
           () => assert.deepEqual(roles, ['leader'], 'This store must lead'),

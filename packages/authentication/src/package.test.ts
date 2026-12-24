@@ -60,7 +60,9 @@ test('each built subpath imports only its own framework: better-auth only from t
   for (const file of files) {
     const source = await readFile(join(dist, file), 'utf8');
     imports[file] = [
-      ...source.matchAll(/(?<!\.)\b(?:from|import)\s*\(?\s*['"]([^'"]+)['"]/g),
+      ...source.matchAll(
+        /(?<!\.)\b(?:from|import)\s*(?:\(\s*)?['"]([^'"]+)['"]/g,
+      ),
     ]
       .map((match) => match[1] ?? '')
       .sort();

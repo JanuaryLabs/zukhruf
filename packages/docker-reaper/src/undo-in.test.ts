@@ -192,7 +192,8 @@ describe('the reaper', () => {
     const [hangs, server] = servers.toSorted((one, other) =>
       one.id < other.id ? -1 : 1,
     );
-    assert.ok(hangs && server);
+    assert.ok(hangs);
+    assert.ok(server);
     const mine = new DockerOwner({
       ...scene,
       images: IMAGES,
@@ -241,7 +242,9 @@ describe('the reaper', () => {
     await reaper.wait({ signal: t.signal });
     const { output } = await reaper.logs();
     assert.ok(
-      output.includes(`step/${server.id}: undo step ${step}:\nnot fixed\n`),
+      output.includes(
+        `step/${server.id}: undo step ${String(step)}:\nnot fixed\n`,
+      ),
       output,
     );
     assert.deepEqual(await scene.objects(), [step]);

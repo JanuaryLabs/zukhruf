@@ -101,7 +101,9 @@ class DefaultFolderSocket implements Placement {
   readonly #uid: number;
 
   constructor(name: string, prefix: string) {
-    this.#uid = process.getuid!();
+    if (process.getuid === undefined)
+      throw new Error('This platform has no user ids');
+    this.#uid = process.getuid();
     this.#folder = `/tmp/${prefix}-${this.#uid}`;
     this.path = checkedSocketPath(`${this.#folder}/${name}`);
   }

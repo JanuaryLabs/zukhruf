@@ -100,7 +100,7 @@ export default async function moveSqlDriversToSubpaths(
     if (!SOURCE.test(path)) return;
     if (path.split('/').includes('dist')) return;
     const before = tree.read(path, 'utf8');
-    if (before === null || !before.includes('@zukhruf/sql/')) return;
+    if (!before?.includes('@zukhruf/sql/')) return;
     const after = moveFile(path, before, nextSteps);
     if (after !== before) tree.write(path, after);
   });

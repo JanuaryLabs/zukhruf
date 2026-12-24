@@ -82,14 +82,19 @@ export class FlightCoordinator {
   rejoin(party: Party, key: string, flight: string): void {
     if (!party.waiting) return;
     const inProgress = this.#flights.get(key);
-    if (inProgress?.is(flight)) return inProgress.add(party);
+    if (inProgress?.is(flight)) {
+      inProgress.add(party);
+      return;
+    }
     const ending = this.#endings.get(key);
-    if (ending?.flight.is(flight)) return party.end(ending.answer);
+    if (ending?.flight.is(flight)) {
+      party.end(ending.answer);
+      return;
+    }
     // Its leader may still run the work, and not have reasserted it yet.
     if (!inProgress && this.#held(key)) {
-      return this.#parked.park(key, party, () =>
-        this.rejoin(party, key, flight),
-      );
+      this.#parked.park(key, party, () => this.rejoin(party, key, flight));
+      return;
     }
     party.end({ op: 'interrupted' });
   }
@@ -101,9 +106,13 @@ export class FlightCoordinator {
    */
   reassert(party: Party, key: string, token: FencingToken): void {
     const claimed = this.#flights.get(key);
-    if (claimed?.token.value === token.value) return claimed.handOver(party);
+    if (claimed?.token.value === token.value) {
+      claimed.handOver(party);
+      return;
+    }
     if (claimed && !token.isNewerThan(claimed.token)) {
-      return party.end({ op: 'rejected' });
+      party.end({ op: 'rejected' });
+      return;
     }
     if (claimed) {
       claimed.leader.end({ op: 'rejected' });
@@ -149,9 +158,8 @@ export class FlightCoordinator {
     // The client may have withdrawn the run while the token was minted or while it waited.
     if (!party.waiting || this.#join(party, key)) return;
     if (this.#held(key)) {
-      return this.#parked.park(key, party, () =>
-        this.#decide(party, key, token),
-      );
+      this.#parked.park(key, party, () => this.#decide(party, key, token));
+      return;
     }
     // No flight of the key started while the run waited, so its token is still newer than every flight of the key.
     this.#start(new Flight(key, token, party), (flight) => party.lead(flight));

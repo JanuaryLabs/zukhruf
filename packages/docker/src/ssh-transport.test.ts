@@ -27,15 +27,17 @@ async function dockerCliDirectory(): Promise<string | undefined> {
 }
 
 const noSshd = process.platform === 'win32' ? 'Windows has no sshd' : false;
-const engineSocket = noSshd ? undefined : await localEngineSocket(process.env);
-const dockerCli = noSshd ? undefined : await dockerCliDirectory();
+const engineSocket =
+  noSshd === false ? await localEngineSocket(process.env) : undefined;
+const dockerCli = noSshd === false ? await dockerCliDirectory() : undefined;
 const skip =
-  noSshd ||
-  (engineSocket === undefined
-    ? 'the selected engine is not a local unix:// engine that sshd can reach'
-    : dockerCli === undefined
-      ? 'the PATH has no docker CLI for the sessions of sshd'
-      : false);
+  noSshd !== false
+    ? noSshd
+    : engineSocket === undefined
+      ? 'the selected engine is not a local unix:// engine that sshd can reach'
+      : dockerCli === undefined
+        ? 'the PATH has no docker CLI for the sessions of sshd'
+        : false;
 
 /** The Host of the ssh_config of each test. */
 const ALIAS = 'engine';
@@ -401,11 +403,11 @@ describe('a container over an ssh:// host', () => {
         const started = await events.next();
 
         // Assert
-        assert.deepEqual(
-          [created.value?.Action, started.value?.Action],
-          ['create', 'start'],
-        );
-        assert.equal(started.value?.Actor?.ID, container.id);
+        assert.partialDeepStrictEqual(created.value, { Action: 'create' });
+        assert.partialDeepStrictEqual(started.value, {
+          Action: 'start',
+          Actor: { ID: container.id },
+        });
       } finally {
         await removeLabeled(local, run);
       }

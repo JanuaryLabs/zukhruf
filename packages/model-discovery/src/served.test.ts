@@ -59,7 +59,7 @@ async function modelServer(
   server.listen(0, host);
   await once(server, 'listening');
   const address = server.address();
-  assert.ok(address !== null && typeof address === 'object');
+  assert.ok(address instanceof Object);
   return {
     origin: `http://${host.includes(':') ? `[${host}]` : host}:${address.port}`,
     port: address.port,
@@ -86,7 +86,7 @@ async function tcpServer(connected: (socket: Socket) => void): Promise<
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const address = server.address();
-  assert.ok(address !== null && typeof address === 'object');
+  assert.ok(address instanceof Object);
   return {
     server,
     origin: `http://127.0.0.1:${address.port}`,
@@ -106,7 +106,7 @@ async function closedPort(): Promise<number> {
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const address = server.address();
-  assert.ok(address !== null && typeof address === 'object');
+  assert.ok(address instanceof Object);
   server.close();
   await once(server, 'close');
   return address.port;
@@ -429,7 +429,9 @@ void test.each(
       {
         answer: 'bytes that are not HTTP',
         server: () =>
-          tcpServer((socket) => socket.end('SSH-2.0-OpenSSH_9.6\r\n')),
+          tcpServer((socket) => {
+            socket.end('SSH-2.0-OpenSSH_9.6\r\n');
+          }),
       },
     ].map((each) => ({ ...each, ...discoverer })),
   ),
@@ -453,12 +455,16 @@ void test.each(
   [
     {
       name: 'resets',
-      connected: (socket: Socket) => socket.resetAndDestroy(),
+      connected: (socket: Socket) => {
+        socket.resetAndDestroy();
+      },
       code: 'ECONNRESET',
     },
     {
       name: 'closes',
-      connected: (socket: Socket) => socket.end(),
+      connected: (socket: Socket) => {
+        socket.end();
+      },
       code: 'UND_ERR_SOCKET',
     },
   ],

@@ -36,7 +36,11 @@ describe('the API', () => {
   });
 
   test('has no profile and none of the errors that the types now rule out', () => {
-    for (const name of ['Profile', 'ConflictingAnswerError', 'NoEvidenceError'])
-      assert.equal(name in api, false, name);
+    assert.deepEqual(
+      ['Profile', 'ConflictingAnswerError', 'NoEvidenceError'].filter(
+        (name) => name in api,
+      ),
+      [],
+    );
   });
 });

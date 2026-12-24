@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import type { SendOptions } from 'pg-boss';
-
+import { callUntyped } from '../testing/call-untyped.ts';
 import { id } from '../testing/job-id.ts';
 import * as Parity from './parity.ts';
 
@@ -24,10 +23,6 @@ async function outcome(call: () => Promise<unknown>) {
   }
 }
 
-// Values the declared types refuse arrive as parsed JSON, the way an untyped
-// caller sends them.
-const untyped = (json: string) => JSON.parse(json);
-
 describe('send escapes', () => {
   it("refuses the first escape the job's JSON text cannot store, in any field, after the queue checks", async () => {
     const observed = await Parity.assertSame(async ({ queue }) => {
@@ -35,16 +30,19 @@ describe('send escapes', () => {
       await queue.createQueue('jobs');
       await queue.createQueue('strict', { policy: 'key_strict_fifo' });
       let n = 1;
-      const send = (data: object | null, options: SendOptions = {}) =>
-        outcome(() => queue.send('jobs', data, { id: id(n++), ...options }));
+      // Some values are ones that the declared types refuse.
+      const send = (data: unknown, options: object = {}) =>
+        outcome(() =>
+          callUntyped(queue, 'send', 'jobs', data, { id: id(n++), ...options }),
+        );
       const results = {
         // A reply cut to its first UTF-16 unit splits the emoji's pair.
         emojiSliced: await send({ text: '😀 done'.slice(0, 1) }),
         emojiWhole: await send({ text: '😀 done' }),
         dataNul: await send({ s: 'a\u0000b' }),
         dataNulKey: await send({ 'a\u0000': 1 }),
-        dataStringNul: await send(untyped('"a\\u0000b"')),
-        dataStringLone: await send(untyped('"\\ud800"')),
+        dataStringNul: await send('a\u0000b'),
+        dataStringLone: await send('\ud800'),
         singletonKeyLone: await send(null, { singletonKey: 'k\ud800' }),
         singletonKeyNul: await send(null, { singletonKey: 'k\u0000' }),
         groupIdLone: await send(null, { group: { id: 'g\udc00' } }),
@@ -53,10 +51,7 @@ describe('send escapes', () => {
         deadLetterNul: await send(null, { deadLetter: 'd\u0000' }),
         startAfterLone: await send(null, { startAfter: '2026-01-01\ud800' }),
         startAfterNul: await send(null, { startAfter: '2026-01-01\u0000' }),
-        singletonSecondsLone: await send(
-          null,
-          untyped('{"singletonSeconds":"\\ud800"}'),
-        ),
+        singletonSecondsLone: await send(null, { singletonSeconds: '\ud800' }),
         idLone: await outcome(() =>
           queue.send('jobs', null, { id: 'x\ud800' }),
         ),

@@ -29,7 +29,7 @@ const LEVELS: readonly LogLevel[] = [
 
 // evlog's ingest route checks the same ISO 8601 form
 // (runtime/server/routes/_evlog/ingest.post.mjs).
-const ISO_8601 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{3})?Z$/;
+const ISO_8601 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
 
 // text2sql's renderer-log route bounds its body the same way.
 const MAX_BODY_BYTES = 256 * 1024;

@@ -112,7 +112,7 @@ function safePath(
   if (!isLocal(to) || to.length > MAX_RETURN_PATH) return undefined;
   const base = new URL(origin);
   const parsed = URL.parse(to, base);
-  if (parsed === null || parsed.origin !== base.origin) return undefined;
+  if (parsed?.origin !== base.origin) return undefined;
   if (exclude.includes(parsed.pathname)) return undefined;
   const path = parsed.pathname + parsed.search + parsed.hash;
   // The parser folds `/.//evil.example` into `//evil.example`.

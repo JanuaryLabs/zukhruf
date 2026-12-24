@@ -4,12 +4,26 @@ import { findPackageJSON } from 'node:module';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 
-import { type NxJsonConfiguration, readJson, writeJson } from '@nx/devkit';
+import {
+  type NxJsonConfiguration,
+  type Tree,
+  parseJson,
+  readJson,
+  readJsonFile,
+  writeJson,
+} from '@nx/devkit';
 import * as ts from 'typescript';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 import { Command } from '@zukhruf/process';
 
+import {
+  type GeneratedManifest,
+  readKeys,
+  readManifest,
+  readNxJson,
+  readTsconfig,
+} from '../../testing/generated-json.ts';
 import {
   generatorTree,
   rootPackageNames,
@@ -20,6 +34,13 @@ import prismaGenerator from '../prisma/generator.ts';
 import { appPackageVersions, nxVersion, zukhrufVersion } from '../versions.ts';
 import { clientManifest, clientTsconfig } from './files.ts';
 import nodeAppGenerator, { createRequireBanner } from './generator.ts';
+
+/** The file that node-app wrote at `path`. */
+function generatedFile(tree: Tree, path: string): string {
+  const content = tree.read(path, 'utf-8');
+  if (content === null) throw new Error(`node-app wrote no ${path}`);
+  return content;
+}
 
 test('writes the Hono boot files and removes the scaffolding of @nx/node', async () => {
   const tree = generatorTree();
@@ -105,7 +126,7 @@ test('the health route reports the commit of the image from BUILD_SHA', async ()
     /^ENV NODE_ENV=production HOST=0\.0\.0\.0 PORT=3000 BUILD_SHA=\$BUILD_SHA$/m,
   );
   assert.equal(
-    readJson(tree, 'apps/backend/package.json').nx.targets['docker:build']
+    readManifest(tree, 'apps/backend/package.json').nx.targets['docker:build']
       .command,
     'docker build --file apps/backend/Dockerfile --build-arg BUILD_SHA=$(git rev-parse HEAD) --tag acme-backend .',
   );
@@ -126,7 +147,7 @@ test('the build is one ESM esbuild bundle with each npm package external', async
 
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
 
-  const { targets } = readJson(tree, 'apps/backend/package.json').nx;
+  const { targets } = readManifest(tree, 'apps/backend/package.json').nx;
   assert.equal(targets.build.executor, '@nx/esbuild:esbuild');
   assert.deepEqual(targets.build.options, {
     platform: 'node',
@@ -146,7 +167,11 @@ test('the build is one ESM esbuild bundle with each npm package external', async
     dependsOn: ['^build'],
     options: { env: { NODE_ENV: 'production', NODE_NO_WARNINGS: '1' } },
   });
-  assert.ok(targets['prune-lockfile'], 'prune-lockfile stays');
+  assert.equal(
+    typeof targets['prune-lockfile'],
+    'object',
+    'prune-lockfile stays',
+  );
   assert.equal(targets['copy-workspace-modules'], undefined);
   assert.equal(targets.prune, undefined);
   // The format, lint and test areas infer these.
@@ -160,7 +185,7 @@ test('the tsconfigs keep type-check output out of dist', async () => {
 
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
 
-  const app = readJson(tree, 'apps/backend/tsconfig.app.json');
+  const app = readTsconfig(tree, 'apps/backend/tsconfig.app.json');
   assert.deepEqual(app.compilerOptions, {
     outDir: 'out-tsc',
     rootDir: 'src',
@@ -168,15 +193,18 @@ test('the tsconfigs keep type-check output out of dist', async () => {
     types: ['node'],
   });
   assert.deepEqual(app.exclude, ['src/**/*.test.ts', 'src/testing/**']);
-  assert.deepEqual(readJson(tree, 'apps/backend/tsconfig.test.json').include, [
-    'src/**/*.test.ts',
-    'src/testing/**/*.ts',
-  ]);
-  assert.deepEqual(readJson(tree, 'apps/backend/tsconfig.json').references, [
-    { path: './tsconfig.app.json' },
-    { path: './tsconfig.test.json' },
-    { path: './tsconfig.scripts.json' },
-  ]);
+  assert.deepEqual(
+    readTsconfig(tree, 'apps/backend/tsconfig.test.json').include,
+    ['src/**/*.test.ts', 'src/testing/**/*.ts'],
+  );
+  assert.deepEqual(
+    readTsconfig(tree, 'apps/backend/tsconfig.json').references,
+    [
+      { path: './tsconfig.app.json' },
+      { path: './tsconfig.test.json' },
+      { path: './tsconfig.scripts.json' },
+    ],
+  );
 });
 
 test('sdk-it.config.ts and openapi.ts are type-checked by tsconfig.scripts.json, not by the default project of typed lint', async () => {
@@ -186,26 +214,22 @@ test('sdk-it.config.ts and openapi.ts are type-checked by tsconfig.scripts.json,
 
   assert.ok(tree.exists('apps/backend/sdk-it.config.ts'));
   assert.ok(tree.exists('apps/backend/openapi.ts'));
-  const scripts = readJson(tree, 'apps/backend/tsconfig.scripts.json');
+  const scripts = readTsconfig(tree, 'apps/backend/tsconfig.scripts.json');
   assert.deepEqual(scripts.include, ['openapi.ts', 'sdk-it.config.ts']);
   assert.match(scripts.compilerOptions.outDir, /^out-tsc\//);
   assert.match(scripts.compilerOptions.tsBuildInfoFile, /^out-tsc\//);
   assert.ok(
-    readJson(tree, 'apps/backend/tsconfig.json').references.some(
+    readTsconfig(tree, 'apps/backend/tsconfig.json').references.some(
       (reference: { path: string }) =>
         reference.path === './tsconfig.scripts.json',
     ),
   );
-  for (const config of [
-    'eslint.config.mjs',
-    'apps/backend/eslint.config.mjs',
-  ]) {
-    assert.doesNotMatch(
-      tree.read(config, 'utf-8') ?? '',
-      /allowDefaultProject/,
-      config,
-    );
-  }
+  assert.deepEqual(
+    ['eslint.config.mjs', 'apps/backend/eslint.config.mjs'].filter((config) =>
+      generatedFile(tree, config).includes('allowDefaultProject'),
+    ),
+    [],
+  );
 });
 
 test('the manifest and the portless domain come from the app and the workspace scope', async () => {
@@ -213,7 +237,7 @@ test('the manifest and the portless domain come from the app and the workspace s
 
   await nodeAppGenerator(tree, { directory: 'apps/backend', port: 8080 });
 
-  const packageJson = readJson(tree, 'apps/backend/package.json');
+  const packageJson = readManifest(tree, 'apps/backend/package.json');
   assert.equal(packageJson.name, '@meddit/backend');
   assert.equal(packageJson.type, 'module');
   // @zukhruf/eslint reads it to tell a bundled app from a library.
@@ -262,19 +286,26 @@ test('the root gets the build tools at their versions, one Nx version and no swc
 
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
 
-  const { devDependencies, allowScripts } = readJson(tree, 'package.json');
+  const { devDependencies, allowScripts } = readManifest(tree, 'package.json');
   assert.equal(devDependencies.esbuild, appPackageVersions.esbuild);
   assert.equal(
     devDependencies['@sdk-it/cli'],
     appPackageVersions['@sdk-it/cli'],
   );
   assert.equal(allowScripts.esbuild, true);
-  for (const name of rootPackageNames(tree)) {
-    if (name === 'nx' || name.startsWith('@nx/')) {
-      assert.equal(devDependencies[name], nxVersion, name);
-    }
-    assert.doesNotMatch(name, /^@swc\//);
-  }
+  const names = rootPackageNames(tree);
+  assert.deepEqual(
+    names.filter(
+      (name) =>
+        (name === 'nx' || name.startsWith('@nx/')) &&
+        devDependencies[name] !== nxVersion,
+    ),
+    [],
+  );
+  assert.deepEqual(
+    names.filter((name) => name.startsWith('@swc/')),
+    [],
+  );
   assert.equal(devDependencies['@nx/node'], nxVersion);
 });
 
@@ -291,7 +322,7 @@ test('a root package that was there keeps its version', async () => {
 
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
 
-  const { devDependencies, allowScripts } = readJson(tree, 'package.json');
+  const { devDependencies, allowScripts } = readManifest(tree, 'package.json');
   assert.equal(devDependencies.esbuild, '0.27.0');
   assert.equal(allowScripts.esbuild, false);
 });
@@ -301,9 +332,9 @@ test('the root pins the hono of the backend, so npm installs one copy of its typ
 
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
 
-  const backend = readJson(tree, 'apps/backend/package.json');
+  const backend = readManifest(tree, 'apps/backend/package.json');
   assert.equal(
-    readJson(tree, 'package.json').devDependencies.hono,
+    readManifest(tree, 'package.json').devDependencies.hono,
     backend.dependencies.hono,
   );
 });
@@ -320,7 +351,10 @@ test('a root that pins hono keeps its version', async () => {
 
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
 
-  assert.equal(readJson(tree, 'package.json').devDependencies.hono, '4.13.0');
+  assert.equal(
+    readManifest(tree, 'package.json').devDependencies.hono,
+    '4.13.0',
+  );
 });
 
 test('a repo with only a backend installs no React, Vite, Vitest or Tailwind', async () => {
@@ -328,15 +362,15 @@ test('a repo with only a backend installs no React, Vite, Vitest or Tailwind', a
 
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
 
-  for (const name of rootPackageNames(tree)) {
-    assert.doesNotMatch(
-      name,
-      /react|vite|vitest|tailwind|testing-library|happy-dom|@juristr/,
-    );
-  }
-  const nxJson = readJson(tree, 'nx.json');
+  assert.deepEqual(
+    rootPackageNames(tree).filter((name) =>
+      /react|vite|tailwind|testing-library|happy-dom|@juristr/.test(name),
+    ),
+    [],
+  );
+  const nxJson = readNxJson(tree);
   assert.doesNotMatch(JSON.stringify(nxJson), /tailwind|@nx\/react|vitest/);
-  assert.deepEqual(readJson(tree, '.prettierrc').plugins, [
+  assert.deepEqual(readKeys(tree, '.prettierrc').plugins, [
     '@trivago/prettier-plugin-sort-imports',
   ]);
 });
@@ -381,12 +415,12 @@ test('a nested directory gets its paths right', async () => {
   assert.match(eslintConfig, /startupFile: 'src\/env\.ts'/);
   assert.doesNotMatch(eslintConfig, /allowDefaultProject/);
   assert.equal(
-    readJson(tree, 'apps/team/backend/tsconfig.app.json').extends,
+    readTsconfig(tree, 'apps/team/backend/tsconfig.app.json').extends,
     '../../../tsconfig.base.json',
   );
   assert.equal(
-    readJson(tree, 'apps/team/backend/package.json').nx.targets.build.options
-      .main,
+    readManifest(tree, 'apps/team/backend/package.json').nx.targets.build
+      .options.main,
     'apps/team/backend/src/server.ts',
   );
 });
@@ -413,7 +447,9 @@ test('each app gets an sdk-it client package with a committed stub', async () =>
     clientTsconfig('../../'),
   );
   assert.ok(
-    readJson(tree, 'package.json').workspaces.includes('apps/backend/.sdk-it'),
+    readManifest(tree, 'package.json').workspaces.includes(
+      'apps/backend/.sdk-it',
+    ),
   );
   const gitignore = tree.read('.gitignore', 'utf-8') ?? '';
   assert.match(gitignore, /^\*\*\/\.sdk-it\/\*$/m);
@@ -448,13 +484,11 @@ test('the sdk target of a new app generates its client and writes the committed 
       files[change.path] = change.content?.toString() ?? '';
     }
   }
-  const stub =
-    files['apps/backend/.sdk-it/package.json'] ??
-    assert.fail('node-app wrote no client stub');
+  const stub = generatedFile(tree, 'apps/backend/.sdk-it/package.json');
   await using folder = await new TemporaryFiles().directory('zukhruf-nx-', {
     files,
   });
-  for (const name of [
+  await linkPackages(folder.path, [
     '@sdk-it/cli',
     '@sdk-it/hono',
     '@sdk-it/openapi',
@@ -462,19 +496,15 @@ test('the sdk target of a new app generates its client and writes the committed 
     'fast-content-type-parse',
     'hono',
     'zod',
-  ]) {
-    const manifest =
-      findPackageJSON(name, import.meta.url) ??
-      assert.fail(`${name} is not installed`);
-    const link = join(folder.path, 'node_modules', name);
-    await mkdir(dirname(link), { recursive: true });
-    await symlink(dirname(manifest), link);
-  }
-  const { command, options } = JSON.parse(stub).nx.targets.sdk;
+  ]);
+  const { command, options } =
+    parseJson<GeneratedManifest>(stub).nx.targets.sdk;
   const [program, ...args] = command.split(' ');
   assert.equal(program, 'sdk-it');
   const cli = join(folder.path, 'node_modules/@sdk-it/cli');
-  const { bin } = JSON.parse(await readFile(join(cli, 'package.json'), 'utf8'));
+  const { bin } = readJsonFile<{ bin: { 'sdk-it': string } }>(
+    join(cli, 'package.json'),
+  );
   const client = join(folder.path, 'apps/backend/.sdk-it');
 
   const run = await new Command(
@@ -503,7 +533,7 @@ test('a second app adds no line and no workspace twice', async () => {
     gitignore.split('\n').filter((line) => line === '**/.sdk-it/*').length,
     1,
   );
-  const { workspaces } = readJson(tree, 'package.json');
+  const { workspaces } = readManifest(tree, 'package.json');
   assert.equal(
     workspaces.filter((entry: string) => entry === 'apps/backend/.sdk-it')
       .length,
@@ -531,7 +561,7 @@ test('the Dockerfile builds on the LTS image with the latest npm', async () => {
   );
   assert.ok(tree.exists('.dockerignore'));
   assert.deepEqual(
-    readJson(tree, 'apps/backend/package.json').nx.targets['docker:run'],
+    readManifest(tree, 'apps/backend/package.json').nx.targets['docker:run'],
     { command: 'docker run --rm --publish 3000:3000 acme-backend' },
   );
 });
@@ -539,7 +569,7 @@ test('the Dockerfile builds on the LTS image with the latest npm', async () => {
 test('the build stage installs from the lockfile and the manifest of each workspace before it copies the tree', async () => {
   const tree = generatorTree();
   writeJson(tree, 'package.json', {
-    ...readJson(tree, 'package.json'),
+    ...readManifest(tree, 'package.json'),
     workspaces: ['apps/*', 'libs/*/'],
   });
 
@@ -548,7 +578,7 @@ test('the build stage installs from the lockfile and the manifest of each worksp
   const dockerfile = tree.read('apps/backend/Dockerfile', 'utf-8') ?? '';
   const build = dockerfile.slice(0, dockerfile.indexOf(' AS runtime'));
   assert.match(build, /^# syntax=docker\/dockerfile:1\n/);
-  const steps = build.split('\n').filter((line) => /^(COPY|RUN) /.test(line));
+  const steps = build.split('\n').filter((line) => /^(?:COPY|RUN) /.test(line));
   assert.deepEqual(steps.slice(1, 5), [
     'COPY package-lock.json package.json .npmrc ./',
     'COPY --parents apps/*/package.json libs/*/package.json apps/backend/.sdk-it/package.json ./',
@@ -571,7 +601,7 @@ test('nx.json gets the esbuild default with the generated-source rule of init', 
 
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
 
-  const { targetDefaults, namedInputs, generators } = readJson(tree, 'nx.json');
+  const { targetDefaults, namedInputs, generators } = readNxJson(tree);
   assert.deepEqual(targetDefaults['@nx/esbuild:esbuild'], {
     cache: true,
     dependsOn: ['^build', 'generate', '^sdk', '...'],
@@ -602,7 +632,7 @@ test('the portless target starts the proxy unprivileged on HTTPS, with no TLD', 
 
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
 
-  assert.deepEqual(readJson(tree, 'nx.json').targetDefaults.portless, {
+  assert.deepEqual(readNxJson(tree).targetDefaults.portless, {
     options: { env: { PORTLESS_UNPRIVILEGED: '1', PORTLESS_HTTPS: '1' } },
   });
 });
@@ -624,14 +654,11 @@ test('a portless proxy env that is there keeps its values', async () => {
 
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
 
-  assert.deepEqual(
-    readJson(tree, 'nx.json').targetDefaults.portless.options.env,
-    {
-      PORTLESS_TLD: 'dev.example.com,localhost',
-      PORTLESS_HTTPS: '0',
-      PORTLESS_UNPRIVILEGED: '1',
-    },
-  );
+  assert.deepEqual(readNxJson(tree).targetDefaults.portless.options.env, {
+    PORTLESS_TLD: 'dev.example.com,localhost',
+    PORTLESS_HTTPS: '0',
+    PORTLESS_UNPRIVILEGED: '1',
+  });
 });
 
 test('a generator default that is there keeps its value and its place', async () => {
@@ -645,7 +672,7 @@ test('a generator default that is there keeps its value and its place', async ()
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
 
   const options = Object.entries(
-    readJson(tree, 'nx.json').generators['@nx/node'].application,
+    readNxJson(tree).generators['@nx/node'].application,
   );
   assert.deepEqual(options.slice(0, 2), [
     ['docker', true],
@@ -729,9 +756,7 @@ async function wideEventOfThrow(
 ): Promise<{ event: Record<string, unknown>; requestId: string }> {
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
-  const written = (path: string) =>
-    tree.read(`apps/backend/${path}`, 'utf-8') ??
-    assert.fail(`node-app wrote no ${path}`);
+  const written = (path: string) => generatedFile(tree, `apps/backend/${path}`);
   const files = {
     'package.json': written('package.json'),
     'src/app.ts': written('src/app.ts'),
@@ -796,7 +821,9 @@ async function onlyEvent(logDir: string): Promise<Record<string, unknown>> {
   }
   assert.equal(events.length, 1, JSON.stringify(events));
   const [event] = events;
-  assert.ok(typeof event === 'object' && event !== null);
+  if (typeof event !== 'object' || event === null) {
+    throw new TypeError(`The log has no event: ${JSON.stringify(events)}`);
+  }
   return { ...event };
 }
 
@@ -806,9 +833,8 @@ async function onlyEvent(logDir: string): Promise<Record<string, unknown>> {
  */
 async function linkPackages(folder: string, names: string[]): Promise<void> {
   for (const name of names) {
-    const manifest =
-      findPackageJSON(name, import.meta.url) ??
-      assert.fail(`${name} is not installed`);
+    const manifest = findPackageJSON(name, import.meta.url);
+    if (manifest === undefined) throw new Error(`${name} is not installed`);
     const link = join(folder, 'node_modules', name);
     await mkdir(dirname(link), { recursive: true });
     await symlink(dirname(manifest), link);
@@ -837,11 +863,13 @@ test('a thrown 500 logs at error, its error with the stack', async () => {
 
   assert.equal(event['level'], 'error');
   assert.equal(event['status'], 500);
-  const { error } = event;
-  assert.ok(typeof error === 'object' && error !== null);
-  assert.ok('message' in error && 'stack' in error);
-  assert.equal(error.message, 'The pool is closed');
-  assert.match(String(error.stack), /^Error: The pool is closed\n\s+at /);
+  assert.partialDeepStrictEqual(event['error'], {
+    message: 'The pool is closed',
+  });
+  assert.match(
+    String(Reflect.get(Object(event['error']), 'stack')),
+    /^Error: The pool is closed\n\s+at /,
+  );
 });
 
 test('the wide event names the route that answered, not the middleware that logs it', async () => {
@@ -875,9 +903,7 @@ test('each wide event has the commit as its version, which evlog gives an error 
 test('a warning of the process is an event of the log with its code, and with NODE_NO_WARNINGS, which serve and the image set, the only line on stderr', async () => {
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
-  const written = (path: string) =>
-    tree.read(`apps/backend/${path}`, 'utf-8') ??
-    assert.fail(`node-app wrote no ${path}`);
+  const written = (path: string) => generatedFile(tree, `apps/backend/${path}`);
   await using folder = await new TemporaryFiles().directory('zukhruf-nx-', {
     files: {
       'package.json': written('package.json'),
@@ -895,7 +921,7 @@ await flushLogs();
   });
   await linkPackages(folder.path, ['@zukhruf/evlog', 'evlog', 'hono']);
   const logDir = join(folder.path, 'logs');
-  const { serve } = readJson(tree, 'apps/backend/package.json').nx.targets;
+  const { serve } = readManifest(tree, 'apps/backend/package.json').nx.targets;
 
   const run = await new Command(
     process.execPath,
@@ -915,7 +941,7 @@ await flushLogs();
   // evlog writes a warning on stderr, and each line there is JSON.
   const lines = run.stderr.split('\n').filter((line) => line !== '');
   assert.deepEqual(
-    lines.map((line) => JSON.parse(line).event),
+    lines.map((line) => parseJson<{ event: unknown }>(line).event),
     ['process.warning'],
   );
   assert.partialDeepStrictEqual(await onlyEvent(logDir), {
@@ -992,8 +1018,7 @@ test('the app, env and logging modules that node-app writes type-check against @
     'apps/backend/src/logging.ts',
     'apps/backend/src/routes/healthz.route.ts',
   ]) {
-    files[path] =
-      tree.read(path, 'utf-8') ?? assert.fail(`node-app wrote no ${path}`);
+    files[path] = generatedFile(tree, path);
   }
   await using folder = await new TemporaryFiles().directory('zukhruf-nx-', {
     files,
@@ -1016,7 +1041,7 @@ test('the app, env and logging modules that node-app writes type-check against @
   // server.ts imports @godaddy/terminus, which zukhruf does not install, and
   // startup.ts only server.ts imports.
   const roots = config.fileNames.filter(
-    (file) => !/\/src\/(server|startup)\.ts$/.test(file),
+    (file) => !/\/src\/(?:server|startup)\.ts$/.test(file),
   );
 
   const program = ts.createProgram(roots, config.options);
@@ -1136,7 +1161,8 @@ test('the .env written from the example sets NODE_ENV=production, and the sdk ta
     /^NODE_ENV=production$/m,
   );
   assert.deepEqual(
-    readJson(tree, 'apps/backend/.sdk-it/package.json').nx.targets.sdk.options,
+    readManifest(tree, 'apps/backend/.sdk-it/package.json').nx.targets.sdk
+      .options,
     { cwd: '{projectRoot}', env: { NODE_ENV: 'production' } },
   );
 });
@@ -1162,7 +1188,7 @@ test('a @nx/js/tsx entry and a tsx that were there stay, and @nx/js/node joins t
     plugins: ['@nx/js/tsx'],
   });
   writeJson(tree, 'package.json', {
-    ...readJson(tree, 'package.json'),
+    ...readManifest(tree, 'package.json'),
     devDependencies: { tsx: '4.23.16' },
   });
 
@@ -1171,7 +1197,10 @@ test('a @nx/js/tsx entry and a tsx that were there stay, and @nx/js/node joins t
   const plugins = readJson<NxJsonConfiguration>(tree, 'nx.json').plugins ?? [];
   assert.ok(plugins.includes('@nx/js/tsx'));
   assert.ok(plugins.includes('@nx/js/node'));
-  assert.equal(readJson(tree, 'package.json').devDependencies.tsx, '4.23.16');
+  assert.equal(
+    readManifest(tree, 'package.json').devDependencies.tsx,
+    '4.23.16',
+  );
 });
 
 test('node-app run again on a backend that prisma wired keeps the ^up of its serve', async () => {
@@ -1185,7 +1214,7 @@ test('node-app run again on a backend that prisma wired keeps the ^up of its ser
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
 
   assert.deepEqual(
-    readJson(tree, 'apps/backend/package.json').nx.targets.serve,
+    readManifest(tree, 'apps/backend/package.json').nx.targets.serve,
     {
       dependsOn: ['^build', '^up'],
       options: { env: { NODE_ENV: 'production', NODE_NO_WARNINGS: '1' } },

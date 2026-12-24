@@ -5,6 +5,7 @@ import {
   formatFiles,
   getProjects,
   joinPathFragments,
+  parseJson,
   readJson,
 } from '@nx/devkit';
 
@@ -21,12 +22,12 @@ const sections: readonly Section[] = ['dependencies', 'devDependencies'];
 
 /** The packages that each `packageJsonUpdates` entry of this package moves, with their versions. */
 function packageJsonUpdates(): Record<string, string>[] {
-  const migrations: {
+  const migrations = parseJson<{
     packageJsonUpdates: Record<
       string,
       { packages: Record<string, { version: string }> }
     >;
-  } = JSON.parse(
+  }>(
     readFileSync(new URL('../../../migrations.json', import.meta.url), 'utf-8'),
   );
   return Object.values(migrations.packageJsonUpdates).map(({ packages }) =>
@@ -59,9 +60,10 @@ export default async function movePeersInProjectManifests(
   const root = readJson<Manifest>(tree, 'package.json');
   // An entry keeps only the versions the root declares, so each package has
   // one version across the entries.
-  const pins: Record<string, string> = Object.assign(
-    {},
-    ...packageJsonUpdates().map((update) => writtenInRoot(root, update)),
+  const pins = Object.fromEntries(
+    packageJsonUpdates().flatMap((update) =>
+      Object.entries(writtenInRoot(root, update)),
+    ),
   );
   const moves = [...getProjects(tree).values()].flatMap(
     ({ root: projectRoot }) => {

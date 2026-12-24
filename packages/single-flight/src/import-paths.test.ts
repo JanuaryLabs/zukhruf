@@ -11,12 +11,12 @@ async function reachedImports(entry: string): Promise<Set<string>> {
   const specifiers = new Set<string>();
   const visited = new Set<string>();
   const pending = [join(dist, entry)];
-  for (let file = pending.pop(); file; file = pending.pop()) {
+  for (let file = pending.pop(); file !== undefined; file = pending.pop()) {
     if (visited.has(file)) continue;
     visited.add(file);
     const source = await readFile(file, 'utf8');
     for (const match of source.matchAll(
-      /\b(?:from|import)\s*\(?\s*['"]([^'"]+)['"]/g,
+      /\b(?:from|import)\s*(?:\(\s*)?['"]([^'"]+)['"]/g,
     )) {
       const specifier = match[1] ?? '';
       if (specifier.startsWith('.')) {

@@ -39,6 +39,17 @@ function serve(routes: (app: Hono<EvlogVariables>) => void) {
   return { app, events };
 }
 
+// The error of a real read of a file that does not exist.
+async function readError(missing: string): Promise<Error> {
+  try {
+    await readFile(missing);
+  } catch (error) {
+    if (Error.isError(error)) return error;
+    throw error;
+  }
+  throw new Error(`${missing} exists`);
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
@@ -235,16 +246,18 @@ describe('serverPreset', () => {
       await app.request('/run');
 
       const fields = JSON.stringify(events[0]);
-      for (const secret of [
+      const secrets = [
         'gx41q9',
         's3cr3tpw',
         'YWRtaW46cGFzcw==',
         'k7m2',
         'p9x4',
         'zq81k2',
-      ]) {
-        assert.doesNotMatch(fields, new RegExp(secret));
-      }
+      ];
+      assert.deepEqual(
+        secrets.filter((secret) => fields.includes(secret)),
+        [],
+      );
       assert.partialDeepStrictEqual(events, [
         {
           shell: 'psql [REDACTED] -h db',
@@ -261,12 +274,7 @@ describe('serverPreset', () => {
       const missing = join(import.meta.dirname, 'no-such-file.json');
       const { app, events } = serve((app) => {
         app.get('/config', async (c) => {
-          try {
-            await readFile(missing);
-          } catch (error) {
-            assert.ok(Error.isError(error));
-            c.var.log.error(error);
-          }
+          c.var.log.error(await readError(missing));
           return c.text('defaults');
         });
       });
@@ -288,12 +296,9 @@ describe('serverPreset', () => {
       const missing = join(import.meta.dirname, 'no-such-file.json');
       const { app, events } = serve((app) => {
         app.get('/config', async (c) => {
-          try {
-            await readFile(missing);
-          } catch (error) {
-            assert.ok(Error.isError(error));
-            c.var.log.error(error, { error: { source: 'settings' } });
-          }
+          c.var.log.error(await readError(missing), {
+            error: { source: 'settings' },
+          });
           return c.text('defaults');
         });
       });
@@ -420,7 +425,8 @@ describe('serverPreset', () => {
       await app.request('/connect');
 
       const error = events[0]?.error;
-      assert.ok(isRecord(error) && isRecord(error.cause));
+      assert.ok(isRecord(error));
+      assert.ok(isRecord(error.cause));
       assert.deepEqual(
         {
           connectionString: error.connectionString,
@@ -438,12 +444,7 @@ describe('serverPreset', () => {
       const missing = join(import.meta.dirname, 'no-such-file.json');
       const { app, events } = serve((app) => {
         app.get('/config', async (c) => {
-          try {
-            await readFile(missing);
-          } catch (error) {
-            assert.ok(Error.isError(error));
-            c.var.log.error(error);
-          }
+          c.var.log.error(await readError(missing));
           c.var.log.error(new RangeError('no default for region'));
           return c.text('defaults');
         });

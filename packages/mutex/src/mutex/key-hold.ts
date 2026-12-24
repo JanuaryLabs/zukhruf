@@ -65,7 +65,14 @@ export class KeyHold {
   /** Calls `lose` when the store takes the lease away, at once when it already did. */
   watch(lose: (reason: Error) => void): Disposable {
     const { signal } = this.lease;
-    const onLoss = () => lose(signal.reason);
+    const onLoss = () => {
+      const reason: unknown = signal.reason;
+      lose(
+        Error.isError(reason)
+          ? reason
+          : new Error('The lease ended.', { cause: reason }),
+      );
+    };
     if (signal.aborted) onLoss();
     else signal.addEventListener('abort', onLoss, { once: true });
     return {

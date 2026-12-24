@@ -243,10 +243,10 @@ test('a failing build stops the push, names each failed task, and shows the last
     'm',
   ).exec(result.stderr);
   assert.ok(header, result.stderr);
-  assert.deepEqual([header[1], header[2]].sort(), [
-    '@probe/b:build',
-    '@probe/c:build',
-  ]);
+  assert.deepEqual(
+    new Set([header[1], header[2]]),
+    new Set(['@probe/b:build', '@probe/c:build']),
+  );
   // Each task's lines, under its name, with the file of its full output.
   const shown = await Promise.all(
     ['b', 'c'].map(async (project) => {

@@ -6,6 +6,7 @@ import { once } from 'node:events';
 import { stat } from 'node:fs/promises';
 import type { DatabaseSync } from 'node:sqlite';
 import { describe, test } from 'node:test';
+import { setImmediate } from 'node:timers/promises';
 
 import { createClock } from '@sinonjs/fake-timers';
 
@@ -19,6 +20,7 @@ import { transaction } from '@zukhruf/sqlite-transaction';
 import { Notifications } from './index.ts';
 import {
   type ProgramForm,
+  first,
   hear,
   listenerAddresses,
   startProgram,
@@ -65,13 +67,25 @@ const forms: readonly {
     path: string;
     clock: Clock;
   }): Notifications | NotificationsThread;
+  /** Asserts that the form's notify refuses with `error`. */
+  refuses(
+    notify: () => void | Promise<void>,
+    error: { name: string; message: string },
+  ): Promise<void>;
 }[] = [
   {
     name: 'main thread',
     make: ({ path, ...options }) =>
       new ConnectionClosingNotifications(path, options),
+    refuses: async (notify, error) => {
+      assert.throws(notify, error);
+    },
   },
-  { name: 'thread', make: (options) => new NotificationsThread(options) },
+  {
+    name: 'thread',
+    make: (options) => new NotificationsThread(options),
+    refuses: (notify, error) => assert.rejects(Promise.try(notify), error),
+  },
 ];
 
 describe('the contract with other programs', () => {
@@ -104,11 +118,14 @@ describe('the contract with other programs', () => {
       // before them.
       sender.do({ do: 'notify', channel: 'jobs', payloads: ['jobs marker'] });
       other.do({ do: 'notify', channel: 'mail', payloads: ['mail marker'] });
-      for (const program of [first, second])
-        assert.deepEqual(
-          (await program.heard(2)).map((n) => n.payload),
-          ['email', 'jobs marker'],
-        );
+      assert.deepEqual(
+        (await first.heard(2)).map((n) => n.payload),
+        ['email', 'jobs marker'],
+      );
+      assert.deepEqual(
+        (await second.heard(2)).map((n) => n.payload),
+        ['email', 'jobs marker'],
+      );
       assert.deepEqual(
         (await other.heard(1)).map((n) => n.payload),
         ['mail marker'],
@@ -215,26 +232,18 @@ describe('the contract with other programs', () => {
         path: `${folder.path}/app.sqlite`,
         clock: createClock(),
       });
-      // The main thread's notify throws, and the thread's rejects.
-      const refuses = (
-        notify: () => void | Promise<void>,
-        error: { name: string; message: string },
-      ) =>
-        notifications instanceof Notifications
-          ? assert.throws(notify, error)
-          : assert.rejects(Promise.try(notify), error);
 
-      await refuses(() => notifications.notify(''), {
+      await form.refuses(() => notifications.notify(''), {
         name: 'RangeError',
         message: 'channel name cannot be empty',
       });
       // 'é' is two bytes: 32 of them are 64 bytes, 63 bytes pass.
-      await refuses(() => notifications.notify('é'.repeat(32)), {
+      await form.refuses(() => notifications.notify('é'.repeat(32)), {
         name: 'RangeError',
         message: 'channel name too long',
       });
       await notifications.notify(`${'é'.repeat(31)}a`);
-      await refuses(() => notifications.notify('jobs', 'é'.repeat(4000)), {
+      await form.refuses(() => notifications.notify('jobs', 'é'.repeat(4000)), {
         name: 'RangeError',
         message: 'payload string too long',
       });
@@ -340,8 +349,7 @@ describe('the contract with other programs', () => {
       const listener = form.make({ path, clock: createClock() });
       const heard = hear(listener);
       await listener.listen('jobs');
-      const [address] = listenerAddresses(path, process.pid);
-      assert.ok(address);
+      const address = first(listenerAddresses(path, process.pid));
       sender.do({ do: 'notify', channel: 'jobs', payloads: ['first'] });
       await heard.count(1, { signal: t.signal });
 
@@ -424,9 +432,9 @@ describe('the backstop on the clock', () => {
 
     database.exec('BEGIN IMMEDIATE');
     notifications.notify('jobs', 'late');
-    await new Promise(setImmediate);
+    await setImmediate();
     database.exec('COMMIT');
-    await new Promise(setImmediate);
+    await setImmediate();
     assert.deepEqual(heard.notifications, []);
     await clock.tickAsync(1000);
 
@@ -445,11 +453,11 @@ describe('the socket folder', () => {
       await using listener = form.make({ path, clock: createClock() });
       await listener.listen('jobs');
 
-      const [address] = listenerAddresses(path, process.pid);
-      const socketFolder = `/tmp/zukhruf-sqlite-notify-${process.getuid!()}`;
-      assert.match(address!, new RegExp(`^${socketFolder}/[0-9a-f]{32}$`));
-      assert.ok(Buffer.byteLength(address!) <= 70);
-      assert.ok((await stat(address!)).isSocket());
+      const address = first(listenerAddresses(path, process.pid));
+      const socketFolder = `/tmp/zukhruf-sqlite-notify-${String(process.getuid?.())}`;
+      assert.match(address, new RegExp(`^${socketFolder}/[0-9a-f]{32}$`));
+      assert.ok(Buffer.byteLength(address) <= 70);
+      assert.ok((await stat(address)).isSocket());
       assert.equal((await stat(socketFolder)).mode & 0o777, 0o700);
     }),
   );
@@ -486,7 +494,9 @@ describe('the test program', () => {
       );
 
       assert.equal(spawned.length, 1);
-      assert.throws(() => process.kill(spawned[0]!.pid!, 0), {
+      const { pid } = first(spawned);
+      if (pid === undefined) throw new Error('The program has no pid');
+      assert.throws(() => process.kill(pid, 0), {
         code: 'ESRCH',
       });
     } finally {

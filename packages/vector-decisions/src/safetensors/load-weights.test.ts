@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -7,6 +6,7 @@ import { test } from 'node:test';
 import { TemporaryFiles } from '@zukhruf/fs';
 
 import { SafetensorError, type Tensor, loadWeights } from '../index.ts';
+import fixture from './fixtures/expected.json' with { type: 'json' };
 
 type Expected = {
   readonly headerLength: number;
@@ -27,9 +27,7 @@ async function assertRefused(path: string, message: RegExp): Promise<void> {
 }
 
 const GOLDEN = join(import.meta.dirname, 'fixtures/golden.safetensors');
-const expected: Expected = JSON.parse(
-  readFileSync(join(import.meta.dirname, 'fixtures/expected.json'), 'utf8'),
-);
+const expected: Expected = fixture;
 
 // The weights equal what safetensors 0.8.0 reads from golden.safetensors:
 // the same names, shapes and bits of each float32 value.
@@ -65,8 +63,11 @@ async function goldenParts(): Promise<{
 }> {
   const bytes = await readFile(GOLDEN);
   const start = 8 + expected.headerLength;
+  const header: unknown = JSON.parse(bytes.subarray(8, start).toString('utf8'));
+  if (typeof header !== 'object' || header === null)
+    throw new TypeError('The header of golden.safetensors is no object.');
   return {
-    header: JSON.parse(bytes.subarray(8, start).toString('utf8')),
+    header: { ...header },
     data: bytes.subarray(start),
   };
 }

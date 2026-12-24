@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { z } from 'zod';
+
 import { EVAL_FOLDER } from './answer-key.ts';
 import { DescriptionVectors } from './cache.ts';
 import { readProfiles } from './profiles.ts';
@@ -44,12 +46,16 @@ export async function rankingCheck(): Promise<RankingCheck> {
     corpus: sets,
     descriptionVector,
   });
-  const reference: { float64: string[]; float32: string[] } = JSON.parse(
-    readFileSync(
-      join(EVAL_FOLDER, 'implementation-check', 'ranking-reference.json'),
-      'utf8',
-    ),
-  );
+  const reference = z
+    .object({ float64: z.array(z.string()), float32: z.array(z.string()) })
+    .parse(
+      JSON.parse(
+        readFileSync(
+          join(EVAL_FOLDER, 'implementation-check', 'ranking-reference.json'),
+          'utf8',
+        ),
+      ),
+    );
   const order = unit.orders['desc+kw'];
   const compare = (expected: readonly string[]) => {
     const firstDifference = expected.findIndex(

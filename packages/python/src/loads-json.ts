@@ -74,7 +74,7 @@ export function loadsJson(text: string): JsonData {
 // else an int, exact at any size up to Python's limit (Lib/json/scanner.py,
 // NUMBER_RE).
 function numberOf(literal: string, value: number): bigint | number {
-  if (/[.eE]/.test(literal)) return value;
+  if (/[.e]/i.test(literal)) return value;
   if (literal.replace('-', '').length > maxIntDigits)
     throw new RangeError(
       `An int of more than ${maxIntDigits} digits, which Python does not read.`,
@@ -97,7 +97,7 @@ function pythonTokens(text: string): {
   let out = '';
   let index = 0;
   while (index < text.length) {
-    const char = text[index];
+    const char = text.charAt(index);
     if (char === '"') {
       const end = stringEnd(text, index);
       out += text.slice(index, end);

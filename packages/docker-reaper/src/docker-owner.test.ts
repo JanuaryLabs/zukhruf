@@ -11,7 +11,7 @@ import { OWNER_LABEL } from './testing/labels.ts';
 import { removeOutside } from './testing/objects.ts';
 import { owner } from './testing/owner-process.ts';
 import { relayTo } from './testing/relay.ts';
-import { aborted, left } from './testing/waits.ts';
+import { aborted, left, nextLine } from './testing/waits.ts';
 
 describe('the end of a process', () => {
   test('by SIGKILL leaves neither its running container nor a lease', async (t) => {
@@ -47,7 +47,7 @@ describe('the end of a process', () => {
       scene,
       t.signal,
     );
-    const id = (await child.lines()[Symbol.asyncIterator]().next()).value;
+    const id = await nextLine(child.lines()[Symbol.asyncIterator]());
     const end = await child.ended;
 
     // Assert

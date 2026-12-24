@@ -142,18 +142,20 @@ export function rerankingCacheMiddleware({
       let result: Omit<RerankingModelV4Result, 'ranking'> = {};
       if (misses.size > 0) {
         const missKeys = [...misses.keys()];
-        const indexes = [...misses.values()];
+        const missed = new Set(misses.values());
+        const isMissed = (_document: unknown, index: number) =>
+          missed.has(index);
         const { ranking, ...rest } = await model.doRerank({
           ...call,
           documents:
             documents.type === 'text'
               ? {
                   type: 'text',
-                  values: indexes.map((index) => documents.values[index]!),
+                  values: documents.values.filter(isMissed),
                 }
               : {
                   type: 'object',
-                  values: indexes.map((index) => documents.values[index]!),
+                  values: documents.values.filter(isMissed),
                 },
         });
         const fresh = new Map<string, number>();
@@ -182,7 +184,12 @@ export function rerankingCacheMiddleware({
       }
 
       const ranking = keys
-        .map((key, index) => ({ index, relevanceScore: scores.get(key)! }))
+        .map((key, index) => {
+          const relevanceScore = scores.get(key);
+          if (relevanceScore === undefined)
+            throw new Error(`No score was read or made for the key ${key}.`);
+          return { index, relevanceScore };
+        })
         .sort(
           (a, b) => b.relevanceScore - a.relevanceScore || a.index - b.index,
         );

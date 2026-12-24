@@ -70,7 +70,9 @@ describe('A lock directory on a network file system', () => {
             await (await leader.acquire('warm-up'))[Symbol.asyncDispose]();
             const held = await follower.acquire('product:42');
             const roles: SocketRole[] = [];
-            follower.on('role', (role) => roles.push(role));
+            follower.on('role', (role) => {
+              roles.push(role);
+            });
 
             // Act: the leader stops while the directory now looks like a network mount.
             mount = mountAs(directory.path, 0x6969n);

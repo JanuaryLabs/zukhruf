@@ -2,20 +2,19 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-import {
-  type NxJsonConfiguration,
-  readJson,
-  readJsonFile,
-  updateJson,
-} from '@nx/devkit';
+import { type NxJsonConfiguration, readJsonFile, updateJson } from '@nx/devkit';
 
+import {
+  type GeneratedTsconfig,
+  readTsconfig,
+} from '../../testing/generated-json.ts';
 import { changes, initializedTree } from '../../testing/generator-tree.ts';
 import useNoUnusedFlags from './use-no-unused-flags.ts';
 
 test('a repo that ran init before the flags gets the tsconfig.base.json that init writes now', async () => {
   const today = await initializedTree();
   const tree = await initializedTree();
-  updateJson(tree, 'tsconfig.base.json', (tsconfig) => {
+  updateJson(tree, 'tsconfig.base.json', (tsconfig: GeneratedTsconfig) => {
     delete tsconfig.compilerOptions.noUnusedLocals;
     delete tsconfig.compilerOptions.noUnusedParameters;
     return tsconfig;
@@ -24,8 +23,8 @@ test('a repo that ran init before the flags gets the tsconfig.base.json that ini
   useNoUnusedFlags(tree);
 
   assert.deepEqual(
-    readJson(tree, 'tsconfig.base.json'),
-    readJson(today, 'tsconfig.base.json'),
+    readTsconfig(tree, 'tsconfig.base.json'),
+    readTsconfig(today, 'tsconfig.base.json'),
   );
 });
 
@@ -75,7 +74,7 @@ test('a tsconfig.base.json with comments and trailing commas keeps them and gain
 
 test('a false that is there stays and is named in a next step, and the other flag is added', async () => {
   const tree = await initializedTree();
-  updateJson(tree, 'tsconfig.base.json', (tsconfig) => {
+  updateJson(tree, 'tsconfig.base.json', (tsconfig: GeneratedTsconfig) => {
     tsconfig.compilerOptions.noUnusedParameters = false;
     delete tsconfig.compilerOptions.noUnusedLocals;
     return tsconfig;
@@ -83,7 +82,7 @@ test('a false that is there stays and is named in a next step, and the other fla
 
   const { nextSteps } = useNoUnusedFlags(tree);
 
-  const { compilerOptions } = readJson(tree, 'tsconfig.base.json');
+  const { compilerOptions } = readTsconfig(tree, 'tsconfig.base.json');
   assert.equal(compilerOptions.noUnusedParameters, false);
   assert.equal(compilerOptions.noUnusedLocals, true);
   assert.equal(nextSteps.length, 1);
@@ -95,7 +94,7 @@ test('a false that is there stays and is named in a next step, and the other fla
 
 test('a repo whose nx.json init did not write gets no change', async () => {
   const tree = await initializedTree();
-  updateJson(tree, 'tsconfig.base.json', (tsconfig) => {
+  updateJson(tree, 'tsconfig.base.json', (tsconfig: GeneratedTsconfig) => {
     delete tsconfig.compilerOptions.noUnusedLocals;
     delete tsconfig.compilerOptions.noUnusedParameters;
     return tsconfig;

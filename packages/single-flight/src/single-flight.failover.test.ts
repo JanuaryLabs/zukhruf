@@ -6,7 +6,7 @@ import { createInterface } from 'node:readline';
 import { describe, test } from 'node:test';
 import type { TestContext } from 'node:test';
 
-import { untilAborted } from '@zukhruf/async';
+import { Latch, untilAborted } from '@zukhruf/async';
 import { SqliteElection } from '@zukhruf/election';
 import { TemporaryFiles, isErrno } from '@zukhruf/fs';
 import { Server } from '@zukhruf/net';
@@ -15,6 +15,7 @@ import { waitFor } from '@zukhruf/testing/async';
 import { TestClock } from '@zukhruf/testing/clock';
 
 import { SingleFlight } from './index.ts';
+import { isRecord } from './shared/is-record.ts';
 import { SocketStore } from './socket/index.ts';
 import {
   type CallerOptions,
@@ -149,7 +150,7 @@ describe('A single flight across processes when a leader stops', () => {
 
     // Assert
     assert.equal(interrupted.name, 'FlightInterruptedError');
-    assert.deepEqual(next.value, 'second');
+    assert.equal(next.value, 'second');
     assert.equal(next.joined, false);
     assert.deepEqual(await journal(directory.path), [
       'coordinator:work:warm-up',
@@ -474,13 +475,13 @@ describe('A single flight across processes when the coordinator disposes', () =>
       });
       const flights = new SingleFlight(store);
       await flights.run('warm-up', async () => 'warm');
-      const started = Promise.withResolvers<void>();
+      const started = new Latch();
       const ending = Promise.withResolvers<string>();
       const leading = flights.run('sync', async () => {
-        started.resolve();
+        started.open();
         return ending.promise;
       });
-      await started.promise;
+      await started.wait();
       await using joiner = await caller(t, directory.path, 'joiner');
       run(joiner, 'j', 'sync');
       await heard(t, joiner, 'joined', 'j');
@@ -1175,7 +1176,7 @@ describe('A single flight across processes when a leader is frozen past a failov
       assert.equal(
         joined.name,
         'FlightFailedError',
-        `The joiner got ${String(joined.name ?? joined.type)} instead of FlightFailedError`,
+        `The joiner got ${JSON.stringify(joined.name ?? joined.type)} instead of FlightFailedError`,
       );
       assert.deepEqual(
         joined.failure,
@@ -1379,7 +1380,7 @@ describe('A single flight across processes when the coordinator freezes', () => 
       await using joiner = await caller(t, directory.path, 'joiner');
       run(joiner, 'j', 'sync');
       await heard(t, joiner, 'joined', 'j');
-      const record = JSON.parse(
+      const record: unknown = JSON.parse(
         await readFile(join(directory.path, 'flight.lock.leader'), 'utf8'),
       );
 
@@ -1389,7 +1390,8 @@ describe('A single flight across processes when the coordinator freezes', () => 
       // Assert: a follower ended it, a survivor won the next term, and the
       // flight in progress lands for the joiner.
       const end = await untilAborted(coordinator.process.ended, t.signal);
-      assert.equal(record.leaseDuration, 500);
+      assert.ok(isRecord(record));
+      assert.equal(record['leaseDuration'], 500);
       assert.equal(
         end.signal,
         'SIGKILL',

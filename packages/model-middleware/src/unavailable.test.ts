@@ -213,7 +213,7 @@ void test.each(CALLS, ({ name, call }) =>
     );
 
     // Assert
-    assert.deepEqual(errors.length, 1);
+    assert.equal(errors.length, 1);
     assert.equal(rejection, errors[0]);
   }),
 );

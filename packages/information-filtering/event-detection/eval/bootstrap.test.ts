@@ -145,7 +145,10 @@ test('the interval is the nearest-rank 2.5th and 97.5th percentile of the replic
   const statistic = (
     _key: ReadonlyMap<string, string>,
     response: ReadonlyMap<string, string>,
-  ) => ([...response.values()][0]!.startsWith('run') ? replicate++ : 0);
+  ) =>
+    response.values().some((event) => event.startsWith('run'))
+      ? replicate++
+      : 0;
 
   const interval = pairedBootstrap({
     gold,
@@ -176,7 +179,8 @@ test('one seed draws the same replicates, so a run can be repeated', () => {
       run: new Map([...gold].map(([id, event]) => [id, `run-${event}`])),
       latest: gold,
       statistic: (key, response) => {
-        if ([...response.values()][0]!.startsWith('run')) sizes.push(key.size);
+        if (response.values().some((event) => event.startsWith('run')))
+          sizes.push(key.size);
         return 0;
       },
       replicates: 1000,

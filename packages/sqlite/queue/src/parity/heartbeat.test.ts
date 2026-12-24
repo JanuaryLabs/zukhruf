@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
+import { Latch } from '@zukhruf/async';
+
 import { flush } from '../testing/flush.ts';
 import { id } from '../testing/job-id.ts';
 import { ParityRun } from './backends.ts';
@@ -12,7 +14,7 @@ describe('heartbeats', () => {
       await queue.start();
       const origin = Date.parse(ParityRun.start);
       const aborts: { id: string; at: number; reason: string }[] = [];
-      const release = Promise.withResolvers<void>();
+      const release = new Latch();
       const handler = async (jobs: { id: string; signal: AbortSignal }[]) => {
         for (const job of jobs) {
           job.signal.addEventListener('abort', () => {
@@ -24,7 +26,7 @@ describe('heartbeats', () => {
             });
           });
         }
-        await release.promise;
+        await release.wait();
       };
       // The failed job's retry is not due when the batch ends, so no worker
       // claims it again before the states are read.
@@ -70,7 +72,7 @@ describe('heartbeats', () => {
         beats: await heartbeatOn('beats', 3),
         mixed: await heartbeatOn('mixed', 5),
       };
-      release.resolve();
+      release.open();
       await flush(clock);
       const states = Object.fromEntries(
         await Promise.all(
@@ -78,7 +80,7 @@ describe('heartbeats', () => {
             const [job] = await queue.findJobs(n === 4 ? 'quiet' : 'beats', {
               id: id(n),
             });
-            return [n, job?.state];
+            return [n, job?.state] as const;
           }),
         ),
       );
@@ -117,7 +119,7 @@ describe('heartbeats', () => {
       await queue.start();
       const origin = Date.parse(ParityRun.start);
       const aborts: { attempt: number; at: number; reason: string }[] = [];
-      const releases = new Map<number, PromiseWithResolvers<void>>();
+      const releases = new Map<number, Latch>();
       await queue.createQueue('beats', { heartbeatSeconds: 10, retryDelay: 0 });
       await queue.send('beats', null, { id: id(1) });
       await queue.work('beats', { localConcurrency: 2 }, async ([job]) => {
@@ -130,9 +132,9 @@ describe('heartbeats', () => {
             reason: Error.isError(reason) ? reason.message : String(reason),
           });
         });
-        const release = Promise.withResolvers<void>();
+        const release = new Latch();
         releases.set(attempt, release);
-        await release.promise;
+        await release.wait();
       });
       const read = async () => {
         const [job] = await queue.findJobs('beats');
@@ -158,7 +160,7 @@ describe('heartbeats', () => {
       await flush(clock);
       const atSecondHeartbeat = { job: await read(), aborts: [...aborts] };
       for (const release of releases.values()) {
-        release.resolve();
+        release.open();
       }
       await flush(clock);
       return {
@@ -221,8 +223,8 @@ describe('heartbeats', () => {
     const observed = await Parity.assertSame(
       async ({ queue, clock, errors }) => {
         await queue.start();
-        const release = Promise.withResolvers<void>();
-        const held = Promise.withResolvers<void>();
+        const release = new Latch();
+        const held = new Latch();
         await queue.createQueue('perJob');
         await queue.createQueue('held');
         await queue.send('perJob', null, { id: id(1) });
@@ -232,23 +234,21 @@ describe('heartbeats', () => {
           'perJob',
           { perJobResults: true, pollingIntervalSeconds: 30 },
           async ([job]) => {
-            await release.promise;
+            await release.wait();
             return [{ id: job?.id, status: 'completed' }];
           },
         );
-        await queue.work(
-          'held',
-          { pollingIntervalSeconds: 30 },
-          async () => held.promise,
+        await queue.work('held', { pollingIntervalSeconds: 30 }, async () =>
+          held.wait(),
         );
         await flush(clock);
         await queue.deleteQueue('perJob');
         await queue.deleteQueue('held');
-        release.resolve();
+        release.open();
         await flush(clock);
         const perJob = errors.map((error) => error.message);
         await queue.stop({ graceful: false, close: false });
-        held.resolve();
+        held.open();
         await flush(clock);
         const alias = (message: string) =>
           message.replace(/Worker: [^)]+/, 'Worker: <worker>');
@@ -280,7 +280,7 @@ describe('heartbeats', () => {
       async ({ queue, clock, errors }) => {
         await queue.start();
         const aborts: string[] = [];
-        const release = Promise.withResolvers<void>();
+        const release = new Latch();
         await queue.createQueue('beats', { heartbeatSeconds: 10 });
         await queue.send('beats', null, { id: id(1) });
         // A long poll keeps the worker waiting after the batch, so its next
@@ -292,7 +292,7 @@ describe('heartbeats', () => {
             job?.signal.addEventListener('abort', () => {
               aborts.push(job.id);
             });
-            await release.promise;
+            await release.wait();
           },
         );
         await flush(clock);
@@ -306,7 +306,7 @@ describe('heartbeats', () => {
           message: error.message,
         }));
         const aborted = [...aborts];
-        release.resolve();
+        release.open();
         await flush(clock);
         // The batch's completion looks the queue up too, and so does the
         // fail it falls back to, so the worker reports the deleted queue.

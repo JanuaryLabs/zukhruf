@@ -5,6 +5,17 @@ import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { test } from '@zukhruf/parameterized-test';
 import { open } from '@zukhruf/sqlite-open';
 
+function isCheckpoint(module: unknown): module is typeof import('./index.ts') {
+  return (
+    typeof module === 'object' &&
+    module !== null &&
+    'ConsumerGroup' in module &&
+    typeof module.ConsumerGroup === 'function' &&
+    'CheckpointStore' in module &&
+    typeof module.CheckpointStore === 'function'
+  );
+}
+
 void test.each(
   [
     {
@@ -31,7 +42,8 @@ void test.each(
       });
       try {
         using connection = open(':memory:');
-        const checkpoint: typeof import('./index.ts') = await import(entry);
+        const checkpoint: unknown = await import(entry);
+        assert.ok(isCheckpoint(checkpoint));
         const group = new checkpoint.ConsumerGroup(
           'copy',
           new checkpoint.CheckpointStore(new SqliteDatabase(connection)),

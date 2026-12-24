@@ -4,6 +4,7 @@ import { describe, it } from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 import { type AttachableClock, PgBoss, TestClock, fromPglite } from 'pg-boss';
 
+import { Latch } from '@zukhruf/async';
 import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { open } from '@zukhruf/sqlite-open';
 
@@ -776,12 +777,12 @@ describe('timekeeper', () => {
       await startTimekeeping(run);
       await run.queue.createQueue('jobs');
       await run.queue.schedule('jobs', '* * * * *');
-      const held = Promise.withResolvers<void>();
+      const held = new Latch();
       try {
-        await run.queue.work('jobs', () => held.promise);
+        await run.queue.work('jobs', () => held.wait());
         await run.clock.tick(65_000);
       } finally {
-        held.resolve();
+        held.open();
       }
       await flush(run.clock);
       return run.wip.map(({ at, workers }) => ({
@@ -1111,7 +1112,7 @@ describe('timekeeper', () => {
         underscoredKey: await createdOn(run.queue, 'a'),
         sendIt: (await jobs(run.queue, SEND_IT))
           .map(({ singletonKey }) => singletonKey)
-          .sort(),
+          .sort((a, b) => (String(a) < String(b) ? -1 : 1)),
       };
     }, timekeeping);
 
@@ -1160,7 +1161,7 @@ describe('timekeeper', () => {
               ? `${String(data.name)} ${String(data.slot)}`
               : null,
           )
-          .sort(),
+          .sort((a, b) => (String(a) < String(b) ? -1 : 1)),
       };
     }, timekeeping);
 

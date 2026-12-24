@@ -56,7 +56,9 @@ function inMemory(path: Path): boolean {
   const name = path instanceof URL ? path.href : String(path);
   if (name === ':memory:' || name === '') return true;
   if (!name.startsWith('file:')) return false;
-  return name.startsWith('file::memory:') || /[?&]mode=memory(&|$)/.test(name);
+  return (
+    name.startsWith('file::memory:') || /[?&]mode=memory(?:&|$)/.test(name)
+  );
 }
 
 function connect(path: Path, options: DatabaseSyncOptions): DatabaseSync {

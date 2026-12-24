@@ -57,7 +57,7 @@ void test.each(
         moves ? 'npm:typescript@7.1.2' : declared,
       );
       assert.equal(
-        devDependencies?.['typescript'],
+        devDependencies['typescript'],
         'npm:@typescript/typescript6@6.0.2',
       );
       assert.deepEqual(

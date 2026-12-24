@@ -185,7 +185,7 @@ async function secondEngine(relay: string): Promise<SecondEngine> {
               },
             );
             if (statusCode !== 200)
-              throw new Error(`The ping answered ${statusCode}`);
+              throw new Error(`The ping answered ${String(statusCode)}`);
           },
           timeout: 60_000,
         },
@@ -208,11 +208,17 @@ async function secondEngine(relay: string): Promise<SecondEngine> {
     });
     for (const socket of [client, upstream]) {
       connections.add(socket);
-      socket.on('close', () => connections.delete(socket));
+      socket.on('close', () => {
+        connections.delete(socket);
+      });
     }
     client.pipe(upstream).pipe(client);
-    client.on('error', () => upstream.destroy());
-    upstream.on('error', () => client.destroy());
+    client.on('error', () => {
+      upstream.destroy();
+    });
+    upstream.on('error', () => {
+      client.destroy();
+    });
   });
   server.listen(relay);
   await once(server, 'listening');
@@ -314,7 +320,9 @@ async function onSecondEngine(
     filters: { label: [dockerNamespaceLabel] },
   });
   assert.ok(claim, 'the claim is on the second engine');
-  const claims = `${dockerNamespaceLabel}=${claim.Labels?.[dockerNamespaceLabel]}`;
+  const claimed = claim.Labels?.[dockerNamespaceLabel];
+  if (claimed === undefined) throw new Error('The claim has no namespace');
+  const claims = `${dockerNamespaceLabel}=${claimed}`;
   assert.deepEqual(
     await ambient.containers.list({ all: true, filters: { label: [claims] } }),
     [],

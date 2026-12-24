@@ -2,25 +2,33 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { z } from 'zod';
+
 import { test } from '@zukhruf/parameterized-test';
 
-import { type Scores, scores } from './metrics.ts';
+import { scores } from './metrics.ts';
 
 // fixtures/metric-row/expected.json holds what metric_row of the research
 // oracle (round-2 evaluate.py, numpy 2.3.4) gave for each stream: generate.py
 // makes it. A float NaN is the string "NaN".
-type Stream = {
-  readonly stream: string;
-  readonly accepted: readonly boolean[];
-  readonly probabilities: readonly number[];
-  readonly relevant: readonly boolean[];
-  readonly metric_row: Readonly<Record<keyof Scores, number | 'NaN'>>;
-};
+const fixture = z.object({
+  streams: z.array(
+    z.object({
+      stream: z.string(),
+      accepted: z.array(z.boolean()),
+      probabilities: z.array(z.number()),
+      relevant: z.array(z.boolean()),
+      metric_row: z.record(z.string(), z.union([z.number(), z.literal('NaN')])),
+    }),
+  ),
+});
 
-const { streams }: { readonly streams: readonly Stream[] } = JSON.parse(
-  readFileSync(
-    join(import.meta.dirname, 'fixtures/metric-row/expected.json'),
-    'utf8',
+const { streams } = fixture.parse(
+  JSON.parse(
+    readFileSync(
+      join(import.meta.dirname, 'fixtures/metric-row/expected.json'),
+      'utf8',
+    ),
   ),
 );
 

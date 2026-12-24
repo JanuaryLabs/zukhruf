@@ -65,7 +65,10 @@ export class SafetensorsHeader {
         `The header starts with ${JSON.stringify(text.slice(0, 1))}, not "{".`,
       );
     try {
-      return JSON.parse(text);
+      const header: unknown = JSON.parse(text);
+      if (typeof header !== 'object' || header === null)
+        throw new SafetensorError('The header is not a JSON object.');
+      return { ...header };
     } catch (error) {
       if (!(error instanceof SyntaxError)) throw error;
       throw new SafetensorError(`The header is not JSON: ${error.message}`, {

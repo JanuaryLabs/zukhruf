@@ -41,7 +41,9 @@ async function accepts(accepted: Socket[], count: number): Promise<void> {
 }
 
 test('a TcpEndpoint listens on a free port of 127.0.0.1, and a client connects to its address', async () => {
-  const server = new Server((socket) => socket.end('hello'));
+  const server = new Server((socket) => {
+    socket.end('hello');
+  });
 
   await using serving = await server.serve(new TcpEndpoint());
 
@@ -107,7 +109,9 @@ test('shutdown waits until each accepted socket has closed by itself, and resolv
   await idle.shutdown(t.signal);
   // The open socket still carries a byte each way.
   const answer = once(peer, 'data', { signal: t.signal });
-  accepted[0]?.once('data', (data) => accepted[0]?.write(data));
+  accepted[0]?.once('data', (data) => {
+    accepted[0]?.write(data);
+  });
   peer.write('x');
   await answer;
   const endedBefore = ended;
@@ -193,7 +197,9 @@ test('connections counts the accepted sockets that are open now', async () => {
   const second = await client(serving.address);
   await accepts(accepted, 2);
   const two = serving.connections;
-  const closed = once(accepted[0]!, 'close');
+  const [firstAccepted] = accepted;
+  assert.ok(firstAccepted);
+  const closed = once(firstAccepted, 'close');
 
   first.destroy();
   await closed;
@@ -243,7 +249,9 @@ void test.each(
 );
 
 test('a server serves again on the port of a serving that closed', async () => {
-  const server = new Server((socket) => socket.end('again'));
+  const server = new Server((socket) => {
+    socket.end('again');
+  });
   const first = await server.serve(new TcpEndpoint());
   const { port } = first.address;
   await first.close();
@@ -255,7 +263,9 @@ test('a server serves again on the port of a serving that closed', async () => {
 });
 
 test('serve rejects with the error of net.Server.listen when the port is in use, and the first serving still answers', async () => {
-  const server = new Server((socket) => socket.end('first'));
+  const server = new Server((socket) => {
+    socket.end('first');
+  });
   await using first = await server.serve(new TcpEndpoint());
 
   await assert.rejects(

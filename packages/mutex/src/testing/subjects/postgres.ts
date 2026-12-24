@@ -73,7 +73,7 @@ const module: StoreModule = {
   export: 'openInProcess',
 };
 
-export const subject: Subject<Host> = {
+export const subject: Subject = {
   name: 'PostgresStore',
   fixture: postgresFixture,
   open: async (location) => {
@@ -192,7 +192,7 @@ export const sessionControl: SessionControl = {
       query: async (text, parameters) =>
         (
           await reconnecting.query((client) =>
-            client.query(text, [...parameters]),
+            client.query<Record<string, unknown>>(text, [...parameters]),
           )
         ).rows,
       transaction: () =>
@@ -248,7 +248,7 @@ export const sessionControl: SessionControl = {
         return {
           killed: reconnecting.first.pid,
           reconnected: reconnecting.current().pid,
-          holder: holder === undefined ? undefined : Number(holder),
+          holder,
         };
       },
       async [Symbol.asyncDispose]() {
@@ -263,11 +263,13 @@ export const sessionControl: SessionControl = {
     try {
       await waitFor(
         async () => {
-          const { rows } = await observer.query(
+          const { rows } = await observer.query<{ waiting: number }>(
             `SELECT count(*)::int AS waiting FROM pg_stat_activity
              WHERE datname = current_database() AND wait_event_type = 'Lock'`,
           );
-          assert.ok(rows[0].waiting > 0, 'No session waits for a lock.');
+          const [row] = rows;
+          if (row === undefined) throw new Error('The count gave no row');
+          assert.ok(row.waiting > 0, 'No session waits for a lock.');
         },
         { interval: 10, signal: t.signal },
       );
@@ -285,11 +287,13 @@ export const poolControl: PoolControl = {
       async nextBorrowerHoldsALock() {
         const borrower = await host.pool.connect();
         try {
-          const { rows } = await borrower.query(
+          const { rows } = await borrower.query<{ locks: number }>(
             `SELECT count(*)::int AS locks FROM pg_locks
              WHERE locktype = 'advisory' AND pid = pg_backend_pid()`,
           );
-          return rows[0].locks > 0;
+          const [row] = rows;
+          if (row === undefined) throw new Error('The count gave no row');
+          return row.locks > 0;
         } finally {
           borrower.release();
         }

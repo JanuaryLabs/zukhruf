@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { type Tree, readJson, updateJson } from '@nx/devkit';
+import { type Tree, updateJson } from '@nx/devkit';
 
 import nodeAppGenerator from '../../generators/node-app/generator.ts';
+import { readManifest } from '../../testing/generated-json.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
 import type { ProjectManifest } from '../workspace.ts';
 import addSdkBuildEdges from './add-sdk-build-edges.ts';
@@ -53,8 +54,14 @@ test('a backend and client from 0.8.59 get the build-deps and the sdk edge that 
 
   const { nextSteps } = await addSdkBuildEdges(tree);
 
-  assert.deepEqual(readJson(tree, backendPath), readJson(today, backendPath));
-  assert.deepEqual(readJson(tree, clientPath), readJson(today, clientPath));
+  assert.deepEqual(
+    readManifest(tree, backendPath),
+    readManifest(today, backendPath),
+  );
+  assert.deepEqual(
+    readManifest(tree, clientPath),
+    readManifest(today, clientPath),
+  );
   assert.deepEqual(nextSteps, []);
 });
 
@@ -82,13 +89,13 @@ test('a client sdk edited by hand leaves the backend and the client as they were
       return manifest;
     },
   );
-  const backendBefore = readJson(tree, backendPath);
-  const clientBefore = readJson(tree, clientPath);
+  const backendBefore = readManifest(tree, backendPath);
+  const clientBefore = readManifest(tree, clientPath);
 
   const { nextSteps } = await addSdkBuildEdges(tree);
 
-  assert.deepEqual(readJson(tree, backendPath), backendBefore);
-  assert.deepEqual(readJson(tree, clientPath), clientBefore);
+  assert.deepEqual(readManifest(tree, backendPath), backendBefore);
+  assert.deepEqual(readManifest(tree, clientPath), clientBefore);
   assert.equal(nextSteps.length, 1, nextSteps.join('\n'));
   assert.match(nextSteps[0] ?? '', /apps\/backend\/package\.json/);
   assert.match(
@@ -114,13 +121,13 @@ test('a backend whose build-deps is not the one node-app writes leaves its clien
     manifest.nx.targets['build-deps'] = { dependsOn: ['^generate'] };
     return manifest;
   });
-  const backendBefore = readJson(tree, backendPath);
-  const clientBefore = readJson(tree, clientPath);
+  const backendBefore = readManifest(tree, backendPath);
+  const clientBefore = readManifest(tree, clientPath);
 
   const { nextSteps } = await addSdkBuildEdges(tree);
 
-  assert.deepEqual(readJson(tree, backendPath), backendBefore);
-  assert.deepEqual(readJson(tree, clientPath), clientBefore);
+  assert.deepEqual(readManifest(tree, backendPath), backendBefore);
+  assert.deepEqual(readManifest(tree, clientPath), clientBefore);
   assert.equal(nextSteps.length, 1, nextSteps.join('\n'));
   assert.match(nextSteps[0] ?? '', /\{"dependsOn":\["\^generate"\]\}/);
   assert.match(
@@ -133,12 +140,12 @@ test('a backend whose build-deps is not the one node-app writes leaves its clien
 test('a backend with no client stub stays as it was, gets no stub, and one next step names build-deps and no generator to run', async () => {
   const tree = await oldWorkspace();
   tree.delete(clientPath);
-  const backendBefore = readJson(tree, backendPath);
+  const backendBefore = readManifest(tree, backendPath);
 
   const { nextSteps } = await addSdkBuildEdges(tree);
 
   assert.equal(tree.exists(clientPath), false);
-  assert.deepEqual(readJson(tree, backendPath), backendBefore);
+  assert.deepEqual(readManifest(tree, backendPath), backendBefore);
   assert.equal(nextSteps.length, 1, nextSteps.join('\n'));
   assert.match(nextSteps[0] ?? '', /apps\/backend\/\.sdk-it\/package\.json/);
   assert.match(

@@ -238,7 +238,7 @@ test('eight sign-ins that send one code at the same time: one signs in, the othe
 
   // Assert
   assert.deepEqual(
-    responses.map((response) => response.status).sort(),
+    responses.map((response) => response.status).sort((a, b) => a - b),
     [200, 401, 401, 401, 401, 401, 401, 401],
   );
 });
@@ -292,7 +292,7 @@ test('on Postgres, eight sign-ins that send one code at the same time create one
 
   // Assert
   assert.deepEqual(
-    responses.map((response) => response.status).sort(),
+    responses.map((response) => response.status).sort((a, b) => a - b),
     [200, 401, 401, 401, 401, 401, 401, 401],
   );
   assert.equal((await sessionCount(pool)) - before, 1);
@@ -326,7 +326,7 @@ test('on Postgres, eight sign-ins that send a code whose claim expired, at the s
   // Assert
   assert.equal(first.status, 200);
   assert.deepEqual(
-    responses.map((response) => response.status).sort(),
+    responses.map((response) => response.status).sort((a, b) => a - b),
     [200, 401, 401, 401, 401, 401, 401, 401],
   );
   assert.equal((await sessionCount(pool)) - before, 1);

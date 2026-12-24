@@ -1,3 +1,5 @@
+import { Latch } from '@zukhruf/async';
+
 import type { Mutex } from '../mutex/mutex.ts';
 
 /**
@@ -6,17 +8,17 @@ import type { Mutex } from '../mutex/mutex.ts';
  */
 export async function hold(mutex: Mutex, key: string) {
   const entered = Promise.withResolvers<bigint>();
-  const finish = Promise.withResolvers<void>();
+  const finish = new Latch();
   const held = mutex.acquire(key, async (lease) => {
     entered.resolve(lease.token.value);
-    await finish.promise;
+    await finish.wait();
   });
   held.catch(entered.reject);
   const token = await entered.promise;
   return {
     token,
     release: async () => {
-      finish.resolve();
+      finish.open();
       await held;
     },
   };

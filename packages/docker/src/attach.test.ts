@@ -179,24 +179,14 @@ describe('container.attach()', () => {
 
       // Assert
       assert.equal(toExited.status, 'rejected');
-      await assert.rejects(
-        Promise.reject(toExited.reason),
-        (error: unknown) => {
-          assert.ok(error instanceof ContainerNotRunningError);
-          assert.equal(error.container, exited.id);
-          assert.equal(error.state, 'exited');
-          return true;
-        },
-      );
+      const fromExited: unknown = toExited.reason;
+      assert.ok(fromExited instanceof ContainerNotRunningError);
+      assert.equal(fromExited.container, exited.id);
+      assert.equal(fromExited.state, 'exited');
       assert.equal(toPaused.status, 'rejected');
-      await assert.rejects(
-        Promise.reject(toPaused.reason),
-        (error: unknown) => {
-          assert.ok(error instanceof ContainerNotRunningError);
-          assert.equal(error.state, 'paused');
-          return true;
-        },
-      );
+      const fromPaused: unknown = toPaused.reason;
+      assert.ok(fromPaused instanceof ContainerNotRunningError);
+      assert.equal(fromPaused.state, 'paused');
     } finally {
       await removeLabeled(docker, run);
     }
@@ -295,7 +285,7 @@ describe('container.attach({ ref: false })', () => {
 
         // Assert
         assert.equal(result.exitCode, 0, result.stderr);
-        const { id } = Object(lastJson(result));
+        const id: unknown = Reflect.get(Object(lastJson(result)), 'id');
         await removed(cleaner, String(id), t.signal);
         assert.equal(await cleaner.containers.find(String(id)), undefined);
       } finally {
@@ -391,7 +381,7 @@ ${holdAttach(JSON.stringify({ host }), run, '{ stdin: true }')}`,
 
         // Assert
         assert.equal(result.exitCode, 0, result.stderr);
-        const { id } = Object(lastJson(result));
+        const id: unknown = Reflect.get(Object(lastJson(result)), 'id');
         await removed(cleaner, String(id), t.signal);
         assert.equal(await cleaner.containers.find(String(id)), undefined);
         await sshd.connectionsEnded({ signal: t.signal });
@@ -424,7 +414,9 @@ describe('container.spawn({ ref: false })', () => {
 
         // Assert: the main process ends when no cat is left.
         assert.equal(result.exitCode, 0, result.stderr);
-        const { id, held } = Object(lastJson(result));
+        const printed: unknown = lastJson(result);
+        const id: unknown = Reflect.get(Object(printed), 'id');
+        const held: unknown = Reflect.get(Object(printed), 'held');
         assert.equal(held, true, 'The cat runs while its holder lives');
         await removed(cleaner, String(id), t.signal);
         assert.equal(await cleaner.containers.find(String(id)), undefined);
@@ -460,7 +452,9 @@ describe('container.spawn({ ref: false })', () => {
 
         // Assert
         assert.equal(result.exitCode, 0, result.stderr);
-        const { id, held } = Object(lastJson(result));
+        const printed: unknown = lastJson(result);
+        const id: unknown = Reflect.get(Object(printed), 'id');
+        const held: unknown = Reflect.get(Object(printed), 'held');
         assert.equal(held, true, 'The cat runs while its holder lives');
         await removed(cleaner, String(id), t.signal);
         assert.equal(await cleaner.containers.find(String(id)), undefined);

@@ -3,10 +3,11 @@ import { test } from 'node:test';
 
 import { fit } from './irls.ts';
 
-const close = (actual: number, expected: number) =>
+// A weight that the fit did not give is not close to any number.
+const close = (actual: number | undefined, expected: number) =>
   assert.ok(
-    Math.abs(actual - expected) < 1e-4,
-    `expected ${expected}, got ${actual}`,
+    Math.abs((actual ?? Number.NaN) - expected) < 1e-4,
+    `expected ${expected}, got ${String(actual)}`,
   );
 
 // One binary feature: 2 of 10 rows with x = 0 are positive, and 24 of 30 rows
@@ -36,10 +37,10 @@ test('the fit gives the maximum-likelihood weights of standardized features, wit
 
   const fitted = fit(features, labels);
 
-  close(fitted.weights[0]!, Math.log(2));
-  close(fitted.weights[1]!, 2 * Math.log(4) * SD);
-  close(fitted.mean[0]!, 0.75);
-  close(fitted.sd[0]!, SD);
+  close(fitted.weights[0], Math.log(2));
+  close(fitted.weights[1], 2 * Math.log(4) * SD);
+  close(fitted.mean[0], 0.75);
+  close(fitted.sd[0], SD);
   assert.deepEqual([fitted.rows, fitted.positives], [40, 26]);
 });
 
@@ -48,7 +49,7 @@ test('a feature with one value for every row gets the weight 0, and the other we
 
   const fitted = fit(features, labels);
 
-  close(fitted.weights[1]!, 2 * Math.log(4) * SD);
-  close(fitted.weights[2]!, 0);
+  close(fitted.weights[1], 2 * Math.log(4) * SD);
+  close(fitted.weights[2], 0);
   assert.equal(fitted.sd[1], 1);
 });

@@ -70,7 +70,7 @@ describe('a container', () => {
     );
     assert.equal(lease?.State?.Running, true);
     assert.equal(inspected.HostConfig?.Memory, 64 * 1024 * 1024);
-    assert.equal(inspected.HostConfig?.AutoRemove, true);
+    assert.equal(inspected.HostConfig.AutoRemove, true);
     assert.equal(inspected.State?.Status, 'created');
   });
 
@@ -235,6 +235,8 @@ describe('a container', () => {
       const leased = await mine.container({ Image: IMAGE, Cmd: ['true'] });
       const { HostConfig } = await leased.container.inspect();
       const lease = HostConfig?.PidMode?.replace('container:', '');
+      if (lease === undefined)
+        throw new Error('the container joins no process namespace');
       relay.keepBack(`/containers/${lease}/json`);
       await leased.container.start();
       await relay.seen;
@@ -318,7 +320,7 @@ describe('a container', () => {
     assert.deepEqual(stdout.split('\0'), ['sleep', '600', '']);
     const { HostConfig } = await leased.container.inspect();
     assert.equal(HostConfig?.PidMode, '');
-    assert.equal(HostConfig?.AutoRemove, false);
+    assert.equal(HostConfig.AutoRemove, false);
     assert.equal((await scene.containers()).length, 3);
   });
 });

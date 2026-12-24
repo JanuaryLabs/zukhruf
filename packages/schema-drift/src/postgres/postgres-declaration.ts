@@ -245,9 +245,11 @@ export class PostgresDeclaration {
     options: { readonly rows: Rows; readonly signal?: AbortSignal },
   ): Promise<void> {
     const { rows, ...queryOptions } = options;
-    if (rows !== 'replace' && rows !== 'keep')
+    // A JavaScript caller can give any value.
+    const given: unknown = rows;
+    if (given !== 'replace' && given !== 'keep')
       throw new TypeError(
-        `apply needs rows: 'replace' or 'keep'. It has no default. It got ${String(rows)}.`,
+        `apply needs rows: 'replace' or 'keep'. It has no default. It got ${String(given)}.`,
       );
     // apply gives the transaction no signal: an aborted signal stops apply
     // before it begins one.
@@ -273,7 +275,7 @@ FROM (SELECT pg_catalog.to_regclass($1) AS oid) AS r`,
       const ledger = found?.ledger === true;
       // A ledger that a version before the owner wrote gets the column; its
       // rows have none until a declaration that names them claims them.
-      if (ledger && found?.owner !== true)
+      if (ledger && found.owner !== true)
         await transaction.query(
           `ALTER TABLE ${this.#ledger} ADD COLUMN owner text`,
           [],
@@ -327,11 +329,11 @@ FROM (SELECT pg_catalog.to_regclass($1) AS oid) AS r`,
             object:
               row.schema === null
                 ? null
-                : { schema: String(row.schema), name: String(row.object) },
+                : catalogName({ ...row, name: row.object }),
             table:
               row.table === null
                 ? null
-                : { schema: String(row.schema), name: String(row.table) },
+                : catalogName({ ...row, name: row.table }),
           })),
         );
       // The indexes on the declared tables and the triggers on the declared
@@ -1120,7 +1122,7 @@ ORDER BY n.nspname, c.relname, t.tgname`,
       if (statement !== undefined) await this.#make(statement);
       else
         await this.#query(
-          `CREATE VIEW ${qualify(view.object)}${view.options ? ` WITH (${view.options})` : ''} AS ${view.definition}`,
+          `CREATE VIEW ${qualify(view.object)}${view.options === null || view.options === '' ? '' : ` WITH (${view.options})`} AS ${view.definition}`,
         );
     }
   }

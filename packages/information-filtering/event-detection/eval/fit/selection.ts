@@ -1,6 +1,7 @@
 import { type Interval, pairedBootstrap } from '../bootstrap.ts';
 import type { Partition } from '../metrics/contingency.ts';
 import { mainScore } from '../metrics/metrics.ts';
+import { lookUp } from '../present.ts';
 
 // The objective of a cross-validation: the mean over the families of the
 // mean fold score of each family. A family with no fold in the scores is
@@ -69,16 +70,15 @@ export function crossValidatedChange(options: {
         ),
       ),
     );
-  const gold = joined(
-    (name) => options.folds.find((fold) => fold.name === name)!.gold,
-  );
-  const challenger = joined((name) => options.challenger.get(name)!);
-  const incumbent = joined((name) => options.incumbent.get(name)!);
+  const golds = new Map(options.folds.map(({ name, gold }) => [name, gold]));
+  const gold = joined((name) => lookUp(golds, name));
+  const challenger = joined((name) => lookUp(options.challenger, name));
+  const incumbent = joined((name) => lookUp(options.incumbent, name));
   const ids = [...gold.keys()].filter(
     (id) => challenger.has(id) && incumbent.has(id),
   );
   const only = (partition: Partition) =>
-    new Map(ids.map((id) => [id, partition.get(id)!]));
+    new Map(ids.map((id) => [id, lookUp(partition, id)]));
   return pairedBootstrap({
     gold: only(gold),
     run: only(challenger),
@@ -92,9 +92,11 @@ export function crossValidatedChange(options: {
           [...byFold].map(([fold, mentions]) => [
             fold,
             mainScore(
-              new Map(mentions.map((mention) => [mention, key.get(mention)!])),
               new Map(
-                mentions.map((mention) => [mention, response.get(mention)!]),
+                mentions.map((mention) => [mention, lookUp(key, mention)]),
+              ),
+              new Map(
+                mentions.map((mention) => [mention, lookUp(response, mention)]),
               ),
             ),
           ]),

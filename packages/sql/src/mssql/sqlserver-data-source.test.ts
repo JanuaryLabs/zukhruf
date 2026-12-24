@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { type Socket, createServer } from 'node:net';
 import { setImmediate } from 'node:timers/promises';
+import { TLSSocket } from 'node:tls';
 
 import mssql from 'mssql';
 import { Connection, Request, RequestError } from 'tedious';
@@ -1221,7 +1222,9 @@ test('the TLS socket of a connection is destroyed when the connection ends, whic
   const ended = once(connection, 'end', { signal: t.signal });
 
   connection.connect();
-  const [tls] = await secure;
+  const opened: unknown[] = await secure;
+  const [tls] = opened;
+  assert.ok(tls instanceof TLSSocket);
   await connected;
   const open = !tls.destroyed;
   connection.close();

@@ -17,7 +17,12 @@ export function appDirectory(directory: string): AppDirectory {
     .normalize(directory.replaceAll('\\', '/'))
     .replace(/^\/+|\/+$/g, '');
   const name = projectRoot.split('/').at(-1);
-  if (!name || name === '.' || projectRoot.startsWith('..')) {
+  if (
+    name === undefined ||
+    name === '' ||
+    name === '.' ||
+    projectRoot.startsWith('..')
+  ) {
     throw new Error(
       `The directory ${JSON.stringify(directory)} is not a folder in the workspace.`,
     );

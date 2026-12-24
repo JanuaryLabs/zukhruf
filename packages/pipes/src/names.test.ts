@@ -7,7 +7,7 @@ import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 
 import { PipeEndpoint } from './index.ts';
-import { defaultFolder } from './testing/default-folder.ts';
+import { currentUid, defaultFolder } from './testing/default-folder.ts';
 
 const posixOnly = process.platform === 'win32' ? 'a Unix socket path' : false;
 const windowsOnly =
@@ -42,7 +42,9 @@ describe('the length of a socket path', { skip: posixOnly }, () => {
 
     // Act
     const endpoint = new PipeEndpoint(atLimit, { prefix: 'unused' });
-    await using _server = await endpoint.listen((socket) => socket.end());
+    await using _server = await endpoint.listen((socket) => {
+      socket.end();
+    });
     const socket = await endpoint.address.connect();
     socket.destroy();
 
@@ -167,7 +169,7 @@ describe('a name or a prefix that is not one file name', () => {
       // Assert
       assert.equal(
         endpoint.address.path,
-        `/tmp/a.b-${process.getuid!()}/..greeter.sock`,
+        `/tmp/a.b-${currentUid()}/..greeter.sock`,
       );
     },
   );

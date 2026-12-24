@@ -7,6 +7,7 @@ import {
   systemClock,
 } from 'pg-boss';
 
+import { isGiven } from './is-given.ts';
 import type { TimekeeperConfig } from './timekeeper.ts';
 import * as Uuid from './uuid.ts';
 
@@ -45,15 +46,16 @@ const clockMethods = [
 
 // attorney.js:434-442
 export function applyClockConfig(clock: Clock | undefined): Clock {
-  if (clock) {
-    for (const method of clockMethods) {
-      assert(
-        typeof clock[method] === 'function',
-        `configuration assert: clock must implement ${method}()`,
-      );
-    }
+  if (!clock) {
+    return systemClock;
   }
-  return clock || systemClock;
+  for (const method of clockMethods) {
+    assert(
+      typeof clock[method] === 'function',
+      `configuration assert: clock must implement ${method}()`,
+    );
+  }
+  return clock;
 }
 
 // attorney.js:662-674, in that order: each at least a second, at most a
@@ -192,14 +194,14 @@ export function checkWorkArgs(
   name: unknown,
   args: readonly unknown[],
 ): { pollingInterval: number; notifyPollingInterval: number } {
-  assert(name, 'queue name is required');
+  assert(isGiven(name), 'queue name is required');
   let options: unknown;
   let callback: unknown;
   if (args.length === 1) {
     callback = args[0];
     options = {};
   } else if (args.length > 1) {
-    options = args[0] || {};
+    options = isGiven(args[0]) ? args[0] : {};
     callback = args[1];
   }
   assert(typeof callback === 'function', 'expected callback to be a function');
@@ -242,7 +244,7 @@ export function checkWorkArgs(
 // ignoreGroups here. Its check of `priority` (406) is left out: the option
 // is gone (ADR 0011).
 export function checkFetchArgs(name: unknown, options: object): void {
-  assert(name, 'missing queue name');
+  assert(isGiven(name), 'missing queue name');
   const read = (key: string) => readKey(options, key);
   assert(
     !('batchSize' in options) ||
@@ -329,7 +331,7 @@ function validateGroupConcurrencyValue(value: unknown, name: string): void {
     `${name}.default must be an integer >= 1`,
   );
   const tiers = readKey(value, 'tiers');
-  if (tiers) {
+  if (isGiven(tiers)) {
     assert(typeof tiers === 'object', `${name}.tiers must be an object`);
     for (const [tier, limit] of Object.entries(tiers)) {
       assert(
@@ -349,11 +351,11 @@ function validateLocalGroupConcurrencyLimit(
   localGroupConcurrency: unknown,
   localConcurrency: unknown,
 ): void {
-  const effective = localConcurrency ?? 1;
+  const effective: unknown = localConcurrency ?? 1;
   if (typeof localGroupConcurrency === 'number') {
     assert(
       localGroupConcurrency <= Number(effective),
-      `localGroupConcurrency (${localGroupConcurrency}) cannot exceed localConcurrency (${effective})`,
+      `localGroupConcurrency (${localGroupConcurrency}) cannot exceed localConcurrency (${String(effective)})`,
     );
   } else if (
     typeof localGroupConcurrency === 'object' &&
@@ -362,14 +364,14 @@ function validateLocalGroupConcurrencyLimit(
     const fallback = readKey(localGroupConcurrency, 'default');
     assert(
       Number(fallback) <= Number(effective),
-      `localGroupConcurrency.default (${fallback}) cannot exceed localConcurrency (${effective})`,
+      `localGroupConcurrency.default (${String(fallback)}) cannot exceed localConcurrency (${String(effective)})`,
     );
     const tiers = readKey(localGroupConcurrency, 'tiers');
     if (typeof tiers === 'object' && tiers !== null) {
       for (const [tier, limit] of Object.entries(tiers)) {
         assert(
           Number(limit) <= Number(effective),
-          `localGroupConcurrency.tiers["${tier}"] (${limit}) cannot exceed localConcurrency (${effective})`,
+          `localGroupConcurrency.tiers["${tier}"] (${String(limit)}) cannot exceed localConcurrency (${String(effective)})`,
         );
       }
     }
@@ -401,7 +403,7 @@ function validateTransactionalConfig(config: object): void {
         Number(timeout) <= MAX_TRANSACTION_TIMEOUT_SECONDS),
     `transactionTimeoutSeconds must be an integer from 0 to ${MAX_TRANSACTION_TIMEOUT_SECONDS}`,
   );
-  if (!readKey(config, 'transactional')) {
+  if (!isGiven(readKey(config, 'transactional'))) {
     assert(
       !('transactionTimeoutSeconds' in config),
       'transactionTimeoutSeconds requires transactional',
@@ -409,7 +411,7 @@ function validateTransactionalConfig(config: object): void {
     return;
   }
   assert(
-    !readKey(config, 'perJobResults'),
+    !isGiven(readKey(config, 'perJobResults')),
     'transactional cannot be combined with perJobResults',
   );
 }
@@ -428,8 +430,8 @@ export function mapAttemptArg(
   id: string | string[] | JobAttempt | JobAttempt[],
   funcName: string,
 ): { ids: string[]; attempts?: number[] } {
-  assert(id, `${funcName}() requires an id`);
-  const items = Array.isArray(id) ? id : [id];
+  assert(isGiven(id), `${funcName}() requires an id`);
+  const items: unknown[] = Array.isArray(id) ? id : [id];
   assert(items.length, `${funcName}() requires an id`);
   if (items.every((item) => typeof item === 'string')) {
     return { ids: items };
@@ -438,9 +440,11 @@ export function mapAttemptArg(
     (item): item is JobAttempt =>
       typeof item === 'object' &&
       item !== null &&
+      'id' in item &&
       typeof item.id === 'string' &&
+      'retryCount' in item &&
       Number.isInteger(item.retryCount) &&
-      item.retryCount >= 0,
+      Number(item.retryCount) >= 0,
   );
   assert(
     jobs.length === items.length,
@@ -454,7 +458,7 @@ export function mapAttemptArg(
 
 // attorney.js:610-615
 export function assertKey(key: unknown): void {
-  if (!key) {
+  if (!isGiven(key)) {
     return;
   }
   assert(typeof key === 'string', 'Key must be a string');
@@ -495,7 +499,7 @@ export function assertListAfter(
 }
 
 export function assertQueueName(name: unknown): asserts name is string {
-  assert(name, 'Name is required');
+  assert(isGiven(name), 'Name is required');
   assert(typeof name === 'string', 'Name must be a string');
   assertObjectName(name, 'Name');
 }
@@ -513,7 +517,7 @@ export function validateQueueArgs(config: object): void {
     !('notify' in config) || typeof config.notify === 'boolean',
     'notify must be a boolean',
   );
-  if (deadLetter) {
+  if (isGiven(deadLetter)) {
     assertObjectName(deadLetter, 'deadLetter');
   }
   validateRetryConfig(config);
@@ -551,8 +555,8 @@ export function checkSendArgs(args: readonly unknown[]): {
     data = readKey(first, 'data');
     options = readKey(first, 'options');
   }
-  const supplied = options || {};
-  assert(name, 'boss requires all jobs to have a queue name');
+  const supplied = isGiven(options) ? options : {};
+  assert(isGiven(name), 'boss requires all jobs to have a queue name');
   assert(typeof supplied === 'object', 'options should be an object');
   const copy: SendOptions = { ...supplied };
   assert(
@@ -634,7 +638,7 @@ function validateExpirationConfig(config: object): void {
     'configuration assert: expireInSeconds must be at least every second',
   );
   assert(
-    !expireInSeconds ||
+    !isGiven(expireInSeconds) ||
       Number(expireInSeconds) / 86400 <= MAX_JOB_EXPIRATION_DAYS,
     `configuration assert: expiration cannot exceed ${MAX_JOB_EXPIRATION_DAYS} days`,
   );

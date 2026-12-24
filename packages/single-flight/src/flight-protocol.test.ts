@@ -72,7 +72,8 @@ async function peerOf(directory: string) {
     send: (line: string) => socket.write(`${line}\n`),
     /** Resolves in the step that reads what makes `done` hold, so the caller acts before any timer of this process runs. */
     until(done: () => boolean) {
-      const { promise, resolve } = Promise.withResolvers<void>();
+      const { promise, resolve }: PromiseWithResolvers<void> =
+        Promise.withResolvers();
       const read = () => {
         if (!done()) return;
         readers.delete(read);
@@ -138,14 +139,14 @@ async function answerOf(
     t.signal,
   );
   const answer = find();
-  assert.ok(answer);
+  if (answer === undefined) throw new Error(`No answer to ${id}`);
   return answer;
 }
 
 /** The token of a `lead` answer. */
 function tokenIn(lead: string) {
   const token = /"token":"(\d+)"/.exec(lead)?.[1];
-  assert.ok(token, `No token in ${lead}`);
+  if (token === undefined) throw new Error(`No token in ${lead}`);
   return BigInt(token);
 }
 
@@ -244,12 +245,13 @@ describe('The wire of a single flight', () => {
         // Act
         const whileHeld = await settle(flights.run('sync', work, { signal }));
         const runsWhileHeld = runs;
+        const reason: unknown = signal.reason;
         claim.exec('ROLLBACK');
         claim.close();
         const afterRelease = await settle(flights.run('sync', work));
 
         // Assert
-        assert.deepEqual(whileHeld, { error: signal.reason });
+        assert.deepEqual(whileHeld, { error: reason });
         assert.equal(runsWhileHeld, 0, 'The work ran beside the held term');
         assert.deepEqual(afterRelease, {
           value: { value: 'ran', joined: false },
@@ -287,13 +289,11 @@ describe('The wire of a single flight', () => {
         })();
 
         // Assert: SQLITE_BUSY (5, in the low byte) is how a published candidate learns that it lost.
-        assert.ok(
-          Error.isError(campaign) &&
-            'errcode' in campaign &&
-            typeof campaign.errcode === 'number' &&
-            (campaign.errcode & 0xff) === 5,
-          `A published candidate did not lose to the coordinator: ${String(campaign)}`,
-        );
+        const lost = `A published candidate did not lose to the coordinator: ${String(campaign)}`;
+        assert.ok(Error.isError(campaign), lost);
+        assert.ok('errcode' in campaign, lost);
+        assert.equal(typeof campaign.errcode, 'number', lost);
+        assert.equal(Number(campaign.errcode) & 0xff, 5, lost);
       } finally {
         if (candidate.isTransaction) candidate.exec('ROLLBACK');
         candidate.close();
@@ -497,7 +497,7 @@ describe('The wire of a single flight', () => {
           const id = /^\{"op":"lead","id":"(?<id>[ab])","token":"\d+"\}$/.exec(
             line,
           )?.groups?.['id'];
-          assert.ok(id !== undefined, `Not a lead: ${line}`);
+          if (id === undefined) throw new Error(`Not a lead: ${line}`);
           return id;
         });
       assert.ok(
@@ -564,13 +564,13 @@ describe('The wire of a single flight', () => {
       await linesOf(t, peer, 1);
       peer.send('{"op":"run","id":"a","key":"sync"}');
       await linesOf(t, peer, 2);
-      const joined = Promise.withResolvers<void>();
+      const joined = new Latch();
       const joiner = settle(
         coordinator.run('sync', async () => 'never', {
-          onJoin: joined.resolve,
+          onJoin: () => joined.open(),
         }),
       );
-      await joined.promise;
+      await joined.wait();
 
       // Act: JSON lines that are not requests (no record, no id, no op, neither, an op it does not know), then a run, then the landing.
       peer.send('null');
@@ -651,7 +651,7 @@ describe('The wire of a single flight while a process holds a key', () => {
       );
       await answerOf(t, back, 'a', /"op":"ack"/);
       key.unlock();
-      await answerOf(t, fresh, 'p', /"op":"(landed|lead)"/);
+      await answerOf(t, fresh, 'p', /"op":"(?:landed|lead)"/);
 
       // Assert
       assert.deepEqual(waited, [], 'The run did not wait for the held key');
@@ -892,7 +892,7 @@ describe('The wire of a single flight while a process holds a key', () => {
       first[Symbol.dispose]();
       await answerOf(t, joiner, 'k', /"op":"interrupted"/);
       second.send('{"op":"land","id":"a","outcome":{"value":"kept"}}');
-      await answerOf(t, joiner, 'j', /"op":"(landed|interrupted)"/);
+      await answerOf(t, joiner, 'j', /"op":"(?:landed|interrupted)"/);
       // The answer to the landing comes on another connection, in no order with the joiner's.
       await answerOf(t, second, 'a', /./);
 
@@ -958,7 +958,7 @@ describe('The wire of a single flight while a process holds a key', () => {
         leader.send(`{"op":"land","id":"${id}","outcome":{"value":"second"}}`);
         await answerOf(t, leader, id, /"op":"ack"/);
         retaken.unlock();
-        await answerOf(t, joiner, joinerId, /"op":"(landed|lead)"/);
+        await answerOf(t, joiner, joinerId, /"op":"(?:landed|lead)"/);
         rounds.push({
           key,
           waited,

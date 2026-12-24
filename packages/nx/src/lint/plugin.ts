@@ -333,9 +333,8 @@ function eslintEntries({
   // Nx loads `@nx/eslint/plugin` from the same paths
   // (`in-process-loader.js:42,51`), so both run the same `createNodes`.
   const require = createRequire(self);
-  const loaded: { createNodes: CreateNodes } = require(
-    require.resolve(eslintPlugin, { paths }),
-  );
+  const load: (path: string) => { createNodes: CreateNodes } = require;
+  const loaded = load(require.resolve(eslintPlugin, { paths }));
   return { entries: eslintEntries, eslintNodes: loaded.createNodes };
 }
 

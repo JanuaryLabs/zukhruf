@@ -39,8 +39,8 @@ describe(`Cross-thread mutex with ${store.name}`, { todo: store.todo }, () => {
     await using fixture = await store.fixture(process.env);
     await using host = await store.open(fixture.location);
     const mutex = new Mutex(host.store);
-    const finishMain = Promise.withResolvers<void>();
-    const held = mutex.acquire('product:42', () => finishMain.promise);
+    const finishMain = new Latch();
+    const held = mutex.acquire('product:42', () => finishMain.wait());
     const events: string[] = [];
     const thread = startThread(
       sharing,
@@ -70,7 +70,7 @@ describe(`Cross-thread mutex with ${store.name}`, { todo: store.todo }, () => {
         { signal: t.signal },
       );
       const enteredWhileHeld = events.includes('entered');
-      finishMain.resolve();
+      finishMain.open();
       await held;
 
       // Assert
@@ -88,7 +88,7 @@ describe(`Cross-thread mutex with ${store.name}`, { todo: store.todo }, () => {
         { signal: t.signal },
       );
     } finally {
-      finishMain.resolve();
+      finishMain.open();
       await thread.terminate();
     }
   });
@@ -98,8 +98,8 @@ describe(`Cross-thread mutex with ${store.name}`, { todo: store.todo }, () => {
     await using fixture = await store.fixture(process.env);
     await using host = await store.open(fixture.location);
     const mutex = new Mutex(host.store);
-    const release = Promise.withResolvers<void>();
-    const held = mutex.acquire('product:42', () => release.promise);
+    const release = new Latch();
+    const held = mutex.acquire('product:42', () => release.wait());
     const thread = startThread(
       sharing,
       host,
@@ -131,9 +131,9 @@ describe(`Cross-thread mutex with ${store.name}`, { todo: store.todo }, () => {
         ),
       );
       await once(idle, 'exit', { signal: t.signal });
-      release.resolve();
+      release.open();
       await held;
-      const [code] = await exited;
+      const code: unknown = (await exited)[0];
 
       // Assert: waiting kept the thread alive until the grant arrived.
       assert.deepEqual(
@@ -142,7 +142,7 @@ describe(`Cross-thread mutex with ${store.name}`, { todo: store.todo }, () => {
         'The waiting thread must stay alive, get the key, and then exit normally',
       );
     } finally {
-      release.resolve();
+      release.open();
       await thread.terminate();
     }
   });
@@ -203,8 +203,8 @@ describe(`Cross-thread mutex with ${store.name}`, { todo: store.todo }, () => {
     await using fixture = await store.fixture(process.env);
     await using host = await store.open(fixture.location);
     const mutex = new Mutex(host.store);
-    const finishMain = Promise.withResolvers<void>();
-    const held = mutex.acquire('product:42', () => finishMain.promise);
+    const finishMain = new Latch();
+    const held = mutex.acquire('product:42', () => finishMain.wait());
     const thread = startThread(
       sharing,
       host,
@@ -229,7 +229,11 @@ describe(`Cross-thread mutex with ${store.name}`, { todo: store.todo }, () => {
     try {
       await waitFor(
         () =>
-          assert.ok(request !== undefined, 'The thread must ask for the key'),
+          assert.notEqual(
+            request,
+            undefined,
+            'The thread must ask for the key',
+          ),
         { signal: t.signal },
       );
 
@@ -244,7 +248,7 @@ describe(`Cross-thread mutex with ${store.name}`, { todo: store.todo }, () => {
         { signal: t.signal },
       );
       const enteredBeforeRelease = events.includes('entered');
-      finishMain.resolve();
+      finishMain.open();
       await held;
 
       // Assert
@@ -262,7 +266,7 @@ describe(`Cross-thread mutex with ${store.name}`, { todo: store.todo }, () => {
         { signal: t.signal },
       );
     } finally {
-      finishMain.resolve();
+      finishMain.open();
       await thread.terminate();
     }
   });
@@ -277,14 +281,14 @@ describe(
       await using fixture = await store.fixture(process.env);
       await using host = await store.open(fixture.location);
       const mutex = new Mutex(host.store);
-      const entered = Promise.withResolvers<void>();
-      const release = Promise.withResolvers<void>();
+      const entered = new Latch();
+      const release = new Latch();
       const holding = mutex.acquire('report:daily', async () => {
-        entered.resolve();
-        await release.promise;
+        entered.open();
+        await release.wait();
       });
       try {
-        await entered.promise;
+        await entered.wait();
 
         // Act
         const looker = startThread(
@@ -302,7 +306,7 @@ describe(
         // Assert
         assert.equal(held, true);
       } finally {
-        release.resolve();
+        release.open();
         await holding;
       }
     });
@@ -338,11 +342,13 @@ describe(
         atOnce: unknown;
         afterLimit: unknown;
         cancelled: unknown;
-      }>((resolve) =>
-        thread.on('message', (message) => {
-          if (message?.type === 'results') resolve(message);
-        }),
-      );
+      }>((resolve) => {
+        thread.on('message', (message: unknown) => {
+          if (!isRecord(message) || message.type !== 'results') return;
+          const { atOnce, afterLimit, cancelled } = message;
+          resolve({ atOnce, afterLimit, cancelled });
+        });
+      });
 
       try {
         // Act

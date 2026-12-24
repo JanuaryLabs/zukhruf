@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 
+import type { EngineApi } from '@zukhruf/docker';
 import { test } from '@zukhruf/parameterized-test';
 
 import { ComposeStack, ComposeStackStartError } from './index.ts';
@@ -137,7 +138,8 @@ test('an abort between the join and the first service takes the container off th
       { signal: AbortSignal.any([abort.signal, t.signal]) },
     );
     await events.find(
-      ({ Actor }) => Actor?.Attributes?.['container'] === database.id,
+      ({ Actor }: EngineApi.EventMessage) =>
+        Actor?.Attributes?.['container'] === database.id,
     );
     const reason = new Error('the test aborts the start');
 

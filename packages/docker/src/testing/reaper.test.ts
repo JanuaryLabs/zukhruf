@@ -18,16 +18,16 @@ const SHARED = 'hello-world:latest';
 function madeOn(line: string) {
   const [run, container, network, volume, image, tag, ...rest] =
     line.split(' ');
-  assert.ok(
-    run !== undefined &&
-      container !== undefined &&
-      network !== undefined &&
-      volume !== undefined &&
-      image !== undefined &&
-      tag !== undefined &&
-      rest.length === 0,
-    `the test process printed: ${line}`,
-  );
+  if (
+    run === undefined ||
+    container === undefined ||
+    network === undefined ||
+    volume === undefined ||
+    image === undefined ||
+    tag === undefined ||
+    rest.length > 0
+  )
+    throw new Error(`the test process printed: ${line}`);
   return { run, container, network, volume, image, tag };
 }
 
@@ -243,7 +243,8 @@ test('the reaper of a killed test process removes each creator lease, of any run
       filters: { id: [id] },
       signal: t.signal,
     });
-    assert.ok(listed?.Created, 'the engine lists the lease');
+    if (listed?.Created === undefined)
+      throw new Error('the engine does not list the lease');
     return listed.Created;
   };
   const abandonedAt = await createdAt(abandoned);
@@ -347,7 +348,7 @@ test('a test process whose reaper is removed under its hold holds a new reaper o
     (event) => event.Action === 'start' && event.Actor?.ID !== first.id,
   );
   const second = started?.Actor?.ID;
-  assert.ok(second, 'a new reaper of the run started');
+  if (second === undefined) throw new Error('no new reaper of the run started');
   const held = await next(
     (event) =>
       event.Actor?.ID === second &&

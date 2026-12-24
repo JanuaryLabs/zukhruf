@@ -282,7 +282,9 @@ async function greetUnlessAborted(
   signal: AbortSignal,
 ): Promise<Greeting> {
   using greeting = new DisposableStack();
-  greeting.defer(() => socket.destroy());
+  greeting.defer(() => {
+    socket.destroy();
+  });
   const greeted = await untilAborted(greet(socket), signal);
   greeting.move();
   return greeted;

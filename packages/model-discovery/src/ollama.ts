@@ -140,16 +140,25 @@ export class Ollama implements Discoverer {
 /** The name `ollama list` shows: the default registry and the `library` namespace are left out. */
 function ollamaName(manifestPath: string): string {
   const [, registry, namespace, model, tag] = manifestPath.split(sep);
+  if (
+    registry === undefined ||
+    namespace === undefined ||
+    model === undefined ||
+    tag === undefined
+  )
+    throw new Error(
+      `ollama: ${manifestPath} is not manifests/<registry>/<namespace>/<model>/<tag>`,
+    );
   return `${repository(registry, namespace, model)}:${tag}`;
 }
 
 function repository(
-  registry: string | undefined,
-  namespace: string | undefined,
-  model: string | undefined,
+  registry: string,
+  namespace: string,
+  model: string,
 ): string {
   if (registry !== 'registry.ollama.ai')
     return `${registry}/${namespace}/${model}`;
-  if (namespace === 'library') return `${model}`;
+  if (namespace === 'library') return model;
   return `${namespace}/${model}`;
 }

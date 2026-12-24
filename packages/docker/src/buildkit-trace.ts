@@ -117,8 +117,10 @@ function* fields(
     const begin = at;
     let value = 0n;
     for (let shift = 0n; shift < 70n; shift += 7n) {
-      if (at >= end) throw fail('ends inside a varint', begin);
-      const byte = bytes[at++]!;
+      const byte = bytes[at];
+      if (at >= end || byte === undefined)
+        throw fail('ends inside a varint', begin);
+      at++;
       value |= BigInt(byte & 0x7f) << shift;
       if ((byte & 0x80) === 0) return BigInt.asUintN(64, value);
     }

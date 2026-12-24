@@ -1,4 +1,5 @@
 import type { AnswerRow, Text } from '../answer-key.ts';
+import { lookUp } from '../present.ts';
 import type { FoldRule } from './rule.ts';
 
 // The labelled reports of one set, with their texts.
@@ -75,7 +76,7 @@ class TopicSplit implements Split {
   }
 
   fold(row: AnswerRow): number {
-    return this.#ranks.get(this.#topics.get(row.id)!)! % this.#count;
+    return lookUp(this.#ranks, lookUp(this.#topics, row.id)) % this.#count;
   }
 }
 
@@ -96,19 +97,19 @@ class TimeSplit implements Split {
     }
     const size = Map.groupBy(rows, (row) => row.event);
     let before = 0;
-    for (const event of [...first.keys()].toSorted(
-      (a, b) =>
-        first.get(a)!.localeCompare(first.get(b)!) || a.localeCompare(b),
+    for (const [event] of [...first].toSorted(
+      ([a, firstOfA], [b, firstOfB]) =>
+        firstOfA.localeCompare(firstOfB) || a.localeCompare(b),
     )) {
       this.#folds.set(
         event,
         Math.min(count - 1, Math.floor(before / (rows.length / count))),
       );
-      before += size.get(event)!.length;
+      before += lookUp(size, event).length;
     }
   }
 
   fold(row: AnswerRow): number {
-    return this.#folds.get(row.event)!;
+    return lookUp(this.#folds, row.event);
   }
 }

@@ -81,6 +81,8 @@ trim_trailing_whitespace = false
 export const tsconfigBase = {
   compilerOptions: {
     allowImportingTsExtensions: true,
+    allowUnreachableCode: false,
+    allowUnusedLabels: false,
     composite: true,
     declaration: true,
     declarationMap: true,
@@ -97,6 +99,7 @@ export const tsconfigBase = {
     noImplicitOverride: true,
     noImplicitReturns: true,
     noUncheckedIndexedAccess: true,
+    noUncheckedSideEffectImports: true,
     noUnusedLocals: true,
     noUnusedParameters: true,
     skipLibCheck: true,

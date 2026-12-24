@@ -97,7 +97,9 @@ export class SocketStore
           this.emit('role', 'leader');
           this.#servers.use(starting.move());
         },
-        connected: () => this.emit('role', 'follower'),
+        connected: () => {
+          this.emit('role', 'follower');
+        },
       }),
     );
     this.#client = new RemoteLockClient(

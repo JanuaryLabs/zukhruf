@@ -25,7 +25,7 @@ export function projectRootFiles(
   );
   const isInWorkspaces = buildPackageJsonWorkspacesMatcher(
     buildPackageJsonPatterns(workspaceRoot, (file: string) =>
-      readJsonFile(join(workspaceRoot, file)),
+      readJsonFile<object>(join(workspaceRoot, file)),
     ),
   );
   return configFiles.filter((file) =>

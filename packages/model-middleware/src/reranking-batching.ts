@@ -79,7 +79,9 @@ const send: SendBatch<
     return offset;
   });
   return ({ documents, topN }, index) => {
-    const offset = offsets[index]!;
+    const offset = offsets[index];
+    if (offset === undefined)
+      throw new RangeError(`The merged call has no caller ${index}.`);
     const own = ranking
       .filter(
         (entry) =>

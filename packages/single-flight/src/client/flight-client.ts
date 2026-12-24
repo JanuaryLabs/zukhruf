@@ -38,7 +38,7 @@ export type Answer =
 export interface FlightClientOptions {
   locks: KeyLocks;
   /** Whether no coordinator of a newer term than the one that minted `token` has been elected. */
-  isCurrentTerm(token: FencingToken): Promise<boolean>;
+  isCurrentTerm: (token: FencingToken) => Promise<boolean>;
 }
 
 export interface RunRequest {
@@ -137,7 +137,9 @@ export class FlightClient {
    */
   async close() {
     while (this.#held.values().some(({ landing }) => landing)) {
-      await new Promise<void>((resolve) => this.#released.add(resolve));
+      await new Promise<void>((resolve) => {
+        this.#released.add(resolve);
+      });
     }
     const closing = this.#link.close();
     for (const id of [...this.#runs.keys()]) {
@@ -268,7 +270,8 @@ export class FlightClient {
           response.id,
           run,
           request.key,
-          FencingToken.parse(response.token)!,
+          // isFlightResponse admits only a token of decimal digits.
+          new FencingToken(BigInt(response.token)),
           stop.signal,
         );
         return;

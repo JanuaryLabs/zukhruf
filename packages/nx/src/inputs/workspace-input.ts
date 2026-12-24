@@ -1,9 +1,13 @@
-import { readFileSync, realpathSync } from 'node:fs';
+import { realpathSync } from 'node:fs';
 import { createRequire, findPackageJSON } from 'node:module';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { type TargetConfiguration, normalizePath } from '@nx/devkit';
+import {
+  type TargetConfiguration,
+  normalizePath,
+  readJsonFile,
+} from '@nx/devkit';
 
 /**
  * Where a file stands for the inputs of a target. Nx hashes a file of the
@@ -104,7 +108,7 @@ interface Manifest {
 }
 
 function readManifest(path: string): Manifest {
-  return JSON.parse(readFileSync(path, 'utf8'));
+  return readJsonFile<Manifest>(path);
 }
 
 // The names that a package's code loads: its own dependencies, and the peers

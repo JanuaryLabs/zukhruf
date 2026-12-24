@@ -17,7 +17,7 @@ import {
 } from 'ai';
 import { MockLanguageModelV4, MockSpeechModelV4 } from 'ai/test';
 
-import { untilAborted } from '@zukhruf/async';
+import { Latch, untilAborted } from '@zukhruf/async';
 import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { test } from '@zukhruf/parameterized-test';
 import { open } from '@zukhruf/sqlite-open';
@@ -232,14 +232,14 @@ const KINDS: readonly Kind[] = [
 void test.each(KINDS, ({ name, coalesced, firstAnswer }) =>
   test(`${name}: two equal calls at the same time make one model call, and both get its answer, also with other headers`, async () => {
     // Arrange
-    const gate = Promise.withResolvers<void>();
-    const { act, calls } = coalesced(gate.promise);
+    const gate = new Latch();
+    const { act, calls } = coalesced(gate.wait());
     const first = act('a cat');
     const second = act('a cat', { headers: { 'x-caller': 'second' } });
     await turn();
 
     // Act
-    gate.resolve();
+    gate.open();
     const [leader, joiner] = await Promise.all([first, second]);
 
     // Assert
@@ -254,14 +254,14 @@ void test.each(KINDS, ({ name, coalesced, firstAnswer }) =>
 void test.each(KINDS, ({ name, coalesced }) =>
   test(`${name}: calls with other params at the same time each make their own model call`, async () => {
     // Arrange
-    const gate = Promise.withResolvers<void>();
-    const { act, calls } = coalesced(gate.promise);
+    const gate = new Latch();
+    const { act, calls } = coalesced(gate.wait());
     const first = act('a cat');
     const second = act('a dog');
     await turn();
 
     // Act
-    gate.resolve();
+    gate.open();
     const [cat, dog] = await Promise.all([first, second]);
 
     // Assert
@@ -288,7 +288,7 @@ void test.each(KINDS, ({ name, coalesced }) =>
 void test.each(KINDS, ({ name, coalesced }) =>
   test(`${name}: a joiner rejects with the first caller's own error`, async () => {
     // Arrange
-    const gate = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<undefined>();
     const { act } = coalesced(gate.promise);
     const failure = new Error('the model is down');
     const first = act('a cat');
@@ -313,8 +313,8 @@ void test.each(KINDS, ({ name, coalesced }) =>
 void test.each(KINDS, ({ name, coalesced, firstAnswer }) =>
   test(`${name}: the first caller that aborts rejects with its reason at once, and the joiner still gets the answer`, async () => {
     // Arrange
-    const gate = Promise.withResolvers<void>();
-    const { act, calls } = coalesced(gate.promise);
+    const gate = new Latch();
+    const { act, calls } = coalesced(gate.wait());
     const controller = new AbortController();
     const first = act('a cat', { abortSignal: controller.signal });
     const second = act('a cat');
@@ -324,7 +324,7 @@ void test.each(KINDS, ({ name, coalesced, firstAnswer }) =>
     // Act
     controller.abort(reason);
     const left = await Promise.allSettled([first]);
-    gate.resolve();
+    gate.open();
     const joiner = await second;
 
     // Assert
@@ -337,14 +337,14 @@ void test.each(KINDS, ({ name, coalesced, firstAnswer }) =>
 void test.each(KINDS, ({ name, coalesced, leaderUsage, joinerUsage }) =>
   test(`${name}: only the first caller reads the usage of the shared call`, async () => {
     // Arrange
-    const gate = Promise.withResolvers<void>();
-    const { act } = coalesced(gate.promise);
+    const gate = new Latch();
+    const { act } = coalesced(gate.wait());
     const first = act('a cat');
     const second = act('a cat');
     await turn();
 
     // Act
-    gate.resolve();
+    gate.open();
     const [leader, joiner] = await Promise.all([first, second]);
 
     // Assert
@@ -355,7 +355,7 @@ void test.each(KINDS, ({ name, coalesced, leaderUsage, joinerUsage }) =>
 test('language: calls of two models through one middleware never share a model call', async () => {
   // Arrange
   const middleware = coalescingMiddleware();
-  const gate = Promise.withResolvers<void>();
+  const gate = new Latch();
   const calls: string[] = [];
   const model = (modelId: string) =>
     wrapLanguageModel({
@@ -363,7 +363,7 @@ test('language: calls of two models through one middleware never share a model c
         modelId,
         doGenerate: async () => {
           calls.push(modelId);
-          await gate.promise;
+          await gate.wait();
           return {
             content: [{ type: 'text', text: modelId }],
             finishReason: { unified: 'stop', raw: undefined },
@@ -380,7 +380,7 @@ test('language: calls of two models through one middleware never share a model c
   await turn();
 
   // Act
-  gate.resolve();
+  gate.open();
   await Promise.all([first, second]);
 
   // Assert
@@ -411,14 +411,14 @@ function streamer(gate: Promise<void>) {
 
 test('language: two equal streams at the same time make one model call, and each caller reads the whole text', async () => {
   // Arrange
-  const gate = Promise.withResolvers<void>();
-  const { model, calls } = streamer(gate.promise);
+  const gate = new Latch();
+  const { model, calls } = streamer(gate.wait());
   const first = readStream(streamText({ model, prompt: 'a cat' }).stream);
   const second = readStream(streamText({ model, prompt: 'a cat' }).stream);
   await turn();
 
   // Act
-  gate.resolve();
+  gate.open();
   const texts = await Promise.all([first, second]);
 
   // Assert
@@ -428,8 +428,8 @@ test('language: two equal streams at the same time make one model call, and each
 
 test('language: a joiner that starts to read after the first caller read the whole stream reads it from its first part', async () => {
   // Arrange
-  const gate = Promise.withResolvers<void>();
-  const { model, calls } = streamer(gate.promise);
+  const gate = new Latch();
+  const { model, calls } = streamer(gate.wait());
   const params = {
     prompt: [
       {
@@ -441,7 +441,7 @@ test('language: a joiner that starts to read after the first caller read the who
   const first = model.doStream(params);
   const second = model.doStream(params);
   await turn();
-  gate.resolve();
+  gate.open();
   const [leader, joiner] = await Promise.all([first, second]);
 
   // Act
@@ -474,14 +474,14 @@ test('language: a joiner that starts to read after the first caller read the who
 
 test('language: only the first caller of a shared stream reads its usage in the finish part', async () => {
   // Arrange
-  const gate = Promise.withResolvers<void>();
-  const { model } = streamer(gate.promise);
+  const gate = new Latch();
+  const { model } = streamer(gate.wait());
   const first = streamText({ model, prompt: 'a cat' });
   const second = streamText({ model, prompt: 'a cat' });
   await turn();
 
   // Act
-  gate.resolve();
+  gate.open();
   const [leader, joiner] = await Promise.all([first.usage, second.usage]);
 
   // Assert
@@ -490,8 +490,8 @@ test('language: only the first caller of a shared stream reads its usage in the 
 
 test('language: a stream caller that aborts mid-stream ends only its own stream, with its reason', async () => {
   // Arrange
-  const gate = Promise.withResolvers<void>();
-  const { model } = streamer(gate.promise);
+  const gate = new Latch();
+  const { model } = streamer(gate.wait());
   const params = {
     prompt: [
       {
@@ -504,7 +504,7 @@ test('language: a stream caller that aborts mid-stream ends only its own stream,
   const first = model.doStream({ ...params, abortSignal: controller.signal });
   const second = model.doStream(params);
   await turn();
-  gate.resolve();
+  gate.open();
   const [leader, joiner] = await Promise.all([first, second]);
   const reader = leader.stream.getReader();
   await reader.read();
@@ -522,12 +522,12 @@ test('language: a stream caller that aborts mid-stream ends only its own stream,
 
 test('language: the model stream is cancelled once every caller of a shared stream has cancelled its own', async () => {
   // Arrange
-  const gate = Promise.withResolvers<void>();
+  const gate = new Latch();
   let cancelled = false;
   const model = wrapLanguageModel({
     model: new MockLanguageModelV4({
       doStream: async () => {
-        await gate.promise;
+        await gate.wait();
         return {
           stream: new ReadableStream<LanguageModelV4StreamPart>({
             start(controller) {
@@ -553,7 +553,7 @@ test('language: the model stream is cancelled once every caller of a shared stre
   const first = model.doStream(params);
   const second = model.doStream(params);
   await turn();
-  gate.resolve();
+  gate.open();
   const [leader, joiner] = await Promise.all([first, second]);
   await turn();
 
@@ -569,13 +569,13 @@ test('language: the model stream is cancelled once every caller of a shared stre
 
 test('language: with the cache before the coalescing, two equal misses at the same time make one model call, and a later call is a hit', async () => {
   // Arrange
-  const gate = Promise.withResolvers<void>();
+  const gate = new Latch();
   let calls = 0;
   const model = wrapLanguageModel({
     model: new MockLanguageModelV4({
       doGenerate: async () => {
         calls += 1;
-        await gate.promise;
+        await gate.wait();
         return {
           content: [{ type: 'text', text: `call ${calls}` }],
           finishReason: { unified: 'stop', raw: undefined },
@@ -596,7 +596,7 @@ test('language: with the cache before the coalescing, two equal misses at the sa
   const first = generateText({ model, prompt: 'a cat' });
   const second = generateText({ model, prompt: 'a cat' });
   await turn();
-  gate.resolve();
+  gate.open();
   const misses = await Promise.all([first, second]);
 
   // Act
@@ -612,7 +612,7 @@ test('language: with the cache before the coalescing, two equal misses at the sa
 
 test('transcription: audio as base64 text and as its bytes is one input, so the calls share a model call', async () => {
   // Arrange
-  const gate = Promise.withResolvers<void>();
+  const gate = new Latch();
   let calls = 0;
   const model = wrapTranscriptionModel({
     model: {
@@ -621,7 +621,7 @@ test('transcription: audio as base64 text and as its bytes is one input, so the 
       modelId: 'transcription',
       doGenerate: async () => {
         calls += 1;
-        await gate.promise;
+        await gate.wait();
         return {
           text: 'a cat',
           segments: [],
@@ -643,7 +643,7 @@ test('transcription: audio as base64 text and as its bytes is one input, so the 
   await turn();
 
   // Act
-  gate.resolve();
+  gate.open();
   await Promise.all([first, second]);
 
   // Assert
@@ -683,7 +683,7 @@ void test.each(
   ({ name, first, second, calls: expected }) =>
     test(`image: ${name}`, async () => {
       // Arrange
-      const gate = Promise.withResolvers<void>();
+      const gate = new Latch();
       let calls = 0;
       const model = wrapImageModel({
         model: {
@@ -693,7 +693,7 @@ void test.each(
           maxImagesPerCall: 1,
           doGenerate: async () => {
             calls += 1;
-            await gate.promise;
+            await gate.wait();
             return {
               images: [new Uint8Array([1])],
               warnings: [],
@@ -735,7 +735,7 @@ void test.each(
       await turn();
 
       // Act
-      gate.resolve();
+      gate.open();
       await results;
 
       // Assert
@@ -765,8 +765,12 @@ test('language: a failed cancel of the model stream after every caller left is a
   });
   const warnings: Error[] = [];
   const rejections: unknown[] = [];
-  const onWarning = (warning: Error) => warnings.push(warning);
-  const onRejection = (reason: unknown) => rejections.push(reason);
+  const onWarning = (warning: Error) => {
+    warnings.push(warning);
+  };
+  const onRejection = (reason: unknown) => {
+    rejections.push(reason);
+  };
   process.on('warning', onWarning);
   process.on('unhandledRejection', onRejection);
   try {
@@ -784,8 +788,8 @@ test('language: a failed cancel of the model stream after every caller left is a
       {
         warnings: warnings.map((warning) => ({
           name: warning.name,
-          code: Reflect.get(warning, 'code'),
-          detail: Reflect.get(warning, 'detail'),
+          code: 'code' in warning ? warning.code : undefined,
+          detail: 'detail' in warning ? warning.detail : undefined,
           cause: warning.cause,
         })),
         rejections,

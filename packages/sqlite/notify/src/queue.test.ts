@@ -16,7 +16,12 @@ import { transaction } from '@zukhruf/sqlite-transaction';
 import { waitFor } from '@zukhruf/testing/async';
 
 import { Notifications } from './index.ts';
-import { hear, listenerAddresses, startProgram } from './testing/program.ts';
+import {
+  first,
+  hear,
+  listenerAddresses,
+  startProgram,
+} from './testing/program.ts';
 
 const numbered = (prefix: string, count: number) =>
   Array.from({ length: count }, (_, i) => `${prefix}${i}`);
@@ -42,7 +47,7 @@ function positionsIn(path: string): number[] {
 // test starts after that one ends after it too, so by then the sender knows
 // whether the listener is dead.
 async function connectAfterTheSender(address: string): Promise<string> {
-  await null;
+  await Promise.resolve();
   try {
     (await new PipeAddress(address).connect()).destroy();
     return 'connected';
@@ -117,8 +122,9 @@ describe('the queue holds a row until each listener read it', () => {
       return outcomes().at(-1);
     };
 
-    for (const payload of ['j0', 'j1', 'j2'])
-      assert.equal((await send(payload))?.event, 'committed');
+    assert.equal((await send('j0'))?.event, 'committed');
+    assert.equal((await send('j1'))?.event, 'committed');
+    assert.equal((await send('j2'))?.event, 'committed');
     await heard.count(3, { signal: t.signal });
     assert.deepEqual(await send('j3'), {
       event: 'failed',
@@ -252,8 +258,7 @@ describe('the trim wakes the listener at the lowest position, whatever its chann
     await using killed = await startProgram(path, { signal: t.signal });
     killed.do({ do: 'listen', channel: 'quiet' });
     await killed.printedOne((p) => p.event === 'listened');
-    const [address] = killed.addresses();
-    assert.ok(address);
+    const address = first(killed.addresses());
     using busyConnection = open(path, {
       journal: new WriteAheadLog({ synchronous: 'full' }),
     });
@@ -304,8 +309,7 @@ describe('the trim wakes the listener at the lowest position, whatever its chann
     await using killed = await startProgram(path, { signal: t.signal });
     killed.do({ do: 'listen', channel: 'quiet' });
     await killed.printedOne((p) => p.event === 'listened');
-    const [address] = killed.addresses();
-    assert.ok(address);
+    const address = first(killed.addresses());
     killed.process.signal('SIGKILL');
     await killed.process.ended;
     sender.notify('quiet', 'a');
@@ -345,8 +349,7 @@ describe('the trim wakes the listener at the lowest position, whatever its chann
     await using killed = await startProgram(path, { signal: t.signal });
     killed.do({ do: 'listen', channel: 'jobs' });
     await killed.printedOne((p) => p.event === 'listened');
-    const [address] = killed.addresses();
-    assert.ok(address);
+    const address = first(killed.addresses());
     killed.process.signal('SIGKILL');
     await killed.process.ended;
     const insertJob = (payload: string) =>
@@ -377,8 +380,7 @@ describe('the trim wakes the listener at the lowest position, whatever its chann
     await using killed = await startProgram(path, { signal: t.signal });
     killed.do({ do: 'listen', channel: 'jobs' });
     await killed.printedOne((p) => p.event === 'listened');
-    const [address] = killed.addresses();
-    assert.ok(address);
+    const address = first(killed.addresses());
     killed.process.signal('SIGKILL');
     await killed.process.ended;
     sender.notify('jobs', 'a');
@@ -397,8 +399,8 @@ describe('the trim wakes the listener at the lowest position, whatever its chann
       /roll back/,
     );
     // The check of the removal runs on the microtask after the notify.
-    await null;
-    await null;
+    await Promise.resolve();
+    await Promise.resolve();
     assert.equal(killed.addresses().length, 1);
     sender.notify('jobs', 'c');
 
@@ -421,8 +423,7 @@ describe('the trim wakes the listener at the lowest position, whatever its chann
     await using killed = await startProgram(path, { signal: t.signal });
     killed.do({ do: 'listen', channel: 'jobs' });
     await killed.printedOne((p) => p.event === 'listened');
-    const [address] = killed.addresses();
-    assert.ok(address);
+    const address = first(killed.addresses());
     killed.process.signal('SIGKILL');
     await killed.process.ended;
     sender.notify('jobs', 'a');
@@ -432,8 +433,8 @@ describe('the trim wakes the listener at the lowest position, whatever its chann
     try {
       sender.notify('jobs', 'b');
       // The check of the removal runs on the microtask after the notify.
-      await null;
-      await null;
+      await Promise.resolve();
+      await Promise.resolve();
     } finally {
       database.exec('ROLLBACK');
     }
@@ -453,8 +454,7 @@ describe('the trim wakes the listener at the lowest position, whatever its chann
     await using hung = await startProgram(path, { signal: t.signal });
     hung.do({ do: 'listen', channel: 'quiet' });
     await hung.printedOne((p) => p.event === 'listened');
-    const [address] = hung.addresses();
-    assert.ok(address);
+    const address = first(hung.addresses());
     hung.process.signal('SIGSTOP');
     using senderConnection = open(path, {
       journal: new WriteAheadLog({ synchronous: 'full' }),
@@ -468,11 +468,13 @@ describe('the trim wakes the listener at the lowest position, whatever its chann
     const payloads = numbered('q', 3);
     for (const payload of payloads) sender.notify('quiet', payload);
     // Its unread rows of 'quiet' stay through each trim that wakes it.
+    const connects: string[] = [];
     for (const payload of numbered('b', 3)) {
       sender.notify('busy', payload);
-      assert.equal(await connectAfterTheSender(address), 'connected');
+      connects.push(await connectAfterTheSender(address));
       clock.tick(1000);
     }
+    assert.deepEqual(connects, ['connected', 'connected', 'connected']);
     sender.notify('busy', 'b3');
     assert.equal(hung.addresses().length, 1);
     hung.process.signal('SIGCONT');
@@ -499,8 +501,7 @@ describe('a full listen queue', () => {
       await using hung = await startProgram(path, { signal: t.signal });
       hung.do({ do: 'listen', channel: 'jobs' });
       await hung.printedOne((p) => p.event === 'listened');
-      const [address] = hung.addresses();
-      assert.ok(address);
+      const address = first(hung.addresses());
       hung.process.signal('SIGSTOP');
       // The connects that fill the queue of the stopped program, as a flood of
       // new senders does: platform setup that no operation exposes.
@@ -595,8 +596,10 @@ describe("a listener's presence beside the database", () => {
       { signal: t.signal },
     );
 
-    assert.equal(presences.length, 1);
-    assert.equal(FileLock.check(`${path}.listeners/${presences[0]}`), 'locked');
+    assert.deepEqual(
+      presences.map((file) => FileLock.check(`${path}.listeners/${file}`)),
+      ['locked'],
+    );
     assert.deepEqual(listener.addresses(), []);
     holder.do({ do: 'release the write lock' });
     await listener.printedOne((p) => p.event === 'listened');
@@ -609,8 +612,7 @@ describe("a listener's presence beside the database", () => {
     await using killed = await startProgram(path, { signal: t.signal });
     killed.do({ do: 'listen', channel: 'jobs' });
     await killed.printedOne((p) => p.event === 'listened');
-    const [address] = killed.addresses();
-    assert.ok(address);
+    const address = first(killed.addresses());
     assert.equal((await presencesIn(path)).length, 1);
     killed.process.signal('SIGKILL');
     await killed.process.ended;
@@ -642,9 +644,8 @@ describe("a listener's presence beside the database", () => {
     replaced.do({ do: 'listen', channel: 'jobs' });
     await gone.printedOne((p) => p.event === 'listened');
     await replaced.printedOne((p) => p.event === 'listened');
-    const [goneAddress] = gone.addresses();
-    const [replacedAddress] = replaced.addresses();
-    assert.ok(goneAddress && replacedAddress);
+    const goneAddress = first(gone.addresses());
+    const replacedAddress = first(replaced.addresses());
     // What a cleaner of the temporary folder does: platform setup that no
     // operation exposes.
     await rm(goneAddress);
@@ -692,10 +693,8 @@ describe("a listener's presence beside the database", () => {
       );
       const heard = hear(listener);
       await listener.listen('jobs');
-      const [address] = listenerAddresses(path, process.pid);
-      assert.ok(address);
-      const [presence] = await presencesIn(path);
-      assert.ok(presence);
+      const address = first(listenerAddresses(path, process.pid));
+      const presence = first(await presencesIn(path));
       using senderConnection = open(path, {
         journal: new WriteAheadLog({ synchronous: 'full' }),
       });

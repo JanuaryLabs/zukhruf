@@ -2,20 +2,19 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-import {
-  type NxJsonConfiguration,
-  readJson,
-  readJsonFile,
-  updateJson,
-} from '@nx/devkit';
+import { type NxJsonConfiguration, readJsonFile, updateJson } from '@nx/devkit';
 
+import {
+  type GeneratedTsconfig,
+  readTsconfig,
+} from '../../testing/generated-json.ts';
 import { changes, initializedTree } from '../../testing/generator-tree.ts';
 import useErasableSyntaxOnly from './use-erasable-syntax-only.ts';
 
 test('a repo that ran init before the option gets the tsconfig.base.json that init writes now', async () => {
   const today = await initializedTree();
   const tree = await initializedTree();
-  updateJson(tree, 'tsconfig.base.json', (tsconfig) => {
+  updateJson(tree, 'tsconfig.base.json', (tsconfig: GeneratedTsconfig) => {
     delete tsconfig.compilerOptions.erasableSyntaxOnly;
     return tsconfig;
   });
@@ -23,8 +22,8 @@ test('a repo that ran init before the option gets the tsconfig.base.json that in
   useErasableSyntaxOnly(tree);
 
   assert.deepEqual(
-    readJson(tree, 'tsconfig.base.json'),
-    readJson(today, 'tsconfig.base.json'),
+    readTsconfig(tree, 'tsconfig.base.json'),
+    readTsconfig(today, 'tsconfig.base.json'),
   );
 });
 
@@ -72,7 +71,7 @@ test('a tsconfig.base.json with comments and trailing commas keeps them and gain
 
 test('a false that is there stays and is named in a next step', async () => {
   const tree = await initializedTree();
-  updateJson(tree, 'tsconfig.base.json', (tsconfig) => {
+  updateJson(tree, 'tsconfig.base.json', (tsconfig: GeneratedTsconfig) => {
     tsconfig.compilerOptions.erasableSyntaxOnly = false;
     return tsconfig;
   });
@@ -80,7 +79,7 @@ test('a false that is there stays and is named in a next step', async () => {
   const { nextSteps } = useErasableSyntaxOnly(tree);
 
   assert.equal(
-    readJson(tree, 'tsconfig.base.json').compilerOptions.erasableSyntaxOnly,
+    readTsconfig(tree, 'tsconfig.base.json').compilerOptions.erasableSyntaxOnly,
     false,
   );
   assert.equal(nextSteps.length, 1);
@@ -92,7 +91,7 @@ test('a false that is there stays and is named in a next step', async () => {
 
 test('a repo whose nx.json init did not write gets no change', async () => {
   const tree = await initializedTree();
-  updateJson(tree, 'tsconfig.base.json', (tsconfig) => {
+  updateJson(tree, 'tsconfig.base.json', (tsconfig: GeneratedTsconfig) => {
     delete tsconfig.compilerOptions.erasableSyntaxOnly;
     return tsconfig;
   });

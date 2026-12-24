@@ -61,12 +61,13 @@ export function requestBatching<Model, Request, Response>(
       // calls that start together with Promise.all all arrive before the
       // next macrotask. A probe on ai 7.0.154 with four calls in Promise.all
       // saw all four before the first setImmediate.
-      batchScheduleFn: (go) =>
+      batchScheduleFn: (go) => {
         setImmediate(() => {
           byKey.delete(key);
           if (byKey.size === 0) open.delete(model);
           go();
-        }),
+        });
+      },
     });
     byKey.set(key, created);
     return created;

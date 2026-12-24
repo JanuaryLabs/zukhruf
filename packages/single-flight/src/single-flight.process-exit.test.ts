@@ -3,7 +3,7 @@ import type { Socket } from 'node:net';
 import { createInterface } from 'node:readline';
 import { describe, test } from 'node:test';
 
-import { untilAborted } from '@zukhruf/async';
+import { Latch, untilAborted } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { Server } from '@zukhruf/net';
 import { NodeCommand } from '@zukhruf/process';
@@ -46,13 +46,13 @@ async function coordinatorLeading(directory: string, key: string) {
     codec: { encode: (value) => value, decode: (text) => text },
   });
   const coordinator = new SingleFlight(store);
-  const leading = Promise.withResolvers<void>();
+  const leading = new Latch();
   const landing = Promise.withResolvers<string>();
   const led = coordinator.run(key, async () => {
-    leading.resolve();
+    leading.open();
     return landing.promise;
   });
-  await leading.promise;
+  await leading.wait();
   return {
     land: async (value: string) => {
       landing.resolve(value);

@@ -45,8 +45,8 @@ type SharedStream = Omit<LanguageModelV4StreamResult, 'stream'> & {
  * stream makes a new call (docs/adr/0025).
  */
 export function coalescingMiddleware(): LanguageModelV4Middleware {
-  const generates = flightsByModel<object, LanguageModelV4GenerateResult>();
-  const streams = flightsByModel<object, SharedStream>();
+  const generates = flightsByModel<LanguageModelV4GenerateResult>();
+  const streams = flightsByModel<SharedStream>();
   return {
     specificationVersion: 'v4',
     async wrapGenerate({ params, model }) {
@@ -101,7 +101,7 @@ export function coalescingMiddleware(): LanguageModelV4Middleware {
  * joiner reports zero tokens when the result reports a usage.
  */
 export function imageCoalescingMiddleware(): ImageModelV4Middleware {
-  const flights = flightsByModel<object, ImageModelV4Result>();
+  const flights = flightsByModel<ImageModelV4Result>();
   return {
     specificationVersion: 'v4',
     async wrapGenerate({ params, model }) {
@@ -126,7 +126,7 @@ export function imageCoalescingMiddleware(): ImageModelV4Middleware {
  * provider's own JSON, which has no count to set to zero.
  */
 export function speechCoalescingMiddleware(): SpeechModelMiddleware {
-  const flights = flightsByModel<object, SpeechModelV4Result>();
+  const flights = flightsByModel<SpeechModelV4Result>();
   return {
     specificationVersion: 'v4',
     async wrapGenerate({ params, model }) {
@@ -148,7 +148,7 @@ export function speechCoalescingMiddleware(): SpeechModelMiddleware {
  * as for a speech model.
  */
 export function transcriptionCoalescingMiddleware(): TranscriptionModelMiddleware {
-  const flights = flightsByModel<object, TranscriptionModelV4Result>();
+  const flights = flightsByModel<TranscriptionModelV4Result>();
   return {
     specificationVersion: 'v4',
     async wrapGenerate({ params, model }) {
@@ -209,10 +209,8 @@ class Broadcast {
  * The flights of each model, so the calls to two models never share a call,
  * even when one middleware wraps both.
  */
-function flightsByModel<Model extends object, Result>(): (
-  model: Model,
-) => SingleFlight<Result> {
-  const flights = new WeakMap<Model, SingleFlight<Result>>();
+function flightsByModel<Result>(): (model: object) => SingleFlight<Result> {
+  const flights = new WeakMap<object, SingleFlight<Result>>();
   return (model) => {
     const existing = flights.get(model);
     if (existing !== undefined) return existing;

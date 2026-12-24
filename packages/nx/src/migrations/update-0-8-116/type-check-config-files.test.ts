@@ -5,6 +5,7 @@ import { type Tree, readJson, updateJson } from '@nx/devkit';
 
 import nodeAppGenerator from '../../generators/node-app/generator.ts';
 import prismaGenerator from '../../generators/prisma/generator.ts';
+import { readKeys, readTsconfig } from '../../testing/generated-json.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
 import typeCheckConfigFiles from './type-check-config-files.ts';
 
@@ -109,7 +110,7 @@ async function oldWorkspace(): Promise<Tree> {
 /** The text of each path, with the root references in a set: their order means nothing to tsc. */
 function snapshot(tree: Tree): Record<string, unknown> {
   return Object.fromEntries(
-    paths.map((path) => {
+    paths.map((path): [string, unknown] => {
       if (path !== 'tsconfig.json') return [path, tree.read(path, 'utf8')];
       const { references = [], ...rest } = readJson<Tsconfig>(tree, path);
       return [
@@ -246,8 +247,8 @@ test('a .husky/project.json of another name stays, and the root block goes becau
 
   const { nextSteps } = await typeCheckConfigFiles(tree);
 
-  assert.deepEqual(readJson(tree, '.husky/project.json'), project);
-  assert.deepEqual(readJson(tree, '.husky/tsconfig.json'), {
+  assert.deepEqual(readKeys(tree, '.husky/project.json'), project);
+  assert.deepEqual(readTsconfig(tree, '.husky/tsconfig.json'), {
     include: ['*.ts'],
   });
   assert.doesNotMatch(
@@ -288,7 +289,7 @@ test('a tsconfig.scripts.json written by hand stays, and the block of its projec
   const { nextSteps } = await typeCheckConfigFiles(tree);
 
   assert.deepEqual(
-    readJson(tree, 'packages/db/tsconfig.scripts.json'),
+    readTsconfig(tree, 'packages/db/tsconfig.scripts.json'),
     scripts,
   );
   assert.doesNotMatch(
@@ -305,6 +306,6 @@ test('a .husky/tsconfig.json with no project.json stays, and the hooks get the p
 
   await typeCheckConfigFiles(tree);
 
-  assert.deepEqual(readJson(tree, '.husky/tsconfig.json'), hooksTsconfig);
-  assert.equal(readJson(tree, '.husky/project.json').name, 'hooks');
+  assert.deepEqual(readTsconfig(tree, '.husky/tsconfig.json'), hooksTsconfig);
+  assert.equal(readKeys(tree, '.husky/project.json').name, 'hooks');
 });

@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { type Tree, readJson, writeJson } from '@nx/devkit';
+import { type Tree, writeJson } from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 
+import {
+  readKeys,
+  readManifest,
+  readNxJson,
+} from '../../testing/generated-json.ts';
 import { gitignore } from '../init/files.ts';
 import libraryGenerator from '../library/generator.ts';
 import { nxVersion } from '../versions.ts';
@@ -54,22 +59,25 @@ test('the preset turns the files of nx new into the root files of the standard',
     repository: 'https://github.com/acme/source',
   });
 
-  const packageJson = readJson(tree, 'package.json');
+  const packageJson = readManifest(tree, 'package.json');
   assert.equal(packageJson.name, '@acme/source');
   assert.equal(packageJson.packageManager, undefined);
   assert.equal(packageJson.dependencies, undefined);
   assert.equal(packageJson.devDependencies['@zukhruf/nx'], '0.8.29');
   assert.equal(packageJson.devDependencies['@nx/workspace'], undefined);
   assert.equal(packageJson.devDependencies['nx'], nxVersion);
-  for (const [name, version] of Object.entries(packageJson.devDependencies)) {
-    if (name.startsWith('@nx/')) assert.equal(version, nxVersion, name);
-  }
+  assert.deepEqual(
+    Object.entries(packageJson.devDependencies).filter(
+      ([name, version]) => name.startsWith('@nx/') && version !== nxVersion,
+    ),
+    [],
+  );
   assert.equal(tree.read('.gitignore', 'utf-8'), gitignore);
   assert.doesNotMatch(
     tree.read('.editorconfig', 'utf-8') ?? '',
     /max_line_length/,
   );
-  assert.deepEqual(readJson(tree, '.vscode/extensions.json').recommendations, [
+  assert.deepEqual(readKeys(tree, '.vscode/extensions.json').recommendations, [
     'nrwl.angular-console',
     'esbenp.prettier-vscode',
     'dbaeumer.vscode-eslint',
@@ -78,7 +86,7 @@ test('the preset turns the files of nx new into the root files of the standard',
     tree.read('README.md', 'utf-8'),
     '# acme\n\nThe commands are in [AGENTS.md](./AGENTS.md).\n',
   );
-  const nxJson = readJson(tree, 'nx.json');
+  const nxJson = readNxJson(tree);
   assert.deepEqual(nxJson.namedInputs.production.slice(-5), [
     { env: 'NODE_ENV' },
     '!{projectRoot}/README.md',
@@ -125,13 +133,16 @@ test('a public library generates right after the preset, with the repository the
     description: 'Signals of a session.',
   });
 
-  assert.deepEqual(readJson(tree, 'package.json').repository, {
+  assert.deepEqual(readManifest(tree, 'package.json').repository, {
     type: 'git',
     url: 'https://github.com/acme/source',
   });
-  assert.deepEqual(readJson(tree, 'packages/signals/package.json').repository, {
-    type: 'git',
-    url: 'https://github.com/acme/source',
-    directory: 'packages/signals',
-  });
+  assert.deepEqual(
+    readManifest(tree, 'packages/signals/package.json').repository,
+    {
+      type: 'git',
+      url: 'https://github.com/acme/source',
+      directory: 'packages/signals',
+    },
+  );
 });

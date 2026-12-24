@@ -170,7 +170,8 @@ function unavailable(path: string, errcode: 14 | 1544 = 14) {
   return (error: unknown) => {
     assert.ok(error instanceof UnavailableError, String(error));
     assert.equal(error.path, path);
-    assert.ok(Error.isError(error.cause) && 'errcode' in error.cause);
+    assert.ok(Error.isError(error.cause));
+    assert.ok('errcode' in error.cause);
     assert.equal(error.cause.errcode, errcode);
     return true;
   };
@@ -234,7 +235,8 @@ test('a file that is not a database is the error of SQLite, not an UnavailableEr
   ])
     assert.throws(attempt, (error: unknown) => {
       assert.ok(!(error instanceof UnavailableError), String(error));
-      assert.ok(Error.isError(error) && 'errcode' in error);
+      assert.ok(Error.isError(error));
+      assert.ok('errcode' in error);
       assert.equal(error.errcode, 26);
       return true;
     });
@@ -282,10 +284,9 @@ test(
 
     for (const [code, fail] of Object.entries(failures)) {
       const error = thrown(fail);
-      assert.ok(
-        Error.isError(error) && 'code' in error && error.code === code,
-        code,
-      );
+      assert.ok(Error.isError(error), code);
+      assert.ok('code' in error, code);
+      assert.equal(error.code, code);
       const unavailable = UnavailableError.from(file, error);
       assert.ok(unavailable instanceof UnavailableError, code);
       assert.equal(unavailable.path, file);
@@ -306,7 +307,8 @@ function unavailableAs(
     assert.ok(error instanceof kind, String(error));
     assert.equal(error.name, kind.name);
     assert.equal(error.path, path);
-    assert.ok(Error.isError(error.cause) && 'errcode' in error.cause);
+    assert.ok(Error.isError(error.cause));
+    assert.ok('errcode' in error.cause);
     assert.equal(error.cause.errcode, errcode);
     return true;
   };
@@ -469,10 +471,9 @@ test(
 
     for (const [kind, code, fail] of failures) {
       const error = thrown(fail);
-      assert.ok(
-        Error.isError(error) && 'code' in error && error.code === code,
-        code,
-      );
+      assert.ok(Error.isError(error), code);
+      assert.ok('code' in error, code);
+      assert.equal(error.code, code);
 
       // Act
       const unavailable = UnavailableError.from(file, error);
@@ -526,8 +527,8 @@ async function holdLock(opening: string, statement: string, ending = 'COMMIT') {
     { stdio: ['pipe', 'pipe', 'inherit'] },
   );
   const exited = once(child, 'exit');
-  const [line] = await once(child.stdout, 'data');
-  assert.equal(String(line), 'locked\n');
+  const chunks: unknown[] = await once(child.stdout, 'data');
+  assert.equal(chunks.join(''), 'locked\n');
   const release = async () => {
     if (child.exitCode === null && !child.stdin.writableEnded) {
       child.stdin.end('release\n');

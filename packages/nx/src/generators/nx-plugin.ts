@@ -4,14 +4,16 @@ import { ensurePackage } from '@nx/devkit';
 
 import { nxVersion } from './versions.ts';
 
-const require = createRequire(import.meta.url);
-
 /** The entry points of the Nx plugins that the app generators call, by the package that holds each. */
 interface NxPlugins {
   '@nx/node': typeof import('@nx/node');
   '@nx/react': typeof import('@nx/react');
   '@nx/vitest/generators': typeof import('@nx/vitest/generators');
 }
+
+const require: <Entry extends keyof NxPlugins>(
+  entry: Entry,
+) => NxPlugins[Entry] = createRequire(import.meta.url);
 
 function isModuleNotFound(error: unknown): boolean {
   return (

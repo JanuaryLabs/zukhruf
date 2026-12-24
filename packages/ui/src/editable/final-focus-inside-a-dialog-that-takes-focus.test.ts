@@ -33,7 +33,7 @@ test('inside a dialog that takes focus when its focused child leaves, Escape, En
     await act(async () => {
       root.render(
         createElement(Editable, {
-          key: `${key}-${text}`,
+          key: `${key}-${text ?? 'unchanged'}`,
           value: 'Draft',
           defaultEditing: true,
           finalFocus,

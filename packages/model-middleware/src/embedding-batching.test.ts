@@ -8,6 +8,7 @@ import { EXPERIMENTAL_EMBEDDING_MODEL_MAX_INPUT_BYTES_PER_CALL } from '@ai-sdk/p
 import { type EmbeddingModel, embed, embedMany, wrapEmbeddingModel } from 'ai';
 import { MockEmbeddingModelV4 } from 'ai/test';
 
+import { untilAborted } from '@zukhruf/async';
 import { test } from '@zukhruf/parameterized-test';
 
 import { embeddingBatchingMiddleware } from './index.ts';
@@ -48,7 +49,11 @@ function model({
   });
 }
 
-const vector = (text: string) => [text.length, text.codePointAt(0)!];
+function vector(text: string): number[] {
+  const first = text.codePointAt(0);
+  if (first === undefined) throw new RangeError('An empty text has no vector.');
+  return [text.length, first];
+}
 
 const batch = (inner: MockEmbeddingModelV4) =>
   wrapEmbeddingModel({
@@ -110,8 +115,8 @@ test('a lone call reaches the inner model unchanged, with its own signal', async
   assert.deepEqual(embedding, vector('alone'));
   assert.equal(inner.doEmbedCalls.length, 1);
   assert.equal(inner.doEmbedCalls[0]?.abortSignal, own);
-  assert.deepEqual(inner.doEmbedCalls[0]?.values, ['alone']);
-  assert.deepEqual(inner.doEmbedCalls[0]?.providerOptions, {
+  assert.deepEqual(inner.doEmbedCalls[0].values, ['alone']);
+  assert.deepEqual(inner.doEmbedCalls[0].providerOptions, {
     test: { slot: 1 },
   });
 });
@@ -283,15 +288,7 @@ test('a merged call gets a signal of its own, which aborts only when every calle
         seen.push(abortSignal?.aborted === true);
       }, 10);
       setTimeout(() => second.abort(reason), 20);
-      return new Promise((_resolve, reject) =>
-        abortSignal?.addEventListener(
-          'abort',
-          () => reject(abortSignal.reason),
-          {
-            once: true,
-          },
-        ),
-      );
+      return untilAborted(new Promise<never>(() => {}), abortSignal);
     },
   });
 

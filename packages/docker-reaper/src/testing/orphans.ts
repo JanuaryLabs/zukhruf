@@ -7,6 +7,7 @@ import { IMAGES } from './images.ts';
 import { OWNER_LABEL } from './labels.ts';
 import { STAY, owner } from './owner-process.ts';
 import { findReaper } from './reapers.ts';
+import { nextLine } from './waits.ts';
 
 /** The id of a lease that the engine does not know, as the one of an owner that ended. */
 export const endedOwner = () => randomBytes(32).toHex();
@@ -28,8 +29,8 @@ export async function killedOwner(
     signal,
     { DOCKER_HOST: docker.host },
   );
-  const id = (await child.lines()[Symbol.asyncIterator]().next()).value;
-  const Labels = { [OWNER_LABEL]: String(id) };
+  const id = await nextLine(child.lines()[Symbol.asyncIterator]());
+  const Labels = { [OWNER_LABEL]: id };
   const reaper = await findReaper(docker, Labels);
   // A process that runs would start a new reaper.
   child.signal('SIGSTOP');

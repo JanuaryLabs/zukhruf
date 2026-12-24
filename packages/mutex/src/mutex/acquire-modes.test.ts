@@ -3,6 +3,7 @@ import { getTestContext, test } from 'node:test';
 
 import { createClock } from '@sinonjs/fake-timers';
 
+import { Latch } from '@zukhruf/async';
 import { describe } from '@zukhruf/parameterized-test';
 import { waitFor } from '@zukhruf/testing/async';
 import { TestClock } from '@zukhruf/testing/clock';
@@ -30,7 +31,9 @@ describe('The time limit of skip if busy', () => {
     const mutex = new Mutex({
       acquire: (key, options) => inner.acquire(key, options),
       tryAcquire: async (key) => {
-        await new Promise((resolve) => clock.setTimeout(resolve, 100));
+        await new Promise((resolve) => {
+          clock.setTimeout(resolve, 100);
+        });
         return inner.tryAcquire(key);
       },
       isHeld: (key) => inner.isHeld(key),
@@ -165,11 +168,11 @@ describe('Cancelling a wait', () => {
   test("skipIfBusy rejects when its caller cancels during the first attempt, and gives that attempt's key back", async () => {
     // Arrange: a lock store whose one attempt answers only when the gate opens.
     const inner = new MemoryStore();
-    const gate = Promise.withResolvers<void>();
+    const gate = new Latch();
     const mutex = new Mutex({
       acquire: (key, options) => inner.acquire(key, options),
       tryAcquire: async (key) => {
-        await gate.promise;
+        await gate.wait();
         return inner.tryAcquire(key);
       },
       isHeld: (key) => inner.isHeld(key),
@@ -187,7 +190,7 @@ describe('Cancelling a wait', () => {
 
     // Act: the caller cancels, and then its attempt gets the free key.
     cancel.abort(reason);
-    gate.resolve();
+    gate.open();
 
     // Assert
     await assert.rejects(attempt, (error) => error === reason);
@@ -209,14 +212,16 @@ describe('Cancelling a wait', () => {
     };
     using listening = new DisposableStack();
     process.on('warning', onWarning);
-    listening.defer(() => process.off('warning', onWarning));
+    listening.defer(() => {
+      process.off('warning', onWarning);
+    });
 
     const inner = new MemoryStore();
-    const gate = Promise.withResolvers<void>();
+    const gate = new Latch();
     const failure = new Error('The lock store is gone');
     const mutex = new Mutex({
       acquire: async (key, options) => {
-        await gate.promise;
+        await gate.wait();
         const handle = await inner.acquire(key, options);
         return {
           token: handle.token,
@@ -244,7 +249,7 @@ describe('Cancelling a wait', () => {
     // Act: the caller cancels, and then the key arrives.
     cancel.abort(reason);
     await assert.rejects(cancelled, (error) => error === reason);
-    gate.resolve();
+    gate.open();
 
     // Assert
     await waitFor(() => assert.equal(warnings.length, 1), {
@@ -271,15 +276,17 @@ describe('Cancelling a wait', () => {
     };
     using listening = new DisposableStack();
     process.on('warning', onWarning);
-    listening.defer(() => process.off('warning', onWarning));
+    listening.defer(() => {
+      process.off('warning', onWarning);
+    });
 
     const mutex = new Mutex(new MemoryStore());
-    const gate = Promise.withResolvers<void>();
+    const gate = new Latch();
     const failure = new Error('The lock store refused the key');
     const failing: AcquireMode<'always'> = {
       outcome: 'always',
       acquire: async () => {
-        await gate.promise;
+        await gate.wait();
         throw failure;
       },
     };
@@ -293,7 +300,7 @@ describe('Cancelling a wait', () => {
     // Act
     cancel.abort(reason);
     await assert.rejects(cancelled, (error) => error === reason);
-    gate.resolve();
+    gate.open();
 
     // Assert
     await waitFor(() => assert.equal(warnings.length, 1), {
@@ -324,7 +331,9 @@ describe('Cancelling a wait', () => {
     };
     using listening = new DisposableStack();
     process.on('warning', onWarning);
-    listening.defer(() => process.off('warning', onWarning));
+    listening.defer(() => {
+      process.off('warning', onWarning);
+    });
 
     const mutex = new Mutex(new MemoryStore());
     const holder = await hold(mutex, 'report:daily');
@@ -409,13 +418,13 @@ describe('Acquire mode result types', () => {
       mode: Modes.skipIfBusy(),
     });
     // @ts-expect-error a mode that may give up must be checked before its value is read
-    void result.value;
+    assert.equal(result.value, 1);
     const checked: number = result.acquired ? result.value : 0;
 
     const key = mutex.key('k', { mode: Modes.skipIfBusy() });
     const viaKey = await key.run(async () => 'x');
     // @ts-expect-error the key's default mode may give up
-    void viaKey.value;
+    assert.equal(viaKey.value, 'x');
     const overridden: string = await key.run(async () => 'x', {
       mode: Modes.wait(),
     });
@@ -426,7 +435,7 @@ describe('Acquire mode result types', () => {
     });
     const cancellableSkip = await key.run(async () => 'x', { signal });
     // @ts-expect-error a signal does not change what a mode that may give up returns
-    void cancellableSkip.value;
+    assert.equal(cancellableSkip.value, 'x');
     // @ts-expect-error a signal belongs to one call, not to a key
     mutex.key('k', { mode: Modes.skipIfBusy(), signal });
 

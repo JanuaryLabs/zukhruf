@@ -5,7 +5,7 @@ import { type Outcome, Step } from './step.ts';
 
 // A copy of `isDockerfile` in no-numeric-pins.ts (docs/copied-code.md).
 function isDockerfile(path: string): boolean {
-  return /(^|\.)dockerfile(\.|$)/i.test(basename(path));
+  return /(?:^|\.)dockerfile(?:\.|$)/i.test(basename(path));
 }
 
 // npm's names for `npm install` and for `npm install-test`, which installs
@@ -41,11 +41,11 @@ function runScripts(dockerfile: string): { line: number; script: string }[] {
     while (text.endsWith('\\') && index + 1 < lines.length) {
       index++;
       const next = lines[index] ?? '';
-      text = /^\s*(#|$)/.test(next)
+      text = /^\s*(?:#|$)/.test(next)
         ? text
         : `${text.slice(0, -1)} ${next.trimEnd()}`;
     }
-    const rest = text.replace(/^\s*RUN\s+(--\S+\s+)*/i, '');
+    const rest = text.replace(/^\s*RUN\s+(?:--\S+\s+)*/i, '');
     const heredoc = /^<<(-?)["']?(\w+)["']?/.exec(rest);
     if (heredoc !== null) {
       const [, dash, delimiter] = heredoc;

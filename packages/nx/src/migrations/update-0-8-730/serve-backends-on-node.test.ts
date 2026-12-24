@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { type Tree, readJson, writeJson } from '@nx/devkit';
+import { type Tree, writeJson } from '@nx/devkit';
 
 import { backendToday } from '../../testing/backend-today.ts';
+import { readManifest, readNxJson } from '../../testing/generated-json.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
 import serveBackendsOnNode from './serve-backends-on-node.ts';
 
@@ -17,14 +18,14 @@ async function servedByTsx(): Promise<Tree> {
     serverPath,
     server.replace('#!/usr/bin/env node\n', '#!/usr/bin/env tsx\n'),
   );
-  const nxJson = readJson(tree, 'nx.json');
+  const nxJson = readNxJson(tree);
   writeJson(tree, 'nx.json', {
     ...nxJson,
     plugins: nxJson.plugins.map((entry: unknown) =>
       entry === '@nx/js/node' ? '@nx/js/tsx' : entry,
     ),
   });
-  const manifest = readJson(tree, 'package.json');
+  const manifest = readManifest(tree, 'package.json');
   writeJson(tree, 'package.json', {
     ...manifest,
     devDependencies: { ...manifest.devDependencies, tsx: '4.23.16' },
@@ -91,9 +92,12 @@ test('a script that still runs tsx keeps @nx/js/tsx and the root tsx, named in a
 
   const { nextSteps } = await serveBackendsOnNode(tree);
 
-  assert.ok(readJson(tree, 'nx.json').plugins.includes('@nx/js/tsx'));
-  assert.ok(readJson(tree, 'nx.json').plugins.includes('@nx/js/node'));
-  assert.equal(readJson(tree, 'package.json').devDependencies.tsx, '4.23.16');
+  assert.ok(readNxJson(tree).plugins.includes('@nx/js/tsx'));
+  assert.ok(readNxJson(tree).plugins.includes('@nx/js/node'));
+  assert.equal(
+    readManifest(tree, 'package.json').devDependencies.tsx,
+    '4.23.16',
+  );
   assert.deepEqual(nextSteps, [
     `serve-backends-on-node: ${serverPath} serves on node`,
     'serve-backends-on-node: apps/backend/scripts/seed.ts:1 runs tsx, so @nx/js/tsx and the root tsx stay; move it to node and run this migration again.',
@@ -102,7 +106,7 @@ test('a script that still runs tsx keeps @nx/js/tsx and the root tsx, named in a
 
 test('a target command that runs tsx keeps the root tsx, named in a next step', async () => {
   const tree = await servedByTsx();
-  const manifest = readJson(tree, 'apps/backend/package.json');
+  const manifest = readManifest(tree, 'apps/backend/package.json');
   writeJson(tree, 'apps/backend/package.json', {
     ...manifest,
     nx: {
@@ -116,7 +120,10 @@ test('a target command that runs tsx keeps the root tsx, named in a next step', 
 
   const { nextSteps } = await serveBackendsOnNode(tree);
 
-  assert.equal(readJson(tree, 'package.json').devDependencies.tsx, '4.23.16');
+  assert.equal(
+    readManifest(tree, 'package.json').devDependencies.tsx,
+    '4.23.16',
+  );
   assert.deepEqual(nextSteps.slice(1), [
     'serve-backends-on-node: apps/backend/package.json runs tsx, so @nx/js/tsx and the root tsx stay; move it to node and run this migration again.',
   ]);

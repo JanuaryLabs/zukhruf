@@ -119,7 +119,7 @@ test('embeddingInstructionMiddleware under the byte budget of the README keeps e
   const bytes = inner.doEmbedCalls.map(({ values }) =>
     values.reduce((sum, value) => sum + Buffer.byteLength(value), 0),
   );
-  assert.ok(bytes.length > 1, `one call of ${bytes[0]} bytes`);
+  assert.ok(bytes.length > 1, `one call of ${bytes.join()} bytes`);
   assert.ok(
     bytes.every((call) => call <= providerLimit),
     `calls of ${bytes.join(', ')} bytes`,

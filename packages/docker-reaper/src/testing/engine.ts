@@ -53,7 +53,7 @@ export async function engine(signal: AbortSignal) {
       for (const { Name } of await volumes())
         await (await docker.volumes.find(Name))?.remove();
       for (const { Id } of await networks())
-        await (await docker.networks.find(Id ?? ''))?.remove();
+        await (await docker.networks.find(Id))?.remove();
       for (const { Id } of await images())
         await docker.images.remove(Id, { force: true });
       await docker[Symbol.asyncDispose]();

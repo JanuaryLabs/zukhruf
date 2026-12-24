@@ -298,7 +298,7 @@ void test('emptyResponseMiddleware: generateText sends an empty response again a
       modelId: 'model-0',
       doGenerate: async () => {
         const answer = answers[calls++];
-        assert.ok(answer !== undefined, 'The model is called twice at most');
+        assert.ok(answer, 'The model is called twice at most');
         return answer;
       },
     }),
@@ -325,7 +325,7 @@ void test('emptyResponseMiddleware: streamText sends an empty stream again and g
       modelId: 'model-0',
       doStream: async () => {
         const parts = streams[calls++];
-        assert.ok(parts !== undefined, 'The model is called twice at most');
+        assert.ok(parts, 'The model is called twice at most');
         return { stream: ReadableStream.from(parts) };
       },
     }),

@@ -100,7 +100,7 @@ async function workspace(top: string) {
   await write(join('..', 'message'), 'chore: change\n');
   // Runs a commit-msg step on the staged commit and gives what shippedPaths
   // returned there.
-  const shipped = async () => {
+  const shipped = async (): Promise<unknown> => {
     class Records extends Step<CommitMsg> {
       readonly name = 'records';
       async run({ commit }: CommitMsg) {

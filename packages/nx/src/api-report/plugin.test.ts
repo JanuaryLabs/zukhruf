@@ -85,13 +85,15 @@ test('a published package with types exports gets api-report and api-report:upda
 
   const check = published['api-report'];
   const update = published['api-report:update'];
+  assert.ok(check);
+  assert.ok(update);
   assert.match(
-    check?.options.command ?? '',
+    check.options.command,
     /^node "[^"]+\/run\.(?:ts|js)" --temp-folder="\.\.\/\.\.\/node_modules\/\.cache\/@zukhruf\/nx\/api-report\/packages\/a"$/,
   );
-  assert.equal(update?.options.command, `${check?.options.command} --update`);
+  assert.equal(update.options.command, `${check.options.command} --update`);
   assert.deepEqual(
-    [check?.dependsOn, check?.cache, update?.dependsOn, update?.cache],
+    [check.dependsOn, check.cache, update.dependsOn, update.cache],
     [['build'], true, ['build'], false],
   );
   assert.deepEqual(

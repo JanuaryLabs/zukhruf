@@ -46,7 +46,7 @@ class LockfileUpdateError extends Error {
   // a package that it depends on (ETARGET, "No matching version found"), so
   // the next push takes the release.
   get stillReaching(): boolean {
-    return /^npm error code (ETARGET|ENOVERSIONS)$/m.test(this.stderr);
+    return /^npm error code (?:ETARGET|ENOVERSIONS)$/m.test(this.stderr);
   }
 }
 
@@ -281,7 +281,10 @@ export class NewestRelease extends Step<Push> {
       if (pin.kind === 'moves')
         peerMoves.set(
           pin.path,
-          (peerMoves.get(pin.path) ?? new Map()).set(pin.name, pin.to),
+          (peerMoves.get(pin.path) ?? new Map<string, string>()).set(
+            pin.name,
+            pin.to,
+          ),
         );
     const manifests = await movedPins(snapshot.folder, behind, (path, name) =>
       this.#inScopes(name)
@@ -580,7 +583,9 @@ function* pinsOf(manifest: unknown): Generator<Pin> {
       yield {
         name,
         version,
-        move: (next) => Reflect.set(pins, name, `${style}${next}`),
+        move: (next) => {
+          Reflect.set(pins, name, `${style}${next}`);
+        },
       };
     }
   }

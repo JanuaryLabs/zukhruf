@@ -1,10 +1,12 @@
+import { z } from 'zod';
+
 import type { AnswerRow, Text } from '../answer-key.ts';
 import { USER_AGENT } from './pinned-file.ts';
 import { type Missing, TextSource } from './text-source.ts';
 
-type Rows = {
-  readonly rows: readonly { readonly row: { document: string } }[];
-};
+const rowsReply = z.object({
+  rows: z.array(z.object({ row: z.object({ document: z.string() }) })),
+});
 
 const sentences = new Intl.Segmenter('en', { granularity: 'sentence' });
 
@@ -50,7 +52,7 @@ async function download(url: string): Promise<readonly string[] | Missing> {
     signal: AbortSignal.timeout(60_000),
   });
   if (!response.ok) return { missing: `HTTP ${response.status}` };
-  const { rows }: Rows = JSON.parse(await response.text());
+  const { rows } = rowsReply.parse(await response.json());
   const document = rows[0]?.row.document;
   if (document === undefined)
     return { missing: 'The dataset has no such row.' };

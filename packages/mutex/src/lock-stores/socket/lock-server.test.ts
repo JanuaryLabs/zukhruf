@@ -115,7 +115,9 @@ describe('Lock server', () => {
           clock: globalThis,
         });
         const roles: SocketRole[] = [];
-        store.on('role', (role) => roles.push(role));
+        store.on('role', (role) => {
+          roles.push(role);
+        });
         await (await store.acquire('warm-up'))[Symbol.asyncDispose]();
 
         // Act
@@ -135,7 +137,7 @@ describe('Lock server', () => {
         await lease[Symbol.asyncDispose]();
         assert.ok(
           lease.token.value >> 32n > term.epoch,
-          `The new leader's token ${lease.token} must carry an epoch above the lost term's ${term.epoch}`,
+          `The new leader's token ${lease.token.value} must carry an epoch above the lost term's ${term.epoch}`,
         );
       } finally {
         await server.close();

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
+import { Latch } from '@zukhruf/async';
+
 import type { FoundJob } from '../index.ts';
 import { flush } from '../testing/flush.ts';
 import { id } from '../testing/job-id.ts';
@@ -86,12 +88,12 @@ describe('per-job results', () => {
           await queue.send('jobs', null, { id: id(n) });
         }
         await queue.send('single', null, { id: id(20) });
-        const release = Promise.withResolvers<void>();
+        const release = new Latch();
         await queue.work(
           'jobs',
           { batchSize: 12, perJobResults: true },
           async () => {
-            await release.promise;
+            await release.wait();
             return [
               { id: id(1), status: 'completed', output: { a: 1 } },
               { id: id(2), status: 'failed', output: { why: 'x' } },
@@ -123,7 +125,7 @@ describe('per-job results', () => {
         await clock.tick(5000);
         await queue.cancel('jobs', id(9));
         await queue.fail('jobs', [id(10), id(11)], { external: 1 });
-        release.resolve();
+        release.open();
         await flush(clock);
         return {
           jobs: await settledJobs(queue, 'jobs'),
@@ -200,18 +202,18 @@ describe('per-job results', () => {
     const observed = await Parity.assertSame(async ({ queue, clock }) => {
       await queue.start();
       await queue.createQueue('dlq');
-      const release = Promise.withResolvers<void>();
+      const release = new Latch();
       for (const [n, [name, options]] of Object.entries(queues).entries()) {
         await queue.createQueue(name, options);
         await queue.send(name, null, { id: id(n + 1) });
         await queue.work(name, { perJobResults: true }, async ([job]) => {
-          await release.promise;
+          await release.wait();
           return [{ id: job?.id, status: 'deadletter', output: { name } }];
         });
       }
       await flush(clock);
       await clock.tick(5000);
-      release.resolve();
+      release.open();
       await flush(clock);
       const jobs: Record<string, Record<string, unknown> | undefined> = {};
       for (const name of Object.keys(queues)) {
@@ -269,22 +271,22 @@ describe('per-job results', () => {
         await queue.send('object', null, { id: id(n) });
       }
       await queue.send('nothing', null, { id: id(3) });
-      const release = Promise.withResolvers<void>();
+      const release = new Latch();
       await queue.work(
         'object',
         { batchSize: 2, perJobResults: true },
         async () => {
-          await release.promise;
+          await release.wait();
           return { id: id(1), status: 'completed' };
         },
       );
       await queue.work('nothing', { perJobResults: true }, async () => {
-        await release.promise;
+        await release.wait();
       });
       await flush(clock);
       await clock.tick(5000);
       await queue.fail('object', id(2), { external: 1 });
-      release.resolve();
+      release.open();
       await flush(clock);
       return {
         object: await settledJobs(queue, 'object'),
@@ -431,15 +433,15 @@ describe('per-job results', () => {
       for (const n of [1, 2, 3]) {
         await queue.send('jobs', null, { id: id(n) });
       }
-      const releases = new Map<number, PromiseWithResolvers<void>>();
+      const releases = new Map<number, Latch>();
       await queue.work(
         'jobs',
         { localConcurrency: 2, batchSize: 3, perJobResults: true },
         async (jobs) => {
           const attempt = jobs[0]?.retryCount ?? -1;
-          const release = Promise.withResolvers<void>();
+          const release = new Latch();
           releases.set(attempt, release);
-          await release.promise;
+          await release.wait();
           return jobs
             .toSorted((a, b) => a.id.localeCompare(b.id))
             .map((job, index) => ({
@@ -467,13 +469,13 @@ describe('per-job results', () => {
           }));
       };
       const reclaimed = await read();
-      releases.get(0)?.resolve();
+      releases.get(0)?.open();
       await flush(clock);
       const afterStale = {
         jobs: await read(),
         copies: await copies(queue, 'dlq'),
       };
-      releases.get(1)?.resolve();
+      releases.get(1)?.open();
       await flush(clock);
       return { reclaimed, afterStale, afterCurrent: await read() };
     });

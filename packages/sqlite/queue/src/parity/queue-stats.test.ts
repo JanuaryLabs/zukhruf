@@ -6,6 +6,7 @@ import type { QueueStatsOptions } from 'pg-boss';
 import { it } from '@zukhruf/parameterized-test';
 
 import type { JobQueue } from '../index.ts';
+import { callUntyped } from '../testing/call-untyped.ts';
 import { id } from '../testing/job-id.ts';
 import { outcome } from '../testing/outcome.ts';
 import { supervised } from '../testing/supervised.ts';
@@ -71,7 +72,7 @@ describe('getQueueStats()', () => {
       const refusals: Record<string, string> = {};
       for (const [key, args] of Object.entries(refused)) {
         refusals[key] = await outcome(() =>
-          Reflect.apply(queue.getQueueStats, queue, args),
+          callUntyped(queue, 'getQueueStats', ...args),
         );
       }
       return refusals;
@@ -252,13 +253,11 @@ describe('getQueueStats()', () => {
       // Plain values, as an untyped caller sends them, so ones the option
       // types exclude reach both.
       const read = async (name: string, percentiles: unknown) => {
-        const snapshots: unknown = await Reflect.apply(
-          queue.getQueueStats,
-          queue,
-          [name, { percentiles }],
-        );
+        const snapshots = await callUntyped(queue, 'getQueueStats', name, {
+          percentiles,
+        });
         assert.ok(Array.isArray(snapshots));
-        return snapshots.map((snapshot: object) =>
+        return snapshots.map((snapshot: object): unknown =>
           Reflect.get(snapshot, 'percentiles'),
         );
       };
@@ -303,21 +302,17 @@ describe('getQueueStats()', () => {
       await queue.send('jobs', null, { id: id(1) });
       // A value each history check of pg-boss refuses (manager.js:2876-2883),
       // as an untyped caller sends them.
-      const history = {
+      const history: QueueStatsOptions = {
         from: new Date(origin + hour),
         to: new Date(origin),
         limit: 0,
         bucketSeconds: -1,
         maxDataPoints: 0.5,
-        aggregate: 'median',
       };
+      Reflect.set(history, 'aggregate', 'median');
       const read = async () => {
         try {
-          return await Reflect.apply(stats, undefined, [
-            queue,
-            'jobs',
-            history,
-          ]);
+          return await stats(queue, 'jobs', history);
         } catch (error) {
           return String(error);
         }
@@ -330,7 +325,10 @@ describe('getQueueStats()', () => {
     });
 
     assert.deepStrictEqual(observed.cached, observed.counted);
-    assert.ok(Array.isArray(observed.counted), String(observed.counted));
+    assert.ok(
+      Array.isArray(observed.counted),
+      JSON.stringify(observed.counted),
+    );
     assert.deepStrictEqual(readings([observed.counted]), [[[1, 0]]]);
   });
 

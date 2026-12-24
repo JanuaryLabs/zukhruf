@@ -218,7 +218,9 @@ export class Transport {
     this.#dialer = dialer;
     const hold = (connection: Connection): Connection => {
       this.#connections.set(connection, connection);
-      connection.once('close', () => this.#connections.delete(connection));
+      connection.once('close', () => {
+        this.#connections.delete(connection);
+      });
       return connection;
     };
     const dial = () => {
@@ -279,9 +281,9 @@ export class Transport {
     // a connection that the client destroyed with the error of the disposal.
     await Promise.all(
       [...this.#connections.values()].map((connection) => {
-        const closed = new Promise<void>((resolve) =>
-          connection.once('close', () => resolve()),
-        );
+        const closed = new Promise<void>((resolve) => {
+          connection.once('close', () => resolve());
+        });
         connection.destroy();
         return closed;
       }),

@@ -8,7 +8,7 @@ import zukhruf from '@zukhruf/eslint';
 
 import { changes } from './generator-tree.ts';
 
-const SOURCE = /\.(ts|tsx|mjs|js)$/;
+const SOURCE = /\.(?:ts|tsx|mjs|js)$/;
 
 // A folder that does not exist, as in lint-manifests.ts.
 const CWD = resolve('/generator-tree');
@@ -53,7 +53,7 @@ export async function lintNodeEnv(tree: Tree): Promise<string[]> {
     });
     for (const message of result?.messages ?? []) {
       messages.push(
-        `${path}:${message.line}:${message.column} ${message.ruleId} ${message.message}`,
+        `${path}:${message.line}:${message.column} ${String(message.ruleId)} ${message.message}`,
       );
     }
   }

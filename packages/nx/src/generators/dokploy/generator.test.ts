@@ -11,12 +11,13 @@ import {
   readJson,
   writeJson,
 } from '@nx/devkit';
-import { parse } from 'yaml';
+import { parseDocument } from 'yaml';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 import { Command } from '@zukhruf/process';
 
+import { readKeys } from '../../testing/generated-json.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
 import { lintManifests } from '../../testing/lint-manifests.ts';
 import { tofuOnPath } from '../../testing/tofu.ts';
@@ -328,9 +329,13 @@ test('each $ of the raw compose is a ${VAR} of the env of the module call, a key
   const unescaped = compose.replaceAll('$$', '');
   const placeholders = [...unescaped.matchAll(/\$(\{[A-Z_]+\})?/g)];
   assert.ok(placeholders.length > 0);
-  for (const [match, name] of placeholders) {
-    assert.ok(name !== undefined, `a bare ${match} in the compose`);
-  }
+  assert.deepEqual(
+    placeholders
+      .filter(([, name]) => name === undefined)
+      .map(({ index }) => unescaped.slice(index, index + 40)),
+    [],
+    'a bare $ in the compose',
+  );
   const env = /^ {2}env = \{\n([\s\S]*?)^ {2}\}/m.exec(
     read(tree, `${production}/main.tf`),
   )?.[1];
@@ -360,18 +365,20 @@ test('each variable of the stack refuses an empty value', async () => {
   const variables = files.flatMap((file) => [
     ...file.matchAll(/^variable "([^"]+)" \{\n([\s\S]*?)^\}/gm),
   ]);
-  assert.deepEqual(variables.map(([, name]) => name).toSorted(), [
-    'dokploy_api_key',
-    'ghcr_pull_token',
-    'tf_encryption_passphrase',
-  ]);
-  for (const [, name, body] of variables) {
-    assert.match(
-      body ?? '',
-      new RegExp(`condition {5}= length\\(var\\.${name}\\) > 0`),
-      `${name} has no non-empty validation`,
-    );
-  }
+  // Each name, and whether its body has the condition.
+  assert.deepEqual(
+    Object.fromEntries(
+      variables.map(([, name = '', body = '']) => [
+        name,
+        new RegExp(`condition {5}= length\\(var\\.${name}\\) > 0`).test(body),
+      ]),
+    ),
+    {
+      dokploy_api_key: true,
+      ghcr_pull_token: true,
+      tf_encryption_passphrase: true,
+    },
+  );
 });
 
 test('the GHCR owner is lowercase', async () => {
@@ -439,7 +446,7 @@ test('the infra project gets its targets from @zukhruf/nx/opentofu, listed after
     names.indexOf('@zukhruf/nx/opentofu'),
     names.indexOf('@zukhruf/nx/format') + 1,
   );
-  assert.equal(readJson(tree, 'infra/project.json').name, '@acme/infra');
+  assert.equal(readKeys(tree, 'infra/project.json').name, '@acme/infra');
   assert.match(
     read(tree, '.prettierignore'),
     /^\.terraform\ntfplan\ninfra\/src\/terraform\.tfstate$/m,
@@ -630,9 +637,11 @@ test('a new deploy workflow starts on the CI workflow that the generator writes'
 
   await dokployGenerator(tree, { api: 'apps/backend', owner: 'acme' });
 
-  const ci = parse(read(tree, '.github/workflows/check-and-test.yml'));
-  const deploy = parse(read(tree, '.github/workflows/deploy.yml'));
-  assert.deepEqual(deploy.on.workflow_run.workflows, [ci.name]);
+  const ci = parseDocument(read(tree, '.github/workflows/check-and-test.yml'));
+  const deploy = parseDocument(read(tree, '.github/workflows/deploy.yml'));
+  const workflows = ['on', 'workflow_run', 'workflows'];
+  assert.equal(deploy.getIn([...workflows, 0]), ci.get('name'));
+  assert.equal(deploy.hasIn([...workflows, 1]), false);
 });
 
 test('an api that is not a node-app stops the generator', async () => {
@@ -700,7 +709,7 @@ void test.each(Object.entries(hosts), ([hostMode, hostOptions]) =>
           assert.equal(
             fmt.exitCode,
             0,
-            `host ${hostMode}, postgres ${postgres}, registry ${registry}: tofu fmt would rewrite\n${fmt.stdout}${fmt.stderr}`,
+            `host ${hostMode}, postgres ${String(postgres)}, registry ${String(registry)}: tofu fmt would rewrite\n${fmt.stdout}${fmt.stderr}`,
           );
         },
       ),
@@ -717,7 +726,7 @@ void test.each(Object.entries(hosts), ([hostMode, hostOptions]) =>
 void describe(
   'the generated infra of each host mode',
   { concurrency: true },
-  () =>
+  () => {
     void test.each(Object.entries(hosts), ([hostMode, hostOptions]) =>
       test.each([true, false], (postgres) =>
         test.each([true, false], (registry) =>
@@ -778,7 +787,7 @@ void describe(
                 }).run();
                 if (run.exitCode !== 0) {
                   assert.fail(
-                    `host ${hostMode}, postgres ${postgres}, registry ${registry}: tofu ${args.join(' ')}\n${run.stdout}${run.stderr}`,
+                    `host ${hostMode}, postgres ${String(postgres)}, registry ${String(registry)}: tofu ${args.join(' ')}\n${run.stdout}${run.stderr}`,
                   );
                 }
               };
@@ -793,7 +802,8 @@ void describe(
           ),
         ),
       ),
-    ),
+    );
+  },
 );
 
 test('a zone without a host, or a host outside its zone, stops the generator', async () => {

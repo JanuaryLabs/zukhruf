@@ -1,3 +1,5 @@
+import { z } from 'zod';
+
 import type { AnswerRow, Text } from '../answer-key.ts';
 import { pinnedFile } from './pinned-file.ts';
 import { type Missing, TextSource } from './text-source.ts';
@@ -7,7 +9,7 @@ const FILE =
 const SHA256 =
   '38650230e9192650fd0ba7e56915042dba3e807a95b1254d368f1e272e94f455';
 
-type Annotation = { readonly headline: string };
+const annotationsFile = z.array(z.object({ headline: z.string() }));
 
 // The original annotations of the Headline Grouping dataset (HLGD,
 // github.com/tingofurro/headline_grouping, release 0.1). Each row source is
@@ -22,7 +24,9 @@ export class HeadlineGroupingRelease extends TextSource {
       FILE,
       SHA256,
     );
-    const annotations: Annotation[] = JSON.parse(bytes.toString('utf8'));
+    const annotations = annotationsFile.parse(
+      JSON.parse(bytes.toString('utf8')),
+    );
     return new Map(
       rows.map((row) => {
         const annotation =

@@ -28,7 +28,7 @@ export class PersistentWriteAheadLog implements Journal {
   apply(database: DatabaseSync): void {
     const platform = `${process.platform}-${process.arch}`;
     const library = new URL(
-      `${platform}/persist_wal.${suffixes[process.platform]}`,
+      `${platform}/persist_wal.${String(suffixes[process.platform])}`,
       lib,
     );
     try {

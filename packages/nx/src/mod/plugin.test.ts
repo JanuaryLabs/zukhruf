@@ -36,7 +36,7 @@ const fakeClaude = (
 if [ "$1" = --version ]; then echo '2.1.351 (Claude Code)'; exit 0; fi
 if [ "$1" = --plugin-dir ] && [ ${writes === false ? 0 : 1} = 1 ]; then
   mkdir -p "$2/.claude-plugin/types/claude-code"
-  echo '// Written by Claude Code ${writes}.' > "$2/.claude-plugin/types/claude-code/index.d.ts"
+  echo '// Written by Claude Code ${String(writes)}.' > "$2/.claude-plugin/types/claude-code/index.d.ts"
   echo 'interface Hook { readonly event: string }' >> "$2/.claude-plugin/types/claude-code/index.d.ts"
   echo '{ "compilerOptions": { "strict": true, "noEmit": true, "types": [] }, "include": ["claude-code", "../../hooks"] }' > "$2/.claude-plugin/types/tsconfig.json"
   [ -f "$2/tsconfig.json" ] || echo '{ "extends": "./.claude-plugin/types/tsconfig.json" }' > "$2/tsconfig.json"
@@ -139,7 +139,7 @@ test('a mod folder inside its plugin gets generate, typecheck and test, and gene
   // root from the project root.
   assert.match(
     targets['generate']?.options.command ?? '',
-    /^node "(\.\.\/)+.*\/mod\/scripts\/generate\.[jt]s" "\.\."$/,
+    /^node "\.\.\/.*\/mod\/scripts\/generate\.[jt]s" "\.\."$/,
   );
   assert.equal(targets['generate']?.dependsOn, undefined);
 });
@@ -458,12 +458,13 @@ test('the test area gives a mod no node --test, whichever of the two areas nx.js
     testOnly.targets('plain'),
   ]);
 
-  for (const targets of [first, second]) {
-    assert.equal(
-      targets['test']?.options.command,
+  assert.deepEqual(
+    [first, second].map((targets) => targets['test']?.options.command),
+    [
       'claude plugin test apps/coding/mods',
-    );
-  }
+      'claude plugin test apps/coding/mods',
+    ],
+  );
   assert.equal(only['test'], undefined);
   assert.match(plain['test']?.options.command ?? '', /--test /);
 });

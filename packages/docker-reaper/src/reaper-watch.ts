@@ -80,7 +80,8 @@ export class ReaperWatch {
         await container.wait({ ...options, condition: 'not-running' });
         const { State } = await container.inspect(options);
         // The engine says that a container runs while it waits for its restart.
-        if (State?.Running !== true) return `with exit code ${State?.ExitCode}`;
+        if (State?.Running !== true)
+          return `with exit code ${String(State?.ExitCode)}`;
       } catch (error) {
         if (error instanceof ContainerNotFoundError)
           return 'because somebody removed it';

@@ -1003,8 +1003,8 @@ test('apply with no rows throws TypeError and changes nothing', async () => {
 // Takes the lock of the package, as ADR 0014 names it, in a transaction of
 // another connection, and holds it until the disposal ends the transaction.
 async function holdTheLock(source: MssqlDataSource) {
-  const taken = Promise.withResolvers<void>();
-  const released = Promise.withResolvers<void>();
+  const taken: PromiseWithResolvers<void> = Promise.withResolvers();
+  const released: PromiseWithResolvers<void> = Promise.withResolvers();
   const holding = source.transaction(async (holder) => {
     await holder.query(
       "EXEC sp_getapplock @Resource = N'@zukhruf/schema-drift', @LockMode = 'Exclusive', @LockOwner = 'Transaction'",

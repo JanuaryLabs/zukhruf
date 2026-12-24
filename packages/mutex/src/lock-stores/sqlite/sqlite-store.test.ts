@@ -213,12 +213,9 @@ describe('SqliteStore holder record', () => {
       });
 
       // Assert
-      assert.ok(
-        isRecord(release) &&
-          typeof release.path === 'string' &&
-          release.path.endsWith('caller'),
-        `The release must fail and name the record, got ${String(release)}`,
-      );
+      const other = `The release must fail and name the record, got ${String(release)}`;
+      assert.ok(isRecord(release), other);
+      assert.match(String(release.path), /caller$/, other);
       assert.equal(held, false, 'The key must read as free');
       assert.deepEqual(
         next,

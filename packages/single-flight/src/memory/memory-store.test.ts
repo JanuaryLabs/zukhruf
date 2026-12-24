@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe } from 'node:test';
 
+import { Latch } from '@zukhruf/async';
 import { test } from '@zukhruf/parameterized-test';
 
 import { SingleFlight } from '../index.ts';
@@ -11,7 +12,7 @@ const isThe = (expected: unknown) => (error: unknown) => error === expected;
 
 /** Work that runs until the test finishes or fails it, and counts its runs. */
 function controlledWork<T>() {
-  const started = Promise.withResolvers<void>();
+  const started = new Latch();
   const outcome = Promise.withResolvers<T>();
   const signals: AbortSignal[] = [];
   let runs = 0;
@@ -19,10 +20,10 @@ function controlledWork<T>() {
     work: async ({ signal }: { signal: AbortSignal }) => {
       runs++;
       signals.push(signal);
-      started.resolve();
+      started.open();
       return outcome.promise;
     },
-    started: started.promise,
+    started: started.wait(),
     finish: outcome.resolve,
     fail: outcome.reject,
     get runs() {
@@ -45,7 +46,11 @@ describe('A single flight on a memory store', () => {
     const leader = flights.run('sync', flight.work);
     await flight.started;
     const joiners = [1, 2].map((caller) =>
-      flights.run('sync', neverRuns, { onJoin: () => joins.push(caller) }),
+      flights.run('sync', neverRuns, {
+        onJoin: () => {
+          joins.push(caller);
+        },
+      }),
     );
 
     // Act
@@ -97,7 +102,7 @@ describe('A single flight on a memory store', () => {
     flight.fail(failure);
 
     // Assert
-    const reasons = (await outcomes).map((outcome) =>
+    const reasons = (await outcomes).map((outcome): unknown =>
       outcome.status === 'rejected' ? outcome.reason : outcome,
     );
     assert.equal(reasons.length, 3);

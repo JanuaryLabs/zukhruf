@@ -784,7 +784,7 @@ describe('local group concurrency', () => {
   });
 
   void it.each([true, false], (wait) =>
-    it(`keeps a queue's group counts after its last live worker goes, while a stopping one still runs (offWork wait: ${wait})`, async () => {
+    it(`keeps a queue's group counts after its last live worker goes, while a stopping one still runs (offWork wait: ${String(wait)})`, async () => {
       const observed = await Parity.assertSame(async ({ queue, clock }) => {
         await queue.start();
         await queue.createQueue('jobs');

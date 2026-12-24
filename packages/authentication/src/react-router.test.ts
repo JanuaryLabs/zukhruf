@@ -264,7 +264,7 @@ async function servedAuth(onRequest: (request: IncomingMessage) => void) {
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const address = server.address();
-  assert.ok(typeof address === 'object' && address !== null);
+  assert.ok(address instanceof Object);
   const baseURL = `http://127.0.0.1:${address.port}`;
   const handler = toNodeHandler(
     betterAuth({
@@ -455,7 +455,7 @@ void test.each(
     [`/${'a'.repeat(2048)}`, fallback, 'over 2,048 characters'],
   ] as const,
   ([to, expected, why]) =>
-    test(`safeRedirect(${JSON.stringify(to)?.slice(0, 40)}) gives ${expected.slice(0, 40)}: ${why}`, () => {
+    test(`safeRedirect(${to === undefined ? 'undefined' : JSON.stringify(to).slice(0, 40)}) gives ${expected.slice(0, 40)}: ${why}`, () => {
       // Act
       const target = safeRedirect(to, { origin, fallback, exclude });
 

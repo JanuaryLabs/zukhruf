@@ -129,7 +129,7 @@ describe('a folder of the host', { skip: skipOwnEngine }, () => {
     for (const pause of [1, 2])
       assert.equal(
         (await turns.next()).value,
-        `folder/${step} left, again in ${pause} s`,
+        `folder/${String(step)} left, again in ${pause} s`,
       );
     const size = async () =>
       Number(await at.host('stat -c %s /srv/test/mine/file'));

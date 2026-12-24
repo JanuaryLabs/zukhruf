@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-import { readJson, readJsonFile, updateJson, writeJson } from '@nx/devkit';
+import { readJsonFile, updateJson, writeJson } from '@nx/devkit';
 
+import { readKeys } from '../../testing/generated-json.ts';
 import {
   changes,
   generatorTree,
@@ -14,29 +15,29 @@ import keepSideEffectImportsInPlace from './keep-side-effect-imports-in-place.ts
 test('a repo that ran init before the option gets the .prettierrc that init writes now', async () => {
   const today = await initializedTree();
   const tree = await initializedTree();
-  updateJson(tree, '.prettierrc', (config) => {
-    delete config.importOrderSideEffects;
+  updateJson(tree, '.prettierrc', (config: Record<string, unknown>) => {
+    delete config['importOrderSideEffects'];
     return config;
   });
 
   await keepSideEffectImportsInPlace(tree);
 
   assert.deepEqual(
-    readJson(tree, '.prettierrc'),
-    readJson(today, '.prettierrc'),
+    readKeys(tree, '.prettierrc'),
+    readKeys(today, '.prettierrc'),
   );
 });
 
 test('a value that is there stays', async () => {
   const tree = await initializedTree();
-  updateJson(tree, '.prettierrc', (config) => ({
+  updateJson(tree, '.prettierrc', (config: object) => ({
     ...config,
     importOrderSideEffects: true,
   }));
 
   await keepSideEffectImportsInPlace(tree);
 
-  assert.equal(readJson(tree, '.prettierrc').importOrderSideEffects, true);
+  assert.equal(readKeys(tree, '.prettierrc').importOrderSideEffects, true);
 });
 
 test('a second run writes nothing', async () => {

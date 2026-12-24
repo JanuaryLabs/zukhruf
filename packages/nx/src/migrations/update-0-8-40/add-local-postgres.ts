@@ -115,16 +115,23 @@ function localDatabase(
     tree.write(composePath, composeDevYml(database, packages[0]?.name ?? ''));
     return database;
   }
-  const service = /^ {2}database:\n((?: {4,}.*\n|\s*\n)*)/m.exec(compose)?.[1];
+  const service =
+    /^ {2}database:\n((?: {4}.*\n|(?! {4}.*\n)[^\S\n]*\n)*)/m.exec(
+      compose,
+    )?.[1];
   const port =
-    service && /['"]?127\.0\.0\.1:(\d+):5432['"]?/.exec(service)?.[1];
+    service === undefined
+      ? undefined
+      : /['"]?127\.0\.0\.1:(\d+):5432['"]?/.exec(service)?.[1];
   const name =
-    service && /^\s+POSTGRES_DB:\s*['"]?([^'"\s]+)/m.exec(service)?.[1];
+    service === undefined
+      ? undefined
+      : /^\s+POSTGRES_DB:\s*['"]?([^'"\s]+)/m.exec(service)?.[1];
   const credentials =
     service !== undefined &&
     /^\s+POSTGRES_USER:\s*['"]?postgres['"]?\s*$/m.test(service) &&
     /^\s+POSTGRES_PASSWORD:\s*['"]?postgres['"]?\s*$/m.test(service);
-  if (!port || !name || !credentials) {
+  if (port === undefined || name === undefined || !credentials) {
     nextSteps.push(
       `add-local-postgres: ${composePath} has no service "database" on 127.0.0.1:<port>:5432 with POSTGRES_USER postgres, POSTGRES_PASSWORD postgres and POSTGRES_DB, so ${packages.map((db) => db.root).join(', ')} got no up, down or CONNECTION_STRING. Give the service that shape, or add the up and down targets and the CONNECTION_STRING of your database by hand (ADR 0012 decisions 16 and 17 of @zukhruf/nx).`,
     );

@@ -59,26 +59,17 @@ export default function addLibraryEslintConfig(tree: Tree): {
 }
 
 function isNodeLibraryWithNoLintConfig(tree: Tree, root: string): boolean {
-  const project = readJsonFile<ProjectJson>(tree, root, 'project.json');
-  const tsconfig = readJsonFile<Tsconfig>(tree, root, 'tsconfig.lib.json');
-  if (project?.projectType !== 'library' || tsconfig === undefined) {
-    return false;
-  }
+  const project = tree.read(joinPathFragments(root, 'project.json'), 'utf-8');
+  const text = tree.read(joinPathFragments(root, 'tsconfig.lib.json'), 'utf-8');
+  if (project === null || text === null) return false;
+  const tsconfig = parseJson<Tsconfig>(text);
+  if (parseJson<ProjectJson>(project).projectType !== 'library') return false;
   const { lib = [], jsx } = tsconfig.compilerOptions ?? {};
   const browser =
     jsx !== undefined || lib.some((entry) => /^dom\b/i.test(entry));
   return (
     !browser && !tree.children(root).some((name) => ESLINT_CONFIG.test(name))
   );
-}
-
-function readJsonFile<T extends object>(
-  tree: Tree,
-  root: string,
-  file: string,
-): T | undefined {
-  const text = tree.read(joinPathFragments(root, file), 'utf-8');
-  return text === null ? undefined : parseJson<T>(text);
 }
 
 /** Whether the root config exports `modernNodeRecommended`, as init writes it. */

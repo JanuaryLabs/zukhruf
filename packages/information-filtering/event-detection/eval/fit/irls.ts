@@ -35,36 +35,47 @@ export function fit(
   const n = rows.length;
   const columns = rows[0]?.length ?? 0;
   const d = columns + 1;
-  const mean = Array.from(
-    { length: columns },
-    (_, c) => rows.reduce((sum, row) => sum + row[c]!, 0) / n,
-  );
-  const sd = Array.from(
-    { length: columns },
-    (_, c) =>
-      Math.sqrt(
-        rows.reduce((sum, row) => sum + (row[c]! - mean[c]!) ** 2, 0) / n,
-      ) || 1,
-  );
-  const x = rows.map((row) => [
-    1,
-    ...row.map((value, c) => (value - mean[c]!) / sd[c]!),
-  ]);
-  let weights = new Array<number>(d).fill(0);
+  const data = Float64Array.from(rows.flat());
+  const targets = Float64Array.from(labels);
+  const mean: number[] = [];
+  const sd: number[] = [];
+  // The intercept and the standardized features of row i start at i * d. One
+  // array for all rows keeps the loops of the fit fast.
+  const x = new Float64Array(n * d).fill(1);
+  for (let c = 0; c < columns; c++) {
+    let sum = 0;
+    for (let i = 0; i < n; i++) sum += at(data, i * columns + c);
+    const center = sum / n;
+    let squares = 0;
+    for (let i = 0; i < n; i++)
+      squares += (at(data, i * columns + c) - center) ** 2;
+    const spread = Math.sqrt(squares / n) || 1;
+    for (let i = 0; i < n; i++)
+      x[i * d + c + 1] = (at(data, i * columns + c) - center) / spread;
+    mean.push(center);
+    sd.push(spread);
+  }
+
+  let weights = new Float64Array(d);
   let iterations = 0;
   for (; iterations < TRAINING.maxIterations; iterations++) {
     const hessian = Matrix.zeros(d, d);
     const gradient = Matrix.zeros(d, 1);
-    for (const [i, xi] of x.entries()) {
+    for (let i = 0; i < n; i++) {
+      const row = i * d;
       let z = 0;
-      for (let a = 0; a < d; a++) z += weights[a]! * xi[a]!;
+      for (let a = 0; a < d; a++) z += at(weights, a) * at(x, row + a);
       const p = 1 / (1 + Math.exp(-z));
       const q = p * (1 - p);
-      const error = labels[i]! - p;
+      const error = at(targets, i) - p;
       for (let a = 0; a < d; a++) {
-        gradient.set(a, 0, gradient.get(a, 0) + xi[a]! * error);
+        gradient.set(a, 0, gradient.get(a, 0) + at(x, row + a) * error);
         for (let b = 0; b <= a; b++)
-          hessian.set(a, b, hessian.get(a, b) + q * xi[a]! * xi[b]!);
+          hessian.set(
+            a,
+            b,
+            hessian.get(a, b) + q * at(x, row + a) * at(x, row + b),
+          );
       }
     }
     for (let a = 0; a < d; a++) {
@@ -72,9 +83,13 @@ export function fit(
       for (let b = 0; b < a; b++) hessian.set(b, a, hessian.get(a, b));
     }
     for (let a = 0; a < d; a++)
-      gradient.set(a, 0, gradient.get(a, 0) - TRAINING.ridge * n * weights[a]!);
-    const step = solve(hessian, gradient).to1DArray();
-    weights = weights.map((value, a) => value + step[a]!);
+      gradient.set(
+        a,
+        0,
+        gradient.get(a, 0) - TRAINING.ridge * n * at(weights, a),
+      );
+    const step = Float64Array.from(solve(hessian, gradient).to1DArray());
+    weights = weights.map((value, a) => value + at(step, a));
     if (Math.max(...step.map(Math.abs)) < TRAINING.tolerance) break;
   }
   if (iterations === TRAINING.maxIterations)
@@ -82,9 +97,18 @@ export function fit(
   return {
     mean,
     sd,
-    weights,
+    weights: [...weights],
     rows: n,
     positives: labels.reduce((sum, label) => sum + label, 0),
     iterations: iterations + 1,
   };
+}
+
+// The value at an index that the array must hold. It takes one type of array,
+// so that V8 keeps the loops of the fit fast (present.ts takes any list).
+function at(values: Float64Array, index: number): number {
+  const value = values[index];
+  if (value === undefined)
+    throw new RangeError(`The array holds no value at ${index}.`);
+  return value;
 }

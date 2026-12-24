@@ -5,7 +5,7 @@ import { PostgresCacheTable } from './store/postgres-cache-table.ts';
 import { SqliteCacheTable } from './store/sqlite-cache-table.ts';
 import { SqlServerCacheTable } from './store/sqlserver-cache-table.ts';
 
-const identifier = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const identifier = /^[a-z_]\w*$/i;
 
 /**
  * Where a cache middleware keeps each key and its value: a table of the
