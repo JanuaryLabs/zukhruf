@@ -43,12 +43,15 @@ async function openSshFinds(name: string, file: string): Promise<string[]> {
   if (found.exitCode === 1) return [];
   if (found.exitCode !== 0) throw new ExitError('ssh-keygen', found);
   return [...found.stdout.matchAll(/ found: line (\d+) ?(\S*)/g)].map(
-    ([, line, marker]) => `${line} ${marker}`.trim(),
+    ([, line, marker]) => `${String(line)} ${String(marker)}`.trim(),
   );
 }
 
 function wanted(error: unknown): { file: string; line: number; key: string }[] {
-  assert.ok(error instanceof KeyError, `expected KeyError, got ${error}`);
+  assert.ok(
+    error instanceof KeyError,
+    `expected KeyError, got ${String(error)}`,
+  );
   return error.want.map(({ file, line, key }: KnownKey) => ({
     file,
     line,
@@ -64,7 +67,7 @@ test('a host with no line fails with KeyError and an empty want', async () => {
   );
   const key = await generateKey(directory.path, 'host');
   const file = join(directory.path, 'known_hosts');
-  await writeFile(file, `other.example ${key}\n`);
+  await writeFile(file, `other.example ${key.toString()}\n`);
   const knownHosts = await KnownHosts.read([file]);
 
   // Act
@@ -89,7 +92,7 @@ test('a host with only other keys fails with KeyError whose want lists each know
   const file = join(directory.path, 'known_hosts');
   await writeFile(
     file,
-    `# a comment\n\n  \t\nweb.example ${first} a comment\nweb.example ${second}\n`,
+    `# a comment\n\n  \t\nweb.example ${first.toString()} a comment\nweb.example ${second.toString()}\n`,
   );
   const knownHosts = await KnownHosts.read([file]);
 
@@ -112,7 +115,7 @@ test('a plain line accepts its key for its host', async () => {
   );
   const key = await generateKey(directory.path, 'host');
   const file = join(directory.path, 'known_hosts');
-  await writeFile(file, `web.example ${key}\n`);
+  await writeFile(file, `web.example ${key.toString()}\n`);
   const knownHosts = await KnownHosts.read([file]);
 
   // Act
@@ -131,7 +134,7 @@ test('a line that ssh-keygen -H hashed accepts its key for its host and its [hos
   );
   const key = await generateKey(directory.path, 'host');
   const file = join(directory.path, 'known_hosts');
-  await writeFile(file, `web.example,[web.example]:2222 ${key}\n`);
+  await writeFile(file, `web.example,[web.example]:2222 ${key.toString()}\n`);
   const hashed = await new Command('ssh-keygen', ['-q', '-H', '-f', file], {
     env: process.env,
     clock: globalThis,
@@ -162,7 +165,7 @@ test('a comma list accepts its key for each host in it', async () => {
   );
   const key = await generateKey(directory.path, 'host');
   const file = join(directory.path, 'known_hosts');
-  await writeFile(file, `web.example,10.0.0.7 ${key}\n`);
+  await writeFile(file, `web.example,10.0.0.7 ${key.toString()}\n`);
   const knownHosts = await KnownHosts.read([file]);
 
   // Act
@@ -189,7 +192,10 @@ test('the wildcards * and ? match any run of characters and one character', asyn
     generateKey(directory.path, 'question'),
   ]);
   const file = join(directory.path, 'known_hosts');
-  await writeFile(file, `*.example ${star}\nnode?.lan ${question}\n`);
+  await writeFile(
+    file,
+    `*.example ${star.toString()}\nnode?.lan ${question.toString()}\n`,
+  );
   const knownHosts = await KnownHosts.read([file]);
 
   // Act
@@ -220,7 +226,7 @@ test('a negated !pattern keeps its host out of a line that another pattern match
   );
   const key = await generateKey(directory.path, 'host');
   const file = join(directory.path, 'known_hosts');
-  await writeFile(file, `*.example,!vault.example ${key}\n`);
+  await writeFile(file, `*.example,!vault.example ${key.toString()}\n`);
   const knownHosts = await KnownHosts.read([file]);
 
   // Act
@@ -247,7 +253,7 @@ test('a port other than 22 looks up [host]:port, and port 22 looks up the plain 
   const file = join(directory.path, 'known_hosts');
   await writeFile(
     file,
-    `web.example ${defaultPort}\n[web.example]:2222 ${otherPort}\n`,
+    `web.example ${defaultPort.toString()}\n[web.example]:2222 ${otherPort.toString()}\n`,
   );
   const knownHosts = await KnownHosts.read([file]);
 
@@ -282,14 +288,20 @@ test('a key on an @revoked line fails with RevokedError and its file and line, a
   );
   const key = await generateKey(directory.path, 'host');
   const file = join(directory.path, 'known_hosts');
-  await writeFile(file, `web.example ${key}\n@revoked *.example ${key}\n`);
+  await writeFile(
+    file,
+    `web.example ${key.toString()}\n@revoked *.example ${key.toString()}\n`,
+  );
   const knownHosts = await KnownHosts.read([file]);
 
   // Act
   const error = catchError(() => knownHosts.check('web.example', 22, key));
 
   // Assert
-  assert.ok(error instanceof RevokedError, `expected RevokedError: ${error}`);
+  assert.ok(
+    error instanceof RevokedError,
+    `expected RevokedError: ${String(error)}`,
+  );
   assert.deepEqual(
     {
       file: error.revoked.file,
@@ -309,7 +321,7 @@ test('an @cert-authority line does not make its key acceptable as a plain host k
   );
   const key = await generateKey(directory.path, 'authority');
   const file = join(directory.path, 'known_hosts');
-  await writeFile(file, `@cert-authority web.example ${key}\n`);
+  await writeFile(file, `@cert-authority web.example ${key.toString()}\n`);
   const knownHosts = await KnownHosts.read([file]);
 
   // Act
@@ -334,8 +346,8 @@ test('several files are read in order, and a missing file is empty', async () =>
   const missing = join(directory.path, 'missing');
   const user = join(directory.path, 'known_hosts');
   const global = join(directory.path, 'ssh_known_hosts');
-  await writeFile(user, `web.example ${first}\n`);
-  await writeFile(global, `# global\nweb.example ${second}\n`);
+  await writeFile(user, `web.example ${first.toString()}\n`);
+  await writeFile(global, `# global\nweb.example ${second.toString()}\n`);
   const knownHosts = await KnownHosts.read([missing, user, global]);
 
   // Act
@@ -369,10 +381,10 @@ test('hostKeyAlgorithms puts the algorithms of the known keys of the host first,
   await writeFile(
     file,
     [
-      `web.example ${ecdsa}`,
-      `db.example ${rsa}`,
-      `db.example ${revoked}`,
-      `@revoked db.example ${revoked}`,
+      `web.example ${ecdsa.toString()}`,
+      `db.example ${rsa.toString()}`,
+      `db.example ${revoked.toString()}`,
+      `@revoked db.example ${revoked.toString()}`,
       '',
     ].join('\n'),
   );
@@ -460,7 +472,7 @@ test('add without hash appends a plain line to the first file on a line of its o
   ]);
   const user = join(directory.path, 'known_hosts');
   const global = join(directory.path, 'ssh_known_hosts');
-  await writeFile(user, `db.example ${existing}`);
+  await writeFile(user, `db.example ${existing.toString()}`);
   await writeFile(global, '');
   const knownHosts = await KnownHosts.read([user, global]);
 
@@ -470,7 +482,7 @@ test('add without hash appends a plain line to the first file on a line of its o
   // Assert
   assert.equal(
     await readFile(user, 'utf8'),
-    `db.example ${existing}\nweb.example ${added}\n`,
+    `db.example ${existing.toString()}\nweb.example ${added.toString()}\n`,
   );
   assert.equal(await readFile(global, 'utf8'), '');
   assert.deepEqual(

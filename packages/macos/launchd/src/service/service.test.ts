@@ -136,7 +136,7 @@ describe('Service', { concurrency: true }, () => {
       const restarted = await service.kickstart({ kill: true });
       assert.notEqual(restarted, pid);
       const running = await service.state();
-      assert.ok(running.state === 'running');
+      assert.equal(running.state, 'running');
       assert.equal(running.pid, restarted);
       await service.kill('SIGTERM');
       await waitFor(
@@ -272,7 +272,7 @@ describe('Service', { concurrency: true }, () => {
       const before = await waitFor(
         async () => {
           const state = await service.state();
-          assert.ok(state.state === 'running', state.state);
+          assert.equal(state.state, 'running');
           return state;
         },
         { signal: t.signal, interval: 100 },
@@ -359,7 +359,7 @@ describe('Service', { concurrency: true }, () => {
       });
       await waitFor(() => stat(trapped), { signal: t.signal, interval: 100 });
       const old = await service.state();
-      assert.ok(old.state === 'running');
+      assert.equal(old.state, 'running');
 
       // Act
       await service.bootout();
@@ -371,7 +371,7 @@ describe('Service', { concurrency: true }, () => {
       await waitFor(
         async () => {
           const state = await service.state();
-          assert.ok(state.state === 'running');
+          assert.equal(state.state, 'running');
           assert.notEqual(state.pid, old.pid);
         },
         { signal: t.signal, interval: 100 },
@@ -406,7 +406,7 @@ describe('Service', { concurrency: true }, () => {
       await launchd.install(job);
       await waitFor(() => stat(started), { signal: t.signal, interval: 100 });
       const running = await service.state();
-      assert.ok(running.state === 'running');
+      assert.equal(running.state, 'running');
       const bootoutController = new AbortController();
 
       // Act
@@ -437,7 +437,7 @@ describe('Service', { concurrency: true }, () => {
       await service.bootstrap();
       await waitFor(() => stat(started), { signal: t.signal, interval: 100 });
       const rerun = await service.state();
-      assert.ok(rerun.state === 'running');
+      assert.equal(rerun.state, 'running');
       const uninstallController = new AbortController();
 
       // Act
@@ -514,7 +514,7 @@ test('the tests of Service leave no job file and no service of theirs', async ()
   // Only the services section: the section of overrides keeps each label
   // that was ever enabled, and no subcommand removes one.
   const services =
-    /^\tservices = \{$(.*?)^\t\}$/ms.exec(print.stdout)?.[1] ?? '';
+    /^\tservices = \{\n(.*?)^\t\}$/ms.exec(print.stdout)?.[1] ?? '';
   assert.ok(services.includes('com.apple.'), 'reads the services section');
   assert.ok(!services.includes(PREFIX));
 });

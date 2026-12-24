@@ -98,16 +98,34 @@ const mismatches = new Map<string, { index: number; what: string }>([
   ],
 ]);
 
+function isNegotiatingProtocol(value: unknown): value is NegotiatingProtocol {
+  return (
+    value instanceof Object &&
+    '_offer' in value &&
+    value._offer instanceof Object &&
+    '_packetRW' in value &&
+    value._packetRW instanceof Object &&
+    'read' in value._packetRW &&
+    '_onError' in value &&
+    typeof value._onError === 'function'
+  );
+}
+
 /** Calls `mismatched` with Go's AlgorithmNegotiationError when a KEXINIT of the peer, the first or one of a rekey, has a list with no name in common with this side's, before ssh2's own handler of the error, so that it comes before the 'error' of the connection. This side's names are the supported ones, as Go's findCommon gives them. The protocol exists from `connect()` on, and for a server connection from its 'connection' event. */
 export function onAlgorithmMismatch(
   connection: ssh2.Client | ssh2.Connection,
   mismatched: (error: AlgorithmNegotiationError) => void,
 ): void {
   // Each file types the `_protocol` of ssh2 with the members that it uses.
-  const protocol: NegotiatingProtocol = Reflect.get<object, '_protocol'>(
+  const protocol: unknown = Reflect.get<object, '_protocol'>(
     connection,
     '_protocol',
   );
+  if (!isNegotiatingProtocol(protocol)) {
+    throw new Error(
+      'ssh: the ssh2 connection has no protocol with a key exchange',
+    );
+  }
   let peer: readonly (readonly string[])[] | undefined;
   const watch = (reader: PacketReader): PacketReader => {
     const ssh2Read = reader.read.bind(reader);

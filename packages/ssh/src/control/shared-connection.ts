@@ -509,8 +509,12 @@ class ElectedConnection implements SharedConnection {
           ? this.#role.openSession(start)
           : sessionChannel(channel);
       },
-      ref: () => hold.ref(),
-      unref: () => hold.unref(),
+      ref: () => {
+        hold.ref();
+      },
+      unref: () => {
+        hold.unref();
+      },
       close: async () => {
         if (hold.destroyed) return;
         hold.off('close', lose);

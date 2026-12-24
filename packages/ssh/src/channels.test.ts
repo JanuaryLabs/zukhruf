@@ -7,6 +7,7 @@ import { text } from 'node:stream/consumers';
 import { pipeline } from 'node:stream/promises';
 import { test } from 'node:test';
 
+import { Latch } from '@zukhruf/async';
 import { isErrno } from '@zukhruf/fs';
 import { type Endpoint, Server, type Serving, TcpEndpoint } from '@zukhruf/net';
 import { PipeEndpoint } from '@zukhruf/pipes';
@@ -227,21 +228,21 @@ test(
     // Arrange
     await using sshd = await startSshd();
     await using client = await dial(sshd);
-    const remoteClosed = Promise.withResolvers<void>();
-    const accepted = Promise.withResolvers<void>();
+    const remoteClosed = new Latch();
+    const accepted = new Latch();
     await using server = await new Server((socket) => {
       socket.resume();
-      socket.once('close', () => remoteClosed.resolve());
-      accepted.resolve();
+      socket.once('close', () => remoteClosed.open());
+      accepted.open();
     }).serve(new TcpEndpoint());
     const stream = await client.dial('tcp', `127.0.0.1:${server.address.port}`);
-    await accepted.promise;
+    await accepted.wait();
 
     // Act
     stream.destroy();
 
     // Assert
-    await remoteClosed.promise;
+    await remoteClosed.wait();
     assert.equal(stream.destroyed, true);
   },
 );
@@ -253,17 +254,17 @@ test(
     // Arrange
     await using sshd = await startSshd();
     await using client = await dial(sshd);
-    await using server = await new Server((socket) => socket.resume()).serve(
-      new TcpEndpoint(),
-    );
+    await using server = await new Server((socket) => {
+      socket.resume();
+    }).serve(new TcpEndpoint());
     const ended = client.wait().then(
       () => assert.fail('the connection ended with no error'),
       (error: unknown) => error,
     );
     const stream = await client.dial('tcp', `127.0.0.1:${server.address.port}`);
-    const failed = new Promise<unknown>((resolve) =>
-      finished(stream, (error) => resolve(error)),
-    );
+    const failed = new Promise<unknown>((resolve) => {
+      finished(stream, (error) => resolve(error));
+    });
 
     // Act: the sshd process of the connection dies, and its socket closes.
     sshd.kill('SIGKILL');
@@ -287,18 +288,20 @@ test(
     // CHAN_TCP_WINDOW_DEFAULT in OpenSSH's channels.h), so by then a write of
     // 10 MB waits for window.
     await using server = await new Server((socket) => {
-      socket.once('data', () => socket.destroy());
+      socket.once('data', () => {
+        socket.destroy();
+      });
     }).serve(new TcpEndpoint());
     const stream = await client.dial('tcp', `127.0.0.1:${server.address.port}`);
-    const streamEnded = new Promise<unknown>((resolve) =>
-      finished(stream, (error) => resolve(error)),
-    );
+    const streamEnded = new Promise<unknown>((resolve) => {
+      finished(stream, (error) => resolve(error));
+    });
     stream.resume();
 
     // Act
-    const written = new Promise<unknown>((resolve) =>
-      stream.write(Buffer.alloc(10 * 1024 * 1024), resolve),
-    );
+    const written = new Promise<unknown>((resolve) => {
+      stream.write(Buffer.alloc(10 * 1024 * 1024), resolve);
+    });
 
     // Assert
     const error = await written;
@@ -371,7 +374,7 @@ test(
     assert.equal(host, '127.0.0.1');
     assert.notEqual(Number(port), 0);
     const { stream, origin } = await arrived.promise;
-    assert.equal(origin, `127.0.0.1:${peer.localPort}`);
+    assert.equal(origin, `127.0.0.1:${String(peer.localPort)}`);
     const answered = text(peer);
     void inputOf(stream).then((input) => stream.end(`got ${input}`));
     peer.end('ping');
@@ -407,16 +410,20 @@ test(
     // Arrange
     await using sshd = await startSshd();
     await using client = await dial(sshd);
-    const listener = await client.listen('tcp', '127.0.0.1:0', (stream) =>
-      stream.destroy(),
-    );
+    const listener = await client.listen('tcp', '127.0.0.1:0', (stream) => {
+      stream.destroy();
+    });
     const port = Number(listener.address.split(':')[1]);
 
     // Act
     await listener.close();
 
     // Assert
-    const [error] = await once(connect(port, '127.0.0.1'), 'error');
+    const refused: Promise<unknown[]> = once(
+      connect(port, '127.0.0.1'),
+      'error',
+    );
+    const [error] = await refused;
     assert.ok(isErrno(error, 'ECONNREFUSED'));
   },
 );
@@ -428,9 +435,9 @@ test(
     // Arrange
     await using sshd = await startSshd();
     const client = await dial(sshd);
-    const listener = await client.listen('tcp', '127.0.0.1:0', (stream) =>
-      stream.destroy(),
-    );
+    const listener = await client.listen('tcp', '127.0.0.1:0', (stream) => {
+      stream.destroy();
+    });
     await client.close();
 
     // Act

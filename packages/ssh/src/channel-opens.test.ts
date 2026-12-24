@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import type { Duplex } from 'node:stream';
 
+import { Latch } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 
@@ -146,16 +147,17 @@ void test.each(ROLES, (role) =>
 
       // Act
       const outcomes = await Promise.all(
-        Array.from({ length: 2 * OPENS_IN_FLIGHT }, async (_, index) => {
+        Array.from({ length: 2 * OPENS_IN_FLIGHT }, (_, index) => {
           const connection = shared[index % shared.length];
           assert.ok(connection);
-          try {
-            channels.push(await connection.dial(...dialOf(index)));
-            return 'opened';
-          } catch (error) {
-            assert.ok(error instanceof OpenChannelError, String(error));
-            return 'refused';
-          }
+          return connection.dial(...dialOf(index)).then(
+            (channel) => {
+              channels.push(channel);
+              return 'opened';
+            },
+            (error: unknown) =>
+              error instanceof OpenChannelError ? 'refused' : String(error),
+          );
         }),
       );
 
@@ -183,23 +185,23 @@ void test.each(ROLES, (role) =>
       const targets: string[] = [];
       let inFlight = 0;
       let most = 0;
-      let full = Promise.withResolvers<void>();
+      let full = new Latch();
       await using host = await startHost(async (open) => {
         targets.push(target(open));
         inFlight++;
         most = Math.max(most, inFlight);
         const round = full;
         if (inFlight >= OPENS_IN_FLIGHT || targets.length === dials) {
-          full = Promise.withResolvers<void>();
+          full = new Latch();
           const [first] = shared;
           assert.ok(first);
           await assert.rejects(
             first.newSession().start('after the burst'),
             OpenChannelError,
           );
-          round.resolve();
+          round.open();
         }
-        await round.promise;
+        await round.wait();
         inFlight--;
         open.accept().on('error', () => {});
       });

@@ -50,7 +50,8 @@ async function app(folder: string): Promise<void> {
 // error as its cause (#5838).
 async function started(file: string): Promise<number> {
   const pid = Number(await readFile(file, 'utf8'));
-  assert.ok(Number.isInteger(pid) && pid > 0, `${file} holds no pid`);
+  assert.ok(Number.isInteger(pid), `${file} holds no pid`);
+  assert.ok(pid > 0, `${file} holds no pid`);
   return pid;
 }
 

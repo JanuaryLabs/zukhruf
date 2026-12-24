@@ -91,7 +91,7 @@ function splitOptions(text: string): {
   let option = '';
   let quoted = false;
   for (let index = 0; index < text.length; index++) {
-    const character = text[index];
+    const character = text.charAt(index);
     if (character === '\\' && quoted && text[index + 1] === '"') {
       option += '\\"';
       index++;

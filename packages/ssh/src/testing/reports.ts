@@ -20,7 +20,9 @@ export async function startReports(): Promise<Reports> {
   let received = '';
   const serving = await new Server((socket) => {
     socket.setEncoding('utf8');
-    socket.on('data', (chunk: string) => (received += chunk));
+    socket.on('data', (chunk: string) => {
+      received += chunk;
+    });
     connected.resolve(socket);
   }).serve(new TcpEndpoint());
   return {

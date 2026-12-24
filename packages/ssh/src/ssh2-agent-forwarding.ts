@@ -122,7 +122,9 @@ class ForwardedAgent extends ssh2.BaseAgent {
   ): void {
     this.#open().then(
       (stream) => {
-        stream.on('error', () => stream.destroy());
+        stream.on('error', () => {
+          stream.destroy();
+        });
         callback(undefined, stream);
       },
       (error: unknown) =>

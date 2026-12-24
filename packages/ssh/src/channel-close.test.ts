@@ -5,6 +5,8 @@ import { test } from 'node:test';
 import { createClock } from '@sinonjs/fake-timers';
 import ssh2 from 'ssh2';
 
+import { Latch } from '@zukhruf/async';
+
 import { Client, OpenChannelError } from './index.ts';
 import { hostKey } from './testing/host-key.ts';
 
@@ -14,8 +16,8 @@ test('a stream of dial that is destroyed while the server still writes sends no 
   // it, after a timestamp. OpenSSH and ssh2 ignore an adjust of a closed
   // channel, so only the wire shows the defect.
   const inbound: string[] = [];
-  const closed = Promise.withResolvers<void>();
-  const ended = Promise.withResolvers<void>();
+  const closed = new Latch();
+  const ended = new Latch();
   const server = new ssh2.Server(
     {
       hostKeys: [hostKey()],
@@ -23,11 +25,11 @@ test('a stream of dial that is destroyed while the server still writes sends no 
         const message = /Inbound: (CHANNEL_\w+)/.exec(line)?.[1];
         if (message === undefined) return;
         inbound.push(message);
-        if (message === 'CHANNEL_CLOSE') closed.resolve();
+        if (message === 'CHANNEL_CLOSE') closed.open();
       },
     },
     (connection) => {
-      connection.once('close', () => ended.resolve());
+      connection.once('close', () => ended.open());
       connection.on('authentication', (context) => context.accept());
       let opened = 0;
       connection.on('tcpip', (accept, reject) => {
@@ -47,7 +49,7 @@ test('a stream of dial that is destroyed while the server still writes sends no 
   await once(server, 'listening');
   try {
     const address = server.address();
-    assert.ok(address !== null && typeof address === 'object');
+    assert.ok(address instanceof Object);
     await using client = await Client.dial(`127.0.0.1:${address.port}`, {
       user: 'test',
       auth: [{ type: 'password', password: 'test' }],
@@ -60,13 +62,13 @@ test('a stream of dial that is destroyed while the server still writes sends no 
     // The break destroys the stream after the first chunk, as a reader
     // that stops following a log does.
     for await (const _chunk of stream) break;
-    await closed.promise;
+    await closed.wait();
     // The refusal of a second dial comes after the CHANNEL_CLOSE of the
     // server, at which ssh2 sends no more adjusts (utils.js:64-65), so each
     // adjust is on the wire before the DISCONNECT of the close.
     await assert.rejects(client.dial('tcp', '127.0.0.1:1'), OpenChannelError);
     await client.close();
-    await ended.promise;
+    await ended.wait();
 
     // Assert
     // The CHANNEL_OPEN is the second dial.

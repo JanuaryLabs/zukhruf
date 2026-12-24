@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { describe } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 
+import { Latch } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 import { StartError } from '@zukhruf/process';
@@ -52,7 +53,8 @@ describe('PowerHelper', { concurrency: true }, () => {
       );
 
     assert.ok(error instanceof StartError);
-    assert.ok(Error.isError(error.cause) && 'code' in error.cause);
+    assert.ok(Error.isError(error.cause));
+    assert.ok('code' in error.cause);
     assert.equal(error.cause.code, 'ENOENT');
   });
 
@@ -96,7 +98,7 @@ describe('PowerMonitor', { concurrency: true }, () => {
     await using folder = await new TemporaryFiles().directory('powerd-');
     await using fake = new FakePowerHelper(folder.path, awake);
     await using power = await new PowerHelper(fake.path).start();
-    const failed = once(power, 'error');
+    const failed: Promise<unknown[]> = once(power, 'error');
 
     await fake.exit(4, 'connection lost');
 
@@ -121,10 +123,10 @@ describe('PowerMonitor', { concurrency: true }, () => {
     await using folder = await new TemporaryFiles().directory('powerd-');
     await using fake = new FakePowerHelper(folder.path, awake);
     await using power = await new PowerHelper(fake.path).start();
-    const fast = Promise.withResolvers<void>();
-    const slow = Promise.withResolvers<void>();
+    const fast = new Latch();
+    const slow = Promise.withResolvers<undefined>();
     power.on('willSleep', (sleep) => {
-      sleep.waitUntil(fast.promise);
+      sleep.waitUntil(fast.wait());
       sleep.waitUntil(slow.promise);
     });
     const order: string[] = [];
@@ -132,7 +134,7 @@ describe('PowerMonitor', { concurrency: true }, () => {
 
     const acknowledged = fake.sleep().then(() => order.push('acknowledged'));
     await dispatched;
-    fast.resolve();
+    fast.open();
     // An acknowledgement after the first promise alone is sent in the
     // microtasks that this turn ends with. The fake reads its stdin before it
     // answers the second order on the same socket, so it has been reported
@@ -177,12 +179,12 @@ describe('PowerMonitor', { concurrency: true }, () => {
     await using fake = new FakePowerHelper(folder.path, dark);
     await using power = await new PowerHelper(fake.path).start();
     const seen: string[] = [];
-    power.on('willSleep', (sleep) =>
-      seen.push(`willSleep from ${sleep.from}, state ${power.state.system}`),
-    );
-    power.on('change', ({ previous, current }) =>
-      seen.push(`change ${previous.system} to ${current.system}`),
-    );
+    power.on('willSleep', (sleep) => {
+      seen.push(`willSleep from ${sleep.from}, state ${power.state.system}`);
+    });
+    power.on('change', ({ previous, current }) => {
+      seen.push(`change ${previous.system} to ${current.system}`);
+    });
 
     await fake.sleep();
 
@@ -198,7 +200,9 @@ describe('PowerMonitor', { concurrency: true }, () => {
     await using fake = new FakePowerHelper(folder.path, asleep);
     await using power = await new PowerHelper(fake.path).start();
     const changes: PowerStateChange[] = [];
-    power.on('change', (change) => changes.push(change));
+    power.on('change', (change) => {
+      changes.push(change);
+    });
 
     const darkWake = once(power, 'change');
     await fake.change({ ...awake, system: 'darkWake' });

@@ -142,7 +142,7 @@ void test.each(
       await once(server, 'listening');
       try {
         const address = server.address();
-        assert.ok(address !== null && typeof address === 'object');
+        assert.ok(address instanceof Object);
 
         // Act
         const dialing = Client.dial(`127.0.0.1:${address.port}`, {
@@ -160,7 +160,8 @@ void test.each(
         const lists = await offered.promise;
         const ours = lists.client[index];
         const peers = lists.server[index];
-        assert.ok(ours !== undefined && peers !== undefined);
+        assert.ok(ours);
+        assert.ok(peers);
         assert.ok(
           settled instanceof AlgorithmNegotiationError,
           String(settled),
@@ -187,7 +188,7 @@ void test("a server with no host key algorithm of the client's hostKeyAlgorithms
   await once(server, 'listening');
   try {
     const address = server.address();
-    assert.ok(address !== null && typeof address === 'object');
+    assert.ok(address instanceof Object);
 
     // Act
     const dialing = Client.dial(`127.0.0.1:${address.port}`, {
@@ -227,18 +228,21 @@ interface OfferingProtocol {
   _offer: { readonly lists: OfferLists };
 }
 
+function isOffer(value: unknown): value is OfferingProtocol['_offer'] {
+  return value instanceof Object && 'lists' in value;
+}
+
 /** A new KexInit of ssh2 1.17.0 with these name-lists (lib/protocol/kex.js:1642, exported at :1869). */
 function newKexInit(lists: object): OfferingProtocol['_offer'] {
   const kex: unknown = createRequire(import.meta.url)(
     'ssh2/lib/protocol/kex.js',
   );
-  assert.ok(
-    typeof kex === 'object' &&
-      kex !== null &&
-      'KexInit' in kex &&
-      typeof kex.KexInit === 'function',
-  );
-  return Reflect.construct(kex.KexInit, [lists]);
+  assert.ok(kex instanceof Object);
+  assert.ok('KexInit' in kex);
+  assert.ok(kex.KexInit instanceof Function);
+  const offer: unknown = Reflect.construct(kex.KexInit, [lists]);
+  assert.ok(isOffer(offer));
+  return offer;
 }
 
 void test("a server that starts a rekey after the connection is ready with no host key algorithm of the client's ends the client with AlgorithmNegotiationError, which wait() rejects with Go's text and no handshake prefix", async () => {
@@ -268,7 +272,7 @@ void test("a server that starts a rekey after the connection is ready with no ho
   await once(server, 'listening');
   try {
     const address = server.address();
-    assert.ok(address !== null && typeof address === 'object');
+    assert.ok(address instanceof Object);
     await using client = await Client.dial(`127.0.0.1:${address.port}`, {
       user: 'test',
       auth: [{ type: 'password', password: 'test' }],
@@ -310,7 +314,7 @@ void test("a client that offers no host key algorithm of the server's rejects Se
   await once(server, 'listening');
   try {
     const address = server.address();
-    assert.ok(address !== null && typeof address === 'object');
+    assert.ok(address instanceof Object);
 
     // Act
     const dialing = Client.dial(`127.0.0.1:${address.port}`, {

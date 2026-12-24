@@ -21,7 +21,8 @@ export function startProxyCommand(
   environment: Environment,
 ): ProxyCommandTransport {
   const expanded = expandProxyCommand(`exec ${command}`, host);
-  const shell = environment['SHELL'] || '/bin/sh';
+  const named = environment['SHELL'];
+  const shell = named === undefined || named === '' ? '/bin/sh' : named;
   return new ProxyCommandTransport(
     spawn(shell, ['-c', expanded], {
       env: environment,
@@ -79,16 +80,24 @@ export class ProxyCommandTransport extends Duplex {
     super({ allowHalfOpen: false });
     this.#child = child;
     this.#pipes = [pipeOf(child.stdin), pipeOf(child.stdout)];
-    child.once('error', (error) => this.destroy(error));
+    child.once('error', (error) => {
+      this.destroy(error);
+    });
     child.stdout.on('data', (chunk: Buffer) => {
       if (!this.push(chunk)) child.stdout.pause();
     });
-    child.stdout.once('end', () => this.push(null));
-    child.stdout.once('error', (error) => this.destroy(error));
+    child.stdout.once('end', () => {
+      this.push(null);
+    });
+    child.stdout.once('error', (error) => {
+      this.destroy(error);
+    });
     // A command that exits closes its stdin, so a write after it fails with
     // EPIPE; the end of its stdout ends the transport.
     child.stdin.on('error', () => undefined);
-    this.once('finish', () => this.destroy());
+    this.once('finish', () => {
+      this.destroy();
+    });
   }
 
   ref(): void {

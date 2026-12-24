@@ -38,7 +38,10 @@ export class ControlStream extends Duplex {
   connectionClosed(error: Error | undefined): void {
     if (error !== undefined) this.destroy(error);
     else if (this.readableEnded) this.destroy();
-    else this.once('end', () => this.destroy());
+    else
+      this.once('end', () => {
+        this.destroy();
+      });
   }
 
   override _read(): void {

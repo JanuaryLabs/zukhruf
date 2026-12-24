@@ -46,7 +46,9 @@ export class ControlMaster implements AsyncDisposable {
     const connections = new Set<Socket>();
     const server = createServer((socket) => {
       connections.add(socket);
-      socket.once('close', () => connections.delete(socket));
+      socket.once('close', () => {
+        connections.delete(socket);
+      });
       serveConnection(client, socket);
     });
     server.listen(path);
@@ -75,7 +77,9 @@ export class ControlMaster implements AsyncDisposable {
 
 /** Serves one connection of a control client: the hello, then the channel or the hold of its request. A connection from a client in this process does not keep the process alive: the client's end decides (#6971). A client that died leaves a write to fail; its close ends the channel. */
 export function serveConnection(client: ChannelOpener, socket: Socket): void {
-  socket.on('error', () => socket.destroy());
+  socket.on('error', () => {
+    socket.destroy();
+  });
   socket.write(encode(FrameType.hello));
   const closed = new Error('ssh: the control client closed the connection');
   void readFirstFrame(socket, closed).then(
@@ -108,7 +112,12 @@ async function open(
   try {
     if (request.kind === 'dial') {
       const channel = await client.dial(request.network, request.address);
-      if (closedBefore(socket, () => channel.destroy())) return;
+      if (
+        closedBefore(socket, () => {
+          channel.destroy();
+        })
+      )
+        return;
       reply(socket, { opened: true });
       serveDial(channel, socket);
     } else {

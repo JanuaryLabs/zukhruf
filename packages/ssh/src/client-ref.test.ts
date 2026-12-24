@@ -3,7 +3,7 @@ import { chmod, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-import { untilAborted } from '@zukhruf/async';
+import { Latch, untilAborted } from '@zukhruf/async';
 import { TemporaryFiles, isErrno } from '@zukhruf/fs';
 import { Server, TcpEndpoint } from '@zukhruf/net';
 import { NodeCommand } from '@zukhruf/process';
@@ -783,9 +783,9 @@ test(
       ['share', file, 'box', directory.path],
       t.signal,
     );
-    await using target = await new Server((socket) =>
-      socket.end('served'),
-    ).serve(new TcpEndpoint());
+    await using target = await new Server((socket) => {
+      socket.end('served');
+    }).serve(new TcpEndpoint());
     const served = async (): Promise<string> => {
       const channel = await joined.dial(
         'tcp',
@@ -928,11 +928,11 @@ test(
     // package makes the removal fail. A session that fails to elect shows
     // that the connection knows its master is gone.
     const warnings: Error[] = [];
-    const warned = Promise.withResolvers<void>();
+    const warned = new Latch();
     const onWarning = (warning: Error) => {
       if (warning.name !== 'SharedConnectionWarning') return;
       warnings.push(warning);
-      warned.resolve();
+      warned.open();
     };
     process.on('warning', onWarning);
     using _listening = {
@@ -962,7 +962,7 @@ test(
 
       // Act
       joined.ref();
-      await untilAborted(warned.promise, t.signal);
+      await untilAborted(warned.wait(), t.signal);
     } finally {
       await chmod(directory.path, 0o700);
     }

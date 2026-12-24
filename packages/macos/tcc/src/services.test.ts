@@ -40,9 +40,10 @@ async function plist(path: string): Promise<unknown> {
 
 async function titles(): Promise<Record<string, string>> {
   const table = await plist(`${extension}/Localizable.loctable`);
-  assert.ok(table !== null && typeof table === 'object' && 'en' in table);
+  assert.ok(table instanceof Object);
+  assert.ok('en' in table);
   const english = table.en;
-  assert.ok(english !== null && typeof english === 'object');
+  assert.ok(english instanceof Object);
   return Object.fromEntries(
     Object.entries(english).filter(
       (entry): entry is [string, string] => typeof entry[1] === 'string',
@@ -55,7 +56,7 @@ async function anchors(): Promise<Map<string, string>> {
   const terms = await plist(
     `${extension}/en.lproj/PrivacySecurity.searchTerms`,
   );
-  assert.ok(terms !== null && typeof terms === 'object');
+  assert.ok(terms instanceof Object);
   return new Map(
     Object.entries(terms).map(([anchor, entry]) => [
       anchor,
@@ -67,12 +68,14 @@ async function anchors(): Promise<Map<string, string>> {
 async function listed(): Promise<Map<string, string>> {
   const list = await plist(`${extension}/TCCServiceList.plist`);
   assert.ok(Array.isArray(list));
+  const entries: unknown[] = list;
   const pairs = new Map<string, string>();
-  for (const entry of list)
+  for (const entry of entries)
     if (
-      entry !== null &&
-      typeof entry === 'object' &&
+      entry instanceof Object &&
+      'tcc' in entry &&
       typeof entry.tcc === 'string' &&
+      'revealElementKeyName' in entry &&
       typeof entry.revealElementKeyName === 'string'
     )
       pairs.set(entry.tcc, entry.revealElementKeyName);
@@ -167,11 +170,12 @@ describe('each service names its pane as System Settings does', () => {
       if (paired !== undefined) assert.equal(anchor, paired);
       else {
         const terms = (await anchors()).get(anchor);
-        assert.ok(terms !== undefined, anchor);
-        const [word] = service.pane.toLowerCase().split(' ');
-        assert.ok(word !== undefined);
+        const word = service.pane.toLowerCase().replace(/ .*/, '');
         const suffix = service.name.replace('kTCCService', '').toLowerCase();
-        assert.ok(terms.includes(word) || terms.includes(suffix), anchor);
+        assert.ok(
+          [word, suffix].some((name) => terms?.includes(name)),
+          anchor,
+        );
       }
     }),
   );

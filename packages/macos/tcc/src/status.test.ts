@@ -46,14 +46,16 @@ JSON.stringify({
   screenRecording: $.CGPreflightScreenCaptureAccess(),
 });`;
 
-async function read(): Promise<Record<string, number | boolean>> {
+async function read(): Promise<Map<string, unknown>> {
   const osascript = await new Command(
     '/usr/bin/osascript',
     ['-l', 'JavaScript', '-e', oracle],
     { env: process.env, clock: globalThis },
   ).run();
   if (osascript.exitCode !== 0) throw new ExitError('osascript', osascript);
-  return JSON.parse(osascript.stdout);
+  const values: unknown = JSON.parse(osascript.stdout);
+  assert.ok(values instanceof Object);
+  return new Map(Object.entries(values));
 }
 
 // Apple's names for the raw values, in the order of the SDK headers.
@@ -121,7 +123,7 @@ describe('the status of a service', () => {
   void test.each(services, ({ status, key, names }) =>
     test(`${key} gives what its framework gives this process`, async () => {
       // Arrange
-      const raw = (await read())[key];
+      const raw = (await read()).get(key);
 
       // Act
       const value = status();
@@ -196,9 +198,7 @@ new Contacts().status();`;
 
     // Assert
     assert.notEqual(node.exitCode, 0);
-    assert.ok(
-      node.stderr.includes('ERR_ACCESS_DENIED') &&
-        node.stderr.includes('Use --allow-ffi to manage permissions'),
-    );
+    assert.match(node.stderr, /ERR_ACCESS_DENIED/);
+    assert.match(node.stderr, /Use --allow-ffi to manage permissions/);
   });
 });

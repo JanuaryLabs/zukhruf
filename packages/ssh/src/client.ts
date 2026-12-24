@@ -612,10 +612,11 @@ export class Client implements AsyncDisposable {
     return createRemoteListener(network, forward.address, async () => {
       this.#listeners.delete(forward.key);
       if (this.#phase !== connected) return;
-      const cancelled = Promise.withResolvers<void>();
-      forward.cancel((error) =>
-        error ? cancelled.reject(error) : cancelled.resolve(),
-      );
+      const cancelled: PromiseWithResolvers<void> = Promise.withResolvers();
+      forward.cancel((error) => {
+        if (error) cancelled.reject(error);
+        else cancelled.resolve();
+      });
       await cancelled.promise;
     });
   }
@@ -635,7 +636,9 @@ export class Client implements AsyncDisposable {
       resolve({
         key: `${host}:${bound}`,
         address: joinHostPort(host, bound),
-        cancel: (callback) => connection.unforwardIn(host, bound, callback),
+        cancel: (callback) => {
+          connection.unforwardIn(host, bound, callback);
+        },
       });
     });
   }
@@ -654,8 +657,9 @@ export class Client implements AsyncDisposable {
       resolve({
         key: path,
         address: path,
-        cancel: (callback) =>
-          connection.openssh_unforwardInStreamLocal(path, callback),
+        cancel: (callback) => {
+          connection.openssh_unforwardInStreamLocal(path, callback);
+        },
       });
     });
   }
@@ -722,8 +726,11 @@ function reply<T>(
   start: (resolve: (value: T) => void, reject: (error: Error) => void) => void,
   undo: (late: T) => void,
 ): Promise<T> {
-  if (signal?.aborted) return Promise.reject(signal.reason);
   const answered = Promise.withResolvers<T>();
+  if (signal?.aborted) {
+    answered.reject(signal.reason);
+    return answered.promise;
+  }
   let aborted = false;
   const onAbort = (): void => {
     aborted = true;
@@ -737,7 +744,9 @@ function reply<T>(
   try {
     start(
       (value) => (settle() ? answered.resolve(value) : undo(value)),
-      (error) => settle() && answered.reject(error),
+      (error) => {
+        if (settle()) answered.reject(error);
+      },
     );
   } catch (error) {
     // ssh2 throws at once on a closed connection.
@@ -850,8 +859,10 @@ function adaptChannel(
   );
   // The stream reads the channel from now on, so the close can come before
   // the session listens for it.
-  const closed = new Promise<[Exit | undefined, Error | undefined]>((resolve) =>
-    channel.once('close', () => resolve([exit, endedBy()])),
+  const closed = new Promise<[Exit | undefined, Error | undefined]>(
+    (resolve) => {
+      channel.once('close', () => resolve([exit, endedBy()]));
+    },
   );
   return {
     // A lost connection ends the stream as a close does: wait() reports it.

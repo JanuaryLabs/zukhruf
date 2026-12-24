@@ -194,7 +194,9 @@ export class Session implements AsyncDisposable {
   ): Promise<Buffer> {
     const chunks: Buffer[] = [];
     for (const stream of streams) {
-      stream.on('data', (chunk: Buffer) => chunks.push(chunk));
+      stream.on('data', (chunk: Buffer) => {
+        chunks.push(chunk);
+      });
     }
     await this.run(command);
     await Promise.all(streams.map((stream) => finished(stream)));
@@ -236,8 +238,12 @@ export class Session implements AsyncDisposable {
     this.#stdin.on('data', (chunk: Buffer) => {
       if (!channel.stream.write(chunk, failed)) this.#stdin.pause();
     });
-    channel.stream.on('drain', () => this.#stdin.resume());
-    this.#stdin.once('end', () => channel.stream.end());
+    channel.stream.on('drain', () => {
+      this.#stdin.resume();
+    });
+    this.#stdin.once('end', () => {
+      channel.stream.end();
+    });
     channel.stream.once('error', failed);
     channel.stream.pipe(this.#stdout);
     channel.stderr.pipe(this.#stderr);

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createClock } from '@sinonjs/fake-timers';
 import ssh2 from 'ssh2';
 
+import { Latch } from '@zukhruf/async';
 import { test } from '@zukhruf/parameterized-test';
 
 import {
@@ -300,7 +301,7 @@ async function attempt(
 ): Promise<'logged in' | 'refused'> {
   const client = new ssh2.Client();
   const outcome: { loggedIn: boolean } = { loggedIn: false };
-  const closed = Promise.withResolvers<void>();
+  const closed = new Latch();
   // The client fails with 'All configured authentication methods failed'
   // after the last refusal.
   client.on('error', () => {});
@@ -308,14 +309,14 @@ async function attempt(
     outcome.loggedIn = true;
     client.end();
   });
-  client.on('close', () => closed.resolve());
+  client.on('close', () => closed.open());
   client.connect({
     host: '127.0.0.1',
     port: rig.port,
     username: 'test',
     authHandler: [...methods],
   });
-  await closed.promise;
+  await closed.wait();
   return outcome.loggedIn ? 'logged in' : 'refused';
 }
 

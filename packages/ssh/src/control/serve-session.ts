@@ -32,7 +32,9 @@ export function serveSession(session: Session, socket: Socket): void {
   // stdin fails when the channel closes with a write that it did not take.
   // The client drops that write, as it drops a write after the end of the
   // session, so the frames of the client go on.
-  session.stdin.once('error', () => socket.resume());
+  session.stdin.once('error', () => {
+    socket.resume();
+  });
   relay(session.stdout, socket, FrameType.data);
   relay(session.stderr, socket, FrameType.extendedData);
   const outputEnded = Promise.allSettled([
@@ -58,7 +60,9 @@ function apply(session: Session, socket: Socket, frame: Frame): boolean {
     case FrameType.data:
       if (!session.stdin.write(frame.payload) && !session.stdin.destroyed) {
         socket.pause();
-        session.stdin.once('drain', () => socket.resume());
+        session.stdin.once('drain', () => {
+          socket.resume();
+        });
       }
       return true;
     case FrameType.eof:

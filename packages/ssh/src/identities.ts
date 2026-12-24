@@ -67,7 +67,9 @@ export class Identities implements AsyncDisposable {
   async #agentSigners(): Promise<Signer[]> {
     const path = this.#host.identityAgent;
     if (path === undefined) return [];
-    const socket = this.#agent.adopt(connect(path), (each) => each.destroy());
+    const socket = this.#agent.adopt(connect(path), (each) => {
+      each.destroy();
+    });
     try {
       await once(socket, 'connect');
     } catch (error) {

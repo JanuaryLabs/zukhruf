@@ -208,14 +208,12 @@ function parseLine(
   | { readonly marker: '@revoked' | undefined; readonly line: HostLine }
   | undefined {
   const fields = text.trim().split(/[ \t]+/);
-  if (fields[0] === undefined || fields[0] === '' || fields[0].startsWith('#'))
+  const [first] = fields;
+  if (first === undefined || first === '' || first.startsWith('#'))
     return undefined;
-  let marker: '@revoked' | '@cert-authority' | undefined;
-  if (fields[0] === '@revoked' || fields[0] === '@cert-authority') {
-    marker = fields[0];
-    fields.shift();
-  }
-  const [hosts, type, blob] = fields;
+  const marker =
+    first === '@revoked' || first === '@cert-authority' ? first : undefined;
+  const [hosts, type, blob] = marker === undefined ? fields : fields.slice(1);
   if (hosts === undefined || type === undefined || blob === undefined) {
     return undefined;
   }
