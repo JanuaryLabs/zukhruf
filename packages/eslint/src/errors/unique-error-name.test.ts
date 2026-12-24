@@ -101,6 +101,51 @@ test('a brandFamily of a name that a brand in the same file took is reported', a
   });
 });
 
+test('a brandOperational of a name that a brand in the same file took is reported', async () => {
+  // Arrange
+  const code = [
+    `import { ErrorScope } from '@zukhruf/errors';`,
+    `const errors = new ErrorScope('@x/pool');`,
+    `export class KeyMissingError extends Error {`,
+    `  static {`,
+    `    errors.brand(this, 'KeyMissingError');`,
+    `  }`,
+    `}`,
+    `export class OtherKeyMissingError extends Error {`,
+    `  static {`,
+    `    errors.brandOperational(this, 'KeyMissingError');`,
+    `  }`,
+    `}`,
+    ``,
+  ].join('\n');
+  await using fixture = await errorsWorkspace('packages/pool', {
+    'packages/pool/src/errors.ts': code,
+  });
+
+  // Act + Assert
+  typedRuleTester(fixture.root).run('unique-error-name', rule, {
+    valid: [],
+    invalid: [
+      {
+        filename: fixture.path('packages/pool/src/errors.ts'),
+        code,
+        errors: [
+          {
+            messageId: 'repeatedName',
+            data: {
+              package: '@x/pool',
+              name: 'KeyMissingError',
+              file: 'src/errors.ts',
+              line: 5,
+            },
+            line: 10,
+          },
+        ],
+      },
+    ],
+  });
+});
+
 test('one name in each of two packages passes, and so does one brand of each name in a package', async () => {
   // Arrange
   const queue = [

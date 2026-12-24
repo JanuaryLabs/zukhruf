@@ -13,7 +13,7 @@ import { isErrorScope } from './error-scope.ts';
 const NOT_SHIPPED = [...TESTS, ...TEST_SUPPORT, ...FIXTURES];
 
 /** The methods of an ErrorScope that take the name of a key. */
-const BRANDS = new Set(['brand', 'brandFamily']);
+const BRANDS = new Set(['brand', 'brandOperational', 'brandFamily']);
 
 /** A brand of a name that an earlier brand of the package already took. */
 interface Repeat {

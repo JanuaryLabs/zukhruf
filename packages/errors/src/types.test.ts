@@ -1,10 +1,10 @@
-// Claims that only the type checker sees (ADRs 0002 and 0005, requirements 11,
-// 14, 15 and 16 of the README). They hold when typecheck passes: each expected
-// error must meet an error, and each Equal must be true.
+// Claims that only the type checker sees (ADRs 0002, 0005 and 0006, requirements
+// 11, 14, 15, 16 and 25 of the README). They hold when typecheck passes: each
+// expected error must meet an error, and each Equal must be true.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { ErrorScope } from './index.ts';
+import { ErrorScope, report } from './index.ts';
 import {
   ConnectionFailedError,
   ContainerNotFoundError,
@@ -81,6 +81,42 @@ void test('brand refuses an abstract class, a name that is string or a union, an
   errors.brand(Named, 'JobFailedError');
 
   assert.equal(new Named().name, 'Named');
+});
+
+void test('brandOperational refuses what brand refuses: an abstract class, a name that is string or a union, and the name of another class', () => {
+  const errors = new ErrorScope('@zukhruf/probe');
+  abstract class AbstractLeaf extends Error {
+    override readonly name = 'AbstractLeaf';
+  }
+  class Loose extends Error {}
+  class ConcreteFamily extends Error {
+    override readonly name: 'C' | 'D' = 'C';
+  }
+  class Named extends Error {
+    override readonly name = 'Named';
+  }
+
+  // @ts-expect-error TS2345: an abstract class is a family, never a leaf
+  errors.brandOperational(AbstractLeaf, 'AbstractLeaf');
+  // @ts-expect-error TS2345: the class has no literal name
+  errors.brandOperational(Loose, 'Loose');
+  // @ts-expect-error TS2345: a concrete class with a union name is no leaf
+  errors.brandOperational(ConcreteFamily, 'C');
+  // @ts-expect-error TS2345: the key names another class
+  errors.brandOperational(Named, 'JobFailedError');
+
+  assert.equal(new Named().name, 'Named');
+});
+
+void test('a report holds the message of an operational error or the stack text of an unexpected one, never both', () => {
+  const reported = report(new Error('boom'));
+
+  if (reported.kind === 'operational') {
+    holds(true satisfies Equal<keyof typeof reported, 'kind' | 'message'>);
+  } else {
+    holds(true satisfies Equal<keyof typeof reported, 'kind' | 'stack'>);
+  }
+  assert.equal(reported.kind, 'unexpected');
 });
 
 void test('brandFamily refuses a concrete class, a name that is string, and a key that is one of its leaves names', () => {

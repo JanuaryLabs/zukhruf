@@ -5,6 +5,15 @@
 ```ts
 
 // @public
+export type ErrorReport = {
+    readonly kind: 'operational';
+    readonly message: string;
+} | {
+    readonly kind: 'unexpected';
+    readonly stack: string;
+};
+
+// @public
 export class ErrorScope<const P extends `@${string}/${string}`> {
     constructor(pkg: P);
     // Warning: (ae-forgotten-export) The symbol "AnyErrorClass" needs to be exported by the entry point index.d.ts
@@ -13,7 +22,11 @@ export class ErrorScope<const P extends `@${string}/${string}`> {
     // Warning: (ae-forgotten-export) The symbol "NameOf" needs to be exported by the entry point index.d.ts
     brand<const C extends AnyErrorClass>(errorClass: C & (C extends Concrete ? unknown : never) & (OneLiteral<NameOf<C>> extends true ? unknown : never), name: NoInfer<NameOf<C>>): void;
     brandFamily<const C extends AnyErrorClass, const K extends string>(familyClass: C & (C extends Concrete ? never : unknown) & (string extends NameOf<C> ? never : unknown), name: K & (K extends NameOf<C> ? never : unknown)): void;
+    brandOperational<const C extends AnyErrorClass>(errorClass: C & (C extends Concrete ? unknown : never) & (OneLiteral<NameOf<C>> extends true ? unknown : never), name: NoInfer<NameOf<C>>): void;
 }
+
+// @public
+export function report(error: unknown): ErrorReport;
 
 // (No @packageDocumentation comment for this package)
 

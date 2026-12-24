@@ -21,6 +21,7 @@ const errorsPackage: Readonly<Record<string, string>> = {
     'export declare class ErrorScope<const P extends `@${string}/${string}`> {',
     '  constructor(pkg: P);',
     '  brand(errorClass: AnyErrorClass, name: string): void;',
+    '  brandOperational(errorClass: AnyErrorClass, name: string): void;',
     '  brandFamily(familyClass: AnyErrorClass, name: string): void;',
     '}',
     '',

@@ -297,3 +297,33 @@ void test('a module of errors evaluated again while the module of its scope is n
     );
   }
 });
+
+void test('an error of a class that a second copy of @zukhruf/errors marked is operational, and an instance of the class of the first copy', async () => {
+  const errorsCopy: unknown = await import(
+    new URL('./index.ts?copy', import.meta.url).href
+  );
+  assertCopy(errorsCopy, errors);
+  const first = new ErrorScope('@zukhruf/store');
+  const second = new errorsCopy.ErrorScope('@zukhruf/store');
+  class FirstKeyMissingError extends Error {
+    override readonly name = 'KeyMissingError';
+    static {
+      first.brandOperational(this, 'KeyMissingError');
+    }
+  }
+  class SecondKeyMissingError extends Error {
+    override readonly name = 'KeyMissingError';
+    static {
+      second.brandOperational(this, 'KeyMissingError');
+    }
+  }
+
+  const error = new SecondKeyMissingError('STORE_KEY is not set');
+
+  assert.notEqual(errorsCopy.report, errors.report);
+  assert.ok(error instanceof FirstKeyMissingError);
+  assert.deepEqual(errors.report(error), {
+    kind: 'operational',
+    message: 'STORE_KEY is not set',
+  });
+});
