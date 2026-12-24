@@ -59,6 +59,27 @@ test('no-current-date reports a date of the real clock that a test uses as it is
   });
 });
 
+test('no-current-date reports each member of Temporal.Now that reads the clock, and passes timeZoneId, which reads the zone of the machine', () => {
+  const clockReads = Object.getOwnPropertyNames(Temporal.Now)
+    .filter((member) => member !== 'timeZoneId')
+    .map((member) => `Temporal.Now.${member}()`);
+
+  typescriptRuleTester().run('no-current-date', rule, {
+    valid: [
+      `const zone = Temporal.Now.timeZoneId();\nsave({ zone });`,
+      `save(Temporal.Now['timeZoneId']());`,
+    ],
+    invalid: [
+      ...clockReads.map((read) => reported(`save(${read});`, read)),
+      // The zone passes, and the date read in it does not.
+      reported(
+        `save(Temporal.Now.zonedDateTimeISO(Temporal.Now.timeZoneId()));`,
+        'Temporal.Now.zonedDateTimeISO(Temporal.Now.timeZoneId())',
+      ),
+    ],
+  });
+});
+
 test('no-current-date passes a read that the test works with, and a time that it measures with', () => {
   typescriptRuleTester().run('no-current-date', rule, {
     valid: [

@@ -75,14 +75,20 @@ function dateRead(
     : read;
 }
 
-/** The call `Temporal.Now.<member>()` that the global `Temporal` starts. */
+/**
+ * The call `Temporal.Now.<member>()` that the global `Temporal` starts. Each
+ * member reads the clock except `timeZoneId`, which reads the zone of the
+ * machine.
+ */
 function temporalRead(temporal: AstNode): AstNode | undefined {
   const now = parentOf(temporal);
   if (!isMemberOf(now, temporal) || propertyName(now) !== 'Now') {
     return undefined;
   }
   const member = parentOf(now);
-  if (!isMemberOf(member, now)) return undefined;
+  if (!isMemberOf(member, now) || propertyName(member) === 'timeZoneId') {
+    return undefined;
+  }
   const read = calledOrValue(member);
   return read === member ? undefined : read;
 }
