@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { appendFile, chmod, mkdir, symlink } from 'node:fs/promises';
+import { appendFile, chmod, mkdir, open, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { report } from '@zukhruf/errors';
@@ -23,6 +23,22 @@ const refused = (name: string) => (error: unknown) => {
   assert.ok(error.message.includes(JSON.stringify(name)), error.message);
   return true;
 };
+
+const changed = (path: string) => ({
+  name: 'NotReadableError',
+  path,
+  message: `The file '${path}' changed while it was read`,
+});
+
+/** Makes the change again and again until the promise settles, so that some of the changes come during its work. */
+async function untilSettled(
+  promise: Promise<unknown>,
+  change: () => Promise<unknown>,
+): Promise<void> {
+  const settled = new AbortController();
+  void Promise.allSettled([promise]).then(() => settled.abort());
+  while (!settled.signal.aborted) await change();
+}
 
 test('open gives a handle that reads the bytes of a file in a folder of the root', async () => {
   // Arrange
@@ -200,6 +216,22 @@ test("snapshot gives Go's dirhash.HashDir h1 for every file under the root, in t
   // Assert: dirhash.HashDir(dir, "", dirhash.Hash1) of golang.org/x/mod
   // v0.44.0 on the same files.
   assert.equal(snapshot, 'h1:xwA/8LnSM0BxzLPf3i97E/UlZdxHubfsUU8L4FoGnL8=');
+});
+
+test("snapshot gives Go's h1 for a file of 3 million bytes", async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('fs-dir-', {
+    files: {
+      'corpus.bin': Uint8Array.from({ length: 3_000_000 }, (_, at) => at % 251),
+    },
+  });
+  const fileSystem = new DirFileSystem(folder.path);
+
+  // Act
+  const snapshot = await fileSystem.snapshot();
+
+  // Assert: dirhash.HashDir of golang.org/x/mod v0.44.0 on the same file.
+  assert.equal(snapshot, 'h1:Boh/jr9pwFsIoV6bvqXe/e5Y1lzgh45nzjS3H/tBJYc=');
 });
 
 test("snapshot changes to Go's new h1 when a line is added to one file", async () => {
@@ -413,6 +445,107 @@ test(
     await assert.rejects(opened, loop);
   },
 );
+
+test(
+  'snapshot of a folder with a file that the process may not read rejects with EACCES and the path of the file, as open does',
+  {
+    skip:
+      process.platform === 'win32' || process.getuid?.() === 0
+        ? 'chmod does not refuse a read on Windows or for root'
+        : false,
+  },
+  async () => {
+    // Arrange
+    await using folder = await new TemporaryFiles().directory('fs-dir-', {
+      files: { 'corpus/a.txt': 'a\n', 'corpus/secret.txt': 'no\n' },
+    });
+    const secret = join(folder.path, 'corpus/secret.txt');
+    await chmod(secret, 0o000);
+    const fileSystem = new DirFileSystem(folder.path);
+
+    // Act
+    const snapshot = () => fileSystem.snapshot();
+    const opened = () => fileSystem.open('corpus/secret.txt');
+
+    // Assert
+    const denied = {
+      name: 'Error',
+      code: 'EACCES',
+      path: secret,
+      message: `EACCES: permission denied, open '${secret}'`,
+    };
+    await assert.rejects(snapshot, denied);
+    await assert.rejects(opened, denied);
+  },
+);
+
+test(
+  "snapshot of a folder with a symbolic link to a folder rejects with EISDIR and the path of the link, as Go's dirhash does",
+  {
+    skip:
+      process.platform === 'win32'
+        ? 'a symbolic link needs a privilege on Windows'
+        : false,
+  },
+  async () => {
+    // Arrange
+    await using folder = await new TemporaryFiles().directory('fs-dir-', {
+      files: { 'corpus/a.txt': 'a\n' },
+    });
+    const link = join(folder.path, 'link');
+    await symlink('corpus', link);
+    const fileSystem = new DirFileSystem(folder.path);
+
+    // Act
+    const snapshot = fileSystem.snapshot();
+
+    // Assert
+    await assert.rejects(snapshot, {
+      name: 'Error',
+      code: 'EISDIR',
+      path: link,
+      message: `EISDIR: illegal operation on a directory, read '${link}'`,
+    });
+  },
+);
+
+test('snapshot rejects with NotReadableError and the path of a file that grows while the snapshot reads it', async () => {
+  // Arrange: a read of 32 MiB takes much longer than one append.
+  await using folder = await new TemporaryFiles().directory('fs-dir-', {
+    files: { 'corpus/big.bin': new Uint8Array(32 * 1024 * 1024) },
+  });
+  const path = join(folder.path, 'corpus/big.bin');
+  const fileSystem = new DirFileSystem(folder.path);
+
+  // Act
+  const snapshot = fileSystem.snapshot();
+  await untilSettled(snapshot, () => appendFile(path, 'more\n'));
+
+  // Assert
+  await assert.rejects(snapshot, changed(path));
+});
+
+test('snapshot rejects with NotReadableError and the path of a file whose bytes are replaced in place, with the same size and a new modification time, while the snapshot reads it', async () => {
+  // Arrange: a read of 32 MiB takes much longer than one write.
+  await using folder = await new TemporaryFiles().directory('fs-dir-', {
+    files: { 'corpus/big.bin': new Uint8Array(32 * 1024 * 1024) },
+  });
+  const path = join(folder.path, 'corpus/big.bin');
+  const fileSystem = new DirFileSystem(folder.path);
+  await using writer = await open(path, 'r+');
+  let modifiedAt = 1;
+
+  // Act
+  const snapshot = fileSystem.snapshot();
+  await untilSettled(snapshot, async () => {
+    await writer.write('new', 0);
+    modifiedAt += 1;
+    await writer.utimes(modifiedAt, modifiedAt);
+  });
+
+  // Assert
+  await assert.rejects(snapshot, changed(path));
+});
 
 test('readDir lists the entries of a folder by their base names, in the byte order of the names, with the folders marked', async () => {
   // Arrange: the names sort apart by UTF-8 bytes and by UTF-16 code units,

@@ -44,7 +44,11 @@ export class DirFileSystem implements FileSystem {
       .sort(byName);
   }
 
-  /** `h1:` and the base64 of Go's `dirhash.Hash1` over every file under the root. */
+  /**
+   * `h1:` and the base64 of Go's `dirhash.Hash1` over every file under the
+   * root. Rejects with a `DOMException` named `NotReadableError`, with the
+   * `path` of the file, when a file changes while the snapshot reads it.
+   */
   async snapshot(): Promise<string> {
     try {
       return await hashDirectory(this.root);
