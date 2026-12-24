@@ -254,6 +254,11 @@
       "version": "0.8.745",
       "description": "The root tsconfig.base.json of a repo whose nx.json init wrote gets \"allowUnreachableCode\": false, \"allowUnusedLabels\": false and \"noUncheckedSideEffectImports\": true in its compilerOptions, as the tsconfig.base.json of init does now (#9839); a value that is there stays (the other value is logged), a repo with no tsconfig.base.json gets none, a tsconfig.base.json that Nx cannot parse is logged and left, and the comments and formatting of the file stay. After it, the repo's typecheck fails on code that never runs, on a label that nothing uses, and on an import for its side effects whose file or types do not exist: delete the code and the label, fix the path, and give a project that imports a stylesheet types that declare *.css, such as vite/client.",
       "implementation": "./dist/migrations/update-0-8-745/use-dead-code-and-side-effect-flags.js"
+    },
+    "install-image-from-root-lockfile": {
+      "version": "0.8.752",
+      "description": "The image of a node-app installs its packages from the root lockfile (#10017). The target prune-lockfile of @nx/js wrote a lockfile with the root's version of a package also when the backend declares another one, and npm ci stopped the image build. In each project whose Dockerfile runs prune-lockfile, that file gets the stages that node-app writes now: manifests, dependencies (npm pkg delete devDependencies, then npm ci --omit=dev --ignore-scripts --workspace <package>) and build, the runtime stage copies /workspace of dependencies in place of its own npm ci, and prune-lockfile leaves the build command and the targets of the package.json. Every other line stays, also those that a person added. A Dockerfile that lost one of the texts node-app wrote stays as a whole, and a next step names the edits to make by hand; one with no prune-lockfile gets no change. A prune-lockfile that another target names stays and is logged.",
+      "implementation": "./dist/migrations/update-0-8-752/install-image-from-root-lockfile.js"
     }
   },
   "packageJsonUpdates": {

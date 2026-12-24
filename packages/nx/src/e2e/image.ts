@@ -5,10 +5,11 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { setInterval, setTimeout } from 'node:timers/promises';
 
-import { type Tree, updateJson } from '@nx/devkit';
+import { type Tree, readJsonFile, updateJson } from '@nx/devkit';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 import { DockerTestbed, forLogMessage } from '@zukhruf/testing/docker';
@@ -92,30 +93,42 @@ async function buildImage(root: string, ...options: string[]) {
   };
 }
 
-test('the image of a node-app that imports a workspace library', async (t) => {
+/** The versions of an npm package in the lockfile of a workspace. */
+function lockedVersions(root: string, name: string): string[] {
+  const { packages } = readJsonFile<{
+    packages: Record<string, { version?: string }>;
+  }>(join(root, 'package-lock.json'));
+  return Object.entries(packages).flatMap(([path, { version }]) =>
+    path.endsWith(`node_modules/${name}`) && version !== undefined
+      ? [version]
+      : [],
+  );
+}
+
+test('the image of a node-app that imports a workspace library, whose npm package has another version at the root', async (t) => {
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: 'apps/backend', port });
   await libraryGenerator(tree, {
-    importPath: '@acme/counts',
+    importPath: '@acme/durations',
     visibility: 'private',
-    description: 'Counts as a person reads them.',
+    description: 'Durations as a person reads them.',
   });
 
   // From here to writeWorkspace, the person's own code: a library on an npm
   // package, and two routes of the app, one of which throws.
-  const npmPackage = { plur: '7.0.0' };
+  const npmPackage = { 'pretty-ms': '10.0.0' };
   tree.write(
-    'packages/counts/src/index.ts',
-    `import plur from 'plur';
+    'packages/durations/src/index.ts',
+    `import prettyMilliseconds from 'pretty-ms';
 
-export function counted(count: number, noun: string): string {
-  return \`\${count} \${plur(noun, count)}\`;
+export function readable(milliseconds: number): string {
+  return prettyMilliseconds(milliseconds);
 }
 `,
   );
   // A bundled app declares the npm packages of a library that it imports, and
   // not the library (manifest/dependency-checks of @zukhruf/eslint).
-  for (const project of ['packages/counts', 'apps/backend']) {
+  for (const project of ['packages/durations', 'apps/backend']) {
     updateJson(
       tree,
       `${project}/package.json`,
@@ -126,12 +139,12 @@ export function counted(count: number, noun: string): string {
     );
   }
   tree.write(
-    'apps/backend/src/routes/puppies.route.ts',
-    `import { counted } from '@acme/counts';
+    'apps/backend/src/routes/duration.route.ts',
+    `import { readable } from '@acme/durations';
 import type { Hono } from 'hono';
 
 export default function (router: Hono): void {
-  router.get('/puppies', (c) => c.text(counted(2, 'puppy')));
+  router.get('/duration', (c) => c.text(readable(999.9999999999999)));
 }
 `,
   );
@@ -153,11 +166,16 @@ export default function (router: Hono): void {
     'apps/backend/src/app.ts',
     app.replace(
       routes,
-      `${routes}, import('./routes/puppies.route.ts'), import('./routes/broken.route.ts')`,
+      `${routes}, import('./routes/duration.route.ts'), import('./routes/broken.route.ts')`,
     ),
   );
 
   await using workspace = await writeWorkspace(tree);
+  const versions = lockedVersions(workspace.root, 'pretty-ms');
+  assert.ok(
+    versions.includes('10.0.0') && new Set(versions).size === 2,
+    `The lockfile must hold pretty-ms 10.0.0 and one other version, or this test no longer covers #10017. It holds ${versions.join(', ')}: take a package that another one still installs at an older version.`,
+  );
 
   await t.test(
     'built with no BUILD_SHA, it stops at the start with exit code 1 and its log names BUILD_SHA',
@@ -205,15 +223,16 @@ export default function (router: Hono): void {
   );
 
   await t.test(
-    'a request that calls the workspace library gets the answer of the library',
+    'a request that calls the workspace library gets the answer of the version that the library declares',
     async () => {
       await using server = await serve();
 
       const response = await fetch(
-        `http://${server.host}:${server.port}/api/puppies`,
+        `http://${server.host}:${server.port}/api/duration`,
       );
 
-      assert.equal(await response.text(), '2 puppies');
+      // pretty-ms 9 answers 999ms.
+      assert.equal(await response.text(), '1s');
       assert.equal(response.status, 200);
     },
   );

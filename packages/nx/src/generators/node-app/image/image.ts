@@ -39,14 +39,18 @@ export function pairedWeb(
 export function writeDockerfile(
   tree: Tree,
   serverBuild: ServerBuild,
-  image: Omit<Image, 'workspaces'>,
+  image: Omit<Image, 'workspaces' | 'packageName'>,
 ): void {
+  const { name: packageName } = readJson<{ name: string }>(
+    tree,
+    `${image.projectRoot}/package.json`,
+  );
   const { workspaces = [] } = readJson<{ workspaces?: string[] }>(
     tree,
     'package.json',
   );
   tree.write(
     `${image.projectRoot}/Dockerfile`,
-    serverBuild.dockerfile({ ...image, workspaces }),
+    serverBuild.dockerfile({ ...image, packageName, workspaces }),
   );
 }

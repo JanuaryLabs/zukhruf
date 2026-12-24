@@ -42,10 +42,10 @@ test('the web gets the client of the api, and the api serves the web build', asy
     tree.read('apps/backend/src/routes/ui.route.ts', 'utf-8') ?? '';
   assert.match(uiRoute, /serveStatic\(\{\n\s+root,\n\s+precompressed: true,/);
   const dockerfile = tree.read('apps/backend/Dockerfile', 'utf-8') ?? '';
-  assert.match(dockerfile, /--projects @acme\/backend,@acme\/web \\\n/);
+  assert.match(dockerfile, /--projects @acme\/backend,@acme\/web$/m);
   assert.match(
     dockerfile,
-    /^COPY --parents apps\/\*\/package\.json packages\/\*\/package\.json tools\/\*\/package\.json apps\/backend\/\.sdk-it\/package\.json \.\/\nRUN npm ci --ignore-scripts\n/m,
+    /^COPY --parents apps\/\*\/package\.json packages\/\*\/package\.json tools\/\*\/package\.json apps\/backend\/\.sdk-it\/package\.json \.\/\n\nFROM manifests AS dependencies\n/m,
   );
 });
 

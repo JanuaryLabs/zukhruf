@@ -268,7 +268,7 @@ test('node-app run again keeps the values of package.json and adds the target th
   assert.deepEqual(readManifest(tree, path), mine);
   assert.match(
     generatedFile(tree, 'apps/backend/Dockerfile'),
-    /--projects @acme\/api \\\n/,
+    /--projects @acme\/api$/m,
   );
 });
 
@@ -306,7 +306,7 @@ test('with two web apps, the image keeps the one that pair ran on last', async (
 
   assert.match(
     generatedFile(tree, 'apps/backend/Dockerfile'),
-    /--projects @acme\/backend,@acme\/admin \\\n/,
+    /--projects @acme\/backend,@acme\/admin$/m,
   );
   assert.deepEqual(fileContents(tree), before);
 });

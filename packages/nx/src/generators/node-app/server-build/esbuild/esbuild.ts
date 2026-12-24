@@ -61,8 +61,9 @@ function configure(tree: Tree, projectRoot: string): void {
     `${projectRoot}/package.json`,
     (packageJson: ProjectPackageJson) => {
       const targets = { ...packageJson.nx?.targets };
-      // Workspace libraries are bundled, so nothing is copied at deploy time;
-      // prune-lockfile alone writes the runtime manifest and lockfile.
+      // The bundle inlines the workspace packages, and the image installs the
+      // npm packages from the root lockfile.
+      delete targets['prune-lockfile'];
       delete targets['copy-workspace-modules'];
       delete targets['prune'];
       targets['build'] = buildTarget(projectRoot);
@@ -97,7 +98,7 @@ export const esbuild: ServerBuild = {
   },
   configure,
   // The bundle inlines the package and leaves its npm packages external, so
-  // prune-lockfile and dependency-checks need them in the app (ADR 0011).
+  // the image and dependency-checks need them in the app (ADR 0011).
   dependenciesOn: (library) => library.dependencies,
   dockerfile,
 };

@@ -1,7 +1,23 @@
 import type { Image } from '../contract.ts';
 
+/** From the stage `manifests`: the stage that installs what the image runs, and the head of the one that builds it. */
+export function installStages(packageName: string): string {
+  return `
+FROM manifests AS dependencies
+# npm ci also installs an optional peer that the lockfile holds for a
+# devDependency (nx, vite, typescript), so no manifest names one here.
+RUN npm pkg delete devDependencies --workspaces --include-workspace-root \\
+ && npm ci --omit=dev --ignore-scripts --workspace ${packageName}
+
+FROM manifests AS build
+ENV NX_DAEMON=false
+RUN npm ci --ignore-scripts
+`;
+}
+
 export function dockerfile(image: Image): string {
-  const { projectRoot, projectName, port, workspaces, spa } = image;
+  const { projectRoot, projectName, packageName, port, workspaces, spa } =
+    image;
   const manifests = workspaces
     .map((workspace) => `${workspace.replace(/\/+$/, '')}/package.json`)
     .join(' ');
@@ -15,8 +31,7 @@ export function dockerfile(image: Image): string {
 # @zukhruf/nx:node-app writes this file, and @zukhruf/nx:pair writes it again.
 # Build from the workspace root: \`nx run ${projectName}:docker:build\`.
 
-FROM node:lts-alpine AS build
-ENV NX_DAEMON=false
+FROM node:lts-alpine AS manifests
 # The lockfile is the latest npm's; the image's bundled npm can be older and
 # resolve peer ranges differently, so it must not decide the tree.
 RUN npm install -g npm@latest
@@ -27,12 +42,10 @@ WORKDIR /workspace
 # the generator ran: a new workspace needs its manifest here.
 COPY package-lock.json package.json .npmrc ./
 COPY --parents ${manifests} ./
-RUN npm ci --ignore-scripts
-# .dockerignore keeps node_modules, dist, .nx, .git, .env* and generated
+${installStages(packageName)}# .dockerignore keeps node_modules, dist, .nx, .git, .env* and generated
 # sdk-it output out of the context.
 COPY . .
-RUN NODE_ENV=production npx nx run-many --targets build --configuration production --projects ${buildProjects} \\
- && npx nx run ${projectName}:prune-lockfile
+RUN NODE_ENV=production npx nx run-many --targets build --configuration production --projects ${buildProjects}
 
 FROM node:lts-alpine AS runtime
 # The commit this image is built from; /api/healthz reports it. docker:build
@@ -41,12 +54,8 @@ ARG BUILD_SHA
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=${port} BUILD_SHA=$BUILD_SHA${uiRoot}
 # logging.ts logs each warning as JSON; Node prints no line of its own.
 ENV NODE_NO_WARNINGS=1
-RUN npm install -g npm@latest
 WORKDIR /app
-# prune-lockfile writes the runtime manifest (type: module, runtime deps only)
-# and a lockfile reduced to that closure.
-COPY --from=build /workspace/${projectRoot}/dist/package.json /workspace/${projectRoot}/dist/package-lock.json ./
-RUN npm ci --omit=dev --ignore-scripts
+COPY --from=dependencies /workspace ./
 COPY --from=build /workspace/${projectRoot}/dist ./${projectRoot}/dist
 ${spaCopy}USER node
 EXPOSE ${port}

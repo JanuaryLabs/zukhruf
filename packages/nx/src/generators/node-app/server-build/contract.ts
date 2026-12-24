@@ -8,6 +8,8 @@ export interface Image extends Pick<
   App,
   'projectRoot' | 'projectName' | 'port'
 > {
+  /** The `name` of the app's package.json, which npm finds the app by. Nx can give the project another one. */
+  packageName: string;
   /** The `workspaces` of the root package.json: npm ci reads the manifest of each. */
   workspaces: string[];
   /** The paired web app, whose build the image serves. A backend with no pair has none. */

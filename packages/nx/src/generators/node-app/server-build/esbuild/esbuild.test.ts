@@ -37,11 +37,7 @@ test('the build is one ESM esbuild bundle with each npm package external', async
     dependsOn: ['^build'],
     options: { env: { NODE_ENV: 'production', NODE_NO_WARNINGS: '1' } },
   });
-  assert.equal(
-    typeof targets['prune-lockfile'],
-    'object',
-    'prune-lockfile stays',
-  );
+  assert.equal(targets['prune-lockfile'], undefined);
   assert.equal(targets['copy-workspace-modules'], undefined);
   assert.equal(targets.prune, undefined);
   // The format, lint and test areas infer these.

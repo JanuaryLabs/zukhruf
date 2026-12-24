@@ -43,8 +43,8 @@ export function mergeNodeNxJson(
     addGeneratedSourceDefaults(nxJson);
     addPortlessProxyEnv(nxJson);
     // sdk-it.config.ts imports the root CLI, and openapi.ts the root
-    // @sdk-it/openapi. Outside production, their closure stays out of the
-    // pruned runtime lockfile of the app.
+    // @sdk-it/openapi. manifest/dependency-checks asks the app to declare what
+    // a production file imports, and the image would install both.
     nxJson.namedInputs ??= {};
     nxJson.namedInputs['production'] = unique([
       ...(nxJson.namedInputs['production'] ?? ['default']),

@@ -61,9 +61,9 @@ function serveTarget(own: ProjectTargets['serve']) {
 }
 
 /**
- * The app manifest is its deploy manifest: `prune-lockfile` copies its
- * dependencies into dist/package.json, and @nx/dependency-checks keeps them
- * right, because the bundle leaves each npm package external.
+ * The app manifest is its deploy manifest: the image installs its
+ * dependencies, and manifest/dependency-checks keeps them right, because the
+ * bundle leaves each npm package external.
  */
 export function writeProjectPackageJson(tree: Tree, app: App): void {
   const imageTag = imageTagFor(app.projectName);
