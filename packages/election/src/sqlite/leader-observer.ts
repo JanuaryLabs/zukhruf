@@ -1,6 +1,6 @@
 import { type Clock, Future } from '@zukhruf/async';
 
-import { type Left, readLeader } from './leader-reader.ts';
+import { type LeaveReason, readLeader } from './leader-reader.ts';
 
 /**
  * A reader of the leader's pipe that never tries the claim, after etcd's
@@ -9,7 +9,7 @@ import { type Left, readLeader } from './leader-reader.ts';
  */
 export class LeaderObserver implements Disposable {
   readonly #stop = new AbortController();
-  readonly #left = new Future<Left | 'absent'>();
+  readonly #left = new Future<LeaveReason | 'absent'>();
 
   constructor(recordPath: string, clock: Clock) {
     readLeader(recordPath, {
@@ -32,7 +32,7 @@ export class LeaderObserver implements Disposable {
    * user's, or its listen queue was full. Rejects with any other error.
    * Never settles after a disposal.
    */
-  get left(): Promise<Left | 'absent'> {
+  get left(): Promise<LeaveReason | 'absent'> {
     return this.#left.wait();
   }
 

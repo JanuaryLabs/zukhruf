@@ -8,6 +8,7 @@ export { LeaderSelectorWarning } from './leader-selector-warning.ts';
 export { type ResignOptions, Term, type TermSteps } from './term.ts';
 export { TermWarning } from './term-warning.ts';
 export { type LeaderObserver } from './sqlite/leader-observer.ts';
+export type { LeaveReason } from './sqlite/leader-reader.ts';
 export {
   SqliteElection,
   type SqliteElectionOptions,
