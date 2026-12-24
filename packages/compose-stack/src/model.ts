@@ -1,0 +1,152 @@
+import type { Compose, Service, Volume } from '@json-types/compose';
+
+export const STACK_NETWORK = 'stack';
+
+type Labels = Readonly<Record<string, string>>;
+
+interface Labelled {
+  readonly labels?: Labels;
+}
+
+type ResolvedBuild = Exclude<NonNullable<Service['build']>, string> & Labelled;
+
+interface ResolvedPort {
+  readonly target: number;
+  readonly protocol: string;
+}
+
+type ResolvedService = Service &
+  Labelled & {
+    readonly build?: ResolvedBuild;
+    readonly ports?: readonly ResolvedPort[];
+  };
+
+type ResolvedVolume = NonNullable<Volume> &
+  Labelled & { readonly external?: boolean };
+
+/** The model of `docker compose config --format json`, which writes each short form out. */
+export type ResolvedModel = Compose & {
+  readonly services: Readonly<Record<string, ResolvedService>>;
+  readonly volumes?: Readonly<Record<string, ResolvedVolume>>;
+};
+
+/** The container ports that the files publish with tcp, by service (ADR 0005). */
+export function publishedPorts(
+  model: ResolvedModel,
+): ReadonlyMap<string, readonly number[]> {
+  return new Map(
+    Object.entries(model.services).map(([name, service]) => {
+      const ports: readonly ResolvedPort[] = service.ports ?? [];
+      return [
+        name,
+        ports
+          .filter(({ protocol }) => protocol === 'tcp')
+          .map(({ target }) => target),
+      ];
+    }),
+  );
+}
+
+export function hasBuild(model: ResolvedModel): boolean {
+  return Object.values(model.services).some(({ build }) => build !== undefined);
+}
+
+/** The model to build. Each image gets only a tag that starts with `tag`, because another one could be a tag that someone else uses. */
+export function buildModel(
+  model: ResolvedModel,
+  { tag, labels }: { tag: string; labels: Labels },
+): Compose {
+  return {
+    ...model,
+    services: mapEntries(model.services, (service, name) => {
+      if (service.build === undefined) return service;
+      const { tags: _tags, ...build }: ResolvedBuild = service.build;
+      return {
+        ...service,
+        image: builtImage(tag, name),
+        build: { ...build, labels: withLabels(service.build, labels) },
+      };
+    }),
+  };
+}
+
+/** The model to run (ADR 0003), whose network has no subnet yet. */
+export function stackModel(
+  model: ResolvedModel,
+  { project, tag, labels }: { project: string; tag: string; labels: Labels },
+): Compose {
+  // A service can run the image that another one builds, by its name.
+  const built = new Map(
+    Object.entries(model.services).flatMap(([name, { build, image }]) =>
+      build === undefined || image === undefined
+        ? []
+        : [[image, builtImage(tag, name)]],
+    ),
+  );
+  return {
+    ...model,
+    name: project,
+    services: mapEntries(model.services, (service, name) => {
+      const {
+        build,
+        ports: _ports,
+        container_name: _containerName,
+        ...kept
+      } = service;
+      const image =
+        build === undefined
+          ? built.get(service.image ?? '')
+          : builtImage(tag, name);
+      return {
+        ...kept,
+        ...(image !== undefined && { image, pull_policy: 'never' }),
+        labels: withLabels(service, labels),
+        networks: { [STACK_NETWORK]: null },
+      };
+    }),
+    networks: {
+      [STACK_NETWORK]: {
+        internal: true,
+        labels: { ...labels },
+      },
+    },
+    volumes: mapEntries(model.volumes ?? {}, (volume) => {
+      if (volume.external === true) return volume;
+      // A name in the files is one volume for all stacks, and `down` removes it.
+      const { name: _name, ...kept } = volume;
+      return { ...kept, labels: withLabels(volume, labels) };
+    }),
+  };
+}
+
+export function withSubnet(stack: Compose, subnet: string): Compose {
+  return {
+    ...stack,
+    networks: {
+      [STACK_NETWORK]: {
+        ...stack.networks?.[STACK_NETWORK],
+        ipam: { config: [{ subnet }] },
+      },
+    },
+  };
+}
+
+function builtImage(tag: string, service: string): string {
+  return `${tag}-${service}`;
+}
+
+function withLabels(
+  { labels }: Labelled,
+  owner: Labels,
+): Record<string, string> {
+  return { ...labels, ...owner };
+}
+
+function mapEntries<From, To>(
+  record: Readonly<Record<string, From>>,
+  map: (value: From, key: string) => To,
+): Record<string, To> {
+  return Object.fromEntries(
+    Object.entries(record).map(([key, value]) => [key, map(value, key)]),
+  );
+}

@@ -9,9 +9,11 @@ A test proves the working tree only when the stack runs an image of that tree. M
 ## Decision
 
 1. The first `start()` of a `ComposeStack` runs `docker compose build`. The other starts of the process wait for it.
-2. Each process builds under a tag of its own, and its stacks run that tag. The build has the labels of the owner, so the image goes when the process ends ([ADR 0006](./0006-the-owners-labels-remove-the-stack-of-a-killed-process.md)).
+2. Each `ComposeStack` builds under a tag of its own, `compose-stack:<name>-<8 hex digits>-<service>`, and its stacks run that tag with `pull_policy: never`. The service is in the tag and not in the name, because a service can have capitals and the name of an image cannot. `tags` of a build go, because they could move a tag that others use. The build has the labels of the owner, so the image goes when the process ends ([ADR 0006](./0006-the-owners-labels-remove-the-stack-of-a-killed-process.md)).
 3. The package takes no lease for the build. Processes that build at the same time share the work, because BuildKit runs equal steps once.
-4. The build is the stack's own job. `DockerTestbed.image()` of `@zukhruf/testing` skips a build when the tag exists, so it fits a tag that holds the hash of its inputs and not a working tree (#9672).
+4. A service with no `build` that names the image of a service with one runs the built image, as in Compose.
+5. The build stops when the last start that waits for it leaves, and that start waits for its end. Otherwise the build could make an image after the owner ended.
+6. The build is the stack's own job. `DockerTestbed.image()` of `@zukhruf/testing` skips a build when the tag exists, so it fits a tag that holds the hash of its inputs and not a working tree (#9672).
 
 ## Considered Options
 

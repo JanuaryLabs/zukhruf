@@ -18,6 +18,7 @@ A killed process does not run its disposal. Its stack must go without a later ru
 
 ## Consequences
 
+- A killed process leaves its temporary folder on its own machine. It holds the names of the variables and no value ([ADR 0004](./0004-the-package-runs-the-compose-cli-through-command-of-zukhruf-process.md)).
 - `DockerOwner` gives its client as `docker` since 58c611f32 (#9903).
 - A joined container belongs to another owner. The reaper disconnects it from the network of a killed stack since 561f2f2c7 (#9883), so the network goes at once and the container keeps running.
 

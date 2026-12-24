@@ -99,7 +99,7 @@ services:
     ports: ['8080']
 ```
 
-A value that only the code knows, such as the name of a fresh database, comes in through `variables`. Each character of it arrives as given.
+A value that only the code knows, such as the name of a fresh database, comes in through `variables`. Each character of it arrives as given. The names `PATH`, `PWD`, `COMPOSE_PROJECT_NAME`, `DOCKER_HOST` and `DOCKER_CONTEXT` are the exception: the Docker CLI has its own, so a variable with one of them rejects the start with a `TypeError`, and a file that reads `${PATH}` gets the `PATH` of the CLI ([ADR 0004](./docs/adr/0004-the-package-runs-the-compose-cli-through-command-of-zukhruf-process.md)).
 
 ## Stop a service and read its exit code
 
@@ -111,7 +111,8 @@ It sends the stop signal of the service, waits for the end and gives the exit co
 
 ## Find out why it failed
 
-- A start that fails rejects with `ComposeStackStartError`. Its message has the last lines of each failed service, for a person to read.
+- A start in which a service fails rejects with `ComposeStackStartError`. A service failed when it exited with a code that is not 0, or when it is unhealthy or dead. The message has the last lines of each failed service, for a person to read.
+- A start that fails with no failed service rejects with `ComposeCommandError`, which has the arguments, the exit code and the stderr of the Compose command. Examples: files that do not resolve, a build that fails, a name in `start` that is no service, and a program that the engine cannot start.
 - The disposal writes the full output of each service to `<logDirectory>/<service>.log`. Name the directory after the test, so that the log of a failed test is easy to find. Keep that directory out of the build context of your images, or each run builds them again. A running test has no log to assert on ([ADR 0008](./docs/adr/0008-the-output-of-the-services-goes-to-a-directory-at-the-disposal.md)).
 
 ## API
@@ -139,7 +140,7 @@ export interface StartSettings {
   readonly logDirectory: string;
   /** What to start, with what it depends on. Default: each service. */
   readonly start?: readonly [string, ...string[]];
-  /** The variables of the Compose files. No `.env` file and no variable of this process is read. */
+  /** The variables of the Compose files. No `.env` file is read, and no variable of this process but `PATH`. */
   readonly variables?: Readonly<Record<string, string>>;
   /** The name in the stack → the id of a container outside it. */
   readonly containers?: Readonly<Record<string, string>>;

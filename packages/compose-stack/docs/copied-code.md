@@ -1,0 +1,8 @@
+# Copied code
+
+A fix here goes into each place below, and the commit names the files.
+
+| Here                                                                                                                                                                        | The same in                                                                                              | Why it is a copy                                                                                                             |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `engineOfItsOwn` in `src/testing/engine-of-its-own.ts`, whose container belongs to an owner and whose daemon a test cannot kill, and which gives an owner on the new engine | `packages/docker-reaper/src/testing/engine-of-its-own.ts`                                                | Test helpers stay copied between packages ([root ADR 0001](../../../docs/adr/0001-zukhruf-is-a-layered-standard-library.md)) |
+| The pull of the images and the test label of `engine` in `src/testing/engine.ts`, and `CHILD_VARIABLES` in `src/testing/stack-process.ts`, which also has `PATH`            | `packages/docker-reaper/src/testing/engine.ts` and `packages/docker-reaper/src/testing/owner-process.ts` | Test helpers stay copied between packages                                                                                    |
