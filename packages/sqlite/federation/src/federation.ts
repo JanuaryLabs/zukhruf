@@ -34,12 +34,6 @@ export type FederationOptions = Pick<
   readonly locate: Locate;
 };
 
-// The text that SQLite compiles to no statement: spaces, comments and
-// semicolons (tokenize.c). It is matched, not prepared: prepare of node:sqlite
-// refuses such a text on Node, and gives a statement for it on Bun.
-const NO_STATEMENT =
-  /^(?:[ \t\n\f\r;]|--[^\n]*(?:\n|$)|\/\*(?=[^])(?:[^*]|\*(?!\/))*(?:\*\/|$))*$/;
-
 // One read-only handle over main and every database the host can locate, past
 // the limit on how many one SQLite connection attaches at once. Main stays
 // open; each statement attaches and detaches the additional databases it names.
@@ -81,13 +75,26 @@ export class Federation implements Disposable {
   }
 
   // Runs one SQL string, discovering additional databases from qualified names.
-  // Comments and empty statements are allowed after the statement, but a
+  // SQLite judges the tail: comments and empty statements are allowed, but a
   // second statement, even malformed, is rejected before the first executes.
   query(sql: string): QueryResult {
     return this.#statement(() => {
       const statement = this.#connection.prepare(sql);
-      if (!NO_STATEMENT.test(sql.slice(statement.sourceSQL.length)))
-        throw new Error('Run one SQL statement at a time');
+      // SQLite compiles no statement from a tail of spaces, comments and
+      // semicolons: Node then refuses the prepare, and Bun gives a statement
+      // that fails when it is read. An error of SQLite means that the tail
+      // holds a statement that does not compile.
+      let another: boolean;
+      try {
+        const tail = sql.slice(statement.sourceSQL.length);
+        another = this.#connection.prepare(tail).sourceSQL !== '';
+      } catch (error) {
+        another =
+          Error.isError(error) &&
+          'code' in error &&
+          error.code === 'ERR_SQLITE_ERROR';
+      }
+      if (another) throw new Error('Run one SQL statement at a time');
       statement.setReturnArrays(true);
       return {
         columns: statement.columns().map(({ name }) => name),
