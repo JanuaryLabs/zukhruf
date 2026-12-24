@@ -2,6 +2,13 @@
 
 Status: Accepted 2026-12-24 (backlog #10152).
 
+Amended on 2026-12-25 (#10264): a `no-answer` names its reason when the AI SDK leaves it out. This is a gap of `@ai-sdk/provider-utils` 5.0.92. `handleFetchError` ends its message with the message of the cause (`Cannot connect to API: ${cause.message}`, `dist/index.js:634`, and with the thrown error's message at line 655) and does not look whether that is empty. It is empty when a host has more than one address, such as `localhost`, and none answers: Node gives an `AggregateError` with no message (`lib/net.js:1492`, Node 26.15). The place for the fix is `handleFetchError`. Until then `modelCallError` adds the reason once, for every provider:
+
+- The reason is the messages of the `AggregateError`'s members, which are Node's own words for one address: `connect ECONNREFUSED ::1:4000, connect ECONNREFUSED 127.0.0.1:4000`. For another cause with an empty message it is the cause's `code`, and with no code it is `no reason given`: line 634 takes any cause that a host's `fetch` gives.
+- A host name, an address and a port are no secret, so the message may hold them. A URL can hold a key in its query, so the `url` of the `APICallError` is not read. The mask and the limit of 400 characters apply to the added text too.
+- A message that has a reason, as with one address, stays as the AI SDK wrote it.
+- Not used: `getErrorMessage` of `@ai-sdk/provider` gives `AggregateError` for this cause, and `getSystemErrorMessage` of `node:util` takes an `errno`, which the `AggregateError` does not have, and names no address.
+
 Decision-makers: the capricious session 769dd6c7, from its research of 2026-12-24 on the errors of the AI SDK. The agent that built #10152 chose the rules for the gateway from the source of the AI SDK. Ezz chose how far the redesign of failures a person can fix goes: "All six steps".
 
 A model call can fail in a way that a person can fix: a missing key, a spent quota, a wrong model name, a lost network. A host then prints one line. Any other failure is a bug or an unusable answer, and a host needs its stack. The AI SDK has no single class for the first group. The research found 13 places in 7 repositories that each keep their own list of its classes, and the lists differ.
@@ -86,4 +93,5 @@ The facts below are of `ai` 7.1.5, `@ai-sdk/provider` 4.0.40 and `@ai-sdk/gatewa
 - The second review of 2026-12-24 found seven more. Their tests in the same file: 25 of 142 failed on the code before, and the test of a broken connection failed on the loop that the README had. 42 mutants of the rules it touched, 42 caught.
 - Before the review: 17 mutants of `src/calls/model-call-error.ts` on 2026-12-24, 17 caught.
 - Probe of 2026-12-24 over a `MockLanguageModelV4` that answers 429: `modelCallError` in `errorTranslationMiddleware` gave 1 request, and outside `generateText` 3.
+- Amendment of 2026-12-25: `src/calls/model-call-error.test.ts` has a host with two addresses and one with one, both with the error of Node's own `connect`, a cause with a code only, one with neither, and a key in the added text. Red before the change: 4 of 106 failed. 5 mutants, 5 caught.
 - Sources: [openai-node error.ts](https://raw.githubusercontent.com/openai/openai-node/master/src/core/error.ts), [anthropic-sdk error.ts](https://raw.githubusercontent.com/anthropics/anthropic-sdk-typescript/main/src/core/error.ts), [LiteLLM exceptions.py](https://raw.githubusercontent.com/BerriAI/litellm/main/litellm/exceptions.py), [gateway-error.ts](https://raw.githubusercontent.com/vercel/ai/main/packages/gateway/src/errors/gateway-error.ts), [inspect_ai _model.py](https://raw.githubusercontent.com/UKGovernmentBEIS/inspect_ai/main/src/inspect_ai/model/_model.py), [LangChain JS errors](https://raw.githubusercontent.com/langchain-ai/langchainjs/main/libs/langchain-core/src/errors/index.ts).

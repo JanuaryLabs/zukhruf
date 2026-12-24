@@ -85,7 +85,9 @@ export function modelCallError(error: unknown): ModelCallError | undefined {
     return refused(error.statusCode, error);
   if (APICallError.isInstance(error)) {
     const { statusCode } = error;
-    if (statusCode === undefined || isOwnTimeout(error)) return noAnswer(error);
+    if (statusCode === undefined)
+      return noAnswer(hasNoReason(error) ? withReason(error) : error);
+    if (isOwnTimeout(error)) return noAnswer(error);
     if (statusCode >= 400) return refused(statusCode, error);
     // The status came, and the body did not, or the connection broke in it. An
     // answer that the SDK cannot read has such a status too, and is neither.
@@ -96,6 +98,28 @@ export function modelCallError(error: unknown): ModelCallError | undefined {
       : undefined;
   }
   return undefined;
+}
+
+/**
+ * The AI SDK ends its "Cannot connect to API: " with the message of the cause
+ * (`handleFetchError` of `@ai-sdk/provider-utils`), also when that is empty.
+ */
+function hasNoReason({ cause }: APICallError): boolean {
+  return Error.isError(cause) && cause.message === '';
+}
+
+/**
+ * Node tries each address of a host, and its AggregateError for all of them has
+ * no message. The words of its members name the code, the address and the port.
+ */
+function withReason({ message, cause }: APICallError): ProviderError {
+  if (cause instanceof AggregateError) {
+    const tried = cause.errors.map((each) => field(each, 'message'));
+    return { message: `${message}${tried.join(', ')}` };
+  }
+  const code = field(cause, 'code');
+  const reason = typeof code === 'string' ? code : 'no reason given';
+  return { message: `${message}${reason}` };
 }
 
 /**
