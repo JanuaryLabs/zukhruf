@@ -36,6 +36,12 @@ export interface NodeProcess extends AsyncDisposable {
   [Symbol.asyncDispose](): Promise<void>;
 }
 
+/** What a start with `ready: { message }` waited for. */
+export interface ReadyMessage {
+  /** The message that matched. `messages` and `next()` give it too. */
+  readonly readyMessage: Message;
+}
+
 function isMessage(value: unknown): value is Message {
   return (
     typeof value === 'object' &&

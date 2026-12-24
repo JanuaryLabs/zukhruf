@@ -63,7 +63,7 @@ export async function startReservationApp({
     env: { ...process.env, TMPDIR: directory, TEMP: directory },
     clock: globalThis,
   }).start({ ready: { message: 'listening' }, signal });
-  const { port } = await server.next('listening', { signal });
+  const { port } = server.readyMessage;
   const shared = join(directory, 'mutex');
   if (stock !== undefined) arrangeStock(join(shared, 'inventory.db'), stock);
   const queue = new Mutex(

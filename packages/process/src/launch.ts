@@ -40,13 +40,21 @@ export interface Run {
   readonly ipc: boolean;
 }
 
-export interface Launch {
+/**
+ * Waits until the process is ready, and gives what it waited for: the members
+ * that the ready form adds to the started process.
+ */
+export type ReadyWait<Found extends object> = (
+  started: StartedProcess,
+) => Promise<Found>;
+
+export interface Launch<Found extends object> {
   readonly stdin: StdinOption;
   readonly stdout: StdoutOption;
   readonly stderr: StderrOption;
   readonly signal: AbortSignal | undefined;
   /** Resolves when the process is ready; undefined: ready at the start. */
-  readonly ready: ((started: StartedProcess) => Promise<void>) | undefined;
+  readonly ready: ReadyWait<Found> | undefined;
   /**
    * Opens an IPC channel to a Node.js target and gets the child in the tick
    * of the spawn, before a message can arrive with no listener.
@@ -84,19 +92,28 @@ export async function runUnderKeeper(
   return completedFrom(result);
 }
 
+export interface Launched<
+  Found extends object,
+  Stdin extends Writable | null = Writable | null,
+> {
+  readonly started: StartedProcess<Stdin>;
+  /** What `ready` gave; undefined with no `ready`. */
+  readonly found: Found | undefined;
+}
+
 /** Starts the target, and resolves when it is ready (ADR 0006). */
-export function startUnderKeeper(
+export function startUnderKeeper<Found extends object>(
   target: Target,
-  launch: Launch & { readonly stdin: 'pipe' },
-): Promise<StartedProcess<Writable>>;
-export function startUnderKeeper(
+  launch: Launch<Found> & { readonly stdin: 'pipe' },
+): Promise<Launched<Found, Writable>>;
+export function startUnderKeeper<Found extends object>(
   target: Target,
-  launch: Launch,
-): Promise<StartedProcess>;
-export async function startUnderKeeper(
+  launch: Launch<Found>,
+): Promise<Launched<Found>>;
+export async function startUnderKeeper<Found extends object>(
   target: Target,
-  { stdin, stdout, stderr, signal, ready, channel }: Launch,
-): Promise<StartedProcess> {
+  { stdin, stdout, stderr, signal, ready, channel }: Launch<Found>,
+): Promise<Launched<Found>> {
   signal?.throwIfAborted();
   const { subprocess } = await spawnUnderKeeper(target, signal, {
     stdio: [
@@ -162,15 +179,14 @@ export async function startUnderKeeper(
       await started.stop();
       throw signal.reason;
     }
-    return started;
+    return { started, found: undefined };
   }
   try {
-    await untilAborted(ready(started), signal);
+    return { started, found: await untilAborted(ready(started), signal) };
   } catch (error) {
     await started.stop();
     throw signal?.aborted === true ? signal.reason : error;
   }
-  return started;
 }
 
 /**
