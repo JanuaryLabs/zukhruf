@@ -189,17 +189,6 @@ async function descendantsOf(pid: number): Promise<number[]> {
   return descendants;
 }
 
-/** SIGKILLs the process; one that was running at the look can end before the kill. */
-function killIfRunning(pid: number): void {
-  try {
-    process.kill(pid, 'SIGKILL');
-  } catch (error) {
-    if (!(Error.isError(error) && 'code' in error && error.code === 'ESRCH')) {
-      throw error;
-    }
-  }
-}
-
 /** `<pid> <command>` of each of the processes that still runs. */
 async function running(pids: readonly number[]): Promise<string[]> {
   if (pids.length === 0) return [];
@@ -672,25 +661,18 @@ console.log('ready');
 `;
         await using client = await startClient(source, t.signal);
         const ofClient = await descendantsOf(client.pid);
-        // Each process of this test, the remote ones too, for the cleanup.
-        const ofTest = await descendantsOf(process.pid);
-        try {
-          // Act
-          client.signal('SIGKILL');
-          await client.ended;
 
-          // Assert
-          assert.deepEqual(
-            await running(ofClient),
-            [],
-            'the processes of the client that outlived it',
-          );
-          await sshd.connectionsEnded({ signal: t.signal });
-        } finally {
-          for (const line of await running(ofTest)) {
-            killIfRunning(Number.parseInt(line, 10));
-          }
-        }
+        // Act
+        client.signal('SIGKILL');
+        await client.ended;
+
+        // Assert
+        assert.deepEqual(
+          await running(ofClient),
+          [],
+          'the processes of the client that outlived it',
+        );
+        await sshd.connectionsEnded({ signal: t.signal });
       } finally {
         await removeLabeled(local, run);
       }
