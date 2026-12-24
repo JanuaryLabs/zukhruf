@@ -53,7 +53,10 @@ The full program is in the recipe [Stop two requests from selling the last item]
 
 ## Select a lock store
 
-First find who writes to the resource. Then select the lock store with that [reach](./docs/concepts/reach.md). Each family of lock stores has its own import path. The root `@zukhruf/mutex` gives only the core: `Mutex`, `Key`, `Semaphore` and its `Permit`, the acquire modes, `LockStore`, `FifoLockStore`, `AcquireOptions`, `LockHandle`, `leaseFor` and `LeaseLostError` ([ADR 0020](./docs/adr/0020-each-store-family-has-its-own-import-path.md)).
+First find who writes to the resource. Then select the lock store with that [reach](./docs/concepts/reach.md). Each family of lock stores has its own import path. The root `@zukhruf/mutex` gives only the core ([ADR 0020](./docs/adr/0020-each-store-family-has-its-own-import-path.md)):
+
+- **Values:** `Mutex`, `Key`, `MutexElection`, `Semaphore`, the acquire modes `Modes`, `WaitMode` and `SkipIfBusyMode`, `leaseFor`, `MutexWarning` and `LeaseLostError`.
+- **Types only:** `LockStore`, `FifoLockStore`, `AcquireOptions`, `LockHandle`, `KeyAttempt`, `MutexElectionOptions`, `Permit`, `SemaphoreOptions`, `SemaphoreAcquireOptions`, `SemaphoreTryAcquireOptions`, `AcquireMode`, `SkipIfBusyOptions`, `Acquired`, `NotAcquired`, `Outcome`, `ModeResult` and `OutcomeResults`.
 
 | Lock store                                                       | Import                       | Reach                                        | Order                                   | A holder stops                                | Needs                                                                                                                                                                                          |
 | ---------------------------------------------------------------- | ---------------------------- | -------------------------------------------- | --------------------------------------- | --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

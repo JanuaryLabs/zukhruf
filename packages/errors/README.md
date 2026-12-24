@@ -411,7 +411,15 @@ The three have only leaves: no branded class of theirs has a subclass, so the fa
 
 semantic-layer uses it too (f3b94d0, #9941), with five leaves: `new ErrorScope('@workspace/mcp')` in `src/error-scope.ts`, which the package does not export, brands four classes in three modules, and `new ErrorScope('@workspace/warehouse')` in `src/warehouse.ts` brands `WarehouseNotReadyError`.
 
-`@zukhruf/model-middleware` uses it for `ModelCallError` (8feb9784e). Four more packages use it for the classes that a person can fix (#10165), each operational: `LockFileError` and `PipelineBusyError` of `@zukhruf/incremental`, `ExitError`, `ProgramNotFoundError` and `ProgramNotExecutableError` of `@zukhruf/process`, `FileNotFoundError` and `NetworkDirectoryError` of `@zukhruf/fs`, and `LaunchdUnavailableError` of `@zukhruf/launchd` (010b7290f, #10419). The last two of `@zukhruf/process` are leaves of its family `StartError` (`brandFamily`), whose other leaves, `WorkingDirectoryError` and `SpawnRefusedError`, are branded and not operational (c7d9507b5).
+`@zukhruf/model-middleware` uses it for `ModelCallError` (8feb9784e). Five more packages use it for the classes that a person can fix (#10165), each operational:
+
+- `@zukhruf/incremental`: `LockFileError` and `PipelineBusyError`.
+- `@zukhruf/process`: `ExitError`, `ProgramNotFoundError` and `ProgramNotExecutableError`.
+- `@zukhruf/fs`: `FileNotFoundError` and `NetworkDirectoryError`.
+- `@zukhruf/launchd`: `LaunchdUnavailableError` (010b7290f, #10419).
+- `@zukhruf/batch`: `BatchMismatchError`, `UnknownStartError`, `UnknownPriceError` and `NoRouteStartedError` (f165ff193, #10151).
+
+The last two of `@zukhruf/process` are leaves of its family `StartError` (`brandFamily`), whose other leaves, `WorkingDirectoryError` and `SpawnRefusedError`, are branded and not operational (c7d9507b5).
 
 Every other error class of zukhruf, about 150 classes in 31 packages, is backlog #6274, which Ezz parked on 2026-11-28. It is not part of this package's first release. Docker is the first tree among them: it throws `DockerError` and `DockerEngineError` themselves today (`container-process.ts`, `containers.ts` and `multiplexed-stream.ts` throw `DockerError`; `engine-client.ts`, `progress.ts` and `build-progress.ts` throw `DockerEngineError`). When docker moves, each becomes a family, and the cases it threw get a new leaf, such as `EngineRequestError`.
 
