@@ -12,8 +12,17 @@ config=/etc/docker/daemon.json
 [ -f "$config" ] || echo '{}' | sudo tee "$config" > /dev/null
 jq '."registry-mirrors" = ["https://mirror.gcr.io"]' "$config" > "$RUNNER_TEMP/daemon.json"
 sudo cp "$RUNNER_TEMP/daemon.json" "$config"
-sudo systemctl restart docker
-docker info --format '{{json .RegistryConfig.Mirrors}}' | grep -F mirror.gcr.io
+# A reload, not a restart: a restart would end the job's service containers.
+sudo systemctl reload docker
+mirrored() { docker info --format '{{json .RegistryConfig.Mirrors}}' | grep -F mirror.gcr.io; }
+for _ in $(seq 1 20); do
+  mirrored && break
+  sleep 0.5
+done
+mirrored > /dev/null || {
+  echo "::error::The engine did not take the mirror"
+  exit 1
+}
 
 free="$(df --output=avail --block-size=1G / | tail -1 | tr -d ' ')"
 if [ "$free" -ge "$MIN_FREE_GB" ]; then

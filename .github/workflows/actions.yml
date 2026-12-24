@@ -466,6 +466,12 @@ jobs:
   setup-docker:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    services:
+      # setup-docker must leave it running.
+      service:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_PASSWORD: test
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -477,8 +483,9 @@ jobs:
         with:
           min-free-gb: '1'
 
-      - name: The engine asks the mirror first, still pulls, and no toolchain is gone
+      - name: The engine asks the mirror first, still pulls and keeps the service, and no toolchain is gone
         run: |
+          docker ps --format '{{.Image}}' | grep -F postgres:18-alpine
           docker info --format '{{json .RegistryConfig.Mirrors}}' | grep -F mirror.gcr.io
           docker run --rm busybox:1.37.0 true
           [ -d /usr/local/lib/android ] || { echo "it deleted a toolchain with enough disk free" >&2; exit 1; }

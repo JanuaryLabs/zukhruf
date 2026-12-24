@@ -15,4 +15,4 @@ steps:
 | ------------- | --------------------------------------------------------------------- |
 | `min-free-gb` | The free disk, in GB, that the images and containers of the job need. |
 
-Call it before the first step that uses Docker: it restarts the engine. The deletes take one to three minutes and go on beside the next steps, so the disk must hold what those steps write in that time. On 2026-12-24 a runner of a private repository had 14 GB free and one of a public repository 86 GB. Pin `@main`, as with `setup-workspace`.
+Call it before the first step that pulls an image. The engine reloads its settings and does not restart, so the job's `services:` keep running. The deletes take one to three minutes and go on beside the next steps, so the disk must hold what those steps write in that time. On 2026-12-24 a runner of a private repository had 14 GB free and one of a public repository 86 GB. Pin `@main`, as with `setup-workspace`.
