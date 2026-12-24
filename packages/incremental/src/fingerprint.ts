@@ -36,12 +36,7 @@ export async function streamFingerprint(bytes: Readable): Promise<string> {
 
 /** Whether a file is at the path. */
 export async function isFile(path: string): Promise<boolean> {
-  try {
-    return (await stat(path)).isFile();
-  } catch (error) {
-    if (isAbsent(error)) return false;
-    throw error;
-  }
+  return (await stat(path, { throwIfNoEntry: false }))?.isFile() === true;
 }
 
 /** Whether nothing is at the path: it is missing, or a folder of it is a file now. */

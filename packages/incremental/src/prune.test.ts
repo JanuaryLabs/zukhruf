@@ -791,6 +791,36 @@ test('a prune that is aborted between two files leaves each record and each file
   assert.deepEqual(await saved(root.path), {});
 });
 
+test('a prune that is aborted at a file that stays gives no event for the next file that stays', async () => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('prune-', { files });
+  await run(root.path, [
+    writer(root.path, 'a', 'delete', { 'a/1.txt': '1', 'a/2.txt': '2' }),
+  ]);
+  await save(root.path, { 'a/1.txt': 'edited', 'a/2.txt': 'edited' });
+  const controller = new AbortController();
+  const { signal } = controller;
+  const seen: PruneEvent[] = [];
+
+  // Act
+  const aborted = (async () => {
+    for await (const event of over(root.path, []).prune({ signal })) {
+      seen.push(event);
+      controller.abort();
+    }
+  })();
+
+  // Assert
+  await assert.rejects(aborted, (error) => error === signal.reason);
+  assert.deepEqual(seen, [
+    {
+      type: 'file',
+      stage: 'a',
+      file: { action: 'leave', path: 'a/1.txt', why: 'modified' },
+    },
+  ]);
+});
+
 test('a prune whose signal is aborted before it starts deletes nothing', async () => {
   // Arrange
   await using root = await new TemporaryFiles().directory('prune-', { files });
@@ -987,6 +1017,34 @@ test('a recorded file whose path is a folder now, or is under a file now, counts
   // Assert
   assert.deepEqual(events, [{ type: 'forget', stage: 'a' }]);
   assert.deepEqual(await written(root.path), ['x/mine.txt', 'y']);
+});
+
+test('a retained file or a former output whose path is a folder now, or is under a file now, counts as absent', async () => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('prune-', { files });
+  await run(root.path, [
+    writer(root.path, 'paid', 'retain', { x: 'x', 'y/1.txt': '1' }),
+    writer(root.path, 'score', 'delete', { a: 'a', b: 'b', 'c/1.txt': '1' }),
+  ]);
+  for (const path of ['x', 'y', 'b', 'c'])
+    await rm(join(root.path, path), { recursive: true });
+  await save(root.path, {
+    'x/mine.txt': 'mine',
+    y: 'mine',
+    'b/mine.txt': 'mine',
+    c: 'mine',
+  });
+
+  // Act
+  await run(root.path, [writer(root.path, 'score', 'delete', { a: 'a' })]);
+  const { score } = await saved(root.path);
+  const planned = await steps(root.path, [], { targets: ['paid'] });
+
+  // Assert
+  assert.deepEqual(score?.formerOutputs, {});
+  assert.deepEqual(planned, [
+    { stage: 'paid', entry: 'forget', policy: 'retain', retained: [] },
+  ]);
 });
 
 test('a delete stage that was pruned runs once more when it is declared again', async () => {

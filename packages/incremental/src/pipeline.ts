@@ -350,7 +350,7 @@ export class Pipeline {
 
   async *#pruneEvents({
     targets,
-    signal = new AbortController().signal,
+    signal,
   }: PruneSelection & {
     readonly signal?: AbortSignal;
   }): AsyncGenerator<PruneEvent> {
@@ -359,18 +359,18 @@ export class Pipeline {
     if (!fileLock.tryLock()) throw new PipelineBusyError(`${this.#lock}.lock`);
     const pruning = await this.#pruning(targets);
     const remove = (found: Found) => {
-      signal.throwIfAborted();
+      signal?.throwIfAborted();
       return found.remove();
     };
     for (const stage of pruning.stages) {
-      signal.throwIfAborted();
+      signal?.throwIfAborted();
       const left = new Set<RelativePath>();
       if (stage.policy === 'delete')
         for await (const file of pruning.files(stage, remove)) {
           // A deleted file always gets its event, also when the signal aborts
           // during the deletion.
           if (file.action === 'leave') {
-            signal.throwIfAborted();
+            signal?.throwIfAborted();
             left.add(file.path);
           }
           yield { type: 'file', stage: stage.name, file };
