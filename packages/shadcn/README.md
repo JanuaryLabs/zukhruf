@@ -73,6 +73,8 @@ The `@theme inline` block of `theme.css` maps these variables to Tailwind CSS co
 }
 ```
 
+For `--success` and `--warning`, an app can import `@zukhruf/ui/styles.css` after this stylesheet instead. It sets both for the light and the dark theme and maps them, so classes such as `bg-success` and `text-warning` have a color. See [the success and warning colors](../ui/README.md#the-success-and-warning-colors) of `@zukhruf/ui`.
+
 The preset is fixed. The class strings of each component contain the preset, for example the rounded corners and the spacing of the dialog. Thus an app cannot change the preset. An app changes only the theme. See [ADR 0004](./docs/adr/0004-the-components-use-base-ui-and-the-nova-preset.md).
 
 The theme also covers the density of the controls and the field labels: `--control-height`, `--control-height-sm`, `--control-background`, `--field-label-foreground` and `--field-label-font-size` (see [what the stylesheet adds](#what-the-stylesheet-adds-to-stock-shadcnui)). Set a token, not a `className` restyle such as `h-10 bg-card` on each control. A subtree can set a second value, for example taller controls on the auth pages. See [ADR 0006](./docs/adr/0006-a-host-gets-its-looks-through-theme-tokens-and-data-attribute-patches.md).
@@ -254,7 +256,7 @@ See [ADR 0002](./docs/adr/0002-one-entry-and-private-imports-between-the-compone
 - **It has no subpaths.** An app imports each component from the one entry ([ADR 0002](./docs/adr/0002-one-entry-and-private-imports-between-the-components.md)).
 - **It does not hold the components of an app.** A component that an app makes from these components stays in the app. The sync writes over the generated source, and the package holds only the components of shadcn/ui ([ADR 0001](./docs/adr/0001-the-shadcn-cli-writes-the-source-and-the-commit-pins-it.md)).
 - **It does not let an app change the preset.** The class strings of each component contain nova. An app changes only the theme ([ADR 0004](./docs/adr/0004-the-components-use-base-ui-and-the-nova-preset.md)).
-- **It does not set `--destructive-foreground`, `--success`, `--warning` or `--font-heading`.** An app that needs one sets it and maps it in its own `@theme inline` block (see [Set the theme](#set-the-theme)).
+- **It does not set `--destructive-foreground`, `--success`, `--warning` or `--font-heading`.** An app that needs one sets it and maps it in its own `@theme inline` block, or, for `--success` and `--warning`, imports `@zukhruf/ui/styles.css` (see [Set the theme](#set-the-theme)).
 
 ## Who uses it
 
