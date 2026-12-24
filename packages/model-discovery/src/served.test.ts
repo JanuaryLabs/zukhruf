@@ -264,6 +264,18 @@ void test.each(
       runs: { kind: 'file', path: '/models/whisper large.gguf' },
     },
     {
+      name: 'an empty model = in status.preset names no file, whatever the next line holds',
+      entry: {
+        id: 'whisper',
+        status: {
+          value: 'unloaded',
+          preset: '[whisper]\nmodel =\nctx-size = 4096\n',
+        },
+      },
+      status: 'unloaded',
+      runs: { kind: 'unknown' },
+    },
+    {
       name: 'an id that is a path, with no status as a lone llama-server gives, is the loaded file it runs',
       entry: { id: '/models/one.gguf' },
       status: 'loaded',
