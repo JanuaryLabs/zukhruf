@@ -375,7 +375,7 @@ jobs:
           find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +
           cp -r "$RUNNER_TEMP/.github" "$RUNNER_TEMP/tools" .
           printf '%s\n' node_modules .nx test-cpu.jsonl .github tools > .gitignore
-          echo '{ "name": "root", "private": true, "workspaces": ["packages/*"] }' > package.json
+          echo "{ \"name\": \"root\", \"private\": true, \"workspaces\": [\"packages/*\"], \"devDependencies\": { \"nx\": \"$nx\" } }" > package.json
           echo '{}' > nx.json
           project() {
             mkdir -p "packages/$1"
@@ -384,7 +384,7 @@ jobs:
           project green 'echo {} > test-cpu.jsonl'
           project red 'echo {} > test-cpu.jsonl; exit 1'
           project litter 'echo left > left.txt'
-          npm install --no-audit --no-fund --save-dev "nx@$nx" > /dev/null
+          npm install --no-audit --no-fund > /dev/null
           git init -q -b main
           git config user.name test
           git config user.email test@example.com
