@@ -99,7 +99,9 @@ export default async function uiPackageGenerator(
     bundler: 'vite',
     compiler: 'babel',
     component: false,
-    linter: 'eslint',
+    // ui-package writes eslint.config.mjs. In a workspace whose root has a lint
+    // target, the linter of Nx also rewrites the one of every other project.
+    linter: 'none',
     strict: true,
     style: 'none',
     unitTestRunner: 'none',

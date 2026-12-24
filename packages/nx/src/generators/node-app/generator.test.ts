@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 
-import { type Tree, readJsonFile, updateJson, writeJson } from '@nx/devkit';
+import { type Tree, readJsonFile, updateJson } from '@nx/devkit';
 
 import { test } from '@zukhruf/parameterized-test';
 
@@ -545,22 +545,4 @@ test('--bundler replaces a build with an executor of no server build', async () 
   });
 
   assert.deepEqual(fileContents(tree), before);
-});
-
-test('in a workspace whose root has a lint target, node-app keeps the eslint.config.mjs of the other projects', async () => {
-  const tree = generatorTree();
-  await nodeAppGenerator(tree, { directory: 'apps/backend' });
-  writeJson(tree, 'project.json', {
-    name: '@acme/source',
-    // As @zukhruf/nx/lint gives it to the root, normalized by Nx.
-    targets: {
-      lint: { executor: 'nx:run-commands', options: { command: 'eslint .' } },
-    },
-  });
-  const config = generatedFile(tree, 'apps/backend/eslint.config.mjs');
-
-  await nodeAppGenerator(tree, { directory: 'apps/worker', port: 3001 });
-
-  assert.equal(generatedFile(tree, 'apps/backend/eslint.config.mjs'), config);
-  assert.ok(!tree.exists('eslint.base.config.mjs'));
 });

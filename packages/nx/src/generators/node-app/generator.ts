@@ -170,9 +170,9 @@ export default async function nodeAppGenerator(
       hono: versions.hono,
       tslib: versions.tslib,
     },
-    // @nx/js adds the swc toolchain, and nothing here runs it.
+    // @nx/js adds the swc helpers, and nothing here loads them.
     // @nx/node adds tsx to serve an esbuild app, and Node serves it (#9834).
-    residue: ['@swc/cli', '@swc/core', '@swc/helpers', 'tsx'],
+    residue: ['@swc/helpers', 'tsx'],
     // @nx/node brings @parcel/watcher through @nx/jest, and it builds from
     // source only when asked, so its script does not run.
     allowScripts: {

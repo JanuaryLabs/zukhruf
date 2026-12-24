@@ -25,25 +25,8 @@ export const reactRootPackages: Record<string, string> = {
   vite: versions.vite,
 };
 
-/**
- * Packages that @nx/react and @nx/js add to the root and no project loads.
- * The swc toolchain: Vite and esbuild bundle, and typescript-eslint parses.
- * eslint-plugin-import, eslint-plugin-jsx-a11y and eslint-plugin-react: the
- * `flat/react` config of @nx/react loads them, `@zukhruf/eslint/react` loads
- * none of them, and each caps its ESLint peer below ESLint 10.
- * eslint-plugin-react-hooks stays: `@zukhruf/eslint/react` loads it. React
- * itself: each project declares the React that it imports.
- */
-export const reactResidue = [
-  'react',
-  'react-dom',
-  '@swc/cli',
-  '@swc/core',
-  '@swc/helpers',
-  'eslint-plugin-import',
-  'eslint-plugin-jsx-a11y',
-  'eslint-plugin-react',
-];
+/** Packages that @nx/react and @nx/js add to the root and no project loads from there. */
+export const reactResidue = ['react', 'react-dom', '@swc/helpers'];
 
 /**
  * @juristr/nx-tailwind-sync depends on @nx/devkit 21.1.2, whose peer would

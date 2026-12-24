@@ -87,7 +87,11 @@ export default async function reactAppGenerator(
     directory: projectRoot,
     bundler: 'vite',
     style: 'css',
-    linter: 'eslint',
+    // react-app writes eslint.config.mjs. In a workspace whose root has a lint
+    // target, the linter of Nx also rewrites the one of every other project.
+    linter: 'none',
+    // Nx would store that linter as the default of the next nx g @nx/react:app.
+    skipNxJson: true,
     unitTestRunner: 'none',
     e2eTestRunner: 'none',
     routing: false,

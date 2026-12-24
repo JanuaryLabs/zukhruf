@@ -157,7 +157,7 @@ The commit that an image is built from: the `BUILD_SHA` build arg of the Dockerf
 _Avoid_: Version, revision, git hash
 
 **Residue**:
-A root package that a generator of Nx adds and no project loads, for example `@swc/core` or `eslint-plugin-react`. An app generator deletes a residue package only when its own run added it.
+A root package that a generator of Nx adds and no project loads, for example `@swc/helpers` or `@vitest/ui`. An app generator deletes a residue package only when its own run added it.
 _Avoid_: Junk, leftovers, extra dependency
 
 **Infra project**:
