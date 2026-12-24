@@ -21,7 +21,9 @@ NX_PROFILE=.nx/nx-profile.json ZUKHRUF_TEST_CPU_REPORT=1 \
 
 # A file that a test writes and git does not ignore changes the next cache key
 # of its project, so no later run hits the cache.
-if ! diff <(echo "$before") <(tree); then
+after="$(tree)"
+if [ "$before" != "$after" ]; then
+  diff <(echo "$before") <(echo "$after") || true
   echo "::error::The tests wrote or changed the files above, which git does not ignore."
   failed=1
 fi
