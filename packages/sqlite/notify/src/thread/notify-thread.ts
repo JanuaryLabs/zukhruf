@@ -75,7 +75,7 @@ class NotifyThread implements ThreadMethods {
     // Every error goes to the host, which emits it as the main thread does,
     // also when nobody listens there.
     notifications.on('error', (error) =>
-      host.notify('error', [errors.encode(error)]),
+      host.notify('error', [errors.encode(error, structuredClone)]),
     );
     this.#engine = { kind: 'open', notifications, connection };
   }

@@ -326,7 +326,7 @@ export function pack(
     try {
       json = { value: pack(Reflect.apply(toJSON, value, ['']), copies) };
     } catch (thrown) {
-      json = { thrown: errors.encode(thrown) };
+      json = { thrown: errors.encode(thrown, structuredClone) };
     }
     const packed: Crossed = { [crossed]: 'toJSON', fields: {}, json };
     copies.set(value, packed);

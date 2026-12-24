@@ -18,6 +18,7 @@ import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { it } from '@zukhruf/parameterized-test';
 import { Command } from '@zukhruf/process';
+import { omittedFields } from '@zukhruf/rpc';
 import { SchemaDriftError } from '@zukhruf/schema-drift';
 import { SqliteDeclaration } from '@zukhruf/schema-drift/sqlite';
 import { QueueFullError } from '@zukhruf/sqlite-notify';
@@ -609,6 +610,38 @@ describe('SqliteJobQueueThread', () => {
       jobs.map((job) => ({ id: job.id, data: job.data })),
       [{ id: next, data: { n: 2 } }],
     );
+  });
+
+  it('rejects a send whose data has a toJSON that throws an error with a function field with that error, without the field', async (t) => {
+    // Arrange
+    await using dir = await new TemporaryFiles().directory('sqlite-queue-');
+    await using queue = new SqliteJobQueueThread({
+      path: join(dir.path, 'queue.db'),
+      schedule: false,
+      supervise: false,
+    });
+    await queue.start();
+    await queue.createQueue('jobs');
+    const data = {
+      toJSON() {
+        throw Object.assign(new TypeError('The order has no JSON form.'), {
+          code: 'ERR_ORDER_JSON',
+          retry: () => {},
+        });
+      },
+    };
+
+    // Act
+    const thrown: unknown = await untilAborted<unknown>(
+      queue.send('jobs', data),
+      t.signal,
+    ).catch((error: unknown) => error);
+
+    // Assert
+    assert.ok(thrown instanceof TypeError, String(thrown));
+    assert.equal(thrown.message, 'The order has no JSON form.');
+    assert.equal(Reflect.get(thrown, 'code'), 'ERR_ORDER_JSON');
+    assert.deepEqual(omittedFields(thrown), ['retry']);
   });
 
   describe('on a clock', () => {
