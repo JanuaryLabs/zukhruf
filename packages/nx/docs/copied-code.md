@@ -9,8 +9,8 @@ The workspace root is an Nx project when its `package.json` has an `nx` key or i
 
 ## The type-check-only tsconfig of a config file outside src
 
-**`src/generators/node-app/project/tsconfigs.ts` (`scriptsTsconfig`, `include: ['openapi.ts', 'sdk-it.config.ts']`) → `src/generators/prisma/files.ts` (`scriptsTsconfig`, `include: ['prisma.config.ts']`).**
-A node-app and a db package each type-check a config file outside `src` with a `tsconfig.scripts.json` that writes to `out-tsc/scripts` (ADR 0022). The two differ only in the file they include. The `type-check-config-files` migration imports both, so it is no third copy. A third generator that writes one extracts the function, with the file as its parameter (#5649).
+**`src/generators/node-app/project/tsconfigs.ts` (`scriptsTsconfig`, `include: ['openapi.ts', 'sdk-it.config.ts']`) → `src/generators/prisma/files.ts` (`scriptsTsconfig`, `include: ['prisma.config.ts']`) → `src/generators/init/files.ts` (`scriptsTsconfig(rootOffset, include)`, which `react-app` calls with the root Vitest config).**
+A node-app, a db package and the workspace root of a React app each type-check a config file outside `src` with a `tsconfig.scripts.json` that writes to `out-tsc/scripts` (ADR 0022). The three differ only in the files they include and in the offset to the root. The `type-check-config-files` migration imports both, so it is no copy. The function of `init` is the third place (#8925) and has the shape to extract, with the files as its parameter: #5678 moves node-app and prisma onto it and deletes this entry. It waits until no other session has uncommitted edits in the two generators. Until then, a fix goes into all three, and the commit names the three files.
 
 ## The drop of the apply of a store's declaration (migration)
 

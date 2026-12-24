@@ -269,6 +269,11 @@
       "version": "0.8.759",
       "description": "The seven lines of node-app, auth and prisma that the strict rules of @zukhruf/eslint refuse become the ones that they write now (#10109). src/app.ts mounts the route modules on a Hono of their own, const api, with app.route('/api', api), and the modules that a person added to the list stay; src/server.ts reads process.env.PORT with no fallback, when src/env.ts gives it the default; src/app.test.ts asserts each part of its condition by itself; src/auth.cli.ts gives createPrisma a placeholder and reads no variable; prisma.config.ts compares each URL with the empty string, so an empty variable still means not set. Each is found by its file, so a repo with no sdk-it.config.ts gets them too. A file whose text is not the generated one stays, and a next step names it when it still has the refused construct.",
       "implementation": "./dist/migrations/update-0-8-759/correct-strict-lint-findings.js"
+    },
+    "type-check-root-vitest-config": {
+      "version": "0.8.759",
+      "description": "Each TypeScript root config of Vitest or Vite (vitest.config, vite.config, vitest.workspace or vitest.projects with .ts, .mts or .cts), such as the vitest.config.mts that @nx/vitest wrote for a react-app, is in a tsconfig, so the root lint of @zukhruf/nx/lint can parse it (#8925, ADR 0022). A file that TypeScript finds neither in the root tsconfig.json nor in a tsconfig it reaches through references goes into the root tsconfig.scripts.json that react-app writes now, whose reference comes first in the root tsconfig.json; a tsconfig.scripts.json that is there gets the file at the end of its include, and both files keep their comments. A workspace whose tsconfigs include the files already, that has no such file, or that does not register @zukhruf/nx/lint gets no change. A file that the exclude of tsconfig.scripts.json names stays out and is logged, and so is a workspace with such a file and no root tsconfig.json.",
+      "implementation": "./dist/migrations/update-0-8-759/type-check-root-vitest-config.js"
     }
   },
   "packageJsonUpdates": {

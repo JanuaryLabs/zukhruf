@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { posix } from 'node:path';
 
+import { type Tree, getProjects, readJson } from '@nx/devkit';
+
+import { test } from '@zukhruf/parameterized-test';
+
+import { sourceFiles } from '../../migrations/workspace.ts';
 import {
   readKeys,
   readManifest,
@@ -13,6 +18,7 @@ import {
 } from '../../testing/generator-tree.ts';
 import { lintManifests } from '../../testing/lint-manifests.ts';
 import { lintNodeEnv } from '../../testing/lint-node-env.ts';
+import { captureLogs } from '../../testing/logger.ts';
 import nodeAppGenerator from '../node-app/generator.ts';
 import { appPackageVersions, nxVersion } from '../versions.ts';
 import reactAppGenerator from './generator.ts';
@@ -340,4 +346,116 @@ test('the code that react-app writes reads no NODE_ENV', async () => {
   await reactAppGenerator(tree, { directory: 'apps/web' });
 
   assert.deepEqual(await lintNodeEnv(tree), []);
+});
+
+/** The TypeScript files that no project but the root holds: the root lint reads them (ADR 0035). */
+function rootTypeScriptFiles(tree: Tree): string[] {
+  const roots = [...getProjects(tree).values()]
+    .map(({ root }) => root)
+    .filter((root) => root !== '.');
+  return sourceFiles(tree).filter(
+    (file) =>
+      /\.[cm]?tsx?$/.test(file) &&
+      !roots.some((root) => file.startsWith(`${root}/`)),
+  );
+}
+
+/** Whether the tsconfig, or one that it references, lists the file in `files` or `include`. */
+function typeChecks(tree: Tree, tsconfig: string, file: string): boolean {
+  const { files, include, references } = readJson<{
+    files?: string[];
+    include?: string[];
+    references?: { path: string }[];
+  }>(tree, tsconfig);
+  const directory = posix.dirname(tsconfig);
+  return (
+    [...(files ?? []), ...(include ?? [])].some((glob) =>
+      posix.matchesGlob(file, posix.join(directory, glob)),
+    ) ||
+    (references ?? []).some(({ path }) => {
+      const target = posix.join(directory, path);
+      return typeChecks(
+        tree,
+        target.endsWith('.json') ? target : `${target}/tsconfig.json`,
+        file,
+      );
+    })
+  );
+}
+
+test('a tsconfig of the workspace includes each TypeScript file that the root lint reads', async () => {
+  const tree = generatorTree();
+
+  await reactAppGenerator(tree, { directory: 'apps/web' });
+
+  const files = rootTypeScriptFiles(tree);
+  assert.ok(files.includes('vitest.config.mts'), files.join(', '));
+  assert.deepEqual(
+    files.filter((file) => !typeChecks(tree, 'tsconfig.json', file)),
+    [],
+  );
+  assert.deepEqual(readTsconfig(tree, 'tsconfig.json').references[0], {
+    path: './tsconfig.scripts.json',
+  });
+});
+
+// @nx/vitest writes no vitest.config.mts beside one of these
+// (configuration.js configurationGeneratorInternal).
+void test.each(
+  [
+    'vitest.config.ts',
+    'vite.config.ts',
+    'vite.config.mts',
+    'vite.config.cts',
+    'vitest.workspace.ts',
+    'vitest.projects.ts',
+  ],
+  (config) =>
+    test(`a workspace with a root ${config} gets that file in the root tsconfig.scripts.json`, async () => {
+      const tree = generatorTree();
+      tree.write(config, 'export default {};\n');
+
+      await reactAppGenerator(tree, { directory: 'apps/web' });
+
+      assert.ok(!tree.exists('vitest.config.mts'));
+      assert.deepEqual(readTsconfig(tree, 'tsconfig.scripts.json').include, [
+        config,
+      ]);
+    }),
+);
+
+test('a workspace whose root Vitest config is no TypeScript file gets no root tsconfig.scripts.json', async () => {
+  const tree = generatorTree();
+  tree.write('vitest.config.mjs', 'export default {};\n');
+
+  await reactAppGenerator(tree, { directory: 'apps/web' });
+
+  assert.ok(!tree.exists('vitest.config.mts'));
+  assert.ok(!tree.exists('tsconfig.scripts.json'));
+  assert.deepEqual(
+    readTsconfig(tree, 'tsconfig.json').references.map(({ path }) => path),
+    ['./.husky', './apps/web'],
+  );
+});
+
+test('a root tsconfig.scripts.json that excludes vitest.config.mts stays as it is, with a warning', async () => {
+  const tree = generatorTree();
+  const scripts =
+    '{ "include": ["*.mts"], "exclude": ["vitest.config.mts"] }\n';
+  tree.write('tsconfig.scripts.json', scripts);
+
+  const { warn } = await captureLogs(() =>
+    reactAppGenerator(tree, { directory: 'apps/web' }),
+  );
+
+  assert.equal(tree.read('tsconfig.scripts.json', 'utf8'), scripts);
+  assert.ok(
+    warn
+      .flat()
+      .some((message) =>
+        String(message).includes(
+          'the "exclude" of tsconfig.scripts.json names vitest.config.mts',
+        ),
+      ),
+  );
 });

@@ -4,6 +4,7 @@ import {
   type Tree,
   formatFiles,
   installPackagesTask,
+  logger,
   readJson,
   runTasksInSerial,
   updateJson,
@@ -40,6 +41,7 @@ import {
   stylesCss,
   viteConfig,
 } from './files.ts';
+import { typeCheckRootVitestConfig } from './root-vitest-config.ts';
 
 export interface ReactAppOptions {
   /** The project root, for example `apps/web`. */
@@ -219,6 +221,7 @@ async function addComponentTests(
     skipViteConfig: true,
     skipFormat: true,
   });
+  for (const step of typeCheckRootVitestConfig(tree)) logger.warn(step);
 
   updateJson(tree, 'nx.json', (nxJson: NxJsonConfiguration) => {
     // In a TS solution workspace, @nx/vitest adds ^build to the test default.
