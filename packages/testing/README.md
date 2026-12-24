@@ -389,7 +389,16 @@ test('a reader reads the items', async (t) => {
 });
 ```
 
-Each call gives a new login with a new name and password, created with `CHECK_POLICY = OFF`. The disposal disables the login, ends each of its sessions and waits until they are gone, then drops the user and the login: a login belongs to the server, so the drop of the database does not take it with it. A login whose database was dropped first is dropped too; that drop already ended its sessions in the database. A second disposal does nothing. Before it creates the login, `login()` of a database of `database()` records an undo step on the engine, and the disposal ends the step after the drop: when a test process dies before the disposal, its reaper drops the login (see [What goes when a test process ends](#what-goes-when-a-test-process-ends), #7869). A login of a dedicated server of `start()` has no step: the reaper removes the server, and the login with it.
+To run an app as the owner of this one database and not as `sa` of the shared server, add the login to `db_owner`. The app can then create its tables and schemas, and it cannot reach the database of another test:
+
+```ts
+await owner.query(
+  `ALTER ROLE db_owner ADD MEMBER ${quoteIdentifier(login.user)}`,
+  {},
+);
+```
+
+Each call gives a new login with a new name and password, created with `CHECK_POLICY = OFF`. The disposal disables the login, ends each of its sessions and waits until they are gone, then drops the user and the login: a login belongs to the server, so the drop of the database does not take it with it. A user that owns something in the database, such as a schema that the app created, stays until the drop of the database. A login whose database was dropped first is dropped too; that drop already ended its sessions in the database. A second disposal does nothing. Before it creates the login, `login()` of a database of `database()` records an undo step on the engine, and the disposal ends the step after the drop: when a test process dies before the disposal, its reaper drops the login (see [What goes when a test process ends](#what-goes-when-a-test-process-ends), #7869). A login of a dedicated server of `start()` has no step: the reaper removes the server, and the login with it.
 
 ##### SQL Server has Full-Text Search
 
@@ -750,14 +759,21 @@ test('a signed-in user reads their profile', async (t) => {
 
 ### Run the issuer in a compose file
 
-`await issuer.service(settings, { signal })` gives the service of an issuer for `settings`: `image`, the tag of the image on the engine, which it builds unless the engine has it, and `environment`, `{ OIDC_ISSUER_CONFIG }`. `start()` runs the same service. The service listens on 8080 and logs `{"event":"issuer.ready",…}` when it is ready. The image declares a `HEALTHCHECK`: the service is healthy when it serves discovery, checked every 500 ms until then, so `docker compose up --wait` and a service's `depends_on: { issuer: { condition: service_healthy } }` wait for it. A laptop's compose file builds the same image from the installed package, with no registry:
+A compose file builds the image from the folder that the package ships, with no registry, and holds the settings itself. `OIDC_ISSUER_CONFIG` is the JSON of the settings, and only `resources` is required:
 
 ```yaml
 services:
   issuer:
     build: node_modules/@zukhruf/testing/dist/oidc/issuer.image
     environment:
-      OIDC_ISSUER_CONFIG: '{"resources":[{"resource":"http://127.0.0.1:3000/mcp","scopes":["openid","email"],"identityClaims":["email"]}],"clients":[{"name":"test","redirectUris":["http://127.0.0.1/callback","http://localhost/callback"]}],"accessTokenTtlSeconds":3600}'
+      OIDC_ISSUER_CONFIG: >-
+        {
+          "resources": [{
+            "resource": "http://127.0.0.1:3000/mcp",
+            "scopes": ["openid", "email"],
+            "identityClaims": ["email"]
+          }]
+        }
     ports: ['127.0.0.1:4100:8080']
   server:
     build: .
@@ -765,6 +781,12 @@ services:
       issuer:
         condition: service_healthy
 ```
+
+- **The image fills the other settings.** With no `clients`, the issuer serves the client document `test`. With `"clients": []` it serves none, for a client that has its own document, such as Claude Code. An access token lives 3600 seconds unless `accessTokenTtlSeconds` says otherwise, and a resource with no `identityClaims` adds no account claim to its tokens.
+- **Settings with no `resources` stop the container**, with an error that names `OIDC_ISSUER_CONFIG` and `resources`.
+- **The service is healthy when it serves discovery.** The image declares a `HEALTHCHECK`, which runs every 500 ms until the first success, so `docker compose up --wait` and `condition: service_healthy` wait for it. The service listens on 8080 and logs `{"event":"issuer.ready",…}` when it is ready.
+
+A program that writes its compose file, or starts the container itself, takes the service from `await issuer.service(settings, { signal })`. It gives `image`, the tag of the image on the engine, which it builds unless the engine has it, and `environment`, `{ OIDC_ISSUER_CONFIG }` with the settings as you gave them. `start()` runs the same service.
 
 ## Run promptfoo in a folder
 

@@ -98,12 +98,6 @@ const PORT = 8080;
 /** The origin where the issuer serves its client documents to itself. */
 const DOCUMENTS_ORIGIN = 'https://localhost:8443';
 
-/** The client document of the settings that name none. */
-const TEST_CLIENT: ClientMetadataDocument = {
-  name: 'test',
-  redirectUris: ['http://127.0.0.1/callback', 'http://localhost/callback'],
-};
-
 /** The most redirects that one authorization follows before it reaches the client. */
 const MAX_REDIRECTS = 10;
 
@@ -120,23 +114,36 @@ const CONTEXT_FILES = [
   'host.mjs',
 ] as const;
 
-/** The settings as the host program reads them: each default is filled. */
-interface IssuerConfig {
-  readonly resources: readonly Required<ResourceServer>[];
+/** The client documents that a started issuer serves. The host program fills the default, so they come from it. */
+interface ServedClients {
+  /** The name of the document that a call with no name means. */
+  readonly defaultClient: string;
   readonly clients: readonly ClientMetadataDocument[];
-  readonly accessTokenTtlSeconds: number;
 }
 
-function issuerConfig(settings: OidcIssuerSettings): IssuerConfig {
-  return {
-    resources: settings.resources.map((resource) => ({
-      resource: resource.resource,
-      scopes: resource.scopes,
-      identityClaims: resource.identityClaims ?? [],
-    })),
-    clients: settings.clients ?? [TEST_CLIENT],
-    accessTokenTtlSeconds: settings.accessTokenTtlSeconds ?? 3600,
-  };
+function isServedClients(body: unknown): body is ServedClients {
+  return (
+    typeof body === 'object' &&
+    body !== null &&
+    'defaultClient' in body &&
+    typeof body.defaultClient === 'string' &&
+    'clients' in body &&
+    Array.isArray(body.clients)
+  );
+}
+
+/** Reads the client documents of the issuer at `url` from the image's test-only route. */
+async function servedClients(
+  url: URL,
+  cancel: CancelOptions,
+): Promise<ServedClients> {
+  const response = await fetch(new URL('test/clients', url), cancel);
+  const body: unknown = await response.json();
+  if (!response.ok || !isServedClients(body))
+    throw new Error(
+      `The issuer's test-only clients route answered ${response.status}: ${JSON.stringify(body)}`,
+    );
+  return body;
 }
 
 /**
@@ -165,9 +172,7 @@ export class OidcIssuer {
   ): Promise<OidcIssuerService> {
     return {
       image: await this.image(cancel),
-      environment: {
-        OIDC_ISSUER_CONFIG: JSON.stringify(issuerConfig(settings)),
-      },
+      environment: { OIDC_ISSUER_CONFIG: JSON.stringify(settings) },
     };
   }
 
@@ -216,38 +221,51 @@ export class OidcIssuer {
     cancel: CancelOptions = {},
   ): Promise<StartedOidcIssuer> {
     const service = await this.service(settings, cancel);
-    const server = await this.#docker.serve(
-      {
-        Image: service.image,
-        Env: Object.entries(service.environment).map(
-          ([name, value]) => `${name}=${value}`,
-        ),
-      },
-      {
-        internalPort: PORT,
-        wait: {
-          until: forLogMessage('"event":"issuer.ready"'),
-          timeout: 60_000,
+    await using starting = new AsyncDisposableStack();
+    const server = starting.use(
+      await this.#docker.serve(
+        {
+          Image: service.image,
+          Env: Object.entries(service.environment).map(
+            ([name, value]) => `${name}=${value}`,
+          ),
         },
-        ...cancel,
-      },
+        {
+          internalPort: PORT,
+          wait: {
+            until: forLogMessage('"event":"issuer.ready"'),
+            timeout: 60_000,
+          },
+          ...cancel,
+        },
+      ),
     );
-    return new Started(server, issuerConfig(settings));
+    const url = new URL(`http://${urlHost(server.host)}:${server.port}/`);
+    const served = await servedClients(url, cancel);
+    starting.move();
+    return new Started(server, url, settings.resources, served);
   }
 }
 
 class Started implements StartedOidcIssuer {
   readonly url: URL;
   readonly server: DedicatedServer;
-  readonly #config: IssuerConfig;
+  readonly #resources: readonly ResourceServer[];
+  readonly #served: ServedClients;
 
-  constructor(server: DedicatedServer, config: IssuerConfig) {
+  constructor(
+    server: DedicatedServer,
+    url: URL,
+    resources: readonly ResourceServer[],
+    served: ServedClients,
+  ) {
     this.server = server;
-    this.url = new URL(`http://${urlHost(server.host)}:${server.port}/`);
-    this.#config = config;
+    this.url = url;
+    this.#resources = resources;
+    this.#served = served;
   }
 
-  client(name = TEST_CLIENT.name): URL {
+  client(name = this.#served.defaultClient): URL {
     return new URL(`/clients/${this.#document(name).name}`, DOCUMENTS_ORIGIN);
   }
 
@@ -255,13 +273,15 @@ class Started implements StartedOidcIssuer {
     request: TokenRequest,
     cancel: CancelOptions = {},
   ): Promise<TokenResponse> {
-    const document = this.#document(request.client ?? TEST_CLIENT.name);
-    const resource = this.#config.resources.find(
+    const document = this.#document(
+      request.client ?? this.#served.defaultClient,
+    );
+    const resource = this.#resources.find(
       (server) => server.resource === request.resource,
     );
     if (resource === undefined)
       throw new Error(
-        `The issuer has no resource ${request.resource}: its settings name ${this.#config.resources.map((server) => server.resource).join(', ')}`,
+        `The issuer has no resource ${request.resource}: its settings name ${this.#resources.map((server) => server.resource).join(', ')}`,
       );
     const scope = request.scope ?? resource.scopes.join(' ');
     const clientId = this.client(document.name).href;
@@ -354,12 +374,12 @@ class Started implements StartedOidcIssuer {
   }
 
   #document(name: string): ClientMetadataDocument {
-    const document = this.#config.clients.find(
+    const document = this.#served.clients.find(
       (client) => client.name === name,
     );
     if (document === undefined)
       throw new Error(
-        `The issuer serves no client document ${name}: its settings name ${this.#config.clients.map((client) => client.name).join(', ')}`,
+        `The issuer serves no client document ${name}: its settings name ${this.#served.clients.map((client) => client.name).join(', ')}`,
       );
     return document;
   }

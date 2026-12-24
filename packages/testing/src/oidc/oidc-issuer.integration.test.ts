@@ -410,6 +410,158 @@ test('the service of the settings, run as a compose file runs it, is an issuer t
   assert.ok(callback.searchParams.get('code'));
 });
 
+test('the image, run with settings that hold only resources, serves discovery and signs an email in through its default client document, for an access token of 3600 seconds with no identity claims', async (t) => {
+  // Arrange
+  const testbed = new DockerTestbed({ environment: process.env });
+  const image = await new OidcIssuer({ environment: process.env }).image({
+    signal: t.signal,
+  });
+  const settings = {
+    resources: [{ resource: RESOURCE, scopes: ['openid', 'email'] }],
+  };
+  await using service = await testbed.serve(
+    { Image: image, Env: [`OIDC_ISSUER_CONFIG=${JSON.stringify(settings)}`] },
+    {
+      internalPort: 8080,
+      wait: { until: forLogMessage('"event":"issuer.ready"'), timeout: 60_000 },
+      signal: t.signal,
+    },
+  );
+  const origin = `http://${service.host}:${service.port}`;
+  const discovery = await jsonObject(
+    fetch(`${origin}/.well-known/openid-configuration`, {
+      signal: t.signal,
+    }).then(async (response) => response.json()),
+  );
+  const clientId = 'https://localhost:8443/clients/test';
+  const redirectUri = 'http://localhost:33418/callback';
+  const verifier = randomBytes(32).toString('base64url');
+  const authorization = new URL(String(discovery['authorization_endpoint']));
+  for (const [name, value] of Object.entries({
+    client_id: clientId,
+    response_type: 'code',
+    redirect_uri: redirectUri,
+    scope: 'openid email',
+    resource: RESOURCE,
+    code_challenge: hash('sha256', verifier, 'base64url'),
+    code_challenge_method: 'S256',
+  }))
+    authorization.searchParams.set(name, value);
+
+  // Act
+  const callback = await authorize(authorization, {
+    email: 'someone@example.com',
+    signal: t.signal,
+  });
+  const exchange = await fetch(String(discovery['token_endpoint']), {
+    method: 'POST',
+    body: new URLSearchParams({
+      grant_type: 'authorization_code',
+      code: callback.searchParams.get('code') ?? '',
+      redirect_uri: redirectUri,
+      client_id: clientId,
+      code_verifier: verifier,
+      resource: RESOURCE,
+    }),
+    signal: t.signal,
+  });
+  const body = await jsonObject(exchange.json());
+
+  // Assert
+  assert.equal(discovery['issuer'], `${origin}/`);
+  assert.equal(exchange.status, 200, JSON.stringify(body));
+  assert.equal(body['expires_in'], 3600);
+  const { payload } = await jwtVerify(
+    String(body['access_token']),
+    createRemoteJWKSet(new URL(String(discovery['jwks_uri']))),
+    { issuer: `${origin}/`, audience: RESOURCE, typ: 'at+jwt' },
+  );
+  assert.equal(payload.sub, 'someone@example.com');
+  assert.equal(payload['azp'], clientId);
+  assert.equal(payload['email'], undefined);
+});
+
+test('settings with no resources end the container of the image with an error that names OIDC_ISSUER_CONFIG and resources', async (t) => {
+  // Arrange
+  const testbed = new DockerTestbed({ environment: process.env });
+  const image = await new OidcIssuer({ environment: process.env }).image({
+    signal: t.signal,
+  });
+
+  // Act
+  const serving = testbed.serve(
+    { Image: image, Env: ['OIDC_ISSUER_CONFIG={"clients":[]}'] },
+    {
+      internalPort: 8080,
+      wait: { until: forLogMessage('"event":"issuer.ready"'), timeout: 60_000 },
+      signal: t.signal,
+    },
+  );
+
+  // Assert
+  await assert.rejects(
+    serving,
+    /Error: OIDC_ISSUER_CONFIG has no list `resources`/,
+  );
+});
+
+test('settings whose clients are an empty list serve no client document, so the issuer refuses the client_id of the default one', async (t) => {
+  // Arrange
+  await using issuer = await new OidcIssuer({
+    environment: process.env,
+  }).start({ ...SETTINGS, clients: [] }, { signal: t.signal });
+  const authorization = new URL('auth', issuer.url);
+  for (const [name, value] of Object.entries({
+    client_id: 'https://localhost:8443/clients/test',
+    response_type: 'code',
+    redirect_uri: 'http://127.0.0.1/callback',
+    scope: 'openid email',
+    resource: RESOURCE,
+    code_challenge: hash('sha256', 'verifier', 'base64url'),
+    code_challenge_method: 'S256',
+  }))
+    authorization.searchParams.set(name, value);
+
+  // Act
+  const signingIn = authorize(authorization, {
+    email: 'someone@example.com',
+    signal: t.signal,
+  });
+
+  // Assert
+  await assert.rejects(signingIn, /answered .* with 400 and no redirect/);
+  assert.throws(() => issuer.client(), /serves no client document test/);
+});
+
+test('signIn signs an email in through a client document of the settings by its name, for a token of the lifetime that the settings give', async (t) => {
+  // Arrange
+  await using issuer = await new OidcIssuer({
+    environment: process.env,
+  }).start(
+    {
+      ...SETTINGS,
+      clients: [
+        { name: 'claude', redirectUris: ['http://localhost/callback'] },
+      ],
+      accessTokenTtlSeconds: 120,
+    },
+    { signal: t.signal },
+  );
+
+  // Act
+  const token = await issuer.signIn(
+    { email: 'someone@example.com', resource: RESOURCE, client: 'claude' },
+    { signal: t.signal },
+  );
+
+  // Assert
+  assert.equal(token.expiresIn, 120);
+  assert.equal(
+    issuer.client('claude').href,
+    'https://localhost:8443/clients/claude',
+  );
+});
+
 /** Waits until the engine reports the healthcheck of the container healthy, as `docker compose up --wait` does. */
 const forHealthy: WaitStrategy<{ container: Container }> = async (
   { container },

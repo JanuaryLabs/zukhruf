@@ -10,8 +10,10 @@
 // fetch trusts; every other URL keeps oidc-provider's SSRF guard. A
 // test-only route signs any claims with the same key (navikt's issueToken).
 //
-// Settings: OIDC_ISSUER_CONFIG, of the environment that OidcIssuer.service()
-// gives.
+// Settings: OIDC_ISSUER_CONFIG, the JSON of OidcIssuerSettings, from a compose
+// file or from OidcIssuer.service(). Only `resources` is required: this
+// program holds the default of every other setting, and OidcIssuer reads the
+// client documents back from the test-only route /test/clients.
 import { generateKeyPairSync, randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
@@ -47,15 +49,33 @@ const IDENTITY_CLAIMS = {
   name: (email) => email,
 };
 
+/** The client document of settings that give no `clients`. */
+const TEST_CLIENT = {
+  name: 'test',
+  redirectUris: ['http://127.0.0.1/callback', 'http://localhost/callback'],
+};
+
 const log = (event, fields) =>
   console.log(JSON.stringify({ event, ...fields }));
 
 const json = process.env.OIDC_ISSUER_CONFIG;
 if (json === undefined)
   throw new Error(
-    'OIDC_ISSUER_CONFIG is not set: give the service the environment of OidcIssuer.service(settings)',
+    'OIDC_ISSUER_CONFIG is not set: give it the JSON of the settings, with `resources`',
   );
-const settings = JSON.parse(json);
+const given = JSON.parse(json);
+if (!Array.isArray(given?.resources))
+  throw new Error(
+    'OIDC_ISSUER_CONFIG has no list `resources`: name each resource server that the issuer mints access tokens for, as {"resources":[{"resource":"http://127.0.0.1:3000/mcp","scopes":["openid","email"]}]}',
+  );
+const settings = {
+  resources: given.resources.map((resource) => ({
+    ...resource,
+    identityClaims: resource.identityClaims ?? [],
+  })),
+  clients: given.clients ?? [TEST_CLIENT],
+  accessTokenTtlSeconds: given.accessTokenTtlSeconds ?? 3600,
+};
 const resources = new Map(
   settings.resources.map((resource) => [resource.resource, resource]),
 );
@@ -276,6 +296,17 @@ async function testToken(request, response) {
   response.end(JSON.stringify({ token }));
 }
 
+/** The test-only route of the client documents that the issuer serves, and the name of the default one. */
+function testClients(response) {
+  response.setHeader('content-type', 'application/json');
+  response.end(
+    JSON.stringify({
+      defaultClient: TEST_CLIENT.name,
+      clients: settings.clients,
+    }),
+  );
+}
+
 function refuse(response, status, description) {
   response.statusCode = status;
   response.setHeader('content-type', 'application/json');
@@ -288,6 +319,9 @@ function refuse(response, status, description) {
 }
 
 const issuer = createServer((request, response) => {
+  // Before the origins, so that OidcIssuer.start() takes none of the cap.
+  if (request.method === 'GET' && request.url === '/test/clients')
+    return testClients(response);
   const { host } = request.headers;
   if (host === undefined)
     return refuse(response, 400, 'The request has no Host header');
