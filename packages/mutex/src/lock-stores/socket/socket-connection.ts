@@ -3,7 +3,6 @@ import type { Socket } from 'node:net';
 import { Readable } from 'node:stream';
 import { promisify } from 'node:util';
 
-import { isErrno } from '@zukhruf/fs';
 import { JsonLinesDecoder } from '@zukhruf/json';
 import {
   type Connection,
@@ -13,20 +12,6 @@ import {
 
 import { jsonLine } from './json-line.ts';
 import { leaveErrorsToClose } from './leave-errors-to-close.ts';
-
-/** The codes of a write that fails because the connection closed. */
-const closedCodes = [
-  // The write that meets the closed peer.
-  'EPIPE',
-  // A write after the peer ended its side: Node then ends this side too.
-  'ERR_STREAM_WRITE_AFTER_END',
-  // A write after the socket was destroyed.
-  'ERR_STREAM_DESTROYED',
-  // A write that waits when the peer closes with unread bytes.
-  'ECONNRESET',
-  // The write in progress when the socket is destroyed.
-  'ECANCELED',
-];
 
 /**
  * Newline-delimited JSON over a stream socket. A stream has no message
@@ -82,18 +67,9 @@ export class SocketConnection<Outgoing>
    * (rpc ADR 0005).
    */
   send(message: Outgoing): Promise<void> {
-    return this.#writeLine(jsonLine(message));
-  }
-
-  async #writeLine(line: string): Promise<void> {
-    try {
-      await this.#write(line);
-    } catch (error) {
-      if (closedCodes.some((code) => isErrno(error, code))) {
-        throw new ConnectionClosedError({ cause: error });
-      }
-      throw error;
-    }
+    return this.#write(jsonLine(message)).catch((error: unknown) => {
+      throw new ConnectionClosedError({ cause: error });
+    });
   }
 
   ref() {
