@@ -199,7 +199,7 @@ A name that is used twice rejects the start with a `TypeError`: a key of `contai
 | `fetch()`    | A `CONNECT` tunnel through the ingress, the one published port of the stack                                                                                                                                                                            |
 | `stop()`     | Stop and wait, through the Engine API                                                                                                                                                                                                                  |
 | the disposal | The output goes to `logDirectory`, each joined container leaves the network, then `docker compose down --volumes`                                                                                                                                      |
-| a `SIGKILL`  | The reaper of the owner removes the containers, the volumes, the network and the built images ([ADR 0006](./docs/adr/0006-the-owners-labels-remove-the-stack-of-a-killed-process.md) names what it needs first)                                        |
+| a `SIGKILL`  | The reaper of the owner removes the containers, the volumes, the network and the built images ([ADR 0006](./docs/adr/0006-the-owners-labels-remove-the-stack-of-a-killed-process.md))                                                                  |
 
 The machine needs the Docker CLI with the Compose v2 plugin ([ADR 0004](./docs/adr/0004-the-package-runs-the-compose-cli-through-command-of-zukhruf-process.md)).
 

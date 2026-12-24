@@ -18,8 +18,8 @@ A killed process does not run its disposal. Its stack must go without a later ru
 
 ## Consequences
 
-- `DockerOwner` must give its client as `docker`. It keeps it private today.
-- #9883 comes first: a reaper removes the network of a killed stack only when no other container is on it, and a joined container is. Until the reaper disconnects it, that network stays while another process uses the container.
+- `DockerOwner` gives its client as `docker` since 58c611f32 (#9903).
+- A joined container belongs to another owner. The reaper disconnects it from the network of a killed stack since 561f2f2c7 (#9883), so the network goes at once and the container keeps running.
 
 ## Confirmation
 
