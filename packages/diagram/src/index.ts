@@ -51,15 +51,18 @@ export type {
   TextRun,
 } from './lib/layouts/graph/graph-layout-result.ts';
 export type { Font, FontFace, FontWeight } from './lib/layouts/text/font.ts';
+export type { PrimitiveComponent } from './lib/compiler/diagram-compile.ts';
 export type {
   Box,
   DiagramEdge,
   DiagramEdgeDirection,
+  DiagramEdgeLayer,
   DiagramEdgeLineStyle,
   DiagramEdgeWeight,
   DiagramFrameElement,
   DiagramGraphIR,
   DiagramGroup,
+  DiagramLabelAlign,
   DiagramLabelLine,
   DiagramLane,
   DiagramMarker,
@@ -69,6 +72,7 @@ export type {
   DiagramNodePort,
   DiagramSide,
   DiagramSignal,
+  DiagramSignalBox,
   DiagramTextColor,
   DiagramTexture,
   DiagramTimelineSpec,

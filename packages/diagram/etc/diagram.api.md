@@ -89,6 +89,9 @@ export type DiagramEdge = {
 export type DiagramEdgeDirection = 'forward' | 'both' | 'none';
 
 // @public (undocumented)
+export type DiagramEdgeLayer = 'background' | 'foreground';
+
+// @public (undocumented)
 export type DiagramEdgeLineStyle = 'solid' | 'dashed' | 'dotted';
 
 // @public (undocumented)
@@ -150,6 +153,9 @@ export type DiagramGroupProps = ChildrenProp & Pick<DiagramGroup, 'id' | 'labelA
 
 // @public (undocumented)
 export type DiagramJunctionProps = ChildrenProp & CellProps & CaptionProps & Pick<DiagramNode, 'textColor' | 'accent' | 'tone' | 'hidden'>;
+
+// @public (undocumented)
+export type DiagramLabelAlign = 'start' | 'center' | 'end';
 
 // @public (undocumented)
 export type DiagramLabelLine = string | {
@@ -282,6 +288,9 @@ export type DiagramSignal = {
     bordered?: boolean;
     filled?: boolean;
 };
+
+// @public (undocumented)
+export type DiagramSignalBox = 'source' | 'center' | 'target';
 
 // @public (undocumented)
 export type DiagramSignalProps = ChildrenProp & Omit<DiagramSignal, 'label' | 'boxed'> & {
@@ -438,6 +447,11 @@ export type PortLayout = {
 };
 
 // @public (undocumented)
+export type PrimitiveComponent<P> = ((props: P) => null) & {
+    [DIAGRAM_PRIMITIVE]: PrimitiveKind;
+};
+
+// @public (undocumented)
 export function SvgGraphDiagram(input: SvgGraphDiagramProps): JSX.Element;
 
 // @public (undocumented)
@@ -467,11 +481,8 @@ export type TextRun = {
 
 // Warnings were encountered during analysis:
 //
+// src/lib/compiler/diagram-compile.ts:65:3 - (ae-forgotten-export) The symbol "PrimitiveKind" needs to be exported by the entry point index.d.ts
 // src/lib/model/diagram-ir.ts:73:7 - (ae-forgotten-export) The symbol "DiagramPaperFill" needs to be exported by the entry point index.d.ts
-// src/lib/model/diagram-ir.ts:132:3 - (ae-forgotten-export) The symbol "DiagramEdgeLayer" needs to be exported by the entry point index.d.ts
-// src/lib/model/diagram-ir.ts:144:3 - (ae-forgotten-export) The symbol "DiagramLabelAlign" needs to be exported by the entry point index.d.ts
-// src/lib/model/diagram-ir.ts:177:3 - (ae-forgotten-export) The symbol "DiagramSignalBox" needs to be exported by the entry point index.d.ts
-// src/lib/react/Diagram.tsx:67:21 - (ae-forgotten-export) The symbol "PrimitiveComponent" needs to be exported by the entry point index.d.ts
 
 // (No @packageDocumentation comment for this package)
 
