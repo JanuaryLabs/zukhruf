@@ -26,19 +26,19 @@ import {
   type PipeServer,
   UnsafeFolderError,
 } from './index.ts';
-import { defaultFolder } from './testing/default-folder.ts';
+import { currentUid, defaultFolder } from './testing/default-folder.ts';
 import { packageIndex, startProgram } from './testing/program.ts';
 
 const posixOnly =
   process.platform === 'win32' ? 'a Unix socket file and its folder' : false;
-const notRoot =
-  posixOnly ||
-  (process.getuid?.() === 0 ? 'root ignores the mode of a folder' : false);
+const asRoot =
+  process.getuid?.() === 0 ? 'root ignores the mode of a folder' : false;
+const notRoot = posixOnly === false ? asRoot : posixOnly;
 
 /** A program that listens on `name` and prints `listening`; each client gets `hello`. */
 function listenerSource(name: string, prefix: string): string {
   return `import { PipeEndpoint } from ${JSON.stringify(packageIndex)};
-await new PipeEndpoint(${JSON.stringify(name)}, { prefix: ${JSON.stringify(prefix)} }).listen((socket) => socket.end('hello'));
+await new PipeEndpoint(${JSON.stringify(name)}, { prefix: ${JSON.stringify(prefix)} }).listen((socket) => { socket.end('hello'); });
 console.log('listening');`;
 }
 
@@ -97,7 +97,9 @@ console.log('listening');`,
       );
       const events: string[] = [];
       client.on('data', () => {});
-      client.once('end', () => events.push('end'));
+      client.once('end', () => {
+        events.push('end');
+      });
       const clientClosed = once(client, 'close').then(() =>
         events.push('close'),
       );
@@ -108,9 +110,9 @@ console.log('listening');`,
       // Act
       const refused = await noServerCode(endpoint.address.connect());
       const leftover = await lstat(endpoint.address.path);
-      await using server = await endpoint.listen((socket) =>
-        socket.end('again'),
-      );
+      await using server = await endpoint.listen((socket) => {
+        socket.end('again');
+      });
 
       // Assert
       assert.deepEqual(events, ['end', 'close']);
@@ -147,9 +149,9 @@ console.log('listening');`,
       );
 
       // Act
-      await using _server = await endpoint.listen((socket) =>
-        socket.end('again'),
-      );
+      await using _server = await endpoint.listen((socket) => {
+        socket.end('again');
+      });
 
       // Assert
       assert.equal(await read(endpoint.address), 'again');
@@ -163,7 +165,9 @@ describe('a client of another program', { skip: posixOnly }, () => {
     await using folder = defaultFolder();
     await using _server = await new PipeEndpoint('greeter', {
       prefix: folder.prefix,
-    }).listen((socket) => socket.end('hello from the server'));
+    }).listen((socket) => {
+      socket.end('hello from the server');
+    });
     const path = `${folder.path}/greeter`;
 
     // Act
@@ -187,15 +191,15 @@ describe('the address of a server', { skip: posixOnly }, () => {
     // Arrange
     await using folder = defaultFolder();
     const endpoint = new PipeEndpoint('greeter', { prefix: folder.prefix });
-    await using server = await endpoint.listen((socket) =>
-      socket.end('hello from the server'),
-    );
+    await using server = await endpoint.listen((socket) => {
+      socket.end('hello from the server');
+    });
 
     // Act
     const socket = await server.address.connect();
     socket.setEncoding('utf8');
     let text = '';
-    for await (const chunk of socket) text += chunk;
+    for await (const chunk of socket) text += String(chunk);
 
     // Assert
     assert.deepEqual(
@@ -218,13 +222,13 @@ describe('the default folder of a plain name', { skip: posixOnly }, () => {
     // Assert
     assert.equal(
       endpoint.address.path,
-      `/tmp/${folder.prefix}-${process.getuid!()}/greeter`,
+      `/tmp/${folder.prefix}-${currentUid()}/greeter`,
     );
     assert.equal(beforeListen, 'ENOENT');
     const made = await lstat(folder.path);
     assert.ok(made.isDirectory());
     assert.equal(made.mode & 0o777, 0o700);
-    assert.equal(made.uid, process.getuid!());
+    assert.equal(made.uid, currentUid());
     assert.ok((await lstat(endpoint.address.path)).isSocket());
   });
 
@@ -296,10 +300,11 @@ describe('the default folder of a plain name', { skip: posixOnly }, () => {
     'is refused when another user owns it',
     {
       skip:
-        posixOnly ||
-        (process.getuid?.() === 0
-          ? false
-          : 'only root can give a folder to another user'),
+        posixOnly !== false
+          ? posixOnly
+          : process.getuid?.() === 0
+            ? false
+            : 'only root can give a folder to another user',
     },
     async () => {
       // Arrange
@@ -331,9 +336,9 @@ describe('a rooted name', { skip: posixOnly }, () => {
 
     // Act
     const endpoint = new PipeEndpoint(name, { prefix: 'unused' });
-    await using _server = await endpoint.listen((socket) =>
-      socket.end('rooted'),
-    );
+    await using _server = await endpoint.listen((socket) => {
+      socket.end('rooted');
+    });
 
     // Assert
     assert.equal(endpoint.address.path, name);
@@ -409,7 +414,9 @@ describe('the server', { skip: posixOnly }, () => {
     // Arrange
     await using folder = defaultFolder();
     const endpoint = new PipeEndpoint('echo', { prefix: folder.prefix });
-    const server = await endpoint.listen((socket) => socket.pipe(socket));
+    const server = await endpoint.listen((socket) => {
+      socket.pipe(socket);
+    });
     const client = await endpoint.address.connect();
     // The close waits for the open connection, so a failed assertion must not leave it open.
     try {
@@ -419,7 +426,8 @@ describe('the server', { skip: posixOnly }, () => {
       // Assert
       assert.equal(await noServerCode(endpoint.address.connect()), 'ENOENT');
       client.write('still open');
-      const [echo] = await once(client, 'data');
+      const received: unknown[] = await once(client, 'data');
+      const [echo] = received;
       assert.equal(String(echo), 'still open');
       client.end();
       await closed;
@@ -447,7 +455,9 @@ describe('the server', { skip: posixOnly }, () => {
     // Arrange
     await using folder = defaultFolder();
     const endpoint = new PipeEndpoint('echo', { prefix: folder.prefix });
-    const server = await endpoint.listen((socket) => socket.pipe(socket));
+    const server = await endpoint.listen((socket) => {
+      socket.pipe(socket);
+    });
     const client = await endpoint.address.connect();
     const settled: string[] = [];
 

@@ -144,8 +144,8 @@ test('shutdown ends an idle keep-alive connection at once, and resolves', async 
 });
 
 test('shutdown lets a response in flight finish, then ends its connection and resolves', async (t) => {
-  const release = Promise.withResolvers<void>();
-  const arrived = Promise.withResolvers<void>();
+  const release: PromiseWithResolvers<void> = Promise.withResolvers();
+  const arrived: PromiseWithResolvers<void> = Promise.withResolvers();
   const server = new HttpServer(async (_request, response) => {
     arrived.resolve();
     await release.promise;
@@ -169,7 +169,7 @@ test('shutdown lets a response in flight finish, then ends its connection and re
 });
 
 test('at the abort of its signal, shutdown destroys a connection with a request in flight and rejects with the reason', async () => {
-  const arrived = Promise.withResolvers<void>();
+  const arrived: PromiseWithResolvers<void> = Promise.withResolvers();
   const server = new HttpServer(() => {
     arrived.resolve();
   });
@@ -190,7 +190,7 @@ test('at the abort of its signal, shutdown destroys a connection with a request 
 test('an HTTP serving on a PipeEndpoint answers a request on its path, and has no origin', async () => {
   await using directory = await new TemporaryFiles().directory('net-http-');
   const server = new HttpServer((request, response) => {
-    response.end(`pipe ${request.url}`);
+    response.end(`pipe ${String(request.url)}`);
   });
   await using site = await server.serve(
     new PipeEndpoint(join(directory.path, 'http.sock'), { prefix: 'net' }),
@@ -200,7 +200,7 @@ test('an HTTP serving on a PipeEndpoint answers a request on its path, and has n
 
   assert.equal(body, 'pipe /ping');
   // @ts-expect-error a serving on a pipe has no URL, so it has no origin
-  void site.origin;
+  assert.equal(site.origin, undefined);
   assert.equal('origin' in site, false);
 });
 
