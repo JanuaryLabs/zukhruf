@@ -165,6 +165,8 @@ export interface LaunchdOptions {
 // @public
 export class LaunchdUnavailableError extends LaunchdError {
     constructor(cause: Error);
+    // (undocumented)
+    readonly name = "LaunchdUnavailableError";
 }
 
 // @public

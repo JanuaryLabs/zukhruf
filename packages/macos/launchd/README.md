@@ -2,7 +2,7 @@
 
 launchd starts and stops the daemons and agents of macOS. A program that must run with no terminal, at login, on a schedule, or again after a crash, gives launchd a job: a property list file in the format of launchd.plist(5). `launchctl` loads the job into a domain, and launchd runs it as a service. Each program that does this must answer the same questions. Which domain is right? Which subcommands of `launchctl` are right, now that Apple calls `load` and `unload` legacy? How does a changed job replace the service that runs? When has launchd let go of the old service? What does each exit code of `launchctl` mean? This package answers them once.
 
-It runs `/bin/launchctl` with the current subcommands of launchctl(1): `bootstrap`, `bootout`, `enable`, `disable`, `kickstart`, `kill` and `print` ([ADR 0001](./docs/adr/0001-launchctl-is-the-interface-and-only-its-current-subcommands.md)). A job is a TypeScript type with the keys of launchd.plist(5), in Apple's names ([ADR 0002](./docs/adr/0002-a-job-is-the-typed-launchd-plist-with-apples-key-names.md)). The package depends on `@zukhruf/async`, `@zukhruf/fs` and `plist`. It works only on macOS.
+It runs `/bin/launchctl` with the current subcommands of launchctl(1): `bootstrap`, `bootout`, `enable`, `disable`, `kickstart`, `kill` and `print` ([ADR 0001](./docs/adr/0001-launchctl-is-the-interface-and-only-its-current-subcommands.md)). A job is a TypeScript type with the keys of launchd.plist(5), in Apple's names ([ADR 0002](./docs/adr/0002-a-job-is-the-typed-launchd-plist-with-apples-key-names.md)). The package depends on `@zukhruf/async`, `@zukhruf/errors`, `@zukhruf/fs`, `@zukhruf/process` and `plist`. It works only on macOS.
 
 The words in these documents have one meaning each. See the glossary in [CONTEXT.md](./CONTEXT.md). The decisions are in the [ADRs](./docs/adr/). The man pages are on each Mac: `man 5 launchd.plist`, `man 1 launchctl` and `man 3 xpc_events`. A line number in these documents is a line of `man -P cat <section> <page> | col -b | cat -n` on macOS 27.2.
 
@@ -329,6 +329,8 @@ An error has its own class when a caller does something different after it ([ADR
 Each class extends a base class, so a broad catch still works. `LaunchdError` is the base of every error of the package. `LaunchctlError` is the base of every answer of launchctl that is an error: it has `args`, `exitCode` and `stderr`. An exit code with no class of its own is a `LaunchctlError`. For example, a bootstrap that launchd refuses often exits 5 (Input/output error) with no reason, and stderr says "Try re-running the command as root for richer errors." A bootstrap of a disabled service exits 5 too, not 119 (Service is disabled), so a disabled service has no class of its own. `launchctl error <code>` decodes each code.
 
 `PermissionDeniedError` comes from the file or from launchctl, so it extends `LaunchdError`. Its `cause` is the error of Node.js or the `LaunchctlError`. Another error of the file system, such as `ENOSPC`, stays the error of Node.js. A cancel rejects with the reason of the signal, as each cancel does ([the async glossary](../../async/CONTEXT.md)).
+
+`LaunchdUnavailableError` is operational: `report` of [@zukhruf/errors](../../errors/README.md) gives a host its message with no stack.
 
 Some answers of launchctl are not errors here:
 
@@ -691,7 +693,9 @@ export class ServiceNotFoundError extends LaunchctlError {
 export class PermissionDeniedError extends LaunchdError {}
 
 /** There is no /bin/launchctl: this system is not macOS. `cause` is the ProgramNotFoundError of @zukhruf/process, whose own cause is the error of Node.js. */
-export class LaunchdUnavailableError extends LaunchdError {}
+export class LaunchdUnavailableError extends LaunchdError {
+  override readonly name = 'LaunchdUnavailableError';
+}
 ```
 
 ### Each call and what it runs
