@@ -78,20 +78,32 @@ await using stack = await stacks.start({
 
 The caller makes the database and drops it. `await using` disposes in reverse order, so the stack is down before the database goes. The package reads no meaning in the container ([ADR 0001](./docs/adr/0001-the-stack-is-a-docker-primitive-that-joins-containers-and-knows-no-database.md)).
 
-## Take a value that only the code knows
+## Run an emulator that no registry has
 
-Each service of a stack is in a Compose file. A value that the code makes, such as the tag of an image that it built or the settings of an emulator, comes in as a variable:
+Each service of a stack is in a Compose file. A package can ship the build folder of an image, and then the file builds it, as it builds the app. The test issuer of [`@zukhruf/testing`](../testing/README.md) is one:
 
 ```yaml
 services:
-  issuer:
-    image: ${ISSUER_IMAGE:?}
+  issuer.localhost:
+    build: ../node_modules/@zukhruf/testing/dist/oidc/issuer.image
     environment:
-      OIDC_ISSUER_CONFIG: ${ISSUER_CONFIG:?}
+      OIDC_ISSUER_CONFIG: >-
+        {
+          "resources": [{
+            "resource": "http://api:3000",
+            "scopes": ["openid", "email"],
+            "identityClaims": ["email"]
+          }],
+          "clients": [{
+            "name": "test",
+            "redirectUris": ["http://127.0.0.1/callback"]
+          }],
+          "accessTokenTtlSeconds": 3600
+        }
     ports: ['8080']
 ```
 
-Each character of a value arrives as given, so JSON is fine.
+A value that only the code knows, such as the name of a fresh database, comes in through `variables`. Each character of it arrives as given.
 
 ## Stop a service and read its exit code
 

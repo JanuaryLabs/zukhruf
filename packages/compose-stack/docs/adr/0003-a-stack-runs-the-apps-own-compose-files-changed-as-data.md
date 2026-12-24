@@ -17,7 +17,7 @@ A test must run what the app runs. The Compose files already say that. A stack d
 ## Considered Options
 
 - **A second Compose file that overrides the first.** It changes only what it names, so a production network that it does not know stays.
-- **Services as an option of `start()`, as in the first version.** Its one use was a test issuer, whose image tag and settings only the code knows. Two variables carry both. With the option, a reader must look in two places to know what runs, `depends_on` names a service that no file has, and a test can add a service that mounts the app's volumes.
+- **Services as an option of `start()`, as in the first version.** Its one use was the test issuer of `@zukhruf/testing`. That package ships the build folder of the image, so a Compose file builds it and holds its settings. With the option, a reader must look in two places to know what runs, `depends_on` names a service that no file has, and a test can add a service that mounts the app's volumes.
 - **A random generator as an option, as in the first version.** It let a test choose the subnets. No caller needs it, and `@zukhruf/docker`, `@zukhruf/docker-reaper` and `@zukhruf/testing` draw their names themselves.
 - **A Compose file for tests only.** It is a second copy of the app's services and drifts from them.
 
@@ -28,4 +28,4 @@ A test must run what the app runs. The Compose files already say that. A stack d
 
 ## Confirmation
 
-The first version proves items 1 to 4 with tests on Compose 5.6.1. Item 5 was probed on 2026-12-24: an issuer in the file took its image and its JSON settings from variables, with quotes, `$`, a backslash and `#` in them. The settings in the container were the same bytes, and a service with `depends_on: service_healthy` waited for it. Testcontainers for Go changes the loaded project in the same way (`modules/compose/compose_api.go`).
+The first version proves items 1 to 4 with tests on Compose 5.6.1. Item 5 was probed on 2026-12-24 with the first version and `@zukhruf/testing` 0.8.733: a Compose file with `build: …/dist/oidc/issuer.image` built the issuer, a service with `depends_on: service_healthy` waited for it, the service and the test read the same `issuer`, and a whole sign-in through `stack.fetch` gave a token. A second probe passed JSON with quotes, `$`, a backslash and `#` as a variable: the container got the same bytes. Testcontainers for Go changes the loaded project in the same way (`modules/compose/compose_api.go`).
