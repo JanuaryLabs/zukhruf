@@ -38,7 +38,7 @@ type Engine =
   | { kind: 'open'; queue: SqliteJobQueue; connection: DatabaseSync };
 
 /** The methods the host calls, on the engine of this thread. */
-class QueueThread implements ThreadMethods {
+class QueueThread {
   readonly #host: Client<HostMethods>;
   readonly #clock: HostClock;
   readonly #link: ConnectionSupervisor<RpcMessage>;
@@ -57,7 +57,7 @@ class QueueThread implements ThreadMethods {
     this.#clock = new HostClock(host);
   }
 
-  open(
+  async open(
     options: EngineOptions,
     kind: ClockKind,
     errorListeners: number,
@@ -235,7 +235,7 @@ process.on('warning', (warning) => {
   host.notify('processWarning', [errors.encode(warning, structuredClone)]);
 });
 
-new Server(new QueueThread(host, link), {
+new Server<ThreadMethods>(new QueueThread(host, link), {
   methods: threadParams,
   errors,
 }).serve(link);

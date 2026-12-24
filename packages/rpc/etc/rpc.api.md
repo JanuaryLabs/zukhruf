@@ -10,9 +10,17 @@ import type { MessagePort as MessagePort_2 } from 'node:worker_threads';
 import type { Worker } from 'node:worker_threads';
 
 // @public
-export type AnswerChecks<Remote extends Methods<Remote>> = {
-    [M in keyof Remote]: (answer: unknown) => answer is Awaited<ReturnType<Remote[M]>>;
+export type AnswerChecks<Remote extends Methods<Remote>> = CallChecks<Remote> & {
+    [M in NotifiedMethod<Remote>]?: never;
 };
+
+// @public
+export type CallChecks<Remote extends Methods<Remote>> = {
+    [M in CalledMethod<Remote>]: (answer: unknown) => answer is Awaited<ReturnType<Remote[M]>>;
+};
+
+// @public
+export type CalledMethod<Remote extends Methods<Remote>> = Exclude<keyof Remote, NotifiedMethod<Remote>> & string;
 
 // @public (undocumented)
 export interface CallOptions {
@@ -39,9 +47,8 @@ export class ChildProcessConnection<Outgoing> extends SharedChannelConnection<Ou
 export class Client<Remote extends Methods<Remote>> implements AsyncDisposable {
     [Symbol.asyncDispose](): Promise<void>;
     constructor(link: ConnectionSupervisor<RpcMessage>, input: ClientOptions<Remote>);
-    // (undocumented)
-    call<M extends keyof Remote & string>(method: M, params: Parameters<Remote[M]>, input?: CallOptions): Promise<Awaited<ReturnType<Remote[M]>>>;
-    notify<M extends keyof Remote & string>(method: M, params: Parameters<Remote[M]>): void;
+    call<M extends CalledMethod<Remote>>(method: M, params: Parameters<Remote[M]>, input?: CallOptions): Promise<Awaited<ReturnType<Remote[M]>>>;
+    notify<M extends NotifiedMethod<Remote>>(method: M, params: Parameters<Remote[M]>): void;
 }
 
 // @public (undocumented)
@@ -177,6 +184,13 @@ export type LostCallPolicy<Answer> =
 export type Methods<T> = {
     [K in keyof T]: (...params: never[]) => unknown;
 };
+
+// @public
+export type NotifiedMethod<Remote extends Methods<Remote>> = {
+    [M in keyof Remote]: [
+    Exclude<ReturnType<Remote[M]>, void> | Exclude<void, ReturnType<Remote[M]>>
+    ] extends [never] ? M : never;
+}[keyof Remote] & string;
 
 // @public
 export function omittedFields(error: Error): readonly string[];

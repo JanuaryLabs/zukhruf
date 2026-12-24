@@ -42,7 +42,7 @@ const pipes = (resources: unknown) =>
     : Number.NaN;
 const noParams = (params: readonly unknown[]): params is [] =>
   params.length === 0;
-const noPrototype: unknown = Object.create(null);
+const withNoPrototype = (): unknown => Object.create(null);
 const isAnything = (_answer: unknown): _answer is unknown => true;
 /** The error that a worker's port throws for a value that the structured clone refuses. */
 const isDataCloneError = (error: unknown) =>
@@ -68,7 +68,6 @@ interface Echoing {
 const echoingAnswers = {
   echo: isAnything,
   heard: (answer: unknown): answer is number => typeof answer === 'number',
-  record: isVoid,
 };
 
 describe('A call whose connection is lost', () => {
@@ -82,7 +81,7 @@ describe('A call whose connection is lost', () => {
       1,
     );
     const link = new ConnectionSupervisor(threads.connector);
-    await using client = new Client<{ exit(): void }>(link, {
+    await using client = new Client<{ exit(): Promise<void> }>(link, {
       errors: new ErrorCodec([]),
       answers: { exit: isVoid },
     });
@@ -129,7 +128,7 @@ describe('A call whose connection is lost', () => {
         `{ exit: (p) => p.length === 0, ping: (p) => p.length === 0 }`,
       ),
     );
-    await using client = new Client<{ exit(): void; ping(): string }>(
+    await using client = new Client<{ exit(): Promise<void>; ping(): string }>(
       new ConnectionSupervisor(threads.connector),
       { errors: new ErrorCodec([]), answers: { exit: isVoid, ping: isString } },
     );
@@ -368,13 +367,13 @@ describe('A call that the peer answers with an error of no encoded shape', () =>
               : { id: message.id, result: 'pong' },
           );
         });
-        await using client = new Client<{ fail(): void; ping(): string }>(
-          new ConnectionSupervisor(peer.connection),
-          {
-            errors: new ErrorCodec([]),
-            answers: { fail: isVoid, ping: isString },
-          },
-        );
+        await using client = new Client<{
+          fail(): Promise<void>;
+          ping(): string;
+        }>(new ConnectionSupervisor(peer.connection), {
+          errors: new ErrorCodec([]),
+          answers: { fail: isVoid, ping: isString },
+        });
 
         // Act
         const failure: unknown = await untilAborted(
@@ -511,7 +510,7 @@ describe('A notification', () => {
     );
     await using client = new Client<{ record(word: string): void }>(
       new ConnectionSupervisor(threads.connector),
-      { errors: new ErrorCodec([]), answers: { record: isVoid } },
+      { errors: new ErrorCodec([]), answers: {} },
     );
 
     // Act
@@ -535,7 +534,7 @@ describe('A notification', () => {
     link.on('connected', () => client.notify('record', ['third']));
     await using client = new Client<{ record(word: string): void }>(link, {
       errors: new ErrorCodec([]),
-      answers: { record: isVoid },
+      answers: {},
     });
 
     // Act
@@ -565,7 +564,7 @@ describe('A notification', () => {
     const recorded = Promise.withResolvers<string>();
     await using asker = await startAsker(
       `client.notify('record', ['went']);`,
-      `{ record: (answer) => answer === undefined }`,
+      `{}`,
       {
         admit: (child) =>
           new Server(
@@ -608,7 +607,7 @@ describe('A client that ends', () => {
         `{ hang: (p) => p.length === 0 }`,
       ),
     );
-    const client = new Client<{ hang(): void }>(
+    const client = new Client<{ hang(): Promise<void> }>(
       new ConnectionSupervisor(threads.connector),
       { errors: new ErrorCodec([]), answers: { hang: isVoid } },
     );
@@ -765,7 +764,7 @@ describe('A value that the channel refuses', () => {
   });
 
   test('in a notification that waited for the connection is dropped with a ClientWarning when it goes out, and the notifications after it arrive', async (t) => {
-    // Arrange: three notifications wait for the connection; the second has a WeakMap.
+    // Arrange: three notifications wait for the connection; the second has a WeakMap. The tests of a file run at once, so `warnings` also gets those of the other tests, and the cause tells them apart.
     const warnings: unknown[] = [];
     const onWarning = (warning: unknown) => {
       warnings.push(warning);
@@ -800,11 +799,15 @@ describe('A value that the channel refuses', () => {
         await untilAborted(client.call('echo', ['after']), t.signal),
         'after',
       );
-      const warning = warnings.find((w) => w instanceof ClientWarning);
-      assert.ok(warning, warnings.map(String).join('\n'));
+      const warning = warnings.find(
+        (w) => w instanceof ClientWarning && isDataCloneError(w.cause),
+      );
+      assert.ok(
+        warning instanceof ClientWarning,
+        warnings.map(String).join('\n'),
+      );
       assert.equal(warning.code, 'ZUKHRUF_RPC_NOTIFICATION_REFUSED');
       assert.equal(warning.detail, 'method: record');
-      assert.ok(isDataCloneError(warning.cause), String(warning.cause));
     } finally {
       process.off('warning', onWarning);
     }
@@ -835,14 +838,14 @@ describe('A value that the channel refuses', () => {
       {
         ...peer,
         refusal: 'an object with no prototype',
-        thrown: noPrototype,
+        thrown: withNoPrototype(),
         message:
           'The channel refused a notification that waited for the connection with a value that has no readable message, and the client drops it.',
       },
     ]),
     ({ channel, start, refusal, thrown, message }) =>
       test(`in a notification that waited for the connection is dropped with a ClientWarning, and the next call is answered, when a getter in it throws ${refusal}, over ${channel}`, async (t) => {
-        // Arrange
+        // Arrange: `warnings` also gets those of the rows that run at the same time, so each row throws a value of its own.
         const warnings: unknown[] = [];
         const onWarning = (warning: unknown) => {
           warnings.push(warning);
@@ -859,7 +862,7 @@ describe('A value that the channel refuses', () => {
             ping(): string;
           }>(new ConnectionSupervisor(peer.connection), {
             errors: new ErrorCodec([]),
-            answers: { record: isVoid, ping: isString },
+            answers: { ping: isString },
           });
 
           // Act
@@ -876,11 +879,15 @@ describe('A value that the channel refuses', () => {
             await untilAborted(client.call('ping', []), t.signal),
             'pong',
           );
-          const warning = warnings.find((w) => w instanceof ClientWarning);
-          assert.ok(warning, `${warnings.length} other warnings`);
+          const warning = warnings.find(
+            (w) => w instanceof ClientWarning && w.cause === thrown,
+          );
+          assert.ok(
+            warning instanceof ClientWarning,
+            `${warnings.length} other warnings`,
+          );
           assert.equal(warning.message, message);
           assert.equal(warning.detail, 'method: record');
-          assert.equal(warning.cause, thrown);
         } finally {
           process.off('warning', onWarning);
         }

@@ -25,11 +25,11 @@ The key of the envelope that each message of a shared channel travels in: `{ [ta
 _Avoid_: Namespace, prefix, channel name
 
 **Call**:
-A request that waits for its answer, by id. JSON-RPC 2.0's request.
+A request that waits for its answer, by id. JSON-RPC 2.0's request. A method that does not return `void` is called, also one that returns `Promise<void>` (ADR 0009).
 _Avoid_: Request (the message of a call), invocation
 
 **Notification**:
-A request with no id: nothing answers it. JSON-RPC 2.0's word.
+A request with no id: nothing answers it. JSON-RPC 2.0's word. A method that returns `void` is notified (ADR 0009).
 _Avoid_: Event, message, fire-and-forget call
 
 **Lost call**:
@@ -37,7 +37,7 @@ A call that went out on a connection that was lost before its answer came. Its p
 _Avoid_: Stranded call, dropped call, orphan
 
 **Check**:
-A function that a client gives for the answer of each method, and a server for the parameters of each method it serves. What arrives from another thread or process is checked before it gets its type.
+A function that a client gives for the answer of each method that it calls, and a server for the parameters of each method it serves. What arrives from another thread or process is checked before it gets its type.
 _Avoid_: Validator, schema, guard
 
 **Codec**:

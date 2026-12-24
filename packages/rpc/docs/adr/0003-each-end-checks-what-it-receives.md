@@ -1,5 +1,7 @@
 # Each end checks what it receives
 
+Amended on 2026-12-25 (#10222): `answers` has one check for each method that is called. A method that returns `void` is notified, so nothing answers it, and a check for it does not compile ([ADR 0009](./0009-a-method-that-returns-void-is-notified-and-every-other-one-is-called.md)). Before, a protocol gave a check for every method, and the check of a notified one never ran.
+
 Amended on 2026-12-24 (#10111): an answer whose error is not one that `isEncodedReason` accepts fails the client's check too, so its call rejects with a `TypeError` that names the method. Before, the client dropped such an answer, and the call waited for ever. An older or a foreign peer can send one.
 
 Status: Accepted 2026-11-27 (backlog #4984).

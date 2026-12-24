@@ -9,7 +9,12 @@ import type {
   WipData,
 } from 'pg-boss';
 
-import { type EncodedReason, ErrorCodec, isEncodedReason } from '@zukhruf/rpc';
+import {
+  type AnswerChecks,
+  type EncodedReason,
+  ErrorCodec,
+  isEncodedReason,
+} from '@zukhruf/rpc';
 import { SchemaDriftError } from '@zukhruf/schema-drift';
 import { QueueFullError } from '@zukhruf/sqlite-notify';
 import {
@@ -81,7 +86,7 @@ export interface ThreadMethods {
     clock: ClockKind,
     errorListeners: number,
     madeAt: number,
-  ): void;
+  ): Promise<void>;
   start(options: StartOptions): Promise<void>;
   stop(options: StopOptions): Promise<void>;
   /** Runs the engine's `work`; each batch goes to the host's handler of `key`. */
@@ -101,7 +106,7 @@ export interface ThreadMethods {
   /** How many `'error'` listeners the host has. */
   errorListeners(count: number): void;
   /** Lets the thread exit: nothing more comes. */
-  end(): Promise<void>;
+  end(): void;
 }
 
 /** The methods the host serves, which the thread calls. */
@@ -226,32 +231,12 @@ export const threadAnswers = {
   work: isString,
   invoke: (_answer): _answer is unknown => true,
   idle: (answer): answer is boolean => typeof answer === 'boolean',
-  time: isVoid,
-  fire: isVoid,
-  errorListeners: isVoid,
-  end: isVoid,
-} satisfies {
-  [M in keyof ThreadMethods]: (
-    answer: unknown,
-  ) => answer is Awaited<ReturnType<ThreadMethods[M]>>;
-};
+} satisfies AnswerChecks<ThreadMethods>;
 
 /** The answers of the host. A handler's output is any value, as on the main thread. */
 export const hostAnswers = {
   handle: (_answer): _answer is unknown => true,
-  abort: isVoid,
-  arm: isVoid,
-  disarm: isVoid,
-  error: isVoid,
-  warning: isVoid,
-  wip: isVoid,
-  stopped: isVoid,
-  processWarning: isVoid,
-} satisfies {
-  [M in keyof HostMethods]: (
-    answer: unknown,
-  ) => answer is Awaited<ReturnType<HostMethods[M]>>;
-};
+} satisfies AnswerChecks<HostMethods>;
 
 /**
  * The answer of each `invoke`d method, checked before the host gives it the

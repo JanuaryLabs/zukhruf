@@ -53,7 +53,7 @@ const failAndPing = `{ fail: (p) => p.length === 0, ping: (p) => p.length === 0 
 
 /** A client of a `peer` that serves `fail` and `ping`. */
 const connectClient = (peer: ServingPeer) =>
-  new Client<{ fail(): void; ping(): void }>(
+  new Client<{ fail(): Promise<void>; ping(): Promise<void> }>(
     new ConnectionSupervisor(peer.connection),
     { errors: new ErrorCodec([]), answers: { fail: isVoid, ping: isVoid } },
   );
@@ -122,7 +122,7 @@ describe('An error that crosses from a thread', () => {
       }
     }
     await using threads = threadConnector<RpcMessage>(failing);
-    await using client = new Client<{ fail(kind: string): void }>(
+    await using client = new Client<{ fail(kind: string): Promise<void> }>(
       new ConnectionSupervisor(threads.connector),
       { errors: new ErrorCodec([DatabaseError]), answers: { fail: isVoid } },
     );
@@ -154,7 +154,7 @@ describe('An error that crosses from a thread', () => {
   test('of a class that this end does not list arrives as a ServerError with its name, message and fields', async (t) => {
     // Arrange
     await using threads = threadConnector<RpcMessage>(failing);
-    await using client = new Client<{ fail(kind: string): void }>(
+    await using client = new Client<{ fail(kind: string): Promise<void> }>(
       new ConnectionSupervisor(threads.connector),
       { errors: new ErrorCodec([]), answers: { fail: isVoid } },
     );
@@ -177,7 +177,7 @@ describe('An error that crosses from a thread', () => {
   test('of a native class arrives as that class without a list, and a thrown value that is not an error arrives as it is', async (t) => {
     // Arrange
     await using threads = threadConnector<RpcMessage>(failing);
-    await using client = new Client<{ fail(kind: string): void }>(
+    await using client = new Client<{ fail(kind: string): Promise<void> }>(
       new ConnectionSupervisor(threads.connector),
       { errors: new ErrorCodec([]), answers: { fail: isVoid } },
     );
@@ -201,7 +201,7 @@ describe('An error that crosses from a thread', () => {
   test('as an object that only has the prototype of DOMException arrives as a thrown value that is not an error, because it is no DOMException', async (t) => {
     // Arrange
     await using threads = threadConnector<RpcMessage>(failing);
-    await using client = new Client<{ fail(kind: string): void }>(
+    await using client = new Client<{ fail(kind: string): Promise<void> }>(
       new ConnectionSupervisor(threads.connector),
       { errors: new ErrorCodec([]), answers: { fail: isVoid } },
     );
@@ -251,7 +251,7 @@ describe('An error that crosses from a thread', () => {
       test(`as ${of} arrives as that DOMException, with its code, message and stack, and with no cause`, async (t) => {
         // Arrange
         await using threads = threadConnector<RpcMessage>(failing);
-        await using client = new Client<{ fail(kind: string): void }>(
+        await using client = new Client<{ fail(kind: string): Promise<void> }>(
           new ConnectionSupervisor(threads.connector),
           { errors: new ErrorCodec([]), answers: { fail: isVoid } },
         );
@@ -289,7 +289,7 @@ describe('An error that crosses from a thread', () => {
       code = '';
     }
     await using threads = threadConnector<RpcMessage>(failing);
-    await using client = new Client<{ fail(kind: string): void }>(
+    await using client = new Client<{ fail(kind: string): Promise<void> }>(
       new ConnectionSupervisor(threads.connector),
       { errors: new ErrorCodec([DatabaseError]), answers: { fail: isVoid } },
     );
@@ -313,7 +313,7 @@ describe('An error that crosses from a thread', () => {
   test('with a DOMException as its cause arrives with that DOMException as its cause', async (t) => {
     // Arrange
     await using threads = threadConnector<RpcMessage>(failing);
-    await using client = new Client<{ fail(kind: string): void }>(
+    await using client = new Client<{ fail(kind: string): Promise<void> }>(
       new ConnectionSupervisor(threads.connector),
       { errors: new ErrorCodec([]), answers: { fail: isVoid } },
     );
@@ -340,7 +340,7 @@ describe('An error that crosses from a thread', () => {
   test('as a subclass of DOMException arrives as a DOMException of no subclass, as the structured clone gives it', async (t) => {
     // Arrange
     await using threads = threadConnector<RpcMessage>(failing);
-    await using client = new Client<{ fail(kind: string): void }>(
+    await using client = new Client<{ fail(kind: string): Promise<void> }>(
       new ConnectionSupervisor(threads.connector),
       { errors: new ErrorCodec([]), answers: { fail: isVoid } },
     );
@@ -383,13 +383,13 @@ describe('An error with a field that the channel refuses', () => {
             `{ fail: (p) => p.length === 0, ping: (p) => p.length === 0 }`,
           ),
         );
-        await using client = new Client<{ fail(): void; ping(): void }>(
-          new ConnectionSupervisor(threads.connector),
-          {
-            errors: new ErrorCodec([]),
-            answers: { fail: isVoid, ping: isVoid },
-          },
-        );
+        await using client = new Client<{
+          fail(): Promise<void>;
+          ping(): Promise<void>;
+        }>(new ConnectionSupervisor(threads.connector), {
+          errors: new ErrorCodec([]),
+          answers: { fail: isVoid, ping: isVoid },
+        });
 
         // Act
         const failure: unknown = await untilAborted(
@@ -427,7 +427,7 @@ describe('An error with a field that the channel refuses', () => {
             `{ fail: (p) => p.length === 0 }`,
           ),
         );
-        await using client = new Client<{ fail(): void }>(
+        await using client = new Client<{ fail(): Promise<void> }>(
           new ConnectionSupervisor(threads.connector),
           { errors: new ErrorCodec([]), answers: { fail: isVoid } },
         );
@@ -460,7 +460,7 @@ describe('An error with a field that the channel refuses', () => {
       ),
     );
     const errors = new ErrorCodec([]);
-    await using client = new Client<{ fail(): void }>(
+    await using client = new Client<{ fail(): Promise<void> }>(
       new ConnectionSupervisor(threads.connector),
       { errors, answers: { fail: isVoid } },
     );
@@ -495,7 +495,7 @@ describe('An error with a field that the channel refuses', () => {
         `{ fail: (p) => p.length === 0 }`,
       ),
     );
-    await using client = new Client<{ fail(): void }>(
+    await using client = new Client<{ fail(): Promise<void> }>(
       new ConnectionSupervisor(threads.connector),
       { errors: new ErrorCodec([]), answers: { fail: isVoid } },
     );
@@ -541,7 +541,7 @@ describe('An error with a field that the channel refuses', () => {
           { admit: admitted.resolve, signal: t.signal },
           send,
         );
-        await using client = new Client<{ fail(): void }>(
+        await using client = new Client<{ fail(): Promise<void> }>(
           new ConnectionSupervisor(
             new ChildProcessConnection(await admitted.promise, { tag }),
           ),
@@ -598,7 +598,7 @@ describe('An error with a field that the channel refuses', () => {
           `{ fail: (p) => p.length === 0 }`,
           { admit: admitted.resolve, signal: t.signal },
         );
-        await using client = new Client<{ fail(): void }>(
+        await using client = new Client<{ fail(): Promise<void> }>(
           new ConnectionSupervisor(
             new ChildProcessConnection(await admitted.promise, { tag }),
           ),
@@ -630,7 +630,7 @@ describe('An error with a field that the channel refuses', () => {
 				return process.send(message, ...rest);
 			})(0)`,
     );
-    await using client = new Client<{ fail(): void }>(
+    await using client = new Client<{ fail(): Promise<void> }>(
       new ConnectionSupervisor(
         new ChildProcessConnection(await admitted.promise, { tag }),
       ),
@@ -676,7 +676,7 @@ describe('An error with a value that the channel changes and does not refuse', (
           { admit: admitted.resolve, signal: t.signal },
           send,
         );
-        await using client = new Client<{ fail(): void }>(
+        await using client = new Client<{ fail(): Promise<void> }>(
           new ConnectionSupervisor(
             new ChildProcessConnection(await admitted.promise, { tag }),
           ),
@@ -752,7 +752,7 @@ describe('A value that JSON has no text for', () => {
           { admit: admitted.resolve, signal: t.signal },
           sendAsJson,
         );
-        await using client = new Client<{ fail(): void }>(
+        await using client = new Client<{ fail(): Promise<void> }>(
           new ConnectionSupervisor(
             new ChildProcessConnection(await admitted.promise, { tag }),
           ),
@@ -1085,7 +1085,7 @@ describe('An error that a consumer encodes for its own notification with the ser
     await using thread = startThread(`
 			const link = new rpc.ConnectionSupervisor(new rpc.ParentPortConnection(parentPort, { tag: ${JSON.stringify(tag)} }));
 			const errors = new rpc.ErrorCodec([]);
-			const client = new rpc.Client(link, { errors, answers: { failed: (answer) => answer === undefined } });
+			const client = new rpc.Client(link, { errors, answers: {} });
 			const error = Object.assign(new TypeError('the real message'), { code: 'E_API', attempts: 3n, retry: () => {} });
 			client.notify('failed', [errors.encode(error, structuredClone)]);
 		`);
@@ -1116,7 +1116,7 @@ describe('An error that a consumer encodes for its own notification with the ser
 				const error = Object.assign(new TypeError('the real message'), { code: 'E_API', attempts: 3n });
 				client.notify('failed', [new rpc.ErrorCodec([]).encode(error, JSON.stringify)]);
 			`,
-      `{ failed: (answer) => answer === undefined }`,
+      `{}`,
       {
         admit: (child) =>
           server.serve(
@@ -1158,7 +1158,7 @@ describe('An error that a consumer encodes for its own notification with the ser
 				const error = Object.assign(new TypeError('the real message'), { code: 'E_API', toJSON: ${toJSON} });
 				client.notify('failed', [new rpc.ErrorCodec([]).encode(error, JSON.stringify)]);
 			`,
-          `{ failed: (answer) => answer === undefined }`,
+          `{}`,
           {
             admit: (child) =>
               server.serve(

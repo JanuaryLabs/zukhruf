@@ -3,9 +3,11 @@ import { Worker } from 'node:worker_threads';
 
 import { type Clock, Cond, Latch } from '@zukhruf/async';
 import {
+  type CalledMethod,
   Client,
   ConnectionLostError,
   ConnectionSupervisor,
+  type NotifiedMethod,
   type RpcMessage,
   Server,
   WorkerConnection,
@@ -104,7 +106,7 @@ export class EngineThread {
     return this.#exited.wait();
   }
 
-  call<M extends keyof ThreadMethods>(
+  call<M extends CalledMethod<ThreadMethods>>(
     method: M,
     params: Parameters<ThreadMethods[M]>,
   ): Promise<Awaited<ReturnType<ThreadMethods[M]>>> {
@@ -179,7 +181,7 @@ export class EngineThread {
   }
 
   /** Nothing goes to a thread that is ending: a timer may still fire meanwhile. */
-  #notify<M extends keyof ThreadMethods>(
+  #notify<M extends NotifiedMethod<ThreadMethods>>(
     method: M,
     params: Parameters<ThreadMethods[M]>,
   ) {

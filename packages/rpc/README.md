@@ -10,7 +10,7 @@ The words in these documents have one meaning each. See the glossary in [CONTEXT
 npm install @zukhruf/rpc
 ```
 
-The host starts a worker thread and calls its `greet` method. The thread serves the method on its port, and calls the host's `log` on the same link.
+The host starts a worker thread and calls its `greet` method. The thread serves the method on its port, and notifies the host's `log` on the same link.
 
 ```ts title="host.ts"
 import { Worker } from 'node:worker_threads';
@@ -78,18 +78,29 @@ new Server(
 ).serve(link);
 const host = new Client<{ log(line: string): void }>(link, {
   errors: new ErrorCodec([]),
-  answers: { log: (answer): answer is void => answer === undefined },
+  answers: {},
 });
-await host.call('log', ['The greeter is ready']);
+host.notify('log', ['The greeter is ready']);
 ```
 
-The thread stays alive after its call to `log`: the server holds the link while it serves, and the client holds it only while a call waits (ADR 0004).
+The thread stays alive after it notifies `log`: the server holds the link while it serves, and the client holds it only while a call or a notification waits (ADR 0004).
+
+## Say which methods are answered
+
+The return type of a method in the protocol decides how the other end runs it (ADR 0009):
+
+| The method returns                      | It is    | The client uses | Its answer check           |
+| --------------------------------------- | -------- | --------------- | -------------------------- |
+| `void`                                  | notified | `notify`        | none: one does not compile |
+| anything else, `Promise<void>` included | called   | `call`          | required                   |
+
+Write `Promise<void>` for a method with no value that the caller must wait for, or whose error the caller must hear. `call` does not take a notified method, and `notify` does not take a called one, so a value or an error is not lost by mistake.
 
 ## Call a method of the other end
 
-`client.call(method, params, { signal })` sends a request and waits for its answer. The answer is checked by the client's `answers` check of that method before the call gives it its type: it comes from another thread or process (mutex ADR 0017). A call made while no connection is open goes on the next one. A call that went out on a connection that is lost rejects at once with `ConnectionLostError`, and it is not sent again: the peer may have run it, as a lost Postgres commit may have committed. Its `cause` is why the connection was lost, when the connection told: the error that ended a worker thread (such as `ERR_WORKER_OUT_OF_MEMORY`), an `Error` that names the thread's exit code, or the error of a socket. A child process tells none, because its IPC channel closes before its exit is known (ADR 0007). A call whose `signal` aborts rejects with the signal's reason, and a later answer settles nothing. A call with a value that the channel cannot carry, such as a `WeakMap`, rejects with the channel's own error (a worker's `DataCloneError`, the `Error` or `TypeError` of an IPC channel), and the link and every other call go on (ADR 0005).
+`client.call(method, params, { signal })` sends a request and waits for its answer. The method is one that does not return `void`. The answer is checked by the client's `answers` check of that method before the call gives it its type: it comes from another thread or process (mutex ADR 0017). A call made while no connection is open goes on the next one. A call that went out on a connection that is lost rejects at once with `ConnectionLostError`, and it is not sent again: the peer may have run it, as a lost Postgres commit may have committed. Its `cause` is why the connection was lost, when the connection told: the error that ended a worker thread (such as `ERR_WORKER_OUT_OF_MEMORY`), an `Error` that names the thread's exit code, or the error of a socket. A child process tells none, because its IPC channel closes before its exit is known (ADR 0007). A call whose `signal` aborts rejects with the signal's reason, and a later answer settles nothing. A call with a value that the channel cannot carry, such as a `WeakMap`, rejects with the channel's own error (a worker's `DataCloneError`, the `Error` or `TypeError` of an IPC channel), and the link and every other call go on (ADR 0005).
 
-`client.notify(method, params)` runs the method on the other end and waits for no answer. A notification made before the connection opens goes once it opens. On an open connection, a value that the channel cannot carry throws its error at `notify`. A notification that waited and is refused when it goes out has no caller left: it is dropped with a `ClientWarning` (`ZUKHRUF_RPC_NOTIFICATION_REFUSED`).
+`client.notify(method, params)` runs the method, one that returns `void`, on the other end and waits for no answer. A notification made before the connection opens goes once it opens. On an open connection, a value that the channel cannot carry throws its error at `notify`. A notification that waited and is refused when it goes out has no caller left: it is dropped with a `ClientWarning` (`ZUKHRUF_RPC_NOTIFICATION_REFUSED`).
 
 ## Serve the methods of an object
 
@@ -187,15 +198,16 @@ response.end(JSON.stringify(errors.encode(error, JSON.stringify))); // a JSON bo
 
 ## The same concepts in other systems
 
-| Concept                         | Other systems                                                                                                                           |
-| ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| Client and server               | Go [`net/rpc`](https://pkg.go.dev/net/rpc) `Client`, `Server`; StreamJsonRpc [`JsonRpc`](https://github.com/microsoft/vs-streamjsonrpc) |
-| A lost call                     | StreamJsonRpc `ConnectionLostException`; Go `rpc.ErrShutdown`                                                                           |
-| A remote error                  | Go `rpc.ServerError`; StreamJsonRpc `RemoteInvocationException`                                                                         |
-| An answer that cannot cross     | StreamJsonRpc `RemoteSerializationException` (`ResponseSerializationFailure`, -32003)                                                   |
-| The message shape               | [JSON-RPC 2.0](https://www.jsonrpc.org/specification), sections 4 and 5                                                                 |
-| The errors that survive a clone | HTML [structured clone](https://html.spec.whatwg.org/multipage/structured-data.html#structuredserializeinternal) of `[[ErrorData]]`     |
-| A `DOMException` that crosses   | WebIDL [DOMException serialization steps](https://webidl.spec.whatwg.org/#idl-DOMException)                                             |
+| Concept                         | Other systems                                                                                                                                                                                                                                 |
+| ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Client and server               | Go [`net/rpc`](https://pkg.go.dev/net/rpc) `Client`, `Server`; StreamJsonRpc [`JsonRpc`](https://github.com/microsoft/vs-streamjsonrpc)                                                                                                       |
+| A method that is only notified  | StreamJsonRpc [proxies](https://raw.githubusercontent.com/microsoft/vs-streamjsonrpc/main/docfx/docs/proxies.md): a method that returns `void`; Android AIDL [`oneway`](https://source.android.com/docs/core/architecture/aidl/aidl-language) |
+| A lost call                     | StreamJsonRpc `ConnectionLostException`; Go `rpc.ErrShutdown`                                                                                                                                                                                 |
+| A remote error                  | Go `rpc.ServerError`; StreamJsonRpc `RemoteInvocationException`                                                                                                                                                                               |
+| An answer that cannot cross     | StreamJsonRpc `RemoteSerializationException` (`ResponseSerializationFailure`, -32003)                                                                                                                                                         |
+| The message shape               | [JSON-RPC 2.0](https://www.jsonrpc.org/specification), sections 4 and 5                                                                                                                                                                       |
+| The errors that survive a clone | HTML [structured clone](https://html.spec.whatwg.org/multipage/structured-data.html#structuredserializeinternal) of `[[ErrorData]]`                                                                                                           |
+| A `DOMException` that crosses   | WebIDL [DOMException serialization steps](https://webidl.spec.whatwg.org/#idl-DOMException)                                                                                                                                                   |
 
 comlink 4.4.2, birpc 4.2.0 and vscode-jsonrpc 10.0.2 were probed on Node 26.13.1 (#4984, paper v2): each leaves a call pending after its thread exits, and each loses the `code` of a thrown error.
 
@@ -232,12 +244,14 @@ export class Client<Remote extends Methods<Remote>> implements AsyncDisposable {
     link: ConnectionSupervisor<RpcMessage>,
     options: { errors: ErrorCodec; answers: AnswerChecks<Remote> },
   );
-  call<M extends keyof Remote & string>(
+  /** A `CalledMethod` is one that does not return `void`. */
+  call<M extends CalledMethod<Remote>>(
     method: M,
     params: Parameters<Remote[M]>,
     options?: { signal?: AbortSignal },
   ): Promise<Awaited<ReturnType<Remote[M]>>>;
-  notify<M extends keyof Remote & string>(
+  /** A `NotifiedMethod` is one that returns `void`. */
+  notify<M extends NotifiedMethod<Remote>>(
     method: M,
     params: Parameters<Remote[M]>,
   ): void;
@@ -277,5 +291,8 @@ export function isEncodedReason(value: unknown): value is EncodedReason;
 - [ADR 0003](./docs/adr/0003-each-end-checks-what-it-receives.md): each end checks what it receives.
 - [ADR 0004](./docs/adr/0004-a-link-has-one-count-of-holds.md): a link has one count of holds.
 - [ADR 0005](./docs/adr/0005-a-refused-message-rejects-only-its-own-send-and-only-a-lost-peer-is-a-loss.md): a refused message rejects only its own send, and only a lost peer is a loss (superseded in part by ADR 0008).
+- [ADR 0006](./docs/adr/0006-a-connection-is-one-shot-and-each-connect-makes-a-new-one.md): a connection is one-shot, and each connect makes a new one.
+- [ADR 0007](./docs/adr/0007-a-lost-connection-names-why-and-a-call-lost-with-it-has-that-reason-as-its-cause.md): a lost connection names why, and a call lost with it has that reason as its cause.
 - [ADR 0008](./docs/adr/0008-a-thrown-error-crosses-without-the-fields-that-its-channel-refuses-and-names-them.md): a thrown error crosses without the fields that its channel refuses, and names them.
+- [ADR 0009](./docs/adr/0009-a-method-that-returns-void-is-notified-and-every-other-one-is-called.md): a method that returns `void` is notified, and every other one is called.
 - [Copied code](./docs/copied-code.md)

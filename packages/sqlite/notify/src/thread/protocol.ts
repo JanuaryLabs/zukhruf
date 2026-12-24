@@ -1,5 +1,10 @@
 import { NoServerError, UnsafeFolderError } from '@zukhruf/pipes';
-import { type EncodedReason, ErrorCodec, isEncodedReason } from '@zukhruf/rpc';
+import {
+  type AnswerChecks,
+  type EncodedReason,
+  ErrorCodec,
+  isEncodedReason,
+} from '@zukhruf/rpc';
 import { SchemaDriftError } from '@zukhruf/schema-drift';
 import {
   DeniedError,
@@ -47,10 +52,10 @@ export type ClockKind = 'local' | 'remote';
 
 /** The methods the thread serves, which the host calls. */
 export interface ThreadMethods {
-  open(options: EngineOptions, clock: ClockKind): void;
+  open(options: EngineOptions, clock: ClockKind): Promise<void>;
   listen(channel: string): Promise<void>;
   unlisten(channel: string): Promise<void>;
-  notify(channel: string, payload: string): void;
+  notify(channel: string, payload: string): Promise<void>;
   /** Disposes the notifications: their listener's rows and socket go. */
   dispose(): Promise<void>;
   /** The time of the host's clock, which comes before each message of the host. */
@@ -60,7 +65,7 @@ export interface ThreadMethods {
   /** Answers after a turn of the thread's event loop, once what the messages before it started has gone out. */
   idle(): Promise<void>;
   /** Lets the thread exit: nothing more comes. */
-  end(): Promise<void>;
+  end(): void;
 }
 
 /** The methods the host serves, which the thread calls. */
@@ -133,25 +138,5 @@ export const threadAnswers = {
   unlisten: isVoid,
   notify: isVoid,
   dispose: isVoid,
-  time: isVoid,
-  fire: isVoid,
   idle: isVoid,
-  end: isVoid,
-} satisfies {
-  [M in keyof ThreadMethods]: (
-    answer: unknown,
-  ) => answer is Awaited<ReturnType<ThreadMethods[M]>>;
-};
-
-/** The answers of the host. */
-export const hostAnswers = {
-  notification: isVoid,
-  error: isVoid,
-  warning: isVoid,
-  arm: isVoid,
-  disarm: isVoid,
-} satisfies {
-  [M in keyof HostMethods]: (
-    answer: unknown,
-  ) => answer is Awaited<ReturnType<HostMethods[M]>>;
-};
+} satisfies AnswerChecks<ThreadMethods>;
