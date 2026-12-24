@@ -301,6 +301,13 @@ export interface ImageInspect {
   Os?: string;
   Size?: number;
   Config?: ContainerConfig;
+  RootFS?: ImageRootFS;
+}
+
+export interface ImageRootFS {
+  Type?: string;
+  /** The digest of each layer with no compression, the base first. */
+  Layers?: string[];
 }
 
 /** Explicit credentials of a registry, as the X-Registry-Auth header takes them. */
