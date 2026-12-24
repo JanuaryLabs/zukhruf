@@ -1,24 +1,37 @@
 import type { Rule } from 'eslint';
 
-import { identifierName, isAstNode, isType } from '../authoring/ast.ts';
+import {
+  identifierName,
+  importOf,
+  isAstNode,
+  isType,
+} from '../authoring/ast.ts';
 import { DECLARATIONS, isTestCase } from './declarations.ts';
 
 const MODIFIERS = new Set(['skip', 'only', 'todo', 'each']);
 const LOOPS = new Set(['ForStatement', 'ForInStatement', 'ForOfStatement']);
 const ITERATIONS = new Set(['forEach', 'map']);
 
+// The rule reports a loop over `test`, `it`, `describe` or `suite` that is imported from one of these three.
+const SOURCES = new Set(['node:test', 'vitest', '@zukhruf/parameterized-test']);
+
 /** `test`, `describe.skip`, `test.each` or `test.each(rows)`: a callee that declares, and not a call on a value named `test`. */
-function declares(callee: unknown): boolean {
+function declares(context: Rule.RuleContext, callee: unknown): boolean {
   if (isType(callee, 'Identifier')) {
-    return DECLARATIONS.has(identifierName(callee) ?? '');
+    return (
+      DECLARATIONS.has(identifierName(callee) ?? '') &&
+      SOURCES.has(importOf(context, callee)?.source ?? '')
+    );
   }
   if (isType(callee, 'MemberExpression')) {
     return (
       MODIFIERS.has(identifierName(callee['property']) ?? '') &&
-      declares(callee['object'])
+      declares(context, callee['object'])
     );
   }
-  return isType(callee, 'CallExpression') && declares(callee['callee']);
+  return (
+    isType(callee, 'CallExpression') && declares(context, callee['callee'])
+  );
 }
 
 function isFunction(node: unknown): boolean {
@@ -60,7 +73,9 @@ function loopOutsideTestCases(node: Rule.Node): Rule.Node | undefined {
  * for-of loop, and a `forEach` or `map` callback, that calls `test`, `it`,
  * `describe` or `suite`, and not a loop inside a test case, which usually
  * checks several items of one result. Of nested loops, only the innermost one
- * that declares is reported.
+ * that declares is reported. A function of another module, such as `test` of
+ * `claude-code/testing`, is not: `@zukhruf/parameterized-test` cannot declare
+ * its tests.
  */
 const rule: Rule.RuleModule = {
   meta: {
@@ -79,7 +94,7 @@ const rule: Rule.RuleModule = {
     const loops = new Set<Rule.Node>();
     return {
       CallExpression(node: Rule.Node) {
-        if (!isAstNode(node) || !declares(node['callee'])) return;
+        if (!isAstNode(node) || !declares(context, node['callee'])) return;
         const loop = loopOutsideTestCases(node);
         if (loop !== undefined) loops.add(loop);
       },

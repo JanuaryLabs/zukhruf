@@ -3,6 +3,9 @@ import { test } from 'node:test';
 import { typescriptRuleTester } from '../testing/rule-tester.ts';
 import rule from './prefer-each.ts';
 
+const NODE_TEST = `import { describe, it, suite, test } from 'node:test';\n`;
+const LOOP = `for (const row of rows) {\n  test(row, () => {});\n}`;
+
 test('prefer-each reports a loop outside a test case that declares a test or a suite, once, and the innermost of nested loops', () => {
   typescriptRuleTester().run('prefer-each', rule, {
     valid: [],
@@ -17,17 +20,46 @@ test('prefer-each reports a loop outside a test case that declares a test or a s
       `rows.forEach((row) => {\n  test(row, () => {});\n});`,
       `rows.map((row) => test(row, () => {}));`,
     ]
-      .map((code) => ({ code, errors: [{ messageId: 'preferEach', line: 1 }] }))
+      .map((code) => ({
+        code: NODE_TEST + code,
+        errors: [{ messageId: 'preferEach', line: 2 }],
+      }))
       .concat([
         {
-          code: `describe('x', () => {\n  for (const row of rows) {\n    test.skip(row, () => {});\n  }\n});`,
-          errors: [{ messageId: 'preferEach', line: 2 }],
+          code: `${NODE_TEST}describe('x', () => {\n  for (const row of rows) {\n    test.skip(row, () => {});\n  }\n});`,
+          errors: [{ messageId: 'preferEach', line: 3 }],
         },
         {
-          code: `for (const a of as) {\n  for (const b of bs) {\n    test(a + b, () => {});\n  }\n}`,
-          errors: [{ messageId: 'preferEach', line: 2 }],
+          code: `${NODE_TEST}for (const a of as) {\n  for (const b of bs) {\n    test(a + b, () => {});\n  }\n}`,
+          errors: [{ messageId: 'preferEach', line: 3 }],
         },
       ]),
+  });
+});
+
+test('prefer-each reports a loop over a test() that is imported from node:test, vitest or @zukhruf/parameterized-test', () => {
+  typescriptRuleTester().run('prefer-each', rule, {
+    valid: [],
+    invalid: [
+      `import { test } from 'node:test';\n`,
+      `import test from 'node:test';\n`,
+      `import { test } from 'vitest';\n`,
+      `import { test } from '@zukhruf/parameterized-test';\n`,
+    ].map((statement) => ({
+      code: statement + LOOP,
+      errors: [{ messageId: 'preferEach', line: 2 }],
+    })),
+  });
+});
+
+test('prefer-each passes a loop over a test() that is not of these runners', () => {
+  typescriptRuleTester().run('prefer-each', rule, {
+    valid: [
+      `import { test } from 'claude-code/testing';\n${LOOP}`,
+      `import { test } from './fixture.ts';\n${LOOP}`,
+      LOOP,
+    ],
+    invalid: [],
   });
 });
 
@@ -46,7 +78,7 @@ test('prefer-each passes test.each, a loop inside a test case, and a loop that d
       `const cases = rows.map((row) => ({ ...row, at: 0 }));`,
       `items.forEach((item) => {\n  process(item);\n});`,
       `for (const row of rows) {\n  object.test(row, () => {});\n}`,
-    ],
+    ].map((code) => NODE_TEST + code),
     invalid: [],
   });
 });
