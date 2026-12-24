@@ -19,5 +19,6 @@ export type { Socket } from './job/socket.ts';
 export type { CancelOptions } from './launchctl/cancel-options.ts';
 export type { Domain } from './launchctl/domain.ts';
 export { Launchd, type LaunchdOptions } from './launchd/launchd.ts';
+export type { LastExit } from './service/last-exit.ts';
 export { Service } from './service/service.ts';
 export type { ServiceState } from './service/service-state.ts';

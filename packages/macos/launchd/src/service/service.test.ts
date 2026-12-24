@@ -96,7 +96,7 @@ describe('Service', { concurrency: true }, () => {
             async () => {
               assert.deepEqual(await service.state(), {
                 state: 'not running',
-                lastExitStatus: status,
+                lastExit: { kind: 'code', code: status },
               });
             },
             { signal: t.signal, interval: 100 },
@@ -107,7 +107,7 @@ describe('Service', { concurrency: true }, () => {
       }),
   );
 
-  test('kickstart runs a service that does not run, gives the PID of a service that runs, and with kill gives a new one; a signal ends the process with no exit status', async (t) => {
+  test('kickstart runs a service that does not run, gives the PID of a service that runs, and with kill gives a new one; state gives the signal that ended the process', async (t) => {
     // Arrange
     const launchd = Launchd.agents({ clock: globalThis });
     const service = launchd.service(`${PREFIX}kickstart`);
@@ -120,7 +120,7 @@ describe('Service', { concurrency: true }, () => {
       });
       assert.deepEqual(await service.state(), {
         state: 'not running',
-        lastExitStatus: undefined,
+        lastExit: { kind: 'never exited' },
       });
 
       // Act
@@ -130,7 +130,7 @@ describe('Service', { concurrency: true }, () => {
       assert.deepEqual(await service.state(), {
         state: 'running',
         pid,
-        lastExitStatus: undefined,
+        lastExit: { kind: 'never exited' },
       });
       assert.equal(await service.kickstart(), pid);
       const restarted = await service.kickstart({ kill: true });
@@ -143,7 +143,7 @@ describe('Service', { concurrency: true }, () => {
         async () => {
           assert.deepEqual(await service.state(), {
             state: 'not running',
-            lastExitStatus: undefined,
+            lastExit: { kind: 'signal', signal: constants.signals.SIGTERM },
           });
         },
         { signal: t.signal, interval: 100 },
@@ -181,7 +181,7 @@ describe('Service', { concurrency: true }, () => {
         async () => {
           assert.deepEqual(await service.state(), {
             state: 'not running',
-            lastExitStatus: 3,
+            lastExit: { kind: 'code', code: 3 },
           });
         },
         { signal: t.signal, interval: 100 },
@@ -194,7 +194,7 @@ describe('Service', { concurrency: true }, () => {
       assert.deepEqual(await service.state(), {
         state: 'running',
         pid,
-        lastExitStatus: 3,
+        lastExit: { kind: 'code', code: 3 },
       });
     } finally {
       await service.uninstall();
@@ -230,7 +230,7 @@ describe('Service', { concurrency: true }, () => {
         async () => {
           assert.deepEqual(await service.state(), {
             state: 'not running',
-            lastExitStatus: 7,
+            lastExit: { kind: 'code', code: 7 },
           });
         },
         { signal: t.signal, interval: 100 },
@@ -249,7 +249,7 @@ describe('Service', { concurrency: true }, () => {
         async () => {
           assert.deepEqual(await service.state(), {
             state: 'not running',
-            lastExitStatus: 9,
+            lastExit: { kind: 'code', code: 9 },
           });
         },
         { signal: t.signal, interval: 100 },

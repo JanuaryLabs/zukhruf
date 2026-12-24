@@ -95,10 +95,10 @@ switch (state.state) {
   case 'not loaded':
     break;
   case 'running':
-    console.log(state.pid, state.lastExitStatus);
+    console.log(state.pid, state.lastExit);
     break;
   case 'not running':
-    console.log(state.lastExitStatus);
+    console.log(state.lastExit);
     break;
 }
 ```
@@ -107,9 +107,23 @@ switch (state.state) {
 - `running`: the service has a process, with its `pid`.
 - `not running`: the service is loaded, and has no process now.
 
-`pid` and `lastExitStatus` come from two lines of the output: `pid =` and `last exit code =`. Apple says that the output of `print` "is NOT API in any sense at all" (launchctl(1), lines 222-224). [ADR 0006](./docs/adr/0006-the-state-of-one-service-comes-from-print-and-only-two-of-its-lines.md) says why the package reads it, and how it stays safe.
+`lastExit` says how the last run of the service ended. launchd keeps it while the next run is alive, so a running service says how the run before ended. It has one of five kinds, each from the line that `print` shows on macOS 27.2.1:
 
-`lastExitStatus` is `undefined` when launchd shows no number: `(never exited)`, or no `last exit code` line. On macOS 27.2, a process that a process signal ended shows `last terminating signal = Terminated: 15` and no `last exit code`, and a service that the system ended for memory (a jetsam exit) shows `last exit reason` and no `last exit code`.
+| `lastExit`                                 | The line of `print`                        | What happened                                                                                                           |
+| ------------------------------------------ | ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------- |
+| `{ kind: 'never exited' }`                 | `last exit code = (never exited)`          | No run has ended since launchd loaded the service. A bootout forgets the last exit, so a loaded-again service has this. |
+| `{ kind: 'code', code: 3 }`                | `last exit code = 3`                       | The process exited with this code. 0 is a clean exit.                                                                   |
+| `{ kind: 'signal', signal: 9 }`            | `last terminating signal = Killed: 9`      | A process signal ended the process. `constants.signals` of `node:os` has the numbers.                                   |
+| `{ kind: 'system', reason: 'OS_REASON…' }` | `last exit reason = OS_REASON_CODESIGNING` | macOS ended the process, and launchd names the reason.                                                                  |
+| `{ kind: 'unknown' }`                      | another form, such as `(abandoned)`        | launchd does not say how, or the package does not know the form.                                                        |
+
+- **A signal is not always a crash.** `kickstart({ kill: true })` and `kill('SIGTERM')` also end a process with a signal.
+- **Code 78 has two meanings.** launchd shows `78: EX_CONFIG` for a program that exited with 78, and for a program whose file is missing or not executable. `print` does not separate the two. A program that cannot start for another cause, such as a missing library, has the kind `system`.
+- **`reason` is launchd's own text.** Show it, but do not depend on the full list. The reasons seen on macOS 27.2.1 are `JETSAM_REASON_MEMORY_IDLE_EXIT` and `JETSAM_REASON_MEMORY_PERPROCESSLIMIT` (macOS ended the process for its memory), `OS_REASON_CODESIGNING` (a signature that does not match the program), `OS_REASON_EXEC` (a program with no signature) and `OS_REASON_DYLD` (a missing library).
+
+[Say how a background job ended](./docs/recipes/say-how-a-background-job-ended.md) has a full program.
+
+`pid` and `lastExit` come from the output of `print`. Apple says that this output "is NOT API in any sense at all" (launchctl(1), lines 222-224). [ADR 0006](./docs/adr/0006-the-state-of-one-service-comes-from-print-and-only-two-of-its-lines.md) says why the package reads it, and [ADR 0009](./docs/adr/0009-the-state-says-how-the-last-run-ended-from-the-one-line-that-print-has-for-it.md) says how it stays safe.
 
 ## Enable and disable
 
@@ -385,6 +399,7 @@ The package leads. Each consumer below changed to fit it, with no adapter.
 | The current subcommands           | Only Homebrew (`cli.rb:465-473`). nix-darwin, Ansible, kardianos and Puppet use the legacy `load` and `unload`.                                                                                                                                                                                                                                                                                                                                         |
 | The wait after a bootout          | Homebrew: `bootout` again every second, up to 60 seconds by default (`cli.rb:291-329`, `stop.rb:37`). Ansible sleeps 5 seconds, and kardianos 50 ms.                                                                                                                                                                                                                                                                                                    |
 | The state of one service          | Homebrew reads `print` (`formula_wrapper.rb:498-525`). Ansible, kardianos and Puppet read `list`.                                                                                                                                                                                                                                                                                                                                                       |
+| How the last run ended            | systemd's `ExecMainCode` and `ExecMainStatus`, and `Result` with values such as `oom-kill` (org.freedesktop.systemd1(5)); `exitCode`, `signal` and `reason` of Kubernetes' `ContainerStateTerminated` (`core/v1/types.go`). Homebrew reads only a number after `last exit code =` (`formula_wrapper.rb:503`).                                                                                                                                           |
 | The domain of agents              | Homebrew's `system.rb:94-117`                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | A job from an app bundle          | SMAppService of the ServiceManagement framework                                                                                                                                                                                                                                                                                                                                                                                                         |
 | For orientation: systemd on Linux | A unit file in `~/.config/systemd/user/` or `/etc/systemd/system/` is a job file, and `systemctl --user` works in the domain of the user. `systemctl start`, `restart`, `kill` and `show` are near `kickstart`, `kickstart -k`, `kill` and `print`. `enable` differs: in systemd it makes a unit start at boot, and in launchd it only sets the override. systemd's `StartLimitBurst` stops a unit after many fast restarts; launchd has no such limit. |
@@ -435,7 +450,7 @@ export class Service {
   /** The service-target: <domain>/<label>, such as 'gui/501/com.example.sync'. */
   readonly target: string;
 
-  /** One `launchctl print <target>`: exit code 113 and the lines `pid =` and `last exit code =`. */
+  /** One `launchctl print <target>`: exit code 113, the line `pid =`, and the line that says how the last run ended. */
   state(options?: CancelOptions): Promise<ServiceState>;
   /** Runs the service now (`kickstart -p`). With `kill`, kills the process that runs first (`-k`). Gives the PID of the new process, or of the process that runs. */
   kickstart(options?: CancelOptions & { kill?: boolean }): Promise<number>;
@@ -462,13 +477,22 @@ export type ServiceState =
   | {
       readonly state: 'running';
       readonly pid: number;
-      /** undefined: no number in a `last exit code` line, or no such line. */
-      readonly lastExitStatus: number | undefined;
+      readonly lastExit: LastExit;
     }
-  | {
-      readonly state: 'not running';
-      readonly lastExitStatus: number | undefined;
-    };
+  | { readonly state: 'not running'; readonly lastExit: LastExit };
+
+/** How the last run of a service ended. While the service runs, it is the end of the run before. */
+export type LastExit =
+  /** No run has ended since launchd loaded the service. */
+  | { readonly kind: 'never exited' }
+  /** Also 78 (EX_CONFIG) when the file of the program is missing or not executable. */
+  | { readonly kind: 'code'; readonly code: number }
+  /** The number of the process signal, such as 9 for SIGKILL. */
+  | { readonly kind: 'signal'; readonly signal: number }
+  /** macOS ended it, and launchd names the reason, such as 'JETSAM_REASON_MEMORY_IDLE_EXIT'. */
+  | { readonly kind: 'system'; readonly reason: string }
+  /** launchd does not say how, or says it in a form that the package does not know. */
+  | { readonly kind: 'unknown' };
 
 /** An absolute path. launchd expands no `~` and no `$HOME`. */
 export type AbsolutePath = `/${string}`;
@@ -692,6 +716,10 @@ Each `launchctl` below is `/bin/launchctl`, started with `Command` of `@zukhruf/
 
 ## Documentation
 
+**Recipes**
+
+- [Say how a background job ended](./docs/recipes/say-how-a-background-job-ended.md)
+
 **Decisions**
 
 - [ADR 0001](./docs/adr/0001-launchctl-is-the-interface-and-only-its-current-subcommands.md): launchctl is the interface, and only its current subcommands.
@@ -699,8 +727,9 @@ Each `launchctl` below is `/bin/launchctl`, started with `Command` of `@zukhruf/
 - [ADR 0003](./docs/adr/0003-install-is-a-reconcile-that-enables-then-bootstraps.md): install is a reconcile that enables, then bootstraps.
 - [ADR 0004](./docs/adr/0004-a-bootout-is-repeated-until-launchd-forgets-the-service.md): a bootout is repeated until launchd forgets the service.
 - [ADR 0005](./docs/adr/0005-the-domain-of-agents-follows-the-owner-of-the-console.md): the domain of agents follows the owner of the console.
-- [ADR 0006](./docs/adr/0006-the-state-of-one-service-comes-from-print-and-only-two-of-its-lines.md): the state of one service comes from print, and only two of its lines.
+- [ADR 0006](./docs/adr/0006-the-state-of-one-service-comes-from-print-and-only-two-of-its-lines.md): the state of one service comes from print, and only two of its lines (superseded in part by ADR 0009).
 - [ADR 0007](./docs/adr/0007-an-error-has-its-own-class-when-the-caller-handles-it-differently.md): an error has its own class when the caller handles it differently.
 - [ADR 0008](./docs/adr/0008-the-job-file-is-rendered-by-the-plist-package-with-sorted-keys.md): the job file is rendered by the plist package, with sorted keys.
+- [ADR 0009](./docs/adr/0009-the-state-says-how-the-last-run-ended-from-the-one-line-that-print-has-for-it.md): the state says how the last run ended, from the one line that print has for it.
 
 **Copied code**: [Code copied in this package](./docs/copied-code.md) records each copy of code in this package, as the Rule of Three asks.

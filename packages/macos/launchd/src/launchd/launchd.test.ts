@@ -192,7 +192,10 @@ describe('Launchd', { concurrency: true }, () => {
     } satisfies AgentJob;
     try {
       await launchd.install(job);
-      const ended = { state: 'not running', lastExitStatus: 3 } as const;
+      const ended = {
+        state: 'not running',
+        lastExit: { kind: 'code', code: 3 },
+      } as const;
       await waitFor(
         async () => {
           assert.deepEqual(await service.state(), ended);
@@ -272,7 +275,7 @@ describe('Launchd', { concurrency: true }, () => {
         async () => {
           assert.deepEqual(await service.state(), {
             state: 'not running',
-            lastExitStatus: 3,
+            lastExit: { kind: 'code', code: 3 },
           });
         },
         { signal: t.signal, interval: 100 },
