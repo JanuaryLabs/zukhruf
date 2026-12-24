@@ -7,6 +7,7 @@ import type {
   ModelRequest,
   TokenCounter,
 } from './batch.ts';
+import { leaving } from './leaving.ts';
 import type { ModelPrices } from './model-prices.ts';
 
 // A filled request, and the provider id and model id that its price is
@@ -65,11 +66,17 @@ export async function countedEstimate({
   readonly signal: AbortSignal | undefined;
 }): Promise<Counted> {
   if (priced.length === 0) return freeEstimate({ requests, attempts: 1 });
-  const counts = await counter.count({
-    requests: priced.map(({ request }) => request),
-    output,
-    signal,
-  });
+  let counts: Awaited<ReturnType<TokenCounter['count']>>;
+  try {
+    counts = await counter.count({
+      requests: priced.map(({ request }) => request),
+      output,
+      signal,
+    });
+  } catch (error) {
+    // A counter throws the AI SDK's errors, which hold the request (ADR 0015).
+    throw leaving(error, signal);
+  }
   let inputTokens = 0;
   let maxOutputTokens = 0;
   let low = free;

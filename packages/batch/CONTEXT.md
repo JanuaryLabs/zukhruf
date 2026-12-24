@@ -25,7 +25,7 @@ One batch API and the model it runs: the model and provider options that a reque
 _Avoid_: Provider (the AI SDK's provider id, which a route's API carries), endpoint, lane
 
 **Sending**:
-How a provider batch uses its routes: wait for the end of one route's batch, or fail over from route to route in order when an attempt stalls, ends without answering some requests, or its route is refused; and what a send rejects with once its last route refused (`refused(last, earlier)`: WaitForEnd its route's own error, Failover an AggregateError of every refusal).
+How a provider batch uses its routes: wait for the end of one route's batch, or fail over from route to route in order when an attempt stalls, ends without answering some requests, or its route is refused; and what a send rejects with once its last route refused (`refused(last, earlier)`: WaitForEnd its route's own refusal, Failover a NoRouteStartedError of every refusal).
 _Avoid_: Strategy, policy, mode
 
 **Attempt**:
@@ -41,7 +41,7 @@ The sending that starts the next route, with every request that has no answer ye
 _Avoid_: Fallback, retry
 
 **Refused**:
-A route whose start failed with an error that proves that nothing started, such as a 404 for a model with no eligible endpoint, an overloaded provider's 503 or a refused connection ([ADR 0013](./docs/adr/0013-a-start-is-saved-before-its-provider-is-asked-and-an-unknown-start-is-never-sent-again.md)). No batch exists on it, so it is no attempt, nothing is paid and its entry leaves the reference. The progress event `refused` has the outcome `nothing-started`. A failover starts the same requests on the next route at once. Once the last route refused, the send waits for its attempts that still run; only with none does it reject with every refusal.
+A route whose start failed with an error that proves that nothing started, such as a 404 for a model with no eligible endpoint, an overloaded provider's 503 or a refused connection ([ADR 0013](./docs/adr/0013-a-start-is-saved-before-its-provider-is-asked-and-an-unknown-start-is-never-sent-again.md)). No batch exists on it, so it is no attempt, nothing is paid and its entry leaves the reference. The progress event `refused` has the outcome `nothing-started`. A failover starts the same requests on the next route at once. Once the last route refused, the send waits for its attempts that still run; only with none does it reject with every refusal. The raw error of the provider decides whether a route refused; what a caller gets of it is what the exit makes of it ([ADR 0014](./docs/adr/0014-a-refusal-leaves-the-package-as-a-modelcallerror-and-the-route-choice-reads-the-raw-error.md)).
 _Avoid_: Failed attempt, rejected batch
 
 **Start**:
@@ -49,8 +49,12 @@ The one call that asks a route's provider to run a batch. Its entry is in the re
 _Avoid_: Launch, submit
 
 **Unknown start**:
-A start with no batch in the reference and no proof that nothing started: the process ended, the signal aborted or the answer was lost during the call. A batch may run and cost money, so no route starts until a person made sure that no process still sends with the reference, and then adds the batch to the entry or deletes the entry. The progress event `refused` has the outcome `unknown`.
+A start with no batch in the reference and no proof that nothing started: the process ended, the signal aborted or the answer was lost during the call. The signal's reason is never that proof, also when it is the refusal of another call. A batch may run and cost money, so no route starts until a person made sure that no process still sends with the reference, and then adds the batch to the entry or deletes the entry. The progress event `refused` has the outcome `unknown`.
 _Avoid_: Orphan, failed start, lost batch
+
+**Exit**:
+The one step that each error of a send and of a token count passes when it leaves the package, in a rejection, a refusal or a progress event. A failed model call leaves as a ModelCallError, any other error of the AI SDK and Node's error for a text that is no URL as a BatchSdkError with no request and no answer in it, and the signal's reason and a bug as they are ([ADR 0015](./docs/adr/0015-an-error-leaves-the-package-through-one-exit-and-an-ai-sdk-error-that-is-no-failed-model-call-leaves-as-a-batchsdkerror.md)).
+_Avoid_: Error mapper, boundary, sanitizer
 
 **Local batch**:
 A batch that runs each request as its own call from this process, a limited number at once, at the full price.

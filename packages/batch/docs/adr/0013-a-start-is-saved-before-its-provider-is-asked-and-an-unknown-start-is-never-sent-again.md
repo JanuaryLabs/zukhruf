@@ -1,5 +1,9 @@
 # A start is saved before its provider is asked, and an unknown start is never sent again
 
+Superseded in part on 2026-12-25 (#10265) for an abort. The reason of the aborted signal proves nothing about the start, also when it is an error of the list below, such as the 401 of another call: a start that was asked is then unknown and keeps its entry, and one that was only saved leaves the file ([ADR 0015](./0015-an-error-leaves-the-package-through-one-exit-and-an-ai-sdk-error-that-is-no-failed-model-call-leaves-as-a-batchsdkerror.md)).
+
+Superseded in part on 2026-12-24 (#10151) for the error that leaves the package. The send rejects with the `ModelCallError` of the provider's error, and the `refused` event and the `AggregateError` of a failed removal hold it too. Any other error of the AI SDK leaves as a `BatchSdkError` (#10265, [ADR 0015](./0015-an-error-leaves-the-package-through-one-exit-and-an-ai-sdk-error-that-is-no-failed-model-call-leaves-as-a-batchsdkerror.md)); the raw error leaves only when it is neither. Which errors prove that nothing started stands, and is still read from the raw error ([ADR 0014](./0014-a-refusal-leaves-the-package-as-a-modelcallerror-and-the-route-choice-reads-the-raw-error.md)).
+
 Status: Accepted 2026-12-24 (backlog #10038).
 
 Decision-makers: Ezz, on saving first and on 503 and 529; the agent-backlog session 4a16bebe, on the rest of the list and on where the entry is saved.

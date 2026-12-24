@@ -5,11 +5,7 @@ import { describe, test } from 'node:test';
 
 import { calcPrice } from '@pydantic/genai-prices';
 import { createClock } from '@sinonjs/fake-timers';
-import {
-  InvalidArgumentError,
-  Output,
-  experimental_getBatchStatus as getBatchStatus,
-} from 'ai';
+import { Output, experimental_getBatchStatus as getBatchStatus } from 'ai';
 import { z } from 'zod';
 
 import { TemporaryFiles } from '@zukhruf/fs';
@@ -17,6 +13,7 @@ import { TcpEndpoint } from '@zukhruf/net';
 import { HttpServer } from '@zukhruf/net/http';
 import { test as parameterized } from '@zukhruf/parameterized-test';
 
+import { BatchSdkError } from '../batch-sdk-error.ts';
 import type { BatchResult } from '../batch.ts';
 import { ProviderBatch } from '../provider-batch.ts';
 import { Route } from '../route.ts';
@@ -103,7 +100,10 @@ type Answer = {
 // each route ("POST /api/v1/batches", …) that a request with the test's API
 // key takes; a request with another key gets OpenRouter's 401. Each route
 // and each POST body is kept, as sent.
-async function openRouter(answer: (route: string) => Answer | undefined) {
+// An answer that is 'lost' closes the connection in place of it.
+async function openRouter(
+  answer: (route: string) => Answer | 'lost' | undefined,
+) {
   const routes: string[] = [];
   const posted: string[] = [];
   const server = new HttpServer(async (request, response) => {
@@ -119,6 +119,10 @@ async function openRouter(answer: (route: string) => Answer | undefined) {
             body: { error: { message: `No route ${route}` } },
           })
         : { status: 401, body: { error: { message: 'Missing credentials' } } };
+    if (answered === 'lost') {
+      request.socket.destroy();
+      return;
+    }
     response.writeHead(answered.status, {
       'content-type': 'application/json',
       ...('headers' in answered ? answered.headers : {}),
@@ -235,7 +239,8 @@ describe('OpenRouterBatch', () => {
     await assert.rejects(
       sent,
       (error: unknown) =>
-        error instanceof InvalidArgumentError &&
+        error instanceof BatchSdkError &&
+        error.type === 'AI_InvalidArgumentError' &&
         error.message.includes(model) &&
         error.message.includes(other),
     );
@@ -287,9 +292,9 @@ describe('OpenRouterBatch', () => {
     await assert.rejects(
       sent,
       (error: unknown) =>
-        error instanceof InvalidArgumentError &&
-        error.parameter === 'requests' &&
-        error.value === 'q2',
+        error instanceof BatchSdkError &&
+        error.type === 'AI_InvalidArgumentError' &&
+        error.message.includes('(request "q2")'),
     );
     assert.deepEqual(server.routes, []);
     await assert.rejects(access(reference), { code: 'ENOENT' });
@@ -637,6 +642,65 @@ describe('OpenRouterBatch', () => {
         });
       }),
   );
+
+  test('a lost status check and a lost read of the results are asked again, and the create is sent once', async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('batch-');
+    const lost = new Set<string>();
+    const answers = new Map<string, Answer>([
+      ['POST /api/v1/batches', created()],
+      [
+        'GET /api/v1/batches/batch-1',
+        { status: 200, body: batch('completed') },
+      ],
+      [
+        'GET /api/v1/batches/batch-1/results',
+        { status: 200, body: page([answered('q1', '{"score":3}')]) },
+      ],
+    ]);
+    await using server = await openRouter((route) => {
+      if (route.startsWith('GET') && !lost.has(route)) {
+        lost.add(route);
+        return 'lost';
+      }
+      return answers.get(route);
+    });
+    const send = new ProviderBatch({
+      sending: new WaitForEnd(
+        new Route({
+          api: new OpenRouterBatch({
+            apiKey: 'test-key',
+            baseURL: server.baseURL,
+          }),
+          model,
+        }),
+      ),
+      reference: join(directory.path, 'job.batch.json'),
+      interval: 1_000,
+      clock: createClock(),
+      progress: () => {},
+    }).send({
+      requests: [{ id: 'q1', type: 'text', prompt: 'grade q1' }],
+      output: Output.object({ schema: score }),
+      signal: undefined,
+    });
+
+    // Act
+    const results = await Array.fromAsync(send);
+
+    // Assert
+    assert.deepEqual(
+      results.map(({ id, status }) => ({ id, status })),
+      [{ id: 'q1', status: 'succeeded' }],
+    );
+    assert.deepEqual(server.routes, [
+      'POST /api/v1/batches',
+      'GET /api/v1/batches/batch-1',
+      'GET /api/v1/batches/batch-1',
+      'GET /api/v1/batches/batch-1/results',
+      'GET /api/v1/batches/batch-1/results',
+    ]);
+  });
 
   test('a batch that OpenRouter answers with 503 and Retry-After, just after its create, is pending', async () => {
     // Arrange

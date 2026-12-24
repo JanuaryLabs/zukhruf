@@ -54,9 +54,12 @@
     "access": "public"
   },
   "dependencies": {
+    "@ai-sdk/provider-utils": "^5.0.92",
     "@pydantic/genai-prices": "^0.3.0",
     "@zukhruf/async": "^0.8.70",
+    "@zukhruf/errors": "^0.8.70",
     "@zukhruf/fs": "^0.8.70",
+    "@zukhruf/model-middleware": "^0.8.70",
     "ai": "^7.1.5",
     "zod": "^4.6.7"
   },

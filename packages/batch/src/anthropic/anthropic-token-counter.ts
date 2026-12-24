@@ -1,5 +1,10 @@
 import { createAnthropic } from '@ai-sdk/anthropic';
-import { APICallError, experimental_startBatch as startBatch } from 'ai';
+import {
+  createJsonErrorResponseHandler,
+  createJsonResponseHandler,
+  postToApi,
+} from '@ai-sdk/provider-utils';
+import { experimental_startBatch as startBatch } from 'ai';
 import { z } from 'zod';
 
 import { ErrGroup } from '@zukhruf/async';
@@ -55,7 +60,7 @@ export class AnthropicTokenCounter implements TokenCounter {
         // The count endpoint sits beside the batch endpoint:
         // …/v1/messages/batches resolves count_tokens to
         // …/v1/messages/count_tokens.
-        const url = new URL('count_tokens', batch.url);
+        const url = new URL('count_tokens', batch.url).href;
         const headers = new Headers(batch.headers);
         if (betas.size > 0) headers.set('anthropic-beta', [...betas].join(','));
         const body = JSON.stringify(
@@ -63,24 +68,18 @@ export class AnthropicTokenCounter implements TokenCounter {
             Object.entries(params).filter(([field]) => countable.has(field)),
           ),
         );
-        const response = await fetch(url, {
-          method: 'POST',
-          headers,
-          body,
-          signal: groupSignal,
+        // postJsonToApi puts the body on its errors, which a host that calls
+        // this counter itself gets as they are (ADR 0014).
+        const { value } = await postToApi({
+          url,
+          headers: Object.fromEntries(headers),
+          body: { content: body, values: undefined },
+          successfulResponseHandler: createJsonResponseHandler(counted),
+          failedResponseHandler: countFailed,
+          abortSignal: groupSignal,
         });
-        if (!response.ok)
-          throw new APICallError({
-            message: `Anthropic's count_tokens answered ${response.status} ${response.statusText}`,
-            url: url.href,
-            requestBodyValues: body,
-            statusCode: response.status,
-            responseHeaders: Object.fromEntries(response.headers),
-            responseBody: await response.text(),
-          });
-        const { input_tokens } = counted.parse(await response.json());
         const count: TokenCount = {
-          inputTokens: input_tokens,
+          inputTokens: value.input_tokens,
           maxOutputTokens: params.max_tokens,
         };
         return [custom_id, count] as const;
@@ -216,3 +215,14 @@ const batchBody = z.object({
 });
 
 const counted = z.object({ input_tokens: z.number().int().nonnegative() });
+
+// A refused count, with Anthropic's words. @ai-sdk/anthropic 4.0.120 has this
+// handler for its own calls and does not export it. The name of the endpoint is
+// in the message, because a person knows of no count call.
+const countFailed = createJsonErrorResponseHandler({
+  errorSchema: z.object({
+    type: z.literal('error'),
+    error: z.object({ message: z.string() }),
+  }),
+  errorToMessage: ({ error }) => `count_tokens: ${error.message}`,
+});

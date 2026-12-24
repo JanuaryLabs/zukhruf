@@ -1,5 +1,7 @@
 # A batch estimates a send from the provider's own token count and its price
 
+Superseded in part on 2026-12-24 (#10151) for the error of a failed count. `estimate` rejects with a `ModelCallError`, not with the counter's own `APICallError` or `LoadAPIKeyError` ([ADR 0014](./0014-a-refusal-leaves-the-package-as-a-modelcallerror-and-the-route-choice-reads-the-raw-error.md)), and with a `BatchSdkError` for any other error of the AI SDK, such as a count that cannot be read (#10265, [ADR 0015](./0015-an-error-leaves-the-package-through-one-exit-and-an-ai-sdk-error-that-is-no-failed-model-call-leaves-as-a-batchsdkerror.md)).
+
 Changed on 2026-12-17 (#9062) by [ADR 0012](./0012-a-stalled-batch-fails-over-to-the-next-route-and-races-the-stalled-one.md): for `ProviderBatch`, the token counter belongs to each `Route`. The estimate counts and prices each route with its own counter, provider and model: `low` and the token counts are the first route's, `high` the sum of every route's high, and `counted` and `uncounted` carry `attempts`. A route with no counter leaves the send uncounted.
 
 Status: Accepted 2026-12-11 (backlog #7910).

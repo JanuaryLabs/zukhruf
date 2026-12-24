@@ -11,6 +11,7 @@ export type {
   TokenCounter,
 } from './batch.ts';
 export { BatchMismatchError } from './batch-mismatch-error.ts';
+export { BatchSdkError } from './batch-sdk-error.ts';
 export { LocalBatch } from './local-batch.ts';
 export { ModelPrices } from './model-prices.ts';
 export { type RequestCounts, Running, type Sent, Stalled } from './attempt.ts';
@@ -19,6 +20,7 @@ export {
   ProviderBatch,
   type RoutedResult,
 } from './provider-batch.ts';
+export { NoRouteStartedError } from './no-route-started-error.ts';
 export { type BatchApi, Route } from './route.ts';
 export {
   Failover,

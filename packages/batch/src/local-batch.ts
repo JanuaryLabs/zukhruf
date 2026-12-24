@@ -18,6 +18,7 @@ import type {
   ProviderOptions,
   TokenCounter,
 } from './batch.ts';
+import { leaving } from './leaving.ts';
 import { LocalCall } from './local-call.ts';
 import { ModelPrices, noUsage } from './model-prices.ts';
 
@@ -29,8 +30,8 @@ import { ModelPrices, noUsage } from './model-prices.ts';
 // providerOptions takes the batch's, as in a provider batch. An AI SDK error
 // of one call is that request's failed result; any other error, such as an
 // UnknownPriceError for a model that genai-prices has no price for, stops the
-// batch. counter, when given, counts the requests for an estimate before a
-// send (ADR 0010).
+// batch, and leaves as every error of the package does (ADR 0015). counter,
+// when given, counts the requests for an estimate before a send (ADR 0010).
 export class LocalBatch implements Batch {
   readonly #provider: LanguageModelProvider;
   readonly #counter: TokenCounter | undefined;
@@ -74,7 +75,7 @@ export class LocalBatch implements Batch {
           },
         ).then(
           () => controller.close(),
-          (error: unknown) => controller.error(error),
+          (error: unknown) => controller.error(leaving(error, signal)),
         );
       },
     });

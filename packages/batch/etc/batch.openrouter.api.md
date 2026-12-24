@@ -39,7 +39,7 @@ export class OpenRouterBatch implements BatchApi {
 
 // Warnings were encountered during analysis:
 //
-// src/openrouter/openrouter-batch.ts:42:5 - (ae-forgotten-export) The symbol "Routing" needs to be exported by the entry point index.d.ts
+// src/openrouter/openrouter-batch.ts:47:5 - (ae-forgotten-export) The symbol "Routing" needs to be exported by the entry point index.d.ts
 
 // (No @packageDocumentation comment for this package)
 
