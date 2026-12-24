@@ -1235,10 +1235,10 @@ interface AuthorizeOptions extends CancelOptions {
   readonly email: string;
   readonly fetch?: typeof globalThis.fetch;
 }
-interface OidcIssuerService {
+type OidcIssuerService = {
   readonly image: string;
   readonly environment: Readonly<Record<string, string>>;
-}
+};
 interface SecureOidcIssuerService extends OidcIssuerService {
   readonly url: URL; // https://<name>:8443/, the iss of its tokens
   readonly certificate: string; // the PEM that a client trusts

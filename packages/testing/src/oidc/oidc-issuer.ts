@@ -65,13 +65,14 @@ export interface AuthorizeOptions extends CancelOptions {
   readonly fetch?: typeof globalThis.fetch;
 }
 
+// A type alias, because an interface has no implicit index signature and a Compose service type asks for one.
 /** An issuer as a compose service runs it: the image and its environment. */
-export interface OidcIssuerService {
+export type OidcIssuerService = {
   /** The tag of the image on the engine. */
   readonly image: string;
   /** The environment of the service: `OIDC_ISSUER_CONFIG`, the settings, and `OIDC_ISSUER_TLS` of a secure service. */
   readonly environment: Readonly<Record<string, string>>;
-}
+};
 
 /** An issuer that serves https alone under its service name on the network, for a client that refuses plain http. */
 export interface SecureOidcIssuerService extends OidcIssuerService {
