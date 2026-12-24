@@ -7,7 +7,7 @@ import type {
 import { decodeFloat64, encodeFloat64 } from './float64.ts';
 import { cacheKey, undecodable } from './key.ts';
 import {
-  type AtLeastOne,
+  type OverrideSettings,
   mergeObjects,
   overrideObjects,
 } from './merge-objects.ts';
@@ -87,7 +87,7 @@ export function defaultRerankingSettingsMiddleware({
 export function overrideRerankingSettingsMiddleware({
   settings,
 }: {
-  readonly settings: AtLeastOne<
+  readonly settings: OverrideSettings<
     Pick<RerankingModelV4CallOptions, 'topN' | 'headers' | 'providerOptions'>
   >;
 }): RerankingModelMiddleware {

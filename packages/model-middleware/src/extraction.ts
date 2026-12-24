@@ -5,7 +5,7 @@ import type {
 } from '@ai-sdk/provider';
 
 import {
-  type AtLeastOne,
+  type OverrideSettings,
   mergeObjects,
   overrideObjects,
 } from './merge-objects.ts';
@@ -94,7 +94,7 @@ export function defaultExtractionSettingsMiddleware({
 export function overrideExtractionSettingsMiddleware({
   settings,
 }: {
-  readonly settings: AtLeastOne<
+  readonly settings: OverrideSettings<
     Pick<
       ExtractionModelCallOptions,
       | 'referenceDate'

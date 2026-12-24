@@ -12,13 +12,19 @@ import type { Socket } from 'node:net';
 import { SocketAddress } from 'node:net';
 
 // @public
+export interface Endpoint<A> {
+    listen(handler: Handler, options?: ListenOptions): Promise<Listener<A>>;
+}
+
+// @public
+export type Handler = (socket: Socket) => void;
+
+// @public
 export type HttpHandler = (request: IncomingMessage, response: ServerResponse) => unknown;
 
 // @public
 export class HttpServer {
     constructor(handler: HttpHandler, options?: HttpServerOptions);
-    // Warning: (ae-forgotten-export) The symbol "Endpoint" needs to be exported by the entry point index.d.ts
-    //
     // (undocumented)
     serve(endpoint: Endpoint<SocketAddress>): Promise<HttpServing<SocketAddress>>;
     // (undocumented)
@@ -30,12 +36,32 @@ export interface HttpServerOptions extends ServerOptions {
     readonly upgrade?: (request: IncomingMessage, socket: Duplex, head: Buffer) => void;
 }
 
-// Warning: (ae-forgotten-export) The symbol "Serving" needs to be exported by the entry point index.d.ts
-//
 // @public
 export type HttpServing<A> = Serving<A> & (A extends SocketAddress ? {
     readonly origin: string;
 } : unknown);
+
+// @public
+export interface Listener<A> extends AsyncDisposable {
+    readonly address: A;
+    close(): Promise<void>;
+}
+
+// @public
+export interface ListenOptions {
+    readonly highWaterMark?: number;
+    readonly pauseOnConnect?: boolean;
+}
+
+// @public
+export interface Serving<A> extends AsyncDisposable {
+    // (undocumented)
+    [Symbol.asyncDispose](): Promise<void>;
+    readonly address: A;
+    close(): Promise<void>;
+    readonly connections: number;
+    shutdown(signal: AbortSignal): Promise<void>;
+}
 
 // (No @packageDocumentation comment for this package)
 

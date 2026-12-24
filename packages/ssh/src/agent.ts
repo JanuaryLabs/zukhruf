@@ -5,6 +5,9 @@ import type { Duplex } from 'node:stream';
 import { type PrivateKey, type Signer, protocolKeyOf } from './private-key.ts';
 import { PublicKey } from './public-key.ts';
 
+export type { PrivateKey, Signer } from './private-key.ts';
+export type { PublicKey } from './public-key.ts';
+
 export interface AgentKey {
   readonly key: PublicKey;
   readonly comment: string;

@@ -1,5 +1,7 @@
 # An override settings middleware merges the call under its settings
 
+Amended on 2026-12-25 (#10138): the type `AtLeastOne` of this ADR is exported as `OverrideSettings`.
+
 Status: Accepted 2026-12-16 (backlog #8572).
 
 Decision-makers: Ezz gave his go on the API below on 2026-12-16. He ruled on 2026-12-14 that every domain-free decorator of an AI SDK model belongs in this package whatever its count, each concern for each model kind (ADR 0007). A remove-code pass ran first, at his ask: it found that neither `ai`, the OpenAI provider nor the Anthropic provider sets a setting over the caller (`createOpenAI` has no `store` option, and the responses model reads `providerOptions.openai.store` while it encodes the history, so a `fetch` hook is too late), and that no export of this package can be widened to do it (a precedence flag on the six `default…SettingsMiddleware` would not reach the language model, whose default the AI SDK owns). Its verdict: add the eight override middlewares.

@@ -748,7 +748,7 @@ export interface WindowSize {
 /** The terminal modes of RFC 4254 §8 by name, such as { ECHO: 0, ISIG: 1 }. */
 export type TerminalModes = Readonly<Record<string, number>>;
 
-/** RFC 4254 §6.10, with no SIG. */
+/** RFC 4254 §6.10, with no SIG. Its declaration reads the list signalNames, which is exported as a type only. */
 export type SignalName =
   | 'ABRT'
   | 'ALRM'
@@ -956,7 +956,7 @@ export type SessionRequest =
       reject(): void;
     };
 
-// @zukhruf/ssh/agent
+// @zukhruf/ssh/agent, which also exports the types PrivateKey, PublicKey and Signer
 
 import type { Duplex } from 'node:stream';
 
@@ -996,7 +996,8 @@ export interface AgentKey {
   readonly comment: string;
 }
 
-// @zukhruf/ssh/control
+// @zukhruf/ssh/control, which also exports the types Session, SignalName,
+// signalNames, TerminalModes and WindowSize
 
 import type { Duplex } from 'node:stream';
 
@@ -1029,7 +1030,7 @@ export class ControlClient {
   newSession(): Session;
 }
 
-// @zukhruf/ssh/knownhosts
+// @zukhruf/ssh/knownhosts, which also exports the type PublicKey
 
 import type { PublicKey } from '@zukhruf/ssh';
 
@@ -1073,7 +1074,9 @@ export class RevokedError extends Error {
   readonly revoked: KnownKey;
 }
 
-// @zukhruf/ssh/config
+// @zukhruf/ssh/config, which also exports the types AuthMethod, ChannelOpener,
+// Client, ClientConfig, HostKeyCallback, Prompt, PublicKey, RemoteListener,
+// Session, Signer, SignalName, signalNames, TerminalModes and WindowSize
 
 import type { Clock } from '@zukhruf/async';
 import type { Client } from '@zukhruf/ssh';
@@ -1122,10 +1125,7 @@ export class OpenSshConfig {
   readonly setEnv: ReadonlyMap<string, string>;
   readonly sendEnv: readonly string[];
   /** ForwardAgent as OpenSSH resolves it: no, yes (the agent at SSH_AUTH_SOCK of the environment), or a socket path (a $NAME value is read from the environment; a $NAME that it does not set is off, as in ssh.c). dial sets ClientConfig.agentForwarding from it. */
-  readonly forwardAgent:
-    | { readonly kind: 'off' }
-    | { readonly kind: 'agent' }
-    | { readonly kind: 'socket'; readonly path: string };
+  readonly forwardAgent: ForwardAgent;
   /** Connects by the route, checks the host key under the policy, authenticates with the agent, then the identity files, and sets sessionEnv from setEnv and sendEnv, and agentForwarding from forwardAgent. */
   dial(options: {
     readonly clock: Clock;
@@ -1162,10 +1162,16 @@ export type Route =
       readonly jumpHosts: readonly [FirstJumpHost, ...JumpHost[]];
     };
 
+/** Whose agent the remote host may use: none, the agent at SSH_AUTH_SOCK, or the agent at a socket path. */
+export type ForwardAgent =
+  | { readonly kind: 'off' }
+  | { readonly kind: 'agent' }
+  | { readonly kind: 'socket'; readonly path: string };
+
 /** The resolved settings of a jump host, by its own ssh -G, with no route: OpenSSH reaches a jump host after the first through the one before it, and reads no ProxyJump or ProxyCommand of its config. A jump host opens no session, so it has no session env and no agent forwarding. */
 export type JumpHost = Omit<
   OpenSshConfig,
-  'route' | 'setEnv' | 'sendEnv' | 'forwardAgent' | 'dial'
+  'route' | 'setEnv' | 'sendEnv' | 'forwardAgent' | 'dial' | 'share'
 >;
 
 /** The first jump host: the one jump host that follows its own ProxyJump or ProxyCommand. */

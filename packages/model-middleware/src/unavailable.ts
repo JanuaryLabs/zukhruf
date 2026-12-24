@@ -10,7 +10,7 @@ import type {
 } from '@ai-sdk/provider';
 
 /** The options of each unavailable model. */
-type UnavailableModelOptions = {
+export type UnavailableModelOptions = {
   readonly provider: string;
   readonly modelId: string;
   /**

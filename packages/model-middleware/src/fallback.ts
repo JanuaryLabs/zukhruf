@@ -22,17 +22,17 @@ import type { TranscriptionModelMiddleware } from './transcription.ts';
  * on the time of the clock. A cooldown has its clock: `globalThis` in
  * production, a fake clock in a test (root ADR 0004).
  */
-type Cooldown = {
+export type FallbackCooldown = {
   readonly failures: number;
   readonly milliseconds: number;
   readonly clock: Pick<Clock, 'performance'>;
 };
 
 /** The options of each fallback middleware. */
-type FallbackOptions<Model> = {
+export type FallbackOptions<Model> = {
   /** The models to try after the wrapped one, in order. */
   readonly models: readonly [Model, ...Model[]];
-  readonly cooldown?: Cooldown;
+  readonly cooldown?: FallbackCooldown;
 };
 
 type CallOptions = {
@@ -59,11 +59,11 @@ const ALWAYS_TRIED: Health = {
 };
 
 class Cooling implements Health {
-  readonly #cooldown: Cooldown;
+  readonly #cooldown: FallbackCooldown;
   readonly #failuresInARow = new Map<object, number>();
   readonly #until = new Map<object, number>();
 
-  constructor(cooldown: Cooldown) {
+  constructor(cooldown: FallbackCooldown) {
     if (!(Number.isInteger(cooldown.failures) && cooldown.failures > 0))
       throw new RangeError(
         `A cooldown's failures must be a positive integer, not ${cooldown.failures}`,

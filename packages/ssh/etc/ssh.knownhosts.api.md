@@ -18,7 +18,6 @@ export class KnownHosts {
     add(hostname: string, port: number, key: PublicKey, options: {
         readonly hash: boolean;
     }): Promise<void>;
-    // Warning: (ae-forgotten-export) The symbol "PublicKey" needs to be exported by the entry point knownhosts.d.ts
     check(hostname: string, port: number, key: PublicKey): void;
     hostKeyAlgorithms(hostname: string, port: number, offered?: readonly string[]): string[];
     static read(files: readonly string[]): Promise<KnownHosts>;
@@ -32,6 +31,22 @@ export interface KnownKey {
     readonly key: PublicKey;
     // (undocumented)
     readonly line: number;
+}
+
+// @public
+export class PublicKey {
+    // (undocumented)
+    equals(other: PublicKey): boolean;
+    fingerprint(): string;
+    static parse(wire: Uint8Array): PublicKey;
+    static parseAuthorizedKey(line: string): {
+        readonly key: PublicKey;
+        readonly comment: string;
+        readonly options: readonly string[];
+    };
+    toString(): string;
+    readonly type: string;
+    readonly wire: Uint8Array;
 }
 
 // @public

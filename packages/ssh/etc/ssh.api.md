@@ -314,10 +314,11 @@ export type SessionRequest = {
     reject(): void;
 };
 
-// Warning: (ae-forgotten-export) The symbol "signalNames" needs to be exported by the entry point index.d.ts
-//
 // @public
 export type SignalName = (typeof signalNames)[number];
+
+// @public (undocumented)
+export const signalNames: readonly ['ABRT', 'ALRM', 'FPE', 'HUP', 'ILL', 'INT', 'KILL', 'PIPE', 'QUIT', 'SEGV', 'TERM', 'USR1', 'USR2'];
 
 // @public
 export interface Signer {

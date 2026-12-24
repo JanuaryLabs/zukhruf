@@ -5,7 +5,7 @@ import type {
 } from '@ai-sdk/provider';
 
 import {
-  type AtLeastOne,
+  type OverrideSettings,
   mergeObjects,
   overrideObjects,
 } from './merge-objects.ts';
@@ -112,7 +112,7 @@ export function defaultTranscriptionSettingsMiddleware({
 export function overrideTranscriptionSettingsMiddleware({
   settings,
 }: {
-  readonly settings: AtLeastOne<
+  readonly settings: OverrideSettings<
     Pick<
       TranscriptionModelV4CallOptions,
       'timestampGranularities' | 'headers' | 'providerOptions'

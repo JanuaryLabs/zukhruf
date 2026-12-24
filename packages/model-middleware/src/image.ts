@@ -4,7 +4,7 @@ import type {
 } from '@ai-sdk/provider';
 
 import {
-  type AtLeastOne,
+  type OverrideSettings,
   mergeObjects,
   overrideObjects,
 } from './merge-objects.ts';
@@ -39,7 +39,7 @@ export function defaultImageSettingsMiddleware({
 export function overrideImageSettingsMiddleware({
   settings,
 }: {
-  readonly settings: AtLeastOne<
+  readonly settings: OverrideSettings<
     Pick<
       ImageModelV4CallOptions,
       'size' | 'aspectRatio' | 'seed' | 'headers' | 'providerOptions'

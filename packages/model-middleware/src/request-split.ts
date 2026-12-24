@@ -9,8 +9,8 @@ import type { RerankingModelMiddleware } from './reranking.ts';
 
 type Documents = RerankingModelV4CallOptions['documents'];
 
-// The limits of one model call: at least one of the two.
-type Limits =
+/** The limits of one model call: at least one of the two. */
+export type RequestSplitLimits =
   | {
       readonly maxInputBytesPerCall: number;
       readonly maxDocumentsPerCall?: number;
@@ -29,7 +29,10 @@ function groups<Document>(
   documents: readonly Document[],
   bytes: (document: Document) => number,
   queryBytes: number,
-  { maxInputBytesPerCall = Infinity, maxDocumentsPerCall = Infinity }: Limits,
+  {
+    maxInputBytesPerCall = Infinity,
+    maxDocumentsPerCall = Infinity,
+  }: RequestSplitLimits,
 ): Document[][] {
   const result: Document[][] = [];
   let group: Document[] = [];
@@ -55,7 +58,7 @@ function groups<Document>(
 function split(
   documents: Documents,
   query: string,
-  limits: Limits,
+  limits: RequestSplitLimits,
 ): Documents[] {
   const queryBytes = Buffer.byteLength(query);
   return documents.type === 'text'
@@ -82,7 +85,7 @@ function split(
  * document against the others of its call (docs/adr/0014).
  */
 export function rerankingRequestSplitMiddleware(
-  limits: Limits,
+  limits: RequestSplitLimits,
 ): RerankingModelMiddleware {
   return {
     specificationVersion: 'v4',

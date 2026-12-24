@@ -12,8 +12,6 @@ import { Writable } from 'node:stream';
 export interface ChannelOpener {
     // (undocumented)
     dial(network: 'tcp' | 'unix', address: string): Promise<Duplex>;
-    // Warning: (ae-forgotten-export) The symbol "Session" needs to be exported by the entry point control.d.ts
-    //
     // (undocumented)
     newSession(): Session;
 }
@@ -33,6 +31,48 @@ export class ControlMaster implements AsyncDisposable {
     readonly path: string;
     ref(): void;
     unref(): void;
+}
+
+// @public
+export class Session implements AsyncDisposable {
+    // (undocumented)
+    [Symbol.asyncDispose](): Promise<void>;
+    close(): Promise<void>;
+    combinedOutput(command: string): Promise<Buffer>;
+    output(command: string): Promise<Buffer>;
+    requestPty(term: string, size: WindowSize, modes?: TerminalModes): void;
+    run(command: string): Promise<void>;
+    setenv(name: string, value: string): void;
+    shell(): Promise<void>;
+    signal(name: SignalName): Promise<void>;
+    start(command: string): Promise<void>;
+    readonly stderr: Readable;
+    readonly stdin: Writable;
+    // (undocumented)
+    readonly stdout: Readable;
+    wait(): Promise<void>;
+    windowChange(size: WindowSize): Promise<void>;
+}
+
+// @public
+export type SignalName = (typeof signalNames)[number];
+
+// @public (undocumented)
+export const signalNames: readonly ['ABRT', 'ALRM', 'FPE', 'HUP', 'ILL', 'INT', 'KILL', 'PIPE', 'QUIT', 'SEGV', 'TERM', 'USR1', 'USR2'];
+
+// @public
+export type TerminalModes = Readonly<Record<string, number>>;
+
+// @public (undocumented)
+export interface WindowSize {
+    // (undocumented)
+    readonly columns: number;
+    // (undocumented)
+    readonly height?: number;
+    // (undocumented)
+    readonly rows: number;
+    // (undocumented)
+    readonly width?: number;
 }
 
 // (No @packageDocumentation comment for this package)

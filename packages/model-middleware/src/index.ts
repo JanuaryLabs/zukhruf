@@ -1,6 +1,8 @@
 export {
   BudgetExceededError,
+  type BudgetOptions,
   UsageBudget,
+  type UsageLimits,
   budgetMiddleware,
   decisionBudgetMiddleware,
   embeddingBudgetMiddleware,
@@ -27,8 +29,13 @@ export { decisionCacheMiddleware } from './decision-cache.ts';
 export { embeddingCacheMiddleware } from './embedding.ts';
 export { embeddingBatchingMiddleware } from './embedding-batching.ts';
 export { emptyResponseMiddleware } from './empty-response.ts';
-export { errorTranslationMiddleware } from './error-translation.ts';
 export {
+  type ErrorTranslationOptions,
+  errorTranslationMiddleware,
+} from './error-translation.ts';
+export {
+  type FallbackCooldown,
+  type FallbackOptions,
   decisionFallbackMiddleware,
   fallbackMiddleware,
   imageFallbackMiddleware,
@@ -50,6 +57,7 @@ export { imageCacheMiddleware } from './image-cache.ts';
 export {
   type ImageMetadata,
   type ImageModelCallEndEvent,
+  type ImageModelCallEventBase,
   type ImageModelCallFile,
   type ImageModelCallStartEvent,
   type ImageTelemetry,
@@ -57,6 +65,7 @@ export {
   imageTelemetryMiddleware,
 } from './image-telemetry.ts';
 export {
+  type SystemMessage,
   embeddingInstructionMiddleware,
   instructionMiddleware,
   rerankingInstructionMiddleware,
@@ -66,12 +75,14 @@ export {
   type LanguageModelCacheHit,
   cacheMiddleware,
 } from './language-model.ts';
+export type { OverrideSettings } from './merge-objects.ts';
 export { embeddingNormalizationMiddleware } from './normalization.ts';
 export {
   overrideEmbeddingSettingsMiddleware,
   overrideSettingsMiddleware,
 } from './override-settings.ts';
 export {
+  type RateLimitOptions,
   decisionRateLimitMiddleware,
   embeddingRateLimitMiddleware,
   imageRateLimitMiddleware,
@@ -80,7 +91,10 @@ export {
   speechRateLimitMiddleware,
   transcriptionRateLimitMiddleware,
 } from './rate-limit.ts';
-export { rerankingRequestSplitMiddleware } from './request-split.ts';
+export {
+  type RequestSplitLimits,
+  rerankingRequestSplitMiddleware,
+} from './request-split.ts';
 export { rerankingBatchingMiddleware } from './reranking-batching.ts';
 export {
   type RerankingModelMiddleware,
@@ -98,6 +112,7 @@ export {
 export { speechCacheMiddleware } from './speech-cache.ts';
 export { ModelCacheStore } from './store.ts';
 export {
+  type AttemptTimeoutOptions,
   decisionTimeoutMiddleware,
   embeddingTimeoutMiddleware,
   imageTimeoutMiddleware,
@@ -119,6 +134,7 @@ export {
   rerankingTruncationMiddleware,
 } from './truncation.ts';
 export {
+  type UnavailableModelOptions,
   unavailableDecisionModel,
   unavailableEmbeddingModel,
   unavailableImageModel,
@@ -131,3 +147,4 @@ export {
   embeddingValidationMiddleware,
   rerankingValidationMiddleware,
 } from './validation.ts';
+export type { WrapOptions } from './wrap.ts';

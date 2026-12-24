@@ -12,7 +12,7 @@ import type { SpeechModelMiddleware } from './speech.ts';
 import type { TranscriptionModelMiddleware } from './transcription.ts';
 
 /** The limits of a usage budget: a count of calls, of tokens, or both. */
-type UsageLimits =
+export type UsageLimits =
   | { readonly maxCalls: number }
   | { readonly maxTokens: number }
   | { readonly maxCalls: number; readonly maxTokens: number };
@@ -118,7 +118,7 @@ export class BudgetExceededError extends Error {
 }
 
 /** The options of each budget middleware. */
-type BudgetOptions = {
+export type BudgetOptions = {
   /** The budget of the run; the models of one run share one. */
   readonly budget: UsageBudget;
 };
