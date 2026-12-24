@@ -36,8 +36,6 @@ export class DockerDirectory implements AsyncDisposable {
     [Symbol.asyncDispose](): Promise<void>;
     // (undocumented)
     chmod(name: string, mode: number): Promise<void>;
-    // Warning: (ae-forgotten-export) The symbol "DockerHost" needs to be exported by the entry point index.d.ts
-    //
     // (undocumented)
     readonly host: DockerHost;
     // (undocumented)
@@ -53,11 +51,22 @@ export class DockerDirectory implements AsyncDisposable {
 }
 
 // @public
+export class DockerHost {
+    constructor(endpoint: string, input: {
+        environment: Environment;
+    });
+    // (undocumented)
+    readonly endpoint: string;
+    // (undocumented)
+    get remote(): boolean;
+    shell(script: string, input?: string): Promise<ShellResult>;
+}
+
+// @public
 export class DockerTestbed {
     constructor(input: DockerTestbedOptions);
     client(input?: CancelOptions): Promise<SharedDocker>;
-    // Warning: (ae-forgotten-export) The symbol "Defaults" needs to be exported by the entry point index.d.ts
-    defaults(input?: CancelOptions): Promise<Defaults>;
+    defaults(input?: CancelOptions): Promise<OwnerLabels>;
     directory(): Promise<DockerDirectory>;
     image(tag: string, build: (docker: SharedDocker, cancel: CancelOptions) => Promise<unknown>, cancel?: CancelOptions): Promise<void>;
     reuse(body: EngineApi.ContainerCreateRequest, options: ServiceOptions): Promise<SharedServer>;
@@ -89,6 +98,12 @@ export function forLogMessage(message: string | RegExp, input?: {
 }>;
 
 // @public
+export interface OwnerLabels {
+    // (undocumented)
+    Labels: Record<string, string>;
+}
+
+// @public
 export interface ServiceContainer {
     // (undocumented)
     readonly container: Container;
@@ -118,6 +133,14 @@ export class SharedServer implements ServiceContainer {
     readonly host: string;
     // (undocumented)
     readonly port: number;
+}
+
+// @public
+export interface ShellResult {
+    // (undocumented)
+    stderr: string;
+    // (undocumented)
+    stdout: string;
 }
 
 // @public

@@ -10,12 +10,40 @@ import { Environment } from '@zukhruf/docker';
 
 // @public
 export class ClickHouse {
-    // Warning: (ae-forgotten-export) The symbol "DockerTestbedOptions" needs to be exported by the entry point clickhouse.d.ts
     constructor(input: DockerTestbedOptions & {
         image: string;
     });
-    // Warning: (ae-forgotten-export) The symbol "DedicatedServer" needs to be exported by the entry point clickhouse.d.ts
     start(cancel?: CancelOptions): Promise<DedicatedServer>;
+}
+
+// @public
+export class DedicatedServer implements ServiceContainer, AsyncDisposable {
+    // (undocumented)
+    [Symbol.asyncDispose](): Promise<void>;
+    constructor(container: Container, input: {
+        host: string;
+        port: number;
+    }, remove: () => Promise<void>);
+    cleanup(): Promise<void>;
+    // (undocumented)
+    readonly container: Container;
+    // (undocumented)
+    readonly host: string;
+    // (undocumented)
+    readonly port: number;
+}
+
+// @public (undocumented)
+export interface DockerTestbedOptions {
+    environment: Environment;
+}
+
+// @public
+export interface ServiceContainer {
+    // (undocumented)
+    readonly container: Container;
+    readonly host: string;
+    readonly port: number;
 }
 
 // (No @packageDocumentation comment for this package)

@@ -970,11 +970,12 @@ function forLogMessage(
 ): WaitStrategy<{ container: Container }>;
 /** The process's client of an engine, which every testbed of the process shares (ADR 0050). */
 type SharedDocker = Omit<Docker, typeof Symbol.asyncDispose>;
+interface OwnerLabels {
+  Labels: Record<string, string>;
+}
 class DockerTestbed {
   constructor({ environment }: DockerTestbedOptions);
-  defaults(options?: CancelOptions): Promise<{
-    Labels: Record<string, string>;
-  }>;
+  defaults(options?: CancelOptions): Promise<OwnerLabels>;
   client(options?: CancelOptions): Promise<SharedDocker>;
   directory(): Promise<DockerDirectory>;
   volume(): Promise<OwnedVolume>;
@@ -1018,14 +1019,26 @@ class SharedServer implements ServiceContainer {
 }
 class DockerDirectory implements AsyncDisposable {
   readonly path: string;
+  readonly host: DockerHost;
   mkdir(name: string): Promise<void>;
   writeFile(name: string, content: string, mode?: number): Promise<void>; // mode 0o644 by default
   readFile(name: string): Promise<string>;
   chmod(name: string, mode: number): Promise<void>;
   symlink(target: string, name: string): Promise<void>;
 }
+// The host of the engine: exported as a type only, a directory gives it.
+class DockerHost {
+  readonly endpoint: string;
+  get remote(): boolean; // true for an ssh:// engine
+  shell(script: string, input?: string): Promise<ShellResult>; // an ssh:// engine only
+}
+interface ShellResult {
+  stdout: string;
+  stderr: string;
+}
 
 // @zukhruf/testing/postgres, mysql, mariadb, sqlserver: the shared types.
+// Each of the four also exports DockerTestbedOptions.
 interface Database extends AsyncDisposable {
   connectionString: string;
   image: string;
@@ -1074,10 +1087,41 @@ function postgresPool(
 ): AsyncDisposable & { readonly pool: pg.Pool };
 
 // @zukhruf/testing/mysql and @zukhruf/testing/mariadb
-// MysqlFamilyDatabase is not an export: MysqlDatabase and MariadbDatabase name it.
 interface MysqlFamilyDatabase<Pool, PoolOptions> extends Database {
   query: (sql: string) => Promise<Record<string, string | null>[]>;
   pool(options?: PoolOptions): Pool;
+}
+// The base of Mysql and Mariadb, and the types of its protected members:
+// exported as types only, so a test cannot extend it.
+abstract class MysqlFamilyServer<Pool, PoolOptions> {
+  database(
+    options?: CancelOptions,
+  ): Promise<MysqlFamilyDatabase<Pool, PoolOptions>>;
+  start(
+    options?: CancelOptions,
+  ): Promise<MysqlFamilyDatabase<Pool, PoolOptions>>;
+}
+type DatabaseServerKind = 'postgres' | 'mysql' | 'mariadb' | 'sqlserver';
+interface DatabaseCollector {
+  readonly kind: DatabaseServerKind;
+  execute(sql: string): string[]; // the command in the server's container that runs the SQL
+  drop(name: string): string; // the SQL that drops the database if it exists
+}
+interface MysqlFamilyCollector extends DatabaseCollector {
+  readonly client: string; // the client in the image
+}
+interface PoolServer {
+  host: string;
+  port: number;
+}
+interface PoolAccount {
+  database: string;
+  user: string;
+  password: string;
+}
+interface OwnedPool<Pool> {
+  readonly pool: Pool;
+  end(): Promise<number>; // the number of connections that were still checked out
 }
 type MysqlOptions = DatabaseOptions;
 type MysqlPoolOptions = Omit<
@@ -1137,6 +1181,8 @@ class SqlServer {
 }
 
 // @zukhruf/testing/clickhouse
+// It also exports, as types, DockerTestbedOptions, DedicatedServer and
+// ServiceContainer of @zukhruf/testing/docker.
 class ClickHouse {
   constructor({ environment, image }: DockerTestbedOptions & { image: string });
   start(options?: CancelOptions): Promise<DedicatedServer>;
@@ -1193,8 +1239,9 @@ class StreamHarness {
 }
 
 // @zukhruf/testing/msw
+type MswNetwork = NetworkApi<[InterceptorSource]>; // of msw/experimental
 type MswServer = Pick<
-  NetworkApi<[InterceptorSource]>,
+  MswNetwork,
   'events' | 'use' | 'resetHandlers' | 'restoreHandlers' | 'listHandlers'
 >;
 interface MswInterception extends AsyncDisposable {
@@ -1236,6 +1283,8 @@ class PromptfooFolder implements AsyncDisposable {
 // @zukhruf/testing/preload
 function notInstalled(...packages: [string, ...string[]]): string;
 // @zukhruf/testing/oidc
+// It also exports, as types, DockerTestbedOptions, DedicatedServer and
+// ServiceContainer of @zukhruf/testing/docker.
 type IdentityClaim = 'email' | 'email_verified' | 'name';
 interface ResourceServer {
   readonly resource: string; // the aud of its access tokens

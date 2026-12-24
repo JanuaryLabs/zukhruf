@@ -1,4 +1,4 @@
-import { type Collector, inServer } from './collector.ts';
+import { type DatabaseCollector, inServer } from './collector.ts';
 
 export interface SqlServerServer {
   host: string;
@@ -13,7 +13,7 @@ export const connectionString = (
   `Server=${host},${port};Database=${database};User Id=sa;Password=${password};TrustServerCertificate=true;Encrypt=false;`;
 
 /** Runs `sqlcmd` of the `mssql/server` image in the server's container. */
-export const sqlserver: Collector = {
+export const sqlserver: DatabaseCollector = {
   kind: 'sqlserver',
   execute: inServer(
     'exec /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P "$MSSQL_SA_PASSWORD" -b -h -1 -W -Q "SET NOCOUNT ON; $1"',

@@ -30,6 +30,7 @@ import {
 import { createSharedDatabase } from './shared-database.ts';
 import { succeeded } from './succeeded.ts';
 
+export type { DockerTestbedOptions } from '../docker/testbed.ts';
 export type { Database, DatabaseOptions } from './database.ts';
 
 /** The server's own tmpfs mount, the data directory with its WAL. */

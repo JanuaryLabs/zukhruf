@@ -22,8 +22,9 @@ export interface MswInterception extends AsyncDisposable {
     server: MswServer;
 }
 
-// Warning: (ae-forgotten-export) The symbol "MswNetwork" needs to be exported by the entry point msw.d.ts
-//
+// @public
+export type MswNetwork = NetworkApi<[InterceptorSource]>;
+
 // @public
 export type MswServer = Pick<MswNetwork, 'events' | 'use' | 'resetHandlers' | 'restoreHandlers' | 'listHandlers'>;
 

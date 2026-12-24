@@ -29,8 +29,14 @@ export interface Database extends AsyncDisposable {
     user: string;
 }
 
-// Warning: (ae-forgotten-export) The symbol "DockerTestbedOptions" needs to be exported by the entry point mysql.d.ts
-//
+// @public
+export interface DatabaseCollector {
+    drop(name: string): string;
+    execute(sql: string): string[];
+    // (undocumented)
+    readonly kind: DatabaseServerKind;
+}
+
 // @public (undocumented)
 export interface DatabaseOptions extends DockerTestbedOptions {
     database?: string;
@@ -42,13 +48,17 @@ export interface DatabaseOptions extends DockerTestbedOptions {
     password?: string;
 }
 
-// Warning: (ae-forgotten-export) The symbol "MysqlFamilyServer" needs to be exported by the entry point mysql.d.ts
-//
+// @public (undocumented)
+export type DatabaseServerKind = 'postgres' | 'mysql' | 'mariadb' | 'sqlserver';
+
+// @public (undocumented)
+export interface DockerTestbedOptions {
+    environment: Environment;
+}
+
 // @public (undocumented)
 export class Mysql extends MysqlFamilyServer<MysqlPool, MysqlPoolOptions> {
     constructor(input: MysqlOptions);
-    // Warning: (ae-forgotten-export) The symbol "MysqlFamilyCollector" needs to be exported by the entry point mysql.d.ts
-    //
     // (undocumented)
     protected readonly collector: MysqlFamilyCollector;
     protected readonly connectionStringOptions: {};
@@ -57,20 +67,43 @@ export class Mysql extends MysqlFamilyServer<MysqlPool, MysqlPoolOptions> {
         MYSQL_ROOT_PASSWORD: string;
         MYSQL_DATABASE: string;
     };
-    // Warning: (ae-forgotten-export) The symbol "PoolServer" needs to be exported by the entry point mysql.d.ts
-    // Warning: (ae-forgotten-export) The symbol "PoolAccount" needs to be exported by the entry point mysql.d.ts
-    // Warning: (ae-forgotten-export) The symbol "OwnedPool" needs to be exported by the entry point mysql.d.ts
-    //
     // (undocumented)
     protected ownedPool(server: PoolServer, options: MysqlPoolOptions | undefined, account: PoolAccount): OwnedPool<MysqlPool>;
     // (undocumented)
     protected readonly scheme = "mysql";
 }
 
-// Warning: (ae-forgotten-export) The symbol "MysqlFamilyDatabase" needs to be exported by the entry point mysql.d.ts
-//
 // @public
 export type MysqlDatabase = MysqlFamilyDatabase<MysqlPool, MysqlPoolOptions>;
+
+// @public (undocumented)
+export interface MysqlFamilyCollector extends DatabaseCollector {
+    readonly client: string;
+}
+
+// @public
+export interface MysqlFamilyDatabase<Pool, PoolOptions> extends Database {
+    pool(options?: PoolOptions): Pool;
+    // (undocumented)
+    query: (sql: string) => Promise<Record<string, string | null>[]>;
+}
+
+// @public
+export abstract class MysqlFamilyServer<Pool, PoolOptions> {
+    constructor(input: DatabaseOptions & {
+        image: string;
+    });
+    // (undocumented)
+    protected abstract readonly collector: MysqlFamilyCollector;
+    protected abstract readonly connectionStringOptions: Readonly<Record<string, string>>;
+    database(cancel?: CancelOptions): Promise<MysqlFamilyDatabase<Pool, PoolOptions>>;
+    // (undocumented)
+    protected abstract environment(password: string, database: string): Record<string, string>;
+    protected abstract ownedPool(server: PoolServer, options: PoolOptions | undefined, account: PoolAccount): OwnedPool<Pool>;
+    // (undocumented)
+    protected abstract readonly scheme: string;
+    start(cancel?: CancelOptions): Promise<MysqlFamilyDatabase<Pool, PoolOptions>>;
+}
 
 // @public (undocumented)
 export type MysqlOptions = DatabaseOptions;
@@ -85,6 +118,32 @@ export function mysqlPool(options: mysql.PoolOptions): AsyncDisposable & {
 
 // @public
 export type MysqlPoolOptions = Omit<mysql.PoolOptions, 'uri' | 'database' | 'user' | 'password'>;
+
+// @public
+export interface OwnedPool<Pool> {
+    // (undocumented)
+    end(): Promise<number>;
+    // (undocumented)
+    readonly pool: Pool;
+}
+
+// @public
+export interface PoolAccount {
+    // (undocumented)
+    database: string;
+    // (undocumented)
+    password: string;
+    // (undocumented)
+    user: string;
+}
+
+// @public
+export interface PoolServer {
+    // (undocumented)
+    host: string;
+    // (undocumented)
+    port: number;
+}
 
 // (No @packageDocumentation comment for this package)
 
