@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import { describe } from 'node:test';
 
+import { Latch } from '@zukhruf/async';
 import {
   ClientDisposedError,
   Docker,
@@ -104,9 +105,18 @@ function owner(
   ).start({ stderr: 'inherit', signal });
 }
 
+/** The next line that a process writes. */
+async function nextLine(lines: AsyncIterator<string>): Promise<string> {
+  const next = await lines.next();
+  assert.ok(!next.done, 'the process ended with no line');
+  return next.value;
+}
+
 /** Waits until `count` containers of the test run. */
 async function running(
-  { containers }: { containers(): Promise<{ State?: string | undefined }[]> },
+  {
+    containers,
+  }: { containers: () => Promise<{ State?: string | undefined }[]> },
   count: number,
   signal: AbortSignal,
 ) {
@@ -120,7 +130,7 @@ async function running(
 
 /** Waits until the test has no other containers than `ids`. */
 async function left(
-  { containers }: { containers(): Promise<{ Id: string }[]> },
+  { containers }: { containers: () => Promise<{ Id: string }[]> },
   ids: readonly string[],
   signal: AbortSignal,
 ) {
@@ -162,8 +172,8 @@ async function relayTo(
   const written = new PassThrough({ objectMode: true });
   const output: AsyncIterable<{ at: number; data: Buffer }> = written;
   const seen = Promise.withResolvers<string>();
-  const passed = Promise.withResolvers<void>();
-  const started = Promise.withResolvers<void>();
+  const passed = new Latch();
+  const started = new Latch();
   const sockets = new Set<Socket>();
   const silenced = new AbortController();
   /** The clients of the matched requests. */
@@ -191,19 +201,19 @@ async function relayTo(
         (hold === 'output' && ++answers === 1);
       if (passes || matched === undefined) {
         client.write(chunk, () => {
-          if (starts) started.resolve();
+          if (starts) started.open();
         });
         return;
       }
       seen.resolve(matched);
-      void passed.promise.then(() => client.write(chunk));
+      void passed.wait().then(() => client.write(chunk));
     });
     let kept = false;
     let next: Socket | undefined;
     target.on('end', () => {
       if (kept || silenced.signal.aborted) return;
       if (matched !== undefined && hold === 'answer')
-        void passed.promise.then(() => client.end());
+        void passed.wait().then(() => client.end());
       else client.end();
     });
     client.on('data', (chunk: Buffer) => {
@@ -221,20 +231,24 @@ async function relayTo(
         kept = true;
         target.destroy();
         seen.resolve(request);
-        void passed.promise.then(() => {
+        void passed.wait().then(() => {
           if (!server.listening) return;
           next = connectSocket(new URL(engineHost).pathname);
           sockets.add(next);
-          next.on('error', () => client.destroy());
+          next.on('error', () => {
+            client.destroy();
+          });
           next.on('data', (answer: Buffer) => {
             if (silenced.signal.aborted) return;
             const passes = rewrite(answer);
             written.write({ at: performance.now(), data: passes });
             client.write(passes, () => {
-              if (starts) started.resolve();
+              if (starts) started.open();
             });
           });
-          next.on('end', () => client.end());
+          next.on('end', () => {
+            client.end();
+          });
           next.write(chunk);
         });
       } else
@@ -242,7 +256,9 @@ async function relayTo(
           if (hold === undefined) seen.resolve(request);
         });
     });
-    client.on('end', () => (next ?? target).end());
+    client.on('end', () => {
+      (next ?? target).end();
+    });
   });
   await mkdir(directory, { recursive: true });
   const path = join(directory, 'engine.sock');
@@ -252,12 +268,12 @@ async function relayTo(
     host: `unix://${path}`,
     seen: seen.promise,
     /** Settles when the client has the answer of a start. */
-    started: started.promise,
+    started: started.wait(),
     /** The first line of each request until now. */
     requests,
     /** Each piece that the engine sent on the connection of the matched request, with its time. */
     output,
-    pass: () => passed.resolve(),
+    pass: () => passed.open(),
     /** Ends the connections of the matched requests. */
     cut: () => {
       for (const client of cuts) client.destroy();
@@ -267,7 +283,7 @@ async function relayTo(
     async [Symbol.asyncDispose]() {
       const closed = once(server, 'close');
       server.close();
-      passed.resolve();
+      passed.open();
       for (const socket of sockets) socket.destroy();
       await closed;
     },
@@ -301,10 +317,9 @@ const DIND_IMAGE = 'docker:29.9.3-dind';
 
 /** Why a test with a restart of the engine cannot run: it reaches the socket of an engine in a container through a folder. */
 const skipRestart =
-  skip ||
-  (process.platform === 'linux'
-    ? false
-    : 'a folder of this machine does not share a socket with a container');
+  skip === false && process.platform !== 'linux'
+    ? 'a folder of this machine does not share a socket with a container'
+    : skip;
 
 /** A dockerd with live-restore in a container of its own. `kill()` ends only the daemon, and the containers on it run on. */
 async function restartableEngine(
@@ -443,7 +458,7 @@ describe('the end of an owner', () => {
       assert.ok(lease);
       const left = (await scene.containers()).find(({ Id }) => Id !== lease.id);
       assert.equal(left?.Id, container);
-      assert.equal(left?.State, 'created');
+      assert.equal(left.State, 'created');
     },
   );
 
@@ -500,7 +515,7 @@ describe('the end of an owner', () => {
       scene,
       t.signal,
     );
-    const id = (await child.lines()[Symbol.asyncIterator]().next()).value;
+    const id = await nextLine(child.lines()[Symbol.asyncIterator]());
     const end = await child.ended;
 
     // Assert
@@ -580,7 +595,7 @@ describe('a name', () => {
 
     // Assert
     for (const call of calls) {
-      assert.ok(call.status === 'rejected');
+      assert.equal(call.status, 'rejected');
       assert.ok(call.reason instanceof NameTakenError);
       assert.equal(call.reason.takenName, scene.name);
       assert.equal(call.reason.container, stranger.id);
@@ -598,7 +613,9 @@ describe('a name', () => {
       filters: { label: [`${TEST_LABEL}=${scene.run}`], event: ['create'] },
     });
     let created = 0;
-    since.on('data', () => (created += 1));
+    since.on('data', () => {
+      created += 1;
+    });
 
     // Act
     const second = await scene.leases.tryAcquire(scene.name);
@@ -925,7 +942,7 @@ describe('a name', () => {
 
           // Assert
           for (const call of calls) {
-            assert.ok(call.status === 'rejected');
+            assert.equal(call.status, 'rejected');
             assert.match(String(call.reason), /does not list the execs/);
           }
           await left(scene, [held.id], t.signal);
@@ -1030,7 +1047,8 @@ describe('a lease', () => {
         // Arrange
         await using scene = await engine(t.signal);
         const lease = await scene.leases.acquire(scene.name);
-        assert.equal(lease.signal.aborted, false);
+        const lostBefore = lease.signal.aborted;
+        assert.equal(lostBefore, false);
 
         // Act
         await end(scene.docker, lease.id);
@@ -1186,10 +1204,10 @@ describe('a lease', () => {
     );
 
     // Act
-    const { value: line } = await child.lines()[Symbol.asyncIterator]().next();
+    const line = await nextLine(child.lines()[Symbol.asyncIterator]());
 
     // Assert
-    assert.deepEqual(JSON.parse(String(line)), [false, true]);
+    assert.deepEqual(JSON.parse(line), [false, true]);
     assert.equal(await scene.leases.isHeld(scene.name), true);
   });
 
@@ -1396,7 +1414,7 @@ describe('a lease', () => {
       }).hold();
       const inspected = await scene.docker.containers.inspect(lease.id);
       const volume = inspected?.Mounts?.[0]?.Name;
-      assert.ok(volume);
+      if (volume === undefined) throw new Error('the lease has no volume');
 
       // Act
       await lease[Symbol.asyncDispose]();
@@ -2110,7 +2128,7 @@ describe('a restart of an engine with live-restore', () => {
           { DOCKER_HOST: daemon.host },
         );
         const lines = child.lines()[Symbol.asyncIterator]();
-        const { value: id } = await lines.next();
+        const id = await nextLine(lines);
         await using relay = await relayTo(
           daemon.host,
           join(scratch.path, 'relay'),
@@ -2188,10 +2206,10 @@ describe('a restart of an engine with live-restore', () => {
       const seen: string[] = [];
       const turns = async (count: number) => {
         for (let turn = 0; turn < count;) {
-          const line: string =
+          const line: unknown =
             lines.read() ??
             (await once(lines, 'readable', { signal: t.signal }), lines.read());
-          if (line === null) continue;
+          if (typeof line !== 'string') continue;
           seen.push(line);
           if (line === 'turn') turn += 1;
         }
