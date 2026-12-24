@@ -1,8 +1,14 @@
 import type { Rule } from 'eslint';
 
-import { identifierName, isAstNode, isType } from '../authoring/ast.ts';
+import {
+  identifierName,
+  importOf,
+  isAstNode,
+  isType,
+} from '../authoring/ast.ts';
 
-const NODE_TEST = '/^(node:)?test$/';
+const NODE_TEST = /^(?:node:)?test$/;
+const TEST_FUNCTION = /^(?:test|it)$/;
 
 /**
  * `mock.module(...)` as a statement of the program itself, outside every
@@ -27,14 +33,44 @@ function isFileModuleMock(reference: unknown): boolean {
   );
 }
 
+/** Whether `node` reads the import `imported` of node:test (`*` for the namespace). */
+function isNodeTestImport(
+  context: Rule.RuleContext,
+  node: unknown,
+  imported: string,
+): boolean {
+  if (!isType(node, 'Identifier')) return false;
+  const binding = importOf(context, node);
+  return (
+    binding !== undefined &&
+    NODE_TEST.test(binding.source) &&
+    binding.imported === imported
+  );
+}
+
+/** `test` or `it`, also as `ns.test` or as the default import, which is `test`. */
+function isTestFunction(context: Rule.RuleContext, node: unknown): boolean {
+  if (isType(node, 'MemberExpression')) {
+    return (
+      TEST_FUNCTION.test(identifierName(node['property']) ?? '') &&
+      isNodeTestImport(context, node['object'], '*')
+    );
+  }
+  return (
+    TEST_FUNCTION.test(identifierName(node) ?? '') ||
+    isNodeTestImport(context, node, 'default')
+  );
+}
+
 /**
  * The `mock` export of node:test belongs to no test: what it patches stays
  * patched until someone calls `mock.restoreAll()`, and that call also restores
  * the mocks of every other test that runs at the same time. `t.mock` belongs to
  * the test, but only for an object the test made itself: tests/no-monkey-patch
- * refuses it on a shared object, which the tests beside it read. The import is
- * allowed only when every use of it is a
- * `mock.module(...)` statement of the program (see `isFileModuleMock`).
+ * refuses it on a shared object, which the tests beside it read. The export,
+ * imported by name or read from the namespace, is allowed only when every use
+ * of it is a `mock.module(...)` statement of the program (see
+ * `isFileModuleMock`).
  */
 const rule: Rule.RuleModule = {
   meta: {
@@ -52,7 +88,7 @@ const rule: Rule.RuleModule = {
     const report = (node: Rule.Node) =>
       context.report({ node, messageId: 'matched' });
     return {
-      [`ImportDeclaration[source.value=${NODE_TEST}] > ImportSpecifier[imported.name="mock"]`](
+      [`ImportDeclaration[source.value=/${NODE_TEST.source}/] > ImportSpecifier[imported.name="mock"]`](
         specifier: Rule.Node,
       ) {
         const references = context.sourceCode
@@ -65,8 +101,15 @@ const rule: Rule.RuleModule = {
           report(specifier);
         }
       },
-      [`Program:has(ImportDeclaration[source.value=${NODE_TEST}]) MemberExpression[object.name=/^(test|it)$/][property.name="mock"]`]:
-        report,
+      [`Program:has(ImportDeclaration[source.value=/${NODE_TEST.source}/]) MemberExpression[property.name="mock"]`](
+        member: Rule.Node,
+      ) {
+        const object = isAstNode(member) ? member['object'] : undefined;
+        const isShared = isNodeTestImport(context, object, '*')
+          ? !isFileModuleMock(member)
+          : isTestFunction(context, object);
+        if (isShared) report(member);
+      },
     };
   },
 };
