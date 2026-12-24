@@ -103,9 +103,18 @@ async function installMoved(bump: PrivateSnapshot): Promise<void> {
 // folder with an nx.json (ADR 0007, decision 9).
 const MIGRATING = '@zukhruf/nx';
 
-// A run of `nx migrate` failed, so nothing is committed and the push stops:
-// a bump without the migrations would lose them for good, because nx runs
-// only the migrations above the installed version.
+// The line of npm that names a package that the registry does not serve yet:
+// ETARGET for a version that the packument lacks, or the 404 of a tarball. npm
+// 12.2.3 prints both (`lib/utils/error-message.js`), and nx 24.1.1 puts npm's
+// stderr unchanged in its own error (`formatCommandFailure` in `migrate.js`)
+// when the `npm install` that fetches the migrations of a package fails.
+const UNSERVED =
+  /^(?<line>npm error (?:notarget No matching version found for |404 Not Found - GET \S+?\/)(?<name>(?:@[^@/\s]+\/)?[^@/\s]+)(?:@|\/-\/\S+\.tgz).*?)\.?$/m;
+
+// A run of `nx migrate` failed, so nothing is committed: a bump without the
+// migrations would lose them for good, because nx runs only the migrations
+// above the installed version. The push stops, unless a package of the
+// scopes is still reaching npm: then the next push takes the release.
 class MigrationError extends Error {
   readonly output: string;
 
@@ -113,6 +122,16 @@ class MigrationError extends Error {
     super(`nx migrate of ${MIGRATING} failed in ${folder}`);
     this.name = 'MigrationError';
     this.output = output;
+  }
+
+  // The package that npm could not get for nx, and npm's line about it.
+  get unserved(): { readonly name: string; readonly line: string } | undefined {
+    const groups = UNSERVED.exec(this.output)?.groups;
+    const name = groups?.['name'];
+    const line = groups?.['line'];
+    return name === undefined || line === undefined
+      ? undefined
+      : { name, line };
   }
 }
 
@@ -138,8 +157,9 @@ class MigrationError extends Error {
 // outside the push: when npm cannot answer, when a file that the bump writes
 // has changes that are not committed, or when the branch moves while the step
 // runs, it skips. A lockfile that npm cannot install never reaches the branch: the
-// private snapshot installs each moved lockfile before the commit, and a
-// tarball that npm's CDN does not serve yet skips the step too (ADR 0007).
+// private snapshot installs each moved lockfile before the commit. A version
+// or a tarball of the scopes that npm does not serve yet skips the step too,
+// also when `nx migrate` is what asks for it (ADR 0007).
 export class NewestRelease extends Step<Push> {
   readonly name = 'bump';
   readonly #scopes: NewestReleaseOptions['scopes'];
@@ -324,8 +344,14 @@ export class NewestRelease extends Step<Push> {
         (scope, versions) => `${scope} ${versions}`,
       );
       const stillReaching = `${reaching.join(' and ')} ${reaching.length === 1 ? 'is' : 'are'} still reaching npm`;
-      if (error instanceof MigrationError)
-        return this.fail(`${error.message}:\n${error.output}`);
+      if (error instanceof MigrationError) {
+        const { unserved } = error;
+        return unserved !== undefined && this.#inScopes(unserved.name)
+          ? this.skip(
+              `skipped: ${stillReaching}: ${unserved.line}; the next push takes it`,
+            )
+          : this.fail(`${error.message}:\n${error.output}`);
+      }
       if (error instanceof InstallError)
         return error.stillReaching
           ? this.skip(

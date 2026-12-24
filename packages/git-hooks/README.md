@@ -655,7 +655,7 @@ bump      @zukhruf packages moved to 0.8.348 in 1 lockfile as a1b2c3d; push agai
           ran the @zukhruf/nx migrations after 0.8.346 up to 0.8.348 in .
 ```
 
-A file that a migration writes must have no changes that are not committed, as for the files of the move. When a migration throws, the push stops with the output of nx, and nothing is committed: nothing goes out until a release fixes the migration.
+A file that a migration writes must have no changes that are not committed, as for the files of the move. When a migration throws, the push stops with the output of nx, and nothing is committed: nothing goes out until a release fixes the migration. Any other failure of `nx migrate` stops the push too, except a package of the scopes that is still reaching npm, which skips the step (below).
 
 ```text
 bump      nx migrate of @zukhruf/nx failed in .:
@@ -694,6 +694,12 @@ Apart from a migration or a pre-commit hook that fails, the step never stops a p
 
   ```text
   bump      skipped: @zukhruf 0.8.493 is still reaching npm: npm error 404 Not Found - GET https://registry.npmjs.org/@zukhruf/sqlite-open/-/sqlite-open-0.8.493.tgz - Not found; the next push takes it
+  ```
+
+- When `nx migrate` asks for a package of the scopes that npm does not serve yet, a version or a tarball (#9164). The packages of one release do not reach npm at the same moment, and Nx fetches each package of the `packageGroup` of `@zukhruf/nx` that the repo installs. For a package outside the scopes, the push stops with the output of nx:
+
+  ```text
+  bump      skipped: @zukhruf 0.8.739 is still reaching npm: npm error notarget No matching version found for @zukhruf/git-hooks@0.8.739; the next push takes it
   ```
 
 - When a new release asks for a peer at a range that npm has no version for, so the pin the repo holds cannot move (#7710). The message names each pin to move by hand:

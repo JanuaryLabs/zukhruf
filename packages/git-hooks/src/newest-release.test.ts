@@ -1601,14 +1601,21 @@ type Migrations = 'applies' | 'throws' | 'none';
 // migrations are `migrations`. With `movesPin`, the root also pins `pinned`
 // 1.0.0, a third party that the registry serves at 1.0.0 and 2.0.0, and the
 // packageJsonUpdates of @zukhruf/nx 1.1.0 move it to 2.0.0, as those of
-// 0.8.639 moved @sdk-it/hono in deepagents (#9149).
+// 0.8.639 moved @sdk-it/hono in deepagents (#9149). With `grouped`, the root
+// also installs that package at 1.0.0, and the packageGroup of @zukhruf/nx
+// 1.1.0 names it, so nx asks for its 1.1.0, which the registry does not have.
 async function migratingRepository(
   top: string,
   migrations: Migrations,
   {
     nxJson = true,
     movesPin = false,
-  }: { readonly nxJson?: boolean; readonly movesPin?: boolean } = {},
+    grouped,
+  }: {
+    readonly nxJson?: boolean;
+    readonly movesPin?: boolean;
+    readonly grouped?: string;
+  } = {},
 ) {
   const packHome = join(top, 'pack-home');
   await mkdir(packHome);
@@ -1648,7 +1655,12 @@ async function migratingRepository(
       manifest: {
         name: '@zukhruf/nx',
         version,
-        'nx-migrations': { migrations: './migrations.json' },
+        'nx-migrations': {
+          migrations: './migrations.json',
+          ...(version === '1.1.0' && grouped !== undefined
+            ? { packageGroup: [grouped] }
+            : {}),
+        },
       },
       files: {
         'migrations.json': JSON.stringify(generators(version)),
@@ -1669,6 +1681,10 @@ async function migratingRepository(
     })),
     ...(movesPin ? ['1.0.0', '2.0.0'] : []).map((version) => ({
       manifest: { name: 'pinned', version },
+      files: {},
+    })),
+    ...(grouped === undefined ? [] : [grouped]).map((name) => ({
+      manifest: { name, version: '1.0.0' },
       files: {},
     })),
   ];
@@ -1737,6 +1753,7 @@ async function migratingRepository(
           '@zukhruf/nx': '1.0.0',
           nx: nx?.version,
           ...(movesPin ? { pinned: '1.0.0' } : {}),
+          ...(grouped === undefined ? {} : { [grouped]: '1.0.0' }),
         },
       },
       null,
@@ -1863,6 +1880,80 @@ test('a migration that throws stops the push with its error, and commits and wri
     /^bump\s+nx migrate of @zukhruf\/nx failed in \.:$/m,
   );
   assert.match(result.stderr, /the 1\.1\.0 migration broke/);
+  assert.equal(await repo.head(), repo.local);
+  assert.equal(
+    await repo.remoteHead(),
+    (await repo.git('rev-parse', `${repo.local}^`)).trim(),
+  );
+  assert.equal(await repo.git('status', '--porcelain'), '');
+});
+
+test('a push goes on without the bump when nx migrate asks for a package of the scope in the packageGroup of the release that is still reaching npm', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await migratingRepository(folder.path, 'applies', {
+    grouped: '@zukhruf/x',
+  });
+  await using _ = repo.registry;
+  repo.registry.release('@zukhruf/nx@1.1.0');
+
+  // Act
+  const result = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(
+    result.stderr,
+    /^bump\s+skipped: @zukhruf 1\.1\.0 is still reaching npm: npm error notarget No matching version found for @zukhruf\/x@1\.1\.0; the next push takes it$/m,
+  );
+  assert.equal(await repo.head(), repo.local);
+  assert.equal(await repo.remoteHead(), repo.local);
+  assert.equal(await repo.git('status', '--porcelain'), '');
+});
+
+test('a push goes on without the bump when nx migrate asks for a tarball of the release that the registry does not serve yet', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await migratingRepository(folder.path, 'applies');
+  await using _ = repo.registry;
+  repo.registry.releaseBeforeTarball('@zukhruf/nx@1.1.0');
+
+  // Act
+  const result = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(
+    result.stderr,
+    /^bump\s+skipped: @zukhruf 1\.1\.0 is still reaching npm: npm error 404 Not Found - GET http:\S+\/@zukhruf\/nx\/-\/nx-1\.1\.0\.tgz.*; the next push takes it$/m,
+  );
+  assert.equal(await repo.head(), repo.local);
+  assert.equal(await repo.remoteHead(), repo.local);
+  assert.equal(await repo.git('status', '--porcelain'), '');
+});
+
+test('a version that nx migrate finds nowhere for a package outside the scopes stops the push with its error, and commits nothing', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await migratingRepository(folder.path, 'applies', {
+    grouped: 'third-party',
+  });
+  await using _ = repo.registry;
+  repo.registry.release('@zukhruf/nx@1.1.0');
+
+  // Act
+  const result = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  assert.notEqual(result.code, 0, result.stderr);
+  assert.match(
+    result.stderr,
+    /^bump\s+nx migrate of @zukhruf\/nx failed in \.:$/m,
+  );
+  assert.match(
+    result.stderr,
+    /No matching version found for third-party@1\.1\.0\./,
+  );
   assert.equal(await repo.head(), repo.local);
   assert.equal(
     await repo.remoteHead(),
