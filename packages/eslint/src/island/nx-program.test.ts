@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { fixtureWorkspace } from '../testing/fixture-workspace.ts';
@@ -75,6 +76,79 @@ test('island/no-process-env and island/no-console are silent in the files an isl
       errors: [{ messageId: 'console' }],
     })),
   });
+});
+
+test('island/no-process-env lints an island whose package.json names a folder as its migrations, and stays silent in the generator it registers', async () => {
+  // Arrange: a database package that keeps its SQL files in the folder its manifest names.
+  await using workspace = await fixtureWorkspace({
+    'nx.json': '{}',
+    'packages/db/project.json': JSON.stringify({ tags: ['layer:island'] }),
+    'packages/db/package.json': JSON.stringify({
+      name: '@acme/db',
+      generators: './generators.json',
+      migrations: './migrations',
+    }),
+    'packages/db/generators.json': JSON.stringify({
+      generators: {
+        app: { implementation: './dist/generators/app/generator.js' },
+      },
+    }),
+    'packages/db/migrations/0001.sql': 'SELECT 1;',
+    'packages/db/tsconfig.lib.json': tsconfigLib,
+    'packages/db/src/generators/app/generator.ts': code,
+    'packages/db/src/index.ts': code,
+  });
+
+  // Act and Assert
+  typescriptRuleTester().run('no-process-env', plugin.rules['no-process-env'], {
+    valid: [
+      {
+        code,
+        filename: workspace.path('packages/db/src/generators/app/generator.ts'),
+      },
+    ],
+    invalid: [
+      {
+        code,
+        filename: workspace.path('packages/db/src/index.ts'),
+        errors: [errors],
+      },
+    ],
+  });
+});
+
+test('island/no-process-env fails with a SyntaxError when the generators file that a package.json names is malformed JSON', async () => {
+  // Arrange
+  await using workspace = await fixtureWorkspace({
+    'nx.json': '{}',
+    'packages/plugin/project.json': JSON.stringify({ tags: ['layer:island'] }),
+    'packages/plugin/package.json': JSON.stringify({
+      name: '@acme/plugin',
+      generators: './generators.json',
+    }),
+    'packages/plugin/generators.json': '{',
+    'packages/plugin/src/index.ts': code,
+  });
+
+  // Act and Assert
+  assert.throws(
+    () =>
+      typescriptRuleTester().run(
+        'no-process-env',
+        plugin.rules['no-process-env'],
+        {
+          valid: [],
+          invalid: [
+            {
+              code,
+              filename: workspace.path('packages/plugin/src/index.ts'),
+              errors: [errors],
+            },
+          ],
+        },
+      ),
+    { name: 'SyntaxError', message: /Expected property name or '\}' in JSON/ },
+  );
 });
 
 test('island/no-process-env reports a generator-shaped file of an island that registers nothing with Nx', async () => {
