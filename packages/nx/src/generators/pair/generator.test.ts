@@ -99,7 +99,7 @@ test('the port of the api goes into the image', async () => {
 
   const dockerfile = tree.read('apps/backend/Dockerfile', 'utf-8') ?? '';
   assert.match(dockerfile, /^EXPOSE 8080$/m);
-  assert.match(dockerfile, /PORT=8080 BUILD_SHA=\$BUILD_SHA /m);
+  assert.match(dockerfile, /PORT=8080 BUILD_SHA=\$BUILD_SHA /);
 });
 
 test('what pair writes lints clean under @zukhruf/eslint', async () => {

@@ -726,7 +726,7 @@ describe('NotificationsThread', () => {
         },
       ],
       ({ error, kind, act }) =>
-        it(`${error}`, async (t) => {
+        it(error, async (t) => {
           // Arrange: one file for each form.
           await using folder = await new TemporaryFiles().directory('notify-');
 

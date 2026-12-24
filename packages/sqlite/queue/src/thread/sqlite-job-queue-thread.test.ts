@@ -475,7 +475,7 @@ describe('SqliteJobQueueThread', () => {
         },
       ],
       ({ error, kind, drop = false, act }) =>
-        it(`${error}`, async (t) => {
+        it(error, async (t) => {
           // Arrange: one queue of each form, each on its own file.
           await using dir = await new TemporaryFiles().directory(
             'sqlite-queue-',

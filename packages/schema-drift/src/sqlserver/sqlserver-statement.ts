@@ -93,10 +93,9 @@ export type FullTextStatement =
 const OPERATOR = /[+\-*/%&|^~=<>!]/;
 const WORD_START = /[A-Za-z_@#\u0080-￿]/;
 const WORD = /[A-Za-z0-9_@#$\u0080-￿]/;
-const NUMBER =
-  /(?:0[xX][0-9a-fA-F]*|(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)/y;
+const NUMBER = /0[xX][0-9a-fA-F]*|(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?/y;
 // The rest of a line after GO: a count and a comment, as sqlcmd reads it.
-const BATCH_END = /[ \t]*(?:\d+)?[ \t]*(?:--[^\n]*)?(?:\r?\n|$)/y;
+const BATCH_END = /[ \t]*\d*[ \t]*(?:--[^\n]*)?(?:\r?\n|$)/y;
 
 // The tokens of a statement by the lexical rules of SQL Server (ADR 0010): a
 // string, an N'' string, a "quoted" name and a [bracketed] name are each one

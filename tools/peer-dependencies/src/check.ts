@@ -28,7 +28,7 @@ interface PackageJsonUpdate {
   version: string;
   packages: Record<
     string,
-    { version: string; alwaysAddToPackageJson: boolean }
+    { version: string; alwaysAddToPackageJson?: boolean }
   >;
 }
 

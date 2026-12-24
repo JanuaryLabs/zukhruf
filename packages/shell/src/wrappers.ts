@@ -1391,7 +1391,7 @@ export function unwrapSubcommand(
 // A duration as timeout reads it: a number strtod takes (a decimal or hex float with its
 // exponent, inf or infinity), then one of the units s, m, h and d; or a variable's value.
 const DURATION =
-  /^(?:\s*\+?(?:(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?|0x(?:[\da-f]+\.?[\da-f]*|\.[\da-f]+)(?:p[+-]?\d+)?|inf(?:inity)?)[smhd]?|\$\{?[A-Za-z_]\w*\}?)$/i;
+  /^(?:\s*\+?(?:(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?|0x(?:[\da-f]+\.?[\da-f]*|\.[\da-f]+)(?:p[+-]?\d+)?|inf(?:inity)?)[smhd]?|\$\{?[A-Z_]\w*\}?)$/i;
 
 // A word that looks like an option, before a `--`, from `at` on: where the owners' getopts
 // disagree on reading options after an operand, the line can be read both ways.

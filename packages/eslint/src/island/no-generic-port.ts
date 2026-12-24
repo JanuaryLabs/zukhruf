@@ -42,7 +42,7 @@ function isPassedThrough(
   return (
     annotation.type === 'TSTypeAnnotation' &&
     parameter?.type === 'Identifier' &&
-    parameter.optional !== true &&
+    !parameter.optional &&
     owner.params.some((each) => each === parameter)
   );
 }

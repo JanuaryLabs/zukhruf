@@ -358,8 +358,9 @@ function checkRange(name: string, range: Range): void {
   if ('step' in range && 'log' in range)
     throw refuse('sets both a step and a log scale; it takes at most one');
   if ('log' in range) {
-    if (range.log !== true)
-      throw refuse(`has log ${label(range.log)}; log is true when it is set`);
+    const log: unknown = range.log;
+    if (log !== true)
+      throw refuse(`has log ${label(log)}; log is true when it is set`);
     if (range.low <= 0)
       throw refuse(
         `is on a log scale from ${range.low}; a log scale needs low above 0`,

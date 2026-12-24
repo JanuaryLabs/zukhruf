@@ -307,7 +307,7 @@ const rule = ESLintUtils.RuleCreator.withoutDocs({
           node.parameter.type === 'AssignmentPattern'
             ? node.parameter.left
             : node.parameter;
-        const optional = 'optional' in name && name.optional === true;
+        const optional = 'optional' in name && name.optional;
         record({ node, name, optional });
       },
       AssignmentExpression(node: TSESTree.AssignmentExpression) {

@@ -751,7 +751,7 @@ function grammar(
     };
   const calls = [
     ...clean.matchAll(
-      /\bgetopt(_long)?\s*\(\s*\w+\s*,\s*\w+\s*,\s*((?:"(?:[^"\\]|\\.)*"\s*|\w+\s*)+?)\s*(?:,\s*(\w+)\s*,[^)]*)?\)/g,
+      /\bgetopt(_long)?\s*\(\s*\w+\s*,\s*\w+\s*,\s*((?:"(?:[^"\\]|\\.)*"\s*|\w+\s*)+)(?:,\s*(\w+)\s*,[^)]*)?\)/g,
     ),
   ];
   if (calls.length !== 1)
