@@ -2,52 +2,46 @@ import { readFile } from 'node:fs/promises';
 
 import { atomicWrite, isErrno } from '@zukhruf/fs';
 
-import { isRecord } from './guards.ts';
+import { isRecord, isRemovalPolicy } from './guards.ts';
 import { LockFileError } from './lock-file-error.ts';
-import type { RelativePath } from './stage.ts';
+import { pathProblem } from './paths.ts';
+import type { RelativePath, RemovalPolicy } from './stage.ts';
 
-export const lockVersion = 2;
+const lockVersion = 3;
 
 /** A plain path or package name with its fingerprint. */
 export type Fingerprints = Readonly<Record<string, string>>;
 
 /** What a stage's last successful run used and made. */
 export type LockEntry = {
+  /**
+   * The stage's policy at the last run of the pipeline: a prune needs it when
+   * the declaration is gone (ADR 0013).
+   */
+  readonly removalPolicy: RemovalPolicy;
   readonly definition: string;
   readonly modules: Fingerprints;
-  /**
-   * Each package by name with the sha256 of its installed bytes (ADR 0011).
-   * A value with no "sha256:" prefix is the version that a lock of format 1
-   * recorded: a package that the migration found at another version keeps
-   * it until its stage runs.
-   */
+  /** Each package by name with the sha256 of its installed bytes (ADR 0011). */
   readonly packages: Fingerprints;
   readonly inputs: Fingerprints;
   readonly outputs: Fingerprints;
+  /**
+   * The files of earlier runs that the last run no longer lists in `outputs`,
+   * as they were recorded. Not compared: they make no stage stale.
+   */
+  readonly formerOutputs: Fingerprints;
 };
 
-/**
- * The lock as plan reads it. A lock of format 1 has the same entries, each
- * package by its version, and is migrated against the packages installed now;
- * a lock of another format is compared with nothing.
- */
-export type Lock =
-  | { readonly kind: 'absent' }
-  | { readonly kind: 'other-format'; readonly found: number }
-  | {
-      readonly kind: 'versioned' | 'current';
-      readonly stages: Readonly<Record<string, LockEntry>>;
-    };
-
+/** The entries of the lock by stage name: none when there is no lock file. */
 export async function readLock(
   path: string,
   shown: RelativePath,
-): Promise<Lock> {
+): Promise<Map<string, LockEntry>> {
   let text: string;
   try {
     text = await readFile(path, 'utf8');
   } catch (error) {
-    if (isErrno(error, 'ENOENT')) return { kind: 'absent' };
+    if (isErrno(error, 'ENOENT')) return new Map();
     throw error;
   }
   let parsed: unknown;
@@ -58,34 +52,59 @@ export async function readLock(
   }
   if (!isRecord(parsed) || typeof parsed.version !== 'number')
     throw new LockFileError(shown, 'has no numeric "version"');
-  if (parsed.version !== lockVersion && parsed.version !== 1)
-    return { kind: 'other-format', found: parsed.version };
+  if (parsed.version !== lockVersion)
+    throw new LockFileError(
+      shown,
+      `is of format ${parsed.version}, and this version of the package reads only format ${lockVersion}: convert it once as "Commit the lock file" of the README of @zukhruf/incremental says, or delete it, and every stage runs again`,
+    );
   if (!isRecord(parsed.stages))
     throw new LockFileError(shown, 'has no "stages" object');
-  const stages: Record<string, LockEntry> = {};
+  const stages = new Map<string, LockEntry>();
   for (const [name, value] of Object.entries(parsed.stages)) {
     const entry = lockEntry(value);
     if (typeof entry === 'string')
       throw new LockFileError(shown, `has a stage "${name}" ${entry}`);
-    stages[name] = entry;
+    stages.set(name, entry);
   }
-  return {
-    kind: parsed.version === lockVersion ? 'current' : 'versioned',
-    stages,
-  };
+  return stages;
 }
 
 // The entry, or why it is not one.
 function lockEntry(value: unknown): LockEntry | string {
   if (!isRecord(value)) return 'that is not an object';
-  const { definition, modules, packages, inputs, outputs } = value;
+  const {
+    removalPolicy,
+    definition,
+    modules,
+    packages,
+    inputs,
+    outputs,
+    formerOutputs,
+  } = value;
+  if (!isRemovalPolicy(removalPolicy))
+    return 'whose "removalPolicy" is not "delete" or "retain"';
   if (typeof definition !== 'string')
     return 'whose "definition" is not a string';
   if (!isFingerprints(modules)) return notFingerprints('modules');
   if (!isFingerprints(packages)) return notFingerprints('packages');
   if (!isFingerprints(inputs)) return notFingerprints('inputs');
   if (!isFingerprints(outputs)) return notFingerprints('outputs');
-  return { definition, modules, packages, inputs, outputs };
+  if (!isFingerprints(formerOutputs)) return notFingerprints('formerOutputs');
+  // A prune deletes these paths, so each must be under the root.
+  for (const path of [...Object.keys(outputs), ...Object.keys(formerOutputs)]) {
+    const problem = pathProblem(path);
+    if (problem !== undefined)
+      return `that records the output "${path}", which ${problem}`;
+  }
+  return {
+    removalPolicy,
+    definition,
+    modules,
+    packages,
+    inputs,
+    outputs,
+    formerOutputs,
+  };
 }
 
 function notFingerprints(field: string): string {
@@ -114,11 +133,13 @@ export async function writeLock(
       sorted.map(([name, entry]) => [
         name,
         {
+          removalPolicy: entry.removalPolicy,
           definition: entry.definition,
           modules: sortedKeys(entry.modules),
           packages: sortedKeys(entry.packages),
           inputs: sortedKeys(entry.inputs),
           outputs: sortedKeys(entry.outputs),
+          formerOutputs: sortedKeys(entry.formerOutputs),
         },
       ]),
     ),

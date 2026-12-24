@@ -1,10 +1,19 @@
 # A prune deletes the outputs of undeclared stages, only when the host asks
 
-Status: Proposed 2026-12-24 (backlog #10035).
+Changed 2026-12-24 (#10035, after a review of the build, before the first release):
 
-Decision-makers: Ezz, on 2026-12-24, on how the outputs of removed stages go (asked on capricious #9178): "learn from leaders", which #10035 reads as "on request only"; the implementer session of #10035, on the rest, from the leaders below.
+- **Paths are compared as the disk resolves them** (points 9 and 13). A file that a symbolic link puts outside the root stays, with `why: 'outside'`, and a file that a staying stage uses is found under any name. Before, a prune compared the recorded text, and deleted through a link a file outside the root, and a declared, retained output.
+- **A prune takes the file before it decides that it may delete it** (point 13). Before, it checked the path and then deleted by path, so a folder that became a link in between could cost a file outside the root.
+- **A recorded link whose target is gone is still a file on the disk** (point 9). Before, it counted as absent, and lost its record while the link stayed.
+- **`retain` wins while any retained entry records the file** (points 10 and 11). Before, naming a `retain` stage dropped its entry when a `delete` stage also recorded the file, and a later prune deleted the file.
+- **A file that a staying stage runs as code is in use** (point 9).
+- **The constructor refuses a stage whose `removalPolicy` is not one of the two** (point 2), and the refusal of a lock of another format says what to do next (point 15).
 
-This is a design for review. Nothing of it is built. The [recipe](../recipes/delete-the-outputs-of-a-removed-stage.md) shows it as a caller writes it.
+Status: Accepted 2026-12-24 (backlog #10035).
+
+Decision-makers: Ezz, on 2026-12-24, on how the outputs of removed stages go (asked on capricious #9178): "learn from leaders", which #10035 reads as "on request only"; the implementer session of #10035, on the rest, from the leaders below; Ezz, on 2026-12-24, on whether to build the design: "Build it".
+
+The [recipe](../recipes/delete-the-outputs-of-a-removed-stage.md) shows the decision as a caller writes it. The next paragraphs describe the package before it, where each write of the lock dropped the entry of an undeclared stage.
 
 A host changes its list of stages, and files that no stage makes any more stay on the disk ([ADR 0008](./0008-the-package-never-deletes-an-output.md)). It happens in two ways, and in both the lock loses the only record of the files:
 
@@ -23,36 +32,52 @@ Four words are new:
 ## Decision
 
 1. **A run never deletes an output.** ADR 0008 stays true for `run` and `plan`. `Pipeline.prune` is the one call that deletes, and only the host calls it.
-2. **Each stage declares `removalPolicy: 'delete' | 'retain'`.** It is required, as `trigger` is, so a forgotten line cannot delete paid work. It belongs to the stage and not to each output, because one run makes all outputs of a stage, so they cost the same to make again.
+2. **Each stage declares `removalPolicy: 'delete' | 'retain'`.** It is required, as `trigger` is, so a forgotten line cannot delete paid work. It belongs to the stage and not to each output, because one run makes all outputs of a stage, so they cost the same to make again. The type requires it, and the constructor checks it too: a stage from code that was built without types would write a lock that cannot be read back, so it is an `InvalidPipelineError` before any I/O.
 3. **The lock records the policy.** The declaration is gone when a prune needs it. A run writes the policy of each declared stage that has an entry, also of a stage it does not select, before the first stage runs and only when one differs. A changed policy is not a reason to be stale: it changes no output. A prune takes the policy of a declared stage from its declaration, and that of an undeclared stage from the lock.
 4. **A run keeps the entries of undeclared stages.** Only a prune removes one. A stage that is declared again finds its entry, and is up to date when nothing it uses changed.
 5. **The lock records former outputs.** Each entry has `formerOutputs`, a path to sha256 as `outputs` is. When a stage has run, its new entry takes over each file of the old `outputs` and `formerOutputs` that the new `outputs` lacks and that is still on the disk, with its recorded sha256. `{}` means none. `formerOutputs` is not compared, so it makes no stage stale, and it is not part of the stage's `identity` ([ADR 0012](./0012-a-stage-gets-its-own-fingerprint-to-key-its-partial-progress.md)), which hashes the definition, modules, packages and inputs only.
 6. **A prune looks at the recorded files that their stage no longer declares.** For an undeclared stage, these are all files of `outputs` and `formerOutputs`. For a declared stage, they are the same files less those that one of its declared outputs is or holds. So a prune finds a dropped output before the next run of the stage as well as after it.
-7. **`planPrune` lists, `prune` deletes.** `planPrune` reads and writes nothing. `prune` takes the file lock of `run` ([ADR 0007](./0007-one-run-at-a-time-holds-the-file-lock-of-the-lock.md)), decides again from the disk, and gives a stream of events ([ADR 0006](./0006-the-package-prints-nothing-and-a-run-is-a-stream-of-events.md)). One function decides for both, so the list and the deletion differ only when the disk or the lock changed between the two calls.
+7. **`planPrune` lists, `prune` deletes.** `planPrune` reads and writes nothing. `prune` takes the file lock of `run` ([ADR 0007](./0007-one-run-at-a-time-holds-the-file-lock-of-the-lock.md)), decides again from the disk, and gives a stream of events ([ADR 0006](./0006-the-package-prints-nothing-and-a-run-is-a-stream-of-events.md)). The stream reads no event ahead, so a host that stops its `for await` at a file has lost no file after it. One function decides for both, so the list and the deletion differ only when the disk or the lock changed between the two calls.
 8. **A `PruneSelection` names the stages to prune.** A stage is prunable when it is undeclared, or when it is declared and the lock records a file that it no longer declares. No targets is every prunable stage. A target that is not prunable is an `UnknownTargetError`: `known` lists the prunable stages, and the message says so. It is not `Selection`, whose names are declared stages and whose default is the automatic ones.
 9. **The disk decides the fate of each file of a `delete` stage.** The first row that fits applies:
 
    | The file on the disk                          | Fate                                            |
    | --------------------------------------------- | ----------------------------------------------- |
    | It is not there                               | Nothing to do, and it is not listed.            |
+   | It is outside the root (point 13)             | It stays (`why: 'outside'`).                    |
    | It is in use                                  | It stays (`why: 'used'`, `by` names the stage). |
    | Its bytes are those of no record being pruned | It stays (`why: 'modified'`).                   |
    | Its bytes are those of a record being pruned  | It is deleted.                                  |
 
+   A symbolic link has the bytes of the file that it leads to. When this prune has deleted that file, they are the bytes that it had, so the link goes too, as `planPrune` lists it. The bytes of any other link that leads to nothing cannot be read, so it stays as `modified`.
+
    A record is being pruned when its stage is selected and has the policy `delete`. A file is in use when one of these is true:
 
-   - a declared stage has it as an output, inside an output folder, or as an input path;
-   - an undeclared stage that is not being pruned has it in its entry, as an input, an output or a former output;
+   - a declared stage has it as an output, inside an output folder, as an input path, or as an entry module of its `code`;
+   - a declared stage has it in its entry, in `modules`, also when the prune selects the stage for a dropped output;
+   - an undeclared stage that is not being pruned has it in its entry, as a module, an input, an output or a former output;
    - a declared stage that is not being pruned has it in its entry, as an output or a former output.
+
+   Both paths are resolved first (`realpath`), so a use counts whatever name reaches the file: through a folder that is a link, or a link to the file itself. The modules are those of the last run: the package does not read the imports of a declared stage that has not run, only its entry modules.
 
    For a declared stage, a match of a glob or of an input folder is not a use: a glob that reads old outputs is the defect that a prune removes. For an undeclared stage that stays, such as a `retain` stage, it is one. The lock stores the files that a glob matched and not the pattern, so the package cannot tell them from input paths. These files stay, so they do not make the stage stale when it is declared again.
 
-10. **A record goes only when its file is safe to forget.** That is when the file is deleted, absent, or an output or former output in another entry that stays and keeps its record. An undeclared stage's entry goes as a whole, when this is true of each of its files. A declared stage keeps its entry and its `outputs`, so a prune does not change why it is stale; its former outputs go one by one. A file that stays only because another stage reads it keeps its record, so a later prune finds it.
-11. **A `retain` stage keeps its files and its records.** No option overrides the policy. To give the files up, a person deletes them by hand and then names the stage in `targets`. That prune deletes no file, and drops the records by the rule of point 10. A prune with no targets never drops a record of a `retain` stage: on a fresh clone whose outputs are not in git every file is absent, and the lock would lose the record of paid work.
+10. **A record goes only when its file is safe to forget.** That is when the file is deleted, absent, or an output or former output in another entry that stays and keeps its record. For a `retain` stage, the other entry counts only when the policy of its stage is `retain` too: the strictest policy wins while the file is there. The policy of a declared stage is that of its declaration (point 3). An undeclared stage's entry goes as a whole, when this is true of each of its files. A declared stage keeps its entry and its `outputs`, so a prune does not change why it is stale; its former outputs go one by one. A file that stays only because another stage reads it keeps its record, so a later prune finds it.
+11. **A `retain` stage keeps its files and its records.** No option overrides the policy. To give the files up, a person deletes them by hand and then names the stage in `targets`. That prune deletes no file, and drops the records by the rule of point 10: when the file is gone, or when another `retain` stage records it. A prune with no targets never drops a record of a `retain` stage: on a fresh clone whose outputs are not in git every file is absent, and the lock would lose the record of paid work.
 12. **The files go before the records.** The lock is written after each stage. A prune that stops halfway leaves the records, and the next prune completes it.
-13. **A prune deletes only recorded files under the root.** It leaves empty folders, and a file that was added to an output folder after the run. A recorded path of `outputs` or `formerOutputs` that is absolute or goes through `..` is a `LockFileError`. The check reads the path only: it does not see a folder that is a symbolic link to a place outside the root.
+13. **A prune deletes only recorded files under the root.** It leaves empty folders, and a file that was added to an output folder after the run. A recorded path of `outputs` or `formerOutputs` that is absolute or goes through `..` is a `LockFileError`. A symbolic link can still lead out of the root, so the prune resolves the real path of the root, of the file's folder and of the file. When the file or its folder is outside the real root, the file stays (`why: 'outside'`) and so does its record. A file that is itself a link inside the root is deleted as `rm` does it: the link goes, and what it leads to stays.
+
+    A check of a path says nothing about what is there at the deletion, so the prune does not check and then delete by path. **It deletes only an entry that it has first renamed, inside the root, to a name that nothing else has, and only when that entry is the file whose bytes it has just read.** The steps (`src/found.ts`):
+
+    1. Open the file, hash it from the open handle, and decide its fate by point 9.
+    2. When the fate is `delete`, rename the entry to `.prune-<uuid>` in its own folder. The rename does not follow a final link, and it stays on one file system.
+    3. Look at what the prune now holds: its folder still has the real path that was checked, and the entry has the device, inode, size and modification time of the open file.
+    4. If so, delete the new name. If not, give the entry its old name back, and decide once more from the disk. A path that changed a second time stays as `modified`.
+
+    When a folder of the path leads elsewhere after step 2, the new name does not exist there, so the deletion fails with `ENOENT` and deletes nothing. The old name is given back with a hard link, or a new symbolic link, which never replaces a file that took the name in the meantime.
+
 14. **One lock belongs to one list of stages.** Two pipelines with one lock would each see the other's stages as undeclared.
-15. **The lock is format 3**, with `removalPolicy` and `formerOutputs` in each entry. A lock of any other format is a `LockFileError` in `plan`, `run`, `planPrune` and `prune`. The reader of format 1, its migration, and the reasons `lock-format` and `migrated` go.
+15. **The lock is format 3**, with `removalPolicy` and `formerOutputs` in each entry. A lock of any other format is a `LockFileError` in `plan`, `run`, `planPrune` and `prune`. The reader of format 1, its migration, and the reasons `lock-format` and `migrated` go. The message names the way out: convert the lock once, or delete it and run every stage again.
 
 The API that is added:
 
@@ -77,6 +102,11 @@ type PruneFile =
       readonly action: 'leave';
       readonly path: RelativePath;
       readonly why: 'modified';
+    }
+  | {
+      readonly action: 'leave';
+      readonly path: RelativePath;
+      readonly why: 'outside'; // a symbolic link puts it outside the root
     }
   | {
       readonly action: 'leave';
@@ -121,7 +151,7 @@ class Pipeline {
   planPrune(selection?: PruneSelection): Promise<PrunePlan>; // reads, never writes
   prune(
     selection?: PruneSelection & { readonly signal?: AbortSignal },
-  ): AsyncIterable<PruneEvent>;
+  ): EventStream<PruneEvent>; // an object-mode Readable of Node, typed
 }
 ```
 
@@ -141,6 +171,9 @@ Each part, and the leader that has it (the sources are under Confirmation):
 | The entry of a `retain` stage stays     | Kubernetes keeps a retained volume, as "released". CloudFormation is the counter-example: `Retain` keeps the resource "but ensures that it's deleted from CloudFormation's scope".                                                                                                                                                                     |
 | A person deletes retained files         | Kubernetes: an administrator reclaims a retained volume by hand.                                                                                                                                                                                                                                                                                       |
 | A file that is in use stays             | Ninja's `CleanDead` deletes only a path that is no output and no input. Its inputs are paths; globs are this package's own case.                                                                                                                                                                                                                       |
+| A file outside the root stays           | Git's `unlink_entry` deletes nothing when a folder of the path is a symbolic link. DVC refuses a stage outside its repository, and `dvc add` a file inside a linked folder. Bazel's `deleteTreesBelow` does not follow a link.                                                                                                                         |
+| An entry is renamed, then deleted       | npm moves a package folder to a name beside it (`retirePath`), deletes it from there, and moves it back when the install fails.                                                                                                                                                                                                                        |
+| The stat data tells a changed file      | Git compares the size, times and inode of a file with its index (`match_stat_data`).                                                                                                                                                                                                                                                                   |
 | A modified file stays                   | `git rm` refuses a file that differs from the tip of the branch, unless `-f` is given.                                                                                                                                                                                                                                                                 |
 
 A modified file can be a person's edit, or the bytes of a run that failed after it wrote, since a failed run writes no entry. The lock has no record of these bytes, so the package cannot tell which, and leaves the file.
@@ -158,6 +191,13 @@ A modified file can be a person's edit, or the bytes of a run that failed after 
 - **State the policy at the removal, as Terraform's `removed` block does** (`lifecycle { destroy = false }`). The host would keep a declaration for each stage that it removed.
 - **Take over old outputs into `outputs`.** The entry would list files that the stage does not declare, and the stage would be stale at every call.
 - **Drop the entry of a `retain` stage and keep its files, as CloudFormation does.** The files would lose the record of what made them. The stage would run again, and pay again, when it is declared again.
+- **Leave every file whose path goes through a symbolic link, as Git does.** It is as safe, but a host whose output folder is a link inside the root could never prune it. Git tracks the link itself, so a path beyond one is not its file. Here the stage wrote through the link, so the package resolves it and decides from the real path.
+- **Check the path just before the `unlink`,** as Git's `unlink_entry` does. The window gets short, and stays: the check and the deletion look the path up one after the other.
+- **Delete relative to an open folder,** as `rm -r` of GNU does with `unlinkat`. Node has no `unlinkat`. A path through `/proc/self/fd` does the same, but only on Linux.
+- **Open the file with `O_NOFOLLOW`, and delete by path.** The handle proves what was read and not what the path names at the deletion. The flag looks at the last part of the path only, so it does not see a linked folder.
+- **Move the file to one holding folder in the root.** The name of the held file no longer says which folder it came from, so a file from outside the root with the recorded bytes looks like the output. The move also fails with `EXDEV` when an output folder is a mount of its own.
+- **Hash the file again after the rename.** It would also see a write that puts the modification time back. But a large file would be under its temporary name for the whole hash, and a prune that is killed then would leave it there. The rename, the look and the deletion take no time that grows with the file.
+- **Let any other entry free a `retain` record.** The entry of a `delete` stage would then decide alone, and the next prune would delete paid work. No leader arbitrates between two owners: CloudFormation's import requires that the resource belongs to no other stack.
 - **Sweep the output folders for files that no stage owns.** The package cannot tell an old output from a file that a person put there.
 
 ## Consequences
@@ -172,9 +212,18 @@ A modified file can be a person's edit, or the bytes of a run that failed after 
 - **A prune works on one checkout.** When the lock is in git and the outputs are not, a prune on one machine removes the entries. After a pull, the files on another machine are in no entry. Prune there before the pull. A run has the same limit for former outputs: it records only those on its own disk.
 - **A policy change needs one run before the stage is removed.** A stage that goes from `delete` to `retain` and is removed in the same edit is still `delete` in the lock. `planPrune` shows it.
 - **A pruned file that a glob matched makes its reader stale,** with the reason `input`, as any deleted input does.
-- **An edit between the hash of a file and its deletion is lost.** The file system has no "delete if the bytes are these", so the check comes just before the `unlink`.
-- **Each host adds a policy to each stage, and its lock of format 2 is refused.** The refusal runs no stage, so it pays for nothing. The other fields are those of format 2, so a host can convert its committed lock once, by an edit that adds the policy and an empty `formerOutputs` to each entry and sets the version, when each package in it has a `sha256:` value. A host that deletes the lock instead runs its stages again.
-- When this is built, `CONTEXT.md` gains "Undeclared stage", "Former output", "Removal policy" and "Prune", and the README changes with the code.
+- **Three limits of the deletion remain** (point 13).
+  - A write into the file itself is lost when it comes after the look at the held file, from a program that has the file open, or when it puts the modification time back. No file system has a "delete if the bytes are these".
+  - The rename, the look at the folder and the look at the entry are three calls. A program that makes the folder a link before the first, a folder again for the second, and a link again for the third could still make the prune take an outside file, when that is also the file that the prune opened and it has the recorded bytes. That needs intent, and write access inside the root.
+  - A hard link is a name. A prune deletes the name in the root, and a name outside it keeps the data.
+- **A prune that is killed between the rename and the deletion leaves a file `.prune-<uuid>`** that no record names. A person deletes it. The `signal` never stops a prune there.
+- **A prune ends with the error of the file system when it cannot give a name back or finish a deletion,** because the path changed again. The held file keeps the name `.prune-<uuid>`, which the message has, and the lock keeps the record. A file system without hard links gives this error for every file that changed after the prune read it.
+- **Each host adds a policy to each stage, and its lock of format 1 or 2 is refused.** The refusal runs no stage, so it pays for nothing. The other fields are those of format 2, so a host can convert its committed lock once, by an edit that adds the policy and an empty `formerOutputs` to each entry and sets the version, when each package in it has a `sha256:` value. A lock of format 1 records packages by version, so the host first lets 0.8.754, which reads format 1 and writes format 2, convert it; the README has the steps, and says when they save nothing. A host that deletes the lock instead runs its stages again.
+- **An operator can read files ahead of the host.** `filter()` of Node asks for the next event before the host takes the last one, and a prune deletes a file to give its event, so it can delete every remaining file. A host that decides at each file whether to go on uses `for await`, or the `signal`.
+- **A `retain` stage that is renamed to a `delete` stage keeps its old entry** until a person deletes the file and names the old stage.
+- **A file that stays as `outside` keeps its record.** The record goes at the first prune after the link, or the file, is gone.
+- **A link stays when the prune that deleted its target stopped before the link.** The next prune cannot read its bytes, so the link is `modified` and keeps its record. A person deletes it.
+- **A generated module goes only after its reader has run without it.** A declared stage that no longer imports the file still has it in the `modules` of its entry until its next run.
 
 ## Confirmation
 
@@ -186,10 +235,13 @@ Sources, read on 2026-12-24:
 - Snakemake 9.27.2: `list_untracked` ([`src/snakemake/dag.py`](https://github.com/snakemake/snakemake/blob/v9.27.2/src/snakemake/dag.py#L3180-L3200) lines 3180-3200) only prints.
 - CMake: [commit 73a961eaba](https://gitlab.kitware.com/cmake/cmake/-/commit/73a961eaba), "Ninja: Remove cleandead on regeneration" (2020-12-14).
 - [`npm prune`](https://docs.npmjs.com/cli/v11/commands/npm-prune), with package names and `--dry-run`.
+- Symbolic links, Git 2.51.0: `unlink_entry` ([`entry.c`](https://github.com/git/git/blob/v2.51.0/entry.c#L595-L608) lines 595-608) returns when `check_leading_path` finds a component that is not a folder. DVC 3.67.1: `check_stage_path` ([`dvc/stage/utils.py`](https://github.com/iterative/dvc/blob/3.67.1/dvc/stage/utils.py#L25-L44)) raises "is outside of DVC repo", by the text of the path, and [`dvc/utils/__init__.py`](https://github.com/iterative/dvc/blob/3.67.1/dvc/utils/__init__.py#L289-L302) refuses files "inside symlinked directories". Bazel 8.0.0: `deleteTreesBelow` ([`FileSystem.java`](https://github.com/bazelbuild/bazel/blob/8.0.0/src/main/java/com/google/devtools/build/lib/vfs/FileSystem.java#L249-L250) line 250) asks `isDirectory(dir, /*followSymlinks=*/ false)`. The `--one-file-system` and `--preserve-root` of GNU `rm` guard a recursive delete, which a prune never does.
+- Rename, then delete: npm 11.6.2, [`retire-path.js`](https://github.com/npm/cli/blob/v11.6.2/workspaces/arborist/lib/retire-path.js), and `_retireShallowNodes` and its rollback in [`reify.js`](https://github.com/npm/cli/blob/v11.6.2/workspaces/arborist/lib/arborist/reify.js#L492-L531). Git 2.51.0, `match_stat_data` in [`statinfo.c`](https://github.com/git/git/blob/v2.51.0/statinfo.c#L63).
+- A probe on Linux 6.18 with Node 26.15.0, 2026-12-24: each considered form of the deletion lost the outside file when the folder was swapped, except the rename beside the file and `/proc/self/fd`. macOS was not probed; only `rename`, `realpath`, `lstat`, `link`, `symlink` and `unlink` of POSIX are used, and a symbolic link is never given to `link`, which follows it on macOS.
 - Git 2.51.0: [`git rm`](https://git-scm.com/docs/git-rm), "The files being removed have to be identical to the tip of the branch", with `-f` and `--dry-run`.
 - [CDK `RemovalPolicy`](https://docs.aws.amazon.com/cdk/api/v2/docs/aws-cdk-lib.RemovalPolicy.html), [CloudFormation `DeletionPolicy`](https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-attribute-deletionpolicy.html), [CloudFormation `UpdateReplacePolicy`](https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-attribute-updatereplacepolicy.html), [Kubernetes reclaim policies](https://kubernetes.io/docs/concepts/storage/persistent-volumes/#reclaiming), [Terraform, a resource removed from the configuration](https://developer.hashicorp.com/terraform/language/resources/destroy), [Terraform `prevent_destroy`](https://developer.hashicorp.com/terraform/language/block/resource) and its [`removed` block](https://developer.hashicorp.com/terraform/language/block/removed).
 
-The tests to write, through `Pipeline`:
+The tests, through `Pipeline`, in `src/prune.test.ts`:
 
 - a run keeps the entry and the files of an undeclared stage, and the stage is up to date when it is declared again;
 - `planPrune` changes no byte of the lock or the files, and `prune` then does what it listed;
@@ -205,3 +257,15 @@ The tests to write, through `Pipeline`:
 - a changed policy is in the lock after a run that skips every stage;
 - a prune that is aborted between two files is completed by the next one;
 - a prune during a run is a `PipelineBusyError`, a lock of format 2 is a `LockFileError`, and so is a recorded output path with `..`.
+- a recorded file that a symbolic link puts outside the root stays: a folder that became a link after the run, a linked parent folder, a link as the file itself, and a link that leads out and back in;
+- a file that a staying stage uses stays under any name: a renamed folder with a link from the old name, a linked output folder, and a link to or from the file;
+- a prune of a root that is itself reached through a link deletes as it does without the link;
+- a file that two pruned stages record under two names is listed once;
+- a file that a `retain` and a `delete` stage record outlives a prune that names the `retain` stage, or both, and a prune of all after it;
+- a file that an undeclared `retain` stage records, as an output or a former output, is used by it;
+- a file that a staying stage runs as code is used by it;
+- a folder that becomes a link out of the root after its file is decided costs no outside file: one with the same bytes, one with other bytes, and a hard link to the file;
+- a file that is replaced, edited, made a link or a folder, or deleted after it is decided keeps what is there now;
+- a recorded link and the recorded file that it leads to both go, in any order, and a link that leads to nothing stays with its record.
+
+The tests change the path from the `signal`, which the prune asks after the decision and before the rename, so no test is a race. Each rule of the change of 2026-12-24 has a mutant that at least one of these tests kills. Two have none here. A prune that checks the path and then deletes by path, with no rename, fails only when the folder is swapped inside the call of `unlink`: a test with a replaced `unlink` showed it once, outside the suite, because a replaced function of Node is shared by the whole process. And giving a symbolic link its name back with `link` differs only on macOS.

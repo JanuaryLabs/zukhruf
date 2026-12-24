@@ -18,40 +18,6 @@ export type Current = {
   readonly outputs: ReadonlyMap<string, string>;
 };
 
-// A lock's package fingerprint that is a version of lock format 1, not a
-// sha256 of installed bytes.
-function isVersion(fingerprint: string): boolean {
-  return !fingerprint.startsWith('sha256:');
-}
-
-/**
- * The entry with each package of lock format 1 migrated (ADR 0011). A package
- * recorded by its version and installed at that version counts as unchanged,
- * and takes the fingerprint it has now. Any other package keeps its version,
- * which no sha256 equals, so its stage stays stale until it runs.
- */
-export function migrated(entry: LockEntry, code: CodeIdentity): LockEntry {
-  return {
-    ...entry,
-    packages: Object.fromEntries(
-      Object.entries(entry.packages).map(([name, fingerprint]) => {
-        const installed = code.packages.get(name);
-        return [
-          name,
-          isVersion(fingerprint) && installed?.version === fingerprint
-            ? installed.fingerprint
-            : fingerprint,
-        ];
-      }),
-    ),
-  };
-}
-
-/** Whether the entry holds a package of lock format 1. */
-export function holdsVersions(entry: LockEntry): boolean {
-  return Object.values(entry.packages).some(isVersion);
-}
-
 type Fingerprinted = { readonly path: string; readonly fingerprint: string };
 
 type Difference =
@@ -84,7 +50,7 @@ export async function reasonsAgainst(
     reasons.push({ kind: 'module', path: key, change });
   for (const difference of await differences(
     'packages',
-    migrated(entry, current.code).packages,
+    entry.packages,
     packageFingerprints(current.code),
   ))
     reasons.push(packageReason(difference, current.code.packages));
@@ -134,7 +100,7 @@ function packageFingerprints(code: CodeIdentity): Map<string, string> {
 }
 
 // The reason of a package whose fingerprint differs, with the version
-// installed now. A version of lock format 1 that differs is a migration.
+// installed now.
 function packageReason(
   difference: Difference,
   installed: ReadonlyMap<string, PackageIdentity>,
@@ -161,14 +127,6 @@ function packageReason(
       change: 'deleted',
       before: difference.before,
     };
-  if (isVersion(difference.before))
-    return {
-      kind: 'package',
-      name,
-      change: 'migrated',
-      before: difference.before,
-      after: now(),
-    };
   return {
     kind: 'package',
     name,
@@ -181,11 +139,12 @@ function packageReason(
 
 /**
  * The lock entry of a run: the finish state of each set's diff with the saved
- * entry, or with nothing when the stage has none.
+ * entry, or with nothing when the stage has none, with what a prune needs.
  */
 export async function entryOf(
   saved: LockEntry | undefined,
   current: Current,
+  removal: Pick<LockEntry, 'removalPolicy' | 'formerOutputs'>,
 ): Promise<LockEntry> {
   const snapshot = async (
     name: string,
@@ -194,6 +153,7 @@ export async function entryOf(
   ): Promise<Fingerprints> =>
     (await diffOf(name, entries ?? {}, scan)).snapshot;
   return {
+    ...removal,
     definition: current.definition,
     modules: await snapshot('modules', saved?.modules, current.code.modules),
     packages: await snapshot(

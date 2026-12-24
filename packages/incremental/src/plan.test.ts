@@ -22,6 +22,7 @@ import {
   LockFileError,
   Pipeline,
   type Reason,
+  type RemovalPolicy,
   type Stage,
   UnknownTargetError,
 } from './index.ts';
@@ -77,21 +78,22 @@ function sha256(content: string): string {
   return `sha256:${hash('sha256', content)}`;
 }
 
-// The lock entry of a run of the stage over the files above, in lock format
-// 1, which recorded each package by its version.
+// The lock entry of a run of the stage over the files above, less its
+// packages.
 const entry = {
+  removalPolicy: 'delete',
   definition: sha256('{"depth":1,"model":"bm25"}'),
   modules: {
     'code/deep.ts': sha256(files['code/deep.ts']),
     'code/helper.ts': sha256(files['code/helper.ts']),
     'code/stage.ts': sha256(files['code/stage.ts']),
   },
-  packages: { dep: '2.0.0', peer: '3.0.0', pkg: '1.0.0' },
   inputs: {
     'corpus/a.jsonl': sha256(files['corpus/a.jsonl']),
     'data/in.txt': sha256('in'),
   },
   outputs: { 'out/result.txt': sha256('out') },
+  formerOutputs: {},
 };
 
 // The fields of a package.json that the documented recipe leaves out.
@@ -201,12 +203,14 @@ function stage(
     readonly inputs?: readonly Input[];
     readonly outputs?: readonly string[];
     readonly trigger?: Stage['trigger'];
+    readonly removalPolicy?: RemovalPolicy;
     readonly definition?: { readonly [key: string]: number | string };
   } = {},
 ): Stage {
   return {
     name,
     trigger: declared.trigger ?? 'automatic',
+    removalPolicy: declared.removalPolicy ?? 'delete',
     inputs: declared.inputs ?? [
       'data/in.txt',
       { glob: 'corpus/*.jsonl', exclude: ['corpus/draft-*.jsonl'] },
@@ -234,7 +238,7 @@ async function runOnce(root: string): Promise<void> {
   );
 }
 
-test('a run records each package by the sha256 of its installed bytes, in lock format 2', async () => {
+test('a run records each package by the sha256 of its installed bytes, in lock format 3', async () => {
   // Arrange
   await using root = await new TemporaryFiles().directory('incremental-', {
     files,
@@ -248,24 +252,8 @@ test('a run records each package by the sha256 of its installed bytes, in lock f
     JSON.parse(
       await readFile(join(root.path, 'incremental.lock.json'), 'utf8'),
     ),
-    { version: 2, stages: { rank: recorded } },
+    { version: 3, stages: { rank: recorded } },
   );
-});
-
-test('a lock of format 1 whose recorded versions are installed plans the stage up to date', async () => {
-  // Arrange
-  await using root = await new TemporaryFiles().directory('incremental-', {
-    files,
-  });
-  await writeLock(root.path, { version: 1, stages: { rank: entry } });
-
-  // Act
-  const plan = await pipeline(root.path, [stage(root.path, 'rank')]).plan();
-
-  // Assert
-  assert.deepEqual(plan.steps, [
-    { action: 'skip', stage: 'rank', trigger: 'automatic' },
-  ]);
 });
 
 test('a stage whose lock entry matches its files is skipped', async () => {
@@ -315,14 +303,8 @@ void test.each(
   [
     {
       reason: 'never-run: the lock has no entry for the stage',
-      lock: { version: 1, stages: {} },
+      lock: { version: 3, stages: {} },
       expected: [{ kind: 'never-run' }],
-    },
-    {
-      reason:
-        'lock-format: the lock has a format version this one does not know',
-      lock: { version: 3, stages: { rank: recorded } },
-      expected: [{ kind: 'lock-format', found: 3 }],
     },
     {
       reason: 'definition: the definition has another canonical JSON',
@@ -370,7 +352,7 @@ void test.each(
     {
       reason: 'package: a package the lock does not have is new',
       lock: {
-        version: 2,
+        version: 3,
         stages: {
           rank: {
             ...recorded,
@@ -391,7 +373,7 @@ void test.each(
     {
       reason: 'package: a package the closure no longer reaches is deleted',
       lock: {
-        version: 2,
+        version: 3,
         stages: {
           rank: {
             ...recorded,
@@ -406,56 +388,6 @@ void test.each(
           change: 'deleted',
           before: sha256('old'),
         },
-      ],
-    },
-    {
-      reason:
-        'package: a lock of format 1 recorded another version of a package',
-      lock: {
-        version: 1,
-        stages: {
-          rank: { ...entry, packages: { ...entry.packages, dep: '1.9.0' } },
-        },
-      },
-      expected: [
-        {
-          kind: 'package',
-          name: 'dep',
-          change: 'migrated',
-          before: '1.9.0',
-          after: '2.0.0',
-        },
-      ],
-    },
-    {
-      reason: 'package: a lock of format 1 does not have a package',
-      lock: {
-        version: 1,
-        stages: {
-          rank: { ...entry, packages: { ...entry.packages, dep: undefined } },
-        },
-      },
-      expected: [
-        {
-          kind: 'package',
-          name: 'dep',
-          change: 'new',
-          after: installedBytes('node_modules/dep'),
-          version: '2.0.0',
-        },
-      ],
-    },
-    {
-      reason:
-        'package: a lock of format 1 has a package the closure no longer reaches',
-      lock: {
-        version: 1,
-        stages: {
-          rank: { ...entry, packages: { ...entry.packages, old: '0.1.0' } },
-        },
-      },
-      expected: [
-        { kind: 'package', name: 'old', change: 'deleted', before: '0.1.0' },
       ],
     },
     {
@@ -891,13 +823,13 @@ test('a symbolic link inside a package is recorded by its text: a link to anothe
   ]);
 });
 
-test('a reason from a lock of format 2 names the version installed now, and none for a package no longer reached', async () => {
+test('a reason names the version installed now, and none for a package no longer reached', async () => {
   // Arrange
   await using root = await new TemporaryFiles().directory('incremental-', {
     files,
   });
   await writeLock(root.path, {
-    version: 2,
+    version: 3,
     stages: {
       rank: {
         ...recorded,
@@ -931,14 +863,15 @@ test('a stage that reads its own earlier outputs is stale when one is edited or 
   });
   const judge = stage(root.path, 'judge', {
     trigger: 'manual',
+    removalPolicy: 'retain',
     inputs: ['data/in.txt'],
     outputs: ['judgments'],
   });
   await writeLock(root.path, {
-    version: 1,
+    version: 3,
     stages: {
       judge: {
-        ...entry,
+        ...recorded,
         inputs: { 'data/in.txt': sha256('in') },
         outputs: {
           'judgments/q1.json': sha256('{"q1":1}'),
@@ -979,10 +912,10 @@ test('a stage downstream of one that will run is stale with upstream', async () 
     outputs: ['scores'],
   });
   await writeLock(root.path, {
-    version: 1,
+    version: 3,
     stages: {
       score: {
-        ...entry,
+        ...recorded,
         inputs: { 'out/result.txt': sha256('out') },
         outputs: { 'scores/s.txt': sha256('score') },
       },
@@ -1019,6 +952,7 @@ function evaluation(root: string): Stage[] {
     stage(root, 'score', { inputs: ['judgments'], outputs: ['scores'] }),
     stage(root, 'judge', {
       trigger: 'manual',
+      removalPolicy: 'retain',
       inputs: ['runs'],
       outputs: ['judgments'],
     }),
@@ -1108,14 +1042,14 @@ test('a target that names no stage is an UnknownTargetError with the known stage
 
 void test.each(
   [
-    { lock: 'not JSON', text: '{"version": 1,' },
+    { lock: 'not JSON', text: '{"version": 3,' },
     { lock: 'a JSON array', text: '[]' },
-    { lock: 'a lock with no stages', text: '{"version":1}' },
+    { lock: 'a lock with no stages', text: '{"version":3}' },
     {
       lock: 'a stage entry with a number for a module',
       text: JSON.stringify({
-        version: 1,
-        stages: { rank: { ...entry, modules: { 'code/stage.ts': 1 } } },
+        version: 3,
+        stages: { rank: { ...recorded, modules: { 'code/stage.ts': 1 } } },
       }),
     },
   ],
@@ -1148,16 +1082,16 @@ test('a plan reads as one line for each step, and as JSON', async () => {
     },
   });
   await writeLock(root.path, {
-    version: 1,
+    version: 3,
     stages: {
       rank: {
-        ...entry,
+        ...recorded,
         inputs: { 'corpus/a.jsonl': entry.inputs['corpus/a.jsonl'] },
         outputs: { 'runs/rank.txt': sha256('run') },
-        packages: { ...entry.packages, dep: '1.9.0' },
+        packages: { ...recorded.packages, dep: sha256('dep before') },
       },
       judge: {
-        ...entry,
+        ...recorded,
         inputs: { 'runs/rank.txt': sha256('run') },
         outputs: { 'judgments/q1.json': sha256('{"q1":1}') },
       },
@@ -1171,7 +1105,7 @@ test('a plan reads as one line for each step, and as JSON', async () => {
   assert.equal(
     plan.toString(),
     [
-      'rank: run (automatic): package dep 1.9.0 -> 2.0.0',
+      'rank: run (automatic): package dep@2.0.0 modified',
       'judge: hold (manual): stale: upstream "rank"',
       'score: run (automatic): never run',
       'report: run (automatic): never run, upstream "score"',
@@ -1188,9 +1122,10 @@ test('a plan reads as one line for each step, and as JSON', async () => {
           {
             kind: 'package',
             name: 'dep',
-            change: 'migrated',
-            before: '1.9.0',
-            after: '2.0.0',
+            change: 'modified',
+            before: sha256('dep before'),
+            after: installedBytes('node_modules/dep'),
+            version: '2.0.0',
           },
         ],
       },
@@ -1253,6 +1188,7 @@ function runIn(root: string, nodeOptions: readonly string[]): NodeCommand {
       stages: [{
         name: 'rank',
         trigger: 'automatic',
+        removalPolicy: 'delete',
         inputs: [],
         outputs: ['out'],
         definition: null,

@@ -1,7 +1,5 @@
 # Recipe: Delete the outputs of a removed stage
 
-> **Design for review.** This recipe is the API on paper of [ADR 0013](../adr/0013-a-prune-deletes-the-outputs-of-undeclared-stages-only-when-the-host-asks.md) (backlog #10035, 2026-12-24). `removalPolicy`, `planPrune` and `prune` are not built, so the program does not run yet, and the recipe has no output block.
-
 **Use case.** An evaluation ranks documents with several systems, one stage for each, and one stage scores every ranking. You drop a system. Its ranking stage is no longer declared, and the score stage is still declared but no longer lists the system's score file. Both files stay on the disk, and a report that reads `scores/*.txt` still shows the system. The score is free to make again. The ranking came from a paid model, and you want to keep it.
 
 **What you need.** A `Pipeline`, and a removal policy for each stage.
@@ -101,12 +99,32 @@ node evaluate.ts plan-prune bm25
 node evaluate.ts prune bm25
 ```
 
-## What each call returns
+Output:
 
-This is what the design says, not the output of a run.
+```
+$ node evaluate.ts run bm25 dense
+start rank:bm25
+done rank:bm25
+start rank:dense
+done rank:dense
+start score
+done score
+$ node evaluate.ts run bm25
+skip rank:bm25
+start score
+done score
+$ node evaluate.ts plan-prune bm25
+rank:dense: retain "rankings/dense.txt"
+score: delete "scores/dense.txt"
+$ node evaluate.ts prune bm25
+retain rank:dense
+delete scores/dense.txt
+```
+
+## What the output shows
 
 - **`run`** with `bm25` alone skips `rank:bm25` and runs `score`, because the files that `score` reads and writes changed. It deletes nothing. The lock keeps the entry of `rank:dense`, and the new entry of `score` has `scores/dense.txt` in `formerOutputs`.
-- **`planPrune`** gives a `PrunePlan` and writes nothing. Its `steps` are:
+- **`planPrune`** gives a `PrunePlan` and writes nothing. The program prints its `toString()`. Its `steps` are the same as data:
 
   ```ts
   [
@@ -125,7 +143,7 @@ This is what the design says, not the output of a run.
   ];
   ```
 
-- **`prune`** gives an `AsyncIterable<PruneEvent>`: `retain` for `rank:dense`, then `file` for `scores/dense.txt`. `score` is still declared, so its entry stays and there is no `forget` event.
+- **`prune`** gives a stream of events: `retain` for `rank:dense`, then `file` for `scores/dense.txt`. `score` is still declared, so its entry stays and there is no `forget` event.
 
 ## Things to know
 
@@ -134,8 +152,11 @@ This is what the design says, not the output of a run.
 - **You can prune some stages only.** `pipeline.prune({ targets: ['score'] })` leaves each other stage as it is. Use it when a stage is out of the list only for now. A target with nothing to prune is an `UnknownTargetError`, which lists the stages that have something.
 - **A file that you edited stays.** Its bytes differ from the lock, so its step has `{ action: 'leave', path, why: 'modified' }`, and its record stays too. A file that a failed run wrote looks the same. Delete the file by hand, and the next prune drops the record.
 - **A file that another stage uses stays.** When you rename a `delete` stage and it writes the same path, the step of the old name has `{ action: 'leave', path, why: 'used', by }`. The old entry goes at the first prune after the new name has run.
+- **A file that a stage runs as code stays too.** When a stage wrote a module that another stage imports, the step has `why: 'used'`.
+- **A symbolic link does not fool a prune.** It resolves each path first. A file outside the pipeline's folder stays, with `why: 'outside'`, and a file that a stage uses under another name stays, with `why: 'used'`. This holds also when a folder becomes a link while the prune runs.
 - **A retained stage does not pay again when it comes back.** Its files and its entry stay, so `run bm25 dense` skips `rank:dense` and runs `score`.
 - **A retained stage also keeps what it read.** After you remove it, each file that its last run read stays, also one that a glob matched.
-- **You delete a retained output by hand.** Delete `rankings/dense.txt`, then call `pipeline.prune({ targets: ['rank:dense'] })`, which drops the entry. A prune with no targets never does.
+- **You delete a retained output by hand.** Delete `rankings/dense.txt`, then call `pipeline.prune({ targets: ['rank:dense'] })`, which drops the entry. A prune with no targets never does. While the file is there, its entry stays, also when a `delete` stage wrote the same file.
 - **Give each lock its own output folder and its own list of stages.** A prune does not see the stages of another lock, and takes the stages of another list on the same lock as undeclared.
+- **A lock from before the removal policy is refused.** A lock of format 1 or 2 is a `LockFileError`, whose message says `is of format 2, and this version of the package reads only format 3`. No stage runs and nothing is deleted. Convert the lock once, as ["Commit the lock file"](../../README.md#commit-the-lock-file) says for each format, or delete it, and every stage runs again.
 - **A prune sees only what the lock records.** It never lists a file that a stage writes and does not declare as an output.

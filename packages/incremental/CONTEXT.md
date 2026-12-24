@@ -37,11 +37,11 @@ _Avoid_: Workspace, cwd
 ### The record
 
 **Lock**:
-The JSON file that records, for each stage, what its last successful run used and made: the hash of its definition, its modules, its packages, its inputs and its outputs. Its path is an input of the pipeline. The host commits it to git. DVC's `dvc.lock`; go-task keeps `.task/`, doit `.doit.db`.
+The JSON file that records, for each stage, what its last successful run used and made: the hash of its definition, its modules, its packages, its inputs and its outputs, with its removal policy and its former outputs. Its path is an input of the pipeline. The host commits it to git. DVC's `dvc.lock`; go-task keeps `.task/`, doit `.doit.db`.
 _Avoid_: Cache (it restores nothing), state, manifest, database
 
 **File lock**:
-The lock of `@zukhruf/fs` on `<lock>.lock`, which one run holds at a time. It is not the lock.
+The lock of `@zukhruf/fs` on `<lock>.lock`, which one run or prune holds at a time. It is not the lock.
 _Avoid_: Mutex, lock (the record)
 
 **Fingerprint**:
@@ -66,10 +66,36 @@ _Avoid_: Cause (the cause of an error), diff
 Code whose closure the package cannot know: an `import()` of an expression, an unresolved specifier, a URL that is not a file, a module that Node runs as CommonJS, a call that requires. A stage with untracked code is stale at every call. Gradle's `doNotTrackState`, wireit's "not fully tracked".
 _Avoid_: Dynamic code, unknown
 
+### Removal
+
+**Removal policy**:
+What happens to a stage's outputs when they are no longer declared: `delete` when they are free to make again, `retain` when they are not. The AWS CDK's term (`RemovalPolicy`); the values are those of CloudFormation's `DeletionPolicy`. A prune applies it; a run never does.
+_Avoid_: Deletion policy, persist (DVC's flag for a run), keep
+
+**Undeclared stage**:
+A stage that has an entry in the lock and is not in the pipeline's list. A run keeps its entry, so it is up to date when it is declared again and nothing it uses changed.
+_Avoid_: Orphan, dead stage, removed stage (a stage that is out of the list only for now is undeclared too)
+
+**Former output**:
+A file that a stage wrote in an earlier run and that its last run no longer lists as an output. The term is this package's own: no leader names it.
+_Avoid_: Stale output (a stage is stale, a file is not), old output, leftover
+
+**Prune**:
+To delete what the lock records and no stage declares, under each stage's removal policy, when the host asks. `npm prune` and `tar_prune` of targets use the word; Ninja says `cleandead`.
+_Avoid_: Clean (it would delete declared outputs too), garbage collection, purge
+
+**Prunable stage**:
+An undeclared stage, or a declared one whose entry records a file that it no longer declares. A target of a prune names one.
+_Avoid_: Prune candidate
+
+**Forget**:
+To drop a stage's entry from the lock. A prune forgets an undeclared stage when each of its files is deleted, absent, or an output in another entry. For a `retain` stage, that other entry must be of a `retain` stage too, and a target must name the stage.
+_Avoid_: Remove (the host removes a stage from its list), untrack
+
 ### Selection and running
 
 **Target**:
-A stage that a call names by its name. Make's and MSBuild's word for the thing to make.
+A stage that a call names by its name: a declared stage for a plan or a run, a prunable one for a prune. Make's and MSBuild's word for the thing to make.
 _Avoid_: Goal, entry
 
 **Selection**:

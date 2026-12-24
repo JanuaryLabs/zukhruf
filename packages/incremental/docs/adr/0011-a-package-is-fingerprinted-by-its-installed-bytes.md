@@ -1,5 +1,7 @@
 # A package is fingerprinted by its installed bytes
 
+Superseded in part on 2026-12-24 (#10035) for the lock's format: its number, its fields, and what happens to a lock of another format. The lock is format 3: each entry also has `removalPolicy` and `formerOutputs`, and its other fields are those of format 2. A lock of any other format, 1 and 2 included, is refused with a `LockFileError`. So the migration of format 1 and the reasons `migrated` and `lock-format` are gone. How a package is fingerprinted and compared stays as decided here ([ADR 0013](./0013-a-prune-deletes-the-outputs-of-undeclared-stages-only-when-the-host-asks.md)).
+
 Status: Accepted 2026-12-15 (capricious backlog #8280, step A): the approved plan of #8280.
 
 Decision-makers: the capricious session of #8280, from the measurement below.
