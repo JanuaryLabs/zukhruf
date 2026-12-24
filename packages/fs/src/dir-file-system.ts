@@ -26,7 +26,7 @@ export class DirFileSystem implements FileSystem {
     try {
       return await open(join(this.root, name), 'r');
     } catch (error) {
-      throw this.#missing(name, error);
+      throw this.#missing('file', name, error);
     }
   }
 
@@ -37,7 +37,7 @@ export class DirFileSystem implements FileSystem {
     try {
       entries = await readdir(join(this.root, name), { withFileTypes: true });
     } catch (error) {
-      throw this.#missing(name, error);
+      throw this.#missing('folder', name, error);
     }
     return entries
       .map((entry) => ({ name: entry.name, isDirectory: entry.isDirectory() }))
@@ -49,7 +49,10 @@ export class DirFileSystem implements FileSystem {
     try {
       return await hashDirectory(this.root);
     } catch (error) {
-      throw this.#missing(this.#nameOf(error), error);
+      // A folder can go while the hash lists it; Node lists with `scandir`.
+      const kind =
+        Reflect.get(Object(error), 'syscall') === 'scandir' ? 'folder' : 'file';
+      throw this.#missing(kind, this.#nameOf(error), error);
     }
   }
 
@@ -60,9 +63,9 @@ export class DirFileSystem implements FileSystem {
     return relative(this.root, path).split(sep).join('/') || '.';
   }
 
-  #missing(name: string, error: unknown): unknown {
+  #missing(kind: 'file' | 'folder', name: string, error: unknown): unknown {
     return isErrno(error, 'ENOENT') || isErrno(error, 'ENOTDIR')
-      ? new FileNotFoundError(name, this.root, { cause: error })
+      ? new FileNotFoundError(kind, name, this.root, { cause: error })
       : error;
   }
 }

@@ -32,3 +32,11 @@ Each target is in one place, so only the replacement is copied, and the knowledg
 - Source: the sort of the names in `hashDirectory` of `src/directory-hash.ts` (`Buffer.compare(Buffer.from(a), Buffer.from(b))`).
 - Copy: `src/file-system.ts` `byName` (the same compare on `DirEntry.name`), from #8975.
 - Rule until a third place: a change of the order changes both, and the commit names both files. A third place moves the compare into one internal function in `src/file-system.ts` that all three use.
+
+## Copied: the second-copy check of a test (#10165)
+
+- Source: `assertCopy` in `packages/errors/src/error-scope.test.ts`.
+- Copy: `assertCopy` in `src/errors.test.ts`.
+- Same: it narrows the module of a `?copy` import to the type of the original, and refuses one whose exports have other names.
+- Differs: nothing.
+- A fix goes into each; the extraction is zukhruf #10254. The other copies are in `packages/incremental/src/errors.test.ts` and `packages/process/src/exit-error.test.ts`, and `packages/pool/src/errors.test.ts` has the same check in its own form.

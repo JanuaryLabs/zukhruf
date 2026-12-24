@@ -4,6 +4,8 @@ Status: Accepted 2026-11-22 by the owner, who picked both checks and said: "we n
 
 Amended on 2026-12-24 (#9902) for decision 5: the workflow `ci.yml` of this repository is now `check-and-test.yml`.
 
+Amended on 2026-12-24 (#10280): the checks no longer take the newest version, but the newest release that npm has whole, and each step installs what npm had at that time.
+
 Amended on 2026-12-24 (#10000): a third job runs `nx:e2e:image` (`src/e2e/image.ts`), because no test built the Dockerfile that node-app and pair write. It runs the generators of the commit, not of npm, and gives the workspaces the newest published versions of the `@zukhruf/*` packages. It builds the image of a node-app that imports a workspace library, and of a node-app with a web app, a database and sign-in, and asks the running containers over HTTP, their logs, their health and their exit codes. Decisions 4 and 5 hold for it too.
 
 The tests of the generators write to a virtual `Tree` and assert its text. No test ran a generated workspace as its CI runs it. In 4 days, meddit found 20 of 37 incidents of the generators while each generator test passed. #5219 is one: the test of the db package ran before `generate` on a fresh checkout.

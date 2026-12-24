@@ -868,7 +868,7 @@ test('a prune during a run is a PipelineBusyError', async () => {
   assert.ok(outcomes[0].reason instanceof PipelineBusyError);
   assert.equal(
     outcomes[0].reason.message,
-    `Another run or prune holds the file lock ${lockName}.lock`,
+    `Another run or prune holds the file lock ${lockName}.lock: wait until it ends, then run again`,
   );
 });
 

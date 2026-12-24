@@ -1,8 +1,9 @@
 // The nightly upgrade check of @zukhruf/nx (packages/nx ADR 0020): a
-// workspace made with an older published version and moved to `latest` with
-// `nx migrate` must have the Nx configuration of a workspace made with
-// `latest`. A difference is a change of generated output that shipped without
-// its migration (packages/nx ADR 0017). The `e2e:upgrade` target runs it.
+// workspace made with an older published version and moved to the newest
+// release that npm has whole with `nx migrate` must have the Nx configuration
+// of a workspace made with that release. A difference is a change of generated
+// output that shipped without its migration (packages/nx ADR 0017). The
+// `e2e:upgrade` target runs it.
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
@@ -12,9 +13,12 @@ import { ExitError } from '@zukhruf/process';
 import {
   StepFailed,
   generateWorkspace,
+  isRecord,
   latestVersion,
+  publishedReleases,
   read,
   step,
+  stringAt,
 } from './generated-workspace.ts';
 
 // The oldest release the check starts from. 8d8bd7ff added auth, the last
@@ -36,10 +40,6 @@ const nxJsonKeys = ['targetDefaults', 'namedInputs', 'plugins'];
 // migration rewrites one (ADR 0017 decision 4).
 const commandKeys = new Set(['command', 'commands']);
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 /** The record at `key` of `value`, or an error that names the path. */
 function recordAt(
   value: Record<string, unknown>,
@@ -51,36 +51,12 @@ function recordAt(
   return child;
 }
 
-function stringAt(value: unknown, what: string): string {
-  if (typeof value !== 'string') throw new Error(`${what} is not a string.`);
-  return value;
-}
-
 /**
  * The newest release published more than a day ago, and not older than
- * `oldestBase`. npm 12 prints `npm view --json` as an array with one entry for
- * the one package asked.
+ * `oldestBase`.
  */
 async function baseVersion(cwd: string): Promise<string> {
-  const printed: unknown = JSON.parse(
-    await read('npm', ['view', '@zukhruf/nx', 'time', '--json'], cwd),
-  );
-  if (
-    !Array.isArray(printed) ||
-    printed.length !== 1 ||
-    !isRecord(printed[0])
-  ) {
-    throw new Error('npm view @zukhruf/nx time --json printed another shape.');
-  }
-  // `created` and `modified` are not versions, and a version with a `-` is a
-  // prerelease that `latest` never names.
-  const releases = Object.entries(printed[0])
-    .filter(([key]) => /^\d+\.\d+\.\d+$/.test(key))
-    .map(([version, time]) => ({
-      version,
-      published: Date.parse(stringAt(time, version)),
-    }))
-    .toSorted((a, b) => b.published - a.published);
+  const releases = await publishedReleases(cwd);
   const oldest = releases.find(({ version }) => version === oldestBase);
   if (oldest === undefined) {
     throw new Error(`npm has no @zukhruf/nx@${oldestBase}.`);

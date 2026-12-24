@@ -64,6 +64,8 @@ export type JsonValue = null | boolean | number | string | readonly JsonValue[] 
 export class LockFileError extends Error {
     constructor(path: string, problem: string, options?: ErrorOptions);
     // (undocumented)
+    readonly name = "LockFileError";
+    // (undocumented)
     readonly path: string;
 }
 
@@ -105,6 +107,8 @@ export class PipelineBusyError extends Error {
     constructor(lock: string);
     // (undocumented)
     readonly lock: string;
+    // (undocumented)
+    readonly name = "PipelineBusyError";
 }
 
 // @public

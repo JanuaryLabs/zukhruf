@@ -37,6 +37,7 @@
     "!**/*.test.*"
   ],
   "dependencies": {
+    "@zukhruf/errors": "^0.8.70",
     "@zukhruf/fs": "^0.8.70",
     "@zukhruf/snapshot-differential": "^0.8.70",
     "canonicalize": "^5.1.0",

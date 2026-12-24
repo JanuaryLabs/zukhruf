@@ -4,11 +4,11 @@ name: Nightly
 # them as a repo of the standard runs them (packages/nx/docs/adr/0020). smoke
 # commits a generated workspace through its hooks and runs lint, typecheck,
 # build and test on a fresh checkout of it. upgrade moves a workspace of an
-# older release to latest with nx migrate and compares its Nx configuration
-# with a fresh one. image builds and runs the Docker images of the apps that
-# the generators of this commit write. Each reports and gates nothing: a
-# release never waits for CI (docs/adr/0007). They read npm, so no push runs
-# them.
+# older release to the newest release that npm has whole with nx migrate and
+# compares its Nx configuration with a fresh one. image builds and runs the
+# Docker images of the apps that the generators of this commit write. Each
+# reports and gates nothing: a release never waits for CI (docs/adr/0007).
+# They read npm, so no push runs them.
 on:
   schedule:
     - cron: '17 3 * * *'

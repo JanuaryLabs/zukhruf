@@ -70,9 +70,11 @@ export class FileLock implements Disposable {
 
 // @public
 export class FileNotFoundError extends Error {
-    constructor(path: string, root: string, options: {
+    constructor(kind: 'file' | 'folder', path: string, root: string, options: {
         cause: unknown;
     });
+    // (undocumented)
+    readonly name = "FileNotFoundError";
     readonly path: string;
     readonly root: string;
 }
@@ -126,6 +128,8 @@ export class NetworkDirectoryError extends Error {
     // (undocumented)
     readonly directory: string;
     readonly fileSystem: string;
+    // (undocumented)
+    readonly name = "NetworkDirectoryError";
 }
 
 // @public

@@ -12,6 +12,7 @@
     "packages/sqlite/*",
     "packages/information-filtering/*",
     "packages/macos/*",
+    "packages/linux/*",
     "apps/*"
   ],
   "scripts": {

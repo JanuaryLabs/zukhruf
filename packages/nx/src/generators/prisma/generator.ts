@@ -16,6 +16,7 @@ import { addMissingKeys } from '../add-keys.ts';
 import { addLines } from '../add-lines.ts';
 import { appDirectory } from '../app-directory.ts';
 import { addEnvEntry } from '../env-file.ts';
+import { scriptsTsconfig } from '../init/files.ts';
 import initGenerator from '../init/generator.ts';
 import { pluginName, unique, updateTargetDefault } from '../init/nx-json.ts';
 import { insertAt } from '../insert-at.ts';
@@ -38,6 +39,7 @@ import {
   type LocalDatabase,
   composeDevYml,
   databaseTestTs,
+  dbScripts,
   envExample,
   eslintConfig,
   harnessConnectionTs,
@@ -48,7 +50,6 @@ import {
   migrationLockToml,
   prismaConfigTs,
   schemaPrisma,
-  scriptsTsconfig,
   startupClientTs,
   testingTs,
 } from './files.ts';
@@ -266,7 +267,7 @@ function writePackage(tree: Tree, identity: PackageIdentity): void {
   writeJson(
     tree,
     `${projectRoot}/tsconfig.scripts.json`,
-    scriptsTsconfig(rootOffset),
+    scriptsTsconfig(rootOffset, dbScripts),
   );
   tree.write(`${projectRoot}/eslint.config.mjs`, eslintConfig(rootOffset));
   tree.write(`${projectRoot}/prisma.config.ts`, prismaConfigTs);

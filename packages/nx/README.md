@@ -1490,15 +1490,16 @@ The tests use a virtual `Tree` from `createTreeWithEmptyWorkspace` of `@nx/devki
 A commit to main is a release (root [ADR 0007](../../docs/adr/0007-release-does-not-wait-for-ci.md)), so a test of the generators runs on a published version. `e2e:smoke` and `e2e:upgrade` do it. `e2e:image` runs the generators of the checkout, so run it by hand before a change of the generators ships. `.github/workflows/nightly.yml` runs the three each day and on `workflow_dispatch`, and no release waits for them ([ADR 0020](./docs/adr/0020-two-nightly-checks-run-the-generated-workspace-and-compare-an-upgraded-one-with-a-fresh-one.md)):
 
 ```sh
-npx nx run nx:e2e:smoke                         # latest
+npx nx run nx:e2e:smoke                         # the newest release that npm has whole
 npx nx run nx:e2e:smoke --args="--version=0.8.57"
 npx nx run nx:e2e:upgrade
 npx nx run nx:e2e:image
 ```
 
 - `e2e:smoke` makes a workspace with the preset, `node-app`, `react-app`, `pair`, `prisma`, `auth` and `ui-package`, commits it through its hooks, removes what Git ignores except `node_modules`, and runs `nx run-many -t lint typecheck build test --skip-nx-cache`. The tests of the db package need Docker. Give the version in `--args`: Nx reads a `--version` of its own command line.
-- `e2e:upgrade` makes the same workspace with the newest release older than a day, moves it to `latest` with `nx migrate` and its migrations, and compares it with a workspace made with `latest`: `targetDefaults`, `namedInputs` and `plugins` of `nx.json`, the `nx` key and `project.json` of each project, and the edges of the task graph. It prints each difference with its two values.
-- `e2e:image` needs Docker. It writes two workspaces for each `--bundler`, gives them the newest published `@zukhruf/*` versions, builds the Dockerfile of the backend and tests the containers; the image of `--bundler=none` runs on Node and on Bun. The first is a `node-app` that imports a `library`, whose npm package the lockfile also holds at another version (#10017): the start without `BUILD_SHA`, the health check, the port, the answer that only the version of the library gives, the process, the stop, and the source line of an error in the log. The second adds `react-app`, `pair`, `prisma` and `auth`: the page of the web app, the start on a Postgres, and a route of better-auth.
+- `e2e:upgrade` makes the same workspace with the newest release older than a day, moves it to the newest release that npm has whole with `nx migrate` and its migrations, and compares it with a workspace made with that release: `targetDefaults`, `namedInputs` and `plugins` of `nx.json`, the `nx` key and `project.json` of each project, and the edges of the task graph. It prints each difference with its two values.
+- `e2e:image` needs Docker. It writes two workspaces for each `--bundler`, gives them the `@zukhruf/*` versions of the newest release that npm has whole, builds the Dockerfile of the backend and tests the containers; the image of `--bundler=none` runs on Node and on Bun. The first is a `node-app` that imports a `library`, whose npm package the lockfile also holds at another version (#10017): the start without `BUILD_SHA`, the health check, the port, the answer that only the version of the library gives, the process, the stop, and the source line of an error in the log. The second adds `react-app`, `pair`, `prisma` and `auth`: the page of the web app, the start on a Postgres, and a route of better-auth.
+- Each check takes the newest release that npm has whole, and npm then installs what it had at that time (its option `before`). A release puts its packages on npm one after the other, for some minutes, and a `^` range would take the ones that are there already (#10280).
 
 ### Who uses the generators
 

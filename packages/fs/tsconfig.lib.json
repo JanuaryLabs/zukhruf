@@ -16,6 +16,9 @@
     },
     {
       "path": "../parameterized-test/tsconfig.lib.json"
+    },
+    {
+      "path": "../errors/tsconfig.lib.json"
     }
   ]
 }

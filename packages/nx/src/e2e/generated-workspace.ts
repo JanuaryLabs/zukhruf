@@ -82,9 +82,64 @@ export async function read(
   return run.stdout;
 }
 
-/** The version that the `latest` tag of @zukhruf/nx names on npm. */
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+export function stringAt(value: unknown, what: string): string {
+  if (typeof value !== 'string') throw new Error(`${what} is not a string.`);
+  return value;
+}
+
+/** A version of @zukhruf/nx, and when npm got it. */
+interface Release {
+  version: string;
+  published: number;
+}
+
+/**
+ * The releases of @zukhruf/nx on npm, the newest first. npm 12 prints
+ * `npm view --json` as an array with one entry for the one package asked.
+ */
+export async function publishedReleases(cwd: string): Promise<Release[]> {
+  const printed: unknown = JSON.parse(
+    await read('npm', ['view', '@zukhruf/nx', 'time', '--json'], cwd),
+  );
+  if (
+    !Array.isArray(printed) ||
+    printed.length !== 1 ||
+    !isRecord(printed[0])
+  ) {
+    throw new Error('npm view @zukhruf/nx time --json printed another shape.');
+  }
+  // `created` and `modified` are not versions, and a version with a `-` is a
+  // prerelease that `latest` never names.
+  return Object.entries(printed[0])
+    .filter(([key]) => /^\d+\.\d+\.\d+$/.test(key))
+    .map(([version, time]) => ({
+      version,
+      published: Date.parse(stringAt(time, version)),
+    }))
+    .toSorted((a, b) => b.published - a.published);
+}
+
+/** Longer than a release publishes, and shorter than the time between two. */
+const publishTime = 10 * 60 * 1000;
+
+/**
+ * The newest release of @zukhruf/nx that npm has whole. From here on each step
+ * installs what npm had at that time: a `^` range of a @zukhruf package would
+ * else take the packages of a release that is still being published.
+ */
 export async function latestVersion(cwd: string): Promise<string> {
-  return (await read('npm', ['view', '@zukhruf/nx', 'version'], cwd)).trim();
+  const releases = await publishedReleases(cwd);
+  const now = Date.now();
+  const newest = releases[0]?.published ?? now;
+  const before = newest > now - publishTime ? newest - publishTime : now;
+  const whole = releases.find(({ published }) => published < before);
+  if (whole === undefined) throw new Error('npm has no @zukhruf/nx.');
+  environment['npm_config_before'] = new Date(before).toISOString();
+  return whole.version;
 }
 
 /**

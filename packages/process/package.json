@@ -44,6 +44,7 @@
   },
   "dependencies": {
     "@zukhruf/async": "^0.8.70",
+    "@zukhruf/errors": "^0.8.70",
     "execa": "10.2.1"
   },
   "devDependencies": {

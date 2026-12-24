@@ -62,6 +62,8 @@ if (run.exitCode !== 0) throw new ExitError('git status', run);
 
 `new ExitError(name, run)` names the process and the end and has the stderr tail, never the arguments, because they can hold prompts or secrets. It holds `end` and `stderr`, so a caller that catches it can read the exit code. `git diff --no-index` exits with 1 when the files differ, so its caller accepts 0 and 1 and throws only for the rest.
 
+An `ExitError` is operational: `report` of [@zukhruf/errors](../errors/README.md) gives a host its message with no stack. **A host that prints it prints the output of the command**: the message holds the stderr tail, up to 16 KiB, as the command wrote it. (`report` cuts the middle out of a message of more than 10,000 characters.) For a command whose stderr can hold a secret, give only the end: `new ExitError(name, { exitCode: 1 })` has no stderr in its message.
+
 ## Start a process and wait until it is ready
 
 `command.start({ ready, signal, stdin, stdout, stderr })` starts the process and resolves when it is ready: at the first line of stdout that `ready.line` names ([ADR 0006](./docs/adr/0006-a-started-process-is-ready-at-a-line-or-a-message-that-the-caller-names-and-an-end-before-it-rejects.md)). Without `ready`, it resolves after the start.
@@ -164,7 +166,7 @@ Only a `NodeProcess` has messages, because only a Node.js child can use the chan
 | ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `StartError`                          | The process could not start: its file does not exist or is not executable, or the system refused the spawn, for example because the arguments pass its limit. Its `cause` is the error of the start, with its `code` (`ENOENT`, `EACCES`, `E2BIG`). `run()` and `start()` reject with it, so a process that never started never reads as exit code 0.                                                                                                                        |
 | `ProcessEndedError`                   | A started process ended before what its caller waited for: the ready line or message of a start (`before it was ready`), the message that `next()` waits for (`before it sent 'held'`), or the next line of a coprocess (`before it sent a line`), which `exited()` of the coprocess resolves with. It has `end` and `stderr` (the stderr tail). Its message names the process, the end and the wait, never the command line, because arguments can hold prompts or secrets. |
-| `ExitError`                           | A run ended with an end that its caller does not accept. The caller makes it: `throw new ExitError(name, run)`. It has `end` and `stderr` (the stderr tail), and its message names the process and the end, never the arguments.                                                                                                                                                                                                                                             |
+| `ExitError`                           | A run ended with an end that its caller does not accept. The caller makes it: `throw new ExitError(name, run)`. It has `end` and `stderr` (the stderr tail), and its message names the process and the end and holds the stderr tail, never the arguments. Operational: a host that prints the message prints the output of the command (see "Throw at an end that you do not accept").                                                                                      |
 | the reason of `signal`                | The signal aborted. The process is stopped first.                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `<name> gave a line that is not JSON` | A coprocess wrote a line that `JSON.parse` refuses. Only the `receive` of that line fails, and its `cause` is the error of `JSON.parse`.                                                                                                                                                                                                                                                                                                                                     |
 
@@ -435,8 +437,9 @@ export class ProcessEndedError extends Error {
   readonly stderr: string;
 }
 
-/** A run ended with an end that its caller does not accept; the caller throws it. */
+/** A run ended with an end that its caller does not accept; the caller throws it. Operational: its message holds the stderr tail. */
 export class ExitError extends Error {
+  readonly name: 'ExitError';
   /** A run gives its stderr; a start whose stderr was not piped gives only its end. */
   constructor(process: string, ended: End & { readonly stderr?: string });
   readonly end: End;

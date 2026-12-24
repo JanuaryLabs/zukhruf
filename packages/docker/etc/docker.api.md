@@ -568,6 +568,7 @@ declare namespace EngineApi {
         ContainerSummary,
         ContainerWaitResponse,
         ImageInspect,
+        ImageRootFS,
         AuthConfig,
         ExecConfig,
         ExecInspectResponse,
@@ -774,6 +775,8 @@ interface ImageInspect {
     // (undocumented)
     RepoTags?: string[];
     // (undocumented)
+    RootFS?: ImageRootFS;
+    // (undocumented)
     Size?: number;
     // (undocumented)
     Variant?: string;
@@ -799,6 +802,13 @@ interface ImagePruneResponse {
     ImagesDeleted: ImageDeleteResponseItem[];
     // (undocumented)
     SpaceReclaimed: number;
+}
+
+// @public (undocumented)
+interface ImageRootFS {
+    Layers?: string[];
+    // (undocumented)
+    Type?: string;
 }
 
 // @public

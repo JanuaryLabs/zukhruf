@@ -26,6 +26,14 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 
 **The spawns of one act (tests).** `src/testing/spawns.ts` (`Spawns`) and the test 'a program whose wait for ready fails is killed before the start rejects' of `packages/sqlite/notify/src/contract.test.ts` of `@zukhruf/sqlite-notify` (eb34a7d9). Same: a subscriber on the `child_process` channel acts only on a spawn that Node publishes in the async context of the act, run inside an `AsyncLocalStorage`. Differs: the notify copy makes an `AsyncLocalStorage<true>` of its own for the one test, so its store needs no other identity, and it ends each child with `child.kill('SIGKILL')` and waits for its exit instead of killing a process group. Why it stays: test helpers stay copied across packages, and no package exports a shared test module. A fix in one copy goes into the other, and the commit names both files.
 
+**The second-copy check of a test (#10165).**
+
+- Source: `assertCopy` in `packages/errors/src/error-scope.test.ts`.
+- Copy: `assertCopy` in `src/exit-error.test.ts`.
+- Same: it narrows the module of a `?copy` import to the type of the original, and refuses one whose exports have other names.
+- Differs: nothing.
+- A fix goes into each; the extraction is zukhruf #10254. The other copies are in `packages/fs/src/errors.test.ts` and `packages/incremental/src/errors.test.ts`, and `packages/pool/src/errors.test.ts` has the same check in its own form.
+
 ## Found when copy-check began to read shipped code (2026-12-16)
 
 | Copy                                                                                                                                                                                                                    | Source                          | What changed                                               |

@@ -8,7 +8,8 @@ interface Labelled {
   readonly labels?: Labels;
 }
 
-type ResolvedBuild = Exclude<NonNullable<Service['build']>, string> & Labelled;
+export type ResolvedBuild = Exclude<NonNullable<Service['build']>, string> &
+  Labelled;
 
 interface ResolvedPort {
   readonly target: number;
@@ -79,14 +80,21 @@ export function buildModel(
     ...model,
     services: mapEntries(model.services, (service, name) => {
       if (service.build === undefined) return service;
-      const { tags: _tags, ...build }: ResolvedBuild = service.build;
       return {
         ...service,
         image: builtImage(tag, name),
-        build: { ...build, labels: withLabels(service.build, labels) },
+        build: buildWith(service.build, labels),
       };
     }),
   };
+}
+
+/** The build of a service with `labels`, and with no tag of the files. */
+export function buildWith(
+  { tags: _tags, ...build }: ResolvedBuild,
+  labels: Labels,
+): ResolvedBuild {
+  return { ...build, labels: withLabels(build, labels) };
 }
 
 /** The model to run (ADR 0003), whose network has no subnet yet. */
@@ -153,7 +161,7 @@ export function withSubnet(stack: Compose, subnet: string): Compose {
   };
 }
 
-function builtImage(tag: string, service: string): string {
+export function builtImage(tag: string, service: string): string {
   return `${tag}-${service}`;
 }
 
@@ -164,7 +172,7 @@ function withLabels(
   return { ...labels, ...owner };
 }
 
-function mapEntries<From, To>(
+export function mapEntries<From, To>(
   record: Readonly<Record<string, From>>,
   map: (value: From, key: string) => To,
 ): Record<string, To> {

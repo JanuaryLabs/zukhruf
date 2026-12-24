@@ -1042,19 +1042,29 @@ test('a target that names no stage is an UnknownTargetError with the known stage
 
 void test.each(
   [
-    { lock: 'not JSON', text: '{"version": 3,' },
-    { lock: 'a JSON array', text: '[]' },
-    { lock: 'a lock with no stages', text: '{"version":3}' },
+    { lock: 'not JSON', text: '{"version": 3,', problem: 'is not JSON' },
+    { lock: 'a JSON array', text: '[]', problem: 'has no numeric "version"' },
+    {
+      lock: 'a lock with no stages',
+      text: '{"version":3}',
+      problem: 'has no "stages" object',
+    },
+    {
+      lock: 'a stage entry that is a number',
+      text: '{"version":3,"stages":{"rank":1}}',
+      problem: 'has a stage "rank" that is not an object',
+    },
     {
       lock: 'a stage entry with a number for a module',
       text: JSON.stringify({
         version: 3,
         stages: { rank: { ...recorded, modules: { 'code/stage.ts': 1 } } },
       }),
+      problem: 'has a stage "rank" whose "modules" is not an object of strings',
     },
   ],
-  ({ lock, text }) =>
-    test(`a plan over ${lock} is a LockFileError`, async () => {
+  ({ lock, text, problem }) =>
+    test(`a plan over ${lock} is a LockFileError that says the problem and the remedy`, async () => {
       // Arrange
       await using root = await new TemporaryFiles().directory('incremental-', {
         files: { ...files, 'incremental.lock.json': text },
@@ -1067,6 +1077,10 @@ void test.each(
       await assert.rejects(planned, (error) => {
         assert.ok(error instanceof LockFileError);
         assert.equal(error.path, 'incremental.lock.json');
+        assert.equal(
+          error.message,
+          `The lock file incremental.lock.json ${problem}: restore it from version control, or delete it, and every stage runs again`,
+        );
         return true;
       });
     }),

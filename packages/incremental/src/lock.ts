@@ -9,6 +9,9 @@ import type { RelativePath, RemovalPolicy } from './stage.ts';
 
 const lockVersion = 3;
 
+const remedy =
+  'restore it from version control, or delete it, and every stage runs again';
+
 /** A plain path or package name with its fingerprint. */
 export type Fingerprints = Readonly<Record<string, string>>;
 
@@ -48,22 +51,25 @@ export async function readLock(
   try {
     parsed = JSON.parse(text);
   } catch (error) {
-    throw new LockFileError(shown, 'is not JSON', { cause: error });
+    throw new LockFileError(shown, `is not JSON: ${remedy}`, { cause: error });
   }
   if (!isRecord(parsed) || typeof parsed.version !== 'number')
-    throw new LockFileError(shown, 'has no numeric "version"');
+    throw new LockFileError(shown, `has no numeric "version": ${remedy}`);
   if (parsed.version !== lockVersion)
     throw new LockFileError(
       shown,
       `is of format ${parsed.version}, and this version of the package reads only format ${lockVersion}: convert it once as "Commit the lock file" of the README of @zukhruf/incremental says, or delete it, and every stage runs again`,
     );
   if (!isRecord(parsed.stages))
-    throw new LockFileError(shown, 'has no "stages" object');
+    throw new LockFileError(shown, `has no "stages" object: ${remedy}`);
   const stages = new Map<string, LockEntry>();
   for (const [name, value] of Object.entries(parsed.stages)) {
     const entry = lockEntry(value);
     if (typeof entry === 'string')
-      throw new LockFileError(shown, `has a stage "${name}" ${entry}`);
+      throw new LockFileError(
+        shown,
+        `has a stage "${name}" ${entry}: ${remedy}`,
+      );
     stages.set(name, entry);
   }
   return stages;

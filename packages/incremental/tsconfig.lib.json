@@ -19,6 +19,9 @@
     },
     {
       "path": "../snapshot-differential/tsconfig.lib.json"
+    },
+    {
+      "path": "../errors/tsconfig.lib.json"
     }
   ]
 }

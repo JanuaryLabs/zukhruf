@@ -7,11 +7,6 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 **`src/test/plugin.ts` (`root !== '.'`) → `src/format/plugin.ts` (`dirname(file) !== '.'`).**
 The workspace root is an Nx project when its `package.json` has an `nx` key or it has a `project.json`, or when the lint area makes it one, but the test and format areas give it no targets (ADR 0003). The lint area gives it a `lint` (ADR 0035): it also filters the root (`dirname(file) !== '.'` in `src/lint/plugin.ts`), but only to list the other roots its lint ignores, which is other knowledge. `src/api-report/plugin.ts` (`root !== '.'`) is a third place of the rule (#4019 notes it). The test area leaves out the test files that the root owns. The format area leaves out the root's own config file, so the root gets no `prettier --check .`. A third area that gives targets extracts the rule (backlog #4019).
 
-## The type-check-only tsconfig of a config file outside src
-
-**`src/generators/node-app/project/tsconfigs.ts` (`scriptsTsconfig`, `include: ['openapi.ts', 'sdk-it.config.ts']`) → `src/generators/prisma/files.ts` (`scriptsTsconfig`, `include: ['prisma.config.ts']`) → `src/generators/init/files.ts` (`scriptsTsconfig(rootOffset, include)`, which `react-app` calls with the root Vitest config).**
-A node-app, a db package and the workspace root of a React app each type-check a config file outside `src` with a `tsconfig.scripts.json` that writes to `out-tsc/scripts` (ADR 0022). The three differ only in the files they include and in the offset to the root. The `type-check-config-files` migration imports both, so it is no copy. The function of `init` is the third place (#8925) and has the shape to extract, with the files as its parameter: #5678 moves node-app and prisma onto it and deletes this entry. It waits until no other session has uncommitted edits in the two generators. Until then, a fix goes into all three, and the commit names the three files.
-
 ## The drop of the apply of a store's declaration (migration)
 
 **`src/migrations/update-0-8-642/move-model-cache-to-database.ts` → `src/migrations/update-0-8-649/move-checkpoint-stores-to-database.ts`: `Rewrite.#dropApply`, with the tail of `Rewrite.visit` and `Rewrite.finish` around it.**
