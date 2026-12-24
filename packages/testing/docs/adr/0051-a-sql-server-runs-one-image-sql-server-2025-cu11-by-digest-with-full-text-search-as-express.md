@@ -1,5 +1,7 @@
 # A SQL Server runs one image: SQL Server 2025 CU11 by digest, with Full-Text Search, as Express
 
+Amended on 2026-12-24 (#9906) for decision 6: the action `.github/actions/sqlserver-image` builds the image ahead, for this repository's `check-and-test.yml` (which was `ci.yml`) and for the other repositories. It uses the engine's own builder and not `docker/build-push-action`, with the same GitHub Actions cache, scope and tag ([ADR 0018 of the repository](../../../../docs/adr/0018-a-repository-composes-its-ci-from-actions-and-the-test-machines-come-from-a-plan.md)).
+
 Amended on 2026-12-22 (#9552): the Dockerfile moved to `src/databases/sqlserver-full-text-search.image/Dockerfile`, the build context of the image, and the build copies it to `dist/databases/sqlserver-full-text-search.image/Dockerfile`: every image of the package is a folder `<name>.image/` (ADR 0059). Its text did not change, so neither did the tag. The paths below are kept as written.
 
 Amended on 2026-12-11 (#7853): the retry on `ELOGIN` in `#ping` has a test again, with no image of its own. `src/databases/sqlserver-readiness.integration.test.ts` holds the readiness's follow of the logs through `EngineProxy`, gives sa another password with `sqlcmd` once the server is ready, and gives it back after the server refused the readiness's login; `start()` must resolve. The Consequences line that says the retry has no test is history.
