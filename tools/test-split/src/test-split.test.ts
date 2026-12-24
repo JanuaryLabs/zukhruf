@@ -43,25 +43,37 @@ function taskGraph(projects: readonly Project[]) {
       ),
     },
     tasks: {
-      tasks: Object.fromEntries([
-        ...projects.map((project) => [
-          `${project.name}:test`,
-          {
-            target: { project: project.name, target: 'test' },
-            parallelism: !(project.alone ?? false),
-          },
-        ]),
+      tasks: Object.fromEntries<{
+        target: { project: string; target: string };
+        parallelism: boolean;
+      }>([
+        ...projects.map(
+          (project) =>
+            [
+              `${project.name}:test`,
+              {
+                target: { project: project.name, target: 'test' },
+                parallelism: !(project.alone ?? false),
+              },
+            ] as const,
+        ),
         ...needed.map((id) => {
           const [project = '', target = ''] = id.split(':');
-          return [id, { target: { project, target }, parallelism: true }];
+          return [
+            id,
+            { target: { project, target }, parallelism: true },
+          ] as const;
         }),
       ]),
-      dependencies: Object.fromEntries([
-        ...projects.map(({ name, needs = [] }) => [
-          `${name}:test`,
-          ['async:build', ...needs].map((id) => ({ id })),
-        ]),
-        ...needed.map((id) => [id, []]),
+      dependencies: Object.fromEntries<readonly { id: string }[]>([
+        ...projects.map(
+          ({ name, needs = [] }) =>
+            [
+              `${name}:test`,
+              ['async:build', ...needs].map((id) => ({ id })),
+            ] as const,
+        ),
+        ...needed.map((id) => [id, []] as const),
       ]),
     },
   };
@@ -103,40 +115,44 @@ function cpuLines({
 // profile `<run>/<artifact>/.nx/nx-profile.json`, and the test-cpu.jsonl
 // `<run>/<artifact>/packages/<project>/test-cpu.jsonl` of each test task, which
 // Nx also restores from the cache.
-function artifacts(runs: Record<string, Record<string, readonly Ran[]>>) {
+function artifacts(
+  runs: Record<string, Record<string, readonly Ran[]>>,
+): Record<string, string> {
   return Object.fromEntries(
     Object.entries(runs).flatMap(([run, machines]) =>
-      Object.entries(machines).flatMap(([artifact, tasks]) => [
-        [
-          `${run}/${artifact}/.nx/nx-profile.json`,
-          JSON.stringify(
-            tasks.map(
-              ({
-                project,
-                target = 'test',
-                work,
-                wall = work,
-                at = 0,
-                status = 'success',
-              }) => ({
-                name: `${project}:${target}`,
-                ph: 'X',
-                ts: 1_795_000_000_000_000 + at * 3_600_000_000,
-                dur: wall * 60_000_000,
-                pid: 1,
-                tid: 0,
-                args: { target: { project, target }, status },
-              }),
+      Object.entries(machines).flatMap(
+        ([artifact, tasks]): [string, string][] => [
+          [
+            `${run}/${artifact}/.nx/nx-profile.json`,
+            JSON.stringify(
+              tasks.map(
+                ({
+                  project,
+                  target = 'test',
+                  work,
+                  wall = work,
+                  at = 0,
+                  status = 'success',
+                }) => ({
+                  name: `${project}:${target}`,
+                  ph: 'X',
+                  ts: 1_795_000_000_000_000 + at * 3_600_000_000,
+                  dur: wall * 60_000_000,
+                  pid: 1,
+                  tid: 0,
+                  args: { target: { project, target }, status },
+                }),
+              ),
             ),
-          ),
+          ],
+          ...tasks
+            .filter(({ target = 'test' }) => target === 'test')
+            .map((task): [string, string] => [
+              `${run}/${artifact}/packages/${task.project}/test-cpu.jsonl`,
+              cpuLines(task),
+            ]),
         ],
-        ...tasks
-          .filter(({ target = 'test' }) => target === 'test')
-          .map((task) => [
-            `${run}/${artifact}/packages/${task.project}/test-cpu.jsonl`,
-            cpuLines(task),
-          ]),
-      ]),
+      ),
     ),
   );
 }
@@ -194,13 +210,9 @@ async function run(
         line.slice(line.indexOf('=') + 1),
       ]),
   );
-  const matrix: {
-    include: {
-      machine: number;
-      projects: string;
-      files: string;
-    }[];
-  } = JSON.parse(output['matrix'] ?? '');
+  const matrix: unknown = JSON.parse(output['matrix'] ?? '');
+  if (typeof matrix !== 'object' || matrix === null || !('include' in matrix))
+    throw new Error(`the matrix has no include: ${stdout}`);
   return {
     plan: { machines: Number(output['machines']), include: matrix.include },
     stderr,
@@ -692,10 +704,11 @@ test('with no earlier run, each task takes the target on a machine of its own, a
   );
 
   // Assert
-  assert.deepStrictEqual(
-    plan.include.map(({ projects }) => projects),
-    ['a,d', 'b,e', 'c'],
-  );
+  assert.deepStrictEqual(plan.include, [
+    { machine: 1, projects: 'a,d', files: '' },
+    { machine: 2, projects: 'b,e', files: '' },
+    { machine: 3, projects: 'c', files: '' },
+  ]);
 });
 
 test('when the pieces would need more machines than allowed, each piece is larger', async () => {
