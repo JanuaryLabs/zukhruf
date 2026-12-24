@@ -30,7 +30,7 @@ The paired bootstrap, the shell of the report page and the verdicts of many scor
 - Copy: Ezz's mteb repository (`~/Desktop/experiments/mteb`): `packages/mteb/src/abstasks/retrieval-dataset-loaders.ts` (`#name`, `#queriesConfig`, `#loadQrels`, `#splitOf`, lines 142-205), MTEB's config names only (#8021). The card itself has one home since mteb 75a6ea8 (#8784): the loader reads it through `DatasetCard`, and mteb's own card parser is deleted with `loadDataset`.
 - Same: the configs `<subset>-corpus|queries|qrels`, or `corpus`, `query` over `queries`, and `default` then `qrels`; the asked split or the config's only split.
 - Changed: evals reads the config `query` only with no subset, where mteb reads it for a subset too; mteb also reads the optional `top_ranked` and `instruction` configs; mteb reads one JSON Lines file for each split, where evals reads the list of a split's files, globs resolved, as JSON Lines or parquet ([ranking ADR 0022](adr/ranking/0022-a-corpus-stays-on-disk-and-is-read-by-id-or-in-order.md)).
-- A fix to MTEB's config names is made in both. The card's knowledge lives only in `DatasetCard`: mteb imports it since 75a6ea8 (#8784). agent-backlog's builders write their cards through `DatasetCard` since agent-backlog 6201ebf (#8780, `apps/eval/dataset/src/cards.ts`).
+- A fix to MTEB's config names is made in both. The card's knowledge lives only in `DatasetCard`: mteb imports it since 75a6ea8 (#8784). agent-backlog writes its cards through `DatasetCard` since agent-backlog 6201ebf (#8780), in `packages/datasets/src/draft/release-folder.ts` now.
 
 **An AsyncBuffer of hyparquet over a FileHandle of @zukhruf/fs (source code).**
 

@@ -13,7 +13,7 @@ import { pluginName } from '../../generators/init/nx-json.ts';
 import {
   registerNodeScripts,
   tsxPlugin,
-} from '../../generators/node-app/generator.ts';
+} from '../../generators/node-app/project/nx-json.ts';
 import {
   projectRootsWith,
   sourceFiles,

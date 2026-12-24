@@ -4,8 +4,8 @@ import { writeJson } from '@nx/devkit';
 
 import { test } from '@zukhruf/parameterized-test';
 
-import { loggingTs } from '../../generators/node-app/files.ts';
 import nodeAppGenerator from '../../generators/node-app/generator.ts';
+import { loggingTs } from '../../generators/node-app/source/logging.ts';
 import { generatorTree } from '../../testing/generator-tree.ts';
 import removeHonoVariablesOfZukhrufEvlog from './remove-hono-variables-of-zukhruf-evlog.ts';
 

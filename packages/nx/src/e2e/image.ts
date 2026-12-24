@@ -1,0 +1,363 @@
+// The nightly check of the images of @zukhruf/nx (packages/nx ADR 0020): the
+// generators of this checkout write a workspace, Docker builds the Dockerfile
+// that they wrote, and each test asks the running image what a person who
+// generated the app would ask it. The `e2e:image` target runs it.
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { tmpdir } from 'node:os';
+import { test } from 'node:test';
+import { setInterval, setTimeout } from 'node:timers/promises';
+
+import { type Tree, updateJson } from '@nx/devkit';
+
+import { TemporaryFiles } from '@zukhruf/fs';
+import { DockerTestbed, forLogMessage } from '@zukhruf/testing/docker';
+import { Postgres } from '@zukhruf/testing/postgres';
+
+import authGenerator from '../generators/auth/generator.ts';
+import libraryGenerator from '../generators/library/generator.ts';
+import nodeAppGenerator from '../generators/node-app/generator.ts';
+import pairGenerator from '../generators/pair/generator.ts';
+import prismaGenerator from '../generators/prisma/generator.ts';
+import reactAppGenerator from '../generators/react-app/generator.ts';
+import { generatorTree } from '../testing/generator-tree.ts';
+import { latestVersion, step } from './generated-workspace.ts';
+
+const testbed = new DockerTestbed({ environment: process.env });
+const docker = await testbed.client();
+
+/**
+ * The @zukhruf packages of both apps. The generators name the version of this
+ * checkout's manifest, which npm does not have for each package.
+ */
+const version = await latestVersion(tmpdir());
+
+/** The commit that a build names in BUILD_SHA. One value, so a second run finds the layers of the first. */
+const commit = 'c0ffee254729296a45a3885639ac7e10f9d54979';
+/** Not the default of node-app, so an image that ignores the option fails. */
+const port = 4100;
+
+const started = {
+  until: forLogMessage('"event":"server.started"'),
+  timeout: 60_000,
+};
+
+/** Writes the workspace of the Tree to a folder and installs it, as a person has it after the generators. */
+async function writeWorkspace(tree: Tree) {
+  const files: Record<string, string | Uint8Array> = {};
+  for (const { type, path, content } of tree.listChanges()) {
+    if (type === 'DELETE' || content === null) continue;
+    files[path] = path.endsWith('package.json')
+      ? content
+          .toString()
+          .replaceAll(/("@zukhruf\/[^"]+": )"[^"]+"/g, `$1"${version}"`)
+      : content;
+  }
+  await using resources = new AsyncDisposableStack();
+  const folder = resources.use(
+    await new TemporaryFiles().directory('zukhruf-nx-image-', { files }),
+  );
+  await step('Install the dependencies', 'npm', ['install'], folder.path);
+  await step('Sync the workspace', 'npx', ['nx', 'sync'], folder.path);
+  const owned = resources.move();
+  return {
+    root: folder.path,
+    [Symbol.asyncDispose]: () => owned.disposeAsync(),
+  };
+}
+
+/** Builds the Dockerfile of apps/backend, as its docker:build target does. Disposal removes the image. */
+async function buildImage(root: string, ...options: string[]) {
+  const tag = `zukhruf-nx-image:${randomUUID()}`;
+  const { Labels: labels } = await testbed.defaults();
+  await step(
+    'Build the image',
+    'docker',
+    [
+      'build',
+      '--file=apps/backend/Dockerfile',
+      `--tag=${tag}`,
+      // The reaper removes the image when this process is killed.
+      ...Object.entries(labels).map(
+        ([key, value]) => `--label=${key}=${value}`,
+      ),
+      ...options,
+      '.',
+    ],
+    root,
+  );
+  return {
+    tag,
+    [Symbol.asyncDispose]: () => docker.images.remove(tag, { force: true }),
+  };
+}
+
+test('the image of a node-app that imports a workspace library', async (t) => {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: 'apps/backend', port });
+  await libraryGenerator(tree, {
+    importPath: '@acme/counts',
+    visibility: 'private',
+    description: 'Counts as a person reads them.',
+  });
+
+  // From here to writeWorkspace, the person's own code: a library on an npm
+  // package, and two routes of the app, one of which throws.
+  const npmPackage = { plur: '7.0.0' };
+  tree.write(
+    'packages/counts/src/index.ts',
+    `import plur from 'plur';
+
+export function counted(count: number, noun: string): string {
+  return \`\${count} \${plur(noun, count)}\`;
+}
+`,
+  );
+  // A bundled app declares the npm packages of a library that it imports, and
+  // not the library (manifest/dependency-checks of @zukhruf/eslint).
+  for (const project of ['packages/counts', 'apps/backend']) {
+    updateJson(
+      tree,
+      `${project}/package.json`,
+      (manifest: { dependencies?: Record<string, string> }) => ({
+        ...manifest,
+        dependencies: { ...manifest.dependencies, ...npmPackage },
+      }),
+    );
+  }
+  tree.write(
+    'apps/backend/src/routes/puppies.route.ts',
+    `import { counted } from '@acme/counts';
+import type { Hono } from 'hono';
+
+export default function (router: Hono): void {
+  router.get('/puppies', (c) => c.text(counted(2, 'puppy')));
+}
+`,
+  );
+  tree.write(
+    'apps/backend/src/routes/broken.route.ts',
+    `import type { Hono } from 'hono';
+
+export default function (router: Hono): void {
+  router.get('/broken', () => {
+    throw new Error('The route is broken');
+  });
+}
+`,
+  );
+  const app = tree.read('apps/backend/src/app.ts', 'utf-8') ?? '';
+  const routes = "import('./routes/healthz.route.ts')";
+  assert.ok(app.includes(routes), 'app.ts of node-app lists its routes');
+  tree.write(
+    'apps/backend/src/app.ts',
+    app.replace(
+      routes,
+      `${routes}, import('./routes/puppies.route.ts'), import('./routes/broken.route.ts')`,
+    ),
+  );
+
+  await using workspace = await writeWorkspace(tree);
+
+  await t.test(
+    'built with no BUILD_SHA, it stops at the start with exit code 1 and its log names BUILD_SHA',
+    async () => {
+      await using image = await buildImage(workspace.root);
+      await using container = await testbed.start({
+        Image: image.tag,
+        Env: ['DEPLOYMENT_ENVIRONMENT=test'],
+      });
+
+      const stopped = await Promise.race([
+        container.wait(),
+        setTimeout(30_000, undefined, { ref: false }),
+      ]);
+
+      const { output } = await container.logs();
+      assert.ok(stopped, `The server still runs after 30 s:\n${output}`);
+      assert.equal(stopped.StatusCode, 1, output);
+      assert.match(output, /BUILD_SHA/);
+    },
+  );
+
+  await using image = await buildImage(
+    workspace.root,
+    `--build-arg=BUILD_SHA=${commit}`,
+  );
+  const serve = () =>
+    testbed.serve(
+      { Image: image.tag, Env: ['DEPLOYMENT_ENVIRONMENT=test'] },
+      { internalPort: port, wait: started },
+    );
+
+  await t.test(
+    'GET /api/healthz on the port given to node-app answers 200 with the commit of the build',
+    async () => {
+      await using server = await serve();
+
+      const response = await fetch(
+        `http://${server.host}:${server.port}/api/healthz`,
+      );
+
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), { status: 'ok', sha: commit });
+    },
+  );
+
+  await t.test(
+    'a request that calls the workspace library gets the answer of the library',
+    async () => {
+      await using server = await serve();
+
+      const response = await fetch(
+        `http://${server.host}:${server.port}/api/puppies`,
+      );
+
+      assert.equal(await response.text(), '2 puppies');
+      assert.equal(response.status, 200);
+    },
+  );
+
+  await t.test('process 1 runs the bundle, dist/server.js', async () => {
+    await using server = await serve();
+
+    const { stdout } = await server.container.exec({
+      Cmd: ['cat', '/proc/1/cmdline'],
+    });
+
+    assert.ok(
+      stdout.split('\0').includes('apps/backend/dist/server.js'),
+      `Process 1 runs ${stdout.replaceAll('\0', ' ')}`,
+    );
+  });
+
+  await t.test('Docker reports the container as healthy', async () => {
+    await using server = await serve();
+    const { Healthcheck } = (await server.container.inspect()).Config ?? {};
+    assert.ok(Healthcheck, 'The image has a health check');
+
+    for await (const _ of setInterval(1000)) {
+      const health = (await server.container.inspect()).State?.Health;
+      if (health?.Status === 'starting') continue;
+      assert.equal(health?.Status, 'healthy');
+      break;
+    }
+  });
+
+  await t.test(
+    'docker stop ends the server with exit code 0 within the grace time',
+    async () => {
+      await using server = await serve();
+
+      await server.container.stop();
+
+      const { State } = await server.container.inspect();
+      const { output } = await server.container.logs();
+      // 137 is the SIGKILL of Docker after the grace time.
+      assert.equal(State?.ExitCode, 0, output);
+    },
+  );
+
+  await t.test(
+    'an error thrown in a route names the .ts file and the line in the log',
+    async () => {
+      await using server = await serve();
+
+      const response = await fetch(
+        `http://${server.host}:${server.port}/api/broken`,
+      );
+
+      assert.equal(response.status, 500);
+      // A stopped server has written all of its log.
+      await server.container.stop();
+      const { output } = await server.container.logs();
+      assert.match(output, /src\/routes\/broken\.route\.ts:5:/);
+    },
+  );
+});
+
+test('the image of a node-app with a web app, a database and sign-in', async (t) => {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: 'apps/backend', port });
+  await reactAppGenerator(tree, { directory: 'apps/web' });
+  await pairGenerator(tree, { api: 'apps/backend', web: 'apps/web' });
+  await prismaGenerator(tree, {
+    directory: 'packages/db',
+    backend: 'apps/backend',
+  });
+  await authGenerator(tree, {
+    backend: 'apps/backend',
+    db: 'packages/db',
+    web: 'apps/web',
+  });
+  await using workspace = await writeWorkspace(tree);
+  // `nx g @zukhruf/nx:auth` runs it after its install.
+  await step(
+    'Write the models of better-auth',
+    'npx',
+    ['nx', 'run', '@acme/backend:auth:generate'],
+    workspace.root,
+  );
+  await using image = await buildImage(
+    workspace.root,
+    `--build-arg=BUILD_SHA=${commit}`,
+  );
+
+  await using network = await docker.networks.create({
+    Name: `zukhruf-nx-image-${randomUUID()}`,
+    ...(await testbed.defaults()),
+  });
+  await using database = await new Postgres({
+    environment: process.env,
+  }).start();
+  const postgres = await docker.containers.find(database.containerId);
+  assert.ok(postgres);
+  await network.connect(postgres, { Aliases: ['postgres'] });
+  const connection = new URL(database.connectionString);
+  connection.hostname = 'postgres';
+  connection.port = '5432';
+  const serve = () =>
+    testbed.serve(
+      {
+        Image: image.tag,
+        Env: [
+          'DEPLOYMENT_ENVIRONMENT=test',
+          `CONNECTION_STRING=${connection.href}`,
+          'BETTER_AUTH_SECRET=a-secret-that-signs-only-the-cookies-of-a-test',
+          'BETTER_AUTH_URL=http://localhost',
+          'ALLOWED_ORIGINS=http://localhost',
+        ],
+        HostConfig: { NetworkMode: network.id },
+      },
+      { internalPort: port, wait: started },
+    );
+
+  await t.test('it serves the page of the web app and its script', async () => {
+    await using server = await serve();
+    const origin = `http://${server.host}:${server.port}`;
+
+    const page = await fetch(origin);
+
+    const html = await page.text();
+    assert.equal(page.status, 200, html);
+    const script = /<script[^>]* src="([^"]+)"/.exec(html)?.[1];
+    assert.ok(script, `The page names no script:\n${html}`);
+    const response = await fetch(new URL(script, origin));
+    assert.equal(response.status, 200, `GET ${script}`);
+    assert.match(response.headers.get('content-type') ?? '', /javascript/);
+  });
+
+  await t.test(
+    'the server starts on its Postgres, and a route of better-auth answers',
+    async () => {
+      await using server = await serve();
+
+      const response = await fetch(
+        `http://${server.host}:${server.port}/api/auth/ok`,
+      );
+
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), { ok: true });
+    },
+  );
+});

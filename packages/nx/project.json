@@ -30,6 +30,15 @@
         "command": "node src/e2e/upgrade.ts"
       }
     },
+    "e2e:image": {
+      "executor": "nx:run-commands",
+      "dependsOn": ["^build"],
+      "cache": false,
+      "options": {
+        "cwd": "{projectRoot}",
+        "command": "node src/e2e/image.ts"
+      }
+    },
     "lint": {
       "options": {
         "max-warnings": -1

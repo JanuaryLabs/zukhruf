@@ -16,7 +16,7 @@ import {
   hooksTsconfig,
   tsconfigSolution,
 } from '../../generators/init/files.ts';
-import { scriptsTsconfig as backendScriptsTsconfig } from '../../generators/node-app/files.ts';
+import { scriptsTsconfig as backendScriptsTsconfig } from '../../generators/node-app/project/tsconfigs.ts';
 import { scriptsTsconfig as dbScriptsTsconfig } from '../../generators/prisma/files.ts';
 import { projectRootsWith, updateJsonIfChanged } from '../workspace.ts';
 

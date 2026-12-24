@@ -1,0 +1,61 @@
+import {
+  type NxJsonConfiguration,
+  type PluginConfiguration,
+  type Tree,
+  updateJson,
+} from '@nx/devkit';
+
+import {
+  addGeneratedSourceDefaults,
+  mergeGeneratorDefaults,
+  pluginName,
+  unique,
+} from '../../init/nx-json.ts';
+import { addPortlessProxyEnv } from '../../portless-env.ts';
+
+/** The plugin that @nx/node registers to infer serve from a tsx header. */
+export const tsxPlugin = '@nx/js/tsx';
+
+/** The plugin that infers serve from the `#!/usr/bin/env node` header of src/server.ts. */
+const nodeScriptsPlugin = '@nx/js/node';
+
+/** The plugin entries with @nx/js/node at the end, as @nx/node registers it, unless an entry registers it already. */
+export function registerNodeScripts(
+  entries: PluginConfiguration[],
+): PluginConfiguration[] {
+  return entries.some((entry) => pluginName(entry) === nodeScriptsPlugin)
+    ? entries
+    : [...entries, nodeScriptsPlugin];
+}
+
+export function mergeNodeNxJson(tree: Tree, hadTsxPlugin: boolean): void {
+  updateJson(tree, 'nx.json', (nxJson: NxJsonConfiguration) => {
+    nxJson.plugins = registerNodeScripts(
+      (nxJson.plugins ?? []).filter(
+        (entry) => hadTsxPlugin || pluginName(entry) !== tsxPlugin,
+      ),
+    );
+    addGeneratedSourceDefaults(nxJson);
+    addPortlessProxyEnv(nxJson);
+    // sdk-it.config.ts imports the root CLI, and openapi.ts the root
+    // @sdk-it/openapi. Outside production, their closure stays out of the
+    // pruned runtime lockfile of the app.
+    nxJson.namedInputs ??= {};
+    nxJson.namedInputs['production'] = unique([
+      ...(nxJson.namedInputs['production'] ?? ['default']),
+      '!{projectRoot}/sdk-it.config.{js,ts,mjs,mts}',
+      '!{projectRoot}/openapi.ts',
+    ]);
+    nxJson.generators = mergeGeneratorDefaults(nxJson.generators, '@nx/node', {
+      application: {
+        framework: 'none',
+        bundler: 'esbuild',
+        linter: 'eslint',
+        unitTestRunner: 'none',
+        e2eTestRunner: 'none',
+        docker: false,
+      },
+    });
+    return nxJson;
+  });
+}
