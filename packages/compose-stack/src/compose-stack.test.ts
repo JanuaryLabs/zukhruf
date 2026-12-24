@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { join } from 'node:path';
+import { chmod } from 'node:fs/promises';
+import { delimiter, join } from 'node:path';
 
 import { test } from '@zukhruf/parameterized-test';
 
@@ -480,6 +481,39 @@ test('files that do not resolve reject the start with a ComposeCommandError that
     assert.match(error.stderr, /NEEDED.*is required/);
     assert.match(error.message, /NEEDED.*is required/);
     return true;
+  });
+});
+
+test('a Docker CLI whose `compose config` gives no services rejects the start with an error that says so', async (t) => {
+  // Arrange: the real CLI always writes `services`, so a program in its place answers without it.
+  await using scene = await engine(t.signal);
+  await using shop = await app(
+    { services: { web: SLEEP } },
+    { 'bin/docker': '#!/bin/sh\necho \'{"name":"shop"}\'\n' },
+  );
+  const bin = join(shop.path, 'bin');
+  await chmod(join(bin, 'docker'), 0o755);
+  const stacks = new ComposeStack({
+    owner: scene.owner,
+    environment: {
+      ...process.env,
+      PATH: [bin, process.env['PATH']].join(delimiter),
+    },
+    clock: globalThis,
+    name: 'shop',
+    files: [shop.file],
+  });
+
+  // Act
+  const starting = stacks.start(
+    { logDirectory: shop.logDirectory },
+    { signal: t.signal },
+  );
+
+  // Assert
+  await assert.rejects(starting, {
+    name: 'Error',
+    message: '`docker compose config` gave a model with no `services`.',
   });
 });
 

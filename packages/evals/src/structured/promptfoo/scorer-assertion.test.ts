@@ -3,6 +3,7 @@ import { test } from 'node:test';
 
 import { F1, PrecisionRecallForm } from '../../index.ts';
 import { ScorerAssertion } from '../../promptfoo/index.ts';
+import { holds } from '../../testing/holds.ts';
 import {
   ExactMatch,
   PathMatches,
@@ -16,9 +17,9 @@ test('weight and threshold are both required: a rule without one of them does no
     ConstructorParameters<typeof ScorerAssertion>[1],
     'weight' | 'threshold'
   >;
-  const bothRequired: [Rule] extends [Required<Rule>] ? true : false = true;
+  type BothRequired = [Rule] extends [Required<Rule>] ? true : false;
 
-  assert.equal(bothRequired, true);
+  holds(true satisfies BothRequired);
 });
 
 test('an answer text that is not JSON scores 0 and does not fail the test: prose, cut-off JSON and empty text', () => {

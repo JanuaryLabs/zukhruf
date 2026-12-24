@@ -4,6 +4,7 @@ import { setImmediate as nextTurn } from 'node:timers/promises';
 
 import { MockLanguageModelV4, MockRerankingModelV4 } from 'ai/test';
 
+import { Latch } from '@zukhruf/async';
 import { test } from '@zukhruf/parameterized-test';
 import { open } from '@zukhruf/sqlite-open';
 import { Vector } from '@zukhruf/vectors';
@@ -12,7 +13,6 @@ import { install, toSql } from '@zukhruf/vectors/sqlite';
 import {
   FusionRetriever,
   HydeRetriever,
-  type Passage,
   type QueryBundle,
   RerankRetriever,
   type RetrieveOptions,
@@ -315,18 +315,18 @@ test("the caller's abort while the model writes aborts the model's signal with t
   // Arrange: the model honours its signal, but stops only when released.
   using database = contract();
   const events: string[] = [];
-  const release = Promise.withResolvers<void>();
+  const release = new Latch();
   const signals: (AbortSignal | undefined)[] = [];
-  const writing = Promise.withResolvers<void>();
+  const writing = new Latch();
   const retriever = new HydeRetriever({
     retriever: meaning(database),
     model: new MockLanguageModelV4({
       doGenerate: async ({ abortSignal }) => {
         signals.push(abortSignal);
-        writing.resolve();
-        return await stopsWhenReleased(abortSignal, release.promise, () =>
-          events.push('model stopped'),
-        );
+        writing.open();
+        return await stopsWhenReleased(abortSignal, release.wait(), () => {
+          events.push('model stopped');
+        });
       },
     }),
   });
@@ -343,11 +343,11 @@ test("the caller's abort while the model writes aborts the model's signal with t
         return error;
       },
     );
-  await writing.promise;
+  await writing.wait();
   controller.abort(reason);
   await nextTurn();
   events.push('released');
-  release.resolve();
+  release.open();
   const outcome = await call;
 
   // Assert
@@ -391,20 +391,20 @@ test('an aborted signal rejects the call with its reason and calls neither the m
 test("the caller's abort while the retriever searches aborts its signal with the reason, and the call waits until it has stopped, then rejects with the reason (#6968)", async () => {
   // Arrange: the retriever honours its signal, but stops only when released.
   const events: string[] = [];
-  const release = Promise.withResolvers<void>();
+  const release = new Latch();
   const signals: (AbortSignal | undefined)[] = [];
-  const searching = Promise.withResolvers<void>();
+  const searching = new Latch();
   const retriever = new HydeRetriever({
     retriever: {
       retrieve: async (
         _query: QueryBundle,
-        options: RetrieveOptions<Passage> = {},
+        options: RetrieveOptions = {},
       ): Promise<never> => {
         signals.push(options.signal);
-        searching.resolve();
-        return await stopsWhenReleased(options.signal, release.promise, () =>
-          events.push('retriever stopped'),
-        );
+        searching.open();
+        return await stopsWhenReleased(options.signal, release.wait(), () => {
+          events.push('retriever stopped');
+        });
       },
     },
     model: languageModel(),
@@ -422,11 +422,11 @@ test("the caller's abort while the retriever searches aborts its signal with the
         return error;
       },
     );
-  await searching.promise;
+  await searching.wait();
   controller.abort(reason);
   await nextTurn();
   events.push('released');
-  release.resolve();
+  release.open();
   const outcome = await call;
 
   // Assert

@@ -7,6 +7,7 @@ import type { EvaluateSummaryV3 } from 'promptfoo';
 import { test } from '@zukhruf/parameterized-test';
 import { ExitError } from '@zukhruf/process';
 
+import { JsonObject } from '../testing/json-object.ts';
 import { PromptfooFolder } from './index.ts';
 
 test('a run that exits with a code other than 0 is an ExitError with the exit code and the stderr of promptfoo', async (t) => {
@@ -70,9 +71,10 @@ test('create writes the files of the tree into the folder, and read gives each o
 
 test('run gives the end and the stdout of the command', async (t) => {
   const manifest = findPackageJSON('promptfoo', import.meta.url);
-  assert.ok(manifest, 'promptfoo is a devDependency of the package');
-  const { version }: { version: string } = JSON.parse(
-    await readFile(manifest, 'utf8'),
+  if (manifest === undefined)
+    throw new Error('promptfoo is a devDependency of the package');
+  const version = JsonObject.parse(await readFile(manifest, 'utf8')).text(
+    'version',
   );
   await using folder = await PromptfooFolder.create({
     environment: process.env,
@@ -103,10 +105,11 @@ test('a folder under await using is removed also when a run in it throws an Exit
   });
   assert.equal(await folder.read('promptfooconfig.ts'), 'export default {};\n');
 
-  await assert.rejects(async () => {
+  const failingScope = async () => {
     await using used = folder;
     await used.run(['eval', '-c', 'missing.ts'], { signal: t.signal });
-  }, ExitError);
+  };
+  await assert.rejects(failingScope, ExitError);
 
   await assert.rejects(folder.read('promptfooconfig.ts'), { code: 'ENOENT' });
 });
@@ -147,15 +150,15 @@ export default class {
     signal: t.signal,
   });
 
-  const seen: { keys: string[]; home: boolean; config: boolean } = JSON.parse(
-    await folder.read('env.json'),
-  );
+  const seen = JsonObject.parse(await folder.read('env.json'));
   assert.deepEqual(
     {
       // macOS adds __CF_USER_TEXT_ENCODING to the environment of each process it starts.
-      keys: seen.keys.filter((key) => key !== '__CF_USER_TEXT_ENCODING'),
-      home: seen.home,
-      config: seen.config,
+      keys: seen
+        .texts('keys')
+        .filter((key) => key !== '__CF_USER_TEXT_ENCODING'),
+      home: seen.value('home'),
+      config: seen.value('config'),
     },
     {
       keys: [
@@ -300,7 +303,11 @@ test("eval of a config whose assertions pass gives promptfoo's result rows", asy
   assert.deepEqual(
     summary.results
       .toSorted((a, b) => a.testIdx - b.testIdx)
-      .map((row) => [row.vars['q'], row.response?.output, row.success]),
+      .map((row): unknown[] => [
+        row.vars['q'],
+        row.response?.output,
+        row.success,
+      ]),
     [
       ['a', 'a', true],
       ['b', 'b', true],
@@ -323,12 +330,10 @@ test("eval passes the caller's arguments after its own flags", async (t) => {
 
   const summary = await folder.eval(['--repeat', '2'], { signal: t.signal });
 
-  assert.deepEqual(summary.results.map((row) => row.vars['q']).toSorted(), [
-    'a',
-    'a',
-    'b',
-    'b',
-  ]);
+  assert.deepEqual(
+    summary.results.map((row) => JSON.stringify(row.vars['q'])).toSorted(),
+    ['"a"', '"a"', '"b"', '"b"'],
+  );
 });
 
 // The failureReason of a row is promptfoo's ResultFailureReason: 1 an assertion failed, 2 an error.
@@ -449,14 +454,19 @@ export default class {
     signal: t.signal,
   });
 
-  const retried: {
-    results: { results: { vars: { q: string }; success: boolean }[] };
-  } = JSON.parse(await folder.read('retried.json'));
+  const retried = JsonObject.parse(await folder.read('retried.json'));
   assert.deepEqual(
-    retried.results.results.map((row) => [row.vars.q, row.success]).toSorted(),
+    retried
+      .object('results')
+      .objects('results')
+      .map((row) => ({
+        q: row.object('vars').text('q'),
+        success: row.value('success'),
+      }))
+      .toSorted((a, b) => a.q.localeCompare(b.q)),
     [
-      ['a', true],
-      ['b', true],
+      { q: 'a', success: true },
+      { q: 'b', success: true },
     ],
   );
   assert.deepEqual(
@@ -483,13 +493,15 @@ test('a run of export writes the file of the eval, and read gives it', async (t)
     signal: t.signal,
   });
 
-  const exported: {
-    results: {
-      results: { vars: { q: string }; response: { output: string } }[];
-    };
-  } = JSON.parse(await folder.read('exported.json'));
+  const exported = JsonObject.parse(await folder.read('exported.json'));
   assert.deepEqual(
-    exported.results.results.map((row) => [row.vars.q, row.response.output]),
+    exported
+      .object('results')
+      .objects('results')
+      .map((row) => [
+        row.object('vars').text('q'),
+        row.object('response').text('output'),
+      ]),
     [['a', 'a']],
   );
 });

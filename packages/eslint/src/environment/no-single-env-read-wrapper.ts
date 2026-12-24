@@ -1,6 +1,7 @@
 import type { Rule } from 'eslint';
 
 import { identifierName, isAstNode, isType } from '../authoring/ast.ts';
+import { entriesAt } from '../unknown-values.ts';
 
 function isProcessEnvRead(node: unknown): boolean {
   if (!isType(node, 'MemberExpression')) {
@@ -37,11 +38,11 @@ function bodyReturnsOnlyProcessEnv(body: unknown): boolean {
   if (!isType(body, 'BlockStatement')) {
     return false;
   }
-  const statements = body['body'];
-  if (!Array.isArray(statements) || statements.length !== 1) {
+  const statements = entriesAt(body, 'body');
+  if (statements.length !== 1) {
     return false;
   }
-  const [statement]: readonly unknown[] = statements;
+  const [statement] = statements;
   return (
     isType(statement, 'ReturnStatement') &&
     isTrivialEnvExpression(statement['argument'])

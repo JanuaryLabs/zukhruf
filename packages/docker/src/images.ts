@@ -4,6 +4,7 @@ import type { WallClock } from '@zukhruf/async';
 
 import { type BuildContext, buildContextBody } from './build-context.ts';
 import { readBuildProgress } from './build-progress.ts';
+import { isImageInspect, isImageList, isImagePrune } from './engine-answers.ts';
 import type * as EngineApi from './engine-api.ts';
 import { type EngineClient, isSuccess, parseBody } from './engine-client.ts';
 import {
@@ -95,7 +96,7 @@ export class Images {
     });
     if (response.status === 404) return undefined;
     if (!isSuccess(response)) throw this.#client.error(response, method, path);
-    return parseBody<EngineApi.ImageInspect>(response);
+    return parseBody(response, isImageInspect);
   }
 
   /** Pulls the image and reads the progress of the engine to its end. */
@@ -143,7 +144,7 @@ export class Images {
   list(
     options: RequestOptions & { all?: boolean; filters?: Filters } = {},
   ): Promise<EngineApi.ImageSummary[]> {
-    return this.#client.json<EngineApi.ImageSummary[]>('GET', '/images/json', {
+    return this.#client.json('GET', '/images/json', isImageList, {
       query: { all: options.all, filters: options.filters },
       signal: options.signal,
       ref: options.ref,
@@ -331,14 +332,16 @@ export class Images {
     options: RequestOptions & { filters?: Filters } = {},
   ): Promise<EngineApi.ImagePruneResponse> {
     // The engine answers null when it deleted nothing, though its reference says an array (API 1.56).
-    const { ImagesDeleted, SpaceReclaimed } = await this.#client.json<{
-      ImagesDeleted: EngineApi.ImageDeleteResponseItem[] | null;
-      SpaceReclaimed: number;
-    }>('POST', '/images/prune', {
-      query: { filters: options.filters },
-      signal: options.signal,
-      ref: options.ref,
-    });
+    const { ImagesDeleted, SpaceReclaimed } = await this.#client.json(
+      'POST',
+      '/images/prune',
+      isImagePrune,
+      {
+        query: { filters: options.filters },
+        signal: options.signal,
+        ref: options.ref,
+      },
+    );
     return { ImagesDeleted: ImagesDeleted ?? [], SpaceReclaimed };
   }
 }

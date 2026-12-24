@@ -2,6 +2,7 @@ import nx from '@nx/eslint-plugin';
 import type { Rule } from 'eslint';
 
 import { ruleOf } from '../authoring/rule-module.ts';
+import { contextWithOptions } from '../authoring/rule-options.ts';
 import { inIsland } from '../island/island-scope.ts';
 import { withInstalledVersions } from '../nx-policy/installed-versions.ts';
 import { isRecord, stringsAt } from '../unknown-values.ts';
@@ -87,10 +88,7 @@ const rule: Rule.RuleModule = {
       optionsOf(context.options[0]),
       cachedFileMap(),
     );
-    const projectContext: Rule.RuleContext = Object.create(context, {
-      options: { value: [options] },
-    });
-    return nxDependencyChecks.create(projectContext);
+    return nxDependencyChecks.create(contextWithOptions(context, [options]));
   },
 };
 

@@ -309,17 +309,21 @@ test('(types) a NodeProcess has readyLine only after a ready line, and readyMess
     const atOnce = await command.start();
     const readyLine: string = atLine.readyLine;
     const readyMessage: Message = atMessage.readyMessage;
+    // @ts-expect-error a ready line is no message
+    const lineMessage: unknown = atLine.readyMessage;
+    // @ts-expect-error a ready message is no line
+    const messageLine: unknown = atMessage.readyLine;
+    // @ts-expect-error a start with no ready waited for no line
+    const onceLine: unknown = atOnce.readyLine;
+    // @ts-expect-error a start with no ready waited for no message
+    const onceMessage: unknown = atOnce.readyMessage;
     return [
       readyLine,
       readyMessage,
-      // @ts-expect-error a ready line is no message
-      atLine.readyMessage,
-      // @ts-expect-error a ready message is no line
-      atMessage.readyLine,
-      // @ts-expect-error a start with no ready waited for no line
-      atOnce.readyLine,
-      // @ts-expect-error a start with no ready waited for no message
-      atOnce.readyMessage,
+      lineMessage,
+      messageLine,
+      onceLine,
+      onceMessage,
     ];
   };
   assert.equal(typeof typed, 'function');

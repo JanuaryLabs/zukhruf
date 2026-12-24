@@ -139,7 +139,7 @@ test('an abort of the signal while the wait follows the logs rejects the wait wi
   const controller = new AbortController();
   const reason = new Error('the startup time limit');
   const following = new Proxy(container, {
-    get(real, key) {
+    get(real, key): unknown {
       const value: unknown = Reflect.get(real, key, real);
       if (key === 'followLogs')
         return (options: Parameters<typeof container.followLogs>[0]) => {
@@ -147,7 +147,9 @@ test('an abort of the signal while the wait follows the logs rejects the wait wi
           controller.abort(reason);
           return logs;
         };
-      return typeof value === 'function' ? value.bind(real) : value;
+      return typeof value === 'function'
+        ? Function.prototype.bind.call(value, real)
+        : value;
     },
   });
 

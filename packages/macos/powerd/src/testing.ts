@@ -139,7 +139,9 @@ export class FakePowerHelper implements AsyncDisposable {
   }
 
   async [Symbol.asyncDispose](): Promise<void> {
-    const closed = new Promise((resolve) => this.#server.close(resolve));
+    const closed = new Promise((resolve) => {
+      this.#server.close(resolve);
+    });
     for (const connection of this.#connections) connection.destroy();
     await closed;
   }

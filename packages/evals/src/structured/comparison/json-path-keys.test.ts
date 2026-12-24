@@ -307,7 +307,7 @@ test('a label writes each field as JSONPath, with the bracket form of a Normaliz
     )
       .score(new JsonValue(actual), testCase)
       .ratios.keys(),
-  ].map((label) => label.replace(/ (leaves|items)$/u, ''));
+  ].map((label) => label.replace(/ (?:leaves|items)$/u, ''));
   const named = labels.map((label) =>
     new TreeWalk(
       new ComparisonSpec({ fields: { [label]: new NumberWithin(0.5) } }),

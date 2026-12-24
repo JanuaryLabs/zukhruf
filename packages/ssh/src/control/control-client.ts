@@ -86,7 +86,9 @@ export async function greet(
   const socket = connect(signal === undefined ? { path } : { path, signal });
   await once(socket, 'connect');
   // An error of the socket is followed by its close, which ends the channel.
-  socket.on('error', () => socket.destroy());
+  socket.on('error', () => {
+    socket.destroy();
+  });
   try {
     await readHello(
       socket,
@@ -127,7 +129,9 @@ export async function sendRequest(socket: Socket, ask: Ask): Promise<Socket> {
 // eof and no error is the death of the master.
 export function dialStream(socket: Socket): Duplex {
   const stream = new ControlStream(socket, {
-    destroyed: () => socket.destroy(),
+    destroyed: () => {
+      socket.destroy();
+    },
   });
   let eof = false;
   let failure: Error | undefined;
@@ -160,7 +164,11 @@ export function sessionChannel(socket: Socket): SessionChannel {
   const stream = new ControlStream(socket, {
     destroyed: () => undefined,
   });
-  const stderr = new Readable({ read: () => socket.resume() });
+  const stderr = new Readable({
+    read: () => {
+      socket.resume();
+    },
+  });
   let eof = false;
   let ending: Ending | undefined;
   const receiveEof = (): void => {

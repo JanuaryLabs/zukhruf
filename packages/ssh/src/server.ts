@@ -207,7 +207,8 @@ export class ServerConn implements AsyncDisposable {
     });
     // @types/ssh2 types the socket as net.Socket; ssh2 reads only its stream
     // members, and guards setNoDelay (ssh2 1.17.0 server.js:1325).
-    Reflect.apply(server.injectSocket, server, [transport]);
+    const accepting: { injectSocket(transport: Duplex): void } = server;
+    accepting.injectSocket(transport);
     try {
       return await ready.promise;
     } finally {
@@ -258,7 +259,9 @@ export class ServerConn implements AsyncDisposable {
   }
 
   async close(): Promise<void> {
-    this.#transport.once('finish', () => this.#transport.destroy());
+    this.#transport.once('finish', () => {
+      this.#transport.destroy();
+    });
     this.#connection.end();
     await this.#closed.wait();
   }

@@ -69,7 +69,7 @@ test('an experiment takes the ratios of a scorecard alone, so a host that scores
     },
   );
 
-  assert.ok(verdict.result !== 'untested');
+  assert.ok('difference' in verdict);
   assert.equal(verdict.difference.observed, 1);
   assert.equal(verdict.improvements, 2);
 });
@@ -184,7 +184,7 @@ test('the difference of a paired comparison weighs each test by the weight of it
 
   // Weighted: the change is (6 + 0) / (6 + 2) = 0.75 and the baseline
   // (3 + 2) / (6 + 2) = 0.625; with no weights it would be 0.5 − 0.75.
-  assert.ok(verdict.result !== 'untested');
+  assert.ok('difference' in verdict);
   assert.equal(verdict.difference.observed, 0.125);
 });
 
@@ -206,7 +206,7 @@ test("a tested verdict's means are the two experiments' ratios of sums over the 
     { higherIsBetter: true },
   );
 
-  assert.ok(verdict.result !== 'untested');
+  assert.ok('difference' in verdict);
   assert.deepEqual(verdict.means, {
     baseline: baseline.total('recall').ratio.quotient,
     change: change.total('recall').ratio.quotient,
@@ -255,8 +255,8 @@ void test.each(
 
       const verdict = moved(higherIsBetter, swapped);
 
-      assert.ok(verdict.result !== 'untested');
-      assert.ok(verdict.effectSize.kind === 'standardized');
+      assert.ok('difference' in verdict);
+      assert.equal(verdict.effectSize.kind, 'standardized');
       const sakai = mean(differences) / std(differences, { ddof: 1 });
       assert.ok(
         Math.abs(verdict.effectSize.value - sakai) <= 1e-12,
@@ -291,10 +291,10 @@ test("a tested verdict's effect size standardizes its own ratio-of-sums differen
     { higherIsBetter: true },
   );
 
-  assert.ok(verdict.result !== 'untested');
+  assert.ok('difference' in verdict);
   assert.equal(verdict.result, 'worse');
   assert.ok(verdict.difference.observed < 0);
-  assert.ok(verdict.effectSize.kind === 'standardized');
+  assert.equal(verdict.effectSize.kind, 'standardized');
   assert.ok(verdict.effectSize.value < 0);
 });
 
@@ -323,8 +323,8 @@ test("a tested verdict's effect size is the observed difference over the sample 
     { higherIsBetter: true },
   );
 
-  assert.ok(verdict.result !== 'untested');
-  assert.ok(verdict.effectSize.kind === 'standardized');
+  assert.ok('difference' in verdict);
+  assert.equal(verdict.effectSize.kind, 'standardized');
   assert.ok(
     Math.abs(verdict.effectSize.value - expected) <= 1e-12,
     `${verdict.effectSize.value} is not ${expected}`,
@@ -373,7 +373,7 @@ void test.each(
         { higherIsBetter: true },
       );
 
-      assert.ok(verdict.result !== 'untested');
+      assert.ok('difference' in verdict);
       assert.deepEqual(verdict.effectSize, {
         kind: 'constant',
         difference: verdict.difference.observed,
@@ -414,7 +414,7 @@ void test.each(
         { higherIsBetter: true },
       );
 
-      assert.ok(verdict.result !== 'untested');
+      assert.ok('difference' in verdict);
       assert.equal(verdict.effectSize.kind, kind);
     }),
 );
@@ -471,7 +471,7 @@ test('a bootstrap resample where an experiment has no whole is left out, and the
     observed: 0,
     jackknife: [0, -1, 1],
   });
-  assert.ok(verdict.result !== 'untested');
+  assert.ok('difference' in verdict);
   assert.deepEqual(
     {
       resamples: verdict.resamples,
@@ -667,7 +667,7 @@ test("a verdict's p is the p of PairedPermutation on the units of the two experi
     higherIsBetter: true,
   });
 
-  assert.ok(verdict.result !== 'untested');
+  assert.ok('difference' in verdict);
   assert.equal(verdict.p, permutation.p);
 });
 
@@ -698,7 +698,7 @@ test("a verdict's smallestP is the smallestP of PairedPermutation: with every sw
 
   // The differences -0.3, 0.5 and -0.6 reach -0.4 or below in 3 of the 8
   // patterns, so p is 2 × 3 / 8; only ±1.4 reaches the extreme.
-  assert.ok(verdict.result !== 'untested');
+  assert.ok('difference' in verdict);
   assert.deepEqual(
     { p: verdict.p, smallestP: verdict.smallestP },
     { p: 0.75, smallestP: 2 / 2 ** 3 },
@@ -769,7 +769,7 @@ test("a verdict's interval is the BCa interval of IidBootstrap's distribution on
     higherIsBetter: true,
   });
 
-  assert.ok(verdict.result !== 'untested');
+  assert.ok('difference' in verdict);
   assert.deepEqual(
     {
       low: verdict.difference.low,
@@ -811,7 +811,7 @@ test('the p of a drawn permutation test is never 0: with no resample as extreme 
     },
   );
 
-  assert.ok(verdict.result !== 'untested');
+  assert.ok('difference' in verdict);
   assert.deepEqual(
     { p: verdict.p, result: verdict.result },
     { p: 2 / 100, result: 'better' },
@@ -848,7 +848,7 @@ void test.each(
     { extreme: 50, higherIsBetter: false, p: 0.051, result: 'inconclusive' },
   ] as const,
   ({ extreme, higherIsBetter, p, result }) =>
-    test(`a paired comparison with a p of ${p} reads ${result} with higherIsBetter ${higherIsBetter}, by its p and not by its interval, which holds 0`, () => {
+    test(`a paired comparison with a p of ${p} reads ${result} with higherIsBetter ${String(higherIsBetter)}, by its p and not by its interval, which holds 0`, () => {
       const recall = (part: number, whole: number) => ({
         ratios: new Map([['recall', new Ratio(part, whole)]]),
       });
@@ -875,7 +875,7 @@ void test.each(
         },
       );
 
-      assert.ok(verdict.result !== 'untested');
+      assert.ok('difference' in verdict);
       const { observed, low, high } = verdict.difference;
       assert.deepEqual(
         {

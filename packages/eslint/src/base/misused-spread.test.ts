@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { basename } from 'node:path';
 import { describe, test } from 'node:test';
 
 import { fixtureWorkspace } from '../testing/fixture-workspace.ts';
@@ -55,7 +56,7 @@ describe('misused-spread', () => {
     // Assert
     const misusedSpread = findings
       .filter(({ ruleId }) => ruleId === '@typescript-eslint/no-misused-spread')
-      .map(({ file }) => file.split('/').pop())
+      .map(({ file }) => basename(file))
       .toSorted();
     assert.deepEqual(misusedSpread, ['instance.ts', 'map.ts']);
   });

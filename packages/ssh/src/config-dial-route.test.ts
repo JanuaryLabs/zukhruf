@@ -5,7 +5,7 @@ import { test } from 'node:test';
 
 import { createClock } from '@sinonjs/fake-timers';
 
-import { poll } from '@zukhruf/async';
+import { Latch, poll } from '@zukhruf/async';
 import { TemporaryFiles, isErrno } from '@zukhruf/fs';
 import { Server, TcpEndpoint } from '@zukhruf/net';
 import { Command, ExitError } from '@zukhruf/process';
@@ -117,7 +117,9 @@ async function startOwner(
     { name: 'owner', env: process.env, clock: globalThis },
   ).start({ stdin: 'ignore', stderr: 'inherit', ready: { line: 'ready' } });
   const owner: Owner = {
-    kill: () => started.signal('SIGKILL'),
+    kill: () => {
+      started.signal('SIGKILL');
+    },
     async [Symbol.asyncDispose]() {
       started.signal('SIGKILL');
       await started[Symbol.asyncDispose]();
@@ -263,8 +265,8 @@ test(
     await using directory = await new TemporaryFiles().directory('ssh-', {
       parent: '/tmp',
     });
-    const accepted = Promise.withResolvers<void>();
-    await using silent = await new Server(() => accepted.resolve()).serve(
+    const accepted = new Latch();
+    await using silent = await new Server(() => accepted.open()).serve(
       new TcpEndpoint(),
     );
     await using reports = await startReports();
@@ -288,7 +290,7 @@ test(
       signal: AbortSignal.any([controller.signal, t.signal]),
     });
     await reports.pid(t.signal);
-    await accepted.promise;
+    await accepted.wait();
 
     // Act
     controller.abort(reason);
@@ -539,7 +541,10 @@ test(
     }
 
     // Assert
-    for (const { openSsh, dial } of ran) assert.equal(dial, openSsh);
+    assert.deepEqual(
+      ran.map(({ dial }) => dial),
+      ran.map(({ openSsh }) => openSsh),
+    );
     assert.equal(
       ran[0]?.dial,
       '-c\nexec connect 127.0.0.1:2222 as alice for box under box at 100%\n',

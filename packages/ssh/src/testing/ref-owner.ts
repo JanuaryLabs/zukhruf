@@ -51,6 +51,8 @@ import { userInfo } from 'node:os';
 import { Duplex } from 'node:stream';
 import { parseArgs } from 'node:util';
 
+import { Latch } from '@zukhruf/async';
+
 import { OpenSshConfig, type SharedConnection } from '../config.ts';
 import { ControlMaster } from '../control.ts';
 import {
@@ -129,32 +131,41 @@ async function handshake(
   const socket = connect(Number(port), '127.0.0.1');
   await once(socket, 'connect');
   const stream = new Duplex({
-    read: () => socket.resume(),
-    write: (chunk: Buffer, _encoding, callback) =>
-      socket.write(chunk, () => callback()),
-    final: (callback) => socket.end(() => callback()),
+    read: () => {
+      socket.resume();
+    },
+    write: (chunk: Buffer, _encoding, callback) => {
+      socket.write(chunk, () => callback());
+    },
+    final: (callback) => {
+      socket.end(() => callback());
+    },
   });
   socket.on('data', (chunk: Buffer) => {
     if (!stream.push(chunk)) socket.pause();
   });
-  socket.once('end', () => stream.push(null));
-  socket.once('error', (error) => stream.destroy(error));
+  socket.once('end', () => {
+    stream.push(null);
+  });
+  socket.once('error', (error) => {
+    stream.destroy(error);
+  });
   const client = await Client.handshake(
     stream,
     `127.0.0.1:${port}`,
     await directConfig(userKey),
   );
   const chunks = async (count: number): Promise<void> => {
-    const came = Promise.withResolvers<void>();
+    const came = new Latch();
     let seen = 0;
     const onData = (): void => {
       seen += 1;
-      if (seen === count) came.resolve();
+      if (seen === count) came.open();
     };
     stream.on('data', onData);
     try {
       await Promise.race([
-        came.promise,
+        came.wait(),
         client.wait().then(() => {
           throw new Error(`the client closed before ${count} chunks came`);
         }),

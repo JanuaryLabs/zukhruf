@@ -11,6 +11,7 @@ import {
   listContexts,
   selectEngine,
 } from './context-store.ts';
+import { isSystemInfo } from './engine-answers.ts';
 import type * as EngineApi from './engine-api.ts';
 import { EngineClient } from './engine-client.ts';
 import { parseHost } from './host.ts';
@@ -127,7 +128,7 @@ export class Docker implements AsyncDisposable {
   }
 
   async info(options: RequestOptions = {}): Promise<EngineApi.SystemInfo> {
-    return this.#client.json<EngineApi.SystemInfo>('GET', '/info', {
+    return this.#client.json('GET', '/info', isSystemInfo, {
       ...options,
       ref: options.ref,
     });

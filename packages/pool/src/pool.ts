@@ -320,8 +320,8 @@ export class Pool<Input, Output> implements AsyncDisposable {
   // Whether the job holds the output that the owner completed it with (ADR
   // 0012). The pool does not check the output itself: a sender and an owner of
   // one revision run the same code (ADR 0014).
-  #isCompletion(output: object | null): output is { output: Output } {
-    return output !== null && 'output' in output;
+  #isCompletion(output: unknown): output is { output: Output } {
+    return typeof output === 'object' && output !== null && 'output' in output;
   }
 
   async #output(

@@ -25,7 +25,7 @@ const rule: Rule.RuleModule = {
       'Program:exit'(program) {
         const scope = context.sourceCode.getScope(program);
         const declared = scope.set.get('console');
-        if (declared?.defs.length) return;
+        if (declared !== undefined && declared.defs.length > 0) return;
         const references =
           declared?.references ??
           scope.through.filter(

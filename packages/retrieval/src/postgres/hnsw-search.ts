@@ -4,7 +4,12 @@ import type { PostgresParameter } from '@zukhruf/sql/postgres';
 
 import type { CheckedRetrieveOptions } from '../count.ts';
 import { type WalkHit, unheaded, walkGroups } from '../group-walk.ts';
-import type { ApproximateGrouping, GroupKeys, Head } from '../grouping.ts';
+import {
+  type ApproximateGrouping,
+  type GroupKeys,
+  type Head,
+  collapseCell,
+} from '../grouping.ts';
 import {
   type ModelIdentity,
   describe,
@@ -277,7 +282,7 @@ export class HnswSearch<
       lists[Number(cells['query'])]?.push({
         passage: passage(cells['passage'], metadata),
         score: Number(cells['score']),
-        collapse: JSON.parse(String(cells['collapse'])),
+        collapse: collapseCell(cells['collapse']),
         ...(options.includeVectors === true
           ? { vector: storedVector(cells['vector']) }
           : {}),

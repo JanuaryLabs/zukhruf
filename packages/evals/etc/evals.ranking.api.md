@@ -29,10 +29,11 @@ export type AllPairsResult = Omit<Declared, 'test'> & {
     }[];
 };
 
+// Warning: (ae-forgotten-export) The symbol "NoOptions" needs to be exported by the entry point index.d.ts
 // Warning: (ae-forgotten-export) The symbol "EveryOption" needs to be exported by the entry point index.d.ts
 //
 // @public (undocumented)
-export class AveragePrecision<const O extends AveragePrecisionOptions = Record<never, never>> implements Measure<MeasureName<'AP', O, EveryOption>> {
+export class AveragePrecision<const O extends AveragePrecisionOptions = NoOptions<AveragePrecisionOptions>> implements Measure<MeasureName<'AP', O, EveryOption>> {
     // Warning: (ae-forgotten-export) The symbol "OnlyOptions" needs to be exported by the entry point index.d.ts
     constructor(given?: OnlyOptions<O, AveragePrecisionOptions>);
     // (undocumented)
@@ -55,11 +56,12 @@ export type AveragePrecisionOptions = {
 // @public
 export class BeirLayout<Q = string> implements Layout<Q> {
     // Warning: (ae-forgotten-export) The symbol "Options_2" needs to be exported by the entry point index.d.ts
-    constructor(options: Options_2 & {
-        readonly queries: QueryFormat<Q>;
-    });
     // Warning: (ae-forgotten-export) The symbol "WhenText" needs to be exported by the entry point index.d.ts
-    constructor(options: WhenText<Q, Options_2>);
+    constructor(options: (Options_2 & {
+        readonly queries: QueryFormat<Q>;
+    }) | WhenText<Q, Options_2 & {
+        readonly queries?: never;
+    }>);
     // (undocumented)
     read(fileSystem: FileSystem): Promise<SplitData<Q>>;
     // (undocumented)
@@ -81,7 +83,7 @@ export class BeirQrels implements QrelsFormat {
 }
 
 // @public (undocumented)
-export class BinaryPreference<const O extends BinaryPreferenceOptions = Record<never, never>> implements Measure<MeasureName<'Bpref', O, 'relevanceLevel'>> {
+export class BinaryPreference<const O extends BinaryPreferenceOptions = NoOptions<BinaryPreferenceOptions>> implements Measure<MeasureName<'Bpref', O, 'relevanceLevel'>> {
     constructor(given?: OnlyOptions<O, BinaryPreferenceOptions>);
     // (undocumented)
     readonly higherIsBetter = true;
@@ -205,10 +207,11 @@ export type Experiments<System, Measure extends string> = {
 // @public
 export class HfDatasetLayout<Q = string> implements Layout<Q> {
     // Warning: (ae-forgotten-export) The symbol "Options_3" needs to be exported by the entry point index.d.ts
-    constructor(options: Options_3 & {
+    constructor(options: (Options_3 & {
         readonly queries: QueryFormat<Q>;
-    });
-    constructor(options: WhenText<Q, Options_3>);
+    }) | WhenText<Q, Options_3 & {
+        readonly queries?: never;
+    }>);
     // (undocumented)
     read(fileSystem: FileSystem): Promise<SplitData<Q>>;
     readTopics(fileSystem: FileSystem): Promise<TopicsData<Q>>;
@@ -240,7 +243,7 @@ export type HitRateOptions = {
 };
 
 // @public (undocumented)
-export class InferredAveragePrecision<const O extends InferredAveragePrecisionOptions = Record<never, never>> implements Measure<MeasureName<'infAP', O, 'relevanceLevel'>> {
+export class InferredAveragePrecision<const O extends InferredAveragePrecisionOptions = NoOptions<InferredAveragePrecisionOptions>> implements Measure<MeasureName<'infAP', O, 'relevanceLevel'>> {
     constructor(given?: OnlyOptions<O, InferredAveragePrecisionOptions>);
     // (undocumented)
     readonly higherIsBetter = true;
@@ -561,7 +564,7 @@ export class RankingComparer implements Comparer<QrelsCase, Ranking> {
 }
 
 // @public (undocumented)
-export class ReciprocalRank<const O extends ReciprocalRankOptions = Record<never, never>> implements Measure<MeasureName<'RR', O, EveryOption>> {
+export class ReciprocalRank<const O extends ReciprocalRankOptions = NoOptions<ReciprocalRankOptions>> implements Measure<MeasureName<'RR', O, EveryOption>> {
     constructor(given?: OnlyOptions<O, ReciprocalRankOptions>);
     // (undocumented)
     readonly higherIsBetter = true;

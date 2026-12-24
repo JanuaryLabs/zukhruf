@@ -11,6 +11,7 @@ import {
   ShellParser,
   type ShellVariant,
 } from './index.ts';
+import { nth } from './nth.ts';
 
 // Each script of the walk says where its text comes from (ADR 0016): the line and the
 // files the walk read are roots, and every other script names, in `in`, the script that
@@ -33,7 +34,8 @@ async function scripts(
         rest: 'unset',
       },
       read: (path) => {
-        if (Object.hasOwn(files, path)) return files[path]!;
+        const file = files[path];
+        if (file !== undefined) return file;
         throw Object.assign(new Error(`cannot read ${path}`), {
           code: 'ENOENT',
         });
@@ -47,7 +49,7 @@ async function scripts(
 function scriptOf(all: readonly Script[], text: string): Script {
   const found = all.filter((script) => script.text === text);
   assert.equal(found.length, 1, `one script of text ${JSON.stringify(text)}`);
-  return found[0]!;
+  return nth(found, 0);
 }
 
 // The script that holds `source`'s text, or the root kind for a root.
@@ -87,7 +89,7 @@ void test.each(
       const script = scriptOf(all, text);
       assert.equal(script.source.kind, kind);
       assert.equal(holder(script.source), all[0]);
-      assert.equal(all[0]!.source.kind, 'line');
+      assert.equal(all[0]?.source.kind, 'line');
     }),
 );
 
@@ -111,10 +113,7 @@ void test('an alias the line defines and uses is in the line and defined in it',
   const alias = scriptOf(all, 'git push');
   assert.equal(alias.source.kind, 'alias');
   assert.equal(holder(alias.source), all[0]);
-  assert.equal(
-    alias.source.kind === 'alias' ? alias.source.definedIn : null,
-    all[0],
-  );
+  assert.equal(alias.source.definedIn, all[0]);
 });
 
 void test('an EXIT trap is in the script that set it, where the shell that runs it exits', async () => {
@@ -199,13 +198,10 @@ void test('an alias ~/.zshenv defines and the -c text uses is in the -c text and
   const alias = scriptOf(all, 'git push --force');
   assert.equal(alias.source.kind, 'alias');
   assert.equal(holder(alias.source), argument);
-  assert.equal(
-    alias.source.kind === 'alias' ? alias.source.definedIn : null,
-    zshenv,
-  );
+  assert.equal(alias.source.definedIn, zshenv);
   assert.equal(argument.source.kind, 'argument');
   assert.equal(holder(argument.source), all[0]);
-  assert.equal(all[0]!.source.kind, 'line');
+  assert.equal(all[0]?.source.kind, 'line');
   assert.deepEqual(zshenv.source, {
     kind: 'startup-file',
     path: join(home.path, '.zshenv'),

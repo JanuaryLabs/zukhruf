@@ -202,10 +202,10 @@ export function conditionalStatus(
         if (a.value !== b.value && caseless(options)) return null;
         return (a.value === b.value) === (x.op !== BinTestOperator.TsNoMatch);
       }
-      const name = INTEGER_OPERATORS.get(x.op);
-      if (name === undefined) return null;
+      const compare = INTEGER.get(INTEGER_OPERATORS.get(x.op) ?? '');
+      if (compare === undefined) return null;
       const read = integers(a.value, b.value);
-      return read === null ? null : INTEGER.get(name)!(...read);
+      return read === null ? null : compare(...read);
     }
   }
 }

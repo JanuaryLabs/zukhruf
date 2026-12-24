@@ -4,6 +4,7 @@ import { setImmediate as nextTurn } from 'node:timers/promises';
 
 import { MockLanguageModelV4 } from 'ai/test';
 
+import { Latch } from '@zukhruf/async';
 import { test } from '@zukhruf/parameterized-test';
 import { open } from '@zukhruf/sqlite-open';
 import { Vector } from '@zukhruf/vectors';
@@ -390,7 +391,7 @@ test("the filter and includeVectors of the call reach each search, its abort sig
   assert.equal(signals.length, 3);
   for (const signal of signals) {
     assert.equal(signal?.aborted, true);
-    assert.equal(signal?.reason, reason);
+    assert.equal(signal.reason, reason);
   }
   assert.deepEqual(
     results.map(({ passage, score, vector }) => [passage.id, score, vector]),
@@ -440,7 +441,7 @@ test('the failures of the searches merge by name, in the order of the searches, 
     ['renew certificate', new Map([['news', second]])],
   ]);
   const federation = {
-    retrieve: async (query: QueryType): Promise<RetrievalResult<Passage>> => {
+    retrieve: async (query: QueryType): Promise<RetrievalResult> => {
       const text = typeof query === 'string' ? query : query.query;
       return {
         passages: [{ passage: { id: text, text, source: text, metadata: {} } }],
@@ -473,20 +474,22 @@ test('a search that throws aborts the signal of the other searches, with the err
   // other searches honour their signal, but stop only when released.
   const down = new RetrieverUnavailableError('HTTP 503');
   const events: string[] = [];
-  const release = Promise.withResolvers<void>();
+  const release = new Latch();
   const signals: (AbortSignal | undefined)[] = [];
-  const searching = Promise.withResolvers<void>();
+  const searching = new Latch();
   const source = {
     retrieve: (
       query: QueryType,
-      options: RetrieveOptions<Passage> = {},
-    ): Promise<RetrievalResult<Passage>> => {
+      options: RetrieveOptions = {},
+    ): Promise<RetrievalResult> => {
       if (query === 'revoke token') return Promise.reject(down);
       signals.push(options.signal);
-      if (signals.length === 2) searching.resolve();
-      return stopsWhenReleased(options.signal, release.promise, () =>
-        events.push(`${String(query)} stopped`),
-      );
+      if (signals.length === 2) searching.open();
+      return stopsWhenReleased(options.signal, release.wait(), () => {
+        events.push(
+          `${typeof query === 'string' ? query : query.query} stopped`,
+        );
+      });
     },
   };
   const retriever = new MultiQueryRetriever({
@@ -503,10 +506,10 @@ test('a search that throws aborts the signal of the other searches, with the err
       return error;
     },
   );
-  await searching.promise;
+  await searching.wait();
   await nextTurn();
   events.push('released');
-  release.resolve();
+  release.open();
   const outcome = await call;
 
   // Assert: the query and 'renew certificate' were searching.
@@ -520,7 +523,7 @@ test('a search that throws aborts the signal of the other searches, with the err
   assert.equal(signals.length, 2);
   for (const signal of signals) {
     assert.equal(signal?.aborted, true);
-    assert.equal(signal?.reason, down);
+    assert.equal(signal.reason, down);
   }
 });
 
@@ -529,19 +532,21 @@ test("the caller's abort aborts the signal of every search with its reason, and 
   const caller = new AbortController();
   const reason = new Error('the turn ended');
   const events: string[] = [];
-  const release = Promise.withResolvers<void>();
+  const release = new Latch();
   const signals: (AbortSignal | undefined)[] = [];
-  const searching = Promise.withResolvers<void>();
+  const searching = new Latch();
   const slow = {
     retrieve: (
       query: QueryType,
-      options: RetrieveOptions<Passage> = {},
-    ): Promise<RetrievalResult<Passage>> => {
+      options: RetrieveOptions = {},
+    ): Promise<RetrievalResult> => {
       signals.push(options.signal);
-      if (signals.length === 2) searching.resolve();
-      return stopsWhenReleased(options.signal, release.promise, () =>
-        events.push(`${String(query)} stopped`),
-      );
+      if (signals.length === 2) searching.open();
+      return stopsWhenReleased(options.signal, release.wait(), () => {
+        events.push(
+          `${typeof query === 'string' ? query : query.query} stopped`,
+        );
+      });
     },
   };
   const retriever = new MultiQueryRetriever({
@@ -558,11 +563,11 @@ test("the caller's abort aborts the signal of every search with its reason, and 
       return error;
     },
   );
-  await searching.promise;
+  await searching.wait();
   caller.abort(reason);
   await nextTurn();
   events.push('released');
-  release.resolve();
+  release.open();
   const outcome = await call;
 
   // Assert
@@ -575,7 +580,7 @@ test("the caller's abort aborts the signal of every search with its reason, and 
   ]);
   for (const signal of signals) {
     assert.equal(signal?.aborted, true);
-    assert.equal(signal?.reason, reason);
+    assert.equal(signal.reason, reason);
   }
 });
 
@@ -612,19 +617,19 @@ test("the caller's abort while the model writes the versions aborts the model's 
   const caller = new AbortController();
   const reason = new Error('the turn ended');
   const events: string[] = [];
-  const release = Promise.withResolvers<void>();
+  const release = new Latch();
   const signals: (AbortSignal | undefined)[] = [];
-  const writing = Promise.withResolvers<void>();
+  const writing = new Latch();
   const source = new RecordingRetriever(['alpha']);
   const retriever = new MultiQueryRetriever({
     retriever: source,
     model: new MockLanguageModelV4({
       doGenerate: async ({ abortSignal }) => {
         signals.push(abortSignal);
-        writing.resolve();
-        return await stopsWhenReleased(abortSignal, release.promise, () =>
-          events.push('model stopped'),
-        );
+        writing.open();
+        return await stopsWhenReleased(abortSignal, release.wait(), () => {
+          events.push('model stopped');
+        });
       },
     }),
     queryCount: 1,
@@ -638,11 +643,11 @@ test("the caller's abort while the model writes the versions aborts the model's 
       return error;
     },
   );
-  await writing.promise;
+  await writing.wait();
   caller.abort(reason);
   await nextTurn();
   events.push('released');
-  release.resolve();
+  release.open();
   const outcome = await call;
 
   // Assert

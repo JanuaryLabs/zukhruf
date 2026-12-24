@@ -14,17 +14,15 @@ type ResolvedDiagramPaper = {
 function resolveDiagramPaper(
   paper: DiagramPaper | undefined,
 ): ResolvedDiagramPaper | null {
-  if (!paper) return null;
+  if (paper === undefined || paper === false) return null;
   if (paper === true) {
     return { fill: 'background', stroke: false, rx: 0 };
   }
-  if (
-    paper.fill !== undefined &&
-    paper.fill !== 'background' &&
-    paper.fill !== 'surface'
-  ) {
+  // A caller without types can give any string.
+  const fill: string | undefined = paper.fill;
+  if (fill !== undefined && fill !== 'background' && fill !== 'surface') {
     throw new Error(
-      `Diagram paper fill must be "background" or "surface", got "${paper.fill}".`,
+      `Diagram paper fill must be "background" or "surface", got "${fill}".`,
     );
   }
   const rx = paper.rx ?? 0;

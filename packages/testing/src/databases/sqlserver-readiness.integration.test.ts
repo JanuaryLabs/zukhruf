@@ -48,7 +48,8 @@ test(
     await using proxy = await EngineProxy.start(engine);
     const held = proxy.hold('GET', LOGS, async ({ path }) => {
       const [, , id] = path.split('/');
-      assert.ok(id, 'LOGS matches /containers/<id>/logs');
+      if (id === undefined)
+        throw new Error('LOGS matches /containers/<id>/logs');
       const found = await client.containers.find(decodeURIComponent(id));
       if (found === undefined) return false;
       const { Config } = await found.inspect();
@@ -68,7 +69,8 @@ test(
     try {
       const { path } = await untilAborted(held.reached, t.signal);
       const [, , id] = path.split('/');
-      assert.ok(id, 'LOGS matches /containers/<id>/logs');
+      if (id === undefined)
+        throw new Error('LOGS matches /containers/<id>/logs');
       const container = await client.containers.find(decodeURIComponent(id));
       assert.ok(container, 'The dedicated server must have a container');
       await forLogMessage('Recovery is complete')({ container }, t.signal);

@@ -15,6 +15,7 @@ import type {
 import { tagPosition } from './labels.ts';
 import { measureEdgeTags } from './measure.ts';
 import { simplifyPath } from './path.ts';
+import { elementAt, lookUp } from './present.ts';
 import { searchRoute } from './route-search.ts';
 import { OPPOSITE, OUTWARD } from './sides.ts';
 import { LAYOUT_TOKENS } from './tokens.ts';
@@ -57,15 +58,17 @@ export function routeGraph(
   for (;;) {
     const routed = routeConnections(
       ir,
-      candidates.map((options, index) => options[choices[index]!]!),
+      candidates.map((options, index) =>
+        elementAt(options, elementAt(choices, index)),
+      ),
       nodes,
       groups,
       searchMargin,
     );
     if (!('unrouted' in routed)) return routed;
-    const options = candidates[routed.unrouted]!;
-    const next = choices[routed.unrouted]! + 1;
-    if (next === options.length) throw noRoute(options[0]!);
+    const options = elementAt(candidates, routed.unrouted);
+    const next = elementAt(choices, routed.unrouted) + 1;
+    if (next === options.length) throw noRoute(elementAt(options, 0));
     choices[routed.unrouted] = next;
   }
 }
@@ -134,7 +137,7 @@ function routeConnections(
     const runs = routed
       .filter((route) => !overlaps(route.junctions, junctions))
       .flatMap((route) => segments(route.points));
-    const { start, startStub, end, endStub } = attachments[index]!;
+    const { start, startStub, end, endStub } = elementAt(attachments, index);
     const stubs: [Point, Point][] = [
       [start, startStub],
       [endStub, end],
@@ -173,7 +176,7 @@ function routeConnections(
     paths.set(connection, points);
 
     if (connection.edge !== undefined) {
-      const edge = ir.edges[connection.edge]!;
+      const edge = elementAt(ir.edges, connection.edge);
       const isFree = (box: Box, ownSegments: boolean) =>
         solid.every(({ visual }) => !intersects(box, visual)) &&
         groups.every(
@@ -198,7 +201,7 @@ function routeConnections(
           const named: string[] = [];
           if (label) {
             named.push(
-              `label "${edge.label!.join(' / ')}" (${Math.ceil(label.w)}×${Math.ceil(label.h)})`,
+              `label "${(edge.label ?? []).join(' / ')}" (${Math.ceil(label.w)}×${Math.ceil(label.h)})`,
             );
           }
           if (badge) {
@@ -227,7 +230,7 @@ function routeConnections(
   const edges: RoutedGraph['edges'] = [];
   const leaders: RoutedGraph['leaders'] = [];
   for (const connection of connections) {
-    const points = paths.get(connection)!;
+    const points = lookUp(paths, connection);
     if (connection.edge === undefined) {
       leaders.push({
         note: connection.from.shape.id,
@@ -237,7 +240,7 @@ function routeConnections(
       continue;
     }
     edges.push({
-      edge: ir.edges[connection.edge]!,
+      edge: elementAt(ir.edges, connection.edge),
       exitSide: connection.from.side,
       entrySide: connection.to.side,
       points,
@@ -264,7 +267,13 @@ function endName({ shape, side, port }: ConnectionEnd): string {
 }
 
 function segments(points: Point[]): [Point, Point][] {
-  return points.slice(1).map((point, index) => [points[index]!, point]);
+  const pairs: [Point, Point][] = [];
+  let previous: Point | undefined;
+  for (const point of points) {
+    if (previous) pairs.push([previous, point]);
+    previous = point;
+  }
+  return pairs;
 }
 
 function overlaps(a: Set<string>, b: Set<string>): boolean {

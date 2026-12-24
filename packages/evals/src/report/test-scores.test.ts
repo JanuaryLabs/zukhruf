@@ -32,7 +32,8 @@ const eighths = (values: Record<string, number>): Epochs =>
 
 const heatmap = (section: TestScores<string, Weighted>) => {
   const [primitive, ...rest] = section.primitives;
-  assert.ok(primitive instanceof Heatmap && rest.length === 0);
+  assert.ok(primitive instanceof Heatmap);
+  assert.equal(rest.length, 0);
   return primitive;
 };
 
@@ -166,10 +167,16 @@ void test.each(
       name: 'thousands of tests are counted with a thousands separator',
       baseline: {
         ...eighths(
-          Object.fromEntries([
-            ...Array.from({ length: 1100 }, (_, at) => [`up${at}`, 1]),
-            ...Array.from({ length: 1050 }, (_, at) => [`down${at}`, 2]),
-            ...Array.from({ length: 1010 }, (_, at) => [`same${at}`, 3]),
+          Object.fromEntries<number>([
+            ...Array.from({ length: 1100 }, (_, at) => [`up${at}`, 1] as const),
+            ...Array.from(
+              { length: 1050 },
+              (_, at) => [`down${at}`, 2] as const,
+            ),
+            ...Array.from(
+              { length: 1010 },
+              (_, at) => [`same${at}`, 3] as const,
+            ),
           ]),
         ),
         ...Object.fromEntries(
@@ -180,11 +187,11 @@ void test.each(
         ),
       },
       change: eighths(
-        Object.fromEntries([
-          ...Array.from({ length: 1100 }, (_, at) => [`up${at}`, 2]),
-          ...Array.from({ length: 1050 }, (_, at) => [`down${at}`, 1]),
-          ...Array.from({ length: 1010 }, (_, at) => [`same${at}`, 3]),
-          ...Array.from({ length: 1001 }, (_, at) => [`none${at}`, 1]),
+        Object.fromEntries<number>([
+          ...Array.from({ length: 1100 }, (_, at) => [`up${at}`, 2] as const),
+          ...Array.from({ length: 1050 }, (_, at) => [`down${at}`, 1] as const),
+          ...Array.from({ length: 1010 }, (_, at) => [`same${at}`, 3] as const),
+          ...Array.from({ length: 1001 }, (_, at) => [`none${at}`, 1] as const),
         ]),
       ),
       claim:

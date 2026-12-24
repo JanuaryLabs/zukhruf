@@ -38,7 +38,7 @@ const readmeSpace = () =>
   });
 
 void test('a factor with no levels is refused, and the error names the factor', () => {
-  assert.throws(declareUntyped({ reranker: [] }), refusedFor('reranker'));
+  assert.throws(() => declareUntyped({ reranker: [] }), refusedFor('reranker'));
 });
 
 void test('two levels with one value in a factor are refused, and the error names the factor and the value', () => {
@@ -106,7 +106,8 @@ void test.each(
   (row) =>
     test(`a level whose value is ${row.name} is refused`, () => {
       assert.throws(
-        declareUntyped({ rrfK: [{ value: row.value, source: 'a source' }] }),
+        () =>
+          declareUntyped({ rrfK: [{ value: row.value, source: 'a source' }] }),
         refusedFor('rrfK'),
       );
     }),
@@ -219,11 +220,14 @@ void test.each(
 
 void test('the size and the last configuration of a space too large to list come without listing it', () => {
   const levels = (name: string): [Level, ...Level[]] => {
-    const [first, ...rest] = Array.from({ length: 100 }, (_, value) => ({
+    const level = (value: number) => ({
       value,
       source: `${name} level ${value}`,
-    }));
-    return [first!, ...rest];
+    });
+    return [
+      level(0),
+      ...Array.from({ length: 99 }, (_, index) => level(index + 1)),
+    ];
   };
   // 100^6 = 10^12 configurations: listing them would not finish.
   const space = new SearchSpace({
@@ -314,8 +318,10 @@ void test('a sample draws each level of a factor with equal chance, whatever fac
   const draws = 4000;
 
   let off = 0;
-  for (let draw = 0; draw < draws; draw++)
-    if (sample(space, 1, random)[0]!.values.reranker === 'off') off++;
+  for (let draw = 0; draw < draws; draw++) {
+    const [drawn] = sample(space, 1, random);
+    if (drawn?.values.reranker === 'off') off++;
+  }
 
   // Configuration-uniform draws give 2 of 6, branch-uniform draws 1 of 2 (ADR 0006).
   assert.ok(Math.abs(off / draws - 0.5) < 0.03, `P(off) = ${off / draws}`);
@@ -343,7 +349,7 @@ void test('a sample whose draws stop adding configurations fills from the rest o
 
   const drawn = sample(space, 6, stuck);
 
-  assert.equal(drawn[0]!.id, grid(space).at(0).id);
+  assert.equal(drawn[0]?.id, grid(space).at(0).id);
   assert.deepEqual(
     drawn.map((configuration) => configuration.id).sort(),
     [...grid(space)].map((configuration) => configuration.id).sort(),
@@ -514,11 +520,14 @@ void test('a factor name in the subtrees of two factors that appear together is 
 
 void test('a space too large for an exact index has its exact count, and grid() refuses it naming the limit', () => {
   const levels = (name: string): [Level, ...Level[]] => {
-    const [first, ...rest] = Array.from({ length: 100 }, (_, value) => ({
+    const level = (value: number) => ({
       value,
       source: `${name} level ${value}`,
-    }));
-    return [first!, ...rest];
+    });
+    return [
+      level(0),
+      ...Array.from({ length: 99 }, (_, index) => level(index + 1)),
+    ];
   };
 
   // 100^9 = 10^18 configurations, above Number.MAX_SAFE_INTEGER.
@@ -542,7 +551,7 @@ void test('a space too large for an exact index has its exact count, and grid() 
 });
 
 void test('a declaration that is not an object is refused', () => {
-  assert.throws(declareUntyped(null), SearchSpaceError);
+  assert.throws(() => declareUntyped(null), SearchSpaceError);
 });
 
 void test('a level that owns two factors decodes every combination of them', () => {
@@ -620,7 +629,7 @@ void test.each(
     { name: 'null', values: null, holds: false },
   ],
   (row) =>
-    test(`contains() is ${row.holds} for ${row.name}`, () => {
+    test(`contains() is ${String(row.holds)} for ${row.name}`, () => {
       assert.equal(readmeSpace().contains(row.values), row.holds);
     }),
 );
@@ -640,13 +649,11 @@ void test('configuration(values) is the configuration the grid holds for the sam
 });
 
 void test('configuration(values) with values the space does not contain is refused', () => {
-  const space = readmeSpace();
+  // The types refuse these values; JavaScript callers give them.
+  const space: { configuration(values: unknown): unknown } = readmeSpace();
 
   assert.throws(
-    () =>
-      Reflect.apply(space.configuration, space, [
-        { reranker: 'off', depth: 40, rrfK: 60 },
-      ]),
+    () => space.configuration({ reranker: 'off', depth: 40, rrfK: 60 }),
     refusedFor('depth'),
   );
 });

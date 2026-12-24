@@ -563,7 +563,7 @@ void test.each(
 
 void test.each(cutoffClasses, ({ name, make }) =>
   test(`${name} takes the k 1`, () => {
-    assert.doesNotThrow(() => make(1));
+    assert.equal(typeof make(1), 'object');
   }),
 );
 
@@ -611,7 +611,7 @@ void test.each(
 
 void test.each(levelClasses, ({ name, make }) =>
   test(`${name} takes the relevance level 1`, () => {
-    assert.doesNotThrow(() => make(1));
+    assert.equal(typeof make(1), 'object');
   }),
 );
 
@@ -665,7 +665,7 @@ void test.each(
     },
   ],
   ({ name, scorer, higherIsBetter }) =>
-    test(`${name} declares higherIsBetter ${higherIsBetter}`, () => {
+    test(`${name} declares higherIsBetter ${String(higherIsBetter)}`, () => {
       assert.equal(scorer.higherIsBetter, higherIsBetter);
     }),
 );

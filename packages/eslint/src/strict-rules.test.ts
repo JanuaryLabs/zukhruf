@@ -7,7 +7,6 @@ import tseslint from 'typescript-eslint';
 
 import { describe, test } from '@zukhruf/parameterized-test';
 
-import { OFF_LIST } from './off-list.ts';
 import { fixtureWorkspace } from './testing/fixture-workspace.ts';
 import { fixtureConfig, lint, printConfig } from './testing/run-eslint.ts';
 import { isRecord } from './unknown-values.ts';
@@ -27,6 +26,7 @@ const PRESETS = `{ plugins: { zukhruf }, extends: ['zukhruf/base', 'zukhruf/test
 
 /** The rules that zukhruf leaves off for good, with their reasons in docs/adr/0034 or beside the rule. */
 const OFF_FOR_GOOD = [
+  '@typescript-eslint/no-unnecessary-type-parameters',
   '@typescript-eslint/no-unsafe-enum-assignment',
   '@typescript-eslint/no-unused-vars',
   '@typescript-eslint/require-await',
@@ -53,7 +53,7 @@ async function severities(
 }
 
 describe('strict rules', () => {
-  test('in a TypeScript test file, each rule of the strict, regexp and node-test sets is an error, except the off list and the rules that are off for good', async () => {
+  test('in a TypeScript test file, each rule of the strict, regexp and node-test sets is an error, except the rules that are off for good', async () => {
     // Arrange
     await using workspace = await fixtureWorkspace({
       'nx.json': '{}',
@@ -86,10 +86,7 @@ describe('strict rules', () => {
     const notAnError = [...community, ...added].filter(
       (rule) => severity.get(rule) !== 2,
     );
-    assert.deepEqual(
-      new Set(notAnError),
-      new Set([...OFF_LIST, ...OFF_FOR_GOOD]),
-    );
+    assert.deepEqual(new Set(notAnError), new Set(OFF_FOR_GOOD));
     assert.deepEqual(
       notAnError.filter((rule) => (severity.get(rule) ?? 0) !== 0),
       [],
@@ -135,7 +132,7 @@ describe('strict rules', () => {
         'eslint.config.mjs': fixtureConfig(PRESETS),
         [file]: [
           `eval('1');`,
-          `export const digits = new RegExp('[0-9]', 'u');`,
+          `export const letters = new RegExp('[a-f]', 'u');`,
           `export const one = /1/iu;`,
           ``,
         ].join('\n'),
@@ -188,32 +185,7 @@ describe('strict rules', () => {
     );
   });
 
-  test('a host that turned a rule of the off list on before the presets keeps it on', async () => {
-    // Arrange
-    await using workspace = await fixtureWorkspace({
-      'nx.json': '{}',
-      'tsconfig.json': tsconfig,
-      'eslint.config.mjs': fixtureConfig(
-        `{
-           files: ['**/*.ts'],
-           rules: { '@typescript-eslint/restrict-template-expressions': 'error' },
-         },
-         ${PRESETS}`,
-      ),
-      'src/label.ts': 'export {};\n',
-    });
-
-    // Act
-    const severity = await severities(workspace.root, 'src/label.ts');
-
-    // Assert
-    assert.equal(
-      severity.get('@typescript-eslint/restrict-template-expressions'),
-      2,
-    );
-  });
-
-  test('while no-explicit-any and no-non-null-assertion are on the off list, base keeps them off over a preset that warns on them, as the TypeScript preset of Nx does', async () => {
+  test('base reports any and a non-null assertion as errors, over a preset that only warns on them, as the TypeScript preset of Nx does', async () => {
     // Arrange
     await using workspace = await fixtureWorkspace({
       'nx.json': '{}',
@@ -228,19 +200,14 @@ describe('strict rules', () => {
          },
          ${PRESETS}`,
       ),
-      'src/first.ts': [
-        `export const first = (values: any[]): unknown => values.at(0)!;`,
-        ``,
-      ].join('\n'),
+      'src/first.ts': 'export {};\n',
     });
 
     // Act
-    const findings = await lint(workspace.root, ['src']);
+    const severity = await severities(workspace.root, 'src/first.ts');
 
     // Assert
-    assert.deepEqual(
-      findings.filter(({ ruleId }) => ruleId !== null && OFF_LIST.has(ruleId)),
-      [],
-    );
+    assert.equal(severity.get('@typescript-eslint/no-explicit-any'), 2);
+    assert.equal(severity.get('@typescript-eslint/no-non-null-assertion'), 2);
   });
 });

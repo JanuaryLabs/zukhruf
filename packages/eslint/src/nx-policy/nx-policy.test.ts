@@ -15,7 +15,7 @@ test('dependencyPolicy is the full policy: test files ignored, shipped code chec
     policy.ignoredFiles.some((glob) =>
       matchesGlob(path, glob.replace('{projectRoot}', 'libs/greet')),
     );
-  for (const extension of [
+  const testFiles = [
     'ts',
     'tsx',
     'cts',
@@ -24,15 +24,12 @@ test('dependencyPolicy is the full policy: test files ignored, shipped code chec
     'jsx',
     'cjs',
     'mjs',
-  ]) {
-    for (const kind of ['test', 'spec']) {
-      const testFile = `libs/greet/src/deep/x.${kind}.${extension}`;
-      assert.ok(ignored(testFile), `Test files must stay ignored: ${testFile}`);
-    }
-  }
-  for (const shipped of ['libs/greet/src/x.ts', 'libs/greet/src/x.mjs']) {
-    assert.ok(!ignored(shipped), `Shipped code must stay checked: ${shipped}`);
-  }
+  ].flatMap((extension) => [
+    `libs/greet/src/deep/x.test.${extension}`,
+    `libs/greet/src/deep/x.spec.${extension}`,
+  ]);
+  const shipped = ['libs/greet/src/x.ts', 'libs/greet/src/x.mjs'];
+  assert.deepEqual([...testFiles, ...shipped].filter(ignored), testFiles);
 });
 
 test('dependencyPolicy ignores a build script at the project root, which never ships, and still checks a build.ts in the source', () => {
@@ -42,16 +39,11 @@ test('dependencyPolicy ignores a build script at the project root, which never s
     policy.ignoredFiles.some((glob) =>
       matchesGlob(path, glob.replace('{projectRoot}', 'libs/greet')),
     );
-  for (const extension of ['ts', 'mts', 'cts', 'js', 'mjs', 'cjs'])
-    assert.ok(
-      ignored(`libs/greet/build.${extension}`),
-      `A root build script must be ignored: build.${extension}`,
-    );
-  for (const shipped of [
-    'libs/greet/src/build.ts',
-    'libs/greet/scripts/build.mjs',
-  ])
-    assert.ok(!ignored(shipped), `Shipped code must stay checked: ${shipped}`);
+  const buildScripts = ['ts', 'mts', 'cts', 'js', 'mjs', 'cjs'].map(
+    (extension) => `libs/greet/build.${extension}`,
+  );
+  const shipped = ['libs/greet/src/build.ts', 'libs/greet/scripts/build.mjs'];
+  assert.deepEqual([...buildScripts, ...shipped].filter(ignored), buildScripts);
 });
 
 test('dependencyPolicy ignores the build context of an image, which declares its own dependencies, and still checks the code beside it', () => {
@@ -61,21 +53,17 @@ test('dependencyPolicy ignores the build context of an image, which declares its
     policy.ignoredFiles.some((glob) =>
       matchesGlob(path, glob.replace('{projectRoot}', 'libs/greet')),
     );
-  for (const context of [
+  const context = [
     'libs/greet/src/oidc/issuer.image/host.mjs',
     'libs/greet/src/oidc/issuer.image/Dockerfile',
     'libs/greet/issuer.image/lib/claims.ts',
-  ])
-    assert.ok(
-      ignored(context),
-      `An image's context must be ignored: ${context}`,
-    );
-  for (const shipped of [
+  ];
+  const shipped = [
     'libs/greet/src/oidc/issuer.ts',
     'libs/greet/src/image/build.ts',
     'libs/greet/src/oidc/issuer.image.ts',
-  ])
-    assert.ok(!ignored(shipped), `Shipped code must stay checked: ${shipped}`);
+  ];
+  assert.deepEqual([...context, ...shipped].filter(ignored), context);
 });
 
 test('dependencyPolicy lets a project change a switch it names', () => {

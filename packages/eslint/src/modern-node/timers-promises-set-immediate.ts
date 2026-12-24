@@ -1,7 +1,8 @@
 import {
   ASTUtils,
+  AST_NODE_TYPES,
   ESLintUtils,
-  type TSESLint,
+  TSESLint,
   type TSESTree,
 } from '@typescript-eslint/utils';
 
@@ -13,17 +14,18 @@ type Executor = TSESTree.ArrowFunctionExpression | TSESTree.FunctionExpression;
 
 /** The one statement of a function body, or the expression of an arrow. */
 function onlyExpression(body: Executor['body']): TSESTree.Node | undefined {
-  if (body.type !== 'BlockStatement') return body;
+  if (body.type !== AST_NODE_TYPES.BlockStatement) return body;
   const [statement, ...rest] = body.body;
-  return rest.length === 0 && statement?.type === 'ExpressionStatement'
+  return rest.length === 0 &&
+    statement?.type === AST_NODE_TYPES.ExpressionStatement
     ? statement.expression
     : undefined;
 }
 
 function isFunction(node: TSESTree.Node | undefined): node is Executor {
   return (
-    node?.type === 'ArrowFunctionExpression' ||
-    node?.type === 'FunctionExpression'
+    node?.type === AST_NODE_TYPES.ArrowFunctionExpression ||
+    node?.type === AST_NODE_TYPES.FunctionExpression
   );
 }
 
@@ -38,13 +40,14 @@ function resolvesWithNoValue(
   callback: TSESTree.Node | undefined,
   resolve: string,
 ): boolean {
-  if (callback?.type === 'Identifier') return callback.name === resolve;
+  if (callback?.type === AST_NODE_TYPES.Identifier)
+    return callback.name === resolve;
   if (!isFunction(callback) || callback.params.length > 0) return false;
   const call = onlyExpression(callback.body);
   return (
-    call?.type === 'CallExpression' &&
+    call?.type === AST_NODE_TYPES.CallExpression &&
     call.arguments.length === 0 &&
-    call.callee.type === 'Identifier' &&
+    call.callee.type === AST_NODE_TYPES.Identifier &&
     call.callee.name === resolve
   );
 }
@@ -60,20 +63,20 @@ function immediateCallOf(
 ): TSESTree.CallExpression | undefined {
   const [executor, ...rest] = node.arguments;
   if (
-    node.callee.type !== 'Identifier' ||
+    node.callee.type !== AST_NODE_TYPES.Identifier ||
     node.callee.name !== 'Promise' ||
     rest.length > 0 ||
     !isFunction(executor) ||
     executor.params.length !== 1 ||
-    executor.params[0]?.type !== 'Identifier'
+    executor.params[0]?.type !== AST_NODE_TYPES.Identifier
   ) {
     return undefined;
   }
   const resolve = executor.params[0].name;
   const call = onlyExpression(executor.body);
   if (
-    call?.type !== 'CallExpression' ||
-    call.callee.type !== 'Identifier' ||
+    call?.type !== AST_NODE_TYPES.CallExpression ||
+    call.callee.type !== AST_NODE_TYPES.Identifier ||
     call.callee.name !== 'setImmediate' ||
     call.arguments.length !== 1 ||
     !resolvesWithNoValue(call.arguments[0], resolve)
@@ -91,7 +94,7 @@ function timersPromisesImports(
 ): TSESTree.ImportDeclaration[] {
   return program.body.filter(
     (statement): statement is TSESTree.ImportDeclaration =>
-      statement.type === 'ImportDeclaration' &&
+      statement.type === AST_NODE_TYPES.ImportDeclaration &&
       statement.importKind !== 'type' &&
       TIMERS_PROMISES.has(statement.source.value),
   );
@@ -104,14 +107,14 @@ function importedImmediate(
   for (const { specifiers } of declarations) {
     for (const specifier of specifiers) {
       if (
-        specifier.type === 'ImportSpecifier' &&
+        specifier.type === AST_NODE_TYPES.ImportSpecifier &&
         specifier.importKind !== 'type' &&
-        specifier.imported.type === 'Identifier' &&
+        specifier.imported.type === AST_NODE_TYPES.Identifier &&
         specifier.imported.name === 'setImmediate'
       ) {
         return specifier.local.name;
       }
-      if (specifier.type === 'ImportNamespaceSpecifier') {
+      if (specifier.type === AST_NODE_TYPES.ImportNamespaceSpecifier) {
         return `${specifier.local.name}.setImmediate`;
       }
     }
@@ -123,7 +126,7 @@ function importedImmediate(
 function readsImport(scope: TSESLint.Scope.Scope, name: string): boolean {
   const [object = name] = name.split('.');
   const definition = ASTUtils.findVariable(scope, object)?.defs[0];
-  return definition?.type === 'ImportBinding';
+  return definition?.type === TSESLint.Scope.DefinitionType.ImportBinding;
 }
 
 /**
@@ -166,12 +169,12 @@ const rule = ESLintUtils.RuleCreator.withoutDocs({
       declarations: TSESTree.ImportDeclaration[],
     ): TSESLint.RuleFix {
       const named = declarations.find(({ specifiers }) =>
-        specifiers.some(({ type }) => type === 'ImportSpecifier'),
+        specifiers.some(({ type }) => type === AST_NODE_TYPES.ImportSpecifier),
       );
       const last = named?.specifiers.at(-1);
       if (last) return fixer.insertTextAfter(last, ', setImmediate');
       const lastImport = sourceCode.ast.body.findLast(
-        ({ type }) => type === 'ImportDeclaration',
+        ({ type }) => type === AST_NODE_TYPES.ImportDeclaration,
       );
       return lastImport
         ? fixer.insertTextAfter(lastImport, `\n${IMPORT}`)

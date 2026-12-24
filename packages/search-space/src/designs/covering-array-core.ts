@@ -41,7 +41,8 @@ export type Ban = {
 // An object, not a symbol: covertable evaluates every operand of an `and`, and `gt` on a symbol throws.
 const absent = Object.freeze({});
 type Cell = Scalar | typeof absent;
-const present = (cell: Cell): cell is Scalar => cell !== absent;
+const present = (cell: unknown): cell is Scalar =>
+  ['string', 'number', 'boolean'].includes(typeof cell);
 
 type Clause = Ban['when'][string];
 const isLevels = (clause: Clause): clause is readonly Scalar[] =>
@@ -143,16 +144,22 @@ export function cover(
       condition: { operator: 'and', conditions: clauses },
     });
   }
-  const rows = make(factors, {
+  // The types of covertable's rows do not resolve under this module resolution.
+  const rows: readonly unknown[] = make(factors, {
     strength,
     constraints,
     ...(salt === undefined ? {} : { salt }),
   });
   return rows.map((row) => {
+    if (!(row instanceof Object))
+      throw new TypeError(
+        `covertable gave the row ${String(row)}, not an object.`,
+      );
+    const cells = new Map<string, unknown>(Object.entries(row));
     const named: Record<string, Scalar> = {};
     for (const column of columns) {
-      const value = row[key(column.name)];
-      if (value !== undefined && present(value)) named[column.name] = value;
+      const value = cells.get(key(column.name));
+      if (present(value)) named[column.name] = value;
     }
     return named;
   });

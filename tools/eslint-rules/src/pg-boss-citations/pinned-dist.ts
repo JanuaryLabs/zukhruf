@@ -24,7 +24,7 @@ export function pinnedDist(from: string): PinnedDist {
     .filter((file) => file.endsWith('.js'))
     .map((file) => file.replaceAll('\\', '/'));
   const read: PinnedDist = {
-    version: String(JSON.parse(readFileSync(manifest, 'utf8')).version),
+    version: versionOf(manifest),
     lines: new Map(
       files.map((file) => [
         file,
@@ -34,6 +34,20 @@ export function pinnedDist(from: string): PinnedDist {
   };
   byManifest.set(manifest, read);
   return read;
+}
+
+/** The version that a package.json gives. */
+export function versionOf(manifest: string): string {
+  const parsed: unknown = JSON.parse(readFileSync(manifest, 'utf8'));
+  if (
+    typeof parsed !== 'object' ||
+    parsed === null ||
+    !('version' in parsed) ||
+    typeof parsed.version !== 'string'
+  ) {
+    throw new Error(`${manifest} has no version`);
+  }
+  return parsed.version;
 }
 
 function lineCount(text: string): number {

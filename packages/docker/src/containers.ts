@@ -11,6 +11,13 @@ import {
 import { type WallClock, delay, poll } from '@zukhruf/async';
 
 import { ContainerProcess, ExecProcess } from './container-process.ts';
+import {
+  isContainerInspect,
+  isContainerList,
+  isContainerWait,
+  isCreated,
+  isExecInspect,
+} from './engine-answers.ts';
 import type * as EngineApi from './engine-api.ts';
 import {
   type EngineClient,
@@ -405,7 +412,7 @@ export class Container {
       ref: options.ref,
     });
     this.#throwUnless(response, method, path);
-    return parseBody<EngineApi.ContainerInspectResponse>(response);
+    return parseBody(response, isContainerInspect);
   }
 
   /**
@@ -436,7 +443,7 @@ export class Container {
       this.#throwUnless(response, method, path);
     }
     if (!isSuccess(inspect)) throw bindSourceOr(error);
-    const container = parseBody<EngineApi.ContainerInspectResponse>(inspect);
+    const container = parseBody(inspect, isContainerInspect);
     for (const network of networksOf(container)) {
       const lookup = await this.#client.exchange(
         'GET',
@@ -537,7 +544,7 @@ export class Container {
       ref: options.ref,
     });
     this.#throwUnless(response, method, path);
-    return parseBody<EngineApi.ContainerWaitResponse>(response);
+    return parseBody(response, isContainerWait);
   }
 
   /**
@@ -576,7 +583,7 @@ export class Container {
       ref,
     });
     this.#throwUnless(response, method, path);
-    const { Id } = parseBody<{ Id: string }>(response);
+    const { Id } = parseBody(response, isCreated);
     return { ID: Id };
   }
 
@@ -609,7 +616,9 @@ export class Container {
       ref,
     });
     if (inspect.status === 404) return;
-    const state = parseBody<EngineApi.ContainerInspectResponse>(inspect).State;
+    const state = isSuccess(inspect)
+      ? parseBody(inspect, isContainerInspect).State
+      : undefined;
     const runs = state?.Running === true || state?.Paused === true;
     if (force !== true && runs) {
       throw new ContainerRunningError(
@@ -633,8 +642,7 @@ export class Container {
         if (!isSuccess(current)) {
           throw this.#client.error(current, 'GET', `${path}/json`);
         }
-        const status =
-          parseBody<EngineApi.ContainerInspectResponse>(current).State?.Status;
+        const status = parseBody(current, isContainerInspect).State?.Status;
         if (status === 'removing') return undefined;
         // The other removal ended and the container stays: remove it again.
         const again = await this.#client.exchange(method, path, {
@@ -791,7 +799,7 @@ export class Container {
       );
     }
     this.#throwUnless(created, method, path);
-    const { Id } = parseBody<{ Id: string }>(created);
+    const { Id } = parseBody(created, isCreated);
     const exec = `/exec/${encodeURIComponent(Id)}`;
     const execState = `${exec}/json`;
     const tty = body.Tty ?? false;
@@ -823,7 +831,7 @@ export class Container {
         ref: request.ref,
       });
       if (isSuccess(response)) {
-        return parseBody<EngineApi.ExecInspectResponse>(response);
+        return parseBody(response, isExecInspect);
       }
       const error = this.#client.error(response, 'GET', execState);
       // The engine drops an exec with its container: an inspect of the
@@ -1116,10 +1124,7 @@ export class Container {
     }
     if (
       isSuccess(inspect) &&
-      isReadOnly(
-        parseBody<EngineApi.ContainerInspectResponse>(inspect),
-        directory,
-      )
+      isReadOnly(parseBody(inspect, isContainerInspect), directory)
     ) {
       throw new ReadOnlyPathError(error.message, error, this.id, directory, {
         cause: error,
@@ -1184,7 +1189,7 @@ export class Container {
       ref: options.ref,
     });
     const status = isSuccess(inspect)
-      ? parseBody<EngineApi.ContainerInspectResponse>(inspect).State?.Status
+      ? parseBody(inspect, isContainerInspect).State?.Status
       : undefined;
     const gone =
       inspect.status === 404 || (status !== undefined && REMOVED.has(status));
@@ -1261,7 +1266,7 @@ export class Containers {
         ref,
       });
       if (isSuccess(response)) {
-        const { Id } = parseBody<EngineApi.ContainerCreateResponse>(response);
+        const { Id } = parseBody(response, isCreated);
         return new OwnedContainer(this.#client, Id, this.#clock);
       }
       const error = this.#client.error(response, method, path);
@@ -1362,7 +1367,7 @@ export class Containers {
     });
     if (response.status === 404) return undefined;
     if (!isSuccess(response)) throw this.#client.error(response, method, path);
-    const { Id } = parseBody<EngineApi.ContainerInspectResponse>(response);
+    const { Id } = parseBody(response, isContainerInspect);
     return new Container(this.#client, Id, this.#clock);
   }
 
@@ -1379,20 +1384,16 @@ export class Containers {
     });
     if (response.status === 404) return undefined;
     if (!isSuccess(response)) throw this.#client.error(response, method, path);
-    return parseBody<EngineApi.ContainerInspectResponse>(response);
+    return parseBody(response, isContainerInspect);
   }
 
   async list(
     options: RequestOptions & { all?: boolean; filters?: Filters } = {},
   ): Promise<EngineApi.ContainerSummary[]> {
-    return this.#client.json<EngineApi.ContainerSummary[]>(
-      'GET',
-      '/containers/json',
-      {
-        query: { all: options.all, filters: options.filters },
-        signal: options.signal,
-        ref: options.ref,
-      },
-    );
+    return this.#client.json('GET', '/containers/json', isContainerList, {
+      query: { all: options.all, filters: options.filters },
+      signal: options.signal,
+      ref: options.ref,
+    });
   }
 }

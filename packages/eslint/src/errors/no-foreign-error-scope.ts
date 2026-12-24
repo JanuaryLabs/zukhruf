@@ -1,4 +1,8 @@
-import { ESLintUtils, type TSESTree } from '@typescript-eslint/utils';
+import {
+  AST_NODE_TYPES,
+  ESLintUtils,
+  type TSESTree,
+} from '@typescript-eslint/utils';
 
 import { eslintRule } from '../authoring/rule-module.ts';
 import { nearestPackage } from '../workspace/package-manifest.ts';
@@ -6,10 +10,13 @@ import { isErrorScope } from './error-scope.ts';
 
 /** The text of a string literal or of a template with no substitution. */
 function literalText(node: TSESTree.Node | undefined): string | undefined {
-  if (node?.type === 'Literal' && typeof node.value === 'string') {
+  if (node?.type === AST_NODE_TYPES.Literal && typeof node.value === 'string') {
     return node.value;
   }
-  if (node?.type === 'TemplateLiteral' && node.expressions.length === 0) {
+  if (
+    node?.type === AST_NODE_TYPES.TemplateLiteral &&
+    node.expressions.length === 0
+  ) {
     return node.quasis[0]?.value.cooked ?? undefined;
   }
   return undefined;

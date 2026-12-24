@@ -12,7 +12,15 @@ import {
   fixtureConfig,
   lint,
 } from '../testing/run-eslint.ts';
+import { isRecord } from '../unknown-values.ts';
 import rule from './dependency-checks.ts';
+
+/** The object of a fixture's JSON file. */
+function parsedObject(text: string | undefined): Record<string, unknown> {
+  const value: unknown = JSON.parse(text ?? '');
+  assert.ok(isRecord(value));
+  return value;
+}
 
 const LEFT_PAD =
   'sha512-XI5MPzVNApjAyhQzphX8BkmKsKUxD4LdyK24iZeQ9x9KXt8ys0eo2V1lPb4fGkuVqsXHKVjTomyT2l2mnaTfZQA==';
@@ -83,8 +91,11 @@ function workspaceFiles({
     'index.ts': `export const shout = (text: string) => text.toUpperCase();\n`,
   },
 }: Layout): Record<string, string> {
-  const workspaces = [
-    ...Object.keys(apps).map((name) => [`apps/${name}`, `@fx/${name}`]),
+  const workspaces: [folder: string, name: string][] = [
+    ...Object.keys(apps).map((name): [folder: string, name: string] => [
+      `apps/${name}`,
+      `@fx/${name}`,
+    ]),
     ['libs/greet', '@fx/greet'],
     ['libs/shout', '@fx/shout'],
   ];
@@ -109,10 +120,12 @@ function workspaceFiles({
         },
       },
       ...Object.fromEntries(
-        workspaces.flatMap(([folder, name]) => [
-          [folder, { name, version: '0.0.0' }],
-          [`node_modules/${name}`, { resolved: folder, link: true }],
-        ]),
+        workspaces.flatMap(
+          ([folder, name]): [path: string, entry: object][] => [
+            [folder, { name, version: '0.0.0' }],
+            [`node_modules/${name}`, { resolved: folder, link: true }],
+          ],
+        ),
       ),
       'node_modules/left-pad': {
         version: '1.3.0',
@@ -137,53 +150,55 @@ function workspaceFiles({
       },
     },
   };
-  const appFiles = Object.entries(apps).flatMap(([name, app]) => {
-    // With no dependencies section at all, Nx lists every package it
-    // detects, ignored ones included.
-    const manifest = {
-      name: `@fx/${name}`,
-      version: '0.0.0',
-      repository: repository(`apps/${name}`),
-      dependencies: {},
-    };
-    const source = [
-      ...(app.imports ?? ['@fx/greet']).map(
-        (pkg, index) =>
-          `import * as m${index} from '${pkg}';\nconsole.log(m${index});\n`,
-      ),
-      ...(app.lazyImports ?? []).map((pkg) => `void import('${pkg}');\n`),
-    ].join('');
-    return 'build' in app
-      ? [
-          [`apps/${name}/package.json`, JSON.stringify(manifest)],
-          [
-            `apps/${name}/project.json`,
-            JSON.stringify({
-              name,
-              projectType: 'application',
-              implicitDependencies: app.implicitDependencies ?? [],
-              targets: { build: app.build },
-            }),
-          ],
-          [`apps/${name}/src/main.ts`, source],
-        ]
-      : [
-          [
-            `apps/${name}/package.json`,
-            JSON.stringify({
-              ...manifest,
-              nx: {
+  const appFiles = Object.entries(apps).flatMap(
+    ([name, app]): [path: string, text: string][] => {
+      // With no dependencies section at all, Nx lists every package it
+      // detects, ignored ones included.
+      const manifest = {
+        name: `@fx/${name}`,
+        version: '0.0.0',
+        repository: repository(`apps/${name}`),
+        dependencies: {},
+      };
+      const source = [
+        ...(app.imports ?? ['@fx/greet']).map(
+          (pkg, index) =>
+            `import * as m${index} from '${pkg}';\nconsole.log(m${index});\n`,
+        ),
+        ...(app.lazyImports ?? []).map((pkg) => `void import('${pkg}');\n`),
+      ].join('');
+      return 'build' in app
+        ? [
+            [`apps/${name}/package.json`, JSON.stringify(manifest)],
+            [
+              `apps/${name}/project.json`,
+              JSON.stringify({
+                name,
                 projectType: 'application',
                 implicitDependencies: app.implicitDependencies ?? [],
-              },
-              scripts: { build: app.buildScript },
-            }),
-          ],
-          [`apps/${name}/src/main.ts`, source],
-        ];
-  });
+                targets: { build: app.build },
+              }),
+            ],
+            [`apps/${name}/src/main.ts`, source],
+          ]
+        : [
+            [
+              `apps/${name}/package.json`,
+              JSON.stringify({
+                ...manifest,
+                nx: {
+                  projectType: 'application',
+                  implicitDependencies: app.implicitDependencies ?? [],
+                },
+                scripts: { build: app.buildScript },
+              }),
+            ],
+            [`apps/${name}/src/main.ts`, source],
+          ];
+    },
+  );
   return {
-    'nx.json': JSON.stringify({ ...JSON.parse(NX_JSON), targetDefaults }),
+    'nx.json': JSON.stringify({ ...parsedObject(NX_JSON), targetDefaults }),
     'package.json': JSON.stringify({
       name: 'fx',
       private: true,
@@ -328,8 +343,8 @@ describe('dependency checks', () => {
     for (const findings of [fromRoot, fromProject]) {
       assert.equal(findings.length, 1);
       assert.equal(findings[0]?.ruleId, 'manifest/dependency-checks');
-      assert.match(findings[0]?.message ?? '', /left-pad/);
-      assert.doesNotMatch(findings[0]?.message ?? '', /@fx\/greet/);
+      assert.match(findings[0].message, /left-pad/);
+      assert.doesNotMatch(findings[0].message, /@fx\/greet/);
     }
   });
 
@@ -366,7 +381,7 @@ describe('dependency checks', () => {
     const files = workspaceFiles({
       apps: { web: { build: VITE_BUILD, imports } },
     });
-    const manifest = JSON.parse(files['apps/web/package.json'] ?? '{}');
+    const manifest = parsedObject(files['apps/web/package.json']);
     return {
       ...files,
       'apps/web/package.json': JSON.stringify({
@@ -404,7 +419,7 @@ describe('dependency checks', () => {
     // Assert
     assert.equal(findings.length, 1);
     assert.equal(findings[0]?.ruleId, 'manifest/dependency-checks');
-    assert.match(findings[0]?.message ?? '', /left-pad/);
+    assert.match(findings[0].message, /left-pad/);
   });
 
   test('a bundled app declares the npm packages of the subpaths of a workspace package it imports, not of the others', async () => {
@@ -929,7 +944,9 @@ describe('dependency checks', () => {
     assert.match(findings[0]?.message ?? '', /pad/);
     assert.match(findings[0]?.message ?? '', /1\.3\.0/);
     assert.doesNotMatch(findings[0]?.message ?? '', /npm:/);
-    assert.equal(JSON.parse(manifest).dependencies.pad, '1.3.0');
+    assert.partialDeepStrictEqual(JSON.parse(manifest), {
+      dependencies: { pad: '1.3.0' },
+    });
   });
 
   void test.each(['left-pad', '@fx/left-pad'], (target) =>
@@ -962,10 +979,9 @@ describe('dependency checks', () => {
           },
         ],
       );
-      assert.equal(
-        JSON.parse(manifest).dependencies.pad,
-        `npm:${target}@1.3.0`,
-      );
+      assert.partialDeepStrictEqual(JSON.parse(manifest), {
+        dependencies: { pad: `npm:${target}@1.3.0` },
+      });
     }),
   );
 
@@ -1030,7 +1046,9 @@ describe('dependency checks', () => {
         },
       ],
     );
-    assert.equal(JSON.parse(manifest).dependencies['left-pad'], '1.4.0');
+    assert.partialDeepStrictEqual(JSON.parse(manifest), {
+      dependencies: { 'left-pad': '1.4.0' },
+    });
   });
 
   void test.each(
@@ -1070,7 +1088,9 @@ describe('dependency checks', () => {
             },
           ],
         );
-        assert.equal(JSON.parse(manifest).dependencies['left-pad'], '1.3.0');
+        assert.partialDeepStrictEqual(JSON.parse(manifest), {
+          dependencies: { 'left-pad': '1.3.0' },
+        });
       }),
   );
 
@@ -1328,7 +1348,7 @@ describe('dependency checks', () => {
     // Assert
     assert.equal(findings.length, 1);
     assert.equal(findings[0]?.ruleId, 'manifest/dependency-checks');
-    assert.match(findings[0]?.message ?? '', /left-pad/);
+    assert.match(findings[0].message, /left-pad/);
   });
 
   // greet ships index.ts; its src/testing folder imports left-pad, which greet
@@ -1409,7 +1429,7 @@ describe('dependency checks', () => {
         // Assert
         assert.equal(findings.length, 1);
         assert.equal(findings[0]?.ruleId, 'manifest/dependency-checks');
-        assert.match(findings[0]?.message ?? '', /left-pad/);
+        assert.match(findings[0].message, /left-pad/);
       }),
   );
 
@@ -1464,7 +1484,7 @@ describe('dependency checks', () => {
     // Assert
     assert.equal(findings.length, 1);
     assert.equal(findings[0]?.ruleId, 'manifest/dependency-checks');
-    assert.match(findings[0]?.message ?? '', /left-pad/);
+    assert.match(findings[0].message, /left-pad/);
   });
 
   test('the imports of a testing folder that a private package exports are not dependencies of the package', async () => {
@@ -1522,7 +1542,7 @@ describe('dependency checks', () => {
     // Assert
     assert.equal(findings.length, 1);
     assert.equal(findings[0]?.ruleId, 'manifest/dependency-checks');
-    assert.match(findings[0]?.message ?? '', /left-pad/);
+    assert.match(findings[0].message, /left-pad/);
   });
 
   test('a bundled app does not declare what the unexported testing folder of a package it inlines imports', async () => {
@@ -1580,7 +1600,7 @@ describe('dependency checks', () => {
     // Assert
     assert.equal(findings.length, 1);
     assert.equal(findings[0]?.ruleId, 'manifest/dependency-checks');
-    assert.match(findings[0]?.message ?? '', /left-pad/);
+    assert.match(findings[0].message, /left-pad/);
   });
 
   /**
@@ -1658,7 +1678,7 @@ describe('dependency checks', () => {
     // Assert
     assert.equal(findings.length, 1);
     assert.equal(findings[0]?.ruleId, 'manifest/dependency-checks');
-    assert.match(findings[0]?.message ?? '', /left-pad/);
+    assert.match(findings[0].message, /left-pad/);
   });
 
   void test.each(
@@ -1672,7 +1692,7 @@ describe('dependency checks', () => {
         const files = workspaceFiles({
           apps: { web: { build: VITE_BUILD, imports: [] } },
         });
-        const manifest = JSON.parse(files['apps/web/package.json'] ?? '{}');
+        const manifest = parsedObject(files['apps/web/package.json']);
         await using workspace = await fixtureWorkspace({
           ...files,
           'apps/web/package.json': JSON.stringify({
@@ -1755,7 +1775,7 @@ describe('dependency checks', () => {
         // Assert
         assert.equal(findings.length, 1);
         assert.equal(findings[0]?.ruleId, 'manifest/dependency-checks');
-        assert.match(findings[0]?.message ?? '', /left-pad/);
+        assert.match(findings[0].message, /left-pad/);
       }),
   );
 
@@ -1798,7 +1818,7 @@ describe('dependency checks', () => {
       `void import('left-pad');`,
     ],
     (padImport) =>
-      test(`a bundled app declares a package that a module its bundle loads imports as a value with ${padImport.split('\n')[0]}, though another imports it only as a type`, async () => {
+      test(`a bundled app declares a package that a module its bundle loads imports as a value with ${padImport.split('\n', 1).join('')}, though another imports it only as a type`, async () => {
         // Arrange
         await using workspace = await fixtureWorkspace(
           greetWithTypeImport(padImport),
@@ -1811,7 +1831,7 @@ describe('dependency checks', () => {
         // Assert
         assert.equal(findings.length, 1);
         assert.equal(findings[0]?.ruleId, 'manifest/dependency-checks');
-        assert.match(findings[0]?.message ?? '', /left-pad/);
+        assert.match(findings[0].message, /left-pad/);
       }),
   );
 
@@ -1962,7 +1982,7 @@ describe('dependency checks', () => {
       ],
     ] as const,
     ([declares, index, count]) =>
-      test(`a bundled app ${declares} what a module imports that a module its bundle loads imports with ${index.split('\n')[0]}`, async () => {
+      test(`a bundled app ${declares} what a module imports that a module its bundle loads imports with ${index.split('\n', 1).join('')}`, async () => {
         // Arrange: only heavy.ts imports left-pad.
         await using workspace = await fixtureWorkspace(
           workspaceFiles({
@@ -2043,7 +2063,7 @@ describe('dependency checks', () => {
               'heavy.ts': HEAVY,
             },
           });
-          const project = JSON.parse(files['libs/greet/project.json'] ?? '{}');
+          const project = parsedObject(files['libs/greet/project.json']);
           return {
             ...files,
             'libs/greet/project.json': JSON.stringify({
@@ -2180,6 +2200,6 @@ describe('dependency checks', () => {
     // Assert
     assert.equal(findings.length, 1);
     assert.equal(findings[0]?.ruleId, 'manifest/dependency-checks');
-    assert.match(findings[0]?.message ?? '', /left-pad/);
+    assert.match(findings[0].message, /left-pad/);
   });
 });

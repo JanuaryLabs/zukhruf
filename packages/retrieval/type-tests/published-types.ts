@@ -724,12 +724,9 @@ export const cancelling: Pick<PostgresQueryable, 'query'> = {
     return [];
   },
 };
-export const oldQueryable: Pick<PostgresQueryable, 'query'> = {
-  query: async (_sql, _parameters, options) => {
-    options?.abortSignal?.throwIfAborted(); // TS2339
-    return [];
-  },
-};
+export type OldQueryable = NonNullable<
+  Parameters<PostgresQueryable['query']>[2]
+>['abortSignal']; // TS2339
 
 // Each keyword retriever takes a match of its own engine, a Strategy over
 // the keyword index of that engine (ADR 0027): the match is required, the old
@@ -835,9 +832,20 @@ export const frequencyWithCutoff = new DropMostFrequent(articlesIndex, {
 });
 const and = { operator: 'AND' } as const;
 export const containsWithOperator = new ContainsAll(documentsIndex, and); // TS2554
-export const sqliteGivenPostgres = new AndMatch(articlesIndex); // TS2345
-export const postgresGivenSqlServer = new AllWords(documentsIndex); // TS2345
-export const sqlServerGivenSqlite = new FreeText(labelsIndex); // TS2345
+// A type argument has the check of a constructor argument.
+type Given<Parameter, Argument extends Parameter> = Argument;
+export type SqliteGivenPostgres = Given<
+  ConstructorParameters<typeof AndMatch<Metadata>>[0],
+  typeof articlesIndex // TS2344
+>;
+export type PostgresGivenSqlServer = Given<
+  ConstructorParameters<typeof AllWords<Metadata>>[0],
+  typeof documentsIndex // TS2344
+>;
+export type SqlServerGivenSqlite = Given<
+  ConstructorParameters<typeof FreeText<Metadata>>[0],
+  typeof labelsIndex // TS2344
+>;
 export const sqliteGivenPostgresMatch = new SqliteBM25Retriever({
   matching: new AllWords(articlesIndex), // TS2322
 });
@@ -964,7 +972,7 @@ const totalOf = async (
   retriever: Retriever<string, StoredPassage<Label>, Rescored<Collapsed>>,
 ): Promise<[total: number | undefined, score: number | undefined]> => {
   const [hit] = (await retriever.retrieve('q')).passages;
-  return [hit?.innerHits.total, hit?.score];
+  return [hit.innerHits.total, hit.score];
 };
 const rerankedHits = new RerankRetriever({ retriever: collapsing, model });
 export const keptByRerank = totalOf(rerankedHits);
@@ -1012,7 +1020,10 @@ export const plainAndHit = async () =>
         collapsing: { retriever: collapsing },
       },
     }).retrieve('q')
-  ).passages[0]?.innerHits; // TS2339
+  ).passages[0];
+export type InnerHitsOfPlainAndHit = NonNullable<
+  Awaited<ReturnType<typeof plainAndHit>>
+>['innerHits']; // TS2339
 export const scoredAndHit = new FusionRetriever({
   retrievers: {
     engine: { retriever: scoredEngine },
@@ -1034,9 +1045,7 @@ export const namedUnion = async (): Promise<number | undefined> => {
       },
     }).retrieve('q')
   ).passages;
-  return item !== undefined && 'innerHits' in item
-    ? item.innerHits.total
-    : item?.score;
+  return 'innerHits' in item ? item.innerHits.total : item.score;
 };
 export const namedUnionPathName = new FusionRetriever({
   retrievers: {
@@ -1110,8 +1119,8 @@ const byTagsOverSource = new SqliteBM25Retriever({
 });
 export const heads = async () => {
   const head = (await byTagsOverSource.retrieve('q')).passages[0];
-  const tags: readonly (string | null)[] | undefined = head?.collapse.values;
-  const sources: readonly string[] | undefined = head?.collapse.over.values;
+  const tags: readonly (string | null)[] | undefined = head.collapse.values;
+  const sources: readonly string[] | undefined = head.collapse.over.values;
   const lang: readonly (string | null)[] | undefined = (
     await new SqliteBM25Retriever({
       matching: new OrMatch(taggedIndex),
@@ -1123,10 +1132,11 @@ export const heads = async () => {
       matching: new OrMatch(taggedIndex),
     }).retrieve('q')
   ).passages[0];
-  void plainItem?.collapse; // TS2339
-  void (await summedWords.retrieve('q')).passages[0]?.collapse.over; // TS2339
-  const numbers: readonly number[] | undefined = head?.collapse.values; // TS2322
-  return { tags, sources, lang, numbers };
+  const plain: unknown = plainItem.collapse; // TS2339
+  const over: unknown = (await summedWords.retrieve('q')).passages[0]?.collapse
+    .over; // TS2339
+  const numbers: readonly number[] | undefined = head.collapse.values; // TS2322
+  return { tags, sources, lang, numbers, plain, over };
 };
 // Postgres: a keyword retriever takes a sum; an exact search groups
 // similarities, so no sum; HnswSearch walks an index for unheaded groups, so
@@ -1190,8 +1200,8 @@ export const postgresHeads = async () => {
   const sources: readonly string[] | undefined = (
     await summedPostgresWords.retrieve('q')
   ).passages[0]?.collapse.values;
-  void (await plainHnsw.retrieve('q')).passages[0]?.collapse; // TS2339
-  return { tags, sources };
+  const plain: unknown = (await plainHnsw.retrieve('q')).passages[0]?.collapse; // TS2339
+  return { tags, sources, plain };
 };
 // SQL Server: a keyword retriever takes a sum; an exact search groups
 // similarities, so no sum; ApproximateSearch walks a DiskANN index for
@@ -1247,8 +1257,9 @@ export const sqlServerHeads = async () => {
   const sources: readonly string[] | undefined = (
     await summedSqlServerWords.retrieve('q')
   ).passages[0]?.collapse.values;
-  void (await plainApproximate.retrieve('q')).passages[0]?.collapse; // TS2339
-  return { tags, sources };
+  const plain: unknown = (await plainApproximate.retrieve('q')).passages[0]
+    ?.collapse; // TS2339
+  return { tags, sources, plain };
 };
 export const hostGrouping: Grouping<
   StoredPassage<Tagged>,
@@ -1257,7 +1268,7 @@ export const hostGrouping: Grouping<
 > = {
   heads: (hits: Fragment, sql: GroupingSql<StoredPassage<Tagged>>) => {
     void sql.field(sql.alias(), 'metadata.author'); // TS2345
-    void sql.sql`SELECT ${'1; DROP TABLE labels'}`; // TS2345
+    const _injected = sql.sql`SELECT ${'1; DROP TABLE labels'}`; // TS2345
     return hits;
   },
   members: (hits: Fragment) => hits,
@@ -1281,13 +1292,14 @@ const totalOfSource = new SqliteBM25Retriever({
 export const innerHits = async () => {
   const head = (await membersOfSource.retrieve('q')).passages[0];
   const member: ScoredPassage<StoredPassage<Tagged>> | undefined =
-    head?.innerHits.hits[0];
-  const total: number | undefined = head?.innerHits.total;
+    head.innerHits.hits[0];
+  const total: number | undefined = head.innerHits.total;
   const counted = (await totalOfSource.retrieve('q')).passages[0];
-  const only: number | undefined = counted?.innerHits.total;
-  void counted?.innerHits.hits; // TS2339
-  void (await byTagsOverSource.retrieve('q')).passages[0]?.innerHits; // TS2339
-  return { member, total, only };
+  const only: number | undefined = counted.innerHits.total;
+  const hits: unknown = counted.innerHits.hits; // TS2339
+  const ungrouped: unknown = (await byTagsOverSource.retrieve('q')).passages[0]
+    ?.innerHits; // TS2339
+  return { member, total, only, hits, ungrouped };
 };
 // prettier-ignore
 export const collapseOverMembers = new FieldCollapse({ field: 'metadata.lang', over: new InnerHits({ over: oneOfSource }) }); // TS2375
@@ -1334,7 +1346,7 @@ export const fusedGroups = async () => {
       },
     }).retrieve('q')
   ).passages[0];
-  const sources: readonly string[] | undefined = head?.collapse.values;
+  const sources: readonly string[] | undefined = head.collapse.values;
   const chained = (
     await new FusionRetriever({
       retrievers: {
@@ -1434,9 +1446,9 @@ export const ungroupedBesidePlain = async () => {
       },
     }).retrieve('q')
   ).passages[0];
-  const score: number | undefined = item?.score;
-  void item?.collapse; // TS2339
-  return score;
+  const score: number | undefined = item.score;
+  const collapse: unknown = item.collapse; // TS2339
+  return { score, collapse };
 };
 // prettier-ignore
 export const ungroupPlain = new UngroupRetriever({ retriever: plainWords }); // TS2322

@@ -7,6 +7,7 @@ import { setImmediate as nextMacrotask } from 'node:timers/promises';
 
 import { createClock } from '@sinonjs/fake-timers';
 
+import { Latch } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { Server, TcpEndpoint } from '@zukhruf/net';
 import { test } from '@zukhruf/parameterized-test';
@@ -317,11 +318,11 @@ test(
       parent: '/tmp',
     });
     await using sshd = await startSshd();
-    const [first, second, global] = ['first', 'second', 'global'].map((name) =>
-      join(directory.path, name),
-    );
-    await writeFile(second ?? '', '');
-    await writeFile(global ?? '', '');
+    const first = join(directory.path, 'first');
+    const second = join(directory.path, 'second');
+    const global = join(directory.path, 'global');
+    await writeFile(second, '');
+    await writeFile(global, '');
     const config = await resolve(
       await writeConfig(directory.path, sshd, [
         'StrictHostKeyChecking accept-new',
@@ -340,11 +341,9 @@ test(
 
     // Assert
     const name = `[127.0.0.1]:${sshd.port}`;
-    assert.deepEqual(await findHost(name, first ?? ''), [
-      knownHost(sshd).trim(),
-    ]);
-    assert.deepEqual(await findHost(name, second ?? ''), []);
-    assert.deepEqual(await findHost(name, global ?? ''), []);
+    assert.deepEqual(await findHost(name, first), [knownHost(sshd).trim()]);
+    assert.deepEqual(await findHost(name, second), []);
+    assert.deepEqual(await findHost(name, global), []);
     assert.equal(String(await client.newSession().output('echo ran')), 'ran\n');
   },
 );
@@ -1082,8 +1081,8 @@ test(
     await using directory = await new TemporaryFiles().directory('ssh-', {
       parent: '/tmp',
     });
-    const accepted = Promise.withResolvers<void>();
-    await using server = await new Server(() => accepted.resolve()).serve(
+    const accepted = new Latch();
+    await using server = await new Server(() => accepted.open()).serve(
       new TcpEndpoint(),
     );
     const file = join(directory.path, 'ssh_config');
@@ -1109,7 +1108,7 @@ test(
       () => (settled = true),
       () => (settled = true),
     );
-    await accepted.promise;
+    await accepted.wait();
 
     // Act
     clock.tick(4999);
@@ -1266,7 +1265,9 @@ async function sharing(
 /** A Unix socket server at `path` that answers each connection with `greeting`, or with nothing. */
 async function listenAt(path: string, greeting?: Buffer): Promise<NodeServer> {
   const server = createServer((socket) => {
-    socket.on('error', () => socket.destroy());
+    socket.on('error', () => {
+      socket.destroy();
+    });
     if (greeting !== undefined) socket.write(greeting);
   });
   server.listen(path);

@@ -259,7 +259,7 @@ void test.each(
   }[],
   ({ name, logs: [first, ...rest], claim }) =>
     test(`the claim of many runs when ${name}`, () => {
-      assert.ok(first !== undefined);
+      assert.ok(first);
       assert.equal(new Latency([first, ...rest]).claim, claim);
     }),
 );

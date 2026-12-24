@@ -45,7 +45,9 @@ async function startOwner(
   ).start({ stdin: 'ignore', stderr: 'inherit', ready: { line: 'ready' } });
   const owner: Owner = {
     pid: started.pid,
-    kill: () => started.signal('SIGKILL'),
+    kill: () => {
+      started.signal('SIGKILL');
+    },
     async [Symbol.asyncDispose]() {
       started.signal('SIGKILL');
       await started[Symbol.asyncDispose]();
@@ -111,9 +113,9 @@ test(
   async () => {
     // Arrange
     await using sshd = await startSshd();
-    await using remote = await new Server((socket) => socket.resume()).serve(
-      new TcpEndpoint(),
-    );
+    await using remote = await new Server((socket) => {
+      socket.resume();
+    }).serve(new TcpEndpoint());
     await using owner = await startOwner(
       sshd,
       `127.0.0.1:${remote.address.port}`,
@@ -167,9 +169,9 @@ test(
   async (t) => {
     // Arrange
     await using sshd = await startSshd();
-    await using remote = await new Server((socket) => socket.resume()).serve(
-      new TcpEndpoint(),
-    );
+    await using remote = await new Server((socket) => {
+      socket.resume();
+    }).serve(new TcpEndpoint());
     const running = Promise.withResolvers<Socket>();
     await using commands = await new Server((socket) => {
       socket.resume();

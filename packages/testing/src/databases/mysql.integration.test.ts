@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { once } from 'node:events';
 import { test } from 'node:test';
 
 import mysql, { type RowDataPacket } from 'mysql2/promise';
@@ -71,7 +70,7 @@ test("a shared server takes an eighth of the engine's memory as its data directo
     {
       connections: Number(row?.n),
       diskKib: Number(stdout.trim().split('\n').at(-1)?.split(/\s+/)[1]),
-      memory: (await container.inspect())?.HostConfig?.Memory,
+      memory: (await container.inspect()).HostConfig?.Memory,
     },
     {
       connections,
@@ -193,7 +192,9 @@ test('a dedicated MySQL server ends the pools of its handle before it removes it
       Array.from({ length: 3 }, () => pool.getConnection()),
     );
     for (const connection of connections) {
-      connection.connection.on('error', (error: Error) => errors.push(error));
+      connection.connection.on('error', (error: Error) => {
+        errors.push(error);
+      });
       connection.release();
     }
 
@@ -223,7 +224,9 @@ test("mysqlPool's disposal resolves once the server has closed every connection 
   );
   const closed = new Set<unknown>();
   for (const connection of connections) {
-    connection.connection.once('end', () => closed.add(connection));
+    connection.connection.once('end', () => {
+      closed.add(connection);
+    });
     connection.release();
   }
 
@@ -239,7 +242,9 @@ test("mysqlPool's disposal destroys a connection that is still checked out, and 
   await using database = await mysqlServer.database();
   const helper = mysqlPool({ uri: database.connectionString });
   const leaked = await helper.pool.getConnection();
-  const ended = once(leaked.connection, 'end');
+  const ended = new Promise<unknown>((resolve, reject) => {
+    leaked.connection.once('end', resolve).once('error', reject);
+  });
 
   // Act & Assert
   await assert.rejects(async () => helper[Symbol.asyncDispose](), {
@@ -250,16 +255,22 @@ test("mysqlPool's disposal destroys a connection that is still checked out, and 
 });
 
 // Compile-only assertions: deliberately invalid calls must never execute.
-async function checkTypes(database: MysqlDatabase) {
+function checkTypes(database: MysqlDatabase) {
   const pool = database.pool();
   // @ts-expect-error The disposal of the handle ends the pool, not `await using`.
-  await using ended = pool;
+  const asyncDispose: keyof typeof pool = Symbol.asyncDispose;
+  // @ts-expect-error Nor does Symbol.dispose, which `await using` also takes.
+  const dispose: keyof typeof pool = Symbol.dispose;
   // @ts-expect-error The disposal of the handle ends the pool, not the test.
-  await pool.end();
+  const end: keyof typeof pool = 'end';
   // @ts-expect-error The callback pool would end it too.
-  pool.pool.end();
+  const callbackEnd: keyof typeof pool.pool = 'end';
   // @ts-expect-error The handle names the database of its pools.
   database.pool({ database: 'other' });
-  void ended;
+  return [asyncDispose, dispose, end, callbackEnd];
 }
-void checkTypes;
+
+test('the types give the pool of a MySQL handle no end of its own, and no database', () => {
+  // The claims are the @ts-expect-error lines above, which the typecheck target proves.
+  assert.equal(typeof checkTypes, 'function');
+});

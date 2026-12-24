@@ -2,6 +2,7 @@ import { Ratio } from '../aggregation/ratio.ts';
 import {
   type Measure,
   type MeasureName,
+  type NoOptions,
   type OnlyOptions,
   irMeasuresName,
 } from './measure.ts';
@@ -28,7 +29,8 @@ export type InferredAveragePrecisionOptions = {
 // below it is nonrelevant (m_infap.c). Its name is ir_measures': infAP,
 // infAP(rel=2).
 export class InferredAveragePrecision<
-  const O extends InferredAveragePrecisionOptions = Record<never, never>,
+  const O extends InferredAveragePrecisionOptions =
+    NoOptions<InferredAveragePrecisionOptions>,
 > implements Measure<MeasureName<'infAP', O, 'relevanceLevel'>> {
   readonly higherIsBetter = true;
   readonly name: MeasureName<'infAP', O, 'relevanceLevel'>;

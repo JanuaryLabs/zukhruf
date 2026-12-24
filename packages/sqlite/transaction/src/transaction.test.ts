@@ -42,8 +42,8 @@ test('a transaction rolls back when the work throws, and throws the same error',
   database.exec('CREATE TABLE notes (body TEXT) STRICT');
   const failure = new Error('work failed');
 
-  const thrown = (() => {
-    try {
+  assert.throws(
+    () =>
       transaction(
         database,
         () => {
@@ -51,13 +51,9 @@ test('a transaction rolls back when the work throws, and throws the same error',
           throw failure;
         },
         { mode: 'immediate' },
-      );
-    } catch (error) {
-      return error;
-    }
-  })();
-
-  assert.equal(thrown, failure);
+      ),
+    (error) => error === failure,
+  );
   assert.equal(database.isTransaction, false);
   assert.deepEqual(notes(database), []);
 });

@@ -20,12 +20,10 @@ async function exists(
   observer: PostgresDatabase,
   name: string,
 ): Promise<boolean> {
-  const { rows } = await observer
-    .pool()
-    .query('SELECT count(*)::int AS n FROM pg_database WHERE datname = $1', [
-      name,
-    ]);
-  return rows[0].n === 1;
+  const { rows } = await observer.pool().query<{
+    n: number;
+  }>('SELECT count(*)::int AS n FROM pg_database WHERE datname = $1', [name]);
+  return rows[0]?.n === 1;
 }
 
 test('a database of the shared server is at the address of the engine’s host and the port that the engine published there, and its connection string reaches it from this machine with no SSH channel', async () => {
@@ -79,7 +77,9 @@ test('the disposal of a database waits until every client of its pools has close
       port: hop.address.port,
       max: 4,
     });
-    pool.on('error', (error) => errors.push(error));
+    pool.on('error', (error) => {
+      errors.push(error);
+    });
     const clients = await Promise.all(
       Array.from({ length: 4 }, () => pool.connect()),
     );
@@ -128,7 +128,9 @@ test('the disposal of a database destroys the clients that are still checked out
   const pool = database.pool();
   await pool.connect();
   const busy = await pool.connect();
-  const sleeping = busy.query('SELECT pg_sleep(600)').catch((error) => error);
+  const sleeping = busy
+    .query('SELECT pg_sleep(600)')
+    .catch((error: unknown) => error);
 
   // Act
   const disposal = database.cleanup();
@@ -161,7 +163,9 @@ test('a dedicated server ends the pools of its handle before it removes its cont
       environment: process.env,
     }).start();
     const pool = server.pool({ max: 3 });
-    pool.on('error', (error) => errors.push(error));
+    pool.on('error', (error) => {
+      errors.push(error);
+    });
     const clients = await Promise.all(
       Array.from({ length: 3 }, () => pool.connect()),
     );
@@ -202,8 +206,10 @@ test('a server takes more WAL than its disk holds, since it checkpoints before t
   }
 
   // Assert: the loads resolved, so no write failed with "No space left on device".
-  const { rows } = await pool.query('SELECT count(*)::int AS n FROM code');
-  assert.equal(rows[0].n, 3 * 74_879);
+  const { rows } = await pool.query<{ n: number }>(
+    'SELECT count(*)::int AS n FROM code',
+  );
+  assert.equal(rows[0]?.n, 3 * 74_879);
 });
 
 /** The size in KiB of the filesystem at `path` inside the server of `server`. */
@@ -215,8 +221,10 @@ async function diskKib(
   try {
     await client.query('CREATE TEMP TABLE df (line text)');
     await client.query(`COPY df FROM PROGRAM 'df -kP ${path} | tail -n 1'`);
-    const { rows } = await client.query('SELECT line FROM df');
-    return Number(rows[0].line.split(/\s+/)[1]);
+    const { rows } = await client.query<{ line: string }>(
+      'SELECT line FROM df',
+    );
+    return Number(rows[0]?.line.split(/\s+/)[1]);
   } finally {
     client.release();
   }
@@ -224,8 +232,12 @@ async function diskKib(
 
 /** The max_wal_size of the server of `server`. */
 async function maxWalSize(server: PostgresDatabase): Promise<string> {
-  const { rows } = await server.pool().query('SHOW max_wal_size');
-  return rows[0].max_wal_size;
+  const { rows } = await server
+    .pool()
+    .query<{ max_wal_size: string }>('SHOW max_wal_size');
+  const [row] = rows;
+  if (row === undefined) throw new Error('SHOW gives one row');
+  return row.max_wal_size;
 }
 
 /** The data directory in MiB of a server without tmpFs on the engine of this run: an eighth of its memory, at least 512 MiB. */
@@ -242,8 +254,10 @@ async function engineConnections(): Promise<number> {
 
 /** The max_connections of the server of `server`. */
 async function maxConnections(server: PostgresDatabase): Promise<number> {
-  const { rows } = await server.pool().query('SHOW max_connections');
-  return Number(rows[0].max_connections);
+  const { rows } = await server
+    .pool()
+    .query<{ max_connections: string }>('SHOW max_connections');
+  return Number(rows[0]?.max_connections);
 }
 
 test("a shared server takes an eighth of the engine's memory over 8 MiB as max_connections, at least 100", async () => {
@@ -398,7 +412,10 @@ test("postgresPool's disposal resolves once every client of its pool has closed"
     Array.from({ length: 3 }, () => helper.pool.connect()),
   );
   const closed = new Set<unknown>();
-  for (const client of clients) client.once('end', () => closed.add(client));
+  for (const client of clients)
+    client.once('end', () => {
+      closed.add(client);
+    });
   for (const client of clients) client.release();
 
   // Act

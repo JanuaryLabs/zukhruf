@@ -79,7 +79,7 @@ void test.each(
       await once(server, 'listening');
       try {
         const address = server.address();
-        assert.ok(address !== null && typeof address === 'object');
+        assert.ok(address instanceof Object);
 
         // Act
         await using client = await Client.dial(`127.0.0.1:${address.port}`, {
@@ -129,7 +129,7 @@ void test.each(
       await once(server, 'listening');
       try {
         const address = server.address();
-        assert.ok(address !== null && typeof address === 'object');
+        assert.ok(address instanceof Object);
 
         // Act
         const dialing = Client.dial(`127.0.0.1:${address.port}`, {
@@ -165,13 +165,15 @@ void test("when the server sends SSH_MSG_DISCONNECT in place of its KEXINIT, dur
   const server = createServer((socket) => {
     socket.on('error', () => {});
     socket.write('SSH-2.0-test\r\n');
-    socket.once('data', () => socket.write(packet));
+    socket.once('data', () => {
+      socket.write(packet);
+    });
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   try {
     const address = server.address();
-    assert.ok(address !== null && typeof address === 'object');
+    assert.ok(address instanceof Object);
 
     // Act
     const dialing = Client.dial(`127.0.0.1:${address.port}`, {

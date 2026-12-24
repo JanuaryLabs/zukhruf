@@ -1,5 +1,6 @@
 import type { Box, Point } from '../../model/diagram-ir.ts';
 import { MinHeap } from './min-heap.ts';
+import { elementAt } from './present.ts';
 
 /** A direction of travel: right, left, down, up. */
 export type Heading = 0 | 1 | 2 | 3;
@@ -27,6 +28,14 @@ const REVERSE: Record<Heading, Heading> = { 0: 1, 1: 0, 2: 3, 3: 2 };
 
 function reverse(heading: Heading): Heading {
   return REVERSE[heading];
+}
+
+/** The heading of a search state: its cell times 4, plus the heading. */
+function headingOf(state: number): Heading {
+  const heading = HEADINGS[state & 3];
+  if (heading === undefined)
+    throw new RangeError(`The search holds no state ${state}.`);
+  return heading;
 }
 
 function isHorizontal(heading: Heading): boolean {
@@ -63,7 +72,8 @@ export function searchRoute(search: RouteSearch): Point[] | undefined {
   const start = grid.indexOf(search.start);
   const goal = grid.indexOf(search.goal);
   if (start === undefined || goal === undefined) return undefined;
-  if (grid.blocked[start] || grid.blocked[goal]) return undefined;
+  if (countAt(grid.blocked, start) > 0) return undefined;
+  if (countAt(grid.blocked, goal) > 0) return undefined;
 
   const states = grid.cells * 4;
   const virtualGoal = states;
@@ -74,16 +84,16 @@ export function searchRoute(search: RouteSearch): Point[] | undefined {
   cost[startState] = 0;
   open.push(startState, grid.estimate(start, goal));
 
-  while (open.size > 0) {
-    const state = open.pop()!;
-    if (state === virtualGoal) return grid.trace(cameFrom, cameFrom[state]!);
+  for (let state = open.pop(); state !== undefined; state = open.pop()) {
+    if (state === virtualGoal)
+      return grid.trace(cameFrom, elementAt(cameFrom, state));
     const cell = state >> 2;
-    const heading = HEADINGS[state & 3]!;
-    const reached = cost[state]!;
+    const heading = headingOf(state);
+    const reached = numberAt(cost, state);
     if (cell === goal) {
       if (heading === reverse(search.goalHeading)) continue;
       const total = reached + (heading === search.goalHeading ? 0 : TURN_COST);
-      if (total < cost[virtualGoal]!) {
+      if (total < numberAt(cost, virtualGoal)) {
         cost[virtualGoal] = total;
         cameFrom[virtualGoal] = state;
         open.push(virtualGoal, total);
@@ -96,7 +106,7 @@ export function searchRoute(search: RouteSearch): Point[] | undefined {
       if (step === undefined) continue;
       const nextState = step.cell * 4 + next;
       const total = reached + step.cost + (next === heading ? 0 : TURN_COST);
-      if (total >= cost[nextState]!) continue;
+      if (total >= numberAt(cost, nextState)) continue;
       cost[nextState] = total;
       cameFrom[nextState] = state;
       open.push(nextState, total + grid.estimate(step.cell, goal));
@@ -107,8 +117,8 @@ export function searchRoute(search: RouteSearch): Point[] | undefined {
 
 /** The grid points of one search, with what each one costs to enter. */
 class SearchGrid {
-  readonly xs: number[];
-  readonly ys: number[];
+  readonly xs: Float64Array;
+  readonly ys: Float64Array;
   readonly cells: number;
   readonly blocked: Uint8Array;
   readonly #alongRunH: Uint8Array;
@@ -178,10 +188,12 @@ class SearchGrid {
   estimate(cell: number, goal: number): number {
     const width = this.xs.length;
     return (
-      (Math.abs(this.xs[cell % width]! - this.xs[goal % width]!) +
+      (Math.abs(
+        numberAt(this.xs, cell % width) - numberAt(this.xs, goal % width),
+      ) +
         Math.abs(
-          this.ys[Math.floor(cell / width)]! -
-            this.ys[Math.floor(goal / width)]!,
+          numberAt(this.ys, Math.floor(cell / width)) -
+            numberAt(this.ys, Math.floor(goal / width)),
         )) /
       GRID
     );
@@ -200,19 +212,19 @@ class SearchGrid {
     if (ni < 0 || nj < 0 || ni >= width || nj >= this.ys.length)
       return undefined;
     const next = nj * width + ni;
-    if (this.blocked[next]) return undefined;
+    if (countAt(this.blocked, next) > 0) return undefined;
     const horizontal = isHorizontal(heading);
-    if ((horizontal ? this.#alongRunH : this.#alongRunV)[next])
+    if (countAt(horizontal ? this.#alongRunH : this.#alongRunV, next) > 0)
       return undefined;
     const length = horizontal
-      ? Math.abs(this.xs[ni]! - this.xs[i]!)
-      : Math.abs(this.ys[nj]! - this.ys[j]!);
+      ? Math.abs(numberAt(this.xs, ni) - numberAt(this.xs, i))
+      : Math.abs(numberAt(this.ys, nj) - numberAt(this.ys, j));
     const crossed = horizontal
-      ? this.#bordersBeforeX[j * width + Math.max(i, ni)]!
-      : this.#bordersBeforeY[Math.max(j, nj) * width + i]!;
-    const hugs = (horizontal ? this.#hugH : this.#hugV)[next]! > 0;
+      ? countAt(this.#bordersBeforeX, j * width + Math.max(i, ni))
+      : countAt(this.#bordersBeforeY, Math.max(j, nj) * width + i);
+    const hugs = countAt(horizontal ? this.#hugH : this.#hugV, next) > 0;
     const crossesRun =
-      (horizontal ? this.#alongRunV : this.#alongRunH)[next]! > 0;
+      countAt(horizontal ? this.#alongRunV : this.#alongRunH, next) > 0;
     return {
       cell: next,
       cost:
@@ -226,11 +238,11 @@ class SearchGrid {
   trace(cameFrom: Int32Array, last: number): Point[] {
     const width = this.xs.length;
     const points: Point[] = [];
-    for (let state = last; state !== -1; state = cameFrom[state]!) {
+    for (let state = last; state !== -1; state = elementAt(cameFrom, state)) {
       const cell = state >> 2;
       points.push({
-        x: this.xs[cell % width]!,
-        y: this.ys[Math.floor(cell / width)]!,
+        x: numberAt(this.xs, cell % width),
+        y: numberAt(this.ys, Math.floor(cell / width)),
       });
     }
     return points.reverse();
@@ -238,20 +250,24 @@ class SearchGrid {
 
   #fill(target: Uint8Array, cols: number[], rows: number[]): void {
     const width = this.xs.length;
-    for (const j of rows) for (const i of cols) target[j * width + i]! += 1;
+    for (const j of rows)
+      for (const i of cols) {
+        const cell = j * width + i;
+        target[cell] = countAt(target, cell) + 1;
+      }
   }
 }
 
 /** Every multiple of GRID in [from, to], with the extra lines inside it, sorted and distinct. */
-function axis(from: number, to: number, extra: number[]): number[] {
+function axis(from: number, to: number, extra: number[]): Float64Array {
   const values = new Set<number>();
   for (let v = Math.ceil(from / GRID) * GRID; v <= to; v += GRID) values.add(v);
   for (const v of extra) if (v >= from && v <= to) values.add(v);
-  return [...values].sort((a, b) => a - b);
+  return Float64Array.from(values).sort();
 }
 
 function indicesWhere(
-  values: number[],
+  values: Float64Array,
   keep: (value: number) => boolean,
 ): number[] {
   const indices: number[] = [];
@@ -260,20 +276,41 @@ function indicesWhere(
   return indices;
 }
 
-function strictlyInside(values: number[], from: number, to: number): number[] {
+function strictlyInside(
+  values: Float64Array,
+  from: number,
+  to: number,
+): number[] {
   return indicesWhere(values, (v) => v > from && v < to);
 }
 
-function within(values: number[], from: number, to: number): number[] {
+function within(values: Float64Array, from: number, to: number): number[] {
   return indicesWhere(values, (v) => v >= from && v <= to);
 }
 
-function near(values: number[], at: number, distance: number): number[] {
+function near(values: Float64Array, at: number, distance: number): number[] {
   return indicesWhere(values, (v) => Math.abs(v - at) < distance);
 }
 
 /** The index i whose step from i − 1 crosses `at`. */
-function crossedBefore(values: number[], at: number): number[] {
+function crossedBefore(values: Float64Array, at: number): number[] {
   const i = values.findIndex((v) => v >= at);
-  return i > 0 && values[i - 1]! < at ? [i] : [];
+  return i > 0 && numberAt(values, i - 1) < at ? [i] : [];
+}
+
+// The two reads of the search loop. Each one takes one type of array, because
+// V8 reads an element much slower in a function that sees many types.
+
+function numberAt(values: Float64Array, index: number): number {
+  const value = values[index];
+  if (value === undefined)
+    throw new RangeError(`The grid holds no value at ${index}.`);
+  return value;
+}
+
+function countAt(values: Uint8Array, index: number): number {
+  const value = values[index];
+  if (value === undefined)
+    throw new RangeError(`The grid holds no cell ${index}.`);
+  return value;
 }

@@ -840,8 +840,7 @@ test(
         list.every(
           ({ passage, score }, rank) =>
             passage.id === want[rank]?.[0] &&
-            Math.abs((score ?? Number.NaN) - (want[rank]?.[1] ?? Number.NaN)) <
-              1e-5,
+            Math.abs(score - want[rank][1]) < 1e-5,
         );
       return right ? [] : [i];
     });
@@ -1371,7 +1370,7 @@ test(
       passage: 'whole',
       query: 'who',
     });
-    assert.equal(result?.score, 1);
+    assert.equal(result.score, 1);
   },
 );
 

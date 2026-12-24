@@ -3,6 +3,8 @@ import { test } from 'node:test';
 
 import { HttpResponse, http } from 'msw';
 
+import { Latch } from '@zukhruf/async';
+
 import { Msw } from '../msw/msw.ts';
 import { TestClock } from './index.ts';
 
@@ -17,7 +19,7 @@ test('a request that a timer callback sends belongs to the context that armed th
   await using _before = new Msw().intercept();
   await using clock = new TestClock(t, 0);
   const body = Promise.withResolvers<string>();
-  const armed = Promise.withResolvers<void>();
+  const armed = new Latch();
   const arming = (async () => {
     // After an await, the interception below belongs to this context only.
     await Promise.resolve();
@@ -31,10 +33,10 @@ test('a request that a timer callback sends belongs to the context that armed th
         .then((response) => response.text())
         .then(body.resolve, body.reject);
     }, 1_000);
-    armed.resolve();
+    armed.open();
     await Promise.allSettled([body.promise]);
   })();
-  await armed.promise;
+  await armed.wait();
 
   // Act
   await clock.tick(1_000);

@@ -11,13 +11,12 @@ import {
   readJson,
   writeJson,
 } from '@nx/devkit';
-import { parseDocument } from 'yaml';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 import { Command } from '@zukhruf/process';
 
-import { readKeys } from '../../testing/generated-json.ts';
+import { readKeys, readWorkflow } from '../../testing/generated-json.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
 import { lintManifests } from '../../testing/lint-manifests.ts';
 import { tofuOnPath } from '../../testing/tofu.ts';
@@ -367,17 +366,15 @@ test('each variable of the stack refuses an empty value', async () => {
   ]);
   // Each name, and whether its body has the condition.
   assert.deepEqual(
-    Object.fromEntries(
-      variables.map(([, name = '', body = '']) => [
-        name,
-        new RegExp(`condition {5}= length\\(var\\.${name}\\) > 0`).test(body),
-      ]),
-    ),
-    {
-      dokploy_api_key: true,
-      ghcr_pull_token: true,
-      tf_encryption_passphrase: true,
-    },
+    variables.map(([, name = '', body = '']) => [
+      name,
+      new RegExp(`condition {5}= length\\(var\\.${name}\\) > 0`).test(body),
+    ]),
+    [
+      ['dokploy_api_key', true],
+      ['ghcr_pull_token', true],
+      ['tf_encryption_passphrase', true],
+    ],
   );
 });
 
@@ -637,11 +634,14 @@ test('a new deploy workflow starts on the CI workflow that the generator writes'
 
   await dokployGenerator(tree, { api: 'apps/backend', owner: 'acme' });
 
-  const ci = parseDocument(read(tree, '.github/workflows/check-and-test.yml'));
-  const deploy = parseDocument(read(tree, '.github/workflows/deploy.yml'));
-  const workflows = ['on', 'workflow_run', 'workflows'];
-  assert.equal(deploy.getIn([...workflows, 0]), ci.get('name'));
-  assert.equal(deploy.hasIn([...workflows, 1]), false);
+  const ci = readWorkflow(tree, '.github/workflows/check-and-test.yml');
+  const deploy = readWorkflow(tree, '.github/workflows/deploy.yml');
+  assert.equal(ci.name, 'Check and test');
+  assert.deepEqual(deploy.on['workflow_run'], {
+    workflows: [ci.name],
+    types: ['completed'],
+    branches: ['main'],
+  });
 });
 
 test('an api that is not a node-app stops the generator', async () => {

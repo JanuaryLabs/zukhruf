@@ -133,7 +133,7 @@ export function readFrames(
  */
 export function readHello(socket: Socket, notHello: Error): Promise<void> {
   const hello = encode(FrameType.hello);
-  const read = Promise.withResolvers<void>();
+  const read: PromiseWithResolvers<void> = Promise.withResolvers();
   let buffered: Buffer = Buffer.alloc(0);
   const stop = (): void => {
     socket.off('data', onData);

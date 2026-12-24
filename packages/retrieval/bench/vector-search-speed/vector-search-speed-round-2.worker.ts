@@ -22,7 +22,14 @@ export type Answer =
 
 const port = parentPort;
 if (port === null) throw new Error('The worker runs under worker_threads');
-const job: Job = workerData;
+const isJob = (data: unknown): data is Job =>
+  typeof data === 'object' &&
+  data !== null &&
+  'source' in data &&
+  'engine' in data &&
+  'queries' in data;
+const job: unknown = workerData;
+if (!isJob(job)) throw new Error('The bench gave the worker no job');
 const database = connect(job.source, job.engine);
 const run = (): string[][] =>
   job.queries.map((query) =>

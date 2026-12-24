@@ -19,19 +19,11 @@ import {
 } from '@zukhruf/diagram';
 import { test } from '@zukhruf/parameterized-test';
 
+import { itemAt, present } from '../../../testing/items.ts';
 import { assertSoundLayout } from '../../../testing/sound-layout.ts';
 import { compileGraph } from '../../compiler/diagram-compile.ts';
 
 const REJECT_TITLE = 'rejection-fixture';
-
-function itemAt<T>(items: readonly T[], index: number): T {
-  const item = items.at(index);
-  assert.ok(
-    item !== undefined,
-    `expected an item at ${index} of ${items.length}`,
-  );
-  return item;
-}
 
 /** Lays the children out the way SvgGraphDiagram does, and fails on any broken layout invariant. */
 function soundLayout(children: ReactNode): GraphLayout {
@@ -61,15 +53,11 @@ function edgeOf(layout: GraphLayout, from: string, to: string): EdgeLayout {
 }
 
 function first<T>(items: readonly T[], what: string): T {
-  const [item] = items;
-  assert.ok(item !== undefined, `expected ${what}`);
-  return item;
+  return present(items[0], what);
 }
 
 function last<T>(items: readonly T[], what: string): T {
-  const item = items.at(-1);
-  assert.ok(item !== undefined, `expected ${what}`);
-  return item;
+  return present(items.at(-1), what);
 }
 
 function contains(outer: Box, inner: Box) {
@@ -185,9 +173,11 @@ function renderedTextLines(markup: string, attr: string, id: string) {
       `<text ${attr}="${escapeRegExp(id)}"[^>]*>(?<body>[\\s\\S]*?)</text>`,
     ),
   );
-  if (!match?.groups?.body) throw new Error(`${attr}="${id}" text not found`);
+  const body = match?.groups?.body;
+  if (body === undefined || body === '')
+    throw new Error(`${attr}="${id}" text not found`);
   return Array.from(
-    match.groups.body.matchAll(/<tspan[^>]*>(?<text>[\s\S]*?)<\/tspan>/g),
+    body.matchAll(/<tspan[^>]*>(?<text>[\s\S]*?)<\/tspan>/g),
     (lineMatch) => decodeSvgText(lineMatch.groups?.text ?? ''),
   );
 }
@@ -1206,7 +1196,8 @@ test('renders node captions outside node frames and includes them in the viewBox
   // Assert
   const router = nodeOf(layout, 'router');
   const adguard = nodeOf(layout, 'adguard');
-  assert.ok(router.caption && adguard.caption, 'both captions should lay out');
+  assert.ok(router.caption, 'the caption of the router should lay out');
+  assert.ok(adguard.caption, 'the caption of adguard should lay out');
   assert.ok(
     router.caption.box.y >= router.box.y + router.box.h,
     'a bottom caption should sit below its node',
@@ -1733,7 +1724,7 @@ test('renders node body item lists and descriptions as rows inside the card', ()
           `<g data-diagram-node-item="${nodeId}:${i}">[\\s\\S]*?<text[^>]* y="(-?[\\d.]+)"[^>]*>${escapeRegExp(item)}`,
         ),
       );
-      assert.ok(row?.[1], `${nodeId} item ${i} should render as a row`);
+      assert.ok(row, `${nodeId} item ${i} should render as a row`);
       assert.ok(Number(row[1]) > previousY, `${nodeId} rows run downward`);
       previousY = Number(row[1]);
     }
@@ -1944,7 +1935,7 @@ test('routes edges to named node ports, starting and ending at the port points',
     ['http', 'HTTP'],
     ['events', 'EVT'],
     ['sql', 'SQL'],
-  ]) {
+  ] as const) {
     assert.match(markup, new RegExp(`data-diagram-port="service:${port}"`));
     assert.match(markup, new RegExp(`>${label}<`));
   }

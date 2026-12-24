@@ -24,17 +24,17 @@ export class JsonValue {
     return new JsonValue(
       value === undefined
         ? null
-        : loadsJson(JSON.stringify(value, JsonValue.#refuseCollections)),
+        : loadsJson(JSON.stringify(value, refuseCollections)),
     );
   }
+}
 
-  static #refuseCollections(this: void, _key: string, item: unknown): unknown {
-    if (item instanceof Map || item instanceof Set)
-      throw new TypeError(
-        `JsonValue.from cannot read a ${item instanceof Map ? 'Map' : 'Set'}, because JSON.stringify loses its entries. Give JSON text, a JsonValue or a plain JavaScript value.`,
-      );
-    return item;
-  }
+function refuseCollections(_key: string, item: unknown): unknown {
+  if (item instanceof Map || item instanceof Set)
+    throw new TypeError(
+      `JsonValue.from cannot read a ${item instanceof Map ? 'Map' : 'Set'}, because JSON.stringify loses its entries. Give JSON text, a JsonValue or a plain JavaScript value.`,
+    );
+  return item;
 }
 
 // What an actual value is to the walk: a value that JsonValue.parse or

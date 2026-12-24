@@ -92,7 +92,7 @@ function runnerOf(shebang: string): string | undefined {
     shebang.slice(2).trim().split(/\s+/),
   );
   const command = COMMANDS.get(program);
-  if (command) return command;
+  if (command !== undefined) return command;
   for (const [index, word] of rest.entries()) {
     const [flag = '', value = rest[index + 1]] = word.split('=', 2);
     if (!PRELOAD_FLAGS.has(flag) || value === undefined) continue;
@@ -125,7 +125,7 @@ const rule: Rule.RuleModule = {
         const [first = ''] = context.sourceCode.lines;
         if (!first.startsWith('#!')) return;
         const runner = runnerOf(first);
-        if (!runner) return;
+        if (runner === undefined) return;
         context.report({
           loc: {
             start: { line: 1, column: 0 },

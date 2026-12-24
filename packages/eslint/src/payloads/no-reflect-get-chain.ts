@@ -1,16 +1,22 @@
-import { ASTUtils, ESLintUtils, type TSESTree } from '@typescript-eslint/utils';
+import {
+  ASTUtils,
+  AST_NODE_TYPES,
+  ESLintUtils,
+  TSESLint,
+  type TSESTree,
+} from '@typescript-eslint/utils';
 
 import { eslintRule } from '../authoring/rule-module.ts';
 
 /** `Reflect.get(…)`. */
 function isReflectGet(node: TSESTree.Node | null | undefined): boolean {
   return (
-    node?.type === 'CallExpression' &&
-    node.callee.type === 'MemberExpression' &&
+    node?.type === AST_NODE_TYPES.CallExpression &&
+    node.callee.type === AST_NODE_TYPES.MemberExpression &&
     !node.callee.computed &&
-    node.callee.object.type === 'Identifier' &&
+    node.callee.object.type === AST_NODE_TYPES.Identifier &&
     node.callee.object.name === 'Reflect' &&
-    node.callee.property.type === 'Identifier' &&
+    node.callee.property.type === AST_NODE_TYPES.Identifier &&
     node.callee.property.name === 'get'
   );
 }
@@ -20,15 +26,15 @@ function unwrapped(node: TSESTree.Node | null | undefined) {
   let current = node;
   while (current) {
     if (
-      current.type === 'TSAsExpression' ||
-      current.type === 'TSSatisfiesExpression' ||
-      current.type === 'TSNonNullExpression' ||
-      current.type === 'TSTypeAssertion'
+      current.type === AST_NODE_TYPES.TSAsExpression ||
+      current.type === AST_NODE_TYPES.TSSatisfiesExpression ||
+      current.type === AST_NODE_TYPES.TSNonNullExpression ||
+      current.type === AST_NODE_TYPES.TSTypeAssertion
     ) {
       current = current.expression;
     } else if (
-      current.type === 'CallExpression' &&
-      current.callee.type === 'Identifier' &&
+      current.type === AST_NODE_TYPES.CallExpression &&
+      current.callee.type === AST_NODE_TYPES.Identifier &&
       current.callee.name === 'Object' &&
       current.arguments.length === 1
     ) {
@@ -62,13 +68,13 @@ const rule = ESLintUtils.RuleCreator.withoutDocs({
           context.report({ node, messageId: 'chain' });
           return;
         }
-        if (target?.type !== 'Identifier') return;
+        if (target?.type !== AST_NODE_TYPES.Identifier) return;
         const definition = ASTUtils.findVariable(
           context.sourceCode.getScope(node),
           target,
         )?.defs[0];
         if (
-          definition?.type === 'Variable' &&
+          definition?.type === TSESLint.Scope.DefinitionType.Variable &&
           isReflectGet(unwrapped(definition.node.init))
         ) {
           context.report({ node, messageId: 'chain' });

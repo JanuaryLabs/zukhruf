@@ -41,18 +41,65 @@ export async function* withHead(
   if (body !== null) yield* body;
 }
 
-/** Reads the head line of a channel body. Gives the head, and a stream of the body after the line that gives each chunk as it arrives. */
+function isHeaders(value: unknown): value is [string, string][] {
+  return (
+    Array.isArray(value) &&
+    value.every(
+      (pair) =>
+        Array.isArray(pair) &&
+        pair.length === 2 &&
+        pair.every((part) => typeof part === 'string'),
+    )
+  );
+}
+
+export function isRequestHead(head: unknown): head is RequestHead {
+  return (
+    typeof head === 'object' &&
+    head !== null &&
+    'method' in head &&
+    typeof head.method === 'string' &&
+    'url' in head &&
+    typeof head.url === 'string' &&
+    'headers' in head &&
+    isHeaders(head.headers) &&
+    'body' in head &&
+    typeof head.body === 'boolean'
+  );
+}
+
+export function isAnswerHead(head: unknown): head is AnswerHead {
+  if (typeof head !== 'object' || head === null || !('kind' in head))
+    return false;
+  if (head.kind === 'passthrough') return true;
+  return (
+    head.kind === 'response' &&
+    'status' in head &&
+    typeof head.status === 'number' &&
+    'statusText' in head &&
+    typeof head.statusText === 'string' &&
+    'headers' in head &&
+    isHeaders(head.headers) &&
+    'body' in head &&
+    typeof head.body === 'boolean'
+  );
+}
+
+/** Reads the head line of a channel body, which `isHead` accepts. Gives the head, and a stream of the body after the line that gives each chunk as it arrives. */
 export async function readHead<Head extends RequestHead | AnswerHead>(
   body: AsyncIterable<Uint8Array>,
+  isHead: (head: unknown) => head is Head,
 ): Promise<[Head, ReadableStream<Uint8Array>]> {
   const chunks = body[Symbol.asyncIterator]();
   let read = new Uint8Array();
   for (;;) {
     const end = read.indexOf(newline);
     if (end !== -1) {
-      const head: Head = JSON.parse(
+      const head: unknown = JSON.parse(
         new TextDecoder().decode(read.subarray(0, end)),
       );
+      if (!isHead(head))
+        throw new Error('The head of a channel body has other fields.');
       const after = read.subarray(end + 1);
       const rest = new ReadableStream<Uint8Array>({
         start(controller) {

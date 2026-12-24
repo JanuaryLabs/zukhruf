@@ -8,6 +8,7 @@ import {
   type GroupKeys,
   type Head,
   type SimilarityGrouping,
+  collapseCell,
   headsWithInnerHits,
 } from '../grouping.ts';
 import {
@@ -191,7 +192,7 @@ export class SqliteExactSearch<
             query: Number(query),
             passage,
             score: Number(score),
-            collapse: JSON.parse(String(collapse)),
+            collapse,
             innerHits,
             extra: vectorOf(vector),
           }),
@@ -224,7 +225,7 @@ export class SqliteExactSearch<
       lists[Number(query)]?.push({
         passage,
         score: Number(score),
-        collapse: JSON.parse(String(collapse)),
+        collapse: collapseCell(collapse),
         ...vectorOf(vector),
       });
     }

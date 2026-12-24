@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
+import { z } from 'zod';
+
 import { DirFileSystem, TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 
@@ -19,22 +21,27 @@ import {
 // for the folder with qrels.json, its corpus and queries readers and ranx
 // 0.3.21's Qrels.from_file; generate.py makes it. A mapping is a list of
 // [key, value] pairs, so its order and the JSON type of each key survive.
-type Pairs<Value> = readonly (readonly [string | number, Value])[];
-type Loaded = {
-  readonly corpus: Pairs<{
-    readonly title: string | null;
-    readonly text: string;
-  }>;
-  readonly queries: Pairs<string>;
-  readonly qrels: Pairs<Pairs<number>>;
-};
+const id = z.union([z.string(), z.number()]);
+const loadedCollection = z.strictObject({
+  corpus: z.array(
+    z.tuple([
+      id,
+      z.strictObject({ title: z.string().nullable(), text: z.string() }),
+    ]),
+  ),
+  queries: z.array(z.tuple([id, z.string()])),
+  qrels: z.array(z.tuple([id, z.array(z.tuple([id, z.number()]))])),
+});
+type Loaded = z.infer<typeof loadedCollection>;
 
 const folder = join(import.meta.dirname, '../fixtures/test-collections');
-const expected: {
-  readonly 'inputs/beir': Loaded;
-  readonly 'written/beir': Loaded;
-  readonly 'written/json': Loaded;
-} = JSON.parse(readFileSync(join(folder, 'expected.json'), 'utf8'));
+const expected = z
+  .object({
+    'inputs/beir': loadedCollection,
+    'written/beir': loadedCollection,
+    'written/json': loadedCollection,
+  })
+  .parse(JSON.parse(readFileSync(join(folder, 'expected.json'), 'utf8')));
 
 // The collection as BEIR gives it: an id as its string, and a missing title,
 // which BEIR's .get gives as None, as undefined.
@@ -54,11 +61,14 @@ const asBeirGives = (loaded: Loaded) => ({
   ),
 });
 
-const asRead = async (parts: SplitData) => ({
-  corpus: new Map(await Array.fromAsync(parts.corpus)),
-  queries: parts.queries,
-  qrels: JSON.parse(new JsonQrels().stringify(parts.qrels)),
-});
+const asRead = async (parts: SplitData) => {
+  const qrels: unknown = JSON.parse(new JsonQrels().stringify(parts.qrels));
+  return {
+    corpus: new Map(await Array.fromAsync(parts.corpus)),
+    queries: parts.queries,
+    qrels,
+  };
+};
 
 test("beirLayout.read gives the corpus, the queries and the qrels that BEIR's GenericDataLoader loads from a BEIR folder, with a number _id as its string", async () => {
   const collection = await new BeirLayout({ split: 'test' }).read(

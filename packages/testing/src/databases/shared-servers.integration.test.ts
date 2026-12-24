@@ -7,6 +7,7 @@ import { test } from '@zukhruf/parameterized-test';
 import { Command, ExitError } from '@zukhruf/process';
 
 import { DockerTestbed, type ServiceContainer } from '../docker/index.ts';
+import { JsonObject } from '../testing/json-object.ts';
 import { VERIFICATION, removeScope } from '../testing/verification-scope.ts';
 import { Mariadb } from './mariadb.ts';
 import { Mysql } from './mysql.ts';
@@ -83,8 +84,10 @@ test('explicit SQL Server startup creates the requested database and owns cleanu
     const pool = new sql.ConnectionPool(owned.connectionString);
     try {
       await pool.connect();
-      const result = await pool.request().query('SELECT DB_NAME() AS name');
-      assert.equal(result.recordset[0].name, database);
+      const result = await pool
+        .request()
+        .query<{ name: string }>('SELECT DB_NAME() AS name');
+      assert.equal(result.recordset[0]?.name, database);
     } finally {
       await pool.close();
     }
@@ -323,7 +326,14 @@ void test.each(
             },
           ).run({ signal: t.signal });
           if (worked.exitCode !== 0) throw new ExitError('worker', worked);
-          return JSON.parse(worked.stdout);
+          const handle = JsonObject.parse(worked.stdout);
+          return {
+            containerId: handle.text('containerId'),
+            database: handle.text('database'),
+            user: handle.text('user'),
+            password: handle.text('password'),
+            port: handle.number('port'),
+          };
         };
 
         const concurrent = await Promise.allSettled([

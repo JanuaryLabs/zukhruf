@@ -76,7 +76,7 @@ const QRELS = [
   [{ name: 'score', type: 'INT64', repetition_type: 'REQUIRED' }],
 ] satisfies readonly Column[];
 // A split name of Hugging Face datasets (datasets/naming.py:29).
-const SPLIT = /^\w+(\.\w+)*$/;
+const SPLIT = /^\w+(?:\.\w+)*$/;
 // The wildcards of fsspec's glob, which datasets resolves a path with.
 const GLOB = /[*?[]/;
 // The reader of each extension that a split's files may have.
@@ -100,10 +100,15 @@ export class HfDatasetLayout<Q = string> implements Layout<Q> {
   readonly #split: string;
   readonly #queryFormat: QueryFormat<Q>;
 
-  /** Reads and writes each query with `queries`. */
-  constructor(options: Options & { readonly queries: QueryFormat<Q> });
-  /** Reads and writes each query as its `text` (`TextQuery`). */
-  constructor(options: WhenText<Q, Options>);
+  /**
+   * Reads and writes each query with `queries`, or with none as its `text`
+   * (`TextQuery`).
+   */
+  constructor(
+    options:
+      | (Options & { readonly queries: QueryFormat<Q> })
+      | WhenText<Q, Options & { readonly queries?: never }>,
+  );
   constructor({
     subset,
     split,
@@ -324,16 +329,19 @@ export class HfDatasetLayout<Q = string> implements Layout<Q> {
     const names = matches.flatMap(fulfilled);
     if (names.length === 0) throw new RangeError(`${named} names no file`);
     const extensions = new Set(names.map((name) => extname(name)));
-    for (const name of names)
-      if (!READERS.has(extname(name)))
+    const files = names.map((name) => {
+      const reader = READERS.get(extname(name));
+      if (reader === undefined)
         throw new RangeError(
           `${named} names "${name}", which is neither JSON Lines (.jsonl) nor parquet (.parquet)`,
         );
+      return reader(name);
+    });
     if (extensions.size > 1)
       throw new RangeError(
         `${named} names files of the extensions ${[...extensions].join(' and ')}, and one split is read in one form`,
       );
-    return names.map((name) => READERS.get(extname(name))!(name));
+    return files;
   }
 
   // The one parquet file of the config's split, which write adds rows to.

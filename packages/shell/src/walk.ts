@@ -50,6 +50,7 @@ import {
   type NpmParser,
   PROGRAM_KEYS,
 } from './npm-exec.ts';
+import { nth } from './nth.ts';
 import {
   type ArraySet,
   type ShellFlags,
@@ -586,14 +587,14 @@ function expansionWrite(walker: Walker, node: Node, scope: Scope): void {
   const name =
     assigned === null
       ? undefined
-      : /^[A-Za-z_]\w*(?=\[|$)/.exec(nodeText(walker.source, assigned))?.[0];
+      : /^[a-z_]\w*(?=\[|$)/i.exec(nodeText(walker.source, assigned))?.[0];
   if (name === undefined) forgetAll(scope);
   else forgetNumber(scope, name);
 }
 
 // A word of arithmetic that is one plain name or number, which no write hides in.
 const isPlainArithm = (expr: SyntaxWord): boolean =>
-  expr.parts.length === 1 && expr.parts[0]!.type === 'Lit';
+  expr.parts.length === 1 && expr.parts[0]?.type === 'Lit';
 
 // The values that `(( ))` or `let` gives, in order, once `substitutions` forgot each
 // variable it writes: `NAME = EXPR`, alone or in a `,` list, of an expression the walk
@@ -614,7 +615,7 @@ function arithmeticAssignments(
       expr.op !== BinAritOperator.Assgn ||
       part?.type !== 'Lit' ||
       others.length > 0 ||
-      !/^[A-Za-z_]\w*$/.test(part.value)
+      !/^[a-z_]\w*$/i.test(part.value)
     )
       continue;
     const value = arithmValue(walker.source, expr.y, scope);
@@ -651,8 +652,8 @@ function arithmeticOf(node: Node): readonly (ArithmExpr | null)[] {
       const index =
         node.index?.type === 'Word' &&
         node.index.parts.length === 1 &&
-        node.index.parts[0]!.type === 'Lit' &&
-        /^[@*]$/.test(node.index.parts[0]!.value)
+        node.index.parts[0]?.type === 'Lit' &&
+        /^[@*]$/.test(node.index.parts[0].value)
           ? null
           : node.index;
       return [index, node.slice?.offset ?? null, node.slice?.length ?? null];
@@ -923,19 +924,19 @@ function* command(
       }
       yield* substitutions(walker, stmt, cmd.loop, scope);
       const over = loopValues(walker, cmd, scope);
-      if (over === null || over.values === null) {
-        const names = over?.names ?? [];
+      const names = over?.names ?? [];
+      const values = over?.values ?? null;
+      if (values === null)
         return yield* mayRepeat(walker, scope, (at) => {
           for (const name of names) forget(at, name);
           return statements(walker, cmd.do, at, filtered);
         });
-      }
       // A list the walk knows runs the body once for each of its fields, in order.
       const ends: Ends = new Map();
       let at: Scope | undefined = scope;
-      for (const value of over.values) {
+      for (const value of values) {
         if (at === undefined) return ends;
-        for (const name of over.names) setVariable(at, name, value);
+        for (const name of names) setVariable(at, name, value);
         const pass: Round = yield* round(walker, at, (from) =>
           statements(walker, cmd.do, from, filtered),
         );
@@ -1246,8 +1247,8 @@ function* ifClause(
 // Whether a case pattern matches any word: `*` alone.
 const matchesAll = (pattern: SyntaxWord): boolean =>
   pattern.parts.length === 1 &&
-  pattern.parts[0]!.type === 'Lit' &&
-  pattern.parts[0]!.value === '*';
+  pattern.parts[0]?.type === 'Lit' &&
+  pattern.parts[0].value === '*';
 
 // A case: the paths that no item before took try the patterns of each item in turn, and
 // an item with a pattern of `*` alone takes every one of them. Its body runs from those
@@ -1761,13 +1762,10 @@ function* program(
     }
   }
   for (;;) {
-    const name = baseName(words[at]!.written);
+    const { written } = nth(words, at);
+    const name = baseName(written);
     const wrapper = table.get(name);
-    if (
-      wrapper === undefined ||
-      (name !== words[at]!.written && !onPath(wrapper))
-    )
-      break;
+    if (wrapper === undefined || (name !== written && !onPath(wrapper))) break;
     if (wrapper.kind === 'npm') npm = true;
     let runner: PackageRunner | null = null;
     let layered = false;
@@ -1826,8 +1824,7 @@ function* program(
       name,
       from: at + 1,
       to: next.at,
-      edits:
-        next.kind === 'next' || next.kind === 'reordered' ? next.edits : [],
+      edits: next.edits,
     });
     at = next.at;
   }
@@ -1901,7 +1898,7 @@ function simpleCommand(
     substitution: walker.substitution,
     executionEnvironment: scope.environment,
   } as const;
-  const program = word(words[found.at]!);
+  const program = word(nth(words, found.at));
   if (program.kind === 'unknown')
     return { ...shared, kind: 'unknown-program', program };
   // A brace expansion, a pattern or a split in the program word makes words that the walk
@@ -1958,7 +1955,7 @@ function commandEnvironment(
     found.wrappers.flatMap(({ edits }) =>
       edits.map((edit): Change => {
         if (edit.kind !== 'set') return edit;
-        const { node, value } = words[edit.at]!;
+        const { node, value } = nth(words, edit.at);
         return {
           kind: 'set',
           setting: operandSetting(value, scriptText(walker.source, node)),
@@ -1997,25 +1994,23 @@ function splitCommand(
   scope: Known,
 ): string | null {
   const written = (node: Assign | SyntaxWord) => nodeText(walker.source, node);
-  let split = false;
-  const head = words.slice(0, found.reads).map((lexeme) => {
+  const read = words.slice(0, found.reads);
+  const split = read.map((lexeme) => {
     const fields = wordFields(walker.source, lexeme.node, scope, 'word');
     if (
       lexeme.value === null ||
       fields === null ||
       (fields.length === 1 && fields[0] === lexeme.value)
     )
-      return written(lexeme.node);
-    split = true;
+      return null;
     return fields.map(quote).join(' ');
   });
-  return split
-    ? [
-        ...assigns.map(written),
-        ...head,
-        ...words.slice(found.reads).map(({ node }) => written(node)),
-      ].join(' ')
-    : null;
+  if (split.every((text) => text === null)) return null;
+  return [
+    ...assigns.map(written),
+    ...read.map(({ node }, i) => split[i] ?? written(node)),
+    ...words.slice(found.reads).map(({ node }) => written(node)),
+  ].join(' ');
 }
 
 function* call(
@@ -2404,7 +2399,7 @@ function functionAt(
     }
   }
   for (; at < words.length; at += 1) {
-    const name = words[at]!.value;
+    const name = nth(words, at).value;
     if (name === null) return undefined;
     const called = lookupFunction(name, scope);
     if (called !== undefined)
@@ -2919,14 +2914,10 @@ function* builtinRuns(
   } else if (name === 'shift') scope.positional = shifted(builtin, scope);
   // A `local` of sh that the walk does not read as a declaration (`command local -`, see
   // posixDeclaration).
-  else if (name === 'local' && scope.options.variant === 'posix')
-    saveOptions(
-      scope,
-      builtin.slice(1).some(({ value }) => value === null)
-        ? null
-        : builtin.slice(1).map(({ value }) => value!),
-    );
-  else if (name === 'shopt')
+  else if (name === 'local' && scope.options.variant === 'posix') {
+    const given = builtin.slice(1).map(({ value }) => value);
+    saveOptions(scope, given.every((value) => value !== null) ? given : null);
+  } else if (name === 'shopt')
     setShellOptions(scope, shoptCommand(scope.options, values(builtin)));
   // The walk does not follow the options zsh's setopt and unsetopt set.
   else if (
@@ -2944,7 +2935,7 @@ function* builtinRuns(
       const runs = emulated.kind === 'runs';
       const texts = runs ? [emulated.text] : emulated.texts;
       const after = runs ? scope.options : emulated.options;
-      const ends: Ends = runs ? new Map() : next(clone(scope));
+      const ends: Ends = runs ? new Map<Edge, Scope>() : next(clone(scope));
       for (const text of texts) {
         const at = clone(scope);
         at.options = emulated.options;
@@ -3020,7 +3011,7 @@ function setPositional(
   const zsh = scope.options.variant === 'zsh';
   let sorted = false;
   for (let at = 1; at < builtin.length; at += 1) {
-    const word = builtin[at]!.value;
+    const word = nth(builtin, at).value;
     if (word === null) return null;
     const ends = word === '--' || word === '-';
     if (ends || !/^[-+]./.test(word)) {
@@ -3064,7 +3055,7 @@ function unset(words: readonly Lexeme[], scope: Scope): void {
   let at = 1;
   let only = '';
   for (; at < words.length; at += 1) {
-    const flags = words[at]!.value;
+    const flags = nth(words, at).value;
     if (flags === '--') {
       at += 1;
       break;
@@ -3441,41 +3432,47 @@ function writeVariables(
   words: readonly Lexeme[],
   scope: Scope,
 ): void {
-  const [first, ...rest] = words;
-  const extra = WRITERS.get(first!.written) ?? [];
+  const first = nth(words, 0);
+  const rest = words.slice(1);
+  const extra = WRITERS.get(first.written) ?? [];
   const printfTarget = /^-v(.*)$/s.exec(rest[0]?.written ?? '');
-  if (first!.written === 'printf' && printfTarget === null) return;
-  if (rest.some(({ value }) => value === null)) {
+  if (first.written === 'printf' && printfTarget === null) return;
+  const values = rest.map(({ value }) => value);
+  if (!values.every((value) => value !== null)) {
     forgetAll(scope);
     return;
   }
-  const values = rest.map(({ value }) => value!);
   for (const name of [...extra, ...values]) {
     // `read 'a[i]'` evaluates the index as arithmetic.
     const element = elementName(name);
     if (element !== null && !holdsNoWrite(scope, element.index))
       forgetAll(scope);
-    if (/^[A-Za-z_]/.test(name)) forget(scope, /^\w+/.exec(name)![0]);
+    const plain = /^[a-z_]\w*/i.exec(name);
+    if (plain !== null) forget(scope, plain[0]);
   }
   if (printfTarget !== null) {
-    const [name, ...printed] = printfTarget[1]
-      ? [printfTarget[1], ...values.slice(1)]
-      : values.slice(1);
+    const attached = nth(printfTarget, 1);
+    const [name, ...printed] =
+      attached === '' ? values.slice(1) : [attached, ...values.slice(1)];
     const output = printfOutput(printed);
     if (name !== undefined && output !== null) setVariable(scope, name, output);
     return;
   }
   const fed = stdinFed(walker.source, walker.script, stmt, scope);
-  const named = values.at(-1)!;
+  const named = values.at(-1);
   if (
-    first!.written === 'read' &&
+    first.written === 'read' &&
+    named !== undefined &&
     fed.kind === 'text' &&
     (scope.variables.value('IFS') ?? DEFAULT_IFS) === DEFAULT_IFS &&
     scope.variables.value('IFS') !== null &&
     (values.length === 1 || (values.length === 2 && values[0] === '-r')) &&
-    /^[A-Za-z_]\w*$/.test(named)
+    /^[a-z_]\w*$/i.test(named)
   ) {
-    const line = fed.text.split('\n')[0]!.replaceAll(/^[ \t]+|[ \t]+$/g, '');
+    const line = nth(fed.text.split('\n'), 0).replaceAll(
+      /^[ \t]+|[ \t]+$/g,
+      '',
+    );
     if (values[0] === '-r' || !line.includes('\\'))
       setVariable(scope, named, line);
   }
@@ -3509,12 +3506,12 @@ function defineAliases(
     }
     const definition = /^([^=\s/$`'"]+)=(.*)$/s.exec(value);
     if (!definition) continue;
-    scope.aliases.set(definition[1]!, {
-      text: definition[2]!,
+    scope.aliases.set(nth(definition, 1), {
+      text: nth(definition, 2),
       ready: readyNow(walker),
       definedIn: walker.script,
     });
-    scope.unaliased.delete(definition[1]!);
+    scope.unaliased.delete(nth(definition, 1));
   }
 }
 
@@ -4073,7 +4070,7 @@ function sourceFailed(
     if (byCommand) ends = 'next';
     else if (name === 'source' || interactive !== false) ends = 'both';
     else ends = 'exit';
-  } else if (options.variant === 'zsh') ends = 'both';
+  } else ends = 'both';
   if (ends === 'next') return new Map([['failed', scope]]);
   const out: Ends = new Map([['exit', scope]]);
   if (ends === 'both') out.set('failed', clone(scope));
@@ -4561,7 +4558,7 @@ function* runs(
       yield { kind: 'unwalked', reason: 'unread-shell', by };
   } else if (name === 'find') {
     for (let i = 1; i < words.length; i += 1) {
-      const where = FIND_RUNS.get(words[i]!.written);
+      const where = FIND_RUNS.get(nth(words, i).written);
       if (where === undefined) continue;
       const end = words.findIndex(
         ({ written }, j) => j > i && (written === ';' || written === '+'),
@@ -4696,7 +4693,7 @@ function* runs(
       yield* nestedShell(
         walker,
         stmt,
-        [words[0]!, ...words.slice(after.at)],
+        [nth(words, 0), ...words.slice(after.at)],
         'posix',
         user,
         scope,
@@ -4779,7 +4776,7 @@ function dockerArgv(
     entrypoint.next !== entrypoint.at + 2
   )
     return null;
-  return [words[entrypoint.at + 1]!, ...command];
+  return [nth(words, entrypoint.at + 1), ...command];
 }
 
 // A command that find or xargs runs: a simple command of its own, in a child process,

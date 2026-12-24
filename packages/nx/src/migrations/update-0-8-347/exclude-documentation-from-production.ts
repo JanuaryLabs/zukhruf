@@ -1,4 +1,9 @@
-import { type NxJsonConfiguration, type Tree, formatFiles } from '@nx/devkit';
+import {
+  type NxJsonConfiguration,
+  type Tree,
+  formatFiles,
+  readJson,
+} from '@nx/devkit';
 
 import { excludeDocumentationFromProduction } from '../../generators/init/nx-json.ts';
 import { ranInit, updateJsonIfChanged } from '../workspace.ts';
@@ -12,9 +17,10 @@ export default async function excludeDocumentationFromProductionMigration(
   tree: Tree,
 ): Promise<void> {
   if (!ranInit(tree)) return;
-  updateJsonIfChanged<NxJsonConfiguration>(
+  updateJsonIfChanged(
     tree,
     'nx.json',
+    readJson<NxJsonConfiguration>(tree, 'nx.json'),
     excludeDocumentationFromProduction,
   );
   await formatFiles(tree);

@@ -1,7 +1,7 @@
 import {
   AST_NODE_TYPES,
   ESLintUtils,
-  type TSESLint,
+  TSESLint,
   type TSESTree,
 } from '@typescript-eslint/utils';
 
@@ -55,7 +55,8 @@ function isDeclaredTestContext(
     .getScope(receiver)
     .references.find((reference) => reference.identifier === receiver)?.resolved
     ?.defs[0];
-  if (definition?.type !== 'Parameter') return false;
+  if (definition?.type !== TSESLint.Scope.DefinitionType.Parameter)
+    return false;
   const parameter = definition.name;
   if (namesTestContext(parameter.typeAnnotation?.typeAnnotation)) return true;
   const callback = definition.node;

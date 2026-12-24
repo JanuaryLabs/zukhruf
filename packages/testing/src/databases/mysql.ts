@@ -1,6 +1,8 @@
 import type { PoolConnection } from 'mysql2';
 import mysql from 'mysql2/promise';
 
+import { Latch } from '@zukhruf/async';
+
 import type { DatabaseOptions } from './database.ts';
 import { mysql as collector } from './mysql-family-collector.ts';
 import {
@@ -46,16 +48,20 @@ function owned(options: mysql.PoolOptions): OwnedPool<MysqlPool> {
   const closed: Promise<void>[] = [];
   const checkedOut = new Set<PoolConnection>();
   pool.pool.on('connection', (connection) => {
-    const { promise, resolve } = Promise.withResolvers<void>();
+    const ended = new Latch();
     const gone = () => {
       checkedOut.delete(connection);
-      resolve();
+      ended.open();
     };
     connection.once('end', gone).once('error', gone);
-    closed.push(promise);
+    closed.push(ended.wait());
   });
-  pool.pool.on('acquire', (connection) => checkedOut.add(connection));
-  pool.pool.on('release', (connection) => checkedOut.delete(connection));
+  pool.pool.on('acquire', (connection) => {
+    checkedOut.add(connection);
+  });
+  pool.pool.on('release', (connection) => {
+    checkedOut.delete(connection);
+  });
   return {
     pool,
     async end() {

@@ -3,7 +3,7 @@ import { type Document, isMap, parseDocument } from 'yaml';
 import { isJsonObject } from '../json/is-json-object.ts';
 
 // A split name of Hugging Face datasets (datasets/naming.py:29): no dash.
-const SPLIT = /^\w+(\.\w+)*$/;
+const SPLIT = /^\w+(?:\.\w+)*$/;
 
 /** The paths of each split of one config, as datasets' `sanitize_patterns` gives them (data_files.py:123-161). */
 export type DataFiles = ReadonlyMap<string, readonly string[]>;

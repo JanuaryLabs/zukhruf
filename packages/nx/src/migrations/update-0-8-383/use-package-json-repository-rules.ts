@@ -1,6 +1,11 @@
 import { posix } from 'node:path';
 
-import { type Tree, formatFiles, visitNotIgnoredFiles } from '@nx/devkit';
+import {
+  type Tree,
+  formatFiles,
+  readJson,
+  visitNotIgnoredFiles,
+} from '@nx/devkit';
 
 import { rootToolVersions } from '../../generators/versions.ts';
 import { updateJsonIfChanged } from '../workspace.ts';
@@ -62,31 +67,36 @@ function updateManifests(tree: Tree, nextSteps: string[]): void {
   const version = rootToolVersions[PLUGIN];
   visitNotIgnoredFiles(tree, '', (path) => {
     if (posix.basename(path) !== 'package.json') return;
-    updateJsonIfChanged<Manifest>(tree, path, (manifest) => {
-      const { repository } = manifest;
-      if (typeof repository === 'string' && repository.includes('://')) {
-        const folder = posix.dirname(path);
-        manifest.repository = {
-          type: 'git',
-          url: repository,
-          ...(folder === '.' ? {} : { directory: folder }),
+    updateJsonIfChanged(
+      tree,
+      path,
+      readJson<Manifest>(tree, path),
+      (manifest) => {
+        const { repository } = manifest;
+        if (typeof repository === 'string' && repository.includes('://')) {
+          const folder = posix.dirname(path);
+          manifest.repository = {
+            type: 'git',
+            url: repository,
+            ...(folder === '.' ? {} : { directory: folder }),
+          };
+          nextSteps.push(
+            `${name}: ${path} repository ${JSON.stringify(repository)} -> ${JSON.stringify(manifest.repository)}`,
+          );
+        }
+        const declared = {
+          ...manifest.dependencies,
+          ...manifest.devDependencies,
+        };
+        if (!('@zukhruf/eslint' in declared) || PLUGIN in declared) return;
+        manifest.devDependencies = {
+          ...manifest.devDependencies,
+          [PLUGIN]: version,
         };
         nextSteps.push(
-          `${name}: ${path} repository ${JSON.stringify(repository)} -> ${JSON.stringify(manifest.repository)}`,
+          `${name}: ${path} devDependencies ${PLUGIN} ${version}; run npm install`,
         );
-      }
-      const declared = {
-        ...manifest.dependencies,
-        ...manifest.devDependencies,
-      };
-      if (!('@zukhruf/eslint' in declared) || PLUGIN in declared) return;
-      manifest.devDependencies = {
-        ...manifest.devDependencies,
-        [PLUGIN]: version,
-      };
-      nextSteps.push(
-        `${name}: ${path} devDependencies ${PLUGIN} ${version}; run npm install`,
-      );
-    });
+      },
+    );
   });
 }

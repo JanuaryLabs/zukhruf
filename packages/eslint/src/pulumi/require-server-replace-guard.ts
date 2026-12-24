@@ -21,7 +21,9 @@ function qualifiedClassName(callee: unknown): string | undefined {
   }
   const moduleName = identifierName(callee['object']);
   const className = propertyName(callee);
-  return moduleName && className ? `${moduleName}.${className}` : undefined;
+  return moduleName !== undefined && className !== undefined
+    ? `${moduleName}.${className}`
+    : undefined;
 }
 
 function findProperty(
@@ -53,7 +55,8 @@ function hasSpreadElement(objectExpression: AstNode): boolean {
 
 function isExplicitlyDisabled(node: unknown): boolean {
   if (isType(node, 'Literal')) {
-    return !node['value'];
+    const enabled = Boolean(node['value']);
+    return !enabled;
   }
   return identifierName(node) === 'undefined';
 }
@@ -104,7 +107,7 @@ const rule: Rule.RuleModule = {
           return;
         }
         const resourceName = qualifiedClassName(node['callee']);
-        if (!resourceName || !resources.includes(resourceName)) {
+        if (resourceName === undefined || !resources.includes(resourceName)) {
           return;
         }
 

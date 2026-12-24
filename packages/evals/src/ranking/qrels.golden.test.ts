@@ -2,8 +2,11 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { z } from 'zod';
+
 import { test } from '@zukhruf/parameterized-test';
 
+import { pairs } from '../testing/pairs.ts';
 import { JsonQrels, type Qrels, TrecQrels } from './index.ts';
 
 // ../fixtures/test-collections/expected.json holds what pytrec_eval 0.5.11's
@@ -11,28 +14,24 @@ import { JsonQrels, type Qrels, TrecQrels } from './index.ts';
 // fixture folder; generate.py makes it. A mapping is a list of [key, value]
 // pairs, so its order survives. ranx sorts the documents of a query by their
 // grade, so only pytrec_eval keeps the order of the file.
-type Pairs<Value> = readonly (readonly [string, Value])[];
-type Grades = Pairs<Pairs<number>>;
+const grades = pairs(pairs(z.number()));
+type Grades = z.infer<typeof grades>;
 
 const folder = join(import.meta.dirname, '../fixtures/test-collections');
-const expected: {
-  readonly versions: Readonly<Record<string, string>>;
-  readonly 'inputs/qrels.txt': {
-    readonly pytrec_eval: Grades;
-    readonly ranx: Grades;
-  };
-  readonly 'ranx/qrels.json': Grades;
-  readonly 'written/qrels.txt': {
-    readonly pytrec_eval: Grades;
-    readonly ranx: Grades;
-  };
-  readonly 'written/qrels.json': Grades;
-} = JSON.parse(readFileSync(join(folder, 'expected.json'), 'utf8'));
+const expected = z
+  .object({
+    versions: z.record(z.string(), z.string()),
+    'inputs/qrels.txt': z.strictObject({ pytrec_eval: grades, ranx: grades }),
+    'ranx/qrels.json': grades,
+    'written/qrels.txt': z.strictObject({ pytrec_eval: grades, ranx: grades }),
+    'written/qrels.json': grades,
+  })
+  .parse(JSON.parse(readFileSync(join(folder, 'expected.json'), 'utf8')));
 const file = (path: string) => readFileSync(join(folder, path), 'utf8');
 
-const asJson = (pairs: Grades) =>
+const asJson = (queries: Grades) =>
   Object.fromEntries(
-    pairs.map(([query, documents]) => [query, Object.fromEntries(documents)]),
+    queries.map(([query, documents]) => [query, Object.fromEntries(documents)]),
   );
 
 test('the fixture was made with the leaders that the golden tests name', () => {

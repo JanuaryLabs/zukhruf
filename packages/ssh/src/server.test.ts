@@ -90,9 +90,11 @@ async function upperCaseServer(): Promise<{
   const server = createServer({ allowHalfOpen: true }, (socket) => {
     void readToEnd(socket).then((data) => socket.end(data.toUpperCase()));
   });
-  const listening = Promise.withResolvers<void>();
-  server.listen(0, '127.0.0.1', listening.resolve);
-  await listening.promise;
+  const listening = new Latch();
+  server.listen(0, '127.0.0.1', () => {
+    listening.open();
+  });
+  await listening.wait();
   const address = server.address();
   if (address === null || typeof address === 'string') {
     throw new Error('no TCP port');
@@ -100,9 +102,9 @@ async function upperCaseServer(): Promise<{
   return {
     port: address.port,
     close: async () => {
-      const closed = Promise.withResolvers<void>();
-      server.close(() => closed.resolve());
-      await closed.promise;
+      const closed = new Latch();
+      server.close(() => closed.open());
+      await closed.wait();
     },
   };
 }
@@ -579,10 +581,14 @@ test(
       });
     });
     const agent = join(rig.directory, 'agent.sock');
-    const agentServer = createServer((socket) => socket.destroy());
-    const listening = Promise.withResolvers<void>();
-    agentServer.listen(agent, listening.resolve);
-    await listening.promise;
+    const agentServer = createServer((socket) => {
+      socket.destroy();
+    });
+    const listening = new Latch();
+    agentServer.listen(agent, () => {
+      listening.open();
+    });
+    await listening.wait();
 
     try {
       // Act
@@ -659,10 +665,17 @@ test(
     const unix = await rig.ssh(['-W', join(rig.directory, 'none.sock')], []);
 
     // Assert
-    for (const ssh of [session, tcp, unix]) {
-      assert.equal(ssh.code, 255);
-      assert.match(ssh.stderr, /open failed/);
-    }
+    const runs = [session, tcp, unix];
+    assert.deepEqual(
+      runs.map(({ code }) => code),
+      [255, 255, 255],
+    );
+    assert.deepEqual(
+      runs
+        .map(({ stderr }) => stderr)
+        .filter((stderr) => !/open failed/.test(stderr)),
+      [],
+    );
   },
 );
 
@@ -825,9 +838,11 @@ test(
     const localServer = createServer({ allowHalfOpen: true }, (socket) => {
       void readToEnd(socket).then((data) => socket.end(data.toUpperCase()));
     });
-    const listening = Promise.withResolvers<void>();
-    localServer.listen(local, listening.resolve);
-    await listening.promise;
+    const listening = new Latch();
+    localServer.listen(local, () => {
+      listening.open();
+    });
+    await listening.wait();
 
     try {
       // Act
@@ -1121,8 +1136,9 @@ test(
     // Assert
     assert.equal(ssh.code, 0, `${ssh.stdout}${ssh.stderr}`);
     assert.equal(seen.term, 'xterm-test');
-    assert.ok(seen.modes !== undefined && 'IUTF8' in seen.modes, ssh.stdout);
-    assert.ok('VINTR' in (seen.modes ?? {}));
+    assert.ok(seen.modes, ssh.stdout);
+    assert.ok('IUTF8' in seen.modes, ssh.stdout);
+    assert.ok('VINTR' in seen.modes);
   },
 );
 

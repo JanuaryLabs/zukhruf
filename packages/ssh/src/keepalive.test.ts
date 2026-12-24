@@ -39,7 +39,9 @@ async function connect(options: {
     if (wire.loggedIn && !wire.inPacket) {
       wire.sent += 1;
       wire.inPacket = true;
-      setImmediate(() => (wire.inPacket = false));
+      setImmediate(() => {
+        wire.inPacket = false;
+      });
     }
     serverWire.write(chunk);
   });
@@ -47,8 +49,12 @@ async function connect(options: {
     if (wire.loggedIn && options.holdAnswers) held.push(chunk);
     else clientWire.write(chunk);
   });
-  clientWire.on('end', () => serverWire.end());
-  serverWire.on('end', () => clientWire.end());
+  clientWire.on('end', () => {
+    serverWire.end();
+  });
+  serverWire.on('end', () => {
+    clientWire.end();
+  });
   const clock = createClock();
   const [conn, client] = await Promise.all([
     ServerConn.handshake(serverEnd, {

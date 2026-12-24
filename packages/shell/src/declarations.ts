@@ -2,6 +2,7 @@
 import type { Assign, CallExpr, DeclClause, Lit, Word } from 'sh-syntax/sync';
 
 import { globally, hidden } from './frames.ts';
+import { nth } from './nth.ts';
 import { isBashOptions } from './options.ts';
 import { type Scope, everyPath } from './scope.ts';
 import {
@@ -64,26 +65,27 @@ function declarationArg(word: Word): Assign {
   const [head, ...tail] = word.parts;
   if (head?.type !== 'Lit')
     return { ...arg, naked: true, name: null, value: word };
-  const assignment = /^([A-Za-z_]\w*)=/.exec(head.value);
+  const assignment = /^([a-z_]\w*)=/i.exec(head.value);
   if (assignment === null) {
-    if (tail.length === 0 && /^[A-Za-z_]\w*$/.test(head.value))
+    if (tail.length === 0 && /^[a-z_]\w*$/i.test(head.value))
       return { ...arg, naked: true, name: head, value: null };
     return { ...arg, naked: true, name: null, value: word };
   }
-  const name = assignment[1]!;
+  const name = nth(assignment, 1);
   const after = name.length + 1;
   const parts =
     head.value.length === after
       ? tail
       : [litFrom(head, after, head.value.slice(after)), ...tail];
+  const [part] = parts;
   return {
     ...arg,
     naked: false,
     name: litFrom(head, 0, name),
     value:
-      parts.length === 0
+      part === undefined
         ? null
-        : { type: 'Word', start: parts[0]!.start, end: word.end, parts },
+        : { type: 'Word', start: part.start, end: word.end, parts },
   };
 }
 
@@ -205,8 +207,8 @@ function writtenArgs(
         assignment === null
           ? { name: text, value: undefined, append: false }
           : {
-              name: assignment[1]!,
-              value: assignment[3]!,
+              name: nth(assignment, 1),
+              value: nth(assignment, 3),
               append: assignment[2] === '+',
             },
       );
@@ -237,7 +239,7 @@ function assignWritten(
     forgetNumber(scope, element.name);
     return;
   }
-  if (!/^[A-Za-z_]\w*$/.test(name)) return;
+  if (!/^[a-z_]\w*$/i.test(name)) return;
   storeVariable(scope, name, (variable) =>
     writtenValue(
       scope,
@@ -337,7 +339,7 @@ function defineNamerefs(
     scope.variables.update(name, (variable) => ({
       ...variable,
       set: { paths: 'all', text: null, elements: undefined },
-      nameref: named !== null && /^[A-Za-z_]\w*$/.test(named) ? named : null,
+      nameref: named !== null && /^[a-z_]\w*$/i.test(named) ? named : null,
     }));
 }
 

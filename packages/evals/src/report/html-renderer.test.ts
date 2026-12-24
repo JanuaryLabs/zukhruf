@@ -13,6 +13,7 @@ import {
   Table,
   ValuePairs,
 } from '../index.ts';
+import { isJsonObject } from '../json/is-json-object.ts';
 import { HtmlRenderer, Page } from './index.ts';
 
 const render = (...primitives: Primitive[]) =>
@@ -28,16 +29,12 @@ const tips = (html: string) =>
       String.fromCharCode(Number(code)),
     );
     const tip: unknown = JSON.parse(json);
-    assert.ok(
-      typeof tip === 'object' &&
-        tip !== null &&
-        'title' in tip &&
-        'rows' in tip &&
-        Array.isArray(tip.rows),
-    );
+    assert.ok(isJsonObject(tip));
+    assert.ok('title' in tip);
+    assert.ok(Array.isArray(tip['rows']));
     return {
-      title: tip.title,
-      rows: tip.rows.map((row: unknown) =>
+      title: tip['title'],
+      rows: tip['rows'].map((row: unknown) =>
         Array.isArray(row) ? row.slice(0, 2) : row,
       ),
     };
@@ -219,7 +216,7 @@ test('the label of each mark of bars has a row of its own, so that the labels of
   assert.deepEqual(
     [
       ...html.matchAll(/<span class="ref-labels">(.*?)<\/span><span><\/span>/g),
-    ].map((match) => (match[1] ?? '').match(/>([^<]*)</g)),
+    ].map((match) => (match[1] ?? '').match(/>[^<]*</g)),
     [['>bar 0.88<'], ['>bar 0.95<']],
   );
 });

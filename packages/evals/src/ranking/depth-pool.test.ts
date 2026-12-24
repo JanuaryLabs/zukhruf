@@ -248,7 +248,7 @@ void test.each(
     },
   ] as const,
   ({ flag, effect, pooled }) =>
-    test(`pool on a collection with ignoreIdenticalIds ${flag} ${effect}`, () => {
+    test(`pool on a collection with ignoreIdenticalIds ${String(flag)} ${effect}`, () => {
       const judged = collection('q1 0 a 1\n', flag);
 
       const pool = new DepthPool({ depth: 2 }).pool(judged, [

@@ -88,6 +88,7 @@ describe('config', () => {
             include: ['**/*.ts'],
           }),
           'eslint.config.mjs': fixtureConfig(config),
+          'globals.d.ts': `declare function beforeEach(hook: () => void): void;\n`,
           'src/sum.test.ts': 'beforeEach(() => {});\nexport {};\n',
         });
 

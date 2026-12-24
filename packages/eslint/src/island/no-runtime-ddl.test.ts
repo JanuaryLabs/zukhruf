@@ -103,21 +103,23 @@ test('every verb and kind is reported, with its modifiers; a query passes', asyn
 
   typedRuleTester(fixture.root).run('no-runtime-ddl', rule, {
     valid: [{ code: `export const q = 'SELECT id FROM jobs';`, filename }],
-    invalid: [
-      [`alter table jobs add column note TEXT`, 'ALTER', 'TABLE'],
-      [`DROP INDEX IF EXISTS jobs_by_state`, 'DROP', 'INDEX'],
-      [`CREATE OR REPLACE VIEW ready AS SELECT 1`, 'CREATE', 'VIEW'],
-      [`CREATE OR ALTER VIEW dbo.ready AS SELECT 1`, 'CREATE', 'VIEW'],
+    invalid: (
       [
-        `CREATE UNIQUE NONCLUSTERED INDEX by_key ON dbo.jobs (key)`,
-        'CREATE',
-        'INDEX',
-      ],
-      [`CREATE SEQUENCE IF NOT EXISTS tokens`, 'CREATE', 'SEQUENCE'],
-    ].map(([sql, verb, kind]) => ({
+        [`alter table jobs add column note TEXT`, 'ALTER', 'TABLE'],
+        [`DROP INDEX IF EXISTS jobs_by_state`, 'DROP', 'INDEX'],
+        [`CREATE OR REPLACE VIEW ready AS SELECT 1`, 'CREATE', 'VIEW'],
+        [`CREATE OR ALTER VIEW dbo.ready AS SELECT 1`, 'CREATE', 'VIEW'],
+        [
+          `CREATE UNIQUE NONCLUSTERED INDEX by_key ON dbo.jobs (key)`,
+          'CREATE',
+          'INDEX',
+        ],
+        [`CREATE SEQUENCE IF NOT EXISTS tokens`, 'CREATE', 'SEQUENCE'],
+      ] as const
+    ).map(([sql, verb, kind]) => ({
       code: `export const s = \`${sql}\`;`,
       filename,
-      errors: ddl(verb ?? '', kind ?? ''),
+      errors: ddl(verb, kind),
     })),
   });
 });

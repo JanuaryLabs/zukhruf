@@ -55,7 +55,7 @@ describe('modern-node', () => {
 
     // Assert
     const reported = findings
-      .map(({ file, ruleId }) => `${basename(file, '.js')} ${ruleId}`)
+      .map(({ file, ruleId }) => `${basename(file, '.js')} ${String(ruleId)}`)
       .sort();
     assert.deepEqual(reported, [
       'e18e-prefer-array-at e18e/prefer-array-at',
@@ -162,7 +162,7 @@ describe('modern-node', () => {
     // Assert
     assert.deepEqual(
       findings.filter(({ ruleId }) =>
-        /^(modern-node|e18e|unicorn)\//u.test(ruleId ?? ''),
+        /^(?:modern-node|e18e|unicorn)\//u.test(ruleId ?? ''),
       ),
       [],
     );

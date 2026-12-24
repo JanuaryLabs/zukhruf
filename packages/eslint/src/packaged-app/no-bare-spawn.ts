@@ -2,7 +2,7 @@ import type { Rule } from 'eslint';
 
 import { identifierName, isAstNode, isType } from '../authoring/ast.ts';
 import { isTestFile } from '../authoring/path-scope.ts';
-import { isRecord } from '../unknown-values.ts';
+import { entriesAt, isRecord } from '../unknown-values.ts';
 
 /**
  * A packaged app launched from the GUI does not inherit the shell's PATH: on
@@ -36,12 +36,9 @@ function literalCommand(argument: unknown): string | undefined {
     return argument['value'];
   }
   if (isType(argument, 'TemplateLiteral')) {
-    const expressions = argument['expressions'];
-    const quasis = argument['quasis'];
+    const quasis = entriesAt(argument, 'quasis');
     if (
-      Array.isArray(expressions) &&
-      expressions.length === 0 &&
-      Array.isArray(quasis) &&
+      entriesAt(argument, 'expressions').length === 0 &&
       quasis.length === 1
     ) {
       const [quasi] = quasis;

@@ -1,4 +1,9 @@
-import { type NxJsonConfiguration, type Tree, formatFiles } from '@nx/devkit';
+import {
+  type NxJsonConfiguration,
+  type Tree,
+  formatFiles,
+  readJson,
+} from '@nx/devkit';
 
 import { addMigrateCheck } from '../../generators/prisma/generator.ts';
 import { hasPlugin, updateJsonIfChanged } from '../workspace.ts';
@@ -13,6 +18,11 @@ export default async function addMigrateCheckDefault(
   tree: Tree,
 ): Promise<void> {
   if (!hasPlugin(tree, '@zukhruf/nx/prisma')) return;
-  updateJsonIfChanged<NxJsonConfiguration>(tree, 'nx.json', addMigrateCheck);
+  updateJsonIfChanged(
+    tree,
+    'nx.json',
+    readJson<NxJsonConfiguration>(tree, 'nx.json'),
+    addMigrateCheck,
+  );
   await formatFiles(tree);
 }

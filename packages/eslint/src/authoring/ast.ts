@@ -1,7 +1,7 @@
 import { ASTUtils, type TSESTree } from '@typescript-eslint/utils';
 import type { Rule, Scope } from 'eslint';
 
-import { isRecord } from '../unknown-values.ts';
+import { entriesAt, isRecord } from '../unknown-values.ts';
 
 /** An AST node whose fields are read one by one, each narrowed where it is read. */
 export type AstNode = Rule.Node & Record<string, unknown>;
@@ -63,7 +63,7 @@ export function importOf(
 /** The identifiers under the global `scope` that read the global `name`, unless a local binding shadows it. */
 export function globalReferences(scope: Scope.Scope, name: string): AstNode[] {
   const declared = scope.set.get(name);
-  if (declared?.defs.length) return [];
+  if (declared !== undefined && declared.defs.length > 0) return [];
   const references =
     declared?.references ??
     scope.through.filter(({ identifier }) => identifier.name === name);
@@ -114,6 +114,5 @@ export function propertyName(
 }
 
 export function argumentsOf(call: AstNode): unknown[] {
-  const args: unknown = call['arguments'];
-  return Array.isArray(args) ? args : [];
+  return entriesAt(call, 'arguments');
 }

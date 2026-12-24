@@ -1,6 +1,7 @@
 import type { Rule } from 'eslint';
 
 import { identifierName, isAstNode, isType } from '../authoring/ast.ts';
+import { entriesAt } from '../unknown-values.ts';
 
 /** A promise made in the same expression, which nothing else can await. */
 const FRESH =
@@ -54,7 +55,7 @@ function isFallback(node: unknown): boolean {
 /** A function body that only gives back a fallback: empty, `return;`, `return [];`, or `=> []`. */
 function onlyFallsBack(body: unknown): boolean {
   if (!isType(body, 'BlockStatement')) return isFallback(body);
-  const statements = Array.isArray(body['body']) ? body['body'] : [];
+  const statements = entriesAt(body, 'body');
   if (statements.length === 0) return true;
   const [statement] = statements;
   return (

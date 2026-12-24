@@ -39,7 +39,10 @@ async function findingsIn(
     .filter(
       ({ ruleId }) => ruleId !== null && SERVER_TEST_RULES.includes(ruleId),
     )
-    .map(({ file, ruleId }) => `${relative(workspace.root, file)} ${ruleId}`)
+    .map(
+      ({ file, ruleId }) =>
+        `${relative(workspace.root, file)} ${String(ruleId)}`,
+    )
     .toSorted();
 }
 

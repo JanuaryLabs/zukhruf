@@ -29,11 +29,12 @@ test('a controlled source stays open between reads and drains on close', async (
 test('source disposal on scope failure closes without discarding queued chunks', async () => {
   const source = streams.source<string>();
   const failure = new Error('test failed');
-  assert.throws(() => {
+  const failingScope = () => {
     using scoped = source;
     scoped.enqueue('queued');
     throw failure;
-  }, failure);
+  };
+  assert.throws(failingScope, failure);
 
   assert.equal(source.state, 'closed');
   assert.deepEqual(await Array.fromAsync(source.stream), ['queued']);
@@ -113,11 +114,12 @@ test('reader scope failure cancels pending reads through the lock and releases i
   using source = streams.source<number>();
   const failure = new Error('test failed');
   let pending!: Promise<ReadableStreamReadResult<number>>;
-  await assert.rejects(async () => {
+  const failingScope = async () => {
     await using reader = streams.reader(source.stream);
     pending = reader.read();
     throw failure;
-  }, failure);
+  };
+  await assert.rejects(failingScope, failure);
 
   assert.deepEqual(await pending, { done: true, value: undefined });
   assert.equal(source.state, 'cancelled');
@@ -125,7 +127,7 @@ test('reader scope failure cancels pending reads through the lock and releases i
 });
 
 test('reader disposal awaits cancellation and releases the lock even if it fails', async () => {
-  const cancelled = Promise.withResolvers<void>();
+  const cancelled: PromiseWithResolvers<void> = Promise.withResolvers();
   let cancellations = 0;
   const stream = new ReadableStream({
     cancel() {
@@ -150,11 +152,12 @@ test('reader disposal awaits cancellation and releases the lock even if it fails
 test('disposing an unread errored stream does not mask a scope failure', async () => {
   using source = streams.source<number>();
   const failure = new Error('test failed');
-  await assert.rejects(async () => {
+  const failingScope = async () => {
     await using _reader = streams.reader(source.stream);
     source.error(new Error('unread stream failure'));
     throw failure;
-  }, failure);
+  };
+  await assert.rejects(failingScope, failure);
   assert.equal(source.stream.locked, false);
 });
 

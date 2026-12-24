@@ -14,7 +14,7 @@ const INSTALLED = [
 ] as const;
 
 /** A plain version with no range operator, as `npm install --save-exact` writes it. */
-const EXACT = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
+const EXACT = /^\d+\.\d+\.\d+(?:-[0-9a-z.-]+)?$/i;
 
 interface Entry {
   readonly section: string;

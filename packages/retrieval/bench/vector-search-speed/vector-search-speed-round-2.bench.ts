@@ -27,6 +27,14 @@ import {
 } from './round-2-search.ts';
 import type { Answer, Ask, Job } from './vector-search-speed-round-2.worker.ts';
 
+const isAnswer = (message: unknown): message is Answer =>
+  typeof message === 'object' &&
+  message !== null &&
+  'kind' in message &&
+  (message.kind === 'ready' ||
+    (message.kind === 'lists' && 'lists' in message) ||
+    (message.kind === 'count' && 'count' in message));
+
 /** Where the port scans: SQL once for each row, or JavaScript over one array. */
 type Scan =
   | { readonly kind: 'js-cosine' }
@@ -472,8 +480,9 @@ async function parallel(
         workers.map(async (worker) => {
           const answer = once(worker, 'message');
           worker.postMessage(question);
-          const [message]: Answer[] = await answer;
-          if (message === undefined) throw new Error('A worker gave nothing');
+          const received: unknown[] = await answer;
+          const [message] = received;
+          if (!isAnswer(message)) throw new Error('A worker gave no answer');
           return message;
         }),
       );

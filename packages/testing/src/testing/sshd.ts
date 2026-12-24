@@ -82,7 +82,9 @@ export async function startSshd(
             void started.ended.then(() => running.delete(started));
             return started;
           })
-          .finally(() => socket.destroy());
+          .finally(() => {
+            socket.destroy();
+          });
         starts.push(starting);
       },
       // The child gets the socket only after its async start, so no byte may be read before it.

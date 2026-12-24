@@ -3,28 +3,36 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
+import { z } from 'zod';
+
 import { PromptfooFolder } from '@zukhruf/testing/promptfoo';
 
 import { RunLog, Totals } from '../index.ts';
 import { PromptfooCall, PromptfooSamples } from '../promptfoo/index.ts';
+import { pairs } from '../testing/pairs.ts';
 import { QrelsVarsCase } from './index.ts';
-
-type Pairs<Value> = readonly (readonly [string, Value])[];
-type Golden = {
-  readonly qrels: Pairs<Pairs<number>>;
-  readonly run: Pairs<Pairs<number>>;
-  readonly queries: Pairs<Readonly<Record<string, number>>>;
-  readonly means: Readonly<Record<string, number>>;
-};
 
 // Case 5 of fixtures/pytrec-eval/expected.json (generate.py): 12 queries,
 // as pytrec_eval 0.5.11, built against trec_eval 10.0, scored them.
-const { cases }: { cases: readonly Golden[] } = JSON.parse(
-  readFileSync(
-    join(import.meta.dirname, 'fixtures/pytrec-eval/expected.json'),
-    'utf8',
-  ),
-);
+const { cases } = z
+  .object({
+    cases: z.array(
+      z.object({
+        qrels: pairs(pairs(z.number())),
+        run: pairs(pairs(z.number())),
+        queries: pairs(z.record(z.string(), z.number())),
+        means: z.record(z.string(), z.number()),
+      }),
+    ),
+  })
+  .parse(
+    JSON.parse(
+      readFileSync(
+        join(import.meta.dirname, 'fixtures/pytrec-eval/expected.json'),
+        'utf8',
+      ),
+    ),
+  );
 
 test("a promptfoo run of one row for each query scores each query as pytrec_eval does, and Totals of its run log gives the mean of the run's queries", async (t) => {
   // Arrange

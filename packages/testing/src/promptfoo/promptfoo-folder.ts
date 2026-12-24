@@ -27,6 +27,33 @@ export interface PromptfooFolderOptions {
   readonly nodeFlags?: readonly string[];
 }
 
+/** The path of the promptfoo command, from the text of the package's manifest. */
+function commandPath(manifest: string): string {
+  const parsed: unknown = JSON.parse(manifest);
+  if (
+    typeof parsed !== 'object' ||
+    parsed === null ||
+    !('bin' in parsed) ||
+    typeof parsed.bin !== 'object' ||
+    parsed.bin === null ||
+    !('promptfoo' in parsed.bin) ||
+    typeof parsed.bin.promptfoo !== 'string'
+  )
+    throw new Error('the manifest of promptfoo names no promptfoo command');
+  return parsed.bin.promptfoo;
+}
+
+function isSummary(summary: unknown): summary is EvaluateSummaryV3 {
+  return (
+    typeof summary === 'object' &&
+    summary !== null &&
+    'version' in summary &&
+    summary.version === 3 &&
+    'results' in summary &&
+    Array.isArray(summary.results)
+  );
+}
+
 /**
  * A temporary folder in which a test runs the promptfoo CLI of its own
  * install, one command after another, as Go's testscript runs commands in
@@ -74,13 +101,11 @@ export class PromptfooFolder implements AsyncDisposable {
   ): Promise<Completed> {
     const manifest = findPackageJSON('promptfoo', import.meta.url);
     if (manifest === undefined) throw new Error('promptfoo is not installed');
-    const { bin }: { bin: { promptfoo: string } } = JSON.parse(
-      await readFile(manifest, 'utf8'),
-    );
+    const bin = commandPath(await readFile(manifest, 'utf8'));
     const folder = this.#directory.path;
     const completed = await new Command(
       process.execPath,
-      [...this.#nodeFlags, join(dirname(manifest), bin.promptfoo), ...args],
+      [...this.#nodeFlags, join(dirname(manifest), bin), ...args],
       {
         cwd: folder,
         clock: globalThis,
@@ -120,9 +145,14 @@ export class PromptfooFolder implements AsyncDisposable {
       ],
       options,
     );
-    const output: { readonly results: EvaluateSummaryV3 } = JSON.parse(
-      await this.read('out.json'),
-    );
+    const output: unknown = JSON.parse(await this.read('out.json'));
+    if (
+      typeof output !== 'object' ||
+      output === null ||
+      !('results' in output) ||
+      !isSummary(output.results)
+    )
+      throw new Error('promptfoo wrote no summary of version 3 to out.json');
     return output.results;
   }
 

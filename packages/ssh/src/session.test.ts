@@ -119,10 +119,7 @@ test(
     await assert.rejects(ran, (error) => {
       assert.ok(error instanceof ExitError);
       assert.equal(error.exit.kind, 'signal');
-      assert.equal(
-        error.exit.kind === 'signal' && error.exit.signal,
-        'SIG@openssh.com',
-      );
+      assert.equal(error.exit.signal, 'SIG@openssh.com');
       return true;
     });
   },
@@ -549,7 +546,7 @@ async function startExecServer(
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const address = server.address();
-  assert.ok(address !== null && typeof address === 'object');
+  assert.ok(address instanceof Object);
   return {
     address: `127.0.0.1:${address.port}`,
     [Symbol.dispose]: () => void server.close(),
@@ -559,7 +556,9 @@ async function startExecServer(
 test('when the connection is lost after the channel opened and before the server answered the exec, start rejects with ExitMissingError whose cause is the error that ended the connection, as wait does after the start (#7880)', async () => {
   // Arrange: the server ends the connection when the exec request comes,
   // before it answers it, as a command that kills sshd at once can (#7854).
-  using server = await startExecServer((connection) => connection.end());
+  using server = await startExecServer((connection) => {
+    connection.end();
+  });
   await using client = await Client.dial(server.address, {
     user: 'test',
     auth: [{ type: 'password', password: 'test' }],

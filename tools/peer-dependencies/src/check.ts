@@ -2,10 +2,10 @@
 // As tests of nx they read files outside nx's inputs, so a manifest edit left
 // nx:test cached green (#7186). project.json lists each file read here as an
 // input of the check target.
-import { glob, readFile } from 'node:fs/promises';
+import { glob } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { readJson, writeJson } from '@nx/devkit';
+import { readJson, readJsonFile, writeJson } from '@nx/devkit';
 import { createTree } from '@nx/devkit/testing';
 import { rcompare, satisfies } from 'semver';
 
@@ -40,11 +40,6 @@ interface Migrations {
 
 const workspace = process.cwd();
 
-async function readJsonFile<T>(path: string): Promise<T> {
-  const parsed: T = JSON.parse(await readFile(join(workspace, path), 'utf8'));
-  return parsed;
-}
-
 // Nx tags each package that is not private npm:public, and nx release
 // publishes that group at one version (nx.json release.projects). The root
 // workspaces name the folders of the packages.
@@ -57,9 +52,9 @@ async function publishedManifests(
       { cwd: workspace },
     ),
   );
-  const manifests = await Promise.all(
-    paths.toSorted().map((path) => readJsonFile<Manifest>(path)),
-  );
+  const manifests = paths
+    .toSorted()
+    .map((path) => readJsonFile<Manifest>(join(workspace, path)));
   return manifests.filter(
     (manifest): manifest is Manifest & { name: string } =>
       manifest.private !== true &&
@@ -111,13 +106,11 @@ function peersThatMigrateDoesNotMove(
       ) {
         continue;
       }
-      const newest = updates
-        .map(({ version, packages }) => ({
-          version,
-          target: packages[peer]?.version,
-        }))
-        .find(({ target }) => target !== undefined);
-      if (newest?.target && satisfies(newest.target, range)) continue;
+      const [newest] = updates.flatMap(({ version, packages }) => {
+        const target = packages[peer]?.version;
+        return target === undefined ? [] : [{ version, target }];
+      });
+      if (newest && satisfies(newest.target, range)) continue;
       const moved = newest
         ? `${newest.version} moves it to ${newest.target}`
         : 'no packageJsonUpdates entry';
@@ -160,11 +153,14 @@ function eslintPeersThatInitWritesWrong(
       !(name in written) &&
       eslint.peerDependenciesMeta?.[name]?.optional !== true,
   );
-  const peers = names.filter((name) => name in written);
+  const peers = names.flatMap((name) => {
+    const version = written[name];
+    return version === undefined ? [] : [{ name, version }];
+  });
   // A check that compares no peer passes for any root package.json.
-  if (!peers.includes('eslint-plugin-unicorn')) {
+  if (!peers.some(({ name }) => name === 'eslint-plugin-unicorn')) {
     return [
-      `init writes no eslint-plugin-unicorn, a peer of @zukhruf/eslint, so this check compares the wrong peers: ${peers.join(', ')}`,
+      `init writes no eslint-plugin-unicorn, a peer of @zukhruf/eslint, so this check compares the wrong peers: ${peers.map(({ name }) => name).join(', ')}`,
     ];
   }
   return [
@@ -173,22 +169,22 @@ function eslintPeersThatInitWritesWrong(
         `${name}, a required peer of @zukhruf/eslint: init does not write it, add it to rootToolVersions (packages/nx/src/generators/versions.ts)`,
     ),
     ...peers
-      .filter((name) => written[name] !== installed[name])
+      .filter(({ name, version }) => version !== installed[name])
       .map(
-        (name) =>
-          `${name}, a peer of @zukhruf/eslint: init writes ${written[name]}, the zukhruf root installs ${installed[name] ?? 'none'}`,
+        ({ name, version }) =>
+          `${name}, a peer of @zukhruf/eslint: init writes ${version}, the zukhruf root installs ${installed[name] ?? 'none'}`,
       ),
   ];
 }
 
-const root = await readJsonFile<Manifest>('package.json');
+const root = readJsonFile<Manifest>(join(workspace, 'package.json'));
 const problems = [
   ...peersThatMigrateDoesNotMove(
     await publishedManifests(root),
-    await readJsonFile<Migrations>('packages/nx/migrations.json'),
+    readJsonFile<Migrations>(join(workspace, 'packages/nx/migrations.json')),
   ),
   ...eslintPeersThatInitWritesWrong(
-    await readJsonFile<Manifest>('packages/eslint/package.json'),
+    readJsonFile<Manifest>(join(workspace, 'packages/eslint/package.json')),
     root,
   ),
 ];

@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import { z } from 'zod';
+
 import { TemporaryFiles } from '@zukhruf/fs';
 import { preCommit } from '@zukhruf/git-hooks/testing';
 import { Command, ExitError } from '@zukhruf/process';
@@ -67,17 +69,21 @@ async function git(root: string, ...args: string[]) {
     clock: globalThis,
     cwd: root,
   }).run();
-  if (ran.exitCode !== 0) throw new ExitError(`git ${args[0]}`, ran);
+  if (ran.exitCode !== 0) throw new ExitError(`git ${args.join(' ')}`, ran);
 }
 
 const stage = (root: string, ...paths: string[]) =>
   git(root, 'add', '--', ...paths);
 
+const MANIFEST = z.looseObject({
+  peerDependencies: z.record(z.string(), z.string()),
+});
+
 // @zukhruf/eslint with a range of eslint-plugin-unicorn that the newest
 // packageJsonUpdates entry of migrations.json does not reach.
 async function narrowUnicorn(root: string) {
   const path = join(root, 'packages/eslint/package.json');
-  const manifest = JSON.parse(await readFile(path, 'utf8'));
+  const manifest = MANIFEST.parse(JSON.parse(await readFile(path, 'utf8')));
   manifest.peerDependencies['eslint-plugin-unicorn'] = '^999.0.0';
   await writeFile(path, JSON.stringify(manifest, null, 2));
 }
@@ -153,7 +159,7 @@ test('the peer-dependencies step fails a commit that gives @zukhruf/eslint a req
   // Arrange
   await using folder = await workspace();
   const path = join(folder.path, 'packages/eslint/package.json');
-  const manifest = JSON.parse(await readFile(path, 'utf8'));
+  const manifest = MANIFEST.parse(JSON.parse(await readFile(path, 'utf8')));
   manifest.peerDependencies['eslint-plugin-new'] = '^1.0.0';
   await writeFile(path, JSON.stringify(manifest, null, 2));
   await stage(folder.path, '.');

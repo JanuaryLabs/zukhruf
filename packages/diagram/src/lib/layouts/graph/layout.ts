@@ -14,6 +14,7 @@ import {
   measureNode,
   placeGroupPorts,
 } from './measure.ts';
+import { elementAt, lookUp } from './present.ts';
 import { roundLayout } from './round.ts';
 import { type RoutedGraph, routeGraph } from './route.ts';
 import { LAYOUT_TOKENS } from './tokens.ts';
@@ -42,8 +43,8 @@ export function layoutGraph(ir: DiagramGraphIR): GraphLayout {
 
   const items = (axis: Axis) =>
     ir.nodes.map((node) => {
-      const area = areas.nodes.get(node.id)!;
-      const { frame, overhang } = measured.get(node.id)!;
+      const area = lookUp(areas.nodes, node.id);
+      const { frame, overhang } = lookUp(measured, node.id);
       return axis === 'row'
         ? {
             start: area.row,
@@ -68,12 +69,12 @@ export function layoutGraph(ir: DiagramGraphIR): GraphLayout {
   };
 
   const nodes: NodeLayout[] = ir.nodes.map((node) => {
-    const measuredNode = measured.get(node.id)!;
-    const area = areaBox(areas.nodes.get(node.id)!, lines);
+    const measuredNode = lookUp(measured, node.id);
+    const area = areaBox(lookUp(areas.nodes, node.id), lines);
     return { node, ...measuredNode.place(nodeFrame(measuredNode, area)) };
   });
   const groups = areas.groups.map((groupArea) =>
-    placeGroup(groupArea, titles.get(groupArea.group.id)!, lines, gutters),
+    placeGroup(groupArea, lookUp(titles, groupArea.group.id), lines, gutters),
   );
 
   const widestGutter = Math.max(
@@ -136,7 +137,7 @@ function placeGroup(
 ): GroupLayout {
   const border = (axis: Axis, boundary: number, side: 'opening' | 'closing') =>
     lines[axis].gutterStart(boundary) +
-    gutters[axis][boundary]![side].get(depth)!;
+    lookUp(elementAt(gutters[axis], boundary)[side], depth);
   const x = border('col', area.col, 'opening');
   const y = border('row', area.row, 'opening');
   const rect = {
@@ -167,7 +168,8 @@ function dividers(
   gutters: GridGutters,
 ): [Point, Point][] {
   const centre = (axis: Axis, boundary: number) =>
-    lines[axis].gutterStart(boundary) + gutters[axis][boundary]!.size / 2;
+    lines[axis].gutterStart(boundary) +
+    elementAt(gutters[axis], boundary).size / 2;
   const titleAtBottom = labelSide === 'bottom';
   const top = rect.y + (titleAtBottom ? 0 : title.height);
   const bottom = rect.y + rect.h - (titleAtBottom ? title.height : 0);

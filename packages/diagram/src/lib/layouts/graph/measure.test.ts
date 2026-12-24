@@ -3,6 +3,7 @@ import { describe } from 'node:test';
 
 import { test } from '@zukhruf/parameterized-test';
 
+import { itemAt, present } from '../../../testing/items.ts';
 import {
   type InvariantCode,
   layoutViolations,
@@ -258,17 +259,16 @@ describe('measureNode', () => {
       const box = intrinsicBox(measured);
 
       // Act
-      const { caption } = measured.place(box);
+      const caption = present(measured.place(box).caption, 'a caption').box;
 
       // Assert
       const near = {
-        top: box.y - (caption!.box.y + caption!.box.h),
-        bottom: caption!.box.y - (box.y + box.h),
-        left: box.x - (caption!.box.x + caption!.box.w),
-        right: caption!.box.x - (box.x + box.w),
+        top: box.y - (caption.y + caption.h),
+        bottom: caption.y - (box.y + box.h),
+        left: box.x - (caption.x + caption.w),
+        right: caption.x - (box.x + box.w),
       }[side];
-      const depth =
-        side === 'top' || side === 'bottom' ? caption!.box.h : caption!.box.w;
+      const depth = side === 'top' || side === 'bottom' ? caption.h : caption.w;
       assert.ok(
         Math.abs(near - LAYOUT_TOKENS.CAPTION_GAP) < 0.01,
         `gap ${near}`,
@@ -328,11 +328,12 @@ describe('measureNode', () => {
     );
     for (const [index, run] of text.slice(1).entries()) {
       assert.ok(
-        run.bounds.y >= text[index]!.bounds.y + text[index]!.bounds.h,
-        `"${run.text}" starts above the end of "${text[index]!.text}"`,
+        run.bounds.y >=
+          itemAt(text, index).bounds.y + itemAt(text, index).bounds.h,
+        `"${run.text}" starts above the end of "${itemAt(text, index).text}"`,
       );
     }
-    const last = text.at(-1)!.bounds;
+    const last = itemAt(text, -1).bounds;
     assert.ok(last.y + last.h <= box.y + box.h - LAYOUT_TOKENS.PAD_Y + 0.01);
     assert.equal(bullets.length, 3);
   });
@@ -351,8 +352,8 @@ describe('measureNode', () => {
     const { text } = measured.place(box);
 
     // Assert
-    assert.equal(text[0]!.bounds.x, box.x + LAYOUT_TOKENS.PAD_X);
-    assert.ok(text[0]!.bounds.y < box.y + LAYOUT_TOKENS.PAD_Y + 4);
+    assert.equal(itemAt(text, 0).bounds.x, box.x + LAYOUT_TOKENS.PAD_X);
+    assert.ok(itemAt(text, 0).bounds.y < box.y + LAYOUT_TOKENS.PAD_Y + 4);
   });
 
   test('a Box with an icon centres its icon and lines together when it fills a larger area', () => {
@@ -368,8 +369,8 @@ describe('measureNode', () => {
     const { icon, text } = measured.place(box);
 
     // Assert
-    const left = icon!.x;
-    const right = text[0]!.bounds.x + text[0]!.bounds.w;
+    const left = present(icon, 'an icon').x;
+    const right = itemAt(text, 0).bounds.x + itemAt(text, 0).bounds.w;
     assert.ok(Math.abs(left - box.x - (box.x + box.w - right)) <= 1);
   });
 
@@ -389,9 +390,9 @@ describe('measureNode', () => {
     assert.ok(plain.frame.h < 7 * LAYOUT_TOKENS.PORT_SPACING);
     assert.ok(measured.frame.h >= 7 * LAYOUT_TOKENS.PORT_SPACING);
     const ys = placed.ports.map((port) => port.point.y);
-    const gaps = ys.slice(1).map((y, index) => y - ys[index]!);
-    assert.ok(gaps.every((gap) => Math.abs(gap - gaps[0]!) < 0.01));
-    assert.ok(gaps[0]! >= LAYOUT_TOKENS.PORT_SPACING);
+    const gaps = ys.slice(1).map((y, index) => y - itemAt(ys, index));
+    assert.ok(gaps.every((gap) => Math.abs(gap - itemAt(gaps, 0)) < 0.01));
+    assert.ok(itemAt(gaps, 0) >= LAYOUT_TOKENS.PORT_SPACING);
     assert.ok(placed.ports.every((port) => port.point.x === placed.box.x));
   });
 
@@ -526,7 +527,7 @@ describe('measureNode', () => {
     const { text } = measured.place(intrinsicBox(measured));
 
     // Assert
-    assert.equal(text[0]!.color, 'dim');
+    assert.equal(itemAt(text, 0).color, 'dim');
   });
 
   test('a glyph the font has no width for throws the measuring error', () => {
@@ -557,10 +558,11 @@ describe('measureGroupTitle', () => {
         const placed = title.place(rect);
 
         // Assert
-        const { band, label } = placed;
-        assert.equal(band!.h, title.height);
+        const { label } = placed;
+        const band = present(placed.band, 'a title band');
+        assert.equal(band.h, title.height);
         assert.equal(
-          labelSide === 'top' ? band!.y : band!.y + band!.h,
+          labelSide === 'top' ? band.y : band.y + band.h,
           labelSide === 'top' ? rect.y : rect.y + rect.h,
         );
         const layout: GraphLayout = {
@@ -654,8 +656,9 @@ describe('measureEdgeLabel', () => {
     const { icon, text } = measured.place(box);
 
     // Assert
-    assert.ok(inside(box, icon!));
-    assert.ok(inside(box, text[0]!.bounds));
-    assert.ok(text[0]!.bounds.x >= icon!.x + icon!.w);
+    assert.ok(icon, 'the badge has an icon');
+    assert.ok(inside(box, icon));
+    assert.ok(inside(box, itemAt(text, 0).bounds));
+    assert.ok(itemAt(text, 0).bounds.x >= icon.x + icon.w);
   });
 });

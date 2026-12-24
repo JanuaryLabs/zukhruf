@@ -1,5 +1,5 @@
 import { Field, type FieldStep } from './field.ts';
-import { NameSelector } from './name-selector.ts';
+import { shorthandAt } from './name-selector.ts';
 
 // A JSONPath query (RFC 9535) that names one field: the root identifier `$`,
 // then child segments that hold one name selector (`.name`, `['name']`,
@@ -44,7 +44,7 @@ export class JsonPathQuery {
   #segment(): FieldStep {
     if (this.#take('.')) {
       if (this.#take('*')) return Field.item;
-      const name = NameSelector.shorthandAt(this.#text, this.#at);
+      const name = shorthandAt(this.#text, this.#at);
       if (name === undefined) this.#fail(this.#at);
       this.#at += name.length;
       return name;
@@ -100,7 +100,7 @@ export class JsonPathQuery {
 
   #hex(): number {
     const digits = this.#text.slice(this.#at, this.#at + 4);
-    if (!/^[0-9A-Fa-f]{4}$/u.test(digits)) this.#fail(this.#at);
+    if (!/^[0-9a-f]{4}$/iu.test(digits)) this.#fail(this.#at);
     this.#at += 4;
     return Number.parseInt(digits, 16);
   }

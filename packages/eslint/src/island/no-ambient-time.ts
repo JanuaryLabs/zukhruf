@@ -112,8 +112,9 @@ const rule: Rule.RuleModule = {
         if (!isAstNode(declaration)) return;
         const source = declaration['source'];
         const module = isType(source, 'Literal') ? source['value'] : undefined;
-        const names = typeof module === 'string' && timeModules.get(module);
-        if (!names) return;
+        if (typeof module !== 'string') return;
+        const names = timeModules.get(module);
+        if (names === undefined) return;
         for (const specifier of specifiersOf(declaration)) {
           const imported = isType(specifier, 'ImportSpecifier')
             ? identifierName(specifier['imported'])
@@ -121,7 +122,7 @@ const rule: Rule.RuleModule = {
           const whole =
             isType(specifier, 'ImportNamespaceSpecifier') ||
             isType(specifier, 'ImportDefaultSpecifier');
-          if (whole || (imported && names.has(imported))) {
+          if (whole || (imported !== undefined && names.has(imported))) {
             context.report({
               node: specifier,
               messageId: 'timers',
@@ -138,7 +139,7 @@ const rule: Rule.RuleModule = {
               const parent = identifier['parent'];
               if (!isMemberOf(parent, identifier)) continue;
               const member = propertyName(parent);
-              if (member && timeGlobals.includes(member))
+              if (member !== undefined && timeGlobals.includes(member))
                 checkGlobal(member, parent);
             } else {
               checkGlobal(name, identifier);

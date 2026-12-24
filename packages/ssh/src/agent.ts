@@ -231,7 +231,8 @@ export class AgentClient {
   ): Promise<void> {
     const answer = await this.#request(type, fields);
     if (answer[0] === SSH_AGENT_SUCCESS) return;
-    const reason = answer[0] === SSH_AGENT_FAILURE ? '' : ` (${answer[0]})`;
+    const reason =
+      answer[0] === SSH_AGENT_FAILURE ? '' : ` (${String(answer[0])})`;
     throw new Error(`ssh: the agent refused to ${action}${reason}`);
   }
 
@@ -343,7 +344,7 @@ function mpint(unsigned: Buffer): Buffer {
   let start = 0;
   while (start < unsigned.length && unsigned[start] === 0) start++;
   const value = unsigned.subarray(start);
-  const high = value.length > 0 && (value[0] ?? 0) & 0x80;
+  const high = ((value[0] ?? 0) & 0x80) !== 0;
   return string(high ? Buffer.concat([Buffer.of(0), value]) : value);
 }
 

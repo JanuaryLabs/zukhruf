@@ -146,7 +146,7 @@ export async function findPrograms(
 ): Promise<FoundPrograms | MissingProgram | ElsewhereProgram> {
   const programs: RealStart[] = [];
   for (const [name, owner] of Object.entries(real)) {
-    if (owner === undefined || !isRealProgram(name)) continue;
+    if (!isRealProgram(name)) continue;
     const platform = PLATFORM_OF[name];
     if (platform !== undefined && platform !== process.platform)
       return {
@@ -303,7 +303,7 @@ export async function runIn(
   await symlink(join(root, 'a/b'), join(root, 'l2'));
   const variables = start.variables ?? [];
   const stubs = [
-    ...new Set(line.match(/[A-Za-z_][\w.+-]*/g) ?? []).difference(SHELLS),
+    ...new Set(line.match(/[a-z_][\w.+-]*/gi) ?? []).difference(SHELLS),
   ];
   for (const name of stubs)
     await writeFile(

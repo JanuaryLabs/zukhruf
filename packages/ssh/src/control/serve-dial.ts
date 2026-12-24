@@ -15,7 +15,9 @@ export function serveDial(channel: Duplex, socket: Socket): void {
       case FrameType.data:
         if (!channel.write(frame.payload)) {
           socket.pause();
-          channel.once('drain', () => socket.resume());
+          channel.once('drain', () => {
+            socket.resume();
+          });
         }
         return;
       case FrameType.eof:
@@ -26,7 +28,9 @@ export function serveDial(channel: Duplex, socket: Socket): void {
     }
   });
   relay(channel, socket, FrameType.data);
-  channel.once('end', () => socket.write(encode(FrameType.eof)));
+  channel.once('end', () => {
+    socket.write(encode(FrameType.eof));
+  });
   let failure: Error | undefined;
   channel.once('error', (error: Error) => {
     failure = error;
@@ -37,7 +41,9 @@ export function serveDial(channel: Duplex, socket: Socket): void {
     }
     socket.end();
   });
-  socket.once('close', () => channel.destroy());
+  socket.once('close', () => {
+    channel.destroy();
+  });
 }
 
 /** Sends each chunk of `source` as a frame of `type`, and pauses it while the socket is full. */
@@ -49,6 +55,8 @@ export function relay(
   source.on('data', (chunk: Buffer) => {
     if (socket.write(encode(type, chunk))) return;
     source.pause();
-    socket.once('drain', () => source.resume());
+    socket.once('drain', () => {
+      source.resume();
+    });
   });
 }

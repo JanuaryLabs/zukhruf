@@ -175,11 +175,13 @@ export function splitData<Q>(
 ): SplitData<Q> {
   // BEIR keeps the queries of the qrels, in their order, and fails on one
   // that queries.jsonl lacks (data_loader.py:87).
+  // A Q may be undefined, so a box tells a lacked query from it.
+  const boxes = new Map([...all].map(([id, query]) => [id, { query }]));
   const queries = new Map<string, Q>();
-  for (const query of qrels.queries) {
-    // A Q may be undefined, so has() tells a lacked query from it.
-    if (!all.has(query)) throw new RangeError(lackedQuery(query));
-    queries.set(query, all.get(query)!);
+  for (const id of qrels.queries) {
+    const box = boxes.get(id);
+    if (box === undefined) throw new RangeError(lackedQuery(id));
+    queries.set(id, box.query);
   }
 
   return { corpus, queries, qrels };

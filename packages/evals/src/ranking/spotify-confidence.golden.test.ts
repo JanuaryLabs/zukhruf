@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 
 import { test } from '@zukhruf/parameterized-test';
 
+import expected from './fixtures/spotify-confidence/expected.json' with { type: 'json' };
 import { type RunScores, decideRuns } from './index.ts';
 
 // fixtures/spotify-confidence/expected.json holds guardrails as Spotify's
@@ -15,26 +14,7 @@ import { type RunScores, decideRuns } from './index.ts';
 // that mean when a decrease is, the test is one-sided at 1 − 0.05 on the
 // side of the preferred direction, and a change far within or far beyond the
 // margin gets the same outcome.
-type Case = {
-  readonly case: string;
-  readonly preference: 'increase' | 'decrease';
-  readonly margin: number;
-  readonly baseline: readonly number[];
-  readonly change: readonly number[];
-  readonly confidence: {
-    readonly null_hypothesis: number;
-    readonly bound: 'ci_lower' | 'ci_upper';
-    readonly value: number;
-    readonly alpha: number;
-    readonly is_significant: boolean;
-  };
-};
-const { cases }: { readonly cases: readonly Case[] } = JSON.parse(
-  readFileSync(
-    join(import.meta.dirname, 'fixtures/spotify-confidence/expected.json'),
-    'utf8',
-  ),
-);
+const { cases } = expected;
 
 const runScores = (run: string, values: readonly number[]): RunScores => ({
   run,
@@ -68,8 +48,8 @@ void test.each(cases, (fixture) =>
     );
 
     const [guardrail] = result.measures;
-    assert.ok(guardrail?.role === 'guardrail');
-    assert.ok(guardrail.status !== 'untested');
+    assert.equal(guardrail?.role, 'guardrail');
+    assert.ok('nonInferiority' in guardrail);
     const { nonInferiority } = guardrail;
     assert.deepEqual(
       {

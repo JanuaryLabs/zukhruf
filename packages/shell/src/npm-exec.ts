@@ -3,6 +3,8 @@ import type npmDefinitions from '@npmcli/config/lib/definitions/index.js';
 import type typeDefs from '@npmcli/config/lib/type-defs.js';
 import type nopt from 'nopt';
 
+import { nth } from './nth.ts';
+
 /**
  * npm's reader of its options: nopt over the types and shorthands of @npmcli/config's
  * definitions (@npmcli/config lib/index.js, loadCLI). The walk asks for it on the first
@@ -59,11 +61,13 @@ async function load(): Promise<NpmParser> {
     import('nopt'),
   ]);
   const { definitions, nerfDarts } = npmDefinitions;
+  const shorthands = { ...npmDefinitions.shorthands };
+  Object.setPrototypeOf(shorthands, null);
   return {
     nopt,
     definitions,
     nerfDarts,
-    shorthands: Object.assign(Object.create(null), npmDefinitions.shorthands),
+    shorthands,
     types: Config.getTypesFromDefinitions(definitions).types,
     typeDefs,
     npxSwitches: new Set([
@@ -111,7 +115,7 @@ function parse(npm: NpmParser, args: readonly string[]) {
 function unknownKey(npm: NpmParser, key: string): boolean {
   if (Object.hasOwn(npm.definitions, key) || INTERNAL.has(key)) return false;
   if (!key.includes(':')) return true;
-  const base = key.split(':').at(-1)!;
+  const base = key.slice(key.lastIndexOf(':') + 1);
   return !Object.hasOwn(npm.definitions, base) && !npm.nerfDarts.includes(base);
 }
 
@@ -208,7 +212,7 @@ export function npmExec(
   const positional: number[] = [];
   let left = 0;
   for (let i = 0; i < args.length; i += 1) {
-    const read = args[i]!;
+    const read = nth(args, i);
     const open =
       parse(npm, [...args.slice(0, i), '-y']).argv.remain.length === left;
     const remain = parse(npm, args.slice(0, i + 1)).argv.remain;
@@ -220,7 +224,7 @@ export function npmExec(
         remain.at(-1) !== read ||
         (origin !== null && origin !== undefined && words[origin] !== read)
       )
-        return unknown((words[origin ?? -1] ?? read).split('=')[0]!);
+        return unknown((words[origin ?? -1] ?? read).replace(/=.*/s, ''));
       positional.push(i);
     }
     left = remain.length;
@@ -238,7 +242,8 @@ export function npmExec(
     )
       return unknown(read.replace(UNKNOWN, ''));
   }
-  if (parsed['versions'] || parsed['version'] || parsed['usage']) return null;
+  if (['versions', 'version', 'usage'].some((name) => Boolean(parsed[name])))
+    return null;
   const program = PROGRAM_KEYS.find((name) => parsed[name] !== undefined);
   if (program !== undefined) return unknown(`--${program}`);
   // node-gyp names what run-script's node-gyp shim runs (see walk.ts npmShimmed): npm
@@ -258,7 +263,14 @@ export function npmExec(
     return nodeGyp ? unknown('--node-gyp') : { kind: 'stdin' };
   return {
     kind: 'command',
-    words: positional.slice(1).map((i) => origins[i]!),
+    words: positional.slice(1).map((i) => {
+      const origin = nth(origins, i);
+      if (origin === null)
+        throw new Error(
+          `npm exec runs the word ${nth(args, i)}, which the line does not hold`,
+        );
+      return origin;
+    }),
     nodeGyp,
   };
 }
@@ -302,7 +314,7 @@ function npxArgv(
     args.splice(at, count, ...added);
   };
   for (let i = 1; i < args.length; i += 1) {
-    const arg = args[i]!;
+    const arg = nth(args, i);
     if (arg === '--') break;
     if (!arg.startsWith('-')) {
       args.splice(i, 0, '--');
@@ -310,16 +322,12 @@ function npxArgv(
       break;
     }
     const [key = '', ...v] = arg.replace(/^-+/, '').split('=');
+    const shorthand = npm.shorthands[key];
     if (key === 'p') args[i] = ['--package', ...v].join('=');
     else if (key === 'shell') args[i] = ['--script-shell', ...v].join('=');
     else if (key === 'no-install') args[i] = '--yes=false';
-    else if (Object.hasOwn(npm.shorthands, key) && !REMOVED.has(key)) {
-      replace(
-        i,
-        1,
-        ...npm.shorthands[key]!,
-        ...(v.length > 0 ? [v.join('=')] : []),
-      );
+    else if (shorthand !== undefined && !REMOVED.has(key)) {
+      replace(i, 1, ...shorthand, ...(v.length > 0 ? [v.join('=')] : []));
       i -= 1;
       continue;
     }

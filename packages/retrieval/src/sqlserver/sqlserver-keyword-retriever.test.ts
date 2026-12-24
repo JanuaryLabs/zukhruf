@@ -189,13 +189,12 @@ test(
     );
     assert.ok(
       results.every(
-        ({ score }, i) =>
-          i === 0 || (score ?? 0) <= (results[i - 1]?.score ?? 0),
+        ({ score }, i) => i === 0 || score <= (results[i - 1]?.score ?? 0),
       ),
     );
     assert.deepEqual(ids(results), ['b', 'K', 'k']);
     assert.ok((results[0]?.score ?? 0) > (results[1]?.score ?? 0));
-    assert.ok(results.every(({ score }) => (score ?? 0) > 0));
+    assert.ok(results.every(({ score }) => score > 0));
     assert.deepEqual(
       results.find(({ passage }) => passage.id === 'K')?.passage,
       {
@@ -1045,8 +1044,8 @@ test(
     const passages = [...all, ...vault].map(({ passage }) => passage);
     assert.deepEqual(
       passages
-        .map(({ id, metadata }) => [id, metadata])
-        .toSorted(([a], [b]) => String(a).localeCompare(String(b))),
+        .toSorted((a, b) => a.id.localeCompare(b.id))
+        .map(({ id, metadata }) => [id, metadata]),
       [
         ['k', { product: 'kms' }],
         ['v', { product: 'vault' }],
@@ -1332,7 +1331,7 @@ test(
       ids(running).map((id) => [id, engine.find((row) => row.id === id)?.rank]),
     );
     assert.ok(
-      running.every(({ score }) => Number.isFinite(score) && (score ?? 0) > 0),
+      running.every(({ score }) => Number.isFinite(score) && score > 0),
     );
     assert.deepEqual(ids(mouse), ['mice']);
     assert.deepEqual(ids(contains), []);
@@ -1426,7 +1425,7 @@ test(
     // Assert
     assert.deepEqual(ids(results).toSorted(), ['ace', 'hf']);
     assert.ok(
-      results.every(({ score }) => Number.isFinite(score) && (score ?? 0) > 0),
+      results.every(({ score }) => Number.isFinite(score) && score > 0),
     );
   },
 );
@@ -1920,7 +1919,8 @@ test(
     // Assert
     const ranks = await engineRanks(source, 'CONTAINSTABLE', '"rotate"');
     const rank = (id: string) => ranks.get(id) ?? Number.NaN;
-    assert.ok(rank('s2a') > rank('s1a') && rank('s1a') > rank('s1b'));
+    assert.ok(rank('s2a') > rank('s1a'));
+    assert.ok(rank('s1a') > rank('s1b'));
     assert.ok(rank('s1a') + rank('s1b') > rank('s2a'));
     assert.deepEqual(
       heads.map(({ passage, score, collapse }) => [

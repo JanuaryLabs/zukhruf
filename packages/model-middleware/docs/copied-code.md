@@ -90,3 +90,7 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 - Places: the `engines` table and the `servers` table of `src/store.test.ts`.
 - Same: each starts the engine of `@zukhruf/testing` (`Postgres` or `SqlServer`), builds a `NodePostgresQueryable` over its pool or a `MssqlDataSource` over its config, and gives a `PostgresDatabase` or `SqlServerDatabase` with the schema `app`.
 - Different: `servers` keeps the queryable to lock the store's table from a second session and to count the statements that wait for a lock; `engines` gives the old table's shape and its rows.
+
+## The guard of an object
+
+`isRecord` in `src/through-cache.ts` is the same as in `packages/nx/src/e2e/upgrade.ts`, `packages/incremental/src/guards.ts` and `packages/docker/src/engine-answers.ts`. It stays a copy: one home would give this package a dependency that it does not have (root ADR 0001, rule 4).

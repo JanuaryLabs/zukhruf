@@ -1,4 +1,10 @@
 import type { Container, Created } from './containers.ts';
+import {
+  isCreated,
+  isNetworkInspect,
+  isNetworkList,
+  isNetworkPrune,
+} from './engine-answers.ts';
 import type * as EngineApi from './engine-api.ts';
 import { type EngineClient, isSuccess, parseBody } from './engine-client.ts';
 import {
@@ -36,7 +42,7 @@ export class Network {
       ref: options.ref,
     });
     if (isSuccess(response)) {
-      return parseBody<EngineApi.NetworkInspect>(response);
+      return parseBody(response, isNetworkInspect);
     }
     const error = this.#client.error(response, method, path);
     if (response.status !== 404) throw error;
@@ -84,7 +90,7 @@ export class Network {
     });
     if (inspect.status === 404) return;
     if (!isSuccess(inspect)) throw error;
-    const network = parseBody<EngineApi.NetworkInspect>(inspect);
+    const network = parseBody(inspect, isNetworkInspect);
     if (PREDEFINED_NETWORKS.has(network.Name)) throw error;
     const containers = Object.keys(network.Containers ?? {});
     if (containers.length === 0) throw error;
@@ -160,7 +166,7 @@ export class Networks {
       ref: options.ref,
     });
     if (isSuccess(response)) {
-      const { Id } = parseBody<{ Id: string }>(response);
+      const { Id } = parseBody(response, isCreated);
       return new OwnedNetwork(this.#client, Id);
     }
     const error = this.#client.error(response, method, path);
@@ -205,14 +211,14 @@ export class Networks {
     });
     if (response.status === 404) return undefined;
     if (!isSuccess(response)) throw this.#client.error(response, method, path);
-    const { Id } = parseBody<EngineApi.NetworkInspect>(response);
+    const { Id } = parseBody(response, isNetworkInspect);
     return new Network(this.#client, Id);
   }
 
   async list(
     options: RequestOptions & { filters?: Filters } = {},
   ): Promise<EngineApi.NetworkSummary[]> {
-    return this.#client.json<EngineApi.NetworkSummary[]>('GET', '/networks', {
+    return this.#client.json('GET', '/networks', isNetworkList, {
       query: { filters: options.filters },
       signal: options.signal,
       ref: options.ref,
@@ -224,13 +230,16 @@ export class Networks {
     options: RequestOptions & { filters?: Filters } = {},
   ): Promise<EngineApi.NetworkPruneResponse> {
     // The engine answers null when it deleted nothing: its report holds a nil Go slice then.
-    const { NetworksDeleted } = await this.#client.json<{
-      NetworksDeleted: string[] | null;
-    }>('POST', '/networks/prune', {
-      query: { filters: options.filters },
-      signal: options.signal,
-      ref: options.ref,
-    });
+    const { NetworksDeleted } = await this.#client.json(
+      'POST',
+      '/networks/prune',
+      isNetworkPrune,
+      {
+        query: { filters: options.filters },
+        signal: options.signal,
+        ref: options.ref,
+      },
+    );
     return { NetworksDeleted: NetworksDeleted ?? [] };
   }
 }

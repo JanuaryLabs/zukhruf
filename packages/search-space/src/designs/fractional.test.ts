@@ -14,7 +14,7 @@ const levels = (name: string, count: number): [Level, ...Level[]] => [
 ];
 
 // gsd([3, 4, 6], 4) in the pyDOE3 docstring.
-const GSD_3_4_6_BY_4 = [
+const GSD_3_4_6_BY_4: readonly (readonly [number, number, number])[] = [
   [0, 0, 0],
   [0, 0, 4],
   [0, 1, 1],

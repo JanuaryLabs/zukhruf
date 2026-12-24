@@ -3,6 +3,7 @@ import {
   type EveryOption,
   type Measure,
   type MeasureName,
+  type NoOptions,
   type OnlyOptions,
   everyOption,
   irMeasuresName,
@@ -31,7 +32,7 @@ export type AveragePrecisionOptions = {
 // ir_measures' judged_only and trec_eval's -J do. Its name is ir_measures':
 // AP, AP@k, AP(rel=2)@k; never its alias MAP.
 export class AveragePrecision<
-  const O extends AveragePrecisionOptions = Record<never, never>,
+  const O extends AveragePrecisionOptions = NoOptions<AveragePrecisionOptions>,
 > implements Measure<MeasureName<'AP', O, EveryOption>> {
   readonly higherIsBetter = true;
   readonly name: MeasureName<'AP', O, EveryOption>;

@@ -14,7 +14,7 @@ import type { Label } from './label.ts';
 // class whose denominator is 0 (0, as scikit-learn's "warn" gives, 1 or NaN).
 type ScoreOptions = {
   readonly average: Average;
-  readonly zeroDivision?: 0 | 1 | number;
+  readonly zeroDivision?: number;
 };
 
 // The running counts of one class, added in the order of the answers.

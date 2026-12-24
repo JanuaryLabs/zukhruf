@@ -1,7 +1,8 @@
 import {
   ASTUtils,
+  AST_NODE_TYPES,
   ESLintUtils,
-  type TSESLint,
+  TSESLint,
   type TSESTree,
 } from '@typescript-eslint/utils';
 
@@ -25,7 +26,9 @@ interface OneShotChain {
 function isStringLiteral(
   node: TSESTree.Node | undefined,
 ): node is TSESTree.StringLiteral {
-  return node?.type === 'Literal' && typeof node.value === 'string';
+  return (
+    node?.type === AST_NODE_TYPES.Literal && typeof node.value === 'string'
+  );
 }
 
 function isNamedImport(
@@ -33,8 +36,8 @@ function isNamedImport(
   name: string,
 ): specifier is TSESTree.ImportSpecifier {
   return (
-    specifier.type === 'ImportSpecifier' &&
-    specifier.imported.type === 'Identifier' &&
+    specifier.type === AST_NODE_TYPES.ImportSpecifier &&
+    specifier.imported.type === AST_NODE_TYPES.Identifier &&
     specifier.imported.name === name
   );
 }
@@ -44,9 +47,9 @@ function receiverOf(
   method: string,
 ): TSESTree.Expression | undefined {
   const { callee } = call;
-  return callee.type === 'MemberExpression' &&
+  return callee.type === AST_NODE_TYPES.MemberExpression &&
     !callee.computed &&
-    callee.property.type === 'Identifier' &&
+    callee.property.type === AST_NODE_TYPES.Identifier &&
     callee.property.name === method
     ? callee.object
     : undefined;
@@ -60,17 +63,21 @@ function receiverOf(
  */
 function oneShotChainOf(digest: TSESTree.CallExpression): OneShotChain | null {
   const update = receiverOf(digest, 'digest');
-  if (update?.type !== 'CallExpression') return null;
+  if (update?.type !== AST_NODE_TYPES.CallExpression) return null;
   const create = receiverOf(update, 'update');
-  if (create?.type !== 'CallExpression') return null;
+  if (create?.type !== AST_NODE_TYPES.CallExpression) return null;
 
   const [algorithm, options] = create.arguments;
   const [data, inputEncoding] = update.arguments;
   const [encoding] = digest.arguments;
-  if (algorithm === undefined || algorithm.type === 'SpreadElement')
+  if (
+    algorithm === undefined ||
+    algorithm.type === AST_NODE_TYPES.SpreadElement
+  )
     return null;
   if (options !== undefined) return null;
-  if (data === undefined || data.type === 'SpreadElement') return null;
+  if (data === undefined || data.type === AST_NODE_TYPES.SpreadElement)
+    return null;
   if (
     inputEncoding !== undefined &&
     !(isStringLiteral(inputEncoding) && /^utf-?8$/iu.test(inputEncoding.value))
@@ -93,9 +100,9 @@ function cryptoImportOf(
   const definition = variable?.defs[0];
   if (
     !variable ||
-    definition?.type !== 'ImportBinding' ||
-    definition.parent.type !== 'ImportDeclaration' ||
-    definition.node.type === 'TSImportEqualsDeclaration' ||
+    definition?.type !== TSESLint.Scope.DefinitionType.ImportBinding ||
+    definition.parent.type !== AST_NODE_TYPES.ImportDeclaration ||
+    definition.node.type === AST_NODE_TYPES.TSImportEqualsDeclaration ||
     !NODE_CRYPTO.has(definition.parent.source.value)
   ) {
     return null;
@@ -112,7 +119,7 @@ function hashImportOf(
 ): TSESTree.ImportSpecifier | undefined {
   return program.body
     .flatMap((statement) =>
-      statement.type === 'ImportDeclaration' &&
+      statement.type === AST_NODE_TYPES.ImportDeclaration &&
       NODE_CRYPTO.has(statement.source.value)
         ? statement.specifiers
         : [],
@@ -238,8 +245,8 @@ const rule = ESLintUtils.RuleCreator.withoutDocs({
     ): void {
       if (
         callee.computed ||
-        callee.object.type !== 'Identifier' ||
-        callee.property.type !== 'Identifier' ||
+        callee.object.type !== AST_NODE_TYPES.Identifier ||
+        callee.property.type !== AST_NODE_TYPES.Identifier ||
         callee.property.name !== 'createHash'
       ) {
         return;
@@ -269,9 +276,9 @@ const rule = ESLintUtils.RuleCreator.withoutDocs({
         const chain = oneShotChainOf(node);
         if (!chain) return;
         const { callee } = chain.create;
-        if (callee.type === 'Identifier') {
+        if (callee.type === AST_NODE_TYPES.Identifier) {
           reportNamed(node, chain, callee.name);
-        } else if (callee.type === 'MemberExpression') {
+        } else if (callee.type === AST_NODE_TYPES.MemberExpression) {
           reportMember(node, chain, callee);
         }
       },

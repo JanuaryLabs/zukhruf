@@ -9,6 +9,7 @@ import { build } from 'esbuild';
 import { TemporaryFiles } from '@zukhruf/fs';
 
 import manifest from '../package.json' with { type: 'json' };
+import { isRecord } from './unknown-values.ts';
 
 describe('a bundle that holds this plugin', () => {
   // A host bundles its ESLint config with the plugin into its own package
@@ -36,8 +37,11 @@ describe('a bundle that holds this plugin', () => {
       logLevel: 'silent',
     });
 
-    const bundled = await import(pathToFileURL(outfile).href);
+    const bundled: unknown = await import(pathToFileURL(outfile).href);
 
-    assert.equal(bundled.default.meta.version, manifest.version);
+    assert.ok(isRecord(bundled));
+    assert.partialDeepStrictEqual(bundled['default'], {
+      meta: { version: manifest.version },
+    });
   });
 });

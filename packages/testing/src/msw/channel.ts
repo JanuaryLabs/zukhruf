@@ -9,7 +9,7 @@ import { TemporaryFiles } from '@zukhruf/fs';
 
 import {
   type AnswerHead,
-  type RequestHead,
+  isRequestHead,
   readHead,
   refusal,
   withHead,
@@ -129,7 +129,7 @@ export class ChannelSource extends NetworkSource {
     response.on('close', () => {
       if (!response.writableFinished) closed.abort();
     });
-    const [head, body] = await readHead<RequestHead>(request);
+    const [head, body] = await readHead(request, isRequestHead);
     const frame = new ChannelFrame(
       new Request(head.url, {
         method: head.method,

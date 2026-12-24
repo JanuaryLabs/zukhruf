@@ -8,6 +8,7 @@ import {
 } from '../authoring/ast.ts';
 import { outsidePackages } from '../authoring/owner.ts';
 import { scopedRule } from '../authoring/scoped-rule.ts';
+import { entriesAt } from '../unknown-values.ts';
 
 const SQLITE = 'node:sqlite';
 
@@ -26,7 +27,7 @@ function loadsSqlite(node: unknown): boolean {
       isType(call['source'], 'Literal') && call['source']['value'] === SQLITE
     );
   if (!isType(call, 'CallExpression')) return false;
-  const [argument] = Array.isArray(call['arguments']) ? call['arguments'] : [];
+  const [argument] = entriesAt(call, 'arguments');
   return (
     identifierName(call['callee']) === 'require' &&
     isType(argument, 'Literal') &&
@@ -65,9 +66,7 @@ const rule: Rule.RuleModule = {
         return;
       }
       if (!isType(pattern, 'ObjectPattern')) return;
-      const properties = Array.isArray(pattern['properties'])
-        ? pattern['properties']
-        : [];
+      const properties = entriesAt(pattern, 'properties');
       for (const property of properties) {
         if (!isType(property, 'Property')) continue;
         if (propertyName(property, 'key') !== 'DatabaseSync') continue;
@@ -93,9 +92,7 @@ const rule: Rule.RuleModule = {
         if (!isAstNode(node) || node['importKind'] === 'type') return;
         if (!isAstNode(node['source']) || node['source']['value'] !== SQLITE)
           return;
-        const specifiers = Array.isArray(node['specifiers'])
-          ? node['specifiers']
-          : [];
+        const specifiers = entriesAt(node, 'specifiers');
         for (const specifier of specifiers) {
           if (!isAstNode(specifier) || specifier['importKind'] === 'type')
             continue;

@@ -1,3 +1,4 @@
+import { nth } from '../nth.ts';
 import {
   type Configuration,
   type Factors,
@@ -41,9 +42,9 @@ function drawLog(range: Range, random: Random): number {
     range.type === 'int'
       ? [range.low - 0.5, range.high + 0.5]
       : [range.low, range.high];
-  const [unit] = random.random(1);
+  const unit = nth(random.random(1), 0);
   const drawn = Math.exp(
-    Math.log(low) + unit! * (Math.log(high) - Math.log(low)),
+    Math.log(low) + unit * (Math.log(high) - Math.log(low)),
   );
   const value = range.type === 'int' ? Math.round(drawn) : drawn;
   // exp(log(x)) can land an ulp outside [low, high], which contains() would reject.
@@ -55,11 +56,10 @@ function drawRange(range: Range, random: Random): number {
   if ('log' in range) return drawLog(range, random);
   if (!isContinuous(range)) {
     const steps = new Steps(range);
-    const [step] = random.integers(0, Number(steps.size), 1);
-    return steps.valueAt(step!);
+    return steps.valueAt(nth(random.integers(0, Number(steps.size), 1), 0));
   }
-  const [unit] = random.random(1);
-  return range.low + unit! * (range.high - range.low);
+  const unit = nth(random.random(1), 0);
+  return range.low + unit * (range.high - range.low);
 }
 
 // The levels of a factor that a draw chooses among.
@@ -107,8 +107,7 @@ function draw(
       continue;
     }
     const levels = choices(factor);
-    const [index] = random.integers(0, levels.length, 1);
-    const level = levels[index!]!;
+    const level = nth(levels, nth(random.integers(0, levels.length, 1), 0));
     into[name] = level.value;
     if (level.factors) draw(level.factors, random, choices, into);
   }
@@ -175,5 +174,5 @@ export function sample<const F extends Factors>(
     (configuration) => !chosen.has(configuration.id),
   );
   const order = random.permutation(rest.length).slice(0, n - chosen.size);
-  return [...chosen.values(), ...order.map((index) => rest[index]!)];
+  return [...chosen.values(), ...order.map((index) => nth(rest, index))];
 }

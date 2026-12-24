@@ -25,22 +25,27 @@ test('an actual Map or Set is refused with a TypeError that names what to give, 
     .leaves()
     .filter((pair) => pair.category === 'correct').length;
 
-  for (const refusal of refusals)
-    assert.throws(
-      refusal,
-      (error: unknown) =>
+  const refused = refusals.map((refusal) => {
+    try {
+      refusal();
+    } catch (error) {
+      return (
         error instanceof TypeError &&
         /JSON text, a JsonValue or a plain JavaScript value/u.test(
           error.message,
-        ),
-    );
+        )
+      );
+    }
+    return false;
+  });
+  assert.deepEqual(refused, [true, true]);
   assert.equal(agreeing, 1);
 });
 
 // A consumer explains an actual item with no pair (a wrong offer) by its value,
 // so each array of a comparison names its items by path and value.
 const shown = (items: readonly Item[]) =>
-  items.map(({ path, value }) => [`${path}`, value]);
+  items.map(({ path, value }) => [String(path), value]);
 
 test('a set array by best match names the actual item that has no pair, with its path and its value, and pairs the others', () => {
   const credits = { kind: 'credits', amount: 5000 };
@@ -81,10 +86,7 @@ test('a set array by best match names the actual item that has no pair, with its
       ],
     ],
   );
-  assert.deepEqual(
-    [offers?.expected, offers?.actual, offers?.paired],
-    [2, 3, 2],
-  );
+  assert.deepEqual([offers.expected, offers.actual, offers.paired], [2, 3, 2]);
 });
 
 test('an array by position leaves the actual item after the last expected item without a pair', () => {
@@ -97,7 +99,7 @@ test('an array by position leaves the actual item after the last expected item w
 
   assert.deepEqual(shown(tags?.unpairedActual ?? []), [['$.tags[2]', 'c']]);
   assert.deepEqual(shown(tags?.unpairedExpected ?? []), []);
-  assert.deepEqual(tags?.paired, 2);
+  assert.equal(tags?.paired, 2);
 });
 
 test('an array by position leaves each expected item after the last actual item without a pair', () => {
@@ -125,7 +127,7 @@ test('an actual item that has a pair and a field its expected item lacks is not 
     .arrays();
 
   assert.deepEqual(shown(offers?.unpairedActual ?? []), []);
-  assert.deepEqual(offers?.paired, 1);
+  assert.equal(offers?.paired, 1);
 });
 
 test('when one side has no array at the path, each item of the other side has no pair', () => {
@@ -186,7 +188,7 @@ test('an array inside a paired item names its unpaired actual item at the actual
       }),
     )
     .arrays()
-    .filter((items) => `${items.field}` === '$.offers[*].tags');
+    .filter((items) => String(items.field) === '$.offers[*].tags');
 
   assert.deepEqual(
     tags.map((items) => shown(items.unpairedActual)),
@@ -195,8 +197,8 @@ test('an array inside a paired item names its unpaired actual item at the actual
   assert.deepEqual(
     tags.map((items) =>
       items.pairs.map(({ actual, expected }) => [
-        `${actual.path}`,
-        `${expected.path}`,
+        String(actual.path),
+        String(expected.path),
       ]),
     ),
     [

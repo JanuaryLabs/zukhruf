@@ -83,6 +83,12 @@ export type OnlyOptions<O, Allowed> = O & {
 };
 
 /**
+ * The options of a measure that is made with none: each option that it reads
+ * is left out, so its name has no part of it.
+ */
+export type NoOptions<Allowed> = { readonly [Key in keyof Allowed]?: never };
+
+/**
  * The name that `irMeasuresName` prints, as a type, from the options `O` of
  * a measure and the options that it reads, `Reads`: `'nDCG@10'` for a k of
  * 10, `` `nDCG@${number}` `` for a k typed number, and the union of the

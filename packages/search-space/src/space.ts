@@ -1,5 +1,7 @@
 import { hash } from 'node:crypto';
 
+import { nth } from './nth.ts';
+
 /** A level's value: what a configuration holds for its factor. */
 export type Scalar = string | number | boolean;
 
@@ -225,6 +227,11 @@ export type LevelNode = {
 const label = (value: unknown) =>
   typeof value === 'string' ? `"${value}"` : String(value);
 
+// Whether an argument is an object at all: JavaScript callers and declarations read from data give
+// what the types rule out.
+const isObject = (value: unknown): value is object =>
+  value !== null && typeof value === 'object';
+
 const isScalar = (value: unknown): value is Scalar =>
   typeof value === 'string' ||
   typeof value === 'boolean' ||
@@ -250,9 +257,9 @@ const ON_STEP = 1e-8;
 
 // The digits after the point of a number as JavaScript prints it, exponent notation included.
 function countDecimals(value: number): number {
-  const [, fraction, exponent] = /^-?\d+(?:\.(\d+))?(?:e([+-]\d+))?$/.exec(
-    String(value),
-  )!;
+  const digits = /^-?\d+(?:\.(\d+))?(?:e([+-]\d+))?$/.exec(String(value));
+  if (digits === null) throw new RangeError(`${value} is not a finite number.`);
+  const [, fraction, exponent] = digits;
   return Math.max(0, (fraction?.length ?? 0) - Number(exponent ?? 0));
 }
 
@@ -331,7 +338,7 @@ function inRange(range: Range, value: unknown): value is number {
 const RANGE_KEYS = new Set(['type', 'low', 'high', 'step', 'log', 'source']);
 
 function checkRange(name: string, range: Range): void {
-  if (range === null || typeof range !== 'object')
+  if (!isObject(range))
     throw new SearchSpaceError(
       `The factor "${name}" is neither a list of levels nor a range.`,
     );
@@ -488,7 +495,7 @@ function compileFactor(
   const levels: LevelNode[] = [];
   const continuous: string[] = [];
   for (const level of factor) {
-    if (level === null || typeof level !== 'object')
+    if (!isObject(level))
       throw new SearchSpaceError(
         `A level of the factor "${name}" is ${label(level)}; a level is an object with a value and a source.`,
       );
@@ -579,7 +586,7 @@ function* declarationsIn(
 // Two declarations appear together unless they sit under different levels of one factor.
 function together(a: Declaration, b: Declaration): boolean {
   for (let depth = 0; depth < Math.min(a.path.length, b.path.length); depth++) {
-    const [x, y] = [a.path[depth]!, b.path[depth]!];
+    const [x, y] = [nth(a.path, depth), nth(b.path, depth)];
     if (x.levels !== y.levels) return true;
     if (x.index !== y.index) return false;
   }
@@ -607,7 +614,7 @@ function clauseRefusal(
   factor: Factor,
   clause: Clause | undefined,
 ): string | undefined {
-  if (clause === null || typeof clause !== 'object')
+  if (!isObject(clause))
     return `gives ${label(clause)}; a clause is a list of values or a bound`;
   if (isList(clause)) {
     if (clause.length === 0) return 'gives an empty list';
@@ -681,12 +688,12 @@ function checkBan(
   position: number,
   declarations: ReadonlyMap<string, readonly Declaration[]>,
 ): void {
-  if (ban === null || typeof ban !== 'object')
+  if (!isObject(ban))
     throw new SearchSpaceError(
       `A ban is ${label(ban)}; a ban is an object with when and source.`,
     );
   // Named by its position: its source is checked only once its when names the factors.
-  if (ban.when === null || typeof ban.when !== 'object')
+  if (!isObject(ban.when))
     throw new SearchSpaceError(
       `The ban at position ${position} has the when ${label(ban.when)}; when is an object of clauses.`,
     );
@@ -703,13 +710,14 @@ function checkBan(
     if (declared === undefined)
       throw refuse(`names the factor "${name}", which the space does not have`);
     // A name declared under two levels of one factor may take the clause in either declaration.
+    const refusals = declared.map(({ factor }) =>
+      clauseRefusal(factor, clause),
+    );
     const fitting = declared.filter(
-      (declaration) => clauseRefusal(declaration.factor, clause) === undefined,
+      (_, index) => refusals[index] === undefined,
     );
     if (fitting.length === 0)
-      throw refuse(
-        `on the factor "${name}" ${clauseRefusal(declared[0]!.factor, clause)}`,
-      );
+      throw refuse(`on the factor "${name}" ${nth(refusals, 0)}`);
     return fitting.map((declaration) => ({ declaration, clause }));
   });
   // A ban that lists only levels of a parent that do not own another factor it names can never match.
@@ -724,7 +732,7 @@ function checkBan(
       return (
         clause === undefined ||
         !isList(clause) ||
-        clause.includes(levels[index]!.value)
+        clause.includes(nth(levels, index).value)
       );
     });
   if (
@@ -883,17 +891,13 @@ export class SearchSpace<const F extends Factors> {
   readonly size: Size;
 
   constructor(factors: F, options?: { readonly bans: readonly Ban<F>[] }) {
-    if (
-      factors === null ||
-      typeof factors !== 'object' ||
-      Object.keys(factors).length === 0
-    )
+    if (!isObject(factors) || Object.keys(factors).length === 0)
       throw new SearchSpaceError(
         'A search space is declared as an object of at least one factor.',
       );
     const compiled = compile(factors, new Set());
     if (options !== undefined) {
-      if (options === null || typeof options !== 'object')
+      if (!isObject(options))
         throw new SearchSpaceError(
           `The options are ${label(options)}; options are an object with bans.`,
         );

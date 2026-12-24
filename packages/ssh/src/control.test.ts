@@ -218,17 +218,17 @@ test(
     // Arrange
     await using sshd = await startSshd();
     await using shared = await share(sshd);
-    await using remote = await new Server((socket) => socket.resume()).serve(
-      new TcpEndpoint(),
-    );
+    await using remote = await new Server((socket) => {
+      socket.resume();
+    }).serve(new TcpEndpoint());
     const lost = lossOf(shared.client);
     const stream = await shared.control.dial(
       'tcp',
       `127.0.0.1:${remote.address.port}`,
     );
-    const failed = new Promise<unknown>((resolve) =>
-      finished(stream, (error) => resolve(error)),
-    );
+    const failed = new Promise<unknown>((resolve) => {
+      finished(stream, (error) => resolve(error));
+    });
 
     // Act: the sshd process of the connection dies, and its socket closes.
     sshd.kill('SIGKILL');
@@ -957,7 +957,7 @@ async function askAsAnOlderClient(
   header.writeUInt32BE(payload.length, 1);
   socket.write(Buffer.concat([header, payload]));
   const frames: { type: number; payload: string }[] = [];
-  const replied = Promise.withResolvers<void>();
+  const replied: PromiseWithResolvers<void> = Promise.withResolvers();
   let buffered = Buffer.alloc(0);
   const onData = (chunk: Buffer): void => {
     buffered = Buffer.concat([buffered, chunk]);

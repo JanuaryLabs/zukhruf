@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 
 import { test } from '@zukhruf/parameterized-test';
 import { Command, ExitError } from '@zukhruf/process';
 
+import manifest from '../package.json' with { type: 'json' };
 import { notInstalled } from './preload/index.ts';
 
 /**
@@ -71,7 +71,7 @@ void test.each(
     test(`the ${area} area needs only its own driver, ${driver}`, async () => {
       // Arrange
       const [other, ...others] = drivers.filter((name) => name !== driver);
-      assert.ok(other !== undefined);
+      if (other === undefined) throw new Error('the package has one driver');
 
       // Act and Assert
       await importArea(area, [other, ...others]);
@@ -86,14 +86,6 @@ void test.each(
 );
 
 test('the promptfoo area gives PromptfooFolder by its import path when neither a driver nor promptfoo is installed, and promptfoo is an optional peer of the package', async () => {
-  // Arrange
-  const manifest: {
-    peerDependencies: Record<string, string>;
-    peerDependenciesMeta: Record<string, { optional: boolean }>;
-  } = JSON.parse(
-    await readFile(new URL('../package.json', import.meta.url), 'utf8'),
-  );
-
   // Act
   const run = await new Command(
     process.execPath,

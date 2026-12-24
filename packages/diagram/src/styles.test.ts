@@ -93,13 +93,15 @@ describe('the stylesheet of @zukhruf/diagram', () => {
     // Assert
     const faces = [...css.matchAll(/@font-face\s*\{([^}]*)\}/g)].map(
       ([, body = '']) => ({
-        family: /font-family:\s*'([^']+)'/.exec(body)?.[1],
-        weight: /font-weight:\s*(\d+)/.exec(body)?.[1],
+        name: [
+          /font-family:\s*'([^']+)'/.exec(body)?.[1],
+          /font-weight:\s*(\d+)/.exec(body)?.[1],
+        ].join(' '),
         woff2: /url\(([^)]+\.woff2)\)/.exec(body)?.[1],
       }),
     );
     assert.deepEqual(
-      faces.map(({ family, weight }) => `${family} ${weight}`),
+      faces.map(({ name }) => name),
       [
         'Geist Sans 400',
         'Geist Sans 500',
@@ -112,13 +114,14 @@ describe('the stylesheet of @zukhruf/diagram', () => {
       ],
       'Every face and weight in the glyph-width table needs its @font-face',
     );
-    for (const { family, weight, woff2 } of faces) {
-      assert.ok(woff2, `${family} ${weight} has no woff2 source`);
-      const file = fileURLToPath(new URL(woff2, `file://${appDirectory}`));
-      assert.ok(
-        existsSync(file),
-        `${family} ${weight} loads ${woff2}, which resolves to the missing file ${file}`,
-      );
-    }
+    assert.deepEqual(
+      faces.filter(
+        ({ woff2 }) =>
+          woff2 === undefined ||
+          !existsSync(fileURLToPath(new URL(woff2, `file://${appDirectory}`))),
+      ),
+      [],
+      'Each face needs a woff2 source that resolves to a file',
+    );
   });
 });

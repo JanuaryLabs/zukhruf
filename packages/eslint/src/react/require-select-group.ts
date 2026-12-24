@@ -1,4 +1,8 @@
-import { ESLintUtils, type TSESTree } from '@typescript-eslint/utils';
+import {
+  AST_NODE_TYPES,
+  ESLintUtils,
+  type TSESTree,
+} from '@typescript-eslint/utils';
 
 import { eslintRule } from '../authoring/rule-module.ts';
 
@@ -19,17 +23,17 @@ function kitBindings(program: TSESTree.Program) {
   const namespaces = new Set<string>();
   for (const statement of program.body) {
     if (
-      statement.type !== 'ImportDeclaration' ||
+      statement.type !== AST_NODE_TYPES.ImportDeclaration ||
       statement.source.value !== '@zukhruf/shadcn'
     ) {
       continue;
     }
     for (const specifier of statement.specifiers) {
-      if (specifier.type === 'ImportNamespaceSpecifier') {
+      if (specifier.type === AST_NODE_TYPES.ImportNamespaceSpecifier) {
         namespaces.add(specifier.local.name);
       } else if (
-        specifier.type === 'ImportSpecifier' &&
-        specifier.imported.type === 'Identifier' &&
+        specifier.type === AST_NODE_TYPES.ImportSpecifier &&
+        specifier.imported.type === AST_NODE_TYPES.Identifier &&
         isPart(specifier.imported.name)
       ) {
         named.set(specifier.local.name, specifier.imported.name);
@@ -42,10 +46,10 @@ function kitBindings(program: TSESTree.Program) {
 function isMapCallback(fn: TSESTree.Node): boolean {
   const call = fn.parent;
   return (
-    call?.type === 'CallExpression' &&
+    call?.type === AST_NODE_TYPES.CallExpression &&
     call.arguments[0] === fn &&
-    call.callee.type === 'MemberExpression' &&
-    call.callee.property.type === 'Identifier' &&
+    call.callee.type === AST_NODE_TYPES.MemberExpression &&
+    call.callee.property.type === AST_NODE_TYPES.Identifier &&
     (call.callee.property.name === 'map' ||
       call.callee.property.name === 'flatMap')
   );
@@ -59,19 +63,19 @@ function isMapCallback(fn: TSESTree.Node): boolean {
  */
 function passesThrough(node: TSESTree.Node): boolean {
   switch (node.type) {
-    case 'JSXElement':
-    case 'JSXFragment':
-    case 'JSXExpressionContainer':
-    case 'ConditionalExpression':
-    case 'LogicalExpression':
-    case 'CallExpression':
-    case 'ChainExpression':
-    case 'ReturnStatement':
-    case 'BlockStatement':
-    case 'IfStatement':
+    case AST_NODE_TYPES.JSXElement:
+    case AST_NODE_TYPES.JSXFragment:
+    case AST_NODE_TYPES.JSXExpressionContainer:
+    case AST_NODE_TYPES.ConditionalExpression:
+    case AST_NODE_TYPES.LogicalExpression:
+    case AST_NODE_TYPES.CallExpression:
+    case AST_NODE_TYPES.ChainExpression:
+    case AST_NODE_TYPES.ReturnStatement:
+    case AST_NODE_TYPES.BlockStatement:
+    case AST_NODE_TYPES.IfStatement:
       return true;
-    case 'ArrowFunctionExpression':
-    case 'FunctionExpression':
+    case AST_NODE_TYPES.ArrowFunctionExpression:
+    case AST_NODE_TYPES.FunctionExpression:
       return isMapCallback(node);
     default:
       return false;
@@ -102,10 +106,11 @@ const rule = ESLintUtils.RuleCreator.withoutDocs({
     if (named.size === 0 && namespaces.size === 0) return {};
 
     const partOf = (name: TSESTree.JSXTagNameExpression): Part | undefined => {
-      if (name.type === 'JSXIdentifier') return named.get(name.name);
+      if (name.type === AST_NODE_TYPES.JSXIdentifier)
+        return named.get(name.name);
       if (
-        name.type === 'JSXMemberExpression' &&
-        name.object.type === 'JSXIdentifier' &&
+        name.type === AST_NODE_TYPES.JSXMemberExpression &&
+        name.object.type === AST_NODE_TYPES.JSXIdentifier &&
         namespaces.has(name.object.name) &&
         isPart(name.property.name)
       ) {
@@ -119,7 +124,7 @@ const rule = ESLintUtils.RuleCreator.withoutDocs({
       const parent = node.parent;
       if (parent === undefined || !passesThrough(parent)) return undefined;
       const part =
-        parent.type === 'JSXElement'
+        parent.type === AST_NODE_TYPES.JSXElement
           ? partOf(parent.openingElement.name)
           : undefined;
       return part === 'SelectGroup' || part === 'SelectContent'

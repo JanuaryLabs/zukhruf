@@ -1359,7 +1359,7 @@ export class Volumes {
 
 // Warnings were encountered during analysis:
 //
-// src/images.ts:222:33 - (ae-forgotten-export) The symbol "PlatformOption" needs to be exported by the entry point index.d.ts
+// src/images.ts:223:33 - (ae-forgotten-export) The symbol "PlatformOption" needs to be exported by the entry point index.d.ts
 
 // (No @packageDocumentation comment for this package)
 

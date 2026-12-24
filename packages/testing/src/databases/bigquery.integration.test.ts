@@ -11,7 +11,12 @@ import { BigQuery } from './bigquery.ts';
 test('BigQuery datasets isolate queries and dispose independently', async (t) => {
   const projectId = process.env['ZUKHRUF_TESTING_BIGQUERY_PROJECT_ID'];
   const location = process.env['ZUKHRUF_TESTING_BIGQUERY_LOCATION'];
-  if (!projectId || !location) {
+  if (
+    projectId === undefined ||
+    projectId === '' ||
+    location === undefined ||
+    location === ''
+  ) {
     t.skip(
       'Set ZUKHRUF_TESTING_BIGQUERY_PROJECT_ID and ZUKHRUF_TESTING_BIGQUERY_LOCATION',
     );
@@ -27,6 +32,7 @@ test('BigQuery datasets isolate queries and dispose independently', async (t) =>
     assert.equal(first.dataset.projectId, projectId);
     assert.equal(first.dataset.location, location);
 
+    const written: unknown[] = [];
     for (const [database, value] of [
       [first, 1],
       [second, 2],
@@ -35,12 +41,13 @@ test('BigQuery datasets isolate queries and dispose independently', async (t) =>
         `CREATE TABLE records AS SELECT ${value} AS value`,
       );
       const [rows] = await database.dataset.query('SELECT value FROM records');
-      assert.deepEqual(rows, [{ value }]);
+      written.push(rows);
       await database.dataset.createQueryJob({
         query: 'SELECT value FROM records',
         dryRun: true,
       });
     }
+    assert.deepEqual(written, [[{ value: 1 }], [{ value: 2 }]]);
 
     const { cleanup } = first;
     await cleanup();
@@ -58,7 +65,12 @@ test('BigQuery datasets isolate queries and dispose independently', async (t) =>
 test('BigQuery scope failure removes its dataset, tables and views', async (t) => {
   const projectId = process.env['ZUKHRUF_TESTING_BIGQUERY_PROJECT_ID'];
   const location = process.env['ZUKHRUF_TESTING_BIGQUERY_LOCATION'];
-  if (!projectId || !location) {
+  if (
+    projectId === undefined ||
+    projectId === '' ||
+    location === undefined ||
+    location === ''
+  ) {
     t.skip(
       'Set ZUKHRUF_TESTING_BIGQUERY_PROJECT_ID and ZUKHRUF_TESTING_BIGQUERY_LOCATION',
     );
@@ -67,17 +79,15 @@ test('BigQuery scope failure removes its dataset, tables and views', async (t) =
   const database = await new BigQuery({ projectId, location }).dataset();
   const failure = new Error('intentional test failure');
   try {
-    await assert.rejects(
-      async () => {
-        await using scoped = database;
-        await scoped.dataset.query(`
+    const failingScope = async () => {
+      await using scoped = database;
+      await scoped.dataset.query(`
         CREATE TABLE records AS SELECT 1 AS value;
         CREATE VIEW visible_records AS SELECT * FROM records;
       `);
-        throw failure;
-      },
-      (error) => error === failure,
-    );
+      throw failure;
+    };
+    await assert.rejects(failingScope, (error) => error === failure);
     assert.equal((await database.dataset.exists())[0], false);
   } finally {
     await database.cleanup();
@@ -203,7 +213,7 @@ test('BigQuery cleanup forwards recursive deletion and reports its failure', asy
   );
 
   const { dataset } = ended;
-  assert.ok(typeof dataset === 'string');
+  assert.equal(typeof dataset, 'string');
   assert.deepEqual(ended, {
     type: 'ended',
     dataset,
@@ -217,7 +227,7 @@ test('BigQuery cleanup forwards recursive deletion and reports its failure', asy
       },
       {
         method: 'DELETE',
-        path: `/bigquery/v2/projects/test-project/datasets/${dataset}`,
+        path: `/bigquery/v2/projects/test-project/datasets/${String(dataset)}`,
         query: { deleteContents: 'true', prettyPrint: 'false' },
       },
     ],

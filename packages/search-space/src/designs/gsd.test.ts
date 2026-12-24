@@ -145,18 +145,19 @@ void test.each(cases, (row) =>
   test(`gsd([${row.levels.join(', ')}], ${row.reduction}) keeps every row in bounds and distinct`, () => {
     const designs = gsd(row.levels, row.reduction, row.reduction);
 
+    const inBounds = (run: readonly number[]) =>
+      run.length === row.levels.length &&
+      run.every(
+        (level, factor) =>
+          Number.isInteger(level) &&
+          level >= 0 &&
+          level < (row.levels[factor] ?? 0),
+      );
+    assert.deepEqual(
+      designs.flat().filter((run) => !inBounds(run)),
+      [],
+    );
     for (const design of designs) {
-      for (const run of design)
-        assert.ok(
-          run.length === row.levels.length &&
-            run.every(
-              (level, factor) =>
-                Number.isInteger(level) &&
-                level >= 0 &&
-                level < (row.levels[factor] ?? 0),
-            ),
-          `row [${key(run)}] is out of bounds`,
-        );
       assert.equal(new Set(design.map(key)).size, design.length);
     }
   }),

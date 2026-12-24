@@ -20,7 +20,8 @@ const log = (label: string, tests: Record<string, Record<string, Ratio>>) =>
 
 const line = (section: Cutoffs<string, Weighted>) => {
   const [primitive, ...rest] = section.primitives;
-  assert.ok(primitive instanceof Line && rest.length === 0);
+  assert.ok(primitive instanceof Line);
+  assert.equal(rest.length, 0);
   return primitive;
 };
 
@@ -40,7 +41,7 @@ test('each point of a pair is the total of its run at its cut-off with the boots
   const points = [baseline, change].map((run) =>
     ['R@1', 'R@5'].map((name) => {
       const interval = expected.interval(run.experiment(), name);
-      assert.ok(interval !== undefined);
+      assert.ok(interval);
       return {
         value: run.experiment().total(name).ratio.quotient,
         ends: { low: interval.low, high: interval.high },

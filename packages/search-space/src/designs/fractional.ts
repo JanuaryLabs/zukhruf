@@ -1,3 +1,4 @@
+import { nth } from '../nth.ts';
 import {
   type Configuration,
   type Factors,
@@ -17,7 +18,7 @@ function subsetRows(counts: readonly number[], reduction: number): number[][] {
   const gridSize = counts.reduce((product, count) => product * count, 1);
   if (counts.length < 2 || gridSize < reduction) return fullFactorial(counts);
   try {
-    return gsd(counts, reduction)[0]!;
+    return nth(gsd(counts, reduction), 0);
   } catch (error) {
     if (error instanceof ReductionTooLargeError) return fullFactorial(counts);
     throw error;
@@ -63,7 +64,9 @@ export function fractional<const F extends Factors>(
       let column = 0;
       for (const slot of branch)
         values[slot.name] =
-          slot.kind === 'fixed' ? slot.value : free[column]![row[column++]!]!;
+          slot.kind === 'fixed'
+            ? slot.value
+            : nth(nth(free, column), nth(row, column++));
       return space.contains(values) ? [space.configuration(values)] : [];
     });
   });

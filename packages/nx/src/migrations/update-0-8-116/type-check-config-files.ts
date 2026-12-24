@@ -239,12 +239,17 @@ function addScriptsTsconfig(
     return `${target} gets no tsconfig, because ${root} has no tsconfig.json. Write one, then ${step}`;
   }
   writeJson(tree, scriptsPath, content);
-  updateJsonIfChanged<Tsconfig>(tree, tsconfigPath, (tsconfig) => {
-    tsconfig.references = unique([
-      ...(tsconfig.references ?? []),
-      { path: SCRIPTS_REFERENCE },
-    ]);
-  });
+  updateJsonIfChanged(
+    tree,
+    tsconfigPath,
+    readJson<Tsconfig>(tree, tsconfigPath),
+    (tsconfig) => {
+      tsconfig.references = unique([
+        ...(tsconfig.references ?? []),
+        { path: SCRIPTS_REFERENCE },
+      ]);
+    },
+  );
   return undefined;
 }
 
@@ -274,12 +279,17 @@ function addHooksProject(
   if (!tree.exists('.husky/tsconfig.json')) {
     writeJson(tree, '.husky/tsconfig.json', hooksTsconfig);
   }
-  updateJsonIfChanged<Tsconfig>(tree, 'tsconfig.json', (tsconfig) => {
-    tsconfig.references = unique([
-      ...(tsconfig.references ?? []),
-      ...tsconfigSolution.references,
-    ]);
-  });
+  updateJsonIfChanged(
+    tree,
+    'tsconfig.json',
+    readJson<Tsconfig>(tree, 'tsconfig.json'),
+    (tsconfig) => {
+      tsconfig.references = unique([
+        ...(tsconfig.references ?? []),
+        ...tsconfigSolution.references,
+      ]);
+    },
+  );
   return undefined;
 }
 

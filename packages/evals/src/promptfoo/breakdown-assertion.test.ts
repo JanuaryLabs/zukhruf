@@ -64,7 +64,7 @@ export default {
     '$.a recall': 1,
     '$.b[*] recall': 1 / 2,
   });
-  assert.deepEqual(row?.gradingResult?.namedScoreWeights, {
+  assert.deepEqual(row.gradingResult?.namedScoreWeights, {
     exact_match: 1,
     '$.a recall': 1,
     '$.b[*] recall': 2,

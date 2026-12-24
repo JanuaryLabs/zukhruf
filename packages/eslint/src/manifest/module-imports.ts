@@ -56,7 +56,7 @@ const LITERAL_ARGUMENT = /^\s*(?:'[^'\n\\]*'|"[^"\n\\]*")\s*[,)]/;
  * A variable or a property as the whole first argument of an `import()`:
  * Vite, Rollup and esbuild leave it to the run time and bundle nothing for it.
  */
-const VARIABLE_ARGUMENT = /^\s*[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*\s*[,)]/;
+const VARIABLE_ARGUMENT = /^\s*[a-z_$][\w$]*(?:\.[a-z_$][\w$]*)*\s*[,)]/i;
 
 /** The text after each `import(` of `text`. */
 function dynamicImportArguments(text: string): string[] {

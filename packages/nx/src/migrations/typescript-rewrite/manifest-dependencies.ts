@@ -65,25 +65,30 @@ export function addDependencies(
     a < b ? -1 : 1,
   )) {
     const logs: string[] = [];
-    updateJsonIfChanged<Manifest>(tree, path, (manifest) => {
-      const declared = declaredRange(manifest, rangeOf);
-      if (declared === undefined) return;
-      const { source, section, range } = declared;
-      for (const dependency of added) {
-        if (
-          !packages.has(dependency) ||
-          sections.some((each) => manifest[each]?.[dependency] !== undefined)
-        )
-          continue;
-        manifest[section] = sortedKeys({
-          ...manifest[section],
-          [dependency]: range,
-        });
-        logs.push(
-          `gets ${dependency} ${range} in ${section}, the range of its ${source}`,
-        );
-      }
-    });
+    updateJsonIfChanged(
+      tree,
+      path,
+      readJson<Manifest>(tree, path),
+      (manifest) => {
+        const declared = declaredRange(manifest, rangeOf);
+        if (declared === undefined) return;
+        const { source, section, range } = declared;
+        for (const dependency of added) {
+          if (
+            !packages.has(dependency) ||
+            sections.some((each) => manifest[each]?.[dependency] !== undefined)
+          )
+            continue;
+          manifest[section] = sortedKeys({
+            ...manifest[section],
+            [dependency]: range,
+          });
+          logs.push(
+            `gets ${dependency} ${range} in ${section}, the range of its ${source}`,
+          );
+        }
+      },
+    );
     for (const each of logs)
       nextSteps.push(`${migration}: ${path} ${each}; run npm install`);
   }

@@ -7,6 +7,7 @@ import {
   isAstNode,
   isType,
 } from '../authoring/ast.ts';
+import { entriesAt } from '../unknown-values.ts';
 
 const ASSERT_MODULES = new Set([
   'node:assert',
@@ -30,9 +31,7 @@ function callsRetryUntilReady(
   if (isType(callee, 'Identifier')) {
     const binding = importOf(context, callee);
     return (
-      binding !== undefined &&
-      binding.imported === 'retryUntilReady' &&
-      fromTesting(binding.source)
+      binding?.imported === 'retryUntilReady' && fromTesting(binding.source)
     );
   }
   if (
@@ -42,11 +41,7 @@ function callsRetryUntilReady(
     isType(callee['object'], 'Identifier')
   ) {
     const binding = importOf(context, callee['object']);
-    return (
-      binding !== undefined &&
-      binding.imported === '*' &&
-      fromTesting(binding.source)
-    );
+    return binding?.imported === '*' && fromTesting(binding.source);
   }
   return false;
 }
@@ -124,9 +119,7 @@ const rule: Rule.RuleModule = {
     return {
       CallExpression(node) {
         if (!isAstNode(node) || !callsRetryUntilReady(context, node)) return;
-        const [check, options]: unknown[] = Array.isArray(node['arguments'])
-          ? node['arguments']
-          : [];
+        const [check, options]: unknown[] = entriesAt(node, 'arguments');
         const assertsInCheck =
           (isType(check, 'ArrowFunctionExpression') ||
             isType(check, 'FunctionExpression')) &&

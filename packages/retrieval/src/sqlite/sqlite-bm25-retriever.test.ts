@@ -80,7 +80,7 @@ function assertScores(
     const want = expected[i]?.[1] ?? Number.NaN;
     assert.ok(
       Math.abs((score ?? Number.NaN) - want) <= 1e-12,
-      `${id}: ${score} against ${want}`,
+      `${id}: ${String(score)} against ${want}`,
     );
   }
 }
@@ -120,7 +120,7 @@ test('the passages come best first with BM25 as Lucene scores it, so a better ma
       ([a, x], [b, y]) => y - x || a.localeCompare(b),
     ),
   );
-  assert.ok(results.every(({ score }) => (score ?? 0) > 0));
+  assert.ok(results.every(({ score }) => score > 0));
   assert.ok((results[0]?.score ?? 0) > (results[1]?.score ?? 0));
   assert.deepEqual(results[1]?.passage, {
     id: 'k1',

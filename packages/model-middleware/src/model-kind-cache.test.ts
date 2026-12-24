@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { serialize } from 'node:v8';
 
 import type {
   Experimental_DecisionModelV4CallOptions as DecisionCallOptions,
@@ -249,6 +250,31 @@ void test.each(KINDS, ({ name, cached }) =>
     // Assert
     assert.equal(calls.length, 1);
     assert.deepEqual(second, first);
+  }),
+);
+
+void test.each(KINDS, ({ name, cached }) =>
+  test(`the ${name} cache: a stored value of another shape fails the call with an error that names its key`, async () => {
+    // Arrange
+    const { act, calls } = cached(
+      new (class extends ModelCacheStore {
+        override async get(
+          keys: readonly string[],
+        ): Promise<ReadonlyMap<string, Uint8Array>> {
+          return new Map(keys.map((key) => [key, serialize({ other: 1 })]));
+        }
+      })(new SqliteDatabase(open(':memory:')), { table: 'model_cache' }),
+    );
+
+    // Act
+    const call = act(BASE);
+
+    // Assert
+    await assert.rejects(call, {
+      name: 'Error',
+      message: /^The stored value of the key [0-9a-f]{64} does not decode\.$/,
+    });
+    assert.equal(calls.length, 0);
   }),
 );
 

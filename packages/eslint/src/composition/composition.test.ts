@@ -67,6 +67,7 @@ describe('composition', () => {
       'apps/desktop/src/main.ts': `import { spawn } from 'node:child_process';\nspawn('git', ['status']);\n`,
       'apps/web/project.json': '{}',
       'apps/web/eslint.config.mjs': `export { default } from '../../eslint.config.mjs';\n`,
+      'node.d.ts': `declare module 'node:child_process' { export function spawn(command: string, args: string[]): void; }\n`,
       'apps/web/src/main.ts': `import { spawn } from 'node:child_process';\nconsole.log('ok');\nspawn('git', ['status']);\n`,
     });
 
@@ -234,6 +235,14 @@ describe('composition', () => {
       plugins: { zukhruf },
       extends: ['zukhruf/base', 'zukhruf/better-auth', 'zukhruf/hono'],
     }`),
+      'modules.d.ts': [
+        `declare module 'better-auth/api' { export class APIError extends Error {} }`,
+        `declare module 'hono/http-exception' { export class HTTPException extends Error { constructor(status: number, options: object); } }`,
+        `declare module 'hono/factory' {`,
+        `  interface Context { status(code: number): void; }`,
+        `  export function createMiddleware(handler: (c: Context, next: () => Promise<void>) => Promise<void>): unknown;`,
+        `}`,
+      ].join('\n'),
       'src/auth.ts': [
         `import { APIError } from 'better-auth/api';`,
         `export const options = { onAPIError: { throw: true } };`,
@@ -260,7 +269,7 @@ describe('composition', () => {
     const findings = await lint(workspace.root, ['src']);
 
     // Assert
-    assert.deepEqual(ruleIds(findings).toSorted(), [
+    assert.deepEqual(ruleIds(findings).map(String).toSorted(), [
       'zukhruf/no-api-error-instanceof',
       'zukhruf/no-catch-around-next',
       'zukhruf/no-http-exception-factory',

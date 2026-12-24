@@ -341,7 +341,8 @@ test('the image of a node-app with a web app, a database and sign-in', async (t)
     const html = await page.text();
     assert.equal(page.status, 200, html);
     const script = /<script[^>]* src="([^"]+)"/.exec(html)?.[1];
-    assert.ok(script, `The page names no script:\n${html}`);
+    if (script === undefined)
+      throw new Error(`The page names no script:\n${html}`);
     const response = await fetch(new URL(script, origin));
     assert.equal(response.status, 200, `GET ${script}`);
     assert.match(response.headers.get('content-type') ?? '', /javascript/);

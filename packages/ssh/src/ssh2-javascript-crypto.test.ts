@@ -23,8 +23,8 @@ test(
       'protocol/crypto/build/Release/sshcrypto.node',
     );
     await using sshd = await startSshd();
-    const [, keyData] = sshd.hostPublicKey.split(' ');
-    assert.ok(keyData);
+    const keyData = sshd.hostPublicKey.split(' ')[1] ?? '';
+    assert.notEqual(keyData, '');
     const hostKey = Buffer.from(keyData, 'base64');
     const client = new Client();
     try {

@@ -76,7 +76,7 @@ const row = (samples: Called[]) => {
   const [table] = section(samples).primitives;
   assert.ok(table instanceof Table);
   const [cells] = table.rows;
-  assert.ok(cells !== undefined);
+  assert.ok(cells);
   return Object.fromEntries(
     table.columns.map((column, at) => [column, cells[at]?.text]),
   );

@@ -88,7 +88,8 @@ test('decideRuns ships a change whose success measure wins and whose guardrail i
     ],
   );
   const [success, guardrail, secondary] = result.measures;
-  assert.ok(success?.role === 'success' && success.status === 'won');
+  assert.equal(success?.role, 'success');
+  assert.equal(success.status, 'won');
   assert.deepEqual(
     {
       superiority: [
@@ -108,7 +109,8 @@ test('decideRuns ships a change whose success measure wins and whose guardrail i
   );
   // A lower-is-better guardrail's non-inferiority test reads the high bound of
   // change − baseline against +margin, 0.1 of the baseline's 120 ms.
-  assert.ok(guardrail?.role === 'guardrail' && guardrail.status === 'safe');
+  assert.equal(guardrail?.role, 'guardrail');
+  assert.equal(guardrail.status, 'safe');
   assert.deepEqual(
     {
       baseline: guardrail.baseline,
@@ -123,9 +125,11 @@ test('decideRuns ships a change whose success measure wins and whose guardrail i
       deteriorationReadsLow: true,
     },
   );
-  assert.ok(secondary?.role === 'secondary' && secondary.status === 'reported');
+  assert.equal(secondary?.role, 'secondary');
+  assert.equal(secondary.status, 'reported');
   assert.equal(secondary.interval.level, 0.95);
-  assert.ok(secondary.interval.low <= 0 && secondary.interval.high >= 0);
+  assert.ok(secondary.interval.low <= 0);
+  assert.ok(secondary.interval.high >= 0);
 });
 
 void test.each(
@@ -151,7 +155,8 @@ void test.each(
       // non-inferiority bound lies below 0 and it is not worse beyond chance.
       const bm25 = runScores('bm25', 40, { MRR: () => 0.5 });
       const dense = runScores('dense', 40, {
-        MRR: (at) => 0.5 + [0.25, -0.25, 0, 0.125, -0.125][at % 5]!,
+        MRR: (at) =>
+          0.5 + ([0.25, -0.25, 0, 0.125, -0.125][at % 5] ?? Number.NaN),
       });
       const decide = (margin: { absolute: number } | { relative: number }) =>
         decideRuns(
@@ -164,9 +169,10 @@ void test.each(
           directions,
         );
       const [first] = decide({ absolute: 1 }).measures;
-      assert.ok(first?.role === 'guardrail' && first.status !== 'untested');
-      const bound = first.nonInferiority.low;
-      assert.ok(bound !== undefined && bound < 0);
+      assert.equal(first?.role, 'guardrail');
+      assert.ok('nonInferiority' in first);
+      const bound = first.nonInferiority.low ?? Number.NaN;
+      assert.ok(bound < 0);
       const loss = -bound + nudge;
 
       const result = decide(
@@ -289,7 +295,8 @@ test('decideRuns ships with no success measure when the guardrail holds: not wor
   );
 
   const [guardrail] = result.measures;
-  assert.ok(guardrail?.role === 'guardrail' && guardrail.status === 'safe');
+  assert.equal(guardrail?.role, 'guardrail');
+  assert.equal(guardrail.status, 'safe');
   assert.equal(guardrail.difference, 0);
   assert.equal(guardrail.nonInferiority.threshold, -0.03);
   assert.equal(result.decision, 'ship');
@@ -373,10 +380,12 @@ test('decideRuns tests each deterioration at 0.05 over the success measures and 
     scores,
     guardrailDirections,
   );
+  const [firstGuardrail] = fiveGuardrails;
+  assert.ok(firstGuardrail);
   const alone = decideRuns(
     declared({
       success: [],
-      guardrails: [fiveGuardrails[0]!],
+      guardrails: [firstGuardrail],
       secondaries: [],
     }),
     scores,
@@ -396,11 +405,13 @@ test('decideRuns tests each deterioration at 0.05 over the success measures and 
   );
   assert.equal(result.decision, 'ship');
   const [, g1] = result.measures;
-  assert.ok(g1?.role === 'guardrail' && g1.status === 'safe');
+  assert.equal(g1?.role, 'guardrail');
+  assert.equal(g1.status, 'safe');
   assert.equal(g1.deterioration.level, 1 - 0.05 / 6);
   // Tested alone, G1's deterioration test is at 0.05, and rejects.
   const [single] = alone.measures;
-  assert.ok(single?.role === 'guardrail' && single.status === 'lost');
+  assert.equal(single?.role, 'guardrail');
+  assert.equal(single.status, 'lost');
   assert.equal(single.deterioration.level, 0.95);
 });
 
@@ -446,7 +457,8 @@ void test.each(
       );
 
       const [success] = result.measures;
-      assert.ok(success?.role === 'success' && success.status !== 'untested');
+      assert.equal(success?.role, 'success');
+      assert.ok('superiority' in success);
       // Every resampled difference is 0, so both bounds sit on 0.
       assert.deepEqual(
         [

@@ -164,7 +164,7 @@ describe('Launchd', { concurrency: true }, () => {
       const first = await waitFor(
         async () => {
           const state = await service.state();
-          assert.ok(state.state === 'running', state.state);
+          assert.equal(state.state, 'running');
           return state;
         },
         { signal: t.signal, interval: 100 },
@@ -254,7 +254,7 @@ describe('Launchd', { concurrency: true }, () => {
       const old = await waitFor(
         async () => {
           const state = await service.state();
-          assert.ok(state.state === 'running', state.state);
+          assert.equal(state.state, 'running');
           return state;
         },
         { signal: t.signal, interval: 100 },
@@ -313,7 +313,7 @@ describe('Launchd', { concurrency: true }, () => {
       });
       await waitFor(() => stat(trapped), { signal: t.signal, interval: 100 });
       const running = await service.state();
-      assert.ok(running.state === 'running');
+      assert.equal(running.state, 'running');
       const old = await readFile(service.file, 'utf8');
       const controller = new AbortController();
 
@@ -432,11 +432,12 @@ describe('Launchd', { concurrency: true }, () => {
       );
       const listedB = listed.find((service) => service.label === b.label);
       assert.equal(listedB?.file, b.file);
-      assert.equal(listedB?.target, b.target);
+      assert.equal(listedB.target, b.target);
       await a.uninstall();
       await b.uninstall();
       const after = (await launchd.installed()).map((service) => service.label);
-      assert.ok(!after.includes(a.label) && !after.includes(b.label));
+      assert.ok(!after.includes(a.label));
+      assert.ok(!after.includes(b.label));
     } finally {
       await rm(other, { force: true });
       await a.uninstall();
@@ -539,7 +540,7 @@ describe('Launchd', { concurrency: true }, () => {
             RunAtLoad: true,
           });
           const { state } = await installed.state();
-          process.stdout.write(JSON.stringify({ file: installed.file, state }));
+          process.stdout.write(JSON.stringify({ file: installed.file, loaded: state !== 'not loaded' }));
         } finally {
           await service.uninstall();
         }`,
@@ -549,9 +550,10 @@ describe('Launchd', { concurrency: true }, () => {
     if (node.exitCode !== 0) throw new ExitError('node', node);
 
     // Assert
-    const { file, state } = JSON.parse(node.stdout);
-    assert.equal(file, join(home.path, `Library/LaunchAgents/${label}.plist`));
-    assert.notEqual(state, 'not loaded');
+    assert.deepEqual(JSON.parse(node.stdout), {
+      file: join(home.path, `Library/LaunchAgents/${label}.plist`),
+      loaded: true,
+    });
   });
 
   test('install writes the job file with mode 0644 under a umask that takes the read bits of the group and others', async () => {
@@ -601,7 +603,7 @@ test('the tests of Launchd leave no job file and no service of theirs', async ()
   // Only the services section: the section of overrides keeps each label
   // that was ever enabled, and no subcommand removes one.
   const services =
-    /^\tservices = \{$(.*?)^\t\}$/ms.exec(print.stdout)?.[1] ?? '';
+    /^\tservices = \{\n(.*?)^\t\}$/ms.exec(print.stdout)?.[1] ?? '';
   assert.ok(services.includes('com.apple.'), 'reads the services section');
   assert.ok(!services.includes(PREFIX));
 });

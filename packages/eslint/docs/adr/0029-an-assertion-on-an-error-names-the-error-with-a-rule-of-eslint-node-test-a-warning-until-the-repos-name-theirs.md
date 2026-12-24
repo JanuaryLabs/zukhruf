@@ -1,6 +1,6 @@
 # An assertion on an error names the error, with a rule of eslint-node-test, a warning until the repos name theirs
 
-Superseded in part on 2026-12-24 (#9839) for the number of rules. `tests` turns on the recommended rules of the plugin, without four of them and the rules of the off list ([ADR 0034](./0034-the-presets-take-the-strict-community-sets-as-errors-without-the-rules-of-an-off-list-that-only-gets-shorter.md)).
+Superseded in part on 2026-12-24 (#9839) for the number of rules. `tests` turns on the recommended rules of the plugin, without four of them ([ADR 0034](./0034-the-presets-take-the-strict-community-sets-as-errors-without-the-rules-of-an-off-list-that-only-gets-shorter.md)).
 
 Superseded in part on 2026-12-23 for the severity. `node-test/require-throws-expectation` is an error in `tests`, and the entry in zukhruf's `eslint.config.mjs` is gone ([ADR 0031](./0031-every-rule-ships-as-an-error-and-two-stay-warnings-until-zukhruf-has-no-finding-of-theirs.md)).
 

@@ -19,7 +19,7 @@ const rule: Rule.RuleModule = {
     // Read from the file's own config: allowDefaultProject is set per file
     // block, so one linted file can allow the default project and another not.
     const { parserOptions } = context.languageOptions;
-    const projectService = isRecord(parserOptions)
+    const projectService: unknown = isRecord(parserOptions)
       ? parserOptions['projectService']
       : undefined;
     const globs = stringsAt(projectService, 'allowDefaultProject');

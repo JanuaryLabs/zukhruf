@@ -8,7 +8,7 @@ export interface QrelsFormat {
 
 // trec_eval reads a grade with strtol, and pytrec_eval, ranx and BEIR with
 // int(): a whole number in decimal digits with an optional sign.
-const WHOLE_NUMBER = /^[+-]?[0-9]+$/;
+const WHOLE_NUMBER = /^[+-]?\d+$/;
 
 // The grades of a qrels file as its lines or rows give them, each named by
 // its place in the file.

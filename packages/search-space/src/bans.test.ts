@@ -29,11 +29,10 @@ void test('a banned combination is not contained, and configuration() names the 
   assert.equal(space.contains({ precision: 'fp32', batch: 40 }), false);
   assert.equal(space.contains({ precision: 'fp32', batch: 32 }), true);
   assert.equal(space.contains({ precision: 'fp16', batch: 40 }), true);
+  // The types refuse these values; JavaScript callers give them.
+  const untyped: { configuration(values: unknown): unknown } = space;
   assert.throws(
-    () =>
-      Reflect.apply(space.configuration, space, [
-        { precision: 'fp32', batch: 40 },
-      ]),
+    () => untyped.configuration({ precision: 'fp32', batch: 40 }),
     refusedFor(OOM, 'precision', 'batch'),
   );
 });
@@ -255,9 +254,10 @@ void test.each(
   (row) =>
     test(`a bound ${row.name}, which no value of the range satisfies, is refused, and the error names its source`, () => {
       assert.throws(
-        declareUntyped(branchy, {
-          bans: [{ when: row.when, source: 'a cited fact' }],
-        }),
+        () =>
+          declareUntyped(branchy, {
+            bans: [{ when: row.when, source: 'a cited fact' }],
+          }),
         refusedFor('a cited fact', ...Object.keys(row.when)),
       );
     }),
@@ -284,12 +284,13 @@ void test('a bound that only an edge of the range satisfies is accepted', () => 
 
 void test('a ban with neither a when nor a source is refused, and the error names it by its position', () => {
   assert.throws(
-    declareUntyped(branchy, {
-      bans: [
-        { when: { model: ['qwen3'] }, source: 'a cited fact' },
-        { when: null },
-      ],
-    }),
+    () =>
+      declareUntyped(branchy, {
+        bans: [
+          { when: { model: ['qwen3'] }, source: 'a cited fact' },
+          { when: null },
+        ],
+      }),
     (error: unknown) =>
       refusedFor('2', 'when')(error) &&
       Error.isError(error) &&
@@ -405,9 +406,10 @@ void test.each(
   (row) =>
     test(`a ban that ${row.name} is refused, and the error names its source and the factor`, () => {
       assert.throws(
-        declareUntyped(branchy, {
-          bans: [{ when: row.when, source: 'a cited fact' }],
-        }),
+        () =>
+          declareUntyped(branchy, {
+            bans: [{ when: row.when, source: 'a cited fact' }],
+          }),
         refusedFor('a cited fact', ...row.words),
       );
     }),
@@ -421,9 +423,10 @@ void test.each(
   (row) =>
     test(`a ban with an ${row.name} source is refused, and the error names its factor`, () => {
       assert.throws(
-        declareUntyped(branchy, {
-          bans: [{ when: { model: ['qwen3'] }, source: row.source }],
-        }),
+        () =>
+          declareUntyped(branchy, {
+            bans: [{ when: { model: ['qwen3'] }, source: row.source }],
+          }),
         refusedFor('model', 'source'),
       );
     }),

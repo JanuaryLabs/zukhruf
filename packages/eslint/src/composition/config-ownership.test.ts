@@ -89,7 +89,7 @@ test('every shipped glob starts with ** so it matches from any folder', () => {
   const offenders = shipped.flatMap(({ name, config }) =>
     [...(config.files ?? []).flat(), ...(config.ignores ?? [])]
       .filter((glob) => typeof glob !== 'string' || !glob.startsWith('**'))
-      .map((glob) => `${name}: ${String(glob)}`),
+      .map((glob) => `${name}: ${glob}`),
   );
   assert.deepEqual(offenders, []);
 });

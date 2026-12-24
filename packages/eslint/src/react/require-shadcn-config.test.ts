@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
 import { relative } from 'node:path';
 
 import { describe, test } from '@zukhruf/parameterized-test';
@@ -37,7 +36,7 @@ const kitFindings = (
         ruleId ?? '',
       ),
     )
-    .map(({ file, ruleId }) => `${relative(root, file)}: ${ruleId}`);
+    .map(({ file, ruleId }) => `${relative(root, file)}: ${String(ruleId)}`);
 
 // Each test starts processes of its own over a workspace of its own, so the
 // tests run at the same time.
@@ -139,13 +138,14 @@ describe('require-shadcn-config', () => {
 
   test('reading the react config warns that it is deprecated and names shadcn', async () => {
     // Arrange
-    const warned = once(process, 'warning');
+    const warned = Promise.withResolvers<Error>();
+    process.once('warning', warned.resolve);
 
     // Act
     const react = zukhruf.configs['react'];
 
     // Assert
-    const [warning] = await warned;
+    const warning = await warned.promise;
     assert.equal(react, zukhruf.configs['shadcn']);
     assert.ok(Error.isError(warning));
     assert.equal(warning.name, 'DeprecationWarning');

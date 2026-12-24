@@ -159,10 +159,12 @@ test('component tests run with Vitest once, in testMode run', async () => {
   await reactAppGenerator(tree, { directory: 'apps/web' });
 
   const nxJson = readNxJson(tree);
-  const vitest = nxJson.plugins.filter(
-    (entry) => typeof entry === 'object' && entry.plugin === '@nx/vitest',
+  const modes = nxJson.plugins.flatMap((entry) =>
+    typeof entry === 'object' && entry.plugin === '@nx/vitest'
+      ? [entry.options['testMode']]
+      : [],
   );
-  assert.partialDeepStrictEqual(vitest, [{ options: { testMode: 'run' } }]);
+  assert.deepEqual(modes, ['run']);
   assert.deepEqual(
     readManifest(tree, 'apps/web/package.json').nx.targets.test,
     {

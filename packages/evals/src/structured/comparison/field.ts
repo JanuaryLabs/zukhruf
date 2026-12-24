@@ -1,4 +1,4 @@
-import { NameSelector } from './name-selector.ts';
+import { nameSegment } from './name-selector.ts';
 
 // A step of a field: a key of an object, or an item of an array at any
 // position.
@@ -29,7 +29,7 @@ export class Field {
   // not a member-name-shorthand, such as $['a.b'].
   toString(): string {
     return `$${this.steps
-      .map((step) => (step === Field.item ? '[*]' : NameSelector.segment(step)))
+      .map((step) => (step === Field.item ? '[*]' : nameSegment(step)))
       .join('')}`;
   }
 

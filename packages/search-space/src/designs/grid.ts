@@ -1,3 +1,4 @@
+import { nth } from '../nth.ts';
 import {
   Configuration,
   type FactorNode,
@@ -29,12 +30,12 @@ function decode(
   const digits = new Array<number>(factors.length);
   let rest = index;
   for (let position = factors.length - 1; position >= 0; position--) {
-    const radix = Number(factors[position]!.size);
+    const radix = Number(nth(factors, position).size);
     digits[position] = rest % radix;
     rest = Math.floor(rest / radix);
   }
   factors.forEach((factor, position) => {
-    let digit = digits[position]!;
+    let digit = nth(digits, position);
     if (factor.kind === 'steps') {
       into[factor.name] = factor.valueAt(digit);
       return;
@@ -79,7 +80,7 @@ export function grid<const F extends Factors>(space: SearchSpace<F>): Grid<F> {
       // A hole is an index whose values the space does not contain; bans make them (ADR 0008).
       if (!space.contains(values))
         throw new RangeError(
-          `The index ${index} is a hole in the grid: ${whyRefused(space, values)}.`,
+          `The index ${index} is a hole in the grid: ${String(whyRefused(space, values))}.`,
         );
       return new Configuration<F>(values);
     },

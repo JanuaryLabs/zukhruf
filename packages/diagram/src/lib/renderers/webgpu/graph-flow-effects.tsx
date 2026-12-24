@@ -40,8 +40,7 @@ export const GraphFlowEffects = memo(
     a.edges.every((edge, i) => {
       const other = b.edges[i];
       return (
-        other !== undefined &&
-        edge.d === other.d &&
+        edge.d === other?.d &&
         edge.index === other.index &&
         edge.segment.start === other.segment.start &&
         edge.segment.end === other.segment.end &&
@@ -203,6 +202,8 @@ function GraphFlowEffectsCanvas({
     const unsubscribe = progress.on('change', paint);
     const unsubscribePlayhead = playhead?.on('change', paint);
 
+    // Read anew after each await: the cleanup below aborts meanwhile.
+    const aborted = () => controller.signal.aborted;
     const start = async () => {
       if (!data.length) {
         canvas.dataset.diagramEffectsStatus = 'empty';
@@ -210,9 +211,9 @@ function GraphFlowEffectsCanvas({
       }
       const [{ init, surface, storage, draw, frame }, { prepareShader }] =
         await importGpu();
-      if (controller.signal.aborted) return;
+      if (aborted()) return;
       gpu = await init({ powerPreference: 'low-power', label: 'diagram-flow' });
-      if (controller.signal.aborted) {
+      if (aborted()) {
         gpu.dispose();
         return;
       }
@@ -276,7 +277,7 @@ function GraphFlowEffectsCanvas({
         colors: [target.format],
         sampleCount: target.sampleCount,
       });
-      if (controller.signal.aborted || context.disposed) return;
+      if (aborted() || context.disposed) return;
       setFailure(undefined);
       render = () => {
         const tint = readTint();
@@ -304,6 +305,7 @@ function GraphFlowEffectsCanvas({
     };
   }, [edges, viewBox, progress, mode, accent, playhead]);
 
+  const failed = failure !== undefined && failure !== '';
   return (
     <foreignObject
       x={viewBox.x}
@@ -319,13 +321,13 @@ function GraphFlowEffectsCanvas({
           aria-hidden="true"
           className={cn(
             'block size-full text-(--dgm-flow-accent) motion-reduce:hidden',
-            failure && 'invisible',
+            failed && 'invisible',
           )}
           data-diagram-effects-status="initializing"
           data-diagram-effects-error={failure}
           style={{ '--dgm-flow-accent': accent }}
         />
-        {failure && (
+        {failed && (
           <p
             role="status"
             className="absolute bottom-0 inset-s-0 text-xs text-pretty text-dgm-dim"

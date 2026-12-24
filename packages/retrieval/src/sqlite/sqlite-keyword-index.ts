@@ -43,7 +43,7 @@ const suffixes: Partial<Record<NodeJS.Platform, string>> = {
 function loadScoring(database: DatabaseSync): void {
   const platform = `${process.platform}-${process.arch}`;
   const library = new URL(
-    `${platform}/retrieval_bm25.${suffixes[process.platform]}`,
+    `${platform}/retrieval_bm25.${String(suffixes[process.platform])}`,
     lib,
   );
   try {

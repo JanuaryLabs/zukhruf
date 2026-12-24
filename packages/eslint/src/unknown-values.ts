@@ -4,10 +4,13 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
 
+/** The entries of the list at `value[key]`; none when it holds no list. */
+export function entriesAt(value: unknown, key: string): unknown[] {
+  const list = isRecord(value) ? value[key] : undefined;
+  return Array.isArray(list) ? list : [];
+}
+
 /** The string entries of `value[key]`: options and manifests arrive as `unknown`. */
 export function stringsAt(value: unknown, key: string): string[] {
-  const list = isRecord(value) ? value[key] : undefined;
-  return Array.isArray(list)
-    ? list.filter((item): item is string => typeof item === 'string')
-    : [];
+  return entriesAt(value, key).filter((item) => typeof item === 'string');
 }

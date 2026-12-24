@@ -68,7 +68,8 @@ async function acceptedLogins(
   return waitFor(
     async () => {
       const [before, after] = (await container.logs()).output.split(mark);
-      assert.ok(before !== undefined && after !== undefined);
+      if (before === undefined || after === undefined)
+        throw new Error('the logs do not have the mark');
       return before.match(/Accepted publickey/g)?.length ?? 0;
     },
     { signal },
@@ -292,9 +293,13 @@ test(
 test('the client that a testbed lends has no disposal, so no borrower ends the client that every testbed of the process shares', () => {
   // typecheck proves this test: an @ts-expect-error that has no error fails it.
   const illegal = [
-    async (testbed: DockerTestbed): Promise<void> => {
+    async (testbed: DockerTestbed) => {
+      const client = await testbed.client();
       // @ts-expect-error The process's client of the engine has no Symbol.asyncDispose.
-      await using _client = await testbed.client();
+      const asyncDispose: keyof typeof client = Symbol.asyncDispose;
+      // @ts-expect-error Nor has it Symbol.dispose, which await using also takes.
+      const dispose: keyof typeof client = Symbol.dispose;
+      return [asyncDispose, dispose];
     },
   ];
 

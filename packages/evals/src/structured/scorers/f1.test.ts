@@ -36,7 +36,7 @@ test('F1 gives one record the bits of f1_from_counts, 2·p·r/(p + r) = 0.333333
 
   const ratio = one.ratios.get('f1');
   assert.equal(ratio?.value, 0.33333333333333337);
-  assert.deepEqual([ratio?.part, ratio?.whole], [2, 6]);
+  assert.deepEqual([ratio.part, ratio.whole], [2, 6]);
   const pooled = totals.get('f1').ratio;
   assert.deepEqual([pooled.part, pooled.whole], [6, 10]);
   assert.equal(totals.get('f1').value, 0.6);
@@ -56,7 +56,7 @@ test("F1 gives by default the counts form of scikit-learn's fbeta_score, so the 
     .ratios.get('f1');
 
   assert.equal(ratio?.value, 1 / 3);
-  assert.deepEqual([ratio?.part, ratio?.whole], [2, 6]);
+  assert.deepEqual([ratio.part, ratio.whole], [2, 6]);
 });
 
 test('F1 gives 0 when only one value has paths, and a ratio with the whole 0 when neither has one, which SampleAveraged gives the whenEmpty of its caller', () => {

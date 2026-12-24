@@ -22,10 +22,16 @@ export function failureFromError(error: unknown): Failure {
  * monitor, which fails a job whose time limit or heartbeat ended (pg-boss
  * plans.js:2376, 2384).
  */
-export function failureFromOutput(output: object | null): Failure {
-  if (output !== null && 'name' in output && 'message' in output)
+export function failureFromOutput(output: unknown): Failure {
+  if (
+    typeof output === 'object' &&
+    output !== null &&
+    'name' in output &&
+    'message' in output
+  )
     return { name: String(output.name), message: String(output.message) };
   if (
+    typeof output === 'object' &&
     output !== null &&
     'value' in output &&
     typeof output.value === 'object' &&
@@ -68,10 +74,6 @@ export class WorkerUnavailableError extends Error {
 
   static {
     errors.brand(this, 'WorkerUnavailableError');
-  }
-
-  constructor(message: string, options?: ErrorOptions) {
-    super(message, options);
   }
 }
 

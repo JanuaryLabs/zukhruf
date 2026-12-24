@@ -15,7 +15,7 @@ import { type Socket, connect } from 'node:net';
 import { join } from 'node:path';
 import type { Duplex } from 'node:stream';
 
-import { Cond } from '@zukhruf/async';
+import { Cond, Latch } from '@zukhruf/async';
 import { type TemporaryDirectory, TemporaryFiles, isErrno } from '@zukhruf/fs';
 
 /** A request that reached the proxy whole. `path` has no API version and no query. */
@@ -49,6 +49,16 @@ async function body(request: IncomingMessage): Promise<Buffer[] | undefined> {
     if (isErrno(error, 'ECONNRESET')) return undefined;
     throw error;
   }
+}
+
+/** The method and the path of a request that a server got, which has both. */
+function requestLine({ method, url }: IncomingMessage): {
+  method: string;
+  path: string;
+} {
+  if (method === undefined || url === undefined)
+    throw new Error('The request has no method or no URL.');
+  return { method, path: unversioned(url) };
 }
 
 export class EngineProxy implements AsyncDisposable {
@@ -123,32 +133,33 @@ export class EngineProxy implements AsyncDisposable {
     release(): void;
   } {
     const reached = Promise.withResolvers<ProxiedRequest>();
-    const left = Promise.withResolvers<void>();
-    const release = Promise.withResolvers<void>();
-    let isHeld = false;
+    const left = new Latch();
+    const release = new Latch();
+    let held = false;
+    const isHeld = () => held;
     this.intercept(method, path, async (request, signal) => {
-      if (isHeld || !(await when(request))) return;
+      if (isHeld() || !(await when(request))) return;
       // Another request can be held while `when` looked at this one.
-      if (isHeld) return;
-      isHeld = true;
+      if (isHeld()) return;
+      held = true;
       reached.resolve(request);
       void (signal.aborted ? Promise.resolve() : once(signal, 'abort')).then(
-        () => left.resolve(),
+        () => left.open(),
       );
-      await release.promise;
+      await release.wait();
     });
     return {
       reached: reached.promise,
-      left: left.promise,
-      release: () => release.resolve(),
+      left: left.wait(),
+      release: () => release.open(),
     };
   }
 
   /** Stops listening and ends every open connection: the engine is gone. */
   async close(): Promise<void> {
-    const closed = new Promise<void>((resolve) =>
-      this.#server.close(() => resolve()),
-    );
+    const closed = new Promise<void>((resolve) => {
+      this.#server.close(() => resolve());
+    });
     for (const socket of this.#sockets) socket.destroy();
     await closed;
   }
@@ -163,7 +174,9 @@ export class EngineProxy implements AsyncDisposable {
 
   #track(socket: Socket | Duplex): void {
     this.#sockets.add(socket);
-    socket.once('close', () => this.#sockets.delete(socket));
+    socket.once('close', () => {
+      this.#sockets.delete(socket);
+    });
   }
 
   async #forward(
@@ -178,8 +191,7 @@ export class EngineProxy implements AsyncDisposable {
       return;
     }
     const proxied = {
-      method: request.method!,
-      path: unversioned(request.url!),
+      ...requestLine(request),
       body: Buffer.concat(chunks).toString('utf8'),
     };
     this.requests.push(proxied);
@@ -225,7 +237,10 @@ export class EngineProxy implements AsyncDisposable {
     upstream.once('close', answered);
     // A client that left ends its long poll, such as a wait. The engine
     // keeps an intercepted request: it already has it.
-    if (matching.length === 0) response.once('close', () => upstream.destroy());
+    if (matching.length === 0)
+      response.once('close', () => {
+        upstream.destroy();
+      });
     upstream.on('response', (answer) => {
       if (response.destroyed) {
         answer.resume();
@@ -237,7 +252,9 @@ export class EngineProxy implements AsyncDisposable {
       response.flushHeaders();
       answer.pipe(response);
     });
-    upstream.on('error', () => response.destroy());
+    upstream.on('error', () => {
+      response.destroy();
+    });
     upstream.end(Buffer.concat(chunks));
   }
 
@@ -255,23 +272,26 @@ export class EngineProxy implements AsyncDisposable {
       return;
     }
     this.requests.push({
-      method: request.method!,
-      path: unversioned(request.url!),
+      ...requestLine(request),
       body: Buffer.concat(chunks).toString('utf8'),
     });
     const engine = connect(this.#engine);
     this.#track(engine);
     const headers: string[] = [];
-    for (let index = 0; index < request.rawHeaders.length; index += 2)
-      headers.push(
-        `${request.rawHeaders[index]}: ${request.rawHeaders[index + 1]}`,
-      );
+    // The names are at the even places, each with its value after it.
+    for (const [index, name] of request.rawHeaders.entries())
+      if (index % 2 === 0)
+        headers.push(`${name}: ${String(request.rawHeaders[index + 1])}`);
     engine.write(
-      `${request.method} ${request.url} HTTP/${request.httpVersion}\r\n${headers.join('\r\n')}\r\n\r\n`,
+      `${String(request.method)} ${String(request.url)} HTTP/${request.httpVersion}\r\n${headers.join('\r\n')}\r\n\r\n`,
     );
     engine.write(Buffer.concat([...chunks, head]));
-    client.on('error', () => engine.destroy());
-    engine.on('error', () => client.destroy());
+    client.on('error', () => {
+      engine.destroy();
+    });
+    engine.on('error', () => {
+      client.destroy();
+    });
     client.pipe(engine).pipe(client);
   }
 }

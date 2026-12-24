@@ -312,3 +312,22 @@ void test('hfDatasetLayout.write writes the parquet schema of a QueryFormat, aft
     ],
   );
 });
+
+void test('a layout does not compile without queries for a query that is no string, nor with a queries that is no QueryFormat', () => {
+  // typecheck proves this test: an @ts-expect-error that has no error fails it.
+  const shared = { split: 'test', queries: { parse: () => 'a query' } };
+  const illegal = [
+    // @ts-expect-error A Topic needs its QueryFormat.
+    () => new BeirLayout<Topic>({ split: 'test' }),
+    // @ts-expect-error A Topic needs its QueryFormat.
+    () => new HfDatasetLayout<Topic>({ split: 'test' }),
+    // @ts-expect-error A queries that may be undefined is not left out.
+    () => new BeirLayout({ split: 'test', queries: undefined }),
+    // @ts-expect-error A queries with no fields and no stringify is no format.
+    () => new BeirLayout(shared),
+    // @ts-expect-error A queries with no fields and no stringify is no format.
+    () => new HfDatasetLayout(shared),
+  ];
+
+  assert.equal(illegal.length, 5);
+});

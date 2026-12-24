@@ -34,7 +34,7 @@ import noHonoValidator from '../imports/no-hono-validator.ts';
 import noMssql from '../imports/no-mssql.ts';
 import noNock from '../imports/no-nock.ts';
 import noOtherTestRunner from '../imports/no-other-test-runner.ts';
-import noPlaywrightTest from '../imports/no-playwright-test.ts';
+import noPlaywrightTest from '../imports/no-playwright-runner.ts';
 import noRawDatabaseSync from '../imports/no-raw-database-sync.ts';
 import noRawTempDirectory from '../imports/no-raw-temp-directory.ts';
 import noStateManagers from '../imports/no-state-managers.ts';
@@ -42,8 +42,8 @@ import noTedious from '../imports/no-tedious.ts';
 import noTestFileImport from '../imports/no-test-file-import.ts';
 import noZodToJsonSchema from '../imports/no-zod-to-json-schema.ts';
 import noTsBesideDts from '../language/no-ts-beside-dts.ts';
+import noUnnecessaryTypeParameters from '../language/no-unnecessary-type-parameters.ts';
 import noOfSuffix from '../naming/no-of-suffix.ts';
-import { withoutOffList } from '../off-list.ts';
 import noReflectGetChain from '../payloads/no-reflect-get-chain.ts';
 import noProcessGlobalWrite from '../process-state/no-process-global-write.ts';
 import requireShadcnConfig from '../react/require-shadcn-config.ts';
@@ -74,6 +74,7 @@ const rules = {
   'no-captured-assignment': noCapturedAssignment,
   'no-node-env': noNodeEnv,
   'no-ts-beside-dts': noTsBesideDts,
+  'no-unnecessary-type-parameters': noUnnecessaryTypeParameters,
   'no-of-suffix': noOfSuffix,
   'no-static-method': noStaticMethod,
   'no-reflect-get-chain': noReflectGetChain,
@@ -130,25 +131,14 @@ export const base: Concept = {
         extends: [js.configs.recommended, tseslint.configs.recommended],
       },
       {
-        // `recommended` turns the first of these on, and the TypeScript preset
-        // of Nx in a host warns on both. Before the strict set, so the strict
-        // set turns each one on when it leaves the off list.
-        name: 'zukhruf/base/recommended-off-list',
-        files: SOURCE,
-        rules: {
-          '@typescript-eslint/no-explicit-any': 'off',
-          '@typescript-eslint/no-non-null-assertion': 'off',
-        },
-      },
-      {
         // An agent silences the compiler with `any` and `!`, and reads a
         // missing value as a false one; these rules make it handle the real
         // type (ADR 0034). The blocks after it change single rules.
         name: 'zukhruf/base/strict',
         files: TYPESCRIPT,
-        extends: tseslint.configs.strictTypeChecked.map(withoutOffList),
+        extends: [tseslint.configs.strictTypeChecked],
       },
-      withoutOffList({
+      {
         name: 'zukhruf/base/strict-changes',
         files: TYPESCRIPT,
         rules: {
@@ -159,6 +149,11 @@ export const base: Concept = {
           // nothing. The compiler refuses an enum of our own
           // (erasableSyntaxOnly), so it could guard only one of a dependency.
           '@typescript-eslint/no-unsafe-enum-assignment': 'off',
+          // It also reports the type parameter of an abstract class that each
+          // subclass gives, which is a contract. zukhruf's rule is the same
+          // one without its check of classes.
+          '@typescript-eslint/no-unnecessary-type-parameters': 'off',
+          'zukhruf/no-unnecessary-type-parameters': 'error',
           // `() => close()` hands on a call whose value nobody reads.
           '@typescript-eslint/no-confusing-void-expression': [
             'error',
@@ -198,13 +193,13 @@ export const base: Concept = {
           ],
           '@typescript-eslint/prefer-optional-chain': 'error',
         },
-      }),
+      },
       {
         // A regular expression that can match nothing, or that backtracks for
         // minutes on one input, reads like a correct one.
         name: 'zukhruf/base/regexp',
         files: SOURCE,
-        extends: [withoutOffList(warningsAsErrors(regexp.configs.recommended))],
+        extends: [warningsAsErrors(regexp.configs.recommended)],
       },
       {
         // Code in a string has no types, no lint and no source of its own.

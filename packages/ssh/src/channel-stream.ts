@@ -30,7 +30,9 @@ function openPhase(channel: Channel, waiting: Set<Callback>): ChannelPhase {
         if (waiting.delete(callback)) callback(error);
       });
     },
-    end: () => channel.end(),
+    end: () => {
+      channel.end();
+    },
     // ssh2 1.17.0 sends CHANNEL_WINDOW_ADJUST for data that comes after its
     // CHANNEL_CLOSE: windowAdjust (Channel.js:280) skips only the state
     // closed, not closing. A server on golang.org/x/crypto/ssh, such as

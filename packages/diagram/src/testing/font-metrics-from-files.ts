@@ -1,4 +1,5 @@
 import { createRequire } from 'node:module';
+import { basename } from 'node:path';
 
 import * as fontkit from 'fontkit';
 
@@ -35,7 +36,7 @@ const require = createRequire(import.meta.url);
 export function fontFile(face: FontFace, weight: FontWeight): string {
   const name = FONT_PACKAGES[face];
   return require.resolve(
-    `${name}/files/${name.split('/')[1]}-latin-${weight}-normal.woff2`,
+    `${name}/files/${basename(name)}-latin-${weight}-normal.woff2`,
   );
 }
 

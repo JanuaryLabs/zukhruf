@@ -1,7 +1,8 @@
 import {
   ASTUtils,
+  AST_NODE_TYPES,
   ESLintUtils,
-  type TSESLint,
+  TSESLint,
   type TSESTree,
 } from '@typescript-eslint/utils';
 
@@ -17,7 +18,7 @@ type Resolve = (
 ) => TSESLint.Scope.Variable | null;
 
 function importedName(specifier: TSESTree.ImportSpecifier): string {
-  return specifier.imported.type === 'Identifier'
+  return specifier.imported.type === AST_NODE_TYPES.Identifier
     ? specifier.imported.name
     : specifier.imported.value;
 }
@@ -27,16 +28,16 @@ function testImport(
   resolve: Resolve,
   node: TSESTree.Node,
 ): TSESTree.ImportClause | undefined {
-  if (node.type !== 'Identifier') return undefined;
+  if (node.type !== AST_NODE_TYPES.Identifier) return undefined;
   const definition = resolve(node)?.defs[0];
   if (
-    definition?.type !== 'ImportBinding' ||
-    definition.node.type === 'TSImportEqualsDeclaration'
+    definition?.type !== TSESLint.Scope.DefinitionType.ImportBinding ||
+    definition.node.type === AST_NODE_TYPES.TSImportEqualsDeclaration
   ) {
     return undefined;
   }
   const clause = definition.node;
-  return clause.parent.type === 'ImportDeclaration' &&
+  return clause.parent.type === AST_NODE_TYPES.ImportDeclaration &&
     SOURCES.test(clause.parent.source.value)
     ? clause
     : undefined;
@@ -48,17 +49,17 @@ function testImport(
  * `t.test`.
  */
 function declares(resolve: Resolve, callee: TSESTree.Node): boolean {
-  if (callee.type === 'Identifier') {
+  if (callee.type === AST_NODE_TYPES.Identifier) {
     const clause = testImport(resolve, callee);
     return (
-      clause?.type === 'ImportDefaultSpecifier' ||
-      (clause?.type === 'ImportSpecifier' &&
+      clause?.type === AST_NODE_TYPES.ImportDefaultSpecifier ||
+      (clause?.type === AST_NODE_TYPES.ImportSpecifier &&
         DECLARATIONS.has(importedName(clause)))
     );
   }
   if (
-    callee.type !== 'MemberExpression' ||
-    callee.property.type !== 'Identifier'
+    callee.type !== AST_NODE_TYPES.MemberExpression ||
+    callee.property.type !== AST_NODE_TYPES.Identifier
   ) {
     return false;
   }
@@ -67,22 +68,23 @@ function declares(resolve: Resolve, callee: TSESTree.Node): boolean {
     (MODIFIERS.has(property) && declares(resolve, callee.object)) ||
     (DECLARATIONS.has(property) &&
       testImport(resolve, callee.object)?.type ===
-        'ImportNamespaceSpecifier') ||
+        AST_NODE_TYPES.ImportNamespaceSpecifier) ||
     (property === 'test' && isTestContext(resolve, callee.object))
   );
 }
 
 /** A parameter typed `TestContext`, or the first parameter of a declaration's callback. */
 function isTestContext(resolve: Resolve, node: TSESTree.Node): boolean {
-  if (node.type !== 'Identifier') return false;
+  if (node.type !== AST_NODE_TYPES.Identifier) return false;
   const definition = resolve(node)?.defs[0];
-  if (definition?.type !== 'Parameter') return false;
+  if (definition?.type !== TSESLint.Scope.DefinitionType.Parameter)
+    return false;
   const parameter = definition.name;
   const annotation = parameter.typeAnnotation?.typeAnnotation;
-  if (annotation?.type === 'TSTypeReference') {
+  if (annotation?.type === AST_NODE_TYPES.TSTypeReference) {
     const clause = testImport(resolve, annotation.typeName);
     if (
-      clause?.type === 'ImportSpecifier' &&
+      clause?.type === AST_NODE_TYPES.ImportSpecifier &&
       importedName(clause) === 'TestContext'
     ) {
       return true;
@@ -92,7 +94,7 @@ function isTestContext(resolve: Resolve, node: TSESTree.Node): boolean {
   const call = callback.parent;
   return (
     callback.params[0] === parameter &&
-    call?.type === 'CallExpression' &&
+    call.type === AST_NODE_TYPES.CallExpression &&
     call.arguments.some((argument) => argument === callback) &&
     declares(resolve, call.callee)
   );
@@ -103,22 +105,22 @@ function optionsObject(
   resolve: Resolve,
   argument: TSESTree.Node,
 ): TSESTree.ObjectExpression | undefined {
-  if (argument.type === 'ObjectExpression') return argument;
-  if (argument.type !== 'Identifier') return undefined;
+  if (argument.type === AST_NODE_TYPES.ObjectExpression) return argument;
+  if (argument.type !== AST_NODE_TYPES.Identifier) return undefined;
   const definition = resolve(argument)?.defs[0];
-  return definition?.type === 'Variable' &&
+  return definition?.type === TSESLint.Scope.DefinitionType.Variable &&
     definition.parent.kind === 'const' &&
-    definition.node.init?.type === 'ObjectExpression'
+    definition.node.init?.type === AST_NODE_TYPES.ObjectExpression
     ? definition.node.init
     : undefined;
 }
 
 function isConcurrencyKey(property: TSESTree.Property): boolean {
   const { key } = property;
-  if (key.type === 'Literal') return key.value === 'concurrency';
+  if (key.type === AST_NODE_TYPES.Literal) return key.value === 'concurrency';
   return (
     !property.computed &&
-    key.type === 'Identifier' &&
+    key.type === AST_NODE_TYPES.Identifier &&
     key.name === 'concurrency'
   );
 }
@@ -157,11 +159,15 @@ const rule = ESLintUtils.RuleCreator.withoutDocs({
         for (const argument of node.arguments) {
           const options = optionsObject(resolve, argument);
           for (const property of options?.properties ?? []) {
-            if (property.type !== 'Property' || !isConcurrencyKey(property)) {
+            if (
+              property.type !== AST_NODE_TYPES.Property ||
+              !isConcurrencyKey(property)
+            ) {
               continue;
             }
             const { value } = property;
-            if (value.type === 'Literal' && value.value === true) continue;
+            if (value.type === AST_NODE_TYPES.Literal && value.value === true)
+              continue;
             context.report({ node: property, messageId: 'serial' });
           }
         }

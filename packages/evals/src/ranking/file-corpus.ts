@@ -41,9 +41,10 @@ class FileCorpus implements Corpus {
   async get(id: string): Promise<Document | undefined> {
     const place = this.#index.get(id);
     if (place === undefined) return undefined;
-    const { file, start } = this.#files.findLast(
-      (each) => each.start <= place,
-    )!;
+    const held = this.#files.findLast((each) => each.start <= place);
+    if (held === undefined)
+      throw new Error(`No file of the corpus holds the row ${place}`);
+    const { file, start } = held;
     const at = place - start;
     const changed = (cause?: unknown) =>
       new Error(

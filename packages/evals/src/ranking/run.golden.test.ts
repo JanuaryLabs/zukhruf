@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { z } from 'zod';
+
 import { test } from '@zukhruf/parameterized-test';
 
 import {
@@ -12,6 +14,7 @@ import {
   type Scorer,
   ScorerSet,
 } from '../index.ts';
+import { pairs } from '../testing/pairs.ts';
 import {
   AveragePrecision,
   NormalizedDcg,
@@ -32,35 +35,31 @@ import {
 // run, and trec_eval -q's values for inputs/sets without -c and with -c, to
 // 4 decimals. A mapping is a list of [key, value] pairs, so its order
 // survives.
-type Pairs<Value> = readonly (readonly [string, Value])[];
-type TrecEvalRun = {
-  readonly runid: string;
-  readonly num_ret: Pairs<number>;
-  readonly ranked: Pairs<readonly string[]>;
-};
+const grades = pairs(pairs(z.number()));
+const trecEvalRun = z.strictObject({
+  runid: z.string(),
+  num_ret: pairs(z.number()),
+  ranked: pairs(z.array(z.string())),
+});
 
 const folder = join(import.meta.dirname, '../fixtures/test-collections');
-const expected: {
-  readonly trec_eval: string;
-  readonly 'inputs/run.txt': { readonly trec_eval: TrecEvalRun };
-  readonly 'written/run.txt': {
-    readonly trec_eval: TrecEvalRun;
-    readonly pytrec_eval: Pairs<Pairs<number>>;
-    readonly ranx: {
-      readonly name: string;
-      readonly run: Pairs<Pairs<number>>;
-    };
-  };
-  readonly 'inputs/sets': {
-    readonly intersection: Pairs<Pairs<number>>;
-    readonly complete: Pairs<Pairs<number>>;
-  };
-} = JSON.parse(readFileSync(join(folder, 'expected.json'), 'utf8'));
+const expected = z
+  .object({
+    trec_eval: z.string(),
+    'inputs/run.txt': z.strictObject({ trec_eval: trecEvalRun }),
+    'written/run.txt': z.strictObject({
+      trec_eval: trecEvalRun,
+      pytrec_eval: grades,
+      ranx: z.strictObject({ name: z.string(), run: grades }),
+    }),
+    'inputs/sets': z.strictObject({ intersection: grades, complete: grades }),
+  })
+  .parse(JSON.parse(readFileSync(join(folder, 'expected.json'), 'utf8')));
 const file = (path: string) => readFileSync(join(folder, path), 'utf8');
 
-const asJson = (pairs: Pairs<Pairs<number>>) =>
+const asJson = (queries: z.infer<typeof grades>) =>
   Object.fromEntries(
-    pairs.map(([query, documents]) => [query, Object.fromEntries(documents)]),
+    queries.map(([query, documents]) => [query, Object.fromEntries(documents)]),
   );
 
 test('the run fixture was made with trec_eval at the commit that the golden tests name', () => {

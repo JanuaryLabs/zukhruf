@@ -10,8 +10,13 @@ import { Command } from '@zukhruf/process';
 
 import { waitFor } from '../async/index.ts';
 import { Postgres } from '../databases/postgres.ts';
-import { childEnvironment, library } from '../testing/child-process.ts';
+import {
+  childEnvironment,
+  library,
+  nextLine,
+} from '../testing/child-process.ts';
 import { docker } from '../testing/engine-client.ts';
+import { JsonObject } from '../testing/json-object.ts';
 import { VERIFICATION, removeScope } from '../testing/verification-scope.ts';
 
 const image = 'alpine:latest';
@@ -106,11 +111,18 @@ void test.each(
           ],
           { name: 'test process', env: childEnvironment(), clock: globalThis },
         ).start({ stderr: 'inherit', signal: t.signal });
-        const { value: line } = await untilAborted(
-          child.lines()[Symbol.asyncIterator]().next(),
+        const line = await untilAborted(
+          nextLine(child.lines()[Symbol.asyncIterator]()),
           t.signal,
         );
-        const made: Made = JSON.parse(String(line));
+        const printed = JsonObject.parse(line);
+        const made: Made = {
+          owner: printed.text('owner'),
+          containers: printed.texts('containers'),
+          volumes: printed.texts('volumes'),
+          server: printed.text('server'),
+          database: printed.text('database'),
+        };
         const whileItLives = await remains(made);
 
         // Act
@@ -164,13 +176,16 @@ test('a process killed after the server of its database is gone leaves no undo s
       ],
       { name: 'test process', env: childEnvironment(), clock: globalThis },
     ).start({ stdin: 'ignore', stderr: 'inherit', signal: t.signal });
-    const { value: line } = await untilAborted(
-      child.lines()[Symbol.asyncIterator]().next(),
+    const line = await untilAborted(
+      nextLine(child.lines()[Symbol.asyncIterator]()),
       t.signal,
     );
-    const made: Pick<Made, 'database' | 'server' | 'owner'> = JSON.parse(
-      String(line),
-    );
+    const printed = JsonObject.parse(line);
+    const made = {
+      database: printed.text('database'),
+      server: printed.text('server'),
+      owner: printed.text('owner'),
+    };
     const left = async () => ({
       undoSteps: (await docker.volumes.list()).filter(({ Labels }) =>
         JSON.stringify(Labels).includes(made.database),
@@ -229,15 +244,17 @@ test('all testbeds of a process give what they create to one owner, also when th
   ).start({ stdin: 'ignore', stderr: 'inherit', signal: t.signal });
 
   // Act
-  const { value: line } = await untilAborted(
-    child.lines()[Symbol.asyncIterator]().next(),
+  const line = await untilAborted(
+    nextLine(child.lines()[Symbol.asyncIterator]()),
     t.signal,
   );
 
   // Assert
-  const [owner, ...others]: string[] = JSON.parse(String(line));
-  assert.ok(owner);
-  assert.deepEqual(others, [owner, owner]);
+  const owners: unknown = JSON.parse(line);
+  assert.ok(Array.isArray(owners));
+  const owner: unknown = owners[0];
+  assert.match(String(owner), /^[0-9a-f]{64}$/);
+  assert.deepEqual(owners, [owner, owner, owner]);
 });
 
 test('a test file whose tests use several testbeds and a database runs under a plain node --test, with no global setup and no --test-force-exit, and its process exits by itself after its tests', async (t) => {

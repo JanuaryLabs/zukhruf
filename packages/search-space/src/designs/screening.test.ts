@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from '@zukhruf/parameterized-test';
 import { defaultRng } from '@zukhruf/random';
 
+import { nth } from '../nth.ts';
 import { type Level, SearchSpace, SearchSpaceError } from '../space.ts';
 import { lowerBound, screening } from './screening.ts';
 
@@ -38,9 +39,9 @@ function crossedEvenly(rows: readonly number[][], counts: readonly number[]) {
     for (let second = first + 1; second < counts.length; second++) {
       const tally = Map.groupBy(
         rows,
-        (row) => row[first]! * counts[second]! + row[second]!,
+        (row) => nth(row, first) * nth(counts, second) + nth(row, second),
       );
-      const cells = counts[first]! * counts[second]!;
+      const cells = nth(counts, first) * nth(counts, second);
       if (tally.size !== cells) return false;
       for (const group of tally.values())
         if (group.length !== rows.length / cells) return false;
@@ -60,7 +61,7 @@ function j2(rows: readonly number[][]) {
 // Each level of each column appears equally often.
 const balanced = (rows: readonly number[][], counts: readonly number[]) =>
   counts.every((count, column) => {
-    const tally = Map.groupBy(rows, (row) => row[column]!);
+    const tally = Map.groupBy(rows, (row) => nth(row, column));
     return (
       tally.size === count &&
       tally.values().every((group) => group.length === rows.length / count)
@@ -80,7 +81,7 @@ function fullRank(rows: readonly number[][], counts: readonly number[]) {
       ),
     ),
   ]);
-  const width = matrix[0]!.length;
+  const width = nth(matrix, 0).length;
   const power = (base: number, exponent: number): number =>
     exponent === 0
       ? 1
@@ -93,14 +94,15 @@ function fullRank(rows: readonly number[][], counts: readonly number[]) {
       (row, index) => index >= rank && row[column] !== 0,
     );
     if (pivot === -1) continue;
-    [matrix[rank], matrix[pivot]] = [matrix[pivot]!, matrix[rank]!];
-    const inverse = power(matrix[rank]![column]!, prime - 2);
+    const top = nth(matrix, pivot);
+    [matrix[rank], matrix[pivot]] = [top, nth(matrix, rank)];
+    const inverse = power(nth(top, column), prime - 2);
     for (const [index, row] of matrix.entries()) {
       if (index === rank || row[column] === 0) continue;
-      const scale = (row[column]! * inverse) % prime;
+      const scale = (nth(row, column) * inverse) % prime;
       for (let other = column; other < width; other++)
         row[other] =
-          (((row[other]! - scale * matrix[rank]![other]!) % prime) + prime) %
+          (((nth(row, other) - scale * nth(top, other)) % prime) + prime) %
           prime;
     }
     rank++;
@@ -341,7 +343,7 @@ void test('24 factors chained by pair bans keep the run size, and the design has
   assert.equal(rows.length, 28);
   assert.ok(
     rows.every((row) =>
-      row.slice(1).every((level, index) => level + row[index]! > 0),
+      row.slice(1).every((level, index) => level + nth(row, index) > 0),
     ),
   );
   assert.ok(fullRank(rows, repeated(2, 24)));

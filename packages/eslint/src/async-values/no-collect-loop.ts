@@ -7,11 +7,12 @@ import {
   isType,
   resolvedVariable,
 } from '../authoring/ast.ts';
+import { entriesAt } from '../unknown-values.ts';
 
 /** The one statement of a loop body, with or without braces. */
 function onlyStatement(body: unknown): unknown {
   if (!isType(body, 'BlockStatement')) return body;
-  const statements = Array.isArray(body['body']) ? body['body'] : [];
+  const statements = entriesAt(body, 'body');
   return statements.length === 1 ? statements[0] : undefined;
 }
 
@@ -35,7 +36,7 @@ function pushCall(statement: unknown): AstNode | undefined {
   const call = statement['expression'];
   if (!isType(call, 'CallExpression')) return undefined;
   const callee = call['callee'];
-  const args = Array.isArray(call['arguments']) ? call['arguments'] : [];
+  const args = entriesAt(call, 'arguments');
   if (
     !isType(callee, 'MemberExpression') ||
     identifierName(callee['property']) !== 'push' ||
@@ -92,11 +93,9 @@ function statementIndex(statements: unknown[], node: unknown): number {
  * next statement, as for a call made in place.
  */
 function awaits(statement: unknown, promise: Scope.Variable): boolean {
-  const declarations =
-    isType(statement, 'VariableDeclaration') &&
-    Array.isArray(statement['declarations'])
-      ? statement['declarations']
-      : [];
+  const declarations = isType(statement, 'VariableDeclaration')
+    ? entriesAt(statement, 'declarations')
+    : [];
   const awaited = isType(statement, 'ExpressionStatement')
     ? statement['expression']
     : declarations.length === 1 && isAstNode(declarations[0])
@@ -105,9 +104,7 @@ function awaits(statement: unknown, promise: Scope.Variable): boolean {
   if (!isType(awaited, 'AwaitExpression')) return false;
   const argument = awaited['argument'];
   const operands = isType(argument, 'CallExpression')
-    ? Array.isArray(argument['arguments'])
-      ? argument['arguments']
-      : []
+    ? entriesAt(argument, 'arguments')
     : [argument];
   return promise.references.some(({ identifier }) =>
     operands.includes(identifier),
@@ -130,10 +127,7 @@ function settledBeforeRead(
 ): boolean {
   const declaration = declarator['parent'];
   const statements = isAstNode(declaration) ? declaration['parent'] : undefined;
-  const body =
-    isAstNode(statements) && Array.isArray(statements['body'])
-      ? statements['body']
-      : [];
+  const body = entriesAt(statements, 'body');
   const arrayDeclaration = array.defs[0]?.parent;
   const [promise] = context.sourceCode.getDeclaredVariables(declarator);
   if (
@@ -243,7 +237,7 @@ function isRejectsCall(node: unknown): boolean {
  */
 function alwaysRethrows(body: unknown): boolean {
   if (isType(body, 'BlockStatement')) {
-    const statements = Array.isArray(body['body']) ? body['body'] : [];
+    const statements = entriesAt(body, 'body');
     return isType(statements.at(-1), 'ThrowStatement');
   }
   if (!isType(body, 'CallExpression')) return false;
@@ -278,7 +272,7 @@ function handlesRejection(promise: AstNode): boolean {
   ) {
     return false;
   }
-  const args = Array.isArray(call['arguments']) ? call['arguments'] : [];
+  const args = entriesAt(call, 'arguments');
   const method = identifierName(member['property']);
   return (
     (method === 'then' && args.length >= 2 && handles(args[1])) ||
@@ -385,19 +379,15 @@ const rule: Rule.RuleModule = {
       'ForOfStatement[await=true]'(loop: Rule.Node) {
         if (!isAstNode(loop)) return;
         const left = loop['left'];
-        const declarations =
-          isType(left, 'VariableDeclaration') &&
-          Array.isArray(left['declarations'])
-            ? left['declarations']
-            : [];
+        const declarations = isType(left, 'VariableDeclaration')
+          ? entriesAt(left, 'declarations')
+          : [];
         const pattern =
           declarations.length === 1 && isAstNode(declarations[0])
             ? declarations[0]['id']
             : undefined;
         const push = pushCall(onlyStatement(loop['body']));
-        const args = Array.isArray(push?.['arguments'])
-          ? push['arguments']
-          : [];
+        const args = entriesAt(push, 'arguments');
         const value = args[0];
         if (
           pattern === undefined ||

@@ -1,4 +1,8 @@
-import { ESLintUtils, type TSESTree } from '@typescript-eslint/utils';
+import {
+  AST_NODE_TYPES,
+  ESLintUtils,
+  type TSESTree,
+} from '@typescript-eslint/utils';
 import { unionConstituents } from 'ts-api-utils';
 import * as ts from 'typescript';
 
@@ -63,7 +67,7 @@ const rule = ESLintUtils.RuleCreator.withoutDocs({
     const hasCode = (node: TSESTree.Node) =>
       checker.getPropertyOfType(typeOf(node), 'code') !== undefined;
     const isAssigned = (node: TSESTree.Node) =>
-      node.type === 'CallExpression' &&
+      node.type === AST_NODE_TYPES.CallExpression &&
       isObjectAssign(
         checker.getResolvedSignature(services.esTreeNodeToTSNodeMap.get(node))
           ?.declaration,

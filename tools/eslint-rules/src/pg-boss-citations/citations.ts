@@ -17,7 +17,7 @@ const NUMS = String.raw`\d+(?:-\d+)?(?:,\s*\d+(?:-\d+)?)*`;
 // start the next one, after `//`, `*`, or `--` in SQL.
 const BREAK = String.raw`(?:[ \t]*\n[ \t]*(?:\/\/|\*|--)[ \t]*)?`;
 const CITED = new RegExp(
-  String.raw`(?<path>[\w./-]*?)(?<file>(?:adapters\/)?[a-zA-Z]+\.js):${BREAK}(?<nums>${NUMS})`,
+  String.raw`(?<path>[\w./-]*?)(?<file>(?:adapters\/|(?<![a-zA-Z]))[a-zA-Z]+\.js):${BREAK}(?<nums>${NUMS})`,
   'dg',
 );
 // Numbers that take the file of the citation before them: `(2529, 2607)` on a
@@ -37,17 +37,16 @@ const RANGE = /(?<first>\d+)(?:-(?<last>\d+))?/g;
  * included.
  */
 export function citations(text: string): Citation[] {
-  const found: Citation[] = [];
   const matches = [...text.matchAll(CITED)];
-  for (const [index, match] of matches.entries()) {
+  return matches.flatMap((match, index) => {
     const { path = '', file = '' } = match.groups ?? {};
     if (
       path.includes('node_modules/') &&
       !path.includes('node_modules/pg-boss/')
     ) {
-      continue;
+      return [];
     }
-    found.push(...ranges(file, numbersOf(match, 'nums')));
+    const found = ranges(file, numbersOf(match, 'nums'));
     const end = match.index + match[0].length;
     const next = matches[index + 1]?.index ?? text.length;
     const firstBreak = text.indexOf('\n', end);
@@ -60,8 +59,8 @@ export function citations(text: string): Citation[] {
         found.push(...ranges(file, { ...numbers, start: numbers.start + end }));
       }
     }
-  }
-  return found;
+    return found;
+  });
 }
 
 interface Numbers {
@@ -131,7 +130,7 @@ const SQL_COMMENT = /--[^\n]*(?:\n[ \t]*--[^\n]*)*/g;
  * by block, such as the `-- …` lines of a schema that a template holds.
  */
 function sqlCommentBlocks(sourceCode: SourceCode): Block[] {
-  return (sourceCode.ast.tokens ?? [])
+  return sourceCode.ast.tokens
     .filter((token) => token.type === 'String' || token.type === 'Template')
     .flatMap((token) => {
       const [offset] = sourceCode.getRange(token);

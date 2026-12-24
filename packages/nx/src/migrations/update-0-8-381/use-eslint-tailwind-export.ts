@@ -6,6 +6,7 @@ import {
   type Tree,
   applyChangesToString,
   formatFiles,
+  readJson,
   visitNotIgnoredFiles,
 } from '@nx/devkit';
 import * as ts from 'typescript';
@@ -79,20 +80,25 @@ function addPeer(tree: Tree, nextSteps: string[]): void {
   const version = appPackageVersions[PLUGIN];
   visitNotIgnoredFiles(tree, '', (path) => {
     if (posix.basename(path) !== 'package.json') return;
-    updateJsonIfChanged<Manifest>(tree, path, (manifest) => {
-      const declared = {
-        ...manifest.dependencies,
-        ...manifest.devDependencies,
-      };
-      if (!('@zukhruf/eslint' in declared) || PLUGIN in declared) return;
-      manifest.devDependencies = {
-        ...manifest.devDependencies,
-        [PLUGIN]: version,
-      };
-      nextSteps.push(
-        `${name}: ${path} devDependencies ${PLUGIN} ${version}; run npm install`,
-      );
-    });
+    updateJsonIfChanged(
+      tree,
+      path,
+      readJson<Manifest>(tree, path),
+      (manifest) => {
+        const declared = {
+          ...manifest.dependencies,
+          ...manifest.devDependencies,
+        };
+        if (!('@zukhruf/eslint' in declared) || PLUGIN in declared) return;
+        manifest.devDependencies = {
+          ...manifest.devDependencies,
+          [PLUGIN]: version,
+        };
+        nextSteps.push(
+          `${name}: ${path} devDependencies ${PLUGIN} ${version}; run npm install`,
+        );
+      },
+    );
   });
 }
 

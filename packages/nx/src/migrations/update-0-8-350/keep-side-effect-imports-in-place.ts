@@ -1,4 +1,4 @@
-import { type Tree, formatFiles } from '@nx/devkit';
+import { type Tree, formatFiles, readJson } from '@nx/devkit';
 
 import { keepSideEffectImportsInPlace } from '../../generators/init/files.ts';
 import { ranInit, updateJsonIfChanged } from '../workspace.ts';
@@ -25,7 +25,12 @@ export default async function keepSideEffectImportsInPlaceMigration(
       ],
     };
   }
-  updateJsonIfChanged(tree, '.prettierrc', keepSideEffectImportsInPlace);
+  updateJsonIfChanged(
+    tree,
+    '.prettierrc',
+    readJson<Record<string, unknown>>(tree, '.prettierrc'),
+    keepSideEffectImportsInPlace,
+  );
   await formatFiles(tree);
   return { nextSteps: [] };
 }

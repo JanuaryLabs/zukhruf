@@ -68,11 +68,11 @@ export type WhenText<Q, T> = [Q] extends [string]
 
 /**
  * The format of a layout: `queries`, or `TextQuery` when the constructor took
- * none, which its `WhenText` overload allows only for a `Layout<string>`.
- * The layout's overloads prove that `Q` is `string` when `queries` is
- * undefined, a proof that TypeScript cannot follow into the generic body of a
- * constructor, so this one generic signature over a `string` body is the
- * bridge, and only a `WhenText` constructor may call it without `queries`.
+ * none, which `WhenText` in its signature allows only for a `Layout<string>`.
+ * The signature proves that `Q` is `string` when `queries` is undefined, a
+ * proof that TypeScript cannot follow into the generic body of a constructor,
+ * so this one generic signature over a `string` body is the bridge, and only a
+ * `WhenText` constructor may call it without `queries`.
  */
 export function orText<Q>(queries: QueryFormat<Q> | undefined): QueryFormat<Q>;
 export function orText(

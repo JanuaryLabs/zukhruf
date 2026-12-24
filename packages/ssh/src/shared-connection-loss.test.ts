@@ -40,8 +40,12 @@ async function startEndingHost() {
     // FIN that the server's close sends after its DISCONNECT: for an ended
     // socket, its end and its destroy leave the socket open.
     const transport = new Duplex({
-      read: () => socket.resume(),
-      write: (chunk, _encoding, callback) => socket.write(chunk, callback),
+      read: () => {
+        socket.resume();
+      },
+      write: (chunk: Buffer, _encoding, callback) => {
+        socket.write(chunk, callback);
+      },
       final: (callback) => {
         if (ended.has(socket)) callback();
         else socket.end(callback);
@@ -54,8 +58,12 @@ async function startEndingHost() {
     socket.on('data', (chunk) => {
       if (!transport.push(chunk)) socket.pause();
     });
-    socket.once('end', () => transport.push(null));
-    socket.once('close', () => transport.destroy());
+    socket.once('end', () => {
+      transport.push(null);
+    });
+    socket.once('close', () => {
+      transport.destroy();
+    });
     clientEnds.push(
       new Promise((resolve) => {
         socket.once('end', resolve);
@@ -93,7 +101,7 @@ async function startEndingHost() {
     connections: () => sockets.length,
     opens: () => opens,
     /** The next connection that the server accepts. */
-    nextConnection: () => once(arrivals, 'connection'),
+    nextConnection: (): Promise<unknown[]> => once(arrivals, 'connection'),
     drop() {
       for (const socket of sockets) {
         ended.add(socket);
@@ -183,9 +191,9 @@ async function shareEach(
 }
 
 function failureOf(stream: Duplex): Promise<Error | undefined> {
-  return new Promise((resolve) =>
-    finished(stream, (error) => resolve(error ?? undefined)),
-  );
+  return new Promise((resolve) => {
+    finished(stream, (error) => resolve(error ?? undefined));
+  });
 }
 
 void test.each(ROLES, (role) =>
@@ -332,7 +340,8 @@ test(
     const role = ROLES[3];
     assert.ok(role);
     const [master, joined] = await shareEach(host, directory.path, role, stack);
-    assert.ok(master && joined);
+    assert.ok(master);
+    assert.ok(joined);
     master.unref();
     const reconnected = host.nextConnection();
 

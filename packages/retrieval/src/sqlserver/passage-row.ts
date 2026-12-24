@@ -20,17 +20,20 @@ export function passage<M extends Metadata>(
   cell: unknown,
   metadata: (columns: Metadata) => M,
 ): StoredPassage<M> {
-  const row: Record<string, unknown> = JSON.parse(String(cell));
+  const row: unknown = JSON.parse(String(cell));
+  if (typeof row !== 'object' || row === null)
+    throw new TypeError(`A passage cell is a JSON object, not ${String(cell)}`);
+  const columns = new Map<string, unknown>(Object.entries(row));
   return {
-    id: String(row['id']),
-    text: String(row['text']),
-    source: String(row['source']),
-    seq: Number(row['seq']),
-    start: Number(row['start']),
-    end: Number(row['end']),
+    id: String(columns.get('id')),
+    text: String(columns.get('text')),
+    source: String(columns.get('source')),
+    seq: Number(columns.get('seq')),
+    start: Number(columns.get('start')),
+    end: Number(columns.get('end')),
     metadata: metadata(
       Object.fromEntries(
-        Object.entries(row).filter(([name]) => !passageColumns.has(name)),
+        [...columns].filter(([name]) => !passageColumns.has(name)),
       ),
     ),
   };

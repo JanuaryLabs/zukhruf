@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import type { Assertion } from 'promptfoo';
+import { z } from 'zod';
 
 import { PromptfooFolder } from '@zukhruf/testing/promptfoo';
 
@@ -14,7 +15,27 @@ import {
   TextVarsCase,
   TreeWalk,
 } from '../structured/index.ts';
+import { holds } from '../testing/holds.ts';
 import { AssertionModule, ScorerAssertion } from './index.ts';
+
+// The part of an export of promptfoo that the test reads.
+const exportedEval = z.object({
+  results: z.object({
+    results: z.array(
+      z.object({
+        vars: z.object({ q: z.string() }),
+        error: z.string().nullish(),
+        success: z.boolean(),
+        namedScores: z.record(z.string(), z.number()),
+        gradingResult: z
+          .object({
+            namedScoreWeights: z.record(z.string(), z.number()).optional(),
+          })
+          .nullish(),
+      }),
+    ),
+  }),
+});
 
 test('a row that promptfoo eval --retry-errors runs again gets the named scores of its file references with their wholes as weights, from defaultTest and from its own assert', async (t) => {
   // Arrange
@@ -81,17 +102,7 @@ export default class {
     await folder.run(['export', 'eval', 'latest', '--output', file], {
       signal: t.signal,
     });
-    const exported: {
-      results: {
-        results: {
-          vars: { q: string };
-          error?: string;
-          success: boolean;
-          namedScores: Record<string, number>;
-          gradingResult: { namedScoreWeights?: Record<string, number> } | null;
-        }[];
-      };
-    } = JSON.parse(await folder.read(file));
+    const exported = exportedEval.parse(JSON.parse(await folder.read(file)));
     return new Map(exported.results.results.map((row) => [row.vars.q, row]));
   };
   await folder.eval([], { signal: t.signal });
@@ -176,38 +187,23 @@ test('a config cannot list a scorer assertion as a promptfoo assertion, a scorer
       cases: new TextVarsCase(),
     }),
   });
+  type Not<Claim extends boolean> = Claim extends true ? false : true;
   type Names = Parameters<typeof module.assert>[number];
   type Rule = ConstructorParameters<typeof ScorerAssertion>[1];
 
-  const scorerIsAssertion: [ScorerAssertion<Case, Comparison>] extends [
-    Assertion,
-  ]
-    ? true
-    : false = false;
-  const referenceIsAssertion: [
-    ReturnType<typeof module.assert>[number],
-  ] extends [Assertion]
-    ? true
-    : false = true;
-  const ownNameAllowed: ['exact_match'] extends [Names] ? true : false = true;
-  const otherNameAllowed: ['key_f1'] extends [Names] ? true : false = false;
-  const firstIsScorer: [
+  type IsAssertion<T> = [T] extends [Assertion] ? true : false;
+  type IsAllowed<Name extends string> = [Name] extends [Names] ? true : false;
+  type FirstIsScorer = [
     ConstructorParameters<typeof ScorerAssertion>[0],
   ] extends [Scorer<Comparison>]
     ? true
-    : false = true;
-  const metricIsOptional: [undefined] extends [Rule['metric']] ? true : false =
-    true;
+    : false;
+  type MetricIsOptional = [undefined] extends [Rule['metric']] ? true : false;
 
-  assert.deepEqual(
-    [
-      scorerIsAssertion,
-      referenceIsAssertion,
-      ownNameAllowed,
-      otherNameAllowed,
-      firstIsScorer,
-      metricIsOptional,
-    ],
-    [false, true, true, false, true, true],
-  );
+  holds(true satisfies Not<IsAssertion<ScorerAssertion<Case, Comparison>>>);
+  holds(true satisfies IsAssertion<ReturnType<typeof module.assert>[number]>);
+  holds(true satisfies IsAllowed<'exact_match'>);
+  holds(true satisfies Not<IsAllowed<'key_f1'>>);
+  holds(true satisfies FirstIsScorer);
+  holds(true satisfies MetricIsOptional);
 });

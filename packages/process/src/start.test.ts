@@ -620,16 +620,19 @@ test('(types) a started process has readyLine only when its start was given a re
     const atOnce = await command.start();
     const perhaps = await command.start(options);
     const readyLine: string = atLine.readyLine;
+    // @ts-expect-error the other options still type the process: stdin 'ignore' gives no stdin
+    const stdin: unknown = atLine.stdin;
+    // @ts-expect-error a start with no ready waited for no line
+    const onceLine: unknown = atOnce.readyLine;
+    // @ts-expect-error these options may hold no ready line
+    const perhapsLine: unknown = perhaps.readyLine;
     return [
       readyLine,
-      atLine.lines,
+      atLine.lines(),
       atLine.stderr,
-      // @ts-expect-error the other options still type the process: stdin 'ignore' gives no stdin
-      atLine.stdin,
-      // @ts-expect-error a start with no ready waited for no line
-      atOnce.readyLine,
-      // @ts-expect-error these options may hold no ready line
-      perhaps.readyLine,
+      stdin,
+      onceLine,
+      perhapsLine,
     ];
   };
   assert.equal(typeof typed, 'function');

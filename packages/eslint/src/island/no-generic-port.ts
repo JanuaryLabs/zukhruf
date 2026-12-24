@@ -1,4 +1,8 @@
-import { ESLintUtils, type TSESTree } from '@typescript-eslint/utils';
+import {
+  AST_NODE_TYPES,
+  ESLintUtils,
+  type TSESTree,
+} from '@typescript-eslint/utils';
 
 import { eslintRule } from '../authoring/rule-module.ts';
 
@@ -8,9 +12,9 @@ type Signature =
   | TSESTree.TSCallSignatureDeclaration;
 
 const isSignature = (node: TSESTree.Node): node is Signature =>
-  node.type === 'TSMethodSignature' ||
-  node.type === 'TSFunctionType' ||
-  node.type === 'TSCallSignatureDeclaration';
+  node.type === AST_NODE_TYPES.TSMethodSignature ||
+  node.type === AST_NODE_TYPES.TSFunctionType ||
+  node.type === AST_NODE_TYPES.TSCallSignatureDeclaration;
 
 /** Where a signature's type parameter appears: in its response, and in what a callback of it returns. */
 interface Uses {
@@ -31,7 +35,7 @@ function isPassedThrough(
 ): boolean {
   const callback = ancestors.findLast(isSignature);
   if (
-    callback?.type !== 'TSFunctionType' ||
+    callback?.type !== AST_NODE_TYPES.TSFunctionType ||
     callback === owner ||
     !callback.returnType ||
     !ancestors.includes(callback.returnType)
@@ -40,8 +44,8 @@ function isPassedThrough(
   const annotation = callback.parent;
   const parameter = annotation.parent;
   return (
-    annotation.type === 'TSTypeAnnotation' &&
-    parameter?.type === 'Identifier' &&
+    annotation.type === AST_NODE_TYPES.TSTypeAnnotation &&
+    parameter?.type === AST_NODE_TYPES.Identifier &&
     !parameter.optional &&
     owner.params.some((each) => each === parameter)
   );
@@ -80,7 +84,7 @@ const rule = ESLintUtils.RuleCreator.withoutDocs({
       ':matches(TSInterfaceDeclaration, TSTypeAliasDeclaration) TSTypeReference'(
         reference: TSESTree.TSTypeReference,
       ) {
-        if (reference.typeName.type !== 'Identifier') return;
+        if (reference.typeName.type !== AST_NODE_TYPES.Identifier) return;
         const { name } = reference.typeName;
         const ancestors = context.sourceCode.getAncestors(reference);
         // The nearest signature that declares the name owns the reference.

@@ -118,8 +118,13 @@ test('disposing a container removes the anonymous volumes its image declares', a
     await container[Symbol.asyncDispose]();
 
     // Assert
-    for (const name of volumes)
-      assert.equal(await client.volumes.find(name), undefined);
+    const left = await Promise.all(
+      volumes.map((name) => client.volumes.find(name)),
+    );
+    assert.deepEqual(
+      left,
+      volumes.map(() => undefined),
+    );
   } finally {
     await container[Symbol.asyncDispose]();
     for (const name of volumes)

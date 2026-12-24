@@ -12,10 +12,12 @@ import {
 } from './index.ts';
 
 type Equal<A, B> =
-  (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2
+  (<T>(given: T) => T extends A ? 1 : 2) extends <T>(
+    given: T,
+  ) => T extends B ? 1 : 2
     ? true
     : false;
-const holds = <T extends true>(): T | undefined => undefined;
+const holds = <T extends true>(proof?: T): T | undefined => proof;
 
 const factors = {
   reranker: [
@@ -40,10 +42,10 @@ void test('a range factor has number values, and a conditional range is readable
 
   holds<Equal<typeof values.lr, number>>();
   holds<Equal<typeof values.reranker, 'off' | 'minilm-l6'>>();
-  // @ts-expect-error depth does not exist where the reranker is off
-  void values.depth;
   if (values.reranker === 'minilm-l6')
     holds<Equal<typeof values.depth, number>>();
+  // @ts-expect-error depth does not exist where the reranker is off
+  assert.equal(values.depth, undefined);
 });
 
 void test('a ban names only factors of the space, conditional ones included', () => {
@@ -141,15 +143,15 @@ void test('a name declared under two levels takes the clauses of either declarat
 });
 
 void test('a ban whose clause its factor does not accept does not compile, and is refused when it runs', () => {
-  const declare = (when: Ban<typeof factors>['when']) => () =>
+  const declare = (when: Ban<typeof factors>['when']) =>
     new SearchSpace(factors, { bans: [{ when, source: 'a fact' }] });
 
   // @ts-expect-error a levels factor takes a list of its levels, not a bound
-  assert.throws(declare({ reranker: { gt: 1 } }), SearchSpaceError);
+  assert.throws(() => declare({ reranker: { gt: 1 } }), SearchSpaceError);
   // @ts-expect-error 'on' is not a level of the reranker
-  assert.throws(declare({ reranker: ['on'] }), SearchSpaceError);
+  assert.throws(() => declare({ reranker: ['on'] }), SearchSpaceError);
   // @ts-expect-error a continuous range holds no list of values; it takes a bound
-  assert.throws(declare({ lr: [0.01] }), SearchSpaceError);
+  assert.throws(() => declare({ lr: [0.01] }), SearchSpaceError);
   // @ts-expect-error a range holds numbers
-  assert.throws(declare({ depth: ['10'] }), SearchSpaceError);
+  assert.throws(() => declare({ depth: ['10'] }), SearchSpaceError);
 });

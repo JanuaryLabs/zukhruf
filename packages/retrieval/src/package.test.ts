@@ -143,7 +143,7 @@ test('the built package imports only node built-ins, its dependencies and its ow
   for (const file of files) {
     const source = await readFile(join(dist, file), 'utf8');
     for (const match of source.matchAll(
-      /\b(?:from|import)\s*\(?\s*['"]([^'"]+)['"]/g,
+      /\b(?:from|import)\s*(?:\(\s*)?['"]([^'"]+)['"]/g,
     ))
       specifiers.add(match[1] ?? '');
   }

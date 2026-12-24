@@ -1,3 +1,5 @@
+import { nth } from './nth.ts';
+
 // The option grammar of a program as getopt_long reads it: `short` is its optstring
 // without the leading `+`, a letter followed by `:` takes a value in the rest of its word
 // or the next word and by `::` only in the rest of its word; a `-` letter makes the word
@@ -99,7 +101,8 @@ export function readOptions(
   const startsOption = grammar.plus === true ? /^[-+]/ : /^-/;
   let j = from;
   for (; j < words.length; j += 1) {
-    const word = unquote(words[j]!.written);
+    const token = nth(words, j);
+    const word = unquote(token.written);
     if (word === '--') {
       j += 1;
       break;
@@ -108,7 +111,7 @@ export function readOptions(
     // The value in the rest of the word after `cut` characters, or else the next word.
     const value = (cut: number, next: boolean) =>
       cut < word.length
-        ? (words[start]!.value?.slice(cut) ?? null)
+        ? (token.value?.slice(cut) ?? null)
         : next
           ? (words[(j += 1)]?.value ?? null)
           : null;
@@ -124,7 +127,7 @@ export function readOptions(
       continue;
     }
     if (word.startsWith('--')) {
-      const name = word.slice(2).split('=')[0]!;
+      const name = word.slice(2).replace(/=.*/s, '');
       const option = grammar.long.find((long) => long.name === name);
       const attached = word.includes('=');
       if (option === undefined || (option.arg === 'none' && attached))
@@ -152,7 +155,7 @@ export function readOptions(
       continue;
     }
     for (let k = 1; k < word.length; k += 1) {
-      const letter = word[k]!;
+      const letter = word.charAt(k);
       const arg = arguments_(grammar.short, letter);
       if (arg === undefined)
         return { kind: 'unknown-option', option: `-${letter}` };

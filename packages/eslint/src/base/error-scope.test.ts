@@ -56,7 +56,7 @@ describe('error-scope', () => {
       )
       .map(
         ({ file, ruleId, line }) =>
-          `${file.slice(workspace.root.length + 1)}:${line} ${ruleId}`,
+          `${file.slice(workspace.root.length + 1)}:${line} ${String(ruleId)}`,
       )
       .toSorted();
     assert.deepEqual(reported, [

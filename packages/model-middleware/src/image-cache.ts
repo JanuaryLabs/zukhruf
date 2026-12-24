@@ -2,11 +2,12 @@ import type {
   ImageModelV4CallOptions,
   ImageModelV4File,
   ImageModelV4Middleware,
+  ImageModelV4Result,
 } from '@ai-sdk/provider';
 
 import { cacheKey, keyInput, toBytes } from './key.ts';
 import type { ModelCacheStore } from './store.ts';
-import { throughCache } from './through-cache.ts';
+import { isRecord, throughCache } from './through-cache.ts';
 
 // The value is v8.serialize of the result (docs/adr/0021).
 const FORMAT = 1;
@@ -31,6 +32,7 @@ export function imageCacheMiddleware({
         key: cacheKey('image', FORMAT, model, imageKeyInput(params)),
         signal: params.abortSignal,
         call: doGenerate,
+        isAnswer: isImageResult,
         kept: (result) => (result.images.length === 0 ? undefined : result),
       });
     },
@@ -55,4 +57,16 @@ export function imageKeyInput(
 
 function fileBytes(file: ImageModelV4File): ImageModelV4File {
   return file.type === 'file' ? { ...file, data: toBytes(file.data) } : file;
+}
+
+function isImageResult(value: unknown): value is ImageModelV4Result {
+  return (
+    isRecord(value) &&
+    Array.isArray(value['images']) &&
+    value['images'].every(
+      (image) => typeof image === 'string' || image instanceof Uint8Array,
+    ) &&
+    Array.isArray(value['warnings']) &&
+    isRecord(value['response'])
+  );
 }

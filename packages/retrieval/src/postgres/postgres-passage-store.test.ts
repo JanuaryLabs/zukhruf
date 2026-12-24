@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import type pg from 'pg';
 
 import { NodePostgresQueryable } from '@zukhruf/sql/pg';
+import type { PostgresRow } from '@zukhruf/sql/postgres';
 import { Postgres } from '@zukhruf/testing/postgres';
 
 import { PostgresPassageStore } from '../postgres.ts';
@@ -249,7 +250,7 @@ test("get and neighbours pass the call's signal to the session", async () => {
     queryable: {
       query: async (sql, parameters, options) => {
         signals.push(options?.signal);
-        return (await pool.query(sql, [...parameters])).rows;
+        return (await pool.query<PostgresRow>(sql, [...parameters])).rows;
       },
     },
     passages: 'docs_passages',

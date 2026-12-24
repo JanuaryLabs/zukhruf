@@ -248,15 +248,15 @@ export class TestClock implements WallClock, AttachableClock, AsyncDisposable {
    */
   until<T>(promise: Promise<T>): Promise<T> {
     return this.#run('until', 'until()', async (signal) => {
-      let settled = false;
+      const step = { settled: false };
       const observe = () => {
-        settled = true;
+        step.settled = true;
       };
       void promise.then(observe, observe);
       let fired = 0;
       for (;;) {
         await this.#settle(signal);
-        if (settled) return await promise;
+        if (step.settled) return await promise;
         const timer = this.#timers[0];
         if (timer === undefined) throw new DeadlockError(fired);
         this.#fire(timer);

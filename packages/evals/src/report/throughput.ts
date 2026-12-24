@@ -16,9 +16,10 @@ type Wall = {
 };
 
 // Answers per second, to one decimal, such as 1,234.5.
-const { format: rate } = new Intl.NumberFormat('en', {
+const rates = new Intl.NumberFormat('en', {
   maximumFractionDigits: 1,
 });
+const rate = (value: number): string => rates.format(value);
 
 // What a row of the table shows of one run.
 type Row = {

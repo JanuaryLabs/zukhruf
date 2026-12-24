@@ -9,6 +9,7 @@ import {
   coveringArray,
   grid,
 } from '../index.ts';
+import { nth } from '../nth.ts';
 import { refusedFor } from '../testing/refused-for.ts';
 
 const readme = () =>
@@ -202,7 +203,7 @@ const tuples = <F extends Factors>(
       return;
     }
     for (let index = start; index < entries.length; index++)
-      choose(index + 1, [...chosen, entries[index]!]);
+      choose(index + 1, [...chosen, nth(entries, index)]);
   };
   choose(0, []);
   return found;

@@ -37,7 +37,7 @@ void test.each(
     { name: 'NaN', value: Number.NaN, holds: false },
   ],
   (row) =>
-    test(`contains() is ${row.holds} for ${row.name} of an int range`, () => {
+    test(`contains() is ${String(row.holds)} for ${row.name} of an int range`, () => {
       const space = new SearchSpace({
         concurrency: { type: 'int', low: 1, high: 4, source: 'vLLM' },
       });
@@ -98,11 +98,11 @@ void test('a value on a step within float error is the grid value, with one id',
   const space = new SearchSpace({
     dropout: { type: 'float', low: 0, high: 1, step: 0.1, source: 'BERT' },
   });
+  // 0.30000000000000004, above 0.3.
   const sum = 0.1 + 0.2;
 
   const configuration = space.configuration({ dropout: sum });
 
-  assert.notEqual(sum, 0.3);
   assert.equal(space.contains({ dropout: sum }), true);
   assert.equal(space.contains({ dropout: 0.35 }), false);
   assert.equal(configuration.values.dropout, 0.3);
@@ -113,11 +113,11 @@ void test('a value within float error of the last step is on the range, as it is
   const space = new SearchSpace({
     dropout: { type: 'float', low: 0, high: 0.3, step: 0.1, source: 'BERT' },
   });
+  // 0.30000000000000004, above 0.3.
   const sum = 0.1 + 0.2;
 
   const configuration = space.configuration({ dropout: sum });
 
-  assert.ok(sum > 0.3);
   assert.equal(space.contains({ dropout: sum }), true);
   assert.equal(space.contains({ dropout: 0.4 }), false);
   assert.equal(configuration.values.dropout, 0.3);
@@ -195,7 +195,7 @@ void test.each(
   (row) =>
     test(`a range with ${row.name} is refused, and the error names the factor`, () => {
       assert.throws(
-        declareUntyped({ batch: { ...row.range, source: 'TEI' } }),
+        () => declareUntyped({ batch: { ...row.range, source: 'TEI' } }),
         refusedFor('batch'),
       );
     }),
@@ -209,9 +209,10 @@ void test.each(
   (row) =>
     test(`a range with an ${row.name} source is refused, and the error names the factor`, () => {
       assert.throws(
-        declareUntyped({
-          batch: { type: 'int', low: 1, high: 4, source: row.source },
-        }),
+        () =>
+          declareUntyped({
+            batch: { type: 'int', low: 1, high: 4, source: row.source },
+          }),
         refusedFor('batch', 'source'),
       );
     }),
@@ -341,32 +342,34 @@ void test.each(
   (row) =>
     test(`a level whose factors are ${row.name} is refused, and the error names the factor and the level`, () => {
       assert.throws(
-        declareUntyped({
-          mode: [
-            { value: 'on', source: 'a source', factors: row.factors },
-            { value: 'off', source: 'a source' },
-          ],
-        }),
+        () =>
+          declareUntyped({
+            mode: [
+              { value: 'on', source: 'a source', factors: row.factors },
+              { value: 'off', source: 'a source' },
+            ],
+          }),
         refusedFor('mode', 'on', 'factors'),
       );
     }),
 );
 
 void test('a space with no factor is refused', () => {
-  assert.throws(declareUntyped({}), refusedFor('factor'));
+  assert.throws(() => declareUntyped({}), refusedFor('factor'));
 });
 
 void test('a level with a key other than value, source and factors is refused, and the error names the key', () => {
   assert.throws(
-    declareUntyped({
-      a: [
-        {
-          value: 1,
-          source: 'a source',
-          factor: { b: [{ value: 2, source: 'a source' }] },
-        },
-      ],
-    }),
+    () =>
+      declareUntyped({
+        a: [
+          {
+            value: 1,
+            source: 'a source',
+            factor: { b: [{ value: 2, source: 'a source' }] },
+          },
+        ],
+      }),
     refusedFor('a', '1', '"factor"'),
   );
 });
@@ -388,31 +391,29 @@ void test.each(
     {
       name: 'options that are null',
       construct: () =>
-        Reflect.construct(SearchSpace, [
-          { a: [{ value: 1, source: 'a source' }] },
-          null,
-        ]),
+        declareUntyped({ a: [{ value: 1, source: 'a source' }] }, null),
       words: ['bans'],
     },
     {
       name: 'a level that is null',
-      construct: declareUntyped({ a: [null] }),
+      construct: () => declareUntyped({ a: [null] }),
       words: ['a'],
     },
     {
       name: 'a level with a function in an extra key',
-      construct: declareUntyped({
-        a: [{ value: 1, source: 'a source', note: () => 1 }],
-      }),
+      construct: () =>
+        declareUntyped({
+          a: [{ value: 1, source: 'a source', note: () => 1 }],
+        }),
       words: ['a', 'note'],
     },
     {
       name: 'a ban with a function in an extra key',
       construct: () =>
-        Reflect.construct(SearchSpace, [
+        declareUntyped(
           { a: [{ value: 1, source: 'a source' }] },
           { bans: [{ when: { a: [1] }, source: 'a source', note: () => 1 }] },
-        ]),
+        ),
       words: ['ban'],
     },
   ],

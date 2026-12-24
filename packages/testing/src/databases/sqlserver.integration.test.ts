@@ -122,7 +122,7 @@ test("a shared server keeps the default workers of the engine's CPUs, with 1024 
     {
       ...recordset[0],
       diskKib: Number(stdout.trim().split('\n').at(-1)?.split(/\s+/)[1]),
-      container: (await container.inspect())?.HostConfig?.Memory,
+      container: (await container.inspect()).HostConfig?.Memory,
     },
     {
       workers,
@@ -332,10 +332,14 @@ test('two processes that take databases from one stock at once get different dat
     const runs = await Promise.all(files.map((file) => runFile(file.test)));
 
     // Assert: a database keeps its id and its create date through the rename of the take.
-    for (const run of runs) assert.equal(run.exitCode, 0, run.output);
+    assert.deepEqual(
+      runs.map(({ exitCode }) => exitCode),
+      files.map(() => 0),
+      runs.map(({ output }) => output).join('\n'),
+    );
     const taken = (
       await Promise.all(
-        files.map(async (file) =>
+        files.map(async (file): Promise<unknown> =>
           JSON.parse(await readFile(file.output, 'utf8')),
         ),
       )
@@ -365,7 +369,7 @@ test('while another session is in the oldest database of the stock, database() t
       name: string;
     }>(`SELECT TOP (1) name FROM sys.databases WHERE ${STOCK} ORDER BY create_date, name`);
     const oldest = recordset[0]?.name;
-    assert.ok(oldest);
+    if (oldest === undefined) throw new Error('the stock is empty');
     await using held = await connect({
       ...observer.config,
       database: oldest,
@@ -421,9 +425,11 @@ test('with the stock of its shared server empty, database() creates its database
       .query<{
         created: Date;
       }>('SELECT create_date AS created FROM sys.databases WHERE name = @name');
+    const [row] = created;
+    assert.ok(row, 'The server must have the database');
     assert.ok(
-      created[0] !== undefined && created[0].created >= before,
-      `The database must be created after the call, at ${before.toISOString()} or later: ${String(created[0]?.created.toISOString())}`,
+      row.created >= before,
+      `The database must be created after the call, at ${before.toISOString()} or later: ${row.created.toISOString()}`,
     );
   } finally {
     await removeScope(scope);
@@ -541,9 +547,13 @@ function checkTypes(database: SqlServerDatabase) {
   // mssql takes the config as it is.
   const config: sql.config = database.config;
   // @ts-expect-error The handle gives no pool: the test owns each client it builds.
-  void database.pool;
+  const pool: keyof typeof database = 'pool';
   // @ts-expect-error The config names the database of the handle.
   database.config.database = 'other';
-  void config;
+  return [config, pool];
 }
-void checkTypes;
+
+test('the types give the config of a SQL Server handle to mssql, and no pool and no other database', () => {
+  // The claims are the @ts-expect-error lines above, which the typecheck target proves.
+  assert.equal(typeof checkTypes, 'function');
+});

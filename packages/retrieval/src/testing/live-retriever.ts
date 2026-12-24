@@ -1,5 +1,4 @@
 import type {
-  Passage,
   QueryType,
   RetrievalResult,
   RetrieveOptions,
@@ -18,7 +17,7 @@ import type {
  */
 export class LiveRetriever<
   in out Q extends QueryType = QueryType,
-> implements Retriever<Q, Passage> {
+> implements Retriever<Q> {
   readonly queries: Q[] = [];
   readonly #ids: readonly string[];
   readonly #failures: ReadonlyMap<string, RetrieverUnavailableError>;
@@ -33,8 +32,8 @@ export class LiveRetriever<
 
   async retrieve(
     query: Q,
-    options: RetrieveOptions<Passage> = {},
-  ): Promise<RetrievalResult<Passage>> {
+    options: RetrieveOptions = {},
+  ): Promise<RetrievalResult> {
     this.queries.push(query);
     return {
       passages: this.#ids

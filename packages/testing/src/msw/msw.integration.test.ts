@@ -8,6 +8,7 @@ import * as tls from 'node:tls';
 
 import { HttpResponse, http, passthrough } from 'msw';
 
+import { Latch } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { TcpEndpoint } from '@zukhruf/net';
 import { HttpServer } from '@zukhruf/net/http';
@@ -46,7 +47,7 @@ test('a request that no handler answers rejects with the msw error', async () =>
 
 test('a passthrough handler for the origin of a local server sends its requests there, and a request to another host still rejects', async () => {
   await using local = await new HttpServer((request, response) => {
-    response.end(`local ${request.method} ${request.url}`);
+    response.end(`local ${String(request.method)} ${String(request.url)}`);
   }).serve(new TcpEndpoint());
   await using _interception = new Msw().intercept(
     http.all(`${local.origin}/*`, () => passthrough()),
@@ -131,7 +132,7 @@ test('an HTTP request over a Unix socket or a Windows named pipe reaches its ser
       ? `\\\\.\\pipe\\${basename(directory.path)}`
       : join(directory.path, 'engine.sock');
   await using engine = nodeHttp.createServer((request, response) => {
-    response.end(`engine ${request.method} ${request.url}`);
+    response.end(`engine ${String(request.method)} ${String(request.url)}`);
   });
   engine.listen(path);
   await once(engine, 'listening');
@@ -237,11 +238,11 @@ test('while two interceptions are open, a request that only the first one handle
 /** Resolves for every caller once `count` callers have arrived, so two tests act only while both interceptions are open. */
 function barrier(count: number) {
   let arrived = 0;
-  const all = Promise.withResolvers<void>();
+  const all = new Latch();
   return () => {
     arrived += 1;
-    if (arrived === count) all.resolve();
-    return all.promise;
+    if (arrived === count) all.open();
+    return all.wait();
   };
 }
 
@@ -322,11 +323,13 @@ test(
             ),
           );
           const events: { type: string; test: string | null }[] = [];
-          interception.server.events.on('*', (event) => {
+          interception.server.events.on('*', (event: Event) => {
             events.push({
               type: event.type,
               test:
-                'request' in event ? event.request.headers.get('x-test') : null,
+                'request' in event && event.request instanceof Request
+                  ? event.request.headers.get('x-test')
+                  : null,
             });
           });
           await bothOpen();
@@ -396,7 +399,7 @@ test(
       response.end('network');
     }).serve(new TcpEndpoint());
     const bothOpen = barrier(2);
-    const closedAndAsked = Promise.withResolvers<void>();
+    const closedAndAsked = new Latch();
 
     await Promise.all([
       t.test('closes', async () => {
@@ -411,7 +414,7 @@ test(
 
           assert.equal(await response.text(), 'network');
         } finally {
-          closedAndAsked.resolve();
+          closedAndAsked.open();
         }
       }),
       t.test('stays', async () => {
@@ -419,7 +422,7 @@ test(
           http.get(`${local.origin}/who`, () => HttpResponse.text('stays')),
         );
         await bothOpen();
-        await closedAndAsked.promise;
+        await closedAndAsked.wait();
 
         const response = await fetch(`${local.origin}/who`);
 
@@ -438,7 +441,7 @@ test(
   { concurrency: true },
   async (t) => {
     const bothReady = barrier(2);
-    const asked = Promise.withResolvers<void>();
+    const asked = new Latch();
 
     await Promise.all([
       t.test('intercepts', async () => {
@@ -446,7 +449,7 @@ test(
           http.get('*/robots.txt', () => HttpResponse.text('intercepted')),
         );
         await bothReady();
-        await asked.promise;
+        await asked.wait();
 
         assert.deepEqual(interception.requests, []);
       }),
@@ -461,7 +464,7 @@ test(
 
           assert.equal(await response.text(), 'local');
         } finally {
-          asked.resolve();
+          asked.open();
         }
       }),
     ]);
@@ -473,9 +476,9 @@ test(
   { concurrency: true },
   async (t) => {
     const served = Promise.withResolvers<string>();
-    const opened = Promise.withResolvers<void>();
-    const asked = Promise.withResolvers<void>();
-    const released = Promise.withResolvers<void>();
+    const opened = new Latch();
+    const asked = new Latch();
+    const released = new Latch();
 
     await Promise.all([
       t.test('intercepts', async () => {
@@ -484,8 +487,8 @@ test(
           await using interception = new Msw().intercept(
             http.get('*/v2/', () => HttpResponse.json({ intercepted: true })),
           );
-          opened.resolve();
-          await asked.promise;
+          opened.open();
+          await asked.wait();
 
           const response = await fetch(url);
 
@@ -495,8 +498,8 @@ test(
             [url],
           );
         } finally {
-          opened.resolve();
-          released.resolve();
+          opened.open();
+          released.open();
         }
       }),
       t.test('serves', async () => {
@@ -512,17 +515,17 @@ test(
           );
           const url = `http://${registry.host}:${registry.port}/v2/`;
           served.resolve(url);
-          await opened.promise;
+          await opened.wait();
 
           const response = await fetch(url);
 
           const body: unknown = await response.json();
-          asked.resolve();
-          await released.promise;
+          asked.open();
+          await released.wait();
           assert.deepEqual(body, {});
         } finally {
           served.reject(new Error('the registry did not start'));
-          asked.resolve();
+          asked.open();
         }
       }),
     ]);
@@ -673,11 +676,14 @@ test('behind a passthrough, the close of an HttpServer of @zukhruf/net/http sett
 });
 
 test('disposal settles after a TCP connection that passed through the interceptor and that the client closed', async () => {
-  await using echo = createServer((socket) => socket.pipe(socket));
+  await using echo = createServer((socket) => {
+    socket.pipe(socket);
+  });
   echo.listen(0, '127.0.0.1');
   await once(echo, 'listening');
   const address = echo.address();
-  assert.ok(address !== null && typeof address === 'object');
+  if (address === null || typeof address === 'string')
+    throw new Error('the server has no port');
   const { port } = address;
 
   {
@@ -685,8 +691,8 @@ test('disposal settles after a TCP connection that passed through the intercepto
     const client = connect(port, '127.0.0.1');
     await once(client, 'connect');
     client.write('ping');
-    const [echoed] = await once(client, 'data');
-    assert.equal(String(echoed), 'ping');
+    const echoed: unknown[] = await once(client, 'data');
+    assert.equal(String(echoed[0]), 'ping');
     client.end();
     await once(client, 'close');
   }
@@ -715,13 +721,14 @@ AiEAj3H5ASLjhiv/U35TDltyi0LA79aqMqh1S119aVVnVNU=
 `;
 
 test('disposal settles after a TLS connection that passed through the interceptor and that the client closed', async () => {
-  await using echo = tls.createServer({ key, cert }, (socket) =>
-    socket.pipe(socket),
-  );
+  await using echo = tls.createServer({ key, cert }, (socket) => {
+    socket.pipe(socket);
+  });
   echo.listen(0, '127.0.0.1');
   await once(echo, 'listening');
   const address = echo.address();
-  assert.ok(address !== null && typeof address === 'object');
+  if (address === null || typeof address === 'string')
+    throw new Error('the server has no port');
   const { port } = address;
 
   {
@@ -729,8 +736,8 @@ test('disposal settles after a TLS connection that passed through the intercepto
     const client = tls.connect({ port, host: '127.0.0.1', ca: cert });
     await once(client, 'secureConnect');
     client.write('ping');
-    const [echoed] = await once(client, 'data');
-    assert.equal(String(echoed), 'ping');
+    const echoed: unknown[] = await once(client, 'data');
+    assert.equal(String(echoed[0]), 'ping');
     client.end();
     await once(client, 'close');
   }

@@ -15,6 +15,8 @@ import {
   defineNetwork,
 } from 'msw/experimental';
 
+import { Latch } from '@zukhruf/async';
+
 import { engineEndpoints, publishedPorts } from '../docker/published-ports.ts';
 import { ChannelSource } from './channel.ts';
 
@@ -25,6 +27,9 @@ export type MswServer = Pick<
   MswNetwork,
   'events' | 'use' | 'resetHandlers' | 'restoreHandlers' | 'listHandlers'
 >;
+
+/** The events of msw's network come with the type `any`; this is what an emitter takes. */
+type MswEvent = Parameters<MswServer['events']['emit']>[0];
 
 export interface MswInterception extends AsyncDisposable {
   /** For `server.use()` in a part of the test, and for `server.events`. */
@@ -154,13 +159,13 @@ class OpenHandlers extends HandlersController {
 
 /** Settles once the socket has emitted `connect` or `close`. */
 function connectedOrClosed(socket: Socket): Promise<void> {
-  const { promise, resolve } = Promise.withResolvers<void>();
+  const settled = new Latch();
   const settle = () => {
     socket.off('connect', settle).off('close', settle);
-    resolve();
+    settled.open();
   };
   socket.once('connect', settle).once('close', settle);
-  return promise;
+  return settled.wait();
 }
 
 /** The open interceptions of the process, and the one msw network that answers with their handlers. */
@@ -192,8 +197,13 @@ class Interceptions {
       onUnhandledFrame: 'error',
       context: { quiet: true },
     });
-    this.#network.events.on('*', (event) => {
-      if ('request' in event && passesBy(event.request)) return;
+    this.#network.events.on('*', (event: MswEvent) => {
+      if (
+        'request' in event &&
+        event.request instanceof Request &&
+        passesBy(event.request)
+      )
+        return;
       for (const { server } of scopeOf(this.#open)) {
         server.events.emit(event);
       }
@@ -308,8 +318,9 @@ export class Msw {
     });
     server.enable();
     const requests: Request[] = [];
-    server.events.on('request:start', ({ request }) => {
-      requests.push(request.clone());
+    server.events.on('request:start', (event: MswEvent) => {
+      if ('request' in event && event.request instanceof Request)
+        requests.push(event.request.clone());
     });
     const interception: Open = {
       handlers,

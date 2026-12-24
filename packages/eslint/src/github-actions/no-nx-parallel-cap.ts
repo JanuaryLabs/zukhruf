@@ -15,7 +15,12 @@ const ASSIGNMENT = /\bNX_PARALLEL=(["']?)([^\s"';&|]*)\1/g;
 function scalarText(node: unknown): string | undefined {
   if (!isType(node, 'YAMLScalar')) return undefined;
   const value = node['value'];
-  return value === null ? undefined : String(value);
+  return typeof value === 'string' ||
+    typeof value === 'number' ||
+    typeof value === 'bigint' ||
+    typeof value === 'boolean'
+    ? String(value)
+    : undefined;
 }
 
 /** The commands of a `run:` script, each line with its `\` continuations joined. */

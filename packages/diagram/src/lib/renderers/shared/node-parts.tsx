@@ -138,7 +138,7 @@ export function SpecialNode({
           strokeWidth={1.5}
           strokeLinejoin="round"
         />
-        {applianceTexture && (
+        {applianceTexture !== null && (
           <path
             data-diagram-node-texture={`${node.id}:${node.texture ?? 'none'}`}
             d={bodyPath}
@@ -218,7 +218,7 @@ export function SpecialNode({
           stroke={connectorStroke}
           strokeWidth={1.25}
         />
-        {connectorTexture && (
+        {connectorTexture !== null && (
           <rect
             data-diagram-node-texture={`${node.id}:${node.texture ?? 'dots'}`}
             x={box.x}

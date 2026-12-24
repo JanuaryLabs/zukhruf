@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 
 import { test } from '@zukhruf/parameterized-test';
 
+import { nth } from '../nth.ts';
 import { type Level, SearchSpace } from '../space.ts';
 import { refusedFor } from '../testing/refused-for.ts';
-import { mainEffects } from './index.ts';
+import { type Estimate, type MainEffects, mainEffects } from './index.ts';
 
 const twoLevels = (name: string): [Level, ...Level[]] => [
   { value: `${name}0`, source: 'test' },
@@ -12,7 +13,7 @@ const twoLevels = (name: string): [Level, ...Level[]] => [
 ];
 
 // The L4 orthogonal array of three two-level factors.
-const L4 = [
+const L4: readonly (readonly [number, number, number])[] = [
   [0, 0, 0],
   [0, 1, 1],
   [1, 0, 1],
@@ -35,15 +36,16 @@ void test('in a balanced 2^3 orthogonal array with replicates each effect is its
         b: `b${b}`,
         c: `c${c}`,
       }),
-      value: 10 + 2 * a! - 3 * b! + 0.5 * c! + noise * (row + 1),
+      value: 10 + 2 * a - 3 * b + 0.5 * c + noise * (row + 1),
     })),
   );
 
   const [result] = mainEffects(space, responses);
 
   const grand = mean(responses.map(({ value }) => value));
-  assert.ok(Math.abs(result!.mean.estimate - grand) <= 1e-12);
-  for (const { name, levels } of result!.factors)
+  assert.ok(result);
+  assert.ok(Math.abs(result.mean.estimate - grand) <= 1e-12);
+  for (const { name, levels } of result.factors)
     for (const { value, effect } of levels) {
       const levelMean = mean(
         responses
@@ -55,11 +57,11 @@ void test('in a balanced 2^3 orthogonal array with replicates each effect is its
       );
       assert.ok(
         Math.abs(effect.estimate - (levelMean - grand)) <= 1e-12,
-        `${name}=${value}: ${effect.estimate} != ${levelMean - grand}`,
+        `${name}=${String(value)}: ${effect.estimate} != ${levelMean - grand}`,
       );
     }
-  assert.deepEqual(result!.branch, {});
-  assert.equal(result!.residualDf, 4);
+  assert.deepEqual(result.branch, {});
+  assert.equal(result.residualDf, 4);
 });
 
 void test('a flat space gives one result whose factors and levels follow the declaration', () => {
@@ -75,7 +77,7 @@ void test('a flat space gives one result whose factors and levels follow the dec
         b: `b${b}`,
         c: `c${c}`,
       }),
-      value: replicate + a! + b!,
+      value: replicate + a + b,
     })),
   );
 
@@ -110,8 +112,8 @@ void test('a range factor is coded by the values the responses hold, in ascendin
   const [result] = mainEffects(space, responses);
 
   assert.deepEqual(
-    result!.factors[0]!.levels.map(({ value }) => value),
-    [10, 30, 50],
+    result?.factors.map(({ levels }) => levels.map(({ value }) => value)),
+    [[10, 30, 50]],
   );
 });
 
@@ -140,18 +142,20 @@ void test('a conditional space gives one result per branch that holds responses,
     value: at + rrfK,
   }));
   const minilmRuns = [1, 2].flatMap((replicate) =>
-    [
-      [0, 0],
-      [0, 1],
-      [1, 0],
-      [1, 1],
-    ].map(([depth, rrfK]) => ({
+    (
+      [
+        [0, 0],
+        [0, 1],
+        [1, 0],
+        [1, 1],
+      ] as const
+    ).map(([depth, rrfK]) => ({
       configuration: space.configuration({
         reranker: 'minilm',
         depth: `depth${depth}`,
         rrfK: `rrfK${rrfK}`,
       }),
-      value: replicate * depth! + rrfK!,
+      value: replicate * depth + rrfK,
     })),
   );
 
@@ -257,17 +261,17 @@ void test('a factor declared with one level has no effect and is left out of the
         c: `c${c}`,
         engine: 'pg',
       }),
-      value: 10 + 2 * a! + noise * (row + 1),
+      value: 10 + 2 * a + noise * (row + 1),
     })),
   );
 
   const [result] = mainEffects(space, responses);
 
   assert.deepEqual(
-    result!.factors.map(({ name }) => name),
+    result?.factors.map(({ name }) => name),
     ['a', 'b', 'c'],
   );
-  assert.equal(result!.residualDf, 4);
+  assert.equal(result.residualDf, 4);
 });
 
 void test('a response whose configuration is not in the space is refused as space.configuration refuses it', () => {
@@ -297,12 +301,12 @@ void test('the level option sets the width of each interval around the same esti
   const [wide] = mainEffects(space, responses);
   const [narrow] = mainEffects(space, responses, { level: 0.8 });
 
-  const width = ({ interval }: { interval: { low: number; high: number } }) =>
-    interval.high - interval.low;
-  assert.equal(narrow!.mean.estimate, wide!.mean.estimate);
-  assert.ok(width(narrow!.mean) < width(wide!.mean));
-  assert.ok(
-    width(narrow!.factors[0]!.levels[0]!.effect) <
-      width(wide!.factors[0]!.levels[0]!.effect),
-  );
+  const width = ({ interval }: Estimate) => interval.high - interval.low;
+  const firstEffect = ({ factors }: MainEffects) =>
+    nth(nth(factors, 0).levels, 0).effect;
+  assert.ok(wide);
+  assert.ok(narrow);
+  assert.equal(narrow.mean.estimate, wide.mean.estimate);
+  assert.ok(width(narrow.mean) < width(wide.mean));
+  assert.ok(width(firstEffect(narrow)) < width(firstEffect(wide)));
 });

@@ -5,7 +5,7 @@ import type pg from 'pg';
 
 import { test } from '@zukhruf/parameterized-test';
 import { NodePostgresQueryable } from '@zukhruf/sql/pg';
-import type { PostgresQueryable } from '@zukhruf/sql/postgres';
+import type { PostgresQueryable, PostgresRow } from '@zukhruf/sql/postgres';
 import { waitFor } from '@zukhruf/testing/async';
 import { Postgres } from '@zukhruf/testing/postgres';
 
@@ -102,7 +102,7 @@ test("under matching { strategy: 'all' } the passages come best first with ts_ra
       engine.find((row) => row.id === id)?.rank,
     ]),
   );
-  assert.ok(results.every(({ score }) => (score ?? 0) > 0));
+  assert.ok(results.every(({ score }) => score > 0));
   assert.ok((results[0]?.score ?? 0) > (results[1]?.score ?? 0));
   assert.deepEqual(results[1]?.passage, {
     id: 'K',
@@ -831,8 +831,9 @@ test("the keyword search passes the call's signal to the session, which cancels 
       const client = await pool.connect();
       let cancelled: Promise<unknown> | undefined;
       try {
-        const [backend] = (await client.query('SELECT pg_backend_pid() AS pid'))
-          .rows;
+        const [backend] = (
+          await client.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')
+        ).rows;
         const cancel = () => {
           cancelled = pool.query('SELECT pg_cancel_backend($1)', [
             backend?.pid,
@@ -842,7 +843,9 @@ test("the keyword search passes the call's signal to the session, which cancels 
         using _listening =
           signal === undefined ? undefined : addAbortListener(signal, cancel);
         try {
-          const { rows } = await client.query(sql, [...parameters]);
+          const { rows } = await client.query<PostgresRow>(sql, [
+            ...parameters,
+          ]);
           signal?.throwIfAborted();
           return rows;
         } catch (error) {
@@ -1185,11 +1188,13 @@ test('under DropMostFrequent, on a column whose statistics track 1,000 lexemes, 
   };
   const explaining: Pick<PostgresQueryable, 'query'> = {
     query: async (sql, parameters) => {
-      const { rows } = await pool.query(`EXPLAIN (FORMAT JSON) ${sql}`, [
-        ...parameters,
-      ]);
-      plans.push(reads(rows[0]['QUERY PLAN'][0]['Plan']));
-      return (await pool.query(sql, [...parameters])).rows;
+      const { rows } = await pool.query<{
+        'QUERY PLAN': { Plan: Record<string, unknown> }[];
+      }>(`EXPLAIN (FORMAT JSON) ${sql}`, [...parameters]);
+      const plan = rows[0]?.['QUERY PLAN'][0]?.Plan;
+      assert.ok(plan);
+      plans.push(reads(plan));
+      return (await pool.query<PostgresRow>(sql, [...parameters])).rows;
     },
   };
   const retriever = new PgvectorKeywordRetriever({
@@ -1213,8 +1218,9 @@ test('under DropMostFrequent, on a column whose statistics track 1,000 lexemes, 
 
   // Assert
   assert.equal(tracked?.lexemes.length, 1000);
-  assert.ok(tracked?.lexemes.includes('v3') && tracked.lexemes.includes('v5'));
-  assert.ok(!tracked?.lexemes.includes('apixaban'));
+  assert.ok(tracked.lexemes.includes('v3'));
+  assert.ok(tracked.lexemes.includes('v5'));
+  assert.ok(!tracked.lexemes.includes('apixaban'));
   assert.deepEqual(ids(untracked), ['rare1', 'rare2']);
   assert.equal(common.length, 10);
   assert.ok(common.every(({ score }) => Number.isFinite(score)));
@@ -1261,7 +1267,7 @@ test('under DropMostFrequent, passages that are a view read the statistics of th
           queryable: {
             query: async (sql, parameters) => {
               statements.push(sql);
-              return (await pool.query(sql, [...parameters])).rows;
+              return (await pool.query<PostgresRow>(sql, [...parameters])).rows;
             },
           },
           passages: 'docs_passages',
@@ -1714,8 +1720,7 @@ void test.each(
       assert.deepEqual(heads[0]?.passage.metadata, { tags: ['z', 'a'] });
       assert.ok(
         Math.abs(
-          (heads[0]?.score ?? 0) -
-            ((ranks.get('h1') ?? 0) + (ranks.get('z2') ?? 0)),
+          heads[0].score - ((ranks.get('h1') ?? 0) + (ranks.get('z2') ?? 0)),
         ) < 1e-6,
       );
     }),

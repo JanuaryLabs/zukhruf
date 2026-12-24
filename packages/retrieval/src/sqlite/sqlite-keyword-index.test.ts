@@ -118,7 +118,7 @@ void test.each(
       for (const [id, score] of Object.entries(expected))
         assert.ok(
           Math.abs((actual[id] ?? Number.NaN) - score) <= 1e-12,
-          `${id}: ${actual[id]} against ${score}`,
+          `${id}: ${String(actual[id])} against ${score}`,
         );
     }),
 );
@@ -131,7 +131,7 @@ test('a term in half of the passages or more adds a positive score, where FTS5 b
   const actual = scores(database, '"memory"', { k1: 1.2, b: 0.75, scored: 1 });
 
   // Assert: memory is in 3 of 4 passages; bm25() gives p2 1.7e-6.
-  assert.ok((actual['p2'] ?? 0) > 0.1, `p2: ${actual['p2']}`);
+  assert.ok((actual['p2'] ?? 0) > 0.1, `p2: ${String(actual['p2'])}`);
 });
 
 test('at k1 0, a passage scores the idf of each phrase it holds, whatever its count and length', () => {
@@ -171,7 +171,7 @@ test('only the first scored phrases of the match add to the score; the phrases a
   assert.equal(actual['p1'], 0);
   assert.ok(
     Math.abs((actual['p2'] ?? Number.NaN) - 0.2611090365583692) <= 1e-12,
-    `p2: ${actual['p2']}`,
+    `p2: ${String(actual['p2'])}`,
   );
 });
 
@@ -201,7 +201,7 @@ test('a keyword index made after the host closes its connection and opens it aga
   }))
     assert.ok(
       Math.abs((actual[id] ?? Number.NaN) - score) <= 1e-12,
-      `${id}: ${actual[id]} against ${score}`,
+      `${id}: ${String(actual[id])} against ${score}`,
     );
 });
 

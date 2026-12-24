@@ -275,7 +275,8 @@ void test.each(
       const [first, second, ...rest] = logs.map(([label, parts]) =>
         logOf(label, runs[parts]),
       );
-      assert.ok(first !== undefined && second !== undefined);
+      assert.ok(first);
+      assert.ok(second);
 
       const section = sectionOf([first, second, ...rest], { higherIsBetter });
 
@@ -473,12 +474,10 @@ void test.each(
         id,
         experiment: logOf(id, runs.low).experiment(),
       }));
-      assert.ok(
-        firstLog !== undefined &&
-          secondLog !== undefined &&
-          first !== undefined &&
-          second !== undefined,
-      );
+      assert.ok(firstLog);
+      assert.ok(secondLog);
+      assert.ok(first);
+      assert.ok(second);
       const verdicts = new AllPairsVerdicts({
         score: { name: 'ndcg', higherIsBetter: true },
         comparison: new PairedComparison({

@@ -1,20 +1,17 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
 import { describe, test } from '@zukhruf/parameterized-test';
 import { Command } from '@zukhruf/process';
 
+import manifest from '../../package.json' with { type: 'json' };
 import { fixtureWorkspace } from '../testing/fixture-workspace.ts';
 import { NX_JSON, buildProjectGraph } from '../testing/project-graph.ts';
 import { fixtureConfig } from '../testing/run-eslint.ts';
 
 const packageUrl = new URL('../../', import.meta.url);
-const manifest: { bin: Record<string, string> } = JSON.parse(
-  await readFile(new URL('package.json', packageUrl), 'utf8'),
-);
 const bin = fileURLToPath(
-  new URL(manifest.bin['zukhruf-eslint-overrides'] ?? '', packageUrl),
+  new URL(manifest.bin['zukhruf-eslint-overrides'], packageUrl),
 );
 
 /**
@@ -330,7 +327,7 @@ describe('zukhruf-eslint-overrides', () => {
     ({ preset, scope, glob, files }) =>
       test(`a host that scopes ${preset}, a preset of every file, with ${scope} is a finding`, async () => {
         // Arrange
-        const [namespace] = preset.split('/');
+        const namespace = preset.slice(0, preset.indexOf('/'));
         await using fixture = await workspace(
           `{ ${scope}, plugins: { ${namespace} }, extends: ['${preset}'] }`,
           files,

@@ -10,6 +10,7 @@ import {
 } from '../authoring/ast.ts';
 import { outsideDependencies, outsideModule } from '../authoring/owner.ts';
 import { scopedRule } from '../authoring/scoped-rule.ts';
+import { entriesAt } from '../unknown-values.ts';
 
 type Module = 'fs' | 'fs/promises' | 'os' | 'path' | 'crypto';
 
@@ -201,9 +202,7 @@ const rule: Rule.RuleModule = {
       if (!calls(callee, joinFunctions, JOIN, (o) => isModule(o, 'path'))) {
         return undefined;
       }
-      const parts = value['arguments'];
-      if (!Array.isArray(parts)) return undefined;
-      const [parent, ...names] = parts;
+      const [parent, ...names] = entriesAt(value, 'arguments');
       const parentPath = temporaryPath(parent, seen);
       if (parentPath === undefined) return undefined;
       return parentPath === 'unique' ||
@@ -256,9 +255,7 @@ const rule: Rule.RuleModule = {
           return;
         }
         // The join that adds the unique name is reported, not each join under it.
-        const [parent] = Array.isArray(node['arguments'])
-          ? node['arguments']
-          : [];
+        const [parent] = entriesAt(node, 'arguments');
         if (
           temporaryPath(node, new Set()) === 'unique' &&
           temporaryPath(parent, new Set()) !== 'unique'

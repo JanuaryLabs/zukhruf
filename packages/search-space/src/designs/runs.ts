@@ -1,3 +1,4 @@
+import { nth } from '../nth.ts';
 import type { Configuration, Factors } from '../space.ts';
 import type { Random } from './sample.ts';
 
@@ -52,13 +53,14 @@ export function runs<F extends Factors>(
   const list: Run<F>[] = [];
   for (const block of blocks)
     for (let replicate = 0; replicate < replicates; replicate++) {
-      const standardOrders = randomize
-        ? randomize.permutation(configurations.length)
-        : configurations.map((_, index) => index);
+      const standardOrders =
+        randomize === false
+          ? configurations.map((_, index) => index)
+          : randomize.permutation(configurations.length);
       for (const standardOrder of standardOrders)
         for (let repeat = 0; repeat < repeats; repeat++)
           list.push({
-            configuration: configurations[standardOrder]!,
+            configuration: nth(configurations, standardOrder),
             order: list.length,
             standardOrder,
             replicate,

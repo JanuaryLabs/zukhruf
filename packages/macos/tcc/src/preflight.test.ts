@@ -73,9 +73,10 @@ console.log(JSON.stringify(result));`;
     if (sandbox.exitCode !== 0) throw new ExitError('sandbox-exec', sandbox);
 
     // Assert
-    const result = JSON.parse(sandbox.stdout);
-    assert.deepEqual(result.denied, [file]);
-    assert.deepEqual(result.readable, []);
+    assert.partialDeepStrictEqual(JSON.parse(sandbox.stdout), {
+      denied: [file],
+      readable: [],
+    });
   });
 
   test('a path that is not there, or that is under a file, is missing', async () => {

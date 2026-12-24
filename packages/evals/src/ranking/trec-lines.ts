@@ -8,8 +8,7 @@ const BYTE_ORDER_MARK = String.fromCodePoint(0xfeff);
 // number with an optional sign, fraction and exponent. strtod also reads hex,
 // and float() also reads underscores, and each of them reads the other's form
 // otherwise or not at all.
-export const DECIMAL =
-  /^[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/;
+export const DECIMAL = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
 
 /** A line of a TREC file that holds fields: its number from 1, its text and its fields. */
 export type TrecLine = {

@@ -190,8 +190,8 @@ void test.each(
 
       assert.deepEqual(
         offers?.pairs.map((pair) => [
-          `${pair.actual.path}`,
-          `${pair.expected.path}`,
+          String(pair.actual.path),
+          String(pair.expected.path),
         ]),
         [['$.offers[0]', pairedWith]],
       );
@@ -304,8 +304,8 @@ void test.each(
       );
       assert.deepEqual(
         {
-          extra: xs?.unpairedActual.map(({ path }) => `${path}`),
-          missed: xs?.unpairedExpected.map(({ path }) => `${path}`),
+          extra: xs?.unpairedActual.map(({ path }) => String(path)),
+          missed: xs?.unpairedExpected.map(({ path }) => String(path)),
         },
         { extra, missed },
       );

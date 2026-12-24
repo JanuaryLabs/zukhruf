@@ -1,44 +1,44 @@
+type Entry<T> = { item: T; priority: number };
+
 /** A binary min-heap of items by priority. */
 export class MinHeap<T> {
-  readonly #data: { item: T; priority: number }[] = [];
+  readonly #data: Entry<T>[] = [];
 
   get size(): number {
     return this.#data.length;
   }
 
   push(item: T, priority: number): void {
-    this.#data.push({ item, priority });
-    this.#bubbleUp(this.#data.length - 1);
+    const entry = { item, priority };
+    this.#data.push(entry);
+    this.#bubbleUp(entry, this.#data.length - 1);
   }
 
   pop(): T | undefined {
     const top = this.#data[0];
     if (!top) return undefined;
-    const last = this.#data.pop()!;
-    if (this.#data.length > 0) {
-      this.#data[0] = last;
-      this.#bubbleDown(0);
-    }
+    const last = this.#data.pop();
+    if (last && this.#data.length > 0) this.#bubbleDown(last);
     return top.item;
   }
 
-  #bubbleUp(index: number): void {
+  /** Puts `entry` in its place on the way from `index` to the root. */
+  #bubbleUp(entry: Entry<T>, index: number): void {
     let i = index;
     while (i > 0) {
       const parent = (i - 1) >> 1;
-      const entry = this.#data[i]!;
-      const parentEntry = this.#data[parent]!;
-      if (entry.priority >= parentEntry.priority) break;
+      const parentEntry = this.#data[parent];
+      if (!parentEntry || entry.priority >= parentEntry.priority) break;
       this.#data[i] = parentEntry;
-      this.#data[parent] = entry;
       i = parent;
     }
+    this.#data[i] = entry;
   }
 
-  #bubbleDown(index: number): void {
-    let i = index;
+  /** Puts `entry` in its place on the way down from the root. */
+  #bubbleDown(entry: Entry<T>): void {
+    let i = 0;
     for (;;) {
-      const entry = this.#data[i]!;
       let smallest = i;
       let smallestEntry = entry;
       for (const child of [2 * i + 1, 2 * i + 2]) {
@@ -50,8 +50,8 @@ export class MinHeap<T> {
       }
       if (smallest === i) break;
       this.#data[i] = smallestEntry;
-      this.#data[smallest] = entry;
       i = smallest;
     }
+    this.#data[i] = entry;
   }
 }

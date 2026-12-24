@@ -1,3 +1,4 @@
+import { nth } from '../nth.ts';
 import {
   type Configuration,
   type Factors,
@@ -35,8 +36,10 @@ function boxBehnken(k: number): Coded[][] {
   const points: Coded[][] = [];
   for (let first = 0; first < k - 1; first++)
     for (let second = first + 1; second < k; second++)
-      for (const [a, b] of corners(2))
-        points.push(centre(k).with(first, a!).with(second, b!));
+      for (const corner of corners(2))
+        points.push(
+          centre(k).with(first, nth(corner, 0)).with(second, nth(corner, 1)),
+        );
   return [...points, centre(k)];
 }
 
@@ -96,14 +99,14 @@ export function responseSurface<const F extends Factors>(
       throw new SearchSpaceError(
         `The combination ${named()} has ${ranges.length} range factors (${ranges.map((slot) => `"${slot.name}"`).join(' and ')}); a Box-Behnken design needs at least 3.`,
       );
-    const position = new Map(ranges.map((slot, index) => [slot.name, index]));
     for (const point of DESIGNS[options.design](ranges.length)) {
       const values: Record<string, Scalar> = {};
+      let range = 0;
       for (const slot of combination)
         values[slot.name] =
           slot.kind === 'fixed'
             ? slot.value
-            : natural(slot.range, point[position.get(slot.name)!]!);
+            : natural(slot.range, nth(point, range++));
       if (!space.contains(values)) continue;
       const configuration = space.configuration(values);
       if (!chosen.has(configuration.id))

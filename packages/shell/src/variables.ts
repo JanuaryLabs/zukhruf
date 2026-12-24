@@ -97,9 +97,7 @@ export function joinVariable(a: Variable, b: Variable): Variable {
               ? ('all' as const)
               : ('some' as const),
           text:
-            a.set !== undefined &&
-            b.set !== undefined &&
-            a.set.text === b.set.text
+            a.set !== undefined && a.set.text === b.set?.text
               ? a.set.text
               : null,
           elements:

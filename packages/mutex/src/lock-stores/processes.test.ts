@@ -430,7 +430,9 @@ function processes<H extends Host>(
 
             // Act: the holder freezes, and this process waits for the key.
             using frozen = new DisposableStack();
-            frozen.defer(() => holder.process.signal('SIGCONT'));
+            frozen.defer(() => {
+              holder.process.signal('SIGCONT');
+            });
             holder.process.signal('SIGSTOP');
             const acquire = mutex.acquire(
               'product:42',
@@ -499,7 +501,9 @@ function processes<H extends Host>(
 
             // Act: the holder freezes, and resumes only after this process got the key.
             using frozen = new DisposableStack();
-            frozen.defer(() => holder.process.signal('SIGCONT'));
+            frozen.defer(() => {
+              holder.process.signal('SIGCONT');
+            });
             holder.process.signal('SIGSTOP');
             const token = await mutex.acquire(
               'product:42',

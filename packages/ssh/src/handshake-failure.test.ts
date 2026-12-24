@@ -23,7 +23,7 @@ async function serve(
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const address = server.address();
-  assert.ok(address !== null && typeof address === 'object');
+  assert.ok(address instanceof Object);
   return {
     port: address.port,
     async [Symbol.asyncDispose]() {

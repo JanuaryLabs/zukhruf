@@ -4,6 +4,7 @@ import {
   type Grouping,
   type Head,
   type ItemOf,
+  collapseCell,
   headsWithInnerHits,
 } from '../grouping.ts';
 import type { Metadata, StoredPassage } from '../passage.ts';
@@ -196,7 +197,7 @@ export class SqlServerKeywordRetriever<
               query: Number(cells['query']),
               passage: passage(cells['passage'], metadata),
               score: Number(cells['score']),
-              collapse: JSON.parse(String(cells['collapse'])),
+              collapse: cells['collapse'],
               innerHits: cells['innerHits'],
               extra: {},
             })),
@@ -222,7 +223,7 @@ export class SqlServerKeywordRetriever<
       passages: rows.map((cells) => ({
         passage: passage(cells['passage'], metadata),
         score: Number(cells['score']),
-        collapse: JSON.parse(String(cells['collapse'])),
+        collapse: collapseCell(cells['collapse']),
       })),
       failures: new Map(),
     };

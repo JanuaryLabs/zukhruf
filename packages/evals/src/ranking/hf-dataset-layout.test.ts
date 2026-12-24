@@ -9,6 +9,7 @@ import { DirFileSystem, TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 
 import { DatasetCard } from '../hugging-face/index.ts';
+import { isJsonObject } from '../json/is-json-object.ts';
 import {
   type Corpus,
   HfDatasetLayout,
@@ -231,7 +232,7 @@ void test('readTopics of SciFact (mteb/scifact) with no qrels config and no qrel
     files: {
       ...topics,
       'README.md': SCIFACT['README.md'].replace(
-        /- config_name: default\n(.*\n){5}/,
+        /- config_name: default\n(?:.*\n){5}/,
         '',
       ),
     },
@@ -556,12 +557,8 @@ configs:
   // Assert
   const card = await readFile(join(folder.path, 'README.md'), 'utf8');
   const [, front = '', body] = card.split(/^---\n/m);
-  type Card = {
-    readonly pretty_name?: string;
-    readonly configs: readonly { readonly config_name: string }[];
-  };
-  const written: Card = parse(front);
-  const expected: Card = parse(`configs:
+  const written: unknown = parse(front);
+  const expected: unknown = parse(`configs:
 - config_name: duplicate-queries
   data_files:
   - split: queries
@@ -605,12 +602,23 @@ configs:
   - split: test
     path: qrels/duplicate/test.parquet
 `);
-  const byName = ({ configs }: Card) =>
-    configs.toSorted((one, other) =>
-      one.config_name.localeCompare(other.config_name),
-    );
+  // The configs of a card, by the name of each.
+  const byName = (card: unknown) => {
+    assert.ok(isJsonObject(card));
+    assert.ok(Array.isArray(card['configs']));
+    const configs: readonly unknown[] = card['configs'];
+    return {
+      count: configs.length,
+      byName: new Map(
+        configs.map((config) => {
+          assert.ok(isJsonObject(config));
+          return [config['config_name'], config];
+        }),
+      ),
+    };
+  };
   assert.equal(body, '# agent-backlog\n');
-  assert.equal(written.pretty_name, 'agent-backlog');
+  assert.partialDeepStrictEqual(written, { pretty_name: 'agent-backlog' });
   assert.deepEqual(byName(written), byName(expected));
   const corpus = [
     { _id: '6106', title: 'Pool', text: 'A pool of workers' },
@@ -643,10 +651,7 @@ configs:
       await documents(written.corpus),
     );
     assert.deepEqual(read[index]?.queries, written.queries);
-    assert.deepEqual(
-      grades(read[index]?.qrels ?? written.qrels),
-      grades(written.qrels),
-    );
+    assert.deepEqual(grades(read[index].qrels), grades(written.qrels));
   }
 });
 

@@ -2,6 +2,7 @@ import { basename } from 'node:path';
 
 import { type AstNode, isType } from '../authoring/ast.ts';
 import { objectProperties } from '../authoring/json-ast.ts';
+import { entriesAt } from '../unknown-values.ts';
 
 /** A target of a project configuration: its name and its object. */
 export interface Target {
@@ -36,7 +37,7 @@ export function projectTargets(manifest: AstNode, filename: string): Target[] {
 /** The target configurations of a `targetDefaults` value: one object or an array of them. */
 function targetEntries(value: unknown): unknown[] {
   if (!isType(value, 'JSONArrayExpression')) return [value];
-  return Array.isArray(value['elements']) ? value['elements'] : [];
+  return entriesAt(value, 'elements');
 }
 
 /**
@@ -76,11 +77,9 @@ export function commandLines(target: AstNode): AstNode[] {
   }
   const options = new Map(objectProperties(keys.get('options')?.['value']));
   const commands = options.get('commands')?.['value'];
-  const entries: unknown[] =
-    isType(commands, 'JSONArrayExpression') &&
-    Array.isArray(commands['elements'])
-      ? commands['elements']
-      : [];
+  const entries = isType(commands, 'JSONArrayExpression')
+    ? entriesAt(commands, 'elements')
+    : [];
   return [
     keys.get('command')?.['value'],
     options.get('command')?.['value'],

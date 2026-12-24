@@ -1,5 +1,6 @@
 import type { Box, Point } from '../../model/diagram-ir.ts';
 import type { Connection, ConnectionEnd } from './connections.ts';
+import { elementAt, lookUp } from './present.ts';
 import { round } from './round.ts';
 import { GRID } from './route-search.ts';
 import {
@@ -58,7 +59,7 @@ export function attachConnections(
       ]);
     }
   }
-  const crowd = (end: ConnectionEnd) => bySide.get(sideKey(end))!.length;
+  const crowd = (end: ConnectionEnd) => lookUp(bySide, sideKey(end)).length;
 
   /** Where each slot end touches its side, by `${connection}:${role}`. */
   const touches = new Map<string, Point>();
@@ -86,11 +87,13 @@ export function attachConnections(
     const open = slots.filter(
       ({ connection, role }) => !touches.has(touchKey(connection, role)),
     );
-    if (open.length === 0) continue;
-    const { end } = slots[0]!;
+    const [firstOpen] = open;
+    if (firstOpen === undefined) continue;
+    const { end } = firstOpen;
     const vertical = isVertical(end.side);
     const otherAt = ({ connection, role }: Slot) => {
-      const other = connections[connection]![role === 'from' ? 'to' : 'from'];
+      const { from, to } = elementAt(connections, connection);
+      const other = role === 'from' ? to : from;
       const at = fixed(other) ?? centre(other.shape.box);
       return vertical ? at.x : at.y;
     };
@@ -101,7 +104,7 @@ export function attachConnections(
     const free = freeIntervals(end, ordered.length);
     for (const [index, { slot, at }] of ordered.entries()) {
       // A slot whose other end is a fixed point on the facing side moves in line with it, when it stays in order and SLOT_PITCH clear.
-      const { from, to } = connections[slot.connection]!;
+      const { from, to } = elementAt(connections, slot.connection);
       const other = slot.role === 'from' ? to : from;
       if (to.side !== OPPOSITE[from.side] || !fixed(other)) continue;
       const before = alongs[index - 1] ?? -Infinity;
@@ -115,7 +118,7 @@ export function attachConnections(
     for (const [index, { slot }] of ordered.entries()) {
       touches.set(
         touchKey(slot.connection, slot.role),
-        pointOnSide(end.face, end.side, alongs[index]!),
+        pointOnSide(end.face, end.side, elementAt(alongs, index)),
       );
     }
   }
@@ -129,7 +132,7 @@ export function attachConnections(
     ] as const;
     for (const { lone, loneRole, shared, sharedRole } of ends) {
       if (crowd(lone) !== 1 || crowd(shared) === 1) continue;
-      const slot = touches.get(touchKey(index, sharedRole))!;
+      const slot = lookUp(touches, touchKey(index, sharedRole));
       const between = groupLabels.flatMap(({ group, box }) =>
         group === from.shape.id || group === to.shape.id ? [] : [box],
       );
@@ -143,8 +146,8 @@ export function attachConnections(
 
   return connections.map((connection, index) => {
     const start =
-      fixed(connection.from) ?? touches.get(touchKey(index, 'from'))!;
-    const end = fixed(connection.to) ?? touches.get(touchKey(index, 'to'))!;
+      fixed(connection.from) ?? lookUp(touches, touchKey(index, 'from'));
+    const end = fixed(connection.to) ?? lookUp(touches, touchKey(index, 'to'));
     const stub = stubLength(connection, start, end);
     return {
       start,
@@ -202,22 +205,19 @@ function cut(intervals: Interval[], cuts: Interval[]): Interval[] {
  * and each part spaces its slots evenly.
  */
 function spread(end: ConnectionEnd, count: number): number[] {
-  const intervals = freeIntervals(end, count);
-  const counts = intervals.map(() => 0);
-  const pitchWithOneMore = (index: number) =>
-    (intervals[index]![1] - intervals[index]![0]) / (counts[index]! + 2);
-  for (let placed = 0; placed < count && intervals.length > 0; placed++) {
-    const roomiest = counts.reduce(
-      (best, _, index) =>
-        pitchWithOneMore(index) > pitchWithOneMore(best) ? index : best,
-      0,
+  const parts = freeIntervals(end, count).map(([a, b]) => ({ a, b, slots: 0 }));
+  const pitchWithOneMore = ({ a, b, slots }: (typeof parts)[number]) =>
+    (b - a) / (slots + 2);
+  for (let placed = 0; placed < count && parts.length > 0; placed++) {
+    const roomiest = parts.reduce((best, part) =>
+      pitchWithOneMore(part) > pitchWithOneMore(best) ? part : best,
     );
-    counts[roomiest] = counts[roomiest]! + 1;
+    roomiest.slots++;
   }
-  const alongs = intervals.flatMap(([a, b], index) =>
+  const alongs = parts.flatMap(({ a, b, slots }) =>
     Array.from(
-      { length: counts[index]! },
-      (_, slot) => a + ((slot + 1) / (counts[index]! + 1)) * (b - a),
+      { length: slots },
+      (_, slot) => a + ((slot + 1) / (slots + 1)) * (b - a),
     ),
   );
   // Rounded to the layout's output precision: when freeIntervals shrinks a
@@ -225,8 +225,8 @@ function spread(end: ConnectionEnd, count: number): number[] {
   // under SLOT_PITCH.
   const closest = round(
     Math.min(
-      ...intervals.flatMap(([a, b], index) =>
-        counts[index]! > 1 ? [(b - a) / (counts[index]! + 1)] : [],
+      ...parts.flatMap(({ a, b, slots }) =>
+        slots > 1 ? [(b - a) / (slots + 1)] : [],
       ),
     ),
   );

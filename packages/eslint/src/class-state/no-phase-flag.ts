@@ -1,6 +1,7 @@
 import {
   AST_NODE_TYPES,
   ESLintUtils,
+  TSESLint,
   type TSESTree,
 } from '@typescript-eslint/utils';
 import {
@@ -32,9 +33,9 @@ type FunctionNode =
 
 function isFunction(node: TSESTree.Node): node is FunctionNode {
   return (
-    node.type === 'ArrowFunctionExpression' ||
-    node.type === 'FunctionDeclaration' ||
-    node.type === 'FunctionExpression'
+    node.type === AST_NODE_TYPES.ArrowFunctionExpression ||
+    node.type === AST_NODE_TYPES.FunctionDeclaration ||
+    node.type === AST_NODE_TYPES.FunctionExpression
   );
 }
 
@@ -55,7 +56,7 @@ const holdsValue = new Set<AST_NODE_TYPES>([
 function returned(fn: FunctionNode): boolean {
   let node: TSESTree.Node = fn;
   while (node.parent && holdsValue.has(node.parent.type)) node = node.parent;
-  return node.parent?.type === 'ReturnStatement';
+  return node.parent?.type === AST_NODE_TYPES.ReturnStatement;
 }
 
 /**
@@ -77,8 +78,8 @@ function writtenAfterReturn(
 
 /** A private field and a public field of the same name are different fields. */
 function keyOf(name: TSESTree.Node): string | undefined {
-  if (name.type === 'PrivateIdentifier') return `#${name.name}`;
-  if (name.type === 'Identifier') return name.name;
+  if (name.type === AST_NODE_TYPES.PrivateIdentifier) return `#${name.name}`;
+  if (name.type === AST_NODE_TYPES.Identifier) return name.name;
   return undefined;
 }
 
@@ -89,20 +90,20 @@ function keyOf(name: TSESTree.Node): string | undefined {
  */
 function inConstructor(ancestors: TSESTree.Node[]): boolean {
   for (const node of ancestors.toReversed()) {
-    if (node.type === 'ArrowFunctionExpression') return false;
+    if (node.type === AST_NODE_TYPES.ArrowFunctionExpression) return false;
     if (
-      node.type === 'FunctionExpression' ||
-      node.type === 'FunctionDeclaration'
+      node.type === AST_NODE_TYPES.FunctionExpression ||
+      node.type === AST_NODE_TYPES.FunctionDeclaration
     ) {
       return (
-        node.parent.type === 'MethodDefinition' &&
+        node.parent.type === AST_NODE_TYPES.MethodDefinition &&
         node.parent.kind === 'constructor'
       );
     }
     if (
-      node.type === 'PropertyDefinition' ||
-      node.type === 'StaticBlock' ||
-      node.type === 'ClassBody'
+      node.type === AST_NODE_TYPES.PropertyDefinition ||
+      node.type === AST_NODE_TYPES.StaticBlock ||
+      node.type === AST_NODE_TYPES.ClassBody
     ) {
       return false;
     }
@@ -121,10 +122,10 @@ function memoStatement(
   statement: TSESTree.Node,
   targets: ReadonlySet<TSESTree.Node>,
 ): boolean {
-  if (statement.type !== 'ExpressionStatement') return false;
+  if (statement.type !== AST_NODE_TYPES.ExpressionStatement) return false;
   const { expression } = statement;
   return (
-    expression.type === 'AssignmentExpression' &&
+    expression.type === AST_NODE_TYPES.AssignmentExpression &&
     expression.operator === '??=' &&
     targets.has(expression.left)
   );
@@ -142,13 +143,13 @@ function readsAfterMemo(
   let node: TSESTree.Node | undefined = read.parent;
   while (
     node &&
-    node.type !== 'FunctionExpression' &&
-    node.type !== 'ArrowFunctionExpression' &&
-    node.type !== 'FunctionDeclaration'
+    node.type !== AST_NODE_TYPES.FunctionExpression &&
+    node.type !== AST_NODE_TYPES.ArrowFunctionExpression &&
+    node.type !== AST_NODE_TYPES.FunctionDeclaration
   ) {
     node = node.parent;
   }
-  if (node?.body?.type !== 'BlockStatement') return false;
+  if (node?.body.type !== AST_NODE_TYPES.BlockStatement) return false;
   return node.body.body.some(
     (statement) =>
       statement.range[1] <= read.range[0] && memoStatement(statement, targets),
@@ -160,15 +161,18 @@ function patternTarget(target: TSESTree.Node): boolean {
   const { parent } = target;
   if (!parent) return false;
   switch (parent.type) {
-    case 'ArrayPattern':
-    case 'RestElement':
+    case AST_NODE_TYPES.ArrayPattern:
+    case AST_NODE_TYPES.RestElement:
       return true;
-    case 'AssignmentPattern':
+    case AST_NODE_TYPES.AssignmentPattern:
       return parent.right !== target;
-    case 'Property':
-      return parent.parent.type === 'ObjectPattern' && parent.value === target;
-    case 'ForInStatement':
-    case 'ForOfStatement':
+    case AST_NODE_TYPES.Property:
+      return (
+        parent.parent.type === AST_NODE_TYPES.ObjectPattern &&
+        parent.value === target
+      );
+    case AST_NODE_TYPES.ForInStatement:
+    case AST_NODE_TYPES.ForOfStatement:
       return parent.left === target;
     default:
       return false;
@@ -187,12 +191,16 @@ function lazyMemo(uses: readonly TSESTree.Node[]): boolean {
   for (const use of uses) {
     const { parent } = use;
     if (!parent) return false;
-    if (parent.type === 'AssignmentExpression' && parent.left === use) {
+    if (
+      parent.type === AST_NODE_TYPES.AssignmentExpression &&
+      parent.left === use
+    ) {
       if (parent.operator !== '??=') return false;
-      if (parent.parent.type !== 'ExpressionStatement') read = true;
+      if (parent.parent.type !== AST_NODE_TYPES.ExpressionStatement)
+        read = true;
       continue;
     }
-    if (parent.type === 'UpdateExpression' || patternTarget(use)) {
+    if (parent.type === AST_NODE_TYPES.UpdateExpression || patternTarget(use)) {
       return false;
     }
     if (!readsAfterMemo(use, targets)) return false;
@@ -209,9 +217,9 @@ function thisMembers(
   for (const occurrence of occurrences) {
     const member = occurrence.parent;
     if (
-      member.type !== 'MemberExpression' ||
+      member.type !== AST_NODE_TYPES.MemberExpression ||
       member.property !== occurrence ||
-      member.object.type !== 'ThisExpression'
+      member.object.type !== AST_NODE_TYPES.ThisExpression
     ) {
       return undefined;
     }
@@ -248,14 +256,14 @@ const rule = ESLintUtils.RuleCreator.withoutDocs({
 
     const record = (field: Field) => {
       const key = keyOf(field.name);
-      if (key) current()?.fields.set(key, field);
+      if (key !== undefined) current()?.fields.set(key, field);
     };
 
     return {
       'VariableDeclaration[kind="let"]'(node: TSESTree.VariableDeclaration) {
         for (const variable of context.sourceCode.getDeclaredVariables(node)) {
           const factory = variable.scope.variableScope;
-          if (factory.type !== 'function') continue;
+          if (factory.type !== TSESLint.Scope.ScopeType.function) continue;
           const uses = variable.references
             .filter((reference) => !reference.init)
             .map((reference) => reference.identifier);
@@ -278,7 +286,10 @@ const rule = ESLintUtils.RuleCreator.withoutDocs({
       ClassBody(node: TSESTree.ClassBody) {
         const declared = new Set<string>();
         for (const member of node.body) {
-          if ('key' in member && member.key.type === 'PrivateIdentifier') {
+          if (
+            'key' in member &&
+            member.key.type === AST_NODE_TYPES.PrivateIdentifier
+          ) {
             declared.add(member.key.name);
           }
         }
@@ -304,7 +315,7 @@ const rule = ESLintUtils.RuleCreator.withoutDocs({
       TSParameterProperty(node: TSESTree.TSParameterProperty) {
         if (node.readonly || node.static) return;
         const name =
-          node.parameter.type === 'AssignmentPattern'
+          node.parameter.type === AST_NODE_TYPES.AssignmentPattern
             ? node.parameter.left
             : node.parameter;
         const optional = 'optional' in name && name.optional;
@@ -313,15 +324,15 @@ const rule = ESLintUtils.RuleCreator.withoutDocs({
       AssignmentExpression(node: TSESTree.AssignmentExpression) {
         const target = node.left;
         if (
-          target.type !== 'MemberExpression' ||
+          target.type !== AST_NODE_TYPES.MemberExpression ||
           target.computed ||
-          target.object.type !== 'ThisExpression'
+          target.object.type !== AST_NODE_TYPES.ThisExpression
         ) {
           return;
         }
         if (inConstructor(context.sourceCode.getAncestors(node))) return;
         const key = keyOf(target.property);
-        if (key) current()?.changed.add(key);
+        if (key !== undefined) current()?.changed.add(key);
       },
       'ClassBody:exit'() {
         const body = classes.pop();
@@ -338,7 +349,7 @@ const rule = ESLintUtils.RuleCreator.withoutDocs({
         for (const [key, field] of body.fields) {
           if (!body.changed.has(key)) continue;
           if (
-            field.name.type === 'PrivateIdentifier' &&
+            field.name.type === AST_NODE_TYPES.PrivateIdentifier &&
             lazyMemo(
               thisMembers(body.occurrences.get(field.name.name) ?? []) ?? [],
             )

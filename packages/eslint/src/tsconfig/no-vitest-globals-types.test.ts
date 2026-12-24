@@ -23,7 +23,7 @@ async function findings(
     await lint(
       workspace.root,
       Object.keys(files).filter((path) =>
-        /(^|\/)tsconfig[^/]*\.json$/.test(path),
+        /(?:^|\/)tsconfig[^/]*\.json$/.test(path),
       ),
     )
   )

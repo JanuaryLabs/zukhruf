@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { runJscpd } from 'jscpd';
+import { z } from 'zod';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 
@@ -21,19 +22,21 @@ export interface Clone {
   names: ReadonlySet<string>;
 }
 
-interface ReportSide {
-  name: string;
-  startLoc: { line: number };
-  endLoc: { line: number };
-}
+const REPORT_SIDE = z.object({
+  name: z.string(),
+  startLoc: z.object({ line: z.number() }),
+  endLoc: z.object({ line: z.number() }),
+});
 
-interface Report {
-  duplicates: {
-    firstFile: ReportSide;
-    secondFile: ReportSide;
-    tokens: number;
-  }[];
-}
+const REPORT = z.object({
+  duplicates: z.array(
+    z.object({
+      firstFile: REPORT_SIDE,
+      secondFile: REPORT_SIDE,
+      tokens: z.number(),
+    }),
+  ),
+});
 
 /**
  * The size of a helper: about 20 lines. Measured on 2026-11-09: from 50 to 75
@@ -79,11 +82,11 @@ export async function blockCopies(workspace: string): Promise<Clone[]> {
   if (run.error) throw run.error;
   if (run.status !== 0) {
     throw new Error(
-      `jscpd exited with ${run.status}: ${run.stdout}${run.stderr}`,
+      `jscpd exited with ${String(run.status)}: ${run.stdout}${run.stderr}`,
     );
   }
-  const report: Report = JSON.parse(
-    await readFile(join(output.path, 'jscpd-report.json'), 'utf8'),
+  const report = REPORT.parse(
+    JSON.parse(await readFile(join(output.path, 'jscpd-report.json'), 'utf8')),
   );
   const texts = new Map<string, Promise<string>>();
   const spannedNames = async ({ name, start, end }: CloneSide) => {
@@ -109,6 +112,10 @@ export async function blockCopies(workspace: string): Promise<Clone[]> {
   return clones;
 }
 
-function side({ name, startLoc, endLoc }: ReportSide): CloneSide {
+function side({
+  name,
+  startLoc,
+  endLoc,
+}: z.infer<typeof REPORT_SIDE>): CloneSide {
   return { name, start: startLoc.line, end: endLoc.line };
 }

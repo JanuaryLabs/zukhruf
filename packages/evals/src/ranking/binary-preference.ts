@@ -2,6 +2,7 @@ import { Ratio } from '../aggregation/ratio.ts';
 import {
   type Measure,
   type MeasureName,
+  type NoOptions,
   type OnlyOptions,
   irMeasuresName,
 } from './measure.ts';
@@ -26,7 +27,7 @@ export type BinaryPreferenceOptions = { readonly relevanceLevel?: number };
 // document below it is nonrelevant, so N is the grades 0 to level - 1
 // (m_bpref.c). Its name is ir_measures': Bpref, Bpref(rel=2).
 export class BinaryPreference<
-  const O extends BinaryPreferenceOptions = Record<never, never>,
+  const O extends BinaryPreferenceOptions = NoOptions<BinaryPreferenceOptions>,
 > implements Measure<MeasureName<'Bpref', O, 'relevanceLevel'>> {
   readonly higherIsBetter = true;
   readonly name: MeasureName<'Bpref', O, 'relevanceLevel'>;

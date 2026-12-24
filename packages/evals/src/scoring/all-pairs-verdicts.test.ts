@@ -112,7 +112,8 @@ test('the pair that the Holm graph rejects leaves it with local level 0, so its 
   ];
   const cutAt = (at: number, alpha: number) => {
     const drawn = alone[at];
-    assert.ok(drawn !== undefined && 'cut' in drawn);
+    assert.ok(drawn);
+    assert.ok('cut' in drawn);
     const { low, high } = drawn.cut(alpha);
     return { low, high };
   };

@@ -9,6 +9,7 @@ import { setImmediate as nextMacrotask } from 'node:timers/promises';
 
 import { createClock } from '@sinonjs/fake-timers';
 
+import { Latch } from '@zukhruf/async';
 import { Server, TcpEndpoint } from '@zukhruf/net';
 import { Command, ExitError } from '@zukhruf/process';
 
@@ -80,8 +81,8 @@ test(
     });
 
     // Assert
-    const [type, blob] = sshd.hostPublicKey.split(' ');
-    assert.deepEqual(checked, [['127.0.0.1', sshd.port, `${type} ${blob}`]]);
+    const published = sshd.hostPublicKey.split(' ').slice(0, 2).join(' ');
+    assert.deepEqual(checked, [['127.0.0.1', sshd.port, published]]);
     assert.equal(client.user, userInfo().username);
     assert.match(client.serverVersion, /^SSH-2\.0-OpenSSH_\S+/);
   },
@@ -230,8 +231,8 @@ test(
 
 test('connectTimeout, when it passes on the clock of the config and not before, rejects a dial that got no banner with an error that names the host, the port and the banner exchange, whose cause is the TimeoutError', async () => {
   // Arrange
-  const accepted = Promise.withResolvers<void>();
-  await using server = await new Server(() => accepted.resolve()).serve(
+  const accepted = new Latch();
+  await using server = await new Server(() => accepted.open()).serve(
     new TcpEndpoint(),
   );
   const clock = createClock();
@@ -247,7 +248,7 @@ test('connectTimeout, when it passes on the clock of the config and not before, 
     () => (settled = true),
     () => (settled = true),
   );
-  await accepted.promise;
+  await accepted.wait();
 
   // Act
   clock.tick(4999);
@@ -301,13 +302,13 @@ test('connectTimeout that passes before the TCP connect ends rejects the dial wi
 
 test('connectTimeout that passes after the banner of the server rejects the dial with an error that names the host, the port and the key exchange', async () => {
   // Arrange
-  const kexInit = Promise.withResolvers<void>();
+  const kexInit = new Latch();
   await using server = await new Server((socket) => {
     let received = '';
     socket.on('data', (chunk: Buffer) => {
       received += chunk.toString('latin1');
       const banner = received.indexOf('\r\n');
-      if (banner !== -1 && received.length > banner + 2) kexInit.resolve();
+      if (banner !== -1 && received.length > banner + 2) kexInit.open();
     });
     socket.write('SSH-2.0-OpenSSH_9.9\r\n');
   }).serve(new TcpEndpoint());
@@ -320,7 +321,7 @@ test('connectTimeout that passes after the banner of the server rejects the dial
     connectTimeout: 5000,
   });
   dial.catch(() => undefined);
-  await kexInit.promise;
+  await kexInit.wait();
 
   // Act
   clock.tick(5000);
@@ -340,8 +341,8 @@ test('connectTimeout that passes after the banner of the server rejects the dial
 
 test('with a connectTimeout, a signal that aborts first rejects the dial with its own reason', async () => {
   // Arrange
-  const accepted = Promise.withResolvers<void>();
-  await using server = await new Server(() => accepted.resolve()).serve(
+  const accepted = new Latch();
+  await using server = await new Server(() => accepted.open()).serve(
     new TcpEndpoint(),
   );
   const controller = new AbortController();
@@ -357,7 +358,7 @@ test('with a connectTimeout, a signal that aborts first rejects the dial with it
     },
     { signal: controller.signal },
   );
-  await accepted.promise;
+  await accepted.wait();
 
   // Act
   controller.abort(reason);
@@ -368,8 +369,8 @@ test('with a connectTimeout, a signal that aborts first rejects the dial with it
 
 test('a signal that aborts during the handshake rejects the dial with its reason', async () => {
   // Arrange
-  const accepted = Promise.withResolvers<void>();
-  await using server = await new Server(() => accepted.resolve()).serve(
+  const accepted = new Latch();
+  await using server = await new Server(() => accepted.open()).serve(
     new TcpEndpoint(),
   );
   const controller = new AbortController();
@@ -384,7 +385,7 @@ test('a signal that aborts during the handshake rejects the dial with its reason
     },
     { signal: controller.signal },
   );
-  await accepted.promise;
+  await accepted.wait();
 
   // Act
   controller.abort(reason);
@@ -608,12 +609,12 @@ test(
 
 test('hostKeyAlgorithms that name no algorithm of the client reject the dial before a connect, instead of offering every algorithm', async () => {
   // Arrange
-  const accepted = Promise.withResolvers<void>();
-  await using server = await new Server(() => accepted.resolve()).serve(
+  const accepted = new Latch();
+  await using server = await new Server(() => accepted.open()).serve(
     new TcpEndpoint(),
   );
   let connected = false;
-  void accepted.promise.then(() => (connected = true));
+  void accepted.wait().then(() => (connected = true));
 
   // Act
   const dial = Client.dial(`127.0.0.1:${server.address.port}`, {

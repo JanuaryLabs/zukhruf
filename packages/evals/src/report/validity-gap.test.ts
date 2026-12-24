@@ -326,13 +326,18 @@ test('a cell whose interval comes from fewer resamples than the bootstrap drew s
     measure(log, log.samples, 'compliance', expected),
     measure(log, log.samples, 'accuracy', expected),
     measure(log, valid, 'accuracy', expected),
-  ].map(({ value, interval }) => ({
-    value: value.toFixed(3),
-    low: interval?.low.toFixed(3),
-    high: interval?.high.toFixed(3),
-    resamples: interval?.resamples,
-  }));
-  assert.ok(share && all && validOnly);
+  ].map(({ value, interval }) => {
+    assert.ok(interval);
+    return {
+      value: value.toFixed(3),
+      low: interval.low.toFixed(3),
+      high: interval.high.toFixed(3),
+      resamples: interval.resamples,
+    };
+  });
+  assert.ok(share);
+  assert.ok(all);
+  assert.ok(validOnly);
 
   const section = new ValidityGap(log, {
     validity: 'compliance',

@@ -66,7 +66,7 @@ const queue: JobQueue = new PgBoss(process.env.DATABASE_URL);
 - A queue in memory is `new SqliteJobQueue(new SqliteDatabase(open(':memory:')))`. Its first call makes its tables.
 - The other options are the options of pg-boss with the same names: `clock`, `supervise`, `superviseIntervalSeconds`, `monitorIntervalSeconds`, `maintenanceIntervalSeconds`, `queueCacheIntervalSeconds`, `warningQueueSize`, `useListenNotify`, `schedule`, `cronMonitorIntervalSeconds`, `cronWorkerIntervalSeconds` and `clockMonitorIntervalSeconds`. The defaults are the defaults of pg-boss.
 - The types of the options, the jobs and the results come from pg-boss. Import them from `pg-boss`, for example `import type { Job, SendOptions } from 'pg-boss'`.
-- Job data is `unknown`. `work()` gives each handler `Job<unknown>`, and `findJobs()` gives `FoundJob<unknown>`. Validate the data that you read.
+- Job data is `unknown`. `work()` gives each handler `Job<unknown>`, and `findJobs()` gives `FoundJob<unknown>`, whose `output` and `sourceOutput` are `unknown` also. Validate the data that you read.
 - A listener for `error` is necessary. A failure in work that no caller awaits, for example a worker poll, goes to the `error` event. With no listener, `EventEmitter` throws.
 
 ## Run the engine in a thread of its own
@@ -279,13 +279,20 @@ interface JobQueue {
 // JobWithMetadata of pg-boss, with the fields that findJobs gives as null.
 type FoundJob<T> = Omit<
   JobWithMetadata<T>,
-  'startedOn' | 'deadLetter' | 'retryDelayMax' | 'output' | 'policy' | 'signal'
+  | 'startedOn'
+  | 'deadLetter'
+  | 'retryDelayMax'
+  | 'output'
+  | 'sourceOutput'
+  | 'policy'
+  | 'signal'
 > & {
   policy: QueuePolicy | null; // null for a dead letter copy
   startedOn: Date | null;
   deadLetter: string | null;
   retryDelayMax?: number | null;
-  output: object | null;
+  output: unknown; // the stored JSON value
+  sourceOutput: unknown;
 };
 
 // QueueResult of pg-boss, with the fields that getQueues gives as null.
@@ -331,15 +338,15 @@ class SqliteJobQueue
   // The SqliteDatabase of @zukhruf/database/sqlite that the host built over
   // its connection. Runs no query: the first call makes the tables.
   constructor(database: SqliteDatabase, options?: SqliteJobQueueOptions);
-  send<TData extends object>(
+  send(
     name: string,
-    data?: TData | null,
+    data?: object | null,
     options?: SendOptions,
   ): Promise<string | null>;
-  schedule<TData extends object>(
+  schedule(
     name: string,
     cron: string,
-    data?: TData | null,
+    data?: object | null,
     options?: ScheduleOptions,
   ): Promise<void>;
   // The other methods of JobQueue, with the same signatures.

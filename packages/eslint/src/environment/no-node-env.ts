@@ -7,6 +7,7 @@ import {
   isType,
   resolvedVariable,
 } from '../authoring/ast.ts';
+import { entriesAt } from '../unknown-values.ts';
 
 const NODE_PROCESS = new Set(['process', 'node:process']);
 
@@ -17,7 +18,7 @@ function staticKey(key: unknown, computed: unknown): string | undefined {
     return key['value'];
   }
   if (isType(key, 'TemplateLiteral') && Array.isArray(key['expressions'])) {
-    const [quasi] = Array.isArray(key['quasis']) ? key['quasis'] : [];
+    const [quasi] = entriesAt(key, 'quasis');
     const value: unknown = isAstNode(quasi) ? quasi['value'] : undefined;
     return key['expressions'].length === 0 &&
       value !== null &&
@@ -148,7 +149,7 @@ const rule: Rule.RuleModule = {
         ) {
           source = parent.right;
         }
-        if (!source || !isEnvObject(context, source)) return;
+        if (!isEnvObject(context, source)) return;
         for (const property of node.properties) {
           if (
             property.type === 'Property' &&

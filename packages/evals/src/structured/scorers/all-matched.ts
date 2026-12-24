@@ -25,14 +25,14 @@ export class AllMatched extends Gate<Comparison> {
         )
         .map(
           (items) =>
-            `${items.field}: ${items.paired} pairs of ${items.expected} expected and ${items.actual} actual items`,
+            `${String(items.field)}: ${items.paired} pairs of ${items.expected} expected and ${items.actual} actual items`,
         ),
       ...comparison
         .leaves()
         .filter((pair) => pair.category !== 'correct')
         .map(
           (pair) =>
-            `${(pair.expected ?? pair.actual).path}: expected ${AllMatched.#shown(pair.expected)}, actual ${AllMatched.#shown(pair.actual)}`,
+            `${String((pair.expected ?? pair.actual).path)}: expected ${AllMatched.#shown(pair.expected)}, actual ${AllMatched.#shown(pair.actual)}`,
         ),
     ];
   }

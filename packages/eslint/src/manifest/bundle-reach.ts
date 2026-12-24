@@ -159,7 +159,11 @@ class ModuleWalk {
   /** Every file of the file map that the bundle of `app` loads. */
   from(app: ProjectGraphProjectNode): ReadonlySet<string> {
     for (const { file } of this.counted(app)) this.reach(file);
-    for (let file = this.queue.shift(); file; file = this.queue.shift()) {
+    for (
+      let file = this.queue.shift();
+      file !== undefined;
+      file = this.queue.shift()
+    ) {
       this.read(file);
     }
     return this.reached;
@@ -239,7 +243,10 @@ function unloadedGlobs(
   const unloadable = new Set<string>();
   for (const { name } of walked) {
     for (const { file, deps } of fileMap[name] ?? []) {
-      if (!reached.has(file) && (SCRIPT.test(file) || !deps?.length)) {
+      if (
+        !reached.has(file) &&
+        (SCRIPT.test(file) || deps === undefined || deps.length === 0)
+      ) {
         unloadable.add(file);
       }
     }

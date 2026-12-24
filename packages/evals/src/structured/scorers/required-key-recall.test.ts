@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { Ratio, ScorerSet } from '../../index.ts';
+import { Penalized, Ratio, ScorerSet } from '../../index.ts';
 import {
   JsonSchema,
   JsonValue,
   RequiredKeyRecall,
   TreeWalk,
+  ValidSchema,
   ValueVarsCase,
 } from '../index.ts';
 
@@ -126,4 +127,30 @@ test('a required that is a str requires each of its code points as a key, as the
 
   // Assert
   assert.deepEqual(ratios.get('recall'), new Ratio(1, 1));
+});
+
+test('a required entry that is not a string names no key, so every value lacks it, also a value that has its text as a key; a gate on the schema makes the score 0, as evaluate.py scores an invalid schema', () => {
+  const schema = new JsonSchema(
+    JsonValue.from({
+      type: 'object',
+      properties: { a: { type: 'object', required: [1] } },
+      required: ['a', 1, null, { b: 1 }],
+    }),
+    { draft: '7' },
+  );
+  const actual = { a: { 1: true }, 1: true, null: true, '[object Object]': 1 };
+
+  assert.deepEqual(ratios(actual, schema), {
+    'as evaluate.py': new Ratio(1, 5),
+    'actual items only': new Ratio(1, 5),
+  });
+  assert.deepEqual(
+    new Penalized(new RequiredKeyRecall(), new ValidSchema()).score(
+      new TreeWalk().compare(
+        actual,
+        new ValueVarsCase({ schema }).from({ expected: {} }),
+      ),
+    ),
+    new Ratio(0, 5),
+  );
 });

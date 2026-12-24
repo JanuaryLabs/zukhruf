@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { PrecisionRecallForm, SampleAveraged, ScorerSet } from '../../index.ts';
+import { holds } from '../../testing/holds.ts';
 import {
   JsonSchema,
   JsonValue,
@@ -197,14 +198,15 @@ test('TokenF1 reads a path that the actual value does not have as the absentAs o
 test('the empty-case values of TokenF1 and SampleAveraged are required: the typecheck of the tests fails when one of them is optional', () => {
   type TokenOptions = ConstructorParameters<typeof TokenF1>[0];
   type AverageOptions = ConstructorParameters<typeof SampleAveraged>[1];
-  const tokenRequired: [TokenOptions] extends [
+  type TokenRequired = [TokenOptions] extends [
     Required<Pick<TokenOptions, 'whenNoWords' | 'absentAs'>>,
   ]
     ? true
-    : false = true;
-  const averageRequired: [AverageOptions] extends [Required<AverageOptions>]
+    : false;
+  type AverageRequired = [AverageOptions] extends [Required<AverageOptions>]
     ? true
-    : false = true;
+    : false;
 
-  assert.deepEqual([tokenRequired, averageRequired], [true, true]);
+  holds(true satisfies TokenRequired);
+  holds(true satisfies AverageRequired);
 });

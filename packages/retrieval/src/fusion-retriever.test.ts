@@ -4,6 +4,7 @@ import { setImmediate as nextTurn } from 'node:timers/promises';
 
 import { MockLanguageModelV4 } from 'ai/test';
 
+import { Latch } from '@zukhruf/async';
 import { test } from '@zukhruf/parameterized-test';
 import { open } from '@zukhruf/sqlite-open';
 import { Vector } from '@zukhruf/vectors';
@@ -375,7 +376,7 @@ test('an error that is no RetrieverUnavailableError is a bug: it aborts the sign
     "Cannot read properties of undefined (reading 'id')",
   );
   const events: string[] = [];
-  const release = Promise.withResolvers<void>();
+  const release = new Latch();
   const signals: (AbortSignal | undefined)[] = [];
   const retriever = new FusionRetriever({
     retrievers: {
@@ -383,9 +384,9 @@ test('an error that is no RetrieverUnavailableError is a bug: it aborts the sign
         retriever: {
           retrieve: (_query, options = {}) => {
             signals.push(options.signal);
-            return stopsWhenReleased(options.signal, release.promise, () =>
-              events.push('sibling stopped'),
-            );
+            return stopsWhenReleased(options.signal, release.wait(), () => {
+              events.push('sibling stopped');
+            });
           },
         },
       },
@@ -403,7 +404,7 @@ test('an error that is no RetrieverUnavailableError is a bug: it aborts the sign
   );
   await nextTurn();
   events.push('released');
-  release.resolve();
+  release.open();
   const outcome = await call;
 
   // Assert
@@ -411,7 +412,7 @@ test('an error that is no RetrieverUnavailableError is a bug: it aborts the sign
   assert.deepEqual(events, ['released', 'sibling stopped', 'call rejected']);
   assert.equal(signals.length, 1);
   assert.equal(signals[0]?.aborted, true);
-  assert.equal(signals[0]?.reason, bug);
+  assert.equal(signals[0].reason, bug);
 });
 
 test("the caller's abort aborts the signal of every retriever with its reason, and the call waits until they have stopped, then rejects with the reason, not with an error of a retriever (#5588, #6960)", async () => {
@@ -420,14 +421,14 @@ test("the caller's abort aborts the signal of every retriever with its reason, a
   const caller = new AbortController();
   const reason = new Error('the turn ended');
   const events: string[] = [];
-  const release = Promise.withResolvers<void>();
+  const release = new Latch();
   const signals: (AbortSignal | undefined)[] = [];
   const slow = (name: string): Retriever => ({
     retrieve: (_query, options = {}) => {
       signals.push(options.signal);
-      return stopsWhenReleased(options.signal, release.promise, () =>
-        events.push(`${name} stopped`),
-      );
+      return stopsWhenReleased(options.signal, release.wait(), () => {
+        events.push(`${name} stopped`);
+      });
     },
   });
   const retriever = new FusionRetriever({
@@ -449,7 +450,7 @@ test("the caller's abort aborts the signal of every retriever with its reason, a
   caller.abort(reason);
   await nextTurn();
   events.push('released');
-  release.resolve();
+  release.open();
   const outcome = await call;
 
   // Assert
@@ -463,7 +464,7 @@ test("the caller's abort aborts the signal of every retriever with its reason, a
   assert.equal(signals.length, 2);
   for (const signal of signals) {
     assert.equal(signal?.aborted, true);
-    assert.equal(signal?.reason, reason);
+    assert.equal(signal.reason, reason);
   }
 });
 
@@ -601,7 +602,7 @@ test("each retriever gets a signal that aborts when the call's signal aborts, wi
   // calls no model, stops on an aborted one.
   assert.equal(signals.length, 1);
   assert.equal(signals[0]?.aborted, true);
-  assert.equal(signals[0]?.reason, reason);
+  assert.equal(signals[0].reason, reason);
   await assert.rejects(
     keywordsOnly.retrieve('rotate key', { signal: aborted.signal }),
     { name: 'AbortError' },

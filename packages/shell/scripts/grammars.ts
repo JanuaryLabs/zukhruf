@@ -17,6 +17,7 @@ import { Backoff } from '@zukhruf/async';
 import { Command } from '@zukhruf/process';
 
 import type { Argument, Grammar, LongOption } from '../src/getopt.ts';
+import { nth } from '../src/nth.ts';
 
 // Where an owner's sources live and how its releases are found: `ref` is the pinned tag
 // or commit and `label` names it in the generated file. `releases` reads the owner's
@@ -596,7 +597,7 @@ async function download(
 // throws, naming the condition.
 function preprocess(code: string, source: Source): (string | undefined)[] {
   const truth = (condition: string): boolean | undefined => {
-    const match = /^(!)?\s*(?:defined\s*\(?\s*(\w+)\s*\)?|(\w+))$/.exec(
+    const match = /^(!)?\s*(?:defined\s*(?:\(\s*)?(\w+)\s*\)?|(\w+))$/.exec(
       condition.trim(),
     );
     const name = match?.[2] ?? match?.[3];
@@ -623,8 +624,8 @@ function preprocess(code: string, source: Source): (string | undefined)[] {
       const state = kept();
       return state === true ? line : state === false ? '' : undefined;
     }
-    const name = directive[1]!;
-    const rest = directive[2]!;
+    const name = nth(directive, 1);
+    const rest = nth(directive, 2);
     const condition = rest.replace(/\/\*.*?\*\/|\/\/.*$/g, '').trim();
     if (name === 'if' || name === 'ifdef' || name === 'ifndef') {
       const value =
@@ -635,14 +636,14 @@ function preprocess(code: string, source: Source): (string | undefined)[] {
             : truth(`!defined(${condition})`);
       stack.push({ kept: value, taken: value });
     } else if (name === 'elif') {
-      const top = stack.at(-1)!;
+      const top = nth(stack, stack.length - 1);
       const value = top.taken === true ? false : truth(condition);
       stack[stack.length - 1] = {
         kept: value,
         taken: top.taken === true || value === true ? true : undefined,
       };
     } else if (name === 'else') {
-      const top = stack.at(-1)!;
+      const top = nth(stack, stack.length - 1);
       const value = top.taken === undefined ? undefined : !top.taken;
       stack[stack.length - 1] = { kept: value, taken: true };
     } else stack.pop();
@@ -666,23 +667,23 @@ const unescape = (literal: string): string =>
 // its continuation lines.
 function macros(code: string): Map<string, string> {
   const found = new Map<string, string>();
-  for (const [, name, body] of code
+  for (const define of code
     .replace(/\\\n/g, ' ')
-    .matchAll(/^\s*#\s*define\s+(\w+)\s+(.+)$/gm))
-    found.set(name!, body!.trim());
+    .matchAll(/^\s*#\s*define\s+(\w+)\s+(\S.*)$/gm))
+    found.set(nth(define, 1), nth(define, 2).trim());
   return found;
 }
 
 // The text of a C string made of literals and macros that expand to literals.
 function cString(expression: string, defines: Map<string, string>): string {
   let out = '';
-  for (const [, literal, name] of expression.matchAll(
-    /"((?:[^"\\]|\\.)*)"|(\w+)/g,
+  for (const [token, literal] of expression.matchAll(
+    /"((?:[^"\\]|\\.)*)"|\w+/g,
   )) {
     if (literal !== undefined) out += unescape(literal);
     else {
-      const body = defines.get(name!);
-      if (body === undefined) throw new Error(`no macro ${name!}`);
+      const body = defines.get(token);
+      if (body === undefined) throw new Error(`no macro ${token}`);
       out += cString(body, defines);
     }
   }
@@ -709,8 +710,8 @@ function longOptions(
   ).exec(code);
   if (array === null) throw new Error(`no struct option ${name}[]`);
   const options: LongOption[] = [];
-  for (const [, entry] of array[1]!.matchAll(/\{([^{}]*)\}/g)) {
-    const fields = entry!
+  for (const entry of nth(array, 1).matchAll(/\{([^{}]*)\}/g)) {
+    const fields = nth(entry, 1)
       .split(',')
       .flatMap((field) => {
         const macro = defines.get(field.trim());
@@ -720,10 +721,11 @@ function longOptions(
     const literal = /^"(.*)"$/.exec(fields[0] ?? '');
     if (literal === null) continue;
     const arg = ARGUMENTS[fields[1] ?? ''];
-    if (arg === undefined) throw new Error(`${name}: has_arg ${fields[1]}`);
+    if (arg === undefined)
+      throw new Error(`${name}: has_arg ${String(fields[1])}`);
     const alias = /^'(.)'$/.exec(fields[3] ?? '')?.[1];
     options.push({
-      name: literal[1]!,
+      name: nth(literal, 1),
       arg,
       ...(alias === undefined ? {} : { alias }),
     });
@@ -751,13 +753,14 @@ function grammar(
     };
   const calls = [
     ...clean.matchAll(
-      /\bgetopt(_long)?\s*\(\s*\w+\s*,\s*\w+\s*,\s*((?:"(?:[^"\\]|\\.)*"\s*|\w+\s*)+)(?:,\s*(\w+)\s*,[^)]*)?\)/g,
+      /\bgetopt(_long)?\s*\(\s*\w+\s*,\s*\w+\s*,\s*((?:"(?:[^"\\]|\\.)*"\s*|\w+\b\s*)+)(?:,\s*(\w+)\s*,[^)]*)?\)/g,
     ),
   ];
   if (calls.length !== 1)
     throw new Error(`${url(source)}: ${String(calls.length)} getopt calls`);
-  const [call, long, expressionGroup, longName] = calls[0]!;
-  const expression = expressionGroup!;
+  const found = nth(calls, 0);
+  const [call, long, , longName] = found;
+  const expression = nth(found, 2);
   if (call.includes('\u0000'))
     throw new Error(`${url(source)}: an undecided condition holds the call`);
   let optstring: string;
@@ -777,10 +780,13 @@ function grammar(
   optstring = optstring
     .replace(source.dialect === 'gnu' ? /^[+-]?:?/ : /^\+?:?/, '')
     .replace('W;', '');
+  const array = source.longopts ?? longName;
+  if (long !== undefined && array === undefined)
+    throw new Error(`${url(source)}: getopt_long names no options`);
   const options =
-    long === undefined
+    long === undefined || array === undefined
       ? []
-      : longOptions(clean, source.longopts ?? longName!, defines);
+      : longOptions(clean, array, defines);
   if (JSON.stringify(options).includes('\u0000'))
     throw new Error(`${url(source)}: an undecided condition holds an option`);
   return { short: optstring, long: options, permute };
@@ -789,11 +795,13 @@ function grammar(
 // What each letter of an optstring takes.
 function letters(short: string): Map<string, Argument> {
   const out = new Map<string, Argument>();
-  for (const [, letter, colons] of short.matchAll(/([^:])(:{0,2})/g))
+  for (const match of short.matchAll(/([^:])(:{0,2})/g)) {
+    const colons = nth(match, 2);
     out.set(
-      letter!,
+      nth(match, 1),
       colons === '' ? 'none' : colons === ':' ? 'required' : 'optional',
     );
+  }
   return out;
 }
 
@@ -827,6 +835,7 @@ function union(grammars: readonly Grammar[]): Grammar {
       );
     }
   }
+  const { permute } = nth(grammars, 0);
   return {
     short: [...short]
       .flatMap(([letter, arg]) => (arg === null ? [] : [letter + COLONS[arg]]))
@@ -836,8 +845,8 @@ function union(grammars: readonly Grammar[]): Grammar {
       .sort((a, b) => a.name.localeCompare(b.name)),
     // GNU getopt permutes and BSD's does not: where the owners differ, a word that looks
     // like an option after an operand may be either, and the walk refuses it.
-    permute: grammars.every(({ permute }) => permute === grammars[0]!.permute)
-      ? grammars[0]!.permute
+    permute: grammars.every((grammar) => grammar.permute === permute)
+      ? permute
       : 'owners-differ',
   };
 }
@@ -970,6 +979,12 @@ function changes(before: Grammar, after: Grammar): string[] {
   return out;
 }
 
+function held<K, V>(entries: ReadonlyMap<K, V>, key: K): V {
+  const value = entries.get(key);
+  if (value === undefined) throw new Error('a source or a wrapper is missing');
+  return value;
+}
+
 // Fails when an owner has a release newer than its pin whose sources give other options:
 // the grammar of each wrapper is generated again with that owner's sources at the
 // release, downloaded and held in memory, and the others as pinned.
@@ -992,10 +1007,11 @@ async function drift(pinned: Map<string, Grammar>): Promise<void> {
           );
     // A repository followed by its head moves with every commit of another file.
     if (
+      release === null ||
       bodies === null ||
       sources.every(
         (source) =>
-          hash('sha256', bodies.get(source)!, 'hex') === source.sha256,
+          hash('sha256', held(bodies, source), 'hex') === source.sha256,
       )
     ) {
       console.log(
@@ -1007,11 +1023,11 @@ async function drift(pinned: Map<string, Grammar>): Promise<void> {
     }
     const fresh = await grammarsOf(async (source) =>
       source.owner === owner
-        ? bodies.get(source)!.toString('utf8')
+        ? held(bodies, source).toString('utf8')
         : text(source),
     );
     const changed = [...pinned].flatMap(([wrapper, grammar]) =>
-      changes(grammar, fresh.get(wrapper)!).map(
+      changes(grammar, held(fresh, wrapper)).map(
         (change) => `${wrapper} ${change}`,
       ),
     );

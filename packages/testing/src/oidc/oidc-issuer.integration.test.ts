@@ -156,10 +156,10 @@ test('an authorization request with no login_hint gets a sign-in page whose POST
     });
   const location = (response: Response, from: URL) => {
     const target = response.headers.get('location');
-    assert.ok(
-      target,
-      `${from.href} answered ${response.status} with no redirect`,
-    );
+    if (target === null || target === '')
+      throw new Error(
+        `${from.href} answered ${response.status} with no redirect`,
+      );
     return new URL(target, from);
   };
   const post = (url: URL, email: string) =>
@@ -410,7 +410,7 @@ test('the service of the settings, run as a compose file runs it, is an issuer t
   assert.equal(callback.pathname, '/callback');
   assert.equal(callback.searchParams.get('state'), state);
   assert.equal(callback.searchParams.get('iss'), `${origin}/`);
-  assert.ok(callback.searchParams.get('code'));
+  assert.notEqual(callback.searchParams.get('code') ?? '', '');
 });
 
 test('the image, run with settings that hold only resources, serves discovery and signs an email in through its default client document, for an access token of 3600 seconds with no identity claims', async (t) => {
@@ -847,11 +847,12 @@ test('a container on the network of a secure service that has only NODE_EXTRA_CA
     ([name]) => name.endsWith('_endpoint') || name === 'jwks_uri',
   );
   assert.ok(endpoints.length >= 3, output);
-  for (const [name, endpoint] of endpoints)
-    assert.ok(
-      String(endpoint).startsWith(secure.url.href),
-      `${name} is ${String(endpoint)}`,
-    );
+  assert.deepEqual(
+    endpoints.filter(
+      ([, endpoint]) => !String(endpoint).startsWith(secure.url.href),
+    ),
+    [],
+  );
 });
 
 test('a client signs an email in at the url of a secure service through a client document, and its access token has that url as iss and verifies against the key set there', async (t) => {

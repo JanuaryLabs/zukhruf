@@ -14,6 +14,7 @@ import type {
   DiagramSide,
   Point,
 } from '../lib/model/diagram-ir.ts';
+import { itemAt, present } from './items.ts';
 import {
   type InvariantCode,
   assertSoundLayout,
@@ -249,7 +250,7 @@ describe('assertSoundLayout', () => {
 
     // Assert
     assert.deepEqual(violations, []);
-    assert.doesNotThrow(() => assertSoundLayout(layout));
+    assertSoundLayout(layout);
   });
 
   test('N1: a node that overlaps only the caption part of another node visual', () => {
@@ -283,7 +284,7 @@ describe('assertSoundLayout', () => {
   test('N2: caption text outside the caption box', () => {
     // Arrange
     const layout = soundLayout();
-    nodeIn(layout, 'web').caption!.text = [
+    present(nodeIn(layout, 'web').caption, 'a caption').text = [
       run('public', { x: 390, y: 160, w: 50, h: 12 }),
     ];
 
@@ -423,7 +424,7 @@ describe('assertSoundLayout', () => {
   test('E1: a leader with one point', () => {
     // Arrange
     const layout = soundLayout();
-    layout.leaders[0]!.points = [{ x: 430, y: 50 }];
+    itemAt(layout.leaders, 0).points = [{ x: 430, y: 50 }];
 
     // Assert
     assertOnlyViolation(
@@ -489,7 +490,7 @@ describe('assertSoundLayout', () => {
   test('E3: a leader that passes through the label of a group', () => {
     // Arrange
     const layout = soundLayout();
-    layout.leaders[0]!.points = [
+    itemAt(layout.leaders, 0).points = [
       { x: 380, y: 31 },
       { x: 60, y: 31 },
     ];
@@ -590,7 +591,7 @@ describe('assertSoundLayout', () => {
   test('L1: an edge label that covers a node', () => {
     // Arrange
     const layout = soundLayout();
-    edgeIn(layout, 'api:out', 'db').label!.box = {
+    present(edgeIn(layout, 'api:out', 'db').label, 'a label').box = {
       x: 170,
       y: 104,
       w: 20,
@@ -608,7 +609,12 @@ describe('assertSoundLayout', () => {
   test('L1: an edge label that covers the badge of an edge', () => {
     // Arrange
     const layout = soundLayout();
-    edgeIn(layout, 'web', 'db').label!.box = { x: 300, y: 112, w: 30, h: 16 };
+    present(edgeIn(layout, 'web', 'db').label, 'a label').box = {
+      x: 300,
+      y: 112,
+      w: 30,
+      h: 16,
+    };
 
     // Assert
     assertOnlyViolation(
@@ -621,7 +627,12 @@ describe('assertSoundLayout', () => {
   test('L2: an edge label far from its edge', () => {
     // Arrange
     const layout = soundLayout();
-    edgeIn(layout, 'web', 'db').label!.box = { x: 300, y: 60, w: 30, h: 10 };
+    present(edgeIn(layout, 'web', 'db').label, 'a label').box = {
+      x: 300,
+      y: 60,
+      w: 30,
+      h: 10,
+    };
 
     // Assert
     assertOnlyViolation(
@@ -666,7 +677,7 @@ describe('assertSoundLayout', () => {
   test('N2: a port label outside its node box', () => {
     // Arrange
     const layout = soundLayout();
-    nodeIn(layout, 'api').ports[0]!.label = run('out', {
+    itemAt(nodeIn(layout, 'api').ports, 0).label = run('out', {
       x: 130,
       y: 142,
       w: 30,
@@ -897,7 +908,7 @@ describe('assertSoundLayout', () => {
   test('V1: a leader that bends outside the viewBox', () => {
     // Arrange
     const layout = soundLayout();
-    layout.leaders[0]!.points = [
+    itemAt(layout.leaders, 0).points = [
       { x: 480, y: 35 },
       { x: 610, y: 35 },
       { x: 610, y: 120 },

@@ -4,17 +4,18 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 
 import {
-  type Experimental_DecisionAnswer,
   type Experimental_DecisionQuestion,
   type Experimental_DecisionState,
   experimental_decide,
 } from 'ai';
 import type { MockEmbeddingModelV4 } from 'ai/test';
+import { z } from 'zod';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 import { open } from '@zukhruf/sqlite-open';
 
 import { DecisionServiceModel } from '../index.ts';
+import { raw, refusal } from '../testing/golden-schemas.ts';
 import { rejection } from '../testing/rejection.ts';
 import { service } from '../testing/service.ts';
 import { assertClose, goldenReader } from '../testing/venn-golden.ts';
@@ -29,43 +30,71 @@ type Call = {
   readonly questions: Readonly<Record<string, Experimental_DecisionQuestion>>;
 };
 
-type Answered = {
-  readonly call: Call;
-  readonly answers: Readonly<
-    Record<string, Experimental_DecisionAnswer<Experimental_DecisionQuestion>>
-  >;
-  readonly noneProbability: Readonly<Record<string, number>>;
-};
+// A call as the fixture writes it. The type is a claim that some refused calls
+// break on purpose, as a caller from JavaScript can, such as a question with
+// no instructions. So the schema checks only that it has a state and
+// questions, and the model under test checks the rest.
+const call = z.custom<Call>(
+  (value) =>
+    typeof value === 'object' &&
+    value !== null &&
+    'state' in value &&
+    'questions' in value &&
+    typeof value.questions === 'object' &&
+    value.questions !== null,
+);
+const probabilities = z.record(z.string(), z.number());
+const answered = z.strictObject({
+  call,
+  answers: z.record(
+    z.string(),
+    z.discriminatedUnion('type', [
+      z.strictObject({
+        type: z.literal('choice'),
+        choice: z.string(),
+        probabilities,
+      }),
+      z.strictObject({
+        type: z.literal('score'),
+        score: z.number(),
+        probabilities,
+      }),
+      z.strictObject({ type: z.literal('boolean'), probability: z.number() }),
+    ]),
+  ),
+  noneProbability: probabilities,
+});
+type Answered = z.infer<typeof answered>;
 
 // The raw vector of each text that Venn embedded, and the calls of
 // experimental_decide that Venn's own Decisions API, venn.decisions.decide,
 // answers or refuses (fixtures/generate.py). The answers are in the form of
 // the AI SDK.
-const golden: {
-  readonly raw: Readonly<Record<string, readonly number[]>>;
-  readonly answered: Readonly<
-    Record<
-      | 'kinds'
-      | 'boolean criteria'
-      | 'null criterion'
-      | 'abstention named none'
-      | 'tie'
-      | 'json'
-      | 'text parts'
-      | 'parts'
-      | 'none text'
-      | 'one text',
-      Answered
-    >
-  >;
-  readonly refused: readonly {
-    readonly call: Call;
-    readonly code: string;
-    readonly status: number;
-  }[];
-} = JSON.parse(
-  readFileSync(join(import.meta.dirname, 'fixtures/expected.json'), 'utf8'),
-);
+const golden = z
+  .object({
+    raw,
+    answered: z.record(
+      z.enum([
+        'kinds',
+        'boolean criteria',
+        'null criterion',
+        'abstention named none',
+        'tie',
+        'json',
+        'text parts',
+        'parts',
+        'none text',
+        'one text',
+      ]),
+      answered,
+    ),
+    refused: z.array(z.strictObject({ call, ...refusal })),
+  })
+  .parse(
+    JSON.parse(
+      readFileSync(join(import.meta.dirname, 'fixtures/expected.json'), 'utf8'),
+    ),
+  );
 
 // The reader that Venn's service had.
 function fixtureReader(): MockEmbeddingModelV4 {

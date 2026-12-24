@@ -198,7 +198,15 @@ test('Penalized throws a RangeError for a factor above 1, below 0 or NaN, so a p
       ).score({ a: 1 }, testCase),
   );
 
-  for (const score of scores) assert.throws(score, RangeError);
+  const refused = scores.map((score) => {
+    try {
+      score();
+    } catch (error) {
+      return error instanceof RangeError;
+    }
+    return false;
+  });
+  assert.deepEqual(refused, [true, true, true]);
 });
 
 test('Penalized multiplies the part by each factor in the order of its arguments and keeps the whole, as evaluate.py multiplies raw × hardening × coverage_gate', () => {

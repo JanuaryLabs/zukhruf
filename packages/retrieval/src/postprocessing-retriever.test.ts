@@ -4,6 +4,7 @@ import { setImmediate as nextTurn } from 'node:timers/promises';
 
 import type { RerankingModel } from 'ai';
 
+import { Latch } from '@zukhruf/async';
 import { test } from '@zukhruf/parameterized-test';
 import { open } from '@zukhruf/sqlite-open';
 import { Vector } from '@zukhruf/vectors';
@@ -114,9 +115,10 @@ const reranker = (seen: Seen[] = []): RerankingModel => ({
     return {
       ranking: documents.values
         .map((text, index) => {
-          const relevanceScore = relevance.get(String(text));
+          const relevanceScore =
+            typeof text === 'string' ? relevance.get(text) : undefined;
           if (relevanceScore === undefined)
-            throw new Error(`The test ranks no ${String(text)}`);
+            throw new Error(`The test ranks no ${JSON.stringify(text)}`);
           return { index, relevanceScore };
         })
         .toSorted((a, b) => b.relevanceScore - a.relevanceScore),
@@ -393,19 +395,19 @@ test("the caller's abort while a postprocessor runs aborts its signal with the r
   // Arrange: the postprocessor honours its signal, but stops only when
   // released.
   const events: string[] = [];
-  const release = Promise.withResolvers<void>();
+  const release = new Latch();
   const signals: (AbortSignal | undefined)[] = [];
-  const started = Promise.withResolvers<void>();
+  const started = new Latch();
   const postprocessor: Postprocessor<
     StoredPassage,
     ScoredPassage<StoredPassage>
   > = {
     postprocess: async (_passages, _query, options) => {
       signals.push(options?.signal);
-      started.resolve();
-      return await stopsWhenReleased(options?.signal, release.promise, () =>
-        events.push('postprocessor stopped'),
-      );
+      started.open();
+      return await stopsWhenReleased(options?.signal, release.wait(), () => {
+        events.push('postprocessor stopped');
+      });
     },
   };
   const retriever = new PostprocessingRetriever({
@@ -425,11 +427,11 @@ test("the caller's abort while a postprocessor runs aborts its signal with the r
         return error;
       },
     );
-  await started.promise;
+  await started.wait();
   controller.abort(reason);
   await nextTurn();
   events.push('released');
-  release.resolve();
+  release.open();
   const outcome = await call;
 
   // Assert
@@ -446,9 +448,9 @@ test("the caller's abort while a postprocessor runs aborts its signal with the r
 test("the caller's abort while the retriever searches aborts its signal with the reason, and the call waits until it has stopped, then rejects with the reason (#6968)", async () => {
   // Arrange: the retriever honours its signal, but stops only when released.
   const events: string[] = [];
-  const release = Promise.withResolvers<void>();
+  const release = new Latch();
   const signals: (AbortSignal | undefined)[] = [];
-  const started = Promise.withResolvers<void>();
+  const started = new Latch();
   const retriever = new PostprocessingRetriever({
     retriever: {
       retrieve: async (
@@ -456,10 +458,10 @@ test("the caller's abort while the retriever searches aborts its signal with the
         options: RetrieveOptions<StoredPassage> = {},
       ): Promise<never> => {
         signals.push(options.signal);
-        started.resolve();
-        return await stopsWhenReleased(options.signal, release.promise, () =>
-          events.push('retriever stopped'),
-        );
+        started.open();
+        return await stopsWhenReleased(options.signal, release.wait(), () => {
+          events.push('retriever stopped');
+        });
       },
     },
     postprocessors: [],
@@ -477,11 +479,11 @@ test("the caller's abort while the retriever searches aborts its signal with the
         return error;
       },
     );
-  await started.promise;
+  await started.wait();
   controller.abort(reason);
   await nextTurn();
   events.push('released');
-  release.resolve();
+  release.open();
   const outcome = await call;
 
   // Assert

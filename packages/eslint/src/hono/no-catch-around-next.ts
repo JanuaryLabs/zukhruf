@@ -1,4 +1,8 @@
-import { ESLintUtils, type TSESTree } from '@typescript-eslint/utils';
+import {
+  AST_NODE_TYPES,
+  ESLintUtils,
+  type TSESTree,
+} from '@typescript-eslint/utils';
 import type { Rule } from 'eslint';
 
 import { eslintRule } from '../authoring/rule-module.ts';
@@ -6,8 +10,8 @@ import { scopedRule } from '../authoring/scoped-rule.ts';
 
 function isNextCall(expression: TSESTree.Expression | null): boolean {
   return (
-    expression?.type === 'CallExpression' &&
-    expression.callee.type === 'Identifier' &&
+    expression?.type === AST_NODE_TYPES.CallExpression &&
+    expression.callee.type === AST_NODE_TYPES.Identifier &&
     expression.callee.name === 'next' &&
     expression.arguments.length === 0
   );
@@ -15,17 +19,18 @@ function isNextCall(expression: TSESTree.Expression | null): boolean {
 
 function isAwaitedNext(expression: TSESTree.Expression | null): boolean {
   return (
-    expression?.type === 'AwaitExpression' && isNextCall(expression.argument)
+    expression?.type === AST_NODE_TYPES.AwaitExpression &&
+    isNextCall(expression.argument)
   );
 }
 
 function onlyCallsNext([statement, ...rest]: TSESTree.Statement[]): boolean {
   if (statement === undefined || rest.length > 0) return false;
-  if (statement.type === 'ExpressionStatement') {
+  if (statement.type === AST_NODE_TYPES.ExpressionStatement) {
     return isAwaitedNext(statement.expression);
   }
   return (
-    statement.type === 'ReturnStatement' &&
+    statement.type === AST_NODE_TYPES.ReturnStatement &&
     (isAwaitedNext(statement.argument) || isNextCall(statement.argument))
   );
 }

@@ -73,7 +73,10 @@ export async function startSshClientRig(
       await readFile(`${userKeyFile}.pub`, 'utf8'),
     );
     const knownHosts = join(directory.path, 'known_hosts');
-    await writeFile(knownHosts, `ssh-server-test ${hostKey.publicKey}\n`);
+    await writeFile(
+      knownHosts,
+      `ssh-server-test ${hostKey.publicKey.toString()}\n`,
+    );
     const config = join(directory.path, 'ssh_config');
     await writeFile(
       config,
