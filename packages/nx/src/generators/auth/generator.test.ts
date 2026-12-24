@@ -4,13 +4,16 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { type Tree } from '@nx/devkit';
+import { type Tree, updateJson } from '@nx/devkit';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 import { Command } from '@zukhruf/process';
 
-import { readManifest } from '../../testing/generated-json.ts';
+import {
+  type GeneratedManifest,
+  readManifest,
+} from '../../testing/generated-json.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
 import { lintBlackBoxTests } from '../../testing/lint-black-box-tests.ts';
 import { lintManifests } from '../../testing/lint-manifests.ts';
@@ -464,21 +467,47 @@ test('a second run with a web adds nothing twice', async () => {
     backend: 'apps/backend',
   });
   await authGenerator(tree, { ...options, web: 'apps/web' });
-  const files = [
-    'apps/backend/.env',
-    'apps/backend/.env.example',
-    'apps/web/package.json',
-    'apps/web/src/auth-client.ts',
-    'apps/web/src/session.ts',
-  ];
-  const first = files.map((path) => tree.read(path, 'utf-8'));
+  const firstRun = changes(tree);
 
   await authGenerator(tree, { ...options, web: 'apps/web' });
 
-  assert.deepEqual(
-    files.map((path) => tree.read(path, 'utf-8')),
-    first,
-  );
+  assert.deepEqual(changes(tree), firstRun);
+});
+
+test('a second run keeps the versions and targets that a person changed and adds the ones that are missing', async () => {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  await reactAppGenerator(tree, { directory: 'apps/web' });
+  await prismaGenerator(tree, {
+    directory: 'packages/db',
+    backend: 'apps/backend',
+  });
+  await authGenerator(tree, { ...options, web: 'apps/web' });
+  const backendPath = 'apps/backend/package.json';
+  const webPath = 'apps/web/package.json';
+  const authCheck = readManifest(tree, backendPath).nx.targets['auth:check'];
+  updateJson(tree, backendPath, (manifest: GeneratedManifest) => {
+    manifest.dependencies['better-auth'] = '99.0.0';
+    Reflect.deleteProperty(manifest.dependencies, '@zukhruf/authentication');
+    manifest.nx.targets['auth:generate'] = { command: 'node generate.ts' };
+    Reflect.deleteProperty(manifest.nx.targets, 'auth:check');
+    return manifest;
+  });
+  updateJson(tree, webPath, (manifest: GeneratedManifest) => {
+    manifest.dependencies['@zukhruf/authentication'] = '99.0.0';
+    Reflect.deleteProperty(manifest.dependencies, 'better-auth');
+    return manifest;
+  });
+  const backend = readManifest(tree, backendPath);
+  const web = readManifest(tree, webPath);
+
+  await authGenerator(tree, { ...options, web: 'apps/web' });
+
+  backend.dependencies['@zukhruf/authentication'] = zukhrufVersion;
+  backend.nx.targets['auth:check'] = authCheck;
+  web.dependencies['better-auth'] = appPackageVersions['better-auth'];
+  assert.deepEqual(readManifest(tree, backendPath), backend);
+  assert.deepEqual(readManifest(tree, webPath), web);
 });
 
 test('the backend gets a session middleware that loads startup.ts only on a request', async () => {

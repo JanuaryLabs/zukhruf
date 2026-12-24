@@ -78,6 +78,27 @@ test('a second run changes nothing', async () => {
   assert.deepEqual(changes(tree), firstRun);
 });
 
+test('a second run keeps the versions of the web that a person changed and adds the one that is missing', async () => {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  await reactAppGenerator(tree, { directory: 'apps/web' });
+  await pairGenerator(tree, { api: 'apps/backend', web: 'apps/web' });
+  const path = 'apps/web/package.json';
+  updateJson(tree, path, (manifest: GeneratedManifest) => {
+    manifest.dependencies['@acme/backend-client'] = '1.2.3';
+    manifest.dependencies.zod = '99.0.0';
+    Reflect.deleteProperty(manifest.dependencies, 'fast-content-type-parse');
+    return manifest;
+  });
+  const mine = readManifest(tree, path);
+
+  await pairGenerator(tree, { api: 'apps/backend', web: 'apps/web' });
+
+  mine.dependencies['fast-content-type-parse'] =
+    appPackageVersions['fast-content-type-parse'];
+  assert.deepEqual(readManifest(tree, path), mine);
+});
+
 test('an api that is not a node-app stops the generator', async () => {
   const tree = generatorTree();
   await reactAppGenerator(tree, { directory: 'apps/web' });

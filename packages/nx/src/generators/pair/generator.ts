@@ -6,6 +6,7 @@ import {
   updateJson,
 } from '@nx/devkit';
 
+import { addMissingKeys } from '../add-keys.ts';
 import { appDirectory, projectNameOf } from '../app-directory.ts';
 import { insertAt } from '../insert-at.ts';
 import { writeDockerfile } from '../node-app/image/image.ts';
@@ -103,12 +104,11 @@ export default async function pairGenerator(
     (packageJson: { dependencies?: Record<string, string> }) => {
       // The web bundles the client, so the runtime dependencies of the client
       // are in the manifest of the web (dependency-checks of a bundled app).
-      packageJson.dependencies = {
-        ...packageJson.dependencies,
+      packageJson.dependencies = addMissingKeys(packageJson.dependencies, {
         [client.name]: '*',
         'fast-content-type-parse': versions['fast-content-type-parse'],
         zod: versions.zod,
-      };
+      });
       return packageJson;
     },
   );

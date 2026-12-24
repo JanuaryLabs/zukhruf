@@ -13,6 +13,7 @@ import {
 
 import { Command, ExitError } from '@zukhruf/process';
 
+import { addMissingKeys } from '../add-keys.ts';
 import { appDirectory, projectNameOf } from '../app-directory.ts';
 import { envMarker, infraRoot } from '../dokploy/files.ts';
 import { addEnvEntry } from '../env-file.ts';
@@ -134,17 +135,16 @@ export default async function authGenerator(
     tree,
     `${backendRoot}/package.json`,
     (packageJson: PackageJson) => {
-      packageJson.dependencies = {
-        ...packageJson.dependencies,
+      packageJson.dependencies = addMissingKeys(packageJson.dependencies, {
         'better-auth': versions['better-auth'],
         '@zukhruf/authentication': zukhrufVersion,
-      };
+      });
       packageJson.nx = {
         ...packageJson.nx,
-        targets: {
-          ...packageJson.nx?.targets,
-          ...authTargets({ backendRoot, dbRoot, dbName }),
-        },
+        targets: addMissingKeys<unknown>(
+          packageJson.nx?.targets,
+          authTargets({ backendRoot, dbRoot, dbName }),
+        ),
       };
       return packageJson;
     },
@@ -282,9 +282,10 @@ function wireWeb(tree: Tree, backendRoot: string, webRoot: string): void {
   updateJson(tree, `${webRoot}/package.json`, (packageJson: PackageJson) => {
     const reactRouter = packageJson.dependencies?.['react-router'];
     packageJson.dependencies = {
-      ...packageJson.dependencies,
-      'better-auth': versions['better-auth'],
-      '@zukhruf/authentication': zukhrufVersion,
+      ...addMissingKeys(packageJson.dependencies, {
+        'better-auth': versions['better-auth'],
+        '@zukhruf/authentication': zukhrufVersion,
+      }),
       // npm refuses a react-router below the peer range of
       // @zukhruf/authentication (ERESOLVE). A newer one stays.
       'react-router':

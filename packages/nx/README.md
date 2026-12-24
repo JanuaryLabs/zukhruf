@@ -1614,7 +1614,7 @@ A second run of `node-app` on a backend adds what is missing and keeps what is t
 - The `Dockerfile` is the generator's, so it is written again, for the `workspaces`, the port and the server build that the repo has now. It keeps the web app that `pair` put in it, which `node-app` reads from its `--projects` list. After `pair` ran on two web apps, that is the last one. When you delete the `Dockerfile`, run `pair` again after `node-app`.
 - The port stays the `PORT` of `.env.example`. With another `--port`, `node-app` changes nothing for it and logs the places to change.
 
-Before #10013, a second run wrote the app as new. Run `pair`, `prisma` and `auth` again on an app that lost their lines: each adds what is missing.
+Before #10013, a second run wrote the app as new. Run `pair`, `prisma` and `auth` again on an app that lost their lines: each adds what is missing, and keeps a dependency version or a target that is there, with the one exception of `react-router` in [What the auth generator writes](#what-the-auth-generator-writes).
 
 ### What the image runs
 
@@ -1738,7 +1738,7 @@ The schema sets `additionalProperties: false`. The package name is `@<scope>/<la
 | `package.json` `nx.targets`                                    | `up`: `docker compose --file <root>/compose.dev.yml up --detach --wait database`, then `prisma migrate deploy`, with `CONNECTION_STRING` pinned to the local URL; `down`: `docker compose … down`, which keeps the volume                             |
 | `Dockerfile.migration`                                         | `npm ci --workspace=<package>` installs the CLI from the lockfile, and `CMD npx prisma migrate deploy` applies the migrations to the `CONNECTION_STRING` of the container                                                                             |
 
-At the root: `compose.dev.yml` when missing, with one `database` service (the `postgres:18-alpine` of the deployed stack on `127.0.0.1:<port>`, the database `<scope>`, a named volume at `/var/lib/postgresql`, a `pg_isready` healthcheck); `@zukhruf/nx/prisma` in `plugins`; `migrate:check` in the `dependsOn` of the `typecheck` default, with `...` (the `generate` entries are the rule of `init`, ADR 0019); `<root>/src/prisma` in `.gitignore` and `.prettierignore`; `.dockerignore` when missing; the package root in `workspaces` when no `<parent>/*` glob holds it; `@zukhruf/testing`; and `@prisma/engines: true`, `prisma: false`, `ssh2: false`, `cpu-features: false` in `allowScripts`. A second run keeps the files of the package and adds no line or key twice.
+At the root: `compose.dev.yml` when missing, with one `database` service (the `postgres:18-alpine` of the deployed stack on `127.0.0.1:<port>`, the database `<scope>`, a named volume at `/var/lib/postgresql`, a `pg_isready` healthcheck); `@zukhruf/nx/prisma` in `plugins`; `migrate:check` in the `dependsOn` of the `typecheck` default, with `...` (the `generate` entries are the rule of `init`, ADR 0019); `<root>/src/prisma` in `.gitignore` and `.prettierignore`; `.dockerignore` when missing; the package root in `workspaces` when no `<parent>/*` glob holds it; `@zukhruf/testing`; and `@prisma/engines: true`, `prisma: false`, `ssh2: false`, `cpu-features: false` in `allowScripts`. A second run keeps the files of the package, its `package.json` too, and adds no line or key twice. The backend gets each dependency that it lacks, and one that is there keeps its version.
 
 With `--backend`, the node-app gets:
 
@@ -1775,7 +1775,7 @@ The decisions are in [ADR 0012](./docs/adr/0012-the-prisma-generator-writes-a-po
 
 ## auth generator
 
-`auth` adds better-auth 1.7.26 to a node-app and to the db package that the prisma generator wired into it. meddit needs sign-in, and text2sql, thing and blackboard each set better-auth up by hand (#4719).
+`auth` adds better-auth to a node-app and to the db package that the prisma generator wired into it. meddit needs sign-in, and text2sql, thing and blackboard each set better-auth up by hand (#4719).
 
 ### Add sign-in to a backend
 
@@ -1860,7 +1860,7 @@ interface AuthOptions {
 | `infra/src/environments/production/main.tf` | when the dokploy generator wrote the infra: `BETTER_AUTH_SECRET = random_password.better_auth.result` and `BETTER_AUTH_URL = "https://${local.host}"` above the marker of the `env` map of `module "stack"`; only when `BETTER_AUTH_SECRET` is not there |
 | `infra/src/environments/production/auth.tf` | when the dokploy generator wrote the infra: `random_password.better_auth`, 64 characters, no special characters, with `prevent_destroy`, because a new secret signs every user out; only when missing                                                    |
 
-At the root: the CLI `auth` in `devDependencies`. The generator writes no migration. A second run adds nothing twice. A repo without `module "stack"` in `infra/src/environments/production/main.tf` gets no file in `infra/`.
+At the root: the CLI `auth` in `devDependencies`. The generator writes no migration. A second run adds each dependency and target that is missing, and one that is there stays, except a `react-router` below 8.5.2. A repo without `module "stack"` in `infra/src/environments/production/main.tf` gets no file in `infra/`.
 
 ### What the auth targets run
 
@@ -1871,7 +1871,7 @@ Both run in the backend root with `NODE_OPTIONS=--conditions=development`, so ji
 
 ### Versions that the auth generator writes
 
-`better-auth` and `auth` have one exact version, 1.7.26, in `appPackageVersions`, and a test checks that they are equal. `@zukhruf/authentication` gets the version of this package, as every zukhruf package has the same version.
+`better-auth` and `auth` have one exact version in `appPackageVersions`, and a test checks that they are equal. `@zukhruf/authentication` gets the version of this package, as every zukhruf package has the same version.
 
 ### Errors of the auth generator
 

@@ -12,6 +12,7 @@ import {
   writeJson,
 } from '@nx/devkit';
 
+import { addMissingKeys } from '../add-keys.ts';
 import { addLines } from '../add-lines.ts';
 import { appDirectory } from '../app-directory.ts';
 import { addEnvEntry } from '../env-file.ts';
@@ -437,13 +438,13 @@ function wireBackend(
     tree,
     `${backendRoot}/package.json`,
     (packageJson: PackageJson) => {
-      packageJson.dependencies = {
-        ...packageJson.dependencies,
-        ...serverBuild.dependenciesOn({
+      packageJson.dependencies = addMissingKeys(
+        packageJson.dependencies,
+        serverBuild.dependenciesOn({
           name: packageName,
           dependencies: packageDependencies,
         }),
-      };
+      );
       // serve starts the local Postgres and migrates it first, so the
       // backend and its portless target start on a machine with no database.
       // ^up reaches the db package through the import graph
