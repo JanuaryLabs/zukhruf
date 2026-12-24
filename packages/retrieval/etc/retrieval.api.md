@@ -307,7 +307,7 @@ export interface ListScores {
 }
 
 // @public
-export class LongContextReorder implements Postprocessor<Passage> {
+export class LongContextReorder implements Postprocessor {
     // (undocumented)
     postprocess<I extends RankedPassage>(passages: readonly I[], _query?: string, options?: {
         readonly signal?: AbortSignal;
@@ -318,7 +318,7 @@ export class LongContextReorder implements Postprocessor<Passage> {
 export function max(): Combination;
 
 // @public
-export class MaximalMarginalRelevance implements Postprocessor<Passage> {
+export class MaximalMarginalRelevance implements Postprocessor {
     constructor(options: {
         readonly model: EmbeddingModel;
         readonly lambda?: number;

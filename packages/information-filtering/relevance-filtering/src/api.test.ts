@@ -15,13 +15,6 @@ describe('the API', () => {
   test('makes illegal inputs fail the type check: answers that were not parsed, no keyword for cold start, a stream that can repeat an id, and a score that cannot be stopped', () => {
     // A function that is never called: the type checker reads it.
     const illegal = (vectors: Vectors, model: Experimental_DecisionModel) => [
-      new SimilarityScorer({
-        vectors,
-        descriptionVector: [1, 0],
-        // @ts-expect-error answers that were not parsed can hold no yes (#3383).
-        answers: new Map([['a', { relevant: false, text: 'A' }]]),
-        keywords: [],
-      }),
       // @ts-expect-error cold start needs at least one keyword (#3383).
       new KeywordScorer({ vectors, descriptionVector: [1, 0], keywords: [] }),
       new DecisionScorer({ model, description: 'Chips.' }).score(
@@ -32,7 +25,17 @@ describe('the API', () => {
       // @ts-expect-error a score takes a signal, so a host can stop it (#3430).
       new DecisionScorer({ model, description: 'Chips.' }).score(new Map()),
     ];
+    // Answers that were not parsed can hold no yes (#3383): false does not
+    // compile when the scorer takes them.
+    const takes: {
+      readonly unparsedAnswers: [
+        Map<string, { relevant: boolean; text: string }>,
+      ] extends [ConstructorParameters<typeof SimilarityScorer>[0]['answers']]
+        ? true
+        : false;
+    } = { unparsedAnswers: false };
     assert.equal(typeof illegal, 'function');
+    assert.deepEqual(takes, { unparsedAnswers: false });
   });
 
   test('has no profile and none of the errors that the types now rule out', () => {

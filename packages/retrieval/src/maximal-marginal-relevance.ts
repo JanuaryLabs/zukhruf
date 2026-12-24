@@ -3,7 +3,6 @@ import { type EmbeddingModel, embed } from 'ai';
 import { Vector, cosineSimilarity } from '@zukhruf/vectors';
 
 import { positiveInteger } from './count.ts';
-import type { Passage } from './passage.ts';
 import type { Postprocessor } from './postprocessor.ts';
 import { wordedNeed } from './query-bundle.ts';
 import type { RankedPassage } from './ranked-passage.ts';
@@ -26,7 +25,7 @@ import { VectorMissingError } from './vector-missing-error.ts';
  * A query that is empty or white space only is a `RangeError` before the
  * model is called.
  */
-export class MaximalMarginalRelevance implements Postprocessor<Passage> {
+export class MaximalMarginalRelevance implements Postprocessor {
   readonly #model: EmbeddingModel;
   readonly #lambda: number;
   readonly #topK: number;

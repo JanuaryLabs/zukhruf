@@ -724,12 +724,9 @@ export const cancelling: Pick<PostgresQueryable, 'query'> = {
     return [];
   },
 };
-export const oldQueryable: Pick<PostgresQueryable, 'query'> = {
-  query: async (_sql, _parameters, options) => {
-    options?.abortSignal?.throwIfAborted(); // TS2339
-    return [];
-  },
-};
+export type OldQueryable = NonNullable<
+  Parameters<PostgresQueryable['query']>[2]
+>['abortSignal']; // TS2339
 
 // Each keyword retriever takes a match of its own engine, a Strategy over
 // the keyword index of that engine (ADR 0027): the match is required, the old
@@ -835,9 +832,20 @@ export const frequencyWithCutoff = new DropMostFrequent(articlesIndex, {
 });
 const and = { operator: 'AND' } as const;
 export const containsWithOperator = new ContainsAll(documentsIndex, and); // TS2554
-export const sqliteGivenPostgres = new AndMatch(articlesIndex); // TS2345
-export const postgresGivenSqlServer = new AllWords(documentsIndex); // TS2345
-export const sqlServerGivenSqlite = new FreeText(labelsIndex); // TS2345
+// A type argument has the check of a constructor argument.
+type Given<Parameter, Argument extends Parameter> = Argument;
+export type SqliteGivenPostgres = Given<
+  ConstructorParameters<typeof AndMatch<Metadata>>[0],
+  typeof articlesIndex // TS2344
+>;
+export type PostgresGivenSqlServer = Given<
+  ConstructorParameters<typeof AllWords<Metadata>>[0],
+  typeof documentsIndex // TS2344
+>;
+export type SqlServerGivenSqlite = Given<
+  ConstructorParameters<typeof FreeText<Metadata>>[0],
+  typeof labelsIndex // TS2344
+>;
 export const sqliteGivenPostgresMatch = new SqliteBM25Retriever({
   matching: new AllWords(articlesIndex), // TS2322
 });
@@ -1012,7 +1020,10 @@ export const plainAndHit = async () =>
         collapsing: { retriever: collapsing },
       },
     }).retrieve('q')
-  ).passages[0]?.innerHits; // TS2339
+  ).passages[0];
+export type InnerHitsOfPlainAndHit = NonNullable<
+  Awaited<ReturnType<typeof plainAndHit>>
+>['innerHits']; // TS2339
 export const scoredAndHit = new FusionRetriever({
   retrievers: {
     engine: { retriever: scoredEngine },

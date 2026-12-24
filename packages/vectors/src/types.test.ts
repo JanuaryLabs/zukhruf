@@ -33,13 +33,26 @@ function refusedByTheTypes(): void {
   sqlserver.fromSql(Int8Vector, '[1]');
   // @ts-expect-error SQLite has no float16 vector.
   sqlite.toSql(HalfVector.from([1]));
-  // @ts-expect-error A distance compares two vectors of one element type.
-  dot(Vector.from([1]), HalfVector.from([1]));
-  // @ts-expect-error Hamming compares bit vectors only.
-  hammingDistance(Vector.from([1]), Vector.from([1]));
 }
 
-test('the types refuse each vector that an engine or a distance does not take', () => {
+test('dot compares two vectors of one element type, and hammingDistance compares bit vectors only', () => {
+  // The typecheck target proves the claims: false does not compile when the
+  // function takes the vector.
+  const takes: {
+    readonly dot: [HalfVector] extends [Parameters<typeof dot<Vector>>[1]]
+      ? true
+      : false;
+    readonly hammingDistance: [Vector] extends [
+      Parameters<typeof hammingDistance>[number],
+    ]
+      ? true
+      : false;
+  } = { dot: false, hammingDistance: false };
+
+  assert.deepEqual(takes, { dot: false, hammingDistance: false });
+});
+
+test('the types refuse each vector that an engine does not take', () => {
   // Assert: the claims are the @ts-expect-error lines above, which the typecheck target proves.
   assert.equal(typeof refusedByTheTypes, 'function');
 });

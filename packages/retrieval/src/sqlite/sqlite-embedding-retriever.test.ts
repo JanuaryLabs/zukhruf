@@ -11,7 +11,6 @@ import { open } from '@zukhruf/sqlite-open';
 import { DimensionMismatchError, Vector } from '@zukhruf/vectors';
 import { install, toSql } from '@zukhruf/vectors/sqlite';
 
-import type { SimilarityGrouping } from '../grouping.ts';
 import {
   FieldCollapse,
   type Grouping,
@@ -27,7 +26,6 @@ import {
   SqliteExactSearch,
   SqlitePassageStore,
   SqlitePassageVectors,
-  type SqliteVectorSearch,
 } from '../sqlite.ts';
 import {
   v00,
@@ -101,7 +99,7 @@ const searches: readonly {
   readonly name: string;
   readonly of: <M extends Metadata>(
     vectors: SqlitePassageVectors<M>,
-  ) => SqliteVectorSearch<M, SimilarityGrouping<M>>;
+  ) => SqliteExactSearch<M> | MemoryExactSearch<M>;
 }[] = [
   {
     name: 'SqliteExactSearch',

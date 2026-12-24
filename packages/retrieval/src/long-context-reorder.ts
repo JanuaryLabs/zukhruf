@@ -1,4 +1,3 @@
-import type { Passage } from './passage.ts';
 import type { Postprocessor } from './postprocessor.ts';
 import type { RankedPassage } from './ranked-passage.ts';
 
@@ -14,7 +13,7 @@ import type { RankedPassage } from './ranked-passage.ts';
  * same order for a list sorted best first. The scores stay; the list is no
  * longer sorted by them.
  */
-export class LongContextReorder implements Postprocessor<Passage> {
+export class LongContextReorder implements Postprocessor {
   async postprocess<I extends RankedPassage>(
     passages: readonly I[],
     _query?: string,

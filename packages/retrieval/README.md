@@ -1903,7 +1903,7 @@ class PostprocessingRetriever<
 // Each built-in keeps the kind it gets: postprocess<I extends RankedPassage>(…):
 // Promise<I[]>, ContextWindow<M> postprocess<I extends RankedPassage<StoredPassage<M>>>(…),
 // and Collapse<P, F> postprocess<I extends RankedPassage<Holding<P, F>>>(…) of passages that have F.
-class MaximalMarginalRelevance implements Postprocessor<Passage> {
+class MaximalMarginalRelevance implements Postprocessor {
   constructor(options: {
     readonly model: EmbeddingModel; // the model of the passage vectors; it embeds the query
     readonly lambda?: number; // 0.5; 1 = relevance only
@@ -2009,7 +2009,7 @@ class Collapse<
     passages: readonly I[],
   ): Promise<I[]>;
 }
-class LongContextReorder implements Postprocessor<Passage> {}
+class LongContextReorder implements Postprocessor {}
 class ContextWindow<M extends Metadata = Metadata> implements Postprocessor<
   StoredPassage<M>
 > {
