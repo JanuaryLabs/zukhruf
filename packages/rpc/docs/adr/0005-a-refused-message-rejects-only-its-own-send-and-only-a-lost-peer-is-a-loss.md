@@ -1,5 +1,7 @@
 # A refused message rejects only its own send, and only a lost peer is a loss
 
+Amended on 2026-12-24 (#10111): the server sends its `RemoteSerializationError` in the same turns as a thrown error ([ADR 0008](./0008-a-thrown-error-crosses-without-the-fields-that-its-channel-refuses-and-names-them.md)). This record said that no refusal has an own field; a refusal can be an error that a getter of the returned value threw.
+
 Superseded in part on 2026-12-24 (#10033) for a refused answer that is a thrown error. The error crosses without the fields that the channel refuses; `RemoteSerializationError` stays for a returned value and for a thrown value that is not an error ([ADR 0008](./0008-a-thrown-error-crosses-without-the-fields-that-its-channel-refuses-and-names-them.md)).
 
 Status: Accepted 2026-11-28 (backlog #6336).
@@ -33,7 +35,7 @@ The leaders give the serializer's error to the caller and answer every call:
 
 A caller that sends a value that the channel cannot carry gets the channel's own error and can go on with the same link. A consumer drops any restart it did on a refusal: `@zukhruf/sqlite-queue`'s thread now answers the next call. A `Connection` of a consumer must throw a refusal at the send and reject only with `ConnectionClosedError`, or the supervisor counts the rejection as a loss.
 
-The server sends its `RemoteSerializationError` with no guard. That answer carries only the codec's encoding of the refusal, and no refusal that Node gives has an own field: the `DataCloneError` of a worker and of a `MessagePort`, the `Error` of the `'advanced'` serializer and IPC channel, and the `TypeError` of a BigInt and of a cycle in `JSON.stringify` and the `'json'` IPC channel. So the answer clones, and it is valid JSON. A `Connection` whose refusal carries a field that its channel cannot carry would have that answer refused too, so a refusal must hold only values that its own channel carries.
+The server sends its `RemoteSerializationError` whole, and then without what each serializer refuses, as it sends a thrown error (ADR 0008). The refusals that Node makes have no own field: the `DataCloneError` of a worker and of a `MessagePort`, the `Error` of the `'advanced'` serializer and IPC channel, and the `TypeError` of a BigInt and of a cycle in `JSON.stringify` and the `'json'` IPC channel. But a channel also throws what a getter of the returned value throws, and that error can have any own field. A `Connection` that refuses every one of these turns still ends the server with an unhandled rejection, so a `Connection` must carry an error that has only its class, its text and its stack. That is not enough by itself: the turns leave out only what one of the three serializers refuses. A `Connection` that refuses a value that all three carry, such as a `Map`, also ends the server when a getter of the returned value throws an error with that value.
 
 ## Confirmation
 

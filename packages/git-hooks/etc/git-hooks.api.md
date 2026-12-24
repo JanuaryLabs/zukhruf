@@ -82,8 +82,6 @@ export class CommitMessage {
     readonly subject: string;
     // (undocumented)
     readonly text: string;
-    // Warning: (ae-forgotten-export) The symbol "Trailer" needs to be exported by the entry point index.d.ts
-    //
     // (undocumented)
     readonly trailers: readonly Trailer[];
 }
@@ -277,8 +275,6 @@ export interface Outcome {
 export class PackagedSnapshot extends Snapshot {
     // Warning: (ae-forgotten-export) The symbol "Clone" needs to be exported by the entry point index.d.ts
     constructor(clone: Clone);
-    // Warning: (ae-forgotten-export) The symbol "RunOptions" needs to be exported by the entry point index.d.ts
-    //
     // (undocumented)
     bin(name: string, args: readonly string[], options?: RunOptions): Promise<ProcessResult>;
     // (undocumented)
@@ -379,6 +375,14 @@ export class ReleaseType extends Step<CommitMsg> {
 }
 
 // @public (undocumented)
+export interface RunOptions {
+    // (undocumented)
+    readonly env?: Readonly<Record<string, string>>;
+    // (undocumented)
+    readonly project?: string;
+}
+
+// @public (undocumented)
 export class Snapshot {
     constructor(clone: Clone);
     // (undocumented)
@@ -453,6 +457,14 @@ export class Sync extends Step<Commit> {
     readonly name = "sync";
     // (undocumented)
     run(commit: Commit): Promise<Outcome>;
+}
+
+// @public (undocumented)
+export interface Trailer {
+    // (undocumented)
+    readonly key: string;
+    // (undocumented)
+    readonly value: string;
 }
 
 // @public (undocumented)

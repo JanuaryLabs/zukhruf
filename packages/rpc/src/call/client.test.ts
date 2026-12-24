@@ -345,6 +345,55 @@ describe('A call whose connection is lost', () => {
   });
 });
 
+describe('A call that the peer answers with an error of no encoded shape', () => {
+  void test.each(
+    [
+      { shape: 'a number', error: 1 },
+      { shape: 'null', error: null },
+      {
+        shape: 'an encoded error whose message is an object',
+        error: { name: 'Error', message: {}, stack: undefined, fields: {} },
+      },
+    ],
+    ({ shape, error }) =>
+      test(`rejects with a TypeError that names the method, and the next call is answered, when the error is ${shape}`, async (t) => {
+        // Arrange: a peer that is no Server of this package.
+        const peer = scriptedPeer<RpcMessage>(async (message) => {
+          if (!('method' in message)) return;
+          peer.deliver(
+            message.method === 'fail'
+              ? { id: message.id, error }
+              : { id: message.id, result: 'pong' },
+          );
+        });
+        await using client = new Client<{ fail(): void; ping(): string }>(
+          new ConnectionSupervisor(peer.connection),
+          {
+            errors: new ErrorCodec([]),
+            answers: { fail: isVoid, ping: isString },
+          },
+        );
+
+        // Act
+        const failure: unknown = await untilAborted(
+          client.call('fail', []),
+          t.signal,
+        ).catch((reason: unknown) => reason);
+
+        // Assert
+        assert.ok(failure instanceof TypeError, String(failure));
+        assert.equal(
+          failure.message,
+          'The peer answered "fail" with an error that is no encoded error.',
+        );
+        assert.equal(
+          await untilAborted(client.call('ping', []), t.signal),
+          'pong',
+        );
+      }),
+  );
+});
+
 describe('A call that waits', () => {
   test('keeps its process alive until its answer, and the process exits by itself once no call waits', async (t) => {
     // Arrange: a process asks twice, and reports what keeps it alive after the first answer and while the second call waits.

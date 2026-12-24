@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import type { ChildProcess } from 'node:child_process';
+import { serialize } from 'node:v8';
 
 import { untilAborted } from '@zukhruf/async';
 import { describe, test } from '@zukhruf/parameterized-test';
@@ -8,24 +9,54 @@ import {
   ChildProcessConnection,
   Client,
   ConnectionSupervisor,
+  type EncodedReason,
   ErrorCodec,
   RemoteSerializationError,
   type RpcMessage,
+  Server,
   ServerError,
+  WorkerConnection,
   isEncodedReason,
   omittedFields,
 } from '../index.ts';
 import { isVoid } from '../testing/is-void.ts';
 import { present } from '../testing/present.ts';
 import {
+  type ServingPeer,
   report,
   serving,
+  servingPeers,
+  startAsker,
   startServer,
+  startThread,
   tag,
   threadConnector,
 } from '../testing/threads.ts';
 
+/** The send of a peer whose IPC channel carries JSON. */
+const sendAsJson =
+  '(message, ...rest) => process.send(JSON.parse(JSON.stringify(message)), ...rest)';
+
 const threadsUrl = new URL('../testing/threads.ts', import.meta.url);
+
+/** `failure` and the errors that its causes lead to, in order. */
+function errorChain(failure: unknown): Error[] {
+  const chain: Error[] = [];
+  for (let next = failure; Error.isError(next); next = next.cause) {
+    chain.push(next);
+  }
+  return chain;
+}
+
+/** The checks of a peer whose `fail` throws, and whose `ping` tells that the peer still answers. */
+const failAndPing = `{ fail: (p) => p.length === 0, ping: (p) => p.length === 0 }`;
+
+/** A client of a `peer` that serves `fail` and `ping`. */
+const connectClient = (peer: ServingPeer) =>
+  new Client<{ fail(): void; ping(): void }>(
+    new ConnectionSupervisor(peer.connection),
+    { errors: new ErrorCodec([]), answers: { fail: isVoid, ping: isVoid } },
+  );
 
 /** A thread whose `fail(kind)` throws the thrown value of that kind, and first reports the stack of an error. */
 const failing = serving(
@@ -491,7 +522,7 @@ describe('An error with a field that the channel refuses', () => {
       },
       {
         channel: 'IPC channel of JSON, which refuses a BigInt',
-        send: '(message, ...rest) => process.send(JSON.parse(JSON.stringify(message)), ...rest)',
+        send: sendAsJson,
         kept: 'shared',
         omitted: 'attempts',
       },
@@ -630,7 +661,7 @@ describe('An error with a value that the channel changes and does not refuse', (
       },
       {
         channel: 'an IPC channel of JSON, which drops a function',
-        send: '(message, ...rest) => process.send(JSON.parse(JSON.stringify(message)), ...rest)',
+        send: sendAsJson,
         source: '() => {}',
         arrived: { code: 'E_API' },
       },
@@ -667,7 +698,612 @@ describe('An error with a value that the channel changes and does not refuse', (
   );
 });
 
+describe('A value that JSON has no text for', () => {
+  void test.each(
+    [
+      {
+        of: 'the cause of an error, which is undefined',
+        body: `throw new TypeError('m', { cause: undefined });`,
+        reason: new TypeError('m', { cause: undefined }),
+      },
+      {
+        of: 'the cause of an error, which is a function',
+        body: `throw new TypeError('m', { cause: () => {} });`,
+        reason: new TypeError('m', { cause: undefined }),
+      },
+      {
+        of: 'undefined that the method throws',
+        body: 'throw undefined;',
+        reason: undefined,
+      },
+      {
+        of: 'a function that the method throws',
+        body: 'throw () => {};',
+        reason: undefined,
+      },
+      {
+        of: 'a symbol that the method throws',
+        body: `throw Symbol('s');`,
+        reason: undefined,
+      },
+      {
+        of: 'undefined that a getter of the returned value throws',
+        body: 'return { get x() { throw undefined; } };',
+        reason: new RemoteSerializationError({ cause: undefined }),
+      },
+      {
+        of: 'a function that a getter of the returned value throws',
+        body: 'return { get x() { throw () => {}; } };',
+        reason: new RemoteSerializationError({ cause: undefined }),
+      },
+      {
+        of: 'a symbol that a getter of the returned value throws',
+        body: `return { get x() { throw Symbol('s'); } };`,
+        reason: new RemoteSerializationError({ cause: undefined }),
+      },
+    ],
+    ({ of, body, reason }) =>
+      test(`arrives as undefined over an IPC channel of JSON: ${of}`, async (t) => {
+        // Arrange
+        const admitted = Promise.withResolvers<ChildProcess>();
+        await using _server = await startServer(
+          `{ fail() { ${body} } }`,
+          `{ fail: (p) => p.length === 0 }`,
+          { admit: admitted.resolve, signal: t.signal },
+          sendAsJson,
+        );
+        await using client = new Client<{ fail(): void }>(
+          new ConnectionSupervisor(
+            new ChildProcessConnection(await admitted.promise, { tag }),
+          ),
+          { errors: new ErrorCodec([]), answers: { fail: isVoid } },
+        );
+
+        // Act
+        const settled = await untilAborted(
+          Promise.allSettled([client.call('fail', [])]),
+          t.signal,
+        );
+
+        // Assert
+        assert.deepEqual(settled, [{ status: 'rejected', reason }]);
+      }),
+  );
+});
+
+describe('An error that the codec cannot read whole', () => {
+  void test.each(servingPeers, ({ channel, start }) =>
+    test(`arrives without the field whose getter throws, and names it before the function that the channel refuses, over ${channel}`, async (t) => {
+      // Arrange
+      await using peer = await start(
+        `{
+					fail() {
+						const error = Object.assign(new TypeError('the real message'), { retry: () => {}, code: 'E_API' });
+						throw Object.defineProperty(error, 'boom', { enumerable: true, get() { throw new Error('the getter ran'); } });
+					},
+					ping() {},
+				}`,
+        failAndPing,
+        t.signal,
+      );
+      await using client = connectClient(peer);
+
+      // Act
+      const failure: unknown = await untilAborted(
+        client.call('fail', []),
+        t.signal,
+      ).catch((error: unknown) => error);
+
+      // Assert
+      assert.ok(failure instanceof TypeError, String(failure));
+      assert.equal(failure.message, 'the real message');
+      assert.deepEqual(Object.fromEntries(Object.entries(failure)), {
+        code: 'E_API',
+      });
+      assert.deepEqual(omittedFields(failure), ['boom', 'retry']);
+      await untilAborted(client.call('ping', []), t.signal);
+    }),
+  );
+
+  void test.each(
+    servingPeers.flatMap((peer) => [
+      {
+        ...peer,
+        circle: 'an error that is its own cause',
+        source: `const a = new TypeError('a'); a.cause = a; throw a;`,
+        chain: [{ class: 'TypeError', message: 'a', omitted: ['cause'] }],
+      },
+      {
+        ...peer,
+        circle: 'two errors that cause each other',
+        source: `const a = new TypeError('a'); a.cause = new RangeError('b', { cause: a }); throw a;`,
+        chain: [
+          { class: 'TypeError', message: 'a', omitted: [] },
+          { class: 'RangeError', message: 'b', omitted: ['cause'] },
+        ],
+      },
+      {
+        ...peer,
+        circle: 'an error and a DOMException that cause each other',
+        source: `const a = new TypeError('a'); a.cause = new DOMException('b', { name: 'AbortError', cause: a }); throw a;`,
+        chain: [
+          { class: 'TypeError', message: 'a', omitted: [] },
+          { class: 'DOMException', message: 'b', omitted: ['cause'] },
+        ],
+      },
+    ]),
+    ({ channel, start, circle, source, chain }) =>
+      test(`arrives with its causes up to where the circle closes, and names the cause there, as ${circle} over ${channel}`, async (t) => {
+        // Arrange
+        await using peer = await start(
+          `{ fail() { ${source} }, ping() {} }`,
+          failAndPing,
+          t.signal,
+        );
+        await using client = connectClient(peer);
+
+        // Act
+        const failure: unknown = await untilAborted(
+          client.call('fail', []),
+          t.signal,
+        ).catch((error: unknown) => error);
+
+        // Assert
+        assert.deepEqual(
+          errorChain(failure).map((error) => ({
+            class: error.constructor.name,
+            message: error.message,
+            omitted: omittedFields(error),
+          })),
+          chain,
+        );
+        await untilAborted(client.call('ping', []), t.signal);
+      }),
+  );
+
+  void test.each(
+    servingPeers.flatMap((peer) => [
+      {
+        ...peer,
+        text: 'an object',
+        source: `Object.assign(new TypeError('m'), { message: { x: 1 } })`,
+        arrived: { message: '[object Object]', omitted: [] },
+      },
+      {
+        ...peer,
+        text: 'a value whose toString throws, and the stack was read before',
+        source: `((error) => (error.stack, Object.assign(error, { message: { toString() { throw new Error('no text'); } } })))(new TypeError('m'))`,
+        arrived: { message: '', omitted: ['message'] },
+      },
+      {
+        ...peer,
+        // V8 writes the message into the stack at the first read of the stack, so that read throws too.
+        text: 'a getter that throws, and nothing read the stack before',
+        source: `Object.defineProperty(new TypeError('m'), 'message', { get() { throw new Error('no text'); } })`,
+        arrived: { message: '', omitted: ['message', 'stack'] },
+      },
+    ]),
+    ({ channel, start, text, source, arrived }) =>
+      test(`arrives with "${arrived.message}" as its message when the message is ${text}, over ${channel}`, async (t) => {
+        // Arrange
+        await using peer = await start(
+          `{ fail() { throw ${source}; }, ping() {} }`,
+          failAndPing,
+          t.signal,
+        );
+        await using client = connectClient(peer);
+
+        // Act
+        const failure: unknown = await untilAborted(
+          client.call('fail', []),
+          t.signal,
+        ).catch((error: unknown) => error);
+
+        // Assert
+        assert.ok(failure instanceof TypeError, String(failure));
+        assert.deepEqual(
+          { message: failure.message, omitted: omittedFields(failure) },
+          arrived,
+        );
+        await untilAborted(client.call('ping', []), t.signal);
+      }),
+  );
+
+  void test.each(
+    servingPeers.flatMap((peer) => [
+      { ...peer, stack: 'a number', descriptor: '{ value: 42 }' },
+      {
+        ...peer,
+        stack: 'a getter that throws',
+        descriptor: `{ get() { throw new Error('no stack'); } }`,
+      },
+    ]),
+    ({ channel, start, stack, descriptor }) =>
+      test(`arrives with no stack, and names it, when the stack is ${stack}, over ${channel}`, async (t) => {
+        // Arrange
+        await using peer = await start(
+          `{ fail() { throw Object.defineProperty(new TypeError('the real message'), 'stack', ${descriptor}); }, ping() {} }`,
+          failAndPing,
+          t.signal,
+        );
+        await using client = connectClient(peer);
+
+        // Act
+        const failure: unknown = await untilAborted(
+          client.call('fail', []),
+          t.signal,
+        ).catch((error: unknown) => error);
+
+        // Assert
+        assert.ok(failure instanceof TypeError, String(failure));
+        assert.deepEqual(
+          {
+            message: failure.message,
+            stack: failure.stack,
+            omitted: omittedFields(failure),
+          },
+          { message: 'the real message', stack: undefined, omitted: ['stack'] },
+        );
+        await untilAborted(client.call('ping', []), t.signal);
+      }),
+  );
+
+  void test.each(
+    servingPeers.flatMap((peer) => [
+      { ...peer, className: 'a number', member: 'static name = 7;' },
+      {
+        ...peer,
+        className: 'a getter that throws',
+        member: `static get name() { throw new Error('no name'); }`,
+      },
+    ]),
+    ({ channel, start, className, member }) =>
+      test(`arrives by its own name when the name of its class is ${className}, over ${channel}`, async (t) => {
+        // Arrange
+        await using peer = await start(
+          `{
+						fail() {
+							const Unnamed = class extends Error { ${member} };
+							throw Object.assign(new Unnamed('the real message'), { name: 'JobError' });
+						},
+						ping() {},
+					}`,
+          failAndPing,
+          t.signal,
+        );
+        await using client = connectClient(peer);
+
+        // Act
+        const failure: unknown = await untilAborted(
+          client.call('fail', []),
+          t.signal,
+        ).catch((error: unknown) => error);
+
+        // Assert
+        assert.ok(failure instanceof ServerError, String(failure));
+        assert.deepEqual(
+          { name: failure.name, message: failure.message },
+          { name: 'JobError', message: 'the real message' },
+        );
+        await untilAborted(client.call('ping', []), t.signal);
+      }),
+  );
+
+  void test.each(servingPeers, ({ channel, start }) =>
+    test(`arrives with the first 256 errors of a chain of 20,000, and the last of them names its cause, over ${channel}`, async (t) => {
+      // Arrange
+      await using peer = await start(
+        `{
+					fail() {
+						let error = new Error('19999');
+						for (let i = 19_998; i >= 0; i--) error = new Error(String(i), { cause: error });
+						throw error;
+					},
+					ping() {},
+				}`,
+        failAndPing,
+        t.signal,
+      );
+      await using client = connectClient(peer);
+
+      // Act
+      const failure: unknown = await untilAborted(
+        client.call('fail', []),
+        t.signal,
+      ).catch((error: unknown) => error);
+
+      // Assert
+      const chain = errorChain(failure);
+      assert.deepEqual(
+        chain.map((error) => error.message),
+        Array.from({ length: 256 }, (_, index) => String(index)),
+      );
+      assert.deepEqual(omittedFields(present(chain.at(0))), []);
+      assert.deepEqual(omittedFields(present(chain.at(-1))), ['cause']);
+      await untilAborted(client.call('ping', []), t.signal);
+    }),
+  );
+
+  void test.each(servingPeers, ({ channel, start }) =>
+    test(`arrives without a cause that is a getter, and names it, over ${channel}`, async (t) => {
+      // Arrange: each read of the cause makes a new error with such a cause, so the chain has no end and no repeat.
+      await using peer = await start(
+        `{
+					fail() {
+						const endless = () => Object.defineProperty(new TypeError('the real message'), 'cause', { get: endless });
+						throw endless();
+					},
+					ping() {},
+				}`,
+        failAndPing,
+        t.signal,
+      );
+      await using client = connectClient(peer);
+
+      // Act
+      const failure: unknown = await untilAborted(
+        client.call('fail', []),
+        t.signal,
+      ).catch((error: unknown) => error);
+
+      // Assert
+      assert.ok(failure instanceof TypeError, String(failure));
+      assert.equal(failure.message, 'the real message');
+      assert.equal(Object.hasOwn(failure, 'cause'), false);
+      assert.deepEqual(omittedFields(failure), ['cause']);
+      await untilAborted(client.call('ping', []), t.signal);
+    }),
+  );
+});
+
+/** A server of `failed`, which takes an error that its peer encoded, and the first one that came. */
+function failureReceiver() {
+  const errors = new ErrorCodec([]);
+  const failure = Promise.withResolvers<unknown>();
+  return {
+    failure: failure.promise,
+    server: new Server(
+      {
+        failed: (reason: EncodedReason) =>
+          failure.resolve(errors.decode(reason)),
+      },
+      {
+        methods: {
+          failed: (params): params is [EncodedReason] =>
+            params.length === 1 && isEncodedReason(params[0]),
+        },
+        errors,
+      },
+    ),
+  };
+}
+
+describe('An error that a consumer encodes for its own notification with the serializer of its channel', () => {
+  test("arrives over a thread's port with its class, message and code, and names the function that structuredClone refuses", async (t) => {
+    // Arrange
+    const { server, failure } = failureReceiver();
+    await using thread = startThread(`
+			const link = new rpc.ConnectionSupervisor(new rpc.ParentPortConnection(parentPort, { tag: ${JSON.stringify(tag)} }));
+			const errors = new rpc.ErrorCodec([]);
+			const client = new rpc.Client(link, { errors, answers: { failed: (answer) => answer === undefined } });
+			const error = Object.assign(new TypeError('the real message'), { code: 'E_API', attempts: 3n, retry: () => {} });
+			client.notify('failed', [errors.encode(error, structuredClone)]);
+		`);
+
+    // Act
+    server.serve(
+      new ConnectionSupervisor(new WorkerConnection(thread, { tag })),
+    );
+    const arrived = await untilAborted(failure, t.signal);
+
+    // Assert
+    assert.ok(arrived instanceof TypeError, String(arrived));
+    assert.equal(arrived.message, 'the real message');
+    assert.deepEqual(Object.fromEntries(Object.entries(arrived)), {
+      code: 'E_API',
+      attempts: 3n,
+    });
+    assert.deepEqual(omittedFields(arrived), ['retry']);
+  });
+
+  test('arrives over an IPC channel of JSON with its class, message and code, and names the BigInt that JSON.stringify refuses', async (t) => {
+    // Arrange
+    const { server, failure } = failureReceiver();
+
+    // Act
+    await using _asker = await startAsker(
+      `
+				const error = Object.assign(new TypeError('the real message'), { code: 'E_API', attempts: 3n });
+				client.notify('failed', [new rpc.ErrorCodec([]).encode(error, JSON.stringify)]);
+			`,
+      `{ failed: (answer) => answer === undefined }`,
+      {
+        admit: (child) =>
+          server.serve(
+            new ConnectionSupervisor(
+              new ChildProcessConnection(child, { tag }),
+            ),
+          ),
+        signal: t.signal,
+      },
+      sendAsJson,
+    );
+    const arrived = await untilAborted(failure, t.signal);
+
+    // Assert
+    assert.ok(arrived instanceof TypeError, String(arrived));
+    assert.equal(arrived.message, 'the real message');
+    assert.deepEqual(Object.fromEntries(Object.entries(arrived)), {
+      code: 'E_API',
+    });
+    assert.deepEqual(omittedFields(arrived), ['attempts']);
+  });
+
+  void test.each(
+    [
+      {
+        does: 'throws',
+        toJSON: `() => { throw new Error('the toJSON ran'); }`,
+      },
+      { does: 'returns text', toJSON: `() => 'text'` },
+    ],
+    ({ does, toJSON }) =>
+      test(`arrives over an IPC channel of JSON without its own toJSON that ${does}, and names it`, async (t) => {
+        // Arrange
+        const { server, failure } = failureReceiver();
+
+        // Act
+        await using _asker = await startAsker(
+          `
+				const error = Object.assign(new TypeError('the real message'), { code: 'E_API', toJSON: ${toJSON} });
+				client.notify('failed', [new rpc.ErrorCodec([]).encode(error, JSON.stringify)]);
+			`,
+          `{ failed: (answer) => answer === undefined }`,
+          {
+            admit: (child) =>
+              server.serve(
+                new ConnectionSupervisor(
+                  new ChildProcessConnection(child, { tag }),
+                ),
+              ),
+            signal: t.signal,
+          },
+          sendAsJson,
+        );
+        const arrived = await untilAborted(failure, t.signal);
+
+        // Assert
+        assert.ok(arrived instanceof TypeError, String(arrived));
+        assert.equal(arrived.message, 'the real message');
+        assert.deepEqual(Object.fromEntries(Object.entries(arrived)), {
+          code: 'E_API',
+        });
+        assert.deepEqual(omittedFields(arrived), ['toJSON']);
+      }),
+  );
+});
+
+/** An object whose every read throws. */
+const unreadable = () =>
+  new Proxy(
+    {},
+    {
+      get() {
+        throw new Error('no read');
+      },
+    },
+  );
+
+describe('What encode gives', () => {
+  void test.each(
+    [
+      {
+        of: 'an error whose prototype throws at each read',
+        make: (): unknown =>
+          Object.setPrototypeOf(new Error('m'), unreadable()),
+      },
+      {
+        of: 'an error with no prototype',
+        make: (): unknown => Object.setPrototypeOf(new Error('m'), null),
+      },
+      {
+        of: 'an error whose message is a symbol',
+        make: (): unknown =>
+          Object.assign(new Error('m'), { message: Symbol('s') }),
+      },
+      {
+        of: 'an error with a field whose own getter throws',
+        make: (): unknown =>
+          Object.assign(new Error('m'), { response: unreadable() }),
+      },
+      {
+        of: 'a DOMException whose name, message and stack throw',
+        make: (): unknown =>
+          Object.setPrototypeOf(
+            Object.defineProperty(new DOMException('m'), 'stack', {
+              get() {
+                throw new Error('no stack');
+              },
+            }),
+            unreadable(),
+          ),
+      },
+      {
+        of: 'a DOMException whose cause is a function',
+        make: (): unknown =>
+          new DOMException('m', { name: 'AbortError', cause: () => {} }),
+      },
+    ].flatMap((shape) =>
+      [
+        { by: 'no serializer', serializer: undefined },
+        { by: 'structuredClone', serializer: structuredClone },
+        { by: 'v8.serialize', serializer: serialize },
+        { by: 'JSON.stringify', serializer: JSON.stringify },
+      ].map((channel) => ({ ...shape, ...channel })),
+    ),
+    ({ of, make, by, serializer }) =>
+      test(`is an encoded reason that its serializer takes, for ${of} with ${by}`, () => {
+        // Arrange
+        const thrown: unknown = make();
+
+        // Act
+        const encoded = new ErrorCodec([]).encode(thrown, serializer);
+
+        // Assert: a serializer that refuses the encoded error throws here.
+        serializer?.(encoded);
+        assert.equal('value' in encoded, false, 'It must cross as an error');
+        assert.equal(isEncodedReason(encoded), true);
+      }),
+  );
+
+  test('has the name Error for an error whose own name and class name are empty', () => {
+    // Arrange
+    const unnamed = Object.assign(new (class extends Error {})('m'), {
+      name: '',
+    });
+
+    // Act
+    const encoded = new ErrorCodec([]).encode(unnamed);
+
+    // Assert
+    assert.ok('fields' in encoded);
+    assert.equal(encoded.name, 'Error');
+  });
+
+  test('reads each field once, also with a serializer', () => {
+    // Arrange: a request id that counts its reads.
+    let reads = 0;
+    const error = Object.defineProperty(new Error('m'), 'request', {
+      get: () => ++reads,
+    });
+
+    // Act
+    const encoded = new ErrorCodec([]).encode(error, structuredClone);
+
+    // Assert
+    assert.ok('fields' in encoded);
+    assert.deepEqual(encoded.fields, { request: 1 });
+    assert.equal(reads, 1);
+  });
+});
+
 describe('A received reason', () => {
+  void test.each(
+    [
+      { of: 'an array', reason: [] },
+      { of: 'a Map', reason: new Map() },
+      { of: 'an error that nobody encoded', reason: new Error('m') },
+    ],
+    ({ of, reason }) =>
+      test(`is refused as ${of}, which has no keys and is not what JSON leaves of undefined`, () => {
+        // Act
+        const accepted = isEncodedReason(reason);
+
+        // Assert
+        assert.equal(accepted, false);
+      }),
+  );
+
   void test.each(
     [
       {

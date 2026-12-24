@@ -17,6 +17,7 @@ const plugin: {
     rules: {
         'crypto-hash': Rule.RuleModule;
         'parse-args': Rule.RuleModule;
+        'prefer-error-is-error': Rule.RuleModule;
         'timers-promises-set-immediate': Rule.RuleModule;
         'type-stripping': Rule.RuleModule;
     };

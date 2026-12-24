@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { type LookupFunction, connect, isIP } from 'node:net';
 import { inspect } from 'node:util';
 
 import {
@@ -1005,3 +1007,111 @@ void test('a gateway that gets no OIDC token of Vercel is not configured', () =>
   // Assert
   assert.deepEqual(failed?.failure, { kind: 'not-configured' });
 });
+
+/** The error of the AI SDK's own POST whose `fetch` fails with this cause. */
+const failedFetch = (cause: unknown) =>
+  rejection(() =>
+    postJsonToApi({
+      url: 'https://host.test/v1?key=URL-SECRET',
+      body: { prompt: 'PROMPT-SECRET' },
+      successfulResponseHandler: createJsonResponseHandler(
+        jsonSchema({ type: 'object' }),
+      ),
+      failedResponseHandler: createStatusCodeErrorResponseHandler(),
+      fetch: async () => {
+        throw new TypeError('fetch failed', { cause });
+      },
+    }),
+  );
+
+/**
+ * What Node's own connect gives for a host with these addresses, where nothing
+ * listens on port 1. It is the cause of a failed `fetch`.
+ */
+async function refusedConnection(...addresses: string[]): Promise<unknown> {
+  const lookup: LookupFunction = (_host, _options, callback) => {
+    callback(
+      null,
+      addresses.map((address) => ({ address, family: isIP(address) })),
+    );
+  };
+  const socket = connect({
+    host: 'host.test',
+    port: 1,
+    lookup,
+    autoSelectFamily: true,
+  });
+  const emitted: unknown[] = await once(socket, 'error');
+  return emitted[0];
+}
+
+void test('a host with two addresses where nothing listens got no answer, and the message names the code and both addresses', async () => {
+  // Arrange
+  const error = await failedFetch(await refusedConnection('127.0.0.1', '::1'));
+
+  // Act
+  const failed = modelCallError(error);
+
+  // Assert
+  assert.ok(APICallError.isInstance(error));
+  assert.equal(error.message, 'Cannot connect to API: ');
+  assert.deepEqual(failed?.failure, { kind: 'no-answer' });
+  // A machine with no IPv6 gives the second address another code.
+  assert.match(
+    failed.message,
+    /^The model call got no answer: Cannot connect to API: connect ECONNREFUSED 127\.0\.0\.1:1, connect E[A-Z]+ ::1:1\b/,
+  );
+  assert.doesNotMatch(failed.message, /SECRET/);
+});
+
+void test('a host with one address where nothing listens keeps the message of the AI SDK', async () => {
+  // Arrange
+  const error = await failedFetch(await refusedConnection('127.0.0.1'));
+
+  // Act
+  const failed = modelCallError(error);
+
+  // Assert
+  assert.deepEqual(failed?.failure, { kind: 'no-answer' });
+  assert.equal(
+    failed.message,
+    'The model call got no answer: Cannot connect to API: connect ECONNREFUSED 127.0.0.1:1',
+  );
+});
+
+void test.each(
+  [
+    {
+      name: 'has a code and no message gives the code',
+      cause: Object.assign(new Error(''), { code: 'ECONNREFUSED' }),
+      reason: 'ECONNREFUSED',
+    },
+    {
+      name: 'has no code and no message says that no reason was given',
+      cause: new Error(''),
+      reason: 'no reason given',
+    },
+    {
+      name: 'holds a key in the words of one address masks the key',
+      cause: new AggregateError([
+        new Error('connect ECONNREFUSED https://host.test/v1?key=abcdef12'),
+      ]),
+      reason: 'connect ECONNREFUSED https://host.test/v1?key=[redacted]',
+    },
+  ],
+  ({ name, cause, reason }) =>
+    test(`the message of a failed fetch whose cause ${name}`, async () => {
+      // Arrange
+      const error = await failedFetch(cause);
+
+      // Act
+      const failed = modelCallError(error);
+
+      // Assert
+      assert.deepEqual(failed?.failure, { kind: 'no-answer' });
+      assert.equal(
+        failed.message,
+        `The model call got no answer: Cannot connect to API: ${reason}`,
+      );
+    }),
+);

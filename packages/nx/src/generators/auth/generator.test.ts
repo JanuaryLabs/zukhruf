@@ -44,6 +44,25 @@ test('a backend that is not a node-app stops the generator', async () => {
   );
 });
 
+test('a backend whose .env.example has no PORT stops the generator', async () => {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  await prismaGenerator(tree, {
+    directory: 'packages/db',
+    backend: 'apps/backend',
+  });
+  const example = 'apps/backend/.env.example';
+  tree.write(
+    example,
+    (tree.read(example, 'utf-8') ?? '').replace(/^PORT=\d+\n/m, ''),
+  );
+
+  await assert.rejects(authGenerator(tree, options), {
+    message:
+      'apps/backend/.env.example has no line PORT=<number>, so the port of the server is not known. Add the line with the port that the server listens on.',
+  });
+});
+
 test('a db that is not a db package of the prisma generator stops the generator', async () => {
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: 'apps/backend' });

@@ -111,6 +111,25 @@ test('an api that is not a node-app stops the generator', async () => {
   );
 });
 
+test('an api whose .env.example has no PORT stops the generator', async () => {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  await reactAppGenerator(tree, { directory: 'apps/web' });
+  const example = 'apps/backend/.env.example';
+  tree.write(
+    example,
+    (tree.read(example, 'utf-8') ?? '').replace(/^PORT=\d+\n/m, ''),
+  );
+
+  await assert.rejects(
+    pairGenerator(tree, { api: 'apps/backend', web: 'apps/web' }),
+    {
+      message:
+        'apps/backend/.env.example has no line PORT=<number>, so the port of the server is not known. Add the line with the port that the server listens on.',
+    },
+  );
+});
+
 test('an api that dropped its generated client stops the generator, which names the client', async () => {
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: 'apps/backend' });

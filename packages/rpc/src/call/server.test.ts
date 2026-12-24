@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import type { ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { describe, test } from 'node:test';
+import { describe } from 'node:test';
 
 import { untilAborted } from '@zukhruf/async';
+import { test } from '@zukhruf/parameterized-test';
 import { NodeCommand } from '@zukhruf/process';
 
 import {
@@ -15,11 +16,13 @@ import {
   Server,
   ServerWarning,
   WorkerConnection,
+  omittedFields,
 } from '../index.ts';
 import { isVoid } from '../testing/is-void.ts';
 import {
   report,
   serving,
+  servingPeers,
   startAsker,
   startThread,
   tag,
@@ -514,4 +517,48 @@ describe('An answer that the channel refuses', () => {
       },
     );
   });
+
+  void test.each(servingPeers, ({ channel, start }) =>
+    test(`because a getter in it throws answers the caller with RemoteSerializationError, whose cause is the getter's error without the function that the channel refuses, and the next call is answered, over ${channel}`, async (t) => {
+      // Arrange
+      await using peer = await start(
+        `{
+					read: () => ({ get value() { throw Object.assign(new RangeError('no value yet'), { code: 'E_EARLY', retry: () => {} }); } }),
+					ping: () => 'pong',
+				}`,
+        `{ read: (p) => p.length === 0, ping: (p) => p.length === 0 }`,
+        t.signal,
+      );
+      await using client = new Client<{ read(): object; ping(): string }>(
+        new ConnectionSupervisor(peer.connection),
+        {
+          errors: new ErrorCodec([]),
+          answers: {
+            read: (answer): answer is object => typeof answer === 'object',
+            ping: isString,
+          },
+        },
+      );
+
+      // Act
+      const refused: unknown = await untilAborted(
+        client.call('read', []),
+        t.signal,
+      ).catch((error: unknown) => error);
+
+      // Assert
+      assert.ok(refused instanceof RemoteSerializationError, String(refused));
+      const { cause } = refused;
+      assert.ok(cause instanceof RangeError, String(cause));
+      const code: unknown = Reflect.get(cause, 'code');
+      assert.deepEqual(
+        { message: cause.message, code, omitted: omittedFields(cause) },
+        { message: 'no value yet', code: 'E_EARLY', omitted: ['retry'] },
+      );
+      assert.equal(
+        await untilAborted(client.call('ping', []), t.signal),
+        'pong',
+      );
+    }),
+  );
 });

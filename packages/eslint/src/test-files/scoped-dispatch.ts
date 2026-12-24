@@ -1,6 +1,6 @@
 import type { Rule, Scope } from 'eslint';
 
-import { identifierName, isAstNode, isType } from '../authoring/ast.ts';
+import { identifierName, isAstNode, isType, unwrap } from '../authoring/ast.ts';
 
 /** The calls that read the scope of the running test or Act. */
 const SCOPE_READS = new Set(['getStore', 'getTestContext']);
@@ -13,21 +13,6 @@ const FUNCTIONS = new Set([
 
 function isFunction(node: unknown): boolean {
   return isAstNode(node) && FUNCTIONS.has(node.type);
-}
-
-/** `x as T`, `x!`, `x satisfies T`, `<T>x` and `a?.b`: the expression inside. */
-export function unwrap(node: unknown): unknown {
-  let inner = node;
-  while (
-    isType(inner, 'TSAsExpression') ||
-    isType(inner, 'TSNonNullExpression') ||
-    isType(inner, 'TSSatisfiesExpression') ||
-    isType(inner, 'TSTypeAssertion') ||
-    isType(inner, 'ChainExpression')
-  ) {
-    inner = inner['expression'];
-  }
-  return inner;
 }
 
 /** The variable that `identifier` reads; `null` for a global, none when no reference is found. */

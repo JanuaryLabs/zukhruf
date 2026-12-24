@@ -1,5 +1,7 @@
 # Each end checks what it receives
 
+Amended on 2026-12-24 (#10111): an answer whose error is not one that `isEncodedReason` accepts fails the client's check too, so its call rejects with a `TypeError` that names the method. Before, the client dropped such an answer, and the call waited for ever. An older or a foreign peer can send one.
+
 Status: Accepted 2026-11-27 (backlog #4984).
 
 Decision-makers: the zukhruf session mutex-91, which built step 1 of #4984. Paper v2 gave `Client(link, { errors })` and `Server(target, { methods: (keyof Local)[], errors })`; Ezz gave the go on the API as built on 2026-11-27.
@@ -22,4 +24,4 @@ A consumer writes one check for each method. The keys of the server's checks are
 
 ## Confirmation
 
-`src/call/server.test.ts` and `src/call/client.test.ts`: mutations S10, S11 and C12 were CAUGHT (`mutate.mjs`, 2026-11-27).
+`src/call/server.test.ts` and `src/call/client.test.ts`: mutations S10, S11 and C12 were CAUGHT (`mutate.mjs`, 2026-11-27). `src/call/client.test.ts` ("A call that the peer answers with an error of no encoded shape"): a scripted peer answers with `1`, with `null` and with an error whose message is an object; before the amendment, each call never settled.

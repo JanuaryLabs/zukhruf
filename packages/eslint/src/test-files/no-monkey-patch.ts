@@ -7,12 +7,9 @@ import {
   isAstNode,
   isType,
   propertyName,
-} from '../authoring/ast.ts';
-import {
-  dispatchesByScope,
-  referencedVariable,
   unwrap,
-} from './scoped-dispatch.ts';
+} from '../authoring/ast.ts';
+import { dispatchesByScope, referencedVariable } from './scoped-dispatch.ts';
 
 /** The calls that replace a member of the object of their first argument. */
 const MEMBER_REPLACERS: ReadonlyMap<string, ReadonlySet<string>> = new Map([

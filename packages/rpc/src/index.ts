@@ -44,6 +44,7 @@ export {
   ErrorCodec,
   isEncodedReason,
 } from './error/error-codec.ts';
+export { type Serializer } from './error/omit-refused.ts';
 export { omittedFields } from './error/omitted-fields.ts';
 export { RemoteSerializationError } from './error/remote-serialization-error.ts';
 export { ServerError } from './error/server-error.ts';

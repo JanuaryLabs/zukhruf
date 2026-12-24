@@ -442,7 +442,7 @@ type GraphLayout = {
 };
 ```
 
-The package also exports the types of the props of each primitive, of the IR (`DiagramGraphIR`, `DiagramTimelineSpec`, `DiagramNode`, `DiagramEdge`, `DiagramGroup` and their parts), of the layout (`NodeLayout`, `GroupLayout`, `EdgeLayout`, `EdgeLabelLayout`, `LeaderLayout`, `PortLayout`, `TextRun`, `TextAnchor`) and of the fonts (`Font`, `FontFace`, `FontWeight`). See `src/index.ts`.
+The package also exports the type of a primitive (`PrimitiveComponent`), the types of the props of each primitive, of the IR (`DiagramGraphIR`, `DiagramTimelineSpec`, `DiagramNode`, `DiagramEdge`, `DiagramGroup` and their parts, such as `DiagramEdgeLayer`, `DiagramLabelAlign` and `DiagramSignalBox`), of the layout (`NodeLayout`, `GroupLayout`, `EdgeLayout`, `EdgeLabelLayout`, `LeaderLayout`, `PortLayout`, `TextRun`, `TextAnchor`) and of the fonts (`Font`, `FontFace`, `FontWeight`). See `src/index.ts`.
 
 ## Documentation
 

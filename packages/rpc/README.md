@@ -85,8 +85,6 @@ await host.call('log', ['The greeter is ready']);
 
 The thread stays alive after its call to `log`: the server holds the link while it serves, and the client holds it only while a call waits (ADR 0004).
 
-````
-
 ## Call a method of the other end
 
 `client.call(method, params, { signal })` sends a request and waits for its answer. The answer is checked by the client's `answers` check of that method before the call gives it its type: it comes from another thread or process (mutex ADR 0017). A call made while no connection is open goes on the next one. A call that went out on a connection that is lost rejects at once with `ConnectionLostError`, and it is not sent again: the peer may have run it, as a lost Postgres commit may have committed. Its `cause` is why the connection was lost, when the connection told: the error that ended a worker thread (such as `ERR_WORKER_OUT_OF_MEMORY`), an `Error` that names the thread's exit code, or the error of a socket. A child process tells none, because its IPC channel closes before its exit is known (ADR 0007). A call whose `signal` aborts rejects with the signal's reason, and a later answer settles nothing. A call with a value that the channel cannot carry, such as a `WeakMap`, rejects with the channel's own error (a worker's `DataCloneError`, the `Error` or `TypeError` of an IPC channel), and the link and every other call go on (ADR 0005).
@@ -114,24 +112,42 @@ A connection is one-shot: it lasts until it is lost or closed, and nothing opens
 | Policy            | What happens                                                                                                                                                | Who uses it                                           |
 | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
 | `'resend'`        | The call goes again on the next connection.                                                                                                                 | The mutex's acquire and look, the single flight's run |
-| `{ atLoss }`      | The call leaves the table at the loss, and `atLoss` settles it with its reason.                                                                                           | `Client`: `ConnectionLostError`                       |
+| `{ atLoss }`      | The call leaves the table at the loss, and `atLoss` settles it with its reason.                                                                             | `Client`: `ConnectionLostError`                       |
 | `{ atReconnect }` | The call waits, unsent, and `atReconnect` settles it when the next connection opens. A reconnect that fails or cannot come rejects it with the other calls. | The mutex's try: busy                                 |
 
 A call holds the link from its add until it is taken, so the process exits only when no call, and no other holder of the link, waits.
 
 ## Carry errors across
 
-`new ErrorCodec(classes)` encodes a thrown value as `{ name, message, stack, fields, cause }`, a `DOMException` as `{ domException: { name, message, stack, cause } }`, and rebuilds it on the other end. Each of the two shapes also has `omitted`, the names of what was left out, when a channel refused a part of it. `structuredClone` and `v8.serialize` rebuild every error as its native base class and drop own fields such as `code`. The codec rebuilds an error of a listed class, or of a native class (`Error`, `TypeError`, `RangeError` and the others that HTML's structured clone keeps), as an instance of that class with the peer's message, stack, cause and own fields. It does not run the class's constructor. A `DOMException`, such as the `AbortError` of an aborted signal, arrives as a `DOMException` with its name, so with its `code`, and with its message, stack and cause, as the structured clone gives it; a subclass arrives as a plain `DOMException`, without its own fields. An error of a class that the codec does not list arrives as a `ServerError` with the peer's name, message and fields. A thrown value that is not an error arrives as it is.
+`new ErrorCodec(classes)` encodes a thrown value as `{ name, message, stack, fields, cause }`, a `DOMException` as `{ domException: { name, message, stack, cause } }`, and rebuilds it on the other end. Each of the two shapes also has `omitted`, the names of what was left out, when the codec could not read a part of it or a channel refused one. `structuredClone` and `v8.serialize` rebuild every error as its native base class and drop own fields such as `code`. The codec rebuilds an error of a listed class, or of a native class (`Error`, `TypeError`, `RangeError` and the others that HTML's structured clone keeps), as an instance of that class with the peer's message, stack, cause and own fields. It does not run the class's constructor. A `DOMException`, such as the `AbortError` of an aborted signal, arrives as a `DOMException` with its name, so with its `code`, and with its message, stack and cause, as the structured clone gives it; a subclass arrives as a plain `DOMException`, without its own fields. An error of a class that the codec does not list arrives as a `ServerError` with the peer's name, message and fields. A thrown value that is not an error arrives as it is.
 
 When the channel refuses the error, the server sends it again without what the channel cannot carry: the own fields that it refuses, or a cause that is not an error and that it refuses. The class, the message, the stack and every other field go. `omittedFields(error)` gives the names of what was left out, and a log that prints the error shows them too. A cause that is an error has its own names (ADR 0008).
 
-`omittedFields(error)` is `[]` when no channel refused the error. That does not say that every value arrived as it was thrown, because a channel can change or drop a value and refuse nothing, and nothing names that value:
+`encode` never throws, and `isEncodedReason` accepts what it gives. What it cannot read is left out and named too (ADR 0008):
 
-| Channel           | A field that holds a function | A field that holds a `Response` |
-| ----------------- | ----------------------------- | ------------------------------- |
-| A thread's port   | Left out and named            | Left out and named              |
-| `'advanced'` IPC  | Left out and named            | Arrives as `{}`, not named      |
-| `'json'` IPC      | Dropped, not named            | Arrives as `{}`, not named      |
+| Part of the error                                                              | What arrives                                                                                 |
+| ------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------- |
+| An own field whose getter throws                                               | Left out and named                                                                           |
+| An own `toJSON` that is a function                                             | Left out and named, because `JSON.stringify` would send what it gives in place of the fields |
+| A `message` that is not a string                                               | Its text, not named; `''`, and `message` is named, when it has no text                       |
+| A `stack` that is not a string                                                 | Left out, and `stack` is named                                                               |
+| A `cause` that is a getter, or that is an error already on the chain of causes | Left out, and `cause` is named                                                               |
+| The causes after the first 256 errors of a chain                               | Left out, and `cause` is named on the last error                                             |
+
+An error that you put in a message of your own, such as a parameter of a notification, goes out in your send, and the server cannot send it again. Give `encode` the serializer of that channel, and it leaves out and names what the serializer refuses. A thrown value that is not an error has no part to leave out, so it stays as it is:
+
+```ts
+client.notify('failed', [errors.encode(error, structuredClone)]); // a thread's port
+response.end(JSON.stringify(errors.encode(error, JSON.stringify))); // a JSON body
+```
+
+`omittedFields(error)` is `[]` when the whole error was read and nothing refused it. That does not say that every value arrived as it was thrown, because a channel can change or drop a value and refuse nothing, and nothing names that value:
+
+| Channel          | A field that holds a function | A field that holds a `Response` |
+| ---------------- | ----------------------------- | ------------------------------- |
+| A thread's port  | Left out and named            | Left out and named              |
+| `'advanced'` IPC | Left out and named            | Arrives as `{}`, not named      |
+| `'json'` IPC     | Dropped, not named            | Arrives as `{}`, not named      |
 
 ## Share a channel with the application
 
@@ -146,15 +162,15 @@ When the channel refuses the error, the server sends it again without what the c
 
 ## Errors
 
-| Error                   | When                                                                                                    |
-| ----------------------- | ------------------------------------------------------------------------------------------------------- |
-| `ConnectionLostError`   | A call was in flight on a connection that was lost, the client was disposed, or no peer can come again. |
-| `ServerError`           | The peer threw an error of a class that this end's codec does not list.                                 |
-| `ConnectionClosedError` | A send of an adapter cannot reach the peer, because the peer is gone or this end closed the connection. |
-| `RemoteSerializationError` | The peer ran the method, and its channel could not carry the value that it returned, or a thrown value that is not an error. The `cause` is the channel's error. |
-| The channel's own error | A call or a notification has a value that the channel cannot carry. Nothing is sent, and the link goes on. |
-| `TypeError`             | The server has no such method, the parameters fail its check, or the answer fails the client's check. As `failed` of a supervisor: its connector gave a connection that it had before. |
-| `RangeError`            | Two classes of an `ErrorCodec` have one name, or `PendingCalls.add` gets an id that waits already.      |
+| Error                      | When                                                                                                                                                                                                                                        |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ConnectionLostError`      | A call was in flight on a connection that was lost, the client was disposed, or no peer can come again.                                                                                                                                     |
+| `ServerError`              | The peer threw an error of a class that this end's codec does not list.                                                                                                                                                                     |
+| `ConnectionClosedError`    | A send of an adapter cannot reach the peer, because the peer is gone or this end closed the connection.                                                                                                                                     |
+| `RemoteSerializationError` | The peer ran the method, and its channel could not carry the value that it returned, or a thrown value that is not an error. The `cause` is the channel's error.                                                                            |
+| The channel's own error    | A call or a notification has a value that the channel cannot carry. Nothing is sent, and the link goes on.                                                                                                                                  |
+| `TypeError`                | The server has no such method, the parameters fail its check, the answer fails the client's check, or its error is not one that `isEncodedReason` accepts. As `failed` of a supervisor: its connector gave a connection that it had before. |
+| `RangeError`               | Two classes of an `ErrorCodec` have one name, or `PendingCalls.add` gets an id that waits already.                                                                                                                                          |
 
 ## What the package does not do
 
@@ -176,10 +192,10 @@ When the channel refuses the error, the server sends it again without what the c
 | Client and server               | Go [`net/rpc`](https://pkg.go.dev/net/rpc) `Client`, `Server`; StreamJsonRpc [`JsonRpc`](https://github.com/microsoft/vs-streamjsonrpc) |
 | A lost call                     | StreamJsonRpc `ConnectionLostException`; Go `rpc.ErrShutdown`                                                                           |
 | A remote error                  | Go `rpc.ServerError`; StreamJsonRpc `RemoteInvocationException`                                                                         |
-| An answer that cannot cross    | StreamJsonRpc `RemoteSerializationException` (`ResponseSerializationFailure`, -32003)                                                  |
+| An answer that cannot cross     | StreamJsonRpc `RemoteSerializationException` (`ResponseSerializationFailure`, -32003)                                                   |
 | The message shape               | [JSON-RPC 2.0](https://www.jsonrpc.org/specification), sections 4 and 5                                                                 |
 | The errors that survive a clone | HTML [structured clone](https://html.spec.whatwg.org/multipage/structured-data.html#structuredserializeinternal) of `[[ErrorData]]`     |
-| A `DOMException` that crosses | WebIDL [DOMException serialization steps](https://webidl.spec.whatwg.org/#idl-DOMException) |
+| A `DOMException` that crosses   | WebIDL [DOMException serialization steps](https://webidl.spec.whatwg.org/#idl-DOMException)                                             |
 
 comlink 4.4.2, birpc 4.2.0 and vscode-jsonrpc 10.0.2 were probed on Node 26.13.1 (#4984, paper v2): each leaves a call pending after its thread exits, and each loses the `code` of a thrown error.
 
@@ -235,16 +251,24 @@ export class Server<Local extends Methods<Local>> {
 }
 export class ErrorCodec {
   constructor(classes: readonly ErrorClass[]);
-  encode(reason: unknown): EncodedReason;
+  encode(reason: unknown, serialize?: Serializer): EncodedReason;
   decode(encoded: EncodedReason): unknown;
 }
+/** Throws when it cannot carry `value`; what it returns is not read. */
+export type Serializer = (value: unknown) => unknown;
 export function omittedFields(error: Error): readonly string[];
 export type EncodedReason = EncodedError | EncodedDOMException | EncodedValue;
 export interface EncodedDOMException {
-  domException: { name: string; message: string; stack: string | undefined; cause?: EncodedReason; omitted?: readonly string[] };
+  domException: {
+    name: string;
+    message: string;
+    stack: string | undefined;
+    cause?: EncodedReason;
+    omitted?: readonly string[];
+  };
 }
 export function isEncodedReason(value: unknown): value is EncodedReason;
-````
+```
 
 ## Documentation
 

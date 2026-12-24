@@ -994,12 +994,12 @@ Output:
 3 requests
 ```
 
-| `failure.kind`   | When                                                                                                                                                     | Other field  |
-| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------ |
-| `not-configured` | The host gave no key or no setting. The message names the variable                                                                                       | none         |
-| `no-such-model`  | The provider object or the registry has no such model                                                                                                    | `modelId`    |
-| `refused`        | The provider answered with an error. `statusCode` is its HTTP status, 400 or more, or `undefined` when it sent the error inside its stream and gave none | `statusCode` |
-| `no-answer`      | No answer came, a timeout middleware of this package ended the call, the answer had no body, or the connection broke in it                               | none         |
+| `failure.kind`   | When                                                                                                                                                                                                                                               | Other field  |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------ |
+| `not-configured` | The host gave no key or no setting. The message names the variable                                                                                                                                                                                 | none         |
+| `no-such-model`  | The provider object or the registry has no such model                                                                                                                                                                                              | `modelId`    |
+| `refused`        | The provider answered with an error. `statusCode` is its HTTP status, 400 or more, or `undefined` when it sent the error inside its stream and gave none                                                                                           | `statusCode` |
+| `no-answer`      | No answer came, a timeout middleware of this package ended the call, the answer had no body, or the connection broke in it. When nothing listens at a host with more than one address, the message names each address, its port and its error code | none         |
 
 - **Use it outside the call, not in a middleware.** A middleware runs inside the retries of the AI SDK, which send a call again only for the AI SDK's own errors. The 429 above is sent three times. With `modelCallError` in an `errorTranslationMiddleware` it is sent once.
 - It is `undefined` for a bug (`InvalidArgumentError`, a `TypeError`), for an answer that the AI SDK cannot use (`NoObjectGeneratedError`, `TypeValidationError`), and for an abort or a timeout of the caller's signal. `?? error` throws those as they are.

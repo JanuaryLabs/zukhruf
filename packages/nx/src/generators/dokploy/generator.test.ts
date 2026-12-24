@@ -655,6 +655,20 @@ test('an api that is not a node-app stops the generator', async () => {
   );
 });
 
+test('an api whose .env.example has no PORT stops the generator', async () => {
+  const tree = await workspace();
+  const example = 'apps/backend/.env.example';
+  tree.write(example, read(tree, example).replace(/^PORT=\d+\n/m, ''));
+
+  await assert.rejects(
+    dokployGenerator(tree, { api: 'apps/backend', owner: 'acme' }),
+    {
+      message:
+        'apps/backend/.env.example has no line PORT=<number>, so the port of the server is not known. Add the line with the port that the server listens on.',
+    },
+  );
+});
+
 test('a database that is not a Prisma package stops the generator', async () => {
   const tree = await workspace();
   writeJson(tree, 'packages/db/package.json', { name: '@acme/db' });

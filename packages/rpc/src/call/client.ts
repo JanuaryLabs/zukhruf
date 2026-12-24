@@ -3,14 +3,14 @@ import { untilAborted } from '@zukhruf/async';
 import type { ConnectionSupervisor } from '../connection/connection-supervisor.ts';
 import { ClientWarning } from '../error/client-warning.ts';
 import { ConnectionLostError } from '../error/connection-lost-error.ts';
-import type { ErrorCodec } from '../error/error-codec.ts';
+import { type ErrorCodec, isEncodedReason } from '../error/error-codec.ts';
 import type { AnswerChecks, Methods } from './methods.ts';
 import { type LostCallPolicy, PendingCalls } from './pending-calls.ts';
 import {
+  type ReceivedResponse,
   type RpcMessage,
   type RpcNotification,
   type RpcRequest,
-  type RpcResponse,
   isRpcResponse,
 } from './rpc-message.ts';
 
@@ -49,7 +49,7 @@ export class Client<Remote extends Methods<Remote>> implements AsyncDisposable {
   readonly #link: ConnectionSupervisor<RpcMessage>;
   readonly #errors: ErrorCodec;
   readonly #answers: AnswerChecks<Remote>;
-  readonly #calls: PendingCalls<RpcMessage, unknown>;
+  readonly #calls: PendingCalls<RpcRequest, unknown>;
   /** The notifications made while no connection was open, each with the hold that keeps the process alive until it goes. */
   #outbox: { notification: RpcNotification; held: Disposable }[] = [];
   #nextId = 0;
@@ -61,7 +61,7 @@ export class Client<Remote extends Methods<Remote>> implements AsyncDisposable {
     this.#link = link;
     this.#errors = errors;
     this.#answers = answers;
-    this.#calls = new PendingCalls(link);
+    this.#calls = new PendingCalls<RpcRequest, unknown>(link);
     link.on('connected', () => {
       this.#flush();
       this.#calls.resume();
@@ -132,11 +132,21 @@ export class Client<Remote extends Methods<Remote>> implements AsyncDisposable {
     }
   }
 
-  #receive(response: RpcResponse) {
+  /** Settles the call that `response` answers. An error that is no encoded error fails this end's check, so it rejects its call as a refused answer does (rpc ADR 0003). */
+  #receive(response: ReceivedResponse) {
     const call = this.#calls.take(response.id);
     if (!call) return;
-    if ('error' in response) call.reject(this.#errors.decode(response.error));
-    else call.resolve(response.result);
+    if (!('error' in response)) {
+      call.resolve(response.result);
+    } else if (isEncodedReason(response.error)) {
+      call.reject(this.#errors.decode(response.error));
+    } else {
+      call.reject(
+        new TypeError(
+          `The peer answered "${call.request.method}" with an error that is no encoded error.`,
+        ),
+      );
+    }
   }
 
   /**

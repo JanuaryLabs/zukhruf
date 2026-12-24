@@ -518,16 +518,11 @@ function typeText(value: unknown): string {
  * for `instanceof` of a branded class (ADR 0004).
  */
 function isError(value: unknown): value is Error {
-  if (Error.isError(value)) return true;
   if (typeof value !== 'object' || value === null) return false;
   try {
-    // `value instanceof Error`, written so that unicorn/prefer-error-is-error
-    // does not rewrite it to `Error.isError(value)`, which is false for the
-    // uncaught error of a worker thread. The rule will accept the pair, then
-    // this line becomes the operator (zukhruf #10223).
     return (
-      Function.prototype[Symbol.hasInstance].call(Error, value) &&
-      typeof read(value, 'stack') === 'string'
+      Error.isError(value) ||
+      (value instanceof Error && typeof read(value, 'stack') === 'string')
     );
   } catch {
     // The value is a proxy.

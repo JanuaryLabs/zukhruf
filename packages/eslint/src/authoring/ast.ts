@@ -20,6 +20,21 @@ export function identifierName(value: unknown): string | undefined {
     : undefined;
 }
 
+/** `x as T`, `x!`, `x satisfies T`, `<T>x` and `a?.b`: the expression inside. */
+export function unwrap(node: unknown): unknown {
+  let inner = node;
+  while (
+    isType(inner, 'TSAsExpression') ||
+    isType(inner, 'TSNonNullExpression') ||
+    isType(inner, 'TSSatisfiesExpression') ||
+    isType(inner, 'TSTypeAssertion') ||
+    isType(inner, 'ChainExpression')
+  ) {
+    inner = inner['expression'];
+  }
+  return inner;
+}
+
 /** The variable that `identifier` reads or writes, when this file declares it. */
 export function resolvedVariable(
   context: Rule.RuleContext,

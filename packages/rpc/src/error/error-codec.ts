@@ -1,4 +1,7 @@
+import { isDeepStrictEqual } from 'node:util';
+
 import { isRecord } from '../shared/is-record.ts';
+import { type Serializer, omitRefused } from './omit-refused.ts';
 import { isNames, markOmitted, omittedFields } from './omitted-fields.ts';
 import { RemoteSerializationError } from './remote-serialization-error.ts';
 import { ServerError } from './server-error.ts';
@@ -15,13 +18,17 @@ export interface EncodedError {
   /** The error's own properties other than `message`, `stack` and `cause`, such as `code`. */
   fields: Record<string, unknown>;
   cause?: EncodedReason;
-  /** The names of the fields left out because a channel refused the error with them, and `cause` for a refused cause (rpc ADR 0008). */
+  /** The names of what was left out: each own field, and `message`, `stack` or `cause`, that the codec could not read or that a serializer or a channel refused (rpc ADR 0008). */
   omitted?: readonly string[];
 }
 
-/** A thrown value that is not an error crosses as it is. */
+/**
+ * A thrown value that is not an error crosses as it is. JSON has no text for
+ * `undefined`, a function or a symbol and drops the member, so a record with
+ * no keys is a value that arrives as `undefined`.
+ */
 export interface EncodedValue {
-  value: unknown;
+  value?: unknown;
 }
 
 /**
@@ -38,7 +45,7 @@ export interface EncodedDOMException {
     message: string;
     stack: string | undefined;
     cause?: EncodedReason;
-    /** `['cause']` when a channel refused the cause. */
+    /** `message`, `stack` or `cause`, for each that the codec could not read, and `cause` for one that a serializer or a channel refused. */
     omitted?: readonly string[];
   };
 }
@@ -67,6 +74,16 @@ const own: readonly ErrorClass[] = [RemoteSerializationError];
 const carried = new Set(['message', 'stack', 'cause']);
 
 /**
+ * The most errors of one chain of causes that cross, Cap'n Web's depth limit.
+ * `structuredClone` overflows the stack at about 1,600 encoded errors, and
+ * `encode` at about 9,600 (Node 26.15.0).
+ */
+const longestChain = 256;
+
+/** What stands for a part of an error that the codec could not read. */
+const unread = Symbol('unread');
+
+/**
  * Turns a thrown value into data that a message channel or a JSON line can
  * carry, and back. `structuredClone` and `v8.serialize` rebuild every error as
  * its native base class and drop own fields such as `code`; this codec keeps
@@ -77,7 +94,8 @@ const carried = new Set(['message', 'stack', 'cause']);
  * and side effects do not matter. A `DOMException` arrives as a
  * `DOMException` with its name, so its `code` too. An error of any other class
  * arrives as a `ServerError` that keeps the peer's name and fields.
- * `omittedFields` names what was left out of an error that a channel refused.
+ * `omittedFields` names what was left out of an error, because the codec could
+ * not read it or a channel refused it.
  */
 export class ErrorCodec {
   readonly #classes = new Map<string, ErrorClass>();
@@ -96,39 +114,18 @@ export class ErrorCodec {
     }
   }
 
-  encode(reason: unknown): EncodedReason {
-    if (isDOMException(reason)) {
-      const encoded: EncodedDOMException = {
-        domException: {
-          name: reason.name,
-          message: reason.message,
-          stack: reason.stack,
-        },
-      };
-      if (Object.hasOwn(reason, 'cause')) {
-        encoded.domException.cause = this.encode(reason.cause);
-      }
-      const omitted = omittedFields(reason);
-      if (omitted.length > 0) encoded.domException.omitted = omitted;
-      return encoded;
-    }
-    if (!Error.isError(reason)) return { value: reason };
-    const fields: Record<string, unknown> = {};
-    for (const key of Object.getOwnPropertyNames(reason)) {
-      if (!carried.has(key)) fields[key] = Reflect.get(reason, key);
-    }
-    const encoded: EncodedError = {
-      name: classNameOf(reason),
-      message: reason.message,
-      stack: reason.stack,
-      fields,
-    };
-    if (Object.hasOwn(reason, 'cause')) {
-      encoded.cause = this.encode(reason.cause);
-    }
-    const omitted = omittedFields(reason);
-    if (omitted.length > 0) encoded.omitted = omitted;
-    return encoded;
+  /**
+   * The data of `reason`. It never throws, and `isEncodedReason` accepts all
+   * that it gives: what it cannot read of an error is left out and named in
+   * `omitted`. An error that goes in a message of the caller's own, such as a
+   * parameter of a notification, takes the serializer of the channel of that
+   * message, `structuredClone` for a thread's port: what `serialize` refuses
+   * is left out and named too. A thrown value that is no error has no part to
+   * leave out, so it stays as it is (rpc ADR 0008).
+   */
+  encode(reason: unknown, serialize?: Serializer): EncodedReason {
+    const encoded = encodeReason(reason, new Set());
+    return serialize ? omitRefused(encoded, serialize) : encoded;
   }
 
   decode(encoded: EncodedReason): unknown {
@@ -143,6 +140,7 @@ export class ErrorCodec {
       if (omitted) markOmitted(error, omitted);
       return error;
     }
+    if (!('fields' in encoded)) return undefined;
     const known = this.#classes.get(encoded.name);
     const error: unknown = known
       ? Reflect.construct(nativeBaseOf(known), [encoded.message], known)
@@ -164,7 +162,10 @@ export class ErrorCodec {
 /** Whether `value` has the shape that `encode` gives, checked before a received reason is decoded. */
 export function isEncodedReason(value: unknown): value is EncodedReason {
   if (!isRecord(value)) return false;
-  if (Object.hasOwn(value, 'value')) return true;
+  // An array, a Map or a bare error has no keys either, and is no encoded value.
+  if (Object.hasOwn(value, 'value') || isDeepStrictEqual(value, {})) {
+    return true;
+  }
   if (Object.hasOwn(value, 'domException')) {
     const { domException } = value;
     return (
@@ -188,6 +189,154 @@ export function isEncodedReason(value: unknown): value is EncodedReason {
   );
 }
 
+/** `reason` as it crosses. `chain` holds the errors that lead to it by their causes. */
+function encodeReason(
+  reason: unknown,
+  chain: ReadonlySet<Error>,
+): EncodedReason {
+  if (isDOMException(reason)) {
+    return new ErrorEncoder(reason, chain).encodeDOMException();
+  }
+  if (Error.isError(reason)) {
+    return new ErrorEncoder(reason, chain).encodeError();
+  }
+  return { value: reason };
+}
+
+/** Encodes one error of a chain of causes. What it cannot read, it leaves out and names, in the order of its reads. */
+class ErrorEncoder {
+  readonly #error: Error;
+  /** The errors that lead to this one by their causes, and this one. */
+  readonly #chain: ReadonlySet<Error>;
+  readonly #omitted: string[];
+
+  constructor(error: Error, chain: ReadonlySet<Error>) {
+    this.#error = error;
+    this.#chain = new Set([...chain, error]);
+    this.#omitted = [...omittedFields(error)];
+  }
+
+  encodeError(): EncodedError {
+    return {
+      name: this.#className(),
+      message: this.#message(),
+      stack: this.#stack(),
+      fields: this.#fields(),
+      ...this.#causeAndOmitted(),
+    };
+  }
+
+  encodeDOMException(): EncodedDOMException {
+    const name = read(this.#error, 'name');
+    return {
+      domException: {
+        name: typeof name === 'string' ? name : 'Error',
+        message: this.#message(),
+        stack: this.#stack(),
+        ...this.#causeAndOmitted(),
+      },
+    };
+  }
+
+  /** The name of the error's own class, or its `name` when its class has none, or `Error` when it has none either, as V8 names it. */
+  #className(): string {
+    const prototype: unknown = Object.getPrototypeOf(this.#error);
+    const constructor = isRecord(prototype)
+      ? read(prototype, 'constructor')
+      : undefined;
+    if (typeof constructor === 'function') {
+      const className = read(constructor, 'name');
+      if (isFilledText(className)) return className;
+    }
+    const name = read(this.#error, 'name');
+    return isFilledText(name) ? name : 'Error';
+  }
+
+  /** A message that is no string crosses as its text, as the structured clone gives it (HTML, "StructuredSerializeInternal"). */
+  #message(): string {
+    const message = read(this.#error, 'message');
+    const text = message === unread ? unread : toText(message);
+    if (text !== unread) return text;
+    this.#omitted.push('message');
+    return '';
+  }
+
+  /** A stack that is no string, such as the call sites that an `Error.prepareStackTrace` gives, is left out: its text would pass for a stack. */
+  #stack(): string | undefined {
+    const stack = read(this.#error, 'stack');
+    if (stack === undefined || typeof stack === 'string') return stack;
+    this.#omitted.push('stack');
+    return undefined;
+  }
+
+  /** An own `toJSON` is left out: `JSON.stringify` would call it on the fields and send what it gives in their place. */
+  #fields(): Record<string, unknown> {
+    const fields: [name: string, value: unknown][] = [];
+    for (const name of Object.getOwnPropertyNames(this.#error)) {
+      if (carried.has(name)) continue;
+      const value = read(this.#error, name);
+      const replacesFields = name === 'toJSON' && typeof value === 'function';
+      if (value === unread || replacesFields) this.#omitted.push(name);
+      else fields.push([name, value]);
+    }
+    return Object.fromEntries(fields);
+  }
+
+  /** The cause is the last part to be read, so the names are whole after it. */
+  #causeAndOmitted(): Pick<EncodedError, 'cause' | 'omitted'> {
+    const cause = this.#cause();
+    return {
+      ...(cause && { cause }),
+      ...(this.#omitted.length > 0 && { omitted: this.#omitted }),
+    };
+  }
+
+  /**
+   * The own cause. A getter is not called: it can make a new error at each
+   * read, and such a chain has no end. A cause that closes a circle, or that
+   * comes after `longestChain` errors, is cut.
+   */
+  #cause(): EncodedReason | undefined {
+    const property = Object.getOwnPropertyDescriptor(this.#error, 'cause');
+    if (!property) return undefined;
+    const cause: unknown = property.value;
+    if (!Object.hasOwn(property, 'value') || this.#endsAt(cause)) {
+      this.#omitted.push('cause');
+      return undefined;
+    }
+    return encodeReason(cause, this.#chain);
+  }
+
+  /** Whether the chain is cut before `cause`. */
+  #endsAt(cause: unknown): boolean {
+    return (
+      Error.isError(cause) &&
+      (this.#chain.has(cause) || this.#chain.size >= longestChain)
+    );
+  }
+}
+
+/** The value of a field, or `unread` when reading it throws: a getter can throw anything. */
+function read(target: object, field: string): unknown {
+  try {
+    return Reflect.get(target, field);
+  } catch {
+    return unread;
+  }
+}
+
+/** `value` as text, or `unread` when it has none: a `toString` can throw anything. */
+function toText(value: unknown): string | typeof unread {
+  try {
+    return String(value);
+  } catch {
+    return unread;
+  }
+}
+
+const isFilledText = (value: unknown): value is string =>
+  typeof value === 'string' && value !== '';
+
 /**
  * Whether `value` is a `DOMException`, by its brand: the getter of `name`
  * refuses a receiver that is no DOMException (WebIDL, "attribute getter"),
@@ -202,17 +351,6 @@ function isDOMException(value: unknown): value is DOMException {
     if (refusal instanceof TypeError) return false;
     throw refusal;
   }
-}
-
-/** The name of the error's own class, or its `name` when its class has none. */
-function classNameOf(error: Error): string {
-  const prototype: unknown = Object.getPrototypeOf(error);
-  const constructor: unknown = isRecord(prototype)
-    ? prototype.constructor
-    : undefined;
-  return typeof constructor === 'function' && constructor.name !== ''
-    ? constructor.name
-    : error.name;
 }
 
 /** The native class that `errorClass` extends, so the rebuilt error is a native error, as `Error.isError` checks. */
