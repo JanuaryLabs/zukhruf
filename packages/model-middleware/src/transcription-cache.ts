@@ -1,8 +1,11 @@
-import type { TranscriptionModelV4CallOptions } from '@ai-sdk/provider';
+import type {
+  TranscriptionModelV4CallOptions,
+  TranscriptionModelV4Result,
+} from '@ai-sdk/provider';
 
 import { cacheKey, keyInput, toBytes } from './key.ts';
 import type { ModelCacheStore } from './store.ts';
-import { throughCache } from './through-cache.ts';
+import { isRecord, throughCache } from './through-cache.ts';
 import type { TranscriptionModelMiddleware } from './transcription.ts';
 
 // The value is v8.serialize of the result without its request (docs/adr/0021).
@@ -32,6 +35,7 @@ export function transcriptionCacheMiddleware({
         ),
         signal: params.abortSignal,
         call: doGenerate,
+        isAnswer: isTranscriptionResult,
         kept: ({ request, ...answer }) => answer,
       });
     },
@@ -48,4 +52,16 @@ export function transcriptionKeyInput(
 ): Omit<TranscriptionModelV4CallOptions, 'abortSignal' | 'headers'> {
   const input = keyInput(params);
   return { ...input, audio: toBytes(input.audio) };
+}
+
+function isTranscriptionResult(
+  value: unknown,
+): value is TranscriptionModelV4Result {
+  return (
+    isRecord(value) &&
+    typeof value['text'] === 'string' &&
+    Array.isArray(value['segments']) &&
+    Array.isArray(value['warnings']) &&
+    isRecord(value['response'])
+  );
 }

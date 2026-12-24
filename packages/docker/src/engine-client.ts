@@ -8,10 +8,12 @@ import { type Duplex, Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
 import { compareApiVersions } from './api-version.ts';
+import type { AnswerGuard } from './engine-answers.ts';
 import {
   ClientDisposedError,
   ConnectionFailedError,
   DockerEngineError,
+  DockerError,
   UnsupportedEngineError,
 } from './errors.ts';
 import type { Filters } from './options.ts';
@@ -109,9 +111,16 @@ export function isSuccess(response: EngineResponse): boolean {
   return response.status >= 200 && response.status <= 299;
 }
 
-/** The JSON body of an answer. */
-export function parseBody<T>(response: EngineResponse): T {
-  const body: T = JSON.parse(response.body.toString('utf8'));
+/** The JSON body of an answer. A body that the guard refuses throws a DockerError that names what the engine should have sent. */
+export function parseBody<Answer>(
+  response: EngineResponse,
+  isAnswer: AnswerGuard<Answer>,
+): Answer {
+  const body: unknown = JSON.parse(response.body.toString('utf8'));
+  if (!isAnswer(body))
+    throw new DockerError(
+      `The engine should have answered with ${isAnswer.expected}, but its answer has another shape.`,
+    );
   return body;
 }
 
@@ -212,13 +221,14 @@ export class EngineClient {
     return response;
   }
 
-  /** Sends a request and gives its JSON body. */
-  async json<T>(
+  /** Sends a request and gives its JSON body, which the guard checks. */
+  async json<Answer>(
     method: string,
     path: string,
+    isAnswer: AnswerGuard<Answer>,
     options: EngineRequestOptions,
-  ): Promise<T> {
-    return parseBody<T>(await this.request(method, path, options));
+  ): Promise<Answer> {
+    return parseBody(await this.request(method, path, options), isAnswer);
   }
 
   /** Sends a request and gives the answer with each status. */

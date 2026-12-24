@@ -17,6 +17,7 @@ export async function throughCache<Result>({
   signal,
   call,
   kept,
+  isAnswer,
   onHit,
 }: {
   readonly store: ModelCacheStore;
@@ -24,11 +25,13 @@ export async function throughCache<Result>({
   readonly signal: AbortSignal | undefined;
   readonly call: () => PromiseLike<Result>;
   readonly kept: (result: Result) => Result | undefined;
+  /** Checks a decoded value that the store holds. */
+  readonly isAnswer: (value: unknown) => value is Result;
   /** Called with the stored answer of each call that the store answers. */
   readonly onHit?: (answer: Result) => void;
 }): Promise<Result> {
   const options = storeOptions(signal);
-  const stored = await storedAnswer<Result>(store, key, options);
+  const stored = await storedAnswer(store, key, isAnswer, options);
   if (stored !== undefined) {
     onHit?.(stored);
     return stored;
@@ -42,19 +45,30 @@ export async function throughCache<Result>({
 
 /**
  * The decoded answer that the store holds under a key, or `undefined` when it
- * holds none. A value that does not decode throws the error of its key.
+ * holds none. A value that does not decode, or that `isAnswer` refuses, throws
+ * the error of its key.
  */
 export async function storedAnswer<Answer>(
   store: ModelCacheStore,
   key: string,
+  isAnswer: (value: unknown) => value is Answer,
   options: { readonly signal?: AbortSignal },
 ): Promise<Answer | undefined> {
   const stored = (await store.get([key], options)).get(key);
   if (stored === undefined) return undefined;
+  const decoded = decode(key, stored);
+  if (!isAnswer(decoded)) throw undecodable(key);
+  return decoded;
+}
+
+function decode(key: string, stored: Uint8Array): unknown {
   try {
-    const decoded: Answer = deserialize(stored);
-    return decoded;
+    return deserialize(stored);
   } catch (error) {
     throw undecodable(key, error);
   }
+}
+
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }

@@ -1,7 +1,9 @@
+import type { Experimental_DecisionModelV4Result as DecisionModelResult } from '@ai-sdk/provider';
+
 import type { DecisionModelMiddleware } from './decision.ts';
 import { cacheKey, keyInput, toBytes } from './key.ts';
 import type { ModelCacheStore } from './store.ts';
-import { throughCache } from './through-cache.ts';
+import { isRecord, throughCache } from './through-cache.ts';
 
 // The value is v8.serialize of the result (docs/adr/0021).
 const FORMAT = 1;
@@ -32,6 +34,7 @@ export function decisionCacheMiddleware({
         key: cacheKey('decision', FORMAT, model, { ...input, state }),
         signal: params.abortSignal,
         call: doDecide,
+        isAnswer: isDecisionResult,
         kept: (result) =>
           Object.values(result.answers).some(({ type }) => type === 'refusal')
             ? undefined
@@ -39,4 +42,13 @@ export function decisionCacheMiddleware({
       });
     },
   };
+}
+
+function isDecisionResult(value: unknown): value is DecisionModelResult {
+  return (
+    isRecord(value) &&
+    isRecord(value['answers']) &&
+    Object.values(value['answers']).every(isRecord) &&
+    Array.isArray(value['warnings'])
+  );
 }

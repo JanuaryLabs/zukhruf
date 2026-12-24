@@ -24,6 +24,7 @@ import {
   STACK_NETWORK,
   buildModel,
   hasBuild,
+  isResolvedModel,
   publishedPorts,
   stackModel,
   withSubnet,
@@ -135,13 +136,17 @@ export class ComposeStack {
     );
     const project = `${this.#name}-${randomBytes(4).toHex()}`;
     const cli = this.#cli(directory.path, project, given);
-    const resolved: ResolvedModel = JSON.parse(
+    const resolved: unknown = JSON.parse(
       await cli.run(
         { files: this.#files },
         ['config', '--format', 'json'],
         signal,
       ),
     );
+    if (!isResolvedModel(resolved))
+      throw new Error(
+        '`docker compose config` gave a model with no `services`.',
+      );
     refuseTakenNames(Object.keys(resolved.services), Object.keys(containers));
     const { docker } = this.#owner;
     const outsiders = await findContainers(docker, containers, cancel);

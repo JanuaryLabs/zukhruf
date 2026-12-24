@@ -26,7 +26,7 @@ export async function writeOutput(
       ),
     ),
   );
-  const failures: unknown[] = outcomes.flatMap((outcome) =>
+  const failures = outcomes.flatMap((outcome): unknown[] =>
     outcome.status === 'rejected' ? [outcome.reason] : [],
   );
   if (failures.length === 1) throw failures[0];

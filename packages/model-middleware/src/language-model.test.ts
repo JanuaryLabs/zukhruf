@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { serialize } from 'node:v8';
 
 import type {
   LanguageModelV4CallOptions,
@@ -528,6 +529,40 @@ test('a stored value that does not decode fails the call with an error that name
       ),
   );
   assert.equal(fake.doGenerateCalls.length, 0);
+});
+
+test('a stored value of another shape fails a generate and a stream with an error that names its key', async () => {
+  // Arrange
+  const fake = new MockLanguageModelV4({
+    doGenerate: async () => answer('hi'),
+    doStream: async () => ({ stream: ReadableStream.from(parts('hi')) }),
+  });
+  const model = wrapLanguageModel({
+    model: fake,
+    middleware: cacheMiddleware({
+      store: new (class extends ModelCacheStore {
+        override async get(
+          keys: readonly string[],
+        ): Promise<ReadonlyMap<string, Uint8Array>> {
+          return new Map(keys.map((key) => [key, serialize({ other: 1 })]));
+        }
+      })(new SqliteDatabase(open(':memory:')), { table: 'model_cache' }),
+    }),
+  });
+
+  // Act
+  const generate = Promise.try(() => model.doGenerate({ prompt: PROMPT }));
+  const stream = Promise.try(() => model.doStream({ prompt: PROMPT }));
+
+  // Assert
+  const refusal = {
+    name: 'Error',
+    message: /^The stored value of the key [0-9a-f]{64} does not decode\.$/,
+  };
+  await assert.rejects(generate, refusal);
+  await assert.rejects(stream, refusal);
+  assert.equal(fake.doGenerateCalls.length, 0);
+  assert.equal(fake.doStreamCalls.length, 0);
 });
 
 test('the store gets the abort signal of the call on its get and its set', async () => {

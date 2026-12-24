@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import type { Created } from './containers.ts';
+import { isVolume, isVolumeList } from './engine-answers.ts';
 import type * as EngineApi from './engine-api.ts';
 import { type EngineClient, isSuccess, parseBody } from './engine-client.ts';
 import {
@@ -38,7 +39,7 @@ export class Volume {
       ...options,
       ref: options.ref,
     });
-    if (isSuccess(response)) return parseBody<EngineApi.Volume>(response);
+    if (isSuccess(response)) return parseBody(response, isVolume);
     const error = this.#client.error(response, method, path);
     if (response.status === 404) {
       throw new VolumeNotFoundError(error.message, error, this.name, {
@@ -129,15 +130,16 @@ export class Volumes {
     });
     if (response.status === 404) return undefined;
     if (!isSuccess(response)) throw this.#client.error(response, method, path);
-    return new Volume(this.#client, parseBody<EngineApi.Volume>(response).Name);
+    return new Volume(this.#client, parseBody(response, isVolume).Name);
   }
 
   async list(
     options: RequestOptions & { filters?: Filters } = {},
   ): Promise<EngineApi.Volume[]> {
-    const { Volumes } = await this.#client.json<EngineApi.VolumeListResponse>(
+    const { Volumes } = await this.#client.json(
       'GET',
       '/volumes',
+      isVolumeList,
       {
         query: { filters: options.filters },
         signal: options.signal,
@@ -161,7 +163,7 @@ export class Volumes {
       ref: options.ref,
     });
     if (!isSuccess(response)) throw this.#client.error(response, method, path);
-    const volume = parseBody<EngineApi.Volume>(response);
+    const volume = parseBody(response, isVolume);
     return {
       created: volume.Labels?.[CREATION_LABEL] === creation,
       name: volume.Name,

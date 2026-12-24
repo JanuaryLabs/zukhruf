@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 
 import type { Environment } from '@zukhruf/process';
 
-const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const NAME = /^[a-z_]\w*$/i;
 
 /** Compose sets these itself after it reads the env file (Compose 5.6.1, ADR 0004). */
 const SET_BY_COMPOSE: ReadonlySet<string> = new Set([

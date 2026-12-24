@@ -10,7 +10,7 @@ import type {
 import { cacheKey, keyInput } from './key.ts';
 import type { ModelCacheStore } from './store.ts';
 import { storeOptions } from './store/cache-table.ts';
-import { storedAnswer, throughCache } from './through-cache.ts';
+import { isRecord, storedAnswer, throughCache } from './through-cache.ts';
 
 /** What a hit gives back. The stored answer has no `request`. */
 export type LanguageModelCacheHit =
@@ -55,6 +55,7 @@ export function cacheMiddleware({
         key: cacheKey('generate', FORMAT, model, keyInput(params)),
         signal: params.abortSignal,
         call: doGenerate,
+        isAnswer: isGenerateResult,
         kept: ({ request, ...answer }) => answer,
         onHit: (result) => onHit?.({ type: 'generate', result }),
       });
@@ -62,7 +63,7 @@ export function cacheMiddleware({
     async wrapStream({ doStream, params, model }) {
       const key = cacheKey('stream', FORMAT, model, keyInput(params));
       const options = storeOptions(params.abortSignal);
-      const stored = await storedAnswer<StoredStream>(store, key, options);
+      const stored = await storedAnswer(store, key, isStoredStream, options);
       if (stored !== undefined) {
         const { parts, response } = stored;
         onHit?.({ type: 'stream', parts });
@@ -100,4 +101,31 @@ export function cacheMiddleware({
       };
     },
   };
+}
+
+function isGenerateResult(
+  value: unknown,
+): value is LanguageModelV4GenerateResult {
+  return (
+    isRecord(value) &&
+    isListOfParts(value['content']) &&
+    isRecord(value['finishReason']) &&
+    isRecord(value['usage']) &&
+    Array.isArray(value['warnings'])
+  );
+}
+
+function isStoredStream(value: unknown): value is StoredStream {
+  return (
+    isRecord(value) &&
+    isListOfParts(value['parts']) &&
+    (value['response'] === undefined || isRecord(value['response']))
+  );
+}
+
+function isListOfParts(value: unknown): boolean {
+  return (
+    Array.isArray(value) &&
+    value.every((part) => isRecord(part) && typeof part['type'] === 'string')
+  );
 }

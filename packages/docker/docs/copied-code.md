@@ -23,3 +23,7 @@ The `X-Registry-Auth` header is in two places of one package. This project count
 | `standIn` and the test "an exec that ended with exit code 128 and no process in a container that runs gives exit code 128 and its output" in `src/output-end.test.ts` | The same in `src/exec.test.ts`                    | Nothing in the copied lines; the code around them differs. |
 | `standIn` in `src/output-framing.test.ts`                                                                                                                             | The same in `src/output-end.test.ts`              | Nothing in the copied lines; the code around them differs. |
 | `text` in `src/ssh-engine.ts`                                                                                                                                         | The same in `packages/testing/src/docker/host.ts` | Nothing.                                                   |
+
+## The guard of a JSON object
+
+`isRecord` in `src/engine-answers.ts` is the same as in `packages/nx/src/e2e/upgrade.ts`, `packages/incremental/src/guards.ts` and `packages/model-middleware/src/through-cache.ts`. It stays a copy: one home would give this package a dependency that it does not have (root ADR 0001, rule 4).

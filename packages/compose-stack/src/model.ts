@@ -30,6 +30,20 @@ export type ResolvedModel = Compose & {
   readonly volumes?: Readonly<Record<string, ResolvedVolume>>;
 };
 
+/** Checks that the model has services, each one an object. Compose checked the rest against its schema before it wrote the model. */
+export function isResolvedModel(model: unknown): model is ResolvedModel {
+  return (
+    isObject(model) &&
+    'services' in model &&
+    isObject(model.services) &&
+    Object.values(model.services).every(isObject)
+  );
+}
+
+function isObject(value: unknown): value is object {
+  return typeof value === 'object' && value !== null;
+}
+
 /** The container ports that the files publish with tcp, by service (ADR 0005). The names are in lower case, because a URL gives its host so and the DNS of the engine does not regard case. */
 export type PublishedPorts = ReadonlyMap<
   string,
