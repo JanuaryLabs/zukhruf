@@ -175,7 +175,7 @@ The lock file is the record of what made each output: for each stage, the hash o
 
 - The stage names and the keys of `modules`, `packages`, `inputs` and `outputs` are sorted, and each entry has its fields in the order above, as JSON indented by two spaces with a newline at the end. A run that changed nothing writes the same bytes, so git shows no diff.
 - `modules`, `packages`, `inputs` and `outputs` are four snapshots of `@zukhruf/snapshot-differential`. Their keys are plain paths and package names, as in `dvc.lock`, so a git diff of the lock reads plainly; at the boundary each becomes the differential's key, the JSON array of the primary key values ([ADR 0009](./docs/adr/0009-the-lock-compares-its-snapshots-with-zukhruf-snapshot-differential.md)).
-- A stage that the list no longer declares has no entry after the next write, as DVC rewrites `dvc.lock` from the stages it knows.
+- A stage that the list no longer declares has no entry after the next write. DVC keeps such an entry: `dump_stages` updates the stages it is given and drops none ([`dvc/dvcfile.py` lines 427-453](https://github.com/iterative/dvc/blob/3.67.1/dvc/dvcfile.py#L427-L453), DVC 3.67.1), and `dvc remove` drops one.
 - The lock's path is an input of the `Pipeline`, under its root. Its file lock is `<lock>.lock` beside it.
 - A lock of format 1 recorded each package by its version. The package reads it and migrates each entry against the packages installed now: a package installed at the recorded version counts as unchanged, and takes the hash of its installed bytes; a package at another version is a `package` reason with the change `migrated`, which names both versions. So a lock of format 1 makes no stage stale by its format alone. A run writes the lock in format 2, with every entry it holds, also of a stage it did not select ([ADR 0011](./docs/adr/0011-a-package-is-fingerprinted-by-its-installed-bytes.md)). A package that the migration found at another version keeps its old version in place of the hash, such as `"pkg": "0.9.0"`, until its stage runs: a value with no `sha256:` prefix is a version of format 1, so every later plan still says `migrated` with both versions. A stage whose code does not parse keeps its entry of format 1 as it is, and does not fail a run that does not select it.
 
@@ -503,6 +503,10 @@ class PipelineBusyError extends Error {
 
 ## Documentation
 
+**Recipes**
+
+- [Delete the outputs of a removed stage](./docs/recipes/delete-the-outputs-of-a-removed-stage.md) (a design for review, not built).
+
 **Decisions**
 
 - [ADR 0001](./docs/adr/0001-one-public-package-runs-the-stages-and-keeps-their-lock-and-it-is-zukhruf-incremental.md): one public package runs the stages and keeps their lock, and it is @zukhruf/incremental.
@@ -517,3 +521,4 @@ class PipelineBusyError extends Error {
 - [ADR 0010](./docs/adr/0010-the-runtime-is-not-part-of-a-stages-fingerprint.md): the runtime is not part of a stage's fingerprint.
 - [ADR 0011](./docs/adr/0011-a-package-is-fingerprinted-by-its-installed-bytes.md): a package is fingerprinted by its installed bytes, and the lock is format 2.
 - [ADR 0012](./docs/adr/0012-a-stage-gets-its-own-fingerprint-to-key-its-partial-progress.md): a stage gets its own fingerprint to key its partial progress.
+- [ADR 0013](./docs/adr/0013-a-prune-deletes-the-outputs-of-undeclared-stages-only-when-the-host-asks.md): a prune deletes the outputs of undeclared stages, only when the host asks (proposed, not built; it would supersede ADR 0008 in part).

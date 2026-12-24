@@ -1,5 +1,7 @@
 # The package never deletes an output
 
+Proposed 2026-12-24 (#10035), not yet accepted: [ADR 0013](./0013-a-prune-deletes-the-outputs-of-undeclared-stages-only-when-the-host-asks.md) would supersede this decision in part, for the outputs that no stage declares any more: those of a removed stage, and those that a declared stage no longer lists. A run would still delete nothing.
+
 Status: Accepted 2026-12-10 (backlog #7756): Ezz gave the go on the API with its name.
 
 Decision-makers: the zukhruf session of #7756, from the leaders below.
