@@ -367,7 +367,7 @@ test('PerField of a wrong value at the right path: present but not right, field 
   assert.deepEqual(scorecard.ratios.get('recall'), new Ratio(1, 2));
   assert.deepEqual(scorecard.ratios.get('$.a presence'), new Ratio(1, 1));
   assert.deepEqual(scorecard.ratios.get('$.xs[*].k presence'), new Ratio(1, 1));
-  assert.deepEqual(scorecard.ratios.get('$.xs items f1')?.value, 1);
+  assert.equal(scorecard.ratios.get('$.xs items f1')?.value, 1);
 });
 
 // ADR 0011 decision 7: one TokenF1, as SQuAD reads words, with the bits of

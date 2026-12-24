@@ -206,7 +206,7 @@ export class FieldDiff<C extends Case> implements Section {
       a.length === b.length &&
       a.every(
         (pair, index) =>
-          pair.path === b[index]?.path && pair.mark === b[index]?.mark,
+          pair.path === b[index]?.path && pair.mark === b[index].mark,
       )
     );
   }

@@ -43,7 +43,8 @@ const first = () =>
 
 const parts = (trend: Trend<string, Weighted>) => {
   const [line, ...rest] = trend.primitives;
-  assert.ok(line instanceof Line && rest.length === 0);
+  assert.ok(line instanceof Line);
+  assert.equal(rest.length, 0);
   return {
     line,
     rows: line.table.rows.map((cells) => cells.map(({ text }) => text)),
@@ -420,6 +421,7 @@ test('a point whose interval comes from fewer resamples than the bootstrap drew 
   // comes from all of them; the section draws eval-1 first.
   const next = single('eval-2', '2026-11-02', { recall: new Ratio(1, 1) });
   const { value, interval } = measure(run, run.samples, 'recall', seeded(7));
+  assert.ok(interval);
 
   const { rows } = parts(
     new Trend([run, next], {
@@ -434,7 +436,7 @@ test('a point whose interval comes from fewer resamples than the bootstrap drew 
       'eval-1',
       '2026-11-01',
       '3',
-      `${value.toFixed(3)} [${interval?.low.toFixed(3)}, ${interval?.high.toFixed(3)}] from ${interval?.resamples} of 200 resamples`,
+      `${value.toFixed(3)} [${interval.low.toFixed(3)}, ${interval.high.toFixed(3)}] from ${interval.resamples} of 200 resamples`,
     ],
     ['eval-2', '2026-11-02', '1', '1.000 [1.000, 1.000]'],
   ]);

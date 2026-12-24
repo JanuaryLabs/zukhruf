@@ -97,7 +97,7 @@ void test.each(cases, (fixture) =>
       { higherIsBetter: fixture.higherIsBetter },
     );
 
-    assert.ok(verdict.result !== 'untested');
+    assert.ok('difference' in verdict);
     assert.deepEqual(
       {
         ...verdict,

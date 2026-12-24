@@ -1,4 +1,5 @@
 import type { Box, Point } from '../../model/diagram-ir.ts';
+import { elementAt } from './present.ts';
 import { LAYOUT_TOKENS } from './tokens.ts';
 
 /** Where along a segment the tags are tried, in order. */
@@ -30,7 +31,7 @@ export function tagPosition(
   };
   const segments = points
     .slice(1)
-    .map((to, segment) => ({ from: points[segment]!, to, segment }))
+    .map((to, segment) => ({ from: elementAt(points, segment), to, segment }))
     .sort(
       (a, b) =>
         length(b.from, b.to) - length(a.from, a.to) || a.segment - b.segment,

@@ -25,6 +25,7 @@ export function DiagramControlPanel({
       >
         {options.map((opt) => {
           const active = opt.id === value;
+          const colored = activeColor !== undefined && activeColor !== '';
           return (
             <button
               key={opt.id}
@@ -33,14 +34,12 @@ export function DiagramControlPanel({
               aria-checked={active}
               onClick={() => onChange(opt.id)}
               style={
-                active && activeColor
-                  ? { '--dgm-active': activeColor }
-                  : undefined
+                active && colored ? { '--dgm-active': activeColor } : undefined
               }
               className={cn(
                 'px-2.5 py-1.5 transition-colors',
                 active
-                  ? activeColor
+                  ? colored
                     ? 'bg-(--dgm-active) text-dgm-on-accent'
                     : 'bg-dgm-text text-dgm-bg'
                   : 'text-dgm-dim hover:bg-dgm-hover hover:text-dgm-text',

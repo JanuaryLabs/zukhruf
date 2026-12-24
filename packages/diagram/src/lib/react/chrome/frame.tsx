@@ -7,6 +7,7 @@ import {
   useScroll,
 } from 'motion/react';
 import {
+  type ReactElement,
   type ReactNode,
   useEffect,
   useId,
@@ -111,7 +112,7 @@ export function DiagramFrame({
 type LayoutProps = {
   title: string[];
   corner?: ReactNode;
-  controls: ReactNode;
+  controls: ReactElement | null;
   showHeader: boolean;
   fillContent: boolean;
   children: (progress: MotionValue<number>, mode: DiagramMode) => ReactNode;
@@ -139,7 +140,9 @@ function StaticLayout({
       ) : (
         children(progress, 'static')
       )}
-      {controls && <div className="mt-4 flex justify-center">{controls}</div>}
+      {controls !== null && (
+        <div className="mt-4 flex justify-center">{controls}</div>
+      )}
     </div>
   );
 }
@@ -188,7 +191,9 @@ function RevealLayout({
       ) : (
         children(progress, 'reveal')
       )}
-      {controls && <div className="mt-4 flex justify-center">{controls}</div>}
+      {controls !== null && (
+        <div className="mt-4 flex justify-center">{controls}</div>
+      )}
     </div>
   );
 }
@@ -214,7 +219,7 @@ function ScrubLayout({
           <div className="flex min-h-0 flex-1 items-center justify-center">
             {children(scrollYProgress, 'scrub')}
           </div>
-          {controls && (
+          {controls !== null && (
             <div className="mt-4 flex justify-center">{controls}</div>
           )}
         </div>

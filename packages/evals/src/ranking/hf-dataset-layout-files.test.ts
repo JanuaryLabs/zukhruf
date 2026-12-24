@@ -105,6 +105,7 @@ void test('read of a split of parquet shards that the card names by a glob gives
   );
 
   // Assert
+  const qrels: unknown = JSON.parse(new JsonQrels().stringify(read.qrels));
   assert.deepEqual(
     {
       size: read.corpus.size,
@@ -113,7 +114,7 @@ void test('read of a split of parquet shards that the card names by a glob gives
         ['d5', 'd2', 'd3', 'nope'].map((id) => read.corpus.get(id)),
       ),
       queries: read.queries,
-      qrels: JSON.parse(new JsonQrels().stringify(read.qrels)),
+      qrels,
     },
     {
       size: 5,

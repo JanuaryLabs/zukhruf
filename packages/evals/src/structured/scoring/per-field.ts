@@ -10,6 +10,6 @@ import type { Comparison } from '../comparison/comparison.ts';
 export class PerField extends Grouped<Comparison> {
   protected *groups(comparison: Comparison): Iterable<[string, Comparison]> {
     for (const field of comparison.fields())
-      yield [`${field}`, comparison.only(field)];
+      yield [String(field), comparison.only(field)];
   }
 }

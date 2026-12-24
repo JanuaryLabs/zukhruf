@@ -48,12 +48,20 @@ export function validateGraph(ir: DiagramGraphIR) {
         `Diagram edge ${edge.from}->${edge.to} references missing target "${targetNodeId}".`,
       );
     }
-    if (sourcePortId && !hasPort(sourceNodeId, sourcePortId)) {
+    if (
+      sourcePortId !== undefined &&
+      sourcePortId !== '' &&
+      !hasPort(sourceNodeId, sourcePortId)
+    ) {
       throw new Error(
         `Diagram edge ${edge.from}->${edge.to} references missing source port "${sourcePortId}" on "${sourceNodeId}".`,
       );
     }
-    if (targetPortId && !hasPort(targetNodeId, targetPortId)) {
+    if (
+      targetPortId !== undefined &&
+      targetPortId !== '' &&
+      !hasPort(targetNodeId, targetPortId)
+    ) {
       throw new Error(
         `Diagram edge ${edge.from}->${edge.to} references missing target port "${targetPortId}" on "${targetNodeId}".`,
       );

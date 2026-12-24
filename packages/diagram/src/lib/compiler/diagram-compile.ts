@@ -175,8 +175,9 @@ function compileChildren(
 
     const kind = primitiveKind(child);
     if (!kind) {
-      const name =
-        typeof child.type === 'function' ? child.type.name : String(child.type);
+      // React types a tag as a string, but Suspense and memo() are not one.
+      const type: unknown = child.type;
+      const name = typeof type === 'function' ? type.name : String(type);
       throw new Error(
         `Diagram cannot compile <${name || 'Component'} />. Use direct Diagram primitives as children.`,
       );
@@ -243,13 +244,13 @@ function isEdgeKind(kind: PrimitiveKind): boolean {
   return kind === 'edge' || kind === 'arrow' || kind === 'wire';
 }
 
-function requirePrimitiveProps<P>(child: ReactElement): P {
+function primitiveElement<P>(child: ReactElement): ReactElement<P> {
   // React's own guard types the element's props; only the calling primitive
   // knows their shape P.
   if (!isValidElement<P>(child)) {
     throw new Error('Diagram only accepts Diagram primitives as children.');
   }
-  return child.props;
+  return child;
 }
 
 function compileNode(
@@ -261,7 +262,7 @@ function compileNode(
 
   if (kind === 'note') {
     const { children, ...props } =
-      requirePrimitiveProps<DiagramNoteProps>(child);
+      primitiveElement<DiagramNoteProps>(child).props;
     return {
       ...props,
       kind: 'note',
@@ -273,7 +274,7 @@ function compileNode(
 
   if (kind === 'junction') {
     const { children, ...props } =
-      requirePrimitiveProps<DiagramJunctionProps>(child);
+      primitiveElement<DiagramJunctionProps>(child).props;
     return {
       ...props,
       kind: 'junction',
@@ -285,7 +286,7 @@ function compileNode(
 
   if (kind === 'connector') {
     const { children, ...props } =
-      requirePrimitiveProps<DiagramConnectorProps>(child);
+      primitiveElement<DiagramConnectorProps>(child).props;
     return {
       ...props,
       kind: 'connector',
@@ -297,7 +298,7 @@ function compileNode(
 
   if (kind === 'appliance') {
     const { children, ...props } =
-      requirePrimitiveProps<DiagramApplianceProps>(child);
+      primitiveElement<DiagramApplianceProps>(child).props;
     return {
       ...props,
       kind: 'appliance',
@@ -307,9 +308,9 @@ function compileNode(
     };
   }
 
-  const { children, ...props } = requirePrimitiveProps<
+  const { children, ...props } = primitiveElement<
     DiagramNodeProps | DiagramMarkerProps
-  >(child);
+  >(child).props;
   const { labelChildren, content } = splitNodeContent(children, kind);
   return {
     ...props,
@@ -348,7 +349,7 @@ function splitNodeContent(children: ReactNode, kind: PrimitiveKind) {
       throw new Error(`Diagram.${kind} accepts one Diagram.Content.`);
     }
     const { children: element, size } =
-      requirePrimitiveProps<DiagramContentProps>(child);
+      primitiveElement<DiagramContentProps>(child).props;
     content = { element, size };
   });
   return { labelChildren, content };
@@ -366,7 +367,7 @@ function nodeFrame(kind: PrimitiveKind, explicit: DiagramNode['frame']) {
 
 function compileEdge(kind: PrimitiveKind, child: ReactElement): DiagramEdge {
   const { children, badgeLabel, ...edgeProps } =
-    requirePrimitiveProps<DiagramEdgeProps>(child);
+    primitiveElement<DiagramEdgeProps>(child).props;
   const lines = compileStringLines(children, `Diagram.${kind}`);
   return {
     ...edgeProps,
@@ -392,7 +393,7 @@ function compileGroup(
     children: groupChildren,
     label,
     ...props
-  } = requirePrimitiveProps<DiagramGroupProps>(child);
+  } = primitiveElement<DiagramGroupProps>(child).props;
   const children = compileChildren(groupChildren, {
     ...context,
     groupId: props.id,
@@ -415,7 +416,7 @@ function normalizeGroupLabel(label: string | string[] | undefined) {
 }
 
 function compileLane(child: ReactElement): DiagramLane {
-  const props = requirePrimitiveProps<DiagramLaneProps>(child);
+  const props = primitiveElement<DiagramLaneProps>(child).props;
   return {
     id: props.id,
     label: compileStringLines(props.children, 'Diagram.Lane'),
@@ -427,12 +428,12 @@ function normalizeBoxed(
   boxed: boolean | DiagramSignalBox | undefined,
 ): DiagramSignalBox | undefined {
   if (boxed === true) return 'source';
-  if (!boxed) return undefined;
+  if (boxed === false || boxed === undefined) return undefined;
   return boxed;
 }
 
 function compileSignal(child: ReactElement): DiagramSignal {
-  const props = requirePrimitiveProps<DiagramSignalProps>(child);
+  const props = primitiveElement<DiagramSignalProps>(child).props;
   const { children: _children, boxed, ...signalProps } = props;
   const normalizedBoxed = normalizeBoxed(boxed);
   return {
@@ -443,7 +444,7 @@ function compileSignal(child: ReactElement): DiagramSignal {
 }
 
 function compileFrame(child: ReactElement): DiagramFrameElement {
-  const props = requirePrimitiveProps<DiagramFrameProps>(child);
+  const props = primitiveElement<DiagramFrameProps>(child).props;
   const signals: DiagramSignal[] = [];
   Children.forEach(props.children, (frameChild) => {
     if (
@@ -511,11 +512,13 @@ function compileLabelChildren(
       );
     }
     if (primitiveKind(child) === 'line') {
-      const props = requirePrimitiveProps<DiagramLineProps>(child);
+      const props = primitiveElement<DiagramLineProps>(child).props;
       lines.push({
         text: lineText(child),
         ...(props.textColor ? { textColor: props.textColor } : {}),
-        ...(props.fontWeight ? { fontWeight: props.fontWeight } : {}),
+        ...(props.fontWeight === undefined
+          ? {}
+          : { fontWeight: props.fontWeight }),
       });
       return;
     }
@@ -525,7 +528,7 @@ function compileLabelChildren(
 }
 
 function lineText(child: ReactElement): string {
-  const props = requirePrimitiveProps<DiagramLineProps>(child);
+  const props = primitiveElement<DiagramLineProps>(child).props;
   return Children.toArray(props.children)
     .map((part) => {
       if (!isTextNode(part)) {

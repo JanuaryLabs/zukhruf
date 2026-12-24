@@ -68,7 +68,8 @@ export class ParquetFile implements RowFile {
 
 // hyparquet refuses a file that holds no parquet footer, such as one cut short
 // after the read, with these messages (src/metadata.js).
-const NOT_PARQUET = /^parquet (file invalid|file is too short|metadata length)/;
+const NOT_PARQUET =
+  /^parquet (?:file invalid|file is too short|metadata length)/;
 
 async function readMetadata(
   file: AsyncBuffer,

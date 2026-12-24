@@ -10,6 +10,7 @@ import type {
   NodeLayout,
   PortLayout,
 } from './graph-layout-result.ts';
+import { elementAt, lookUp } from './present.ts';
 import { type SidePair, sideLine, sidePairs } from './sides.ts';
 import { LAYOUT_TOKENS } from './tokens.ts';
 
@@ -72,7 +73,7 @@ export function graphConnections(
       frames,
       ports,
       clear: caption ? [caption.box] : [],
-      area: areas.nodes.get(node.id)!,
+      area: lookUp(areas.nodes, node.id),
     });
   }
   for (const [index, { group, rect, ports }] of groups.entries()) {
@@ -84,7 +85,7 @@ export function graphConnections(
       frames: [],
       ports,
       clear: [],
-      area: areas.groups[index]!.area,
+      area: elementAt(areas.groups, index).area,
     });
   }
 

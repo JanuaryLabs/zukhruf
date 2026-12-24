@@ -1,5 +1,5 @@
 import { Field } from './field.ts';
-import { NameSelector } from './name-selector.ts';
+import { nameSegment } from './name-selector.ts';
 
 // One step from a value to a value under it: a key of an object, or the
 // position of an item in an array.
@@ -25,7 +25,7 @@ export class Path {
   toString(): string {
     return `$${this.steps
       .map((step) =>
-        typeof step === 'number' ? `[${step}]` : NameSelector.segment(step),
+        typeof step === 'number' ? `[${step}]` : nameSegment(step),
       )
       .join('')}`;
   }

@@ -45,7 +45,7 @@ const DATA = new Set([
   '.txt',
 ]);
 // The entries of a project's root that are its code and its manifests.
-const PROJECT = /^(src|dist|package\.json|project\.json|tsconfig.*\.json)$/;
+const PROJECT = /^(?:src|dist|package\.json|project\.json|tsconfig.*\.json)$/;
 
 /**
  * The problems of the dataset in the folder, as the Hub would meet them: the
@@ -109,7 +109,7 @@ async function dataFiles(
   folder: string,
 ): Promise<string[]> {
   const found = await Promise.all(
-    (await fileSystem.readDir(folder)).map(({ name, isDirectory }) => {
+    (await fileSystem.readDir(folder)).map(async ({ name, isDirectory }) => {
       const path = folder === '.' ? name : `${folder}/${name}`;
       if (
         name.startsWith('.') ||

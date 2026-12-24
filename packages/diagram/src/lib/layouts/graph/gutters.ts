@@ -2,6 +2,7 @@ import type { DiagramEdge } from '../../model/diagram-ir.ts';
 import { parseEndpointRef } from '../../model/endpoint-ref.ts';
 import type { CellArea, GridAreas } from './areas.ts';
 import { measureEdgeTags } from './measure.ts';
+import { lookUp } from './present.ts';
 import { LAYOUT_TOKENS } from './tokens.ts';
 
 export type Axis = 'row' | 'col';
@@ -50,7 +51,7 @@ export function gridGutters(
     areas.groups.map(({ group, depth, area }) => {
       const [start, span] =
         axis === 'row' ? [area.row, area.rowSpan] : [area.col, area.colSpan];
-      const title = axis === 'row' ? titleHeights.get(group.id)! : 0;
+      const title = axis === 'row' ? lookUp(titleHeights, group.id) : 0;
       const titleAtEnd = group.labelSide === 'bottom';
       return {
         depth,

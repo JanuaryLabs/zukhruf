@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
+import { itemAt, present } from '../../../testing/items.ts';
 import { assertSoundLayout } from '../../../testing/sound-layout.ts';
 import type {
   Box,
@@ -308,9 +309,11 @@ describe('layoutGraph, one rung at a time from one box to the homelab', () => {
         `${node.id} width`,
       );
     }
-    const [a, b, c] = ['a', 'b', 'c'].map((id) => box(layout, id));
+    const a = box(layout, 'a');
+    const b = box(layout, 'b');
+    const c = box(layout, 'c');
     assert.deepEqual(
-      [b!.x - (a!.x + a!.w), c!.x - (b!.x + b!.w)],
+      [b.x - (a.x + a.w), c.x - (b.x + b.w)],
       [LAYOUT_TOKENS.GAP, LAYOUT_TOKENS.GAP],
     );
   });
@@ -325,9 +328,17 @@ describe('layoutGraph, one rung at a time from one box to the homelab', () => {
     const nodes: DiagramNode[] = labels.flatMap((row, r) =>
       row.map((label, c) => ({ id: `n${r}${c}`, label, row: r, col: c })),
     );
-    nodes[4] = { ...nodes[4]!, label: ['B', 'second line', 'third line'] };
+    nodes[4] = {
+      ...itemAt(nodes, 4),
+      label: ['B', 'second line', 'third line'],
+    };
     const frame = (id: string) =>
-      measureNode(nodes.find((node) => node.id === id)!).frame;
+      measureNode(
+        present(
+          nodes.find((node) => node.id === id),
+          `node ${id}`,
+        ),
+      ).frame;
 
     // Act
     const layout = layoutGraph(graph({ nodes }));
@@ -437,11 +448,10 @@ describe('layoutGraph, one rung at a time from one box to the homelab', () => {
 
     // Assert
     assertSoundLayout(layout);
-    const storage = layout.groups[0]!;
+    const storage = itemAt(layout.groups, 0);
     const longhorn = box(layout, 'longhorn');
-    assert.ok(
-      longhorn.y >= storage.band!.y + storage.band!.h + LAYOUT_TOKENS.GROUP_PAD,
-    );
+    const band = present(storage.band, 'a title band');
+    assert.ok(longhorn.y >= band.y + band.h + LAYOUT_TOKENS.GROUP_PAD);
     assert.ok(longhorn.x >= storage.rect.x + LAYOUT_TOKENS.GROUP_PAD);
   });
 
@@ -600,28 +610,32 @@ describe('layoutGraph, one rung at a time from one box to the homelab', () => {
 
     // Assert
     assertSoundLayout(layout);
-    const lane = layout.groups[0]!;
+    const lane = itemAt(layout.groups, 0);
     const below = box(layout, 'below');
-    assert.ok(
-      lane.rect.x < below.x && below.x + below.w < lane.rect.x + lane.rect.w,
-    );
+    assert.ok(lane.rect.x < below.x);
+    assert.ok(below.x + below.w < lane.rect.x + lane.rect.w);
+    const band = present(lane.band, 'a title band');
+    const bottom = lane.rect.y + lane.rect.h;
     assert.equal(lane.dividers.length, 3);
-    for (const [from, to] of lane.dividers) {
-      assert.equal(from.x, to.x);
-      assert.ok(from.y >= lane.band!.y + lane.band!.h);
-      close(
-        to.y,
-        lane.rect.y + lane.rect.h,
-        'divider reaches the bottom border',
-      );
-    }
+    assert.deepEqual(
+      lane.dividers.map(([from, to]) => ({
+        upright: from.x === to.x,
+        clearOfTheBand: from.y >= band.y + band.h,
+        reachesTheBottomBorder: Math.abs(to.y - bottom) < 0.01,
+      })),
+      lane.dividers.map(() => ({
+        upright: true,
+        clearOfTheBand: true,
+        reachesTheBottomBorder: true,
+      })),
+    );
     const plan = box(layout, 'plan');
     const fix = box(layout, 'fix');
-    assert.ok(
-      lane.dividers[0]![0].x > plan.x + plan.w &&
-        lane.dividers[2]![0].x > fix.x + fix.w &&
-        lane.dividers[2]![0].x < below.x,
-    );
+    const [firstDivider] = itemAt(lane.dividers, 0);
+    const [lastDivider] = itemAt(lane.dividers, 2);
+    assert.ok(firstDivider.x > plan.x + plan.w);
+    assert.ok(lastDivider.x > fix.x + fix.w);
+    assert.ok(lastDivider.x < below.x);
   });
 
   test('r11 a note in a cell keeps its measured size, centred in a wider column', () => {
@@ -994,7 +1008,7 @@ describe('layoutGraph, one rung at a time from one box to the homelab', () => {
       istio.x + istio.w / 2,
       'the bus sits under the centre of istio',
     );
-    for (const id of [
+    const outside = [
       'ingress',
       'k3s-vms',
       'mesh',
@@ -1002,19 +1016,14 @@ describe('layoutGraph, one rung at a time from one box to the homelab', () => {
       'storage',
       'monitoring',
       'gpu-scheduling',
-    ]) {
+    ].filter((id) => {
       const child = rect(layout, id);
-      assert.ok(
-        child.x > cluster.x && child.x + child.w < cluster.x + cluster.w,
-        `${id} inside cluster`,
+      return !(
+        child.x > cluster.x && child.x + child.w < cluster.x + cluster.w
       );
-    }
-    assert.equal(
-      layout.groups.find(
-        (groupLayout) => groupLayout.group.id === 'monitoring',
-      )!.dividers.length,
-      2,
-    );
+    });
+    assert.deepEqual(outside, [], 'each group lies inside the cluster');
+    assert.equal(groupOf(layout, 'monitoring').dividers.length, 2);
   });
 });
 
@@ -1167,7 +1176,8 @@ describe('layoutGraph keeps room for the badges of edges between neighbouring ce
       'gutter',
     );
     const { label, badge } = edgeOf(layout, 'a', 'b');
-    assert.ok(label && badge, 'the edge carries its label and its badge');
+    assert.ok(label, 'the edge carries its label');
+    assert.ok(badge, 'the edge carries its badge');
   });
 
   test('g3 a badge on an edge with a bend sits on one of its segments', () => {
@@ -1206,8 +1216,10 @@ describe('layoutGraph keeps room for the badges of edges between neighbouring ce
         .slice(1)
         .some(
           (to, index) =>
-            (to.x === points[index]!.x && Math.abs(centre.x - to.x) < 0.01) ||
-            (to.y === points[index]!.y && Math.abs(centre.y - to.y) < 0.01),
+            (to.x === itemAt(points, index).x &&
+              Math.abs(centre.x - to.x) < 0.01) ||
+            (to.y === itemAt(points, index).y &&
+              Math.abs(centre.y - to.y) < 0.01),
         ),
       'the badge is centred on a segment of its edge',
     );
@@ -1535,9 +1547,9 @@ describe('layoutGraph routes edges, one rung at a time from one edge to the home
     const { points, exitSide, entrySide } = edgeOf(layout, 'a', 'b');
     assert.deepEqual([exitSide, entrySide], ['right', 'left']);
     assert.equal(points.length, 2);
-    close(points[0]!.x, a.x + a.w, 'start on the right side');
-    close(points[1]!.x, b.x, 'end on the left side');
-    assert.equal(points[0]!.y, points[1]!.y);
+    close(itemAt(points, 0).x, a.x + a.w, 'start on the right side');
+    close(itemAt(points, 1).x, b.x, 'end on the left side');
+    assert.equal(itemAt(points, 0).y, itemAt(points, 1).y);
   });
 
   test('e2 an edge between two boxes in a column runs straight between their facing sides', () => {
@@ -1560,9 +1572,9 @@ describe('layoutGraph routes edges, one rung at a time from one edge to the home
     const { points, exitSide, entrySide } = edgeOf(layout, 'a', 'b');
     assert.deepEqual([exitSide, entrySide], ['bottom', 'top']);
     assert.equal(points.length, 2);
-    close(points[0]!.y, a.y + a.h, 'start on the bottom side');
-    close(points[1]!.y, b.y, 'end on the top side');
-    assert.equal(points[0]!.x, points[1]!.x);
+    close(itemAt(points, 0).y, a.y + a.h, 'start on the bottom side');
+    close(itemAt(points, 1).y, b.y, 'end on the top side');
+    assert.equal(itemAt(points, 0).x, itemAt(points, 1).x);
   });
 
   test('e3 an edge between diagonal cells bends once', () => {
@@ -1604,14 +1616,18 @@ describe('layoutGraph routes edges, one rung at a time from one edge to the home
 
     // Assert
     assertSoundLayout(layout);
-    const starts = ['top', 'mid', 'low'].map((to) => {
-      const { points, exitSide } = edgeOf(layout, 'hub', to);
-      assert.equal(exitSide, 'right');
-      return points[0]!.y;
-    });
-    const [first, second, third] = starts;
-    assert.ok(first! < second! && second! < third!, `slots ${starts}`);
-    close(second! - first!, third! - second!, 'the gaps between the slots');
+    const edges = ['top', 'mid', 'low'].map((to) => edgeOf(layout, 'hub', to));
+    assert.deepEqual(
+      edges.map(({ exitSide }) => exitSide),
+      ['right', 'right', 'right'],
+    );
+    const starts = edges.map(({ points }) => itemAt(points, 0).y);
+    const first = itemAt(starts, 0);
+    const second = itemAt(starts, 1);
+    const third = itemAt(starts, 2);
+    assert.ok(first < second, `slots ${starts.join(', ')}`);
+    assert.ok(second < third, `slots ${starts.join(', ')}`);
+    close(second - first, third - second, 'the gaps between the slots');
   });
 
   test('e4b an edge from a shared side to a facing side it has alone runs straight from its slot', () => {
@@ -1644,7 +1660,7 @@ describe('layoutGraph routes edges, one rung at a time from one edge to the home
       2,
       'no jog between the slot and the facing side',
     );
-    assert.equal(points[0]!.y, points[1]!.y);
+    assert.equal(itemAt(points, 0).y, itemAt(points, 1).y);
   });
 
   test('e5 the label of an edge between adjacent cells sits beside it in the gutter', () => {
@@ -1672,10 +1688,9 @@ describe('layoutGraph routes edges, one rung at a time from one edge to the home
     const { label, points } = edgeOf(layout, 'metallb', 'gateway');
     assert.ok(label, 'the edge has a label');
     assert.equal(points.length, 2);
-    assert.ok(
-      label.box.x >= points[0]!.x && label.box.x + label.box.w <= points[1]!.x,
-    );
-    assert.equal(label.text[0]!.text, 'External IPs');
+    assert.ok(label.box.x >= itemAt(points, 0).x);
+    assert.ok(label.box.x + label.box.w <= itemAt(points, 1).x);
+    assert.equal(itemAt(label.text, 0).text, 'External IPs');
   });
 
   test('e6 the label of an edge that bends sits beside one of its segments', () => {
@@ -1707,7 +1722,7 @@ describe('layoutGraph routes edges, one rung at a time from one edge to the home
     const gap = LAYOUT_TOKENS.LABEL_GAP;
     const { x, y, w, h } = label.box;
     const beside = points.slice(1).some((to, index) => {
-      const from = points[index]!;
+      const from = itemAt(points, index);
       if (from.y === to.y) {
         const centre = x + w / 2;
         return (
@@ -1747,7 +1762,7 @@ describe('layoutGraph routes edges, one rung at a time from one edge to the home
 
     // Assert
     assertSoundLayout(layout);
-    const label = edgeOf(layout, 'a', 'b').label!.box;
+    const label = present(edgeOf(layout, 'a', 'b').label, 'a label').box;
     const zone = rect(layout, 'zone');
     const outside =
       label.x >= zone.x + zone.w ||
@@ -1829,7 +1844,7 @@ describe('layoutGraph routes edges, one rung at a time from one edge to the home
     assertSoundLayout(layout);
     const { points } = edgeOf(layout, 'bus', 'istio');
     assert.equal(points.length, 2, 'no jog between the junction and its slot');
-    assert.equal(points[0]!.x, points[1]!.x);
+    assert.equal(itemAt(points, 0).x, itemAt(points, 1).x);
   });
 
   test('e9c an edge from a box with a caption on top runs straight into a junction beside it', () => {
@@ -1888,9 +1903,10 @@ describe('layoutGraph routes edges, one rung at a time from one edge to the home
     assertSoundLayout(layout);
     const bus = box(layout, 'bus');
     const centre = { x: bus.x + bus.w / 2, y: bus.y + bus.h / 2 };
-    for (const id of sources) {
-      assert.deepEqual(edgeOf(layout, id, 'bus').points.at(-1), centre);
-    }
+    assert.deepEqual(
+      sources.map((id) => edgeOf(layout, id, 'bus').points.at(-1)),
+      sources.map(() => centre),
+    );
     const out = edgeOf(layout, 'bus', 'mesh').points;
     assert.deepEqual(out[0], centre);
     assert.equal(out.length, 2, 'the edge out runs straight to the mesh');
@@ -1948,11 +1964,11 @@ describe('layoutGraph routes edges, one rung at a time from one edge to the home
     // Assert
     assertSoundLayout(layout);
     assert.equal(layout.leaders.length, 1);
-    const [leader] = layout.leaders;
-    assert.deepEqual([leader!.note, leader!.target], ['note', 'cert-manager']);
+    const leader = itemAt(layout.leaders, 0);
+    assert.deepEqual([leader.note, leader.target], ['note', 'cert-manager']);
     const target = box(layout, 'cert-manager');
     close(
-      leader!.points.at(-1)!.x,
+      itemAt(leader.points, -1).x,
       target.x + target.w,
       'the leader ends on the right side',
     );
@@ -1991,10 +2007,16 @@ describe('layoutGraph routes edges, one rung at a time from one edge to the home
 
     // Assert
     assertSoundLayout(layout);
-    const router = layout.nodes.find(({ node }) => node.id === 'router')!;
-    const rack = layout.groups.find(({ group }) => group.id === 'rack')!;
+    const router = present(
+      layout.nodes.find(({ node }) => node.id === 'router'),
+      'the router',
+    );
+    const rack = groupOf(layout, 'rack');
     const port = (ports: typeof router.ports, id: string) =>
-      ports.find((candidate) => candidate.id === id)!.point;
+      present(
+        ports.find((candidate) => candidate.id === id),
+        `port ${id}`,
+      ).point;
     const toRack = edgeOf(layout, 'router:lan1', 'rack:uplink').points;
     assert.deepEqual(toRack[0], port(router.ports, 'lan1'));
     assert.deepEqual(toRack.at(-1), port(rack.ports, 'uplink'));
@@ -2039,13 +2061,14 @@ describe('layoutGraph routes edges, one rung at a time from one edge to the home
     // Assert
     assertSoundLayout(layout);
     const { label } = edgeOf(layout, 'cert-manager', 'gateway');
+    assert.ok(label, 'the edge has a label');
     const ingress = rect(layout, 'ingress');
     assert.ok(
-      label!.box.x >= ingress.x + ingress.w,
+      label.box.x >= ingress.x + ingress.w,
       'the label lies outside ingress',
     );
     assert.ok(
-      label!.box.x + label!.box.w <= rect(layout, 'certificates').x,
+      label.box.x + label.box.w <= rect(layout, 'certificates').x,
       'the label lies outside certificates',
     );
   });
@@ -2083,9 +2106,12 @@ describe('layoutGraph routes edges, one rung at a time from one edge to the home
 
     // Assert
     assertSoundLayout(layout);
-    const merge = layout.nodes.find(({ node }) => node.id === 'merge')!;
-    const entry = edgeOf(layout, 'implement', 'merge').points.at(-1)!;
-    const caption = merge.caption!.box;
+    const merge = present(
+      layout.nodes.find(({ node }) => node.id === 'merge'),
+      'the merge node',
+    );
+    const entry = itemAt(edgeOf(layout, 'implement', 'merge').points, -1);
+    const caption = present(merge.caption, 'a caption').box;
     assert.ok(
       entry.x < caption.x || entry.x > caption.x + caption.w,
       `the edge enters at x ${entry.x}, beside the caption ${caption.x}–${caption.x + caption.w}`,
@@ -2189,13 +2215,15 @@ describe('layoutGraph routes edges, one rung at a time from one edge to the home
     assertSoundLayout(layout);
     assert.equal(layout.edges.length, 24);
     assert.equal(layout.leaders.length, 3);
-    for (const { edge, label } of layout.edges) {
-      assert.equal(
-        Boolean(label),
-        Boolean(edge.label?.length),
-        `${edge.from}->${edge.to} label`,
-      );
-    }
+    assert.deepEqual(
+      layout.edges
+        .filter(({ label }) => label !== undefined)
+        .map(({ edge }) => `${edge.from}->${edge.to}`),
+      layout.edges
+        .filter(({ edge }) => (edge.label?.length ?? 0) > 0)
+        .map(({ edge }) => `${edge.from}->${edge.to}`),
+      'the edges with a label draw one, and the others do not',
+    );
   });
 
   test('b1 an edge drops straight through the title band of a group beside its start-aligned label', () => {
@@ -2219,8 +2247,10 @@ describe('layoutGraph routes edges, one rung at a time from one edge to the home
     const { band } = groupOf(layout, 'cloud');
     const { points } = edgeOf(layout, 'client', 'api');
     assert.equal(points.length, 2);
-    assert.equal(points[0]!.x, points[1]!.x);
-    assert.ok(points[0]!.y < band!.y && points[1]!.y > band!.y + band!.h);
+    assert.equal(itemAt(points, 0).x, itemAt(points, 1).x);
+    assert.ok(band, 'the group has a title band');
+    assert.ok(itemAt(points, 0).y < band.y);
+    assert.ok(itemAt(points, 1).y > band.y + band.h);
   });
 
   test('b2 an edge drops straight through the title band beside a centred label right above its target', () => {
@@ -2243,15 +2273,16 @@ describe('layoutGraph routes edges, one rung at a time from one edge to the home
     assertSoundLayout(layout);
     const { band, label } = groupOf(layout, 'cloud');
     const api = box(layout, 'api');
-    assert.ok(
-      label[0]!.bounds.x < api.x + api.w / 2 &&
-        label[0]!.bounds.x + label[0]!.bounds.w > api.x + api.w / 2,
-      'the label lies right above the centre of the target',
-    );
+    const { bounds } = itemAt(label, 0);
+    const centre = api.x + api.w / 2;
+    assert.ok(bounds.x < centre, 'the label starts before the centre');
+    assert.ok(bounds.x + bounds.w > centre, 'the label ends after the centre');
     const { points } = edgeOf(layout, 'client', 'api');
     assert.equal(points.length, 2);
-    assert.equal(points[0]!.x, points[1]!.x);
-    assert.ok(points[0]!.y < band!.y && points[1]!.y > band!.y + band!.h);
+    assert.equal(itemAt(points, 0).x, itemAt(points, 1).x);
+    assert.ok(band, 'the group has a title band');
+    assert.ok(itemAt(points, 0).y < band.y);
+    assert.ok(itemAt(points, 1).y > band.y + band.h);
   });
 
   test('b2b a centred label wider than the source leaves no straight line, so the edge jogs around it LABEL_GAP clear', () => {
@@ -2303,8 +2334,10 @@ describe('layoutGraph routes edges, one rung at a time from one edge to the home
     const { band } = groupOf(layout, 'store');
     const { points } = edgeOf(layout, 'api', 'db');
     assert.equal(points.length, 2);
-    assert.equal(points[0]!.x, points[1]!.x);
-    assert.ok(points[0]!.y < band!.y && points[1]!.y > band!.y + band!.h);
+    assert.equal(itemAt(points, 0).x, itemAt(points, 1).x);
+    assert.ok(band, 'the group has a title band');
+    assert.ok(itemAt(points, 0).y < band.y);
+    assert.ok(itemAt(points, 1).y > band.y + band.h);
   });
 
   test('b4 the homelab tunnel drops straight into the gateway, and the gateway reaches istio with at most one jog inside the cluster', () => {
@@ -2323,12 +2356,11 @@ describe('layoutGraph routes edges, one rung at a time from one edge to the home
     const { points } = edgeOf(layout, 'gateway', 'istio');
     assert.ok(points.length <= 4, `${points.length} points`);
     const cluster = rect(layout, 'cluster');
-    for (const { x, y } of points) {
-      assert.ok(
-        x > cluster.x && x < cluster.x + cluster.w && y > cluster.y,
-        `(${x}, ${y}) lies inside the cluster`,
-      );
-    }
+    const outside = points.filter(
+      ({ x, y }) =>
+        !(x > cluster.x && x < cluster.x + cluster.w && y > cluster.y),
+    );
+    assert.deepEqual(outside, [], 'each point lies inside the cluster');
   });
 
   test('a fan-out that fits exactly at the minimum spacing routes', () => {
@@ -2510,14 +2542,12 @@ describe('layoutGraph routes the shapes of the shipped diagrams', () => {
 
     // Assert
     assertSoundLayout(layout);
-    for (const [from, to] of [
-      ['review-fix', 'create-fix'],
-      ['review-feature', 'implement'],
-    ] as const) {
-      const { points, label } = edgeOf(layout, from, to);
-      assert.equal(points.length, 4, `${from}->${to} goes down, across and up`);
-      assert.ok(label, `${from}->${to} has its Revise label`);
-    }
+    const fix = edgeOf(layout, 'review-fix', 'create-fix');
+    const feature = edgeOf(layout, 'review-feature', 'implement');
+    assert.equal(fix.points.length, 4, 'the fix goes down, across and up');
+    assert.equal(feature.points.length, 4, 'the feature goes the same way');
+    assert.ok(fix.label, 'the fix has its Revise label');
+    assert.ok(feature.label, 'the feature has its Revise label');
   });
 
   test('a blog diagram: five boxes in a row, two of the four edges labelled', () => {
@@ -2538,7 +2568,10 @@ describe('layoutGraph routes the shapes of the shipped diagrams', () => {
 
     // Assert
     assertSoundLayout(layout);
-    for (const { points } of layout.edges) assert.equal(points.length, 2);
+    assert.deepEqual(
+      layout.edges.map(({ points }) => points.length),
+      [2, 2, 2, 2],
+    );
   });
 });
 
@@ -2565,13 +2598,14 @@ describe('layoutGraph routes edges to a stack as one visual unit', () => {
     // Assert
     assertSoundLayout(layout);
     const { points, entrySide } = edgeOf(layout, 'laptop', 'vm');
-    const farthest = stackLayout(layout, 'vm').frames[0]!;
+    const farthest = itemAt(stackLayout(layout, 'vm').frames, 0);
     assert.equal(entrySide, 'left');
-    close(points.at(-1)!.x, farthest.x, 'end on the farthest frame');
-    const endY = points.at(-1)!.y;
+    close(itemAt(points, -1).x, farthest.x, 'end on the farthest frame');
+    const endY = itemAt(points, -1).y;
+    assert.ok(endY > farthest.y, `end y ${endY} is below the frame's top`);
     assert.ok(
-      endY > farthest.y && endY < farthest.y + farthest.h,
-      `end y ${endY} lies along the farthest frame`,
+      endY < farthest.y + farthest.h,
+      `end y ${endY} is above the frame's bottom`,
     );
   });
 
@@ -2591,9 +2625,9 @@ describe('layoutGraph routes edges to a stack as one visual unit', () => {
     // Assert
     assertSoundLayout(layout);
     const { points, entrySide } = edgeOf(layout, 'git', 'vm');
-    const farthest = stackLayout(layout, 'vm').frames[0]!;
+    const farthest = itemAt(stackLayout(layout, 'vm').frames, 0);
     assert.equal(entrySide, 'top');
-    close(points.at(-1)!.y, farthest.y, 'end on the farthest frame');
+    close(itemAt(points, -1).y, farthest.y, 'end on the farthest frame');
   });
 
   test('s3 an edge out of the right side of an up-left stack leaves its front frame', () => {
@@ -2614,7 +2648,7 @@ describe('layoutGraph routes edges to a stack as one visual unit', () => {
     const { points, exitSide } = edgeOf(layout, 'vm', 'k3s');
     const front = box(layout, 'vm');
     assert.equal(exitSide, 'right');
-    close(points[0]!.x, front.x + front.w, 'start on the front frame');
+    close(itemAt(points, 0).x, front.x + front.w, 'start on the front frame');
   });
 });
 
@@ -2672,7 +2706,7 @@ function noisyNumbers(layout: GraphLayout): string[] {
     }
     return value;
   });
-  return numbers.filter((number) => !/^-?\d+(\.\d{1,2})?$/.test(number));
+  return numbers.filter((number) => !/^-?\d+(?:\.\d{1,2})?$/.test(number));
 }
 
 describe('layoutGraph places the separator of a title band on the band edge that faces the content', () => {
@@ -2696,7 +2730,8 @@ describe('layoutGraph places the separator of a title band on the band edge that
     close(to.x, band.x + band.w, 'separator end x');
     close(from.y, band.y + band.h, 'separator start y');
     close(to.y, band.y + band.h, 'separator end y');
-    assert.ok(from.y > storage.y && from.y < storage.y + storage.h);
+    assert.ok(from.y > storage.y);
+    assert.ok(from.y < storage.y + storage.h);
   });
 
   test('t2 a bottom title band has its separator on its top edge, between the content and the band, not on the group border', () => {
@@ -2837,11 +2872,8 @@ describe('layoutGraph throws when an edge has no room', () => {
 
   test('a label taller than the room beside its route names the edge, the label and its size', () => {
     // Arrange
-    const edge: DiagramEdge = {
-      from: 'a',
-      to: 'b',
-      label: Array.from({ length: 12 }, (_, line) => `line ${line}`),
-    };
+    const label = Array.from({ length: 12 }, (_, line) => `line ${line}`);
+    const edge: DiagramEdge = { from: 'a', to: 'b', label };
     const ir = graph({
       nodes: [
         cell('roof', 0, 0, { label: 'Roof', colSpan: 2 }),
@@ -2855,7 +2887,7 @@ describe('layoutGraph throws when an edge has no room', () => {
 
     // Act + Assert
     assert.throws(() => layoutGraph(ir), {
-      message: `Diagram edge a→b: label "${edge.label!.join(' / ')}" (${Math.ceil(w)}×${Math.ceil(h)}) has no free position beside its route.`,
+      message: `Diagram edge a→b: label "${label.join(' / ')}" (${Math.ceil(w)}×${Math.ceil(h)}) has no free position beside its route.`,
     });
   });
 

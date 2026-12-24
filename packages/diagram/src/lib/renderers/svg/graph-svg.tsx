@@ -107,7 +107,7 @@ function NodeRect({
             stroke={stroke}
             strokeWidth={strokeWidth}
           />
-          {texturePattern && (
+          {texturePattern !== null && (
             <rect
               data-diagram-node-texture={`${node.id}:${texture}`}
               x={box.x}
@@ -347,7 +347,7 @@ function GraphSVG({
           />
         ))}
 
-      {effects && (
+      {effects !== undefined && (
         <GraphFlowEffects
           edges={indexedEdges}
           viewBox={viewBox}

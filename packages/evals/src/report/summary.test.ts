@@ -48,7 +48,8 @@ const twoTests = (...names: string[]) =>
 
 const parts = (summary: Summary<string, Weighted>) => {
   const [bars, ...rest] = summary.primitives;
-  assert.ok(bars instanceof Bars && rest.length === 0);
+  assert.ok(bars instanceof Bars);
+  assert.equal(rest.length, 0);
   return { table: bars.table, bars };
 };
 

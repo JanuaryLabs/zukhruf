@@ -12,6 +12,7 @@ import type {
   TextRun,
 } from './graph-layout-result.ts';
 import { nodeContent } from './node-content.ts';
+import { lookUp } from './present.ts';
 import { type TextBlock, labelLines, textBlock } from './text-block.ts';
 import { LAYOUT_TOKENS } from './tokens.ts';
 
@@ -150,26 +151,27 @@ function portGeometry(ports: DiagramNodePort[]) {
         .filter((port) => port.side === side)
         .map((port) => ({
           port,
-          label: port.label
-            ? textBlock(
-                labelLines(port.label, port.accent ? 'accent' : undefined),
-                font,
-              )
-            : undefined,
+          label:
+            port.label !== undefined && port.label !== ''
+              ? textBlock(
+                  labelLines(port.label, port.accent ? 'accent' : undefined),
+                  font,
+                )
+              : undefined,
         })),
     ]),
   );
   const widest = (side: DiagramSide) =>
-    Math.max(0, ...bySide.get(side)!.map(({ label }) => label?.w ?? 0));
+    Math.max(0, ...lookUp(bySide, side).map(({ label }) => label?.w ?? 0));
   const tallest = (side: DiagramSide) =>
-    Math.max(0, ...bySide.get(side)!.map(({ label }) => label?.h ?? 0));
+    Math.max(0, ...lookUp(bySide, side).map(({ label }) => label?.h ?? 0));
   const labelDepth = (side: DiagramSide) => {
     const depth =
       side === 'left' || side === 'right' ? widest(side) : tallest(side);
     return depth > 0 ? PORT_LABEL_OFFSET + depth : 0;
   };
   const sideLength = (side: DiagramSide) => {
-    const count = bySide.get(side)!.length;
+    const count = lookUp(bySide, side).length;
     if (count === 0) return 0;
     const labelLength =
       side === 'top' || side === 'bottom' ? widest(side) : tallest(side);
@@ -185,7 +187,7 @@ function portGeometry(ports: DiagramNodePort[]) {
     minLength: sidesOf(sideLength),
     place: (box: Box): NodeLayout['ports'] =>
       SIDES.flatMap((side) => {
-        const onSide = bySide.get(side)!;
+        const onSide = lookUp(bySide, side);
         return onSide.map(({ port, label }, index) => {
           const fraction = (index + 1) / (onSide.length + 1);
           const point = portPoint(box, side, fraction);
@@ -406,8 +408,8 @@ export type MeasuredEdgeTags = {
 /** What an edge carries along its route: a label beside it and a badge on it, each only when the edge has one. */
 export function measureEdgeTags(edge: DiagramEdge): MeasuredEdgeTags {
   return {
-    ...(edge.label?.length ? { label: measureEdgeLabel(edge) } : {}),
-    ...(edge.badgeIcon || edge.badgeLabel?.length
+    ...((edge.label?.length ?? 0) > 0 ? { label: measureEdgeLabel(edge) } : {}),
+    ...(edge.badgeIcon || (edge.badgeLabel?.length ?? 0) > 0
       ? { badge: measureEdgeBadge(edge) }
       : {}),
   };

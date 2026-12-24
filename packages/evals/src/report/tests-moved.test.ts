@@ -289,19 +289,19 @@ void test.each(
       name: 'thousands of tests moved',
       baseline: eighths(
         'recall',
-        Object.fromEntries([
-          ...Array.from({ length: 1100 }, (_, at) => [`up${at}`, 2]),
-          ...Array.from({ length: 1050 }, (_, at) => [`down${at}`, 4]),
-          ...Array.from({ length: 1010 }, (_, at) => [`same${at}`, 3]),
+        Object.fromEntries<number>([
+          ...Array.from({ length: 1100 }, (_, at) => [`up${at}`, 2] as const),
+          ...Array.from({ length: 1050 }, (_, at) => [`down${at}`, 4] as const),
+          ...Array.from({ length: 1010 }, (_, at) => [`same${at}`, 3] as const),
           ['z', 8],
         ]),
       ),
       change: eighths(
         'recall',
-        Object.fromEntries([
-          ...Array.from({ length: 1100 }, (_, at) => [`up${at}`, 3]),
-          ...Array.from({ length: 1050 }, (_, at) => [`down${at}`, 2]),
-          ...Array.from({ length: 1010 }, (_, at) => [`same${at}`, 3]),
+        Object.fromEntries<number>([
+          ...Array.from({ length: 1100 }, (_, at) => [`up${at}`, 3] as const),
+          ...Array.from({ length: 1050 }, (_, at) => [`down${at}`, 2] as const),
+          ...Array.from({ length: 1010 }, (_, at) => [`same${at}`, 3] as const),
           ['z', 0],
         ]),
       ),

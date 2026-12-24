@@ -45,14 +45,16 @@ function resolveCssColor(
   value: string,
   fallback = '#111827',
 ) {
-  const varMatch = value.match(/^var\((--[^,\s)]+)(?:,\s*(.*))?\)$/);
+  const varMatch = value.match(/^var\((--[^,\s)]+)(?:,(.*))?\)$/s);
   const name = varMatch?.[1];
   if (name === undefined) return value;
   const resolved = window
     .getComputedStyle(element)
     .getPropertyValue(name)
     .trim();
-  return resolved || varMatch?.[2]?.trim() || fallback;
+  if (resolved !== '') return resolved;
+  const declared = varMatch?.[2]?.trim() ?? '';
+  return declared === '' ? fallback : declared;
 }
 
 function edgeDash(edge: DiagramEdge) {
@@ -229,7 +231,7 @@ function drawGraphCanvas(
   );
   const palette: CanvasPalette = { accent, text, dim, neutral };
 
-  if (options.paper) {
+  if (options.paper !== undefined && options.paper !== false) {
     ctx.fillStyle = bg;
     ctx.fillRect(viewBox.x, viewBox.y, viewBox.w, viewBox.h);
   }

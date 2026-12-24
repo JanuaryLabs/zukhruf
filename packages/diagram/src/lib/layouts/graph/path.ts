@@ -1,4 +1,5 @@
 import type { Point } from '../../model/diagram-ir.ts';
+import { elementAt } from './present.ts';
 import { round } from './round.ts';
 
 /** The radius of the rounded corner the SVG path draws at each bend. */
@@ -6,17 +7,21 @@ const CORNER_RADIUS = 8;
 
 /** Drops every point that lies on the straight line through its neighbours. */
 export function simplifyPath(path: Point[]): Point[] {
-  if (path.length < 3) return path;
-  const result: Point[] = [path[0]!];
+  const [first] = path;
+  const last = path.at(-1);
+  if (!first || !last || path.length < 3) return path;
+  const result: Point[] = [first];
+  let previous = first;
   for (const [index, current] of path.slice(1, -1).entries()) {
-    const previous = result.at(-1)!;
-    const next = path[index + 2]!;
+    const next = elementAt(path, index + 2);
     const cross =
       (current.x - previous.x) * (next.y - current.y) -
       (current.y - previous.y) * (next.x - current.x);
-    if (cross !== 0) result.push(current);
+    if (cross === 0) continue;
+    result.push(current);
+    previous = current;
   }
-  result.push(path.at(-1)!);
+  result.push(last);
   return result;
 }
 
@@ -27,8 +32,8 @@ export function pathToSvg(points: Point[]): string {
   const at = ({ x, y }: Point) => `${round(x)} ${round(y)}`;
   const parts = [`M ${at(first)}`];
   for (const [index, current] of rest.slice(0, -1).entries()) {
-    const previous = points[index]!;
-    const next = points[index + 2]!;
+    const previous = elementAt(points, index);
+    const next = elementAt(points, index + 2);
     const dpx = current.x - previous.x;
     const dpy = current.y - previous.y;
     const dnx = next.x - current.x;

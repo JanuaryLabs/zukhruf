@@ -100,7 +100,7 @@ test('each score cell is Experiment#total and Bootstrap.interval on the samples 
     return ['recall', 'precision'].map((name) => {
       const interval = expected.interval(experiment, name);
       const value = experiment.total(name).value;
-      return `${value.toFixed(3)} [${interval?.low.toFixed(3)}, ${interval?.high.toFixed(3)}]`;
+      return `${value.toFixed(3)} [${String(interval?.low.toFixed(3))}, ${String(interval?.high.toFixed(3))}]`;
     });
   };
   const empty = cells('empty');
@@ -593,14 +593,16 @@ test('a cell whose interval comes from fewer resamples than the bootstrap drew s
       log.samples.filter((sample) => sample.metadata.page === key),
     ).experiment();
     const interval = expected.interval(experiment, 'recall');
+    assert.ok(interval);
     return {
       value: experiment.total('recall').value.toFixed(3),
-      low: interval?.low.toFixed(3),
-      high: interval?.high.toFixed(3),
-      resamples: interval?.resamples,
+      low: interval.low.toFixed(3),
+      high: interval.high.toFixed(3),
+      resamples: interval.resamples,
     };
   });
-  assert.ok(offers && other);
+  assert.ok(offers);
+  assert.ok(other);
 
   const slices = new Slices(log, {
     scores: [{ name: 'recall', higherIsBetter: true }],

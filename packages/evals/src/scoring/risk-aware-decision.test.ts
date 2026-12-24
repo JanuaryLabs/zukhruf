@@ -115,5 +115,5 @@ test('A decision rule declares a success measure or a guardrail, and a margin is
   };
 
   assert.equal(rules.length, 3);
-  assert.ok(empty && both);
+  assert.deepEqual([empty.success, both.measure], [[], 'latency']);
 });

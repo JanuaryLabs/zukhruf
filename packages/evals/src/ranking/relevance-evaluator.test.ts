@@ -176,7 +176,7 @@ void test.each(
     },
   ] as const,
   ({ flag, effect, mrr }) =>
-    test(`evaluate on a collection with ignoreIdenticalIds ${flag} ${effect}`, () => {
+    test(`evaluate on a collection with ignoreIdenticalIds ${String(flag)} ${effect}`, () => {
       const evaluator = new RelevanceEvaluator(
         collection('q1 0 a 1\nq1 0 q2 1\nq2 0 b 1\n', flag),
         [new ReciprocalRank()],

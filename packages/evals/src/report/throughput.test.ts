@@ -108,7 +108,7 @@ void test.each(
   ] satisfies { name: string; logs: Walled[]; claim: string }[],
   ({ name, logs: [first, ...rest], claim }) =>
     test(`the claim ${name}`, () => {
-      assert.ok(first !== undefined);
+      assert.ok(first);
       assert.equal(new Throughput([first, ...rest]).claim, claim);
     }),
 );

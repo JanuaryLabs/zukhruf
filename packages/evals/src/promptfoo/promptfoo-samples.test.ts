@@ -842,7 +842,9 @@ export async function afterAll(context) {
 
   // Assert
   assert.deepEqual(
-    rows.map((row) => [row.failureReason, responseModel(row)]).toSorted(),
+    rows
+      .map((row) => [row.failureReason, responseModel(row)] as const)
+      .toSorted(([a], [b]) => a - b),
     [
       [ResultFailureReason.NONE, 'deepseek/deepseek-v4.1-flash'],
       [ResultFailureReason.ERROR, 'openai/gpt-6.1'],

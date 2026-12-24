@@ -101,10 +101,10 @@ export class Verdicts<Answer, C extends Weighted> implements Section {
     pair: RunPair<Answer, C>,
     { verdicts }: { readonly verdicts: ChangeVerdicts },
   ) {
-    const ids = [pair.baseline.info.id, pair.change.info.id];
-    if (ids[0] !== verdicts.baseline || ids[1] !== verdicts.change)
+    const { baseline: from, change: to } = pair;
+    if (from.info.id !== verdicts.baseline || to.info.id !== verdicts.change)
       throw new RangeError(
-        `The pair compares "${ids[1]}" with "${ids[0]}", and the verdicts compare "${verdicts.change}" with "${verdicts.baseline}"`,
+        `The pair compares "${to.info.id}" with "${from.info.id}", and the verdicts compare "${verdicts.change}" with "${verdicts.baseline}"`,
       );
     const baseline = pair.baseline.experiment();
     const change = pair.change.experiment();

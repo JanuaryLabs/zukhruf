@@ -3,6 +3,7 @@ import type {
   DiagramGroup,
   DiagramNode,
 } from '../../model/diagram-ir.ts';
+import { lookUp } from './present.ts';
 
 /** A rectangle of grid cells: rows `[row, row + rowSpan)` and columns `[col, col + colSpan)`. */
 export type CellArea = {
@@ -48,8 +49,9 @@ export function gridAreas(ir: DiagramGraphIR): GridAreas {
     }
   }
   const depth = (group: DiagramGroup): number => {
-    const parent = group.parent && groupsById.get(group.parent);
-    return parent ? depth(parent) + 1 : 0;
+    if (group.parent === undefined) return 0;
+    const parent = groupsById.get(group.parent);
+    return parent === undefined ? 0 : depth(parent) + 1;
   };
 
   const areas = new Map<string, CellArea>();
@@ -61,7 +63,7 @@ export function gridAreas(ir: DiagramGraphIR): GridAreas {
         .filter((node) => node.group === group.id)
         .map((node) => ({
           what: `node "${node.id}"`,
-          area: nodes.get(node.id)!,
+          area: lookUp(nodes, node.id),
         })),
       ...ir.groups
         .filter((child) => child.parent === group.id)
@@ -112,18 +114,19 @@ function checkedArea(
     colSpan?: number | undefined;
   },
 ): CellArea {
-  for (const key of ['row', 'col'] as const) {
+  const track = (key: 'row' | 'col'): number => {
     const value = cell[key];
     if (value === undefined || !Number.isInteger(value) || value < 0) {
       throw new Error(
-        `Diagram ${what} ${key} ${value} must be a non-negative integer.`,
+        `Diagram ${what} ${key} ${String(value)} must be a non-negative integer.`,
       );
     }
-  }
+    return value;
+  };
   // An area without a span covers one track, as a CSS Grid item does.
   const area: CellArea = {
-    row: cell.row!,
-    col: cell.col!,
+    row: track('row'),
+    col: track('col'),
     rowSpan: cell.rowSpan ?? 1,
     colSpan: cell.colSpan ?? 1,
   };
@@ -163,7 +166,7 @@ function rejectSharedCells(
 ): void {
   const occupant = new Map<string, string>();
   for (const node of nodes) {
-    for (const { row, col } of cellsOf(areas.get(node.id)!)) {
+    for (const { row, col } of cellsOf(lookUp(areas, node.id))) {
       const key = `${row},${col}`;
       const other = occupant.get(key);
       if (other !== undefined) {
@@ -210,7 +213,7 @@ function rejectStrangers(
   };
   for (const node of nodes) {
     const memberOf = ancestors(node);
-    const area = areas.get(node.id)!;
+    const area = lookUp(areas, node.id);
     for (const { group, area: groupArea } of groups) {
       if (memberOf.has(group.id) || !firstSharedCell(area, groupArea)) continue;
       throw new Error(

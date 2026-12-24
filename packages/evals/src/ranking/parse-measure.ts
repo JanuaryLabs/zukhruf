@@ -124,10 +124,10 @@ const BASES: ReadonlyMap<string, Base> = new Map<string, Base>([
 
 // ir_measures' grammar of a name, as Measure.__repr__ prints it: a base, its
 // params in parentheses, then @ and the cut-off, with no white space.
-const NAME = /^(?<base>[A-Za-z_]\w*)(?:\((?<params>[^()]*)\))?(?:@(?<k>.*))?$/;
+const NAME = /^(?<base>[a-z_]\w*)(?:\((?<params>[^()]*)\))?(?:@(?<k>.*))?$/i;
 // A whole number as a Python literal: no sign, which parse_measure refuses,
 // and no leading zero, which Python's parser refuses.
-const WHOLE_NUMBER = /^(?:0|[1-9][0-9]*)$/;
+const WHOLE_NUMBER = /^(?:0|[1-9]\d*)$/;
 
 /**
  * The measure of `./ranking` that an ir_measures name names, as ir_measures
@@ -143,7 +143,8 @@ const WHOLE_NUMBER = /^(?:0|[1-9][0-9]*)$/;
  */
 export function parseMeasure(name: string): Measure {
   const parts = NAME.exec(name)?.groups;
-  const base = parts?.base === undefined ? undefined : BASES.get(parts.base);
+  const baseName = parts?.base ?? '';
+  const base = BASES.get(baseName);
   if (parts === undefined || base === undefined)
     throw new RangeError(
       `${JSON.stringify(name)} is not the name of a measure: write a base of ${[...BASES.keys()].join(', ')}, its params in parentheses, then @ and its cut-off, as nDCG@10 or P(rel=2)@5`,
@@ -155,14 +156,14 @@ export function parseMeasure(name: string): Measure {
       case 'required':
         if (k === undefined)
           throw new RangeError(
-            `${parts.base} needs a cut-off, as ${parts.base}@10`,
+            `${baseName} needs a cut-off, as ${baseName}@10`,
           );
         return base.build(k, params);
       case 'optional':
         return base.build(k, params);
       case 'none':
         if (k !== undefined)
-          throw new RangeError(`${parts.base} takes no cut-off`);
+          throw new RangeError(`${baseName} takes no cut-off`);
         return base.build(params);
     }
   } catch (error) {

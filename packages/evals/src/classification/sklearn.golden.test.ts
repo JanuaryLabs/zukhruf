@@ -121,7 +121,8 @@ const answers = (sklearn: Sklearn) =>
 const classes = (sklearn: Sklearn): readonly Label[] => {
   if (sklearn.labels !== undefined) return sklearn.labels;
   const row = sklearn.y_true[0];
-  assert.ok(typeof row === 'object');
+  if (typeof row !== 'object')
+    throw new TypeError(`The case ${sklearn.case} has no indicator rows.`);
   return row.map((_, column) => column);
 };
 
@@ -152,7 +153,7 @@ test("ClassMatches pooled by Totals gives scikit-learn's precision, recall and F
     const totals = totalsOf(
       sklearn,
       Object.fromEntries(
-        labels.flatMap((label) => [
+        labels.flatMap((label): [string, Scorer<LabelComparison>][] => [
           [`${label} precision`, new Precision(new ClassMatches(label))],
           [`${label} recall`, new Recall(new ClassMatches(label))],
           [`${label} f1`, new F1(new ClassMatches(label))],
@@ -221,7 +222,7 @@ test("an actual label outside the class set, as the answer null of a failed call
   const averageOf = { micro: new MicroAverage(), macro: new MacroAverage() };
 
   const got = calls.map(({ metric, kwargs }) => {
-    assert.ok(metric !== 'fbeta');
+    if (metric === 'fbeta') throw new Error('counts has no fbeta method.');
     assert.ok(kwargs.average === 'micro' || kwargs.average === 'macro');
     return [
       metric,
@@ -293,7 +294,8 @@ const countsOf = (sklearn: Sklearn): ClassCounts => {
       : { weights: sklearn.sample_weight };
   const rows = (y: Sklearn['y_true']) =>
     y.map((row) => {
-      assert.ok(typeof row === 'object');
+      if (typeof row !== 'object')
+        throw new TypeError(`The case ${sklearn.case} mixes labels and rows.`);
       return row;
     });
   return sklearn.labels === undefined
@@ -305,11 +307,17 @@ const countsOf = (sklearn: Sklearn): ClassCounts => {
     : ClassCounts.of({
         labels: sklearn.labels,
         expected: sklearn.y_true.map((label) => {
-          assert.ok(typeof label !== 'object');
+          if (typeof label === 'object')
+            throw new TypeError(
+              `The case ${sklearn.case} mixes labels and rows.`,
+            );
           return label;
         }),
         actual: sklearn.y_pred.map((label) => {
-          assert.ok(typeof label !== 'object');
+          if (typeof label === 'object')
+            throw new TypeError(
+              `The case ${sklearn.case} mixes labels and rows.`,
+            );
           return label;
         }),
         ...weights,
@@ -415,7 +423,10 @@ test("ClassCounts gives scikit-learn's value for each call with labels, zero_div
     const classSet =
       labels ??
       [...new Set([...call.y_true, ...call.y_pred])].toSorted((left, right) => {
-        assert.ok(typeof left === 'number' && typeof right === 'number');
+        if (typeof left !== 'number' || typeof right !== 'number')
+          throw new TypeError(
+            `The case ${call.case} has a class that is no number.`,
+          );
         return left - right;
       });
     const score = (classLabels: readonly Label[], average: Average) => {
@@ -449,7 +460,7 @@ test("ClassCounts gives scikit-learn's value for each call with labels, zero_div
         ? call.value.map(number)
         : number(call.value);
     if (!isDeepStrictEqual(value, want))
-      differ.push(`${call.case}: ${call.metric} ${average}`);
+      differ.push(`${call.case}: ${call.metric} ${String(average)}`);
   }
 
   assert.deepEqual(differ, []);

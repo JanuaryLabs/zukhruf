@@ -54,11 +54,14 @@ const asBeirGives = (loaded: Loaded) => ({
   ),
 });
 
-const asRead = async (parts: SplitData) => ({
-  corpus: new Map(await Array.fromAsync(parts.corpus)),
-  queries: parts.queries,
-  qrels: JSON.parse(new JsonQrels().stringify(parts.qrels)),
-});
+const asRead = async (parts: SplitData) => {
+  const qrels: unknown = JSON.parse(new JsonQrels().stringify(parts.qrels));
+  return {
+    corpus: new Map(await Array.fromAsync(parts.corpus)),
+    queries: parts.queries,
+    qrels,
+  };
+};
 
 test("beirLayout.read gives the corpus, the queries and the qrels that BEIR's GenericDataLoader loads from a BEIR folder, with a number _id as its string", async () => {
   const collection = await new BeirLayout({ split: 'test' }).read(

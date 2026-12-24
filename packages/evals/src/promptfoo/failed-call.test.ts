@@ -91,7 +91,7 @@ test('the result of a FailedCall response is graded, not an error result, and it
   assert.equal(failed.failureReason, 0);
   assert.equal(failed.error, undefined);
   assert.equal(failed.response?.output, FailedCall.answer);
-  assert.deepEqual(failed.response?.metadata, {
+  assert.deepEqual(failed.response.metadata, {
     harness: 'h1',
     failed: 'the call of b timed out',
   });

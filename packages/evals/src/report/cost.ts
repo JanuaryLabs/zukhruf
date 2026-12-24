@@ -11,12 +11,13 @@ import {
 } from '../index.ts';
 import { plain } from './data-tables.ts';
 
-const { format: dollars } = new Intl.NumberFormat('en', {
+const usd = new Intl.NumberFormat('en', {
   style: 'currency',
   currency: 'USD',
   minimumFractionDigits: 2,
   maximumFractionDigits: 4,
 });
+const dollars = (value: number): string => usd.format(value);
 
 const sum = (values: readonly number[]) =>
   values.reduce((total, value) => total + value, 0);

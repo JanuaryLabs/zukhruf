@@ -61,10 +61,7 @@ const experiments = (first: Scores, ...rest: Scores[]) => {
               if (testId !== 'a' && testId !== 'b')
                 return [name, new Ratio(0, 0)];
               const parts = movements[movement][testId];
-              return [
-                name,
-                new Ratio(parts[offset] ?? Number.NaN, parts[offset + 1] ?? 0),
-              ];
+              return [name, new Ratio(parts[offset], parts[offset + 1] ?? 0)];
             }),
           ),
         },
@@ -1009,7 +1006,7 @@ test('the types refuse an open gate that is not better, a closed gate with a bet
 
   const [open] = many.verdicts({ baseline, changes });
 
-  assert.ok(open.gate === 'open');
+  assert.equal(open.gate, 'open');
   // Never called: the typecheck of the project reads these lines.
   const illegal = () => {
     const inconclusive = {

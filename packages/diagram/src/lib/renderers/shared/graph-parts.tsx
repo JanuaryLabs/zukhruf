@@ -424,7 +424,7 @@ export function GroupRect({
         strokeWidth={hasFrame ? 1 : 0}
         strokeDasharray={dasharray}
       />
-      {texturePattern && (
+      {texturePattern !== null && (
         <rect
           data-diagram-group-texture={`${group.id}:${texture}`}
           x={box.x}

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { itemAt } from '../../../testing/items.ts';
 import {
   ACTOR_H,
   ROW_H,
@@ -11,13 +12,9 @@ import {
   computeTimelineLayout,
 } from './timeline-layout.ts';
 
-function itemAt<T>(items: readonly T[], index: number): T {
-  const item = items.at(index);
-  assert.ok(
-    item !== undefined,
-    `expected an item at ${index} of ${items.length}`,
-  );
-  return item;
+/** The distance from each number to the next one. */
+function steps(values: readonly number[]): number[] {
+  return values.slice(1).map((value, index) => value - itemAt(values, index));
 }
 
 const MULTI_LANE_WITH_FRAME: TimelineLayoutSpec = {
@@ -79,55 +76,41 @@ test('actor centers are evenly distributed across diagram width', () => {
   const layout = computeTimelineLayout(MULTI_LANE_WITH_FRAME);
   const xs = layout.lanes.map((a) => a.centerX);
   const total = xs.length;
-  for (let i = 0; i < total; i++) {
-    const expected = (SEQ_W / total) * i + SEQ_W / total / 2;
-    assert.equal(
-      xs[i],
-      expected,
-      `actor ${i} centerX should be ${expected}, got ${xs[i]}`,
-    );
-  }
-  const firstGap = itemAt(xs, 1) - itemAt(xs, 0);
-  for (let i = 1; i < total; i++) {
-    const gap = itemAt(xs, i) - itemAt(xs, i - 1);
-    assert.ok(
-      Math.abs(gap - firstGap) < 1e-9,
-      `gap between lanes ${i - 1}/${i} (${gap}) should equal first gap (${firstGap})`,
-    );
-  }
+  assert.deepEqual(
+    xs,
+    xs.map((_, i) => (SEQ_W / total) * i + SEQ_W / total / 2),
+  );
+  const gaps = steps(xs);
+  const firstGap = itemAt(gaps, 0);
+  assert.deepEqual(
+    gaps.filter((gap) => !(Math.abs(gap - firstGap) < 1e-9)),
+    [],
+    `each gap between two lanes should equal the first (${firstGap})`,
+  );
 });
 
 test('top lanes and bottom lanes mirror at top and bottom of diagram', () => {
   const layout = computeTimelineLayout(MULTI_LANE_WITH_FRAME);
-  for (const a of layout.lanes) {
-    assert.ok(
-      a.bottomRectY > a.topRectY,
-      `${a.id} bottom y must be greater than top y`,
-    );
-    assert.ok(
-      a.topRectY + ACTOR_H < a.bottomRectY,
-      `${a.id} top actor sits above bottom actor with gap`,
-    );
-  }
+  assert.equal(layout.lanes.length, 3);
+  assert.deepEqual(
+    layout.lanes.filter((a) => !(a.topRectY + ACTOR_H < a.bottomRectY)),
+    [],
+    'each top actor sits above its bottom actor with a gap',
+  );
 });
 
 test('signals stack vertically with constant ROW_H spacing', () => {
   const layout = computeTimelineLayout(MULTI_LANE_WITH_FRAME);
-  for (let i = 1; i < layout.signals.length; i++) {
-    const delta =
-      itemAt(layout.signals, i).rowY - itemAt(layout.signals, i - 1).rowY;
-    assert.equal(
-      delta,
-      ROW_H,
-      `message ${i} should be ROW_H below message ${i - 1}, got delta=${delta}`,
-    );
-  }
+  assert.deepEqual(
+    steps(layout.signals.map((signal) => signal.rowY)),
+    [ROW_H, ROW_H, ROW_H, ROW_H, ROW_H],
+    'each message should be ROW_H below the message before it',
+  );
 });
 
 test('frame frame is positioned below last main message and bottom lanes below frame', () => {
   const layout = computeTimelineLayout(MULTI_LANE_WITH_FRAME);
   assert.ok(layout.frame, 'spec has a frame');
-  if (!layout.frame) return;
 
   const lastMainMsg = itemAt(layout.signals, -1);
   assert.ok(
@@ -136,38 +119,37 @@ test('frame frame is positioned below last main message and bottom lanes below f
   );
 
   const frameBottom = layout.frame.y + layout.frame.height;
-  for (const actor of layout.lanes) {
-    assert.ok(
-      actor.bottomRectY > frameBottom,
-      `actor ${actor.id} bottom rect (${actor.bottomRectY}) should be below frame frame bottom (${frameBottom})`,
-    );
-  }
+  assert.equal(layout.lanes.length, 3);
+  assert.deepEqual(
+    layout.lanes.filter((actor) => !(actor.bottomRectY > frameBottom)),
+    [],
+    `each bottom actor should be below the bottom of the frame (${frameBottom})`,
+  );
 });
 
 test('frame signals stack inside the frame frame and after the last main message', () => {
   const layout = computeTimelineLayout(MULTI_LANE_WITH_FRAME);
   assert.ok(layout.frame);
-  if (!layout.frame) return;
 
   const lastMainMsg = itemAt(layout.signals, -1);
-  for (const lm of layout.frame.signals) {
-    assert.ok(
-      lm.rowY > lastMainMsg.rowY,
-      `frame msg row y (${lm.rowY}) is below last main message`,
-    );
-    assert.ok(
-      lm.rowY > layout.frame.y &&
-        lm.rowY < layout.frame.y + layout.frame.height,
-      'frame message y is within frame frame bounds',
-    );
-  }
-
-  for (let i = 1; i < layout.frame.signals.length; i++) {
-    const delta: number =
-      itemAt(layout.frame.signals, i).rowY -
-      itemAt(layout.frame.signals, i - 1).rowY;
-    assert.equal(delta, ROW_H, 'frame signals have ROW_H spacing');
-  }
+  const { y, height, signals } = layout.frame;
+  assert.equal(signals.length, 1);
+  assert.deepEqual(
+    signals.filter((signal) => !(signal.rowY > lastMainMsg.rowY)),
+    [],
+    'each frame message is below the last main message',
+  );
+  assert.deepEqual(
+    signals.filter(({ rowY }) => !(rowY > y && rowY < y + height)),
+    [],
+    'each frame message is within the bounds of the frame',
+  );
+  const deltas = steps(signals.map((signal) => signal.rowY));
+  assert.deepEqual(
+    deltas,
+    deltas.map(() => ROW_H),
+    'frame signals have ROW_H spacing',
+  );
 });
 
 test('segment timeline covers exactly [0, 1] with no gaps or overlaps', () => {
@@ -177,17 +159,16 @@ test('segment timeline covers exactly [0, 1] with no gaps or overlaps', () => {
 
   assert.equal(itemAt(segments, 0).start, 0, 'first segment starts at 0');
   assert.equal(itemAt(segments, -1).end, 1, 'last segment ends at 1');
-  for (let i = 1; i < segments.length; i++) {
-    assert.equal(
-      itemAt(segments, i).start,
-      itemAt(segments, i - 1).end,
-      `segment ${i} starts where ${i - 1} ends (no gap, no overlap)`,
-    );
-    assert.ok(
-      itemAt(segments, i).end > itemAt(segments, i).start,
-      `segment ${i} has positive duration`,
-    );
-  }
+  assert.deepEqual(
+    segments.slice(1).map((segment) => segment.start),
+    segments.slice(0, -1).map((segment) => segment.end),
+    'each segment starts where the one before it ends (no gap, no overlap)',
+  );
+  assert.deepEqual(
+    segments.slice(1).filter((segment) => !(segment.end > segment.start)),
+    [],
+    'each segment has positive duration',
+  );
 });
 
 test('segment count = 1 (top lanes) + N main + (1 frame frame + M frame msgs) + 1 (bottom lanes)', () => {
@@ -222,12 +203,12 @@ test('spec without frame produces no frame in layout and no frame segments', () 
   assert.equal(layout.frame, null, 'no frame in layout');
 
   const lastMainMsg = itemAt(layout.signals, -1);
-  for (const actor of layout.lanes) {
-    assert.ok(
-      actor.bottomRectY > lastMainMsg.rowY,
-      'bottom actor below last message even without frame',
-    );
-  }
+  assert.equal(layout.lanes.length, 2);
+  assert.deepEqual(
+    layout.lanes.filter((actor) => !(actor.bottomRectY > lastMainMsg.rowY)),
+    [],
+    'bottom actor below last message even without frame',
+  );
 });
 
 test('lifelines span from below top lanes to top of bottom lanes', () => {
@@ -249,16 +230,14 @@ test('lifelines span from below top lanes to top of bottom lanes', () => {
 test('every message references lanes that exist in the layout', () => {
   const layout = computeTimelineLayout(MULTI_LANE_WITH_FRAME);
   const actorIds = new Set(layout.lanes.map((a) => a.id));
-  for (const m of layout.signals) {
-    assert.ok(
-      actorIds.has(m.from),
-      `message from "${m.from}" references unknown actor`,
-    );
-    assert.ok(
-      actorIds.has(m.to),
-      `message to "${m.to}" references unknown actor`,
-    );
-  }
+  assert.equal(layout.signals.length, 6);
+  assert.deepEqual(
+    layout.signals
+      .flatMap(({ from, to }) => [from, to])
+      .filter((id) => !actorIds.has(id)),
+    [],
+    'no message references an unknown actor',
+  );
 });
 
 test('computeBoxedSignal source-anchored L→R splits the path into source stub and target stub around the box', () => {
@@ -391,7 +370,6 @@ test('computeBoxedSignal throws when the box cannot fit between source and targe
 test('message segment timing precedes frame frame, which precedes frame signals, which precedes bottom lanes', () => {
   const layout = computeTimelineLayout(MULTI_LANE_WITH_FRAME);
   assert.ok(layout.frame);
-  if (!layout.frame) return;
 
   const lastMainMsg = itemAt(layout.signals, -1);
   assert.ok(
@@ -399,12 +377,12 @@ test('message segment timing precedes frame frame, which precedes frame signals,
     'last main message ends at or before frame frame starts',
   );
 
-  for (const lm of layout.frame.signals) {
-    assert.ok(
-      layout.frame.segmentEnd <= lm.segmentStart,
-      'frame frame ends at or before each frame message starts',
-    );
-  }
+  const { segmentEnd } = layout.frame;
+  assert.deepEqual(
+    layout.frame.signals.filter((lm) => !(segmentEnd <= lm.segmentStart)),
+    [],
+    'frame frame ends at or before each frame message starts',
+  );
 
   const lastLoopMsg = itemAt(layout.frame.signals, -1);
   assert.ok(

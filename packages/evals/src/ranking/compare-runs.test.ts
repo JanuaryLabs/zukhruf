@@ -148,7 +148,7 @@ test("compareRuns closes the gate of a change that is worse on the primary measu
   assert.ok('verdicts' in result);
   const [verdicts] = result.verdicts;
   assert.equal(verdicts.gate, 'closed');
-  assert.ok(verdicts.primary.result !== 'untested');
+  assert.ok('adjusted' in verdicts.primary);
   assert.deepEqual(
     {
       p: verdicts.primary.verdict.p,
@@ -164,7 +164,8 @@ test("compareRuns closes the gate of a change that is worse on the primary measu
     },
   );
   const [secondary] = verdicts.secondaries;
-  assert.ok(secondary !== undefined && secondary.result !== 'untested');
+  assert.ok(secondary);
+  assert.ok('adjusted' in secondary);
   assert.deepEqual(
     {
       p: secondary.verdict.p,
@@ -517,7 +518,7 @@ test("a measure's verdict is the same whether or not the design declares other m
     );
     assert.ok('verdicts' in result);
     const found = result.verdicts.find(({ change }) => change === 'dense');
-    assert.ok(found !== undefined);
+    assert.ok(found);
     return found.primary.verdict;
   };
 
@@ -525,7 +526,7 @@ test("a measure's verdict is the same whether or not the design declares other m
 
   const beside = denseVerdict(['sparse', 'dense'], ['nDCG@10']);
 
-  assert.ok(alone.result !== 'untested');
+  assert.ok('difference' in alone);
   assert.deepEqual(beside, alone);
 });
 
@@ -551,7 +552,7 @@ test("a pair's verdict on a measure is the same whether or not the all-pairs des
       ?.pairs.find(
         ({ first, second }) => first === 'dense' && second === 'sparse',
       );
-    assert.ok(pair !== undefined);
+    assert.ok(pair);
     return pair.verdict;
   };
 
@@ -562,7 +563,7 @@ test("a pair's verdict on a measure is the same whether or not the all-pairs des
     ['MRR', 'nDCG@10'],
   );
 
-  assert.ok(alone.result !== 'untested');
+  assert.ok('difference' in alone);
   assert.deepEqual(beside, alone);
 });
 
@@ -604,7 +605,7 @@ test('the resamples of the declaration are the resamples of its verdicts, so two
     );
     assert.ok('verdicts' in result);
     const [{ primary }] = result.verdicts;
-    assert.ok(primary.verdict.result !== 'untested');
+    assert.ok('difference' in primary.verdict);
     return primary.verdict.difference;
   };
 

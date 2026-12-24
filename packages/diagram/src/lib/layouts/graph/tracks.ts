@@ -1,3 +1,5 @@
+import { elementAt } from './present.ts';
+
 /** An item on one axis: it covers tracks `[start, start + span)` and needs `size` across them. */
 export type TrackItem = { start: number; span: number; size: number };
 
@@ -21,7 +23,7 @@ export function sizeTracks(
 ): TrackLine {
   const sizes = Array.from({ length: count }, () => 0);
   for (const item of items.filter((item) => item.span === 1)) {
-    sizes[item.start] = Math.max(sizes[item.start]!, item.size);
+    sizes[item.start] = Math.max(elementAt(sizes, item.start), item.size);
   }
   const spanning = items
     .filter((item) => item.span > 1)
@@ -35,20 +37,21 @@ export function sizeTracks(
     const deficit = size - tracks - inner;
     if (deficit <= 0) continue;
     for (let track = start; track < end; track++) {
-      sizes[track]! += deficit / span;
+      sizes[track] = elementAt(sizes, track) + deficit / span;
     }
   }
 
   const starts: number[] = [];
   let offset = 0;
   for (let track = 0; track < count; track++) {
-    offset += gutters[track]!;
+    offset += elementAt(gutters, track);
     starts.push(offset);
-    offset += sizes[track]!;
+    offset += elementAt(sizes, track);
   }
-  const trackEnd = (track: number) => starts[track]! + sizes[track]!;
+  const trackEnd = (track: number) =>
+    elementAt(starts, track) + elementAt(sizes, track);
   return {
-    trackStart: (track) => starts[track]!,
+    trackStart: (track) => elementAt(starts, track),
     trackEnd,
     gutterStart: (boundary) => (boundary === 0 ? 0 : trackEnd(boundary - 1)),
   };

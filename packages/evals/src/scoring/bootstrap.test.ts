@@ -228,7 +228,8 @@ test('an experiment where 1 of 10 tests has a whole gives its interval from the 
     },
     { low: 0.75, high: 0.75, resamples: drewT0, nResamples: 2000 },
   );
-  assert.ok(drewT0 > 0 && drewT0 < 2000);
+  assert.ok(drewT0 > 0);
+  assert.ok(drewT0 < 2000);
 });
 
 test('an experiment where no resample draws a test with a whole gives an interval with no value', () => {

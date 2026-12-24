@@ -120,7 +120,7 @@ function openingTag(markup: string, element: string, attr: string, id: string) {
 
 function numberAttr(tag: Map<string, string>, name: string) {
   const value = tag.get(name);
-  assert.ok(value !== undefined, `the tag should set ${name}`);
+  if (value === undefined) throw new Error(`The tag does not set ${name}`);
   return Number(value);
 }
 
@@ -158,16 +158,47 @@ function px(tag: string, property: keyof typeof PLACEMENT): number {
   const value = tag.match(
     new RegExp(`style="(?:[^"]*;)?${variable}:(-?[\\d.]+)px`),
   );
-  assert.ok(value?.[1], `${tag} should set ${variable}`);
+  assert.ok(value, `${tag} should set ${variable}`);
   return Number(value[1]);
+}
+
+function htmlNodeBox(markup: string, id: string) {
+  const div = markup.match(new RegExp(`<div data-diagram-node="${id}"[^>]*>`));
+  assert.ok(div, `html node ${id} should render`);
+  const [tag] = div;
+  return {
+    x: px(tag, 'left'),
+    y: px(tag, 'top'),
+    w: px(tag, 'width'),
+    h: px(tag, 'height'),
+  };
+}
+
+/** The path of each edge of the layout, as the markup draws it. */
+function edgePaths(markup: string, layout: GraphLayout) {
+  return layout.edges.map(({ edge }) => {
+    const id = `${edge.from}->${edge.to}`;
+    return {
+      id,
+      d: openingTag(markup, 'path', 'data-diagram-edge', id).get('d'),
+    };
+  });
+}
+
+function layoutPaths(layout: GraphLayout) {
+  return layout.edges.map(({ edge, d }) => ({
+    id: `${edge.from}->${edge.to}`,
+    d,
+  }));
 }
 
 function htmlRunPosition(markup: string, text: string) {
   const span = markup.match(
     new RegExp(`(<span [^>]*>)<span dir="auto">${text}</span></span>`),
   );
-  assert.ok(span?.[1], `the html output should draw "${text}"`);
-  return { x: px(span[1], 'left'), y: px(span[1], 'top') };
+  assert.ok(span, `the html output should draw "${text}"`);
+  const [, run = ''] = span;
+  return { x: px(run, 'left'), y: px(run, 'top') };
 }
 
 function textPoint(tag: Map<string, string>) {
@@ -194,20 +225,19 @@ test('the svg output paints every box, text run and edge path at the position it
     attributes(svg.match(/<svg [^>]*>/)?.[0] ?? '').get('viewBox'),
     `${viewBox.x} ${viewBox.y} ${viewBox.w} ${viewBox.h}`,
   );
-  for (const id of ['api', 'vm', 'tunnel', 'repo']) {
-    const rect = openingTag(svg, 'rect', 'data-diagram-node', id);
-    const { box } = nodeLayout(layout, id);
-    assert.deepEqual(
-      {
+  const ids = ['api', 'vm', 'tunnel', 'repo'];
+  assert.deepEqual(
+    ids.map((id) => {
+      const rect = openingTag(svg, 'rect', 'data-diagram-node', id);
+      return {
         x: numberAttr(rect, 'x'),
         y: numberAttr(rect, 'y'),
         w: numberAttr(rect, 'width'),
         h: numberAttr(rect, 'height'),
-      },
-      box,
-      id,
-    );
-  }
+      };
+    }),
+    ids.map((id) => nodeLayout(layout, id).box),
+  );
   const vm = nodeLayout(layout, 'vm');
   vm.frames.forEach((frame, i) => {
     const rect = openingTag(
@@ -243,8 +273,9 @@ test('the svg output paints every box, text run and edge path at the position it
   const portGroup = svg.match(
     /<g data-diagram-port="api:http"[^>]*><circle ([^>]*)>/,
   );
-  assert.ok(portGroup?.[1], 'the api port should render');
-  const circle = attributes(portGroup[1]);
+  assert.ok(portGroup, 'the api port should render');
+  const [, circleAttributes = ''] = portGroup;
+  const circle = attributes(circleAttributes);
   assert.deepEqual(
     { x: numberAttr(circle, 'cx'), y: numberAttr(circle, 'cy') },
     port.point,
@@ -278,21 +309,22 @@ test('the svg output paints every box, text run and edge path at the position it
       y: firstRun(group.label, 'the group').y,
     },
   );
-  for (const { edge, d, label } of layout.edges) {
-    const id = `${edge.from}->${edge.to}`;
-    assert.equal(
-      openingTag(svg, 'path', 'data-diagram-edge', id).get('d'),
-      d,
-      id,
-    );
-    if (label) {
-      const run = firstRun(label.text, id);
-      assert.deepEqual(
-        textPoint(openingTag(svg, 'text', 'data-diagram-edge-label', id)),
-        { x: run.x, y: run.y },
-      );
-    }
-  }
+  assert.deepEqual(edgePaths(svg, layout), layoutPaths(layout));
+  const labelled = layout.edges.flatMap(({ edge, label }) =>
+    label === undefined
+      ? []
+      : [{ id: `${edge.from}->${edge.to}`, text: label.text }],
+  );
+  assert.ok(labelled.length > 0, 'the scene has an edge with a label');
+  assert.deepEqual(
+    labelled.map(({ id }) =>
+      textPoint(openingTag(svg, 'text', 'data-diagram-edge-label', id)),
+    ),
+    labelled.map(({ id, text }) => {
+      const { x, y } = firstRun(text, id);
+      return { x, y };
+    }),
+  );
   const [leader] = layout.leaders;
   assert.ok(leader, 'the note should have a leader');
   assert.equal(
@@ -321,34 +353,16 @@ test('the html output places each node box and text run at the position its Grap
   );
 
   // Assert
-  for (const id of ['api', 'vm']) {
-    const { box, text } = nodeLayout(layout, id);
-    const div = html.match(new RegExp(`<div data-diagram-node="${id}"[^>]*>`));
-    assert.ok(div, `html node ${id} should render`);
-    assert.deepEqual(
-      {
-        x: px(div[0], 'left'),
-        y: px(div[0], 'top'),
-        w: px(div[0], 'width'),
-        h: px(div[0], 'height'),
-      },
-      box,
-      id,
-    );
-    for (const run of text) {
-      assert.deepEqual(
-        htmlRunPosition(html, run.text),
-        { x: run.bounds.x, y: run.bounds.y },
-        `${id} "${run.text}"`,
-      );
-    }
-  }
-  for (const { edge, d } of layout.edges) {
-    const id = `${edge.from}->${edge.to}`;
-    assert.equal(
-      openingTag(html, 'path', 'data-diagram-edge', id).get('d'),
-      d,
-      id,
-    );
-  }
+  const nodes = ['api', 'vm'].map((id) => nodeLayout(layout, id));
+  assert.deepEqual(
+    nodes.map(({ node }) => htmlNodeBox(html, node.id)),
+    nodes.map(({ box }) => box),
+  );
+  const runs = nodes.flatMap(({ text }) => text);
+  assert.ok(runs.length >= 2, 'each node has a text run');
+  assert.deepEqual(
+    runs.map((run) => htmlRunPosition(html, run.text)),
+    runs.map(({ bounds }) => ({ x: bounds.x, y: bounds.y })),
+  );
+  assert.deepEqual(edgePaths(html, layout), layoutPaths(layout));
 });

@@ -11,12 +11,6 @@ import {
   SvgGraphDiagram,
 } from '@zukhruf/diagram';
 
-function firstCapture(match: RegExpMatchArray): string {
-  const [whole, value] = match;
-  assert.ok(value !== undefined, `expected ${whole} to capture a value`);
-  return value;
-}
-
 /**
  * The html output places an element with a class that reads a custom property
  * it sets on the same element: inset-s-(--dgm-x) with --dgm-x:12px, the left
@@ -62,8 +56,10 @@ function svgNodeBox(markup: string, id: string) {
 
 function edgePaths(markup: string) {
   return [
-    ...markup.matchAll(/<path data-diagram-edge="[^"]+"[^>]*\sd="([^"]+)"/g),
-  ].map(firstCapture);
+    ...markup.matchAll(
+      /<path data-diagram-edge="[^"]+"[^>]*\sd="(?<path>[^"]+)"/g,
+    ),
+  ].map(({ groups }) => groups?.['path']);
 }
 
 test('html node boxes sit where the svg output draws them', () => {
@@ -112,9 +108,11 @@ test('html node boxes sit where the svg output draws them', () => {
     }),
   );
 
-  for (const id of ['question', 'agent', 'answer']) {
-    assert.deepEqual(htmlNodeBox(html, id), svgNodeBox(svg, id), id);
-  }
+  const ids = ['question', 'agent', 'answer'];
+  assert.deepEqual(
+    ids.map((id) => htmlNodeBox(html, id)),
+    ids.map((id) => svgNodeBox(svg, id)),
+  );
   assert.deepEqual(edgePaths(html), edgePaths(svg));
   assert.equal(edgePaths(html).length, 2);
 });
@@ -234,7 +232,7 @@ function elementsWith(markup: string, attribute: string) {
     'g',
   );
   for (const open of markup.matchAll(opening)) {
-    const [tag, name] = open;
+    const [tag, name = ''] = open;
     if (tag.endsWith('/>')) {
       elements.push(tag);
       continue;
@@ -243,8 +241,9 @@ function elementsWith(markup: string, attribute: string) {
     nested.lastIndex = open.index;
     let depth = 0;
     for (let match = nested.exec(markup); match; match = nested.exec(markup)) {
-      if (match[2]) continue;
-      depth += match[1] ? -1 : 1;
+      const [, closing, selfClosing] = match;
+      if (selfClosing === '/') continue;
+      depth += closing === '/' ? -1 : 1;
       if (depth === 0) {
         elements.push(markup.slice(open.index, nested.lastIndex));
         break;
@@ -385,7 +384,7 @@ test('html output draws ports, captions, stacks, special nodes and notes as the 
     }),
   );
 
-  for (const attribute of [
+  const attributes = [
     'data-diagram-port',
     'data-diagram-node-caption',
     'data-diagram-node-stack',
@@ -396,11 +395,19 @@ test('html output draws ports, captions, stacks, special nodes and notes as the 
 
     'data-diagram-note',
     'data-diagram-note-leader',
-  ]) {
-    const drawn = elementsWith(svg, attribute).sort();
-    assert.notEqual(drawn.length, 0, `svg should draw ${attribute}`);
-    assert.deepEqual(elementsWith(html, attribute).sort(), drawn, attribute);
-  }
+  ];
+  const drawnIn = (markup: string) =>
+    attributes.map((attribute) => ({
+      attribute,
+      elements: elementsWith(markup, attribute).sort(),
+    }));
+  const drawn = drawnIn(svg);
+  assert.deepEqual(
+    drawn.filter(({ elements }) => elements.length === 0),
+    [],
+    'the svg output draws an element of each attribute',
+  );
+  assert.deepEqual(drawnIn(html), drawn);
 });
 
 test('html output keeps natural size and applies viewport zoom', () => {
@@ -448,22 +455,27 @@ test('the html output draws text in Geist with kerning on and ligatures off, the
   // and font-dgm-sans/font-dgm-mono.
   assert.match(markup, /<div role="group" [^>]*class="dgm-text-shaping[ "]/);
   const families = [...markup.matchAll(/font-family="([^"]*)"/g)].map(
-    ([, family]) => family,
+    ([, family = '']) => family,
   );
   const runFaces = [
     ...markup.matchAll(/<span class="([^"]*\bwhitespace-pre\b[^"]*)"/g),
   ].map(([, classes = '']) => classes.split(' '));
   assert.ok(families.length > 0, 'the diagram draws text');
   assert.ok(runFaces.length > 0, 'the html output draws text runs');
-  for (const family of families) {
-    assert.match(family ?? '', /^'Geist (Sans|Mono)',/);
-  }
-  for (const classes of runFaces) {
-    assert.ok(
-      classes.includes('font-dgm-sans') || classes.includes('font-dgm-mono'),
-      `a text run draws in Geist: ${classes.join(' ')}`,
-    );
-  }
+  assert.deepEqual(
+    families.filter((family) => !/^'Geist (?:Sans|Mono)',/.test(family)),
+    [],
+    'the diagram draws each text in Geist',
+  );
+  assert.deepEqual(
+    runFaces.filter(
+      (classes) =>
+        !classes.includes('font-dgm-sans') &&
+        !classes.includes('font-dgm-mono'),
+    ),
+    [],
+    'the html output draws each text run in Geist',
+  );
 });
 
 test('html output draws edge badges as the svg output does', () => {

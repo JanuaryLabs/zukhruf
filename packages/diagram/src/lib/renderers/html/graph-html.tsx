@@ -370,8 +370,8 @@ function NodeBox({
         className={cn(
           'absolute top-(--dgm-y) inset-s-(--dgm-x) box-border h-(--dgm-h) w-(--dgm-w) rounded-(--dgm-radius)',
           framed && 'bg-(--dgm-frame-fill) shadow-(--dgm-frame-shadow)',
-          texture.image && 'bg-(image:--dgm-texture)',
-          texture.size && 'bg-(length:--dgm-texture-size)',
+          texture.image !== undefined && 'bg-(image:--dgm-texture)',
+          texture.size !== undefined && 'bg-(length:--dgm-texture-size)',
         )}
         style={{
           '--dgm-x': px(box.x),
@@ -464,7 +464,7 @@ function RunText({ run, color }: { run: TextRun; color?: string }) {
         'absolute top-(--dgm-y) inset-s-(--dgm-x) text-(length:--dgm-font-size) leading-(--dgm-line-height) whitespace-pre',
         FONT_FACE_CLASS[run.font.face],
         FONT_WEIGHT_CLASS[run.font.weight],
-        color && 'text-(--dgm-run-color)',
+        color !== undefined && color !== '' && 'text-(--dgm-run-color)',
       )}
       style={{
         '--dgm-x': px(run.bounds.x),

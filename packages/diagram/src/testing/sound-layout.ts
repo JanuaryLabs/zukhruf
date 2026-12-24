@@ -8,6 +8,7 @@ import type {
 import { LAYOUT_TOKENS } from '../lib/layouts/graph/tokens.ts';
 import type { Box, DiagramSide, Point } from '../lib/model/diagram-ir.ts';
 import { parseEndpointRef } from '../lib/model/endpoint-ref.ts';
+import { itemAt } from './items.ts';
 
 export type InvariantCode =
   | 'N1'
@@ -71,8 +72,9 @@ export function layoutViolations(
   const geometry = new Geometry(EPSILON);
   const membership = new Membership(layout);
   const violations: LayoutViolation[] = [];
-  const report = (invariant: InvariantCode, ids: string[], message: string) =>
+  const report: Report = (invariant, ids, message) => {
     violations.push({ invariant, ids, message });
+  };
 
   checkNodes(layout, geometry, textInset, report);
   checkGroups(layout, geometry, membership, report);
@@ -308,8 +310,8 @@ function checkEdges(
       },
     ] as const;
     for (const { ref, side, at, gap, role } of ends) {
-      const point = edge.points[at]!;
-      const neighbour = edge.points[at === 0 ? 1 : at - 1]!;
+      const point = itemAt(edge.points, at);
+      const neighbour = itemAt(edge.points, at === 0 ? 1 : at - 1);
       const node = nodes.get(ref.nodeId);
       if (node?.node.kind === 'junction') {
         if (!geometry.samePoint(point, centre(node.box))) {
@@ -661,7 +663,7 @@ function centre(box: Box): Point {
 }
 
 function segments(points: Point[]): [Point, Point][] {
-  return points.slice(1).map((point, index) => [points[index]!, point]);
+  return points.slice(1).map((point, index) => [itemAt(points, index), point]);
 }
 
 /** Two edges with the same ends stay apart by their index in the layout. */
