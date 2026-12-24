@@ -33,7 +33,7 @@ Both prove that a bundle of the package loads in a folder with no `package.json`
 **The test helpers of `thread/sqlite-job-queue-thread.test.ts` → `thread/notifications-thread.test.ts`.**
 
 - `seen`: copied without a change.
-- `startHost`: the same host process from a file, a `Command` of `@zukhruf/process` whose report is a JSON line of stdout; it takes no `execArgv` and gives the host the Node.js flags of this process, as `fork` did, and its module imports `Notifications` and `NotificationsThread`.
+- `startHost`: the same host process from a file, a `Command` of `@zukhruf/process` whose report is a JSON line of stdout; it gives the host the Node.js flags of this process, as `fork` did, and then its rest arguments `...flags`, where the queue's copy gives the host only the flags of its `execArgv` array, and its module imports `Notifications` and `NotificationsThread`.
 - `watchTimeouts`, with its `createHook` and the two maps it keeps: copied without a change (#6308). Each test counts the host timers that its own async context arms, because the process's count holds the timers of the tests that run beside it. Its third place is `packages/testing/src/async/wait-for.test.ts` (1a761186); the three places are in one repository, so it stays a copy (testing ADR 0016 needs three repositories, #6895 closed): a fix goes into all three files, and the commit names them.
 
 **The lock-wait test of `thread/sqlite-job-queue-thread.test.ts` → `thread/notifications-thread.test.ts`** (#7980, the queue's #7034 fix at `2059747b`).
