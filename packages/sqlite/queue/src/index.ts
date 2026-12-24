@@ -1057,9 +1057,9 @@ export class SqliteJobQueue
   }
 
   send(request: Request): Promise<string | null>;
-  send<TData extends object>(
+  send(
     name: string,
-    data?: TData | null,
+    data?: object | null,
     options?: SendOptions,
   ): Promise<string | null>;
   // node_modules/pg-boss/dist/manager.js:1639-1642, 1717-1747.
@@ -1791,10 +1791,10 @@ export class SqliteJobQueue
   // node_modules/pg-boss/dist/timekeeper.js:1292-1333. db comes out first, so
   // the stored options never hold a connection (12.37.0, #946); this queue
   // takes no connection of the caller's (README).
-  async schedule<TData extends object>(
+  async schedule(
     name: string,
     cron: string,
-    data?: TData | null,
+    data?: object | null,
     options: ScheduleOptions = {},
   ): Promise<void> {
     const { db, ...persisted } = options;

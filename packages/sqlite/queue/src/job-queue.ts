@@ -40,14 +40,23 @@ export type WorkOptions = Omit<PgBossWorkOptions, SortOptions>;
 // Job, which findJobs never sets at run time (manager.js:2947-2976).
 export type FoundJob<T> = Omit<
   JobWithMetadata<T>,
-  'startedOn' | 'deadLetter' | 'retryDelayMax' | 'output' | 'policy' | 'signal'
+  | 'startedOn'
+  | 'deadLetter'
+  | 'retryDelayMax'
+  | 'output'
+  | 'sourceOutput'
+  | 'policy'
+  | 'signal'
 > & {
   // A dead letter copy is inserted without a policy (plans.js:3384-3413).
   policy: QueuePolicy | null;
   startedOn: Date | null;
   deadLetter: string | null;
   retryDelayMax?: number | null;
-  output: object | null;
+  // The JSON value as it is stored: null, an object, or what the toJSON of the
+  // object that settled the job gave. A caller validates it, as it does data.
+  output: unknown;
+  sourceOutput: unknown;
 };
 
 // pg-boss's QueueResult with the fields that its runtime gives as null:

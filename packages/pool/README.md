@@ -428,9 +428,7 @@ class DeprecatedRevisionError extends Error {
   readonly newest: number; // the newest in the store
 }
 class DisposedError extends Error {}
-class WorkerUnavailableError extends Error {
-  constructor(message: string, options?: ErrorOptions); // a worker throws it: it cannot serve now
-}
+class WorkerUnavailableError extends Error {} // a worker throws it: it cannot serve now
 // Re-exported: NetworkDirectoryError of @zukhruf/fs, LeaderSelectorWarning of @zukhruf/election.
 
 class PoolWarning extends Error {

@@ -46,7 +46,10 @@ describe('batches', () => {
         afterDeadline: aborts,
         slow: {
           state: slow?.state,
-          message: output && 'message' in output ? output.message : output,
+          message:
+            typeof output === 'object' && output !== null && 'message' in output
+              ? output.message
+              : output,
         },
         quick: quick?.state,
       };

@@ -48,12 +48,13 @@ export class DatabaseError extends Error {
 export type FetchOptions = Omit<FetchOptions_2, SortOptions>;
 
 // @public (undocumented)
-export type FoundJob<T> = Omit<JobWithMetadata<T>, 'startedOn' | 'deadLetter' | 'retryDelayMax' | 'output' | 'policy' | 'signal'> & {
+export type FoundJob<T> = Omit<JobWithMetadata<T>, 'startedOn' | 'deadLetter' | 'retryDelayMax' | 'output' | 'sourceOutput' | 'policy' | 'signal'> & {
     policy: QueuePolicy | null;
     startedOn: Date | null;
     deadLetter: string | null;
     retryDelayMax?: number | null;
-    output: object | null;
+    output: unknown;
+    sourceOutput: unknown;
 };
 
 // @public (undocumented)
@@ -157,11 +158,11 @@ export class SqliteJobQueue extends EventEmitter<Pick<PgBossEventMap, 'error' | 
     // (undocumented)
     offWork(name: string, options?: OffWorkOptions): Promise<void>;
     // (undocumented)
-    schedule<TData extends object>(name: string, cron: string, data?: TData | null, options?: ScheduleOptions): Promise<void>;
+    schedule(name: string, cron: string, data?: object | null, options?: ScheduleOptions): Promise<void>;
     // (undocumented)
     send(request: Request_2): Promise<string | null>;
     // (undocumented)
-    send<TData extends object>(name: string, data?: TData | null, options?: SendOptions): Promise<string | null>;
+    send(name: string, data?: object | null, options?: SendOptions): Promise<string | null>;
     // (undocumented)
     start(options?: StartOptions): Promise<this>;
     // (undocumented)
