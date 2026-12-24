@@ -21,6 +21,8 @@ The answers of evals have different shapes: a structured record, a label, a rank
 
 A subpath imports only the core. It never imports another subpath, but for one: `./ranking` imports `./hugging-face`, the card that `HfDatasetLayout` reads and writes ([ADR 0021](docs/adr/0021-a-hugging-face-dataset-card-is-a-subpath-that-ranking-imports.md)).
 
+Each subpath also exports, as types only, every type of the core that its own declarations use, so a host that imports one subpath can name each type it gets. Import the classes, such as `Ratio` and `RunLog`, from `@zukhruf/evals`.
+
 The core holds the parts that all families share: the ratios, the scorers, the penalties, `Comparer`, `Grouped`, `ScorerSet`, `Totals`, `Bootstrap`, `Experiment`, `RunLog`, `RunPair`, `PairedComparison`, `ManyToOneVerdicts`, `AllPairsVerdicts`, `RiskAwareDecision` and `byName`. A part that reads an input has a type parameter for that input. So a scorer of one family cannot read the input of another family (ADR 0002). `./promptfoo` holds `ScorerAssertion` and `BreakdownAssertion`. The families are `./structured`, `./classification` and `./ranking`.
 
 The package has three required peers, `mdast-util-to-markdown`, `mdast-util-gfm-table` and `@types/mdast`, which npm installs with it: `MarkdownRenderer` of `./report` writes its Markdown with them, and `./report` cannot be imported without them ([report ADR 0003](docs/adr/report/0003-a-page-is-html-or-markdown-text-in-the-base-layer.md)).
@@ -243,7 +245,8 @@ export class Experiment {
 
 export type Verdict = TestedVerdict | UntestedVerdict;
 
-type Counts = {
+/** What both verdicts count: the tests that the change improves, regresses and ties. */
+export type TestCounts = {
   readonly name: string;
   readonly improvements: number;
   readonly regressions: number;
@@ -251,7 +254,7 @@ type Counts = {
   readonly tests: number;
 };
 
-export type TestedVerdict = Counts & {
+export type TestedVerdict = TestCounts & {
   readonly result: 'better' | 'worse' | 'inconclusive';
   /** change − baseline: its observed value and its marginal bootstrap interval, with no correction for a family. */
   readonly difference: DifferenceInterval;
@@ -274,7 +277,7 @@ export type EffectSize =
   | { readonly kind: 'constant'; readonly difference: number };
 
 /** Fewer than two tests, or no resample, or not the two experiments themselves, gave the name a whole in both experiments: no difference, no interval, no p. */
-export type UntestedVerdict = Counts & { readonly result: 'untested' };
+export type UntestedVerdict = TestCounts & { readonly result: 'untested' };
 
 /** A verdict as a family draws it: a tested one can cut its bootstrap distribution again at any alpha, in memory only. */
 export type Drawn =
@@ -345,20 +348,20 @@ export type HalfLineInterval =
 
 export type SimultaneousInterval = TwoSidedInterval | HalfLineInterval;
 
+export type TestedResult = TestedVerdict['result'];
+
 /** A tested verdict with the adjusted p of the family, the result it gives and its simultaneous interval, one type for each result; verdict.p, verdict.result and verdict.difference stay raw. */
-export type AdjustedVerdict<
-  R extends 'better' | 'worse' | 'inconclusive' =
-    'better' | 'worse' | 'inconclusive',
-> = R extends 'better' | 'worse' | 'inconclusive'
-  ? {
-      readonly verdict: TestedVerdict;
-      readonly adjusted: number;
-      readonly result: R;
-      readonly simultaneous: R extends 'inconclusive'
-        ? TwoSidedInterval
-        : HalfLineInterval;
-    }
-  : never;
+export type AdjustedVerdict<R extends TestedResult = TestedResult> =
+  R extends TestedResult
+    ? {
+        readonly verdict: TestedVerdict;
+        readonly adjusted: number;
+        readonly result: R;
+        readonly simultaneous: R extends 'inconclusive'
+          ? TwoSidedInterval
+          : HalfLineInterval;
+      }
+    : never;
 
 /** An untested score: no p, no adjusted p. */
 export type UntestedScore = {
@@ -368,22 +371,23 @@ export type UntestedScore = {
 
 export type SecondaryVerdict = AdjustedVerdict | UntestedScore;
 
-/** The primary score is better, so the change's secondary scores have weight. */
-export type OpenGate = {
+/** One change of a family against its baseline. */
+export type FamilyChange = {
   readonly baseline: string;
   readonly change: string;
   /** The changes whose primary score is tested: the k of the family. */
   readonly family: number;
+};
+
+/** The primary score is better, so the change's secondary scores have weight. */
+export type OpenGate = FamilyChange & {
   readonly gate: 'open';
   readonly primary: AdjustedVerdict<'better'>;
   readonly secondaries: readonly SecondaryVerdict[];
 };
 
 /** The primary score is worse, inconclusive or untested, so no secondary score can pass. */
-export type ClosedGate = {
-  readonly baseline: string;
-  readonly change: string;
-  readonly family: number;
+export type ClosedGate = FamilyChange & {
   readonly gate: 'closed';
   readonly primary: AdjustedVerdict<'worse' | 'inconclusive'> | UntestedScore;
   readonly secondaries: readonly (
@@ -1633,21 +1637,24 @@ export type Usage = {
   readonly cachedInput: number; // read from the provider's prompt cache
   readonly cost: number | undefined;
 };
-/** One answer of a run, to one test, in one epoch: answered or failed (ADR 0005, ADR 0007). What every runner knows; the weight is the case's. A runner that knows more adds parts by intersection (ADR 0012). */
-export type Sample<Answer, C extends Weighted> = {
+/** What every runner knows of a sample (ADR 0012); the weight is the case's. */
+export type SampleFacts<C extends Weighted> = {
   readonly test: string;
   readonly epoch: number;
   readonly case: C; // a case with no data of its own is { weight }
   readonly scorecard: Pick<Scorecard, 'ratios'>;
   readonly metadata: Readonly<Record<string, string | number | boolean>>;
-} & (
-  | { readonly outcome: 'answered'; readonly answer: Answer }
-  | {
-      readonly outcome: 'failed';
-      readonly answer: null;
-      readonly error: string;
-    }
-);
+};
+/** One answer of a run, to one test, in one epoch: answered or failed (ADR 0005, ADR 0007). A runner that knows more adds parts by intersection (ADR 0012). */
+export type Sample<Answer, C extends Weighted> = SampleFacts<C> &
+  (
+    | { readonly outcome: 'answered'; readonly answer: Answer }
+    | {
+        readonly outcome: 'failed';
+        readonly answer: null;
+        readonly error: string;
+      }
+  );
 /** A part (ADR 0012): the call to the system that gave the answer. A new call took its latency; a replay has none, as its time is a cache read. */
 export type Call =
   | { readonly replayed: false; readonly latencyMs: number }
@@ -1963,7 +1970,7 @@ export class BinaryAverage implements Average {
   constructor(positiveLabel: Label);
 }
 
-type ScoreOptions = {
+export type ScoreOptions = {
   average: Average;
   /** 0 (the default), 1 or NaN. */
   zeroDivision?: number;
@@ -2325,13 +2332,13 @@ export interface QueryFormat<Q> {
 }
 /** A query as the string of its row's text field (BEIR, MTEB); the format of a layout given no queries. */
 export class TextQuery implements QueryFormat<string> {}
+export type BeirSplitOptions = { readonly split: string };
 /** corpus.jsonl, queries.jsonl and qrels/<split>.tsv (BEIR GenericDataLoader). */
 export class BeirLayout<Q = string> implements Layout<Q> {
   /** Without queries, which only a Layout<string> may leave out, each query is its text (TextQuery). */
-  constructor(options: {
-    readonly split: string;
-    readonly queries?: QueryFormat<Q>;
-  });
+  constructor(
+    options: BeirSplitOptions & { readonly queries?: QueryFormat<Q> },
+  );
   toJSON(): { readonly format: 'beir'; readonly split: string };
 }
 /** corpus.jsonl, queries.jsonl and qrels.json (ranx). */
@@ -2341,14 +2348,16 @@ export class JsonQrelsLayout<Q = string> implements Layout<Q> {
   constructor();
   toJSON(): { readonly format: 'json' };
 }
+export type HfDatasetSplitOptions = {
+  readonly subset?: string;
+  readonly split: string;
+};
 /** One subset and split of a Hugging Face dataset repository: README.md configs by MTEB's names; a split is its files in order, JSON Lines or parquet, named or by a glob; write writes each config's split as parquet whose schema types its columns. */
 export class HfDatasetLayout<Q = string> implements Layout<Q> {
   /** Without queries, which only a Layout<string> may leave out, each query is its text (TextQuery). */
-  constructor(options: {
-    readonly subset?: string;
-    readonly split: string;
-    readonly queries?: QueryFormat<Q>;
-  });
+  constructor(
+    options: HfDatasetSplitOptions & { readonly queries?: QueryFormat<Q> },
+  );
   toJSON(): {
     readonly format: 'hf';
     readonly subset?: string;

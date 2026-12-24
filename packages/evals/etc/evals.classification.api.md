@@ -4,12 +4,8 @@
 
 ```ts
 
-// Warning: (ae-forgotten-export) The symbol "Matches" needs to be exported by the entry point index.d.ts
-//
 // @public (undocumented)
 export class AllClassMatches implements Matches<LabelComparison> {
-    // Warning: (ae-forgotten-export) The symbol "Counts" needs to be exported by the entry point index.d.ts
-    //
     // (undocumented)
     counts(comparison: LabelComparison): Counts;
 }
@@ -33,8 +29,6 @@ export interface BrierForm {
     of(probability: number, expected: 0 | 1): number;
 }
 
-// Warning: (ae-forgotten-export) The symbol "Scorer" needs to be exported by the entry point index.d.ts
-//
 // @public (undocumented)
 export class BrierScore implements Scorer<ProbabilityComparison> {
     constructor(input?: {
@@ -48,10 +42,14 @@ export class BrierScore implements Scorer<ProbabilityComparison> {
     readonly higherIsBetter = false;
     // (undocumented)
     mean(comparisons: readonly ProbabilityComparison[], weights?: readonly number[]): number;
-    // Warning: (ae-forgotten-export) The symbol "Ratio" needs to be exported by the entry point index.d.ts
-    //
     // (undocumented)
     score(comparison: ProbabilityComparison): Ratio;
+}
+
+// @public (undocumented)
+export interface CaseReader<Case extends Weighted> {
+    // (undocumented)
+    from(config: Readonly<Record<string, unknown>>): Case;
 }
 
 // @public (undocumented)
@@ -86,8 +84,6 @@ export class ClassCounts {
         readonly actual: readonly (readonly number[])[];
         readonly weights?: readonly number[];
     }): ClassCounts;
-    // Warning: (ae-forgotten-export) The symbol "ScoreOptions" needs to be exported by the entry point index.d.ts
-    //
     // (undocumented)
     precision(options: ScoreOptions): number;
     // (undocumented)
@@ -110,6 +106,12 @@ export class ClassMatches implements Matches<LabelComparison> {
 }
 
 // @public (undocumented)
+export interface Comparer<Case extends Weighted, Input> {
+    // (undocumented)
+    compare(actual: unknown, testCase: Case): Input;
+}
+
+// @public (undocumented)
 export class ConfusionMatrix {
     constructor(labels: readonly Label[], pairs: ReadonlyMap<Label, ReadonlyMap<Label, number>>);
     // (undocumented)
@@ -121,10 +123,48 @@ export class ConfusionMatrix {
 }
 
 // @public (undocumented)
+export class Counts {
+    constructor(input: {
+        readonly hits: number;
+        readonly actual: number;
+        readonly expected: number;
+    });
+    // (undocumented)
+    readonly actual: number;
+    // (undocumented)
+    readonly expected: number;
+    // (undocumented)
+    readonly hits: number;
+}
+
+// @public (undocumented)
+export interface FMeasureForm {
+    // (undocumented)
+    of(counts: Counts, beta: number): number;
+}
+
+// @public (undocumented)
+export abstract class Gate<Input> extends Penalty<Input> {
+    // (undocumented)
+    abstract explain(input: Input): string;
+    // (undocumented)
+    factor(input: Input): number;
+    // (undocumented)
+    abstract holds(input: Input): boolean;
+}
+
+// @public (undocumented)
+export abstract class Grouped<Input, Group = Input> {
+    constructor(scorer: Scorer<Group>);
+    // (undocumented)
+    protected abstract groups(input: Input): Iterable<[string, Group]>;
+    // (undocumented)
+    ratios(input: Input, label: string): [string, Ratio][];
+}
+
+// @public (undocumented)
 export type Label = number | string;
 
-// Warning: (ae-forgotten-export) The symbol "Weighted" needs to be exported by the entry point index.d.ts
-//
 // @public (undocumented)
 export class LabelCase implements Weighted {
     constructor(input: {
@@ -137,8 +177,6 @@ export class LabelCase implements Weighted {
     readonly weight: number;
 }
 
-// Warning: (ae-forgotten-export) The symbol "Comparer" needs to be exported by the entry point index.d.ts
-//
 // @public (undocumented)
 export class LabelComparer implements Comparer<LabelCase, LabelComparison> {
     constructor(input: {
@@ -165,8 +203,6 @@ export class LabelComparison {
     only(label: Label): LabelComparison;
 }
 
-// Warning: (ae-forgotten-export) The symbol "Gate" needs to be exported by the entry point index.d.ts
-//
 // @public (undocumented)
 export class LabelsMatch extends Gate<LabelComparison> {
     // (undocumented)
@@ -175,8 +211,6 @@ export class LabelsMatch extends Gate<LabelComparison> {
     holds(input: LabelComparison): boolean;
 }
 
-// Warning: (ae-forgotten-export) The symbol "CaseReader" needs to be exported by the entry point index.d.ts
-//
 // @public (undocumented)
 export class LabelVarsCase implements CaseReader<LabelCase> {
     // (undocumented)
@@ -190,13 +224,27 @@ export class MacroAverage implements Average {
 }
 
 // @public (undocumented)
+export interface Matches<Input> {
+    // (undocumented)
+    counts(input: Input): Counts;
+}
+
+// @public (undocumented)
 export class MicroAverage implements Average {
     // (undocumented)
     of(classes: Classes, score: (counts: Counts) => number): number;
 }
 
-// Warning: (ae-forgotten-export) The symbol "Grouped" needs to be exported by the entry point index.d.ts
-//
+// @public (undocumented)
+export abstract class Penalty<Input> implements Scorer<Input> {
+    // (undocumented)
+    abstract factor(input: Input): number;
+    // (undocumented)
+    readonly higherIsBetter = true;
+    // (undocumented)
+    score(input: Input): Ratio;
+}
+
 // @public (undocumented)
 export class PerClass extends Grouped<LabelComparison> {
     // (undocumented)
@@ -222,6 +270,35 @@ export class ProbabilityComparison {
 }
 
 // @public (undocumented)
+export class Ratio {
+    constructor(part: number, whole: number);
+    // (undocumented)
+    readonly part: number;
+    // (undocumented)
+    get quotient(): number | undefined;
+    // (undocumented)
+    times(weight: number): Ratio;
+    // (undocumented)
+    get value(): number;
+    // (undocumented)
+    readonly whole: number;
+}
+
+// @public (undocumented)
+export type ScoreOptions = {
+    readonly average: Average;
+    readonly zeroDivision?: number;
+};
+
+// @public (undocumented)
+export interface Scorer<Input> {
+    // (undocumented)
+    readonly higherIsBetter: boolean;
+    // (undocumented)
+    score(input: Input): Ratio;
+}
+
+// @public (undocumented)
 export class SquaredErrorForm implements BrierForm {
     // (undocumented)
     of(probability: number, expected: 0 | 1): number;
@@ -234,14 +311,15 @@ export class TwoColumnForm implements BrierForm {
 }
 
 // @public (undocumented)
+export type Weighted = {
+    readonly weight: number;
+};
+
+// @public (undocumented)
 export class WeightedAverage implements Average {
     // (undocumented)
     of(classes: Classes, score: (counts: Counts) => number): number;
 }
-
-// Warnings were encountered during analysis:
-//
-// src/classification/class-counts.ts:227:5 - (ae-forgotten-export) The symbol "FMeasureForm" needs to be exported by the entry point index.d.ts
 
 // (No @packageDocumentation comment for this package)
 

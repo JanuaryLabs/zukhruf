@@ -7,10 +7,10 @@ import {
   Heatmap,
   Line,
   Note,
-  type Pair,
   type Primitive,
   Scatter,
   Table,
+  type ValuePair,
   ValuePairs,
 } from '../index.ts';
 import { isJsonObject } from '../json/is-json-object.ts';
@@ -442,7 +442,7 @@ void test.each(
       label: 'only actual',
     },
   ] satisfies readonly {
-    pair: Pair;
+    pair: ValuePair;
     icon: string;
     label: string;
   }[],

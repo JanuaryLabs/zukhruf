@@ -59,7 +59,7 @@ export type Calls<K extends Call> =
     };
 
 // What every runner knows of a sample (ADR 0012). The weight is the case's.
-type Facts<C extends Weighted> = {
+export type SampleFacts<C extends Weighted> = {
   readonly test: string;
   readonly epoch: number;
   readonly case: C;
@@ -73,8 +73,8 @@ type Facts<C extends Weighted> = {
 // as Sample<Answer, C> & { readonly call: Call } (ADR 0012), or its call
 // with its model calls, Sample<Answer, C> & Calls<Call> (ADR 0018).
 export type Sample<Answer, C extends Weighted> =
-  | (Facts<C> & { readonly outcome: 'answered'; readonly answer: Answer })
-  | (Facts<C> & {
+  | (SampleFacts<C> & { readonly outcome: 'answered'; readonly answer: Answer })
+  | (SampleFacts<C> & {
       readonly outcome: 'failed';
       readonly answer: null;
       readonly error: string;

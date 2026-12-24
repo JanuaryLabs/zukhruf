@@ -12,7 +12,7 @@ import type { Label } from './label.ts';
 
 // The options of a score of the classes: the average and the score of a
 // class whose denominator is 0 (0, as scikit-learn's "warn" gives, 1 or NaN).
-type ScoreOptions = {
+export type ScoreOptions = {
   readonly average: Average;
   readonly zeroDivision?: number;
 };

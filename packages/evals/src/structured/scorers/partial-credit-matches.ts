@@ -1,4 +1,4 @@
-import type { BothSides, PairedCategory } from '../comparison/leaf-pair.ts';
+import type { PairedCategory, PairedLeaves } from '../comparison/leaf-pair.ts';
 import { LeafMatches } from './leaf-matches.ts';
 
 // A correct leaf pair is a hit and a partial pair is half of one, as MUC-5
@@ -12,7 +12,7 @@ export class PartialCreditMatches extends LeafMatches {
     incorrect: 0,
   } as const satisfies Record<PairedCategory, number>;
 
-  protected credit(pair: BothSides): number {
+  protected credit(pair: PairedLeaves): number {
     return PartialCreditMatches.#credits[pair.category];
   }
 }

@@ -23,7 +23,7 @@ export type Score = {
   readonly higherIsBetter: boolean;
 };
 
-type Decided = TestedVerdict['result'];
+export type TestedResult = TestedVerdict['result'];
 
 // A tested verdict, the adjusted p of the graph, the result of the graph's
 // test at 0.05: inconclusive when it does not reject the score, else better
@@ -34,16 +34,17 @@ type Decided = TestedVerdict['result'];
 // or none. verdict.p, verdict.result and verdict.difference, the marginal
 // interval, stay the raw ones of PairedComparison. One type for each result,
 // so a check of result also narrows simultaneous.
-export type AdjustedVerdict<R extends Decided = Decided> = R extends Decided
-  ? {
-      readonly verdict: TestedVerdict;
-      readonly adjusted: number;
-      readonly result: R;
-      readonly simultaneous: R extends 'inconclusive'
-        ? TwoSidedInterval
-        : HalfLineInterval;
-    }
-  : never;
+export type AdjustedVerdict<R extends TestedResult = TestedResult> =
+  R extends TestedResult
+    ? {
+        readonly verdict: TestedVerdict;
+        readonly adjusted: number;
+        readonly result: R;
+        readonly simultaneous: R extends 'inconclusive'
+          ? TwoSidedInterval
+          : HalfLineInterval;
+      }
+    : never;
 
 // An untested score (PairedComparison says when): no p, no adjusted p.
 export type UntestedScore = {
@@ -53,7 +54,7 @@ export type UntestedScore = {
 
 export type SecondaryVerdict = AdjustedVerdict | UntestedScore;
 
-type Ids = {
+export type FamilyChange = {
   readonly baseline: string;
   readonly change: string;
   // The changes whose primary score is tested: the k of the graph.
@@ -62,7 +63,7 @@ type Ids = {
 
 // The primary score is better, so the graph passed its weight on to the
 // change's tested secondary scores.
-export type OpenGate = Ids & {
+export type OpenGate = FamilyChange & {
   readonly gate: 'open';
   readonly primary: AdjustedVerdict<'better'>;
   readonly secondaries: readonly SecondaryVerdict[];
@@ -70,7 +71,7 @@ export type OpenGate = Ids & {
 
 // The primary score is worse, inconclusive or untested, so no secondary score
 // can pass: each one's adjusted p is above its primary score's, or 1.
-export type ClosedGate = Ids & {
+export type ClosedGate = FamilyChange & {
   readonly gate: 'closed';
   readonly primary: AdjustedVerdict<'worse' | 'inconclusive'> | UntestedScore;
   readonly secondaries: readonly (
@@ -152,7 +153,7 @@ const decided = (
     verdict,
   }: { readonly score: Score; readonly verdict: TestedVerdict },
   rejected: boolean,
-): Decided =>
+): TestedResult =>
   resultOf(rejected, verdict.difference.observed, score.higherIsBetter);
 
 // The adjusted p of each node and whether the graph's test at 0.05 rejects

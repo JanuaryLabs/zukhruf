@@ -76,7 +76,7 @@ export type OneSidedBound =
 
 // A measure of the decision, in its direction: the tests in both
 // experiments, and those whose value is the same in both.
-type Measured = {
+export type DecisionMeasure = {
   readonly measure: string;
   readonly higherIsBetter: boolean;
   readonly paired: number;
@@ -86,27 +86,27 @@ type Measured = {
 // The ratio of sums of the measure over each experiment's paired tests, the
 // tested verdict's means, and change − baseline, the observed statistic of the
 // bootstrap.
-type Means = {
+export type OutcomeMeans = {
   readonly baseline: number;
   readonly change: number;
   readonly difference: number;
 };
 
 // A measure that PairedComparison leaves untested: it has no bound.
-type Untested = { readonly status: 'untested' };
+export type UntestedOutcome = { readonly status: 'untested' };
 
 /**
  * A success measure: won when its superiority test rejects at α / |success|,
  * lost when its deterioration test rejects at α / (|success| + |guardrails|),
  * else neutral; untested when `PairedComparison` leaves it untested.
  */
-export type SuccessOutcome = Measured & { readonly role: 'success' } & (
-    | (Means & {
+export type SuccessOutcome = DecisionMeasure & { readonly role: 'success' } & (
+    | (OutcomeMeans & {
         readonly status: 'won' | 'lost' | 'neutral';
         readonly superiority: OneSidedBound;
         readonly deterioration: OneSidedBound;
       })
-    | Untested
+    | UntestedOutcome
   );
 
 /**
@@ -115,24 +115,26 @@ export type SuccessOutcome = Measured & { readonly role: 'success' } & (
  * rejects at α, else neutral; untested when `PairedComparison` leaves it
  * untested.
  */
-export type GuardrailOutcome = Measured & {
+export type GuardrailOutcome = DecisionMeasure & {
   readonly role: 'guardrail';
   readonly margin: Margin;
 } & (
-    | (Means & {
+    | (OutcomeMeans & {
         readonly status: 'safe' | 'lost' | 'neutral';
         readonly nonInferiority: OneSidedBound;
         readonly deterioration: OneSidedBound;
       })
-    | Untested
+    | UntestedOutcome
   );
 
 /**
  * A secondary measure: reported with its difference and its marginal two-sided
  * interval at 1 − α, and never part of the decision.
  */
-export type SecondaryOutcome = Measured & { readonly role: 'secondary' } & (
-    | (Means & {
+export type SecondaryOutcome = DecisionMeasure & {
+  readonly role: 'secondary';
+} & (
+    | (OutcomeMeans & {
         readonly status: 'reported';
         readonly interval: {
           readonly level: number;
@@ -140,7 +142,7 @@ export type SecondaryOutcome = Measured & { readonly role: 'secondary' } & (
           readonly high: number;
         };
       })
-    | Untested
+    | UntestedOutcome
   );
 
 export type MeasureOutcome =
@@ -340,7 +342,7 @@ export class RiskAwareDecision {
         higherIsBetter,
       });
       const { verdict } = draw;
-      const measured: Measured = {
+      const measured: DecisionMeasure = {
         measure,
         higherIsBetter,
         paired: verdict.tests,

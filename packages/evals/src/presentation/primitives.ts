@@ -191,7 +191,7 @@ export class Heatmap {
 
 // One part of an answer beside its case: both sides when it agrees, is near
 // or disagrees, else the one side that has it.
-export type Pair =
+export type ValuePair =
   | {
       readonly path: string;
       readonly mark: 'agree' | 'near' | 'disagree';
@@ -213,9 +213,9 @@ export type Pair =
 // as the test of the answer.
 export class ValuePairs {
   readonly title: string;
-  readonly pairs: readonly Pair[];
+  readonly pairs: readonly ValuePair[];
 
-  constructor(title: string, pairs: readonly Pair[]) {
+  constructor(title: string, pairs: readonly ValuePair[]) {
     this.title = title;
     this.pairs = pairs;
   }

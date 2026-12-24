@@ -8,12 +8,16 @@ import { BootstrapInterval } from '@zukhruf/statistics';
 import { ConfidenceIntervalMethod } from '@zukhruf/statistics';
 import { DifferenceInterval } from '@zukhruf/statistics';
 
-// Warning: (ae-forgotten-export) The symbol "Weighted" needs to be exported by the entry point index.d.ts
-// Warning: (ae-forgotten-export) The symbol "Section" needs to be exported by the entry point index.d.ts
-//
+// @public (undocumented)
+export type AdjustedVerdict<R extends TestedResult = TestedResult> = R extends TestedResult ? {
+    readonly verdict: TestedVerdict;
+    readonly adjusted: number;
+    readonly result: R;
+    readonly simultaneous: R extends 'inconclusive' ? TwoSidedInterval : HalfLineInterval;
+} : never;
+
 // @public (undocumented)
 export class AllPairs<Answer, C extends Weighted> implements Section {
-    // Warning: (ae-forgotten-export) The symbol "RunLog" needs to be exported by the entry point index.d.ts
     constructor(logs: readonly [
     RunLog<Answer, C>,
     RunLog<Answer, C>,
@@ -25,10 +29,49 @@ export class AllPairs<Answer, C extends Weighted> implements Section {
     readonly claim: string;
     // (undocumented)
     readonly id = "all-pairs";
-    // Warning: (ae-forgotten-export) The symbol "Primitive" needs to be exported by the entry point index.d.ts
-    //
     // (undocumented)
     readonly primitives: readonly Primitive[];
+}
+
+// @public (undocumented)
+export class Bars {
+    constructor(input: {
+        readonly bars: Bars['bars'];
+        readonly scale: Ends;
+        readonly marks: Bars['marks'];
+        readonly table: Table;
+    });
+    // (undocumented)
+    accept<R>(visitor: PrimitiveVisitor<R>): R;
+    // (undocumented)
+    readonly bars: readonly {
+        readonly label: string;
+        readonly value: number;
+        readonly ends: Ends | undefined;
+        readonly tone: Tone;
+    }[];
+    // (undocumented)
+    readonly marks: readonly {
+        readonly label: string;
+        readonly at: number;
+    }[];
+    // (undocumented)
+    readonly scale: Ends;
+    // (undocumented)
+    readonly table: Table;
+}
+
+// @public (undocumented)
+export class Bootstrap {
+    constructor(input: {
+        readonly nResamples: number;
+        readonly randomIndex: (n: number) => number;
+        readonly interval: ConfidenceIntervalMethod;
+    });
+    // (undocumented)
+    interval(experiment: Experiment, name: string): BootstrapInterval | undefined;
+    // (undocumented)
+    get level(): number;
 }
 
 // @public (undocumented)
@@ -50,8 +93,55 @@ export class Build<Answer, C extends Weighted> implements Section {
 }
 
 // @public (undocumented)
+export type Call = {
+    readonly replayed: false;
+    readonly latencyMs: number;
+} | {
+    readonly replayed: true;
+    readonly latencyMs?: never;
+};
+
+// @public (undocumented)
+export type Calls<K extends Call> = {
+    readonly call: Extract<K, {
+        readonly replayed: true;
+    }>;
+    readonly calls: readonly Extract<ModelCall, {
+        readonly replayed: true;
+    }>[];
+} | {
+    readonly call: Extract<K, {
+        readonly replayed: false;
+    }>;
+    readonly calls: readonly ModelCall[];
+};
+
+// @public (undocumented)
+export type Cell = {
+    readonly text: string;
+    readonly tone: Tone;
+};
+
+// @public (undocumented)
+export type ChangeVerdicts = OpenGate | ClosedGate;
+
+// @public (undocumented)
+export type Check = {
+    readonly name: string;
+    readonly passed: boolean;
+    readonly score: number;
+    readonly reason: string;
+};
+
+// @public (undocumented)
+export type ClosedGate = FamilyChange & {
+    readonly gate: 'closed';
+    readonly primary: AdjustedVerdict<'worse' | 'inconclusive'> | UntestedScore;
+    readonly secondaries: readonly (AdjustedVerdict<'inconclusive'> | UntestedScore)[];
+};
+
+// @public (undocumented)
 export class Cost<Answer, C extends Weighted> implements Section {
-    // Warning: (ae-forgotten-export) The symbol "Calls" needs to be exported by the entry point index.d.ts
     constructor(logs: readonly [
     RunLog<Answer, C, Calls<Call>>,
     ...RunLog<Answer, C, Calls<Call>>[]
@@ -66,7 +156,6 @@ export class Cost<Answer, C extends Weighted> implements Section {
 
 // @public (undocumented)
 export class Cutoffs<Answer, C extends Weighted> implements Section {
-    // Warning: (ae-forgotten-export) The symbol "RunPair" needs to be exported by the entry point index.d.ts
     constructor(input: RunLog<Answer, C> | RunPair<Answer, C>, input2: {
         readonly score: string;
         readonly cutoffs: readonly number[];
@@ -80,38 +169,81 @@ export class Cutoffs<Answer, C extends Weighted> implements Section {
     readonly primitives: readonly Primitive[];
 }
 
-// Warning: (ae-forgotten-export) The symbol "PrimitiveVisitor" needs to be exported by the entry point index.d.ts
-//
+// @public (undocumented)
+export type EffectSize = {
+    readonly kind: 'standardized';
+    readonly value: number;
+} | {
+    readonly kind: 'constant';
+    readonly difference: number;
+};
+
+// @public (undocumented)
+export type Ends = {
+    readonly low: number;
+    readonly high: number;
+};
+
+// @public (undocumented)
+export class Experiment {
+    // (undocumented)
+    add(testId: string, scorecard: Pick<Scorecard, 'ratios'>, weight: number): void;
+    // (undocumented)
+    total(name: string): RatioOfSums;
+}
+
+// @public (undocumented)
+export type FamilyChange = {
+    readonly baseline: string;
+    readonly change: string;
+    readonly family: number;
+};
+
+// @public (undocumented)
+export type HalfLineInterval = {
+    readonly bounds: 'low';
+    readonly low: 0;
+} | {
+    readonly bounds: 'high';
+    readonly high: 0;
+};
+
+// @public (undocumented)
+export class Heatmap {
+    constructor(input: {
+        readonly rows: readonly string[];
+        readonly columns: readonly string[];
+        readonly values: readonly (readonly number[])[];
+        readonly table: Table;
+    });
+    // (undocumented)
+    accept<R>(visitor: PrimitiveVisitor<R>): R;
+    // (undocumented)
+    readonly columns: readonly string[];
+    // (undocumented)
+    readonly rows: readonly string[];
+    // (undocumented)
+    readonly table: Table;
+    // (undocumented)
+    readonly values: readonly (readonly number[])[];
+}
+
 // @public (undocumented)
 export class HtmlRenderer implements PrimitiveVisitor<string> {
-    // Warning: (ae-forgotten-export) The symbol "Bars" needs to be exported by the entry point index.d.ts
-    //
     // (undocumented)
     bars(bars: Bars): string;
-    // Warning: (ae-forgotten-export) The symbol "Heatmap" needs to be exported by the entry point index.d.ts
-    //
     // (undocumented)
     heatmap(heatmap: Heatmap): string;
-    // Warning: (ae-forgotten-export) The symbol "Line" needs to be exported by the entry point index.d.ts
-    //
     // (undocumented)
     line(line: Line): string;
-    // Warning: (ae-forgotten-export) The symbol "Note" needs to be exported by the entry point index.d.ts
-    //
     // (undocumented)
     note(note: Note): string;
     // (undocumented)
     render(page: Page): string;
-    // Warning: (ae-forgotten-export) The symbol "Scatter" needs to be exported by the entry point index.d.ts
-    //
     // (undocumented)
     scatter(scatter: Scatter): string;
-    // Warning: (ae-forgotten-export) The symbol "Table" needs to be exported by the entry point index.d.ts
-    //
     // (undocumented)
     table(table: Table): string;
-    // Warning: (ae-forgotten-export) The symbol "ValuePairs" needs to be exported by the entry point index.d.ts
-    //
     // (undocumented)
     valuePairs(pairs: ValuePairs): string;
 }
@@ -149,6 +281,32 @@ export class Latency<Answer, C extends Weighted> implements Section {
 }
 
 // @public (undocumented)
+export class Line {
+    constructor(input: {
+        readonly steps: readonly string[];
+        readonly series: Line['series'];
+        readonly table: Table;
+    });
+    // (undocumented)
+    accept<R>(visitor: PrimitiveVisitor<R>): R;
+    // (undocumented)
+    readonly series: readonly {
+        readonly label: string;
+        readonly values: readonly {
+            readonly value: number;
+            readonly ends: Ends | undefined;
+        }[];
+    }[];
+    // (undocumented)
+    readonly steps: readonly string[];
+    // (undocumented)
+    readonly table: Table;
+}
+
+// @public (undocumented)
+export type Mark = 'agree' | 'near' | 'disagree' | 'only-expected' | 'only-actual';
+
+// @public (undocumented)
 export class MarkdownRenderer implements PrimitiveVisitor<string> {
     // (undocumented)
     bars(bars: Bars): string;
@@ -169,12 +327,89 @@ export class MarkdownRenderer implements PrimitiveVisitor<string> {
 }
 
 // @public (undocumented)
+export type ModelCall = Call & {
+    readonly requestModel: string;
+    readonly responseModel: string | undefined;
+    readonly usage: Usage | undefined;
+};
+
+// @public (undocumented)
+export class Note {
+    constructor(text: string);
+    // (undocumented)
+    accept<R>(visitor: PrimitiveVisitor<R>): R;
+    // (undocumented)
+    readonly text: string;
+}
+
+// @public (undocumented)
+export type OpenGate = FamilyChange & {
+    readonly gate: 'open';
+    readonly primary: AdjustedVerdict<'better'>;
+    readonly secondaries: readonly SecondaryVerdict[];
+};
+
+// @public (undocumented)
 export class Page {
     constructor(title: string, sections: readonly Section[]);
     // (undocumented)
     readonly sections: readonly Section[];
     // (undocumented)
     readonly title: string;
+}
+
+// @public (undocumented)
+export type PairVerdict = {
+    readonly first: string;
+    readonly second: string;
+} & (AdjustedVerdict | UntestedScore);
+
+// @public (undocumented)
+export type Primitive = Table | Bars | Scatter | Line | Heatmap | ValuePairs | Note;
+
+// @public (undocumented)
+export interface PrimitiveVisitor<R> {
+    // (undocumented)
+    bars(bars: Bars): R;
+    // (undocumented)
+    heatmap(heatmap: Heatmap): R;
+    // (undocumented)
+    line(line: Line): R;
+    // (undocumented)
+    note(note: Note): R;
+    // (undocumented)
+    scatter(scatter: Scatter): R;
+    // (undocumented)
+    table(table: Table): R;
+    // (undocumented)
+    valuePairs(pairs: ValuePairs): R;
+}
+
+// @public (undocumented)
+export class Ratio {
+    constructor(part: number, whole: number);
+    // (undocumented)
+    readonly part: number;
+    // (undocumented)
+    get quotient(): number | undefined;
+    // (undocumented)
+    times(weight: number): Ratio;
+    // (undocumented)
+    get value(): number;
+    // (undocumented)
+    readonly whole: number;
+}
+
+// @public (undocumented)
+export class RatioOfSums {
+    // (undocumented)
+    add(ratio: Ratio): void;
+    // (undocumented)
+    static of(ratios: Iterable<Ratio>): RatioOfSums;
+    // (undocumented)
+    get ratio(): Ratio;
+    // (undocumented)
+    get value(): number;
 }
 
 // @public (undocumented)
@@ -189,6 +424,76 @@ export class RepeatSpread<Answer, C extends Weighted> implements Section {
     readonly id = "repeat-spread";
     // (undocumented)
     readonly primitives: readonly Primitive[];
+}
+
+// @public (undocumented)
+export type RunInfo = {
+    readonly id: string;
+    readonly label: string;
+    readonly createdAt: Date;
+};
+
+// @public (undocumented)
+export class RunLog<out Answer, out C extends Weighted, out Part = unknown, out Info = unknown> {
+    constructor(info: RunInfo & Info, samples: Iterable<Sample<Answer, C> & NoInfer<Part>> & Iterable<Part>);
+    // (undocumented)
+    experiment(): Experiment;
+    // (undocumented)
+    readonly info: RunInfo & Info;
+    // (undocumented)
+    readonly samples: readonly (Sample<Answer, C> & Part)[];
+}
+
+// @public (undocumented)
+export class RunPair<out Answer, out C extends Weighted, out Part = unknown, out Info = unknown> {
+    constructor(baseline: RunLog<Answer, C, Part, Info>, change: RunLog<Answer, C, Part, Info>);
+    // (undocumented)
+    readonly baseline: RunLog<Answer, C, Part, Info>;
+    // (undocumented)
+    readonly change: RunLog<Answer, C, Part, Info>;
+}
+
+// @public (undocumented)
+export type Sample<Answer, C extends Weighted> = (SampleFacts<C> & {
+    readonly outcome: 'answered';
+    readonly answer: Answer;
+}) | (SampleFacts<C> & {
+    readonly outcome: 'failed';
+    readonly answer: null;
+    readonly error: string;
+});
+
+// @public (undocumented)
+export type SampleFacts<C extends Weighted> = {
+    readonly test: string;
+    readonly epoch: number;
+    readonly case: C;
+    readonly scorecard: Pick<Scorecard, 'ratios'>;
+    readonly metadata: Readonly<Record<string, string | number | boolean>>;
+};
+
+// @public (undocumented)
+export class Scatter {
+    constructor(input: {
+        readonly x: string;
+        readonly y: string;
+        readonly points: Scatter['points'];
+        readonly table: Table;
+    });
+    // (undocumented)
+    accept<R>(visitor: PrimitiveVisitor<R>): R;
+    // (undocumented)
+    readonly points: readonly {
+        readonly label: string;
+        readonly x: number;
+        readonly y: number;
+    }[];
+    // (undocumented)
+    readonly table: Table;
+    // (undocumented)
+    readonly x: string;
+    // (undocumented)
+    readonly y: string;
 }
 
 // @public (undocumented)
@@ -209,10 +514,35 @@ export type Score = {
 };
 
 // @public (undocumented)
+export type Scorecard = {
+    readonly passed: boolean;
+    readonly score: number;
+    readonly reason: string;
+    readonly ratios: ReadonlyMap<string, Ratio>;
+    readonly checks: readonly Check[];
+};
+
+// @public (undocumented)
+export type SecondaryVerdict = AdjustedVerdict | UntestedScore;
+
+// @public (undocumented)
+export interface Section {
+    // (undocumented)
+    readonly claim: string;
+    // (undocumented)
+    readonly id: string;
+    // (undocumented)
+    readonly primitives: readonly Primitive[];
+}
+
+// @public (undocumented)
 export type Slice<Answer, C extends Weighted> = {
     readonly name: string;
     readonly key: (sample: Sample<Answer, C>) => string;
 };
+
+// @public (undocumented)
+export type SliceKey = readonly [slice: string, key: string];
 
 // @public (undocumented)
 export class Slices<Answer, C extends Weighted> implements Section {
@@ -245,6 +575,44 @@ export class Summary<Answer, C extends Weighted> implements Section {
 }
 
 // @public (undocumented)
+export class Table {
+    constructor(columns: readonly string[], rows: readonly (readonly Cell[])[]);
+    // (undocumented)
+    accept<R>(visitor: PrimitiveVisitor<R>): R;
+    // (undocumented)
+    readonly columns: readonly string[];
+    // (undocumented)
+    readonly rows: readonly (readonly Cell[])[];
+}
+
+// @public (undocumented)
+export type TestCounts = {
+    readonly name: string;
+    readonly improvements: number;
+    readonly regressions: number;
+    readonly ties: number;
+    readonly tests: number;
+};
+
+// @public (undocumented)
+export type TestedResult = TestedVerdict['result'];
+
+// @public (undocumented)
+export type TestedVerdict = TestCounts & {
+    readonly result: 'better' | 'worse' | 'inconclusive';
+    readonly difference: DifferenceInterval;
+    readonly p: number;
+    readonly smallestP: number;
+    readonly resamples: number;
+    readonly nResamples: number;
+    readonly means: {
+        readonly baseline: number;
+        readonly change: number;
+    };
+    readonly effectSize: EffectSize;
+};
+
+// @public (undocumented)
 export class TestScores<Answer, C extends Weighted> implements Section {
     constructor(pair: RunPair<Answer, C>, input: {
         readonly score: string;
@@ -273,10 +641,9 @@ export class TestsMoved<Answer, C extends Weighted> implements Section {
 
 // @public (undocumented)
 export class Throughput<Answer, C extends Weighted> implements Section {
-    // Warning: (ae-forgotten-export) The symbol "Wall" needs to be exported by the entry point index.d.ts
     constructor(logs: readonly [
-    RunLog<Answer, C, unknown, Wall>,
-    ...RunLog<Answer, C, unknown, Wall>[]
+    RunLog<Answer, C, unknown, WallTime>,
+    ...RunLog<Answer, C, unknown, WallTime>[]
     ]);
     // (undocumented)
     readonly claim: string;
@@ -285,6 +652,9 @@ export class Throughput<Answer, C extends Weighted> implements Section {
     // (undocumented)
     readonly primitives: readonly Primitive[];
 }
+
+// @public (undocumented)
+export type Tone = 'good' | 'bad' | 'neutral';
 
 // @public (undocumented)
 export class Trend<Answer, C extends Weighted> implements Section {
@@ -306,6 +676,35 @@ export class Trend<Answer, C extends Weighted> implements Section {
 }
 
 // @public (undocumented)
+export type TwoSidedInterval = {
+    readonly bounds: 'both';
+    readonly alpha: number;
+    readonly low: number;
+    readonly high: number;
+} | {
+    readonly bounds: 'none';
+};
+
+// @public (undocumented)
+export type UntestedScore = {
+    readonly verdict: UntestedVerdict;
+    readonly result: 'untested';
+};
+
+// @public (undocumented)
+export type UntestedVerdict = TestCounts & {
+    readonly result: 'untested';
+};
+
+// @public (undocumented)
+export type Usage = {
+    readonly input: number;
+    readonly output: number;
+    readonly cachedInput: number;
+    readonly cost: number | undefined;
+};
+
+// @public (undocumented)
 export class ValidityGap<Answer, C extends Weighted> implements Section {
     constructor(log: RunLog<Answer, C>, input: {
         readonly validity: string;
@@ -321,6 +720,33 @@ export class ValidityGap<Answer, C extends Weighted> implements Section {
 }
 
 // @public (undocumented)
+export type ValuePair = {
+    readonly path: string;
+    readonly mark: 'agree' | 'near' | 'disagree';
+    readonly expected: string;
+    readonly actual: string;
+} | {
+    readonly path: string;
+    readonly mark: 'only-expected';
+    readonly expected: string;
+} | {
+    readonly path: string;
+    readonly mark: 'only-actual';
+    readonly actual: string;
+};
+
+// @public (undocumented)
+export class ValuePairs {
+    constructor(title: string, pairs: readonly ValuePair[]);
+    // (undocumented)
+    accept<R>(visitor: PrimitiveVisitor<R>): R;
+    // (undocumented)
+    readonly pairs: readonly ValuePair[];
+    // (undocumented)
+    readonly title: string;
+}
+
+// @public (undocumented)
 export class Verdicts<Answer, C extends Weighted> implements Section {
     constructor(pair: RunPair<Answer, C>, input: {
         readonly verdicts: ChangeVerdicts;
@@ -333,14 +759,18 @@ export class Verdicts<Answer, C extends Weighted> implements Section {
     readonly primitives: readonly Primitive[];
 }
 
-// Warnings were encountered during analysis:
-//
-// src/report/all-pairs.ts:53:21 - (ae-forgotten-export) The symbol "PairVerdict" needs to be exported by the entry point index.d.ts
-// src/report/build.ts:25:36 - (ae-forgotten-export) The symbol "Call" needs to be exported by the entry point index.d.ts
-// src/report/cutoffs.ts:52:7 - (ae-forgotten-export) The symbol "Bootstrap" needs to be exported by the entry point index.d.ts
-// src/report/summary.ts:34:50 - (ae-forgotten-export) The symbol "SliceKey" needs to be exported by the entry point index.d.ts
-// src/report/summary.ts:45:3 - (ae-forgotten-export) The symbol "Sample" needs to be exported by the entry point index.d.ts
-// src/report/verdicts.ts:102:21 - (ae-forgotten-export) The symbol "ChangeVerdicts" needs to be exported by the entry point index.d.ts
+// @public (undocumented)
+export type WallTime = {
+    readonly wall: {
+        readonly ms: number;
+        readonly concurrency: number;
+    };
+};
+
+// @public (undocumented)
+export type Weighted = {
+    readonly weight: number;
+};
 
 // (No @packageDocumentation comment for this package)
 

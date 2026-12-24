@@ -15,18 +15,19 @@ export interface Measure<N extends string = string> extends Scorer<Ranking> {
   readonly name: N;
 }
 
-type Join<Params extends readonly string[]> = Params extends readonly [
-  infer Head extends string,
-  ...infer Tail extends readonly string[],
-]
-  ? Tail extends readonly []
-    ? Head
-    : `${Head},${Join<Tail>}`
-  : '';
+export type JoinedParams<Params extends readonly string[]> =
+  Params extends readonly [
+    infer Head extends string,
+    ...infer Tail extends readonly string[],
+  ]
+    ? Tail extends readonly []
+      ? Head
+      : `${Head},${JoinedParams<Tail>}`
+    : '';
 
 // The options that the measures of ./ranking read: the cut-off, the
 // relevance level and the judged-only flag. A measure reads some of them.
-type Options = {
+export type MeasureOptions = {
   readonly k?: number;
   readonly relevanceLevel?: number;
   readonly judgedOnly?: boolean;
@@ -34,22 +35,22 @@ type Options = {
 
 // The options of a measure that reads a cut-off, a relevance level and
 // judged_only, as P, R, RR, AP and Success do: every option of a name.
+export type EveryOption = keyof MeasureOptions;
 export const everyOption = [
   'k',
   'relevanceLevel',
   'judgedOnly',
-] as const satisfies readonly (keyof Options)[];
-export type EveryOption = (typeof everyOption)[number];
+] as const satisfies readonly EveryOption[];
 
 // The value of each option that a measure reads, as its options give it:
 // undefined when they leave it out, and either when it is optional.
-type Read<O, Reads extends keyof Options> = {
+export type ReadValues<O, Reads extends keyof MeasureOptions> = {
   readonly [Key in Reads]: Key extends keyof O ? O[Key] : undefined;
 };
 
 // rel, printed when it is not ir_measures' default 1; a level typed number
 // may be either.
-type RelParam<L> = L extends number
+export type RelParam<L> = L extends number
   ? number extends L
     ? [] | [`rel=${number}`]
     : L extends 1
@@ -58,19 +59,20 @@ type RelParam<L> = L extends number
   : [];
 
 // judged_only, printed when it is True, as Python prints it.
-type JudgedOnlyParam<J> = J extends true ? ['judged_only=True'] : [];
+export type JudgedOnlyParam<J> = J extends true ? ['judged_only=True'] : [];
 
-type Cutoff<K> = K extends number ? `@${K}` : '';
+export type CutoffSuffix<K> = K extends number ? `@${K}` : '';
 
-type Printed<
+export type PrintedName<
   Base extends string,
   Params extends readonly string[],
   K,
-> = `${Base}${Params extends readonly [] ? '' : `(${Join<Params>})`}${Cutoff<K>}`;
+> = `${Base}${Params extends readonly [] ? '' : `(${JoinedParams<Params>})`}${CutoffSuffix<K>}`;
 
-type Field<F, Key extends keyof Options> = Key extends keyof F
-  ? F[Key]
-  : undefined;
+export type OptionValue<
+  F,
+  Key extends keyof MeasureOptions,
+> = Key extends keyof F ? F[Key] : undefined;
 
 /**
  * The options `O` of a measure with no option that it does not read: an
@@ -98,14 +100,14 @@ export type NoOptions<Allowed> = { readonly [Key in keyof Allowed]?: never };
 export type MeasureName<
   Base extends string,
   O,
-  Reads extends keyof Options,
-> = Printed<
+  Reads extends keyof MeasureOptions,
+> = PrintedName<
   Base,
   [
-    ...RelParam<Field<Read<O, Reads>, 'relevanceLevel'>>,
-    ...JudgedOnlyParam<Field<Read<O, Reads>, 'judgedOnly'>>,
+    ...RelParam<OptionValue<ReadValues<O, Reads>, 'relevanceLevel'>>,
+    ...JudgedOnlyParam<OptionValue<ReadValues<O, Reads>, 'judgedOnly'>>,
   ],
-  Field<Read<O, Reads>, 'k'>
+  OptionValue<ReadValues<O, Reads>, 'k'>
 >;
 
 /**
@@ -122,8 +124,8 @@ export type MeasureName<
  */
 export function irMeasuresName<
   Base extends string,
-  O extends Options,
-  const Reads extends keyof Options,
+  O extends MeasureOptions,
+  const Reads extends keyof MeasureOptions,
 >(
   base: Base,
   options: O | undefined,
@@ -131,10 +133,10 @@ export function irMeasuresName<
 ): MeasureName<Base, O, Reads>;
 export function irMeasuresName(
   base: string,
-  options: Options | undefined,
-  reads: readonly (keyof Options)[],
+  options: MeasureOptions | undefined,
+  reads: readonly (keyof MeasureOptions)[],
 ): string {
-  const read = <Key extends keyof Options>(key: Key) =>
+  const read = <Key extends keyof MeasureOptions>(key: Key) =>
     reads.includes(key) ? options?.[key] : undefined;
   const level = read('relevanceLevel') ?? 1;
   const params = [

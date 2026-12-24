@@ -1,3 +1,14 @@
+export type * from '../scoring/scorer-types.ts';
+export type { Grouped } from '../scoring/grouped.ts';
+export type {
+  Call,
+  Calls,
+  ModelCall,
+  Sample,
+  SampleFacts,
+  Usage,
+} from '../scoring/run-log.ts';
+export type { Check, Scorecard } from '../scoring/scorecard.ts';
 export {
   AssertionModule,
   type FileAssertion,

@@ -11,7 +11,7 @@ import { duration, plain } from './data-tables.ts';
 // A part of a run (ADR 0016): the wall time that the run took for all its
 // samples, from the first call to the last answer, and the number of calls it
 // ran at once (ADR 0017).
-type Wall = {
+export type WallTime = {
   readonly wall: { readonly ms: number; readonly concurrency: number };
 };
 
@@ -63,8 +63,8 @@ export class Throughput<Answer, C extends Weighted> implements Section {
   constructor(
     // One run or more: a section of no run has nothing to show.
     logs: readonly [
-      RunLog<Answer, C, unknown, Wall>,
-      ...RunLog<Answer, C, unknown, Wall>[],
+      RunLog<Answer, C, unknown, WallTime>,
+      ...RunLog<Answer, C, unknown, WallTime>[],
     ],
   ) {
     const rows = logs.map((log): Row => {

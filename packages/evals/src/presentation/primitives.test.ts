@@ -7,11 +7,11 @@ import {
   Heatmap,
   Line,
   Note,
-  type Pair,
   type Primitive,
   type PrimitiveVisitor,
   Scatter,
   Table,
+  type ValuePair,
   ValuePairs,
 } from '../index.ts';
 
@@ -135,7 +135,7 @@ test('the type of each chart refuses a chart with no table', () => {
 });
 
 test('the type of a pair refuses a part that only one side has with the other side', () => {
-  const onlyExpected: Pair = {
+  const onlyExpected: ValuePair = {
     path: '$.a',
     mark: 'only-expected',
     expected: '1',
@@ -143,7 +143,7 @@ test('the type of a pair refuses a part that only one side has with the other si
     actual: '2',
   };
   // @ts-expect-error A part that both sides have holds both values.
-  const disagree: Pair = { path: '$.a', mark: 'disagree', expected: '1' };
+  const disagree: ValuePair = { path: '$.a', mark: 'disagree', expected: '1' };
 
   // The values still build at run time; the claims are the two type errors.
   assert.equal([onlyExpected, disagree].length, 2);
