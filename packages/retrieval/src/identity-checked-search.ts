@@ -13,7 +13,7 @@ import { ModelMismatchError } from './model-mismatch-error.ts';
 import type { StoredPassage } from './passage.ts';
 import { type QueryType, embeddingsOf } from './query-bundle.ts';
 import type { RetrieveOptions } from './retrieve-options.ts';
-import { ScoreThreshold } from './score-threshold.ts';
+import { type ScoreThreshold, scoreThreshold } from './score-threshold.ts';
 import type { ScoredPassage } from './scored-passage.ts';
 
 /** What the engine gives: the query model, its read of the stored identities, and its search. */
@@ -58,7 +58,7 @@ export class IdentityCheckedSearch<
   readonly #threshold: ScoreThreshold;
 
   constructor(engine: Engine<P, I>) {
-    this.#threshold = ScoreThreshold.of(engine.scoreThreshold);
+    this.#threshold = scoreThreshold(engine.scoreThreshold);
     this.#engine = engine;
   }
 

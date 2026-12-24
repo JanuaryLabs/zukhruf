@@ -12,17 +12,9 @@ import { asksForNoPassages, callTopK, positiveInteger } from './count.ts';
 export class RankWindow {
   readonly #size: number | undefined;
 
-  private constructor(size: number | undefined) {
-    this.#size = size;
-  }
-
-  /** The window of a `rankWindowSize` option: the topK of each call when absent. */
-  static of(rankWindowSize: number | undefined): RankWindow {
-    return new RankWindow(
-      rankWindowSize === undefined
-        ? undefined
-        : positiveInteger('rankWindowSize', rankWindowSize),
-    );
+  constructor(size: number | undefined) {
+    this.#size =
+      size === undefined ? undefined : positiveInteger('rankWindowSize', size);
   }
 
   /**

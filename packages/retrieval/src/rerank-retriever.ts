@@ -8,7 +8,7 @@ import type { RankedPassage } from './ranked-passage.ts';
 import type { RetrievalResult } from './retrieval-result.ts';
 import type { RetrieveOptions } from './retrieve-options.ts';
 import type { Retriever } from './retriever.ts';
-import { ScoreThreshold } from './score-threshold.ts';
+import { type ScoreThreshold, scoreThreshold } from './score-threshold.ts';
 import type { Rescored } from './scored-passage.ts';
 import { untilSettled } from './until-settled.ts';
 
@@ -77,8 +77,8 @@ export class RerankRetriever<
     const { topN } = options;
     // The AI SDK passes topN to the provider unchecked.
     if (topN !== undefined) positiveInteger('topN', topN);
-    this.#threshold = ScoreThreshold.of(options.scoreThreshold);
-    this.#window = RankWindow.of(options.rankWindowSize);
+    this.#threshold = scoreThreshold(options.scoreThreshold);
+    this.#window = new RankWindow(options.rankWindowSize);
     this.#retriever = options.retriever;
     this.#model = options.model;
     this.#topN = topN;

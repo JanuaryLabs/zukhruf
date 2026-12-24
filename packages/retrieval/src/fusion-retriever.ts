@@ -250,7 +250,7 @@ export class FusionRetriever<
       this.#retrievers.map(([name, , weight]) => ({ name, weight })),
     );
     this.#fusion = options.fusion ?? new RankFusion();
-    this.#window = RankWindow.of(options.rankWindowSize);
+    this.#window = new RankWindow(options.rankWindowSize);
   }
 
   async retrieve(
