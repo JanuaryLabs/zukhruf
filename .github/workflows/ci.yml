@@ -38,9 +38,6 @@ permissions:
   actions: read
   contents: read
 
-# Nx runs as many tasks at once as the runner has processors (#6729): every
-# nx call here reads NX_PARALLEL, which wins over nx.json.
-#
 # The jobs that run Nx tasks read and write their results in the shared cache
 # of ezzabuzaid/nx-cache (#6676), whose OpenTofu writes the variable and the
 # secret that they give setup-workspace. The secret is a read-only token; a job
@@ -51,7 +48,6 @@ permissions:
 # A full run gives each nx call run-many in place of affected, and Nx reads
 # NX_SKIP_NX_CACHE only when it is 'true' (nx 24.0.6 command-line-utils.js).
 env:
-  NX_PARALLEL: 100%
   SELECTION: ${{ contains(fromJSON('["workflow_dispatch", "schedule"]'), github.event_name) && 'run-many' || 'affected' }}
   NX_SKIP_NX_CACHE: ${{ contains(fromJSON('["workflow_dispatch", "schedule"]'), github.event_name) }}
 
@@ -179,38 +175,6 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # The task profiles and test results of the last five green runs, one
-      # folder per run: the plan takes each task's work and CPU seconds from the
-      # reports (test-results.xml and test-cpu.jsonl) of the newest run that
-      # ran it or restored it from the cache, which holds the reports of the CI
-      # run that made them. The test machines upload theirs
-      # as test-<machine>; a run from before the split ran the tests in the ci
-      # job, which uploaded its profile under the action's default name,
-      # artifact. Without them, every task counts as the target, and the plan
-      # still runs every test. It also takes the test-* profiles of the newest
-      # finished manual or scheduled run, whatever its result: the only runs
-      # that skip the cache, so the only ones where every build really runs and
-      # has its time (#9581); measured() still weighs each task by its status.
-      - name: Download the task profiles of the last green runs and the newest full run
-        id: profiles
-        background: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          PROFILES: ${{ runner.temp }}/profiles
-        run: |
-          runs="$(gh run list --workflow ci.yml --branch main --event push --status success --limit 5 --json databaseId --jq '.[].databaseId')" || {
-            echo "::warning::No list of the last green runs, so every test task counts as the target"
-            exit 0
-          }
-          for run in $runs; do
-            gh run download "$run" --pattern 'test-*' --pattern artifact --dir "$PROFILES/$run" || echo "Run $run has no task profile of its tests"
-          done
-          full="$(gh run list --workflow ci.yml --branch main --status completed --limit 10 --json databaseId,event --jq '[.[] | select(.event == "workflow_dispatch" or .event == "schedule")][0].databaseId // empty')" || full=''
-          if [ -n "$full" ] && ! grep -qx "$full" <<< "$runs"; then
-            gh run download "$full" --pattern 'test-*' --dir "$PROFILES/$full" || echo "Run $full has no task profile of its tests"
-          fi
-
       - name: Set up the workspace
         uses: $/.github/actions/setup-workspace
 
@@ -230,19 +194,14 @@ jobs:
           projects="$(npx nx show projects "${affected[@]}" --projects='tag:platform:darwin' --json=false)"
           if [ -n "$projects" ]; then echo 'affected=true'; else echo 'affected=false'; fi >> "$GITHUB_OUTPUT"
 
-      - name: Wait for the task profiles
-        wait: profiles
-
-      # The same selection as the test targets that ci ran before the split.
-      # The test machines run on this runner's type, so its CPUs are theirs:
-      # the permits that their test files share (packages/nx ADR 0030).
       - name: Plan the test machines
         id: plan
-        env:
-          PROFILES: ${{ runner.temp }}/profiles
-        run: |
-          npx nx "$SELECTION" -t test --exclude='tag:platform:darwin' --graph=stdout |
-            node tools/test-split/src/main.ts --profiles "$PROFILES" --target-minutes 5 --max-machines 12 --cpus "$(node -p 'os.availableParallelism()')" >> "$GITHUB_OUTPUT"
+        uses: $/.github/actions/test-plan
+        with:
+          selection: ${{ env.SELECTION }}
+          target-minutes: '8'
+          max-machines: '12'
+          exclude: tag:platform:darwin
 
   # One machine for each entry of the plan. A failed machine leaves the others
   # running, so each reports its tests.
@@ -266,24 +225,10 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # The test files of a run start together and the tests of a file run at
-      # the same time (#6729), so a machine holds many images and containers
-      # of its projects at the same time. The runner's
-      # preinstalled toolchains, which no test uses, left too little disk:
-      # SQL Server's image failed to extract with "no space left on device" (#6825).
-      # Measured 2026-12-22 (#9584): the deletes free 19 GB, android 11 GB of
-      # it in 58-80 s on a bare runner (Disk probe run 50920345391). Running
-      # them at the same time was faster on a bare runner but did not shorten
-      # the wait on a test machine, where they share the disk with npm ci and
-      # Docker (manual runs 50913913711 and 50922657307: median 87 s and 84 s).
-      # /mnt is the same disk as /, so Docker's data root there gives no room.
-      - name: Free the disk that the tests need
-        id: disk
-        background: true
-        run: |
-          df -h /
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          df -h /
+      - name: Set up Docker
+        uses: $/.github/actions/setup-docker
+        with:
+          min-free-gb: '40'
 
       # The native targets of sqlite-open and retrieval build with zig cc (packages/sqlite/open/docs/adr/0006).
       - name: Set up Zig
@@ -339,130 +284,25 @@ jobs:
           key: &tofu-providers-key tofu-providers-${{ runner.os }}-${{ hashFiles('packages/nx/src/generators/dokploy/providers.ts', 'packages/nx/opentofu/dokploy-stack/versions.tf') }}
           restore-keys: tofu-providers-${{ runner.os }}-
 
-      # The SQL Server image below needs the disk first (#6825).
-      - name: Wait for the disk
-        wait: disk
-
-      # Every SqlServer of @zukhruf/testing runs one image, which the fixture
-      # builds on the engine when the engine has no image of its tag: SQL
-      # Server 2025 CU11 by digest, with the mssql-server-fts of that version
-      # (packages/testing/docs/adr/0051). The build downloads the package from
-      # packages.microsoft.com, which failed while a mirror was mid-sync
-      # (#5826), and on a cold runner it took the first test past its time
-      # limit (#6800). So Buildx builds the Dockerfile here with the GitHub
-      # Actions cache and loads the image under the fixture's tag, the first
-      # 12 hex digits of the SHA-256 of the Dockerfile; the Dockerfile names
-      # the base by digest, so that hash is also the cache's key. The fixture
-      # finds the tag and builds nothing.
-      - name: Name the SQL Server image
-        id: sqlserver-image
-        run: echo "tag=zukhruf-testing-sqlserver-fts:$(sha256sum packages/testing/src/databases/sqlserver-full-text-search.image/Dockerfile | cut -c1-12)" >> "$GITHUB_OUTPUT"
-
-      # The tests pull their images (postgres, mysql, busybox, docker) from
-      # Docker Hub, and in run 51414059870 Docker Hub's CDN dropped a layer in
-      # the middle of a test. So the engine asks mirror.gcr.io first, as the
-      # BuildKit image below does, and Docker Hub when the mirror has no answer.
-      # The mirror can serve an older image for a tag that moved a short time
-      # ago. The restart ends before the first use of Docker in this job.
-      - name: Pull the images of Docker Hub through its mirror
-        run: |
-          config=/etc/docker/daemon.json
-          [ -f "$config" ] || echo '{}' | sudo tee "$config" > /dev/null
-          jq '."registry-mirrors" = ["https://mirror.gcr.io"]' "$config" > "$RUNNER_TEMP/daemon.json"
-          sudo cp "$RUNNER_TEMP/daemon.json" "$config"
-          sudo systemctl restart docker
-          docker info --format '{{json .RegistryConfig.Mirrors}}' | grep -F mirror.gcr.io
-
-      # The action pulls its BuildKit image from Docker Hub by default, and
-      # Docker Hub's token endpoint answered the runner's anonymous pull with
-      # 429 Too Many Requests in runs 49897708862 and 49905207656, so no test
-      # ran (#8831). mirror.gcr.io, the Docker Hub mirror that Docker's
-      # documentation names for GitHub Actions, serves the same image from
-      # Google's cache, outside Docker Hub's pull limits. The tag is the
-      # BuildKit release and the digest is the one Docker Hub serves for it, so
-      # the mirror cannot hand over another image.
-      # .github/actions/ghcr-image pins the same image: bump both together.
-      - name: Set up Buildx
-        uses: docker/setup-buildx-action@v4
-        with:
-          driver-opts: image=mirror.gcr.io/moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
-
-      # A healthy build takes under 2 minutes. One runner read the 506 MB base
-      # layer from the GitHub Actions cache at 0.2 MB/s, while two other
-      # machines of the same run read it in 19 and 42 s, and the unbounded
-      # build held the job to its 30 minutes with no test run (run
-      # 48636426617, #7873). So the build has its own limit, and its failure
-      # leads to the second attempt below instead of failing the job.
-      - name: Build the SQL Server image with Full-Text Search
-        id: sqlserver-build
-        background: true
-        timeout-minutes: 5
-        continue-on-error: true
-        uses: docker/build-push-action@v7
-        env:
-          DOCKER_BUILD_RECORD_UPLOAD: 'false'
-        with:
-          context: packages/testing/src/databases/sqlserver-full-text-search.image
-          file: packages/testing/src/databases/sqlserver-full-text-search.image/Dockerfile
-          platforms: linux/amd64
-          load: true
-          tags: ${{ steps.sqlserver-image.outputs.tag }}
-          cache-from: type=gha,scope=sqlserver-fts-${{ hashFiles('packages/testing/src/databases/sqlserver-full-text-search.image/Dockerfile') }}
-          cache-to: type=gha,scope=sqlserver-fts-${{ hashFiles('packages/testing/src/databases/sqlserver-full-text-search.image/Dockerfile') }},mode=max
-
       - name: Set up the workspace
         uses: $/.github/actions/setup-workspace
         with: *nx-cache-inputs
 
-      - name: Wait for the SQL Server image
-        wait: sqlserver-build
-
-      # The stall was this runner's read of the GitHub Actions cache, so the
-      # second attempt reads nothing from it: it pulls the base from
-      # mcr.microsoft.com and the package from packages.microsoft.com, as the
-      # fixture's own build does.
-      - name: Build the SQL Server image with Full-Text Search, second attempt without the cache
-        if: steps.sqlserver-build.outcome != 'success'
-        timeout-minutes: 10
-        uses: docker/build-push-action@v7
-        env:
-          DOCKER_BUILD_RECORD_UPLOAD: 'false'
-        with:
-          context: packages/testing/src/databases/sqlserver-full-text-search.image
-          file: packages/testing/src/databases/sqlserver-full-text-search.image/Dockerfile
-          platforms: linux/amd64
-          load: true
-          tags: ${{ steps.sqlserver-image.outputs.tag }}
+      - name: Prepare the SQL Server image
+        uses: $/.github/actions/sqlserver-image
 
       - name: Wait for Zig, OpenTofu and the shells
         wait-all:
 
-      # A test run leaves the tree as git had it: a file that a test writes and
-      # git does not ignore is an input of its project, so it changes the next
-      # cache key of the project, and no run of it hits the cache (nx ADR 0023,
-      # #7101). The list before the run keeps out what the setup steps wrote.
-      - name: List the files that git sees before the tests
-        id: tree-before
-        run: git status --porcelain --untracked-files=all > "$RUNNER_TEMP/tree-before"
-
-      # The plan job reads this profile in the next runs: keep the artifact
-      # name test-<machine>.
       - name: Test this machine's projects
         id: tests
-        run: npx nx run-many -t test --projects="$PROJECTS" ${FILES:+-- $FILES}
+        uses: $/.github/actions/run-planned-tests
         env:
-          PROJECTS: ${{ matrix.projects }}
-          # The test files of a piece of one project, split by spaces, which
-          # the shell splits into one argument each: no test file name has a
-          # space (tools/test-split).
-          FILES: ${{ matrix.files }}
-          NX_PROFILE: .nx/nx-profile.json
           # A shell or a real wrapper that is missing, or at another version or
           # owner, fails its rows instead of skipping them, as in mvdan/sh's CI.
           REQUIRE_SHELLS: '1'
-          # The CPU and wall seconds of each test file, which tools/test-split
-          # plans from.
-          ZUKHRUF_TEST_CPU_REPORT: '1'
+        with:
+          entry: ${{ toJSON(matrix) }}
 
       # Only a machine whose tests passed ran each tofu init to its end, and
       # only one that ran the tofu tests has the folder.
@@ -478,32 +318,6 @@ jobs:
         with:
           path: /tmp/zukhruf-nx-tofu-plugins
           key: *tofu-providers-key
-
-      # Also after a red test run: a failing test can leave a file too.
-      - name: Check that the tests left the tree as git had it
-        if: ${{ !cancelled() && steps.tree-before.outcome == 'success' }}
-        run: |
-          git status --porcelain --untracked-files=all > "$RUNNER_TEMP/tree-after"
-          if ! diff "$RUNNER_TEMP/tree-before" "$RUNNER_TEMP/tree-after"; then
-            echo "::error::The tests wrote or changed the files above, which git does not ignore, so each run changes the cache key of their project (#7101)."
-            exit 1
-          fi
-
-      - name: Keep the task profile and test results
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          # The profile is under .nx, which the action skips unless told.
-          include-hidden-files: true
-          name: test-${{ matrix.machine }}
-          path: |
-            .nx/nx-profile.json
-            packages/**/test-results.xml
-            apps/**/test-results.xml
-            tools/**/test-results.xml
-            packages/**/test-cpu.jsonl
-            apps/**/test-cpu.jsonl
-            tools/**/test-cpu.jsonl
 
   # A project that drives a facility of macOS, such as launchd, runs all its
   # targets on a macOS runner (docs/adr/0005). The pattern selects every project
