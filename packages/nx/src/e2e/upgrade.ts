@@ -1,8 +1,9 @@
 // The nightly upgrade check of @zukhruf/nx (packages/nx ADR 0020): a
-// workspace made with an older published version and moved to `latest` with
-// `nx migrate` must have the Nx configuration of a workspace made with
-// `latest`. A difference is a change of generated output that shipped without
-// its migration (packages/nx ADR 0017). The `e2e:upgrade` target runs it.
+// workspace made with an older published version and moved to the newest
+// release that npm has whole with `nx migrate` must have the Nx configuration
+// of a workspace made with that release. A difference is a change of generated
+// output that shipped without its migration (packages/nx ADR 0017). The
+// `e2e:upgrade` target runs it.
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 

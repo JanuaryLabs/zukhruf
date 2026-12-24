@@ -4,9 +4,9 @@ This package keeps code that another place also has. Each copy is listed here wi
 
 ## Found when copy-check began to read shipped code (2026-12-16)
 
-| Copy                          | Source                                       | What changed |
-| ----------------------------- | -------------------------------------------- | ------------ |
-| `isRecord` in `src/guards.ts` | The same in `packages/nx/src/e2e/upgrade.ts` | Nothing.     |
+| Copy                          | Source                                                   | What changed |
+| ----------------------------- | -------------------------------------------------------- | ------------ |
+| `isRecord` in `src/guards.ts` | The same in `packages/nx/src/e2e/generated-workspace.ts` | Nothing.     |
 
 ## The second-copy check of a test (#10165)
 

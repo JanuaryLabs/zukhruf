@@ -1,7 +1,8 @@
 // The nightly smoke test of @zukhruf/nx (packages/nx ADR 0020): a workspace
 // of the standard from a published version, committed through its hooks, then
 // checked as a fresh checkout in CI checks it. The `e2e:smoke` target runs it;
-// `--version <v>` checks another published version than `latest`.
+// `--version <v>` checks another published version than the newest release
+// that npm has whole.
 import { rm, rmdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { parseArgs } from 'node:util';

@@ -103,4 +103,4 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 
 ## The guard of an object
 
-`isRecord` in `src/through-cache.ts` is the same as in `packages/nx/src/e2e/upgrade.ts`, `packages/incremental/src/guards.ts` and `packages/docker/src/engine-answers.ts`. It stays a copy: one home would give this package a dependency that it does not have (root ADR 0001, rule 4).
+`isRecord` in `src/through-cache.ts` is the same as in `packages/nx/src/e2e/generated-workspace.ts`, `packages/incremental/src/guards.ts` and `packages/docker/src/engine-answers.ts`. It stays a copy: one home would give this package a dependency that it does not have (root ADR 0001, rule 4).

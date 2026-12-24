@@ -24,4 +24,4 @@ The `X-Registry-Auth` header is in two places of one package. This project count
 
 ## The guard of a JSON object
 
-`isRecord` in `src/engine-answers.ts` is the same as in `packages/nx/src/e2e/upgrade.ts`, `packages/incremental/src/guards.ts` and `packages/model-middleware/src/through-cache.ts`. It stays a copy: one home would give this package a dependency that it does not have (root ADR 0001, rule 4).
+`isRecord` in `src/engine-answers.ts` is the same as in `packages/nx/src/e2e/generated-workspace.ts`, `packages/incremental/src/guards.ts` and `packages/model-middleware/src/through-cache.ts`. It stays a copy: one home would give this package a dependency that it does not have (root ADR 0001, rule 4).
