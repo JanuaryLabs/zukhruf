@@ -277,7 +277,7 @@ export abstract class QuantileMethod {
     // (undocumented)
     of(sorted: readonly number[], q: number): number;
     // (undocumented)
-    protected static value(sorted: readonly number[], index: number): number;
+    protected value(sorted: readonly number[], index: number): number;
     // (undocumented)
     protected abstract valueAt(sorted: readonly number[], q: number): number;
 }

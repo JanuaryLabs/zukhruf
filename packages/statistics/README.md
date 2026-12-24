@@ -321,7 +321,7 @@ abstract class QuantileMethod {
   abstract readonly name: QuantileMethodName;
   of(sorted: readonly number[], q: number): number;
   protected abstract valueAt(sorted: readonly number[], q: number): number;
-  protected static value(sorted: readonly number[], index: number): number;
+  protected value(sorted: readonly number[], index: number): number;
 }
 class Lower extends QuantileMethod {}
 class Higher extends QuantileMethod {}
