@@ -2434,8 +2434,11 @@ export class RankedMatches implements Matches<Ranking> {
 // 'Success(rel=2)@5'. An option that it does not read does not compile, also
 // from a variable. MeasureName<Base, O, Reads> is that name type. To hold
 // measures of any options in a field or a list, annotate with Measure, not
-// with the bare class: the class's default O is its widest options (or {}
-// where every option is optional), so `ReciprocalRank` alone types only 'RR'.
+// with the bare class: the class's default O is its widest options (or
+// NoOptions where every option is optional), so `ReciprocalRank` alone types
+// only 'RR'.
+/** The options of a measure that is made with none: each option that it reads is left out, so its name has no part of it. */
+export type NoOptions<Allowed> = { readonly [Key in keyof Allowed]?: never };
 /** trec_eval's ndcg_cut_k. The gain is the grade, at every level. Named nDCG@k, nDCG(judged_only=True)@k. */
 export type NormalizedDcgOptions = { k: number; judgedOnly?: boolean };
 export class NormalizedDcg<
