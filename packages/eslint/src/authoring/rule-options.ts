@@ -9,20 +9,35 @@ function inheritsFrom<T extends object>(
 }
 
 /**
- * `context` with other options, for a rule that runs another rule. ESLint
+ * `context` with another `member`, for a rule that runs another rule. ESLint
  * freezes the context of a rule, and its members are on its prototypes, so the
  * new context inherits from it.
  */
-export function contextWithOptions(
+function contextWith<Member extends 'options' | 'report'>(
   context: Rule.RuleContext,
-  options: Rule.RuleContext['options'],
+  member: Member,
+  value: Rule.RuleContext[Member],
 ): Rule.RuleContext {
-  const derived: unknown = Object.create(context, {
-    options: { value: options },
-  });
+  const derived: unknown = Object.create(context, { [member]: { value } });
   // Always so: the check only tells the type to the compiler.
   if (!inheritsFrom(derived, context)) {
     throw new TypeError('The new rule context does not inherit from the old');
   }
   return derived;
+}
+
+/** `context` with other options. */
+export function contextWithOptions(
+  context: Rule.RuleContext,
+  options: Rule.RuleContext['options'],
+): Rule.RuleContext {
+  return contextWith(context, 'options', options);
+}
+
+/** `context` that gives each finding of the rule to `report`. */
+export function contextWithReport(
+  context: Rule.RuleContext,
+  report: Rule.RuleContext['report'],
+): Rule.RuleContext {
+  return contextWith(context, 'report', report);
 }

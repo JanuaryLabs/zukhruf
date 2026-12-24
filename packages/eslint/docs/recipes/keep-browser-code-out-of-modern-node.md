@@ -14,7 +14,7 @@
 
 ## The program
 
-The program makes a small workspace three times, one time for each approach. `packages/web` runs in a browser and has its own config, which spreads the root config. `packages/server` runs on Node. The two projects have the same code, which `unicorn/prefer-error-is-error` reports. The program lints the two files with ESLint and prints the findings.
+The program makes a small workspace three times, one time for each approach. `packages/web` runs in a browser and has its own config, which spreads the root config. `packages/server` runs on Node. The two projects have the same code, which `modern-node/prefer-error-is-error` reports. The program lints the two files with ESLint and prints the findings.
 
 ```ts title="browser-code-and-modern-node.ts"
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -23,7 +23,7 @@ import { dirname, join, relative } from 'node:path';
 import { ESLint } from 'eslint';
 
 // The same code in two projects: packages/web runs in a browser, and
-// packages/server runs on Node. unicorn/prefer-error-is-error reports it.
+// packages/server runs on Node. modern-node/prefer-error-is-error reports it.
 const code = 'export const isError = (value) => value instanceof Error;\n';
 
 // packages/web has its own eslint.config, which spreads the root config.
@@ -109,17 +109,17 @@ for (const [approach, files] of Object.entries(approaches)) {
 
 Run it from a folder that has the workspace's `node_modules`, as `node --conditions=@zukhruf/source browser-code-and-modern-node.ts`.
 
-Output with ESLint 10.12.0 on Node 26.13.0:
+Output with ESLint 10.16.0 on Node 26.15.0:
 
 ```
 ignores in the root config:
-  packages/server/src/main.js: unicorn/prefer-error-is-error
-  packages/web/src/app.js: unicorn/prefer-error-is-error
+  packages/server/src/main.js: modern-node/prefer-error-is-error
+  packages/web/src/app.js: modern-node/prefer-error-is-error
 ignores with basePath in the root config:
-  packages/server/src/main.js: unicorn/prefer-error-is-error
+  packages/server/src/main.js: modern-node/prefer-error-is-error
   packages/web/src/app.js: no finding
 the config in each Node project:
-  packages/server/src/main.js: unicorn/prefer-error-is-error
+  packages/server/src/main.js: modern-node/prefer-error-is-error
   packages/web/src/app.js: no finding
 ```
 

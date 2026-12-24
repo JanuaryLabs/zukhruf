@@ -8,12 +8,14 @@ import { SOURCE, TYPESCRIPT } from '../files.ts';
 import type { Namespace } from '../presets.ts';
 import cryptoHash from './crypto-hash.ts';
 import parseArgs from './parse-args.ts';
+import preferErrorIsError from './prefer-error-is-error.ts';
 import timersPromisesSetImmediate from './timers-promises-set-immediate.ts';
 import typeStripping from './type-stripping.ts';
 
 const rules = {
   'crypto-hash': cryptoHash,
   'parse-args': parseArgs,
+  'prefer-error-is-error': preferErrorIsError,
   'timers-promises-set-immediate': timersPromisesSetImmediate,
   'type-stripping': typeStripping,
 };
@@ -45,6 +47,7 @@ configs['recommended'] = defineConfig(
     rules: {
       'modern-node/crypto-hash': 'error',
       'modern-node/parse-args': 'error',
+      'modern-node/prefer-error-is-error': 'error',
       'modern-node/timers-promises-set-immediate': 'error',
       'modern-node/type-stripping': 'error',
       // The fixer changes a.concat(b) to [...a, b]. When b is an array, the
@@ -60,7 +63,6 @@ configs['recommended'] = defineConfig(
       'unicorn/no-new-buffer': 'error',
       'unicorn/prefer-abort-signal-any': 'error',
       'unicorn/prefer-array-from-async': 'error',
-      'unicorn/prefer-error-is-error': 'error',
       'unicorn/prefer-group-by': 'error',
       'unicorn/prefer-import-meta-properties': 'error',
       'unicorn/prefer-iterator-helpers': 'error',
