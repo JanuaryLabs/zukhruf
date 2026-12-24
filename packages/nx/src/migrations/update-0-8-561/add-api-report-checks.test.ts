@@ -162,6 +162,21 @@ test('nx.json gets the plugin right after @zukhruf/nx/test, before the plugins t
   assert.deepEqual(plugins(tree), plugins(fresh));
 });
 
+test('nx.json comes out as a fresh init writes it when the hooks have every step already', async () => {
+  const tree = await initializedTree();
+  const fresh = tree.read('nx.json', 'utf8');
+  updateJson<NxJsonConfiguration>(tree, 'nx.json', (nxJson) => ({
+    ...nxJson,
+    plugins: (nxJson.plugins ?? []).filter(
+      (entry) => entry !== '@zukhruf/nx/api-report',
+    ),
+  }));
+
+  await addApiReportChecks(tree);
+
+  assert.equal(tree.read('nx.json', 'utf8'), fresh);
+});
+
 test('a second run changes nothing and gives no next step', async () => {
   const tree = await olderTree();
   await addApiReportChecks(tree);
