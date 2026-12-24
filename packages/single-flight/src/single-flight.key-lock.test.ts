@@ -145,7 +145,9 @@ function idOfRun(requests: readonly string[], key: string) {
   const id = requests
     .map((line) => pattern.exec(line)?.[1])
     .find((match) => match !== undefined);
-  assert.ok(id, `No run of ${key} in ${JSON.stringify(requests)}`);
+  if (id === undefined) {
+    throw new Error(`No run of ${key} in ${JSON.stringify(requests)}`);
+  }
   return id;
 }
 

@@ -59,7 +59,9 @@ export async function welcome(socket: Socket): Promise<boolean> {
   // Destroyed once the answer is written: a paused socket would never see a silent process hang up.
   socket.end(
     jsonLine({ op: 'refused', protocol: PROTOCOL, version: PROTOCOL_VERSION }),
-    () => socket.destroy(),
+    () => {
+      socket.destroy();
+    },
   );
   return false;
 }

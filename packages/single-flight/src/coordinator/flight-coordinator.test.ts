@@ -26,7 +26,9 @@ describe('A run whose epoch has no tokens left', () => {
     const coordinator = new FlightCoordinator({
       tokens: exhausted,
       locks: new KeyLocks(directory.path, 10, clock),
-      onTokensExhausted: () => reports++,
+      onTokensExhausted: () => {
+        reports++;
+      },
     });
     const sent: FlightResponse[] = [];
     let closes = 0;
@@ -74,7 +76,9 @@ describe('A run whose token source fails for another reason', () => {
     const coordinator = new FlightCoordinator({
       tokens: failing,
       locks: new KeyLocks(directory.path, 10, clock),
-      onTokensExhausted: () => reports++,
+      onTokensExhausted: () => {
+        reports++;
+      },
     });
     const sent: FlightResponse[] = [];
     let closes = 0;

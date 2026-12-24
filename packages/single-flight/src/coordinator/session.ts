@@ -50,7 +50,8 @@ export class Session implements Inbox {
         const party = this.#open(request.id);
         if (!party) return;
         if (request.flight !== undefined) {
-          return this.#coordinator.rejoin(party, request.key, request.flight);
+          this.#coordinator.rejoin(party, request.key, request.flight);
+          return;
         }
         void this.#coordinator
           .run(party, request.key)
@@ -60,20 +61,25 @@ export class Session implements Inbox {
       case 'land': {
         const role = this.#parties.get(request.id)?.role;
         if (role?.kind !== 'leading') {
-          return this.reply({ op: 'rejected', id: request.id });
+          this.reply({ op: 'rejected', id: request.id });
+          return;
         }
-        return this.#coordinator.land(role.flight, request.outcome);
+        this.#coordinator.land(role.flight, request.outcome);
+        return;
       }
       case 'cancel':
-        return this.#withdraw(request.id);
+        this.#withdraw(request.id);
+        return;
       case 'reassert': {
         const party = this.#open(request.id);
         if (!party) return;
-        return this.#coordinator.reassert(
+        this.#coordinator.reassert(
           party,
           request.key,
-          FencingToken.parse(request.token)!,
+          // isFlightRequest admits only a token of decimal digits.
+          new FencingToken(BigInt(request.token)),
         );
+        return;
       }
     }
   }
@@ -86,7 +92,8 @@ export class Session implements Inbox {
    */
   #fail(error: unknown) {
     if (error instanceof EpochExhaustedError && this.#onTokensExhausted) {
-      return this.#onTokensExhausted();
+      this.#onTokensExhausted();
+      return;
     }
     this.#phase.close();
   }

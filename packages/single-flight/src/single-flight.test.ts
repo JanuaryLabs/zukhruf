@@ -65,11 +65,11 @@ const settle = <T>(running: Promise<T>) =>
 
 /** Work that reports when it starts, and ends when the test says so. */
 function controlledWork<T>() {
-  const started = Promise.withResolvers<void>();
+  const started = new Latch();
   const ending = Promise.withResolvers<T>();
   let runs = 0;
   return {
-    started: started.promise,
+    started: started.wait(),
     get runs() {
       return runs;
     },
@@ -77,7 +77,7 @@ function controlledWork<T>() {
     fail: ending.reject,
     work: async () => {
       runs++;
-      started.resolve();
+      started.open();
       return ending.promise;
     },
   };
@@ -105,16 +105,16 @@ describe('A single flight when the work fails', () => {
     const flight = controlledWork<string>();
     const leader = settle(leading.run('sync', flight.work));
     await flight.started;
-    const sameJoined = Promise.withResolvers<void>();
-    const otherJoined = Promise.withResolvers<void>();
+    const sameJoined = new Latch();
+    const otherJoined = new Latch();
     const same = settle(
-      leading.run('sync', neverRuns, { onJoin: sameJoined.resolve }),
+      leading.run('sync', neverRuns, { onJoin: () => sameJoined.open() }),
     );
     const elsewhere = settle(
-      other.run('sync', neverRuns, { onJoin: otherJoined.resolve }),
+      other.run('sync', neverRuns, { onJoin: () => otherJoined.open() }),
     );
-    await sameJoined.promise;
-    await otherJoined.promise;
+    await sameJoined.wait();
+    await otherJoined.wait();
     const failure = Object.assign(new Error('The disk is full'), {
       code: 'ENOSPC',
     });
@@ -127,19 +127,22 @@ describe('A single flight when the work fails', () => {
     const [led, ...joined] = results;
     assert.ok('error' in led);
     assert.equal(led.error, failure);
-    for (const result of joined) {
-      assert.ok('error' in result);
-      assert.ok(
-        result.error instanceof FlightFailedError,
-        String(result.error),
-      );
-      assert.equal(result.error.key, 'sync');
-      assert.deepEqual(result.error.failure, {
+    const described = {
+      key: 'sync',
+      failure: {
         name: 'Error',
         message: 'The disk is full',
         code: 'ENOSPC',
-      });
-    }
+      },
+    };
+    assert.deepEqual(
+      joined.map((result) =>
+        'error' in result && result.error instanceof FlightFailedError
+          ? { key: result.error.key, failure: result.error.failure }
+          : result,
+      ),
+      [described, described],
+    );
   });
 
   test('a thrown value that is not an error reaches a joiner as its text', async () => {
@@ -158,11 +161,11 @@ describe('A single flight when the work fails', () => {
     const flight = controlledWork<string>();
     const leader = settle(leading.run('sync', flight.work));
     await flight.started;
-    const joined = Promise.withResolvers<void>();
+    const joined = new Latch();
     const joiner = settle(
-      other.run('sync', neverRuns, { onJoin: joined.resolve }),
+      other.run('sync', neverRuns, { onJoin: () => joined.open() }),
     );
-    await joined.promise;
+    await joined.wait();
 
     // Act
     flight.fail('a plain text');
@@ -170,7 +173,8 @@ describe('A single flight when the work fails', () => {
 
     // Assert
     assert.deepEqual(led, { error: 'a plain text' });
-    assert.ok('error' in join && join.error instanceof FlightFailedError);
+    assert.ok('error' in join);
+    assert.ok(join.error instanceof FlightFailedError);
     assert.deepEqual(join.error.failure, {
       name: 'Error',
       message: 'a plain text',
@@ -199,19 +203,21 @@ describe('A single flight when the work fails', () => {
     const flight = controlledWork<string>();
     const leader = settle(leading.run('sync', flight.work));
     await flight.started;
-    const joined = Promise.withResolvers<void>();
+    const joined = new Latch();
     const joiner = settle(
-      other.run('sync', neverRuns, { onJoin: joined.resolve }),
+      other.run('sync', neverRuns, { onJoin: () => joined.open() }),
     );
-    await joined.promise;
+    await joined.wait();
 
     // Act
     flight.finish('value');
     const [led, join] = await Promise.all([leader, joiner]);
 
     // Assert
-    assert.ok('error' in led && led.error instanceof TypeError);
-    assert.ok('error' in join && join.error instanceof FlightFailedError);
+    assert.ok('error' in led);
+    assert.ok(led.error instanceof TypeError);
+    assert.ok('error' in join);
+    assert.ok(join.error instanceof FlightFailedError);
     assert.equal(join.error.failure.name, 'TypeError');
   });
 
@@ -242,16 +248,16 @@ describe('A single flight when the work fails', () => {
     const flight = controlledWork<string>();
     const leader = settle(leading.run('sync', flight.work));
     await flight.started;
-    const firstJoined = Promise.withResolvers<void>();
-    const secondJoined = Promise.withResolvers<void>();
+    const firstJoined = new Latch();
+    const secondJoined = new Latch();
     const decoded = settle(
-      decoding.run('sync', neverRuns, { onJoin: firstJoined.resolve }),
+      decoding.run('sync', neverRuns, { onJoin: () => firstJoined.open() }),
     );
     const refused = settle(
-      refusing.run('sync', neverRuns, { onJoin: secondJoined.resolve }),
+      refusing.run('sync', neverRuns, { onJoin: () => secondJoined.open() }),
     );
-    await firstJoined.promise;
-    await secondJoined.promise;
+    await firstJoined.wait();
+    await secondJoined.wait();
 
     // Act
     flight.finish('report');
@@ -264,7 +270,8 @@ describe('A single flight when the work fails', () => {
     assert.deepEqual(results[1], {
       value: { value: 'report', joined: true },
     });
-    assert.ok('error' in results[2] && results[2].error instanceof SyntaxError);
+    assert.ok('error' in results[2]);
+    assert.ok(results[2].error instanceof SyntaxError);
   });
 });
 
@@ -291,18 +298,19 @@ describe('A single flight when the leader cannot decode', () => {
     const flight = controlledWork<string>();
     const leader = settle(leading.run('sync', flight.work));
     await flight.started;
-    const joined = Promise.withResolvers<void>();
+    const joined = new Latch();
     const joiner = settle(
-      other.run('sync', neverRuns, { onJoin: joined.resolve }),
+      other.run('sync', neverRuns, { onJoin: () => joined.open() }),
     );
-    await joined.promise;
+    await joined.wait();
 
     // Act
     flight.finish('report');
     const [led, join] = await Promise.all([leader, joiner]);
 
     // Assert
-    assert.ok('error' in led && led.error instanceof SyntaxError);
+    assert.ok('error' in led);
+    assert.ok(led.error instanceof SyntaxError);
     assert.deepEqual(join, { value: { value: 'report', joined: true } });
   });
 });
@@ -325,19 +333,19 @@ describe('A single flight when a caller cancels', () => {
     const leader = settle(leading.run('sync', flight.work));
     await flight.started;
     const cancel = new AbortController();
-    const firstJoined = Promise.withResolvers<void>();
-    const secondJoined = Promise.withResolvers<void>();
+    const firstJoined = new Latch();
+    const secondJoined = new Latch();
     const cancelling = settle(
       other.run('sync', neverRuns, {
         signal: cancel.signal,
-        onJoin: firstJoined.resolve,
+        onJoin: () => firstJoined.open(),
       }),
     );
     const staying = settle(
-      other.run('sync', neverRuns, { onJoin: secondJoined.resolve }),
+      other.run('sync', neverRuns, { onJoin: () => secondJoined.open() }),
     );
-    await firstJoined.promise;
-    await secondJoined.promise;
+    await firstJoined.wait();
+    await secondJoined.wait();
     const reason = new Error('The caller left');
 
     // Act
@@ -374,11 +382,11 @@ describe('A single flight when a caller cancels', () => {
       leading.run('sync', flight.work, { signal: cancel.signal }),
     );
     await flight.started;
-    const joined = Promise.withResolvers<void>();
+    const joined = new Latch();
     const joiner = settle(
-      other.run('sync', neverRuns, { onJoin: joined.resolve }),
+      other.run('sync', neverRuns, { onJoin: () => joined.open() }),
     );
-    await joined.promise;
+    await joined.wait();
     const reason = new Error('The leader left');
 
     // Act
@@ -412,7 +420,9 @@ describe('A single flight when a caller cancels', () => {
     const busy = await settle(
       flights.run('sync', neverRuns, {
         signal: AbortSignal.abort(reason),
-        onJoin: () => joins++,
+        onJoin: () => {
+          joins++;
+        },
       }),
     );
     const idle = await settle(
@@ -477,7 +487,9 @@ describe('A single flight shares the run in progress', () => {
       ['report', 'report', 'report'],
     );
     assert.deepEqual(
-      results.map((result) => 'value' in result && result.value.joined).sort(),
+      results
+        .map((result) => 'value' in result && result.value.joined)
+        .toSorted((one, other) => Number(one) - Number(other)),
       [false, true, true],
     );
   });
@@ -617,9 +629,9 @@ describe('A single flight shares the run in progress', () => {
     );
     try {
       // Act
-      const [joined] = await once(worker, 'message');
+      const joined: unknown = (await once(worker, 'message'))[0];
       flight.finish('the main thread ran the work');
-      const [value] = await once(worker, 'message');
+      const value: unknown = (await once(worker, 'message'))[0];
 
       // Assert
       assert.deepEqual(joined, { type: 'joined' });
@@ -649,12 +661,14 @@ describe('A single flight gives the leader what the joiners get', () => {
       encode: (value) => JSON.stringify(value),
       decode: (text) => {
         const parsed: unknown = JSON.parse(text);
-        assert.ok(
-          typeof parsed === 'object' &&
-            parsed !== null &&
-            'at' in parsed &&
-            typeof parsed.at === 'string',
-        );
+        if (
+          typeof parsed !== 'object' ||
+          parsed === null ||
+          !('at' in parsed) ||
+          typeof parsed.at !== 'string'
+        ) {
+          throw new TypeError(`Not a report: ${text}`);
+        }
         return { at: new Date(parsed.at) };
       },
     };
@@ -673,23 +687,33 @@ describe('A single flight gives the leader what the joiners get', () => {
     const original: Report = { at, draft: undefined };
     const leader = settle(leading.run('report', flight.work));
     await flight.started;
-    const joined = Promise.withResolvers<void>();
+    const joined = new Latch();
     const joiner = settle(
-      other.run('report', async () => original, { onJoin: joined.resolve }),
+      other.run('report', async () => original, {
+        onJoin: () => joined.open(),
+      }),
     );
-    await joined.promise;
+    await joined.wait();
 
     // Act
     flight.finish(original);
     const results = await Promise.all([leader, joiner]);
 
     // Assert
-    for (const result of results) {
-      assert.ok('value' in result);
-      assert.ok(result.value.value.at instanceof Date);
-      assert.equal(result.value.value.at.toISOString(), at.toISOString());
-      assert.deepEqual(Object.keys(result.value.value), ['at']);
-    }
+    assert.deepEqual(
+      results.map((result) =>
+        'value' in result
+          ? {
+              at: result.value.value.at,
+              keys: Object.keys(result.value.value),
+            }
+          : result,
+      ),
+      [
+        { at, keys: ['at'] },
+        { at, keys: ['at'] },
+      ],
+    );
     assert.ok('value' in results[0]);
     assert.notEqual(results[0].value.value, original);
   });
@@ -713,11 +737,12 @@ describe('A single flight gives the leader what the joiners get', () => {
     }
 
     // Assert
-    const [first, second] = tokens;
-    assert.ok(first !== undefined && second !== undefined);
-    assert.equal(first >> 32n, 1n);
-    assert.equal(second >> 32n, 1n);
-    assert.ok(second > first);
+    assert.deepEqual(
+      tokens.map((token) => token >> 32n),
+      [1n, 1n],
+    );
+    const [first = 0n, second = 0n] = tokens;
+    assert.ok(second > first, `${second} is not newer than ${first}`);
   });
 });
 
@@ -809,12 +834,12 @@ describe('A single flight in its directory', () => {
     // Act
     const led = settle(leader.run('sync', sync.work));
     await sync.started;
-    const joining = Promise.withResolvers<void>();
+    const joining = new Latch();
     const joined = settle(
-      joiner.run('sync', neverRuns, { onJoin: joining.resolve }),
+      joiner.run('sync', neverRuns, { onJoin: () => joining.open() }),
     );
     // A joiner that led instead settles at once, with the error of neverRuns.
-    await untilAborted(Promise.race([joining.promise, joined]), t.signal);
+    await untilAborted(Promise.race([joining.wait(), joined]), t.signal);
     sync.finish('done');
 
     // Assert
@@ -855,12 +880,12 @@ describe('A single flight in its directory', () => {
       // Act
       const led = settle(leader.run('sync', sync.work));
       await sync.started;
-      const joining = Promise.withResolvers<void>();
+      const joining = new Latch();
       const joined = settle(
-        viaLink.run('sync', neverRuns, { onJoin: joining.resolve }),
+        viaLink.run('sync', neverRuns, { onJoin: () => joining.open() }),
       );
       // A caller that led instead settles at once, with the error of neverRuns.
-      await untilAborted(Promise.race([joining.promise, joined]), t.signal);
+      await untilAborted(Promise.race([joining.wait(), joined]), t.signal);
       sync.finish('done');
 
       // Assert
@@ -930,9 +955,10 @@ describe('A single flight in its directory', () => {
       );
 
       // Assert
+      assert.ok('error' in result, 'The run did not fail');
       assert.ok(
-        'error' in result && result.error instanceof NetworkDirectoryError,
-        String(result),
+        result.error instanceof NetworkDirectoryError,
+        String(result.error),
       );
       assert.equal(result.error.fileSystem, 'NFS');
     },
@@ -959,11 +985,11 @@ describe('A single flight when it is disposed', () => {
       return result;
     });
     await flight.started;
-    const joined = Promise.withResolvers<void>();
+    const joined = new Latch();
     const joiner = settle(
-      other.run('sync', neverRuns, { onJoin: joined.resolve }),
+      other.run('sync', neverRuns, { onJoin: () => joined.open() }),
     );
-    await joined.promise;
+    await joined.wait();
 
     // Act
     flight.finish('report');
@@ -997,7 +1023,8 @@ describe('A single flight when it is disposed', () => {
     const carriedOn = await settle(other.run('sync', async () => 'carried on'));
 
     // Assert
-    assert.ok('error' in refused && Error.isError(refused.error));
+    assert.ok('error' in refused);
+    assert.ok(Error.isError(refused.error));
     assert.equal(refused.error.message, 'This single flight is closed.');
     assert.deepEqual(carriedOn, {
       value: { value: 'carried on', joined: false },

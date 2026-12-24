@@ -39,7 +39,9 @@ describe('Electing connector', () => {
     const onSocket = (message: unknown) => {
       if (getTestContext() !== t) return;
       if (!isRecord(message) || !(message.socket instanceof Socket)) return;
-      message.socket.once('connect', () => connects++);
+      message.socket.once('connect', () => {
+        connects++;
+      });
     };
     subscribe('net.client.socket', onSocket);
     const connector = new ElectingConnector({
@@ -104,7 +106,9 @@ describe('Electing connector', () => {
     await using welcoming = await new Server((peer) => {
       createInterface({ input: peer })
         .on('error', () => {})
-        .once('line', () => peer.write('{"op":"welcome"}\n'));
+        .once('line', () => {
+          peer.write('{"op":"welcome"}\n');
+        });
     }).serve(
       new PipeEndpoint(join(directory.path, 'flight.sock'), {
         prefix: 'zukhruf-single-flight',
@@ -138,7 +142,8 @@ describe('Electing connector', () => {
           { signal: t.signal },
         );
         const [toServer, toCoordinator] = sockets;
-        assert.ok(toServer && toCoordinator);
+        assert.ok(toServer);
+        assert.ok(toCoordinator);
         const observerClosed = once(toCoordinator, 'close');
 
         // Act: the coordinator leaves, and its server keeps the connection open.
@@ -169,7 +174,9 @@ describe('Electing connector', () => {
     const election = flightElection(directory.path, globalThis);
     const held = await election.campaign();
     assert.ok(held, 'The test must hold the term');
-    await using silent = await new Server((peer) => peer.resume()).serve(
+    await using silent = await new Server((peer) => {
+      peer.resume();
+    }).serve(
       new PipeEndpoint(join(directory.path, 'flight.sock'), {
         prefix: 'zukhruf-single-flight',
       }),
@@ -180,7 +187,9 @@ describe('Electing connector', () => {
     const onSocket = (message: unknown) => {
       if (getTestContext() !== t) return;
       if (!isRecord(message) || !(message.socket instanceof Socket)) return;
-      message.socket.once('connect', () => connects++);
+      message.socket.once('connect', () => {
+        connects++;
+      });
     };
     subscribe('net.client.socket', onSocket);
     const connector = new ElectingConnector({
@@ -288,11 +297,8 @@ describe('Electing connector', () => {
         { signal: t.signal },
       );
       await assert.rejects(connecting, { name: 'AbortError' });
-      const [first, second, ...more] = triedAt;
-      assert.ok(
-        first !== undefined && second !== undefined && more.length === 0,
-        `The process must try two times, not ${triedAt.length}`,
-      );
+      assert.equal(triedAt.length, 2, 'The process must try two times');
+      const [first = NaN, second = NaN] = triedAt;
       assert.ok(
         second - first >= 20,
         `The next try must wait the first step, 25 ms less 20 % at the least, not ${second - first} ms`,
@@ -410,7 +416,9 @@ describe('Electing connector', () => {
       // readline emits the socket's errors again, e.g. a reset on Linux when the client closes with unread data.
       createInterface({ input: peer })
         .on('error', () => {})
-        .once('line', () => peer.destroy());
+        .once('line', () => {
+          peer.destroy();
+        });
     });
     coordinator.listen(socketPath);
     await once(coordinator, 'listening');
@@ -424,9 +432,9 @@ describe('Electing connector', () => {
       if (getTestContext() !== t) return;
       if (!isRecord(message) || !(message.socket instanceof Socket)) return;
       if (++reached !== 2) return;
-      message.socket.once('close', () =>
-        setImmediate(() => abort.abort(reason)),
-      );
+      message.socket.once('close', () => {
+        setImmediate(() => abort.abort(reason));
+      });
     };
     subscribe('net.client.socket', onSocket);
     const election = flightElection(directory.path, globalThis);
@@ -457,7 +465,9 @@ describe('Electing connector', () => {
     } finally {
       unsubscribe('net.client.socket', onSocket);
       for (const peer of peers) peer.destroy();
-      await new Promise<void>((resolve) => coordinator.close(() => resolve()));
+      await new Promise<void>((resolve) => {
+        coordinator.close(() => resolve());
+      });
     }
   });
 
@@ -478,7 +488,10 @@ describe('Electing connector', () => {
       createInterface({ input: peer })
         .on('error', () => {})
         .once('line', () => {
-          if (clock.now >= 5000) return peer.write('{"op":"welcome"}\n');
+          if (clock.now >= 5000) {
+            peer.write('{"op":"welcome"}\n');
+            return;
+          }
           hangUps++;
           peer.destroy();
         });
@@ -495,7 +508,9 @@ describe('Electing connector', () => {
       },
       serve: async () => {},
     });
-    const ticking = setInterval(() => clock.tick(10), 1);
+    const ticking = setInterval(() => {
+      clock.tick(10);
+    }, 1);
 
     try {
       // Act
@@ -507,7 +522,9 @@ describe('Electing connector', () => {
     } finally {
       clearInterval(ticking);
       for (const peer of peers) peer.destroy();
-      await new Promise<void>((resolve) => coordinator.close(() => resolve()));
+      await new Promise<void>((resolve) => {
+        coordinator.close(() => resolve());
+      });
     }
   });
 });
