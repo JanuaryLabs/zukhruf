@@ -37,6 +37,7 @@
       }
     },
     "lint": {
+      "dependsOn": ["...", "build"],
       "options": {
         "max-warnings": -1
       }
