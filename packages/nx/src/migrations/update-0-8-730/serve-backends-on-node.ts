@@ -2,6 +2,7 @@ import { basename } from 'node:path';
 
 import {
   type NxJsonConfiguration,
+  type PluginConfiguration,
   type Tree,
   formatFiles,
   joinPathFragments,
@@ -71,7 +72,9 @@ function tsxShebangArguments(content: string): string[] | undefined {
  * wrote (a project with sdk-it.config.ts), a src/server.ts whose first line is
  * a tsx shebang with no arguments gets the node one, and `-S node --import
  * ./src/instrumentation.ts` when the project has that module, so it loads
- * before the server as in the image. nx.json registers @nx/js/node. Once no
+ * before the server as in the image. nx.json registers @nx/js/node right after
+ * @nx/js/tsx, so before the plugins of the generators that ran after node-app,
+ * as in a fresh workspace (#10170). Once no
  * file runs tsx (a tsx shebang, an import of tsx in source, a `tsx` command in
  * a package.json, project.json or nx.json), @nx/js/tsx leaves nx.json and tsx
  * the root package.json; otherwise both stay, and each use is logged. A tsx
@@ -111,7 +114,7 @@ export default async function serveBackendsOnNode(
     'nx.json',
     readJson<NxJsonConfiguration>(tree, 'nx.json'),
     (nxJson) => {
-      const plugins = registerNodeScripts(nxJson.plugins ?? []);
+      const plugins = withNodeScripts(nxJson.plugins ?? []);
       nxJson.plugins =
         uses.length === 0
           ? plugins.filter((entry) => pluginName(entry) !== tsxPlugin)
@@ -143,6 +146,24 @@ export default async function serveBackendsOnNode(
   }
   await formatFiles(tree);
   return { nextSteps };
+}
+
+/**
+ * The plugin entries with @nx/js/node where node-app registers it: after the
+ * entries that were there when it ran, which end at the @nx/js/tsx that @nx/node
+ * added in that run. Of two plugins that infer one target, Nx takes the later one.
+ */
+function withNodeScripts(
+  entries: PluginConfiguration[],
+): PluginConfiguration[] {
+  const names = entries.map(pluginName);
+  const tsx = names.indexOf(tsxPlugin);
+  if (tsx === -1 || names.includes('@nx/js/node'))
+    return registerNodeScripts(entries);
+  return [
+    ...registerNodeScripts(entries.slice(0, tsx + 1)),
+    ...entries.slice(tsx + 1),
+  ];
 }
 
 /** Each place of the workspace that runs tsx, as `path` or `path:line`. */
