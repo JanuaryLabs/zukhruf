@@ -2237,27 +2237,22 @@ export interface ComparisonDesign<System, Measure extends string, Verdicts> {
     experiments: Experiments<System, Measure>,
   ): Verdicts;
 }
+/** The part of a result that a design gives: the declared design and its verdicts. compareRuns adds the declaration and the coverage. */
+export type ManyToOneResultPart<System, Measure extends string> = {
+  readonly design: ManyToOneDesign<System, Measure>;
+  readonly verdicts: ManyToOneResult['verdicts'];
+};
+export type AllPairsResultPart<System, Measure extends string> = {
+  readonly design: AllPairsDesign<System, Measure>;
+  readonly families: AllPairsResult['families'];
+};
 /** The strategy of a declared design: the one place where a kind maps to its strategy. */
 export const ComparisonDesign: {
   from<System, Measure extends string>(
     design: ManyToOneDesign<System, Measure> | AllPairsDesign<System, Measure>,
   ):
-    | ComparisonDesign<
-        System,
-        Measure,
-        {
-          readonly design: ManyToOneDesign<System, Measure>;
-          readonly verdicts: ManyToOneResult['verdicts'];
-        }
-      >
-    | ComparisonDesign<
-        System,
-        Measure,
-        {
-          readonly design: AllPairsDesign<System, Measure>;
-          readonly families: AllPairsResult['families'];
-        }
-      >;
+    | ComparisonDesign<System, Measure, ManyToOneResultPart<System, Measure>>
+    | ComparisonDesign<System, Measure, AllPairsResultPart<System, Measure>>;
 };
 /** Each run of a design as an experiment and each measure in its direction, by the design's names. */
 export type Experiments<System, Measure extends string> = {
