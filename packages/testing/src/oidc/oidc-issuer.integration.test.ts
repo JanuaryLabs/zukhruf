@@ -153,10 +153,10 @@ test('an authorization request with no login_hint gets a sign-in page whose POST
     });
   const location = (response: Response, from: URL) => {
     const target = response.headers.get('location');
-    assert.ok(
-      target,
-      `${from.href} answered ${response.status} with no redirect`,
-    );
+    if (target === null || target === '')
+      throw new Error(
+        `${from.href} answered ${response.status} with no redirect`,
+      );
     return new URL(target, from);
   };
   const post = (url: URL, email: string) =>
@@ -407,7 +407,7 @@ test('the service of the settings, run as a compose file runs it, is an issuer t
   assert.equal(callback.pathname, '/callback');
   assert.equal(callback.searchParams.get('state'), state);
   assert.equal(callback.searchParams.get('iss'), `${origin}/`);
-  assert.ok(callback.searchParams.get('code'));
+  assert.notEqual(callback.searchParams.get('code') ?? '', '');
 });
 
 test('the image, run with settings that hold only resources, serves discovery and signs an email in through its default client document, for an access token of 3600 seconds with no identity claims', async (t) => {

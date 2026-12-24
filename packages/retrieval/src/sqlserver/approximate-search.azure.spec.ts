@@ -134,15 +134,18 @@ async function storedVector(
     `SELECT CAST(vector AS NVARCHAR(MAX)) AS vector FROM [${schema}].docs_passage_vectors WHERE id = @id`,
     { id },
   );
-  return JSON.parse(String(row?.['vector']));
+  const vector: unknown = JSON.parse(String(row?.['vector']));
+  assert.ok(Array.isArray(vector));
+  const elements: readonly unknown[] = vector;
+  return elements.map(Number);
 }
 
 function searches(
   source: MssqlDataSource,
   schema: string,
 ): {
-  readonly approximate: ApproximateSearch<Metadata>;
-  readonly exact: ExactSearch<Metadata>;
+  readonly approximate: ApproximateSearch;
+  readonly exact: ExactSearch;
 } {
   const vectors = new SqlServerPassageVectors({
     store: new SqlServerPassageStore({
@@ -190,7 +193,7 @@ test('the passages come best first, each scored 1 - distance, and are the passag
 
   // Assert
   assert.equal(found[0]?.passages[0]?.passage.id, 'p7');
-  assert.ok(Math.abs((found[0]?.passages[0]?.score ?? 0) - 1) < 1e-6);
+  assert.ok(Math.abs(found[0].passages[0].score - 1) < 1e-6);
   for (const [i, list] of found.entries()) {
     const exactList = expected[i]?.passages ?? [];
     assert.deepEqual(
@@ -198,7 +201,7 @@ test('the passages come best first, each scored 1 - distance, and are the passag
       exactList.map(({ passage }) => passage.id),
     );
     for (const [j, { score }] of list.passages.entries())
-      assert.ok(Math.abs((score ?? NaN) - (exactList[j]?.score ?? NaN)) < 1e-6);
+      assert.ok(Math.abs(score - (exactList[j]?.score ?? NaN)) < 1e-6);
   }
 });
 
@@ -270,7 +273,7 @@ test('a passage inserted after the index exists is found', async () => {
 
   // Assert
   assert.equal(found.passages[0]?.passage.id, 'late');
-  assert.ok(Math.abs((found.passages[0]?.score ?? 0) - 1) < 1e-6);
+  assert.ok(Math.abs(found.passages[0].score - 1) < 1e-6);
 });
 
 test('passages at an equal distance come in the binary order of their ids', async () => {
@@ -347,7 +350,8 @@ test('an error of the engine other than the missing approximate search reaches t
   // Assert
   await assert.rejects(search, (error: unknown) => {
     assert.ok(!(error instanceof ApproximateSearchUnavailableError));
-    assert.ok(Error.isError(error) && 'number' in error);
+    assert.ok(Error.isError(error));
+    assert.ok('number' in error);
     assert.equal(error.number, 208);
     return true;
   });

@@ -29,7 +29,7 @@ async function which(command: string): Promise<string> {
 const noSshd = process.platform === 'win32' ? 'Windows has no sshd' : false;
 
 /** The real ssh of this machine, which `ssh -G` runs. */
-const realSsh = noSshd ? '' : await which('ssh');
+const realSsh = noSshd === false ? await which('ssh') : '';
 
 /** The engine host of the tests: the `Host` of the ssh_config that `reaching` writes. */
 const ENGINE_HOST = 'ssh://engine';
@@ -81,7 +81,8 @@ async function closedPort(): Promise<number> {
   const server = createServer().listen(0, '127.0.0.1');
   await once(server, 'listening');
   const address = server.address();
-  assert.ok(address !== null && typeof address !== 'string');
+  if (address === null || typeof address === 'string')
+    throw new Error('the server has no port');
   server.close();
   await once(server, 'close');
   return address.port;

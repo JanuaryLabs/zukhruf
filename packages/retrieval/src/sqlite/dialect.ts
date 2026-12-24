@@ -26,7 +26,11 @@ function value(value: unknown): SQLInputValue {
   ) {
     return value;
   }
-  throw new TypeError(
+  throw notInputValue(value);
+}
+
+function notInputValue(value: unknown): TypeError {
+  return new TypeError(
     `A filter value is a string, a number, a bigint, a boolean, null or a Uint8Array, not ${String(value)}`,
   );
 }

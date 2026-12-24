@@ -3,6 +3,7 @@ import { setImmediate as nextTurn } from 'node:timers/promises';
 
 import type { RerankingModel } from 'ai';
 
+import { Latch } from '@zukhruf/async';
 import { test } from '@zukhruf/parameterized-test';
 
 import {
@@ -49,7 +50,9 @@ const reranker = (
           const relevanceScore =
             typeof text === 'string' ? relevance[text] : undefined;
           if (relevanceScore === undefined) {
-            throw new Error(`The test names no relevance for ${String(text)}`);
+            throw new Error(
+              `The test names no relevance for ${JSON.stringify(text)}`,
+            );
           }
           return { index, relevanceScore };
         })
@@ -111,9 +114,9 @@ test('an aborted signal rejects with its reason, and starts no search and no cal
 test("the caller's abort while its retriever searches aborts the retriever's signal with the reason, and the call waits until it has stopped, then rejects with the reason (#6968)", async () => {
   // Arrange: the retriever honours its signal, but stops only when released.
   const events: string[] = [];
-  const release = Promise.withResolvers<void>();
+  const release = new Latch();
   const signals: (AbortSignal | undefined)[] = [];
-  const started = Promise.withResolvers<void>();
+  const started = new Latch();
   const rerank = new RerankRetriever({
     retriever: {
       retrieve: async (
@@ -121,10 +124,10 @@ test("the caller's abort while its retriever searches aborts the retriever's sig
         options: RetrieveOptions<StoredPassage> = {},
       ): Promise<never> => {
         signals.push(options.signal);
-        started.resolve();
-        return await stopsWhenReleased(options.signal, release.promise, () =>
-          events.push('retriever stopped'),
-        );
+        started.open();
+        return await stopsWhenReleased(options.signal, release.wait(), () => {
+          events.push('retriever stopped');
+        });
       },
     },
     model: reranker(relevance),
@@ -142,11 +145,11 @@ test("the caller's abort while its retriever searches aborts the retriever's sig
         return error;
       },
     );
-  await started.promise;
+  await started.wait();
   controller.abort(reason);
   await nextTurn();
   events.push('released');
-  release.resolve();
+  release.open();
   const outcome = await call;
 
   // Assert
@@ -486,7 +489,7 @@ void test.each(
     ],
   ] as const,
   ([topN, scoreThreshold, given, kept]) =>
-    test(`with topN ${topN} and a scoreThreshold of ${scoreThreshold}, a RerankRetriever keeps the passages whose score from the reranking model is at least the threshold, best first, whatever score they had before (#5734)`, async () => {
+    test(`with topN ${String(topN)} and a scoreThreshold of ${String(scoreThreshold)}, a RerankRetriever keeps the passages whose score from the reranking model is at least the threshold, best first, whatever score they had before (#5734)`, async () => {
       // Arrange: before the rerank, alpha has 0.9 and gamma 0.1; the model
       // gives the relevance of the case.
       const rerank = new RerankRetriever({

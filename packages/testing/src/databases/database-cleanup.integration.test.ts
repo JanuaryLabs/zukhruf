@@ -16,6 +16,7 @@ import { childEnvironment } from '../testing/child-process.ts';
 import { engine, proxyless } from '../testing/current-engine.ts';
 import { docker } from '../testing/engine-client.ts';
 import { EngineProxy } from '../testing/engine-proxy.ts';
+import { JsonObject } from '../testing/json-object.ts';
 import { VERIFICATION, removeScope } from '../testing/verification-scope.ts';
 import type { Database } from './database.ts';
 import { Mariadb } from './mariadb.ts';
@@ -80,24 +81,47 @@ const mysqlFamilyExists =
       `SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = '${name}'`,
     ])) === '1';
 
-const kinds: Kind[] = [
-  {
-    name: 'postgres',
-    fixture: 'Postgres',
-    module: '../databases/postgres.ts',
-    create: (environment, scope) =>
-      new Postgres({ environment, labels: labels(scope) }).database(),
-    exists: async (handle, name) =>
-      (await execIn(handle, [
-        'psql',
-        '-U',
-        handle.user,
-        '-d',
-        'postgres',
-        '-Atc',
-        `SELECT COUNT(*) FROM pg_database WHERE datname = '${name}'`,
-      ])) === '1',
+const postgres: Kind = {
+  name: 'postgres',
+  fixture: 'Postgres',
+  module: '../databases/postgres.ts',
+  create: (environment, scope) =>
+    new Postgres({ environment, labels: labels(scope) }).database(),
+  exists: async (handle, name) =>
+    (await execIn(handle, [
+      'psql',
+      '-U',
+      handle.user,
+      '-d',
+      'postgres',
+      '-Atc',
+      `SELECT COUNT(*) FROM pg_database WHERE datname = '${name}'`,
+    ])) === '1',
+};
+
+const sqlserver: Kind = {
+  name: 'sqlserver',
+  fixture: 'SqlServer',
+  module: '../databases/sqlserver.ts',
+  create: (environment, scope) =>
+    new SqlServer({ environment, labels: labels(scope) }).database(),
+  exists: async (handle, name) => {
+    const { default: sql } = await import('mssql');
+    const pool = new sql.ConnectionPool(handle.connectionString);
+    try {
+      await pool.connect();
+      const { recordset } = await pool.request().input('name', name).query<{
+        n: number;
+      }>('SELECT COUNT(*) AS n FROM sys.databases WHERE name = @name');
+      return recordset[0]?.n === 1;
+    } finally {
+      await pool.close();
+    }
   },
+};
+
+const kinds: Kind[] = [
+  postgres,
   {
     name: 'mysql',
     fixture: 'Mysql',
@@ -114,31 +138,8 @@ const kinds: Kind[] = [
       new Mariadb({ environment, labels: labels(scope) }).database(),
     exists: mysqlFamilyExists('mariadb'),
   },
-  {
-    name: 'sqlserver',
-    fixture: 'SqlServer',
-    module: '../databases/sqlserver.ts',
-    create: (environment, scope) =>
-      new SqlServer({ environment, labels: labels(scope) }).database(),
-    exists: async (handle, name) => {
-      const { default: sql } = await import('mssql');
-      const pool = new sql.ConnectionPool(handle.connectionString);
-      try {
-        await pool.connect();
-        const { recordset } = await pool
-          .request()
-          .input('name', name)
-          .query('SELECT COUNT(*) AS n FROM sys.databases WHERE name = @name');
-        return recordset[0].n === 1;
-      } finally {
-        await pool.close();
-      }
-    },
-  },
+  sqlserver,
 ];
-
-const postgres = kinds[0]!;
-const sqlserver = kinds[3]!;
 
 /**
  * A test file that takes a database of `kind` on the server of
@@ -179,10 +180,14 @@ async function readState(
   t: TestContext,
   statePath: string,
 ): Promise<{ database: string }> {
-  return waitFor(async () => JSON.parse(await readFile(statePath, 'utf8')), {
-    signal: t.signal,
-    interval: 100,
-  });
+  return waitFor(
+    async () => ({
+      database: JsonObject.parse(await readFile(statePath, 'utf8')).text(
+        'database',
+      ),
+    }),
+    { signal: t.signal, interval: 100 },
+  );
 }
 
 // Each test below scopes its servers with a label of its own (VERIFICATION), so each gets servers of its own, and they run at the same time.
@@ -242,7 +247,9 @@ describe('the databases of a test process', () => {
           // The engine makes the undo step, and its process never gets the answer, so it cannot create the database.
           proxy.intercept('POST', '/volumes/create', async ({ body }, left) => {
             if (!body.includes('DROP DATABASE')) return;
-            const record = await docker.volumes.create(JSON.parse(body));
+            const record = await docker.volumes.create({
+              Labels: JsonObject.parse(body).object('Labels').record(),
+            });
             recorded.resolve(record.name);
             if (!left.aborted) await once(left, 'abort');
             throw new Error(
@@ -274,7 +281,8 @@ describe('the databases of a test process', () => {
             .filter(({ Name }) => Name === record)
             .map(({ Labels }) => JSON.stringify(Labels));
           const [database] = /test_[0-9a-f]+/.exec(labels) ?? [];
-          assert.ok(database, labels);
+          if (database === undefined)
+            throw new Error(`the undo step names no database: ${labels}`);
           assert.ok(labels.includes(own.containerId), labels);
 
           process.kill(Number(await readFile(pidPath, 'utf8')), 'SIGKILL');

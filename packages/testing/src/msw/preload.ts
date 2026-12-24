@@ -7,12 +7,7 @@ import {
 import { WebSocketInterceptor } from '@mswjs/interceptors/WebSocket';
 import { HttpRequestInterceptor } from '@mswjs/interceptors/http';
 
-import {
-  type AnswerHead,
-  type RequestHead,
-  headLine,
-  readHead,
-} from './wire.ts';
+import { type RequestHead, headLine, isAnswerHead, readHead } from './wire.ts';
 
 /**
  * The preload of `MswInterception.preload`. A child process loads it with
@@ -35,7 +30,7 @@ const channelHeader = 'x-zukhruf-msw-channel';
 /** The address of the channel, and the mark of each channel request. */
 const channel = {
   socketPath,
-  path: `/?${new URLSearchParams({ token })}`,
+  path: `/?${String(new URLSearchParams({ token }))}`,
   headers: { [channelHeader]: token },
 };
 
@@ -89,7 +84,7 @@ http.on('request', async ({ request, controller }) => {
       controller.errorWith(networkError(request));
       return;
     }
-    const [answer, body] = await readHead<AnswerHead>(channelResponse);
+    const [answer, body] = await readHead(channelResponse, isAnswerHead);
     // A listener that leaves the request unanswered lets it through.
     if (answer.kind === 'passthrough') {
       await body.cancel();

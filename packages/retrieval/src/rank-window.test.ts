@@ -7,7 +7,6 @@ import { test } from '@zukhruf/parameterized-test';
 import {
   EmbeddingRerankRetriever,
   FusionRetriever,
-  type Passage,
   PostprocessingRetriever,
   type Postprocessor,
   RerankRetriever,
@@ -53,9 +52,9 @@ const unavailable = new RetrieverUnavailableError('HTTP 503');
  * candidate whatever topK it gets.
  */
 const source = (ids: readonly string[] = candidates, ignoringTopK = false) => {
-  const seen: RetrieveOptions<Passage>[] = [];
+  const seen: RetrieveOptions[] = [];
   const live = new LiveRetriever(ids, new Map([['news', unavailable]]));
-  const retriever: Retriever<string, Passage> = {
+  const retriever: Retriever<string> = {
     retrieve: async (text, options = {}) => {
       seen.push(options);
       return live.retrieve(
@@ -70,32 +69,27 @@ const source = (ids: readonly string[] = candidates, ignoringTopK = false) => {
 type Window = { readonly rankWindowSize?: number };
 
 type Made = {
-  readonly composite: Retriever<string, Passage>;
+  readonly composite: Retriever<string>;
   /** The ids that each call of its model or postprocessor ranked. */
   readonly ranked: () => readonly (readonly string[])[];
 };
 
 /** The options of a call that a composite passes to its retriever, but the topK. */
-type PassedDown = (
-  options: RetrieveOptions<Passage>,
-) => RetrieveOptions<Passage>;
+type PassedDown = (options: RetrieveOptions) => RetrieveOptions;
 
 const unchanged: PassedDown = (options) => options;
 
 type Composite = {
   readonly name: string;
   readonly passedDown: PassedDown;
-  readonly make: (
-    retriever: Retriever<string, Passage>,
-    options: Window,
-  ) => Made;
+  readonly make: (retriever: Retriever<string>, options: Window) => Made;
 };
 
 type Reranker = {
   readonly name: string;
   readonly passedDown: PassedDown;
   readonly make: (
-    retriever: Retriever<string, Passage>,
+    retriever: Retriever<string>,
     options: Window & {
       readonly topN?: number;
       readonly scoreThreshold?: number;
@@ -166,7 +160,7 @@ const composites: readonly Composite[] = [
     make: (retriever, { rankWindowSize }) => {
       const ranked: string[][] = [];
       // A host postprocessor that reranks by relevance.
-      const rerank: Postprocessor<Passage> = {
+      const rerank: Postprocessor = {
         postprocess: async (passages) => {
           ranked.push(passages.map(({ passage }) => passage.id));
           return passages.toSorted(
@@ -193,7 +187,7 @@ void test.each(
       // Arrange
       const { retriever, seen } = source();
       const { composite, ranked } = make(retriever, { rankWindowSize: 50 });
-      const options: RetrieveOptions<Passage> = {
+      const options: RetrieveOptions = {
         topK: 3,
         includeVectors: true,
         filter: { field: 'metadata.lang', operator: '==', value: 'en' },
@@ -221,7 +215,7 @@ void test.each(
     ).map(([topK, asked]) => [composite, topK, asked] as const),
   ),
   ([{ name, make }, topK, asked]) =>
-    test(`${name} with no rankWindowSize asks its retriever for ${asked} when the call gives the topK ${topK}`, async () => {
+    test(`${name} with no rankWindowSize asks its retriever for ${asked} when the call gives the topK ${String(topK)}`, async () => {
       // Arrange
       const { retriever, seen } = source();
       const { composite } = make(retriever, {});

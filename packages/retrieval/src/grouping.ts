@@ -903,21 +903,22 @@ type MemberKeys = GroupKeys & { readonly innerHits: MembersShape };
  * The heads of the rows of an `InnerHits` statement, for each of `queries`
  * queries, in the order of the rows: a row with an `"innerHits"` cell is a
  * head, and its cell names its members, best first, by the ids of the rows
- * without one. `extra` is what the call asks of each passage, such as its
- * vector, on a head and on a member alike. Not exported from the package.
+ * without one. `collapse` is the cell of `collapseCell`, which only a head
+ * has. `extra` is what the call asks of each passage, such as its vector, on
+ * a head and on a member alike. Not exported from the package.
  */
-export function headsWithInnerHits<P extends StoredPassage, E extends object>(
+export function headsWithInnerHits<P extends StoredPassage>(
   queries: number,
   rows: readonly {
     readonly query: number;
     readonly passage: P;
     readonly score: number;
-    readonly collapse: Collapsed<P, GroupKeys>;
+    readonly collapse: unknown;
     readonly innerHits: unknown;
-    readonly extra: E;
+    readonly extra: object;
   }[],
 ): Head<ScoredPassage<P>, MemberKeys>[][] {
-  const members = new Map<string, ScoredPassage<P> & E>();
+  const members = new Map<string, ScoredPassage<P>>();
   const key = (query: number, id: string): string =>
     JSON.stringify([query, id]);
   for (const row of rows) {
@@ -935,7 +936,7 @@ export function headsWithInnerHits<P extends StoredPassage, E extends object>(
   for (const row of rows) {
     if (row.innerHits === null) continue;
     const { total, hits } = innerHitsCell(row.innerHits);
-    const member = (id: unknown): ScoredPassage<P> & E => {
+    const member = (id: unknown): ScoredPassage<P> => {
       const found = members.get(key(row.query, String(id)));
       if (found !== undefined) return found;
       throw new TypeError(
@@ -945,7 +946,7 @@ export function headsWithInnerHits<P extends StoredPassage, E extends object>(
     const head = {
       passage: row.passage,
       score: row.score,
-      collapse: row.collapse,
+      collapse: collapseCell(row.collapse),
       ...row.extra,
     };
     lists[row.query]?.push(
@@ -955,6 +956,35 @@ export function headsWithInnerHits<P extends StoredPassage, E extends object>(
     );
   }
   return lists;
+}
+
+/**
+ * The `collapse` of a head, from the JSON text of its cell. The type names no
+ * group value, because `GroupKeys` names no field: the grouping that the
+ * caller gave names them. Not exported from the package.
+ */
+export function collapseCell(
+  cell: unknown,
+): Collapsed<StoredPassage, GroupKeys> {
+  const value: unknown = JSON.parse(String(cell));
+  if (isCollapse(value)) return value;
+  throw new TypeError(
+    `A collapse cell is {"field", "values", "over"?}, not ${String(cell)}`,
+  );
+}
+
+function isCollapse(
+  value: unknown,
+): value is Collapsed<StoredPassage, GroupKeys> {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'field' in value &&
+    typeof value.field === 'string' &&
+    'values' in value &&
+    Array.isArray(value.values) &&
+    (!('over' in value) || isCollapse(value.over))
+  );
 }
 
 function innerHitsCell(cell: unknown): {

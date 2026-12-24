@@ -51,13 +51,13 @@ test('ports stay private and handles keep their original engine', async () => {
   );
   assert.deepEqual(
     {
-      memory: container?.HostConfig?.Memory,
-      quota: container?.HostConfig?.NanoCpus,
-      weight: container?.HostConfig?.CpuShares,
+      memory: container.HostConfig?.Memory,
+      quota: container.HostConfig?.NanoCpus,
+      weight: container.HostConfig?.CpuShares,
     },
     { memory: 0, quota: 0, weight: 0 },
   );
-  assert.notEqual(container?.HostConfig?.IpcMode, 'host');
+  assert.notEqual(container.HostConfig?.IpcMode, 'host');
   assert.equal((await (await testbed.client()).info()).ID, original.ID);
   await assert.rejects(
     new DockerTestbed({ environment }).client(),
@@ -88,7 +88,7 @@ test('disposing one database connection preserves other users of the shared serv
       await client.end();
     }
   } finally {
-    if (id)
+    if (id !== undefined)
       await (
         await (await docker.client()).containers.find(id)
       )?.remove({ force: true, v: true });
@@ -114,9 +114,9 @@ test('MySQL exposes its protocol on the Node host', async () => {
     environment: process.env,
   }).start();
   const client = connect({ host: database.host, port: database.port });
-  client.setTimeout(5_000, () =>
-    client.destroy(new Error('MySQL handshake timed out')),
-  );
+  client.setTimeout(5_000, () => {
+    client.destroy(new Error('MySQL handshake timed out'));
+  });
   let packet = Buffer.alloc(0);
   try {
     for await (const chunk of client) {
@@ -145,7 +145,8 @@ test('SQL Server accepts host connections on every engine', async () => {
   try {
     await pool.connect();
     assert.equal(
-      (await pool.request().query('SELECT 42 AS value')).recordset[0].value,
+      (await pool.request().query<{ value: number }>('SELECT 42 AS value'))
+        .recordset[0]?.value,
       42,
     );
   } finally {

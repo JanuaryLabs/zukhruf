@@ -5,14 +5,15 @@ import { aborted } from 'node:util';
 
 import pg from 'pg';
 
-import { untilAborted } from '@zukhruf/async';
+import { Latch, untilAborted } from '@zukhruf/async';
 import { ConnectionFailedError, ContainerNotFoundError } from '@zukhruf/docker';
 import { Command, ExitError } from '@zukhruf/process';
 
 import { retryUntilReady, waitFor } from '../async/index.ts';
-import { library } from '../testing/child-process.ts';
+import { library, nextLine } from '../testing/child-process.ts';
 import { engine, engineAddress, proxyless } from '../testing/current-engine.ts';
 import { EngineProxy } from '../testing/engine-proxy.ts';
+import { JsonObject } from '../testing/json-object.ts';
 import { DockerTestbed, type SharedDocker, forLogMessage } from './index.ts';
 
 const image = 'alpine:latest';
@@ -426,12 +427,16 @@ test('a killed process leaves no volume of volume(), and no volume, network or c
     ],
     { name: 'test process', env: process.env, clock: globalThis },
   ).start({ stdin: 'ignore', stderr: 'inherit' });
-  const { value: line } = await untilAborted(
-    child.lines()[Symbol.asyncIterator]().next(),
+  const line = await untilAborted(
+    nextLine(child.lines()[Symbol.asyncIterator]()),
     t.signal,
   );
-  const made: { volumes: string[]; network: string; container: string } =
-    JSON.parse(String(line));
+  const printed = JsonObject.parse(line);
+  const made = {
+    volumes: printed.texts('volumes'),
+    network: printed.text('network'),
+    container: printed.text('container'),
+  };
   const left = async () =>
     (
       await Promise.all([
@@ -511,14 +516,16 @@ test('of two processes that need one absent image at once, one builds it and the
       child,
       lines: child.lines()[Symbol.asyncIterator](),
     }));
-    for (const { lines } of builders)
-      assert.equal((await lines.next()).value, 'ready');
+    assert.deepEqual(
+      await Promise.all(builders.map(({ lines }) => nextLine(lines))),
+      ['ready', 'ready'],
+    );
 
     // Act
     for (const { child } of builders) child.stdin.end('go\n');
     const seen = await Promise.all(
       builders.map(async ({ child, lines }) => {
-        const { value } = await lines.next();
+        const value = await nextLine(lines);
         assert.deepEqual(await child.ended, { exitCode: 0 });
         return value;
       }),
@@ -559,10 +566,9 @@ test(
     const scope = randomUUID();
     const tag = `zukhruf-testing-build-verification:${scope}`;
     await using proxy = await EngineProxy.start(engine);
-    const waiting = Promise.withResolvers<void>();
+    const waiting = new Latch();
     proxy.intercept('GET', /^\/containers\/[^/]+\/json$/, () => {
-      if (proxy.requests.some(({ path }) => path === '/events'))
-        waiting.resolve();
+      if (proxy.requests.some(({ path }) => path === '/events')) waiting.open();
     });
     const waiter = new DockerTestbed({
       environment: {
@@ -573,11 +579,11 @@ test(
     });
     const controller = new AbortController();
     const events: string[] = [];
-    const started = Promise.withResolvers<void>();
-    const settled = Promise.withResolvers<void>();
+    const started = new Latch();
+    const settled = new Latch();
     const building = builder.image(tag, async (docker) => {
-      started.resolve();
-      await untilAborted(settled.promise, t.signal);
+      started.open();
+      await untilAborted(settled.wait(), t.signal);
       await docker.images.build(
         { files: [{ path: 'Dockerfile', data: 'FROM busybox:1.37.0\n' }] },
         { t: tag, labels: { 'dev.zukhruf.testing.verification': scope } },
@@ -585,7 +591,7 @@ test(
       events.push('build ended');
     });
     try {
-      await started.promise;
+      await started.wait();
 
       // Act
       const leaving = waiter
@@ -596,18 +602,18 @@ test(
           () => 'resolved',
           (error: unknown) => (Error.isError(error) ? error.name : error),
         );
-      await untilAborted(waiting.promise, t.signal);
+      await untilAborted(waiting.wait(), t.signal);
       controller.abort();
       const outcome = await untilAborted(leaving, t.signal);
       events.push('waiter settled');
-      settled.resolve();
+      settled.open();
       await building;
 
       // Assert
       assert.deepEqual(events, ['waiter settled', 'build ended']);
       assert.equal(outcome, 'AbortError');
     } finally {
-      settled.resolve();
+      settled.open();
       await building.catch(() => undefined);
       await client.images.remove(tag, { force: true });
     }
@@ -674,7 +680,7 @@ test(
     ).start({ stdin: 'ignore', stderr: 'inherit' });
     const testbed = new DockerTestbed({ environment: process.env });
     const client = await testbed.client();
-    const { value: line } = await child.lines()[Symbol.asyncIterator]().next();
+    const line = await nextLine(child.lines()[Symbol.asyncIterator]());
 
     // Act
     const children = await new Command('ps', ['-Ao', 'pid=,ppid=,comm='], {
@@ -690,7 +696,7 @@ test(
     });
     assert.deepEqual(ssh, []);
     await (
-      await client.containers.find(String(line))
+      await client.containers.find(line)
     )?.remove({
       force: true,
       v: true,

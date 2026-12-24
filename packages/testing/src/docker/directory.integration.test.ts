@@ -11,10 +11,11 @@ import { TemporaryFiles } from '@zukhruf/fs';
 import { Command, ExitError } from '@zukhruf/process';
 
 import { waitFor } from '../async/index.ts';
-import { library } from '../testing/child-process.ts';
+import { library, nextLine } from '../testing/child-process.ts';
 import { engine, proxyless } from '../testing/current-engine.ts';
 import { docker } from '../testing/engine-client.ts';
 import { EngineProxy } from '../testing/engine-proxy.ts';
+import { JsonObject } from '../testing/json-object.ts';
 import { LEASE_IMAGE, REAPER_IMAGE } from './images.ts';
 import { DockerTestbed, forLogMessage } from './index.ts';
 import { processOwner } from './testbed.ts';
@@ -148,8 +149,8 @@ test(
       ],
       { name: 'test process', env: at.environment, clock: globalThis },
     ).start({ stdin: 'ignore', stderr: 'inherit' });
-    const { value: path } = await child.lines()[Symbol.asyncIterator]().next();
-    assert.ok(path);
+    const path = await nextLine(child.lines()[Symbol.asyncIterator]());
+    assert.notEqual(path, '');
     assert.equal(await has(at.host, `${path}/locked/inner/file`), true);
 
     // Act
@@ -223,11 +224,15 @@ test(
   async () => {
     // Arrange
     await using proxy = await EngineProxy.start(engine);
-    const recorded: { path: string | undefined; existed: boolean }[] = [];
+    const recorded: { path: unknown; existed: boolean }[] = [];
     proxy.intercept('POST', '/volumes/create', ({ body }) => {
-      const { Labels }: { Labels: Record<string, string> } = JSON.parse(body);
-      const path = Labels[STEP_FOLDER_LABEL];
-      recorded.push({ path, existed: existsSync(path ?? '') });
+      const path = JsonObject.parse(body)
+        .object('Labels')
+        .value(STEP_FOLDER_LABEL);
+      recorded.push({
+        path,
+        existed: typeof path === 'string' && existsSync(path),
+      });
     });
     const testbed = new DockerTestbed({
       environment: {

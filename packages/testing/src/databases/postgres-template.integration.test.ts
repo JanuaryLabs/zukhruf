@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 
 import pg from 'pg';
 
-import { untilAborted } from '@zukhruf/async';
+import { Latch, untilAborted } from '@zukhruf/async';
 import { test } from '@zukhruf/parameterized-test';
 import { Command } from '@zukhruf/process';
 
@@ -111,7 +111,9 @@ test('a build that throws while its own client is connected rejects database() w
     // Assert: no template was left, so the second call built one, and the failed build's database is gone.
     assert.equal(builds, 2);
     assert.deepEqual(await publicTables(database), ['items']);
-    await assert.rejects(clientOf(database, built[0]!).connect(), {
+    const [failed] = built;
+    if (failed === undefined) throw new Error('the first build did not run');
+    await assert.rejects(clientOf(database, failed).connect(), {
       code: '3D000',
     });
   } finally {
@@ -126,12 +128,12 @@ test('a database() whose signal aborts while it waits for the build lock of its 
   const scope = randomUUID();
   const events: string[] = [];
   const building = Promise.withResolvers<PostgresDatabase>();
-  const settled = Promise.withResolvers<void>();
+  const settled = new Latch();
   const template = scoped(scope).template({
     key: randomUUID(),
     async build(database) {
       building.resolve(database);
-      await untilAborted(settled.promise, t.signal);
+      await untilAborted(settled.wait(), t.signal);
       events.push('build ended');
     },
   });
@@ -162,14 +164,14 @@ test('a database() whose signal aborts while it waits for the build lock of its 
     controller.abort();
     const outcome = await untilAborted(waiter, t.signal);
     events.push('waiter settled');
-    settled.resolve();
+    settled.open();
     await first;
 
     // Assert
     assert.deepEqual(events, ['waiter settled', 'build ended']);
     assert.equal(outcome, controller.signal.reason);
   } finally {
-    settled.resolve();
+    settled.open();
     const database = await first.catch(() => undefined);
     await database?.cleanup();
     await removeScope(scope);
@@ -272,7 +274,9 @@ test('a built template is marked a template and refuses each session', async () 
 
     // Assert
     const names = await templateNames(clone);
-    assert.equal(names.length, 1);
+    const [name, ...others] = names;
+    if (name === undefined) throw new Error('the server has no template');
+    assert.deepEqual(others, []);
     const { rows } = await clone
       .pool()
       .query<{ datistemplate: boolean; datallowconn: boolean }>(
@@ -280,7 +284,7 @@ test('a built template is marked a template and refuses each session', async () 
         names,
       );
     assert.deepEqual(rows, [{ datistemplate: true, datallowconn: false }]);
-    await assert.rejects(clientOf(clone, names[0]!).connect(), {
+    await assert.rejects(clientOf(clone, name).connect(), {
       code: '55000',
     });
   } finally {
@@ -339,11 +343,15 @@ test('once templates take more than a quarter of the data directory, the templat
         .query<{ bytes: string }>(
           'SELECT pg_database_size(current_database()) AS bytes',
         );
-      bytes = Number(rows[0]!.bytes);
+      bytes = Number(rows[0]?.bytes);
     }
     assert.ok(
-      2 * bytes <= budget && 3 * bytes > budget,
-      `Two templates of ${bytes} bytes must fit in ${budget} bytes and three must not`,
+      2 * bytes <= budget,
+      `Two templates of ${bytes} bytes must fit in ${budget} bytes`,
+    );
+    assert.ok(
+      3 * bytes > budget,
+      `Three templates of ${bytes} bytes must not fit in ${budget} bytes`,
     );
     {
       await using _clone = await second.database();
@@ -383,11 +391,13 @@ test("a clone writes almost no WAL: a few MiB at most, where a copy block by blo
   });
   try {
     await using observer = await template.database();
-    const { lsn } = (
-      await observer
-        .pool()
-        .query<{ lsn: string }>('SELECT pg_current_wal_lsn() AS lsn')
-    ).rows[0]!;
+    const {
+      rows: [start],
+    } = await observer
+      .pool()
+      .query<{ lsn: string }>('SELECT pg_current_wal_lsn() AS lsn');
+    if (start === undefined)
+      throw new Error('the server gives no WAL position');
 
     // Act
     await using clone = await template.database();
@@ -397,12 +407,10 @@ test("a clone writes almost no WAL: a few MiB at most, where a copy block by blo
       .pool()
       .query<{ bytes: string }>(
         'SELECT pg_wal_lsn_diff(pg_current_wal_lsn(), $1) AS bytes',
-        [lsn],
+        [start.lsn],
       );
-    assert.ok(
-      Number(rows[0]!.bytes) < 4 * 2 ** 20,
-      `The clone wrote ${rows[0]!.bytes} bytes of WAL`,
-    );
+    const written = Number(rows[0]?.bytes);
+    assert.ok(written < 4 * 2 ** 20, `The clone wrote ${written} bytes of WAL`);
     assert.deepEqual(await publicTables(clone), ['filler']);
   } finally {
     await removeScope(scope);

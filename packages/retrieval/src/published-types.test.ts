@@ -40,7 +40,7 @@ test('a consumer of the built declarations gets exactly the errors marked in typ
     .split('\n')
     .flatMap((line, index) =>
       [...line.matchAll(/\/\/ (TS\d+)$/g)].map(
-        ([, code]) => `type-tests/published-types.ts:${index + 1} ${code}`,
+        ([, code = '']) => `type-tests/published-types.ts:${index + 1} ${code}`,
       ),
     );
 
@@ -51,7 +51,7 @@ test('a consumer of the built declarations gets exactly the errors marked in typ
   // Every error tsc reports, in any file or in none.
   const errors = [
     ...stdout.matchAll(/^(?:(.+?)\((\d+),\d+\): )?error (TS\d+):/gm),
-  ].map(([, file = '', line = '', error]) => `${file}:${line} ${error}`);
+  ].map(([, file = '', line = '', error = '']) => `${file}:${line} ${error}`);
   const files = stdout.split('\n').filter((line) => line.startsWith(root));
   assert.equal(expected.length, 109, 'the fixture marks its 109 errors');
   assert.deepEqual(errors, expected);

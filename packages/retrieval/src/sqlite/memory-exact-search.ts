@@ -8,6 +8,7 @@ import {
   type GroupKeys,
   type Head,
   type SimilarityGrouping,
+  collapseCell,
   headsWithInnerHits,
 } from '../grouping.ts';
 import {
@@ -302,7 +303,7 @@ export class MemoryExactSearch<
             query: Number(query),
             passage,
             score: Number(score),
-            collapse: JSON.parse(String(collapse)),
+            collapse,
             innerHits,
             extra: vectorOfCell(vector),
           }),
@@ -333,7 +334,7 @@ export class MemoryExactSearch<
       lists[Number(query)]?.push({
         passage,
         score: Number(score),
-        collapse: JSON.parse(String(collapse)),
+        collapse: collapseCell(collapse),
         ...vectorOfCell(vector),
       });
     }

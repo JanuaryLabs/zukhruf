@@ -315,6 +315,6 @@ for (const engine of levels.engine) {
     .filter(({ cell, differing }) => cell.engine === engine && differing === 0)
     .toSorted((a, b) => a.median - b.median);
   console.log(
-    `Winner for ${engine}: ${winner === undefined ? 'none meets the constraint' : `${name(winner.cell)}, ${winner.median.toFixed(1)} ms per query against ${base?.median.toFixed(1)} today`}`,
+    `Winner for ${engine}: ${winner === undefined ? 'none meets the constraint' : `${name(winner.cell)}, ${winner.median.toFixed(1)} ms per query against ${String(base?.median.toFixed(1))} today`}`,
   );
 }

@@ -42,12 +42,14 @@ test('disposing an owned server removes its anonymous volumes', async () => {
   await server.cleanup();
 
   // Assert
-  for (const name of volumes)
-    assert.equal(
-      await client.volumes.find(name),
-      undefined,
-      'anonymous data must not outlive its container',
-    );
+  const left = await Promise.all(
+    volumes.map((name) => client.volumes.find(name)),
+  );
+  assert.deepEqual(
+    left,
+    volumes.map(() => undefined),
+    'anonymous data must not outlive its container',
+  );
 });
 
 test('Docker identity preserves configuration, ownership, and unfinished creation', async () => {

@@ -31,11 +31,11 @@ test('a dedicated MariaDB server gives the official driver its requested databas
         owned.connectionString,
       );
 
-      const [row] = await connection.query(
+      const [row] = await connection.query<{ version: string; name: string }[]>(
         'SELECT VERSION() AS version, DATABASE() AS name',
       );
-      assert.match(row.version, /MariaDB/);
-      assert.equal(row.name, database);
+      assert.match(String(row?.version), /MariaDB/);
+      assert.equal(row?.name, database);
     }
     assert.deepEqual(await owned.query('SELECT 42 AS value, NULL AS missing'), [
       { value: '42', missing: null },
@@ -70,7 +70,7 @@ test("a shared server takes an eighth of the engine's memory as its data directo
     {
       connections: Number(row?.n),
       diskKib: Number(stdout.trim().split('\n').at(-1)?.split(/\s+/)[1]),
-      memory: (await container.inspect())?.HostConfig?.Memory,
+      memory: (await container.inspect()).HostConfig?.Memory,
     },
     {
       connections,
@@ -89,14 +89,17 @@ async function serverState(
   name: string,
   ids?: (number | null)[],
 ) {
-  const [row] = await observer.pool().query(
-    `SELECT
+  const [row] = await observer
+    .pool()
+    .query<{ sessions: bigint; found: bigint }[]>(
+      `SELECT
        (SELECT COUNT(*) FROM information_schema.PROCESSLIST
           WHERE ${ids === undefined ? 'DB = ?' : 'ID IN (?)'}) AS sessions,
        (SELECT COUNT(*) FROM information_schema.SCHEMATA
           WHERE SCHEMA_NAME = ?) AS found`,
-    [ids ?? name, name],
-  );
+      [ids ?? name, name],
+    );
+  if (row === undefined) throw new Error('COUNT(*) answers one row');
   return { sessions: Number(row.sessions), exists: Number(row.found) === 1 };
 }
 
@@ -108,12 +111,12 @@ async function untilItWaits(
 ) {
   await waitFor(
     async () => {
-      const [row] = await observer.pool().query(
+      const [row] = await observer.pool().query<{ waiting: bigint }[]>(
         `SELECT COUNT(*) AS waiting FROM information_schema.PROCESSLIST
            WHERE ID = ? AND STATE = 'User lock'`,
         [id],
       );
-      assert.equal(Number(row.waiting), 1);
+      assert.equal(Number(row?.waiting), 1);
     },
     { signal },
   );
@@ -201,10 +204,10 @@ test('a pool of a MariaDB database connects through a link whose handshake takes
   });
 
   // Act
-  const [row] = await pool.query('SELECT 1 AS one');
+  const [row] = await pool.query<{ one: number }[]>('SELECT 1 AS one');
 
   // Assert
-  assert.equal(row.one, 1);
+  assert.equal(row?.one, 1);
 });
 
 test("the driver connects with a MariaDB database's connection string through a link whose handshake takes longer than 1 s", async () => {
@@ -223,8 +226,8 @@ test("the driver connects with a MariaDB database's connection string through a 
   await using connection = await mariadb.createConnection(url.href);
 
   // Assert
-  const [row] = await connection.query('SELECT 1 AS one');
-  assert.equal(row.one, 1);
+  const [row] = await connection.query<{ one: number }[]>('SELECT 1 AS one');
+  assert.equal(row?.one, 1);
 });
 
 test('a MariaDB pool whose options set connectTimeout gives up after that time', async () => {
@@ -245,10 +248,11 @@ test('a MariaDB pool whose options set connectTimeout gives up after that time',
   // Act
   const failure = await pool.query('SELECT 1').then(
     () => assert.fail('The pool must not connect within 500 ms'),
-    (error: Error) => error,
+    (error: unknown) => error,
   );
 
   // Assert: nested properties of assert.rejects compare by deep equality, so the cause is matched by hand.
+  assert.ok(Error.isError(failure));
   assert.ok(failure.cause instanceof SqlError);
   // The driver reads the time it waited from Date.now(), whose whole
   // milliseconds can show the 500 ms timer as 499 ms (CI of e4f5e61d).
@@ -281,7 +285,9 @@ test('a dedicated MariaDB server ends the pools of its handle before it removes 
       Array.from({ length: 3 }, () => pool.getConnection()),
     );
     for (const connection of connections) {
-      connection.on('error', (error) => errors.push(error));
+      connection.on('error', (error) => {
+        errors.push(error);
+      });
       await connection.release();
     }
 
@@ -321,14 +327,18 @@ test("mariadbPool's disposal ends a connection that is still checked out, and re
 });
 
 // Compile-only assertions: deliberately invalid calls must never execute.
-async function checkTypes(database: MariadbDatabase) {
+function checkTypes(database: MariadbDatabase) {
   const pool = database.pool();
   // @ts-expect-error The disposal of the handle ends the pool, not `await using`.
-  await using ended = pool;
+  const dispose: keyof typeof pool = Symbol.asyncDispose;
   // @ts-expect-error The disposal of the handle ends the pool, not the test.
-  await pool.end();
+  const end: keyof typeof pool = 'end';
   // @ts-expect-error The handle names the user of its pools.
   database.pool({ user: 'other' });
-  void ended;
+  return [dispose, end];
 }
-void checkTypes;
+
+test('the types give the pool of a MariaDB handle no end of its own, and no user', () => {
+  // The claims are the @ts-expect-error lines above, which the typecheck target proves.
+  assert.equal(typeof checkTypes, 'function');
+});

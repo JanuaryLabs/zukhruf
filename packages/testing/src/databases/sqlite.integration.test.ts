@@ -73,7 +73,7 @@ test('concurrent SQLite acquisitions isolate data and dispose independently', as
 test('SQLite scope failure closes the connection and removes database and WAL files', async () => {
   const database = await new Sqlite().database();
   const failure = new Error('intentional test failure');
-  await assert.rejects(async () => {
+  const failingScope = async () => {
     await using scoped = database;
     scoped.connection.exec(`
       PRAGMA journal_mode = WAL;
@@ -83,7 +83,8 @@ test('SQLite scope failure closes the connection and removes database and WAL fi
     await access(scoped.path);
     await access(`${scoped.path}-wal`);
     throw failure;
-  }, failure);
+  };
+  await assert.rejects(failingScope, failure);
 
   assert.equal(database.connection.isOpen, false);
   await assert.rejects(access(dirname(database.path)), { code: 'ENOENT' });
@@ -96,14 +97,15 @@ test('SQLite write locks release on exceptional scope exit', async () => {
   database.connection.exec('CREATE TABLE records (value INTEGER)');
   const failure = new Error('intentional lock scope failure');
 
-  await assert.rejects(async () => {
+  const failingScope = async () => {
     await using _lock = await sqlite.writeLock(database.path, 10_000);
     assert.throws(
       () => database.connection.exec('INSERT INTO records VALUES (1)'),
       /database is locked/,
     );
     throw failure;
-  }, failure);
+  };
+  await assert.rejects(failingScope, failure);
 
   database.connection.exec('INSERT INTO records VALUES (2)');
   assert.equal(

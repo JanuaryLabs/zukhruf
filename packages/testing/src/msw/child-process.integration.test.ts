@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 
 import { HttpResponse, http, passthrough } from 'msw';
 
+import { Latch } from '@zukhruf/async';
 import { TcpEndpoint } from '@zukhruf/net';
 import { HttpServer } from '@zukhruf/net/http';
 import { test } from '@zukhruf/parameterized-test';
@@ -66,8 +67,9 @@ test('a request of the child that no handler answers fails in the child with a n
     ),
   );
   const unhandled: string[] = [];
-  interception.server.events.on('request:unhandled', ({ request }) => {
-    unhandled.push(request.url);
+  interception.server.events.on('request:unhandled', (event: Event) => {
+    if ('request' in event && event.request instanceof Request)
+      unhandled.push(event.request.url);
   });
 
   const printed = await child(
@@ -102,16 +104,16 @@ test('a request that no handler answers fails with a network error also in a chi
 });
 
 test('a child that aborts a request whose handler never answers gets the abort, the handler gets the abort in its request signal, and the child ends', async () => {
-  const held = Promise.withResolvers<void>();
-  const aborted = Promise.withResolvers<void>();
+  const held = new Latch();
+  const aborted = new Latch();
   await using interception = new Msw().intercept(
     http.get('https://api.example.invalid/held', ({ request }) => {
-      request.signal.addEventListener('abort', () => aborted.resolve());
-      held.resolve();
+      request.signal.addEventListener('abort', () => aborted.open());
+      held.open();
       return new Promise<never>(() => {});
     }),
     http.get('https://api.example.invalid/held-started', async () => {
-      await held.promise;
+      await held.wait();
       return new HttpResponse(null, { status: 204 });
     }),
   );
@@ -126,7 +128,7 @@ test('a child that aborts a request whose handler never answers gets the abort, 
     print(await sent);
     `,
   );
-  await aborted.promise;
+  await aborted.wait();
 
   assert.deepEqual(printed, {
     name: 'AbortError',
@@ -220,11 +222,11 @@ test('after the disposal of the interception, the next request of a child that i
       HttpResponse.json({ id: 1 }),
     ),
   );
-  const second = Promise.withResolvers<void>();
+  const second = new Latch();
   interception.server.events.on('request:start', () => {
-    if (interception.requests.length === 2) second.resolve();
+    if (interception.requests.length === 2) second.open();
   });
-  const disposed = second.promise.then(() => interception.cleanup());
+  const disposed = second.wait().then(() => interception.cleanup());
 
   const printed = await child(
     interception.preload,
@@ -246,10 +248,10 @@ test('after the disposal of the interception, the next request of a child that i
 });
 
 test('the disposal of the interception settles while a response still streams to the child, and the body of the child ends, so the child ends', async () => {
-  const received = Promise.withResolvers<void>();
+  const received = new Latch();
   await using interception = new Msw().intercept(
     http.post('https://api.example.invalid/ack', () => {
-      received.resolve();
+      received.open();
       return new HttpResponse(null, { status: 204 });
     }),
     http.get(
@@ -265,7 +267,7 @@ test('the disposal of the interception settles while a response still streams to
         ),
     ),
   );
-  const disposed = received.promise.then(() => interception.cleanup());
+  const disposed = received.wait().then(() => interception.cleanup());
 
   const printed = await child(
     interception.preload,
@@ -287,12 +289,12 @@ test('the disposal of the interception settles while a response still streams to
 
 test('a streamed answer reaches the child in parts: the child reads the first event before the handler writes the second', async () => {
   const encoder = new TextEncoder();
-  const acknowledged = Promise.withResolvers<void>();
+  const acknowledged = new Latch();
   const written: string[] = [];
   await using interception = new Msw().intercept(
     http.post('https://api.example.invalid/ack', () => {
       written.push('ack');
-      acknowledged.resolve();
+      acknowledged.open();
       return new HttpResponse(null, { status: 204 });
     }),
     http.get(
@@ -304,7 +306,7 @@ test('a streamed answer reaches the child in parts: the child reads the first ev
               written.push('first');
               controller.enqueue(encoder.encode('data: first\n\n'));
               // The child reads a buffered answer only at its end, so it never acknowledges, and its time limit fails it.
-              await acknowledged.promise;
+              await acknowledged.wait();
               written.push('second');
               controller.enqueue(encoder.encode('data: second\n\n'));
               controller.close();
@@ -466,7 +468,7 @@ test('requests holds a clone of each request of the child in the order of arriva
 
 test('a passthrough handler for the origin of a local server sends the request of the child to that server', async () => {
   await using local = await new HttpServer((request, response) => {
-    response.end(`local ${request.method} ${request.url}`);
+    response.end(`local ${String(request.method)} ${String(request.url)}`);
   }).serve(new TcpEndpoint());
   await using interception = new Msw().intercept(
     http.all(`${local.origin}/*`, () => passthrough()),

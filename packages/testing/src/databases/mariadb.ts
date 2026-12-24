@@ -58,13 +58,15 @@ const ER_NO_SUCH_THREAD = 1094;
 async function kill(config: PoolConfig, connections: Connection[]) {
   const closed = connections.map(
     (connection) =>
-      new Promise<void>((resolve) => connection.on('end', resolve)),
+      new Promise<void>((resolve) => {
+        connection.on('end', () => resolve());
+      }),
   );
   {
     await using killer = await mariadb.createConnection(config);
     for (const { threadId } of connections) {
       try {
-        await killer.query(`KILL CONNECTION ${threadId}`);
+        await killer.query(`KILL CONNECTION ${String(threadId)}`);
       } catch (error) {
         if (!(error instanceof SqlError && error.errno === ER_NO_SUCH_THREAD))
           throw error;
@@ -85,8 +87,12 @@ function owned(options: PoolConfig): OwnedPool<MariadbPool> {
   const config = { connectTimeout, ...options };
   const pool = mariadb.createPool(config);
   const checkedOut = new Set<Connection>();
-  pool.on('acquire', (connection) => checkedOut.add(connection));
-  pool.on('release', (connection) => checkedOut.delete(connection));
+  pool.on('acquire', (connection) => {
+    checkedOut.add(connection);
+  });
+  pool.on('release', (connection) => {
+    checkedOut.delete(connection);
+  });
   return {
     pool,
     async end() {

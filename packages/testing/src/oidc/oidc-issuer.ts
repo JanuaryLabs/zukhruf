@@ -308,7 +308,7 @@ class Started implements StartedOidcIssuer {
     const error = callback.searchParams.get('error');
     if (error !== null)
       throw new Error(
-        `The issuer refused the sign-in of ${request.email}: ${error}, ${callback.searchParams.get('error_description')}`,
+        `The issuer refused the sign-in of ${request.email}: ${error}, ${String(callback.searchParams.get('error_description'))}`,
       );
     const code = callback.searchParams.get('code');
     if (code === null || callback.searchParams.get('state') !== state)

@@ -17,13 +17,13 @@ const leak = (count: number, member: PoolMember, of: string) =>
  * rejects when it destroyed a member that was still checked out.
  */
 export function disposablePool<Pool>(
-  { pool, end }: OwnedPool<Pool>,
+  owned: OwnedPool<Pool>,
   member: PoolMember,
 ): AsyncDisposable & { readonly pool: Pool } {
   return {
-    pool,
+    pool: owned.pool,
     async [Symbol.asyncDispose]() {
-      const leaked = await end();
+      const leaked = await owned.end();
       if (leaked > 0) throw leak(leaked, member, 'a pool');
     },
   };

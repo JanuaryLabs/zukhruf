@@ -8,6 +8,8 @@ import {
 } from 'node:test';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 
+import { Latch } from '@zukhruf/async';
+
 import { waitFor } from './index.ts';
 
 const timeoutsOfTest = new WeakMap<SuiteContext | TestContext, Set<number>>();
@@ -102,15 +104,15 @@ test('waitFor resolves with the value of the first check that passes', async (t)
 test('waitFor rejects when the signal aborts during a check that never settles', async () => {
   // Arrange: the check never settles, and the limit aborts while it runs.
   const limit = new AbortController();
-  const started = Promise.withResolvers<void>();
+  const started = new Latch();
   const check = () => {
-    started.resolve();
+    started.open();
     return new Promise<never>(() => {});
   };
 
   // Act
   const waited = waitFor(check, { signal: limit.signal });
-  await started.promise;
+  await started.wait();
   limit.abort();
 
   // Assert

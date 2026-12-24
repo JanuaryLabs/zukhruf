@@ -14,3 +14,10 @@ export const childEnvironment = (): Record<string, string | undefined> => ({
   // no variable whose value is undefined.
   NODE_TEST_CONTEXT: undefined,
 });
+
+/** The next line that a child process writes. */
+export async function nextLine(lines: AsyncIterator<string>): Promise<string> {
+  const next = await lines.next();
+  if (next.done === true) throw new Error('the process ended with no line');
+  return next.value;
+}

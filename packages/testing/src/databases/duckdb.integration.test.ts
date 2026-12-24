@@ -19,18 +19,20 @@ interface Native {
 // prototype is replaced once, here, and each call answers with the Native of
 // the onNative scope it runs in; outside one, the real calls run alone.
 const natives = new AsyncLocalStorage<Native>();
-const real = {
-  connect: DuckDBInstance.prototype.connect,
-  closeInstance: DuckDBInstance.prototype.closeSync,
-};
+const {
+  connect: { value: realConnect },
+  closeSync: { value: realClose },
+} = Object.getOwnPropertyDescriptors(DuckDBInstance.prototype);
+if (realConnect === undefined || realClose === undefined)
+  throw new Error('DuckDBInstance has no connect or closeSync of its own');
 Object.assign(DuckDBInstance.prototype, {
   connect(this: DuckDBInstance) {
-    return (natives.getStore()?.connect ?? real.connect).call(this);
+    return (natives.getStore()?.connect ?? realConnect).call(this);
   },
   closeSync(this: DuckDBInstance) {
     const native = natives.getStore();
     if (native) native.instanceCloses += 1;
-    real.closeInstance.call(this);
+    realClose.call(this);
   },
 });
 
@@ -46,6 +48,7 @@ test('concurrent DuckDB acquisitions isolate data and dispose independently', as
     duckdb.database().then((database) => resources.use(database)),
     duckdb.database().then((database) => resources.use(database)),
   ]);
+  const written: unknown[] = [];
   for (const [database, value] of [
     [first, 1],
     [second, 2],
@@ -55,8 +58,9 @@ test('concurrent DuckDB acquisitions isolate data and dispose independently', as
     const rows = await database.connection.runAndReadAll(
       'SELECT * FROM isolated',
     );
-    assert.deepEqual(rows.getRowObjectsJson(), [{ value }]);
+    written.push(rows.getRowObjectsJson());
   }
+  assert.deepEqual(written, [[{ value: 1 }], [{ value: 2 }]]);
 
   const { cleanup } = first;
   await cleanup();
@@ -79,11 +83,12 @@ test('DuckDB scope failure surfaces the failure and leaves a handle that refuses
   const database = await new DuckDB().database();
   const failure = new Error('intentional test failure');
 
-  await assert.rejects(async () => {
+  const failingScope = async () => {
     await using scoped = database;
     await scoped.connection.run('CREATE TABLE records (value INTEGER)');
     throw failure;
-  }, failure);
+  };
+  await assert.rejects(failingScope, failure);
 
   await assert.rejects(
     database.connection.run('SELECT 1'),

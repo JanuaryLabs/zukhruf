@@ -6,6 +6,7 @@ import { toSql } from 'pgvector';
 
 import { test } from '@zukhruf/parameterized-test';
 import { NodePostgresQueryable } from '@zukhruf/sql/pg';
+import type { PostgresRow } from '@zukhruf/sql/postgres';
 import { Postgres } from '@zukhruf/testing/postgres';
 import { DimensionMismatchError } from '@zukhruf/vectors';
 
@@ -674,7 +675,7 @@ test('with an HNSW index, a search for an identity of few of the rows gives topK
           store: new PostgresPassageStore({
             queryable: {
               query: async (sql, parameters) =>
-                (await client.query(sql, [...parameters])).rows,
+                (await client.query<PostgresRow>(sql, [...parameters])).rows,
             },
             passages: 'docs_passages',
             metadata: (columns) => columns,
@@ -738,7 +739,7 @@ test("with an HNSW index, PgvectorExactSearch gives the exact topK, the passages
       store: new PostgresPassageStore({
         queryable: {
           query: async (sql, parameters) =>
-            (await client.query(sql, [...parameters])).rows,
+            (await client.query<PostgresRow>(sql, [...parameters])).rows,
         },
         passages: 'docs_passages',
         metadata: (columns) => columns,
@@ -1195,7 +1196,7 @@ test('a metadata column keeps its name and value even when it has the name of a 
     passage: 'whole',
     query: 'who',
   });
-  assert.equal(result?.score, 1);
+  assert.equal(result.score, 1);
 });
 
 test('a store with a schema searches the passages and the passage vectors of that schema, and a store without one finds them through the search_path of the session', async () => {
@@ -1454,7 +1455,7 @@ test("retrieve and retrieveMany pass the call's signal to the session, for the s
           queryable: {
             query: async (sql, parameters, options) => {
               signals.push(options?.signal);
-              return (await pool.query(sql, [...parameters])).rows;
+              return (await pool.query<PostgresRow>(sql, [...parameters])).rows;
             },
           },
           passages: 'docs_passages',

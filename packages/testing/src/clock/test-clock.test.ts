@@ -243,9 +243,9 @@ test('a target with no idle() never holds the clock', async (t) => {
 test('a detached target no longer holds the clock', async (t) => {
   // Arrange
   await using clock = new TestClock(t, 0);
-  const stuck = Promise.withResolvers<void>();
+  const stuck = new Latch();
   const work = new Work();
-  work.start(stuck.promise);
+  work.start(stuck.wait());
   const attached = await clock.attach(work);
   try {
     await attached[Symbol.asyncDispose]();
@@ -256,7 +256,7 @@ test('a detached target no longer holds the clock', async (t) => {
     // Assert
     assert.equal(clock.performance.now(), 1_000);
   } finally {
-    stuck.resolve();
+    stuck.open();
   }
 });
 
@@ -264,8 +264,12 @@ test('next() fires only the earliest timer and resolves true', async (t) => {
   // Arrange
   await using clock = new TestClock(t, 0);
   const fired: number[] = [];
-  clock.setTimeout(() => fired.push(200), 200);
-  clock.setTimeout(() => fired.push(100), 100);
+  clock.setTimeout(() => {
+    fired.push(200);
+  }, 200);
+  clock.setTimeout(() => {
+    fired.push(100);
+  }, 100);
 
   // Act
   const moved = await clock.next();
@@ -323,7 +327,10 @@ test('until(promise) fires timers in order until a promise that the third timer 
   await using clock = new TestClock(t, 0);
   const feed = Promise.withResolvers<string>();
   const fired: number[] = [];
-  for (const at of [100, 200, 400]) clock.setTimeout(() => fired.push(at), at);
+  for (const at of [100, 200, 400])
+    clock.setTimeout(() => {
+      fired.push(at);
+    }, at);
   clock.setTimeout(() => {
     fired.push(300);
     feed.resolve('feed');
@@ -403,9 +410,9 @@ test("until(promise) rejects with the reason of the test's signal when it aborts
   // Arrange
   const { controller, test: context } = fakeTest();
   await using clock = new TestClock(context, 0);
-  const stuck = Promise.withResolvers<void>();
+  const stuck = new Latch();
   const work = new Work();
-  work.start(stuck.promise);
+  work.start(stuck.wait());
   await using _attached = await clock.attach(work);
   try {
     const until = clock.until(new Promise(() => {}));
@@ -416,16 +423,16 @@ test("until(promise) rejects with the reason of the test's signal when it aborts
     // Assert
     await assert.rejects(until, { message: 'The test timed out' });
   } finally {
-    stuck.resolve();
+    stuck.open();
   }
 });
 
 test('a step that starts while another one runs rejects with an Error that names both', async (t) => {
   // Arrange
   await using clock = new TestClock(t, 0);
-  const stuck = Promise.withResolvers<void>();
+  const stuck = new Latch();
   const work = new Work();
-  work.start(stuck.promise);
+  work.start(stuck.wait());
   await using _attached = await clock.attach(work);
   const ticking = clock.tick(1_000);
 
@@ -438,7 +445,7 @@ test('a step that starts while another one runs rejects with an Error that names
       message: 'TestClock: next() started while tick(1000) is in progress',
     });
   } finally {
-    stuck.resolve();
+    stuck.open();
     await ticking;
   }
 });
@@ -500,8 +507,12 @@ test('clearTimeout disarms a timer of the clock and ignores any other value', as
   // Arrange
   await using clock = new TestClock(t, 0);
   const fired: string[] = [];
-  const cleared = clock.setTimeout(() => fired.push('cleared'), 100);
-  clock.setTimeout(() => fired.push('kept'), 200);
+  const cleared = clock.setTimeout(() => {
+    fired.push('cleared');
+  }, 100);
+  clock.setTimeout(() => {
+    fired.push('kept');
+  }, 200);
 
   // Act
   clock.clearTimeout(cleared);
@@ -600,9 +611,9 @@ test('a disposal with a target that does not become idle within 100 ms rejects w
   const clock = new TestClock(t, 0);
   await using _withoutIdle = await clock.attach({});
   await using _quiet = await clock.attach(new Work());
-  const stuck = Promise.withResolvers<void>();
+  const stuck = new Latch();
   const work = new Work();
-  work.start(stuck.promise);
+  work.start(stuck.wait());
   let asked = Number.NaN;
   await using _stuck = await clock.attach({
     idle: () => {
@@ -636,7 +647,7 @@ test('a disposal with a target that does not become idle within 100 ms rejects w
       return true;
     });
   } finally {
-    stuck.resolve();
+    stuck.open();
   }
 });
 
@@ -663,9 +674,9 @@ test('a disposal waits up to 100 ms for a target that becomes idle, and resolves
 test('a disposal during a step that the test did not await rejects with PendingWorkError, which names the step and the target that held it', async (t) => {
   // Arrange
   const clock = new TestClock(t, 0);
-  const stuck = Promise.withResolvers<void>();
+  const stuck = new Latch();
   const work = new Work();
-  work.start(stuck.promise);
+  work.start(stuck.wait());
   await using _attached = await clock.attach(work);
   const ticking = clock.tick(1_000);
   try {
@@ -690,7 +701,7 @@ test('a disposal during a step that the test did not await rejects with PendingW
     });
     await assert.rejects(ticking, { message: 'The TestClock was disposed' });
   } finally {
-    stuck.resolve();
+    stuck.open();
   }
 });
 
@@ -710,12 +721,12 @@ test("when the test's signal aborts during a step, the step rejects with its rea
   // Arrange
   const { controller, diagnostics, test: context } = fakeTest();
   await using clock = new TestClock(context, 0);
-  const stuck = Promise.withResolvers<void>();
+  const stuck = new Latch();
   const work = new Work();
   await using _quiet = await clock.attach(new Work());
   await using _attached = await clock.attach(work);
   clock.setTimeout(() => {
-    work.start(stuck.promise);
+    work.start(stuck.wait());
   }, 1_000);
   clock.setTimeout(() => {}, 62_000);
   const ticking = clock.tick(60_000);
@@ -734,7 +745,7 @@ test("when the test's signal aborts during a step, the step rejects with its rea
       /^TestClock stopped at 1000 ms during tick\(60000\): attached target 1 had not settled for \d+ ms; 1 timer armed, the next at 62000 ms$/,
     );
   } finally {
-    stuck.resolve();
+    stuck.open();
   }
 });
 

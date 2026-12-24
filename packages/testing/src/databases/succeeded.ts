@@ -14,6 +14,6 @@ export async function succeeded(
     cancel,
   );
   if (exitCode !== 0)
-    throw new Error(`${command[0]} exited with ${exitCode}: ${output}`);
+    throw new Error(`${String(command[0])} exited with ${exitCode}: ${output}`);
   return stdout;
 }

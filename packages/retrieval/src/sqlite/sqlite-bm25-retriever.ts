@@ -8,7 +8,7 @@ import type {
   Head,
   ItemOf,
 } from '../grouping.ts';
-import { headsWithInnerHits } from '../grouping.ts';
+import { collapseCell, headsWithInnerHits } from '../grouping.ts';
 import type { Metadata, StoredPassage } from '../passage.ts';
 import { type QueryType, keywordQueryOf } from '../query-bundle.ts';
 import type { RetrievalResult } from '../retrieval-result.ts';
@@ -212,7 +212,7 @@ export class SqliteBM25Retriever<
                 query: Number(query),
                 passage,
                 score: Number(score),
-                collapse: JSON.parse(String(collapse)),
+                collapse,
                 innerHits,
                 extra: {},
               }),
@@ -234,7 +234,7 @@ export class SqliteBM25Retriever<
       passages: rows.map(({ cells: [score, collapse], passage }) => ({
         passage,
         score: Number(score),
-        collapse: JSON.parse(String(collapse)),
+        collapse: collapseCell(collapse),
       })),
       failures: new Map(),
     };

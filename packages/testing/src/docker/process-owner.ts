@@ -190,7 +190,7 @@ export class ProcessContainer implements AsyncDisposable {
     return result;
   }
 
-  async *#iterating(chunks: AsyncIterable<unknown>): AsyncGenerator<unknown> {
+  async *#iterating(chunks: AsyncIterable<unknown>): AsyncGenerator {
     try {
       yield* chunks;
     } catch (error) {

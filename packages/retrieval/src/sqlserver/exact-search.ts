@@ -7,6 +7,7 @@ import {
   type GroupKeys,
   type Head,
   type SimilarityGrouping,
+  collapseCell,
   headsWithInnerHits,
 } from '../grouping.ts';
 import {
@@ -217,7 +218,7 @@ export class ExactSearch<
           query: Number(cells['query']),
           passage: passage(cells['passage'], metadata),
           score: Number(cells['score']),
-          collapse: JSON.parse(String(cells['collapse'])),
+          collapse: cells['collapse'],
           innerHits: cells['innerHits'],
           extra: vectorOf(cells['vector']),
         })),
@@ -251,7 +252,7 @@ export class ExactSearch<
       lists[Number(cells['query'])]?.push({
         passage: passage(cells['passage'], metadata),
         score: Number(cells['score']),
-        collapse: JSON.parse(String(cells['collapse'])),
+        collapse: collapseCell(cells['collapse']),
         ...vectorOf(cells['vector']),
       });
     }

@@ -80,7 +80,7 @@ export class StreamHarness {
       async collectUntilError() {
         const chunks: T[] = [];
         try {
-          while (true) {
+          for (;;) {
             const { done, value } = await reader.read();
             if (done) return { status: 'completed', chunks };
             chunks.push(value);

@@ -174,8 +174,10 @@ test('a dedicated server whose every container exits before it is ready rejects 
   ]);
   assert.deepEqual(await client.containers.list(labelled), []);
   assert.equal(volumes.length, 3);
-  for (const name of volumes)
-    assert.equal(await client.volumes.find(name), undefined);
+  const left = await Promise.all(
+    volumes.map((name) => client.volumes.find(name)),
+  );
+  assert.deepEqual(left, [undefined, undefined, undefined]);
 });
 
 test('a dedicated server whose container still runs at its readiness time limit is not replaced', async () => {

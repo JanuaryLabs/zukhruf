@@ -101,7 +101,11 @@ export function scalar(value: unknown): Scalar {
   ) {
     return value;
   }
-  throw new TypeError(
+  throw notScalar(value);
+}
+
+function notScalar(value: unknown): TypeError {
+  return new TypeError(
     `A filter value is a string, a number, a bigint, a boolean or null, not ${String(value)}`,
   );
 }

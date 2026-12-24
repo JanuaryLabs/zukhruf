@@ -203,10 +203,18 @@ function owned(config: pg.PoolConfig): OwnedPool<pg.Pool> {
   const pool = new pg.Pool(config);
   const open = new Set<pg.PoolClient>();
   const checkedOut = new Set<pg.PoolClient>();
-  pool.on('connect', (client) => open.add(client));
-  pool.on('remove', (client) => open.delete(client));
-  pool.on('acquire', (client) => checkedOut.add(client));
-  pool.on('release', (_error, client) => checkedOut.delete(client));
+  pool.on('connect', (client) => {
+    open.add(client);
+  });
+  pool.on('remove', (client) => {
+    open.delete(client);
+  });
+  pool.on('acquire', (client) => {
+    checkedOut.add(client);
+  });
+  pool.on('release', (_error, client) => {
+    checkedOut.delete(client);
+  });
   return {
     pool,
     async end() {
@@ -216,7 +224,9 @@ function owned(config: pg.PoolConfig): OwnedPool<pg.Pool> {
         client.release(new Error('The disposal of its pool destroyed it.'));
       await ended;
       while (open.size > 0)
-        await new Promise((removed) => pool.once('remove', removed));
+        await new Promise<void>((removed) => {
+          pool.once('remove', () => removed());
+        });
       return leaked.length;
     },
   };
@@ -294,9 +304,9 @@ export class Postgres {
    * server and key, under the server's advisory lock, so concurrent processes
    * build it once (ADR 0038).
    */
-  template({ key, build }: PostgresTemplateOptions): PostgresTemplate {
+  template(input: PostgresTemplateOptions): PostgresTemplate {
     const { image, user } = this.#options;
-    const name = templateName(key, image, user);
+    const name = templateName(input.key, image, user);
     return {
       database: async (cancel = {}) => {
         const container = await this.#docker.reuse(
@@ -307,7 +317,12 @@ export class Postgres {
         } catch (error) {
           if (!isUndefinedDatabase(error)) throw error;
         }
-        await this.#build(container, name, build, cancel);
+        await this.#build(
+          container,
+          name,
+          (database) => input.build(database),
+          cancel,
+        );
         return await this.#clone(container, name, cancel);
       },
     };

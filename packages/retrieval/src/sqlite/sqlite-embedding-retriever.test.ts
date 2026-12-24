@@ -1206,7 +1206,7 @@ void suite.each(searches, (search) =>
         vector: 'none',
         query: 'who',
       });
-      assert.equal(result?.score, 1);
+      assert.equal(result.score, 1);
     });
 
     // A host's metadata: the year of the source row, a number, and no other
@@ -1735,9 +1735,9 @@ void suite.each(searches, (search) =>
         passages: 'docs_passages',
         metadata: (columns) => ({
           product:
-            columns['product'] === null
-              ? null
-              : strings(JSON.parse(String(columns['product']))),
+            typeof columns['product'] === 'string'
+              ? strings(JSON.parse(columns['product']))
+              : null,
         }),
       });
 
@@ -2094,7 +2094,7 @@ void suite.each(searches, (search) =>
           ['n', ['x'], [['m', 0]], 1],
         ],
       );
-      assert.deepEqual(first?.passages[0]?.innerHits.hits[0]?.vector, v08);
+      assert.deepEqual(first.passages[0]?.innerHits.hits[0]?.vector, v08);
     });
 
     test('under a chain, the members of a head come from every level: the passages of each head below that it collapsed, not the passages that share its value', async () => {

@@ -293,8 +293,8 @@ async function failedConnection(
   const [{ State }, { output }] = facts;
   const state =
     State?.Status === 'exited'
-      ? `exited with code ${State.ExitCode}`
-      : `is ${State?.Status}`;
+      ? `exited with code ${String(State.ExitCode)}`
+      : `is ${String(State?.Status)}`;
   return new Error(
     `${failed}. The container ${state}. The last lines of its output:\n${output}`,
     { cause: error },
@@ -319,12 +319,13 @@ async function ended(container: Container): Promise<boolean> {
  * last error and keeps the earlier ones in `precedingErrors`.
  */
 function firstError(error: unknown): unknown {
-  const [cause] =
+  const causes: unknown[] =
     Error.isError(error) &&
     'precedingErrors' in error &&
     Array.isArray(error.precedingErrors)
       ? error.precedingErrors
       : [];
+  const cause = causes[0];
   return Error.isError(cause) ? cause : error;
 }
 
@@ -370,7 +371,7 @@ export class SqlServer {
     const docker = await new DockerTestbed({ environment }).client();
     const { Architecture } = await docker.info();
     if (NATIVE_ARCHITECTURES.has(Architecture ?? '')) return false;
-    return `the engine runs ${Architecture} and emulates the ${PLATFORM} of SQL Server, which Microsoft does not support`;
+    return `the engine runs ${String(Architecture)} and emulates the ${PLATFORM} of SQL Server, which Microsoft does not support`;
   }
 
   /**
