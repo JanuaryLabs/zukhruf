@@ -163,6 +163,7 @@
     "fetch-cookie": "^3.2.0",
     "p-memoize": "^9.0.0",
     "p-retry": "^9.0.0",
+    "selfsigned": "^5.5.0",
     "shlex": "^3.0.1"
   },
   "peerDependencies": {

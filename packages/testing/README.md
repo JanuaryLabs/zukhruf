@@ -788,6 +788,37 @@ services:
 
 A program that writes its compose file, or starts the container itself, takes the service from `await issuer.service(settings, { signal })`. It gives `image`, the tag of the image on the engine, which it builds unless the engine has it, and `environment`, `{ OIDC_ISSUER_CONFIG }` with the settings as you gave them. `start()` runs the same service.
 
+### Serve the issuer over https
+
+Some clients refuse an issuer on plain http: the MCP SDK sends a token request over http only to a loopback name. `secureService(name, settings, { signal })` gives an issuer that only https reaches, at `https://<name>:8443/`, where `name` is the name of its service on the network. Give the certificate to each client of the issuer:
+
+```ts
+const secure = await new OidcIssuer({
+  environment: process.env,
+}).secureService('issuer', { resources });
+
+const compose = {
+  configs: { 'issuer-certificate': { content: secure.certificate } },
+  services: {
+    issuer: { image: secure.image, environment: secure.environment },
+    api: {
+      image: 'my-api',
+      configs: [{ source: 'issuer-certificate', target: '/issuer.pem' }],
+      environment: {
+        OAUTH_ISSUER: secure.url.href,
+        NODE_EXTRA_CA_CERTS: '/issuer.pem',
+      },
+      depends_on: { issuer: { condition: 'service_healthy' } },
+    },
+  },
+};
+```
+
+- **Node.js and Bun read `NODE_EXTRA_CA_CERTS` only as a process starts.** A test process that already runs gives `secure.certificate` to its client in place of it, such as the `ca` of an undici `Agent`, or `requestTls.ca` of a `ProxyAgent`.
+- **The certificate is self-signed, for `name` and localhost.** Each call makes a new one, valid for 365 days from one hour in the past. A client that reaches the issuer by another name refuses it.
+- **Only https faces the network.** Port 8080 listens on the container's loopback, for the healthcheck, so another container cannot connect to it.
+- **The private key is in `environment`**, as `OIDC_ISSUER_TLS`, beside the settings. The key protects a test issuer only.
+
 ## Run promptfoo in a folder
 
 A test of promptfoo code, such as an assertion, a provider or an extension, runs the promptfoo CLI of the project. `PromptfooFolder.create({ files, environment })` writes the files into a new temporary folder. `run(args)` runs `promptfoo <args>` in the folder. `eval(args)` runs `promptfoo eval -c promptfooconfig.ts --no-cache --no-table --no-progress-bar -o out.json` with the args after these flags, and gives the `results` of `out.json`. The commands run one after the other in the same folder, as the commands of Go's [testscript](https://pkg.go.dev/github.com/rogpeppe/go-internal/testscript) run in `$WORK`. Thus `eval --retry-errors` and `export eval latest` read the database of the eval before them.
@@ -1208,6 +1239,10 @@ interface OidcIssuerService {
   readonly image: string;
   readonly environment: Readonly<Record<string, string>>;
 }
+interface SecureOidcIssuerService extends OidcIssuerService {
+  readonly url: URL; // https://<name>:8443/, the iss of its tokens
+  readonly certificate: string; // the PEM that a client trusts
+}
 interface StartedOidcIssuer extends AsyncDisposable {
   readonly url: URL;
   readonly server: DedicatedServer;
@@ -1225,6 +1260,11 @@ class OidcIssuer {
     settings: OidcIssuerSettings,
     cancel?: CancelOptions,
   ): Promise<OidcIssuerService>;
+  secureService(
+    name: string,
+    settings: OidcIssuerSettings,
+    cancel?: CancelOptions,
+  ): Promise<SecureOidcIssuerService>;
   start(
     settings: OidcIssuerSettings,
     cancel?: CancelOptions,

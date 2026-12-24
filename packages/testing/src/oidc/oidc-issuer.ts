@@ -2,6 +2,7 @@ import { hash, randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 
 import fetchCookie from 'fetch-cookie';
+import { generate } from 'selfsigned';
 
 import type { CancelOptions } from '@zukhruf/docker';
 
@@ -68,8 +69,16 @@ export interface AuthorizeOptions extends CancelOptions {
 export interface OidcIssuerService {
   /** The tag of the image on the engine. */
   readonly image: string;
-  /** The environment of the service: `OIDC_ISSUER_CONFIG`, the settings. */
+  /** The environment of the service: `OIDC_ISSUER_CONFIG`, the settings, and `OIDC_ISSUER_TLS` of a secure service. */
   readonly environment: Readonly<Record<string, string>>;
+}
+
+/** An issuer that serves https alone under its service name on the network, for a client that refuses plain http. */
+export interface SecureOidcIssuerService extends OidcIssuerService {
+  /** The issuer as each party of the network names it, `https://<name>:8443/`: the `iss` of its tokens. */
+  readonly url: URL;
+  /** The PEM that a client of the issuer trusts, such as through `NODE_EXTRA_CA_CERTS`. Its key is in `environment`. */
+  readonly certificate: string;
 }
 
 /** A started issuer, which its disposal removes. */
@@ -95,8 +104,14 @@ export interface StartedOidcIssuer extends AsyncDisposable {
 /** The issuer's port in its container. */
 const PORT = 8080;
 
+/** The https port in its container: the client documents, and a secure service's issuer. */
+const HTTPS_PORT = 8443;
+
 /** The origin where the issuer serves its client documents to itself. */
-const DOCUMENTS_ORIGIN = 'https://localhost:8443';
+const DOCUMENTS_ORIGIN = `https://localhost:${HTTPS_PORT}`;
+
+/** How far in the past a certificate starts: an engine on another machine can have a slower clock. */
+const CERTIFICATE_BACKDATE_MS = 60 * 60 * 1000;
 
 /** The most redirects that one authorization follows before it reaches the client. */
 const MAX_REDIRECTS = 10;
@@ -130,6 +145,34 @@ function isServedClients(body: unknown): body is ServedClients {
     'clients' in body &&
     Array.isArray(body.clients)
   );
+}
+
+/**
+ * Makes a self-signed certificate of the service `name`, and its key, as PEM.
+ * It also names localhost, where the issuer fetches its own client documents.
+ */
+async function selfSigned(
+  name: string,
+  clock: { readonly Date: { now(): number } },
+): Promise<{ certificate: string; key: string }> {
+  const { cert, private: key } = await generate(
+    [{ name: 'commonName', value: name }],
+    {
+      keyType: 'ec',
+      algorithm: 'sha256',
+      notBeforeDate: new Date(clock.Date.now() - CERTIFICATE_BACKDATE_MS),
+      extensions: [
+        {
+          name: 'subjectAltName',
+          altNames: [
+            { type: 2, value: name },
+            { type: 2, value: 'localhost' },
+          ],
+        },
+      ],
+    },
+  );
+  return { certificate: cert, key };
 }
 
 /** Reads the client documents of the issuer at `url` from the image's test-only route. */
@@ -173,6 +216,30 @@ export class OidcIssuer {
     return {
       image: await this.image(cancel),
       environment: { OIDC_ISSUER_CONFIG: JSON.stringify(settings) },
+    };
+  }
+
+  /**
+   * The service of an issuer that only https reaches, at `https://<name>:8443/`:
+   * `name` is the service's name on its network. Each call makes a certificate
+   * for `name` before anything starts, so that a client that starts with the
+   * issuer can already trust it. The signal ends each wait of the call.
+   */
+  async secureService(
+    name: string,
+    settings: OidcIssuerSettings,
+    cancel: CancelOptions = {},
+  ): Promise<SecureOidcIssuerService> {
+    const { image, environment } = await this.service(settings, cancel);
+    const { certificate, key } = await selfSigned(name, globalThis);
+    return {
+      image,
+      environment: {
+        ...environment,
+        OIDC_ISSUER_TLS: JSON.stringify({ certificate, key }),
+      },
+      url: new URL(`https://${name}:${HTTPS_PORT}/`),
+      certificate,
     };
   }
 
