@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 
-import { writeJson } from '@nx/devkit';
+import { updateJson, writeJson } from '@nx/devkit';
 
 import { test } from '@zukhruf/parameterized-test';
 
 import {
+  type GeneratedManifest,
   readManifest,
   readNxJson,
   readTsconfig,
@@ -547,6 +548,30 @@ test('a backend that is not a node-app stops the generator', async () => {
     {
       message:
         'apps/api has no sdk-it.config.ts, so it is not a node-app. Run @zukhruf/nx:node-app apps/api first.',
+    },
+  );
+});
+
+test('a backend whose build has an executor of no server build stops the generator, which names both and the ones it knows', async () => {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  updateJson(
+    tree,
+    'apps/backend/package.json',
+    (manifest: GeneratedManifest) => {
+      manifest.nx.targets.build.executor = '@nx/webpack:webpack';
+      return manifest;
+    },
+  );
+
+  await assert.rejects(
+    prismaGenerator(tree, {
+      directory: 'packages/db',
+      backend: 'apps/backend',
+    }),
+    {
+      message:
+        "The build target of apps/backend has the executor @nx/webpack:webpack, so the generator does not know how its image gets the server's code. It knows @nx/esbuild:esbuild.",
     },
   );
 });

@@ -1618,14 +1618,15 @@ The build stage copies `package-lock.json`, `package.json`, `.npmrc` and the man
 
 ### Errors of the app generators
 
-| Error                                                                  | When                                                          |
-| ---------------------------------------------------------------------- | ------------------------------------------------------------- |
-| `The root package name "acme" has no scope.`                           | The root package is not named `@<scope>/source` (from `init`) |
-| `The directory "../x" is not a folder in the workspace.`               | `directory` leaves the workspace or is empty                  |
-| `apps/backend has no sdk-it.config.ts, so it is not a node-app. Run …` | `pair --api` names a project that `node-app` did not write    |
-| `apps/web has no vite.config.ts, so it is not a react-app. Run …`      | `pair --web` names a project that `react-app` did not write   |
-| `A UI package goes under packages/, not "…".`                          | `ui-package` outside `packages/`                              |
-| `<root> already belongs to <name>.`                                    | `ui-package` on a folder of another package                   |
+| Error                                                                                   | When                                                                                            |
+| --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `The root package name "acme" has no scope.`                                            | The root package is not named `@<scope>/source` (from `init`)                                   |
+| `The directory "../x" is not a folder in the workspace.`                                | `directory` leaves the workspace or is empty                                                    |
+| `apps/backend has no sdk-it.config.ts, so it is not a node-app. Run …`                  | `pair --api` names a project that `node-app` did not write                                      |
+| `The build target of apps/backend has the executor …, so the generator does not know …` | `pair --api` names a backend whose `build` has no executor, or one that `node-app` never writes |
+| `apps/web has no vite.config.ts, so it is not a react-app. Run …`                       | `pair --web` names a project that `react-app` did not write                                     |
+| `A UI package goes under packages/, not "…".`                                           | `ui-package` outside `packages/`                                                                |
+| `<root> already belongs to <name>.`                                                     | `ui-package` on a folder of another package                                                     |
 
 ### What stays in factory after the move
 
@@ -1712,11 +1713,12 @@ Write each migration with `npx nx run @acme/db:migrate:create --name <name>`, th
 
 ### Errors of the prisma generator
 
-| Error                                                                  | When                                                      |
-| ---------------------------------------------------------------------- | --------------------------------------------------------- |
-| `apps/api has no sdk-it.config.ts, so it is not a node-app. Run …`     | `--backend` names a project that `node-app` did not write |
-| `packages/db already belongs to @acme/other.`                          | `directory` holds another package                         |
-| `apps/backend/src/server.ts has no "import './startup.ts';", so the …` | a backend file lost the line that the wiring changes      |
+| Error                                                                                   | When                                                                                           |
+| --------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `apps/api has no sdk-it.config.ts, so it is not a node-app. Run …`                      | `--backend` names a project that `node-app` did not write                                      |
+| `The build target of apps/backend has the executor …, so the generator does not know …` | `--backend` names a backend whose `build` has no executor, or one that `node-app` never writes |
+| `packages/db already belongs to @acme/other.`                                           | `directory` holds another package                                                              |
+| `apps/backend/src/server.ts has no "import './startup.ts';", so the …`                  | a backend file lost the line that the wiring changes                                           |
 
 ### Test the prisma generator
 

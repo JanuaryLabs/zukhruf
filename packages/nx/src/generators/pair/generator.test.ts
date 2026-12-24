@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { writeJson } from '@nx/devkit';
+import { updateJson, writeJson } from '@nx/devkit';
 
-import { readManifest } from '../../testing/generated-json.ts';
+import {
+  type GeneratedManifest,
+  readManifest,
+} from '../../testing/generated-json.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
 import { lintManifests } from '../../testing/lint-manifests.ts';
 import { lintNodeEnv } from '../../testing/lint-node-env.ts';
@@ -88,6 +91,50 @@ test('an api that is not a node-app stops the generator', async () => {
   await assert.rejects(
     pairGenerator(tree, { api: 'apps/backend', web: 'apps/web' }),
     /apps\/backend has no sdk-it\.config\.ts, so it is not a node-app\. Run @zukhruf\/nx:node-app apps\/backend first\./,
+  );
+});
+
+test('an api whose build has an executor of no server build stops the generator, which names both and the ones it knows', async () => {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  await reactAppGenerator(tree, { directory: 'apps/web' });
+  updateJson(
+    tree,
+    'apps/backend/package.json',
+    (manifest: GeneratedManifest) => {
+      manifest.nx.targets.build.executor = '@nx/webpack:webpack';
+      return manifest;
+    },
+  );
+
+  await assert.rejects(
+    pairGenerator(tree, { api: 'apps/backend', web: 'apps/web' }),
+    {
+      message:
+        "The build target of apps/backend has the executor @nx/webpack:webpack, so the generator does not know how its image gets the server's code. It knows @nx/esbuild:esbuild.",
+    },
+  );
+});
+
+test('an api with no build target stops the generator', async () => {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  await reactAppGenerator(tree, { directory: 'apps/web' });
+  updateJson(
+    tree,
+    'apps/backend/package.json',
+    (manifest: GeneratedManifest) => {
+      Reflect.deleteProperty(manifest.nx.targets, 'build');
+      return manifest;
+    },
+  );
+
+  await assert.rejects(
+    pairGenerator(tree, { api: 'apps/backend', web: 'apps/web' }),
+    {
+      message:
+        "The build target of apps/backend has no executor, so the generator does not know how its image gets the server's code. It knows @nx/esbuild:esbuild.",
+    },
   );
 });
 

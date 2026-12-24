@@ -9,7 +9,7 @@ import {
 import { addLines } from '../add-lines.ts';
 import { appDirectory, projectNameOf } from '../app-directory.ts';
 import { pluginName } from '../init/nx-json.ts';
-import { portOf } from '../pair/generator.ts';
+import { portOf } from '../node-app/node-app.ts';
 import { workspaceScope } from '../workspace-scope.ts';
 import {
   appCheckAndTestYml,
