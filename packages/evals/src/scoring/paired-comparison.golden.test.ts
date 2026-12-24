@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { z } from 'zod';
+
 import { test } from '@zukhruf/parameterized-test';
 import { defaultRng } from '@zukhruf/random';
 import { BcaInterval, Linear } from '@zukhruf/statistics';
@@ -22,44 +24,63 @@ import {
 // give a better, a worse and an inconclusive verdict, for a name where higher
 // is better and for one where lower is better, and an interval of [0, 0]. Each
 // add is [test id, {name: [part, whole]}, weight].
-type Add = readonly [
-  string,
-  Readonly<Record<string, [number, number]>>,
-  number,
-];
-type Case = {
-  readonly case: string;
-  readonly name: string;
-  readonly higherIsBetter: boolean;
-  readonly seed: number;
-  readonly nResamples: number;
-  readonly baseline: readonly Add[];
-  readonly change: readonly Add[];
-  readonly verdict: {
-    readonly name: string;
-    readonly result: string;
-    readonly difference: {
-      readonly observed: number;
-      readonly low: number;
-      readonly high: number;
-    };
-    readonly p: number;
-    readonly means: { readonly baseline: number; readonly change: number };
-    readonly effectSize:
-      | { readonly kind: 'standardized'; readonly value: number }
-      | { readonly kind: 'constant'; readonly difference: number };
-    readonly improvements: number;
-    readonly regressions: number;
-    readonly ties: number;
-    readonly tests: number;
-  };
-};
-const { cases }: { readonly cases: readonly Case[] } = JSON.parse(
-  readFileSync(
-    join(import.meta.dirname, 'fixtures/paired-comparison/expected.json'),
-    'utf8',
-  ),
-);
+const add = z.tuple([
+  z.string(),
+  z.record(z.string(), z.tuple([z.number(), z.number()])),
+  z.number(),
+]);
+type Add = z.infer<typeof add>;
+const { cases } = z
+  .strictObject({
+    generator: z.string(),
+    cases: z.array(
+      z.strictObject({
+        case: z.string(),
+        name: z.string(),
+        higherIsBetter: z.boolean(),
+        seed: z.number(),
+        nResamples: z.number(),
+        baseline: z.array(add),
+        change: z.array(add),
+        verdict: z.strictObject({
+          name: z.string(),
+          result: z.string(),
+          difference: z.strictObject({
+            observed: z.number(),
+            low: z.number(),
+            high: z.number(),
+          }),
+          p: z.number(),
+          smallestP: z.number(),
+          resamples: z.number(),
+          nResamples: z.number(),
+          means: z.strictObject({ baseline: z.number(), change: z.number() }),
+          effectSize: z.discriminatedUnion('kind', [
+            z.strictObject({
+              kind: z.literal('standardized'),
+              value: z.number(),
+            }),
+            z.strictObject({
+              kind: z.literal('constant'),
+              difference: z.number(),
+            }),
+          ]),
+          improvements: z.number(),
+          regressions: z.number(),
+          ties: z.number(),
+          tests: z.number(),
+        }),
+      }),
+    ),
+  })
+  .parse(
+    JSON.parse(
+      readFileSync(
+        join(import.meta.dirname, 'fixtures/paired-comparison/expected.json'),
+        'utf8',
+      ),
+    ),
+  );
 
 const experimentOf = (adds: readonly Add[]) => {
   const experiment = new Experiment();

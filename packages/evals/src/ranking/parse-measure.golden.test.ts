@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { z } from 'zod';
+
 import { test } from '@zukhruf/parameterized-test';
 
 import {
@@ -33,24 +35,39 @@ const CLASSES = {
 // and its options (`cases`), what ir_measures 0.4.3's parse_measure reads
 // each name of `parsed` as: str() of the measure that it parses and
 // validates, or the class of its error. generate.py makes it.
-type Parsed =
-  | { readonly input: string; readonly name: string }
-  | { readonly input: string; readonly error: string };
-const {
-  cases,
-  parsed,
-}: {
-  readonly cases: readonly {
-    readonly measure: keyof typeof CLASSES;
-    readonly name: string;
-  }[];
-  readonly parsed: readonly Parsed[];
-} = JSON.parse(
-  readFileSync(
-    join(import.meta.dirname, 'fixtures/ir-measures/expected.json'),
-    'utf8',
-  ),
-);
+const parsedName = z.union([
+  z.strictObject({ input: z.string(), name: z.string() }),
+  z.strictObject({ input: z.string(), error: z.string() }),
+]);
+type Parsed = z.infer<typeof parsedName>;
+const { cases, parsed } = z
+  .object({
+    cases: z.array(
+      z.object({
+        measure: z.enum([
+          'NormalizedDcg',
+          'HitRate',
+          'ReciprocalRank',
+          'AveragePrecision',
+          'BinaryPreference',
+          'InferredAveragePrecision',
+          'RankedPrecision',
+          'RankedRecall',
+          'Unjudged',
+        ]),
+        name: z.string(),
+      }),
+    ),
+    parsed: z.array(parsedName),
+  })
+  .parse(
+    JSON.parse(
+      readFileSync(
+        join(import.meta.dirname, 'fixtures/ir-measures/expected.json'),
+        'utf8',
+      ),
+    ),
+  );
 
 // The names that ir_measures reads and the package refuses, each with its
 // reason (ranking ADR 0025).

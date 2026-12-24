@@ -659,7 +659,7 @@ A label outside the class set counts in no class, as scikit-learn gives it when 
 
 ### Probabilities
 
-`ProbabilityComparer` reads the actual probability of each class of an answer and gives a `ProbabilityComparison`. The answer is a `Map`, a plain object or the JSON text of an object. A key is a number label when the expected label is a number. A probability outside [0, 1] throws a `RangeError`. The case has one expected label.
+`ProbabilityComparer` reads the actual probability of each class of an answer and gives a `ProbabilityComparison`. The answer is a `Map`, a plain object or the JSON text of an object. A key is a number label when the expected label is a number. A probability outside [0, 1] throws a `RangeError`, and a key that is not a label throws a `TypeError`. The case has one expected label.
 
 `BrierScore` follows scikit-learn's `brier_score_loss`. For one answer, it adds the squares of (1 for the expected label, else 0, minus the probability) over the classes in sorted order, with numpy's pairwise sum. For two classes, it multiplies the sum by 0.5. `new BrierScore({ positiveLabel })` reads only the probability p of the positive label, and the two classes are 1 − p and p. `form` is the arithmetic of the score of p (ADR 0003). `new TwoColumnForm()` is scikit-learn's and the default: 0.5 × the sum of the squares of the two classes. `new SquaredErrorForm()` is (p − y)², as numpy gives `np.mean((p - y) ** 2)`. The two forms can differ in the last bit. A form needs `positiveLabel`. Its ratio is the score of one answer over 1. `brierScore.mean(comparisons, weights)` gives the score of a whole run with numpy's pairwise sum, bit for bit.
 
@@ -1408,7 +1408,7 @@ The package throws the built-in error classes, and `UnscoredAnswerError` of `./p
 | `Error`               | `LabelVarsCase` reads an expected value that is not a label or a list of labels. `LabelVarsCase` reads a `vars.weight` that is not a number.                                                                                                                                                                                                                                                                                                                                                         |
 | `TypeError`           | `BrierScore` without a `positiveLabel` sorts the labels of an answer, and they mix a number and a string, which scikit-learn refuses.                                                                                                                                                                                                                                                                                                                                                                |
 | `TypeError`           | `LabelComparer` gets an actual answer that is not a label, a list of labels or text, such as a `Map` or a `Set`.                                                                                                                                                                                                                                                                                                                                                                                     |
-| `TypeError`           | `ProbabilityComparer` gets an actual answer that is not a `Map`, a plain object or the JSON text of an object.                                                                                                                                                                                                                                                                                                                                                                                       |
+| `TypeError`           | `ProbabilityComparer` gets an actual answer that is not a `Map`, a plain object or the JSON text of an object, or a key that is not a label: a finite number or a string, and a number when the expected label is one.                                                                                                                                                                                                                                                                               |
 | `TypeError`           | `RankingComparer` gets an actual answer that is not a list of ids, a list of `{ id, score }` with a finite score, or the JSON text of one.                                                                                                                                                                                                                                                                                                                                                           |
 | `FileNotFoundError`   | A layout reads a file system that has no file of the test collection: the error of `open` of `@zukhruf/fs`, unchanged.                                                                                                                                                                                                                                                                                                                                                                               |
 | `TypeError`           | `QrelsVarsCase` reads a `vars.expected` that is missing or not an object, or a `vars.weight` that is not a number. `QrelsCase` gets a grade that is not a whole number; the message names the document.                                                                                                                                                                                                                                                                                              |
@@ -1774,7 +1774,7 @@ export class Heatmap {
   });
 }
 /** A count of things with a thousands separator, such as 1,271, which every section of every family writes its counts with. */
-export const count: Intl.NumberFormat['format'];
+export const count: (value: number) => string;
 /** A simultaneous interval as the report writes it: [+0.001, +0.049] at 97.5% (1 − alpha to one decimal, or to the fewest more at which a level below 1 does not read 100%, such as 99.96%), (−∞, ∞) at local level 0, and [0, ∞) or (−∞, 0] for a rejected score, on the side of change − baseline. */
 export function simultaneousNotation(interval: SimultaneousInterval): string;
 
@@ -2327,12 +2327,11 @@ export interface QueryFormat<Q> {
 export class TextQuery implements QueryFormat<string> {}
 /** corpus.jsonl, queries.jsonl and qrels/<split>.tsv (BEIR GenericDataLoader). */
 export class BeirLayout<Q = string> implements Layout<Q> {
+  /** Without queries, which only a Layout<string> may leave out, each query is its text (TextQuery). */
   constructor(options: {
     readonly split: string;
-    readonly queries: QueryFormat<Q>;
+    readonly queries?: QueryFormat<Q>;
   });
-  /** Reads and writes each query as its text (TextQuery). */
-  constructor(options: { readonly split: string });
   toJSON(): { readonly format: 'beir'; readonly split: string };
 }
 /** corpus.jsonl, queries.jsonl and qrels.json (ranx). */
@@ -2344,13 +2343,12 @@ export class JsonQrelsLayout<Q = string> implements Layout<Q> {
 }
 /** One subset and split of a Hugging Face dataset repository: README.md configs by MTEB's names; a split is its files in order, JSON Lines or parquet, named or by a glob; write writes each config's split as parquet whose schema types its columns. */
 export class HfDatasetLayout<Q = string> implements Layout<Q> {
+  /** Without queries, which only a Layout<string> may leave out, each query is its text (TextQuery). */
   constructor(options: {
     readonly subset?: string;
     readonly split: string;
-    readonly queries: QueryFormat<Q>;
+    readonly queries?: QueryFormat<Q>;
   });
-  /** Reads and writes each query as its text (TextQuery). */
-  constructor(options: { readonly subset?: string; readonly split: string });
   toJSON(): {
     readonly format: 'hf';
     readonly subset?: string;
@@ -2474,7 +2472,7 @@ export type AveragePrecisionOptions = {
   relevanceLevel?: number;
 };
 export class AveragePrecision<
-  const O extends AveragePrecisionOptions = Record<never, never>,
+  const O extends AveragePrecisionOptions = NoOptions<AveragePrecisionOptions>,
 > implements Measure<
   MeasureName<'AP', O, 'k' | 'relevanceLevel' | 'judgedOnly'>
 > {
@@ -2483,7 +2481,7 @@ export class AveragePrecision<
 /** Ratio(1, rank) of the first relevant document in the first k, else Ratio(0, 1); trec_eval's recip_rank with no k. Named RR, RR@k, RR(rel=2)@k; never MRR. */
 export type ReciprocalRankOptions = AveragePrecisionOptions;
 export class ReciprocalRank<
-  const O extends ReciprocalRankOptions = Record<never, never>,
+  const O extends ReciprocalRankOptions = NoOptions<ReciprocalRankOptions>,
 > implements Measure<
   MeasureName<'RR', O, 'k' | 'relevanceLevel' | 'judgedOnly'>
 > {
@@ -2509,14 +2507,15 @@ export class Unjudged<
 /** trec_eval's bpref: N is the judged documents below the level. Named Bpref, Bpref(rel=2). */
 export type BinaryPreferenceOptions = { relevanceLevel?: number };
 export class BinaryPreference<
-  const O extends BinaryPreferenceOptions = Record<never, never>,
+  const O extends BinaryPreferenceOptions = NoOptions<BinaryPreferenceOptions>,
 > implements Measure<MeasureName<'Bpref', O, 'relevanceLevel'>> {
   constructor(options?: O);
 }
 /** trec_eval's infAP: a judged document below the level is nonrelevant. Named infAP, infAP(rel=2). */
 export type InferredAveragePrecisionOptions = { relevanceLevel?: number };
 export class InferredAveragePrecision<
-  const O extends InferredAveragePrecisionOptions = Record<never, never>,
+  const O extends InferredAveragePrecisionOptions =
+    NoOptions<InferredAveragePrecisionOptions>,
 > implements Measure<MeasureName<'infAP', O, 'relevanceLevel'>> {
   constructor(options?: O);
 }

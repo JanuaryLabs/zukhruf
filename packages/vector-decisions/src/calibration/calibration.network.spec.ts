@@ -5,16 +5,28 @@ import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 
+import { z } from 'zod';
+
 import { TemporaryFiles } from '@zukhruf/fs';
 import { open } from '@zukhruf/sqlite-open';
 
 import {
   type Answer,
-  type CalibrationKind,
   type ContractErrorCode,
-  type DecisionRequest,
   DecisionService,
 } from '../index.ts';
+import {
+  answers,
+  calibration,
+  calibrationKind,
+  float,
+  floats,
+  matrix,
+  raw,
+  refusal,
+  registrable,
+  request,
+} from '../testing/golden-schemas.ts';
 import { rejection } from '../testing/rejection.ts';
 import {
   assertClose,
@@ -29,18 +41,13 @@ const TEMPERATURE_TOLERANCE = 1e-9;
 // The answers of decide, as the tests of DecisionService compare them.
 const TOLERANCE = 3e-7;
 
-type Registration = {
-  readonly family: string;
-  readonly kind: CalibrationKind;
-  readonly logits: readonly (readonly number[])[];
-  readonly targets: readonly number[];
-  readonly temperature: number;
-};
-
-type Answered = {
-  readonly request: DecisionRequest;
-  readonly answers: Readonly<Record<string, Answer>>;
-};
+const registration = z.strictObject({
+  family: z.string(),
+  kind: calibrationKind,
+  ...calibration,
+});
+const answered = z.strictObject({ request, answers });
+type Answered = z.infer<typeof answered>;
 
 // What Venn's own DecisionService gives (fixtures/generate.py): the
 // temperatures that register_calibration fits, the registrations that it
@@ -51,64 +58,56 @@ type Answered = {
 // "a non-ASCII family" holds a registration of the family "café" in an empty
 // registry, and the calibrations.json that it writes.
 // JSON has no NaN and no infinity, so the fixture writes them as strings.
-const golden: {
-  readonly raw: Readonly<Record<string, readonly number[]>>;
-  readonly fits: readonly {
-    readonly name: string;
-    readonly logits: readonly (readonly number[])[];
-    readonly targets: readonly number[];
-    readonly temperature: number;
-  }[];
-  readonly refused: readonly {
-    readonly logits: readonly (readonly number[])[];
-    readonly targets: readonly number[];
-    readonly code: ContractErrorCode;
-    readonly status: number;
-  }[];
-  readonly registrations: readonly Registration[];
-  readonly registry: string;
-  readonly deletions: readonly {
-    readonly family: string;
-    readonly kind: CalibrationKind;
-  }[];
-  readonly 'registry after deletions': string;
-  readonly 'past the bound': {
-    readonly logits: readonly (readonly number[])[];
-    readonly targets: readonly number[];
-    readonly temperature: number;
-    readonly 'venn temperature': number;
-  };
-  readonly 'a non-ASCII family': Registration & { readonly registry: string };
-  readonly registered: Readonly<
-    Record<string, Parameters<DecisionService['registerQuestion']>[0]>
-  >;
-  readonly answered: Readonly<
-    Record<
-      | 'no family'
-      | 'a family'
-      | 'a question without a type takes the Choice temperature'
-      | 'the family of the request'
-      | "the family of the question before the request's"
-      | 'a Score'
-      | 'a Noul'
-      | 'an IndexApply takes the Choice temperature'
-      | 'a questionRef'
-      | 'a questionRef and the family of the request',
-      Answered
-    >
-  >;
-  readonly 'answered after deletions': Readonly<
-    Record<'a family' | 'a Noul' | 'a Score', Answered>
-  >;
-} = JSON.parse(
-  readFileSync(join(import.meta.dirname, 'fixtures/expected.json'), 'utf8'),
-  (_key, value: unknown) => {
-    if (value === 'NaN') return Number.NaN;
-    if (value === 'Infinity') return Infinity;
-    if (value === '-Infinity') return -Infinity;
-    return value;
-  },
-);
+const golden = z
+  .object({
+    raw,
+    fits: z.array(z.strictObject({ name: z.string(), ...calibration })),
+    refused: z.array(
+      z.strictObject({ logits: matrix, targets: floats, ...refusal }),
+    ),
+    registrations: z.array(registration),
+    registry: z.string(),
+    deletions: z.array(
+      z.strictObject({ family: z.string(), kind: calibrationKind }),
+    ),
+    'registry after deletions': z.string(),
+    'past the bound': z.strictObject({
+      ...calibration,
+      'venn temperature': float,
+    }),
+    'a non-ASCII family': registration.extend({ registry: z.string() }),
+    registered: z.record(z.string(), registrable),
+    answered: z.record(
+      z.enum([
+        'no family',
+        'a family',
+        'a question without a type takes the Choice temperature',
+        'the family of the request',
+        "the family of the question before the request's",
+        'a Score',
+        'a Noul',
+        'an IndexApply takes the Choice temperature',
+        'a questionRef',
+        'a questionRef and the family of the request',
+      ]),
+      answered,
+    ),
+    'answered after deletions': z.record(
+      z.enum(['a family', 'a Noul', 'a Score']),
+      answered,
+    ),
+  })
+  .parse(
+    JSON.parse(
+      readFileSync(join(import.meta.dirname, 'fixtures/expected.json'), 'utf8'),
+      (_key, value: unknown) => {
+        if (value === 'NaN') return Number.NaN;
+        if (value === 'Infinity') return Infinity;
+        if (value === '-Infinity') return -Infinity;
+        return value;
+      },
+    ),
+  );
 
 async function service(
   registryPath: string,

@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { isDeepStrictEqual } from 'node:util';
 
+import { z } from 'zod';
+
 import {
   F1,
   Precision,
@@ -35,69 +37,79 @@ import {
 // fixtures/sklearn/expected.json holds what scikit-learn 1.9.1 (numpy 2.5.4,
 // CPython 3.12.9) gave for each case: generate.py makes it. A float NaN is
 // the string "NaN".
-type Value = number | 'NaN';
-type Scores = Readonly<Record<'precision' | 'recall' | 'f1', Value>>;
-type Sklearn = {
-  readonly case: string;
-  readonly y_true: readonly (Label | readonly number[])[];
-  readonly y_pred: readonly (Label | readonly number[])[];
-  readonly sample_weight?: readonly number[] | null;
-  readonly labels?: readonly Label[];
-  readonly accuracy: number;
-  readonly none: Readonly<
-    Record<'precision' | 'recall' | 'f1', readonly Value[]> & {
-      readonly support: readonly number[];
-    }
-  >;
-  readonly micro: Scores;
-  readonly macro: Scores;
-  readonly weighted: Scores;
-  readonly binary?: Scores & { readonly pos_label: Label };
-  readonly confusion_matrix?: readonly (readonly number[])[];
-};
-type Call = {
-  readonly case: string;
-  readonly metric: 'precision' | 'recall' | 'fbeta';
-  readonly y_true: readonly Label[];
-  readonly y_pred: readonly Label[];
-  readonly kwargs: {
-    readonly average: 'micro' | 'macro' | 'weighted' | 'binary' | null;
-    readonly beta?: number;
-    readonly labels?: readonly Label[];
-    readonly zero_division?: Value;
-    readonly pos_label?: Label;
-    readonly sample_weight?: readonly number[];
-  };
-  readonly value: Value | readonly Value[];
-};
-type Brier = {
-  readonly case: string;
-  readonly y_true: readonly Label[];
-  readonly y_proba: readonly (number | readonly number[])[];
-  readonly sample_weight: readonly number[] | null;
-  readonly pos_label: Label | null;
-  readonly value: number;
-};
-type SquaredError = {
-  readonly case: string;
-  readonly y_true: readonly (0 | 1)[];
-  readonly p: readonly number[];
-  readonly value: number;
-};
-type Expected = {
-  readonly multiclass: readonly Sklearn[];
-  readonly calls: readonly Call[];
-  readonly multilabel: readonly Sklearn[];
-  readonly brier: readonly Brier[];
-  readonly squared_error: readonly SquaredError[];
-};
+const value = z.union([z.number(), z.literal('NaN')]);
+const label = z.union([z.number(), z.string()]);
+const scores = { precision: value, recall: value, f1: value };
+const rows = z.array(z.union([label, z.array(z.number())]));
+const sklearn = z.strictObject({
+  case: z.string(),
+  y_true: rows,
+  y_pred: rows,
+  sample_weight: z.array(z.number()).nullable().exactOptional(),
+  labels: z.array(label).exactOptional(),
+  accuracy: z.number(),
+  none: z.strictObject({
+    precision: z.array(value),
+    recall: z.array(value),
+    f1: z.array(value),
+    support: z.array(z.number()),
+  }),
+  micro: z.strictObject(scores),
+  macro: z.strictObject(scores),
+  weighted: z.strictObject(scores),
+  binary: z.strictObject({ pos_label: label, ...scores }).exactOptional(),
+  confusion_matrix: z.array(z.array(z.number())).exactOptional(),
+});
+const call = z.strictObject({
+  case: z.string(),
+  metric: z.enum(['precision', 'recall', 'fbeta']),
+  y_true: z.array(label),
+  y_pred: z.array(label),
+  kwargs: z.strictObject({
+    average: z.enum(['micro', 'macro', 'weighted', 'binary']).nullable(),
+    beta: z.number().exactOptional(),
+    labels: z.array(label).exactOptional(),
+    zero_division: value.exactOptional(),
+    pos_label: label.exactOptional(),
+    sample_weight: z.array(z.number()).exactOptional(),
+  }),
+  value: z.union([value, z.array(value)]),
+});
+const brier = z.strictObject({
+  case: z.string(),
+  y_true: z.array(label),
+  y_proba: z.array(z.union([z.number(), z.array(z.number())])),
+  sample_weight: z.array(z.number()).nullable(),
+  pos_label: label.nullable(),
+  value: z.number(),
+});
+const squaredError = z.strictObject({
+  case: z.string(),
+  y_true: z.array(z.literal([0, 1])),
+  p: z.array(z.number()),
+  value: z.number(),
+});
+type Value = z.infer<typeof value>;
+type Sklearn = z.infer<typeof sklearn>;
+type Brier = z.infer<typeof brier>;
 
-const expected: Expected = JSON.parse(
-  readFileSync(
-    join(import.meta.dirname, 'fixtures/sklearn/expected.json'),
-    'utf8',
-  ),
-);
+const expected = z
+  .strictObject({
+    generator: z.string(),
+    multiclass: z.array(sklearn),
+    calls: z.array(call),
+    multilabel: z.array(sklearn),
+    brier: z.array(brier),
+    squared_error: z.array(squaredError),
+  })
+  .parse(
+    JSON.parse(
+      readFileSync(
+        join(import.meta.dirname, 'fixtures/sklearn/expected.json'),
+        'utf8',
+      ),
+    ),
+  );
 
 // The answers of a case: one LabelCase and one actual answer for each row. A
 // row of a label indicator matrix is the set of the columns that hold 1.

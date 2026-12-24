@@ -126,6 +126,7 @@
     "micromark-extension-gfm-table": "^2.1.2",
     "munkres": "^2.1.1",
     "promptfoo": "0.126.0",
-    "python-random": "1.0.0"
+    "python-random": "1.0.0",
+    "zod": "4.6.7"
   }
 }

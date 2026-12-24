@@ -5,6 +5,7 @@ import { copyFile, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import type { MockEmbeddingModelV4 } from 'ai/test';
+import { z } from 'zod';
 
 import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { TemporaryFiles } from '@zukhruf/fs';
@@ -12,12 +13,19 @@ import { test } from '@zukhruf/parameterized-test';
 import { open } from '@zukhruf/sqlite-open';
 
 import {
-  type Answer,
   type ContractErrorCode,
   type Decision,
   type DecisionRequest,
   DecisionService,
 } from '../index.ts';
+import {
+  answers,
+  raw,
+  refusal,
+  registrable,
+  request,
+  stateVector,
+} from '../testing/golden-schemas.ts';
 import { service } from '../testing/service.ts';
 import { assertClose, goldenReader } from '../testing/venn-golden.ts';
 import { VENN_HEAD } from '../testing/venn-head.ts';
@@ -31,13 +39,8 @@ const TOLERANCE = 3e-7;
 // compares with Venn's to 2 units in the last place of float32.
 const FLOAT32_TOLERANCE = 2 ** -21;
 
-type Answered = {
-  readonly request: DecisionRequest;
-  readonly answers: Readonly<Record<string, Answer>>;
-  readonly vector: Decision['vector'];
-};
-
-type Registrable = Parameters<DecisionService['registerQuestion']>[0];
+const answered = z.strictObject({ request, answers, vector: stateVector });
+type Answered = z.infer<typeof answered>;
 
 // The raw vectors of a reader, the requests that Venn's own
 // DecisionService.decide answers or refuses with them, and the questions that
@@ -46,52 +49,52 @@ type Registrable = Parameters<DecisionService['registerQuestion']>[0];
 // fixture writes it as "NaN". The types refuse some requests and questions
 // that a caller from JavaScript can send: the type Ranking, a state of
 // several kinds, and a registered question with a threshold.
-const golden: {
-  readonly raw: Readonly<Record<string, readonly number[]>>;
-  readonly answered: Readonly<
-    Record<
-      | 'kinds'
-      | 'thresholds'
-      | 'scores'
-      | 'score threshold'
-      | 'defaults'
-      | 'given'
-      | 'tie'
-      | 'labels'
-      | 'noul in scope'
-      | 'noul none'
-      | 'index texts'
-      | 'index row cap'
-      | 'index threshold'
-      | 'reference'
-      | 'reference rows'
-      | 'reference overrides'
-      | 'reference rows overrides'
-      | 'reference kinds'
-      | 'reference rows vectors',
-      Answered
-    >
-  >;
-  readonly refused: readonly {
-    readonly request: DecisionRequest;
-    readonly code: ContractErrorCode;
-    readonly status: number;
-  }[];
-  readonly registered: Readonly<Record<string, Registrable>>;
-  readonly handles: readonly {
-    readonly name: string;
-    readonly questions: readonly [Registrable, Registrable];
-    readonly same: boolean;
-  }[];
-  readonly 'refused registrations': readonly {
-    readonly question: Registrable;
-    readonly code: ContractErrorCode;
-    readonly status: number;
-  }[];
-} = JSON.parse(
-  readFileSync(join(import.meta.dirname, 'fixtures/expected.json'), 'utf8'),
-  (_key, value: unknown) => (value === 'NaN' ? Number.NaN : value),
-);
+const golden = z
+  .object({
+    raw,
+    answered: z.record(
+      z.enum([
+        'kinds',
+        'thresholds',
+        'scores',
+        'score threshold',
+        'defaults',
+        'given',
+        'tie',
+        'labels',
+        'noul in scope',
+        'noul none',
+        'index texts',
+        'index row cap',
+        'index threshold',
+        'reference',
+        'reference rows',
+        'reference overrides',
+        'reference rows overrides',
+        'reference kinds',
+        'reference rows vectors',
+      ]),
+      answered,
+    ),
+    refused: z.array(z.strictObject({ request, ...refusal })),
+    registered: z.record(z.string(), registrable),
+    handles: z.array(
+      z.strictObject({
+        name: z.string(),
+        questions: z.tuple([registrable, registrable]),
+        same: z.boolean(),
+      }),
+    ),
+    'refused registrations': z.array(
+      z.strictObject({ question: registrable, ...refusal }),
+    ),
+  })
+  .parse(
+    JSON.parse(
+      readFileSync(join(import.meta.dirname, 'fixtures/expected.json'), 'utf8'),
+      (_key, value: unknown) => (value === 'NaN' ? Number.NaN : value),
+    ),
+  );
 
 function record(value: unknown): Record<string, unknown> {
   if (typeof value !== 'object' || value === null)

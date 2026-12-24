@@ -3,6 +3,7 @@ import {
   type EveryOption,
   type Measure,
   type MeasureName,
+  type NoOptions,
   type OnlyOptions,
   everyOption,
   irMeasuresName,
@@ -30,7 +31,7 @@ export type ReciprocalRankOptions = {
 // ir_measures' judged_only and trec_eval's -J do. Its name is ir_measures':
 // RR, RR@k, RR(rel=2)@k; never its alias MRR.
 export class ReciprocalRank<
-  const O extends ReciprocalRankOptions = Record<never, never>,
+  const O extends ReciprocalRankOptions = NoOptions<ReciprocalRankOptions>,
 > implements Measure<MeasureName<'RR', O, EveryOption>> {
   readonly higherIsBetter = true;
   readonly name: MeasureName<'RR', O, EveryOption>;

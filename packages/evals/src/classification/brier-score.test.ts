@@ -42,6 +42,36 @@ test('ProbabilityComparer refuses a probability outside [0, 1], an answer that i
   );
 });
 
+test('ProbabilityComparer refuses a key that is no label, and a key that is no number when the expected label is a number, with a TypeError that names the key', () => {
+  const refusal = (actual: unknown, expected: number | string) => {
+    try {
+      compare(actual, expected);
+      return 'no refusal';
+    } catch (error) {
+      return String(error);
+    }
+  };
+
+  assert.deepEqual(
+    [
+      refusal(new Map([[null, 0.5]]), 'a'),
+      refusal(new Map([[{ id: 'a' }, 0.5]]), 'a'),
+      refusal(new Map([[1n, 0.5]]), 1),
+      refusal(new Map([[Number.NaN, 0.5]]), 1),
+      refusal({ 1: 0.5, yes: 0.5 }, 1),
+      refusal({ '': 0.5 }, 0),
+    ],
+    [
+      'TypeError: The key null of a probability is not a label, a finite number or a string.',
+      "TypeError: The key { id: 'a' } of a probability is not a label, a finite number or a string.",
+      'TypeError: The key 1n of a probability is not a number label.',
+      'TypeError: The key NaN of a probability is not a number label.',
+      "TypeError: The key 'yes' of a probability is not a number label.",
+      "TypeError: The key '' of a probability is not a number label.",
+    ],
+  );
+});
+
 test('BrierScore refuses an answer without the probability of the positive label or of the expected label, and weights that are not one for each answer', () => {
   const answer = compare({ a: 0.5, b: 0.5 }, 'a');
   const other = compare({ b: 1 }, 'a');

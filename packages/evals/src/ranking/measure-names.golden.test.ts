@@ -2,28 +2,21 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { z } from 'zod';
+
 import { test } from '@zukhruf/parameterized-test';
 
 import {
   AveragePrecision,
-  type AveragePrecisionOptions,
   BinaryPreference,
-  type BinaryPreferenceOptions,
   HitRate,
-  type HitRateOptions,
   InferredAveragePrecision,
-  type InferredAveragePrecisionOptions,
   type Measure,
   NormalizedDcg,
-  type NormalizedDcgOptions,
   RankedPrecision,
-  type RankedPrecisionOptions,
   RankedRecall,
-  type RankedRecallOptions,
   ReciprocalRank,
-  type ReciprocalRankOptions,
   Unjudged,
-  type UnjudgedOptions,
 } from './index.ts';
 
 // fixtures/ir-measures/expected.json holds the name that ir_measures 0.4.3
@@ -32,41 +25,41 @@ import {
 // makes it from ir_measures' own measures, not from the names of this
 // package, and checks that parse_measure reads each name back to itself.
 // Each case gives only the options that its measure reads.
-type Case = { readonly name: string } & (
-  | {
-      readonly measure: 'NormalizedDcg';
-      readonly options: NormalizedDcgOptions;
-    }
-  | { readonly measure: 'HitRate'; readonly options: HitRateOptions }
-  | {
-      readonly measure: 'ReciprocalRank';
-      readonly options: ReciprocalRankOptions;
-    }
-  | {
-      readonly measure: 'AveragePrecision';
-      readonly options: AveragePrecisionOptions;
-    }
-  | {
-      readonly measure: 'BinaryPreference';
-      readonly options: BinaryPreferenceOptions;
-    }
-  | {
-      readonly measure: 'InferredAveragePrecision';
-      readonly options: InferredAveragePrecisionOptions;
-    }
-  | {
-      readonly measure: 'RankedPrecision';
-      readonly options: RankedPrecisionOptions;
-    }
-  | { readonly measure: 'RankedRecall'; readonly options: RankedRecallOptions }
-  | { readonly measure: 'Unjudged'; readonly options: UnjudgedOptions }
-);
-const { cases }: { readonly cases: readonly Case[] } = JSON.parse(
-  readFileSync(
-    join(import.meta.dirname, 'fixtures/ir-measures/expected.json'),
-    'utf8',
-  ),
-);
+const cutoff = { k: z.number() };
+const level = { relevanceLevel: z.number().exactOptional() };
+const judgedOnly = { judgedOnly: z.boolean().exactOptional() };
+const wholeList = { k: z.number().exactOptional() };
+const measured = <Name extends string, Options extends z.ZodRawShape>(
+  measure: Name,
+  options: Options,
+) =>
+  z.strictObject({
+    name: z.string(),
+    measure: z.literal(measure),
+    options: z.strictObject(options),
+  });
+const measureCase = z.discriminatedUnion('measure', [
+  measured('NormalizedDcg', { ...cutoff, ...judgedOnly }),
+  measured('HitRate', { ...cutoff, ...level, ...judgedOnly }),
+  measured('ReciprocalRank', { ...wholeList, ...level, ...judgedOnly }),
+  measured('AveragePrecision', { ...wholeList, ...level, ...judgedOnly }),
+  measured('BinaryPreference', level),
+  measured('InferredAveragePrecision', level),
+  measured('RankedPrecision', { ...cutoff, ...level, ...judgedOnly }),
+  measured('RankedRecall', { ...cutoff, ...level, ...judgedOnly }),
+  measured('Unjudged', cutoff),
+]);
+type Case = z.infer<typeof measureCase>;
+const { cases } = z
+  .object({ cases: z.array(measureCase) })
+  .parse(
+    JSON.parse(
+      readFileSync(
+        join(import.meta.dirname, 'fixtures/ir-measures/expected.json'),
+        'utf8',
+      ),
+    ),
+  );
 
 function measureOf(fixture: Case): Measure {
   switch (fixture.measure) {

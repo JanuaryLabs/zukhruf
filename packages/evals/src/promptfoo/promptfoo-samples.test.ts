@@ -6,6 +6,7 @@ import {
   type EvaluateResult,
   ResultFailureReason,
 } from 'promptfoo';
+import { z } from 'zod';
 
 import { Linear, PercentileInterval } from '@zukhruf/statistics';
 import { PromptfooFolder } from '@zukhruf/testing/promptfoo';
@@ -39,6 +40,56 @@ const readers: PromptfooReaders<
     responseModel: () => undefined,
   }),
 };
+
+// The rows that an afterAll extension wrote, with the fields that the samples
+// read and every other field of promptfoo as it is.
+const resultRows: z.ZodType<PromptfooResult[]> = z.array(
+  z.looseObject({
+    testIdx: z.number(),
+    promptIdx: z.number(),
+    provider: z.looseObject({
+      id: z.string().exactOptional(),
+      label: z.string().exactOptional(),
+    }),
+    repeatIndex: z.number().exactOptional(),
+    vars: z.record(z.string(), z.unknown()),
+    testCase: z.looseObject({
+      description: z.string().optional(),
+      metadata: z.record(z.string(), z.unknown()).optional(),
+    }),
+    response: z
+      .looseObject({
+        output: z.unknown().optional(),
+        cached: z.boolean().exactOptional(),
+        metadata: z.record(z.string(), z.unknown()).exactOptional(),
+      })
+      .exactOptional(),
+    error: z.string().nullish(),
+    failureReason: z.number(),
+    latencyMs: z.number(),
+    namedScores: z.record(z.string(), z.number()),
+    gradingResult: z
+      .looseObject({
+        reason: z.string(),
+        namedScoreWeights: z
+          .record(z.string(), z.number())
+          .nullable()
+          .exactOptional(),
+      })
+      .nullable()
+      .exactOptional(),
+    cost: z.number().exactOptional(),
+    tokenUsage: z
+      .looseObject({
+        prompt: z.number().optional(),
+        completion: z.number().optional(),
+        completionDetails: z
+          .looseObject({ cacheReadInputTokens: z.number().optional() })
+          .optional(),
+      })
+      .exactOptional(),
+  }),
+);
 
 // The files of a promptfoo eval with the provider given as the body of its
 // callApi(prompt), on a test for each q of `tests`, each scored by a
@@ -647,8 +698,8 @@ export async function afterAll(context: { results: unknown[] }) {
   });
   await folder.eval(['--repeat', '2'], { signal: t.signal });
   await folder.eval(['--retry-errors'], { signal: t.signal });
-  const rows: PromptfooResult[] = JSON.parse(
-    await folder.read('after-all.json'),
+  const rows = resultRows.parse(
+    JSON.parse(await folder.read('after-all.json')),
   );
 
   const samples = [...new PromptfooSamples(rows, readers)];
@@ -768,8 +819,8 @@ export async function afterAll(context) {
   });
   await folder.eval([], { signal: t.signal });
   await folder.eval(['--retry-errors'], { signal: t.signal });
-  const rows: PromptfooResult[] = JSON.parse(
-    await folder.read('after-all.json'),
+  const rows = resultRows.parse(
+    JSON.parse(await folder.read('after-all.json')),
   );
 
   const samples = [...new PromptfooSamples(rows, readers)];
@@ -821,8 +872,8 @@ export async function afterAll(context) {
   });
   await folder.eval([], { signal: t.signal });
   await folder.eval(['--retry-errors'], { signal: t.signal });
-  const rows: PromptfooResult[] = JSON.parse(
-    await folder.read('after-all.json'),
+  const rows = resultRows.parse(
+    JSON.parse(await folder.read('after-all.json')),
   );
   const responseModel = (result: PromptfooResult) => {
     const model = result.response?.metadata?.['servedModel'];

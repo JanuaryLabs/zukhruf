@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { z } from 'zod';
+
 import { test } from '@zukhruf/parameterized-test';
 
 import {
@@ -14,6 +16,7 @@ import {
   Totals,
   nauc,
 } from '../index.ts';
+import { pairs } from '../testing/pairs.ts';
 import {
   AveragePrecision,
   HitRate,
@@ -36,32 +39,38 @@ import {
 // list of [key, value] pairs, so its order survives, and a float that JSON
 // cannot hold is its repr, a string.
 type Pairs<Value> = readonly (readonly [string, Value])[];
-type Golden = {
-  readonly name: string;
-  readonly qrels: Pairs<Pairs<number>>;
-  readonly k: readonly number[];
-  readonly run: Pairs<Pairs<number>>;
-  readonly queries: Pairs<Pairs<number>>;
-  readonly means: Pairs<number>;
-  readonly scores: Pairs<number | string>;
-};
+const goldenCase = z.strictObject({
+  name: z.string(),
+  qrels: pairs(pairs(z.number())),
+  k: z.array(z.number()),
+  run: pairs(pairs(z.number())),
+  queries: pairs(pairs(z.number())),
+  means: pairs(z.number()),
+  scores: pairs(z.union([z.number(), z.string()])),
+});
+type Golden = z.infer<typeof goldenCase>;
 
-type NaucGolden = {
-  readonly confidence: readonly number[];
-  readonly metrics: readonly number[];
-  readonly nauc: number | string;
-  readonly confidence_scores: Pairs<number>;
-};
-
-const {
-  cases,
-  nauc: naucCases,
-}: { cases: readonly Golden[]; nauc: readonly NaucGolden[] } = JSON.parse(
-  readFileSync(
-    join(import.meta.dirname, 'fixtures/mteb/expected.json'),
-    'utf8',
-  ),
-);
+const { cases, nauc: naucCases } = z
+  .strictObject({
+    generator: z.string(),
+    cases: z.array(goldenCase),
+    nauc: z.array(
+      z.strictObject({
+        confidence: z.array(z.number()),
+        metrics: z.array(z.number()),
+        nauc: z.union([z.number(), z.string()]),
+        confidence_scores: pairs(z.number()),
+      }),
+    ),
+  })
+  .parse(
+    JSON.parse(
+      readFileSync(
+        join(import.meta.dirname, 'fixtures/mteb/expected.json'),
+        'utf8',
+      ),
+    ),
+  );
 
 // MTEB takes ndcg, map, recall, precision and hit rate from the released
 // wheel of pytrec_eval 0.5.11, which ranks by the score as a C float, as

@@ -2,24 +2,34 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { z } from 'zod';
+
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 import { open } from '@zukhruf/sqlite-open';
 
 import type {
-  Answer,
-  CalibrationKind,
   ContractErrorCode,
-  Decision,
   DecisionRequest,
   DecisionService,
   IndexApplyQuestion,
-  IndexBatch,
-  IndexValue,
   NearestReferenceQuestion,
   State,
   StreamedRef,
 } from '../index.ts';
+import {
+  answers,
+  calibration,
+  calibrationKind,
+  indexValue,
+  matrix,
+  raw,
+  refusal,
+  registrable,
+  request,
+  rowAnswer,
+  stateVector,
+} from '../testing/golden-schemas.ts';
 import { service } from '../testing/service.ts';
 import { assertClose, goldenReader } from '../testing/venn-golden.ts';
 
@@ -40,23 +50,18 @@ const FLOAT32_TOLERANCE = 2 ** -21;
 // compare them.
 const TEMPERATURE_TOLERANCE = 1e-9;
 
-type Registration = {
-  readonly vectors: readonly (readonly number[])[];
-  readonly ids: readonly IndexValue[];
-  readonly outcomes: readonly IndexValue[] | null;
+const registration = {
+  vectors: matrix,
+  ids: z.array(indexValue),
+  outcomes: z.array(indexValue).nullable(),
 };
-
-type Registrable = Parameters<DecisionService['registerQuestion']>[0];
-
-type Answered = {
-  readonly request: DecisionRequest;
-  readonly answers: Readonly<Record<string, Answer>>;
-  readonly vector: Decision['vector'];
-};
-
-type Streamed = {
-  readonly index: string;
-  readonly question: IndexApplyQuestion | StreamedRef;
+const streamed = {
+  index: z.string(),
+  // Some refused streams break the type on purpose, so the schema checks only
+  // that the question is an object.
+  question: z.custom<IndexApplyQuestion | StreamedRef>(
+    (value) => typeof value === 'object' && value !== null,
+  ),
 };
 
 // What Venn's own DecisionService gives (fixtures/indexes/generate.py): the
@@ -67,109 +72,108 @@ type Streamed = {
 // of "indexes", and a questionRef a question of "registered": each side
 // puts its own handle there. JSON has no NaN, so the fixture writes it as
 // "NaN".
-const golden: {
-  readonly raw: Readonly<Record<string, readonly number[]>>;
-  readonly pool: readonly (readonly number[])[];
-  readonly indexes: Readonly<
-    Record<
-      | 'small'
-      | 'labelled'
-      | 'unicode'
-      | 'integers'
-      | 'ties'
-      | 'integer ties'
-      | 'astral ties'
-      | 'near the options'
-      | 'one label'
-      | 'one mixed label'
-      | 'over decide'
-      | 'wide',
-      {
-        readonly rows: readonly number[];
-        readonly ids: readonly IndexValue[];
-        readonly outcomes: readonly IndexValue[] | null;
-        readonly handle: string;
-        readonly vectors?: readonly (readonly number[])[];
-      }
-    >
-  >;
-  readonly handles: readonly {
-    readonly name: string;
-    readonly indexes: readonly [Registration, Registration];
-    readonly same: boolean;
-  }[];
-  readonly 'refused indexes': readonly (Registration & {
-    readonly code: ContractErrorCode;
-    readonly status: number;
-  })[];
-  readonly 'unknown index': {
-    readonly code: ContractErrorCode;
-    readonly status: number;
-  };
-  readonly calibrations: readonly {
-    readonly family: string;
-    readonly kind: CalibrationKind;
-    readonly logits: readonly (readonly number[])[];
-    readonly targets: readonly number[];
-    readonly temperature: number;
-  }[];
-  readonly registered: Readonly<Record<string, Registrable>>;
-  readonly answered: Readonly<
-    Record<
-      | 'index rows'
-      | 'index row cap'
-      | 'index reference'
-      | 'index low threshold'
-      | 'index row cap 512'
-      | 'nearest'
-      | 'nearest vector'
-      | 'nearest ties'
-      | 'nearest family'
-      | 'nearest own family'
-      | 'nearest threshold',
-      Answered
-    >
-  >;
-  readonly refused: readonly {
-    readonly request: DecisionRequest;
-    readonly code: ContractErrorCode;
-    readonly status: number;
-  }[];
-  readonly streamed: Readonly<
-    Record<
-      | 'batches'
-      | 'one batch'
-      | 'wide'
-      | 'wide row cap'
-      | 'row cap past the rows'
-      | 'row cap 0'
-      | 'threshold'
-      | 'low threshold'
-      | 'batch size 65536'
-      | 'family'
-      | 'reference'
-      | 'reference overrides'
-      | 'reference family'
-      | 'reference low threshold',
-      Streamed & { readonly lines: readonly IndexBatch[] }
-    >
-  >;
-  readonly 'refused streams': readonly (Streamed & {
-    readonly code: ContractErrorCode;
-    readonly status: number;
-  })[];
-  readonly 'refused registrations': readonly {
-    readonly question: Registrable;
-    readonly code: ContractErrorCode;
-    readonly status: number;
-  }[];
-} = JSON.parse(
-  readFileSync(
-    join(import.meta.dirname, 'fixtures/indexes/expected.json'),
-    'utf8',
-  ),
-  (_key, value: unknown) => (value === 'NaN' ? Number.NaN : value),
-);
+const golden = z
+  .object({
+    raw,
+    pool: matrix,
+    indexes: z.record(
+      z.enum([
+        'small',
+        'labelled',
+        'unicode',
+        'integers',
+        'ties',
+        'integer ties',
+        'astral ties',
+        'near the options',
+        'one label',
+        'one mixed label',
+        'over decide',
+        'wide',
+      ]),
+      z.strictObject({
+        rows: z.array(z.number()),
+        ids: z.array(indexValue),
+        outcomes: z.array(indexValue).nullable(),
+        handle: z.string(),
+        vectors: matrix.exactOptional(),
+      }),
+    ),
+    handles: z.array(
+      z.strictObject({
+        name: z.string(),
+        indexes: z.tuple([
+          z.strictObject(registration),
+          z.strictObject(registration),
+        ]),
+        same: z.boolean(),
+      }),
+    ),
+    'refused indexes': z.array(z.strictObject({ ...registration, ...refusal })),
+    'unknown index': z.strictObject(refusal),
+    calibrations: z.array(
+      z.strictObject({
+        family: z.string(),
+        kind: calibrationKind,
+        ...calibration,
+      }),
+    ),
+    registered: z.record(z.string(), registrable),
+    answered: z.record(
+      z.enum([
+        'index rows',
+        'index row cap',
+        'index reference',
+        'index low threshold',
+        'index row cap 512',
+        'nearest',
+        'nearest vector',
+        'nearest ties',
+        'nearest family',
+        'nearest own family',
+        'nearest threshold',
+      ]),
+      z.strictObject({ request, answers, vector: stateVector }),
+    ),
+    refused: z.array(z.strictObject({ request, ...refusal })),
+    streamed: z.record(
+      z.enum([
+        'batches',
+        'one batch',
+        'wide',
+        'wide row cap',
+        'row cap past the rows',
+        'row cap 0',
+        'threshold',
+        'low threshold',
+        'batch size 65536',
+        'family',
+        'reference',
+        'reference overrides',
+        'reference family',
+        'reference low threshold',
+      ]),
+      z.strictObject({
+        ...streamed,
+        lines: z.array(
+          z.strictObject({ offset: z.number(), rows: z.array(rowAnswer) }),
+        ),
+      }),
+    ),
+    'refused streams': z.array(z.strictObject({ ...streamed, ...refusal })),
+    'refused registrations': z.array(
+      z.strictObject({ question: registrable, ...refusal }),
+    ),
+  })
+  .parse(
+    JSON.parse(
+      readFileSync(
+        join(import.meta.dirname, 'fixtures/indexes/expected.json'),
+        'utf8',
+      ),
+      (_key, value: unknown) => (value === 'NaN' ? Number.NaN : value),
+    ),
+  );
 
 function rows(places: readonly number[]): (readonly number[])[] {
   return places.map((place) => golden.pool[place] ?? []);
@@ -318,7 +322,7 @@ async function assertDecisionsRefused(
   handles: Handles,
   refusals: readonly {
     readonly request: DecisionRequest;
-    readonly code: ContractErrorCode;
+    readonly code: string;
     readonly status: number;
   }[],
 ): Promise<void> {

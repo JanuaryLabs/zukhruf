@@ -159,11 +159,7 @@ export interface Comparer<Case extends Weighted, Input> {
 }
 
 // @public (undocumented)
-export const count: {
-    (value: number): string;
-    (value: number | bigint): string;
-    (value: number | bigint | Intl.StringNumericLiteral): string;
-};
+export const count: (value: number) => string;
 
 // @public (undocumented)
 export class Counts {

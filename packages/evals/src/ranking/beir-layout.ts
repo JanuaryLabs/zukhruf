@@ -13,10 +13,15 @@ export class BeirLayout<Q = string> implements Layout<Q> {
   readonly #split: string;
   readonly #files: CollectionFiles<Q>;
 
-  /** Reads and writes each query with `queries`. */
-  constructor(options: Options & { readonly queries: QueryFormat<Q> });
-  /** Reads and writes each query as its `text` (`TextQuery`). */
-  constructor(options: WhenText<Q, Options>);
+  /**
+   * Reads and writes each query with `queries`, or with none as its `text`
+   * (`TextQuery`).
+   */
+  constructor(
+    options:
+      | (Options & { readonly queries: QueryFormat<Q> })
+      | WhenText<Q, Options & { readonly queries?: never }>,
+  );
   constructor({
     split,
     queries,

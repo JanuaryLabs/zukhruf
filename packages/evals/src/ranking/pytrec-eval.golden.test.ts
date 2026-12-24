@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { z } from 'zod';
+
 import { test } from '@zukhruf/parameterized-test';
 
 import {
@@ -12,6 +14,7 @@ import {
   ScorerSet,
   Totals,
 } from '../index.ts';
+import { pairs } from '../testing/pairs.ts';
 import {
   AveragePrecision,
   BinaryPreference,
@@ -36,21 +39,27 @@ import {
 // count).
 // generate.py makes it. A Python dict is a list of [key, value] pairs, so its
 // order survives.
-type Pairs<Value> = readonly (readonly [string, Value])[];
-type Golden = {
-  readonly qrels: Pairs<Pairs<number>>;
-  readonly run: Pairs<Pairs<number>>;
-  readonly k: readonly number[];
-  readonly queries: Pairs<Readonly<Record<string, number>>>;
-  readonly means: Readonly<Record<string, number>>;
-};
-
-const { cases }: { cases: readonly Golden[] } = JSON.parse(
-  readFileSync(
-    join(import.meta.dirname, 'fixtures/pytrec-eval/expected.json'),
-    'utf8',
-  ),
-);
+const { cases } = z
+  .strictObject({
+    generator: z.string(),
+    cases: z.array(
+      z.strictObject({
+        qrels: pairs(pairs(z.number())),
+        run: pairs(pairs(z.number())),
+        k: z.array(z.number()),
+        queries: pairs(z.record(z.string(), z.number())),
+        means: z.record(z.string(), z.number()),
+      }),
+    ),
+  })
+  .parse(
+    JSON.parse(
+      readFileSync(
+        join(import.meta.dirname, 'fixtures/pytrec-eval/expected.json'),
+        'utf8',
+      ),
+    ),
+  );
 
 // The scorers of a case under pytrec_eval's measure names, each the mean
 // over the queries as trec_eval takes it: a query with no relevant document

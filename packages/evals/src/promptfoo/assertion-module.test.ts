@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import type { Assertion } from 'promptfoo';
+import { z } from 'zod';
 
 import { PromptfooFolder } from '@zukhruf/testing/promptfoo';
 
@@ -16,6 +17,25 @@ import {
 } from '../structured/index.ts';
 import { holds } from '../testing/holds.ts';
 import { AssertionModule, ScorerAssertion } from './index.ts';
+
+// The part of an export of promptfoo that the test reads.
+const exportedEval = z.object({
+  results: z.object({
+    results: z.array(
+      z.object({
+        vars: z.object({ q: z.string() }),
+        error: z.string().nullish(),
+        success: z.boolean(),
+        namedScores: z.record(z.string(), z.number()),
+        gradingResult: z
+          .object({
+            namedScoreWeights: z.record(z.string(), z.number()).optional(),
+          })
+          .nullish(),
+      }),
+    ),
+  }),
+});
 
 test('a row that promptfoo eval --retry-errors runs again gets the named scores of its file references with their wholes as weights, from defaultTest and from its own assert', async (t) => {
   // Arrange
@@ -82,17 +102,7 @@ export default class {
     await folder.run(['export', 'eval', 'latest', '--output', file], {
       signal: t.signal,
     });
-    const exported: {
-      results: {
-        results: {
-          vars: { q: string };
-          error?: string;
-          success: boolean;
-          namedScores: Record<string, number>;
-          gradingResult: { namedScoreWeights?: Record<string, number> } | null;
-        }[];
-      };
-    } = JSON.parse(await folder.read(file));
+    const exported = exportedEval.parse(JSON.parse(await folder.read(file)));
     return new Map(exported.results.results.map((row) => [row.vars.q, row]));
   };
   await folder.eval([], { signal: t.signal });

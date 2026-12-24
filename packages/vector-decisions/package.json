@@ -40,7 +40,8 @@
   "devDependencies": {
     "@zukhruf/parameterized-test": "*",
     "@zukhruf/sqlite-open": "*",
-    "@zukhruf/testing": "*"
+    "@zukhruf/testing": "*",
+    "zod": "4.6.7"
   },
   "dependencies": {
     "@stdlib/blas-ext-base-ssumpw": "^0.3.1",

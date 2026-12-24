@@ -24,7 +24,7 @@ Decision-makers: Ezz, on 2026-12-14 (#8168): "Topics becomes generic over a quer
 2. `DepthPool.pool` takes `Topics<unknown>` and `RelevanceEvaluator` takes `TestCollection<unknown>`: they read ids only, as ranx and pytrec_eval do, so they take topics of any query.
 3. `QueryFormat<Q>` reads and writes one row of `queries.jsonl`, as a `QrelsFormat` reads and writes one qrels file (ranking ADR 0013): `parse(fields)` takes the row's fields with its id fields left out, and `stringify(query)` gives the fields that a layout writes beside `_id`, which `parse` reads back to an equal query. It is ir_datasets' `queries_cls()` with `JsonlQueries(mapping)`. The fields stay top-level in the row, as MTEB's `instruction` does.
 4. `TextQuery` implements `QueryFormat<string>`: it reads `text`, a string, and ignores every other field, as ADR 0008's rule 2 read a query. It writes `{ text }`, so a string collection writes the bytes it wrote before.
-5. `BeirLayout`, `JsonQrelsLayout` and `HfDatasetLayout` take an optional `queries: QueryFormat<Q>`. A constructor overload with no `queries` builds a `Layout<string>` with `TextQuery`, and it is refused for any other `Q`, so `new BeirLayout<Topic>({ split })` does not compile.
+5. `BeirLayout`, `JsonQrelsLayout` and `HfDatasetLayout` take an optional `queries: QueryFormat<Q>`. A constructor with no `queries` builds a `Layout<string>` with `TextQuery`, and it is refused for any other `Q`, so `new BeirLayout<Topic>({ split })` does not compile.
 6. When `parse` throws, the layout throws a `TypeError` whose message names the row's line, as the row errors of ADR 0008 do (`Line 2 of queries.jsonl: …`), with the format's error as its `cause`.
 7. `HfDatasetLayout.write` adds a query to a shared queries file only when the file lacks its id, and refuses one that the file holds with other fields (ranking ADR 0015). Two queries are the same when `JSON.stringify` of their `stringify` fields is the same.
 
@@ -40,7 +40,7 @@ Decision-makers: Ezz, on 2026-12-14 (#8168): "Topics becomes generic over a quer
 
 - A host's system receives the query record as its layout read it, with no adapter, as PyTerrier passes query columns through.
 - The `toJSON()` of a layout does not name its query format. A host that keys results by the layout's description and reads one folder with two formats keys them by its own name of the format.
-- The overloads prove that `Q` is `string` when no `queries` is given, which TypeScript cannot follow into a generic constructor body. One internal function, `orText`, bridges that step with a generic signature over a `string` body, since the repository's lint refuses a type assertion.
+- The constructor signatures prove that `Q` is `string` when no `queries` is given, which TypeScript cannot follow into a generic constructor body. One internal function, `orText`, bridges that step with a generic signature over a `string` body, since the repository's lint refuses a type assertion.
 
 ## Confirmation
 
