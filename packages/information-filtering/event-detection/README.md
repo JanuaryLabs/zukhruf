@@ -162,23 +162,20 @@ interface Vectors {
   nearest(
     id: string,
     options: { readonly k: number; readonly withinDays: number },
-  ): readonly { readonly id: string; readonly similarity: number }[];
+  ): readonly Neighbour[];
   // A clustering asks for one neighbour graph of the window.
   neighbourGraph(options: {
     readonly from: Date;
     readonly to: Date;
     readonly k: number;
     readonly withinDays: number;
-  }): Iterable<
-    readonly [
-      string,
-      readonly { readonly id: string; readonly similarity: number }[],
-    ]
-  >;
+  }): Iterable<readonly [string, readonly Neighbour[]]>;
   similarity(a: string, b: string): number; // the cosine similarity
 }
 
-// One term of the pair score. The package does not export this name.
+type Neighbour = { readonly id: string; readonly similarity: number };
+
+// One term of the pair score.
 type Term = {
   readonly weight: number;
   readonly mean: number;

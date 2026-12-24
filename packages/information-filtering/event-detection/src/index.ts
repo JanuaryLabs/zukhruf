@@ -1,4 +1,4 @@
-export { type Design } from './design.ts';
+export { type Design, type Term } from './design.ts';
 export { design3152b } from './design-3152b.ts';
 export {
   type Event,
@@ -6,4 +6,4 @@ export {
   type EventDetectorOptions,
   type Report,
 } from './event-detector.ts';
-export type { Vectors } from './vectors.ts';
+export type { Neighbour, Vectors } from './vectors.ts';

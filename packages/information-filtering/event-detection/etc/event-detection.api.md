@@ -65,6 +65,12 @@ export type EventDetectorOptions = {
 };
 
 // @public (undocumented)
+export type Neighbour = {
+    readonly id: string;
+    readonly similarity: number;
+};
+
+// @public (undocumented)
 export type Report = {
     readonly id: string;
     readonly title: string;
@@ -74,9 +80,14 @@ export type Report = {
 };
 
 // @public (undocumented)
+export type Term = {
+    readonly weight: number;
+    readonly mean: number;
+    readonly sd: number;
+};
+
+// @public (undocumented)
 export interface Vectors {
-    // Warning: (ae-forgotten-export) The symbol "Neighbour" needs to be exported by the entry point index.d.ts
-    //
     // (undocumented)
     nearest(id: string, options: {
         readonly k: number;
@@ -98,10 +109,6 @@ export interface Vectors {
         readonly publishedAt: Date;
     }[]): Promise<void>;
 }
-
-// Warnings were encountered during analysis:
-//
-// src/design.ts:55:5 - (ae-forgotten-export) The symbol "Term" needs to be exported by the entry point index.d.ts
 
 // (No @packageDocumentation comment for this package)
 
