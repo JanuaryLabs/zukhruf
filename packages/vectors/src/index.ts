@@ -1,5 +1,6 @@
 export { DimensionMismatchError } from './dimension-mismatch-error.ts';
 export {
+  type NumericVector,
   cosineDistance,
   cosineSimilarity,
   dot,

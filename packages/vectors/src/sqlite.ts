@@ -1,10 +1,18 @@
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 
-import { elements, fromElements } from './elements.ts';
 import { SqliteVecLoadedError } from './sqlite-vec-loaded-error.ts';
-import { BitVector, Int8Vector, Vector } from './vector.ts';
+import {
+  BitVector,
+  Int8Vector,
+  Vector,
+  bitVectorOver,
+  elementArray,
+  int8VectorOver,
+  vectorOver,
+} from './vector.ts';
 
 export { SqliteVecLoadedError } from './sqlite-vec-loaded-error.ts';
+export type { BitVector, Int8Vector, Vector } from './vector.ts';
 
 /**
  * Registers `vec_distance_cosine` and `vec_distance_L2` of sqlite-vec 0.1.9 on
@@ -126,13 +134,13 @@ function json(text: string): unknown {
  */
 export function toSql(vector: Vector | Int8Vector | BitVector): Uint8Array {
   if (vector instanceof Vector) {
-    const values = vector[elements];
+    const values = elementArray(vector);
     const bytes = new Uint8Array(values.length * 4);
     const view = new DataView(bytes.buffer);
     values.forEach((value, index) => view.setFloat32(index * 4, value, true));
     return bytes;
   }
-  const values = vector[elements];
+  const values = elementArray(vector);
   return new Uint8Array(
     values.buffer,
     values.byteOffset,
@@ -152,10 +160,10 @@ export function fromSql(
     throw new RangeError('A vector BLOB has at least one byte');
   }
   if (type === Int8Vector) {
-    return Int8Vector[fromElements](new Int8Array(blob.slice().buffer));
+    return int8VectorOver(new Int8Array(blob.slice().buffer));
   }
   if (type === BitVector) {
-    return BitVector[fromElements](blob.slice());
+    return bitVectorOver(blob.slice());
   }
   if (blob.length % 4 !== 0) {
     throw new RangeError(
@@ -163,7 +171,7 @@ export function fromSql(
     );
   }
   const view = new DataView(blob.buffer, blob.byteOffset, blob.byteLength);
-  return Vector[fromElements](
+  return vectorOver(
     Float32Array.from({ length: blob.length / 4 }, (_, index) =>
       view.getFloat32(index * 4, true),
     ),

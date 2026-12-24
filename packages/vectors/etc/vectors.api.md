@@ -6,18 +6,12 @@
 
 // @public
 export class BitVector {
-    // (undocumented)
-    get [elements](): Uint8Array;
-    // (undocumented)
-    static [fromElements](bytes: Uint8Array): BitVector;
     get bits(): boolean[];
     // (undocumented)
     get dimensions(): number;
     static from(bits: ArrayLike<boolean>): BitVector;
 }
 
-// Warning: (ae-forgotten-export) The symbol "NumericVector" needs to be exported by the entry point index.d.ts
-//
 // @public
 export function cosineDistance<T extends NumericVector>(a: T, b: T): number;
 
@@ -44,8 +38,6 @@ export function euclideanDistance<T extends NumericVector>(a: T, b: T): number;
 // @public
 export class HalfVector {
     // (undocumented)
-    get [elements](): Float16Array;
-    // (undocumented)
     get dimensions(): number;
     static from(values: ArrayLike<number>): HalfVector;
     get values(): Float16Array;
@@ -57,10 +49,6 @@ export function hammingDistance(a: BitVector, b: BitVector): number;
 // @public
 export class Int8Vector {
     // (undocumented)
-    get [elements](): Int8Array;
-    // (undocumented)
-    static [fromElements](values: Int8Array): Int8Vector;
-    // (undocumented)
     get dimensions(): number;
     static from(values: ArrayLike<number>): Int8Vector;
     get values(): Int8Array;
@@ -70,16 +58,15 @@ export class Int8Vector {
 export function norm(a: NumericVector): number;
 
 // @public
+export type NumericVector = Vector | HalfVector | Int8Vector;
+
+// @public
 export class UnitVector extends Vector {
     static normalize(vector: Vector | HalfVector): UnitVector;
 }
 
 // @public
 export class Vector {
-    // (undocumented)
-    get [elements](): Float32Array;
-    // (undocumented)
-    static [fromElements](values: Float32Array): Vector;
     protected constructor(values: Float32Array);
     // (undocumented)
     get dimensions(): number;

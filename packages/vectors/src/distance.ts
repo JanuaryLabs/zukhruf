@@ -1,8 +1,14 @@
 import { DimensionMismatchError } from './dimension-mismatch-error.ts';
-import { elements } from './elements.ts';
-import type { BitVector, HalfVector, Int8Vector, Vector } from './vector.ts';
+import {
+  type BitVector,
+  type HalfVector,
+  type Int8Vector,
+  type Vector,
+  elementArray,
+} from './vector.ts';
 
-type NumericVector = Vector | HalfVector | Int8Vector;
+/** A vector whose elements are numbers: each vector type but `BitVector`, whose elements are bits. */
+export type NumericVector = Vector | HalfVector | Int8Vector;
 
 /** The dot product, in float64. */
 export function dot<T extends NumericVector>(a: T, b: T): number {
@@ -17,7 +23,7 @@ export function dot<T extends NumericVector>(a: T, b: T): number {
 /** The length of the vector, in float64. */
 export function norm(a: NumericVector): number {
   let squares = 0;
-  for (const value of a[elements]) squares += value * value;
+  for (const value of elementArray(a)) squares += value * value;
   return Math.sqrt(squares);
 }
 
@@ -63,5 +69,5 @@ function pair<T extends NumericVector | BitVector>(
   if (a.dimensions !== b.dimensions) {
     throw new DimensionMismatchError(a.dimensions, b.dimensions);
   }
-  return [a[elements], b[elements]];
+  return [elementArray(a), elementArray(b)];
 }
