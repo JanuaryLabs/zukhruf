@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { appendFile, chmod, mkdir, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
 
+import { report } from '@zukhruf/errors';
 import { test } from '@zukhruf/parameterized-test';
 
 import { DirFileSystem, FileNotFoundError, TemporaryFiles } from './index.ts';
@@ -143,6 +144,22 @@ test('open of an absolute name rejects with ERR_INVALID_ARG_VALUE, though the fi
   await assert.rejects(opened, refused(name));
 });
 
+test('report of an open of a name with no file says that the root has no file, and the remedy', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('fs-dir-');
+  const fileSystem = new DirFileSystem(folder.path);
+
+  // Act
+  const [opened] = await Promise.allSettled([fileSystem.open('corpus.jsonl')]);
+
+  // Assert
+  assert.equal(opened.status, 'rejected');
+  assert.deepEqual(report(opened.reason), {
+    kind: 'operational',
+    message: `${folder.path} has no file "corpus.jsonl": put it there, or correct the name`,
+  });
+});
+
 test('new DirFileSystem reads nothing: a root that is not there gives FileNotFoundError only on open', async () => {
   // Arrange
   await using folder = await new TemporaryFiles().directory('fs-dir-');
@@ -280,6 +297,58 @@ void test.each(
       await assert.rejects(snapshot, missing('.', root, code));
       await assert.rejects(listed, missing('.', root, code));
     }),
+);
+
+void test.each([['not-made'], ['corpus.jsonl']] as const, ([name]) =>
+  test(`report of a snapshot and of a readDir of the root ${JSON.stringify(name)}, which is no folder, says that there is no such folder, and the remedy`, async () => {
+    // Arrange
+    await using folder = await new TemporaryFiles().directory('fs-dir-', {
+      files: { 'corpus.jsonl': '{}\n' },
+    });
+    const root = join(folder.path, name);
+    const fileSystem = new DirFileSystem(root);
+
+    // Act
+    const outcomes = await Promise.allSettled([
+      fileSystem.snapshot(),
+      fileSystem.readDir('.'),
+    ]);
+
+    // Assert
+    for (const outcome of outcomes) {
+      assert.equal(outcome.status, 'rejected');
+      assert.deepEqual(report(outcome.reason), {
+        kind: 'operational',
+        message: `There is no folder ${root}: make it, or correct the path`,
+      });
+    }
+  }),
+);
+
+test(
+  'report of a snapshot with a symbolic link to no file says that the root has no file, and the remedy',
+  {
+    skip:
+      process.platform === 'win32'
+        ? 'a symbolic link needs a privilege on Windows'
+        : false,
+  },
+  async () => {
+    // Arrange
+    await using folder = await new TemporaryFiles().directory('fs-dir-');
+    await symlink('nowhere', join(folder.path, 'link.txt'));
+    const fileSystem = new DirFileSystem(folder.path);
+
+    // Act
+    const [snapshot] = await Promise.allSettled([fileSystem.snapshot()]);
+
+    // Assert
+    assert.equal(snapshot.status, 'rejected');
+    assert.deepEqual(report(snapshot.reason), {
+      kind: 'operational',
+      message: `${folder.path} has no file "link.txt": put it there, or correct the name`,
+    });
+  },
 );
 
 void test.each(
@@ -442,6 +511,26 @@ void test.each(
       // Assert
       await assert.rejects(listed, missing(name, folder.path, code));
     }),
+);
+
+void test.each([['x.lock'], ['not-made']] as const, ([name]) =>
+  test(`report of a readDir of ${JSON.stringify(name)}, which is no folder, says that the root has no folder, and the remedy`, async () => {
+    // Arrange
+    await using folder = await new TemporaryFiles().directory('fs-dir-', {
+      files: { 'x.lock': '' },
+    });
+    const fileSystem = new DirFileSystem(folder.path);
+
+    // Act
+    const [listed] = await Promise.allSettled([fileSystem.readDir(name)]);
+
+    // Assert
+    assert.equal(listed.status, 'rejected');
+    assert.deepEqual(report(listed.reason), {
+      kind: 'operational',
+      message: `${folder.path} has no folder ${JSON.stringify(name)}: put it there, or correct the name`,
+    });
+  }),
 );
 
 void test.each(

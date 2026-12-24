@@ -1,8 +1,21 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 
-import { ExitError } from './index.ts';
+import { report } from '@zukhruf/errors';
+import { test } from '@zukhruf/parameterized-test';
+
+import * as own from './exit-error.ts';
+import { ExitError, ProcessEndedError, StartError } from './index.ts';
 import { node } from './testing/node.ts';
+
+/** `module` is a second evaluation of `original`, so it exports the same names. */
+function assertCopy<T extends object>(
+  module: unknown,
+  original: T,
+): asserts module is T {
+  if (typeof module !== 'object' || module === null)
+    throw new Error('the import gave no module');
+  assert.deepEqual(Object.keys(module), Object.keys(original));
+}
 
 test('an ExitError names the process and the end and has the stderr', async () => {
   // Arrange
@@ -76,4 +89,56 @@ test('an ExitError of a started process with only its end has no stderr in its m
       stderr: '',
     },
   );
+});
+
+test('report gives the message of an ExitError, with the stderr of the command, as a person can fix it', () => {
+  // Arrange
+  const error = new ExitError('vault', { exitCode: 3, stderr: 'no such key' });
+
+  // Act
+  const reported = report(error);
+
+  // Assert
+  assert.deepEqual(reported, {
+    kind: 'operational',
+    message: 'vault ended (exit code 3): no such key',
+  });
+});
+
+void test.each(
+  [
+    new StartError('vault could not start', { cause: new Error('ENOENT') }),
+    new ProcessEndedError(
+      'vault',
+      { exitCode: 3 },
+      'no such key',
+      'it was ready',
+    ),
+  ],
+  (error) =>
+    test(`report finds a ${error.name} unexpected`, () => {
+      const reported = report(error);
+
+      assert.equal(reported.kind, 'unexpected');
+    }),
+);
+
+test('report reads the mark of an ExitError that a second copy of the package throws', async () => {
+  // Arrange: a module that Node loads again under another URL has classes of its own.
+  const copy: unknown = await import(
+    new URL('./exit-error.ts?copy', import.meta.url).href
+  );
+  assertCopy(copy, own);
+  const error = new copy.ExitError('vault', { exitCode: 3 });
+
+  // Act
+  const reported = report(error);
+
+  // Assert
+  assert.notEqual(copy.ExitError, ExitError);
+  assert.ok(error instanceof ExitError);
+  assert.deepEqual(reported, {
+    kind: 'operational',
+    message: 'vault ended (exit code 3)',
+  });
 });

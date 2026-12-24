@@ -1026,7 +1026,7 @@ Output (`node --conditions=@zukhruf/source key.ts`, Node 26.14.0):
 corpus [ 'd1', 'd2' ]
 queries [ [ 'q1', 'Which pet purrs?' ] ]
 TypeError: Line 2 of corpus.jsonl: text is a string, not undefined
-FileNotFoundError: pets has no file "qrels.json"
+FileNotFoundError: pets has no file "qrels.json": put it there, or correct the name
 ```
 
 The parts keep `q1` only: the qrels judge no other query. An error of a file names the file by its name in the file system; a missing file is the `FileNotFoundError` of the file system, which names its root.

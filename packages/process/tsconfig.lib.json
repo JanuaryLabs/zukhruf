@@ -16,6 +16,9 @@
     },
     {
       "path": "../fs/tsconfig.lib.json"
+    },
+    {
+      "path": "../errors/tsconfig.lib.json"
     }
   ]
 }

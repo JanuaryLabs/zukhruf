@@ -51,6 +51,7 @@
   },
   "dependencies": {
     "@zukhruf/async": "^0.8.70",
+    "@zukhruf/errors": "^0.8.70",
     "@zukhruf/sqlite-open": "^0.8.70"
   },
   "devDependencies": {

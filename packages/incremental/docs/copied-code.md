@@ -7,3 +7,11 @@ This package keeps code that another place also has. Each copy is listed here wi
 | Copy                          | Source                                       | What changed |
 | ----------------------------- | -------------------------------------------- | ------------ |
 | `isRecord` in `src/guards.ts` | The same in `packages/nx/src/e2e/upgrade.ts` | Nothing.     |
+
+## The second-copy check of a test (#10165)
+
+- Source: `assertCopy` in `packages/errors/src/error-scope.test.ts`.
+- Copy: `assertCopy` in `src/errors.test.ts`.
+- Same: it narrows the module of a `?copy` import to the type of the original, and refuses one whose exports have other names.
+- Differs: nothing.
+- A fix goes into each; the extraction is zukhruf #10254. The other copies are in `packages/fs/src/errors.test.ts` and `packages/process/src/exit-error.test.ts`, and `packages/pool/src/errors.test.ts` has the same check in its own form.

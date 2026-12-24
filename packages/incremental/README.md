@@ -255,14 +255,16 @@ The package resolves with `oxc-resolver`, and reads the imports of a module with
 
 ## Errors
 
-| Error                  | When                                                                                                                                                                                                                      |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `InvalidPipelineError` | The constructor got a list that cannot be ordered: a name used twice, a removal policy that is not one of the two, two writers of one path, nested outputs, a path outside the root, a cycle. `problems` lists each one.  |
-| `UnknownTargetError`   | A target names no stage, or in a prune no prunable one. `known` lists the names it can take. A command line answers it as a usage error.                                                                                  |
-| `StageFailedError`     | A stage threw, or did not write a declared output. `stage` names it. `cause` is the stage's own error, or a `MissingOutputError`.                                                                                         |
-| `MissingOutputError`   | The `cause` of a `StageFailedError`: `path` is the declared output that is not there after the run.                                                                                                                       |
-| `LockFileError`        | The lock file is not JSON, is of another format than 3, or is not of this package's shape, such as a recorded output outside the root. A person converts it (see "Commit the lock file"), or deletes it. `path` names it. |
-| `PipelineBusyError`    | Another run or prune holds the pipeline's file lock. `lock` names the file.                                                                                                                                               |
+An **operational** error is one that a person can fix without a change of the program. `report` of [@zukhruf/errors](../errors/README.md) gives a host its message, and the stack text of any other error.
+
+| Error                  | When                                                                                                                                                                                                                                                                                                                                                                   |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `InvalidPipelineError` | The constructor got a list that cannot be ordered: a name used twice, a removal policy that is not one of the two, two writers of one path, nested outputs, a path outside the root, a cycle. `problems` lists each one.                                                                                                                                               |
+| `UnknownTargetError`   | A target names no stage, or in a prune no prunable one. `known` lists the names it can take. A command line answers it as a usage error.                                                                                                                                                                                                                               |
+| `StageFailedError`     | A stage threw, or did not write a declared output. `stage` names it. `cause` is the stage's own error, or a `MissingOutputError`. The cause decides: `report` finds the error operational when its cause is.                                                                                                                                                           |
+| `MissingOutputError`   | The `cause` of a `StageFailedError`: `path` is the declared output that is not there after the run.                                                                                                                                                                                                                                                                    |
+| `LockFileError`        | The lock file is not JSON, is of another format than 3, or is not of this package's shape, such as a recorded output outside the root. A person converts a lock of another format (see "Commit the lock file"), restores a broken one from version control, or deletes it, and every stage runs again. `path` names it. Operational: the message ends with the remedy. |
+| `PipelineBusyError`    | Another run or prune holds the pipeline's file lock. `lock` names the file. Operational: `Another run or prune holds the file lock <path>: wait until it ends, then run again`.                                                                                                                                                                                        |
 
 ## What the package does not do
 
@@ -599,9 +601,11 @@ class MissingOutputError extends Error {
   readonly path: RelativePath;
 }
 class LockFileError extends Error {
+  readonly name: 'LockFileError'; // operational
   readonly path: string;
 }
 class PipelineBusyError extends Error {
+  readonly name: 'PipelineBusyError'; // operational
   readonly lock: string;
 }
 ```

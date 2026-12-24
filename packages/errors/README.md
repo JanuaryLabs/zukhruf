@@ -411,6 +411,8 @@ The three have only leaves: no branded class of theirs has a subclass, so the fa
 
 semantic-layer uses it too (f3b94d0, #9941), with five leaves: `new ErrorScope('@workspace/mcp')` in `src/error-scope.ts`, which the package does not export, brands four classes in three modules, and `new ErrorScope('@workspace/warehouse')` in `src/warehouse.ts` brands `WarehouseNotReadyError`.
 
+`@zukhruf/model-middleware` uses it for `ModelCallError` (8feb9784e). Three packages use it for the classes that a person can fix (#10165), each operational: `LockFileError` and `PipelineBusyError` of `@zukhruf/incremental`, `ExitError` of `@zukhruf/process`, and `FileNotFoundError` and `NetworkDirectoryError` of `@zukhruf/fs`.
+
 Every other error class of zukhruf, about 150 classes in 31 packages, is backlog #6274, which Ezz parked on 2026-11-28. It is not part of this package's first release. Docker is the first tree among them: it throws `DockerError` and `DockerEngineError` themselves today (`container-process.ts`, `containers.ts` and `multiplexed-stream.ts` throw `DockerError`; `engine-client.ts`, `progress.ts` and `build-progress.ts` throw `DockerEngineError`). When docker moves, each becomes a family, and the cases it threw get a new leaf, such as `EngineRequestError`.
 
 ## Layer
