@@ -1,6 +1,7 @@
 import type { ESLint } from 'eslint';
 
 import manifest from '../../package.json' with { type: 'json' };
+import { blackBoxTestRules } from '../black-box-tests/rules.ts';
 import type { Namespace } from '../presets.ts';
 import noAssertInRetryUntilReady from './no-assert-in-retry-until-ready.ts';
 import noCatchAllMswHandler from './no-catch-all-msw-handler.ts';
@@ -22,10 +23,33 @@ import noWallClockBound from './no-wall-clock-bound.ts';
 import oneTestRunner from './one-test-runner.ts';
 import preferEach from './prefer-each.ts';
 
+/** The rules that hold for each test file: `zukhruf/tests` turns them on. */
+export const everyTestRules = {
+  'no-test-lifecycle-hooks': noTestLifecycleHooks,
+  'no-process-env-write': noProcessEnvWrite,
+  'no-direct-msw-server': noDirectMswServer,
+  'no-catch-all-msw-handler': noCatchAllMswHandler,
+  'no-timer-race': noTimerRace,
+  'no-sleep-poll-loop': noSleepPollLoop,
+  'no-sleep': noSleep,
+  'no-wall-clock-bound': noWallClockBound,
+  'no-own-test-timeout': noOwnTestTimeout,
+  'no-own-wait-limit': noOwnWaitLimit,
+  'no-global-test-mock': noGlobalTestMock,
+  'no-monkey-patch': noMonkeyPatch,
+  'no-assert-in-retry-until-ready': noAssertInRetryUntilReady,
+  'no-own-module-mock': noOwnModuleMock,
+  'one-test-runner': oneTestRunner,
+  'prefer-each': preferEach,
+  'no-tabular-test': noTabularTest,
+  'no-serial-tests': noSerialTests,
+  'no-current-date': noCurrentDate,
+};
+
 /**
  * The rules of test code: they read test files and `src/testing`, and no
- * shipped file (ADR 0028). The plugin has no configs: `zukhruf/tests`
- * registers it and turns its rules on.
+ * shipped file (ADR 0028). The plugin has no configs: `zukhruf/tests` and
+ * `zukhruf/black-box-tests` register it, and each turns its own rules on.
  */
 export default {
   meta: {
@@ -33,25 +57,5 @@ export default {
     version: manifest.version,
     namespace: 'tests' satisfies Namespace,
   },
-  rules: {
-    'no-test-lifecycle-hooks': noTestLifecycleHooks,
-    'no-process-env-write': noProcessEnvWrite,
-    'no-direct-msw-server': noDirectMswServer,
-    'no-catch-all-msw-handler': noCatchAllMswHandler,
-    'no-timer-race': noTimerRace,
-    'no-sleep-poll-loop': noSleepPollLoop,
-    'no-sleep': noSleep,
-    'no-wall-clock-bound': noWallClockBound,
-    'no-own-test-timeout': noOwnTestTimeout,
-    'no-own-wait-limit': noOwnWaitLimit,
-    'no-global-test-mock': noGlobalTestMock,
-    'no-monkey-patch': noMonkeyPatch,
-    'no-assert-in-retry-until-ready': noAssertInRetryUntilReady,
-    'no-own-module-mock': noOwnModuleMock,
-    'one-test-runner': oneTestRunner,
-    'prefer-each': preferEach,
-    'no-tabular-test': noTabularTest,
-    'no-serial-tests': noSerialTests,
-    'no-current-date': noCurrentDate,
-  },
+  rules: { ...everyTestRules, ...blackBoxTestRules },
 } satisfies ESLint.Plugin;

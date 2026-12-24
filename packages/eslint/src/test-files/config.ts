@@ -3,7 +3,7 @@ import nodeTest from 'eslint-node-test';
 import { type Concept, enable } from '../concept.ts';
 import { CONFIG_FILES, TESTS, TEST_SUPPORT } from '../files.ts';
 import noVitestGlobals from './no-vitest-globals.ts';
-import testsPlugin from './plugin.ts';
+import testsPlugin, { everyTestRules } from './plugin.ts';
 
 export const tests: Concept = {
   name: 'tests',
@@ -18,7 +18,7 @@ export const tests: Concept = {
       name: 'zukhruf/tests',
       files: [...TESTS, ...TEST_SUPPORT],
       rules: {
-        ...enable(testsPlugin.rules, 'tests'),
+        ...enable(everyTestRules, 'tests'),
         // One rule of eslint-node-test: an assertion on an error names the
         // error (ADR 0029).
         'node-test/require-throws-expectation': 'error',

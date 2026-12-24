@@ -4,6 +4,7 @@ import type { ESLint, Linter } from 'eslint';
 import manifest from '../package.json' with { type: 'json' };
 import { base } from './base/config.ts';
 import { betterAuth } from './better-auth/config.ts';
+import { blackBoxTests } from './black-box-tests/config.ts';
 import type { Concept } from './concept.ts';
 import { diagnostics } from './diagnostics/config.ts';
 import { env } from './environment/config.ts';
@@ -24,6 +25,7 @@ import { tsconfig } from './tsconfig/config.ts';
 export const concepts: readonly Concept[] = [
   base,
   tests,
+  blackBoxTests,
   diagnostics,
   env,
   packagedApp,
