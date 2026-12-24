@@ -7,6 +7,7 @@ import { Latch, untilAborted } from '@zukhruf/async';
 import { waitFor } from '@zukhruf/testing/async';
 
 import { ConnectionSupervisor, PendingCalls, type Settler } from '../index.ts';
+import { present } from '../testing/present.ts';
 import { report, tag, threadConnector } from '../testing/threads.ts';
 import { watch } from '../testing/watch.ts';
 
@@ -35,13 +36,6 @@ function pendingOver(threads: ReturnType<typeof threadConnector<Request>>) {
   link.on('connected', () => calls.resume());
   link.on('disconnected', (reason) => calls.interrupt(reason));
   return { link, calls };
-}
-
-/** The value, or an error when there is none. */
-function present<T>(value: T | null | undefined): T {
-  if (value === null || value === undefined)
-    throw new Error('The test expects a value here.');
-  return value;
 }
 
 /**

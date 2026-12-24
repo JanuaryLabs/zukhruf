@@ -12,6 +12,7 @@ import {
   isEncodedReason,
 } from '../index.ts';
 import { isVoid } from '../testing/is-void.ts';
+import { present } from '../testing/present.ts';
 import { report, serving, threadConnector } from '../testing/threads.ts';
 
 /** A thread whose `fail(kind)` throws the thrown value of that kind, and first reports the stack of an error. */
@@ -379,10 +380,3 @@ describe('A codec', () => {
     assert.throws(() => new ErrorCodec([TypeError]), RangeError);
   });
 });
-
-/** The value, or an error when there is none. */
-function present<T>(value: T | null | undefined): T {
-  if (value === null || value === undefined)
-    throw new Error('The test expects a value here.');
-  return value;
-}
