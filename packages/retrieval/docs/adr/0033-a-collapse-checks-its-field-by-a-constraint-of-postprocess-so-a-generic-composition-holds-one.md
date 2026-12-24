@@ -2,7 +2,7 @@
 
 Status: Accepted 2026-12-14 (backlog #8228).
 
-Amended on 2026-12-25 (#10138): `Holding` is now the exported `PassageWithField`.
+Amended on 2026-12-25 (#10138): `Holding` is now the exported `PassageWithField`, and the `FieldOf` of this ADR is now the exported `PassageField` (cce7da45c).
 
 Decision-makers: Ezz (go on #8228, 2026-12-14, after checking it is a missing capability and not a misuse), from the probes below.
 
