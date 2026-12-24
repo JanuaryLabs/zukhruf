@@ -1,0 +1,56 @@
+{
+  "name": "@zukhruf/compose-stack",
+  "version": "0.8.70",
+  "description": "Run an app's own Docker Compose files as a throwaway stack, and reach only what the app publishes. The stack goes with its disposal, also after a SIGKILL, and gives no way into a service.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/JanuaryLabs/zukhruf",
+    "directory": "packages/compose-stack"
+  },
+  "bugs": {
+    "url": "https://github.com/JanuaryLabs/zukhruf/issues"
+  },
+  "homepage": "https://github.com/JanuaryLabs/zukhruf/tree/main/packages/compose-stack#readme",
+  "keywords": [
+    "docker",
+    "docker-compose",
+    "compose",
+    "stack",
+    "black-box-testing",
+    "testing"
+  ],
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./package.json": "./package.json",
+    ".": {
+      "@zukhruf/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "!dist/spec/**",
+    "!**/*.tsbuildinfo",
+    "!**/*.test.*"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@json-types/compose": "^0.13.0",
+    "@zukhruf/async": "*",
+    "@zukhruf/docker": "*",
+    "@zukhruf/docker-reaper": "*",
+    "@zukhruf/fs": "*",
+    "@zukhruf/process": "*",
+    "undici": "^8.14.1"
+  },
+  "devDependencies": {
+    "@zukhruf/parameterized-test": "*",
+    "@zukhruf/testing": "*"
+  }
+}

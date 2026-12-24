@@ -75,6 +75,9 @@
       "path": "./packages/docker-lease"
     },
     {
+      "path": "./packages/compose-stack"
+    },
+    {
       "path": "./packages/docker-reaper"
     },
     {
