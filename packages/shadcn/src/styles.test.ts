@@ -172,6 +172,23 @@ describe('the stylesheet of @zukhruf/shadcn', () => {
     );
   });
 
+  test('a left or right drawer scales from the edge it sits on, and a right-to-left page flips that edge', async () => {
+    // Act
+    const css = await buildAppStylesheet();
+
+    // Assert
+    assert.match(
+      css,
+      /\.data-\\\[swipe-direction\\=left\\\]\\:origin-start\[data-swipe-direction=['"]?left['"]?\]\s*\{\s*transform-origin:\s*left;\s*&:where\(:dir\(rtl\)[^{]*\{\s*transform-origin:\s*right;?\s*\}/,
+      'Tailwind has no origin-start, so without the utility of the package a left drawer scales from its center',
+    );
+    assert.match(
+      css,
+      /\.data-\\\[swipe-direction\\=right\\\]\\:origin-end\[data-swipe-direction=['"]?right['"]?\]\s*\{\s*transform-origin:\s*right;\s*&:where\(:dir\(rtl\)[^{]*\{\s*transform-origin:\s*left;?\s*\}/,
+      'Tailwind has no origin-end, so without the utility of the package a right drawer scales from its center',
+    );
+  });
+
   test('a menu shortcut takes its direction from its own text, in a layer that app utilities override', async () => {
     // Act
     const css = await buildAppStylesheet();

@@ -1,5 +1,7 @@
 # The stylesheet registers its own source and keeps its patches in layers
 
+Amended on 2026-12-24 (#6447) for the number of patches. The stylesheet holds nine patches: the six below and three more. Two of the three read theme tokens, one for the height and background of the controls (#4994) and one for the colour and size of the field labels (#5032); both are in `@layer utilities` ([ADR 0006](./0006-a-host-gets-its-looks-through-theme-tokens-and-data-attribute-patches.md)). The third adds the classes `origin-start` and `origin-end`, which `Drawer` uses and Tailwind CSS does not have (#6447). It is two `@utility` rules, which Tailwind CSS puts in `@layer utilities`, so each patch is still in a layer.
+
 Tailwind CSS 4 makes a class only when it finds the class name in a file that it scans. By default, it scans the files of the app. The class strings of the components are in `dist` of this package, in `node_modules`. When Tailwind CSS does not scan them, the app gets components with no styles.
 
 Thus the stylesheet registers the folder itself:
