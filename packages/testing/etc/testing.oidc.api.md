@@ -34,6 +34,7 @@ export class OidcIssuer {
     // Warning: (ae-forgotten-export) The symbol "DockerTestbedOptions" needs to be exported by the entry point oidc-issuer.d.ts
     constructor(input: DockerTestbedOptions);
     image(cancel?: CancelOptions): Promise<string>;
+    secureService(name: string, settings: OidcIssuerSettings, cancel?: CancelOptions): Promise<SecureOidcIssuerService>;
     service(settings: OidcIssuerSettings, cancel?: CancelOptions): Promise<OidcIssuerService>;
     start(settings: OidcIssuerSettings, cancel?: CancelOptions): Promise<StartedOidcIssuer>;
 }
@@ -57,6 +58,12 @@ export interface ResourceServer {
     readonly identityClaims?: readonly IdentityClaim[];
     readonly resource: string;
     readonly scopes: readonly string[];
+}
+
+// @public
+export interface SecureOidcIssuerService extends OidcIssuerService {
+    readonly certificate: string;
+    readonly url: URL;
 }
 
 // @public

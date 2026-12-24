@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { hash, randomBytes } from 'node:crypto';
+import { X509Certificate, hash, randomBytes, randomUUID } from 'node:crypto';
 import { type IncomingMessage, request } from 'node:http';
 import { json } from 'node:stream/consumers';
 import { test } from 'node:test';
@@ -7,18 +7,21 @@ import { test } from 'node:test';
 import fetchCookie from 'fetch-cookie';
 import {
   createRemoteJWKSet,
+  customFetch,
   decodeProtectedHeader,
   errors,
   jwtVerify,
 } from 'jose';
+import { Agent, buildConnector } from 'undici';
 
-import type { Container } from '@zukhruf/docker';
+import type { Container, OwnedContainer, OwnedNetwork } from '@zukhruf/docker';
 
 import { waitFor } from '../async/index.ts';
-import { DockerTestbed } from '../docker/index.ts';
+import { type DedicatedServer, DockerTestbed } from '../docker/index.ts';
 import { type WaitStrategy, forLogMessage } from '../docker/wait-strategy.ts';
 import {
   OidcIssuer,
+  type SecureOidcIssuerService,
   type StartedOidcIssuer,
   authorize,
 } from './oidc-issuer.ts';
@@ -632,4 +635,332 @@ test('the healthcheck of the image fails while nothing serves discovery, so the 
   assert.notEqual(exitCode, 0, output);
   const { State } = await service.container.inspect({ signal: t.signal });
   assert.notEqual(State?.Health?.Status, 'healthy');
+});
+
+/** Runs a secure service as a compose file runs it, and publishes its https port. */
+function serveSecure(
+  secure: SecureOidcIssuerService,
+  signal: AbortSignal,
+): Promise<DedicatedServer> {
+  return new DockerTestbed({ environment: process.env }).serve(
+    {
+      Image: secure.image,
+      Env: Object.entries(secure.environment).map(
+        ([name, value]) => `${name}=${value}`,
+      ),
+    },
+    {
+      internalPort: 8443,
+      wait: { until: forLogMessage('"event":"issuer.ready"'), timeout: 60_000 },
+      signal,
+    },
+  );
+}
+
+/** A client that reaches `server` for each address, as through the ingress of a stack, and trusts `ca`. */
+function trusting(
+  server: DedicatedServer,
+  ca: readonly string[],
+): AsyncDisposable & { readonly fetch: typeof fetch } {
+  const connect = buildConnector({ ca: [...ca] });
+  const dispatcher = new Agent({
+    connect: (options, callback) => {
+      connect(
+        {
+          ...options,
+          servername: options.hostname,
+          hostname: server.host,
+          port: String(server.port),
+        },
+        callback,
+      );
+    },
+  });
+  // An `object`, because the types of Node have the Dispatcher of an older undici.
+  const route: object = { dispatcher };
+  return {
+    fetch: (input, init) => fetch(input, { ...init, ...route }),
+    [Symbol.asyncDispose]: () => dispatcher.destroy(),
+  };
+}
+
+test('a client that does not trust the certificate of a secure service is refused with an error that names the certificate, and one that trusts it reads discovery at the same address', async (t) => {
+  // Arrange
+  const secure = await new OidcIssuer({
+    environment: process.env,
+  }).secureService('issuer', SETTINGS, { signal: t.signal });
+  await using server = await serveSecure(secure, t.signal);
+  await using stranger = trusting(server, []);
+  await using client = trusting(server, [secure.certificate]);
+  const discovery = new URL('.well-known/openid-configuration', secure.url);
+
+  // Act
+  const refusal = await stranger.fetch(discovery, { signal: t.signal }).then(
+    () => undefined,
+    (error: unknown) => error,
+  );
+  const trusted = await client.fetch(discovery, { signal: t.signal });
+
+  // Assert
+  assert.ok(refusal instanceof TypeError, String(refusal));
+  assert.ok(Error.isError(refusal.cause));
+  assert.match(refusal.cause.message, /self-signed certificate/);
+  assert.equal(trusted.status, 200);
+});
+
+test('one client trusts the certificates of two secure services of the same name, as a test process with two stacks does', async (t) => {
+  // Arrange
+  const issuer = new OidcIssuer({ environment: process.env });
+  const first = await issuer.secureService('issuer', SETTINGS, {
+    signal: t.signal,
+  });
+  const second = await issuer.secureService('issuer', SETTINGS, {
+    signal: t.signal,
+  });
+  await using firstServer = await serveSecure(first, t.signal);
+  await using secondServer = await serveSecure(second, t.signal);
+  const both = [first.certificate, second.certificate];
+  await using toFirst = trusting(firstServer, both);
+  await using toSecond = trusting(secondServer, both);
+  const discovery = new URL('.well-known/openid-configuration', first.url);
+
+  // Act
+  const answers = await Promise.all(
+    [toFirst, toSecond].map((client) =>
+      client.fetch(discovery, { signal: t.signal }).then(
+        ({ status }) => status,
+        (error: unknown) => (Error.isError(error) ? error.cause : error),
+      ),
+    ),
+  );
+
+  // Assert
+  assert.deepEqual(answers, [200, 200]);
+});
+
+/** A network of its own, as each compose stack has one. */
+async function createNetwork(
+  testbed: DockerTestbed,
+  signal: AbortSignal,
+): Promise<OwnedNetwork> {
+  const docker = await testbed.client({ signal });
+  return docker.networks.create(
+    {
+      Name: `zukhruf-testing-oidc-${randomUUID()}`,
+      ...(await testbed.defaults({ signal })),
+    },
+    { signal },
+  );
+}
+
+/** Runs a secure service on `network` under `name`, with no published port. */
+function startOn(
+  network: OwnedNetwork,
+  testbed: DockerTestbed,
+  name: string,
+  secure: SecureOidcIssuerService,
+): Promise<OwnedContainer> {
+  return testbed.start(
+    {
+      Image: secure.image,
+      Env: Object.entries(secure.environment).map(
+        ([key, value]) => `${key}=${value}`,
+      ),
+      HostConfig: { NetworkMode: network.id },
+      NetworkingConfig: {
+        EndpointsConfig: { [network.id]: { Aliases: [name] } },
+      },
+    },
+    {
+      wait: { until: forLogMessage('"event":"issuer.ready"'), timeout: 60_000 },
+    },
+  );
+}
+
+test('plain http on port 8080 of a secure service refuses the connection of another container on its network', async (t) => {
+  // Arrange
+  const testbed = new DockerTestbed({ environment: process.env });
+  const secure = await new OidcIssuer({
+    environment: process.env,
+  }).secureService('issuer', SETTINGS, { signal: t.signal });
+  await using network = await createNetwork(testbed, t.signal);
+  await using _issuer = await startOn(network, testbed, 'issuer', secure);
+
+  // Act
+  const { exitCode, output } = await testbed.run({
+    Image: secure.image,
+    Cmd: [
+      'node',
+      '--input-type=module',
+      '--eval',
+      `
+        const url = 'http://issuer:8080/.well-known/openid-configuration';
+        console.log(await fetch(url).then(({ status }) => status, ({ cause }) => cause.code));
+      `,
+    ],
+    HostConfig: { NetworkMode: network.id },
+  });
+
+  // Assert
+  assert.equal(exitCode, 0, output);
+  assert.equal(output.trim(), 'ECONNREFUSED');
+});
+
+test('a container on the network of a secure service that has only NODE_EXTRA_CA_CERTS with the certificate reads discovery at its url, whose issuer and endpoints all begin with that url', async (t) => {
+  // Arrange
+  const testbed = new DockerTestbed({ environment: process.env });
+  const secure = await new OidcIssuer({
+    environment: process.env,
+  }).secureService('sign-in', SETTINGS, { signal: t.signal });
+  await using network = await createNetwork(testbed, t.signal);
+  await using _issuer = await startOn(network, testbed, 'sign-in', secure);
+
+  // Act
+  const { exitCode, output } = await testbed.run({
+    Image: secure.image,
+    // Node reads NODE_EXTRA_CA_CERTS once, as it starts, so the file comes first.
+    Cmd: [
+      'sh',
+      '-c',
+      'printf %s "$CERTIFICATE" > "$NODE_EXTRA_CA_CERTS" && exec node --input-type=module --eval "$PROGRAM"',
+    ],
+    Env: [
+      `CERTIFICATE=${secure.certificate}`,
+      'NODE_EXTRA_CA_CERTS=/tmp/issuer.pem',
+      `ISSUER=${secure.url.href}`,
+      `PROGRAM=
+        const response = await fetch(new URL('.well-known/openid-configuration', process.env.ISSUER));
+        console.log(await response.text());
+      `,
+    ],
+    HostConfig: { NetworkMode: network.id },
+  });
+
+  // Assert
+  assert.equal(exitCode, 0, output);
+  const discovery = await jsonObject(
+    Promise.resolve(output).then((text): unknown => JSON.parse(text)),
+  );
+  assert.equal(secure.url.href, 'https://sign-in:8443/');
+  assert.equal(discovery['issuer'], secure.url.href);
+  const endpoints = Object.entries(discovery).filter(
+    ([name]) => name.endsWith('_endpoint') || name === 'jwks_uri',
+  );
+  assert.ok(endpoints.length >= 3, output);
+  for (const [name, endpoint] of endpoints)
+    assert.ok(
+      String(endpoint).startsWith(secure.url.href),
+      `${name} is ${String(endpoint)}`,
+    );
+});
+
+test('a client signs an email in at the url of a secure service through a client document, and its access token has that url as iss and verifies against the key set there', async (t) => {
+  // Arrange
+  const secure = await new OidcIssuer({
+    environment: process.env,
+  }).secureService('issuer', SETTINGS, { signal: t.signal });
+  await using server = await serveSecure(secure, t.signal);
+  await using client = trusting(server, [secure.certificate]);
+  const discovery = await jsonObject(
+    client
+      .fetch(new URL('.well-known/openid-configuration', secure.url), {
+        signal: t.signal,
+      })
+      .then(async (response) => response.json()),
+  );
+  const clientId = 'https://localhost:8443/clients/test';
+  const redirectUri = 'http://127.0.0.1:33418/callback';
+  const verifier = randomBytes(32).toString('base64url');
+  const authorization = new URL(String(discovery['authorization_endpoint']));
+  for (const [name, value] of Object.entries({
+    client_id: clientId,
+    response_type: 'code',
+    redirect_uri: redirectUri,
+    scope: 'openid email',
+    resource: RESOURCE,
+    code_challenge: hash('sha256', verifier, 'base64url'),
+    code_challenge_method: 'S256',
+  }))
+    authorization.searchParams.set(name, value);
+
+  // Act
+  const callback = await authorize(authorization, {
+    email: 'someone@example.com',
+    fetch: client.fetch,
+    signal: t.signal,
+  });
+  const exchange = await client.fetch(String(discovery['token_endpoint']), {
+    method: 'POST',
+    body: new URLSearchParams({
+      grant_type: 'authorization_code',
+      code: callback.searchParams.get('code') ?? '',
+      redirect_uri: redirectUri,
+      client_id: clientId,
+      code_verifier: verifier,
+      resource: RESOURCE,
+    }),
+    signal: t.signal,
+  });
+  const body = await jsonObject(exchange.json());
+
+  // Assert
+  assert.equal(callback.searchParams.get('iss'), secure.url.href);
+  assert.equal(exchange.status, 200, JSON.stringify(body));
+  const { payload } = await jwtVerify(
+    String(body['access_token']),
+    createRemoteJWKSet(new URL(String(discovery['jwks_uri'])), {
+      [customFetch]: client.fetch,
+    }),
+    { issuer: secure.url.href, audience: RESOURCE, typ: 'at+jwt' },
+  );
+  assert.equal(payload.sub, 'someone@example.com');
+  assert.equal(payload['azp'], clientId);
+});
+
+test('the engine reports a secure service healthy, and it then serves discovery over https', async (t) => {
+  // Arrange
+  const testbed = new DockerTestbed({ environment: process.env });
+  const secure = await new OidcIssuer({
+    environment: process.env,
+  }).secureService('issuer', SETTINGS, { signal: t.signal });
+
+  // Act
+  await using server = await testbed.serve(
+    {
+      Image: secure.image,
+      Env: Object.entries(secure.environment).map(
+        ([name, value]) => `${name}=${value}`,
+      ),
+    },
+    {
+      internalPort: 8443,
+      wait: { until: forHealthy, timeout: 60_000 },
+      signal: t.signal,
+    },
+  );
+
+  // Assert
+  await using client = trusting(server, [secure.certificate]);
+  const response = await client.fetch(
+    new URL('.well-known/openid-configuration', secure.url),
+    { signal: t.signal },
+  );
+  assert.equal(response.status, 200);
+});
+
+test('the certificate of a secure service is valid already for a clock that is some minutes behind, as that of an engine on another machine can be', async (t) => {
+  // Arrange
+  const fiveMinutesAgo = Date.now() - 5 * 60_000;
+
+  // Act
+  const secure = await new OidcIssuer({
+    environment: process.env,
+  }).secureService('issuer', SETTINGS, { signal: t.signal });
+
+  // Assert
+  const { validFromDate } = new X509Certificate(secure.certificate);
+  assert.ok(
+    validFromDate.getTime() <= fiveMinutesAgo,
+    `valid from ${validFromDate.toISOString()}`,
+  );
 });

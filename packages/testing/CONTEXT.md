@@ -84,6 +84,10 @@ _Avoid_: FTS variant, custom image
 The OAuth 2.1 and OpenID Connect authorization server that `OidcIssuer` starts: oidc-provider in the issuer image, which signs an email in through `login_hint` with no page, or through its sign-in page when a request has no `login_hint`, and mints RFC 9068 access tokens for the RFC 8707 resources of its settings. Each origin that a request reaches is an issuer of its own, on one key: the `iss` of a token is the origin its client used.
 _Avoid_: Mock issuer, fake Auth0 (it runs a real authorization code flow, and holds no provider's paths)
 
+**Secure service**:
+An OIDC issuer that only https reaches, at `https://<name>:8443/` for the name of its service, with a self-signed certificate that `secureService()` makes before the start and gives to the caller. Its clients trust exactly that certificate.
+_Avoid_: TLS mode, https option (it is a service of its own, not a setting of `service()`)
+
 **Issuer image**:
 The image of the OIDC issuer, which the area builds on the engine from its build context in the package, `issuer.image/` (its `Dockerfile`, its own manifest `image.package.json` and lockfile, and the program `host.mjs`), tagged by the hash of those files. A compose file builds the same image from `dist/oidc/issuer.image`.
 _Avoid_: Issuer container (a container runs the image)

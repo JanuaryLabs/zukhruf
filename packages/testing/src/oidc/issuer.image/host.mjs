@@ -10,6 +10,10 @@
 // fetch trusts; every other URL keeps oidc-provider's SSRF guard. A
 // test-only route signs any claims with the same key (navikt's issueToken).
 //
+// With OIDC_ISSUER_TLS, the JSON of a PEM certificate and its key from
+// OidcIssuer.secureService(), the second listener serves the issuers too, by
+// the request's Host, and the first one only the healthcheck, on loopback.
+//
 // Settings: OIDC_ISSUER_CONFIG, the JSON of OidcIssuerSettings, from a compose
 // file or from OidcIssuer.service(). Only `resources` is required: this
 // program holds the default of every other setting, and OidcIssuer reads the
@@ -26,11 +30,11 @@ import { Agent } from 'undici';
 /** The port of the issuer. */
 const PORT = 8080;
 
-/** The port of the client documents, on localhost of the container only. */
-const DOCUMENTS_PORT = 8443;
+/** The https port: the client documents, for the container itself, and the issuer of a secure service. */
+const HTTPS_PORT = 8443;
 
 /** The origin of the client documents: an https client_id needs a host name, and the certificate names it. */
-const DOCUMENTS_ORIGIN = `https://localhost:${DOCUMENTS_PORT}`;
+const DOCUMENTS_ORIGIN = `https://localhost:${HTTPS_PORT}`;
 
 /**
  * The most origins that one issuer serves. Each origin is a Provider with its
@@ -94,18 +98,27 @@ const jwk = {
 };
 const signingKey = await importJWK(jwk, 'RS256');
 
-// The certificate of the documents' listener, made at start for localhost.
-const certificate = await selfsigned.generate(
-  [{ name: 'commonName', value: 'localhost' }],
-  {
-    keySize: 2048,
-    algorithm: 'sha256',
-    extensions: [
-      { name: 'subjectAltName', altNames: [{ type: 2, value: 'localhost' }] },
-    ],
-  },
-);
-const pinned = new Agent({ connect: { ca: certificate.cert } });
+/** The certificate of the documents alone, which only this program trusts. */
+async function documentsCertificate() {
+  const { cert, private: key } = await selfsigned.generate(
+    [{ name: 'commonName', value: 'localhost' }],
+    {
+      keySize: 2048,
+      algorithm: 'sha256',
+      extensions: [
+        { name: 'subjectAltName', altNames: [{ type: 2, value: 'localhost' }] },
+      ],
+    },
+  );
+  return { certificate: cert, key };
+}
+
+const givenTls = process.env.OIDC_ISSUER_TLS;
+const secure = givenTls !== undefined;
+const { certificate, key } = secure
+  ? JSON.parse(givenTls)
+  : await documentsCertificate();
+const pinned = new Agent({ connect: { ca: certificate } });
 
 /**
  * oidc-provider's fetch of a client document. The issuer's own origin goes
@@ -318,14 +331,15 @@ function refuse(response, status, description) {
   );
 }
 
-const issuer = createServer((request, response) => {
+/** Serves the issuer of the origin that a request reached over `scheme`. */
+const serveIssuer = (scheme) => (request, response) => {
   // Before the origins, so that OidcIssuer.start() takes none of the cap.
   if (request.method === 'GET' && request.url === '/test/clients')
     return testClients(response);
   const { host } = request.headers;
   if (host === undefined)
     return refuse(response, 400, 'The request has no Host header');
-  const origin = `http://${host}`;
+  const origin = `${scheme}://${host}`;
   const provider = origin === OWN_ORIGIN ? own : providerFor(origin);
   if (provider === undefined) {
     log('origin.refused', { origin, providers: providers.size });
@@ -345,29 +359,43 @@ const issuer = createServer((request, response) => {
   if (request.method === 'POST' && request.url === '/test/tokens')
     return testToken(request, response).catch(fail);
   return provider.callback()(request, response);
-});
+};
 
-const documents = createHttpsServer(
-  { key: certificate.private, cert: certificate.cert },
-  (request, response) => {
-    const name = /^\/clients\/([^/?#]+)$/.exec(request.url)?.[1];
-    const client = name === undefined ? undefined : clients.get(name);
-    if (client === undefined) {
-      response.statusCode = 404;
-      response.end();
-      return;
-    }
-    response.setHeader('content-type', 'application/json');
-    // oidc-provider caches a document for at least 30 seconds.
-    response.setHeader('cache-control', 'max-age=30');
-    response.end(JSON.stringify(clientDocument(client)));
-  },
+function serveDocument(request, response) {
+  const name = /^\/clients\/([^/?#]+)$/.exec(request.url)?.[1];
+  const client = name === undefined ? undefined : clients.get(name);
+  if (client === undefined) {
+    response.statusCode = 404;
+    response.end();
+    return;
+  }
+  response.setHeader('content-type', 'application/json');
+  // oidc-provider caches a document for at least 30 seconds.
+  response.setHeader('cache-control', 'max-age=30');
+  response.end(JSON.stringify(clientDocument(client)));
+}
+
+const serveSecureIssuer = serveIssuer('https');
+
+/** The https listener of a secure service: the documents and the issuer. */
+function serveSecure(request, response) {
+  if (`https://${request.headers.host}` === DOCUMENTS_ORIGIN)
+    return serveDocument(request, response);
+  return serveSecureIssuer(request, response);
+}
+
+const overHttp = createServer(serveIssuer('http'));
+const overHttps = createHttpsServer(
+  { key, cert: certificate },
+  secure ? serveSecure : serveDocument,
 );
 
-await Promise.all([
-  new Promise((resolve) => issuer.listen(PORT, '0.0.0.0', resolve)),
-  new Promise((resolve) =>
-    documents.listen(DOCUMENTS_PORT, '0.0.0.0', resolve),
-  ),
-]);
-log('issuer.ready', { port: PORT, kid: jwk.kid });
+// https first: the healthcheck asks over http, so it passes only when both listen.
+await new Promise((resolve) =>
+  overHttps.listen(HTTPS_PORT, '0.0.0.0', resolve),
+);
+// A secure service on plain http too would mint tokens with a second `iss`.
+await new Promise((resolve) =>
+  overHttp.listen(PORT, secure ? '127.0.0.1' : '0.0.0.0', resolve),
+);
+log('issuer.ready', { port: secure ? HTTPS_PORT : PORT, kid: jwk.kid });

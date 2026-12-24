@@ -751,8 +751,8 @@ test('a signed-in user reads their profile', async (t) => {
 });
 ```
 
-- **The issuer is the origin a request reached.** The image keeps one oidc-provider `Provider` for each origin, on one key, so a token's `iss` is the origin its client used: `issuer.url` (the published port) from the test process, `http://issuer:8080/` for a service on a compose network. One issuer serves at most 32 origins; a request from one more answers 421 with an `invalid_request` that names the cap. The container's own origin, `http://127.0.0.1:8080`, which its healthcheck reaches, is one more issuer outside the cap.
-- **The client documents.** The issuer serves each client document of the settings at `https://localhost:8443/clients/<name>`, as a native client whose loopback redirect URIs match on any port; by default one, `test`, that redirects to `http://127.0.0.1/callback` and `http://localhost/callback`. Its own fetch trusts only the certificate it made for that listener. Any other client_id is fetched with oidc-provider's guard against private addresses on, and an `http` client_id is refused.
+- **The issuer is the origin a request reached.** The image keeps one oidc-provider `Provider` for each origin, on one key, so a token's `iss` is the origin its client used: `issuer.url` (the published port) from the test process, `http://issuer:8080/` for a service on a compose network, and `https://issuer:8443/` for a [secure one](#serve-the-issuer-over-https). One issuer serves at most 32 origins; a request from one more answers 421 with an `invalid_request` that names the cap. The container's own origin, `http://127.0.0.1:8080`, which its healthcheck reaches, is one more issuer outside the cap.
+- **The client documents.** The issuer serves each client document of the settings at `https://localhost:8443/clients/<name>`, as a native client whose loopback redirect URIs match on any port; by default one, `test`, that redirects to `http://127.0.0.1/callback` and `http://localhost/callback`. Its own fetch trusts only the certificate of that listener. Any other client_id is fetched with oidc-provider's guard against private addresses on, and an `http` client_id is refused.
 - **A client that drives the flow itself**, such as the MCP SDK, gives its authorization URL to `authorize(url, { email, fetch, signal })`, which adds `login_hint`, follows the issuer's redirects with their cookies, and gives the redirect to the client's `redirect_uri`, with `code`, `state` and `iss`.
 - **A client in a browser**, such as Claude Code, sends no `login_hint`: the issuer answers its authorization request with the sign-in page, and the form's POST signs that email in and redirects to the client's `redirect_uri`. An empty email gets the page again, with 400.
 - **A token that a verifier must refuse.** `issuer.issueToken(claims, { signal })` signs exactly `claims` with the issuer's key and kid, through a test-only route of the image: an expired `exp`, a wrong `iss` or `aud`, a missing `azp`.
@@ -787,6 +787,37 @@ services:
 - **The service is healthy when it serves discovery.** The image declares a `HEALTHCHECK`, which runs every 500 ms until the first success, so `docker compose up --wait` and `condition: service_healthy` wait for it. The service listens on 8080 and logs `{"event":"issuer.ready",…}` when it is ready.
 
 A program that writes its compose file, or starts the container itself, takes the service from `await issuer.service(settings, { signal })`. It gives `image`, the tag of the image on the engine, which it builds unless the engine has it, and `environment`, `{ OIDC_ISSUER_CONFIG }` with the settings as you gave them. `start()` runs the same service.
+
+### Serve the issuer over https
+
+Some clients refuse an issuer on plain http: the MCP SDK sends a token request over http only to a loopback name. `secureService(name, settings, { signal })` gives an issuer that only https reaches, at `https://<name>:8443/`, where `name` is the name of its service on the network. Give the certificate to each client of the issuer:
+
+```ts
+const secure = await new OidcIssuer({
+  environment: process.env,
+}).secureService('issuer', { resources });
+
+const compose = {
+  configs: { 'issuer-certificate': { content: secure.certificate } },
+  services: {
+    issuer: { image: secure.image, environment: secure.environment },
+    api: {
+      image: 'my-api',
+      configs: [{ source: 'issuer-certificate', target: '/issuer.pem' }],
+      environment: {
+        OAUTH_ISSUER: secure.url.href,
+        NODE_EXTRA_CA_CERTS: '/issuer.pem',
+      },
+      depends_on: { issuer: { condition: 'service_healthy' } },
+    },
+  },
+};
+```
+
+- **Node.js and Bun read `NODE_EXTRA_CA_CERTS` only as a process starts.** A test process that already runs trusts it with `tls.setDefaultCACertificates([...tls.getCACertificates('default'), secure.certificate])` of `node:tls`, which both have, and its `fetch` then reaches the issuer. One process can trust the certificates of several secure services.
+- **The certificate is self-signed, for `name` and localhost.** Each call makes a new one, valid for 365 days from one hour in the past. A client that reaches the issuer by another name refuses it.
+- **Only https faces the network.** Port 8080 listens on the container's loopback, for the healthcheck, so another container cannot connect to it.
+- **The private key is in `environment`**, as `OIDC_ISSUER_TLS`, beside the settings. The key protects a test issuer only.
 
 ## Run promptfoo in a folder
 
@@ -1208,6 +1239,10 @@ interface OidcIssuerService {
   readonly image: string;
   readonly environment: Readonly<Record<string, string>>;
 }
+interface SecureOidcIssuerService extends OidcIssuerService {
+  readonly url: URL; // https://<name>:8443/, the iss of its tokens
+  readonly certificate: string; // the PEM that a client trusts
+}
 interface StartedOidcIssuer extends AsyncDisposable {
   readonly url: URL;
   readonly server: DedicatedServer;
@@ -1225,6 +1260,11 @@ class OidcIssuer {
     settings: OidcIssuerSettings,
     cancel?: CancelOptions,
   ): Promise<OidcIssuerService>;
+  secureService(
+    name: string,
+    settings: OidcIssuerSettings,
+    cancel?: CancelOptions,
+  ): Promise<SecureOidcIssuerService>;
   start(
     settings: OidcIssuerSettings,
     cancel?: CancelOptions,

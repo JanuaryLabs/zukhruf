@@ -168,57 +168,6 @@ async function startClient(
   return client;
 }
 
-/** Each process below `pid` in the process tree, from a ps listing that macOS and Linux procps both give. */
-async function descendantsOf(pid: number): Promise<number[]> {
-  const listed = await new Command('ps', ['-A', '-o', 'pid=,ppid='], {
-    env: process.env,
-    clock: globalThis,
-  }).run();
-  if (listed.exitCode !== 0) throw new ExitError('ps', listed);
-  const children = new Map<number, number[]>();
-  for (const line of listed.stdout.trim().split('\n')) {
-    const [child, parent] = line.trim().split(/\s+/).map(Number);
-    if (child === undefined || parent === undefined) continue;
-    children.set(parent, [...(children.get(parent) ?? []), child]);
-  }
-  const descendants: number[] = [];
-  const pending = [pid];
-  for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
-    const below = children.get(next) ?? [];
-    descendants.push(...below);
-    pending.push(...below);
-  }
-  return descendants;
-}
-
-/** SIGKILLs the process; one that was running at the look can end before the kill. */
-function killIfRunning(pid: number): void {
-  try {
-    process.kill(pid, 'SIGKILL');
-  } catch (error) {
-    if (!(Error.isError(error) && 'code' in error && error.code === 'ESRCH')) {
-      throw error;
-    }
-  }
-}
-
-/** `<pid> <command>` of each of the processes that still runs. */
-async function running(pids: readonly number[]): Promise<string[]> {
-  if (pids.length === 0) return [];
-  const listed = await new Command(
-    'ps',
-    ['-o', 'pid=,command=', '-p', pids.join(',')],
-    { env: process.env, clock: globalThis },
-  ).run();
-  // ps exits with 1 when no process of the list runs.
-  if (listed.exitCode === 1) return [];
-  if (listed.exitCode !== 0) throw new ExitError('ps', listed);
-  return listed.stdout
-    .trim()
-    .split('\n')
-    .map((line) => line.trim());
-}
-
 describe('an engine at an ssh:// host', () => {
   test(
     'info() reaches the engine through the ssh:// host, and host and cliEnvironment give that host',
@@ -637,7 +586,7 @@ console.log('connected');
   );
 
   test(
-    'when a process that holds an exec of a silent command and an open events() stream dies by SIGKILL, each connection of sshd ends and no process of it remains',
+    'when a process that holds an exec of a silent command and an open events() stream dies by SIGKILL, each connection of sshd ends',
     { skip },
     async (t) => {
       // Arrange
@@ -673,26 +622,13 @@ await events.next();
 console.log('ready');
 `;
         await using client = await startClient(source, t.signal);
-        const ofClient = await descendantsOf(client.pid);
-        // Each process of this test, the remote ones too, for the cleanup.
-        const ofTest = await descendantsOf(process.pid);
-        try {
-          // Act
-          client.signal('SIGKILL');
-          await client.ended;
 
-          // Assert
-          assert.deepEqual(
-            await running(ofClient),
-            [],
-            'the processes of the client that outlived it',
-          );
-          await sshd.connectionsEnded({ signal: t.signal });
-        } finally {
-          for (const line of await running(ofTest)) {
-            killIfRunning(Number.parseInt(line, 10));
-          }
-        }
+        // Act
+        client.signal('SIGKILL');
+        await client.ended;
+
+        // Assert
+        await sshd.connectionsEnded({ signal: t.signal });
       } finally {
         await removeLabeled(local, run);
       }

@@ -113,6 +113,7 @@ A started process ends when this program ends, also when this program is killed 
 - On Windows there is no keeper: execa starts the file, and a process does not end yet with a parent that is killed. A job object, as .NET 11 uses, is on the map as later, with the proof of the Windows path (backlog #6161).
 - A child of the process that leaves the group (`setsid`, `detached: true`) does not end with it.
 - The watcher is in the group of the process but is not its child, so a process that waits for all its children does not wait for it. A process that sends SIGKILL to its own group kills the watcher too, and then does not end with this program.
+- While the group is frozen (SIGSTOP to the group), its watcher is frozen too, so when this program dies, or when the process alone is killed without `stop()`, the rest of the group stays frozen until something continues it. `stop()` and the disposal wake the group first and leave nothing.
 
 ## Stop a started process
 
