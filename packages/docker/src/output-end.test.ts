@@ -1,14 +1,17 @@
 import assert from 'node:assert/strict';
 import type { ServerResponse } from 'node:http';
 import { type Duplex, getDefaultHighWaterMark } from 'node:stream';
-import { describe, test } from 'node:test';
+import { describe } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 
 import { Latch } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
+import { test } from '@zukhruf/parameterized-test';
 
 import { Docker, IncompleteOutputError } from './index.ts';
+import { SSH_HOST, clientFlags } from './testing/engine-sshd.ts';
 import { fakeEngine } from './testing/fake-engine.ts';
+import { startSshd } from './testing/sshd.ts';
 
 const HIGH_WATER_MARK = getDefaultHighWaterMark(false);
 
@@ -62,6 +65,7 @@ async function standIn(directory: string) {
   });
   return {
     host: engine.host,
+    sshHost: `${SSH_HOST}${engine.socketPath}`,
     socket: hijacked.promise,
     wait: waiting.promise,
     [Symbol.asyncDispose]: () => engine[Symbol.asyncDispose](),
@@ -360,4 +364,269 @@ describe('the end of the output of an exec and an attach', () => {
     assert.equal(result.stdout.length, total);
     assert.equal(result.exitCode, 3);
   });
+});
+
+const noSshd = process.platform === 'win32' && 'Windows has no sshd';
+
+/** A client of the stand-in, over its Unix socket or through an SSH server of its own. */
+async function connect(
+  transport: 'a Unix socket' | 'ssh://',
+  engine: { readonly host: string; readonly sshHost: string },
+) {
+  await using opened = new AsyncDisposableStack();
+  const docker = opened.use(
+    transport === 'ssh://'
+      ? await Docker.connect({
+          clock: globalThis,
+          environment: process.env,
+          host: engine.sshHost,
+          sshFlags: await clientFlags(opened.use(await startSshd())),
+        })
+      : await Docker.connect({ clock: globalThis, host: engine.host }),
+  );
+  const open = opened.move();
+  return { docker, [Symbol.asyncDispose]: () => open.disposeAsync() };
+}
+
+describe('the input that a command did not read, on each transport', () => {
+  void test.each(
+    [
+      { transport: 'a Unix socket', skip: false },
+      { transport: 'ssh://', skip: noSshd },
+    ] as const,
+    ({ transport, skip }) =>
+      test(
+        `over ${transport}, a caller that waits for its write before it reads gets a failed write, and the whole output when the package had read it`,
+        { skip },
+        async () => {
+          // Arrange
+          await using scratch = await new TemporaryFiles().directory(
+            'docker-test-',
+          );
+          await using engine = await standIn(scratch.path);
+          await using client = await connect(transport, engine);
+          const container = await client.docker.containers.find('c1');
+          assert.ok(container);
+          const process = await container.spawn(
+            { Cmd: ['head'] },
+            { stdin: true },
+          );
+          assert.ok(process.stdin);
+          const stdin = process.stdin.getWriter();
+          const socket = await engine.socket;
+
+          // Act
+          const writing = stdin.write(new Uint8Array(10 * 1024 * 1024));
+          socket.write(stdoutFrame('out'), () => {
+            socket.destroy();
+          });
+          await assert.rejects(writing, Error);
+          const result = await process.collect();
+
+          // Assert
+          assert.deepEqual(result, {
+            exitCode: 3,
+            stdout: 'out',
+            stderr: '',
+            output: 'out',
+          });
+        },
+      ),
+  );
+
+  void test.each(
+    [
+      { transport: 'a Unix socket', skip: false },
+      { transport: 'ssh://', skip: noSshd },
+    ] as const,
+    ({ transport, skip }) =>
+      test(
+        `over ${transport}, a write that fails while the caller has not taken the output is an IncompleteOutputError with the exit code`,
+        { skip },
+        async () => {
+          // Arrange
+          await using scratch = await new TemporaryFiles().directory(
+            'docker-test-',
+          );
+          await using engine = await standIn(scratch.path);
+          await using client = await connect(transport, engine);
+          const container = await client.docker.containers.find('c1');
+          assert.ok(container);
+          const process = await container.spawn(
+            { Cmd: ['head'] },
+            { stdin: true },
+          );
+          assert.ok(process.stdin);
+          const stdin = process.stdin.getWriter();
+          const socket = await engine.socket;
+          // More than the package reads before the caller takes any, and less
+          // than the engine can write before then on either transport.
+          const output = new Uint8Array(HIGH_WATER_MARK + 32 * 1024);
+
+          // Act
+          const writing = stdin.write(new Uint8Array(10 * 1024 * 1024));
+          socket.write(stdoutFrame(output), () => {
+            socket.destroy();
+          });
+          await assert.rejects(writing, { code: 'EPIPE' });
+          const collecting = process.collect();
+
+          // Assert
+          await assert.rejects(collecting, (error: unknown) => {
+            assert.ok(error instanceof IncompleteOutputError, String(error));
+            assert.equal(error.exitCode, 3);
+            assert.equal(Reflect.get(Object(error.cause), 'code'), 'EPIPE');
+            return true;
+          });
+        },
+      ),
+  );
+
+  void test.each(
+    [
+      { name: 'no output', output: '' },
+      { name: '100 KB of output', output: 'b'.repeat(100 * 1024) },
+    ],
+    ({ name, output }) =>
+      test(
+        `over ssh://, an exec whose command leaves its input unread gives its whole result: ${name}`,
+        { skip: noSshd },
+        async () => {
+          // Arrange
+          await using scratch = await new TemporaryFiles().directory(
+            'docker-test-',
+          );
+          await using engine = await standIn(scratch.path);
+          await using client = await connect('ssh://', engine);
+          const container = await client.docker.containers.find('c1');
+          assert.ok(container);
+
+          // Act
+          const executing = container.exec(
+            { Cmd: ['head'] },
+            { stdin: new Uint8Array(10 * 1024 * 1024) },
+          );
+          const socket = await engine.socket;
+          // The client gets this answer after the one that started the exec,
+          // so the input is on its way when the engine closes.
+          await container.inspect();
+          socket.write(output === '' ? '' : stdoutFrame(output), () => {
+            socket.destroy();
+          });
+          const result = await executing;
+
+          // Assert
+          assert.deepEqual(result, {
+            exitCode: 3,
+            stdout: output,
+            stderr: '',
+            output,
+          });
+        },
+      ),
+  );
+
+  void test.each(
+    [
+      { transport: 'a Unix socket', skip: false },
+      { transport: 'ssh://', skip: noSshd },
+    ] as const,
+    ({ transport, skip }) =>
+      test(
+        `over ${transport}, a write after the output ended fails with the code EPIPE`,
+        { skip },
+        async () => {
+          // Arrange
+          await using scratch = await new TemporaryFiles().directory(
+            'docker-test-',
+          );
+          await using engine = await standIn(scratch.path);
+          await using client = await connect(transport, engine);
+          const container = await client.docker.containers.find('c1');
+          assert.ok(container);
+          const process = await container.spawn(
+            { Cmd: ['head'] },
+            { stdin: true },
+          );
+          assert.ok(process.stdin);
+          const stdin = process.stdin.getWriter();
+          const socket = await engine.socket;
+          socket.write(stdoutFrame('out'), () => {
+            socket.destroy();
+          });
+          const result = await process.collect();
+
+          // Act
+          const writing = stdin.write(Uint8Array.of(0x61));
+
+          // Assert
+          await assert.rejects(writing, { code: 'EPIPE' });
+          assert.equal(result.stdout, 'out');
+        },
+      ),
+  );
+
+  // The accepted difference of ADR 0012: SSH gives packets of 32 KB, so the
+  // package stops reading before the end; a Unix socket gives 64 KB at a time.
+  void test.each(
+    [
+      {
+        transport: 'a Unix socket',
+        skip:
+          process.platform !== 'linux' &&
+          'the size of one read of a Unix socket is known for Linux only',
+        ending: 'a clean end',
+      },
+      { transport: 'ssh://', skip: noSshd, ending: 'IncompleteOutputError' },
+    ] as const,
+    ({ transport, skip, ending }) =>
+      test(
+        `over ${transport}, a reader that waits for its failed write after the first chunk of 110 KB gets every byte, then ${ending}`,
+        { skip },
+        async () => {
+          // Arrange
+          await using scratch = await new TemporaryFiles().directory(
+            'docker-test-',
+          );
+          await using engine = await standIn(scratch.path);
+          await using client = await connect(transport, engine);
+          const container = await client.docker.containers.find('c1');
+          assert.ok(container);
+          const process = await container.spawn(
+            { Cmd: ['head'] },
+            { stdin: true },
+          );
+          assert.ok(process.stdin);
+          const stdin = process.stdin.getWriter();
+          const socket = await engine.socket;
+          const total = 110 * 1024;
+
+          // Act
+          const writeFailed = assert.rejects(
+            stdin.write(new Uint8Array(10 * 1024 * 1024)),
+            Error,
+          );
+          socket.write(stdoutFrame(new Uint8Array(total)), () => {
+            socket.destroy();
+          });
+          let received = 0;
+          const read = async () => {
+            for await (const chunk of process) {
+              received += chunk.data.byteLength;
+              await writeFailed;
+            }
+            return 'a clean end';
+          };
+          const ended = await read().catch((error: unknown) =>
+            Error.isError(error) ? error.name : error,
+          );
+
+          // Assert
+          assert.deepEqual(
+            { received, ended },
+            { received: total, ended: ending },
+          );
+        },
+      ),
+  );
 });

@@ -28,6 +28,11 @@ class ChannelError extends Error {
   }
 }
 
+/** The engine closed the channel after its output, with this write unread. A Unix socket gives it the code EPIPE, by which a container process knows a failed write (ADR 0012). */
+class UnreadInputError extends ChannelError {
+  readonly code = 'EPIPE';
+}
+
 /**
  * Whether a connection holds the client ref'd: each state gives the next one.
  * http.Agent calls ref() and unref() on a socket many times
@@ -66,6 +71,28 @@ class ChannelConnection extends Duplex implements Connection {
   readonly #channel: Duplex;
   readonly #refs: RefCount;
   #ref: RefState;
+  /** A field, so that a failed write can take this listener off the channel and put another in its place (#5273). */
+  readonly #channelFailed = (error: Error): void => {
+    this.destroy(new ChannelError(error));
+  };
+  /**
+   * Gives a write after the end of the output the error EPIPE on the next
+   * tick, as writeAfterFIN of Node's net.js does, where a stream gives
+   * ERR_STREAM_WRITE_AFTER_END (#5273). Unlike writeAfterFIN it does not
+   * destroy the connection: both sides have ended by then, and a stream
+   * destroys itself after that.
+   */
+  readonly #writeAfterEnd = (
+    _chunk: unknown,
+    ...rest: readonly unknown[]
+  ): boolean => {
+    const error = new UnreadInputError(
+      new Error('the engine ended the connection'),
+    );
+    const callback = rest.at(-1);
+    if (typeof callback === 'function') process.nextTick(callback, error);
+    return false;
+  };
 
   constructor(channel: Duplex, refs: RefCount, held: Disposable) {
     super({ allowHalfOpen: true });
@@ -88,10 +115,9 @@ class ChannelConnection extends Duplex implements Connection {
     });
     this.once('end', () => {
       if (!this.writableEnded) this.end();
+      this.write = this.#writeAfterEnd;
     });
-    channel.once('error', (error) => {
-      this.destroy(new ChannelError(error));
-    });
+    channel.on('error', this.#channelFailed);
     // The channel closes after its end; the output that came before it stays readable.
     channel.once('close', () => {
       if (this.readableEnded) this.destroy();
@@ -111,9 +137,23 @@ class ChannelConnection extends Duplex implements Connection {
     _encoding: BufferEncoding,
     callback: (error?: Error | null) => void,
   ): void {
-    this.#channel.write(chunk, (error) =>
-      callback(error ? new ChannelError(error) : undefined),
-    );
+    this.#channel.write(chunk, (error) => {
+      if (!error) {
+        callback();
+      } else if (this.#channel.readableEnded) {
+        // The error destroys this connection with the output that its reader
+        // did not take. A socket gives the error of a write in a later turn of
+        // the event loop than its last data, so a reader that takes each chunk
+        // at once has then read to the end, and one that stopped has not (#5273).
+        // The channel emits the error too, before that turn.
+        this.#channel
+          .off('error', this.#channelFailed)
+          .on('error', () => undefined);
+        setImmediate(callback, new UnreadInputError(error));
+      } else {
+        callback(new ChannelError(error));
+      }
+    });
   }
 
   override _final(callback: (error?: Error | null) => void): void {
