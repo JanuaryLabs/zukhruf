@@ -13,7 +13,7 @@
 
 ## The program
 
-The parent process starts five workers. Each worker acquires a permit of the semaphore `renders`, which has 3 permits, and holds it until the parent says "done". The parent kills the worker `crashing` while it holds its permit. The worker `heavy` takes a weight of 2. The parent prints the number of held permits after each step, with `holders()`.
+The parent process starts five workers. Each worker acquires a permit of the semaphore `renders`, which has 3 permits, and holds it until the parent says "done". The parent kills the worker `crashing` while it holds its permit. The worker `heavy` takes a weight of 2. The parent waits with `waiting()` until `heavy` and then `c` are in the line. It prints the number of held permits at the start, after each grant and at the end, with `holders()`.
 
 ```ts title="share-permits.ts"
 import { fork } from 'node:child_process';
@@ -70,11 +70,16 @@ if (role === 'worker') {
         log(`${name} holds ${weight}`),
       );
       const done = async () => {
-        await log(`${name} gives its permit back`);
+        console.log(`the parent says "done" to ${name}`);
         worker.send('done');
         await once(worker, 'exit');
       };
       return { worker, holding, done };
+    }
+
+    // Resolves when `count` workers wait for a permit.
+    async function waiting(count: number) {
+      while ((await semaphore.waiting()) < count) await sleep(10);
     }
 
     const crashing = start('crashing', 1);
@@ -85,21 +90,19 @@ if (role === 'worker') {
     await b.holding;
 
     const heavy = start('heavy', 2); // All 3 permits are held, so heavy waits.
-    await sleep(200);
+    await waiting(1);
     const c = start('c', 1); // c asks after heavy.
-    await sleep(200);
+    await waiting(2);
 
     crashing.worker.kill('SIGKILL');
     await once(crashing.worker, 'exit');
-    await log('crashing was killed');
-    await sleep(500);
-    await log('500 ms later');
+    console.log('crashing was killed');
 
     await a.done();
-    await heavy.holding;
+    await heavy.holding; // b still holds its permit.
     await b.done();
-    await heavy.done();
     await c.holding;
+    await heavy.done();
     await c.done();
     await log('end');
   }
@@ -114,23 +117,22 @@ start                        holders: 0
 crashing holds 1             holders: 1
 a holds 1                    holders: 2
 b holds 1                    holders: 3
-crashing was killed          holders: 3
-500 ms later                 holders: 3
-a gives its permit back      holders: 3
+crashing was killed
+the parent says "done" to a
 heavy holds 2                holders: 3
-b gives its permit back      holders: 3
+the parent says "done" to b
 c holds 1                    holders: 3
-heavy gives its permit back  holders: 3
-c gives its permit back      holders: 1
+the parent says "done" to heavy
+the parent says "done" to c
 end                          holders: 0
 ```
 
 ## What the output shows
 
 - **Three permits are the limit.** After `crashing`, `a` and `b` hold one permit each, `holders()` is 3. `heavy` and `c` wait.
-- **The permit of a killed holder comes back.** `crashing` got `SIGKILL` and never gave its permit back. The kernel closed its connection to the leader, and the leader released its key. `heavy` took that permit at once, so `holders()` stays 3: `heavy` holds one of its two permits, and waits for the second.
-- **A waiter does not pass a waiter that asked before it.** `c` asked after `heavy`. During the 500 ms, `c` did not get the permit of `crashing`, though it needs only one. `heavy` is at the head of the line, and it keeps the line until it holds both of its permits ([ADR 0040](../adr/0040-a-weighted-acquire-takes-its-permits-at-the-head-of-the-line.md)).
-- **A weight counts the cost of the job.** When `a` gives its permit back, `heavy` holds 2. Then `b` and `heavy` hold all 3 permits. `c` gets a permit only when `b` gives its permit back.
+- **The permit of a killed holder comes back.** `crashing` got `SIGKILL` and never gave its permit back. The kernel closed its connection to the leader, and the leader released its key. Then `a` gave its permit back, and `heavy` holds 2. `b` still holds the third permit, so `heavy` has the permits of `crashing` and `a`. The program prints no count directly after the kill: the exit of `crashing` and the grant to `heavy` come in no fixed order, so that count can be 2 or 3.
+- **A waiter does not pass a waiter that asked before it.** `c` asked after `heavy`. `c` did not get the permit of `crashing` or of `a`, though it needs only one. `heavy` is at the head of the line, and it keeps the line until it holds both of its permits ([ADR 0040](../adr/0040-a-weighted-acquire-takes-its-permits-at-the-head-of-the-line.md)).
+- **A weight counts the cost of the job.** When `heavy` holds 2, `b` and `heavy` hold all 3 permits. `c` gets a permit only when `b` gives its permit back.
 - **A permit goes back when its block ends.** At the end, `holders()` is 0.
 
 ## Things to know
