@@ -123,7 +123,7 @@ for await (const finding of new HuggingFaceCache({ cacheDir }).discover(signal))
 `new ModelInventory(discoverers).list(signal)` reads every discoverer at once, then merges:
 
 1. Each part gets one bigint `stat`. Its `(dev, ino)` is the file's identity; `realpath` gives `realPath` for display ([ADR 0004](./docs/adr/0004-a-file-is-known-by-its-device-and-inode.md)).
-2. A loose part that an owner also names leaves its loose `Stored`. Two `Stored` with the same `model` files are one `Model` with both names ([ADR 0003](./docs/adr/0003-an-owner-claim-beats-a-loose-claim.md)).
+2. A loose part that an owner also names leaves its loose `Stored`. Two `Stored` with the same `model` files are one `Model` with both names; a `Stored` whose source and id the model already has adds no name ([ADR 0003](./docs/adr/0003-an-owner-claim-beats-a-loose-claim.md)).
 3. Each file is classified once, from its bytes ([ADR 0005](./docs/adr/0005-classification-reads-the-bytes-and-stores-never-declare-a-format.md)). A part that is no model format leaves its `Stored`; a `Stored` with no `model` part left is not a model.
 4. Each `Served` goes to one place: the `servedBy` of the model it runs, or `unattached` when its runs is `unknown`, or a `runs-unresolved` problem when no model matches. A `runs` of `kind: 'file'` joins the model of that file; `kind: 'stored'` joins the model that the same discoverer instance stored under that source and id; `kind: 'folder'` (oMLX) joins the first model one of whose files lies under that folder, by real paths and whole path segments.
 
@@ -184,12 +184,12 @@ A folder that refuses a read, a blocked folder, Spotlight that does not index th
 
 ## Now, later, never
 
-| Now (first release)                                                                                                        | Later (when a consumer needs it, and the leaders show the shape)                                       | Never                                   |
-| -------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | --------------------------------------- |
-| `Discoverer`, the eight discoverers, `ProcessListeners`, `defaultRoots`, `ModelInventory`, the finding and inventory types | `scanCacheDir` of `@huggingface/hub` in `HuggingFaceCache`, when huggingface.js PR #2989 ships (#8807) | Watch mode                              |
-| The eight formats of the former `formats/`, and GGUF architecture, quantization and name through `@huggingface/gguf`       | Discoverers for Jan (`model.yml`), GPT4All, Msty, llamafile, Llama.app (port 9931)                     | SSH fan-out, a fleet report, a table    |
-| `darwin` and `linux`                                                                                                       | Windows (`netstat -ano` in place of `lsof`/`ss`)                                                       | A remote host as a source               |
-| The `AppFolders` table above                                                                                               | A FUSE or network volume rule, after a measurement of its inode numbers                                | Downloading, loading or deleting models |
+| Now (first release)                                                                                                                            | Later (when a consumer needs it, and the leaders show the shape)                                       | Never                                   |
+| ---------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | --------------------------------------- |
+| `Discoverer`, the eight discoverers, `ProcessListeners`, `defaultRoots`, `ModelInventory`, the finding and inventory types                     | `scanCacheDir` of `@huggingface/hub` in `HuggingFaceCache`, when huggingface.js PR #2989 ships (#8807) | Watch mode                              |
+| The eight formats of the former `formats/`, `litertlm` (since #9930), and GGUF architecture, quantization and name through `@huggingface/gguf` | Discoverers for Jan (`model.yml`), GPT4All, Msty, llamafile, Llama.app (port 9931)                     | SSH fan-out, a fleet report, a table    |
+| `darwin` and `linux`                                                                                                                           | Windows (`netstat -ano` in place of `lsof`/`ss`)                                                       | A remote host as a source               |
+| The `AppFolders` table above                                                                                                                   | A FUSE or network volume rule, after a measurement of its inode numbers                                | Downloading, loading or deleting models |
 
 ## Departures from #8876
 
