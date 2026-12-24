@@ -20,7 +20,6 @@
     "black-box-testing",
     "testing"
   ],
-  "private": true,
   "type": "module",
   "exports": {
     "./package.json": "./package.json",

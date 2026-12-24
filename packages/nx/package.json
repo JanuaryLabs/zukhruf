@@ -99,6 +99,7 @@
       "@zukhruf/batch",
       "@zukhruf/chaos",
       "@zukhruf/checkpoint",
+      "@zukhruf/compose-stack",
       "@zukhruf/database",
       "@zukhruf/diagram",
       "@zukhruf/docker",
