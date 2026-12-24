@@ -1,3 +1,5 @@
+import { Latch } from '@zukhruf/async';
+
 import type { Stream, Toxic, ToxicStub } from '../toxic.ts';
 import { wait } from './wait.ts';
 
@@ -31,27 +33,27 @@ export class Latency implements Toxic {
 
   async pipe(chunks: AsyncIterable<Buffer>, stub: ToxicStub): Promise<void> {
     const arrivals: Arrival[] = [];
-    let arrived = Promise.withResolvers<void>();
+    let arrived = new Latch();
     const now = () => stub.clock.performance.now();
     void (async () => {
       try {
         for await (const chunk of chunks) {
           arrivals.push({ at: now(), kind: 'chunk', chunk });
-          arrived.resolve();
+          arrived.open();
         }
         arrivals.push({ at: now(), kind: 'end' });
       } catch (error) {
         arrivals.push({ at: now(), kind: 'error', error });
       }
-      arrived.resolve();
+      arrived.open();
     })();
     for (;;) {
-      if (arrivals.length === 0) {
-        arrived = Promise.withResolvers<void>();
-        await arrived.promise;
+      const arrival = arrivals.shift();
+      if (arrival === undefined) {
+        arrived = new Latch();
+        await arrived.wait();
         continue;
       }
-      const arrival = arrivals.shift()!;
       await wait(arrival.at + this.#latency - now(), stub);
       if (arrival.kind === 'end') return;
       if (arrival.kind === 'error') throw arrival.error;

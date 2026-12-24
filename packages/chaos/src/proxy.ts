@@ -81,7 +81,9 @@ export class Proxy implements AsyncDisposable {
     });
     server.on('error', ignore);
     this.#sockets.add(server);
-    server.once('close', () => this.#sockets.delete(server));
+    server.once('close', () => {
+      this.#sockets.delete(server);
+    });
     try {
       await once(server, 'connect', { signal: this.#disposal.signal });
     } catch {

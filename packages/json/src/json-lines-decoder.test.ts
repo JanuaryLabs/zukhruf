@@ -7,13 +7,9 @@ import { test } from '@zukhruf/parameterized-test';
 import { JsonLinesDecoder } from './index.ts';
 
 async function decoded(chunks: (string | Uint8Array)[]): Promise<unknown[]> {
-  let values: unknown[] = [];
-  await assert.doesNotReject(async () => {
-    values = await Array.fromAsync(
-      ReadableStream.from(chunks).pipeThrough(new JsonLinesDecoder()),
-    );
-  });
-  return values;
+  return Array.fromAsync(
+    ReadableStream.from(chunks).pipeThrough(new JsonLinesDecoder()),
+  );
 }
 
 // Lets the streams move every chunk they can move: a Web stream passes a

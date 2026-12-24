@@ -25,11 +25,11 @@ import {
 
 // rank reads the corpus and writes a run; score reads the run and writes a
 // score; report reads the score.
-const files: Readonly<Record<string, string>> = {
+const files = {
   'code/rank.ts': 'export const rank = 1;\n',
   'code/score.ts': 'export const score = 1;\n',
   'corpus/a.txt': 'a',
-};
+} satisfies Readonly<Record<string, string>>;
 
 const lockName = 'incremental.lock.json';
 
@@ -95,8 +95,8 @@ function pipelineOf(root: string, stages: readonly Stage[]): Pipeline {
 // The events a run gave before it ended, and the error it ended with.
 async function drain(
   stream: Readable,
-): Promise<{ events: RunEvent[]; error: unknown }> {
-  const events: RunEvent[] = [];
+): Promise<{ events: unknown[]; error: unknown }> {
+  const events: unknown[] = [];
   try {
     for await (const event of stream) events.push(event);
   } catch (error) {
@@ -107,6 +107,18 @@ async function drain(
 
 async function lockText(root: string): Promise<string> {
   return readFile(join(root, lockName), 'utf8');
+}
+
+// The fields of a value that must be an object (copied from plan.test.ts).
+function record(value: unknown): Record<string, unknown> {
+  if (typeof value !== 'object' || value === null)
+    throw new TypeError(`${String(value)} is not an object`);
+  return { ...value };
+}
+
+// The entry of each stage in the lock that a run wrote.
+async function lockStages(root: string): Promise<Record<string, unknown>> {
+  return record(record(JSON.parse(await lockText(root)))['stages']);
 }
 
 test('a first run runs each stage in order and writes the lock in its documented form', async () => {
@@ -137,14 +149,14 @@ test('a first run runs each stage in order and writes the lock in its documented
         stages: {
           rank: {
             definition: digest('{"depth":1}'),
-            modules: { 'code/rank.ts': digest(files['code/rank.ts']!) },
+            modules: { 'code/rank.ts': digest(files['code/rank.ts']) },
             packages: {},
             inputs: { 'corpus/a.txt': digest('a') },
             outputs: { 'runs/rank.txt': digest('ranked') },
           },
           score: {
             definition: digest('null'),
-            modules: { 'code/score.ts': digest(files['code/score.ts']!) },
+            modules: { 'code/score.ts': digest(files['code/score.ts']) },
             packages: {},
             inputs: { 'runs/rank.txt': digest('ranked') },
             outputs: { 'scores/score.txt': digest('0.5') },
@@ -297,7 +309,7 @@ void test.each(
       ])
         .run()
         .toArray();
-      const before = JSON.parse(await lockText(root.path));
+      const before: unknown = JSON.parse(await lockText(root.path));
       reported.length = 0;
 
       // Act
@@ -340,29 +352,23 @@ const withPackage: Readonly<Record<string, string>> = {
 async function packagesOf(
   root: string,
   stage: string,
-): Promise<Readonly<Record<string, string>>> {
-  const lock: {
-    readonly stages: Readonly<
-      Record<string, { readonly packages: Readonly<Record<string, string>> }>
-    >;
-  } = JSON.parse(await lockText(root));
-  return lock.stages[stage]!.packages;
+): Promise<Readonly<Record<string, unknown>>> {
+  return record(record((await lockStages(root))[stage])['packages']);
 }
 
 // The lock of format 1 for the lock of format 2 that a run wrote: each
 // package by the given version.
 async function versionedLock(root: string, version: string): Promise<void> {
-  const lock: { readonly stages: Readonly<Record<string, object>> } =
-    JSON.parse(await lockText(root));
+  const stages = await lockStages(root);
   await put(
     root,
     lockName,
     JSON.stringify({
       version: 1,
       stages: Object.fromEntries(
-        Object.entries(lock.stages).map(([name, entry]) => [
+        Object.entries(stages).map(([name, entry]) => [
           name,
-          { ...entry, packages: { pkg: version } },
+          { ...record(entry), packages: { pkg: version } },
         ]),
       ),
     }),
@@ -444,7 +450,7 @@ test('a package that changed one byte at the same version makes the stage run ag
 
   // Assert
   const after = await packagesOf(root.path, 'rank');
-  assert.notEqual(after.pkg, before.pkg);
+  assert.notEqual(after['pkg'], before['pkg']);
   assert.deepEqual(events, [
     {
       type: 'start',
@@ -454,8 +460,8 @@ test('a package that changed one byte at the same version makes the stage run ag
           kind: 'package',
           name: 'pkg',
           change: 'modified',
-          before: before.pkg!,
-          after: after.pkg!,
+          before: before['pkg'],
+          after: after['pkg'],
           version: '1.0.0',
         },
       ],
@@ -485,7 +491,7 @@ test('a stage that a run over a lock of format 1 does not select keeps the versi
   });
 
   // Assert
-  assert.equal(JSON.parse(await lockText(root.path)).version, 2);
+  assert.equal(record(JSON.parse(await lockText(root.path)))['version'], 2);
   assert.deepEqual(await packagesOf(root.path, 'score'), { pkg: '0.9.0' });
   assert.equal(
     plan.toString(),
@@ -536,18 +542,13 @@ test('a stage that fails after a stage that ran leaves the lock with the new ent
   );
 
   // Assert
-  assert.deepEqual(
-    events.map((event) => [event.type, event.stage]),
-    [
-      ['start', 'rank'],
-      ['done', 'rank'],
-      ['start', 'score'],
-    ],
-  );
-  assert.ok(error instanceof StageFailedError);
-  assert.deepEqual(Object.keys(JSON.parse(await lockText(root.path)).stages), [
-    'rank',
+  assert.deepEqual(events, [
+    { type: 'start', stage: 'rank', reasons: [{ kind: 'never-run' }] },
+    { type: 'done', stage: 'rank' },
+    { type: 'start', stage: 'score', reasons: [{ kind: 'never-run' }] },
   ]);
+  assert.ok(error instanceof StageFailedError);
+  assert.deepEqual(Object.keys(await lockStages(root.path)), ['rank']);
 });
 
 test('the lock lists its stages by name, whatever order they ran in', async () => {
@@ -566,7 +567,7 @@ test('the lock lists its stages by name, whatever order they ran in', async () =
     .toArray();
 
   // Assert
-  assert.deepEqual(Object.keys(JSON.parse(await lockText(root.path)).stages), [
+  assert.deepEqual(Object.keys(await lockStages(root.path)), [
     'rank',
     'report',
     'score',
@@ -670,23 +671,15 @@ test('each stage with tracked code gets its fingerprint: the sha256 of the canon
     .toArray();
 
   // Assert
-  const stages: Record<string, Record<string, JsonValue>> = JSON.parse(
-    await lockText(root.path),
-  ).stages;
+  const stages = await lockStages(root.path);
   assert.deepEqual(
     given,
     new Map(
       ['rank', 'score'].map((name) => {
-        const { definition, modules, packages, inputs } = stages[name]!;
-        return [
-          name,
-          {
-            kind: 'tracked',
-            fingerprint: digest(
-              canonicalize({ definition, modules, packages, inputs })!,
-            ),
-          },
-        ];
+        const { definition, modules, packages, inputs } = record(stages[name]);
+        const json = canonicalize({ definition, modules, packages, inputs });
+        if (json === undefined) throw new TypeError('The entry has no JSON');
+        return [name, { kind: 'tracked', fingerprint: digest(json) }];
       }),
     ),
   );
@@ -743,7 +736,7 @@ test('a stage that failed gets the same fingerprint when it runs again', async (
 
   // Assert
   assert.equal(given.length, 2);
-  assert.equal(given[0]!.kind, 'tracked');
+  assert.equal(given[0]?.kind, 'tracked');
   assert.deepEqual(given[1], given[0]);
 });
 
@@ -775,7 +768,7 @@ test('a stage that runs again because its output changed gets the same fingerpri
     { type: 'done', stage: 'rank' },
   ]);
   assert.equal(given.length, 2);
-  assert.equal(given[0]!.kind, 'tracked');
+  assert.equal(given[0]?.kind, 'tracked');
   assert.deepEqual(given[1], given[0]);
 });
 
@@ -874,9 +867,7 @@ test('a stage that the list no longer declares has no entry after the next write
     .toArray();
 
   // Assert
-  assert.deepEqual(Object.keys(JSON.parse(await lockText(root.path)).stages), [
-    'rank',
-  ]);
+  assert.deepEqual(Object.keys(await lockStages(root.path)), ['rank']);
 });
 
 test('a run never deletes an output: a stage that adds to its folder finds its earlier files', async () => {
@@ -978,30 +969,29 @@ test('an abort during a stage reaches the stage, and ends the run with the abort
   });
   const controller = new AbortController();
   const stream = pipelineOf(root.path, [
-    rank(
-      root.path,
-      ({ signal }) =>
-        new Promise((resolve, reject) => {
-          // A stage that never gets the abort ends after the wait, with no
-          // output, and fails with another cause.
-          const timer = setTimeout(resolve, 10_000);
-          const stop = () => {
-            clearTimeout(timer);
-            reject(signal.reason);
-          };
-          if (signal.aborted) stop();
-          else signal.addEventListener('abort', stop, { once: true });
-        }),
-    ),
+    rank(root.path, async ({ signal }) => {
+      await new Promise((resolve) => {
+        // A stage that never gets the abort ends after the wait, with no
+        // output, and fails with another cause.
+        const timer = setTimeout(resolve, 10_000);
+        const stop = () => {
+          clearTimeout(timer);
+          resolve(undefined);
+        };
+        if (signal.aborted) stop();
+        else signal.addEventListener('abort', stop, { once: true });
+      });
+      signal.throwIfAborted();
+    }),
   ]).run({ signal: controller.signal });
 
-  // Act
-  const events: RunEvent[] = [];
+  // Act: the first event is the start of the stage.
+  const events: unknown[] = [];
   const error = await (async () => {
     try {
       for await (const event of stream) {
         events.push(event);
-        if (event.type === 'start') controller.abort();
+        controller.abort();
       }
     } catch (error) {
       return error;
@@ -1010,10 +1000,9 @@ test('an abort during a stage reaches the stage, and ends the run with the abort
   })();
 
   // Assert
-  assert.deepEqual(
-    events.map((event) => event.type),
-    ['start'],
-  );
+  assert.deepEqual(events, [
+    { type: 'start', stage: 'rank', reasons: [{ kind: 'never-run' }] },
+  ]);
   assert.equal(error, controller.signal.reason);
 });
 
@@ -1070,10 +1059,10 @@ test('a run while another process runs the pipeline is a PipelineBusyError, and 
   assert.deepEqual(busy.events, []);
   assert.ok(busy.error instanceof PipelineBusyError);
   assert.equal(busy.error.lock, `${lockName}.lock`);
-  assert.deepEqual(
-    after.map((event) => event.type),
-    ['start', 'done'],
-  );
+  assert.deepEqual(after, [
+    { type: 'start', stage: 'rank', reasons: [{ kind: 'never-run' }] },
+    { type: 'done', stage: 'rank' },
+  ]);
   assert.deepEqual(called, ['rank']);
 });
 

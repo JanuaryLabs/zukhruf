@@ -25,7 +25,7 @@ function withSqliteVec(): DatabaseSync {
 test('sqlite-vec reads the bytes of toSql as the same vector', () => {
   // Arrange
   using database = withSqliteVec();
-  const json = (sql: string, blob: Uint8Array) =>
+  const json = (sql: string, blob: Uint8Array): unknown =>
     JSON.parse(String(database.prepare(`SELECT ${sql} AS j`).get(blob)?.['j']));
   const bits = [
     true,
@@ -376,11 +376,18 @@ test('the functions of install are deterministic, so an index can use them', () 
   using database = withInstall();
   database.exec(`CREATE TABLE chunks (embedding BLOB)`);
 
-  // Act and Assert
-  assert.doesNotThrow(() =>
-    database.exec(
-      `CREATE INDEX near_x ON chunks (vec_distance_cosine(embedding, X'0000803F'))`,
-    ),
+  // Act
+  database.exec(
+    `CREATE INDEX near_x ON chunks (vec_distance_cosine(embedding, X'0000803F'))`,
+  );
+
+  // Assert
+  const indexes = database
+    .prepare(`SELECT name FROM sqlite_schema WHERE type = 'index'`)
+    .all();
+  assert.deepEqual(
+    indexes.map((index) => index['name']),
+    ['near_x'],
   );
 });
 

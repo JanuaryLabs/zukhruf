@@ -38,8 +38,14 @@ export class StageGraph {
       ids.set(node, id);
       lines.push(`  ${id}${shape(node)}`);
     }
+    const idOf = (node: GraphNode): string => {
+      const id = ids.get(node);
+      if (id === undefined)
+        throw new Error('An edge joins a node that the graph does not hold');
+      return id;
+    };
     for (const edge of this.edges)
-      lines.push(`  ${ids.get(edge.from)} --> ${ids.get(edge.to)}`);
+      lines.push(`  ${idOf(edge.from)} --> ${idOf(edge.to)}`);
     return lines.join('\n');
   }
 }

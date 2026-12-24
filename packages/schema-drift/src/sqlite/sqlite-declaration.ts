@@ -568,7 +568,7 @@ function tokens(sql: string): string {
   let previous = '';
   let gap = false;
   for (const [token] of sql.matchAll(
-    /[ \t\n\f\r]+|--[^\n]*|\/\*[^]*?\*\/|'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]|[^]/gy,
+    /[ \t\n\f\r]+|--[^\n]*|\/\*[\s\S]*?\*\/|'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]|[\s\S]/gy,
   )) {
     if (/^(?:[ \t\n\f\r]|--|\/\*)/.test(token)) {
       gap = true;

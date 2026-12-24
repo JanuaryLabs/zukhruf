@@ -138,7 +138,7 @@ describe('delay', () => {
       ref: false,
     });
 
-    // Assert
-    await assert.doesNotReject(waiting);
+    // Assert: the wait ends, and a throw of it fails the test.
+    await waiting;
   });
 });

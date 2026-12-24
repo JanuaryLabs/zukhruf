@@ -22,7 +22,7 @@ const seedOf = (seed: number | string): number | bigint =>
 // string "NaN".
 const parse = (call: readonly (string | number)[]): [string, number[]] => {
   const [name, ...args] = call;
-  if (typeof name !== 'string') throw new TypeError(`No call ${name}`);
+  if (typeof name !== 'string') throw new TypeError(`No call ${String(name)}`);
   return [
     name,
     args.map((arg) => {
@@ -155,9 +155,14 @@ void test.each(fixture.generator_cases, (generatorCase) =>
 // NumPy's ValueError is a RangeError here, with NumPy's message; its
 // TypeError is a TypeError, whose message names NumPy's dtypes and is not
 // kept.
-const errorNames: Record<string, string> = {
-  ValueError: 'RangeError',
-  TypeError: 'TypeError',
+const errorNames = new Map([
+  ['ValueError', 'RangeError'],
+  ['TypeError', 'TypeError'],
+]);
+const errorName = (raises: string): string => {
+  const name = errorNames.get(raises);
+  if (name === undefined) throw new Error(`No error for ${raises}`);
+  return name;
 };
 
 // The forms of a seed that the refusal is given in: a number and a bigint for
@@ -177,7 +182,7 @@ const makers: Record<string, (seed: number | bigint) => unknown> = {
 
 void test.each(fixture.refusals, (refusal) =>
   test.each(seedForms(refusal.seed), (seed) =>
-    test(`${refusal.case} throws a ${errorNames[refusal.raises]}, as NumPy raises a ${refusal.raises} (seed ${typeof seed} ${seed})`, () => {
+    test(`${refusal.case} throws a ${errorName(refusal.raises)}, as NumPy raises a ${refusal.raises} (seed ${typeof seed} ${seed})`, () => {
       const make = makers[refusal.make];
       if (make === undefined) throw new Error(`No maker ${refusal.make}`);
 

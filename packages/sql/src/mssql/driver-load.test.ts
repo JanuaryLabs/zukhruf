@@ -3,6 +3,26 @@ import { registerHooks } from 'node:module';
 
 import { test } from '@zukhruf/parameterized-test';
 
+function isSqlserver(
+  module: unknown,
+): module is typeof import('../sqlserver/index.ts') {
+  return (
+    typeof module === 'object' &&
+    module !== null &&
+    'quoteIdentifier' in module &&
+    typeof module.quoteIdentifier === 'function'
+  );
+}
+
+function isMssql(module: unknown): module is typeof import('./index.ts') {
+  return (
+    typeof module === 'object' &&
+    module !== null &&
+    'MssqlDataSource' in module &&
+    typeof module.MssqlDataSource === 'function'
+  );
+}
+
 void test.each(
   [
     {
@@ -31,10 +51,10 @@ void test.each(
       });
       try {
         // Act
-        const sqlserver: typeof import('../sqlserver/index.ts') = await import(
-          port
-        );
-        const mssql: typeof import('./index.ts') = await import(driver);
+        const sqlserver: unknown = await import(port);
+        assert.ok(isSqlserver(sqlserver));
+        const mssql: unknown = await import(driver);
+        assert.ok(isMssql(mssql));
         const quoted = sqlserver.quoteIdentifier('a]b');
         const unused = new mssql.MssqlDataSource({
           server: 'localhost',
@@ -45,7 +65,7 @@ void test.each(
         });
         const query = await source.query('SELECT 1', {}).then(
           () => 'resolved',
-          (error: unknown) => Object(error).code,
+          (error: unknown): unknown => Reflect.get(Object(error), 'code'),
         );
 
         // Assert

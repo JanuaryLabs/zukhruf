@@ -155,7 +155,7 @@ export class OpenRouterBatch implements BatchApi {
           path:
             cursor === undefined
               ? path
-              : `${path}?${new URLSearchParams({ cursor })}`,
+              : `${path}?${new URLSearchParams({ cursor }).toString()}`,
           abortSignal,
         }),
       );
@@ -395,7 +395,8 @@ class Unsent extends Error {
 }
 
 async function refuse(input: string | URL | Request): Promise<Response> {
-  throw new TypeError(`OpenRouterBatch does not send ${String(input)}`);
+  const target = input instanceof Request ? input.url : String(input);
+  throw new TypeError(`OpenRouterBatch does not send ${target}`);
 }
 
 function invalid(id: string, message: string): ItemResult {

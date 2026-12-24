@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+
+import { test } from '@zukhruf/parameterized-test';
 
 import {
   BitVector,
@@ -15,29 +16,32 @@ import {
   norm,
 } from './index.ts';
 
-test('each distance refuses two vectors of other dimensions', () => {
+void test.each(
+  [dot, cosineSimilarity, cosineDistance, euclideanDistance],
+  (distance) =>
+    test(`${distance.name} refuses two vectors of other dimensions`, () => {
+      // Arrange
+      const two = Vector.from([1, 2]);
+      const three = Vector.from([1, 2, 3]);
+
+      // Act and Assert
+      assert.throws(
+        () => distance(two, three),
+        new DimensionMismatchError(2, 3),
+      );
+    }),
+);
+
+test('hammingDistance refuses two bit vectors of other dimensions', () => {
   // Arrange
-  const two = Vector.from([1, 2]);
-  const three = Vector.from([1, 2, 3]);
   const eight = BitVector.from(Array.from({ length: 8 }, () => true));
   const sixteen = BitVector.from(Array.from({ length: 16 }, () => true));
-  const calls: [() => number, number, number][] = [
-    [() => dot(two, three), 2, 3],
-    [() => cosineSimilarity(two, three), 2, 3],
-    [() => cosineDistance(two, three), 2, 3],
-    [() => euclideanDistance(two, three), 2, 3],
-    [() => hammingDistance(eight, sixteen), 8, 16],
-  ];
 
-  for (const [call, expected, actual] of calls) {
-    // Act and Assert
-    assert.throws(call, (error: unknown) => {
-      assert.ok(error instanceof DimensionMismatchError);
-      assert.equal(error.expected, expected);
-      assert.equal(error.actual, actual);
-      return true;
-    });
-  }
+  // Act and Assert
+  assert.throws(
+    () => hammingDistance(eight, sixteen),
+    new DimensionMismatchError(8, 16),
+  );
 });
 
 test('cosineDistance is 0 for one direction, 1 for orthogonal, 2 for opposite', () => {

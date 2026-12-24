@@ -18,6 +18,7 @@ import { Output } from 'ai';
 import { MockLanguageModelV4, MockProviderV4 } from 'ai/test';
 import { z } from 'zod';
 
+import { Latch } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
 
 import { AnthropicTokenCounter } from './anthropic/index.ts';
@@ -53,7 +54,7 @@ async function anthropicApi(inputTokens: (prompt: string) => Promise<number>) {
     readonly apiKey: string | undefined;
   }[] = [];
   async function answer(request: IncomingMessage, response: ServerResponse) {
-    const route = `${request.method} ${request.url}`;
+    const route = `${String(request.method)} ${String(request.url)}`;
     const body: unknown = JSON.parse((await text(request)) || 'null');
     const apiKey = request.headers['x-api-key'];
     received.push({
@@ -79,7 +80,8 @@ async function anthropicApi(inputTokens: (prompt: string) => Promise<number>) {
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const address = server.address();
-  assert.ok(typeof address === 'object' && address !== null);
+  if (typeof address !== 'object' || address === null)
+    throw new TypeError('The server listens on no port');
   return {
     baseURL: `http://127.0.0.1:${address.port}/v1`,
     received,
@@ -97,7 +99,8 @@ async function promptTokens(prompt: string): Promise<number> {
     ['grade q1', 100],
     ['grade q2', 200],
   ]).get(prompt);
-  assert.ok(tokens !== undefined, `No count for the prompt ${prompt}`);
+  if (tokens === undefined)
+    throw new Error(`No count for the prompt ${prompt}`);
   return tokens;
 }
 
@@ -144,7 +147,8 @@ async function countInWorker(baseURL: string, env: NodeJS.ProcessEnv) {
   })();`;
   const worker = new Worker(source, { eval: true, env });
   try {
-    const [result]: unknown[] = await once(worker, 'message');
+    const message: unknown[] = await once(worker, 'message');
+    const [result] = message;
     return result;
   } finally {
     await worker.terminate();
@@ -181,7 +185,7 @@ function summedCost(
 // aborts and its reference file stays. checked resolves at the first status
 // check, after the file was written.
 function pendingBatchApi() {
-  const checked = Promise.withResolvers<void>();
+  const checked = new Latch();
   const provider: Experimental_BatchV4 = {
     specificationVersion: 'v4',
     provider: 'anthropic.batch',
@@ -190,14 +194,14 @@ function pendingBatchApi() {
       return { batchId: 'batch-1', status: 'pending', warnings: [] };
     },
     async doGetBatchStatus() {
-      checked.resolve();
+      checked.open();
       return { status: 'pending' };
     },
     async doGetBatchResults() {
       throw new TypeError('A pending batch has no results');
     },
   };
-  return { provider, checked: checked.promise };
+  return { provider, checked: checked.wait() };
 }
 
 describe('estimate', () => {
@@ -291,24 +295,31 @@ describe('estimate', () => {
 
     // Assert
     const format = await Output.object({ schema: score }).responseFormat;
-    assert.ok(format?.type === 'json');
+    if (format?.type !== 'json')
+      throw new TypeError('The output has no JSON format');
     assert.deepEqual(
       api.received.map(({ route }) => route),
       ['POST /v1/messages/count_tokens', 'POST /v1/messages/count_tokens'],
     );
-    for (const { body } of api.received) {
-      const { messages, ...rest } = z
-        .record(z.string(), z.unknown())
-        .parse(body);
-      assert.ok(messages !== undefined);
-      assert.deepEqual(rest, {
+    const expected = {
+      withMessages: true,
+      rest: {
         model: 'claude-haiku-5-5',
         system: [{ type: 'text', text: 'You grade.' }],
         output_config: {
           format: { type: 'json_schema', schema: format.schema },
         },
-      });
-    }
+      },
+    };
+    assert.deepEqual(
+      api.received.map(({ body }) => {
+        const { messages, ...rest } = z
+          .record(z.string(), z.unknown())
+          .parse(body);
+        return { withMessages: messages !== undefined, rest };
+      }),
+      [expected, expected],
+    );
   });
 
   test('an Anthropic counter with no apiKey sends the ANTHROPIC_API_KEY of its environment as x-api-key on each count call', async () => {
@@ -598,9 +609,9 @@ describe('estimate', () => {
 
   test("the signal's abort during a count rejects the estimate with its reason", async () => {
     // Arrange
-    const arrived = Promise.withResolvers<void>();
+    const arrived = new Latch();
     await using api = await anthropicApi(async () => {
-      arrived.resolve();
+      arrived.open();
       return new Promise<number>(() => {});
     });
     await using directory = await new TemporaryFiles().directory('batch-');
@@ -629,7 +640,7 @@ describe('estimate', () => {
       output: Output.object({ schema: score }),
       signal: controller.signal,
     });
-    await arrived.promise;
+    await arrived.wait();
     controller.abort(reason);
 
     // Assert
@@ -774,7 +785,7 @@ describe('estimate', () => {
           model,
           { providerId: 'anthropic', priceContext: { processing: 'batch' } },
         );
-        assert.ok(price);
+        if (price === null) throw new Error(`No price of ${model}`);
         total += price.total_price;
       }
       return total;

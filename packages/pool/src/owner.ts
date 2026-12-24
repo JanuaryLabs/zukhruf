@@ -429,7 +429,10 @@ export class Owner<Input, Output> implements LeaderSelectorListener {
     } catch (error) {
       return { failure: error };
     }
-    if (ended.aborted) return { gone: true };
+    // A call, because the compiler keeps the first answer of ended.aborted,
+    // and the signal can abort during the run.
+    const gone = () => ended.aborted;
+    if (gone()) return { gone: true };
     const kill = () => {
       if (isExpired(ended.reason)) slots.kill(slot, worker);
       else slots.stop(slot, worker);
@@ -446,7 +449,7 @@ export class Owner<Input, Output> implements LeaderSelectorListener {
       return { failure: error };
     } finally {
       ended.removeEventListener('abort', kill);
-      if (!ended.aborted && served) slots.record(started, backlog());
+      if (!gone() && served) slots.record(started, backlog());
     }
   }
 

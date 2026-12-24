@@ -10,18 +10,18 @@ export function untilAborted<T>(
   signal: AbortSignal | undefined,
 ): Promise<T> {
   if (!signal) return promise;
-  return new Promise<T>((resolve, reject) => {
-    // Also calls the listener when the signal aborted before the call.
-    const listening = addAbortListener(signal, () => reject(signal.reason));
-    promise.then(
-      (value) => {
-        listening[Symbol.dispose]();
-        resolve(value);
-      },
-      (error: unknown) => {
-        listening[Symbol.dispose]();
-        reject(error);
-      },
-    );
-  });
+  const { promise: settled, resolve, reject } = Promise.withResolvers<T>();
+  // Also calls the listener when the signal aborted before the call.
+  const listening = addAbortListener(signal, () => reject(signal.reason));
+  promise.then(
+    (value) => {
+      listening[Symbol.dispose]();
+      resolve(value);
+    },
+    (error: unknown) => {
+      listening[Symbol.dispose]();
+      reject(error);
+    },
+  );
+  return settled;
 }

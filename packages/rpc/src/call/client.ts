@@ -145,8 +145,9 @@ export class Client<Remote extends Methods<Remote>> implements AsyncDisposable {
    * hear it, so its refusal goes to the process.
    */
   #flush() {
-    while (this.#outbox.length > 0) {
-      const next = this.#outbox[0]!;
+    for (;;) {
+      const next = this.#outbox[0];
+      if (next === undefined) return;
       try {
         if (!this.#link.send(next.notification)) return;
       } catch (refusal) {

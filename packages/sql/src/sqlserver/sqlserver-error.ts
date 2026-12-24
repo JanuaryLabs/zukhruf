@@ -289,9 +289,13 @@ export function mapConnectError(
  *   request more than one (tedious/lib/token/handler.js:326-327).
  */
 function serverMessages(error: unknown): readonly SqlServerMessage[] {
-  const refusal =
+  const original =
     Error.isError(error) && 'originalError' in error
-      ? LOGIN_REFUSALS.get(Object(error.originalError))
+      ? error.originalError
+      : undefined;
+  const refusal =
+    typeof original === 'object' && original !== null
+      ? LOGIN_REFUSALS.get(original)
       : undefined;
   if (refusal) return [refusal];
   if (error instanceof AggregateError)

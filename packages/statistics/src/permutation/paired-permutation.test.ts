@@ -90,7 +90,7 @@ test('PairedPermutation with Infinity resamples takes every swap pattern and dra
   const result = permutation.test([1, 2], [0, 0], difference);
 
   // No swap, the second pair, the first pair, both: 3, 1 - 2, 2 - 1, -3.
-  assert.deepEqual(result?.nullDistribution, [3, -1, 1, -3]);
+  assert.deepEqual(result.nullDistribution, [3, -1, 1, -3]);
   assert.deepEqual(generator.calls, []);
 });
 
@@ -127,7 +127,7 @@ test('when 2^n is above nResamples, each resample draws randomIndex(2) for each 
     { x: ['a', 'B'], y: ['A', 'b'] },
     { x: ['A', 'B'], y: ['a', 'b'] },
   ]);
-  assert.deepEqual(result?.nullDistribution, [2, 3, 4]);
+  assert.deepEqual(result.nullDistribution, [2, 3, 4]);
 });
 
 test('a drawn p is never 0: the observed statistic counts as one resample, so a value no resample reaches gives 2 / (nResamples + 1)', () => {
@@ -161,7 +161,7 @@ test('two runs with generators of the same seed give the same result', () => {
   const second = run();
 
   assert.deepEqual(first, second);
-  assert.equal(first?.nullDistribution.length, 50);
+  assert.equal(first.nullDistribution.length, 50);
 });
 
 test('a drawn resample whose statistic is undefined is left out of the null distribution and of the count that divides p', () => {
@@ -238,7 +238,7 @@ test('an observed statistic of NaN gives a p of NaN, as scipy gives', () => {
 
   const result = permutation.test([1, 2], [0, 0], () => Number.NaN);
 
-  assert.ok(Number.isNaN(result?.p));
+  assert.ok(Number.isNaN(result.p));
 });
 
 test('with every swap pattern, smallestP is the p of the most extreme arrangement of the pairs, and every arrangement gives it', () => {
@@ -255,11 +255,11 @@ test('with every swap pattern, smallestP is the p of the most extreme arrangemen
   );
   const lowest = permutation.test([0.2, 0.1, 0.3], [0.5, 0.6, 0.9], difference);
 
-  assert.equal(mixed?.smallestP, 2 / 2 ** 3);
-  assert.equal(highest?.p, 2 / 2 ** 3);
-  assert.equal(lowest?.p, 2 / 2 ** 3);
+  assert.equal(mixed.smallestP, 2 / 2 ** 3);
+  assert.equal(highest.p, 2 / 2 ** 3);
+  assert.equal(lowest.p, 2 / 2 ** 3);
   assert.deepEqual(
-    [highest?.smallestP, lowest?.smallestP],
+    [highest.smallestP, lowest.smallestP],
     [mixed.smallestP, mixed.smallestP],
   );
 });
@@ -274,8 +274,8 @@ test('with every swap pattern, a pair of equal values ties the extremes, so smal
   const highest = permutation.test([1, 2, 3], [1, 0, 0], difference);
 
   // The first pair swaps to itself, so 5 comes twice among the 8 values.
-  assert.equal(mixed?.smallestP, (2 * 2) / 2 ** 3);
-  assert.equal(highest?.p, mixed.smallestP);
+  assert.equal(mixed.smallestP, (2 * 2) / 2 ** 3);
+  assert.equal(highest.p, mixed.smallestP);
 });
 
 test('with every swap pattern and a statistic of NaN on every pattern, smallestP is NaN', () => {
@@ -286,7 +286,7 @@ test('with every swap pattern and a statistic of NaN on every pattern, smallestP
 
   const result = permutation.test([1, 2], [0, 0], () => Number.NaN);
 
-  assert.ok(Number.isNaN(result?.smallestP));
+  assert.ok(Number.isNaN(result.smallestP));
 });
 
 void test.each(
@@ -304,7 +304,7 @@ void test.each(
 
       const result = permutation.test([1, 2, 3], [0, 0, 0], difference);
 
-      assert.equal(result?.p, 1);
+      assert.equal(result.p, 1);
       assert.equal(result.smallestP, smallestP);
     }),
 );

@@ -241,7 +241,7 @@ class Watching implements Disposable {
     this.observer = observer;
   }
 
-  watch(): Watching {
+  watch(): this {
     return this;
   }
 

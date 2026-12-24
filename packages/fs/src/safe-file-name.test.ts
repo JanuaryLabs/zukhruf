@@ -24,7 +24,7 @@ const windowsDevices = [
 
 /** Whether Windows accepts `name` as the name of an ordinary file. */
 function isWindowsFileName(name: string): boolean {
-  const device = name.split('.')[0]!.trimEnd().toLowerCase();
+  const device = name.replace(/\..*$/s, '').trimEnd().toLowerCase();
   return (
     !/[<>:"/\\|?*]/.test(name) &&
     Array.from(name).every((codePoint) => codePoint.charCodeAt(0) >= 0x20) &&
@@ -73,8 +73,8 @@ describe('safeFileName', () => {
     const devices = windowsDevices.flatMap((device) => [
       device,
       device.toUpperCase(),
-      device[0]!.toUpperCase() + device.slice(1),
-      device.slice(0, -1) + device.at(-1)!.toUpperCase(),
+      device.charAt(0).toUpperCase() + device.slice(1),
+      device.slice(0, -1) + device.slice(-1).toUpperCase(),
       `${device}.txt`,
       `${device.toUpperCase()}.x`,
     ]);
@@ -82,7 +82,7 @@ describe('safeFileName', () => {
       `_${device}`,
       `${device}_`,
       `%${device.charCodeAt(0).toString(16)}${device.slice(1)}`,
-      `${device[0]}%${device.charCodeAt(1).toString(16)}${device.slice(2)}`,
+      `${device.charAt(0)}%${device.charCodeAt(1).toString(16)}${device.slice(2)}`,
     ]);
     const keys = [...new Set([...devices, ...others])];
 
@@ -227,15 +227,18 @@ describe('safeFileName', () => {
 
   test('the start of a hashed name never ends in a part of an escape', () => {
     // Arrange: 32 characters cut the sixth `%D8%AD` after `%D`, or after `%` when one `a` comes first.
-    const keys = ['ح'.repeat(50), `a${'ح'.repeat(50)}`];
+    const plain = 'ح'.repeat(50);
+    const shifted = `a${plain}`;
 
     // Act
-    const names = keys.map((key) => safeFileName(key, '.lock'.length));
+    const names = [plain, shifted].map((key) =>
+      safeFileName(key, '.lock'.length),
+    );
 
     // Assert
     assert.deepEqual(names, [
-      `${'%D8%AD'.repeat(5)}%%${digestOf(keys[0]!)}`,
-      `a${'%D8%AD'.repeat(5)}%%${digestOf(keys[1]!)}`,
+      `${'%D8%AD'.repeat(5)}%%${digestOf(plain)}`,
+      `a${'%D8%AD'.repeat(5)}%%${digestOf(shifted)}`,
     ]);
   });
 

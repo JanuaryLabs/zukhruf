@@ -23,10 +23,7 @@ export class Timeout implements Toxic {
     this.#timeout = timeout;
   }
 
-  async pipe(
-    chunks: AsyncIterable<Buffer>,
-    { clock, close }: ToxicStub,
-  ): Promise<void> {
+  async pipe(chunks: AsyncIterable<Buffer>, input: ToxicStub): Promise<void> {
     const iterator = chunks[Symbol.asyncIterator]();
     for (;;) {
       const next = iterator.next();
@@ -35,11 +32,14 @@ export class Timeout implements Toxic {
         continue;
       }
       const stop = new AbortController();
-      const timedOut = wait(this.#timeout, { clock, signal: stop.signal });
+      const timedOut = wait(this.#timeout, {
+        clock: input.clock,
+        signal: stop.signal,
+      });
       try {
         const first = await Promise.race([next, timedOut]);
         if (first === true) {
-          close();
+          input.close();
           return;
         }
         if (first !== false && first.done) return;

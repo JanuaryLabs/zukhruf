@@ -176,7 +176,10 @@ export function built(
       events.filter(
         (event) => event.ph === 'X' && event.args?.status === 'success',
       ),
-      ({ args }) => `${args?.target?.project}:${args?.target?.target}`,
+      ({ args }) =>
+        args?.target === undefined
+          ? ''
+          : `${args.target.project}:${args.target.target}`,
     );
     for (const [id, tasks] of ran) {
       if (ids.has(id) && !times.has(id)) {
@@ -389,8 +392,10 @@ function deal(
     (): Weighed[] => [],
   );
   for (const entry of whole) {
-    const after = bins.map((bin) => time([...bin, entry], options));
-    bins[after.indexOf(Math.min(...after))]!.push(entry);
+    const least = bins
+      .map((bin) => ({ bin, after: time([...bin, entry], options) }))
+      .reduce((best, next) => (next.after < best.after ? next : best));
+    least.bin.push(entry);
   }
   return [
     ...pieces,

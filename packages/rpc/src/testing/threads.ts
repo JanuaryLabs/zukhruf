@@ -1,4 +1,4 @@
-import { addAbortListener, on } from 'node:events';
+import { on } from 'node:events';
 import { Worker } from 'node:worker_threads';
 
 import { untilAborted } from '@zukhruf/async';
@@ -72,9 +72,7 @@ export function threadConnector<Outgoing>(body: string, limit = Infinity) {
       connect(signal: AbortSignal): Promise<Connection<Outgoing>> {
         signal.throwIfAborted();
         if (threads.length >= limit) {
-          return new Promise((_, reject) => {
-            addAbortListener(signal, () => reject(signal.reason));
-          });
+          return untilAborted(new Promise<never>(() => {}), signal);
         }
         const thread = startThread(body);
         threads.push(thread);

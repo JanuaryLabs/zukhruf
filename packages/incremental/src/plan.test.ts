@@ -32,7 +32,7 @@ import {
 // holds a data file and a native addon beside its manifest, and on an
 // installed peer. Its optional binding and its development tool are not
 // installed.
-const files: Readonly<Record<string, string>> = {
+const files = {
   'code/stage.ts': [
     "import type { Missing } from './missing.ts';",
     "import { helper } from './helper.ts';",
@@ -71,7 +71,7 @@ const files: Readonly<Record<string, string>> = {
   'data/in.txt': 'in',
   'corpus/a.jsonl': '{"id":"a"}\n',
   'out/result.txt': 'out',
-};
+} satisfies Readonly<Record<string, string>>;
 
 function sha256(content: string): string {
   return `sha256:${hash('sha256', content)}`;
@@ -82,13 +82,13 @@ function sha256(content: string): string {
 const entry = {
   definition: sha256('{"depth":1,"model":"bm25"}'),
   modules: {
-    'code/deep.ts': sha256(files['code/deep.ts']!),
-    'code/helper.ts': sha256(files['code/helper.ts']!),
-    'code/stage.ts': sha256(files['code/stage.ts']!),
+    'code/deep.ts': sha256(files['code/deep.ts']),
+    'code/helper.ts': sha256(files['code/helper.ts']),
+    'code/stage.ts': sha256(files['code/stage.ts']),
   },
   packages: { dep: '2.0.0', peer: '3.0.0', pkg: '1.0.0' },
   inputs: {
-    'corpus/a.jsonl': sha256(files['corpus/a.jsonl']!),
+    'corpus/a.jsonl': sha256(files['corpus/a.jsonl']),
     'data/in.txt': sha256('in'),
   },
   outputs: { 'out/result.txt': sha256('out') },
@@ -113,19 +113,37 @@ function installedBytes(
 ): string {
   const listed = Object.entries(from)
     .filter(([path]) => path.startsWith(`${folder}/`))
-    .map(([path, content]) => [path.slice(folder.length + 1), content])
-    .filter(([shown]) => !shown!.split('/').includes('node_modules'))
-    .map(([shown, content]) => {
-      if (shown !== 'package.json') return [shown, sha256(content!)];
-      const kept = Object.fromEntries(
-        Object.entries(JSON.parse(content!)).filter(
-          ([field]) => !releaseFields.includes(field),
-        ),
-      );
-      return [shown, sha256(canonicalize(kept)!)];
-    })
-    .sort(([a], [b]) => (a! < b! ? -1 : 1));
+    .map(([path, content]) => ({
+      shown: path.slice(folder.length + 1),
+      content,
+    }))
+    .filter(({ shown }) => !shown.split('/').includes('node_modules'))
+    .sort((a, b) => (a.shown < b.shown ? -1 : 1))
+    .map(({ shown, content }) => [
+      shown,
+      sha256(shown === 'package.json' ? keptManifest(content) : content),
+    ]);
   return sha256(JSON.stringify(listed));
+}
+
+// The canonical JSON of a package.json without its release fields.
+function keptManifest(content: string): string {
+  const kept = canonicalize(
+    Object.fromEntries(
+      Object.entries(record(JSON.parse(content))).filter(
+        ([field]) => !releaseFields.includes(field),
+      ),
+    ),
+  );
+  if (kept === undefined) throw new TypeError('The manifest has no JSON');
+  return kept;
+}
+
+// The fields of a value that must be an object (copied in run.test.ts).
+function record(value: unknown): Record<string, unknown> {
+  if (typeof value !== 'object' || value === null)
+    throw new TypeError(`${String(value)} is not an object`);
+  return { ...value };
 }
 
 // A package's reason for a byte change: the installed bytes before and after
@@ -741,7 +759,7 @@ void test.each(
           ...stage(root.path, 'rank', {
             definition: {
               model: 'bm25',
-              node: process.versions.node.split('.')[0]!,
+              node: process.versions.node.replace(/\..*$/, ''),
               platform: process.platform,
             },
           }),
@@ -771,16 +789,17 @@ void test.each(
     }),
 );
 
-type WrittenLock = {
-  readonly stages: Readonly<
-    Record<string, { readonly packages: Readonly<Record<string, string>> }>
-  >;
-};
-
-async function readLockFile(root: string): Promise<WrittenLock> {
-  return JSON.parse(
-    await readFile(join(root, 'incremental.lock.json'), 'utf8'),
+// The entry of the stage rank in the lock that a run wrote.
+async function rankEntry(root: string): Promise<Record<string, unknown>> {
+  const lock = record(
+    JSON.parse(await readFile(join(root, 'incremental.lock.json'), 'utf8')),
   );
+  return record(record(lock['stages'])['rank']);
+}
+
+// The fingerprint that the lock of a run records for the package dep.
+async function depFingerprint(root: string): Promise<unknown> {
+  return record((await rankEntry(root))['packages'])['dep'];
 }
 
 test('two installed copies of one package are one key, with their fingerprints sorted and joined', async () => {
@@ -816,7 +835,7 @@ test('two installed copies of one package are one key, with their fingerprints s
 
   // Assert
   assert.equal(
-    (await readLockFile(root.path)).stages.rank!.packages.dep,
+    await depFingerprint(root.path),
     [
       installedBytes('node_modules/dep', copies),
       installedBytes('node_modules/other/node_modules/dep', copies),
@@ -833,11 +852,11 @@ test('a symbolic link inside a package is recorded by its text: a link to anothe
   });
   await symlink('model-a.bin', join(root.path, 'node_modules/dep/model.bin'));
   await runOnce(root.path);
-  const lock = await readLockFile(root.path);
+  const before = await depFingerprint(root.path);
   await rm(join(root.path, 'node_modules/dep/model.bin'));
   await symlink('model-b.bin', join(root.path, 'node_modules/dep/model.bin'));
   // The lock of a run over the new link, to read the fingerprint after.
-  const lockAfter = async () => {
+  const fingerprintAfter = async () => {
     await using after = await new TemporaryFiles().directory('incremental-', {
       files: { ...files, 'node_modules/dep/model-a.bin': 'a' },
     });
@@ -846,7 +865,7 @@ test('a symbolic link inside a package is recorded by its text: a link to anothe
       join(after.path, 'node_modules/dep/model.bin'),
     );
     await runOnce(after.path);
-    return await readLockFile(after.path);
+    return await depFingerprint(after.path);
   };
 
   // Act
@@ -863,8 +882,8 @@ test('a symbolic link inside a package is recorded by its text: a link to anothe
           kind: 'package',
           name: 'dep',
           change: 'modified',
-          before: lock.stages.rank!.packages.dep,
-          after: (await lockAfter()).stages.rank!.packages.dep,
+          before,
+          after: await fingerprintAfter(),
           version: '2.0.0',
         },
       ],
@@ -1265,12 +1284,7 @@ void test.each(
 
       // Assert
       assert.equal(completed.exitCode, 0, completed.output);
-      const lock = JSON.parse(
-        await readFile(join(root.path, 'incremental.lock.json'), 'utf8'),
-      );
-      assert.deepEqual(Object.keys(lock.stages.rank.modules), [
-        'code/stage.ts',
-        module,
-      ]);
+      const { modules } = await rankEntry(root.path);
+      assert.deepEqual(Object.keys(record(modules)), ['code/stage.ts', module]);
     }),
 );

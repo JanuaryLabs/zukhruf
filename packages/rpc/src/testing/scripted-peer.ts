@@ -3,7 +3,7 @@ import { EventEmitter, addAbortListener } from 'node:events';
 import type { Connection, ConnectionEvents } from '../connection/connection.ts';
 
 /** One end of a connection whose peer is driven by the test. */
-export function scriptedPeer<Outgoing, Incoming>(
+export function scriptedPeer<Outgoing>(
   onSend: (message: Outgoing) => Promise<void> = async () => {},
 ) {
   const sent: Outgoing[] = [];
@@ -34,7 +34,7 @@ export function scriptedPeer<Outgoing, Incoming>(
     get closes() {
       return closes;
     },
-    deliver: (message: Incoming) => connection.emit('message', message),
+    deliver: (message: unknown) => connection.emit('message', message),
     drop: () => connection.emit('close'),
   };
 }

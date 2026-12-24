@@ -1,12 +1,18 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { Socket, connect, createServer } from 'node:net';
+import {
+  type AddressInfo,
+  type Server,
+  Socket,
+  connect,
+  createServer,
+} from 'node:net';
 import { setImmediate } from 'node:timers/promises';
 
 import postgres from 'postgres';
 
-import { untilAborted } from '@zukhruf/async';
+import { Latch, untilAborted } from '@zukhruf/async';
 import { suite, test } from '@zukhruf/parameterized-test';
 import { waitFor } from '@zukhruf/testing/async';
 import {
@@ -88,6 +94,14 @@ const adapters = [
     },
   },
 ];
+
+/** The address of a server that listens on a TCP port. */
+function boundAddress(server: Server): AddressInfo {
+  const address = server.address();
+  if (typeof address !== 'object' || address === null)
+    throw new TypeError('The server listens on no port');
+  return address;
+}
 
 const raise = (sqlState: string) =>
   `DO $$ BEGIN RAISE EXCEPTION 'raised' USING ERRCODE = '${sqlState}'; END $$`;
@@ -395,13 +409,16 @@ void suite.each(adapters, (adapter) =>
         sockets.add(client);
         client.on('error', () => {});
         upstream.on('error', () => {});
-        client.on('close', () => upstream.destroy());
-        upstream.on('close', () => client.destroy());
+        client.on('close', () => {
+          upstream.destroy();
+        });
+        upstream.on('close', () => {
+          client.destroy();
+        });
         client.pipe(upstream).pipe(client);
       }).listen(0, '127.0.0.1');
       await once(proxy, 'listening');
-      const address = proxy.address();
-      assert.ok(address !== null && typeof address === 'object');
+      const address = boundAddress(proxy);
       const { port } = address;
       await using opened = adapter.open(
         database,
@@ -601,8 +618,7 @@ void suite.each(adapters, (adapter) =>
         wire.relay(client, database),
       ).listen(0, '127.0.0.1');
       await once(proxy, 'listening');
-      const address = proxy.address();
-      assert.ok(address !== null && typeof address === 'object');
+      const address = boundAddress(proxy);
       await using opened = adapter.open(
         database,
         { host: '127.0.0.1', port: address.port },
@@ -648,7 +664,8 @@ const drivers = [
         database: database.database,
         max: 1,
       });
-      return (await owned.pool.query(sql)).rows;
+      const { rows }: { rows: unknown[] } = await owned.pool.query(sql);
+      return rows;
     },
   },
 ];
@@ -699,12 +716,8 @@ test("a query after postgres.js's end rejects with PostgresConnectionClosedError
   // Assert
   await assert.rejects(outcome, (error) => {
     assert.ok(error instanceof PostgresConnectionClosedError);
-    assert.ok(
-      typeof error.cause === 'object' &&
-        error.cause !== null &&
-        'code' in error.cause,
-    );
-    assert.equal(error.cause.code, 'CONNECTION_ENDED');
+    // postgres.js derives this error from its Error with Object.create.
+    assert.equal(Reflect.get(Object(error.cause), 'code'), 'CONNECTION_ENDED');
     return true;
   });
 });
@@ -749,12 +762,11 @@ test("a query that postgres.js's end destroys when its timeout runs out rejects 
     // Assert
     await assert.rejects(outcome, (error) => {
       assert.ok(error instanceof PostgresConnectionClosedError);
-      assert.ok(
-        typeof error.cause === 'object' &&
-          error.cause !== null &&
-          'code' in error.cause,
+      // postgres.js derives this error from its Error with Object.create.
+      assert.equal(
+        Reflect.get(Object(error.cause), 'code'),
+        'CONNECTION_DESTROYED',
       );
-      assert.equal(error.cause.code, 'CONNECTION_DESTROYED');
       return true;
     });
   } finally {
@@ -773,8 +785,7 @@ test('a call of NodePostgresQueryable with a signal that already aborted rejects
     socket.on('error', () => {});
   }).listen(0, '127.0.0.1');
   await once(server, 'listening');
-  const address = server.address();
-  assert.ok(address !== null && typeof address === 'object');
+  const address = boundAddress(server);
   await using owned = postgresPool({
     host: '127.0.0.1',
     port: address.port,
@@ -836,8 +847,7 @@ test('a connect of NodePostgresQueryable that fails after an abort rejected the 
     socket.on('error', () => {});
   }).listen(0, '127.0.0.1');
   await once(server, 'listening');
-  const address = server.address();
-  assert.ok(address !== null && typeof address === 'object');
+  const address = boundAddress(server);
   await using owned = postgresPool({
     host: '127.0.0.1',
     port: address.port,
@@ -856,7 +866,9 @@ test('a connect of NodePostgresQueryable that fails after an abort rejected the 
   controller.abort(reason);
   await assert.rejects(outcome, (error) => error === reason);
   const unhandled: unknown[] = [];
-  const keep = (rejection: unknown) => unhandled.push(rejection);
+  const keep = (rejection: unknown) => {
+    unhandled.push(rejection);
+  };
   process.on('unhandledRejection', keep);
 
   try {
@@ -937,13 +949,16 @@ test('a cancel of NodePostgresQueryable that cannot connect after an abort reach
     }
     const upstream = new Socket().connect(database.port, database.host);
     upstream.on('error', () => {});
-    client.on('close', () => upstream.destroy());
-    upstream.on('close', () => client.destroy());
+    client.on('close', () => {
+      upstream.destroy();
+    });
+    upstream.on('close', () => {
+      client.destroy();
+    });
     client.pipe(upstream).pipe(client);
   }).listen(0, '127.0.0.1');
   await once(proxy, 'listening');
-  const address = proxy.address();
-  assert.ok(address !== null && typeof address === 'object');
+  const address = boundAddress(proxy);
   await using owned = postgresPool({
     host: '127.0.0.1',
     port: address.port,
@@ -980,7 +995,9 @@ test('a cancel of NodePostgresQueryable that cannot connect after an abort reach
   );
   refusing = true;
   const unhandled: unknown[] = [];
-  const keep = (rejection: unknown) => unhandled.push(rejection);
+  const keep = (rejection: unknown) => {
+    unhandled.push(rejection);
+  };
   process.on('unhandledRejection', keep);
 
   try {
@@ -1019,22 +1036,25 @@ test("a late connect of NodePostgresQueryable whose client the host's pool destr
   await using database = await new Postgres({
     environment: process.env,
   }).database();
-  const held = Promise.withResolvers<void>();
+  const held = new Latch();
   await using proxy = createServer((client) => {
     const upstream = new Socket().connect(database.port, database.host);
     client.on('error', () => {});
     upstream.on('error', () => {});
-    client.on('close', () => upstream.destroy());
-    upstream.on('close', () => client.destroy());
+    client.on('close', () => {
+      upstream.destroy();
+    });
+    upstream.on('close', () => {
+      client.destroy();
+    });
     upstream.pipe(client);
     client.on('data', (chunk: Buffer) => {
-      if (chunk.includes('pg_backend_pid')) held.resolve();
+      if (chunk.includes('pg_backend_pid')) held.open();
       else upstream.write(chunk);
     });
   }).listen(0, '127.0.0.1');
   await once(proxy, 'listening');
-  const address = proxy.address();
-  assert.ok(address !== null && typeof address === 'object');
+  const address = boundAddress(proxy);
   await using owned = postgresPool({
     host: '127.0.0.1',
     port: address.port,
@@ -1049,11 +1069,13 @@ test("a late connect of NodePostgresQueryable whose client the host's pool destr
   const outcome = queryable.query('SELECT 1 AS one', [], {
     signal: controller.signal,
   });
-  await untilAborted(held.promise, t.signal);
+  await untilAborted(held.wait(), t.signal);
   controller.abort(reason);
   await assert.rejects(outcome, (error) => error === reason);
   const unhandled: unknown[] = [];
-  const keep = (rejection: unknown) => unhandled.push(rejection);
+  const keep = (rejection: unknown) => {
+    unhandled.push(rejection);
+  };
   process.on('unhandledRejection', keep);
 
   try {
@@ -1105,7 +1127,9 @@ test("a statement of NodePostgresQueryable whose client the host's pool destroye
     { signal: t.signal },
   );
   const unhandled: unknown[] = [];
-  const keep = (rejection: unknown) => unhandled.push(rejection);
+  const keep = (rejection: unknown) => {
+    unhandled.push(rejection);
+  };
   process.on('unhandledRejection', keep);
 
   try {
@@ -1153,8 +1177,7 @@ test('PostgresJsQueryable runs a statement again on a warm connection as the sta
     wire.relay(client, database),
   ).listen(0, '127.0.0.1');
   await once(proxy, 'listening');
-  const address = proxy.address();
-  assert.ok(address !== null && typeof address === 'object');
+  const address = boundAddress(proxy);
   await using sql = postgresJs(
     database,
     { host: '127.0.0.1', port: address.port },
@@ -1210,8 +1233,7 @@ void suite('PostgresJsReservedQueryable over a reserved connection', () => {
       wire.relay(client, database),
     ).listen(0, '127.0.0.1');
     await once(proxy, 'listening');
-    const address = proxy.address();
-    assert.ok(address !== null && typeof address === 'object');
+    const address = boundAddress(proxy);
     await using sql = postgresJs(
       database,
       { host: '127.0.0.1', port: address.port },

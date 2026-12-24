@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { setImmediate as afterPendingReactions } from 'node:timers/promises';
 
-import { BackgroundService } from './index.ts';
+import { BackgroundService, Latch } from './index.ts';
 
 /** Resolves when `signal` aborts. */
 const aborted = (signal: AbortSignal) =>
@@ -82,7 +82,9 @@ describe('A failure of the work', () => {
   test('a failure that nobody reads leaves no unhandled rejection', async () => {
     // Arrange
     const unhandled: unknown[] = [];
-    const record = (reason: unknown) => unhandled.push(reason);
+    const record = (reason: unknown) => {
+      unhandled.push(reason);
+    };
     process.on('unhandledRejection', record);
     const failure = new Error('The store is gone');
     try {
@@ -158,10 +160,10 @@ describe('The stop', () => {
   test('a second dispose waits for the end of the work, and rejects with its failure', async () => {
     // Arrange
     const failure = new Error('The last flush failed');
-    const flush = Promise.withResolvers<void>();
+    const flush = new Latch();
     const service = BackgroundService.start(async (signal) => {
       await aborted(signal);
-      await flush.promise;
+      await flush.wait();
       throw failure;
     });
     const first = service[Symbol.asyncDispose]();
@@ -180,7 +182,7 @@ describe('The stop', () => {
     );
 
     // Act
-    flush.resolve();
+    flush.open();
 
     // Assert
     await assert.rejects(first, (error) => error === failure);

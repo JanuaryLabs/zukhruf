@@ -108,7 +108,8 @@ parentPort.postMessage(count);
         resourceLimits: { maxOldGenerationSizeMb: 48 },
       },
     );
-    const [count] = await once(worker, 'message');
+    const message: unknown[] = await once(worker, 'message');
+    const [count] = message;
 
     // Assert
     assert.equal(count, 200_000);

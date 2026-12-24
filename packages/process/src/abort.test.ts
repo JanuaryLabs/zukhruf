@@ -221,11 +221,16 @@ test('a process whose own PATH holds no sleep still starts a program, which then
   );
   let stdout = '';
   let stderr = '';
-  parent.stdout.on('data', (chunk) => (stdout += chunk));
-  parent.stderr.on('data', (chunk) => (stderr += chunk));
+  parent.stdout.setEncoding('utf8').on('data', (chunk: string) => {
+    stdout += chunk;
+  });
+  parent.stderr.setEncoding('utf8').on('data', (chunk: string) => {
+    stderr += chunk;
+  });
 
   // Act: 'close', not 'exit': at 'exit' the stdout pipe can still hold the line (#8709).
-  const [code] = await once(parent, 'close');
+  const closed: unknown[] = await once(parent, 'close');
+  const [code] = closed;
 
   // Assert
   assert.equal(code, 0, stderr);

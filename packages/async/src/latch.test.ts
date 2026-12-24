@@ -86,7 +86,9 @@ describe('Latch', () => {
   test('a latch never holds a rejection, also when its type lets a failing promise in', async () => {
     // Arrange
     const unhandled: unknown[] = [];
-    const record = (reason: unknown) => unhandled.push(reason);
+    const record = (reason: unknown) => {
+      unhandled.push(reason);
+    };
     process.on('unhandledRejection', record);
     try {
       const failing = Promise.reject(new Error('work failed'));

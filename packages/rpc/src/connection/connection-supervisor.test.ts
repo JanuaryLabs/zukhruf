@@ -3,7 +3,7 @@ import type { ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { describe } from 'node:test';
 
-import { untilAborted } from '@zukhruf/async';
+import { Latch, untilAborted } from '@zukhruf/async';
 import { test } from '@zukhruf/parameterized-test';
 import { NodeCommand } from '@zukhruf/process';
 import { waitFor } from '@zukhruf/testing/async';
@@ -38,18 +38,26 @@ function supervised() {
   const { connector, calls } = scriptedConnector<Message>();
   const supervisor = new ConnectionSupervisor(connector);
   const events: string[] = [];
-  supervisor.on('connected', () => events.push('connected'));
+  supervisor.on('connected', () => {
+    events.push('connected');
+  });
   // The supervisor carries messages unchecked; this test only ever delivers a Message.
-  supervisor.on('message', (message) =>
+  supervisor.on('message', (message) => {
     events.push(
       isRecord(message) && typeof message.n === 'number'
         ? `message ${message.n}`
         : `unreadable message ${JSON.stringify(message)}`,
-    ),
-  );
-  supervisor.on('disconnected', () => events.push('disconnected'));
-  supervisor.on('unavailable', () => events.push('unavailable'));
-  supervisor.on('failed', (error) => events.push(`failed: ${String(error)}`));
+    );
+  });
+  supervisor.on('disconnected', () => {
+    events.push('disconnected');
+  });
+  supervisor.on('unavailable', () => {
+    events.push('unavailable');
+  });
+  supervisor.on('failed', (error) => {
+    events.push(`failed: ${String(error)}`);
+  });
   return { supervisor, calls, events };
 }
 
@@ -95,7 +103,9 @@ describe('Connection supervisor', () => {
         throw new Error('EACCES');
       },
     });
-    supervisor.on('failed', (error) => events.push(String(error)));
+    supervisor.on('failed', (error) => {
+      events.push(String(error));
+    });
 
     try {
       // Act
@@ -115,11 +125,11 @@ describe('Connection supervisor', () => {
   test('a close event and a send to the closed connection count as one loss', async (t) => {
     // Arrange: a connection whose sends reject because its peer is gone, as an adapter rejects them (rpc ADR 0005).
     const { supervisor, calls, events } = supervised();
-    const peer = scriptedPeer<Message, Message>(async () => {
+    const peer = scriptedPeer<Message>(async () => {
       throw new ConnectionClosedError({ cause: new Error('EPIPE') });
     });
     supervisor.open();
-    calls[0]!.resolve(peer.connection);
+    present(calls[0]).resolve(peer.connection);
     // The connection must be reported.
     await untilAborted(once(supervisor, 'connected'), t.signal);
 
@@ -143,14 +153,14 @@ describe('Connection supervisor', () => {
   test('messages from a replaced connection are ignored', async (t) => {
     // Arrange: the first connection was lost and replaced.
     const { supervisor, calls, events } = supervised();
-    const first = scriptedPeer<Message, Message>();
-    const second = scriptedPeer<Message, Message>();
+    const first = scriptedPeer<Message>();
+    const second = scriptedPeer<Message>();
     supervisor.open();
-    calls[0]!.resolve(first.connection);
+    present(calls[0]).resolve(first.connection);
     // The connection must be reported.
     await untilAborted(once(supervisor, 'connected'), t.signal);
     first.drop();
-    calls[1]!.resolve(second.connection);
+    present(calls[1]).resolve(second.connection);
     // The replacement must be reported.
     await untilAborted(once(supervisor, 'connected'), t.signal);
 
@@ -175,10 +185,10 @@ describe('Connection supervisor', () => {
   test("a replacement is ref'd while a hold is out", async (t) => {
     // Arrange: the open connection is held.
     const { supervisor, calls } = supervised();
-    const first = scriptedPeer<Message, Message>();
-    const second = scriptedPeer<Message, Message>();
+    const first = scriptedPeer<Message>();
+    const second = scriptedPeer<Message>();
     supervisor.open();
-    calls[0]!.resolve(first.connection);
+    present(calls[0]).resolve(first.connection);
     // The connection must be reported.
     await untilAborted(once(supervisor, 'connected'), t.signal);
     using _held = supervisor.hold();
@@ -186,7 +196,7 @@ describe('Connection supervisor', () => {
     try {
       // Act: the connection is lost and replaced.
       first.drop();
-      calls[1]!.resolve(second.connection);
+      present(calls[1]).resolve(second.connection);
       // The replacement must be reported.
       await untilAborted(once(supervisor, 'connected'), t.signal);
 
@@ -205,7 +215,7 @@ describe('Connection supervisor', () => {
   test('send reports false while connecting and when the connection drops during the send', async (t) => {
     // Arrange: a connection that drops on every send.
     const { supervisor, calls } = supervised();
-    const peer = scriptedPeer<Message, Message>(async () => {
+    const peer = scriptedPeer<Message>(async () => {
       peer.drop();
     });
     supervisor.open();
@@ -213,7 +223,7 @@ describe('Connection supervisor', () => {
     try {
       // Act
       const whileConnecting = supervisor.send({ n: 1 });
-      calls[0]!.resolve(peer.connection);
+      present(calls[0]).resolve(peer.connection);
       // The connection must be reported.
       await untilAborted(once(supervisor, 'connected'), t.signal);
       const whileDropping = supervisor.send({ n: 2 });
@@ -239,10 +249,10 @@ describe('Connection supervisor', () => {
     // Arrange: a listener that sends as soon as it hears of the loss.
     const { connector, calls } = scriptedConnector<Message>();
     const supervisor = new ConnectionSupervisor(connector);
-    const first = scriptedPeer<Message, Message>();
-    const connected = Promise.withResolvers<void>();
+    const first = scriptedPeer<Message>();
+    const connected = new Latch();
     let duringLoss: { status: string; sent: boolean } | undefined;
-    supervisor.once('connected', () => connected.resolve());
+    supervisor.once('connected', () => connected.open());
     supervisor.on('disconnected', () => {
       duringLoss = {
         status: supervisor.status,
@@ -250,8 +260,8 @@ describe('Connection supervisor', () => {
       };
     });
     supervisor.open();
-    calls[0]!.resolve(first.connection);
-    await connected.promise;
+    present(calls[0]).resolve(first.connection);
+    await connected.wait();
 
     try {
       // Act
@@ -261,7 +271,7 @@ describe('Connection supervisor', () => {
       assert.deepEqual(duringLoss, { status: 'connecting', sent: false });
       assert.deepEqual(first.sent, []);
       await waitFor(
-        () => assert.ok(calls.length === 2, 'The supervisor must reconnect'),
+        () => assert.equal(calls.length, 2, 'The supervisor must reconnect'),
         { signal: t.signal },
       );
     } finally {
@@ -365,14 +375,20 @@ interface LosablePeer extends AsyncDisposable {
 /** What a supervisor told, in order: each event, and the class of a failure. */
 function record(supervisor: ConnectionSupervisor<Message>): string[] {
   const events: string[] = [];
-  supervisor.on('connected', () => events.push('connected'));
-  supervisor.on('disconnected', () => events.push('disconnected'));
-  supervisor.on('unavailable', () => events.push('unavailable'));
-  supervisor.on('failed', (error) =>
+  supervisor.on('connected', () => {
+    events.push('connected');
+  });
+  supervisor.on('disconnected', () => {
+    events.push('disconnected');
+  });
+  supervisor.on('unavailable', () => {
+    events.push('unavailable');
+  });
+  supervisor.on('failed', (error) => {
     events.push(
       `failed: ${Error.isError(error) ? error.constructor.name : typeof error}`,
-    ),
-  );
+    );
+  });
   return events;
 }
 
@@ -494,3 +510,10 @@ describe('A supervisor of one connection', () => {
     }
   });
 });
+
+/** The value, or an error when there is none. */
+function present<T>(value: T | null | undefined): T {
+  if (value === null || value === undefined)
+    throw new Error('The test expects a value here.');
+  return value;
+}

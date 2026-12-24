@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { setImmediate as afterPendingReactions } from 'node:timers/promises';
 
+import { Latch } from './latch.ts';
 import { Lock } from './lock.ts';
 
 describe('Lock', () => {
@@ -24,14 +25,14 @@ describe('Lock', () => {
     // Arrange
     const lock = new Lock();
     const events: string[] = [];
-    const firstWork = Promise.withResolvers<void>();
+    const firstWork = new Latch();
 
     // Act
     const runs = [
       lock.run(
         async () => {
           events.push('first starts');
-          await firstWork.promise;
+          await firstWork.wait();
           events.push('first ends');
         },
         { signal: undefined },
@@ -51,7 +52,7 @@ describe('Lock', () => {
     ];
     await afterPendingReactions();
     const whileFirstRuns = [...events];
-    firstWork.resolve();
+    firstWork.open();
     await Promise.all(runs);
 
     // Assert
@@ -96,7 +97,7 @@ describe('Lock', () => {
     // Act
     {
       using held = await lock.acquire({ signal: undefined });
-      assert.ok(held);
+      assert.notEqual(held, undefined);
       assert.equal(lock.tryAcquire(), undefined);
     }
 

@@ -529,7 +529,10 @@ function verifies(context: PublicKeyAuthContext): boolean {
   if (blob === undefined || signature === undefined) return false;
   const key = ssh2.utils.parseKey(context.key.data);
   if (Error.isError(key)) return false;
-  return key.verify(blob, signature, hashAlgo) === true;
+  // ssh2 gives back the Error of a signature it cannot check, which @types/ssh2
+  // leaves out, and an Error is truthy.
+  const verified: unknown = key.verify(blob, signature, hashAlgo);
+  return verified === true;
 }
 
 /** An unbounded queue that one reader drains with for await, as a buffered Go channel. */

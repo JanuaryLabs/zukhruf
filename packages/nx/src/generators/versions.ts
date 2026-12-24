@@ -33,6 +33,7 @@ export const rootToolVersions = {
   'eslint-plugin-functional': '10.0.1',
   'eslint-plugin-import-x': '4.19.0',
   'eslint-plugin-package-json': '1.15.0',
+  'eslint-plugin-regexp': '3.3.3',
   // @zukhruf/eslint peers on ^80.0.0.
   'eslint-plugin-unicorn': '80.0.0',
   'jsonc-eslint-parser': '3.3.2',

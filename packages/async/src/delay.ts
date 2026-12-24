@@ -42,7 +42,8 @@ export async function delay(ms: number, options: DelayOptions): Promise<void> {
 
 // One timer.
 function wait(ms: number, { clock, signal, ref }: DelayOptions): Promise<void> {
-  const { promise, resolve } = Promise.withResolvers<void>();
+  const { promise, resolve }: PromiseWithResolvers<void> =
+    Promise.withResolvers();
   const timer = clock.setTimeout(resolve, ms);
   if (ref === false) unref(timer);
   if (!signal) return promise;
@@ -61,6 +62,6 @@ export function unref(timer: unknown): void {
     'unref' in timer &&
     typeof timer.unref === 'function'
   ) {
-    timer.unref();
+    Reflect.apply(timer.unref, timer, []);
   }
 }

@@ -4,15 +4,27 @@ import vm from 'node:vm';
 import { test } from '@zukhruf/parameterized-test';
 
 import { ErrorScope } from './index.ts';
+import * as errors from './index.ts';
 import * as docker from './testing/docker-errors.ts';
+
+/** `module` is a second evaluation of `original`, so it exports the same names. */
+function assertCopy<T extends object>(
+  module: unknown,
+  original: T,
+): asserts module is T {
+  if (typeof module !== 'object' || module === null)
+    throw new Error('the import gave no module');
+  assert.deepEqual(Object.keys(module), Object.keys(original));
+}
 
 // A module that Node loads again under another URL is a second module record,
 // with classes and a scope of its own: the second copy of a package that a
 // host loads when it links another package which brings its own copy.
 async function secondCopy(): Promise<typeof docker> {
-  const copy: typeof docker = await import(
+  const copy: unknown = await import(
     new URL('./testing/docker-errors.ts?copy', import.meta.url).href
   );
+  assertCopy(copy, docker);
   return copy;
 }
 
@@ -26,9 +38,10 @@ void test('an error that a second copy of a package throws is an instance of the
 });
 
 void test('a leaf branded through a second copy of @zukhruf/errors and a leaf branded through the first recognize each other', async () => {
-  const errorsCopy: typeof import('./index.ts') = await import(
+  const errorsCopy: unknown = await import(
     new URL('./index.ts?copy', import.meta.url).href
   );
+  assertCopy(errorsCopy, errors);
   const first = new ErrorScope('@zukhruf/pool');
   const second = new errorsCopy.ErrorScope('@zukhruf/pool');
   class FirstDisposedError extends Error {
@@ -268,9 +281,10 @@ void test('a second brand of one class throws the TypeError of its Symbol.hasIns
 void test('a module of errors evaluated again while the module of its scope is not loads, and the errors of each evaluation are instances of the class of the other', async () => {
   const first: typeof import('./testing/reevaluated/errors.ts') =
     await import('./testing/reevaluated/errors.ts');
-  const second: typeof import('./testing/reevaluated/errors.ts') = await import(
+  const second: unknown = await import(
     new URL('./testing/reevaluated/errors.ts?copy', import.meta.url).href
   );
+  assertCopy(second, first);
 
   const key = Symbol.for('@zukhruf/probe/ReloadedError');
   assert.notEqual(second.ReloadedError, first.ReloadedError);

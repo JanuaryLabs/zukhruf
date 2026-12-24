@@ -20,10 +20,19 @@ interface Settled {
 function settled(send: Promise<void>): Promise<Settled> {
   return send.then(
     () => ({ rejected: 'nothing' }),
-    (error: Error & { cause?: Error & { code?: string } }) => ({
-      rejected: error.constructor.name,
-      cause: error.cause?.code ?? error.cause?.name,
-    }),
+    (error: unknown) => {
+      if (!Error.isError(error)) return { rejected: typeof error };
+      const { cause } = error;
+      if (!Error.isError(cause))
+        return { rejected: error.constructor.name, cause: undefined };
+      return {
+        rejected: error.constructor.name,
+        cause:
+          'code' in cause && typeof cause.code === 'string'
+            ? cause.code
+            : cause.name,
+      };
+    },
   );
 }
 

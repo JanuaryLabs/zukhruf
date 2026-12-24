@@ -30,16 +30,21 @@ test('each write changes the stamp, also when the writer keeps the size and give
   await utimes(path, keptTime, keptTime);
   let previous = await FileStamp.read(path);
 
+  const kept: number[] = [];
+  const unlike: number[] = [];
   for (let write = 1; write <= 20; write++) {
     await writeFile(path, `content-${String(write).padStart(2, '0')}`);
     await utimes(path, keptTime, keptTime);
     const stamp = await FileStamp.read(path);
     const synchronous = FileStamp.readSync(path);
 
-    assert.ok(!stamp.equals(previous), `write ${write} kept the stamp`);
-    assert.ok(stamp.equals(synchronous));
+    if (stamp.equals(previous)) kept.push(write);
+    if (!stamp.equals(synchronous)) unlike.push(write);
     previous = stamp;
   }
+
+  assert.deepEqual(kept, [], 'These writes kept the stamp');
+  assert.deepEqual(unlike, [], 'readSync gave another stamp at these writes');
 });
 
 test('a new file put over the path with the same size and write time changes the stamp', async () => {

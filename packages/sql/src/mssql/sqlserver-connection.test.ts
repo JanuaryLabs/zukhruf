@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { setImmediate } from 'node:timers/promises';
 
-import { untilAborted } from '@zukhruf/async';
+import { Latch, untilAborted } from '@zukhruf/async';
 import { test } from '@zukhruf/parameterized-test';
 import { waitFor } from '@zukhruf/testing/async';
 import { SqlServer } from '@zukhruf/testing/sqlserver';
@@ -216,21 +216,21 @@ test(
     await source.query('CREATE TABLE dbo.messages (id int)', {});
     await using connection = await source.reserve();
     const reserved = await connectionId(connection);
-    const written = Promise.withResolvers<void>();
-    const held = Promise.withResolvers<void>();
+    const written = new Latch();
+    const held = new Latch();
     const transaction = connection.transaction(async (open) => {
       await open.query('INSERT INTO dbo.messages (id) VALUES (1)', {});
-      written.resolve();
-      await held.promise;
+      written.open();
+      await held.wait();
     });
     transaction.catch(() => {});
-    await untilAborted(written.promise, t.signal);
+    await untilAborted(written.wait(), t.signal);
 
     try {
       // Act
       await connection.release();
     } finally {
-      held.resolve();
+      held.open();
     }
 
     // Assert

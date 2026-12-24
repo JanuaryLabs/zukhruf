@@ -70,7 +70,7 @@ interface TaskGraphOutput {
           readonly root: string;
           readonly targets: Record<
             string,
-            { readonly options?: { readonly command?: string } }
+            { readonly options?: { readonly command?: unknown } }
           >;
         };
       }
@@ -88,7 +88,11 @@ interface TaskGraphOutput {
   };
 }
 
-const { graph, tasks }: TaskGraphOutput = JSON.parse(await text(process.stdin));
+const output: unknown = JSON.parse(await text(process.stdin));
+if (!isTaskGraphOutput(output)) {
+  throw new Error('the input holds no task graph of nx --graph');
+}
+const { graph, tasks } = output;
 const roots = new Map(
   Object.entries(graph.nodes).map(([project, { data }]) => [
     project,
@@ -102,7 +106,9 @@ const testTasks: Task[] = await Promise.all(
       project: task.project,
       alone: !parallelism,
       runner: await runner(
-        graph.nodes[task.project]?.data.targets[target]?.options?.command ?? '',
+        commandText(
+          graph.nodes[task.project]?.data.targets[target]?.options?.command,
+        ),
         roots.get(task.project) ?? '',
       ),
       dependencies: needs(id),
@@ -160,6 +166,69 @@ const include = machines.map((machine, index) => ({
 process.stdout.write(
   `matrix=${JSON.stringify({ include })}\nmachines=${include.length}\n`,
 );
+
+function commandText(command: unknown): string {
+  return typeof command === 'string' ? command : '';
+}
+
+function isObject(value: unknown): value is object {
+  return typeof value === 'object' && value !== null;
+}
+
+function isTaskGraphOutput(value: unknown): value is TaskGraphOutput {
+  return (
+    isObject(value) &&
+    'graph' in value &&
+    isObject(value.graph) &&
+    'nodes' in value.graph &&
+    isObject(value.graph.nodes) &&
+    Object.values(value.graph.nodes).every(isNode) &&
+    'tasks' in value &&
+    isObject(value.tasks) &&
+    'tasks' in value.tasks &&
+    isObject(value.tasks.tasks) &&
+    Object.values(value.tasks.tasks).every(isTask) &&
+    'dependencies' in value.tasks &&
+    isObject(value.tasks.dependencies) &&
+    Object.values(value.tasks.dependencies).every(
+      (ids) => Array.isArray(ids) && ids.every(isDependency),
+    )
+  );
+}
+
+function isNode(node: unknown): boolean {
+  return (
+    isObject(node) &&
+    'data' in node &&
+    isObject(node.data) &&
+    'root' in node.data &&
+    typeof node.data.root === 'string' &&
+    'targets' in node.data &&
+    isObject(node.data.targets)
+  );
+}
+
+function isTask(task: unknown): boolean {
+  return (
+    isObject(task) &&
+    'target' in task &&
+    isObject(task.target) &&
+    'project' in task.target &&
+    typeof task.target.project === 'string' &&
+    'target' in task.target &&
+    typeof task.target.target === 'string' &&
+    'parallelism' in task &&
+    typeof task.parallelism === 'boolean'
+  );
+}
+
+function isDependency(dependency: unknown): boolean {
+  return (
+    isObject(dependency) &&
+    'id' in dependency &&
+    typeof dependency.id === 'string'
+  );
+}
 
 // The ids of the tasks other than tests that the task needs, and those that
 // they need, as `<project>:<target>`, the target of a profile's event.
@@ -229,7 +298,9 @@ async function runner(command: string, root: string): Promise<Runner> {
 function positive(name: 'target-minutes' | 'max-machines' | 'cpus') {
   const value = Number(values[name]);
   if (!(value > 0)) {
-    throw new Error(`--${name} must be a number above 0, got ${values[name]}`);
+    throw new Error(
+      `--${name} must be a number above 0, got ${String(values[name])}`,
+    );
   }
   return value;
 }

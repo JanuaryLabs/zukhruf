@@ -8,7 +8,7 @@ const longestFileName = 255;
  * case. An encoding is lowercase outside its escapes, and the superscript
  * digits and the `$` of `conin$` and `conout$` are always escaped.
  */
-const windowsDevice = /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])$/;
+const windowsDevice = /^(?:con|prn|aux|nul|com\d|lpt\d)$/;
 
 /** Enough of a long key's start to recognize it in a directory listing. */
 const visibleStart = 32;
@@ -51,7 +51,7 @@ function encode(key: string): string {
     (match) => (match.length === 1 ? percentEncode(match) : match),
   );
   return windowsDevice.test(encoded)
-    ? percentEncode(encoded[0]!) + encoded.slice(1)
+    ? percentEncode(encoded.charAt(0)) + encoded.slice(1)
     : encoded;
 }
 

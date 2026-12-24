@@ -98,9 +98,13 @@ function connectorOf<Outgoing>(
 /** What a connection is told about the process: keep it alive, or let it exit. */
 type Reference = (connection: Referable) => void;
 
-const keepAlive: Reference = (connection) => connection.ref();
+const keepAlive: Reference = (connection) => {
+  connection.ref();
+};
 
-const letExit: Reference = (connection) => connection.unref();
+const letExit: Reference = (connection) => {
+  connection.unref();
+};
 
 interface State<Outgoing> {
   readonly status: SupervisorStatus;

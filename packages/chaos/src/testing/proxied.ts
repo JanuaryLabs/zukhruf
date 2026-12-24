@@ -27,9 +27,14 @@ export interface Proxied extends AsyncDisposable {
  */
 export async function proxied(clock: Clock = globalThis): Promise<Proxied> {
   const accepted: Socket[] = [];
-  const upstream = await new Server((socket) => accepted.push(socket), {
-    allowHalfOpen: true,
-  }).serve(new TcpEndpoint());
+  const upstream = await new Server(
+    (socket) => {
+      accepted.push(socket);
+    },
+    {
+      allowHalfOpen: true,
+    },
+  ).serve(new TcpEndpoint());
   const proxy = new Proxy(
     { host: upstream.address.address, port: upstream.address.port },
     { clock },
@@ -51,7 +56,10 @@ export async function proxied(clock: Clock = globalThis): Promise<Proxied> {
       clients.push(client);
       await once(client, 'connect');
       await eventually(() => accepted.length > count, 'the upstream accepts');
-      return { client, server: accepted[count]! };
+      const server = accepted[count];
+      if (server === undefined)
+        throw new Error('the upstream did not accept the connection');
+      return { client, server };
     },
     async [Symbol.asyncDispose]() {
       for (const client of clients) client.destroy();
@@ -70,7 +78,9 @@ export class Received {
   constructor(socket: Socket) {
     this.#socket = socket;
     socket.setEncoding('utf8');
-    socket.on('data', (chunk: string) => this.#chunks.push(chunk));
+    socket.on('data', (chunk: string) => {
+      this.#chunks.push(chunk);
+    });
     socket.on('error', () => {});
   }
 
@@ -89,7 +99,11 @@ export class Received {
   /** The code of the error of the socket, when it has one. */
   get error(): string | undefined {
     const error: unknown = this.#socket.errored;
-    return Error.isError(error) ? Reflect.get(error, 'code') : undefined;
+    return Error.isError(error) &&
+      'code' in error &&
+      typeof error.code === 'string'
+      ? error.code
+      : undefined;
   }
 }
 
@@ -124,14 +138,11 @@ export class Recorder implements Toxic {
     return this.#events.some((event) => event.kind === 'end');
   }
 
-  async pipe(
-    chunks: AsyncIterable<Buffer>,
-    { write }: ToxicStub,
-  ): Promise<void> {
+  async pipe(chunks: AsyncIterable<Buffer>, stub: ToxicStub): Promise<void> {
     try {
       for await (const chunk of chunks) {
         this.#events.push({ kind: 'chunk', text: chunk.toString() });
-        await write(chunk);
+        await stub.write(chunk);
       }
     } finally {
       this.#events.push({ kind: 'end' });

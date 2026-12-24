@@ -245,8 +245,10 @@ async function nextEvent(
 ): Promise<Error | undefined> {
   let cause: unknown;
   try {
-    for await (const event of events) {
-      if (Reflect.has(event, 'Action')) return undefined;
+    const read: AsyncIterable<unknown> = events;
+    for await (const event of read) {
+      if (typeof event === 'object' && event !== null && 'Action' in event)
+        return undefined;
       cause = event;
       break;
     }

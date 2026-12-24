@@ -162,7 +162,7 @@ function runsNxTasks(script: string): boolean {
       if (/\s--graph\b/.test(rest)) return false;
       return (
         /\s(-t|--targets?)[\s=]/.test(rest) ||
-        (verb === 'run' && /^\s+[^\s-][^\s]*:\S+/.test(rest))
+        (verb === 'run' && /^\s+[^\s-]\S*:\S+/.test(rest))
       );
     });
 }

@@ -800,9 +800,9 @@ describe('Collection', () => {
       model: model({}),
     });
 
-    assert.doesNotThrow(() => {
-      collection.delete(['a']);
-    });
+    collection.delete(['a']);
+
+    assert.equal(collection.count(), 0);
   });
 
   test('after the documents table changes shape, the next operation makes it again with no rows', async () => {
@@ -871,7 +871,7 @@ function aCollectionTakesNoTransaction(
 ): void {
   database.transaction((transaction) => {
     // @ts-expect-error -- its statements would commit or roll back with the host's transaction
-    void new Collection(transaction, options);
+    new Collection(transaction, options);
   });
 }
 

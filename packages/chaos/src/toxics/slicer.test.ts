@@ -95,10 +95,10 @@ test('a sizeVariation up to averageSize is valid, and each piece is at most aver
   using _pieces = hop.proxy.add(
     new (class Pieces implements Toxic {
       readonly stream = 'upstream';
-      async pipe(chunks: AsyncIterable<Buffer>, { write }: ToxicStub) {
+      async pipe(chunks: AsyncIterable<Buffer>, stub: ToxicStub) {
         for await (const chunk of chunks) {
           pieces.push(chunk.length);
-          await write(chunk);
+          await stub.write(chunk);
         }
       }
     })(),

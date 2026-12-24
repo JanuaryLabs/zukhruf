@@ -109,7 +109,7 @@ async function openRouter(answer: (route: string) => Answer | undefined) {
   const server = new HttpServer(async (request, response) => {
     let body = '';
     for await (const chunk of request) body += String(chunk);
-    const route = `${request.method} ${request.url}`;
+    const route = `${String(request.method)} ${String(request.url)}`;
     routes.push(route);
     if (request.method === 'POST') posted.push(body);
     const answered =
@@ -432,9 +432,10 @@ describe('OpenRouterBatch', () => {
 
     // Assert
     const [sent] = server.posted;
-    assert.ok(sent !== undefined);
+    if (sent === undefined) throw new Error('The batch posted nothing');
     const create: unknown = JSON.parse(sent);
-    assert.ok(typeof create === 'object' && create !== null);
+    if (typeof create !== 'object' || create === null)
+      throw new TypeError('The batch posted no object');
     assert.deepEqual(Object.keys(create), [
       'endpoint',
       'model',
@@ -513,7 +514,7 @@ describe('OpenRouterBatch', () => {
 
     // Assert
     const [sent] = server.posted;
-    assert.ok(sent !== undefined);
+    if (sent === undefined) throw new Error('The batch posted nothing');
     const create = z
       .object({
         provider: z.unknown(),
@@ -582,7 +583,7 @@ describe('OpenRouterBatch', () => {
       providerId: 'openrouter',
       priceContext: { processing: 'batch' },
     });
-    assert.ok(price !== null);
+    if (price === null) throw new Error(`No price of ${model}`);
     assert.deepEqual(
       results.map((result) =>
         result.status === 'succeeded'

@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { setImmediate as afterPendingReactions } from 'node:timers/promises';
-import { promisify } from 'node:util';
 
 import { createClock } from '@sinonjs/fake-timers';
 
@@ -12,8 +11,6 @@ import {
   SlidingWindowRateLimiter,
   type SlidingWindowRateLimiterOptions,
 } from './index.ts';
-
-const execFileAsync = promisify(execFile);
 
 type FakeClock = ReturnType<typeof createClock>;
 
@@ -478,10 +475,11 @@ describe('SlidingWindowRateLimiter', () => {
   test('a grant that a late timer gives counts from the moment it was given, not from the moment the timer was due', async () => {
     // Arrange: each timer of the limiter fires 7 ms after its time.
     const timers = createClock();
+    const typed: Clock = timers;
     const clock: Clock = {
       setTimeout: (callback, ms) => timers.setTimeout(callback, ms + 7),
       clearTimeout: timers.clearTimeout,
-      performance: timers.performance,
+      performance: typed.performance,
     };
     const limiter = new SlidingWindowRateLimiter({
       permitLimit: 1,
@@ -514,10 +512,11 @@ describe('SlidingWindowRateLimiter', () => {
   test('timers that fire late delay the grants but keep every window at permitLimit', async () => {
     // Arrange: each timer of the limiter fires 7 ms after its time.
     const timers = createClock();
+    const typed: Clock = timers;
     const clock: Clock = {
       setTimeout: (callback, ms) => timers.setTimeout(callback, ms + 7),
       clearTimeout: timers.clearTimeout,
-      performance: timers.performance,
+      performance: typed.performance,
     };
     const limiter = new SlidingWindowRateLimiter({
       permitLimit: 3,
@@ -537,6 +536,7 @@ describe('SlidingWindowRateLimiter', () => {
   test('a window longer than one timer can hold frees its place only at its end, on a chain of a few timers', async () => {
     // Arrange: createClock() fires a timer above 2^31-1 ms after 1 ms, as Node.js does.
     const timers = createClock();
+    const typed: Clock = timers;
     let started = 0;
     const clock: Clock = {
       setTimeout: (callback, ms) => {
@@ -544,7 +544,7 @@ describe('SlidingWindowRateLimiter', () => {
         return timers.setTimeout(callback, ms);
       },
       clearTimeout: timers.clearTimeout,
-      performance: timers.performance,
+      performance: typed.performance,
     };
     const window = 2 ** 31 + 1_000;
     const limiter = new SlidingWindowRateLimiter({
@@ -600,7 +600,7 @@ describe('SlidingWindowRateLimiter', () => {
     );
   });
 
-  test('a process whose only waiter cancelled ends at once, before the window frees a place', async () => {
+  test('a process whose only waiter cancelled ends at once, before the window frees a place', () => {
     // Arrange: a window of 60 s, longer than the 5 s that the run waits.
     const program = `
         import { SlidingWindowRateLimiter } from ${JSON.stringify(import.meta.resolve('./index.ts'))};
@@ -613,17 +613,17 @@ describe('SlidingWindowRateLimiter', () => {
       `;
 
     // Act
-    const { stdout } = await execFileAsync(
+    const stdout = execFileSync(
       process.execPath,
       ['--input-type=module', '--eval', program],
-      { timeout: 5_000 },
+      { encoding: 'utf8', timeout: 5_000 },
     );
 
     // Assert
     assert.equal(stdout, 'cancelled\n');
   });
 
-  test('a process whose only pending work is a waiter stays alive until the window gives it a place', async () => {
+  test('a process whose only pending work is a waiter stays alive until the window gives it a place', () => {
     // Arrange
     const program = `
         import { SlidingWindowRateLimiter } from ${JSON.stringify(import.meta.resolve('./index.ts'))};
@@ -633,10 +633,10 @@ describe('SlidingWindowRateLimiter', () => {
       `;
 
     // Act
-    const { stdout } = await execFileAsync(
+    const stdout = execFileSync(
       process.execPath,
       ['--input-type=module', '--eval', program],
-      { timeout: 5_000 },
+      { encoding: 'utf8', timeout: 5_000 },
     );
 
     // Assert

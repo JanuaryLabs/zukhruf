@@ -114,7 +114,13 @@ export class PendingCalls<Request, Answer> {
   /** Removes the call of `id`, so a late answer to it settles nothing. */
   take(id: string): TakenCall<Request, Answer> | undefined {
     const call = this.#calls.get(id);
-    if (!call) return undefined;
+    return call && this.#remove(id, call);
+  }
+
+  #remove(
+    id: string,
+    call: Pending<Request, Answer>,
+  ): TakenCall<Request, Answer> {
     this.#calls.delete(id);
     call.held[Symbol.dispose]();
     return {
@@ -131,7 +137,7 @@ export class PendingCalls<Request, Answer> {
   resume() {
     for (const [id, call] of this.#calls) {
       if (call.delivery.kind === 'lost') {
-        call.delivery.atReconnect(this.take(id)!);
+        call.delivery.atReconnect(this.#remove(id, call));
       } else if (call.delivery.kind === 'queued') {
         this.#dispatch(id, call);
       }
@@ -144,16 +150,19 @@ export class PendingCalls<Request, Answer> {
       if (call.delivery.kind !== 'sent') continue;
       const { onLost } = call;
       if (onLost === 'resend') call.delivery = queued;
-      else if ('atLoss' in onLost) onLost.atLoss(this.take(id)!, reason);
-      else call.delivery = { kind: 'lost', atReconnect: onLost.atReconnect };
+      else if ('atLoss' in onLost)
+        onLost.atLoss(this.#remove(id, call), reason);
+      else
+        call.delivery = {
+          kind: 'lost',
+          atReconnect: (taken) => onLost.atReconnect(taken),
+        };
     }
   }
 
   rejectAll(reason: (request: Request) => unknown) {
-    for (const id of [...this.#calls.keys()]) {
-      const call = this.take(id)!;
-      call.reject(reason(call.request));
-    }
+    for (const [id, call] of [...this.#calls])
+      this.#remove(id, call).reject(reason(call.request));
   }
 
   /** A request that the channel refuses was not sent, and it never can be: the call leaves the table and rejects with the refusal (rpc ADR 0005). */

@@ -64,11 +64,12 @@ function untilLeft(
   { processId, leaseDuration }: LeaderRecord,
   { clock, ref, signal }: ReaderOptions,
 ): Promise<Left> {
+  const { promise, resolve, reject } = Promise.withResolvers<Left>();
   if (signal.aborted) {
     socket.destroy();
-    return Promise.reject(signal.reason);
+    reject(signal.reason);
+    return promise;
   }
-  const { promise, resolve, reject } = Promise.withResolvers<Left>();
   let timer: unknown;
   /** The kill was sent, or the process had ended: only the close is left to wait for. */
   let ended = false;

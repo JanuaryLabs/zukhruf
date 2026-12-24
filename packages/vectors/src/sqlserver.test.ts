@@ -193,7 +193,7 @@ void test.each(
               Number(row['distance']) -
                 (expected[index]?.distance ?? Number.NaN),
             ) < 1e-6,
-            `${metric} ${row['id']}`,
+            `${metric} ${String(row['id'])}`,
           );
         });
       },

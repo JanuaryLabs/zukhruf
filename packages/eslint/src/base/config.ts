@@ -1,6 +1,7 @@
 import js from '@eslint/js';
 import functional from 'eslint-plugin-functional';
 import importX, { createNodeResolver } from 'eslint-plugin-import-x';
+import regexp from 'eslint-plugin-regexp';
 import { defineConfig } from 'eslint/config';
 import globals from 'globals';
 import tseslint from 'typescript-eslint';
@@ -42,9 +43,11 @@ import noTestFileImport from '../imports/no-test-file-import.ts';
 import noZodToJsonSchema from '../imports/no-zod-to-json-schema.ts';
 import noTsBesideDts from '../language/no-ts-beside-dts.ts';
 import noOfSuffix from '../naming/no-of-suffix.ts';
+import { withoutOffList } from '../off-list.ts';
 import noReflectGetChain from '../payloads/no-reflect-get-chain.ts';
 import noProcessGlobalWrite from '../process-state/no-process-global-write.ts';
 import requireShadcnConfig from '../react/require-shadcn-config.ts';
+import { warningsAsErrors } from '../severity.ts';
 import noAllowDefaultProject from '../typed-lint/no-allow-default-project.ts';
 import { workspaceRootOf } from '../workspace/workspace-root.ts';
 import noAddIssueString from '../zod/no-add-issue-string.ts';
@@ -89,9 +92,10 @@ const rules = {
 };
 
 /**
- * What every TypeScript repo gets: the recommended sets of @eslint/js and
- * typescript-eslint, embedded first so a framework preset can never sit between
- * them and this config's changes, then the taste rules and the typed checks.
+ * What every TypeScript repo gets: the community sets (@eslint/js,
+ * typescript-eslint up to its strict type-checked one, eslint-plugin-regexp),
+ * embedded first so a framework preset can never sit between them and this
+ * config's changes, then the taste rules and the typed checks.
  */
 export const base: Concept = {
   name: 'base',
@@ -117,12 +121,96 @@ export const base: Concept = {
           '@typescript-eslint': tseslint.plugin,
           'import-x': importX,
           functional,
+          regexp,
         },
       },
       {
         name: 'zukhruf/base/recommended',
         files: SOURCE,
         extends: [js.configs.recommended, tseslint.configs.recommended],
+      },
+      {
+        // `recommended` turns the first of these on, and the TypeScript preset
+        // of Nx in a host warns on both. Before the strict set, so the strict
+        // set turns each one on when it leaves the off list.
+        name: 'zukhruf/base/recommended-off-list',
+        files: SOURCE,
+        rules: {
+          '@typescript-eslint/no-explicit-any': 'off',
+          '@typescript-eslint/no-non-null-assertion': 'off',
+        },
+      },
+      {
+        // An agent silences the compiler with `any` and `!`, and reads a
+        // missing value as a false one; these rules make it handle the real
+        // type (ADR 0034). The blocks after it change single rules.
+        name: 'zukhruf/base/strict',
+        files: TYPESCRIPT,
+        extends: tseslint.configs.strictTypeChecked.map(withoutOffList),
+      },
+      withoutOffList({
+        name: 'zukhruf/base/strict-changes',
+        files: TYPESCRIPT,
+        rules: {
+          // An async function with no await keeps a synchronous throw a
+          // rejection.
+          '@typescript-eslint/require-await': 'off',
+          // It made the lint of packages/shell six times as long and found
+          // nothing. The compiler refuses an enum of our own
+          // (erasableSyntaxOnly), so it could guard only one of a dependency.
+          '@typescript-eslint/no-unsafe-enum-assignment': 'off',
+          // `() => close()` hands on a call whose value nobody reads.
+          '@typescript-eslint/no-confusing-void-expression': [
+            'error',
+            { ignoreArrowShorthand: true },
+          ],
+          // An empty class is a state with no data, such as `class Idle {}`.
+          '@typescript-eslint/no-extraneous-class': [
+            'error',
+            { allowEmpty: true },
+          ],
+          // An option left out falls back to the rule's own default, which
+          // allows it, so the refusals of the strict set stand beside
+          // allowNumber.
+          '@typescript-eslint/restrict-template-expressions': [
+            'error',
+            {
+              allowAny: false,
+              allowBoolean: false,
+              allowNever: false,
+              allowNullish: false,
+              allowNumber: true,
+              allowRegExp: false,
+            },
+          ],
+          // The strict set leaves these five out.
+          '@typescript-eslint/strict-void-return': 'error',
+          '@typescript-eslint/strict-boolean-expressions': [
+            'error',
+            { allowNullableBoolean: true },
+          ],
+          '@typescript-eslint/require-array-sort-compare': 'error',
+          // The ternary passes, because zukhruf/no-fabricated-fallback refuses
+          // the `name ?? \`chat ${id}\`` that the rule asks for in its place.
+          '@typescript-eslint/prefer-nullish-coalescing': [
+            'error',
+            { ignoreTernaryTests: true },
+          ],
+          '@typescript-eslint/prefer-optional-chain': 'error',
+        },
+      }),
+      {
+        // A regular expression that can match nothing, or that backtracks for
+        // minutes on one input, reads like a correct one.
+        name: 'zukhruf/base/regexp',
+        files: SOURCE,
+        extends: [withoutOffList(warningsAsErrors(regexp.configs.recommended))],
+      },
+      {
+        // Code in a string has no types, no lint and no source of its own.
+        name: 'zukhruf/base/no-eval',
+        files: SOURCE,
+        rules: { 'no-eval': 'error' },
       },
       {
         name: 'zukhruf/base/javascript-globals',
@@ -138,8 +226,6 @@ export const base: Concept = {
           // object; typescript-eslint advises against it in TypeScript.
           'no-redeclare': 'off',
           'no-unused-private-class-members': 'off',
-          '@typescript-eslint/no-non-null-assertion': 'off',
-          '@typescript-eslint/no-explicit-any': 'off',
           '@typescript-eslint/no-unused-vars': 'off',
           'no-empty': 'off',
           '@typescript-eslint/no-empty-function': 'off',

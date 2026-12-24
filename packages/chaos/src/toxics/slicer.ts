@@ -49,9 +49,8 @@ export class Slicer implements Toxic {
 
   async pipe(chunks: AsyncIterable<Buffer>, stub: ToxicStub): Promise<void> {
     for await (const chunk of chunks) {
-      const cuts = this.#cuts(0, chunk.length);
-      for (let start = 0, index = 0; index < cuts.length; index++) {
-        const end = cuts[index]!;
+      let start = 0;
+      for (const end of this.#cuts(0, chunk.length)) {
         await stub.write(chunk.subarray(start, end));
         start = end;
         if (!(await wait(this.#delay / 1000, stub))) {

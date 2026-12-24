@@ -70,41 +70,37 @@ describe('VectorSearch', () => {
         .run(id, unitBlob(vector), publishedAt.getTime());
     }
 
-    const searches = [
-      new VectorSearch({ database, table: 'listing_vectors' }),
-      new VectorSearch({ database, table: 'listing "vectors"' }),
-    ];
+    const answers = (search: Collection | VectorSearch) => ({
+      nearest: documents.map(({ id }) =>
+        search.nearest(id, { k: 4, withinDays: 7 }),
+      ),
+      graph: [
+        ...search.neighbourGraph({
+          from: day(8),
+          to: day(12),
+          k: 3,
+          withinDays: 7,
+        }),
+      ],
+      similarity: search.similarity('a', 'f'),
+      query: search.query([1, 0.5], { from: day(9), to: day(15) }),
+    });
+    const expected = answers(collection);
 
-    const graph = (search: Collection | VectorSearch) => [
-      ...search.neighbourGraph({
-        from: day(8),
-        to: day(12),
-        k: 3,
-        withinDays: 7,
-      }),
-    ];
     assert.deepEqual(collection.nearest('a', { k: 4, withinDays: 7 }), [
       { id: 'f', similarity: collection.similarity('a', 'f') },
       { id: 'b', similarity: collection.similarity('a', 'b') },
       { id: 'c', similarity: collection.similarity('a', 'c') },
       { id: 'e', similarity: collection.similarity('a', 'e') },
     ]);
-    for (const search of searches) {
-      for (const { id } of documents)
-        assert.deepEqual(
-          search.nearest(id, { k: 4, withinDays: 7 }),
-          collection.nearest(id, { k: 4, withinDays: 7 }),
-        );
-      assert.deepEqual(graph(search), graph(collection));
-      assert.equal(
-        search.similarity('a', 'f'),
-        collection.similarity('a', 'f'),
-      );
-      assert.deepEqual(
-        search.query([1, 0.5], { from: day(9), to: day(15) }),
-        collection.query([1, 0.5], { from: day(9), to: day(15) }),
-      );
-    }
+    assert.deepEqual(
+      answers(new VectorSearch({ database, table: 'listing_vectors' })),
+      expected,
+    );
+    assert.deepEqual(
+      answers(new VectorSearch({ database, table: 'listing "vectors"' })),
+      expected,
+    );
   });
 
   test('a query with no date range compares every document of a vector table that has only an id and a vector, the highest first', () => {

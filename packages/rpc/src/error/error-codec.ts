@@ -133,9 +133,11 @@ export class ErrorCodec {
       return error;
     }
     const known = this.#classes.get(encoded.name);
-    const error: Error = known
+    const error: unknown = known
       ? Reflect.construct(nativeBaseOf(known), [encoded.message], known)
       : Reflect.construct(Error, [encoded.message], ServerError);
+    if (!Error.isError(error))
+      throw new TypeError(`The class ${encoded.name} made no error.`);
     if (!known) define(error, 'name', encoded.name, false);
     define(error, 'stack', encoded.stack, false);
     if (encoded.cause)

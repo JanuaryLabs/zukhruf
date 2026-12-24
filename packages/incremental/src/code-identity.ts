@@ -5,13 +5,16 @@ import { basename, dirname, extname, join, relative } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-import canonicalize from 'canonicalize';
 import { Visitor, parseSync } from 'oxc-parser';
 import { ResolverFactory } from 'oxc-resolver';
 
 import { isErrno } from '@zukhruf/fs';
 
-import { fileFingerprint, posixPath } from './fingerprint.ts';
+import {
+  canonicalFingerprint,
+  fileFingerprint,
+  posixPath,
+} from './fingerprint.ts';
 import { isRecord } from './guards.ts';
 import { processConditions } from './process-conditions.ts';
 import type { RelativePath } from './stage.ts';
@@ -197,9 +200,10 @@ type Loads =
 async function loadsOf(file: string): Promise<Loads> {
   const source = await readFile(file, 'utf8');
   const { module, program, errors } = parseSync(file, source);
-  if (errors.length > 0)
+  const [error] = errors;
+  if (error !== undefined)
     throw new SyntaxError(
-      `The code module ${file} does not parse: ${errors[0]!.message}`,
+      `The code module ${file} does not parse: ${error.message}`,
     );
   if (await isCommonJs(file, module.hasModuleSyntax))
     return { kind: 'commonjs' };
@@ -218,11 +222,14 @@ async function loadsOf(file: string): Promise<Loads> {
         requests.push({ kind: 'static', specifier: entry.moduleRequest.value });
   for (const call of module.dynamicImports) {
     const text = source.slice(call.moduleRequest.start, call.moduleRequest.end);
-    const literal = /^(['"])(.*)\1$/s.exec(text) ?? /^`([^`$\\]*)`$/.exec(text);
+    const literal =
+      /^(['"])(?<specifier>.*)\1$/s.exec(text) ??
+      /^`(?<specifier>[^`$\\]*)`$/.exec(text);
+    const specifier = literal?.groups?.['specifier'];
     requests.push(
-      literal === null
+      specifier === undefined
         ? { kind: 'dynamic', text }
-        : { kind: 'static', specifier: literal.at(-1)! },
+        : { kind: 'static', specifier },
     );
   }
   new Visitor({
@@ -450,5 +457,5 @@ async function manifestFingerprint(path: string): Promise<string> {
         Object.entries(manifest).filter(([field]) => !releaseFields.has(field)),
       )
     : manifest;
-  return `sha256:${hash('sha256', canonicalize(kept)!)}`;
+  return canonicalFingerprint(kept);
 }

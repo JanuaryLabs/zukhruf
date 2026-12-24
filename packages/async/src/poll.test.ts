@@ -1,23 +1,22 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { describe, test } from 'node:test';
-import { promisify } from 'node:util';
 
 import { createClock } from '@sinonjs/fake-timers';
 
+import type { Clock } from './clock.ts';
 import { poll } from './poll.ts';
-
-const execFileAsync = promisify(execFile);
 
 describe('poll', () => {
   test('a deadline that already passed still gets exactly one attempt, and the poll then resolves undefined without a wait', async () => {
     // Arrange
     const clock = createClock();
     let attempts = 0;
-    const deadline = clock.performance.now();
+    const typed: Clock = clock;
+    const deadline = typed.performance.now();
 
     // Act
-    const value = await poll(
+    const value = await poll<string>(
       async () => {
         attempts++;
         return undefined;
@@ -42,7 +41,8 @@ describe('poll', () => {
   test('an attempt that gives a value after the deadline passed still resolves the poll with that value', async () => {
     // Arrange
     const clock = createClock();
-    const deadline = clock.performance.now() - 1;
+    const typed: Clock = clock;
+    const deadline = typed.performance.now() - 1;
 
     // Act
     const value = await poll(async () => 'held', {
@@ -142,7 +142,7 @@ describe('poll', () => {
     assert.equal(clock.countTimers(), 0);
   });
 
-  test('a process that cancels a poll during its wait ends at once, because the timer of the wait stops', async () => {
+  test('a process that cancels a poll during its wait ends at once, because the timer of the wait stops', () => {
     // Arrange
     const program = `
         import { poll } from ${JSON.stringify(import.meta.resolve('./poll.ts'))};
@@ -156,21 +156,18 @@ describe('poll', () => {
         await polling.catch(() => {});
       `;
 
-    // Act
-    const run = execFileAsync(
+    // Act: a process that ends only after the interval of 60 seconds fails at the timeout.
+    const stdout = execFileSync(
       process.execPath,
       ['--input-type=module', '--eval', program],
-      { timeout: 5_000 },
+      { encoding: 'utf8', timeout: 5_000 },
     );
 
     // Assert
-    await assert.doesNotReject(
-      run,
-      'The process must end when the poll is cancelled, not after the interval of 60 seconds',
-    );
+    assert.equal(stdout, '');
   });
 
-  test('a process whose only pending work is a poll with ref false ends during the wait, before the poll resolves', async () => {
+  test('a process whose only pending work is a poll with ref false ends during the wait, before the poll resolves', () => {
     // Arrange
     const program = `
         import { poll } from ${JSON.stringify(import.meta.resolve('./poll.ts'))};
@@ -184,10 +181,10 @@ describe('poll', () => {
       `;
 
     // Act
-    const { stdout } = await execFileAsync(
+    const stdout = execFileSync(
       process.execPath,
       ['--input-type=module', '--eval', program],
-      { timeout: 5_000 },
+      { encoding: 'utf8', timeout: 5_000 },
     );
 
     // Assert
@@ -198,7 +195,7 @@ describe('poll', () => {
     );
   });
 
-  test('a process whose poll leaves ref out stays alive until the poll resolves', async () => {
+  test('a process whose poll leaves ref out stays alive until the poll resolves', () => {
     // Arrange
     const program = `
         import { poll } from ${JSON.stringify(import.meta.resolve('./poll.ts'))};
@@ -211,10 +208,10 @@ describe('poll', () => {
       `;
 
     // Act
-    const { stdout } = await execFileAsync(
+    const stdout = execFileSync(
       process.execPath,
       ['--input-type=module', '--eval', program],
-      { timeout: 5_000 },
+      { encoding: 'utf8', timeout: 5_000 },
     );
 
     // Assert
@@ -269,13 +266,14 @@ describe('poll', () => {
   test('with a deadline, attempts that give nothing repeat until the deadline passes on the clock, and a jump of the wall clock does not move it', async () => {
     // Arrange
     const clock = createClock();
-    const deadline = clock.performance.now() + 50;
+    const typed: Clock = clock;
+    const deadline = typed.performance.now() + 50;
     const times: number[] = [];
 
     // Act
-    const polling = poll(
+    const polling = poll<string>(
       async () => {
-        times.push(clock.performance.now());
+        times.push(typed.performance.now());
         return undefined;
       },
       { interval: 10, signal: undefined, clock, deadline },

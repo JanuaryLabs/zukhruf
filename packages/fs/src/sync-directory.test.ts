@@ -64,8 +64,8 @@ describe('syncDirectory', () => {
         // Act
         const syncing = syncDirectory(path);
 
-        // Assert
-        await assert.doesNotReject(syncing);
+        // Assert: a sync that fails rejects here and fails the test.
+        await syncing;
       },
     ),
   );

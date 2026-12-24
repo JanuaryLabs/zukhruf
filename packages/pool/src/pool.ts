@@ -169,12 +169,17 @@ export class Pool<Input, Output> implements AsyncDisposable {
     while (id === null) {
       // A disposal that came while the send read the store sends no job.
       this.#disposed.signal.throwIfAborted();
-      id =
-        (await store.queue.send(
-          this.#kind.queue,
-          envelope,
-          key === null ? {} : { singletonKey: key },
-        )) ?? (await this.#shared(store, key!));
+      id = await store.queue.send(
+        this.#kind.queue,
+        envelope,
+        key === null ? {} : { singletonKey: key },
+      );
+      if (id !== null) break;
+      if (key === null)
+        throw new Error(
+          `The queue ${this.#kind.queue} refused a job with no key.`,
+        );
+      id = await this.#shared(store, key);
     }
     store.tell(newJobChannel(this.#kind), String(this.#kind.revision));
     return this.handle(id);
@@ -280,7 +285,9 @@ export class Pool<Input, Output> implements AsyncDisposable {
             }),
           ),
         );
-        socket.once('close', () => this.#owners.delete(socket));
+        socket.once('close', () => {
+          this.#owners.delete(socket);
+        });
       })
       .catch(async (error: unknown) => {
         await presence[Symbol.asyncDispose]();
@@ -293,7 +300,11 @@ export class Pool<Input, Output> implements AsyncDisposable {
   stats(): Promise<JobCounts> {
     return this.#call(async (store) => {
       const [counts] = await store.queue.getQueueStats(this.#kind.queue);
-      return { waiting: counts!.queuedCount, running: counts!.activeCount };
+      if (counts === undefined)
+        throw new Error(
+          `The store has no counts of the queue ${this.#kind.queue}.`,
+        );
+      return { waiting: counts.queuedCount, running: counts.activeCount };
     });
   }
 
@@ -304,6 +315,13 @@ export class Pool<Input, Output> implements AsyncDisposable {
         : AbortSignal.any([this.#disposed.signal, signal]);
     stop.throwIfAborted();
     return this.#call((store) => this.#output(store, id, stop));
+  }
+
+  // Whether the job holds the output that the owner completed it with (ADR
+  // 0012). The pool does not check the output itself: a sender and an owner of
+  // one revision run the same code (ADR 0014).
+  #isCompletion(output: object | null): output is { output: Output } {
+    return output !== null && 'output' in output;
   }
 
   async #output(
@@ -318,7 +336,7 @@ export class Pool<Input, Output> implements AsyncDisposable {
         const [job] = await store.queue.findJobs(this.#kind.queue, { id });
         if (job === undefined) throw new JobNotFoundError(id);
         if (job.state === 'completed') {
-          if (!isCompletion<Output>(job.output))
+          if (!this.#isCompletion(job.output))
             throw new TypeError(
               'The job completed with no output: no owner ran it.',
             );
@@ -465,13 +483,4 @@ type Callers =
 /** The key of an input: the SHA-256 of its JSON (ADR 0014). */
 function sha256(input: unknown): string {
   return hash('sha256', JSON.stringify(input), 'hex');
-}
-
-// Whether the job holds the output that the owner completed it with (ADR
-// 0012). The pool does not check the output itself: a sender and an owner of
-// one revision run the same code (ADR 0014).
-function isCompletion<Output>(
-  output: object | null,
-): output is { output: Output } {
-  return output !== null && 'output' in output;
 }

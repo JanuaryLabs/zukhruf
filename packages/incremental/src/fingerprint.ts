@@ -10,9 +10,17 @@ import { isErrno } from '@zukhruf/fs';
 
 import type { Input, JsonValue, RelativePath } from './stage.ts';
 
+/** The sha256 of a value's canonical JSON (RFC 8785). */
+export function canonicalFingerprint(value: unknown): string {
+  const json = canonicalize(value);
+  if (json === undefined)
+    throw new TypeError(`A value of type ${typeof value} has no JSON`);
+  return `sha256:${hash('sha256', json)}`;
+}
+
 /** The fingerprint of a definition: sha256 of its canonical JSON (RFC 8785). */
 export function definitionFingerprint(definition: JsonValue): string {
-  return `sha256:${hash('sha256', canonicalize(definition)!)}`;
+  return canonicalFingerprint(definition);
 }
 
 export async function fileFingerprint(path: string): Promise<string> {

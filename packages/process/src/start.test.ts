@@ -245,7 +245,7 @@ test("stdout 'inherit' has no ready line, and stdin has no 'inherit'", () => {
     stdin: 'inherit',
     stdout: 'inherit',
   };
-  assert.ok([inherited, readyLine, stdin, both]);
+  assert.equal([inherited, readyLine, stdin, both].length, 4);
 });
 
 test('a stop of a frozen process wakes it, so its SIGTERM handler ends it before the grace', async (t) => {
@@ -473,7 +473,10 @@ test('a process that ignores SIGTERM ends at the grace when its parent is killed
     { stdio: ['ignore', 'pipe', 'ignore'] },
   );
   const exited = once(parent, 'exit');
-  const [stopping] = await once(parent.stdout, 'data', { signal: t.signal });
+  const printed: unknown[] = await once(parent.stdout, 'data', {
+    signal: t.signal,
+  });
+  const [stopping] = printed;
   const pid = await pidIn(pids, t.signal);
   const termed = await poll(
     async () => {
@@ -535,7 +538,7 @@ test('the group of a started process that ends by itself empties after ended set
   const leads = groupOf(started.pid) === started.pid;
 
   // Act
-  started.stdin?.end('end\n');
+  started.stdin.end('end\n');
   await started.ended;
 
   // Assert

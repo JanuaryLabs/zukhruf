@@ -139,6 +139,10 @@ export class LeaseContainer implements AsyncDisposable {
     return this.#lost.signal;
   }
 
+  #isLost(): boolean {
+    return this.lost.aborted;
+  }
+
   /** The lease of the caller. Its loss names `subject`, by default the id of the container. */
   lease(subject: string = this.id): DockerLease {
     return new DockerLease(this, subject);
@@ -155,8 +159,7 @@ export class LeaseContainer implements AsyncDisposable {
   ): Promise<'claimed' | 'taken' | 'ended'> {
     try {
       const inspected = await this.#container.inspect(cancel);
-      if (this.lost.aborted || inspected.State?.Running !== true)
-        return 'ended';
+      if (this.#isLost() || inspected.State?.Running !== true) return 'ended';
       if (!this.#isListed(inspected))
         throw new Error(
           `The engine does not list the execs of a container, so another process cannot tell that the owner of the lease ${JSON.stringify(name)} lives. A lease with a name is not safe on this engine.`,
@@ -167,7 +170,7 @@ export class LeaseContainer implements AsyncDisposable {
       if (error instanceof ContainerNotFoundError) return 'ended';
       throw error;
     }
-    return this.lost.aborted ? 'ended' : 'claimed';
+    return this.#isLost() ? 'ended' : 'claimed';
   }
 
   async isHeld(options: RequestOptions): Promise<boolean> {
@@ -299,19 +302,18 @@ async function holdByExec(
   connection: AbortSignal,
   cancel: CancelOptions,
 ): Promise<Hold | undefined> {
-  let isCut = false;
-  void cut.then(() => (isCut = true));
+  const attached = { isCut: false };
+  void cut.then(() => (attached.isCut = true));
   /**
    * Looks how the first process ended. Its exit code is the one fact: while a
    * container ends, the engine kills its execs and can still say that it runs.
    */
-  const cutOff = async (): Promise<undefined> => {
+  const cutOff = async (): Promise<void> => {
     // The wait for the exit is cut with the attach when the engine restarts.
     const [exit] = await Promise.allSettled([attach.exitCode]);
     cancel.signal?.throwIfAborted();
     if (exit.status === 'fulfilled' && ![0, KILLED].includes(exit.value))
       throw new FirstProcessError(image, exit.value, await cut);
-    return undefined;
   };
   try {
     const exec = await container.spawn(
@@ -333,12 +335,16 @@ async function holdByExec(
       answer = await next();
       if (answer === 'byte') return { exec, output };
     }
-    if (answer === 'cut') return await cutOff();
+    if (answer === 'cut') {
+      await cutOff();
+      return undefined;
+    }
     const code = await exec.exitCode;
     if (code === KILLED) {
       // When the first process still runs, this ends it, with the code of a kill.
       discard(container);
-      return await cutOff();
+      await cutOff();
+      return undefined;
     }
     throw new Error(
       `The exec of a lease of the image ${JSON.stringify(image)} ended with the exit code ${code} before it held the lease${because(answer.ended)}`,
@@ -347,7 +353,10 @@ async function holdByExec(
     cancel.signal?.throwIfAborted();
     if (error instanceof FirstProcessError) throw error;
     // An engine that restarted does not know the exec of the one before.
-    if (isCut) return await cutOff();
+    if (attached.isCut) {
+      await cutOff();
+      return undefined;
+    }
     // Each request about an exec of a container that ends can fail in its own way.
     const state = (await docker.containers.inspect(container.id, cancel))
       ?.State;
