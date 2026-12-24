@@ -64,6 +64,11 @@ Both copy the plugin, its runner files, `project-roots.ts` and `inputs/workspace
 **`src/generators/dokploy/generator.test.ts` 'the generated infra validates against the dokploy-stack module of the checkout' → `src/generators/auth/generator.test.ts` 'the infra with the auth lines is formatted and validates against the dokploy-stack module of the checkout'.**
 Both copy the generated `infra/` to a temp root beside the checkout's `dokploy-stack` module, point the module call at it, and run `tofu init -backend=false -input=false -lockfile=readonly` and `tofu validate` with OpenTofu's plugin cache `join(tmpdir(), 'zukhruf-nx-tofu-plugins')`, so the providers download once per machine (#6062, #7877). The auth copy checks one generator combination and runs `tofu fmt -check` first. A third test that needs it extracts a test helper (#4753).
 
+## The runtime stage of the image of a node-app
+
+**`src/generators/node-app/server-build/esbuild/dockerfile.ts` → `src/generators/node-app/server-build/none/dockerfile.ts`.**
+Both write `BUILD_SHA`, the `ENV` lines with `UI_ROOT`, `EXPOSE` and the health check. What differs: the image of the stage (`RUNTIME` in `none`), what is copied from the build, the user, and the command. The stages before it are one text, `server-build/build-stages.ts`. Mirror a fix in both, and name both files in the commit. A third server build takes these lines out (ADR 0039, #10194).
+
 ## Found when copy-check began to read shipped code (2026-12-16)
 
 | Copy                                                                                                                                       | Source                                                                      | What changed                                                                                                                                   |

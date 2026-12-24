@@ -2,7 +2,7 @@ import { type NxJsonConfiguration, type Tree, updateJson } from '@nx/devkit';
 
 import { unique, updateTargetDefault } from '../../../init/nx-json.ts';
 import { appPackageVersions as versions } from '../../../versions.ts';
-import type { ProjectPackageJson } from '../../project/package-json.ts';
+import { writeBuildTarget } from '../../project/package-json.ts';
 import type { ServerBuild } from '../contract.ts';
 import { dockerfile } from './dockerfile.ts';
 
@@ -56,21 +56,7 @@ function buildTarget(projectRoot: string) {
  * sync generator of the `build` default away from a backend build.
  */
 function configure(tree: Tree, projectRoot: string): void {
-  updateJson(
-    tree,
-    `${projectRoot}/package.json`,
-    (packageJson: ProjectPackageJson) => {
-      const targets = { ...packageJson.nx?.targets };
-      // The bundle inlines the workspace packages, and the image installs the
-      // npm packages from the root lockfile.
-      delete targets['prune-lockfile'];
-      delete targets['copy-workspace-modules'];
-      delete targets['prune'];
-      targets['build'] = buildTarget(projectRoot);
-      packageJson.nx = { ...packageJson.nx, targets };
-      return packageJson;
-    },
-  );
+  writeBuildTarget(tree, projectRoot, buildTarget(projectRoot));
   updateJson(tree, 'nx.json', (nxJson: NxJsonConfiguration) => {
     updateTargetDefault(nxJson, executor, (entry) => ({
       ...entry,

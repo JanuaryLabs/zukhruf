@@ -62,8 +62,8 @@ function serveTarget(own: ProjectTargets['serve']) {
 
 /**
  * The app manifest is its deploy manifest: the image installs its
- * dependencies, and manifest/dependency-checks keeps them right, because the
- * bundle leaves each npm package external.
+ * dependencies, and manifest/dependency-checks keeps them right for its server
+ * build.
  */
 export function writeProjectPackageJson(tree: Tree, app: App): void {
   const imageTag = imageTagFor(app.projectName);
@@ -71,6 +71,11 @@ export function writeProjectPackageJson(tree: Tree, app: App): void {
     tree,
     `${app.projectRoot}/package.json`,
     (packageJson: ProjectPackageJson) => {
+      const targets = { ...packageJson.nx?.targets };
+      // The image installs from the root lockfile, and not from the output of these.
+      delete targets['prune-lockfile'];
+      delete targets['copy-workspace-modules'];
+      delete targets['prune'];
       packageJson.type = 'module';
       packageJson.scripts = {};
       packageJson.dependencies = {
@@ -92,11 +97,11 @@ export function writeProjectPackageJson(tree: Tree, app: App): void {
       packageJson.nx = {
         ...packageJson.nx,
         // @nx/node writes no projectType into package.json. @zukhruf/eslint
-        // reads it: an application bundles, so its manifest declares the npm
-        // packages of each workspace package it imports, not the package.
+        // reads it: a bundled application declares the npm packages of each
+        // workspace package it imports, not the package.
         projectType: 'application',
         targets: {
-          ...packageJson.nx?.targets,
+          ...targets,
           'build-deps': buildDepsTarget,
           serve: serveTarget(undefined),
           portless: {
@@ -113,6 +118,25 @@ export function writeProjectPackageJson(tree: Tree, app: App): void {
       };
       return packageJson;
     },
+  );
+}
+
+/** Writes the `build` target of an app, as a whole. */
+export function writeBuildTarget(
+  tree: Tree,
+  projectRoot: string,
+  build: unknown,
+): void {
+  updateJson(
+    tree,
+    `${projectRoot}/package.json`,
+    (packageJson: ProjectPackageJson) => ({
+      ...packageJson,
+      nx: {
+        ...packageJson.nx,
+        targets: { ...packageJson.nx?.targets, build },
+      },
+    }),
   );
 }
 

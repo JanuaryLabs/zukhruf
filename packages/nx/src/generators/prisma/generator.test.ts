@@ -552,7 +552,26 @@ test('a backend that is not a node-app stops the generator', async () => {
   );
 });
 
-test('a backend whose build has an executor of no server build stops the generator, which names both and the ones it knows', async () => {
+test('a backend whose image runs its source declares the db package, and no npm package of it', async () => {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: 'apps/backend', bundler: 'none' });
+  const { dependencies } = readManifest(tree, 'apps/backend/package.json');
+
+  await prismaGenerator(tree, {
+    directory: 'packages/db',
+    backend: 'apps/backend',
+  });
+
+  assert.deepEqual(
+    readManifest(tree, 'apps/backend/package.json').dependencies,
+    {
+      ...dependencies,
+      '@acme/db': '*',
+    },
+  );
+});
+
+test('a backend whose build has an executor of no server build stops the generator, which names both and the way out', async () => {
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
   updateJson(
@@ -571,7 +590,7 @@ test('a backend whose build has an executor of no server build stops the generat
     }),
     {
       message:
-        "The build target of apps/backend has the executor @nx/webpack:webpack, so the generator does not know how its image gets the server's code. It knows @nx/esbuild:esbuild.",
+        "The build target of apps/backend has the executor @nx/webpack:webpack, so the generator does not know how its image gets the server's code. Run @zukhruf/nx:node-app apps/backend --bundler=esbuild|none to replace that target and the Dockerfile.",
     },
   );
 });

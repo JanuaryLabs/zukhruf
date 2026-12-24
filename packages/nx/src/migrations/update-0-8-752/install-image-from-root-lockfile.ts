@@ -6,7 +6,7 @@ import {
 } from '@nx/devkit';
 
 import { projectNameOf } from '../../generators/app-directory.ts';
-import { installStages } from '../../generators/node-app/server-build/esbuild/dockerfile.ts';
+import { installStages } from '../../generators/node-app/server-build/build-stages.ts';
 import {
   type ProjectManifest,
   projectRootsWith,

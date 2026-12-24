@@ -21,13 +21,14 @@ export interface ServerBuild {
   /** The executor of the app's `build` target. It says which server build an app has. */
   executor: string;
   /** The `bundler` that @nx/node gets. */
-  nxBundler: 'esbuild';
+  nxBundler: 'esbuild' | 'tsc';
   /** What the build adds to the root package.json. */
-  root: Required<Pick<RootDependencies, 'devDependencies' | 'allowScripts'>>;
-  /** Writes the `build` target and its default in nx.json, and drops the targets of @nx/node that it does not use. */
+  root: Partial<Pick<RootDependencies, 'devDependencies' | 'allowScripts'>>;
+  /** Writes the `build` target, and its default in nx.json when it needs one. */
   configure(tree: Tree, projectRoot: string): void;
   /** What the app's manifest declares for a workspace package that it imports. */
   dependenciesOn(library: {
+    name: string;
     dependencies: Record<string, string>;
   }): Record<string, string>;
   /** The Dockerfile of the app. node-app and the dokploy generator read the projects that it builds, the app first, from its `--projects` list. */

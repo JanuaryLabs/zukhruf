@@ -439,7 +439,10 @@ function wireBackend(
     (packageJson: PackageJson) => {
       packageJson.dependencies = {
         ...packageJson.dependencies,
-        ...serverBuild.dependenciesOn({ dependencies: packageDependencies }),
+        ...serverBuild.dependenciesOn({
+          name: packageName,
+          dependencies: packageDependencies,
+        }),
       };
       // serve starts the local Postgres and migrates it first, so the
       // backend and its portless target start on a machine with no database.

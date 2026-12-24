@@ -29,17 +29,17 @@ export function registerNodeScripts(
     : [...entries, nodeScriptsPlugin];
 }
 
+/**
+ * `plugins` are from before @nx/node ran: it adds @nx/js/tsx for esbuild, and
+ * for tsc a second @nx/js/typescript that infers a `build`; neither is used.
+ */
 export function mergeNodeNxJson(
   tree: Tree,
-  hadTsxPlugin: boolean,
+  plugins: PluginConfiguration[],
   bundler: ServerBuild['nxBundler'],
 ): void {
   updateJson(tree, 'nx.json', (nxJson: NxJsonConfiguration) => {
-    nxJson.plugins = registerNodeScripts(
-      (nxJson.plugins ?? []).filter(
-        (entry) => hadTsxPlugin || pluginName(entry) !== tsxPlugin,
-      ),
-    );
+    nxJson.plugins = registerNodeScripts(plugins);
     addGeneratedSourceDefaults(nxJson);
     addPortlessProxyEnv(nxJson);
     // sdk-it.config.ts imports the root CLI, and openapi.ts the root

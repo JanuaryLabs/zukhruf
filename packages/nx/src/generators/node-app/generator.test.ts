@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { test } from 'node:test';
 
-import { type Tree, readJsonFile, updateJson } from '@nx/devkit';
+import { type Tree, readJsonFile, updateJson, writeJson } from '@nx/devkit';
+
+import { test } from '@zukhruf/parameterized-test';
 
 import {
   type GeneratedManifest,
@@ -408,4 +409,158 @@ test('the schema gives no port of its own', () => {
   );
 
   assert.equal(schema.properties.port.default, undefined);
+});
+
+/** The process that the image of the backend starts. */
+const command = (tree: Tree) =>
+  /^CMD (.+)$/m.exec(generatedFile(tree, 'apps/backend/Dockerfile'))?.[1];
+
+test('an app whose image runs its source keeps it when pair, prisma and auth write into it and node-app runs again', async () => {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: 'apps/backend', bundler: 'none' });
+  await reactAppGenerator(tree, { directory: 'apps/web' });
+  const { build } = readManifest(tree, 'apps/backend/package.json').nx.targets;
+
+  await pairGenerator(tree, { api: 'apps/backend', web: 'apps/web' });
+  await prismaGenerator(tree, {
+    directory: 'packages/db',
+    backend: 'apps/backend',
+  });
+  await authGenerator(tree, {
+    backend: 'apps/backend',
+    db: 'packages/db',
+    web: 'apps/web',
+  });
+  const written = fileContents(tree);
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+
+  assert.equal(command(tree), '["node", "apps/backend/src/server.ts"]');
+  assert.equal(build.executor, 'nx:noop');
+  assert.deepEqual(
+    readManifest(tree, 'apps/backend/package.json').nx.targets.build,
+    build,
+  );
+  assert.deepEqual(fileContents(tree), written);
+});
+
+test('--bundler=esbuild gives the files that no option gives', async () => {
+  const tree = generatorTree();
+  const other = generatorTree();
+
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  await nodeAppGenerator(other, {
+    directory: 'apps/backend',
+    bundler: 'esbuild',
+  });
+
+  assert.deepEqual(fileContents(other), fileContents(tree));
+});
+
+void test.each(
+  [
+    ['esbuild', 'none'],
+    ['none', 'esbuild'],
+  ] as const,
+  ([from, to]) =>
+    test(`--bundler=${to} on an app of ${from} gives it the build target and the Dockerfile of a new app, and keeps the rest of the app`, async () => {
+      const app = async (bundler: 'esbuild' | 'none') => {
+        const tree = generatorTree();
+        await nodeAppGenerator(tree, { directory: 'apps/backend', bundler });
+        await reactAppGenerator(tree, { directory: 'apps/web' });
+        await pairGenerator(tree, { api: 'apps/backend', web: 'apps/web' });
+        tree.write('apps/backend/src/app.ts', '// Mine.\n');
+        updateJson(
+          tree,
+          'apps/backend/package.json',
+          (manifest: GeneratedManifest) => {
+            manifest.dependencies.hono = '5.0.0';
+            manifest.nx.targets.seed = { command: 'node seed.ts' };
+            return manifest;
+          },
+        );
+        return tree;
+      };
+      const backendOf = (tree: Tree) =>
+        new Map<string, unknown>([
+          ...[...fileContents(tree)].filter(([path]) =>
+            path.startsWith('apps/backend/'),
+          ),
+          // Parsed, as the order of its keys has no meaning.
+          [
+            'apps/backend/package.json',
+            readManifest(tree, 'apps/backend/package.json'),
+          ],
+        ]);
+      const tree = await app(from);
+      const wanted = backendOf(await app(to));
+      assert.notDeepEqual(backendOf(tree), wanted);
+
+      const { info } = await captureLogs(() =>
+        nodeAppGenerator(tree, { directory: 'apps/backend', bundler: to }),
+      );
+
+      assert.deepEqual(backendOf(tree), wanted);
+      assert.match(String(info[0]?.[0]), /nx run @acme\/backend:lint/);
+    }),
+);
+
+test('node-app with the --bundler that the app has keeps the build target that a person changed', async () => {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  updateJson(
+    tree,
+    'apps/backend/package.json',
+    (manifest: GeneratedManifest) => {
+      manifest.nx.targets.build.options.external = ['sharp'];
+      return manifest;
+    },
+  );
+  const before = fileContents(tree);
+
+  await nodeAppGenerator(tree, {
+    directory: 'apps/backend',
+    bundler: 'esbuild',
+  });
+
+  assert.deepEqual(fileContents(tree), before);
+});
+
+test('--bundler replaces a build with an executor of no server build', async () => {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  const before = fileContents(tree);
+  updateJson(
+    tree,
+    'apps/backend/package.json',
+    (manifest: GeneratedManifest) => {
+      manifest.nx.targets.build.executor = '@nx/webpack:webpack';
+      manifest.nx.targets.build.options.webpackConfig = 'webpack.config.js';
+      return manifest;
+    },
+  );
+
+  await nodeAppGenerator(tree, {
+    directory: 'apps/backend',
+    bundler: 'esbuild',
+  });
+
+  assert.deepEqual(fileContents(tree), before);
+});
+
+test('in a workspace whose root has a lint target, node-app keeps the eslint.config.mjs of the other projects', async () => {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  writeJson(tree, 'project.json', {
+    name: '@acme/source',
+    // As @zukhruf/nx/lint gives it to the root, normalized by Nx.
+    targets: {
+      lint: { executor: 'nx:run-commands', options: { command: 'eslint .' } },
+    },
+  });
+  const config = generatedFile(tree, 'apps/backend/eslint.config.mjs');
+
+  await nodeAppGenerator(tree, { directory: 'apps/worker', port: 3001 });
+
+  assert.equal(generatedFile(tree, 'apps/backend/eslint.config.mjs'), config);
+  assert.ok(!tree.exists('eslint.base.config.mjs'));
 });
