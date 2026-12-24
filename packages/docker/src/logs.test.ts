@@ -233,9 +233,9 @@ describe('docker.events()', () => {
 
       // Assert
       assert.equal(started.done, false);
-      assert.equal(started.value?.Action, 'start');
-      assert.equal(started.value?.Actor?.ID, container.id);
-      assert.equal(started.value?.Actor?.Attributes?.[TEST_LABEL], run);
+      assert.equal(started.value.Action, 'start');
+      assert.equal(started.value.Actor?.ID, container.id);
+      assert.equal(started.value.Actor.Attributes?.[TEST_LABEL], run);
       await assert.rejects(next, (error: unknown) => error === reason);
     } finally {
       await removeLabeled(docker, run);

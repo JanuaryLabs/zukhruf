@@ -6,13 +6,20 @@ import type { Container, Docker, EngineApi } from '@zukhruf/docker';
 import { IMAGES } from './images.ts';
 import { OWNER_LABEL, REAPER_LABEL } from './labels.ts';
 
+/** The id of the owner that gave `Labels`. */
+export function ownerId(Labels: Readonly<Record<string, string>>): string {
+  const id = Labels[OWNER_LABEL];
+  if (id === undefined) throw new Error('the labels name no owner');
+  return id;
+}
+
 /** The only reaper of the owner that gave `Labels`. */
 export async function findReaper(
   docker: Docker,
   Labels: Record<string, string>,
 ) {
   const reapers = await docker.containers.list({
-    filters: { label: [`${REAPER_LABEL}=${Labels[OWNER_LABEL]}`] },
+    filters: { label: [`${REAPER_LABEL}=${ownerId(Labels)}`] },
   });
   assert.equal(reapers.length, 1);
   const reaper = await docker.containers.find(reapers[0]?.Id ?? '');
@@ -27,7 +34,7 @@ export async function nextReaper(
   before: readonly string[],
   signal: AbortSignal,
 ): Promise<Container> {
-  const filters = { label: [`${REAPER_LABEL}=${Labels[OWNER_LABEL]}`] };
+  const filters = { label: [`${REAPER_LABEL}=${ownerId(Labels)}`] };
   for (;;) {
     signal.throwIfAborted();
     const next = (await docker.containers.list({ filters })).find(
@@ -46,9 +53,9 @@ export async function watchActions(docker: Docker, label: string) {
     filters: { label: [label], type: ['container'] },
   });
   const actions: string[] = [];
-  events.on('data', ({ Action }: EngineApi.EventMessage) =>
-    actions.push(String(Action)),
-  );
+  events.on('data', ({ Action }: EngineApi.EventMessage) => {
+    actions.push(String(Action));
+  });
   const count = (action: string) =>
     actions.filter((one) => one === action).length;
   return {

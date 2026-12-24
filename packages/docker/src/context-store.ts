@@ -79,7 +79,8 @@ async function configuredContext(
 
 /** The context that the Docker CLI selects when a command names none. */
 async function currentContext(environment: Environment): Promise<string> {
-  if (variable(environment, 'DOCKER_HOST')) return DEFAULT_CONTEXT;
+  if (variable(environment, 'DOCKER_HOST') !== undefined)
+    return DEFAULT_CONTEXT;
   return (
     variable(environment, 'DOCKER_CONTEXT') ??
     (await configuredContext(environment)) ??
@@ -96,11 +97,24 @@ function metaDirectory(environment: Environment): string {
   return join(configDirectory(environment), 'contexts', 'meta');
 }
 
-/** meta.json of a stored context, as the Docker CLI writes it. */
-interface ContextMeta {
-  readonly Name: string;
-  /** The Docker CLI omits Endpoints when a context has none (omitempty), and a context made for another orchestrator has no docker endpoint. */
-  readonly Endpoints?: { readonly docker?: { readonly Host: string } };
+/**
+ * The host in the meta.json of a stored context, as the Docker CLI writes it.
+ * The Docker CLI omits Endpoints when a context has none (omitempty), and a
+ * context made for another orchestrator has no docker endpoint.
+ */
+function endpointHost(meta: unknown): string | undefined {
+  return typeof meta === 'object' &&
+    meta !== null &&
+    'Endpoints' in meta &&
+    typeof meta.Endpoints === 'object' &&
+    meta.Endpoints !== null &&
+    'docker' in meta.Endpoints &&
+    typeof meta.Endpoints.docker === 'object' &&
+    meta.Endpoints.docker !== null &&
+    'Host' in meta.Endpoints.docker &&
+    typeof meta.Endpoints.docker.Host === 'string'
+    ? meta.Endpoints.docker.Host
+    : undefined;
 }
 
 /** The host of a context of the context store. */
@@ -110,10 +124,10 @@ async function storedHost(
 ): Promise<string> {
   const id = hash('sha256', name);
   try {
-    const meta: ContextMeta = JSON.parse(
+    const meta: unknown = JSON.parse(
       await readFile(join(metaDirectory(environment), id, 'meta.json'), 'utf8'),
     );
-    const host = meta.Endpoints?.docker?.Host;
+    const host = endpointHost(meta);
     if (host === undefined) throw new ContextNotFoundError(name);
     return host;
   } catch (error) {
@@ -169,7 +183,7 @@ async function storedContexts(
   });
   const contexts = await Promise.all(
     ids.map(async (id) => {
-      const meta: ContextMeta | null = JSON.parse(
+      const meta: unknown = JSON.parse(
         await readFile(join(directory, id, 'meta.json'), 'utf8').catch(
           (error: unknown) => {
             if (isMissingFile(error)) return 'null';
@@ -177,10 +191,11 @@ async function storedContexts(
           },
         ),
       );
-      const host = meta?.Endpoints?.docker?.Host;
-      return meta === null || host === undefined
+      const name = stringField(meta, 'Name');
+      const host = endpointHost(meta);
+      return name === undefined || host === undefined
         ? undefined
-        : { name: meta.Name, host };
+        : { name, host };
     }),
   );
   return contexts.filter((context) => context !== undefined);

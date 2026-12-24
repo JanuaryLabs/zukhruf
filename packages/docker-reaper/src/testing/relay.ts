@@ -2,6 +2,7 @@ import { EventEmitter, once } from 'node:events';
 import { type Socket, connect as connectSocket, createServer } from 'node:net';
 import { join } from 'node:path';
 
+import { Latch } from '@zukhruf/async';
 import { Docker } from '@zukhruf/docker';
 import { TemporaryFiles } from '@zukhruf/fs';
 
@@ -24,8 +25,8 @@ export async function relayTo(engineHost: string, directory?: string) {
     directory ??
     stack.use(await new TemporaryFiles().directory('docker-reaper-')).path;
   const markers = new Map<string, Hold>();
-  const seen = Promise.withResolvers<void>();
-  const passed = Promise.withResolvers<void>();
+  const seen = new Latch();
+  const passed = new Latch();
   const sockets = new Set<Socket>();
   const kept = new Set<Socket>();
   const cuts = new Set<(marker: string) => void>();
@@ -63,8 +64,8 @@ export async function relayTo(engineHost: string, directory?: string) {
         return;
       }
       kept.add(client);
-      seen.resolve();
-      void passed.promise.then(() => target.write(chunk));
+      seen.open();
+      void passed.wait().then(() => target.write(chunk));
     });
     target.on('data', (chunk: Buffer) => {
       if (!isKept() || opens()) {
@@ -73,8 +74,8 @@ export async function relayTo(engineHost: string, directory?: string) {
         return;
       }
       kept.add(client);
-      seen.resolve();
-      void passed.promise.then(() => client.write(chunk));
+      seen.open();
+      void passed.wait().then(() => client.write(chunk));
     });
     client.on('end', () => {
       if (!holds('request')) target.end();
@@ -100,14 +101,14 @@ export async function relayTo(engineHost: string, directory?: string) {
     connect: () => Docker.connect({ clock: globalThis, host }),
     keepBack: (marker: string, hold: Hold = 'answer') =>
       void markers.set(marker, hold),
-    seen: seen.promise,
+    seen: seen.wait(),
     kept: () => kept.size,
     /** Resolves when a client has sent `marker`, before or after the call. */
     async sent(marker: string, signal: AbortSignal) {
       while (![...requests].some((request) => request().includes(marker)))
         await once(arrivals, 'request', { signal });
     },
-    pass: () => passed.resolve(),
+    pass: () => passed.open(),
     /** Ends each open connection whose client sent `marker`, by default all. */
     cut: (marker = '') => {
       for (const cut of cuts) cut(marker);

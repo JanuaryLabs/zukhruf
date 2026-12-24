@@ -1,5 +1,3 @@
-import assert from 'node:assert/strict';
-
 import type { Docker } from '@zukhruf/docker';
 
 import type { Scene } from './engine.ts';
@@ -7,7 +5,7 @@ import { IMAGE, SLEEP } from './images.ts';
 
 /** Removes a container as somebody outside of the package does. */
 export async function removeOutside(docker: Docker, id: string | undefined) {
-  assert.ok(id);
+  if (id === undefined) throw new Error('there is no container to remove');
   await (await docker.containers.find(id))?.remove({ force: true });
 }
 

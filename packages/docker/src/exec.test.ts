@@ -315,26 +315,16 @@ describe('container.exec()', () => {
 
       // Assert
       assert.equal(onStopped.status, 'rejected');
-      await assert.rejects(
-        Promise.reject(onStopped.reason),
-        (error: unknown) => {
-          assert.ok(error instanceof ContainerNotRunningError);
-          assert.equal(error.container, stopped.id);
-          assert.equal(error.state, 'exited');
-          assert.equal(error.status, 409);
-          return true;
-        },
-      );
+      const fromStopped: unknown = onStopped.reason;
+      assert.ok(fromStopped instanceof ContainerNotRunningError);
+      assert.equal(fromStopped.container, stopped.id);
+      assert.equal(fromStopped.state, 'exited');
+      assert.equal(fromStopped.status, 409);
       assert.equal(onPaused.status, 'rejected');
-      await assert.rejects(
-        Promise.reject(onPaused.reason),
-        (error: unknown) => {
-          assert.ok(error instanceof ContainerNotRunningError);
-          assert.equal(error.container, paused.id);
-          assert.equal(error.state, 'paused');
-          return true;
-        },
-      );
+      const fromPaused: unknown = onPaused.reason;
+      assert.ok(fromPaused instanceof ContainerNotRunningError);
+      assert.equal(fromPaused.container, paused.id);
+      assert.equal(fromPaused.state, 'paused');
     } finally {
       await removeLabeled(docker, run);
     }
@@ -439,7 +429,7 @@ describe('container.exec()', () => {
               response.end(JSON.stringify(body));
             };
             const path = new URL(request.url ?? '', 'http://engine').pathname;
-            const route = `${request.method} ${path}`;
+            const route = `${String(request.method)} ${path}`;
             if (route === 'GET /v1.51/containers/c1/json') {
               json(200, { Id: 'c1', State: { Status: 'exited' } });
             } else if (route === 'POST /v1.51/containers/c1/exec') {
@@ -496,7 +486,7 @@ describe('container.exec()', () => {
           response.end(JSON.stringify(body));
         };
         const path = new URL(request.url ?? '', 'http://engine').pathname;
-        const route = `${request.method} ${path}`;
+        const route = `${String(request.method)} ${path}`;
         if (route === 'GET /v1.51/containers/c1/json') {
           containerInspects++;
           if (containerInspects === 1) {
@@ -538,14 +528,16 @@ describe('container.exec()', () => {
     await using engine = await fakeEngine({
       directory: scratch.path,
       apiVersion: '1.51',
-      hijack: (_request, socket) => socket.end(),
+      hijack: (_request, socket) => {
+        socket.end();
+      },
       answer: (request, response) => {
         const json = (code: number, body: unknown) => {
           response.writeHead(code, { 'Content-Type': 'application/json' });
           response.end(JSON.stringify(body));
         };
         const path = new URL(request.url ?? '', 'http://engine').pathname;
-        const route = `${request.method} ${path}`;
+        const route = `${String(request.method)} ${path}`;
         if (route === 'GET /v1.51/containers/c1/json') {
           containerInspects++;
           if (containerInspects === 1) {
@@ -601,7 +593,7 @@ describe('container.exec()', () => {
           response.end(JSON.stringify(body));
         };
         const path = new URL(request.url ?? '', 'http://engine').pathname;
-        const route = `${request.method} ${path}`;
+        const route = `${String(request.method)} ${path}`;
         if (route === 'GET /v1.51/containers/c1/json') {
           json(200, { Id: 'c1', State: { Status: 'running' } });
         } else if (route === 'POST /v1.51/containers/c1/exec') {
@@ -651,14 +643,16 @@ describe('container.exec()', () => {
         await using engine = await fakeEngine({
           directory: scratch.path,
           apiVersion: '1.51',
-          hijack: (_request, socket) => socket.end(),
+          hijack: (_request, socket) => {
+            socket.end();
+          },
           answer: (request, response) => {
             const json = (code: number, body: unknown) => {
               response.writeHead(code, { 'Content-Type': 'application/json' });
               response.end(JSON.stringify(body));
             };
             const path = new URL(request.url ?? '', 'http://engine').pathname;
-            const route = `${request.method} ${path}`;
+            const route = `${String(request.method)} ${path}`;
             if (route === 'GET /v1.51/containers/c1/json') {
               containerInspects++;
               json(200, { Id: 'c1', State: { Status: 'running' } });
@@ -782,7 +776,8 @@ describe('container.spawn()', () => {
       assert.equal(read, 1000 * 65536);
       assert.equal(progress.exitCode, 0, progress.stderr);
       const written = Number(progress.stdout.trim());
-      assert.ok(written >= 1 && written < 200, `${written} blocks written`);
+      assert.ok(written >= 1, `${written} blocks written`);
+      assert.ok(written < 200, `${written} blocks written`);
     } finally {
       await removeLabeled(docker, run);
     }
@@ -817,7 +812,9 @@ describe('container.spawn()', () => {
     await using docker = await connect(IMAGE, t.signal);
     const run = await heldRun(t.signal);
     const unhandled: unknown[] = [];
-    const record = (reason: unknown) => unhandled.push(reason);
+    const record = (reason: unknown) => {
+      unhandled.push(reason);
+    };
     process.on('unhandledRejection', record);
     try {
       const container = await startSleeper(docker, run);

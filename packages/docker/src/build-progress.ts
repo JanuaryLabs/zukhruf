@@ -31,9 +31,13 @@ interface Step {
 function append(step: Step, msg: Uint8Array): void {
   step.log.push(msg);
   step.size += msg.byteLength;
-  while (step.size - step.log[0]!.byteLength >= LOG_LIMIT) {
-    step.size -= step.log.shift()!.byteLength;
+  let dropped = 0;
+  for (const oldest of step.log) {
+    if (step.size - oldest.byteLength < LOG_LIMIT) break;
+    step.size -= oldest.byteLength;
+    dropped += 1;
   }
+  step.log.splice(0, dropped);
 }
 
 function output(step: Step | undefined): string {

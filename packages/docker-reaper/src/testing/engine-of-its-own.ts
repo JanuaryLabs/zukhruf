@@ -12,10 +12,9 @@ const DIND_IMAGE = 'docker:29.9.3-dind';
 
 /** Why a test with an engine of its own cannot run: it reaches the socket of an engine in a container through a folder. */
 export const skipOwnEngine =
-  skip ||
-  (process.platform === 'linux'
-    ? false
-    : 'a folder of this machine does not share a socket with a container');
+  skip === false && process.platform !== 'linux'
+    ? 'a folder of this machine does not share a socket with a container'
+    : skip;
 
 /**
  * A dockerd with live-restore in a container of its own, with the socket at

@@ -83,15 +83,22 @@ class ChannelConnection extends Duplex implements Connection {
     // end before the reader got the output would make a write in between a
     // write after the end, which destroys the connection and its unread
     // output (#4835).
-    channel.once('end', () => this.push(null));
+    channel.once('end', () => {
+      this.push(null);
+    });
     this.once('end', () => {
       if (!this.writableEnded) this.end();
     });
-    channel.once('error', (error) => this.destroy(new ChannelError(error)));
+    channel.once('error', (error) => {
+      this.destroy(new ChannelError(error));
+    });
     // The channel closes after its end; the output that came before it stays readable.
     channel.once('close', () => {
       if (this.readableEnded) this.destroy();
-      else this.once('end', () => this.destroy());
+      else
+        this.once('end', () => {
+          this.destroy();
+        });
     });
   }
 

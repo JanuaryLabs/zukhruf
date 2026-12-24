@@ -77,10 +77,29 @@ function pathStat(
 ): EngineApi.ContainerPathStat | undefined {
   const header = headers['x-docker-container-path-stat'];
   if (typeof header !== 'string') return undefined;
-  const stat: EngineApi.ContainerPathStat = JSON.parse(
+  const stat: unknown = JSON.parse(
     Buffer.from(header, 'base64').toString('utf8'),
   );
+  if (!isPathStat(stat))
+    throw new DockerError('The engine sent a path stat with other fields.');
   return stat;
+}
+
+function isPathStat(stat: unknown): stat is EngineApi.ContainerPathStat {
+  return (
+    typeof stat === 'object' &&
+    stat !== null &&
+    'name' in stat &&
+    typeof stat.name === 'string' &&
+    'size' in stat &&
+    typeof stat.size === 'number' &&
+    'mode' in stat &&
+    typeof stat.mode === 'number' &&
+    'mtime' in stat &&
+    typeof stat.mtime === 'string' &&
+    'linkTarget' in stat &&
+    typeof stat.linkTarget === 'string'
+  );
 }
 
 /** The deepest directory that holds each of the paths. */
@@ -347,10 +366,15 @@ async function attachTo(
       const chunks = await Array.fromAsync(waiting, (chunk) =>
         Buffer.from(chunk),
       );
-      const answer: EngineApi.ContainerWaitResponse = JSON.parse(
+      const answer: unknown = JSON.parse(
         Buffer.concat(chunks).toString('utf8'),
       );
-      return answer.StatusCode;
+      const code: unknown = Reflect.get(Object(answer), 'StatusCode');
+      if (typeof code !== 'number')
+        throw new DockerError(
+          'The engine answered the wait for a container with no exit code.',
+        );
+      return code;
     },
   });
 }
@@ -635,7 +659,7 @@ export class Container {
     const { NetworkSettings } = await this.inspect(options);
     const bindings = (
       NetworkSettings?.Ports?.[`${containerPort}/${protocol}`] ?? []
-    ).filter((binding) => binding.HostPort);
+    ).filter(({ HostPort }) => HostPort !== undefined && HostPort !== '');
     const binding =
       bindings.find((each) => !each.HostIp?.includes(':')) ?? bindings[0];
     if (binding === undefined) return undefined;

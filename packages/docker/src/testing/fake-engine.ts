@@ -8,6 +8,8 @@ import type { Socket } from 'node:net';
 import { join } from 'node:path';
 import type { Duplex } from 'node:stream';
 
+import { Latch } from '@zukhruf/async';
+
 /** The answer of the engine to an attach or to the start of an exec, as Moby writes it. */
 const UPGRADED =
   'HTTP/1.1 101 UPGRADED\r\nContent-Type: application/vnd.docker.multiplexed-stream\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n';
@@ -54,7 +56,7 @@ export async function fakeEngine(options: FakeEngineOptions) {
   const socketPath = join(options.directory, 'engine.sock');
   const paths: string[] = [];
   const sockets = new Set<Socket>();
-  const allClosed = Promise.withResolvers<void>();
+  const allClosed = new Latch();
   const { hijack } = options;
   const server = createServer(
     hijack ? { highWaterMark: options.highWaterMark ?? 1 } : {},
@@ -91,7 +93,7 @@ export async function fakeEngine(options: FakeEngineOptions) {
     sockets.add(socket);
     socket.once('close', () => {
       sockets.delete(socket);
-      if (sockets.size === 0) allClosed.resolve();
+      if (sockets.size === 0) allClosed.open();
     });
   });
   server.listen(socketPath);
@@ -106,7 +108,7 @@ export async function fakeEngine(options: FakeEngineOptions) {
       return sockets.size;
     },
     /** Resolves when each connection that the engine accepted is closed. */
-    allConnectionsClosed: allClosed.promise,
+    allConnectionsClosed: allClosed.wait(),
     async [Symbol.asyncDispose]() {
       server.closeAllConnections();
       // An upgraded connection is no longer a connection of the HTTP server.

@@ -12,7 +12,7 @@ import { Worker } from 'node:worker_threads';
 
 import { createClock } from '@sinonjs/fake-timers';
 
-import { poll } from '@zukhruf/async';
+import { Latch, poll } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { Command } from '@zukhruf/process';
 
@@ -43,21 +43,23 @@ describe('Docker.connect() refuses an engine it cannot use', () => {
 
     // Act: each wait of the client ends as soon as it starts, so the time of its clock is the sum of its waits.
     let outcome: unknown;
-    let settled = false;
+    const connecting = { settled: false };
     void Docker.connect({ clock, host }).then(
-      () => (settled = true),
+      () => {
+        connecting.settled = true;
+      },
       (error: unknown) => {
         outcome = error;
-        settled = true;
+        connecting.settled = true;
       },
     );
-    while (!settled) {
+    while (!connecting.settled) {
       await setImmediate();
       if (clock.countTimers() > 0) clock.next();
     }
 
     // Assert
-    assert.equal(clock.performance.now(), 0, 'the client waited on its clock');
+    assert.equal(clock.now, 0, 'the client waited on its clock');
     assert.ok(outcome instanceof ConnectionFailedError);
     assert.ok(outcome instanceof DockerError);
     assert.equal(outcome.host, host);
@@ -92,25 +94,25 @@ createServer().listen(${JSON.stringify(socketPath)}, () => console.log('listenin
 
     // Act: each wait of the client ends as soon as it starts, so the time of its clock is the sum of its waits.
     let outcome: unknown;
-    let settled = false;
+    const connecting = { settled: false };
     void Docker.connect({ clock, host: `unix://${socketPath}` }).then(
-      () => (settled = true),
+      () => {
+        connecting.settled = true;
+      },
       (error: unknown) => {
         outcome = error;
-        settled = true;
+        connecting.settled = true;
       },
     );
-    while (!settled) {
+    while (!connecting.settled) {
       await setImmediate();
       if (clock.countTimers() > 0) clock.next();
     }
 
     // Assert: the client stops when its next wait would end past 250 ms after its first connect, and a wait is at most 40 ms.
-    const waited = clock.performance.now();
-    assert.ok(
-      waited > 250 - 40 && waited <= 250,
-      `the client waited ${waited} ms on its clock`,
-    );
+    const waited = clock.now;
+    assert.ok(waited > 250 - 40, `the client waited ${waited} ms on its clock`);
+    assert.ok(waited <= 250, `the client waited ${waited} ms on its clock`);
     assert.ok(outcome instanceof ConnectionFailedError);
     assert.equal(outcome.host, `unix://${socketPath}`);
     assert.equal(
@@ -187,7 +189,7 @@ createServer().listen(${JSON.stringify(socketPath)}, () => console.log('listenin
     });
     const controller = new AbortController();
     const reason = new Error('the caller gave up');
-    const pinged = Promise.withResolvers<void>();
+    const pinged = new Latch();
     const onRequest = (message: unknown) => {
       if (
         typeof message === 'object' &&
@@ -199,7 +201,7 @@ createServer().listen(${JSON.stringify(socketPath)}, () => console.log('listenin
         message.request instanceof IncomingMessage &&
         message.request.url === '/_ping'
       ) {
-        pinged.resolve();
+        pinged.open();
       }
     };
     subscribe('http.server.request.start', onRequest);
@@ -210,7 +212,7 @@ createServer().listen(${JSON.stringify(socketPath)}, () => console.log('listenin
         host: engine.host,
         signal: controller.signal,
       });
-      await pinged.promise;
+      await pinged.wait();
       controller.abort(reason);
 
       // Assert
@@ -246,7 +248,7 @@ describe('Docker.connect() to a Unix socket whose queue of connections is full',
       const refusal = await fillQueue(socketPath, fillers);
       assert.ok(
         refusal === 'ECONNREFUSED' || refusal === 'EAGAIN',
-        `the system refuses a connect to a full queue with ECONNREFUSED (macOS) or EAGAIN (Linux), not ${refusal}`,
+        `the system refuses a connect to a full queue with ECONNREFUSED (macOS) or EAGAIN (Linux), not ${String(refusal)}`,
       );
 
       // Act: the first connect of the client that fails releases the engine.
@@ -308,13 +310,13 @@ describe('Docker.connect() to a Unix socket whose queue of connections is full',
     const fillers: Socket[] = [];
     const client = new AsyncLocalStorage<true>();
     const sockets: Socket[] = [];
-    const refused = Promise.withResolvers<void>();
+    const refused = new Latch();
     const onSocket = (message: unknown) => {
       const socket: unknown = Reflect.get(Object(message), 'socket');
       if (client.getStore() !== true || !(socket instanceof Socket)) return;
       sockets.push(socket);
       socket.once('close', (hadError) => {
-        if (hadError) refused.resolve();
+        if (hadError) refused.open();
       });
     };
     subscribe('net.client.socket', onSocket);
@@ -327,7 +329,7 @@ describe('Docker.connect() to a Unix socket whose queue of connections is full',
           () => undefined,
           (error: unknown) => error,
         );
-      await refused.promise;
+      await refused.wait();
 
       // Act
       await docker[Symbol.asyncDispose]();
@@ -361,7 +363,7 @@ describe('Docker.connect() to a Unix socket whose queue of connections is full',
     const fillers: Socket[] = [];
     const client = new AsyncLocalStorage<true>();
     const sockets: Socket[] = [];
-    const refused = Promise.withResolvers<void>();
+    const refused = new Latch();
     const dialed = Promise.withResolvers<Socket>();
     const connected = new Set<Socket>();
     const onSocket = (message: unknown) => {
@@ -369,9 +371,11 @@ describe('Docker.connect() to a Unix socket whose queue of connections is full',
       if (client.getStore() !== true || !(socket instanceof Socket)) return;
       sockets.push(socket);
       if (sockets.length > 1) dialed.resolve(socket);
-      socket.once('connect', () => connected.add(socket));
+      socket.once('connect', () => {
+        connected.add(socket);
+      });
       socket.once('close', (hadError) => {
-        if (hadError) refused.resolve();
+        if (hadError) refused.open();
       });
     };
     subscribe('net.client.socket', onSocket);
@@ -384,7 +388,7 @@ describe('Docker.connect() to a Unix socket whose queue of connections is full',
           () => undefined,
           (error: unknown) => error,
         );
-      await refused.promise;
+      await refused.wait();
       engine.release();
       for (const filler of fillers) filler.destroy();
       await poll(
@@ -475,8 +479,8 @@ server.listen(workerData.socketPath, () => parentPort.postMessage('listening'));
     },
     async paths(): Promise<unknown> {
       worker.postMessage('paths');
-      const [paths] = await once(worker, 'message');
-      return paths;
+      const message: unknown[] = await once(worker, 'message');
+      return message[0];
     },
     async [Symbol.asyncDispose](): Promise<void> {
       release();
@@ -758,11 +762,11 @@ describe('a kept connection that the engine closes before its answer (the keep-a
   test('a GET that the signal aborts on a kept connection does not go again: Node fails the destroyed request with ECONNRESET too', async () => {
     // Arrange: the engine never answers /info. Node publishes each request that it creates and each error of a request; API 1.45 is this test's own path.
     await using scratch = await new TemporaryFiles().directory('docker-test-');
-    const asked = Promise.withResolvers<void>();
+    const asked = new Latch();
     await using engine = await fakeEngine({
       directory: scratch.path,
       apiVersion: '1.45',
-      answer: () => asked.resolve(),
+      answer: () => asked.open(),
     });
     await using docker = await Docker.connect({
       clock: globalThis,
@@ -775,12 +779,12 @@ describe('a kept connection that the engine closes before its answer (the keep-a
       message.request instanceof ClientRequest &&
       message.request.path === '/v1.45/info';
     let created = 0;
-    const failed = Promise.withResolvers<void>();
+    const failed = new Latch();
     const onCreated = (message: unknown) => {
       if (isInfo(message)) created++;
     };
     const onError = (message: unknown) => {
-      if (isInfo(message)) failed.resolve();
+      if (isInfo(message)) failed.open();
     };
     subscribe('http.client.request.created', onCreated);
     subscribe('http.client.request.error', onError);
@@ -790,12 +794,12 @@ describe('a kept connection that the engine closes before its answer (the keep-a
 
       // Act
       const info = docker.info({ signal: controller.signal });
-      await asked.promise;
+      await asked.wait();
       controller.abort(reason);
 
       // Assert: a request that goes again is created in the listener of the error, at once.
       await assert.rejects(info, (error: unknown) => error === reason);
-      await failed.promise;
+      await failed.wait();
       await setImmediate();
       assert.equal(created, 1);
     } finally {
@@ -811,7 +815,9 @@ describe('a kept connection that the engine closes before its answer (the keep-a
     let accepted = 0;
     await using engine = createServer((socket) => {
       accepted++;
-      socket.once('data', () => socket.destroy());
+      socket.once('data', () => {
+        socket.destroy();
+      });
     });
     engine.listen(socketPath);
     await once(engine, 'listening');
@@ -843,7 +849,9 @@ describe('a connection that the engine closes after its answer started', () => {
         response.writeHead(200, { 'Content-Type': 'application/json' });
         response.write(
           `${JSON.stringify({ Type: 'container', Action: 'start' })}\n`,
-          () => request.socket.destroy(),
+          () => {
+            request.socket.destroy();
+          },
         );
       },
     });
@@ -858,7 +866,7 @@ describe('a connection that the engine closes after its answer started', () => {
     const second = events.next();
 
     // Assert
-    assert.equal(first.value?.Action, 'start');
+    assert.partialDeepStrictEqual(first.value, { Action: 'start' });
     await assert.rejects(second, (error: unknown) => {
       assert.ok(Error.isError(error));
       assert.equal(error instanceof DockerError, false);

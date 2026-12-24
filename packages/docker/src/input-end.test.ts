@@ -43,7 +43,7 @@ async function waitsForTheEndOfTheInput(directory: string, output: Buffer) {
         response.end(JSON.stringify(body));
       };
       const path = new URL(request.url ?? '', 'http://engine').pathname;
-      const route = `${request.method} ${path}`;
+      const route = `${String(request.method)} ${path}`;
       if (route === 'POST /v1.51/containers/create') {
         json(201, { Id: 'c1', Warnings: [] });
       } else if (route === 'GET /v1.51/containers/c1/json') {

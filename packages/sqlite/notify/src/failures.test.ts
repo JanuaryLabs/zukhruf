@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { chmod, stat, writeFile } from 'node:fs/promises';
 import { describe, test } from 'node:test';
+import { setImmediate } from 'node:timers/promises';
 
 import { createClock } from '@sinonjs/fake-timers';
 
@@ -17,7 +18,12 @@ import {
   Notifications,
   UnavailableError,
 } from './index.ts';
-import { hear, listenerAddresses, startProgram } from './testing/program.ts';
+import {
+  first,
+  hear,
+  listenerAddresses,
+  startProgram,
+} from './testing/program.ts';
 import { NotificationsThread } from './thread/index.ts';
 
 const numbered = (prefix: string, count: number) =>
@@ -33,8 +39,7 @@ describe('other programs fail', () => {
     killed.do({ do: 'listen', channel: 'jobs' });
     await alive.printedOne((p) => p.event === 'listened');
     await killed.printedOne((p) => p.event === 'listened');
-    const [address] = killed.addresses();
-    assert.ok(address);
+    const address = first(killed.addresses());
     killed.process.signal('SIGKILL');
     await killed.process.ended;
     assert.ok((await stat(address)).isSocket());
@@ -79,20 +84,25 @@ describe('other programs fail', () => {
     hung.process.signal('SIGSTOP');
 
     const payloads = numbered('n', 200);
+    const newest: unknown[] = [];
     for (const [i, payload] of payloads.entries()) {
       sender.do({ do: 'notify', channel: 'jobs', payloads: [payload] });
-      assert.equal((await alive.heard(i + 1)).at(-1)!.payload, payload);
+      newest.push((await alive.heard(i + 1)).at(-1)?.payload);
     }
+    assert.deepEqual(newest, payloads);
     hung.process.signal('SIGCONT');
     await hung.heard(200);
     // A marker committed after the last: a doubled row would come before it.
     sender.do({ do: 'notify', channel: 'jobs', payloads: ['marker'] });
 
-    for (const program of [alive, hung])
-      assert.deepEqual(
-        (await program.heard(201)).map((n) => n.payload),
-        [...payloads, 'marker'],
-      );
+    assert.deepEqual(
+      (await alive.heard(201)).map((n) => n.payload),
+      [...payloads, 'marker'],
+    );
+    assert.deepEqual(
+      (await hung.heard(201)).map((n) => n.payload),
+      [...payloads, 'marker'],
+    );
     assert.deepEqual(
       sender.printed.filter((p) => p.event === 'error'),
       [],
@@ -221,8 +231,7 @@ describe('dispose and unlisten', () => {
     await notifications.listen('jobs');
     await notifications.listen('jobs');
     await notifications.listen('mail');
-    const [address] = listenerAddresses(path, process.pid);
-    assert.ok(address);
+    const address = first(listenerAddresses(path, process.pid));
 
     // The unlisten waits behind a listen that is still running, and the wake
     // of "unheard" is read before the unlisten gets its turn.
@@ -245,7 +254,7 @@ describe('dispose and unlisten', () => {
     assert.deepEqual(listenerAddresses(path, process.pid), []);
     await assert.rejects(stat(address), { code: 'ENOENT' });
     notifications.notify('mail', 'after');
-    await new Promise(setImmediate);
+    await setImmediate();
     assert.deepEqual(
       heard.notifications.map((n) => n.payload),
       ['heard'],

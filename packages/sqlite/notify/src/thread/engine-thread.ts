@@ -102,7 +102,7 @@ export class EngineThread {
     return this.#exited.wait();
   }
 
-  call<M extends keyof ThreadMethods & string>(
+  call<M extends keyof ThreadMethods>(
     method: M,
     params: Parameters<ThreadMethods[M]>,
   ): Promise<Awaited<ReturnType<ThreadMethods[M]>>> {
@@ -177,7 +177,7 @@ export class EngineThread {
   }
 
   /** Nothing goes to a thread that is ending: a timer may still fire meanwhile. */
-  #notify<M extends keyof ThreadMethods & string>(
+  #notify<M extends keyof ThreadMethods>(
     method: M,
     params: Parameters<ThreadMethods[M]>,
   ) {

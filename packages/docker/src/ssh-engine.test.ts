@@ -6,7 +6,7 @@ import { setImmediate as nextMacrotask } from 'node:timers/promises';
 
 import { createClock } from '@sinonjs/fake-timers';
 
-import { untilAborted } from '@zukhruf/async';
+import { Latch, untilAborted } from '@zukhruf/async';
 import { Server, TcpEndpoint } from '@zukhruf/net';
 import { Command, ExitError } from '@zukhruf/process';
 import { AuthenticationError, OpenChannelError } from '@zukhruf/ssh';
@@ -64,8 +64,8 @@ describe('the SSH connection of an ssh:// host', () => {
     async (t) => {
       // Arrange
       await using sshd = await startEngineSshd(engineVariables(ready(engine)));
-      const accepted = Promise.withResolvers<void>();
-      await using silent = await new Server(() => accepted.resolve()).serve(
+      const accepted = new Latch();
+      await using silent = await new Server(() => accepted.open()).serve(
         new TcpEndpoint(),
       );
       const sshFlags = await clientFlags(sshd, { port: silent.address.port });
@@ -82,20 +82,20 @@ describe('the SSH connection of an ssh:// host', () => {
           () => 'connected',
           (error: unknown) => error,
         ),
-        accepted.promise.then(() => 'an SSH connection'),
+        accepted.wait().then(() => 'an SSH connection'),
       ]);
 
       // Assert
       assert.ok(first instanceof ConnectionFailedError, String(first));
       assert.equal(first.host, SSH_HOST);
-      for (const part of [
+      const { message } = first;
+      const missing = [
         'needs the `environment` option',
         'SSH_AUTH_SOCK',
         'HOME',
         '`process.env`',
-      ]) {
-        assert.ok(first.message.includes(part), `${part}: ${first.message}`);
-      }
+      ].filter((part) => !message.includes(part));
+      assert.deepEqual(missing, [], `${missing.join(', ')}: ${message}`);
     },
   );
 
@@ -105,8 +105,8 @@ describe('the SSH connection of an ssh:// host', () => {
     async (t) => {
       // Arrange
       await using sshd = await startEngineSshd(engineVariables(ready(engine)));
-      const accepted = Promise.withResolvers<void>();
-      await using silent = await new Server(() => accepted.resolve()).serve(
+      const accepted = new Latch();
+      await using silent = await new Server(() => accepted.open()).serve(
         new TcpEndpoint(),
       );
       const sshFlags = await clientFlags(sshd, { port: silent.address.port });
@@ -119,7 +119,7 @@ describe('the SSH connection of an ssh:// host', () => {
         signal: t.signal,
       });
       connected.catch(() => undefined);
-      await accepted.promise;
+      await accepted.wait();
 
       // Act
       clock.tick(29_999);
@@ -154,8 +154,8 @@ describe('the SSH connection of an ssh:// host', () => {
     async (t) => {
       // Arrange
       await using sshd = await startEngineSshd(engineVariables(ready(engine)));
-      const accepted = Promise.withResolvers<void>();
-      await using silent = await new Server(() => accepted.resolve()).serve(
+      const accepted = new Latch();
+      await using silent = await new Server(() => accepted.open()).serve(
         new TcpEndpoint(),
       );
       const sshFlags = [
@@ -172,7 +172,7 @@ describe('the SSH connection of an ssh:// host', () => {
         signal: t.signal,
       });
       connected.catch(() => undefined);
-      await accepted.promise;
+      await accepted.wait();
 
       // Act
       clock.tick(4999);
@@ -356,16 +356,19 @@ describe('the engine socket of an ssh:// host', () => {
       await assert.rejects(connected, (error) => {
         assert.ok(error instanceof ConnectionFailedError);
         assert.equal(error.host, SSH_HOST);
-        for (const part of [
+        const missing = [
           SSH_HOST,
           engineSocket,
           'refused',
           'rootless Docker',
           '/run/user/<uid>',
           'OpenSSH server',
-        ]) {
-          assert.ok(error.message.includes(part), `${part}: ${error.message}`);
-        }
+        ].filter((part) => !error.message.includes(part));
+        assert.deepEqual(
+          missing,
+          [],
+          `${missing.join(', ')}: ${error.message}`,
+        );
         assert.ok(error.cause instanceof OpenChannelError, String(error.cause));
         assert.ok(
           error.message.includes(error.cause.description),

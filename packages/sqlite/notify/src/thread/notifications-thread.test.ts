@@ -106,7 +106,7 @@ function seen(thrown: unknown) {
 
 const threadsOfTest = new WeakMap<SuiteContext | TestContext, Worker[]>();
 subscribe('worker_threads', (message) => {
-  const worker = Reflect.get(Object(message), 'worker');
+  const worker: unknown = Reflect.get(Object(message), 'worker');
   const t = getTestContext();
   if (!(worker instanceof Worker) || !t) return;
   const workers = threadsOfTest.get(t) ?? [];
@@ -249,10 +249,10 @@ async function startHost(dir: string, scenario: string) {
         host.lines()[Symbol.asyncIterator]().next(),
         signal,
       );
-      assert.ok(
-        next.done !== true,
-        `The host ended before its report: ${host.stderrTail()}`,
-      );
+      if (next.done === true)
+        throw new Error(
+          `The host ended before its report: ${host.stderrTail()}`,
+        );
       return JSON.parse(next.value);
     },
     /** How the host ended by itself, and what it wrote to stderr. */
@@ -511,7 +511,7 @@ describe('NotificationsThread', () => {
       const later = await untilAborted(
         notifications.notify('jobs', 'later'),
         t.signal,
-      );
+      ).then((value: unknown) => value);
 
       // Assert
       const expected = [1000, 2000, 4000, 8000, 16000, 30000, 30000];
@@ -795,7 +795,9 @@ describe('NotificationsThread', () => {
       const [thread] = threads.workers;
       assert.ok(thread);
       const sent: unknown[] = [];
-      thread.on('message', (message: unknown) => sent.push(message));
+      thread.on('message', (message: unknown) => {
+        sent.push(message);
+      });
       using own = open(path);
       own.exec('DROP TABLE zukhruf_notify_queue');
       await clock.tickAsync(1000);
@@ -804,12 +806,15 @@ describe('NotificationsThread', () => {
       });
       const isError = (message: unknown) =>
         Reflect.get(Object(message), 'method') === 'error';
-      const captured = sent.find((envelope) =>
-        Object.values(Object(envelope)).some(isError),
-      );
-      assert.ok(captured, 'the thread sent its error on the port');
+      const errorIn = (envelope: unknown): unknown =>
+        typeof envelope === 'object' && envelope !== null
+          ? Object.values(envelope).find(isError)
+          : undefined;
+      const captured = sent.find((envelope) => errorIn(envelope) !== undefined);
+      if (captured === undefined)
+        throw new Error('The thread sent no error on the port');
       const forged = structuredClone(captured);
-      const message: unknown = Object.values(Object(forged)).find(isError);
+      const message: unknown = errorIn(forged);
       Reflect.set(Object(message), 'params', [
         errors.encode(
           new DOMException('This operation was aborted', 'AbortError'),

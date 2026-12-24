@@ -120,7 +120,7 @@ async function archiveArchitectures(
     if (
       typeof architecture === 'string' &&
       architecture !== 'unknown' &&
-      Reflect.has(Object(blob), 'rootfs')
+      Reflect.get(Object(blob), 'rootfs') !== undefined
     )
       architectures.push(architecture);
   }
@@ -155,7 +155,8 @@ function clientConnections() {
      */
     async read(response: ServerResponse): Promise<void> {
       const socket = sockets.at(-1);
-      assert.ok(socket && response.socket);
+      assert.ok(socket);
+      assert.ok(response.socket);
       while (socket.bytesRead < response.socket.bytesWritten)
         await once(socket, 'data');
     },
@@ -326,7 +327,7 @@ describe('docker.images', () => {
     assert.equal(query.get('fromImage'), 'ghcr.io/example/app');
     assert.equal(query.get('tag'), 'latest');
     const header = auths.at(-1) ?? '';
-    assert.match(header, /^[A-Za-z0-9_-]+={0,2}$/);
+    assert.match(header, /^[\w-]+={0,2}$/);
     assert.deepEqual(
       JSON.parse(Buffer.from(header, 'base64url').toString()),
       auth,
@@ -363,7 +364,7 @@ describe('docker.images', () => {
       // Assert
       assert.equal(auths.length, 1);
       const [header = ''] = auths;
-      assert.match(header, /^[A-Za-z0-9_-]+={1,2}$/);
+      assert.match(header, /^[\w-]+={1,2}$/);
       assert.equal(header.length % 4, 0);
       const standard = header.replaceAll('-', '+').replaceAll('_', '/');
       assert.deepEqual(
@@ -790,10 +791,10 @@ describe('docker.images', () => {
         await using scratch = await new TemporaryFiles().directory(
           'docker-test-',
         );
-        const platformsOf = (path: string | undefined) =>
+        const platformsOf = (path: string | undefined): unknown[] =>
           new URL(path ?? '', 'http://engine').searchParams
             .getAll('platform')
-            .map((each) => JSON.parse(each));
+            .map((each): unknown => JSON.parse(each));
         await using engine = await fakeEngine({
           directory: scratch.path,
           apiVersion,
@@ -887,7 +888,7 @@ describe('docker.images', () => {
         }
       } else {
         assert.deepEqual(
-          inspected.map((result) =>
+          inspected.map((result): unknown =>
             result.status === 'fulfilled'
               ? result.value?.Architecture
               : result.reason,

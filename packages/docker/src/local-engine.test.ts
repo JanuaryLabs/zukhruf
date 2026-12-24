@@ -24,7 +24,8 @@ describe('the engine that the environment of the test run selects', () => {
     assert.match(docker.host, /^(unix|npipe|ssh):\/\/./);
     assert.match(docker.apiVersion, /^1\.\d+$/);
     const minor = Number(docker.apiVersion.split('.')[1]);
-    assert.ok(minor >= 44 && minor <= 56, docker.apiVersion);
+    assert.ok(minor >= 44, docker.apiVersion);
+    assert.ok(minor <= 56, docker.apiVersion);
     assert.equal(typeof info.ServerVersion, 'string');
     assert.equal(typeof info.ID, 'string');
     assert.deepEqual(docker.cliEnvironment, {
@@ -44,7 +45,7 @@ describe('the local engine of this machine on its Unix socket', () => {
 import { Docker } from ${JSON.stringify(ENTRY)};
 const warnings = [];
 process.on('warning', (warning) => warnings.push(warning.name + ': ' + warning.message));
-const docker = await Docker.connect({ clock: globalThis, host: ${JSON.stringify(`unix://${engineSocket}`)} });
+const docker = await Docker.connect({ clock: globalThis, host: ${JSON.stringify(`unix://${String(engineSocket)}`)} });
 for (let request = 0; request < 20; request++) await docker.info();
 await docker[Symbol.asyncDispose]();
 console.log(JSON.stringify({ warnings }));

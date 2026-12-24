@@ -201,9 +201,14 @@ class Connection {
     this.#state = { kind: 'ended' };
     if (state.kind !== 'open' || state.socket.closed) return;
     const { socket } = state;
-    const closed = new Promise((resolve) => socket.once('close', resolve));
+    const closed = new Promise((resolve) => {
+      socket.once('close', resolve);
+    });
     if (socket.writableLength > 0) socket.destroy();
-    else socket.end(() => socket.destroy());
+    else
+      socket.end(() => {
+        socket.destroy();
+      });
     await closed;
   }
 

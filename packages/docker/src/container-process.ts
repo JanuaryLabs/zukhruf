@@ -2,7 +2,7 @@ import { EventEmitter, once } from 'node:events';
 import { type Duplex, getDefaultHighWaterMark } from 'node:stream';
 
 import type * as EngineApi from './engine-api.ts';
-import type { HijackedConnection } from './engine-client.ts';
+import type { Abortable, HijackedConnection } from './engine-client.ts';
 import { DockerError, IncompleteOutputError } from './errors.ts';
 import { type OutputChunk, outputChunks } from './multiplexed-stream.ts';
 import type { RequestOptions } from './options.ts';
@@ -163,11 +163,14 @@ export class ContainerProcess implements AsyncIterable<OutputChunk> {
     const { socket, head } = connection;
     const { signal } = options;
     const output = new HijackedOutput(socket, head);
-    const abort = () => socket.destroy(signal?.reason);
+    const abortable: Abortable = socket;
+    const abort = () => {
+      abortable.destroy(signal?.reason);
+    };
     signal?.addEventListener('abort', abort, { once: true });
     socket.once('close', () => signal?.removeEventListener('abort', abort));
 
-    const outputEnded = Promise.withResolvers<void>();
+    const outputEnded: PromiseWithResolvers<void> = Promise.withResolvers();
     outputEnded.promise.catch(() => undefined);
     const exitCode = options.exitCode(outputEnded.promise);
     // A caller that never reads the exit code gets no unhandled rejection.
@@ -200,9 +203,13 @@ export class ContainerProcess implements AsyncIterable<OutputChunk> {
       ? new WritableStream<Uint8Array>({
           write: async (chunk) => {
             if (chunk.byteLength === 0) return;
-            const { promise, resolve, reject } = Promise.withResolvers<void>();
+            const { promise, resolve, reject }: PromiseWithResolvers<void> =
+              Promise.withResolvers();
             socket.write(chunk, (error) => {
-              if (!error) return resolve();
+              if (!error) {
+                resolve();
+                return;
+              }
               output.writeFailed(error);
               reject(error);
             });

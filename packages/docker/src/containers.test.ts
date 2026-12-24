@@ -84,18 +84,13 @@ describe('a handle owns its container only when it created it', () => {
         () => undefined,
         (error: unknown) => error,
       );
-      const disposed = await (async () => {
-        // @ts-expect-error A Container has no Symbol.asyncDispose.
-        await using _unowned = found;
-      })().then(
-        () => undefined,
-        (error: unknown) => error,
-      );
+      // @ts-expect-error A Container has no Symbol.asyncDispose.
+      const dispose: keyof typeof found = Symbol.asyncDispose;
 
       // Assert
       assert.ok(inspected instanceof ContainerNotFoundError);
       assert.equal(inspected.container, first.id);
-      assert.ok(disposed instanceof TypeError);
+      assert.equal(Reflect.has(found, dispose), false);
       assert.equal(found.id, first.id);
       assert.equal((await second.inspect()).Id, second.id);
     } finally {
@@ -592,8 +587,12 @@ describe('a create whose image another caller pulls at the same time', () => {
             engine.resume();
           });
         });
-        client.on('close', () => engine.destroy());
-        engine.on('close', () => client.destroy());
+        client.on('close', () => {
+          engine.destroy();
+        });
+        engine.on('close', () => {
+          client.destroy();
+        });
         client.on('error', () => undefined);
         engine.on('error', () => undefined);
       });
@@ -854,7 +853,7 @@ describe('container.kill()', () => {
       // Assert
       assert.equal(paused, 'paused');
       assert.equal(restarted?.Status, 'running');
-      assert.notEqual(restarted?.StartedAt, startedBefore);
+      assert.notEqual(restarted.StartedAt, startedBefore);
       assert.equal(waited.StatusCode, 137);
     } finally {
       await removeLabeled(docker, run);
@@ -886,8 +885,8 @@ describe('container.commit()', () => {
       // Assert
       const inspected = await docker.images.inspect(reference);
       assert.equal(inspected?.Id, image.ID);
-      assert.equal(inspected?.Comment, 'a sandbox template');
-      assert.ok(inspected?.Config?.Env?.includes('TEMPLATE=1'));
+      assert.equal(inspected.Comment, 'a sandbox template');
+      assert.ok(inspected.Config?.Env?.includes('TEMPLATE=1'));
       const result = await docker.containers.run({
         Image: reference,
         Cmd: ['cat', '/template/ready'],
@@ -954,7 +953,8 @@ describe('container.port()', () => {
 
       // Assert
       assert.equal(published?.host, '127.0.0.1');
-      assert.ok(Number.isInteger(published.port) && published.port > 0);
+      assert.ok(Number.isInteger(published.port));
+      assert.ok(published.port > 0);
       assert.equal(unpublished, undefined);
       assert.equal(otherProtocol, undefined);
     } finally {
@@ -1120,7 +1120,10 @@ describe('containers.inspect()', () => {
         assert.equal(answer.State?.Running, true);
         assert.ok(answer.Config?.Env?.includes(`SCAN_TOKEN=${run}`));
         assert.equal(answer.Config?.Labels?.[TEST_LABEL], run);
-        assert.ok(answer.NetworkSettings?.Networks?.['bridge']?.IPAddress);
+        assert.notEqual(
+          answer.NetworkSettings?.Networks?.['bridge']?.IPAddress ?? '',
+          '',
+        );
       }
     } finally {
       await removeLabeled(docker, run);

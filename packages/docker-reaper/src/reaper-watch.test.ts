@@ -13,9 +13,14 @@ import { IMAGES, SLEEP } from './testing/images.ts';
 import { OWNER_LABEL, REAPER_LABEL } from './testing/labels.ts';
 import { removeOutside } from './testing/objects.ts';
 import { CREATE_EACH_KIND, STAY, owner } from './testing/owner-process.ts';
-import { findReaper, nextReaper, reaperImage } from './testing/reapers.ts';
+import {
+  findReaper,
+  nextReaper,
+  ownerId,
+  reaperImage,
+} from './testing/reapers.ts';
 import { relayTo } from './testing/relay.ts';
-import { aborted, left, objectsLeft } from './testing/waits.ts';
+import { aborted, left, nextLine, objectsLeft } from './testing/waits.ts';
 
 /** How an owner waits for the end of its reaper. The start of a container waits too, for its next exit. */
 const WAIT = 'wait?condition=not-running';
@@ -29,8 +34,8 @@ describe('a reaper that ends while its owner lives', () => {
       scene,
       t.signal,
     );
-    const { value } = await child.lines()[Symbol.asyncIterator]().next();
-    const Labels = { [OWNER_LABEL]: String(value) };
+    const id = await nextLine(child.lines()[Symbol.asyncIterator]());
+    const Labels = { [OWNER_LABEL]: id };
     const first = await findReaper(scene.docker, Labels);
 
     // Act
@@ -123,7 +128,7 @@ describe('a reaper that ends while its owner lives', () => {
     await scene.docker.volumes.create({ Labels });
     await mine.container(SLEEP, { firstProcess: true });
     const between = await scene.docker.containers.list({
-      filters: { label: [`${REAPER_LABEL}=${before[OWNER_LABEL]}`] },
+      filters: { label: [`${REAPER_LABEL}=${ownerId(before)}`] },
     });
     relay.pass();
     await nextReaper(scene.docker, Labels, [first.id], t.signal);
@@ -157,10 +162,11 @@ describe('a reaper that ends while its owner lives', () => {
       /** Removes the last reaper after it ran for `ran` ms, and gives the pause until the next one. */
       const replace = async (ran: number) => {
         const last = reapers.at(-1)?.id;
+        if (last === undefined) throw new Error('no reaper ran');
         // The owner counts from here: it waits for the end of this reaper.
         await relay.sent(`/containers/${last}/${WAIT}`, limit);
         await clock.tickAsync(ran);
-        const end = clock.performance.now();
+        const end = clock.now;
         await removeOutside(scene.docker, last);
         const before = reapers.map(({ id }) => id);
         // The pause before the next reaper passes by itself. A clock that
@@ -171,7 +177,7 @@ describe('a reaper that ends while its owner lives', () => {
         } finally {
           clock.setTickMode({ mode: 'manual' });
         }
-        return clock.performance.now() - end;
+        return clock.now - end;
       };
       const early = [await replace(9_999), await replace(9_999)];
 
@@ -227,7 +233,7 @@ describe('a reaper that ends while its owner lives', () => {
 
     // Assert
     await aborted(mine.signal, t.signal);
-    const { reason } = mine.signal;
+    const reason: unknown = mine.signal.reason;
     assert.ok(performance.now() - start >= 3000);
     assert.ok(reason instanceof LeaseLostError);
     assert.ok(Error.isError(reason.cause));
@@ -264,7 +270,7 @@ describe('a reaper that ends while its owner lives', () => {
 
     // Assert
     await aborted(mine.signal, t.signal);
-    const { reason } = mine.signal;
+    const reason: unknown = mine.signal.reason;
     assert.ok(performance.now() - start >= 3000);
     assert.ok(reason instanceof LeaseLostError);
     assert.ok(reason.cause instanceof ImageNotFoundError);

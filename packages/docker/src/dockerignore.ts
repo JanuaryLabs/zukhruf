@@ -229,6 +229,7 @@ export function compile(
   let next = 0;
   for (let index = 0; next < codePoints.length; index++) {
     const character = codePoints[next++];
+    if (character === undefined) break;
     if (character === '*') {
       if (codePoints[next] === '*') {
         next++;
@@ -254,18 +255,20 @@ export function compile(
     } else if (character === '?') {
       source += `[^${escapedSeparator}]`;
       kind = 'regexp';
-    } else if (character !== undefined && '.+()|{}$'.includes(character)) {
+    } else if ('.+()|{}$'.includes(character)) {
       source += `\\${character}`;
     } else if (character === '\\' && separator === '\\') {
       // On Windows "\" is the separator, and filepath.Match has no escape.
       source += escapedSeparator;
     } else if (character === '\\') {
       // A trailing "\" stays, and then escapes the "$" that ends the regexp.
-      if (next < codePoints.length) {
-        source += `\\${codePoints[next++]}`;
-        kind = 'regexp';
-      } else {
+      const escaped = codePoints[next];
+      if (escaped === undefined) {
         source += '\\';
+      } else {
+        next++;
+        source += `\\${escaped}`;
+        kind = 'regexp';
       }
     } else if (character === '[' || character === ']') {
       source += character;
@@ -300,7 +303,7 @@ function goRegExp(source: string): RegExp {
     if (
       character !== undefined &&
       codePoint(character) < 0x80 &&
-      !/[\dA-Za-z]/.test(character)
+      !/[\da-z]/i.test(character)
     ) {
       return character;
     }

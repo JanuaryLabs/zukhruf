@@ -126,7 +126,8 @@ describe('the files of a container', () => {
       await container.start();
       const long = `/tmp/deep/${'a'.repeat(60)}/${'b'.repeat(60)}.txt`;
       const longer = `/tmp/deep/${Array.from({ length: 6 }, (_, index) => String(index).repeat(50)).join('/')}/${'c'.repeat(40)}.txt`;
-      assert.ok(long.length > 100 && longer.length > 255);
+      assert.ok(long.length > 100);
+      assert.ok(longer.length > 255);
 
       // Act
       await container.writeFiles([
@@ -221,13 +222,11 @@ describe('the files of a container', () => {
         .trim()
         .split('\n')
         .map(Number);
-      assert.equal(mtimes.length, 2);
-      for (const mtime of mtimes) {
-        assert.ok(
-          mtime >= before && mtime <= after,
-          `${mtime} is not in ${before}..${after}`,
-        );
-      }
+      assert.deepEqual(
+        mtimes.map((mtime) => mtime >= before && mtime <= after),
+        [true, true],
+        `${mtimes.join(' or ')} is not in ${before}..${after}`,
+      );
     } finally {
       await removeLabeled(docker, run);
     }
@@ -335,7 +334,8 @@ describe('the files of a container', () => {
     });
     const present = await docker.containers.find('c1');
     const removed = await docker.containers.find('c2');
-    assert.ok(present && removed);
+    assert.ok(present);
+    assert.ok(removed);
     const found = engine.paths.length;
 
     // Act
@@ -519,19 +519,19 @@ describe('the files of a container', () => {
     assert.ok(container);
 
     // Act
-    const readings = [...archives.keys()].map((path) =>
-      container.readFile(path),
+    const readings = await Promise.allSettled(
+      [...archives.keys()].map((path) => container.readFile(path)),
     );
-    await Promise.allSettled(readings);
 
     // Assert
-    for (const reading of readings) {
-      await assert.rejects(reading, (error: unknown) => {
-        assert.ok(error instanceof DockerError, String(error));
-        assert.ok(!(error instanceof DockerEngineError), String(error));
-        return true;
-      });
-    }
+    const refused = readings.filter(
+      (reading) =>
+        reading.status === 'rejected' &&
+        reading.reason instanceof DockerError &&
+        !(reading.reason instanceof DockerEngineError),
+    );
+    assert.notEqual(readings.length, 0);
+    assert.deepEqual(readings, refused);
   });
 
   test('with a read-only root filesystem, writeFiles() into a writable volume at /data works, and into /etc is a ReadOnlyPathError', async (t) => {

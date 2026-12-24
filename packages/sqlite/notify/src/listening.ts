@@ -46,10 +46,14 @@ class Inbox extends EventEmitter<{ wake: [] }> {
 
   accept(socket: Socket): void {
     this.#sockets.add(socket);
-    socket.on('data', () => this.emit('wake'));
+    socket.on('data', () => {
+      this.emit('wake');
+    });
     // A sender that goes away is normal; its close follows.
     socket.on('error', () => {});
-    socket.on('close', () => this.#sockets.delete(socket));
+    socket.on('close', () => {
+      this.#sockets.delete(socket);
+    });
   }
 
   destroy(): void {
@@ -140,7 +144,7 @@ export class Listening {
 
   /** Removes this listener's rows, closes its socket and its connection, and ends its presence last. */
   async end(): Promise<void> {
-    if (this.#ended.signal.aborted) return;
+    if (this.#hasEnded()) return;
     this.#ended.abort();
     this.#channels.clear();
     await using ending = new AsyncDisposableStack();
@@ -167,7 +171,7 @@ export class Listening {
    * T4), and delivers the rows of its channels.
    */
   read(): void {
-    if (this.#ended.signal.aborted) return;
+    if (this.#hasEnded()) return;
     let rows: QueuedNotification[];
     try {
       rows = this.#rows.all(this.#last).map((row) => ({
@@ -181,11 +185,16 @@ export class Listening {
       return;
     }
     for (const row of rows) {
-      if (this.#ended.signal.aborted) return;
+      // A listener of the row before can have ended this one.
+      if (this.#hasEnded()) return;
       this.#last = row.id;
       const since = this.#channels.get(row.channel);
       if (since !== undefined && row.id > since) this.#options.deliver(row);
     }
+  }
+
+  #hasEnded(): boolean {
+    return this.#ended.signal.aborted;
   }
 
   async #runBackstop(signal: AbortSignal): Promise<void> {
@@ -212,7 +221,7 @@ export class Listening {
     } catch (error) {
       this.#options.fail(error);
     }
-    if (this.#ended.signal.aborted || this.#last <= this.#position) return;
+    if (this.#hasEnded() || this.#last <= this.#position) return;
     try {
       this.#writePosition();
       this.#position = this.#last;

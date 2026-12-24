@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 
+import { Latch } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
 
 import { ConnectionFailedError, Docker, DockerError } from './index.ts';
@@ -27,6 +28,16 @@ import {
 } from './testing/scenario.ts';
 
 const DISPOSED = /client was disposed/;
+
+/** `call` rejects with the DockerError of the disposal, and not as a lost connection. */
+async function rejectsAsDisposed(call: Promise<unknown>): Promise<void> {
+  await assert.rejects(call, (error) => {
+    assert.ok(error instanceof DockerError);
+    assert.equal(error instanceof ConnectionFailedError, false);
+    assert.match(error.message, DISPOSED);
+    return true;
+  });
+}
 
 const engineSocket = await localEngineSocket(process.env);
 const needsLocalEngine = skipWithoutLocalEngine(engineSocket);
@@ -89,20 +100,16 @@ describe('disposal of a client with open streams', () => {
       });
       const exec = sleeper[Symbol.asyncIterator]();
       await exec.next();
-      const pending = [logs.next(), exec.next()];
-      for (const each of pending) each.catch(() => undefined);
+      const logged = logs.next();
+      const output = exec.next();
+      for (const each of [logged, output]) each.catch(() => undefined);
 
       // Act
       await docker[Symbol.asyncDispose]();
 
       // Assert
-      for (const each of pending) {
-        await assert.rejects(each, (error) => {
-          assert.ok(error instanceof DockerError);
-          assert.match(error.message, DISPOSED);
-          return true;
-        });
-      }
+      await rejectsAsDisposed(logged);
+      await rejectsAsDisposed(output);
     } finally {
       await removeLabeled(cleaner, run);
     }
@@ -130,7 +137,9 @@ describe('disposal of a client with open streams', () => {
 
         // Assert
         assert.equal(result.exitCode, 0, result.stderr);
-        const [logs, exec] = Object(lastJson(result));
+        const rejections: unknown = lastJson(result);
+        const logs: unknown = Reflect.get(Object(rejections), 0);
+        const exec: unknown = Reflect.get(Object(rejections), 1);
         assert.match(String(logs), DISPOSED);
         assert.match(String(exec), DISPOSED);
       } finally {
@@ -169,7 +178,9 @@ describe('disposal of a client with open streams', () => {
 
         // Assert
         assert.equal(result.exitCode, 0, result.stderr);
-        const [logs, exec] = Object(lastJson(result));
+        const rejections: unknown = lastJson(result);
+        const logs: unknown = Reflect.get(Object(rejections), 0);
+        const exec: unknown = Reflect.get(Object(rejections), 1);
         assert.match(String(logs), DISPOSED);
         assert.match(String(exec), DISPOSED);
         await sshd.connectionsEnded({ signal: t.signal });
@@ -184,12 +195,12 @@ describe('requests during and after disposal', () => {
   test('through a Unix socket, a request in flight and a request after disposal started reject with the DockerError of disposal, and the second one reaches no engine', async () => {
     // Arrange: the engine never answers /info.
     await using scratch = await new TemporaryFiles().directory('docker-test-');
-    const reached = Promise.withResolvers<void>();
+    const reached = new Latch();
     await using engine = await fakeEngine({
       directory: scratch.path,
       apiVersion: '1.51',
       answer: (request) => {
-        if (request.url === '/v1.51/info') reached.resolve();
+        if (request.url === '/v1.51/info') reached.open();
       },
     });
     const docker = await Docker.connect({
@@ -198,7 +209,7 @@ describe('requests during and after disposal', () => {
     });
     const inFlight = docker.info();
     inFlight.catch(() => undefined);
-    await reached.promise;
+    await reached.wait();
 
     // Act
     const disposing = docker[Symbol.asyncDispose]();
@@ -207,14 +218,8 @@ describe('requests during and after disposal', () => {
     await disposing;
 
     // Assert
-    for (const each of [inFlight, late]) {
-      await assert.rejects(each, (error) => {
-        assert.ok(error instanceof DockerError);
-        assert.equal(error instanceof ConnectionFailedError, false);
-        assert.match(error.message, DISPOSED);
-        return true;
-      });
-    }
+    await rejectsAsDisposed(inFlight);
+    await rejectsAsDisposed(late);
     assert.equal(
       engine.paths.filter((path) => path === '/v1.51/info').length,
       1,
@@ -229,11 +234,11 @@ describe('requests during and after disposal', () => {
       await using scratch = await new TemporaryFiles().directory(
         'docker-test-',
       );
-      const seen = Promise.withResolvers<void>();
+      const seen = new Latch();
       await using engine = await fakeEngine({
         directory: scratch.path,
         apiVersion: '1.51',
-        answer: () => seen.resolve(),
+        answer: () => seen.open(),
       });
       await using sshd = await startEngineSshd({
         ...engineVariables(ready(sshEngine)),
@@ -248,7 +253,7 @@ describe('requests during and after disposal', () => {
       });
       const inFlight = docker.info();
       inFlight.catch(() => undefined);
-      await seen.promise;
+      await seen.wait();
 
       // Act
       const disposing = docker[Symbol.asyncDispose]();
@@ -257,14 +262,8 @@ describe('requests during and after disposal', () => {
       await disposing;
 
       // Assert
-      for (const each of [inFlight, late]) {
-        await assert.rejects(each, (error) => {
-          assert.ok(error instanceof DockerError);
-          assert.equal(error instanceof ConnectionFailedError, false);
-          assert.match(error.message, DISPOSED);
-          return true;
-        });
-      }
+      await rejectsAsDisposed(inFlight);
+      await rejectsAsDisposed(late);
       assert.equal(
         engine.paths.filter((path) => path === '/v1.51/info').length,
         1,

@@ -4,6 +4,7 @@ import { type Duplex, getDefaultHighWaterMark } from 'node:stream';
 import { describe, test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 
+import { Latch } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
 
 import { Docker, IncompleteOutputError } from './index.ts';
@@ -43,7 +44,7 @@ async function standIn(directory: string) {
         response.end(JSON.stringify(body));
       };
       const path = new URL(request.url ?? '', 'http://engine').pathname;
-      const route = `${request.method} ${path}`;
+      const route = `${String(request.method)} ${path}`;
       if (route === 'GET /v1.51/containers/c1/json') {
         json(200, { Id: 'c1', State: { Status: 'running' } });
       } else if (route === 'POST /v1.51/containers/c1/exec') {
@@ -84,10 +85,13 @@ async function leaveInputUnread(
  * one reached the kernel, and counts the bytes that reached it.
  */
 function writeOutput(socket: Duplex, total: number) {
-  const done = Promise.withResolvers<void>();
+  const done = new Latch();
   const sent = { bytes: 0 };
   const next = () => {
-    if (sent.bytes >= total) return done.resolve();
+    if (sent.bytes >= total) {
+      done.open();
+      return;
+    }
     const size = Math.min(16 * 1024, total - sent.bytes);
     socket.write(stdoutFrame(new Uint8Array(size).fill(0x62)), (error) => {
       if (error) return;
@@ -96,7 +100,7 @@ function writeOutput(socket: Duplex, total: number) {
     });
   };
   next();
-  return { sent, done: done.promise };
+  return { sent, done: done.wait() };
 }
 
 /**
@@ -138,7 +142,9 @@ describe('the end of the output of an exec and an attach', () => {
       await leaveInputUnread(process.stdin.getWriter());
 
       // Act
-      socket.write(stdoutFrame('out'), () => socket.destroy());
+      socket.write(stdoutFrame('out'), () => {
+        socket.destroy();
+      });
       const result = await process.collect();
 
       // Assert
@@ -213,8 +219,12 @@ describe('the end of the output of an exec and an attach', () => {
       await leaveInputUnread(process.stdin.getWriter());
 
       // Act
-      socket.once('close', () => wait.end(JSON.stringify({ StatusCode: 3 })));
-      socket.write(stdoutFrame('out'), () => socket.destroy());
+      socket.once('close', () => {
+        wait.end(JSON.stringify({ StatusCode: 3 }));
+      });
+      socket.write(stdoutFrame('out'), () => {
+        socket.destroy();
+      });
       const result = await process.collect();
 
       // Assert

@@ -40,7 +40,7 @@ async function standIn(directory: string, tty: boolean, contentType?: string) {
         response.end(JSON.stringify(body));
       };
       const path = new URL(request.url ?? '', 'http://engine').pathname;
-      const route = `${request.method} ${path}`;
+      const route = `${String(request.method)} ${path}`;
       if (route === 'GET /v1.51/containers/c1/json') {
         json(200, {
           Id: 'c1',
