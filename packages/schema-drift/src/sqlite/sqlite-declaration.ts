@@ -479,7 +479,11 @@ export class SqliteDeclaration {
     // AUTOINCREMENT gives no id that the table gave before, also when its row
     // is gone. sqlite_sequence keeps the largest such id. The copy gives no
     // id larger than the old counter.
-    if (counter !== undefined && /\bAUTOINCREMENT\b/i.test(object.sql)) {
+    // SQLite refuses the keyword as a name without quotes.
+    const autoincrement = object.sql
+      .matchAll(TOKEN)
+      .some(([token]) => token.toUpperCase() === 'AUTOINCREMENT');
+    if (counter !== undefined && autoincrement) {
       database
         .prepare('DELETE FROM sqlite_sequence WHERE "name" = ?')
         .run(object.name);
@@ -559,19 +563,22 @@ function same(object: SchemaObject, found: SchemaObject): boolean {
   return tokens(object.sql) === tokens(found.sql);
 }
 
+// A space, a comment, a string, a quoted name, a word or one other character,
+// by the rules of the tokenizer of SQLite (tokenize.c). The text that
+// sqlite_schema keeps ends at the last token of the statement, so no comment,
+// string or name in it runs to the end of the text without its end. SQLite
+// reads U+FEFF as a space, except inside a word.
+const TOKEN =
+  /[ \t\n\f\r]+|--[^\n]*|\/\*[\s\S]*?\*\/|'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]|\ufeff|[\w$\u0080-\uffff]+|[\s\S]/gy;
+
 // The text without its comments, with one space between two tokens, and none
-// next to ( ) , or ;. A string or a quoted name stays as it is, by the rules
-// of the tokenizer of SQLite (tokenize.c). The text that sqlite_schema keeps
-// ends at the last token of the statement, so no comment, string or name in it
-// runs to the end of the text without its end.
+// next to ( ) , or ;. A string or a quoted name stays as it is.
 function tokens(sql: string): string {
   const tight = new Set(['(', ')', ',', ';']);
   let text = '';
   let previous = '';
   let gap = false;
-  for (const [token] of sql.matchAll(
-    /[ \t\n\f\r]+|--[^\n]*|\/\*[\s\S]*?\*\/|'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]|[\s\S]/gy,
-  )) {
+  for (const [token] of sql.matchAll(TOKEN)) {
     if (/^(?:[ \t\n\f\r]|--|\/\*)/.test(token)) {
       gap = true;
       continue;

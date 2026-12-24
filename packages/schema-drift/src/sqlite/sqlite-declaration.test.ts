@@ -1192,6 +1192,69 @@ test('with rows keep, a table that loses AUTOINCREMENT keeps its rows and rowids
   );
 });
 
+void test.each(
+  [
+    'id INTEGER PRIMARY KEY /* no AUTOINCREMENT */, name TEXT',
+    'id INTEGER PRIMARY KEY, -- no AUTOINCREMENT\n name TEXT',
+    "id INTEGER PRIMARY KEY, name TEXT, note TEXT DEFAULT 'it''s not AUTOINCREMENT'",
+    'id INTEGER PRIMARY KEY, name TEXT, "no "" AUTOINCREMENT" TEXT',
+    'id INTEGER PRIMARY KEY, name TEXT, `AUTOINCREMENT` TEXT',
+    'id INTEGER PRIMARY KEY, name TEXT, [AUTOINCREMENT] TEXT',
+    'id INTEGER PRIMARY KEY, name TEXT, autoincrement$ TEXT',
+  ],
+  (columns) =>
+    test(`with rows keep, a table that loses AUTOINCREMENT has no row in sqlite_sequence, also when a comment, a string or a name holds the word: ${columns}`, async () => {
+      await using scratch = await new TemporaryFiles().directory('drift-');
+      using database = open(join(scratch.path, 'data.sqlite'));
+      database.exec(`CREATE TABLE jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT) STRICT;
+      INSERT INTO jobs (name) VALUES ('a'), ('b')`);
+      const declaration = new SqliteDeclaration(
+        [`CREATE TABLE jobs (${columns}) STRICT`],
+        { name: 'test' },
+      );
+
+      declaration.apply(database, { rows: 'keep' });
+
+      assert.equal(declaration.drift(database).drift, 'fits');
+      assert.deepEqual(
+        rows(database, "SELECT seq FROM sqlite_sequence WHERE name = 'jobs'"),
+        [],
+      );
+    }),
+);
+
+void test.each(
+  [
+    {
+      keyword: 'in lower case and next to a comment',
+      key: 'PRIMARY KEY/* never reused */autoincrement',
+    },
+    {
+      keyword: 'behind a U+FEFF, which SQLite reads as a space',
+      key: 'PRIMARY KEY \u{FEFF}AUTOINCREMENT',
+    },
+  ],
+  ({ keyword, key }) =>
+    test(`with rows keep, a table keeps its counter when its autoincrement is ${keyword}`, async () => {
+      await using scratch = await new TemporaryFiles().directory('drift-');
+      using database = open(join(scratch.path, 'data.sqlite'));
+      database.exec(`CREATE TABLE jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT) STRICT;
+      INSERT INTO jobs (name) VALUES ('a'), ('b'), ('c');
+      DELETE FROM jobs WHERE id = 3`);
+      const declaration = new SqliteDeclaration(
+        [`CREATE TABLE jobs (id INTEGER ${key}, name TEXT, at TEXT) STRICT`],
+        { name: 'test' },
+      );
+
+      declaration.apply(database, { rows: 'keep' });
+
+      assert.deepEqual(
+        rows(database, "SELECT seq FROM sqlite_sequence WHERE name = 'jobs'"),
+        [{ seq: 3 }],
+      );
+    }),
+);
+
 test('with rows keep, a stale virtual table fails apply before any change, and its index still finds the right rows', async () => {
   await using scratch = await new TemporaryFiles().directory('drift-');
   using database = open(join(scratch.path, 'data.sqlite'));
