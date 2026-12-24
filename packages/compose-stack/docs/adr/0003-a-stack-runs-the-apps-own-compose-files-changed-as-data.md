@@ -2,20 +2,23 @@
 
 Status: Proposed 2026-12-24 (backlog #6585). Carried over from the first version.
 
-Decision-makers: the semantic-layer session of 2026-12-22, from its probes. Ezz ruled on 2026-11-29 that a stack runs the app's production Compose as a black box.
+Decision-makers: the semantic-layer session of 2026-12-22, from its probes, and the zukhruf session of 2026-12-24 for items 2 and 5, after Ezz asked why a service is defined in the files and also at runtime. Ezz ruled on 2026-11-29 that a stack runs the app's production Compose as a black box.
 
 A test must run what the app runs. The Compose files already say that. A stack differs from them in fixed ways: its name, its network, its labels and its published ports.
 
 ## Decision
 
 1. The files are the app's own, as absolute paths. The package has no format of its own.
-2. `docker compose config --format json` merges the files, replaces the variables and gives one model. The variables come from an env file that the package writes, so no `.env` file and no variable of the process gets in.
-3. The package changes that model as plain data. The project gets a random name. Each service is on one internal network only. `ports` and `container_name` go, and an image name takes the place of `build`. The labels of the owner come in. `services` and the ingress join.
-4. The network takes a /26 of `10.237.0.0/16` that `random` draws, and draws again when the engine says that it is taken. So stacks do not use up the default address pools of the engine.
+2. `docker compose config --format json` merges the files, replaces the variables and gives one model. The variables come from an env file that the package writes, so no `.env` file and no variable of the process gets in. Each character of a value arrives as given.
+3. The package changes that model as plain data. The project gets a random name. Each service is on one internal network only. `ports` and `container_name` go, and an image name takes the place of `build`. The labels of the owner come in. The ingress joins.
+4. The network takes a /26 of `10.237.0.0/16` that the package draws, and draws again when the engine says that it is taken. So stacks do not use up the default address pools of the engine.
+5. Each service is in a file. `start()` takes no service, only variables.
 
 ## Considered Options
 
 - **A second Compose file that overrides the first.** It changes only what it names, so a production network that it does not know stays.
+- **Services as an option of `start()`, as in the first version.** Its one use was a test issuer, whose image tag and settings only the code knows. Two variables carry both. With the option, a reader must look in two places to know what runs, `depends_on` names a service that no file has, and a test can add a service that mounts the app's volumes.
+- **A random generator as an option, as in the first version.** It let a test choose the subnets. No caller needs it, and `@zukhruf/docker`, `@zukhruf/docker-reaper` and `@zukhruf/testing` draw their names themselves.
 - **A Compose file for tests only.** It is a second copy of the app's services and drifts from them.
 
 ## Consequences
@@ -25,4 +28,4 @@ A test must run what the app runs. The Compose files already say that. A stack d
 
 ## Confirmation
 
-The first version proves it with tests on Compose 5.6.1. Testcontainers for Go changes the loaded project in the same way (`modules/compose/compose_api.go`).
+The first version proves items 1 to 4 with tests on Compose 5.6.1. Item 5 was probed on 2026-12-24: an issuer in the file took its image and its JSON settings from variables, with quotes, `$`, a backslash and `#` in them. The settings in the container were the same bytes, and a service with `depends_on: service_healthy` waited for it. Testcontainers for Go changes the loaded project in the same way (`modules/compose/compose_api.go`).

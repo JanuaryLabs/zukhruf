@@ -32,7 +32,6 @@ const stacks = new ComposeStack({
   images: { lease: 'busybox:1.37.0' },
   environment: process.env,
   clock: globalThis,
-  random,
   name: 'shop',
   files: ['/repo/infra/compose.yml', '/repo/infra/compose.test.yml'],
   logDirectory: '/repo/test-output/stacks',
@@ -42,7 +41,7 @@ await using stack = await stacks.start({ start: ['api'] });
 const response = await stack.fetch('http://api:3000/health');
 ```
 
-`random` is a `Generator` of [`@zukhruf/random`](../random/README.md). Build one `ComposeStack` for each app, and call `start()` for each test or run.
+Build one `ComposeStack` for each app, and call `start()` for each test or run.
 
 ## Reach what the app publishes
 
@@ -79,9 +78,20 @@ await using stack = await stacks.start({
 
 The caller makes the database and drops it. `await using` disposes in reverse order, so the stack is down before the database goes. The package reads no meaning in the container ([ADR 0001](./docs/adr/0001-the-stack-is-a-docker-primitive-that-joins-containers-and-knows-no-database.md)).
 
-## Add a service that is not in the files
+## Take a value that only the code knows
 
-`services` adds services of the [Compose Specification](https://github.com/compose-spec/compose-spec) to the model, such as an emulator that another package gives. They follow the same rules: without `ports`, they are not reachable.
+Each service of a stack is in a Compose file. A value that the code makes, such as the tag of an image that it built or the settings of an emulator, comes in as a variable:
+
+```yaml
+services:
+  issuer:
+    image: ${ISSUER_IMAGE:?}
+    environment:
+      OIDC_ISSUER_CONFIG: ${ISSUER_CONFIG:?}
+    ports: ['8080']
+```
+
+Each character of a value arrives as given, so JSON is fine.
 
 ## Stop a service and read its exit code
 
@@ -99,8 +109,6 @@ It sends the stop signal of the service, waits for the end and gives the exit co
 ## API
 
 ```ts
-import type { Compose } from '@json-types/compose';
-
 import type { Clock } from '@zukhruf/async';
 import type {
   CancelOptions,
@@ -109,9 +117,6 @@ import type {
   Environment,
 } from '@zukhruf/docker';
 import type { DockerOwner } from '@zukhruf/docker-reaper';
-import type { Generator } from '@zukhruf/random';
-
-export type ComposeService = NonNullable<Compose['services']>[string];
 
 export interface ComposeStackOptions {
   /** The caller owns it, and it must live longer than each stack. */
@@ -125,8 +130,6 @@ export interface ComposeStackOptions {
   /** Only `PATH` is read, to find the Docker CLI. */
   readonly environment: Environment;
   readonly clock: Clock;
-  /** Draws the suffix of each project and its subnet. */
-  readonly random: Generator;
   /** The start of each project's name, and the name in the tags of its built images. */
   readonly name: string;
   /** Absolute paths. */
@@ -139,7 +142,6 @@ export interface StartSettings {
   readonly start?: readonly [string, ...string[]];
   /** The variables of the Compose files. No `.env` file and no variable of this process is read. */
   readonly variables?: Readonly<Record<string, string>>;
-  readonly services?: Readonly<Record<string, ComposeService>>;
   /** The name in the stack → the id of a container outside it. */
   readonly containers?: Readonly<Record<string, string>>;
 }
@@ -183,7 +185,7 @@ export class ComposeCommandError extends Error {
 }
 ```
 
-A name that is used twice rejects the start with a `TypeError`: a key of `services` or `containers` that the files have, a key that both have, and `ingress`, which is the stack's own. `stop()` of a name that is not a started service of the stack rejects with a `TypeError` too, and that includes a joined container.
+A name that is used twice rejects the start with a `TypeError`: a key of `containers` that is a service of the files, and a service named `ingress`, which is the stack's own. `stop()` of a name that is not a started service of the stack rejects with a `TypeError` too, and that includes a joined container.
 
 ## What happens underneath
 
@@ -202,8 +204,8 @@ The machine needs the Docker CLI with the Compose v2 plugin ([ADR 0004](./docs/a
 | Now                                        | Later                                                                                  | Never                                                                   |
 | ------------------------------------------ | -------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
 | `start`, `fetch`, `proxy`, `stop`          | An allow-list for calls to the internet. Until then a service reaches no internet host | A container handle, `exec`, files, log lines or the name of the project |
-| `variables`, `services`, `containers`      | An engine over SSH (#9670). Until then the engine runs on the machine of the process   | A database, a login or a seed                                           |
-| Build once in each process, `logDirectory` | A one-off command of a service, when a consumer needs it                               | A default for the environment, the clock or the randomness              |
+| `variables`, `containers`                  | An engine over SSH (#9670). Until then the engine runs on the machine of the process   | A database, a login, a seed, or a service that is not in the files      |
+| Build once in each process, `logDirectory` | A one-off command of a service, when a consumer needs it                               | A default for the environment or the clock                              |
 
 ## The same concepts in other systems
 

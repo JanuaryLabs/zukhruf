@@ -21,7 +21,7 @@ A client outside the stack must use the names that the services use for each oth
 
 ## Consequences
 
-- A service that tests reach needs `ports` in a Compose file, or in its entry of `services`.
+- A service that tests reach needs `ports` in a Compose file.
 - A stack whose files publish nothing starts, and `fetch` reaches nothing.
 - The ingress answers on `127.0.0.1` of the engine's host. So the engine must run on the machine of the process, until #9670.
 
