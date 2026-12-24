@@ -14,6 +14,20 @@ import {
 import { jsonLine } from './json-line.ts';
 import { leaveErrorsToClose } from './leave-errors-to-close.ts';
 
+/** The codes of a write that fails because the connection closed. */
+const closedCodes = [
+  // The write that meets the closed peer.
+  'EPIPE',
+  // A write after the peer ended its side: Node then ends this side too.
+  'ERR_STREAM_WRITE_AFTER_END',
+  // A write after the socket was destroyed.
+  'ERR_STREAM_DESTROYED',
+  // A write that waits when the peer closes with unread bytes.
+  'ECONNRESET',
+  // The write in progress when the socket is destroyed.
+  'ECANCELED',
+];
+
 /**
  * Newline-delimited JSON over a stream socket. A stream has no message
  * boundaries (writes arrive merged and split), so each message is one line
@@ -75,8 +89,7 @@ export class SocketConnection<Outgoing>
     try {
       await this.#write(line);
     } catch (error) {
-      // The write that meets the closed peer fails with EPIPE, and each write after it with ERR_STREAM_DESTROYED.
-      if (isErrno(error, 'EPIPE') || isErrno(error, 'ERR_STREAM_DESTROYED')) {
+      if (closedCodes.some((code) => isErrno(error, code))) {
         throw new ConnectionClosedError({ cause: error });
       }
       throw error;

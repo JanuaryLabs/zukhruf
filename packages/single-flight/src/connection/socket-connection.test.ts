@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { describe, test } from 'node:test';
 
 import { Latch, untilAborted } from '@zukhruf/async';
-import { TemporaryFiles } from '@zukhruf/fs';
+import { TemporaryFiles, isErrno } from '@zukhruf/fs';
 import { ConnectionClosedError } from '@zukhruf/rpc';
 
 import { SocketConnection } from './socket-connection.ts';
@@ -81,6 +81,83 @@ describe('Socket connection', () => {
 
       // Assert
       await assert.rejects(connection.send({ n: 1 }), ConnectionClosedError);
+    } finally {
+      peer.destroy();
+      socket.destroy();
+      server.close();
+    }
+  });
+
+  test('a send after the peer ended its side fails with ConnectionClosedError', async (t) => {
+    // Arrange: a connection whose peer the test ends.
+    await using directory = await new TemporaryFiles().directory('flights-');
+    const socketPath =
+      process.platform === 'win32'
+        ? `\\\\.\\pipe\\single-flight-test-${randomUUID()}`
+        : join(directory.path, 'peer.sock');
+    const accepted = Promise.withResolvers<Socket>();
+    const server = createServer((peer) => accepted.resolve(peer));
+    server.listen(socketPath);
+    await once(server, 'listening');
+    const socket = connect(socketPath);
+    await once(socket, 'connect');
+    const connection = new SocketConnection<{ n: number }>(socket);
+    const ended = once(socket, 'end');
+    const peer = await untilAborted(accepted.promise, t.signal);
+
+    try {
+      // Act
+      peer.end();
+      await untilAborted(ended, t.signal);
+      const sending = connection.send({ n: 1 });
+
+      // Assert
+      await assert.rejects(sending, (error) => {
+        assert.ok(error instanceof ConnectionClosedError);
+        assert.ok(isErrno(error.cause, 'ERR_STREAM_WRITE_AFTER_END'));
+        return true;
+      });
+    } finally {
+      peer.destroy();
+      socket.destroy();
+      server.close();
+    }
+  });
+
+  test('the sends that wait when the peer closes with unread bytes fail with ConnectionClosedError', async (t) => {
+    // Arrange: a peer that reads nothing, and messages larger than the buffer of the socket.
+    await using directory = await new TemporaryFiles().directory('flights-');
+    const socketPath =
+      process.platform === 'win32'
+        ? `\\\\.\\pipe\\single-flight-test-${randomUUID()}`
+        : join(directory.path, 'peer.sock');
+    const accepted = Promise.withResolvers<Socket>();
+    const server = createServer({ pauseOnConnect: true }, (peer) =>
+      accepted.resolve(peer),
+    );
+    server.listen(socketPath);
+    await once(server, 'listening');
+    const socket = connect(socketPath);
+    await once(socket, 'connect');
+    const connection = new SocketConnection<string>(socket);
+    const peer = await untilAborted(accepted.promise, t.signal);
+    const message = 'x'.repeat(8_000_000);
+
+    try {
+      const sending = Promise.allSettled([
+        connection.send(message),
+        connection.send(message),
+      ]);
+
+      // Act
+      peer.destroy();
+      const outcomes = await untilAborted(sending, t.signal);
+
+      // Assert
+      for (const outcome of outcomes) {
+        assert.ok(outcome.status === 'rejected');
+        assert.ok(outcome.reason instanceof ConnectionClosedError);
+      }
     } finally {
       peer.destroy();
       socket.destroy();
