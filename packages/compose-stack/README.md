@@ -1,0 +1,237 @@
+# @zukhruf/compose-stack
+
+> **Design for review (2026-12-24, backlog #6585). No code exists yet.** The first version of this knowledge runs in semantic-layer. This paper is a new design and not a copy of it.
+
+Run an app's own Docker Compose files as a throwaway stack, and reach only what the app publishes.
+
+Each start is a Compose project of its own: its own network, its own volumes and a random name, so many stacks run at the same time on one engine. The stack goes with its disposal, and also when the process is killed. What you get back has no way into a service: no shell, no files, no log lines and no port that the Compose files do not publish. So a test that holds a stack can only test the app as a black box.
+
+The package is a primitive beside [`@zukhruf/docker`](../docker/README.md). It does not depend on `@zukhruf/testing` and knows no database, no test runner and no app.
+
+The words in these documents have one meaning each. See the glossary in [CONTEXT.md](./CONTEXT.md).
+
+## Use it
+
+```ts
+import { ComposeStack } from '@zukhruf/compose-stack';
+import { Docker } from '@zukhruf/docker';
+import { DockerOwner } from '@zukhruf/docker-reaper';
+
+const docker = await Docker.connect({
+  environment: process.env,
+  clock: globalThis,
+});
+const owner = new DockerOwner({
+  docker,
+  images: { lease: 'busybox:1.37.0', reaper: 'docker:28.5.2-cli' },
+  clock: globalThis,
+});
+const stacks = new ComposeStack({
+  docker,
+  owner,
+  images: { lease: 'busybox:1.37.0' },
+  environment: process.env,
+  clock: globalThis,
+  random,
+  name: 'shop',
+  files: ['/repo/infra/compose.yml', '/repo/infra/compose.test.yml'],
+  logDirectory: '/repo/test-output/stacks',
+});
+
+await using stack = await stacks.start({ start: ['api'] });
+const response = await stack.fetch('http://api:3000/health');
+```
+
+`random` is a `Generator` of [`@zukhruf/random`](../random/README.md). Build one `ComposeStack` for each app, and call `start()` for each test or run.
+
+## Reach what the app publishes
+
+The Compose files already say what is public: the `ports` of each service.
+
+```yaml
+services:
+  api:
+    build: .
+    ports: ['3000'] # reachable, as http://api:3000
+  search: # no ports: not reachable
+    image: search:1
+```
+
+`stack.fetch` and `stack.proxy` reach the container port of each published port, under the name of its service. The app sees the same `Host` that its other services use. Every other name and port is refused. No port of a service is opened on the engine's host, so stacks never collide on one ([ADR 0002](./docs/adr/0002-a-started-stack-gives-no-way-into-a-service.md), [ADR 0005](./docs/adr/0005-one-ingress-proxy-passes-only-the-ports-that-the-compose-files-publish.md)).
+
+## Join a container that runs outside the stack
+
+A stack can use a server that many stacks share, such as one database server for a whole test run. Name the container, and the services reach it under that name:
+
+```ts
+await using orders = await postgres.database(); // of @zukhruf/testing/postgres
+
+await using stack = await stacks.start({
+  containers: { postgres: orders.containerId },
+  variables: {
+    ORDERS_HOST: 'postgres',
+    ORDERS_DATABASE: orders.database,
+    ORDERS_USER: orders.user,
+    ORDERS_PASSWORD: orders.password,
+  },
+});
+```
+
+The caller makes the database and drops it. `await using` disposes in reverse order, so the stack is down before the database goes. The package reads no meaning in the container ([ADR 0001](./docs/adr/0001-the-stack-is-a-docker-primitive-that-joins-containers-and-knows-no-database.md)).
+
+## Add a service that is not in the files
+
+`services` adds services of the [Compose Specification](https://github.com/compose-spec/compose-spec) to the model, such as an emulator that another package gives. They follow the same rules: without `ports`, they are not reachable.
+
+## Stop a service and read its exit code
+
+```ts
+const code = await stack.stop('api');
+```
+
+It sends the stop signal of the service, waits for the end and gives the exit code. A service that does not end in its `stop_grace_period` is killed, which gives 137.
+
+## Find out why it failed
+
+- A start that fails rejects with `ComposeStackStartError`. Its message has the last lines of each failed service, for a person to read.
+- The disposal writes the full output of each service to `<logDirectory>/<project>/<service>.log`. A running test has no log to assert on ([ADR 0008](./docs/adr/0008-the-output-of-the-services-goes-to-a-directory-at-the-disposal.md)).
+
+## API
+
+```ts
+import type { Compose } from '@json-types/compose';
+
+import type { Clock } from '@zukhruf/async';
+import type {
+  CancelOptions,
+  Docker,
+  EngineApi,
+  Environment,
+} from '@zukhruf/docker';
+import type { DockerOwner } from '@zukhruf/docker-reaper';
+import type { Generator } from '@zukhruf/random';
+
+export type ComposeService = NonNullable<Compose['services']>[string];
+
+export interface ComposeStackOptions {
+  /** The caller owns it, and it must live longer than each stack. */
+  readonly docker: Docker;
+  /** Each service, network, volume and built image of a stack belongs to it. */
+  readonly owner: DockerOwner;
+  readonly images: {
+    /** `sh`, `cat`, `head` and `timeout`, for the build lease. */
+    readonly lease: string;
+  };
+  /** Only `PATH` is read, to find the Docker CLI. */
+  readonly environment: Environment;
+  readonly clock: Clock;
+  /** Draws the suffix of each project and its subnet. */
+  readonly random: Generator;
+  /** The start of each project's name, and the name in the tags of its built images. */
+  readonly name: string;
+  /** Absolute paths. */
+  readonly files: readonly [string, ...string[]];
+  readonly logDirectory: string;
+}
+
+export interface StartSettings {
+  /** What to start, with what it depends on. Default: each service. */
+  readonly start?: readonly [string, ...string[]];
+  /** The variables of the Compose files. No `.env` file and no variable of this process is read. */
+  readonly variables?: Readonly<Record<string, string>>;
+  readonly services?: Readonly<Record<string, ComposeService>>;
+  /** The name in the stack → the id of a container outside it. */
+  readonly containers?: Readonly<Record<string, string>>;
+}
+
+export class ComposeStack {
+  constructor(options: ComposeStackOptions);
+  start(
+    settings?: StartSettings,
+    cancel?: CancelOptions,
+  ): Promise<StartedComposeStack>;
+}
+
+export interface StartedComposeStack extends AsyncDisposable {
+  readonly fetch: typeof globalThis.fetch;
+  /** For a client that takes an HTTP proxy, such as a browser. */
+  readonly proxy: URL;
+  stop(service: string, cancel?: CancelOptions): Promise<number>;
+}
+
+/** What the engine said about a service when the start failed. */
+export type ServiceState = {
+  readonly name: string;
+  readonly health?: string;
+} & (
+  | { readonly state: 'exited'; readonly exitCode: number }
+  | {
+      readonly state:
+        | Exclude<NonNullable<EngineApi.ContainerState['Status']>, 'exited'>
+        | 'unknown';
+    }
+);
+
+export class ComposeStackStartError extends Error {
+  readonly services: readonly ServiceState[];
+}
+
+export class ComposeCommandError extends Error {
+  readonly args: readonly string[];
+  readonly exitCode: number;
+  readonly stderr: string;
+}
+```
+
+A name that is used twice rejects the start with a `TypeError`: a key of `services` or `containers` that the files have, a key that both have, and `ingress`, which is the stack's own. `stop()` of a name that is not a started service of the stack rejects with a `TypeError` too, and that includes a joined container.
+
+## What happens underneath
+
+| Call         | Underneath                                                                                                                                                                                                                                                            |
+| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `start()`    | `docker compose config` resolves the files. The model is changed as data. `docker compose build` runs once in each process, under a lease. `docker compose create`, then each container of `containers` joins the network, then `docker compose up --wait --no-build` |
+| `fetch()`    | A `CONNECT` tunnel through the ingress, the one published port of the stack                                                                                                                                                                                           |
+| `stop()`     | Stop and wait, through the Engine API                                                                                                                                                                                                                                 |
+| the disposal | The output goes to `logDirectory`, each joined container leaves the network, then `docker compose down --volumes`                                                                                                                                                     |
+| a `SIGKILL`  | The reaper of the owner removes the containers, the volumes, the network and the built images ([ADR 0006](./docs/adr/0006-the-owners-labels-remove-the-stack-of-a-killed-process.md) names what it needs first)                                                       |
+
+The machine needs the Docker CLI with the Compose v2 plugin ([ADR 0004](./docs/adr/0004-the-package-runs-the-compose-cli-through-command-of-zukhruf-process.md)).
+
+## Now, later, never
+
+| Now                                        | Later                                                                                  | Never                                                                   |
+| ------------------------------------------ | -------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `start`, `fetch`, `proxy`, `stop`          | An allow-list for calls to the internet. Until then a service reaches no internet host | A container handle, `exec`, files, log lines or the name of the project |
+| `variables`, `services`, `containers`      | An engine over SSH (#9670). Until then the engine runs on the machine of the process   | A database, a login or a seed                                           |
+| Build once in each process, `logDirectory` | A one-off command of a service, when a consumer needs it                               | A default for the environment, the clock or the randomness              |
+
+## The same concepts in other systems
+
+| Concept                               | Other systems                                                                                                                                                                                                                                              |
+| ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ComposeStack`                        | `ComposeStack` of Testcontainers for Go, `DockerComposeEnvironment` of Testcontainers for Node, `ComposeContainer` of Testcontainers for Java and .NET                                                                                                     |
+| No way into a service                 | [.NET Aspire](https://aspire.dev/testing/overview/) calls it closed-box testing: a test has no "direct access to internal services or components". [Testcontainers for Node](https://node.testcontainers.org/features/compose/) gives the container itself |
+| Settings through `variables`          | .NET Aspire: a test influences the app "through environment variables or configuration settings"                                                                                                                                                           |
+| `ports` as the list of what is public | `ports` of the [Compose Specification](https://github.com/compose-spec/compose-spec/blob/main/05-services.md#ports)                                                                                                                                        |
+
+## Why no npm package does this
+
+No maintained JavaScript implementation of Compose exists, so each candidate runs the CLI (read on 2026-12-22).
+
+| Package                            | Why it does not fit                                                                                                                          |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `docker-compose` 1.5.0             | Takes no `AbortSignal` and starts no process group, so a killed process leaves `compose up` running. It waits 500 ms after each exit         |
+| `@terascope/docker-compose-js` 2.4 | Takes no signal, and gives the environment of the process to the stack                                                                       |
+| `dockerode-compose` 1.4.0          | Implements Compose again; last changed on 2023-10-11                                                                                         |
+| Testcontainers                     | Its handle gives the container, so a test can reach inside. Ezz also ruled it out on 2026-12-22, because `@zukhruf/testing` competes with it |
+
+## Decisions
+
+1. [The stack is a Docker primitive that joins containers and knows no database](./docs/adr/0001-the-stack-is-a-docker-primitive-that-joins-containers-and-knows-no-database.md)
+2. [A started stack gives no way into a service](./docs/adr/0002-a-started-stack-gives-no-way-into-a-service.md)
+3. [A stack runs the app's own Compose files, changed as data](./docs/adr/0003-a-stack-runs-the-apps-own-compose-files-changed-as-data.md)
+4. [The package runs the Compose CLI through Command of @zukhruf/process](./docs/adr/0004-the-package-runs-the-compose-cli-through-command-of-zukhruf-process.md)
+5. [One ingress proxy passes only the ports that the Compose files publish](./docs/adr/0005-one-ingress-proxy-passes-only-the-ports-that-the-compose-files-publish.md)
+6. [The owner's labels remove the stack of a killed process](./docs/adr/0006-the-owners-labels-remove-the-stack-of-a-killed-process.md)
+7. [The images of a stack are built once in each process, under a lease](./docs/adr/0007-the-images-of-a-stack-are-built-once-in-each-process-under-a-lease.md)
+8. [The output of the services goes to a directory at the disposal](./docs/adr/0008-the-output-of-the-services-goes-to-a-directory-at-the-disposal.md)

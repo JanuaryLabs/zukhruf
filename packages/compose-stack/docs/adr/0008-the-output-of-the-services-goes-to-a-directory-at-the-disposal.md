@@ -1,0 +1,28 @@
+# The output of the services goes to a directory at the disposal
+
+Status: Proposed 2026-12-24 (backlog #6585).
+
+Decision-makers: open. Ezz ruled on 2026-12-24 that the stack has no `logs()`. This record is about the person who looks for the cause of a failed test.
+
+A test fails with "expected 200, got 500". The cause is in the log of the app. The disposal removes the container, and its log goes with it. Without `logs()` nobody can read it any more.
+
+## Decision
+
+1. `logDirectory` is a required option. The disposal writes the output of each service to `<logDirectory>/<project>/<service>.log`, before `docker compose down`.
+2. The stack gives neither the path nor the text to the caller.
+3. A log that cannot be written does not stop the `down`. The disposal then rejects with the error.
+
+## Considered Options
+
+- **No output at all.** Each failure must be made again by hand with the stack left running.
+- **An optional directory.** The first failure on CI then has no log.
+- **A callback for each line.** That is `logs()` with another name.
+
+## Consequences
+
+- A test that disposes its stack early and then reads the directory can still assert on a log. That takes an effort that a review sees.
+- The caller clears the directory. A killed process writes no log.
+
+## Confirmation
+
+meddit's own stack has the same need: `saveLog(service, path)` of its `tools/test-stack/stack.ts`. Nothing is built or probed yet.

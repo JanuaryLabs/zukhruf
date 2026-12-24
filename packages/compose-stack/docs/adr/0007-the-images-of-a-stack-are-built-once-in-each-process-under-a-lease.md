@@ -1,0 +1,29 @@
+# The images of a stack are built once in each process, under a lease
+
+Status: Proposed 2026-12-24 (backlog #6585, #9672).
+
+Decision-makers: the semantic-layer session of 2026-12-22 for the build, and the zukhruf session of 2026-12-24 for the tag.
+
+A test proves the working tree only when the stack runs an image of that tree. Many processes start stacks at the same time, and a build in each start is slow.
+
+## Decision
+
+1. The first `start()` of a `ComposeStack` runs `docker compose build`. The other starts of the process wait for it.
+2. The build runs under a lease of `@zukhruf/docker-lease` named by `name`, so one process at a time builds.
+3. Each process builds under a tag of its own, and its stacks run that tag. The build has the labels of the owner, so the image goes when the process ends ([ADR 0006](./0006-the-owners-labels-remove-the-stack-of-a-killed-process.md)).
+4. The build is the stack's own job. `DockerTestbed.image()` of `@zukhruf/testing` skips a build when the tag exists, so it fits a tag that holds the hash of its inputs and not a working tree (#9672).
+
+## Considered Options
+
+- **One tag for all processes, as in the first version.** Another process that builds a changed tree moves the tag, and the next stack of the first process runs the wrong image.
+- **One tag, and the stacks run the id of the image.** An engine with the containerd image store deletes an image when its last tag moves, so the start fails with "pull access denied for sha256".
+- **`docker compose up --build` in each start.** Each test pays for a build, and concurrent builds each pull the base image.
+
+## Consequences
+
+- A build argument that reads a variable takes the value of the first start.
+- No image stays on the engine. The next process builds from the cache of BuildKit, which stays.
+
+## Confirmation
+
+Probed on 2026-12-24 with Compose 5.6.1 and Engine 29.9.3 (overlayfs of containerd). One tag was built twice with other content: after the second build, `docker image inspect` of the first id gave "No such image", and a stack with that id did not start. Two tags were then built from two contents, with a label on each build: `up --wait --no-build` ran each with its own content. That the reaper of an owner removes such an image is documented by `@zukhruf/docker-reaper` and was not probed here.
