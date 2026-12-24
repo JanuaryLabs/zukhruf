@@ -54,6 +54,13 @@ export class Key<O extends Outcome> {
 }
 
 // @public
+export class KeyAttempt {
+    giveUp(): Promise<void>;
+    take(key: Key<Outcome>, mode: AcquireMode, signal: AbortSignal | undefined): Promise<FencedLease | undefined>;
+    watch(lose: (reason: Error) => void): Disposable;
+}
+
+// @public
 export function leaseFor(key: string, held: AsyncDisposable, tokens: TokenSource): Promise<LockHandle>;
 
 export { LeaseLostError }
@@ -97,8 +104,6 @@ export class Mutex<out S extends LockStore = LockStore> {
     waiting(this: Mutex<FifoLockStore>, key: string): Promise<number>;
 }
 
-// Warning: (ae-forgotten-export) The symbol "KeyAttempt" needs to be exported by the entry point index.d.ts
-//
 // @public
 export class MutexElection extends LeaderElection<KeyAttempt> {
     constructor(input: MutexElectionOptions);

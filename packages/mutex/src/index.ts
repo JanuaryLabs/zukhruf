@@ -1,5 +1,6 @@
 export { Mutex } from './mutex/mutex.ts';
 export { Key } from './mutex/key.ts';
+export type { KeyAttempt } from './mutex-election/key-attempt.ts';
 export {
   MutexElection,
   type MutexElectionOptions,

@@ -376,6 +376,7 @@ interface MutexElectionOptions {
   key: Key<Outcome>; // its holder leads; the election picks the acquire mode of each step
   clock: Clock; // times the deadline of a campaign
 }
+// KeyAttempt: one attempt of a candidate over the key; exported as a type only
 class MutexElection extends LeaderElection<KeyAttempt> {
   constructor(options: MutexElectionOptions); // name: key.name; epoch: the fencing token of the grant
 }
@@ -429,6 +430,18 @@ class MutexWarning extends Error {
   readonly detail: string; // key: <key>
   constructor(failure: unknown, subject: { key: string });
 }
+
+// Each lock store entry also exports, as types only, every type of
+// @zukhruf/mutex that its own declarations use, so a host that imports one
+// entry can name each type it gets: AcquireOptions, LockHandle and LockStore
+// from every entry, and FifoLockStore from the entries of the first-come
+// stores (/memory, /thread, /ipc, /file-system and /socket). These entries
+// also export the base class of their store and its types:
+//   /thread, /ipc      DelegatingLockStore, FifoOperations
+//   /sqlite            FileLockStore; import the class from /file-system
+//   /mysql, /mariadb   SessionLockStore, SessionLockStoreOptions,
+//                      SessionLockStoreDialect, SessionLockDialect,
+//                      SessionLock, GetLockSession
 
 // @zukhruf/mutex/docker
 class DockerEngineStoreWarning extends Error {

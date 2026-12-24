@@ -1,7 +1,7 @@
 import { untilAborted } from '@zukhruf/async';
 
 import { keyDigest } from '../../shared/key-digest.ts';
-import type { HeldOnASessionDialect } from '../session/session-lock-store.ts';
+import type { SessionLockStoreDialect } from '../session/session-lock-store.ts';
 
 /** The events and the close of one connection to a server of the MySQL family: the parts that both drivers share. */
 export interface GetLockSession {
@@ -72,7 +72,7 @@ function isRow(value: unknown): value is Row {
  */
 export function getLockDialect<Session extends GetLockSession>(
   server: GetLockServer<Session>,
-): HeldOnASessionDialect<Session> {
+): SessionLockStoreDialect<Session> {
   const runOn =
     (session: Session): RunStatement =>
     async (sql, values) => {

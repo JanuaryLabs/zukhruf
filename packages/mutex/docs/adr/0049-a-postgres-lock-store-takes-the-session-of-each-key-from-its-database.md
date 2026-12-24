@@ -1,5 +1,7 @@
 # A Postgres lock store takes the session of each key from its database
 
+Amended on 2026-12-25 (#10138): `@zukhruf/mutex/mysql` and `@zukhruf/mutex/mariadb` export `SessionLockStore`, its options and its dialect as types only, because the public types of `MysqlStore` and `MariadbStore` use them and a consumer must be able to name them; the class itself stays inside the package, so no consumer can construct or extend it, and `PostgresStore` still does not show it.
+
 Amended on 2026-12-18 (#9184, as built): `isHeld` and the provision borrow a client of the same pool for one statement, so a pool of `max: N` holds at most N - 1 keys while a holder check or a provision runs; the Confirmation's "answers isHeld with no free slot" does not hold. Size the pool for one statement beside the held keys.
 
 Status: Accepted 2026-12-18 (backlog #9184).

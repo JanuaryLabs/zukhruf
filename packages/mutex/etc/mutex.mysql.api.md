@@ -7,8 +7,33 @@
 import { Clock } from '@zukhruf/async';
 import type { FencedLease } from '@zukhruf/fencing';
 
-// Warning: (ae-forgotten-export) The symbol "GetLockSession" needs to be exported by the entry point index.d.ts
-//
+// @public (undocumented)
+export interface AcquireOptions {
+    signal?: AbortSignal | undefined;
+}
+
+// @public
+export interface GetLockSession {
+    destroy(): void;
+    // (undocumented)
+    off(event: 'error' | 'end', listener: (error: Error) => void): unknown;
+    // (undocumented)
+    on(event: 'error', listener: (error: Error) => void): unknown;
+    // (undocumented)
+    on(event: 'end', listener: () => void): unknown;
+}
+
+// @public
+export interface LockHandle extends FencedLease, AsyncDisposable {
+}
+
+// @public
+export interface LockStore {
+    acquire(key: string, options?: AcquireOptions): Promise<LockHandle>;
+    isHeld(key: string): Promise<boolean>;
+    tryAcquire(key: string): Promise<LockHandle | undefined>;
+}
+
 // @public
 export interface MysqlSession extends GetLockSession {
     // (undocumented)
@@ -16,8 +41,6 @@ export interface MysqlSession extends GetLockSession {
     release(): void;
 }
 
-// Warning: (ae-forgotten-export) The symbol "SessionLockStore" needs to be exported by the entry point index.d.ts
-//
 // @public
 export class MysqlStore extends SessionLockStore<MysqlSession> {
     constructor(input: MysqlStoreOptions);
@@ -29,6 +52,48 @@ export interface MysqlStoreOptions {
     connect(): Promise<MysqlSession>;
     heartbeatInterval: number;
     table: string;
+}
+
+// @public
+export interface SessionLock {
+    // (undocumented)
+    key: string;
+    name: string;
+}
+
+// @public
+export interface SessionLockDialect<Session> {
+    destroy(session: Session): void;
+    giveBack(session: Session): void;
+    holds(session: Session, lock: SessionLock): Promise<boolean>;
+    lockName(key: string): string;
+    mint(session: Session): Promise<bigint>;
+    release(session: Session, lock: SessionLock): Promise<boolean>;
+    try(session: Session, lock: SessionLock): Promise<boolean>;
+    wait(session: Session, lock: SessionLock, signal: AbortSignal | undefined): Promise<void>;
+    watch(session: Session, ended: (reason: unknown) => void): Disposable;
+}
+
+// @public
+export class SessionLockStore<Session> implements LockStore {
+    constructor(options: SessionLockStoreOptions<Session>, dialect: SessionLockStoreDialect<Session>);
+    // (undocumented)
+    acquire(key: string, options?: AcquireOptions): Promise<LockHandle>;
+    isHeld(key: string): Promise<boolean>;
+    // (undocumented)
+    tryAcquire(key: string): Promise<LockHandle | undefined>;
+}
+
+// @public
+export interface SessionLockStoreDialect<Session> extends SessionLockDialect<Session> {
+    isHeld(session: Session, lock: SessionLock): Promise<boolean>;
+}
+
+// @public (undocumented)
+export interface SessionLockStoreOptions<Session> {
+    clock: Clock;
+    connect(signal: AbortSignal | undefined): Promise<Session>;
+    heartbeatInterval: number;
 }
 
 // (No @packageDocumentation comment for this package)
