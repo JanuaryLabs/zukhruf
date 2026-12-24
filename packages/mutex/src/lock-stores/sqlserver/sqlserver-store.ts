@@ -272,7 +272,9 @@ class KeyLease {
     const [row] = await this.#run(
       this.#statements.grant,
       { ...this.#row, duration: String(this.#leaseDuration) },
-      () => (this.#granted = this.#clock.performance.now()),
+      () => {
+        this.#granted = this.#clock.performance.now();
+      },
     );
     if (row === undefined) return undefined;
     if (typeof row.token !== 'string') {

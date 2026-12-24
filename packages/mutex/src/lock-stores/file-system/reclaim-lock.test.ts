@@ -103,7 +103,9 @@ describe('A waiter that dies while it evicts a dead holder', () => {
       const [lockFile] = (await readdir(directory.path)).filter((file) =>
         file.endsWith('.lock'),
       );
-      assert.ok(lockFile, 'The holder must have left its lock file');
+      if (lockFile === undefined) {
+        throw new Error('The holder must have left its lock file');
+      }
       const lockPath = join(directory.path, lockFile);
       // An eviction deletes the lock file or rewrites it without the dead holder.
       const lockContent = () =>
@@ -145,10 +147,9 @@ describe('A waiter that dies while it evicts a dead holder', () => {
           ? [firstLease, secondLease, secondAcquire]
           : [secondLease, firstLease, firstAcquire];
       const won = settlementOf(winner);
-      assert.ok(
-        won.status === 'fulfilled',
-        `The first waiter ended ${won.status}`,
-      );
+      if (won.status !== 'fulfilled') {
+        throw new Error(`The first waiter ended ${won.status}`);
+      }
       assert.equal(
         loser.now.status,
         'pending',
@@ -161,10 +162,9 @@ describe('A waiter that dies while it evicts a dead holder', () => {
         t.signal,
       );
       const lost = settlementOf(loser);
-      assert.ok(
-        lost.status === 'fulfilled',
-        `The second waiter ended ${lost.status}`,
-      );
+      if (lost.status !== 'fulfilled') {
+        throw new Error(`The second waiter ended ${lost.status}`);
+      }
       await lost.value[Symbol.asyncDispose]();
     }),
   );
@@ -184,7 +184,9 @@ describe('A waiter that dies while it evicts a dead holder', () => {
       const [lockFile] = (await readdir(directory.path)).filter((file) =>
         file.endsWith('.lock'),
       );
-      assert.ok(lockFile, 'The holder must have left its lock file');
+      if (lockFile === undefined) {
+        throw new Error('The holder must have left its lock file');
+      }
       // An older version wrote the reclaim file as JSON, not as a database: platform setup that no operation here exposes.
       const reclaim = join(directory.path, `${lockFile}.reclaim`);
       await writeFile(

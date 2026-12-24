@@ -11,10 +11,12 @@ import { waitFor } from '@zukhruf/testing/async';
 
 import { Modes } from '../mutex/acquire-modes/modes.ts';
 import { Mutex } from '../mutex/mutex.ts';
+import { isRecord } from '../shared/is-record.ts';
 import { label, longKey } from '../testing/contract/keys.ts';
 import { storeIn } from '../testing/contract/peers.ts';
 import type { Host, Subject } from '../testing/contract/subject.ts';
 import { mutexUrl } from '../testing/module-urls.ts';
+import { strictlyIncreases } from '../testing/strictly-increases.ts';
 import * as dockerEngine from '../testing/subjects/docker-engine.ts';
 import * as ipc from '../testing/subjects/ipc.ts';
 import * as lockFile from '../testing/subjects/lock-file.ts';
@@ -51,7 +53,7 @@ function singleProcess<H extends Host>(store: Subject<H>): void {
         await using host = await store.open(fixture.location);
         const mutex = new Mutex(host.store);
         const failure = new Error('Storage unavailable');
-        const failFirst = Promise.withResolvers<void>();
+        const failFirst = new Latch();
         const firstStarted = new Latch();
         const events: string[] = [];
         const operations: Array<Promise<boolean>> = [];
@@ -61,7 +63,7 @@ function singleProcess<H extends Host>(store: Subject<H>): void {
           const first = mutex.acquire('product:42', async () => {
             events.push('first started');
             firstStarted.open();
-            await failFirst.promise;
+            await failFirst.wait();
             await nextTurn();
             events.push('first failed');
             throw failure;
@@ -86,7 +88,7 @@ function singleProcess<H extends Host>(store: Subject<H>): void {
             }),
           );
           await twoTurnsOfAnotherKey(mutex, t.signal);
-          failFirst.resolve();
+          failFirst.open();
 
           // Assert: the error reaches its caller, and the waiter runs after failure.
           assert.deepEqual(
@@ -103,7 +105,7 @@ function singleProcess<H extends Host>(store: Subject<H>): void {
             'The waiting operation must start only after the first operation fails',
           );
         } finally {
-          failFirst.resolve();
+          failFirst.open();
           await Promise.allSettled(operations);
         }
       });
@@ -167,7 +169,7 @@ function singleProcess<H extends Host>(store: Subject<H>): void {
         await using fixture = await store.fixture(process.env);
         await using host = await store.open(fixture.location);
         const mutex = new Mutex(host.store);
-        const finishFirst = Promise.withResolvers<void>();
+        const finishFirst = new Latch();
         const firstStarted = new Latch();
         let secondStarted = false;
         const operations: Array<Promise<boolean>> = [];
@@ -177,7 +179,7 @@ function singleProcess<H extends Host>(store: Subject<H>): void {
           operations.push(
             mutex.acquire('product:42', async () => {
               firstStarted.open();
-              await finishFirst.promise;
+              await finishFirst.wait();
               return true;
             }),
           );
@@ -198,7 +200,7 @@ function singleProcess<H extends Host>(store: Subject<H>): void {
             'The second operation entered before the first finished',
           );
 
-          finishFirst.resolve();
+          finishFirst.open();
           assert.deepEqual(
             await Promise.allSettled(operations),
             [
@@ -213,7 +215,7 @@ function singleProcess<H extends Host>(store: Subject<H>): void {
             'The waiting operation must run after the first operation finishes',
           );
         } finally {
-          finishFirst.resolve();
+          finishFirst.open();
           await Promise.allSettled(operations);
         }
       });
@@ -223,7 +225,7 @@ function singleProcess<H extends Host>(store: Subject<H>): void {
         await using fixture = await store.fixture(process.env);
         await using host = await store.open(fixture.location);
         const mutex = new Mutex(host.store);
-        const finishFirst = Promise.withResolvers<void>();
+        const finishFirst = new Latch();
         let entered = 0;
         let active = 0;
         let peakActive = 0;
@@ -237,7 +239,7 @@ function singleProcess<H extends Host>(store: Subject<H>): void {
               active++;
               peakActive = Math.max(peakActive, active);
               try {
-                if (isFirstToEnter) await finishFirst.promise;
+                if (isFirstToEnter) await finishFirst.wait();
                 await nextTurn();
                 completed.push(index);
                 return result;
@@ -258,7 +260,7 @@ function singleProcess<H extends Host>(store: Subject<H>): void {
             { signal: t.signal },
           );
           await twoTurnsOfAnotherKey(mutex, t.signal);
-          finishFirst.resolve();
+          finishFirst.open();
           // A request that is never granted keeps this await open until the test times out.
           const results = await outcomes;
 
@@ -283,7 +285,7 @@ function singleProcess<H extends Host>(store: Subject<H>): void {
             'Every submitted operation must perform its work exactly once',
           );
         } finally {
-          finishFirst.resolve();
+          finishFirst.open();
           // Do not await outcomes: a deadlocked mutex would hang here instead of failing.
         }
       });
@@ -293,7 +295,7 @@ function singleProcess<H extends Host>(store: Subject<H>): void {
         await using fixture = await store.fixture(process.env);
         await using host = await store.open(fixture.location);
         const mutex = new Mutex(host.store);
-        const finishFirst = Promise.withResolvers<void>();
+        const finishFirst = new Latch();
         const firstStarted = new Latch();
         const secondFinished = new Latch();
         const operations: Array<Promise<boolean>> = [];
@@ -302,7 +304,7 @@ function singleProcess<H extends Host>(store: Subject<H>): void {
           operations.push(
             mutex.acquire('product:42', async () => {
               firstStarted.open();
-              await finishFirst.promise;
+              await finishFirst.wait();
               return true;
             }),
           );
@@ -320,7 +322,7 @@ function singleProcess<H extends Host>(store: Subject<H>): void {
           // Assert: product 99 progressed before product 42 was released.
           // An unrelated product must not be blocked.
           await untilAborted(secondFinished.wait(), t.signal);
-          finishFirst.resolve();
+          finishFirst.open();
           assert.deepEqual(
             await Promise.allSettled(operations),
             [
@@ -330,7 +332,7 @@ function singleProcess<H extends Host>(store: Subject<H>): void {
             'Operations for both independent products must finish successfully once the held operation is released',
           );
         } finally {
-          finishFirst.resolve();
+          finishFirst.open();
           await Promise.allSettled(operations);
         }
       });
@@ -391,7 +393,7 @@ function singleProcess<H extends Host>(store: Subject<H>): void {
             await using fixture = await store.fixture(process.env);
             await using host = await store.open(fixture.location);
             const mutex = new Mutex(host.store);
-            const finishFirst = Promise.withResolvers<void>();
+            const finishFirst = new Latch();
             const firstStarted = new Latch();
             let secondStarted = false;
             const operations: Array<Promise<boolean>> = [];
@@ -401,7 +403,7 @@ function singleProcess<H extends Host>(store: Subject<H>): void {
               operations.push(
                 mutex.acquire(key, async () => {
                   firstStarted.open();
-                  await finishFirst.promise;
+                  await finishFirst.wait();
                   return true;
                 }),
               );
@@ -419,7 +421,7 @@ function singleProcess<H extends Host>(store: Subject<H>): void {
                 false,
                 `The second operation for ${label(key)} must wait for the first`,
               );
-              finishFirst.resolve();
+              finishFirst.open();
               // A second operation that is never granted keeps this await open until the test times out.
               const results = await Promise.allSettled(operations);
 
@@ -433,7 +435,7 @@ function singleProcess<H extends Host>(store: Subject<H>): void {
                 `Resource name ${label(key)} must work and preserve both callers' results`,
               );
             } finally {
-              finishFirst.resolve();
+              finishFirst.open();
             }
           }),
       );
@@ -450,11 +452,11 @@ function singleProcess<H extends Host>(store: Subject<H>): void {
             await using fixture = await store.fixture(process.env);
             await using host = await store.open(fixture.location);
             const mutex = new Mutex(host.store);
-            const finishHolder = Promise.withResolvers<void>();
+            const finishHolder = new Latch();
             const holding = new Latch();
             const holder = mutex.acquire(held, async () => {
               holding.open();
-              await finishHolder.promise;
+              await finishHolder.wait();
             });
 
             try {
@@ -473,7 +475,7 @@ function singleProcess<H extends Host>(store: Subject<H>): void {
                 `${label(other)} must be free while ${label(held)} is held`,
               );
             } finally {
-              finishHolder.resolve();
+              finishHolder.open();
               await holder;
             }
           }),
@@ -486,11 +488,11 @@ function singleProcess<H extends Host>(store: Subject<H>): void {
         await using fixture = await store.fixture(process.env);
         await using host = await store.open(fixture.location);
         const mutex = new Mutex(host.store);
-        const finishHolder = Promise.withResolvers<void>();
+        const finishHolder = new Latch();
         const holding = new Latch();
         const holder = mutex.acquire('Sync', async () => {
           holding.open();
-          await finishHolder.promise;
+          await finishHolder.wait();
         });
 
         try {
@@ -515,7 +517,7 @@ function singleProcess<H extends Host>(store: Subject<H>): void {
             "'sync' and 'SYNC' must be free while 'Sync' is held",
           );
         } finally {
-          finishHolder.resolve();
+          finishHolder.open();
           await holder;
         }
       });
@@ -542,30 +544,33 @@ function singleProcess<H extends Host>(store: Subject<H>): void {
         });
 
         // Act: both requests start before either response is awaited.
-        const requests = [
-          app.request('/reserve', { method: 'POST' }),
-          app.request('/reserve', { method: 'POST' }),
-        ];
+        const reserve = async () => app.request('/reserve', { method: 'POST' });
+        const requests = [reserve(), reserve()];
 
         try {
           const responses = await Promise.all(requests);
 
           // Assert: exactly one request succeeds, regardless of which one wins.
           assert.deepEqual(
-            responses.map((response) => response.status).sort(),
+            responses
+              .map((response) => response.status)
+              .toSorted((one, other) => one - other),
             [201, 409],
             'With one item available, exactly one request must succeed with 201 and the other must return 409',
           );
-          const bodies: any[] = await Promise.all(
-            responses.map((response) => response.json()),
+          const reserved = await Promise.all(
+            responses.map(async (response): Promise<unknown> => {
+              const body: unknown = await response.json();
+              return isRecord(body) ? body.reserved : undefined;
+            }),
           );
           assert.equal(
-            bodies.filter((body) => body.reserved === true).length,
+            reserved.filter((value) => value === true).length,
             1,
             'Exactly one response body must confirm a successful reservation',
           );
           assert.equal(
-            bodies.filter((body) => body.reserved === false).length,
+            reserved.filter((value) => value === false).length,
             1,
             'Exactly one response body must report that no item was reserved',
           );
@@ -599,10 +604,7 @@ function singleProcess<H extends Host>(store: Subject<H>): void {
         // Assert: a later holder always carries a newer token than an earlier one.
         assert.equal(grantedTokens.length, 5, 'Every request must be granted');
         assert.ok(
-          grantedTokens.every(
-            (token, index) =>
-              index === 0 || token.isNewerThan(grantedTokens[index - 1]!),
-          ),
+          strictlyIncreases(grantedTokens.map((token) => token.value)),
           `Tokens must strictly increase in grant order, got ${grantedTokens.join(', ')}`,
         );
       });

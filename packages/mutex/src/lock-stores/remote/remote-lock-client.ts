@@ -181,8 +181,8 @@ export class RemoteLockClient implements FifoOperations {
       case 'granted': {
         const request = this.#requests.take(response.id);
         if (request) {
-          // isLockResponse admits only a token that parses.
-          request.resolve(FencingToken.parse(response.token)!);
+          // isLockResponse admits only a token of decimal digits.
+          request.resolve(new FencingToken(BigInt(response.token)));
         } else {
           // Nobody waits for this grant any more (the request was cancelled), so give the key back.
           this.#link.send({ op: 'release', id: response.id });

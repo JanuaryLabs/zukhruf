@@ -52,11 +52,18 @@ async function standInLeader(directory: string) {
       requests: [],
       markers: [],
       closed: new Latch(),
-      welcome: () => write({ op: 'welcome' }),
-      refuse: () =>
-        socket.end(`${JSON.stringify({ op: 'refused', version: 99 })}\n`),
-      answer: write,
-      drop: () => socket.destroy(),
+      welcome: () => {
+        write({ op: 'welcome' });
+      },
+      refuse: () => {
+        socket.end(`${JSON.stringify({ op: 'refused', version: 99 })}\n`);
+      },
+      answer: (response) => {
+        write(response);
+      },
+      drop: () => {
+        socket.destroy();
+      },
     };
     socket.once('close', () => side.closed.open());
     connections.push(side);
@@ -104,13 +111,17 @@ async function connection(
 ) {
   await waitFor(
     () =>
-      assert.ok(
-        leader.connections[index]?.hello !== undefined,
+      assert.notEqual(
+        leader.connections[index]?.hello,
+        undefined,
         `The store must open connection ${index + 1} and say hello`,
       ),
     { signal: t.signal },
   );
-  return leader.connections[index]!;
+  const side = leader.connections[index];
+  if (side === undefined)
+    throw new Error(`There is no connection ${index + 1}`);
+  return side;
 }
 
 /** The `index`th request on `side`, once it arrived. */
@@ -123,7 +134,9 @@ async function request(t: TestContext, side: LeaderSide, index: number) {
       ),
     { signal: t.signal },
   );
-  return side.requests[index]!;
+  const sent = side.requests[index];
+  if (sent === undefined) throw new Error(`There is no request ${index + 1}`);
+  return sent;
 }
 
 /**
@@ -140,10 +153,10 @@ async function everythingSent(
   watch(store.isHeld(key));
   await waitFor(
     () => {
-      const index = side.requests.findIndex((sent) => sent.key === key);
-      assert.ok(index !== -1, 'The leader must read the look');
-      const [look] = side.requests.splice(index, 1);
-      side.answer({ op: 'held', id: look!.id, held: false });
+      const look = side.requests.find((sent) => sent.key === key);
+      if (look === undefined) throw new Error('The leader must read the look');
+      side.requests.splice(side.requests.indexOf(look), 1);
+      side.answer({ op: 'held', id: look.id, held: false });
     },
     { signal: t.signal },
   );
@@ -173,7 +186,7 @@ async function anotherStoreConnected(
       const index = leader.connections.findIndex(({ requests }) =>
         requests.some((sent) => sent.key === key),
       );
-      assert.ok(index !== -1, 'The other store must reach the leader');
+      assert.notEqual(index, -1, 'The other store must reach the leader');
       leader.connections.splice(index, 1);
     },
     { signal: t.signal },
@@ -197,7 +210,7 @@ async function answeredTwiceOrEnded(
       () => {
         if (end.now.status !== 'pending') return;
         const index = side.requests.findIndex((sent) => sent.id === id);
-        assert.ok(index !== -1, 'The store must give the grant back');
+        assert.notEqual(index, -1, 'The store must give the grant back');
         side.requests.splice(index, 1);
       },
       { signal: t.signal },
@@ -224,14 +237,16 @@ describe('A socket store that loses its leader', () => {
     await using follower = await followerOfStandIn();
     const { leader, store } = follower;
     const unhandled: unknown[] = [];
-    const collect = (reason: unknown) => unhandled.push(reason);
+    const collect = (reason: unknown) => {
+      unhandled.push(reason);
+    };
     process.on('unhandledRejection', collect);
 
     try {
       const lease = await holding(t, leader, store.acquire('product:42'));
 
       // Act: the connection drops, and the leader behind the next one refuses this store's protocol.
-      leader.connections[0]!.drop();
+      (await connection(t, leader, 0)).drop();
       (await connection(t, leader, 1)).refuse();
       // The key must be lost.
       await untilAborted(aborted(lease.signal, lease), t.signal);
@@ -246,7 +261,7 @@ describe('A socket store that loses its leader', () => {
         `The lease must say the key is lost, not ${String(lease.signal.reason)}`,
       );
       assert.equal(lease.signal.reason.subject, 'product:42');
-      await assert.doesNotReject(async () => lease[Symbol.asyncDispose]());
+      await lease[Symbol.asyncDispose]();
       assert.deepEqual(
         unhandled,
         [],
@@ -263,18 +278,18 @@ describe('A socket store that loses its leader', () => {
     const { leader, store } = follower;
     const timeline: string[] = [];
     const leased = Promise.withResolvers<FencedLease>();
-    const finish = Promise.withResolvers<void>();
+    const finish = new Latch();
     const running = new Mutex(store)
       .acquire('product:42', async (lease) => {
-        lease.signal.addEventListener('abort', () =>
+        lease.signal.addEventListener('abort', () => {
           timeline.push(
             lease.signal.reason instanceof LeaseLostError
               ? `the task is told ${lease.signal.reason.subject} is lost`
               : `unexpected reason: ${String(lease.signal.reason)}`,
-          ),
-        );
+          );
+        });
         leased.resolve(lease);
-        await finish.promise;
+        await finish.wait();
         timeline.push('the task ends');
       })
       .catch((error: unknown) => {
@@ -300,7 +315,7 @@ describe('A socket store that loses its leader', () => {
       (await connection(t, leader, 1)).refuse();
       // The key must be lost.
       await untilAborted(aborted(lease.signal, lease), t.signal);
-      finish.resolve();
+      finish.open();
       await running;
 
       // Assert: the task heard of the loss while it could still stop writing,
@@ -311,7 +326,7 @@ describe('A socket store that loses its leader', () => {
         'LeaseLostError after the task',
       ]);
     } finally {
-      finish.resolve();
+      finish.open();
     }
   });
 
@@ -326,7 +341,7 @@ describe('A socket store that loses its leader', () => {
       ],
       [
         'the reason of its lease signal',
-        (lease: FencedLease) => lease.signal.reason,
+        (lease: FencedLease): unknown => lease.signal.reason,
         // The lease's own LeaseLostError, not wrapped again.
         (error: LeaseLostError, thrown: unknown) =>
           error === thrown && error.cause === undefined,
@@ -338,13 +353,13 @@ describe('A socket store that loses its leader', () => {
         await using follower = await followerOfStandIn();
         const { leader, store } = follower;
         const leased = Promise.withResolvers<FencedLease>();
-        const finish = Promise.withResolvers<void>();
+        const finish = new Latch();
         let thrown: unknown;
         const running = new Mutex(store).acquire(
           'product:42',
           async (lease) => {
             leased.resolve(lease);
-            await finish.promise;
+            await finish.wait();
             thrown = failure(lease);
             throw thrown;
           },
@@ -365,7 +380,7 @@ describe('A socket store that loses its leader', () => {
           (await connection(t, leader, 1)).refuse();
           // The key must be lost.
           await untilAborted(aborted(lease.signal, lease), t.signal);
-          finish.resolve();
+          finish.open();
 
           // Assert: the caller learns the key was not exclusive, with the task's error kept.
           await assert.rejects(running, (error: unknown) => {
@@ -377,7 +392,7 @@ describe('A socket store that loses its leader', () => {
             return true;
           });
         } finally {
-          finish.resolve();
+          finish.open();
           // The call must end.
           await untilAborted(
             running.catch(() => {}),
@@ -392,14 +407,14 @@ describe('A socket store that loses its leader', () => {
     await using follower = await followerOfStandIn();
     const { leader, store } = follower;
     const told = Promise.withResolvers<unknown>();
-    const leased = Promise.withResolvers<void>();
-    const finish = Promise.withResolvers<void>();
+    const leased = new Latch();
+    const finish = new Latch();
     const run = new Mutex(store).acquire('product:42', async (lease) => {
       lease.signal.addEventListener('abort', () =>
         told.resolve(lease.signal.reason),
       );
-      leased.resolve();
-      await finish.promise;
+      leased.open();
+      await finish.wait();
     });
     const running = watch(run);
 
@@ -411,7 +426,7 @@ describe('A socket store that loses its leader', () => {
         id: (await request(t, first, 0)).id,
         token: '1',
       });
-      await leased.promise;
+      await leased.wait();
 
       // Act: the connection drops, and the leader behind the next one rejects the reassert.
       first.drop();
@@ -420,7 +435,7 @@ describe('A socket store that loses its leader', () => {
       const reassert = await request(t, second, 0);
       second.answer({ op: 'rejected', id: reassert.id });
       const reason = await told.promise;
-      finish.resolve();
+      finish.open();
       // The call must end.
       await untilAborted(
         run.catch(() => {}),
@@ -434,8 +449,9 @@ describe('A socket store that loses its leader', () => {
       assert.ok(reason instanceof LeaseLostError, String(reason));
       assert.equal(reason.subject, 'product:42');
       const ended = running.now;
-      assert.ok(
-        ended.status === 'rejected' && ended.reason === reason,
+      assert.deepEqual(
+        [ended.status, ended.status === 'rejected' && ended.reason === reason],
+        ['rejected', true],
         `The call must reject with the lease's LeaseLostError, not ${JSON.stringify(ended)}`,
       );
       assert.deepEqual(
@@ -444,7 +460,7 @@ describe('A socket store that loses its leader', () => {
         'A lost lease must not be released',
       );
     } finally {
-      finish.resolve();
+      finish.open();
     }
   });
 });
@@ -511,12 +527,10 @@ describe('A socket store whose caller gives up or disposes it', () => {
 
     // Assert
     const ended = acquiring.now;
-    assert.ok(
-      ended.status === 'rejected' &&
-        Error.isError(ended.reason) &&
-        /closed/.test(ended.reason.message),
-      `A disposed store must reject its acquire as closed, not ${JSON.stringify(ended)}`,
-    );
+    const failure = ended.status === 'rejected' ? ended.reason : undefined;
+    const otherEnd = `A disposed store must reject its acquire as closed, not ${JSON.stringify(ended)}`;
+    assert.ok(Error.isError(failure), otherEnd);
+    assert.match(failure.message, /closed/, otherEnd);
     assert.deepEqual(
       first.requests,
       [],
@@ -721,7 +735,7 @@ describe('A socket store that reconnects', () => {
     );
     assert.equal(lease.token.value, 7n);
     assert.equal(
-      second.requests[0]!.token,
+      second.requests[0]?.token,
       '7',
       'The reassert must carry the token the key was granted with',
     );
@@ -732,7 +746,7 @@ describe('A socket store that reconnects', () => {
     await using follower = await followerOfStandIn();
     const { leader, store } = follower;
     const lease = await holding(t, leader, store.acquire('product:42'));
-    leader.connections[0]!.drop();
+    (await connection(t, leader, 0)).drop();
     const second = await connection(t, leader, 1);
 
     // Act: the lease is released with no open connection to tell, then the store follows the next leader.

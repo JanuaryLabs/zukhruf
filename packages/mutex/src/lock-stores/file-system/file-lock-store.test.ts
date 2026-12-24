@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { describe } from 'node:test';
 
+import { Latch } from '@zukhruf/async';
 import { CounterTokenSource, type TokenSource } from '@zukhruf/fencing';
 import { TemporaryFiles, isErrno } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
@@ -221,13 +222,13 @@ describe('File lock stores on Windows', () => {
           'mutex-test-',
         );
         const mutex = new Mutex(open(directory.path));
-        const entered = Promise.withResolvers<void>();
-        const finish = Promise.withResolvers<void>();
+        const entered = new Latch();
+        const finish = new Latch();
         const holder = mutex.acquire('report-daily', async () => {
-          entered.resolve();
-          await finish.promise;
+          entered.open();
+          await finish.wait();
         });
-        await entered.promise;
+        await entered.wait();
         const waiter = mutex.acquire('report-daily', async () => 'next');
         // Settled from the start, so a failure is reported with the times below.
         const outcomes = Promise.allSettled([holder, waiter]);
@@ -240,7 +241,7 @@ describe('File lock stores on Windows', () => {
 
         // Act: the holder releases while the other program holds the file, which then lets it go.
         const releasedAt = Date.now();
-        finish.resolve();
+        finish.open();
         const closedAt = await scanner.close();
 
         // Assert: the release met the refusal, and neither the release nor the waiter failed.
@@ -275,17 +276,19 @@ describe('File lock stores on Windows', () => {
           'mutex-test-',
         );
         const mutex = new Mutex(open(directory.path));
-        const entered = Promise.withResolvers<void>();
-        const finish = Promise.withResolvers<void>();
+        const entered = new Latch();
+        const finish = new Latch();
         const holder = mutex.acquire('report-daily', async () => {
-          entered.resolve();
-          await finish.promise;
+          entered.open();
+          await finish.wait();
         });
-        await entered.promise;
+        await entered.wait();
         const [presence] = (await readdir(directory.path)).filter((file) =>
           file.endsWith('.presence'),
         );
-        assert.ok(presence, 'The holder must keep a presence file');
+        if (presence === undefined) {
+          throw new Error('The holder must keep a presence file');
+        }
         await using scanner = await holdOpen(
           join(directory.path, presence),
           'ReadWrite',
@@ -293,7 +296,7 @@ describe('File lock stores on Windows', () => {
 
         // Act: the holder releases while the other program keeps the file
         // open for longer than a release waits.
-        finish.resolve();
+        finish.open();
 
         // Assert: the release names the file it could not delete, and the key is free anyway.
         await assert.rejects(holder, (error: unknown) => {
@@ -337,8 +340,10 @@ describe('LockFileStore damaged lock file', () => {
 
       // Assert: nobody can tell who holds the key, so it stays blocked, loudly, and the file is kept for a person to read.
       assert.deepEqual(
-        calls.map((call) =>
-          call.status === 'rejected' ? call.reason?.constructor : call.status,
+        calls.map((call): unknown =>
+          call.status === 'rejected' && Error.isError(call.reason)
+            ? call.reason.constructor
+            : call,
         ),
         [SyntaxError, SyntaxError, SyntaxError],
         'acquire, tryAcquire and isHeld must each reject with a SyntaxError',

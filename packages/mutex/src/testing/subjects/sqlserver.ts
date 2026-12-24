@@ -188,7 +188,7 @@ const module: StoreModule = {
   export: 'openInProcess',
 };
 
-export const subject: Subject<Host> = {
+export const subject: Subject = {
   name: 'SqlServerStore',
   fixture: sqlServerFixture,
   open: async (location) => {

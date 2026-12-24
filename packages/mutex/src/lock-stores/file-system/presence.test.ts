@@ -15,6 +15,7 @@ import { waitFor } from '@zukhruf/testing/async';
 
 import { Modes } from '../../mutex/acquire-modes/modes.ts';
 import { Mutex } from '../../mutex/mutex.ts';
+import { isRecord } from '../../shared/is-record.ts';
 import { modesUrl, mutexUrl } from '../../testing/module-urls.ts';
 import { LockFileStore } from './lock-file-store.ts';
 import { TicketQueueFileStore } from './ticket-queue-file-store.ts';
@@ -130,9 +131,13 @@ void test.each(stores, (store) => {
         ).start({ stdin: 'ignore', stderr: 'inherit', signal: t.signal });
         let holder: { pid: number } | undefined;
         for await (const line of shell.lines()) {
-          const message = JSON.parse(line);
-          if (message.type === 'holding') {
-            holder = message;
+          const message: unknown = JSON.parse(line);
+          if (
+            isRecord(message) &&
+            message.type === 'holding' &&
+            typeof message.pid === 'number'
+          ) {
+            holder = { pid: message.pid };
             break;
           }
         }
@@ -255,7 +260,7 @@ void test.each(stores, (store) => {
       );
 
       // Assert: one presence file while the key is held, none after.
-      assert.equal(whileHeld.length, 1, `While held: ${whileHeld}`);
+      assert.equal(whileHeld.length, 1, `While held: ${whileHeld.join(', ')}`);
       assert.deepEqual(await presenceFilesIn(directory.path), []);
     });
 
@@ -326,7 +331,9 @@ void test.each(stores, (store) => {
           { name: 'holder', env: process.env, clock: globalThis },
         ).start({ ready: { message: 'holding' }, signal: t.signal });
         const [presence] = await presenceFilesIn(directory.path);
-        assert.ok(presence, 'The holder must keep a presence file');
+        if (presence === undefined) {
+          throw new Error('The holder must keep a presence file');
+        }
         await chmod(join(directory.path, presence), 0o000);
 
         // Act
@@ -419,15 +426,14 @@ void test.each(stores, (store) => {
         [0, 0, 0, 0],
       );
       const lines = (await readFile(journal, 'utf8')).trim().split('\n');
-      for (let index = 0; index < lines.length; index += 2) {
-        const [who, step] = lines[index]!.split(':');
-        assert.equal(step, 'enter', `line ${index}: ${lines[index]}`);
-        assert.equal(
-          lines[index + 1],
-          `${who}:leave`,
-          `Two callers held the key at once at line ${index + 1}`,
-        );
-      }
+      const callers = lines
+        .filter((_, index) => index % 2 === 0)
+        .map((line) => line.replace(/:.*$/, ''));
+      assert.deepEqual(
+        lines,
+        callers.flatMap((who) => [`${who}:enter`, `${who}:leave`]),
+        'Two callers held the key at once',
+      );
     } finally {
       for (const worker of workers) await worker[Symbol.asyncDispose]();
     }
@@ -450,8 +456,9 @@ describe('TicketQueueFileStore: presence files of waiters', () => {
     ).start({ signal: t.signal });
     await waitFor(
       () =>
-        assert.ok(
-          ticketsIn(queueIn(directory.path)) === 2,
+        assert.equal(
+          ticketsIn(queueIn(directory.path)),
+          2,
           'The waiter must be in line',
         ),
       { signal: t.signal },
@@ -506,8 +513,9 @@ describe('TicketQueueFileStore: presence files of waiters', () => {
         await endWait(new Mutex(ticketQueue.create(directory.path)), () =>
           waitFor(
             () =>
-              assert.ok(
-                ticketsIn(queueIn(directory.path)) === 2,
+              assert.equal(
+                ticketsIn(queueIn(directory.path)),
+                2,
                 `The waiter must line up behind the holder.\n${holder.process.stderrTail()}`,
               ),
             { signal: t.signal },
@@ -544,7 +552,7 @@ test('TicketQueueFileStore: a skip gets a key whose queue holds only callers tha
     { name: 'second', env: process.env, clock: globalThis },
   ).start({ signal: t.signal });
   await waitFor(
-    () => assert.ok(ticketsIn(queue) === 3, 'Both waiters must be in line'),
+    () => assert.equal(ticketsIn(queue), 3, 'Both waiters must be in line'),
     { signal: t.signal },
   );
   for (const caller of [holder, first, second]) {

@@ -197,7 +197,10 @@ async function readTickets(path: string, clock: Clock): Promise<Caller[]> {
   const content = await readRecord(path, clock);
   if (content === undefined) return [];
   // The last segment is empty or a ticket still being appended.
-  return content.split('\n').slice(0, -1).map(Caller.parse);
+  return content
+    .split('\n')
+    .slice(0, -1)
+    .map((ticket) => Caller.parse(ticket));
 }
 
 async function replace(path: string, tickets: Caller[], clock: Clock) {

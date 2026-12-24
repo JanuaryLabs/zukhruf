@@ -74,7 +74,7 @@ const module: StoreModule = {
   export: 'openInProcess',
 };
 
-export const subject: Subject<Host> = {
+export const subject: Subject = {
   name: 'MysqlStore',
   fixture: mysqlFixture,
   open: async (location) => {
@@ -211,10 +211,10 @@ export const sessionControl: SessionControl = {
           `SELECT IS_USED_LOCK(${lockName}) AS holder`,
           [lockNameArgument(key)],
         );
-        const holder = rows[0]?.['holder'];
+        const holder: unknown = rows[0]?.['holder'];
         return {
-          killed: Number(reconnecting.first.threadId),
-          reconnected: Number(reconnecting.current().threadId),
+          killed: reconnecting.first.threadId,
+          reconnected: reconnecting.current().threadId,
           holder:
             holder === null || holder === undefined
               ? undefined

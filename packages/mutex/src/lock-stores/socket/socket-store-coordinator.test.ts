@@ -275,8 +275,9 @@ describe('A leader after a failover', () => {
     );
     await waitFor(
       () =>
-        assert.ok(
-          waiter.received[0]?.op === 'granted',
+        assert.equal(
+          waiter.received[0]?.op,
+          'granted',
           'The waiter must get the key after the release',
         ),
       { signal: t.signal },
@@ -432,10 +433,11 @@ describe('A leader after a failover', () => {
           message: `The recovery check of a session failed, and the server ends its term: ${warning.cause.message}`,
         },
       );
+      const other = `the delete of the folder must be the cause, not ${String(warning.cause)}`;
+      assert.ok('code' in warning.cause, other);
       assert.ok(
-        'code' in warning.cause &&
-          ['EPERM', 'EISDIR'].includes(String(warning.cause.code)),
-        `the delete of the folder must be the cause, not ${String(warning.cause)}`,
+        ['EPERM', 'EISDIR'].includes(String(warning.cause.code)),
+        other,
       );
     } finally {
       process.off('warning', onWarning);
@@ -895,8 +897,9 @@ describe('Requests a leader does not know, and looks', () => {
     looker.send(reasserted);
     await waitFor(
       () =>
-        assert.ok(
-          looker.received.length === 2,
+        assert.equal(
+          looker.received.length,
+          2,
           'The looks must be answered once the recovery ends',
         ),
       { signal: t.signal },

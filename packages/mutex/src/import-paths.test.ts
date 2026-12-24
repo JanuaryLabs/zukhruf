@@ -120,7 +120,8 @@ void test.each(['remote', 'session'], (internal) =>
     await assert.rejects(
       exportsOf(`@zukhruf/mutex/${internal}`),
       (error: unknown) => {
-        assert.ok(Error.isError(error) && 'stderr' in error);
+        assert.ok(Error.isError(error));
+        assert.ok('stderr' in error);
         assert.match(String(error.stderr), /ERR_PACKAGE_PATH_NOT_EXPORTED/);
         return true;
       },

@@ -107,18 +107,18 @@ function digestOf(key: string): string {
  * of a second.
  */
 function microsecondsOf(time: string | undefined): bigint {
-  const parts =
+  // Any other text gives no parts, and the empty date that is left is not a number.
+  const [, seconds = '', digits = '', offset = ''] =
     /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?(Z|[+-]\d{2}:\d{2})$/.exec(
       time ?? '',
-    );
-  const milliseconds =
-    parts === null ? NaN : Date.parse(`${parts[1]}${parts[3]}`);
-  if (parts === null || Number.isNaN(milliseconds)) {
+    ) ?? [];
+  const milliseconds = Date.parse(`${seconds}${offset}`);
+  if (Number.isNaN(milliseconds)) {
     throw new Error(
       `The engine gave the SystemTime ${JSON.stringify(time)}, which is not an RFC 3339 time.`,
     );
   }
-  const fraction = (parts[2] ?? '').padEnd(6, '0').slice(0, 6);
+  const fraction = digits.padEnd(6, '0').slice(0, 6);
   return BigInt(milliseconds) * 1000n + BigInt(fraction);
 }
 

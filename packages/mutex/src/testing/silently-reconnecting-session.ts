@@ -1,5 +1,7 @@
 import type { EventEmitter } from 'node:events';
 
+import { Latch } from '@zukhruf/async';
+
 /**
  * A connection that connects again by itself when the server ends it, and
  * tells the store nothing: no `error`, no `end`. The store's listeners hear
@@ -14,8 +16,8 @@ export async function silentlyReconnectingSession<
 >(open: () => Promise<Connection>) {
   let current = await open();
   const first = current;
-  const reconnected = Promise.withResolvers<void>();
-  const resumed = Promise.withResolvers<void>();
+  const reconnected: PromiseWithResolvers<void> = Promise.withResolvers();
+  const resumed = new Latch();
   let reconnectedYet = false;
   current.once('end', () => {
     open().then((next) => {
@@ -37,10 +39,10 @@ export async function silentlyReconnectingSession<
       } catch {
         await reconnected.promise;
       }
-      await resumed.promise;
+      await resumed.wait();
       return run(current);
     },
     reconnected: reconnected.promise,
-    resume: () => resumed.resolve(),
+    resume: () => resumed.open(),
   };
 }

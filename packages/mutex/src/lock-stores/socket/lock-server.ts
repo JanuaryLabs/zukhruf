@@ -70,7 +70,10 @@ export class LockServer {
     term: Term,
     { recovery }: LockServerOptions,
   ): Promise<LockServer> {
-    const recovering = await recovery?.sessions.recover(recovery.own);
+    const recovering = recovery && {
+      sessions: await recovery.sessions.recover(recovery.own),
+      clock: recovery.clock,
+    };
     const listening = Promise.withResolvers<LockServer>();
     const connections = new Set<Socket>();
     // Only the leader gets here, so the listen that removes a dead leader's socket file cannot race another server.
@@ -78,7 +81,9 @@ export class LockServer {
     const server = await endpoint.listen((socket) => {
       socket.unref();
       connections.add(socket);
-      socket.once('close', () => connections.delete(socket));
+      socket.once('close', () => {
+        connections.delete(socket);
+      });
       // Only a process that speaks this protocol is served, so this coordinator never reads a message it would misread.
       void Promise.all([welcome(socket), listening.promise]).then(
         ([session, started]) => {
@@ -89,7 +94,7 @@ export class LockServer {
     server.unref();
     const coordinator = new LockCoordinator({
       tokens: new EpochTokenSource(term.epoch),
-      recovery: recovering && { sessions: recovering, clock: recovery!.clock },
+      recovery: recovering,
       // Only a new term has tokens again, so the leader steps down. Its
       // followers then reconnect, and a new term grants their requests. The
       // coordinator mints only for a connection that `started` serves.
@@ -103,7 +108,7 @@ export class LockServer {
       recovery,
     );
     listening.resolve(started);
-    void started.#checkPresences();
+    if (recovery) void started.#checkPresences(recovery);
     // The term may have been lost while the server started.
     if (term.signal.aborted) {
       await started.close();
@@ -119,7 +124,9 @@ export class LockServer {
       session,
     );
     socket.once('close', () => {
-      if (this.#coordinator.recovering.has(session)) void this.#check(session);
+      if (this.#recovery && this.#coordinator.recovering.has(session)) {
+        void this.#check(session, this.#recovery);
+      }
     });
   }
 
@@ -128,11 +135,11 @@ export class LockServer {
    * back-off, until the recovery is over. The kernel tells nobody when a
    * presence frees, so the server asks again.
    */
-  async #checkPresences() {
+  async #checkPresences(recovery: LockServerRecovery) {
     for (let step = 0; this.#coordinator.recovering.size > 0; step++) {
       try {
         await delay(backoff.duration(step), {
-          clock: this.#recovery!.clock,
+          clock: recovery.clock,
           signal: this.#closing.signal,
           ref: false,
         });
@@ -141,7 +148,7 @@ export class LockServer {
         throw error;
       }
       for (const session of this.#coordinator.recovering) {
-        await this.#check(session);
+        await this.#check(session, recovery);
       }
     }
   }
@@ -150,8 +157,7 @@ export class LockServer {
    * Ends the recovery of `session` when its presence is free. A check that
    * fails ends this term: the next leader recovers the same sessions.
    */
-  async #check(session: string) {
-    const { sessions, own } = this.#recovery!;
+  async #check(session: string, { sessions, own }: LockServerRecovery) {
     if (session === own) return;
     try {
       if (await sessions.endIfStopped(session)) {

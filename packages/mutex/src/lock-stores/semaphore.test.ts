@@ -68,14 +68,14 @@ const waitingForPermits = (
 /** One round of holders that give their permits back while waiters cancel. */
 interface Round {
   /** Both holders give their permits back; resolves once the store has them. */
-  giveBack(): Promise<unknown>;
-  cancel(): void;
+  giveBack: () => Promise<unknown>;
+  cancel: () => void;
   /** Resolves once the head of the line waits for both permits. */
-  headWaits(): Promise<void>;
+  headWaits: () => Promise<void>;
   /** Resolves once the head waits for both permits and every other waiter stands behind it, so both permits can come to the head at once. */
-  allWait(): Promise<void>;
+  allWait: () => Promise<void>;
   /** Resolves once a waiter has its permit. */
-  granted(): Promise<unknown>;
+  granted: () => Promise<unknown>;
 }
 
 /** The orders in which the give-back, the grants and the cancel of a round can meet. */
@@ -248,8 +248,10 @@ function everyStore<H extends FifoHost>(store: Subject<H>): void {
           granted.open();
           await permit[Symbol.asyncDispose]();
         });
+        const order = orders[round % orders.length];
+        if (order === undefined) throw new Error('There is no order to run');
         await Promise.all([
-          orders[round % orders.length]!({
+          order({
             giveBack: () =>
               Promise.all(
                 holders.map((holder) => holder[Symbol.asyncDispose]()),
@@ -398,7 +400,7 @@ function everyStore<H extends FifoHost>(store: Subject<H>): void {
         { call: 'tryAcquire', weight: 3, held: 3 },
       ] as const,
       ({ call, weight, held }) =>
-        test(`${call} with weight ${weight} takes ${held} of 3 permits`, async (t) => {
+        test(`${call} with weight ${String(weight)} takes ${held} of 3 permits`, async (t) => {
           // Arrange
           await using fixture = await store.fixture(process.env);
           await using host = await store.open(fixture.location);
@@ -859,7 +861,8 @@ function firstComeAcrossProcesses<H extends FifoHost>(
             waiting.findIndex((waiter) => waiter.who === who),
             1,
           );
-          await turn!.release();
+          if (turn === undefined) throw new Error(`${who} does not wait`);
+          await turn.release();
         }
 
         // Assert
@@ -1306,7 +1309,9 @@ describe('Semaphore lease loss with SocketStore', () => {
       // reassert that key to the third leader, and the newer token keeps it.
       using frozen = new DisposableStack();
       holder.process.signal('SIGSTOP');
-      frozen.defer(() => holder.process.signal('SIGCONT'));
+      frozen.defer(() => {
+        holder.process.signal('SIGCONT');
+      });
       first.process.signal('SIGKILL');
       await first.process.ended;
       await using second = await new NodeCommand(participant(15_000, leads), {

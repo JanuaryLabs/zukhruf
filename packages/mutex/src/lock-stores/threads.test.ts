@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 
-import { untilAborted } from '@zukhruf/async';
+import { Latch, untilAborted } from '@zukhruf/async';
 import { describe, test } from '@zukhruf/parameterized-test';
 
 import { Modes } from '../mutex/acquire-modes/modes.ts';
@@ -44,7 +44,7 @@ async function incrementFromFourThreads<H extends Host>(
   const shared = new Int32Array(new SharedArrayBuffer(20));
   const increment = async () => {
     if (Atomics.add(shared, 1, 1) !== 0) Atomics.add(shared, 2, 1);
-    const value = shared[0]!;
+    const value = Atomics.load(shared, 0);
     await nextTurn();
     shared[0] = value + 1;
     Atomics.sub(shared, 1, 1);
@@ -235,11 +235,11 @@ function threads<H extends Host>(
         ),
       );
       // A thread of a store over its port sends its lock messages on the same channel, so the test waits for its own message.
-      const holding = Promise.withResolvers<void>();
+      const holding = new Latch();
       thread.on('message', (message) => {
-        if (message === 'holding') holding.resolve();
+        if (message === 'holding') holding.open();
       });
-      await untilAborted(holding.promise, t.signal);
+      await untilAborted(holding.wait(), t.signal);
       const whileHeld = await mutex.acquire(
         'product:42',
         async (lease) => lease.token,

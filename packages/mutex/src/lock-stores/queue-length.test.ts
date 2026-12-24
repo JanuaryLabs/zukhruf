@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { on } from 'node:events';
 
+import { Latch } from '@zukhruf/async';
 import { describe, test } from '@zukhruf/parameterized-test';
 import { NodeCommand } from '@zukhruf/process';
 import { waitFor } from '@zukhruf/testing/async';
@@ -114,8 +115,8 @@ function inOneProcess<H extends FifoHost>(store: Subject<H>): void {
         await waitFor(async () => assert.equal(await mutex.waiting(key), 2), {
           signal: t.signal,
         });
-        const next = Promise.withResolvers<void>();
-        const third = mutex.acquire(key, () => next.promise, {
+        const next = new Latch();
+        const third = mutex.acquire(key, () => next.wait(), {
           signal: t.signal,
         });
         await waitFor(async () => assert.equal(await mutex.waiting(key), 3), {
@@ -143,7 +144,7 @@ function inOneProcess<H extends FifoHost>(store: Subject<H>): void {
           },
           { signal: t.signal },
         );
-        next.resolve();
+        next.open();
         await third;
 
         // Assert

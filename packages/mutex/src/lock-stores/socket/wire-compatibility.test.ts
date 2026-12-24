@@ -79,7 +79,9 @@ async function publishedPeer(directory: string, bytes: string) {
   let received = '';
   const closed = new Latch();
   socket.setEncoding('utf8');
-  socket.on('data', (chunk: string) => (received += chunk));
+  socket.on('data', (chunk: string) => {
+    received += chunk;
+  });
   socket.once('close', () => closed.open());
   await once(socket, 'connect');
   socket.write(bytes);
@@ -120,7 +122,9 @@ describe('What a socket store shares with other versions in its directory', () =
         clock: globalThis,
       });
       const roles: SocketRole[] = [];
-      store.on('role', (role) => roles.push(role));
+      store.on('role', (role) => {
+        roles.push(role);
+      });
       const mutex = new Mutex(store);
 
       const limit = AbortSignal.timeout(300);
@@ -169,13 +173,11 @@ describe('What a socket store shares with other versions in its directory', () =
         })();
 
         // Assert: SQLITE_BUSY (5, in the low byte) is how a published candidate learns that it lost.
-        assert.ok(
-          Error.isError(campaign) &&
-            'errcode' in campaign &&
-            typeof campaign.errcode === 'number' &&
-            (campaign.errcode & 0xff) === 5,
-          `A published candidate did not lose to the leader: ${String(campaign)}`,
-        );
+        const lost = `A published candidate did not lose to the leader: ${String(campaign)}`;
+        assert.ok(Error.isError(campaign), lost);
+        assert.ok('errcode' in campaign, lost);
+        assert.equal(typeof campaign.errcode, 'number', lost);
+        assert.equal(Number(campaign.errcode) & 0xff, 5, lost);
       } finally {
         if (candidate.isTransaction) candidate.exec('ROLLBACK');
         candidate.close();
@@ -250,7 +252,9 @@ describe('What a socket store shares with other versions in its directory', () =
         clock: globalThis,
       });
       const roles: SocketRole[] = [];
-      store.on('role', (role) => roles.push(role));
+      store.on('role', (role) => {
+        roles.push(role);
+      });
       const mutex = new Mutex(store);
 
       // Act: take the key, and look at it and count its waiters while holding it.
@@ -274,13 +278,17 @@ describe('What a socket store shares with other versions in its directory', () =
 
       const [hello] = leader.firstLines;
       const session = helloLine.exec(hello ?? '')?.[1];
+      if (session === undefined) {
+        throw new Error(
+          `The hello must name a session, got ${JSON.stringify(hello)}`,
+        );
+      }
       const sessions = join(directory.path, 'sessions');
       const files = (await readdir(sessions)).toSorted();
       const record = await readFile(join(sessions, `${session}.json`), 'utf8');
       const presence = FileLock.check(join(sessions, `${session}.presence`));
 
       // Assert
-      assert.ok(session, `The hello must name a session, got ${hello}`);
       assert.deepEqual(leader.firstLines, [hello]);
       assert.deepEqual(files, [`${session}.json`, `${session}.presence`]);
       assert.equal(
@@ -300,8 +308,8 @@ describe('What a socket store shares with other versions in its directory', () =
       assert.equal(requests[3]?.key, 'product:42');
       const acquire = requests[1];
       assert.equal(acquire?.key, 'product:42');
-      assert.equal(typeof acquire?.id, 'string');
-      assert.equal(requests.at(-1)?.id, acquire?.id);
+      assert.equal(typeof acquire.id, 'string');
+      assert.equal(requests.at(-1)?.id, acquire.id);
     },
   );
 
@@ -376,8 +384,9 @@ describe('What a socket store shares with other versions in its directory', () =
       );
       await waitFor(
         () =>
-          assert.ok(
-            lines(follower.received) === 2,
+          assert.equal(
+            lines(follower.received),
+            2,
             `Got ${JSON.stringify(follower.received)}`,
           ),
         { signal: t.signal },
@@ -387,8 +396,9 @@ describe('What a socket store shares with other versions in its directory', () =
       );
       await waitFor(
         () =>
-          assert.ok(
-            lines(follower.received) === 3,
+          assert.equal(
+            lines(follower.received),
+            3,
             `Got ${JSON.stringify(follower.received)}`,
           ),
         { signal: t.signal },
@@ -423,8 +433,9 @@ describe('What a socket store shares with other versions in its directory', () =
       );
       await waitFor(
         () =>
-          assert.ok(
-            lines(follower.received) === 2,
+          assert.equal(
+            lines(follower.received),
+            2,
             `Got ${JSON.stringify(follower.received)}`,
           ),
         { signal: t.signal },
@@ -434,8 +445,9 @@ describe('What a socket store shares with other versions in its directory', () =
       follower.socket.write('{"op":"waiting","id":"w","key":"product:42"}\n');
       await waitFor(
         () =>
-          assert.ok(
-            lines(follower.received) === 3,
+          assert.equal(
+            lines(follower.received),
+            3,
             `Got ${JSON.stringify(follower.received)}`,
           ),
         { signal: t.signal },
@@ -458,9 +470,9 @@ describe('What a socket store shares with other versions in its directory', () =
         'mutex-test-',
       );
       using _term = holdTerm(directory.path);
-      await using _leader = await publishedLeader(directory.path, (peer) =>
-        peer.end('{"op":"refused","version":3}\n'),
-      );
+      await using _leader = await publishedLeader(directory.path, (peer) => {
+        peer.end('{"op":"refused","version":3}\n');
+      });
       await using store = new SocketStore(directory.path, {
         clock: globalThis,
       });

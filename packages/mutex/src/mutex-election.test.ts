@@ -4,7 +4,7 @@ import { setImmediate as afterPendingReactions } from 'node:timers/promises';
 
 import { createClock } from '@sinonjs/fake-timers';
 
-import { Backoff } from '@zukhruf/async';
+import { Backoff, Latch, untilAborted } from '@zukhruf/async';
 import {
   LeaderSelector,
   type LeaderSelectorListener,
@@ -25,6 +25,7 @@ import { type LockStore, Modes, Mutex, MutexElection } from './index.ts';
 import { MemoryStore } from './lock-stores/memory/index.ts';
 import { SocketStore } from './lock-stores/socket/index.ts';
 import { onUnixSockets } from './testing/on-unix-sockets.ts';
+import { strictlyIncreases } from './testing/strictly-increases.ts';
 
 // The tests of a file run at the same time (ADR 0026 of @zukhruf/nx), so the
 // process's 'warning' events also hold those of the tests beside it, and a
@@ -42,12 +43,7 @@ const backoff = new Backoff({
 
 /** Holds the leadership until `signal` aborts, and then rejects with its reason, as a writer that runs until it is stopped. */
 const untilStopped = (signal: AbortSignal) =>
-  new Promise<never>((_resolve, reject) => {
-    signal.throwIfAborted();
-    signal.addEventListener('abort', () => reject(signal.reason), {
-      once: true,
-    });
-  });
+  untilAborted(new Promise<never>(() => {}), signal);
 
 /** Whether `promise` settled within the pending reactions. */
 const settledSoon = async (promise: Promise<unknown>) => {
@@ -179,10 +175,9 @@ describe('A campaign against a busy key', () => {
   test('with timeout 0, it tries once and resolves undefined at once, also when the key itself waits, and leaves no waiter behind', async (t) => {
     // Arrange: a key whose own acquire mode waits.
     const store = testStore();
-    const holder = Promise.withResolvers<void>();
-    const holding = store.mutex.acquire(
-      'warehouse-writer',
-      () => holder.promise,
+    const holder = new Latch();
+    const holding = store.mutex.acquire('warehouse-writer', () =>
+      holder.wait(),
     );
     const election = new MutexElection({
       key: store.mutex.key('warehouse-writer'),
@@ -204,7 +199,7 @@ describe('A campaign against a busy key', () => {
       { tries: 1, waits: 1 },
       'One try, beside the wait of the holder',
     );
-    holder.resolve();
+    holder.open();
     await holding;
     await waitFor(
       async () =>
@@ -224,10 +219,9 @@ describe('A campaign behind a holder', () => {
       test(`over a key that ${name}, it waits in the line of the key, wins the grant when the holder leaves, and its resign frees the key`, async (t) => {
         // Arrange
         const store = testStore();
-        const holder = Promise.withResolvers<void>();
-        const holding = store.mutex.acquire(
-          'warehouse-writer',
-          () => holder.promise,
+        const holder = new Latch();
+        const holding = store.mutex.acquire('warehouse-writer', () =>
+          holder.wait(),
         );
         const election = new MutexElection({
           key: store.mutex.key('warehouse-writer', { mode }),
@@ -237,7 +231,7 @@ describe('A campaign behind a holder', () => {
         assert.equal(await settledSoon(campaign), false);
 
         // Act
-        holder.resolve();
+        holder.open();
         await holding;
         const term = await campaign;
 
@@ -272,10 +266,9 @@ describe('A campaign that stops while it waits', () => {
         // Arrange
         const clock = createClock();
         const lockStore = testStore({ hearsCancel });
-        const holder = Promise.withResolvers<void>();
-        const holding = lockStore.mutex.acquire(
-          'warehouse-writer',
-          () => holder.promise,
+        const holder = new Latch();
+        const holding = lockStore.mutex.acquire('warehouse-writer', () =>
+          holder.wait(),
         );
         const caller = new AbortController();
         const election = new MutexElection({
@@ -299,7 +292,7 @@ describe('A campaign that stops while it waits', () => {
         if (stop === 'its caller aborts')
           await assert.rejects(campaign, (error) => error === reason);
         else assert.equal(await campaign, undefined);
-        holder.resolve();
+        holder.open();
         await holding;
         await waitFor(
           async () =>
@@ -324,10 +317,9 @@ describe('A store that fails', () => {
       test(`in ${step} rejects the campaign with its failure, and the attempt keeps no hold of the key`, async (t) => {
         // Arrange: the key is busy, so the campaign waits after its try.
         const store = testStore();
-        const holder = Promise.withResolvers<void>();
-        const holding = store.mutex.acquire(
-          'warehouse-writer',
-          () => holder.promise,
+        const holder = new Latch();
+        const holding = store.mutex.acquire('warehouse-writer', () =>
+          holder.wait(),
         );
         const failure = new Error('The lock server is down');
         store[fail](failure);
@@ -341,7 +333,7 @@ describe('A store that fails', () => {
 
         // Assert
         await assert.rejects(campaign, (error) => error === failure);
-        holder.resolve();
+        holder.open();
         await holding;
         await waitFor(
           async () =>
@@ -361,7 +353,9 @@ describe('The resign', () => {
     };
     using listening = new DisposableStack();
     process.on('warning', onWarning);
-    listening.defer(() => process.off('warning', onWarning));
+    listening.defer(() => {
+      process.off('warning', onWarning);
+    });
 
     const store = testStore();
     const failure = new Error(
@@ -420,7 +414,9 @@ describe('The resign', () => {
     };
     using listening = new DisposableStack();
     process.on('warning', onWarning);
-    listening.defer(() => process.off('warning', onWarning));
+    listening.defer(() => {
+      process.off('warning', onWarning);
+    });
 
     const store = testStore();
     const failure = new Error('The store could not end the lost session');
@@ -512,7 +508,9 @@ describe('A leader selector over a key', () => {
     };
     using listening = new DisposableStack();
     process.on('warning', onWarning);
-    listening.defer(() => process.off('warning', onWarning));
+    listening.defer(() => {
+      process.off('warning', onWarning);
+    });
 
     const store = testStore();
     const failure = new Error('The lock server is down');
@@ -567,11 +565,12 @@ describe('A leader selector over a key', () => {
 
     // Assert
     await waitFor(() => assert.equal(epochs.length, 2), { signal: t.signal });
-    const { reason } = signals[0]!;
+    const [lost, next] = signals;
+    const reason: unknown = lost?.reason;
     assert.ok(reason instanceof LeaseLostError);
     assert.equal(reason.cause, firstLease?.reason);
-    assert.ok(epochs[1]! > epochs[0]!);
-    assert.equal(signals[1]!.aborted, false);
+    assert.ok(strictlyIncreases(epochs));
+    assert.equal(next?.aborted, false);
   });
 });
 
@@ -641,7 +640,7 @@ describe('Over a socket store', () => {
         leads.map(({ instance }) => instance),
         ['first', 'second'],
       );
-      assert.ok(leads[1]!.epoch > leads[0]!.epoch);
+      assert.ok(strictlyIncreases(leads.map(({ epoch }) => epoch)));
       assert.equal(second.hasLeadership, true);
     },
   );

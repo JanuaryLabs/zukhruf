@@ -6,6 +6,8 @@ import { build } from 'esbuild';
 import { describe } from '@zukhruf/parameterized-test';
 import { DockerTestbed, forLogMessage } from '@zukhruf/testing/docker';
 
+import { isRecord } from '../../shared/is-record.ts';
+
 /**
  * Containers are platform setup that no operation of the stores exposes. Two
  * containers on one machine share its kernel and a volume, but each has its own
@@ -84,8 +86,8 @@ interface ContainerOptions {
 /** The image and the shared lock directory, for one container. */
 const placement = ({ volume, hostname, source }: ContainerOptions) => ({
   Image: image,
-  ...(hostname ? { Hostname: hostname } : {}),
-  ...(source ? { Env: [`SOURCE=${source}`] } : {}),
+  ...(hostname === undefined ? {} : { Hostname: hostname }),
+  ...(source === undefined ? {} : { Env: [`SOURCE=${source}`] }),
   HostConfig: {
     Binds: [`${volume.name}:/locks`],
   },
@@ -104,11 +106,36 @@ async function holdingIn(
   const line = stdout
     .split('\n')
     .find((candidate) => candidate.includes('"holding"'));
-  assert.ok(line, `The holder in ${container.id} must take the key`);
-  return JSON.parse(line);
+  if (line === undefined) {
+    throw new Error(`The holder in ${container.id} must take the key`);
+  }
+  const holding: unknown = JSON.parse(line);
+  if (
+    !isRecord(holding) ||
+    typeof holding.pid !== 'number' ||
+    typeof holding.token !== 'string'
+  ) {
+    throw new TypeError(`Not the message of a holder: ${line}`);
+  }
+  return { pid: holding.pid, token: holding.token };
 }
 
 type Grant = { acquired: false } | { acquired: true; value: string };
+
+/** What a waiter got: the last line of its output. */
+function lastGrant(output: string): Grant {
+  const line = output.trimEnd().split('\n').at(-1) ?? '';
+  const grant: unknown = JSON.parse(line);
+  if (isRecord(grant) && grant.acquired === false) return { acquired: false };
+  if (
+    isRecord(grant) &&
+    grant.acquired === true &&
+    typeof grant.value === 'string'
+  ) {
+    return { acquired: true, value: grant.value };
+  }
+  throw new TypeError(`Not the result of a waiter: ${line}`);
+}
 
 /** Runs a waiter as the main process (PID 1) of a new container. */
 async function waiterIn(
@@ -125,7 +152,7 @@ async function waiterIn(
       await waiterSource(storeName, waitAtMost),
     ],
   });
-  return JSON.parse(stdout.trimEnd().split('\n').at(-1)!);
+  return lastGrant(stdout);
 }
 
 /** The waiter got the key, with a newer token than the holder it replaced. */
@@ -264,7 +291,7 @@ void describe.each(stores, (storeName) =>
 
       // Assert: one PID namespace is the case the stores are built for.
       assertTakenOver(
-        JSON.parse(output.trimEnd().split('\n').at(-1)!),
+        lastGrant(output),
         held,
         'A dead holder in the waiter’s own PID namespace must be evicted',
       );

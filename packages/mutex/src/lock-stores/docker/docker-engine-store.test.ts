@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import type { Readable } from 'node:stream';
 import { test } from 'node:test';
 
-import { untilAborted } from '@zukhruf/async';
+import { Latch, untilAborted } from '@zukhruf/async';
 import { ClientDisposedError, Docker, type EngineApi } from '@zukhruf/docker';
 import { NameTakenError } from '@zukhruf/docker-lease';
 import { TemporaryFiles } from '@zukhruf/fs';
@@ -20,7 +20,9 @@ import { DockerTestbed, forLogMessage } from '@zukhruf/testing/docker';
 import { LeaseLostError, Mutex } from '../../index.ts';
 import { handOver } from '../../testing/hand-over.ts';
 import { hold } from '../../testing/hold.ts';
+import { strictlyIncreases } from '../../testing/strictly-increases.ts';
 import {
+  engineLocation,
   engineProxy,
   proxyless,
 } from '../../testing/subjects/docker-engine.ts';
@@ -456,7 +458,7 @@ test('a holder whose client is disposed loses the key, and the cause is the end 
     await once(handle.signal, 'abort', { signal: t.signal });
 
   // Assert
-  const { reason } = handle.signal;
+  const reason: unknown = handle.signal.reason;
   assert.ok(reason instanceof LeaseLostError);
   assert.equal(reason.subject, 'report:daily');
   assert.ok(reason.cause instanceof ClientDisposedError);
@@ -832,10 +834,9 @@ test('a token is an engine time between the acquire and the grant', async () => 
   const after = await milliseconds();
 
   // Assert
-  assert.ok(
-    token >= before * 1000n && token < (after + 1n) * 1000n,
-    `The token ${token} is not between ${before} ms and ${after} ms`,
-  );
+  const outside = `The token ${token} is not between ${before} ms and ${after} ms`;
+  assert.ok(token >= before * 1000n, outside);
+  assert.ok(token < (after + 1n) * 1000n, outside);
 });
 
 test(
@@ -882,7 +883,7 @@ test('a claim name that a container which is no lease has rejects with NameTaken
     filters: labelled,
   });
   const name = claim?.Names?.[0]?.slice(1);
-  assert.ok(name);
+  if (name === undefined) throw new Error('The claim has no name');
   await holder.release();
   const foreign = await fixture.docker.containers.create(
     {
@@ -905,12 +906,18 @@ test('a claim name that a container which is no lease has rejects with NameTaken
   );
 
   // Assert
-  for (const outcome of settled) {
-    assert.ok(outcome.status === 'rejected');
-    assert.ok(outcome.reason instanceof NameTakenError);
-    assert.equal(outcome.reason.takenName, name);
-    assert.equal(outcome.reason.container, foreign.id);
-  }
+  const refused = { takenName: name, container: foreign.id };
+  assert.deepEqual(
+    settled.map((outcome) =>
+      outcome.status === 'rejected' && outcome.reason instanceof NameTakenError
+        ? {
+            takenName: outcome.reason.takenName,
+            container: outcome.reason.container,
+          }
+        : outcome,
+    ),
+    [refused, refused],
+  );
   // The engine removes the container of a refused caller once its connection ended.
   await waitFor(
     async () => {
@@ -990,7 +997,9 @@ test('a waiter gets the key when the released claim stays dead after a failed re
   });
   const name = claim?.Names?.[0]?.slice(1);
   const labels = claim?.Labels;
-  assert.ok(name && labels);
+  if (name === undefined || labels === undefined) {
+    throw new Error('The claim has no name or no labels');
+  }
   await holder.release();
   const ended = await fixture.docker.containers.create(
     {
@@ -1062,7 +1071,8 @@ test(
       all: true,
       filters: labelled,
     });
-    assert.ok(claim && others.length === 0);
+    assert.ok(claim, 'There is no claim');
+    assert.deepEqual(others, []);
     await (
       await fixture.docker.containers.find(claim.Id)
     )?.remove({ force: true });
@@ -1119,35 +1129,35 @@ test('two stores on one engine never run tasks of one key at the same time', asy
     clock: globalThis,
     environment: process.env,
   });
-  const mutexes = [new Mutex(fixture.store()), new Mutex(fixture.store(other))];
+  const first = new Mutex(fixture.store());
+  const second = new Mutex(fixture.store(other));
   let inside = 0;
   let most = 0;
   const tokens: bigint[] = [];
 
   // Act
   await Promise.all(
-    [0, 1, 2, 3, 4, 5].map((index) =>
-      mutexes[index % 2]?.acquire('report:daily', async (lease) => {
+    [0, 1, 2, 3, 4, 5].map((index) => {
+      const [own, others] = index % 2 === 0 ? [first, second] : [second, first];
+      return own.acquire('report:daily', async (lease) => {
         inside += 1;
         most = Math.max(most, inside);
         tokens.push(lease.token.value);
         // The task stays inside for a whole grant and release of the other
         // store, so a wrong grant to a task that waits shows by then.
-        await mutexes[(index + 1) % 2]?.acquire(
-          `report:weekly ${index}`,
-          async () => {},
-          { signal: t.signal },
-        );
+        await others.acquire(`report:weekly ${index}`, async () => {}, {
+          signal: t.signal,
+        });
         inside -= 1;
-      }),
-    ),
+      });
+    }),
   );
 
   // Assert
   assert.equal(most, 1, 'Two tasks of one key ran at the same time');
   assert.equal(tokens.length, 6);
   assert.ok(
-    tokens.every((token, index) => index === 0 || token > tokens[index - 1]!),
+    strictlyIncreases(tokens),
     `The tokens did not increase in grant order: ${tokens.join(', ')}`,
   );
 });
@@ -1203,7 +1213,8 @@ test('tryAcquire gives up on a held key and takes a free one', async () => {
 
   // Assert
   assert.equal(whileHeld, undefined);
-  assert.ok(afterRelease && afterRelease.token.value > holder.token);
+  assert.ok(afterRelease);
+  assert.ok(afterRelease.token.value > holder.token);
 });
 
 test('isHeld tells a held key from a free one and creates nothing', async () => {
@@ -1256,7 +1267,9 @@ test('a claim that runs with no holder, as a restart of the engine can leave it,
   const [claim] = await fixture.docker.containers.list({ filters: labelled });
   const { Image: image, Labels: labels, Names: names } = claim ?? {};
   const name = names?.[0]?.slice(1);
-  assert.ok(image && labels && name);
+  if (image === undefined || labels === undefined || name === undefined) {
+    throw new Error('The claim has no image, no labels or no name');
+  }
   await holder.release();
   const orphan = await fixture.docker.containers.create(
     {
@@ -1296,7 +1309,7 @@ test('the tokens of one key increase', async () => {
 
   // Assert
   assert.ok(
-    tokens.every((token, index) => index === 0 || token > tokens[index - 1]!),
+    strictlyIncreases(tokens),
     `The tokens did not increase: ${tokens.join(', ')}`,
   );
 });
@@ -1311,7 +1324,7 @@ test('a cancelled acquire rejects with the reason of its signal and leaves no cl
   const holder = await hold(new Mutex(fixture.store()), 'report:daily');
   const cancel = new AbortController();
   const reason = new Error('cancelled');
-  const waitSent = Promise.withResolvers<void>();
+  const waitSent = new Latch();
   const onRequest = (message: unknown) => {
     if (
       typeof message === 'object' &&
@@ -1321,7 +1334,7 @@ test('a cancelled acquire rejects with the reason of its signal and leaves no cl
       message.request.method === 'GET' &&
       /\/events\?/.test(message.request.path)
     ) {
-      waitSent.resolve();
+      waitSent.open();
     }
   };
   subscribe('http.client.request.created', onRequest);
@@ -1331,7 +1344,7 @@ test('a cancelled acquire rejects with the reason of its signal and leaves no cl
       async () => 'ran',
       { signal: cancel.signal },
     );
-    await untilAborted(waitSent.promise, t.signal);
+    await untilAborted(waitSent.wait(), t.signal);
 
     // Act
     cancel.abort(reason);
@@ -1526,8 +1539,7 @@ test('a rung left by a killed test process is removed by the reaper of that proc
         `The test process did not take the key:\n${run.stdout}\n${run.stderr}`,
       );
     });
-    const fixture: { namespace: string } = JSON.parse(location);
-    namespace = fixture.namespace;
+    namespace = engineLocation(location).namespace;
 
     // Assert
     const filters = { label: [`${namespaceLabel}=${namespace}`] };
@@ -1587,11 +1599,11 @@ test(
       `HTTP/1.1 500 Internal Server Error\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(refusal)}\r\n\r\n${refusal}`,
     );
     const warnings: Error[] = [];
-    const warned = Promise.withResolvers<void>();
+    const warned = new Latch();
     const onWarning = (warning: Error) => {
       if (warning.name !== 'DockerEngineStoreWarning') return;
       warnings.push(warning);
-      warned.resolve();
+      warned.open();
     };
     process.on('warning', onWarning);
     try {
@@ -1601,7 +1613,7 @@ test(
       )?.remove({ force: true });
 
       // Assert
-      await untilAborted(warned.promise, t.signal);
+      await untilAborted(warned.wait(), t.signal);
       assert.equal(warnings.length, 1);
       const [warning] = warnings;
       assert.ok(warning instanceof DockerEngineStoreWarning);

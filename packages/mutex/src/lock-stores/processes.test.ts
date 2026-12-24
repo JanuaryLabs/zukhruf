@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { untilAborted } from '@zukhruf/async';
+import { Latch, untilAborted } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { describe, test } from '@zukhruf/parameterized-test';
 import { NodeCommand } from '@zukhruf/process';
@@ -25,6 +25,7 @@ import { roundsFor } from '../testing/contract/window.ts';
 import { handOver } from '../testing/hand-over.ts';
 import { hold } from '../testing/hold.ts';
 import { modesUrl, mutexUrl } from '../testing/module-urls.ts';
+import { strictlyIncreases } from '../testing/strictly-increases.ts';
 import * as dockerEngine from '../testing/subjects/docker-engine.ts';
 import * as ipc from '../testing/subjects/ipc.ts';
 import * as lockFile from '../testing/subjects/lock-file.ts';
@@ -106,14 +107,14 @@ function processes<H extends Host>(
         await using fixture = await store.fixture(process.env);
         await using host = await store.open(fixture.location);
         const mutex = new Mutex(host.store);
-        const entered = Promise.withResolvers<void>();
-        const release = Promise.withResolvers<void>();
+        const entered = new Latch();
+        const release = new Latch();
         const holding = mutex.acquire('report:daily', async () => {
-          entered.resolve();
-          await release.promise;
+          entered.open();
+          await release.wait();
         });
         try {
-          await entered.promise;
+          await entered.wait();
 
           // Act
           // The child must report its look.
@@ -135,7 +136,7 @@ function processes<H extends Host>(
             true,
           );
         } finally {
-          release.resolve();
+          release.open();
           await holding;
         }
       });
@@ -372,9 +373,7 @@ function processes<H extends Host>(
           .split('\n')
           .map(BigInt);
         assert.ok(
-          tokens.every(
-            (token, index) => index === 0 || token > tokens[index - 1]!,
-          ),
+          strictlyIncreases(tokens),
           'Fencing tokens must strictly increase in grant order across every process',
         );
       });

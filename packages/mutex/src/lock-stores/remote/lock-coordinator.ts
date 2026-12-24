@@ -385,8 +385,8 @@ class Peer {
         if (!this.#register(request.id)) return;
         const claim = this.#coordinator.reassert(
           request.key,
-          // isLockRequest admits only a token that parses.
-          FencingToken.parse(request.token)!,
+          // isLockRequest admits only a token of decimal digits.
+          new FencingToken(BigInt(request.token)),
           () => this.#lose(request.id),
           this.#session,
         );
@@ -418,7 +418,8 @@ class Peer {
     if (request.op === 'reasserted') throw error;
     this.#requested.delete(request.id);
     if (error instanceof EpochExhaustedError && this.#onTokensExhausted) {
-      return this.#onTokensExhausted();
+      this.#onTokensExhausted();
+      return;
     }
     const message = Error.isError(error) ? error.message : String(error);
     switch (request.op) {

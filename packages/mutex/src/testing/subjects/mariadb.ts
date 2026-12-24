@@ -90,7 +90,7 @@ const module: StoreModule = {
   export: 'openInProcess',
 };
 
-export const subject: Subject<Host> = {
+export const subject: Subject = {
   name: 'MariadbStore',
   fixture: mariadbFixture,
   open: async (location) => {
@@ -177,7 +177,9 @@ export const sessionControl: SessionControl = {
       async killHolder() {
         const [holder] = sessions;
         assert.ok(holder, 'The store must hold a session');
-        await admin.query(`KILL ${holder.threadId}`);
+        const { threadId } = holder;
+        if (threadId === null) throw new Error('The session has no thread');
+        await admin.query(`KILL ${threadId}`);
       },
       async [Symbol.asyncDispose]() {
         await admin.end();
@@ -208,6 +210,7 @@ export const sessionControl: SessionControl = {
       store: storeOn(async () => session, heartbeatInterval, globalThis),
       async kill(signal) {
         const killed = reconnecting.first.threadId;
+        if (killed === null) throw new Error('The session has no thread');
         await admin.query(`KILL ${killed}`);
         await waitFor(
           async () => {
