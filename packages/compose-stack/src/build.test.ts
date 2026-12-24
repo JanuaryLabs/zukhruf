@@ -114,7 +114,11 @@ test('a SIGKILL of the process leaves no container, network, volume or image', a
   );
   await using process = await stackProcess(shop.file, scene.labels, t.signal);
   await process.start();
-  assert.equal((await scene.left()).length, 3);
+  assert.equal(
+    (await scene.left()).length,
+    4,
+    'a service, the ingress, a network and a volume',
+  );
   assert.equal((await scene.images()).length, 1);
 
   // Act
@@ -229,7 +233,11 @@ test('a SIGKILL while a service gets ready leaves no container, network, volume 
   try {
     process.begin();
     await events.find(() => true);
-    assert.equal((await scene.left()).length, 3);
+    assert.equal(
+      (await scene.left()).length,
+      4,
+      'a service, the ingress, a network and a volume',
+    );
     assert.equal((await scene.images()).length, 1);
 
     // Act

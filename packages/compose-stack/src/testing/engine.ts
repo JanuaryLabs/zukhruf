@@ -51,7 +51,7 @@ export async function engine(signal: AbortSignal) {
 export function objects(docker: Docker, labels: Record<string, string>) {
   const own = Object.entries(labels).map((label) => label.join('='));
   const filters = { label: [...own, 'com.docker.compose.project'] };
-  const containers = async () =>
+  const all = async () =>
     (await docker.containers.list({ all: true, filters })).map(
       ({ Id, Labels, Image }) => ({
         id: Id,
@@ -60,6 +60,9 @@ export function objects(docker: Docker, labels: Record<string, string>) {
         service: Labels?.['com.docker.compose.service'] ?? '',
       }),
     );
+  /** The services of the files, so not the ingress, which each stack has. */
+  const containers = async () =>
+    (await all()).filter(({ service }) => service !== 'ingress');
   const networks = async () =>
     (await docker.networks.list({ filters })).map(({ Name, Labels }) => ({
       name: Name,
@@ -73,12 +76,14 @@ export function objects(docker: Docker, labels: Record<string, string>) {
     );
   return {
     containers,
+    /** With the ingress. */
+    all,
     networks,
     volumes,
     images,
     /** What is left of the stacks. The built images stay until the owner ends. */
     left: async () => [
-      ...(await containers()).map(({ service }) => service),
+      ...(await all()).map(({ service }) => service),
       ...(await networks()).map(({ name }) => name),
       ...(await volumes()),
     ],

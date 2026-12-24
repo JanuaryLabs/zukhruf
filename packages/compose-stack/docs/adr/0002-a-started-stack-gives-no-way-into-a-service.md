@@ -20,7 +20,7 @@ A black-box test uses an app only through what the app publishes. Such a test su
 1. A started stack has `fetch`, `proxy`, `stop(service)` and its disposal, and nothing else.
 2. `fetch` and `proxy` reach only published ports ([ADR 0005](./0005-one-ingress-proxy-passes-only-the-ports-that-the-compose-files-publish.md)).
 3. `stop()` gives the exit code. The end of a process on its stop signal is what an operator sees, so it is part of the outside.
-4. `ComposeStackStartError` gives each service with its state, its health and its exit code. The last lines of a failed service are in its message only. A start that fails with no failed service, such as a name in `start` that is no service or a program that the engine cannot start, rejects with the `ComposeCommandError` of the Compose command ([ADR 0004](./0004-the-package-runs-the-compose-cli-through-command-of-zukhruf-process.md)).
+4. `ComposeStackStartError` gives each service with its state, its health and its exit code. The last lines of a failed service are in its message only. The ingress is not among the services, unless it is what failed, because it is no service of the files. A start that fails with no failed service, such as a name in `start` that is no service or a program that the engine cannot start, rejects with the `ComposeCommandError` of the Compose command ([ADR 0004](./0004-the-package-runs-the-compose-cli-through-command-of-zukhruf-process.md)).
 
 ## Considered Options
 

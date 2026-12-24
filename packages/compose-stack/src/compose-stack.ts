@@ -9,14 +9,25 @@ import { ComposeCli, VARIABLES_FILE } from './compose-cli.ts';
 import { ComposeCommandError } from './compose-command-error.ts';
 import { ComposeStackStartError } from './compose-stack-start-error.ts';
 import {
+  INGRESS,
+  INGRESS_PORT,
+  OUTSIDE_NETWORK,
+  withIngress,
+} from './ingress.ts';
+import { findContainers, join } from './joined-containers.ts';
+import {
   type ResolvedModel,
+  STACK_NETWORK,
   buildModel,
   hasBuild,
+  publishedPorts,
   stackModel,
   withSubnet,
 } from './model.ts';
 import { failureMessage, readReports } from './service-reports.ts';
 import { SharedBuild } from './shared-build.ts';
+import { stackFetch } from './stack-fetch.ts';
+import { refuseTakenNames } from './stack-names.ts';
 import { firstFreeSubnet } from './subnets.ts';
 import { type ComposeVariables, composeVariables } from './variables.ts';
 
@@ -38,10 +49,16 @@ export interface StartSettings {
   readonly start?: readonly [string, ...string[]];
   /** The variables of the Compose files. No `.env` file is read, and no variable of this process but `PATH`. */
   readonly variables?: Readonly<Record<string, string>>;
+  /** The name in the stack → the id of a container outside it. The stack never starts, stops or removes it. */
+  readonly containers?: Readonly<Record<string, string>>;
 }
 
 export interface StartedComposeStack extends AsyncDisposable {
-  /** Takes the stack down, with its volumes. */
+  /** The platform's `fetch`, for the ports that the Compose files publish: `http://<service>:<container port>`. Another URL rejects with a `TypeError`. */
+  readonly fetch: typeof globalThis.fetch;
+  /** For a client that takes an HTTP proxy, such as a browser. It refuses with 403 what the Compose files do not publish. */
+  readonly proxy: URL;
+  /** Ends each open response, takes each joined container off the network, and takes the stack down with its volumes. */
   [Symbol.asyncDispose](): Promise<void>;
 }
 
@@ -71,11 +88,11 @@ export class ComposeStack {
   }
 
   async start(
-    { start, variables = {} }: StartSettings,
+    { start, variables = {}, containers = {} }: StartSettings,
     cancel: CancelOptions = {},
   ): Promise<StartedComposeStack> {
     const { signal } = cancel;
-    const services: readonly string[] = start ?? [];
+    const services = start === undefined ? [] : [...start, INGRESS];
     const given = composeVariables(variables, this.#environment);
     const labels = await this.#owner.labels(cancel);
     await using made = new AsyncDisposableStack();
@@ -93,13 +110,21 @@ export class ComposeStack {
         signal,
       ),
     );
+    refuseTakenNames(Object.keys(resolved.services), Object.keys(containers));
+    const { docker } = this.#owner;
+    const outsiders = await findContainers(docker, containers, cancel);
     if (hasBuild(resolved))
       await this.#build.wait(
         (stop) => this.#buildImages(resolved, given, labels, stop),
         signal,
       );
 
-    const stack = stackModel(resolved, { project, tag: this.#tag, labels });
+    const published = publishedPorts(resolved);
+    const stack = withIngress(
+      stackModel(resolved, { project, tag: this.#tag, labels }),
+      { published, labels },
+    );
+    await docker.networks.createOrGet({ Name: OUTSIDE_NETWORK }, cancel);
     // Before the create, because one that fails or is cut leaves objects.
     made.defer(async () => {
       await cli.run({ model: JSON.stringify(stack) }, [
@@ -115,6 +140,13 @@ export class ComposeStack {
       await cli.run({ model: onSubnet }, ['create', ...services], signal);
       return onSubnet;
     });
+    if (outsiders.length > 0) {
+      const name = `${project}_${STACK_NETWORK}`;
+      const network = await docker.networks.find(name, cancel);
+      if (network === undefined)
+        throw new Error(`docker compose create made no network ${name}.`);
+      for (const outsider of outsiders) made.use(await join(network, outsider));
+    }
     try {
       await cli.run(
         { model },
@@ -123,17 +155,31 @@ export class ComposeStack {
       );
     } catch (error) {
       if (!(error instanceof ComposeCommandError)) throw error;
-      const reports = await readReports(this.#owner.docker, project, cancel);
+      const reports = await readReports(docker, project, cancel);
       const failed = reports.filter((report) => report.failed);
       if (failed.length === 0) throw error;
       throw new ComposeStackStartError(
         failureMessage(project, failed),
-        reports.map(({ state }) => state),
+        // The ingress is no service of the files, so only its failure says something.
+        reports
+          .filter(({ state, failed }) => failed || state.name !== INGRESS)
+          .map(({ state }) => state),
         { cause: error },
       );
     }
+    const address = await cli.run(
+      { model },
+      ['port', INGRESS, String(INGRESS_PORT)],
+      signal,
+    );
+    const proxy = new URL(`http://${address.trim()}`);
+    const { fetch } = made.use(stackFetch(proxy, published));
     const owned = made.move();
-    return { [Symbol.asyncDispose]: () => owned.disposeAsync() };
+    return {
+      fetch,
+      proxy,
+      [Symbol.asyncDispose]: () => owned.disposeAsync(),
+    };
   }
 
   async #buildImages(

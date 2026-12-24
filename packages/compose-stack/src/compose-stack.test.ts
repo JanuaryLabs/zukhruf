@@ -143,7 +143,11 @@ test('the disposal leaves no container, network or volume, and does not wait for
     files: [shop.file],
   });
   const stack = await stacks.start({}, { signal: t.signal });
-  assert.equal((await scene.left()).length, 3);
+  assert.equal(
+    (await scene.left()).length,
+    4,
+    'web, the ingress, a network and a volume',
+  );
 
   // Act
   await stack[Symbol.asyncDispose]();

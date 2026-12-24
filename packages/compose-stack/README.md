@@ -58,6 +58,14 @@ services:
 
 `stack.fetch` and `stack.proxy` reach the container port of each published port, under the name of its service. The app sees the same `Host` that its other services use. Every other name and port is refused. No port of a service is opened on the engine's host, so stacks never collide on one ([ADR 0002](./docs/adr/0002-a-started-stack-gives-no-way-into-a-service.md), [ADR 0005](./docs/adr/0005-one-ingress-proxy-passes-only-the-ports-that-the-compose-files-publish.md)).
 
+`stack.fetch` is the `fetch` of the platform, so it takes the same `Request` and `FormData` and gives the same `Response`. A URL that the files do not publish rejects with a `TypeError` before anything is sent:
+
+```
+The Compose files do not publish port 9090 of "api", so the stack does not reach it. They publish api:3000.
+```
+
+`stack.proxy` is for a client that takes an HTTP proxy, such as a browser. It answers 403 to what the files do not publish. A tool that cannot use an HTTP proxy, such as mcp-fuzzer or Specmatic, runs as a service in a Compose file of its own, beside the files of the app.
+
 ## Join a container that runs outside the stack
 
 A stack can use a server that many stacks share, such as one database server for a whole test run. Name the container, and the services reach it under that name:
@@ -77,7 +85,7 @@ await using stack = await stacks.start({
 });
 ```
 
-The caller makes the database and drops it. `await using` disposes in reverse order, so the stack is down before the database goes. The package reads no meaning in the container ([ADR 0001](./docs/adr/0001-the-stack-is-a-docker-primitive-that-joins-containers-and-knows-no-database.md)).
+The caller makes the database and drops it. `await using` disposes in reverse order, so the stack is down before the database goes. A joined container is not published, so `stack.fetch` and `stack.proxy` do not reach it. One container can have two names: give both names the same id. An id that no container has rejects the start with an error that has the name and the id. The package reads no meaning in the container ([ADR 0001](./docs/adr/0001-the-stack-is-a-docker-primitive-that-joins-containers-and-knows-no-database.md)).
 
 ## Run an emulator that no registry has
 
@@ -155,6 +163,7 @@ export class ComposeStack {
 }
 
 export interface StartedComposeStack extends AsyncDisposable {
+  /** A URL that the Compose files do not publish rejects with a `TypeError`. */
   readonly fetch: typeof globalThis.fetch;
   /** For a client that takes an HTTP proxy, such as a browser. */
   readonly proxy: URL;
@@ -185,7 +194,7 @@ export class ComposeCommandError extends Error {
 }
 ```
 
-A name that is used twice rejects the start with a `TypeError`: a key of `containers` that is a service of the files, and a service named `ingress`, which is the stack's own. `stop()` of a name that is not a started service of the stack rejects with a `TypeError` too, and that includes a joined container.
+A name that is used twice rejects the start with a `TypeError` before anything is created: a key of `containers` that is a service of the files, and a service or a key of `containers` with the name `ingress`, which is the stack's own. `API` and `api` are the same name, because the DNS of the engine does not regard case. `stop()` of a name that is not a started service of the stack rejects with a `TypeError` too, and that includes a joined container.
 
 ## What happens underneath
 

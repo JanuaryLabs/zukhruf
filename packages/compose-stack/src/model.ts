@@ -30,19 +30,24 @@ export type ResolvedModel = Compose & {
   readonly volumes?: Readonly<Record<string, ResolvedVolume>>;
 };
 
-/** The container ports that the files publish with tcp, by service (ADR 0005). */
-export function publishedPorts(
-  model: ResolvedModel,
-): ReadonlyMap<string, readonly number[]> {
+/** The container ports that the files publish with tcp, by service (ADR 0005). The names are in lower case, because a URL gives its host so and the DNS of the engine does not regard case. */
+export type PublishedPorts = ReadonlyMap<
+  string,
+  readonly [number, ...number[]]
+>;
+
+export function publishedPorts(model: ResolvedModel): PublishedPorts {
   return new Map(
-    Object.entries(model.services).map(([name, service]) => {
+    Object.entries(model.services).flatMap(([name, service]) => {
       const ports: readonly ResolvedPort[] = service.ports ?? [];
-      return [
-        name,
+      const [first, ...rest] = new Set(
         ports
           .filter(({ protocol }) => protocol === 'tcp')
           .map(({ target }) => target),
-      ];
+      );
+      return first === undefined
+        ? []
+        : [[name.toLowerCase(), [first, ...rest]] as const];
     }),
   );
 }
@@ -123,6 +128,7 @@ export function withSubnet(stack: Compose, subnet: string): Compose {
   return {
     ...stack,
     networks: {
+      ...stack.networks,
       [STACK_NETWORK]: {
         ...stack.networks?.[STACK_NETWORK],
         ipam: { config: [{ subnet }] },

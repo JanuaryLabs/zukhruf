@@ -5,8 +5,11 @@ import { ComposeCommandError } from './compose-command-error.ts';
 /** The words of the engine for a subnet that a network holds. */
 const SUBNET_TAKEN = 'Pool overlaps with other one on this address space';
 
+/** Holds the network of each stack. */
+export const STACK_ADDRESSES = '10.237.0.0/16';
+
 /**
- * Each /26 of 10.237.0.0/16 once, in a random order. No default address pool of
+ * Each /26 of `STACK_ADDRESSES` once, in a random order. No default address pool of
  * Docker, which gives about 31 bridge networks in all, covers this range (ADR
  * 0003).
  */

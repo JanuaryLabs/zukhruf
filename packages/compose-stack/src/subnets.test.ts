@@ -15,7 +15,7 @@ const TAKEN = [
 ];
 
 test(
-  'a start draws another subnet until it has one that no network holds',
+  'on an engine with no stack yet, a start draws another subnet until it has one that no network holds, and makes the network outside with no label of the owner',
   { skip: skipRemote },
   async (t) => {
     // Arrange
@@ -54,6 +54,8 @@ test(
     for (const subnet of subnets)
       assert.match(subnet, /^10\.237\.2(4\d|5[0-5])\.\d+\/26$/);
     assert.equal((await containers()).length, 3);
+    const outside = await own.docker.networks.find('compose-stack-outside');
+    assert.deepEqual((await outside?.inspect())?.Labels, {});
     for (const stack of started) await stack[Symbol.asyncDispose]();
   },
 );
