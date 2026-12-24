@@ -95,7 +95,7 @@ The thread stays alive after its call to `log`: the server holds the link while 
 
 ## Serve the methods of an object
 
-`server.serve(link)` opens the supervisor `link` and answers each request on it with the value of the method, or with the error that it threw. It serves only the methods that `methods` names, each with the check of its parameters: a method of the target with no check is refused, as is a request whose parameters fail the check. The server holds the link while it serves, as a listening `net.Server` keeps the process alive: until the link is closed or unavailable. An answer that does not reach the link is dropped, because its caller is gone. An answer that the channel cannot carry goes as a `RemoteSerializationError` in its place, with the channel's error as its `cause`: the method ran, and the caller decides whether to call again. A notification's method that throws emits a `ServerWarning` (`ZUKHRUF_RPC_NOTIFICATION_FAILED`), because nothing answers a notification.
+`server.serve(link)` opens the supervisor `link` and answers each request on it with the value of the method, or with the error that it threw. It serves only the methods that `methods` names, each with the check of its parameters: a method of the target with no check is refused, as is a request whose parameters fail the check. The server holds the link while it serves, as a listening `net.Server` keeps the process alive: until the link is closed or unavailable. An answer that does not reach the link is dropped, because its caller is gone. A thrown error with a field that the channel refuses, such as a function on a thread's port, goes without that field, and `omittedFields(error)` names it (ADR 0008). Any other answer that the channel cannot carry goes as a `RemoteSerializationError` in its place, with the channel's error as its `cause`: the method ran, and the caller decides whether to call again. A notification's method that throws emits a `ServerWarning` (`ZUKHRUF_RPC_NOTIFICATION_FAILED`), because nothing answers a notification.
 
 Each end can run a `Client` and a `Server` on one link, as StreamJsonRpc's `JsonRpc` does: the client reads the responses and the server reads the requests.
 
@@ -121,7 +121,17 @@ A call holds the link from its add until it is taken, so the process exits only 
 
 ## Carry errors across
 
-`new ErrorCodec(classes)` encodes a thrown value as `{ name, message, stack, fields, cause }`, a `DOMException` as `{ domException: { name, message, stack, cause } }`, and rebuilds it on the other end. `structuredClone` and `v8.serialize` rebuild every error as its native base class and drop own fields such as `code`. The codec rebuilds an error of a listed class, or of a native class (`Error`, `TypeError`, `RangeError` and the others that HTML's structured clone keeps), as an instance of that class with the peer's message, stack, cause and own fields. It does not run the class's constructor. A `DOMException`, such as the `AbortError` of an aborted signal, arrives as a `DOMException` with its name, so with its `code`, and with its message, stack and cause, as the structured clone gives it; a subclass arrives as a plain `DOMException`, without its own fields. An error of a class that the codec does not list arrives as a `ServerError` with the peer's name, message and fields. A thrown value that is not an error arrives as it is.
+`new ErrorCodec(classes)` encodes a thrown value as `{ name, message, stack, fields, cause }`, a `DOMException` as `{ domException: { name, message, stack, cause } }`, and rebuilds it on the other end. Each of the two shapes also has `omitted`, the names of what was left out, when a channel refused a part of it. `structuredClone` and `v8.serialize` rebuild every error as its native base class and drop own fields such as `code`. The codec rebuilds an error of a listed class, or of a native class (`Error`, `TypeError`, `RangeError` and the others that HTML's structured clone keeps), as an instance of that class with the peer's message, stack, cause and own fields. It does not run the class's constructor. A `DOMException`, such as the `AbortError` of an aborted signal, arrives as a `DOMException` with its name, so with its `code`, and with its message, stack and cause, as the structured clone gives it; a subclass arrives as a plain `DOMException`, without its own fields. An error of a class that the codec does not list arrives as a `ServerError` with the peer's name, message and fields. A thrown value that is not an error arrives as it is.
+
+When the channel refuses the error, the server sends it again without what the channel cannot carry: the own fields that it refuses, or a cause that is not an error and that it refuses. The class, the message, the stack and every other field go. `omittedFields(error)` gives the names of what was left out, and a log that prints the error shows them too. A cause that is an error has its own names (ADR 0008).
+
+`omittedFields(error)` is `[]` when no channel refused the error. That does not say that every value arrived as it was thrown, because a channel can change or drop a value and refuse nothing, and nothing names that value:
+
+| Channel           | A field that holds a function | A field that holds a `Response` |
+| ----------------- | ----------------------------- | ------------------------------- |
+| A thread's port   | Left out and named            | Left out and named              |
+| `'advanced'` IPC  | Left out and named            | Arrives as `{}`, not named      |
+| `'json'` IPC      | Dropped, not named            | Arrives as `{}`, not named      |
 
 ## Share a channel with the application
 
@@ -141,7 +151,7 @@ A call holds the link from its add until it is taken, so the process exits only 
 | `ConnectionLostError`   | A call was in flight on a connection that was lost, the client was disposed, or no peer can come again. |
 | `ServerError`           | The peer threw an error of a class that this end's codec does not list.                                 |
 | `ConnectionClosedError` | A send of an adapter cannot reach the peer, because the peer is gone or this end closed the connection. |
-| `RemoteSerializationError` | The peer ran the method, and its channel could not carry the answer. The `cause` is the channel's error. |
+| `RemoteSerializationError` | The peer ran the method, and its channel could not carry the value that it returned, or a thrown value that is not an error. The `cause` is the channel's error. |
 | The channel's own error | A call or a notification has a value that the channel cannot carry. Nothing is sent, and the link goes on. |
 | `TypeError`             | The server has no such method, the parameters fail its check, or the answer fails the client's check. As `failed` of a supervisor: its connector gave a connection that it had before. |
 | `RangeError`            | Two classes of an `ErrorCodec` have one name, or `PendingCalls.add` gets an id that waits already.      |
@@ -228,9 +238,10 @@ export class ErrorCodec {
   encode(reason: unknown): EncodedReason;
   decode(encoded: EncodedReason): unknown;
 }
+export function omittedFields(error: Error): readonly string[];
 export type EncodedReason = EncodedError | EncodedDOMException | EncodedValue;
 export interface EncodedDOMException {
-  domException: { name: string; message: string; stack: string | undefined; cause?: EncodedReason };
+  domException: { name: string; message: string; stack: string | undefined; cause?: EncodedReason; omitted?: readonly string[] };
 }
 export function isEncodedReason(value: unknown): value is EncodedReason;
 ````
@@ -241,5 +252,6 @@ export function isEncodedReason(value: unknown): value is EncodedReason;
 - [ADR 0002](./docs/adr/0002-an-error-crosses-as-data-and-is-rebuilt-from-a-list-of-classes-without-its-constructor.md): an error crosses as data and is rebuilt from a list of classes, without its constructor.
 - [ADR 0003](./docs/adr/0003-each-end-checks-what-it-receives.md): each end checks what it receives.
 - [ADR 0004](./docs/adr/0004-a-link-has-one-count-of-holds.md): a link has one count of holds.
-- [ADR 0005](./docs/adr/0005-a-refused-message-rejects-only-its-own-send-and-only-a-lost-peer-is-a-loss.md): a refused message rejects only its own send, and only a lost peer is a loss.
+- [ADR 0005](./docs/adr/0005-a-refused-message-rejects-only-its-own-send-and-only-a-lost-peer-is-a-loss.md): a refused message rejects only its own send, and only a lost peer is a loss (superseded in part by ADR 0008).
+- [ADR 0008](./docs/adr/0008-a-thrown-error-crosses-without-the-fields-that-its-channel-refuses-and-names-them.md): a thrown error crosses without the fields that its channel refuses, and names them.
 - [Copied code](./docs/copied-code.md)

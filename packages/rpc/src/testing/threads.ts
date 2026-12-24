@@ -103,6 +103,26 @@ export async function report(
 }
 
 /**
+ * A child process that serves `target` on the IPC channel to this process,
+ * with the checks `methods`. Its messages go out through `send`.
+ */
+export function startServer(
+  target: string,
+  methods: string,
+  options: NodeStartOptions,
+  send = 'process.send.bind(process)',
+): Promise<NodeProcess> {
+  return new NodeCommand(
+    `
+		import * as rpc from ${JSON.stringify(rpcUrl.href)};
+		const channel = new rpc.ProcessChannelConnection(${send}, { tag: ${JSON.stringify(tag)} });
+		new rpc.Server(${target}, { methods: ${methods}, errors: new rpc.ErrorCodec([]) }).serve(new rpc.ConnectionSupervisor(channel));
+	`,
+    { name: 'server', env: process.env, clock: globalThis },
+  ).start(options);
+}
+
+/**
  * A child process that runs `body` with `client` in scope: a `Client` over
  * the IPC channel to this process, whose answers `answers` checks.
  */

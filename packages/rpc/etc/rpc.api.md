@@ -110,6 +110,7 @@ export interface EncodedDOMException {
         message: string;
         stack: string | undefined;
         cause?: EncodedReason;
+        omitted?: readonly string[];
     };
 }
 
@@ -121,6 +122,7 @@ export interface EncodedError {
     // (undocumented)
     message: string;
     name: string;
+    omitted?: readonly string[];
     // (undocumented)
     stack: string | undefined;
 }
@@ -176,6 +178,9 @@ export type LostCallPolicy<Answer> =
 export type Methods<T> = {
     [K in keyof T]: (...params: never[]) => unknown;
 };
+
+// @public
+export function omittedFields(error: Error): readonly string[];
 
 // @public
 export type ParamChecks<Local extends Methods<Local>> = {
