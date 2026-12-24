@@ -1,3 +1,4 @@
+import type { NullPolicy } from './grouping.ts';
 import type { StoredPassage } from './passage.ts';
 import type { QueryType } from './query-bundle.ts';
 import type { RankedPassage } from './ranked-passage.ts';
@@ -6,9 +7,10 @@ import type { RetrieveOptions } from './retrieve-options.ts';
 import type { Retriever } from './retriever.ts';
 
 /** An item of a grouping: a head, with its groups and, under an `InnerHits`, its members. */
-type Grouped<P extends StoredPassage> = RankedPassage<P> & {
+export type GroupedPassage<P extends StoredPassage> = RankedPassage<P> & {
   readonly collapse: {
     readonly field: string;
+    readonly nullPolicy: NullPolicy;
     readonly values: readonly unknown[];
   };
   readonly innerHits?: unknown;
@@ -35,7 +37,7 @@ export class UngroupRetriever<
   in Q extends QueryType,
   // `in out P`: a filter puts P in a parameter as well (ADR 0015).
   in out P extends StoredPassage,
-  out I extends Grouped<P>,
+  out I extends GroupedPassage<P>,
 > implements Retriever<Q, P, Ungrouped<I>> {
   readonly #retriever: Retriever<Q, P, I>;
 

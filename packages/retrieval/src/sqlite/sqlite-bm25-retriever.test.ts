@@ -4,7 +4,14 @@ import { type DatabaseSync, constants } from 'node:sqlite';
 import { test } from '@zukhruf/parameterized-test';
 import { open } from '@zukhruf/sqlite-open';
 
-import { FieldCollapse, InnerHits, type Metadata, SumScore } from '../index.ts';
+import {
+  FieldCollapse,
+  type GroupScore,
+  InnerHits,
+  type Metadata,
+  type ScoreScale,
+  SumScore,
+} from '../index.ts';
 import {
   AndMatch,
   CommonTermsMatch,
@@ -1008,9 +1015,9 @@ test('under a FieldCollapse on source, topK counts sources, not passages: where 
   assert.deepEqual(
     heads.map(({ passage, collapse }) => [passage.id, collapse]),
     [
-      ['a1', { field: 'source', values: ['A'] }],
-      ['b1', { field: 'source', values: ['B'] }],
-      ['c1', { field: 'source', values: ['C'] }],
+      ['a1', { field: 'source', nullPolicy: 'collapse', values: ['A'] }],
+      ['b1', { field: 'source', nullPolicy: 'collapse', values: ['B'] }],
+      ['c1', { field: 'source', nullPolicy: 'collapse', values: ['C'] }],
     ],
   );
   assertScores(
@@ -1116,16 +1123,18 @@ test('a FieldCollapse over another collapses the heads of the level below by the
         's1a',
         {
           field: 'metadata.product',
+          nullPolicy: 'collapse',
           values: ['p'],
-          over: { field: 'source', values: ['S1'] },
+          over: { field: 'source', nullPolicy: 'collapse', values: ['S1'] },
         },
       ],
       [
         's3a',
         {
           field: 'metadata.product',
+          nullPolicy: 'collapse',
           values: ['q'],
-          over: { field: 'source', values: ['S3'] },
+          over: { field: 'source', nullPolicy: 'collapse', values: ['S3'] },
         },
       ],
     ],
@@ -1225,7 +1234,16 @@ test('a passage that heads several groups of a multi-valued field carries their 
   const scores = lucene(corpus, 'rotate');
   assert.deepEqual(
     heads.map(({ passage, collapse }) => [passage.id, collapse]),
-    [['h1', { field: 'metadata.product', values: ['z', 'a'] }]],
+    [
+      [
+        'h1',
+        {
+          field: 'metadata.product',
+          nullPolicy: 'collapse',
+          values: ['z', 'a'],
+        },
+      ],
+    ],
   );
   assert.ok(
     Math.abs(
@@ -1924,4 +1942,68 @@ test('a host SqliteMatch whose hits give more weights than the index has columns
     message:
       'retrieval_bm25 takes a weight for each column of the index, at most 2, not 3',
   });
+});
+
+test('under a chain, the collapse of a head states the null policy of each level', async () => {
+  // Arrange: x1 and y1 have no product, so each is its own group.
+  using database = sources([
+    { id: 'x1', source: 'X', text: 'rotate rotate the key' },
+    { id: 'y1', source: 'Y', text: 'rotate the signing key' },
+    ...filler,
+  ]);
+  const retriever = new SqliteBM25Retriever({
+    matching: new OrMatch(indexOf(database)),
+    grouping: new FieldCollapse({
+      field: 'metadata.product',
+      nullPolicy: 'expand',
+      over: new FieldCollapse({ field: 'source' }),
+    }),
+  });
+
+  // Act
+  const heads = (await retriever.retrieve('rotate')).passages;
+
+  // Assert
+  const cell = (source: string) => ({
+    field: 'metadata.product',
+    nullPolicy: 'expand',
+    values: [null],
+    over: { field: 'source', nullPolicy: 'collapse', values: [source] },
+  });
+  assert.deepEqual(
+    heads.map(({ passage, collapse }) => [passage.id, collapse]),
+    [
+      ['x1', cell('X')],
+      ['y1', cell('Y')],
+    ],
+  );
+});
+
+test('the grouping SQL of a keyword search states its scale, additive, which a group score of the host reads', async () => {
+  // Arrange
+  using database = sources([
+    { id: 'a1', source: 'A', text: 'rotate the key' },
+    ...filler,
+  ]);
+  const scales: string[] = [];
+  const recordsScale: GroupScore<ScoreScale> = {
+    aggregate: (score, sql) => {
+      scales.push(sql.scale);
+      return sql.sql`max(${score})`;
+    },
+  };
+  const retriever = new SqliteBM25Retriever({
+    matching: new OrMatch(indexOf(database)),
+    grouping: new FieldCollapse({
+      field: 'source',
+      groupScore: recordsScale,
+    }),
+  });
+
+  // Act
+  const heads = (await retriever.retrieve('rotate')).passages;
+
+  // Assert
+  assert.deepEqual(ids(heads), ['a1']);
+  assert.deepEqual(scales, ['additive']);
 });

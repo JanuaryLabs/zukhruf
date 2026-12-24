@@ -5,15 +5,14 @@ import { quoteIdentifier } from '@zukhruf/sql/sqlite';
 import {
   type FieldOf,
   type Fragment,
-  type GroupingSql,
-  type ScoreColumn,
+  type GroupingSqlOf,
   type ScoreScale,
   fragment,
   materialized,
   partsOf,
   statementFragments,
 } from '../grouping.ts';
-import type { Metadata, StoredPassage } from '../passage.ts';
+import type { StoredPassage } from '../passage.ts';
 
 const storedFields = new Set(['source', 'seq', 'start', 'end']);
 
@@ -29,26 +28,28 @@ const columnOf = (field: string): string =>
  * by its id. An array is a JSON array, which `json_each` takes apart (ADR
  * 0028).
  */
-export function sqliteGroupingSql<M extends Metadata, S extends ScoreScale>(
+export function sqliteGroupingSql<S extends ScoreScale>(
   passages: string,
-): GroupingSql<StoredPassage<M>, S> {
+  scale: S,
+): GroupingSqlOf<FieldOf<StoredPassage>, S> {
   const { sql, bind, alias } = statementFragments();
   const column = (row: Fragment, name: string): Fragment =>
     sql`${row}.${fragment([quoteIdentifier(name)])}`;
   const field = (row: Fragment, name: string): Fragment =>
     sql`(SELECT p.${fragment([columnOf(name)])} FROM ${fragment([passages])} p WHERE p."id" = ${column(row, 'id')})`;
   return {
+    scale,
     sql,
     bind,
     alias,
     with: materialized,
     query: (row) => column(row, 'query'),
     id: (row) => column(row, 'id'),
-    score: (row): ScoreColumn<S> => column(row, 'score'),
+    score: (row) => column(row, 'score'),
     collapseOf: (row) => column(row, 'collapse'),
     head: (row) => column(row, 'head'),
-    field: (row, name: FieldOf<StoredPassage<M>>) => field(row, name),
-    values: (row, name: FieldOf<StoredPassage<M>>) => {
+    field: (row, name: FieldOf<StoredPassage>) => field(row, name),
+    values: (row, name: FieldOf<StoredPassage>) => {
       if (storedFields.has(name)) {
         return { join: sql``, value: field(row, name) };
       }
@@ -65,10 +66,10 @@ export function sqliteGroupingSql<M extends Metadata, S extends ScoreScale>(
     },
     collect: (value, order) =>
       sql`json_group_array(${value} ORDER BY ${order})`,
-    collapse: ({ field: name, values, over }) =>
+    collapse: ({ field: name, nullPolicy, values, over }) =>
       over === undefined
-        ? sql`json_object('field', ${bind(name)}, 'values', json(${values}))`
-        : sql`json_object('field', ${bind(name)}, 'values', json(${values}), 'over', json(${over}))`,
+        ? sql`json_object('field', ${bind(name)}, 'nullPolicy', ${bind(nullPolicy)}, 'values', json(${values}))`
+        : sql`json_object('field', ${bind(name)}, 'nullPolicy', ${bind(nullPolicy)}, 'values', json(${values}), 'over', json(${over}))`,
     innerHits: ({ total, hits }) =>
       hits === undefined
         ? sql`json_object('total', ${total})`

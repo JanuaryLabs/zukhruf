@@ -6,14 +6,13 @@ import {
 import {
   type FieldOf,
   type Fragment,
-  type GroupingSql,
-  type ScoreColumn,
+  type GroupingSqlOf,
   type ScoreScale,
   fragment,
   partsOf,
   statementFragments,
 } from '../grouping.ts';
-import type { Metadata, StoredPassage } from '../passage.ts';
+import type { StoredPassage } from '../passage.ts';
 import { binary } from './binary.ts';
 import { bind as bindTo } from './bind.ts';
 
@@ -39,9 +38,10 @@ const columnOf = (field: string): string =>
  * array by its JSON text. The statement reads its identifiers in double
  * quotes as well, as with `QUOTED_IDENTIFIER ON`, the setting of mssql.
  */
-export function sqlServerGroupingSql<M extends Metadata, S extends ScoreScale>(
+export function sqlServerGroupingSql<S extends ScoreScale>(
   passages: string,
-): GroupingSql<StoredPassage<M>, S> {
+  scale: S,
+): GroupingSqlOf<FieldOf<StoredPassage>, S> {
   const { sql, bind, alias } = statementFragments();
   const column = (row: Fragment, name: string): Fragment =>
     sql`${row}.${fragment([quoteIdentifier(name)])}`;
@@ -49,6 +49,7 @@ export function sqlServerGroupingSql<M extends Metadata, S extends ScoreScale>(
   const field = (row: Fragment, name: string): Fragment =>
     sql`(SELECT p.${fragment([columnOf(name)])} FROM ${relation} p WHERE p.[id] = ${column(row, 'id')})`;
   return {
+    scale,
     sql,
     bind,
     alias,
@@ -56,11 +57,11 @@ export function sqlServerGroupingSql<M extends Metadata, S extends ScoreScale>(
       relations.length === 0 ? body : fragment([{ with: relations, body }]),
     query: (row) => column(row, 'query'),
     id: (row) => column(row, 'id'),
-    score: (row): ScoreColumn<S> => column(row, 'score'),
+    score: (row) => column(row, 'score'),
     collapseOf: (row) => column(row, 'collapse'),
     head: (row) => column(row, 'head'),
-    field: (row, name: FieldOf<StoredPassage<M>>) => field(row, name),
-    values: (row, name: FieldOf<StoredPassage<M>>) => {
+    field: (row, name: FieldOf<StoredPassage>) => field(row, name),
+    values: (row, name: FieldOf<StoredPassage>) => {
       const passage = alias();
       const stored = sql`${passage}.${fragment([columnOf(name)])}`;
       const read = sql`JOIN ${relation} ${passage} ON ${passage}.[id] = ${column(row, 'id')}`;
@@ -86,10 +87,10 @@ export function sqlServerGroupingSql<M extends Metadata, S extends ScoreScale>(
     collect: (value, order) =>
       sql`JSON_ARRAYAGG(${value} ORDER BY ${order} NULL ON NULL)`,
     // The cell is text, so a level above takes `max` of it.
-    collapse: ({ field: name, values, over }) =>
+    collapse: ({ field: name, nullPolicy, values, over }) =>
       over === undefined
-        ? sql`JSON_OBJECT('field': ${bind(name)}, 'values': JSON_QUERY(${values}))`
-        : sql`JSON_OBJECT('field': ${bind(name)}, 'values': JSON_QUERY(${values}), 'over': JSON_QUERY(${over}))`,
+        ? sql`JSON_OBJECT('field': ${bind(name)}, 'nullPolicy': ${bind(nullPolicy)}, 'values': JSON_QUERY(${values}))`
+        : sql`JSON_OBJECT('field': ${bind(name)}, 'nullPolicy': ${bind(nullPolicy)}, 'values': JSON_QUERY(${values}), 'over': JSON_QUERY(${over}))`,
     innerHits: ({ total, hits }) =>
       hits === undefined
         ? sql`JSON_OBJECT('total': ${total})`

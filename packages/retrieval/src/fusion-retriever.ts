@@ -4,7 +4,7 @@ import type { FilterFields } from './filter.ts';
 import { fusePassages } from './fuse-passages.ts';
 import { checkWeights } from './fuse.ts';
 import type { Fusion, RankedDoc } from './fusion.ts';
-import type { NullPolicyOf } from './grouping.ts';
+import type { NullPolicy } from './grouping.ts';
 import { NoRetrieverAnsweredError } from './no-retriever-answered-error.ts';
 import type { Passage, StoredPassage } from './passage.ts';
 import type { QueryType } from './query-bundle.ts';
@@ -22,7 +22,7 @@ import type { Rescored } from './scored-passage.ts';
  * one, and none holds ':', the separator of a nested failure's path (ADR
  * 0014). A record typed by `string` passes, and the constructor checks it.
  */
-type Names<K extends string> = ([K] extends [never]
+export type RetrieverNames<K extends string> = ([K] extends [never]
   ? { readonly 'a FusionRetriever takes at least one retriever': never }
   : unknown) &
   Readonly<Record<Extract<K, `${string}:${string}`>, never>>;
@@ -35,7 +35,7 @@ type Names<K extends string> = ([K] extends [never]
  * source did not compile. P comes from the passage of each item and I from
  * the whole item, so a host item keeps its own fields.
  */
-type Gives<P extends Passage, I> = {
+export type RetrieverGiving<P extends Passage, I> = {
   readonly retrieve: (
     query: never,
     options?: never,
@@ -43,9 +43,10 @@ type Gives<P extends Passage, I> = {
 };
 
 /** The `collapse` cell of a head of a grouping, as a fusion reads it. */
-type HeadOf = {
+export type AnyHead = {
   readonly collapse: {
     readonly field: string;
+    readonly nullPolicy: NullPolicy;
     readonly values: readonly unknown[];
   };
 };
@@ -55,9 +56,12 @@ type HeadOf = {
  * is a head, and no `collapse` cell when `I` is plain, so a head does not
  * hide among plain items, whose common item would be plain.
  */
-type Kind<I> = [I] extends [HeadOf] ? unknown : { readonly collapse?: never };
+export type FusionItemKind<I> = [I] extends [AnyHead]
+  ? unknown
+  : { readonly collapse?: never };
 
-type IsUnion<T, U = T> = T extends unknown
+/** Whether `T` is a union of more than one type. */
+export type IsUnion<T, U = T> = T extends unknown
   ? [U] extends [T]
     ? false
     : true
@@ -70,8 +74,8 @@ type IsUnion<T, U = T> = T extends unknown
  * group, and carry no members, which the fusion could not merge (ADR 0028,
  * amendment S7). A plain item fuses on its passage id.
  */
-type Fuses<I> = [I] extends [
-  HeadOf & { readonly passage: infer P extends StoredPassage },
+export type FusionRefusal<I> = [I] extends [
+  AnyHead & { readonly passage: infer P extends StoredPassage },
 ]
   ? true extends IsUnion<I['collapse']['field']>
     ? { readonly 'the retrievers group on different fields': never }
@@ -81,7 +85,7 @@ type Fuses<I> = [I] extends [
         ? {
             readonly 'a multi-valued field has no one group to fuse on': never;
           }
-        : 'expand' extends NullPolicyOf<I['collapse']>
+        : 'expand' extends I['collapse']['nullPolicy']
           ? {
               readonly 'passages without a value, each its own group, have no group to fuse on': never;
             }
@@ -94,13 +98,13 @@ type Fuses<I> = [I] extends [
   : unknown;
 
 /** A retriever of the fusion by its name, with its weight. */
-type Weighted<
+export type WeightedRetriever<
   Q extends QueryType,
   P extends Passage,
   I extends RankedPassage<P>,
   F,
 > = {
-  readonly retriever: Retriever<Q, P, I & F & Kind<I>>;
+  readonly retriever: Retriever<Q, P, I & F & FusionItemKind<I>>;
   /** 1 when absent, as Elasticsearch's rrf `weight` and MongoDB's `weights`. A finite number of 0 or more, and at least one retriever's is above 0 (ADR 0007, amendment 2026-11-25). */
   readonly weight?: number;
 };
@@ -138,16 +142,18 @@ export type FusionRetrieverOptions<
    * record's keys.
    */
   // `NoInfer`: P and I come from the items that each retriever gives
-  // (Gives), and F from the fusion only. Gives comes first: after Weighted, a
-  // retriever made in place with a query type of its own, such as
-  // `new LiveRetriever(ids)`, took `never` from the `query: never` of Gives,
-  // and so did Q.
+  // (RetrieverGiving), and F from the fusion only. RetrieverGiving comes
+  // first: after WeightedRetriever, a retriever made in place with a query
+  // type of its own, such as `new LiveRetriever(ids)`, took `never` from the
+  // `query: never` of RetrieverGiving, and so did Q.
   readonly retrievers: Readonly<
-    Record<K, { readonly retriever: Gives<P, I> }>
+    Record<K, { readonly retriever: RetrieverGiving<P, I> }>
   > &
-    Readonly<Record<K, Weighted<Q, NoInfer<P>, NoInfer<I>, NoInfer<F>>>> &
-    Names<K> &
-    Fuses<NoInfer<I>>;
+    Readonly<
+      Record<K, WeightedRetriever<Q, NoInfer<P>, NoInfer<I>, NoInfer<F>>>
+    > &
+    RetrieverNames<K> &
+    FusionRefusal<NoInfer<I>>;
   /** `new RankFusion()` when absent: reciprocal rank fusion, k 60, ranks from 1. */
   readonly fusion?: Fusion<RankedDoc & F>;
   /**
@@ -224,7 +230,7 @@ export class FusionRetriever<
   readonly #window: RankWindow;
 
   constructor(options: FusionRetrieverOptions<Q, P, F, K, I>) {
-    const retrievers: Readonly<Record<string, Weighted<Q, P, I, F>>> =
+    const retrievers: Readonly<Record<string, WeightedRetriever<Q, P, I, F>>> =
       options.retrievers;
     const names = Object.keys(retrievers);
     if (names.length === 0) {

@@ -9,11 +9,13 @@ import { DimensionMismatchError } from '@zukhruf/vectors';
 
 import {
   FieldCollapse,
+  type GroupScore,
   type Grouping,
   InnerHits,
   type Metadata,
   ModelMismatchError,
   type QueryType,
+  type ScoreScale,
   type StoredPassage,
 } from '../index.ts';
 import {
@@ -1951,8 +1953,20 @@ test(
         collapse,
       ]),
       [
-        ['m', 1, { field: 'metadata.tags', values: ['x', 'y'] }],
-        ['o', 0, { field: 'metadata.tags', values: ['z'] }],
+        [
+          'm',
+          1,
+          {
+            field: 'metadata.tags',
+            nullPolicy: 'collapse',
+            values: ['x', 'y'],
+          },
+        ],
+        [
+          'o',
+          0,
+          { field: 'metadata.tags', nullPolicy: 'collapse', values: ['z'] },
+        ],
       ],
     );
     assert.deepEqual(heads[0]?.passage.metadata, { tags: ['x', 'y'] });
@@ -1994,20 +2008,28 @@ test(
 
     // Assert
     assert.deepEqual(
-      collapsed.map(({ passage, collapse }) => [passage.id, collapse.values]),
+      collapsed.map(({ passage, collapse }) => [
+        passage.id,
+        collapse.nullPolicy,
+        collapse.values,
+      ]),
       [
-        ['a', [null]],
-        ['c', ['t']],
+        ['a', 'collapse', [null]],
+        ['c', 'collapse', ['t']],
       ],
     );
     assert.deepEqual(byDefault, collapsed);
     assert.deepEqual(
-      expanded.map(({ passage, collapse }) => [passage.id, collapse.values]),
+      expanded.map(({ passage, collapse }) => [
+        passage.id,
+        collapse.nullPolicy,
+        collapse.values,
+      ]),
       [
-        ['a', [null]],
-        ['b', [null]],
-        ['c', ['t']],
-        ['d', [null]],
+        ['a', 'expand', [null]],
+        ['b', 'expand', [null]],
+        ['c', 'expand', ['t']],
+        ['d', 'expand', [null]],
       ],
     );
   },
@@ -2146,13 +2168,14 @@ test(
     const firstOfSource: Grouping<
       StoredPassage,
       'similarity',
-      { readonly field: 'source' }
+      { readonly field: 'source'; readonly nullPolicy: 'collapse' }
     > = {
+      keys: { field: 'source', nullPolicy: 'collapse' },
       heads: (hits, sql) => {
         const [hit, first] = [sql.alias(), sql.alias()];
         return sql.sql`
           SELECT ${first}."query" AS "query", ${first}."id" AS "id", max(${first}."score") AS "score",
-            ${sql.collapse({ field: 'source', values: sql.collect(sql.sql`${first}."source"`, sql.sql`${first}."source"`) })} AS "collapse"
+            ${sql.collapse({ field: 'source', nullPolicy: 'collapse', values: sql.collect(sql.sql`${first}."source"`, sql.sql`${first}."source"`) })} AS "collapse"
           FROM (
             SELECT ${sql.query(hit)} AS "query", ${sql.id(hit)} AS "id", ${sql.score(hit)} AS "score", ${sql.field(hit, 'source')} AS "source",
               ROW_NUMBER() OVER (PARTITION BY ${sql.query(hit)}, ${sql.field(hit, 'source')} ORDER BY ${sql.field(hit, 'seq')}) AS "rank"
@@ -2185,8 +2208,8 @@ test(
         collapse,
       ]),
       [
-        ['b0', 0.5, { field: 'source', values: ['B'] }],
-        ['a0', 0, { field: 'source', values: ['A'] }],
+        ['b0', 0.5, { field: 'source', nullPolicy: 'collapse', values: ['B'] }],
+        ['a0', 0, { field: 'source', nullPolicy: 'collapse', values: ['A'] }],
       ],
     );
   },
@@ -2487,5 +2510,38 @@ test(
       heads.map(({ passage, innerHits }) => [passage.id, innerHits]),
       [['a1', { total: 2 }]],
     );
+  },
+);
+
+test(
+  'the grouping SQL of a vector search states its scale, similarity, which a group score of the host reads',
+  { skip: emulation },
+  async () => {
+    // Arrange
+    await using database = await server().database();
+    await using source = new MssqlDataSource(database.config);
+    await contract(source, [{ id: 'a1', vector: [1, 0, 0, 0] }]);
+    const scales: string[] = [];
+    const recordsScale: GroupScore<ScoreScale> = {
+      aggregate: (score, sql) => {
+        scales.push(sql.scale);
+        return sql.sql`max(${score})`;
+      },
+    };
+    const retriever = new SqlServerEmbeddingRetriever({
+      search: new ExactSearch(vectorsOver(source)),
+      model: embeddingModel({ 'rotate a key': [1, 0, 0, 0] }),
+      grouping: new FieldCollapse({
+        field: 'source',
+        groupScore: recordsScale,
+      }),
+    });
+
+    // Act
+    const heads = (await retriever.retrieve('rotate a key')).passages;
+
+    // Assert
+    assert.deepEqual(ids(heads), ['a1']);
+    assert.deepEqual(scales, ['similarity']);
   },
 );

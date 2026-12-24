@@ -6,7 +6,7 @@ import type { Rescored, ScoredPassage } from './scored-passage.ts';
 export type FieldOf<P extends StoredPassage> = keyof FilterFields<P> & string;
 
 /** A value that a fragment binds as a parameter. */
-type SqlValue = string | number | null;
+export type SqlValue = string | number | null;
 
 /** A value that a driver binds: node:sqlite's `SQLInputValue`, which pg and mssql take too. */
 type DriverValue = string | number | bigint | null | NodeJS.ArrayBufferView;
@@ -122,13 +122,6 @@ export function materialized(
  */
 export type ScoreScale = 'additive' | 'similarity';
 
-declare const scale: unique symbol;
-
-/** The score column of a hits or heads relation, typed by its scale. */
-export type ScoreColumn<S extends ScoreScale> = Fragment & {
-  readonly [scale]?: S;
-};
-
 /**
  * The SQL of one engine for a grouping (ADR 0028), typed by the fields `F`
  * it reads and the scale `S` of its scores, over a **hits** relation with the
@@ -146,6 +139,8 @@ export interface GroupingSqlOf<
   in F extends string,
   out S extends ScoreScale = ScoreScale,
 > {
+  /** The scale of the scores of the search. */
+  readonly scale: S;
   /** SQL text whose holes take fragments only. */
   sql(text: TemplateStringsArray, ...holes: readonly Fragment[]): Fragment;
   /** A value as a parameter of the statement. */
@@ -168,7 +163,7 @@ export interface GroupingSqlOf<
   /** The `"id"` of the passage of the row `row`. */
   id(row: Fragment): Fragment;
   /** The `"score"` of the row `row`. */
-  score(row: Fragment): ScoreColumn<S>;
+  score(row: Fragment): Fragment;
   /** The `"collapse"` of the row `row` of a heads relation. */
   collapseOf(row: Fragment): Fragment;
   /** The `"head"` of the row `row` of a members relation: the id of the head whose groups its hit falls in. */
@@ -187,9 +182,10 @@ export interface GroupingSqlOf<
   ): { readonly join: Fragment; readonly value: Fragment };
   /** The values of an expression over a group, as one cell, in the order of `order`. */
   collect(value: Fragment, order: Fragment): Fragment;
-  /** The `"collapse"` cell of a head: its field, its values (a collected cell), and the collapse of the head it was at the level below. */
+  /** The `"collapse"` cell of a head: its field, its null policy, its values (a collected cell), and the collapse of the head it was at the level below. */
   collapse(options: {
     readonly field: F;
+    readonly nullPolicy: NullPolicy;
     readonly values: Fragment;
     readonly over?: Fragment;
   }): Fragment;
@@ -213,13 +209,14 @@ export type GroupingSql<
 /**
  * Strategy (GoF): how the score of a group comes from the scores of its
  * passages, as an SQL aggregate (Elasticsearch's `score_mode`; Dai and
- * Callan's MaxP and SumP). `S` is the scale it takes: a group score of any
- * scale goes where one scale is asked.
+ * Callan's MaxP and SumP) of `score`, the score column. `S` is the scale it
+ * takes, the `scale` of `sql`: a group score of any scale goes where one
+ * scale is asked.
  */
 export interface GroupScore<in S extends ScoreScale> {
   readonly aggregate: (
-    score: ScoreColumn<S>,
-    sql: GroupingSqlOf<never>,
+    score: Fragment,
+    sql: GroupingSqlOf<never, S>,
   ) => Fragment;
 }
 
@@ -235,10 +232,8 @@ export class MaxScore implements GroupScore<ScoreScale> {
   // MaxScore, and an approximate search would take it.
   declare private readonly max: true;
 
-  readonly aggregate = (
-    score: ScoreColumn<ScoreScale>,
-    sql: GroupingSqlOf<never>,
-  ): Fragment => sql.sql`max(${score})`;
+  readonly aggregate = (score: Fragment, sql: GroupingSqlOf<never>): Fragment =>
+    sql.sql`max(${score})`;
 }
 
 /**
@@ -250,8 +245,8 @@ export class MaxScore implements GroupScore<ScoreScale> {
  */
 export class SumScore implements GroupScore<'additive'> {
   readonly aggregate = (
-    score: ScoreColumn<'additive'>,
-    sql: GroupingSqlOf<never>,
+    score: Fragment,
+    sql: GroupingSqlOf<never, 'additive'>,
   ): Fragment => sql.sql`sum(${score})`;
 }
 
@@ -262,12 +257,13 @@ export class SumScore implements GroupScore<'additive'> {
 export type MembersShape = 'hits' | 'total';
 
 /**
- * The fields of a grouping as a type, outermost first, and its members under
- * an `InnerHits`: what its heads carry.
+ * What the heads of a grouping carry, outermost first: its field and its null
+ * policy, the same of the grouping below, and its members under an
+ * `InnerHits`.
  */
 export type GroupKeys = {
   readonly field: string;
-  readonly nullPolicy?: NullPolicy;
+  readonly nullPolicy: NullPolicy;
   readonly over?: GroupKeys;
   readonly innerHits?: MembersShape;
 };
@@ -280,7 +276,7 @@ export type LevelKeys = GroupKeys & { readonly innerHits?: never };
  * `SinglePassGroupingCollector`): turns the hits of a search into heads, one
  * row per head, unique by id, with the score of its group and the groups it
  * stands for (ADR 0028). It reads every hit, so a match does not cut its
- * hits for it. `S` is the scale of the scores it takes, and `K` the fields
+ * hits for it. `S` is the scale of the scores it takes, and `K` the keys that
  * its heads carry. `members` gives the hits under each head, which
  * `InnerHits` reads. The package ships `FieldCollapse` and `InnerHits`; a
  * host writes another through `GroupingSql`, and its own tests check that
@@ -309,15 +305,19 @@ export interface Grouping<
     heads: Fragment,
     sql: GroupingSql<P, S>,
   ) => Fragment;
-  /** A type only, never set: the scale it takes and the fields its heads carry. */
-  readonly keys?: (scale: S) => K;
+  /** What its heads carry, which their `"collapse"` cells state too: the type of a head reads it. */
+  readonly keys: K;
 }
 
 /** A grouping of any passage type that reads the fields `F`, takes the scale `S`, and whose heads carry `K`: what `over` takes. */
-type Below<F extends string, S extends ScoreScale, K extends GroupKeys> = {
+export type GroupingBelow<
+  F extends string,
+  S extends ScoreScale,
+  K extends GroupKeys,
+> = {
   readonly heads: (hits: Fragment, sql: GroupingSqlOf<F, S>) => Fragment;
   readonly members: (hits: Fragment, sql: GroupingSqlOf<F, S>) => Fragment;
-  readonly keys?: (scale: S) => K;
+  readonly keys: K;
 };
 
 /**
@@ -327,7 +327,11 @@ type Below<F extends string, S extends ScoreScale, K extends GroupKeys> = {
  */
 export type NullPolicy = 'collapse' | 'expand';
 
-type Level<F extends string, N extends NullPolicy = NullPolicy> = {
+/** A field and what the passages without a value of it make. */
+export type CollapseLevel<
+  F extends string,
+  N extends NullPolicy = NullPolicy,
+> = {
   /** The key: a passage field or `metadata.<key>`, as in a filter. An array-typed field (`readonly string[]`) puts a passage in the group of each of its values. */
   readonly field: F;
   /** `'collapse'` when absent. */
@@ -371,7 +375,7 @@ export type FieldCollapseOptions<
   B extends string,
   Score extends GroupScore<S> = GroupScore<S>,
   N extends NullPolicy = NullPolicy,
-> = Level<F, N> &
+> = CollapseLevel<F, N> &
   (
     | {
         /** How a group is scored: `MaxScore` when absent. */
@@ -380,19 +384,51 @@ export type FieldCollapseOptions<
       }
     | {
         /** The grouping whose heads this one collapses (Solr's chained collapse). */
-        readonly over: Below<B, S, NonNullable<Over>>;
+        readonly over: GroupingBelow<B, S, NonNullable<Over>>;
         readonly groupScore?: never;
       }
   );
 
-/** The fields the heads of a FieldCollapse carry, with its null policy: its own, then those of the grouping it collapses. */
-type KeysOf<
+/** The keys of a FieldCollapse: its field and null policy, then the keys of the grouping it collapses. */
+export type FieldCollapseKeys<
   F extends string,
   Over extends LevelKeys | undefined,
   N extends NullPolicy,
 > = Over extends LevelKeys
   ? { readonly field: F; readonly nullPolicy: N; readonly over: Over }
   : { readonly field: F; readonly nullPolicy: N };
+
+/**
+ * The keys of a level, whose null policy is `'collapse'` when absent (ADR
+ * 0025). An overload, because TypeScript does not resolve
+ * `FieldCollapseKeys` for an `Over` it does not know yet.
+ */
+function levelKeys<
+  F extends string,
+  Over extends LevelKeys | undefined,
+  N extends NullPolicy,
+>(
+  level: CollapseLevel<F, N>,
+  over: { readonly keys: NonNullable<Over> } | undefined,
+): FieldCollapseKeys<F, Over, N>;
+function levelKeys(
+  { field, nullPolicy = 'collapse' }: CollapseLevel<string>,
+  over: { readonly keys: LevelKeys } | undefined,
+): LevelKeys {
+  return over === undefined
+    ? { field, nullPolicy }
+    : { field, nullPolicy, over: over.keys };
+}
+
+/** The group score of a FieldCollapse: `MaxScore` when absent, as its type parameter `Score` is. */
+function scoreOfGroup<S extends ScoreScale, Score extends GroupScore<S>>(
+  given: Score | undefined,
+): Score;
+function scoreOfGroup(
+  given: GroupScore<ScoreScale> | undefined,
+): GroupScore<ScoreScale> {
+  return given ?? new MaxScore();
+}
 
 /**
  * Field collapsing on one stored field (Elasticsearch `collapse`, Solr's
@@ -425,19 +461,19 @@ export class FieldCollapse<
   readonly field: F;
   /** What a passage without a value makes: one group, or a group of its own. */
   readonly nullPolicy: NullPolicy;
-  readonly #groupScore: GroupScore<S>;
-  readonly #over: Below<B, S, NonNullable<Over>> | undefined;
+  readonly #over: GroupingBelow<B, S, NonNullable<Over>> | undefined;
 
-  /** A type only, never set: the scale it takes and the fields its heads carry. */
-  declare readonly keys?: (scale: S) => KeysOf<F, Over, N>;
+  /** What its heads carry: its field and null policy, then the keys of the grouping it collapses. */
+  readonly keys: FieldCollapseKeys<F, Over, N>;
 
-  /** A type only, never set: how a group is scored, which an approximate search reads (ADR 0028). */
-  declare readonly groupScore?: Score;
+  /** How a group is scored; an approximate search takes `MaxScore` only (ADR 0028). */
+  readonly groupScore: Score;
 
   constructor(options: FieldCollapseOptions<F, S, Over, B, Score, N>) {
     this.field = options.field;
-    this.nullPolicy = options.nullPolicy ?? 'collapse';
-    this.#groupScore = options.groupScore ?? new MaxScore();
+    this.keys = levelKeys<F, Over, N>(options, options.over);
+    this.nullPolicy = this.keys.nullPolicy;
+    this.groupScore = scoreOfGroup<S, Score>(options.groupScore);
     this.#over = options.over;
   }
 
@@ -447,7 +483,7 @@ export class FieldCollapse<
    * compile, and the level below writes its SQL into the same statement.
    */
   readonly heads = (hits: Fragment, sql: GroupingSqlOf<F | B, S>): Fragment => {
-    const field = this.field;
+    const { field, nullPolicy } = this;
     const input = this.#over?.heads(hits, sql) ?? hits;
     const [row, keyed, grouped, ranked, k, g, r] = [
       sql.alias(),
@@ -465,8 +501,8 @@ export class FieldCollapse<
     );
     const collapse = sql.collapse(
       this.#over === undefined
-        ? { field, values }
-        : { field, values, over: sql.sql`max(${r}."collapse")` },
+        ? { field, nullPolicy, values }
+        : { field, nullPolicy, values, over: sql.sql`max(${r}."collapse")` },
     );
     // A group is numbered within its query, so the group score joins back on
     // equal numbers: a join on the value itself must match a null to a null,
@@ -484,7 +520,7 @@ export class FieldCollapse<
         [
           grouped,
           sql.sql`
-        SELECT ${k}."query", ${k}."group", ${this.#groupScore.aggregate(sql.score(k), sql)} AS "score"
+        SELECT ${k}."query", ${k}."group", ${this.groupScore.aggregate(sql.score(k), sql)} AS "score"
         FROM ${ranked} ${k}
         GROUP BY ${k}."query", ${k}."group"
       `,
@@ -575,11 +611,17 @@ export class FieldCollapse<
 }
 
 /** The members shape of an `InnerHits` of `size` `Z`: the total only for 0, both shapes for a size that the type does not know. */
-type MembersOf<Z extends number> = Z extends 0
+export type MembersShapeOf<Z extends number> = Z extends 0
   ? 'total'
   : number extends Z
     ? MembersShape
     : 'hits';
+
+/** The members shape of the size of an `InnerHits`. An overload, because TypeScript does not resolve `MembersShapeOf` for a `Z` it does not know yet. */
+function shapeOfSize<Z extends number>(size: number): MembersShapeOf<Z>;
+function shapeOfSize(size: number): MembersShape {
+  return size === 0 ? 'total' : 'hits';
+}
 
 /** The options of an InnerHits. */
 export type InnerHitsOptions<
@@ -590,14 +632,14 @@ export type InnerHitsOptions<
   Z extends number,
 > = {
   /** The grouping whose heads get members. */
-  readonly over: Below<B, S, K>;
+  readonly over: GroupingBelow<B, S, K>;
   /** The most members a head gives, 3 when absent (Elasticsearch); 0 gives their total only, as Solr's `expand.rows=0`. */
   readonly size?: Z;
   /**
    * Elasticsearch's second-level collapse: one member for each value of a
    * field, the best, and none for a value of the head's own.
    */
-  readonly collapse?: Level<F>;
+  readonly collapse?: CollapseLevel<F>;
 };
 
 /**
@@ -624,14 +666,12 @@ export class InnerHits<
   B extends string = never,
   const Z extends number = 3,
 > {
-  readonly #over: Below<B, S, K>;
+  readonly #over: GroupingBelow<B, S, K>;
   readonly #size: number;
-  readonly #collapse: Level<F> | undefined;
+  readonly #collapse: CollapseLevel<F> | undefined;
 
-  /** A type only, never set: the scale it takes and what its heads carry. */
-  declare readonly keys?: (
-    scale: S,
-  ) => K & { readonly innerHits: MembersOf<Z> };
+  /** What its heads carry: the keys of `over`, and its members. */
+  readonly keys: K & { readonly innerHits: MembersShapeOf<Z> };
 
   constructor(options: InnerHitsOptions<F, S, K, B, Z>) {
     const size = options.size ?? 3;
@@ -643,6 +683,7 @@ export class InnerHits<
     this.#over = options.over;
     this.#size = size;
     this.#collapse = options.collapse;
+    this.keys = { ...options.over.keys, innerHits: shapeOfSize<Z>(size) };
   }
 
   /** The heads of `over`. */
@@ -829,41 +870,30 @@ export type GroupValue<
         : FilterFields<P>[F]
   : never;
 
-declare const nulls: unique symbol;
-
 /**
- * The `collapse` of a head: the field, the values the head stands for, and
- * the same of the level below. Its null policy is a type only, which a
- * fusion reads: as a value of the cell, it would change every head.
+ * The `collapse` of a head: the field, what the passages without a value of
+ * it make, the values the head stands for, and the same of the level below. A
+ * null value stands for every passage without a value under the null policy
+ * `'collapse'`, and for the head alone under `'expand'`.
  */
 export type Collapsed<P extends StoredPassage, K extends GroupKeys> = {
   readonly field: K['field'];
+  readonly nullPolicy: K['nullPolicy'];
   readonly values: readonly GroupValue<P, K['field']>[];
-  readonly [nulls]?: K['nullPolicy'];
 } & (K extends { readonly over: infer O extends GroupKeys }
   ? { readonly over: Collapsed<P, O> }
   : unknown);
-
-/**
- * The null policy of a `collapse` cell, which only its type holds; `unknown`
- * for a cell that does not say. Not exported from the package.
- */
-export type NullPolicyOf<C> = C extends {
-  readonly [nulls]?: infer N;
-}
-  ? Exclude<N, undefined>
-  : never;
 
 /** What a head carries of its members, by the shape of an `InnerHits`; nothing without one. */
 export type InnerHitsOf<
   P extends StoredPassage,
   K extends GroupKeys,
 > = K extends { readonly innerHits: infer M extends MembersShape }
-  ? MembersCell<P, M>
+  ? HeadMembers<P, M>
   : unknown;
 
 /** The `innerHits` of a head, for each shape of `M`. */
-type MembersCell<
+export type HeadMembers<
   P extends StoredPassage,
   M extends MembersShape,
 > = M extends 'hits'
@@ -892,7 +922,7 @@ export type Head<
 export type ItemOf<
   P extends StoredPassage,
   G extends Grouping<P, never, GroupKeys> | undefined,
-> = G extends { readonly keys?: (scale: never) => infer K extends GroupKeys }
+> = G extends { readonly keys: infer K extends GroupKeys }
   ? Head<ScoredPassage<P>, K>
   : ScoredPassage<P>;
 
@@ -969,7 +999,7 @@ export function collapseCell(
   const value: unknown = JSON.parse(String(cell));
   if (isCollapse(value)) return value;
   throw new TypeError(
-    `A collapse cell is {"field", "values", "over"?}, not ${String(cell)}`,
+    `A collapse cell is {"field", "nullPolicy", "values", "over"?}, not ${String(cell)}`,
   );
 }
 
@@ -981,6 +1011,8 @@ function isCollapse(
     value !== null &&
     'field' in value &&
     typeof value.field === 'string' &&
+    'nullPolicy' in value &&
+    (value.nullPolicy === 'collapse' || value.nullPolicy === 'expand') &&
     'values' in value &&
     Array.isArray(value.values) &&
     (!('over' in value) || isCollapse(value.over))

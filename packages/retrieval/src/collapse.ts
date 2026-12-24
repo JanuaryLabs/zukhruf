@@ -8,7 +8,7 @@ import type { RankedPassage } from './ranked-passage.ts';
  * a generic `P` from its constraint, where it leaves the keys of the mapped
  * type unresolved (ADR 0033).
  */
-type FieldOf<P extends Passage> =
+export type PassageField<P extends Passage> =
   | (keyof P & ('source' | 'seq' | 'start' | 'end'))
   | `metadata.${keyof P['metadata'] & string}`;
 
@@ -20,13 +20,17 @@ type FieldOf<P extends Passage> =
  * are all optional. It is a constraint, not a conditional type, so it holds
  * for passages of a type parameter too (ADR 0033).
  */
-type Holding<P extends Passage, F extends string> = Omit<P, 'metadata'> & {
+export type PassageWithField<P extends Passage, F extends string> = Omit<
+  P,
+  'metadata'
+> & {
   readonly metadata: {
     readonly [K in F extends `metadata.${infer Key}` ? Key : never]?: unknown;
   };
 };
 
-type Options<F extends string> = {
+/** The options of a Collapse. */
+export type CollapseOptions<F extends string> = {
   /**
    * A passage field or `metadata.<key>` of the passage type, as in a filter:
    * `'source'` when absent, the passages of one document, which every
@@ -80,7 +84,7 @@ type Options<F extends string> = {
  */
 export class Collapse<
   P extends Passage = StoredPassage,
-  F extends FieldOf<P> = FieldOf<P>,
+  F extends PassageField<P> = PassageField<P>,
 > implements Postprocessor<P> {
   readonly #field: string;
   readonly #size: number;
@@ -89,13 +93,13 @@ export class Collapse<
   // TypeScript cannot read `P` back from a field name, so `P` is the type
   // argument, or `StoredPassage` when there is none; `F` is the field as
   // written.
-  constructor(options?: Options<F>) {
+  constructor(options?: CollapseOptions<F>) {
     this.#field = options?.field ?? 'source';
     this.#size = options?.size ?? 1;
     this.#expandNulls = options?.nullPolicy === 'expand';
   }
 
-  async postprocess<I extends RankedPassage<Holding<P, F>>>(
+  async postprocess<I extends RankedPassage<PassageWithField<P, F>>>(
     passages: readonly I[],
     _query?: string,
     options: { readonly signal?: AbortSignal } = {},

@@ -7,18 +7,35 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { EmbeddingModel } from 'ai';
 
-// Warning: (ae-forgotten-export) The symbol "Metadata" needs to be exported by the entry point sqlite.d.ts
-//
 // @public
 export class AndMatch<M extends Metadata = Metadata> implements SqliteMatch<M> {
     constructor(index: SqliteKeywordIndex<M>);
-    // Warning: (ae-forgotten-export) The symbol "KeywordQuery" needs to be exported by the entry point sqlite.d.ts
-    //
     // (undocumented)
     hits(query: KeywordQuery): SqliteHits;
     // (undocumented)
     readonly index: SqliteKeywordIndex<M>;
 }
+
+// @public
+export interface BatchRetriever<P extends Passage = Passage, I extends RankedPassage<P> = RankedPassage<P>> extends Retriever<QueryType, P, I> {
+    readonly retrieveMany: (queries: readonly QueryType[], options?: RetrieveOptions<P>) => Promise<RetrievalResult<P, I>[]>;
+}
+
+// @public
+export type CheckedRetrieveOptions<P extends Passage> = RetrieveOptions<P> & {
+    readonly topK: number;
+};
+
+// @public
+export type Collapsed<P extends StoredPassage, K extends GroupKeys> = {
+    readonly field: K['field'];
+    readonly nullPolicy: K['nullPolicy'];
+    readonly values: readonly GroupValue<P, K['field']>[];
+} & (K extends {
+    readonly over: infer O extends GroupKeys;
+} ? {
+    readonly over: Collapsed<P, O>;
+} : unknown);
 
 // @public
 export class CommonTermsMatch<M extends Metadata = Metadata> implements SqliteMatch<M> {
@@ -31,25 +48,154 @@ export class CommonTermsMatch<M extends Metadata = Metadata> implements SqliteMa
     readonly index: SqliteKeywordIndex<M>;
 }
 
-// Warning: (ae-forgotten-export) The symbol "SimilarityGrouping" needs to be exported by the entry point sqlite.d.ts
-//
+// @public
+export type FieldOf<P extends StoredPassage> = keyof FilterFields<P> & string;
+
+// @public
+export type Filter<P extends Passage = Passage> = {
+    readonly operator: 'AND' | 'OR' | 'NOT';
+    readonly conditions: readonly Filter<P>[];
+} | FilterComparison<P>;
+
+// @public
+export type FilterComparison<P extends Passage> = {
+    [F in keyof FilterFields<P>]: {
+        readonly field: F;
+        readonly operator: '==' | '!=' | '>' | '>=' | '<' | '<=';
+        readonly value: FilterFields<P>[F] | null;
+    } | {
+        readonly field: F;
+        readonly operator: 'in' | 'not in';
+        readonly value: readonly FilterFields<P>[F][];
+    };
+}[keyof FilterFields<P>];
+
+// @public
+export type FilterFields<P extends Passage> = {
+    readonly [F in keyof P & StoredField]: P[F];
+} & {
+    readonly [K in keyof P['metadata'] & string as `metadata.${K}`]: P['metadata'][K];
+};
+
+// @public
+export class Fragment {
+}
+
+// @public
+export interface Grouping<P extends StoredPassage, in S extends ScoreScale, out K extends GroupKeys> {
+    // (undocumented)
+    readonly heads: (hits: Fragment, sql: GroupingSql<P, S>) => Fragment;
+    readonly innerHits?: (hits: Fragment, heads: Fragment, sql: GroupingSql<P, S>) => Fragment;
+    readonly keys: K;
+    readonly members: (hits: Fragment, sql: GroupingSql<P, S>) => Fragment;
+}
+
+// @public
+export type GroupingSql<P extends StoredPassage, S extends ScoreScale = ScoreScale> = GroupingSqlOf<FieldOf<P>, S>;
+
+// @public
+export interface GroupingSqlOf<in F extends string, out S extends ScoreScale = ScoreScale> {
+    alias(): Fragment;
+    bind(value: SqlValue): Fragment;
+    collapse(options: {
+        readonly field: F;
+        readonly nullPolicy: NullPolicy;
+        readonly values: Fragment;
+        readonly over?: Fragment;
+    }): Fragment;
+    collapseOf(row: Fragment): Fragment;
+    collect(value: Fragment, order: Fragment): Fragment;
+    field(row: Fragment, field: F): Fragment;
+    head(row: Fragment): Fragment;
+    id(row: Fragment): Fragment;
+    innerHits(options: {
+        readonly total: Fragment;
+        readonly hits?: Fragment;
+    }): Fragment;
+    query(row: Fragment): Fragment;
+    readonly scale: S;
+    score(row: Fragment): Fragment;
+    sql(text: TemplateStringsArray, ...holes: readonly Fragment[]): Fragment;
+    values(row: Fragment, field: F): {
+        readonly join: Fragment;
+        readonly value: Fragment;
+    };
+    with(relations: readonly (readonly [name: Fragment, relation: Fragment])[], body: Fragment): Fragment;
+}
+
+// @public
+export type GroupKeys = {
+    readonly field: string;
+    readonly nullPolicy: NullPolicy;
+    readonly over?: GroupKeys;
+    readonly innerHits?: MembersShape;
+};
+
+// @public
+export type GroupValue<P extends StoredPassage, F extends string> = F extends keyof FilterFields<P> ? FilterFields<P>[F] extends readonly (infer E)[] | null | undefined ? Exclude<E, undefined> | null : null extends FilterFields<P>[F] ? Exclude<FilterFields<P>[F], undefined> | null : undefined extends FilterFields<P>[F] ? Exclude<FilterFields<P>[F], undefined> | null : FilterFields<P>[F] : never;
+
+// @public
+export type Head<I extends ScoredPassage<StoredPassage>, K extends GroupKeys> = Rescored<I> & {
+    readonly collapse: Collapsed<I['passage'], K>;
+} & InnerHitsOf<I['passage'], K>;
+
+// @public
+export type HeadMembers<P extends StoredPassage, M extends MembersShape> = M extends 'hits' ? {
+    readonly innerHits: {
+        readonly hits: readonly ScoredPassage<P>[];
+        readonly total: number;
+    };
+} : {
+    readonly innerHits: {
+        readonly total: number;
+    };
+};
+
+// @public
+export type InnerHitsOf<P extends StoredPassage, K extends GroupKeys> = K extends {
+    readonly innerHits: infer M extends MembersShape;
+} ? HeadMembers<P, M> : unknown;
+
+// @public
+export type ItemOf<P extends StoredPassage, G extends Grouping<P, never, GroupKeys> | undefined> = G extends {
+    readonly keys: infer K extends GroupKeys;
+} ? Head<ScoredPassage<P>, K> : ScoredPassage<P>;
+
+// @public
+export type KeywordQuery = {
+    readonly kind: 'keywords';
+    readonly keywords: readonly [string, ...string[]];
+} | {
+    readonly kind: 'text';
+    readonly text: string;
+};
+
+// @public
+export type MembersShape = 'hits' | 'total';
+
 // @public
 export class MemoryExactSearch<M extends Metadata = Metadata> implements SqliteVectorSearch<M, SimilarityGrouping<M>> {
     constructor(vectors: SqlitePassageVectors<M>);
     readonly groupings?: (grouping: SimilarityGrouping<M>) => void;
-    // Warning: (ae-forgotten-export) The symbol "CheckedRetrieveOptions" needs to be exported by the entry point sqlite.d.ts
-    // Warning: (ae-forgotten-export) The symbol "StoredPassage" needs to be exported by the entry point sqlite.d.ts
-    // Warning: (ae-forgotten-export) The symbol "ScoredPassage" needs to be exported by the entry point sqlite.d.ts
-    // Warning: (ae-forgotten-export) The symbol "Head" needs to be exported by the entry point sqlite.d.ts
-    // Warning: (ae-forgotten-export) The symbol "GroupKeys" needs to be exported by the entry point sqlite.d.ts
-    //
     // (undocumented)
     search(vectors: readonly (readonly number[])[], identity: ModelIdentity, options: CheckedRetrieveOptions<StoredPassage<M>>, grouping: SimilarityGrouping<M> | undefined): Promise<(ScoredPassage<StoredPassage<M>> | Head<ScoredPassage<StoredPassage<M>>, GroupKeys>)[][]>;
-    // Warning: (ae-forgotten-export) The symbol "ModelIdentity" needs to be exported by the entry point sqlite.d.ts
     storedIdentities(): Promise<ModelIdentity[]>;
     // (undocumented)
     readonly vectors: SqlitePassageVectors<M>;
 }
+
+// @public
+export type Metadata = Readonly<Record<string, unknown>>;
+
+// @public
+export type ModelIdentity = {
+    readonly provider: string;
+    readonly modelId: string;
+    readonly dimensions: number;
+};
+
+// @public
+export type NullPolicy = 'collapse' | 'expand';
 
 // @public
 export class OrMatch<M extends Metadata = Metadata> implements SqliteMatch<M> {
@@ -60,11 +206,89 @@ export class OrMatch<M extends Metadata = Metadata> implements SqliteMatch<M> {
     readonly index: SqliteKeywordIndex<M>;
 }
 
-// Warning: (ae-forgotten-export) The symbol "Grouping" needs to be exported by the entry point sqlite.d.ts
-// Warning: (ae-forgotten-export) The symbol "Retriever" needs to be exported by the entry point sqlite.d.ts
-// Warning: (ae-forgotten-export) The symbol "QueryType" needs to be exported by the entry point sqlite.d.ts
-// Warning: (ae-forgotten-export) The symbol "ItemOf" needs to be exported by the entry point sqlite.d.ts
-//
+// @public
+export type Passage<M extends Metadata = Metadata> = {
+    readonly id: string;
+    readonly text: string;
+    readonly source: string;
+    readonly metadata: M;
+};
+
+// @public
+export interface PassageStore<M extends Metadata = Metadata> {
+    get(ids: readonly string[], options?: {
+        readonly signal?: AbortSignal;
+    }): Promise<ReadonlyMap<string, StoredPassage<M>>>;
+    // (undocumented)
+    neighbours(options: {
+        readonly source: string;
+        readonly seq: number;
+        readonly windowSize: number;
+        readonly signal?: AbortSignal;
+    }): Promise<StoredPassage<M>[]>;
+}
+
+// @public
+export type QueryBundle = {
+    readonly query: string;
+    readonly keywords?: readonly [string, ...string[]];
+    readonly customEmbeddings?: readonly [string, ...string[]];
+};
+
+// @public
+export type QueryType = string | QueryBundle;
+
+// @public
+export type RankedPassage<P extends Passage = Passage> = {
+    readonly passage: P;
+    readonly vector?: readonly number[];
+};
+
+// @public
+export type Rescored<I extends RankedPassage> = {
+    [K in keyof I as Exclude<K, 'score' | 'vector'>]: I[K];
+} & {
+    readonly score: number;
+    readonly vector?: readonly number[];
+};
+
+// @public
+export type RetrievalResult<P extends Passage = Passage, I extends RankedPassage<P> = RankedPassage<P>> = {
+    readonly passages: readonly I[];
+    readonly failures: ReadonlyMap<string, RetrieverUnavailableError>;
+};
+
+// @public (undocumented)
+export type RetrieveOptions<P extends Passage = Passage> = {
+    readonly topK?: number;
+    readonly filter?: Filter<P>;
+    readonly includeVectors?: boolean;
+    readonly signal?: AbortSignal;
+};
+
+// @public
+export interface Retriever<in Q extends QueryType = QueryType, P extends Passage = Passage, out I extends RankedPassage<P> = RankedPassage<P>> {
+    // (undocumented)
+    readonly retrieve: (query: Q, options?: RetrieveOptions<P>) => Promise<RetrievalResult<P, I>>;
+}
+
+// @public
+export class RetrieverUnavailableError extends Error {
+    // (undocumented)
+    readonly name: string;
+}
+
+// @public
+export type ScoredPassage<P extends Passage = Passage> = RankedPassage<P> & {
+    readonly score: number;
+};
+
+// @public
+export type ScoreScale = 'additive' | 'similarity';
+
+// @public
+export type SimilarityGrouping<M extends Metadata> = Grouping<StoredPassage<M>, 'similarity', GroupKeys>;
+
 // @public
 export class SqliteBM25Retriever<in out M extends Metadata = Metadata, G extends Grouping<StoredPassage<M>, 'additive', GroupKeys> | undefined = undefined> implements Retriever<QueryType, StoredPassage<M>, ItemOf<StoredPassage<M>, G>> {
     constructor(options: {
@@ -73,9 +297,6 @@ export class SqliteBM25Retriever<in out M extends Metadata = Metadata, G extends
         readonly k1?: number;
         readonly b?: number;
     });
-    // Warning: (ae-forgotten-export) The symbol "RetrieveOptions" needs to be exported by the entry point sqlite.d.ts
-    // Warning: (ae-forgotten-export) The symbol "RetrievalResult" needs to be exported by the entry point sqlite.d.ts
-    //
     // (undocumented)
     retrieve(query: QueryType, options?: RetrieveOptions<StoredPassage<M>>): Promise<RetrievalResult<StoredPassage<M>, ItemOf<StoredPassage<M>, G>>>;
 }
@@ -86,8 +307,6 @@ export interface SqliteCounts {
     total(): number;
 }
 
-// Warning: (ae-forgotten-export) The symbol "BatchRetriever" needs to be exported by the entry point sqlite.d.ts
-//
 // @public
 export class SqliteEmbeddingRetriever<in out M extends Metadata = Metadata, G extends Grouping<StoredPassage<M>, 'similarity', GroupKeys> | undefined = undefined> implements BatchRetriever<StoredPassage<M>, ItemOf<StoredPassage<M>, G>> {
     constructor(options: {
@@ -134,8 +353,6 @@ export interface SqliteMatch<M extends Metadata> {
     readonly index: SqliteKeywordIndex<M>;
 }
 
-// Warning: (ae-forgotten-export) The symbol "PassageStore" needs to be exported by the entry point sqlite.d.ts
-//
 // @public
 export class SqlitePassageStore<M extends Metadata = Metadata> implements PassageStore<M> {
     constructor(options: {
@@ -170,6 +387,19 @@ export interface SqliteVectorSearch<M extends Metadata, in G = never> {
     storedIdentities(signal: AbortSignal | undefined): Promise<ModelIdentity[]>;
     readonly vectors: SqlitePassageVectors<M>;
 }
+
+// @public
+export type SqlValue = string | number | null;
+
+// @public
+export type StoredField = 'source' | 'seq' | 'start' | 'end';
+
+// @public
+export type StoredPassage<M extends Metadata = Metadata> = Passage<M> & {
+    readonly seq: number;
+    readonly start: number;
+    readonly end: number;
+};
 
 // (No @packageDocumentation comment for this package)
 

@@ -3,15 +3,14 @@ import { type PostgresParameter, quoteIdentifier } from '@zukhruf/sql/postgres';
 import {
   type FieldOf,
   type Fragment,
-  type GroupingSql,
-  type ScoreColumn,
+  type GroupingSqlOf,
   type ScoreScale,
   fragment,
   materialized,
   partsOf,
   statementFragments,
 } from '../grouping.ts';
-import type { Metadata, StoredPassage } from '../passage.ts';
+import type { StoredPassage } from '../passage.ts';
 import { bind as bindTo } from './bind.ts';
 
 const storedFields = new Set(['source', 'seq', 'start', 'end']);
@@ -33,9 +32,10 @@ const columnOf = (field: string): string =>
  * Postgres array or a `jsonb` array gives each element, an empty array one
  * null, and any other value itself (ADR 0028).
  */
-export function postgresGroupingSql<M extends Metadata, S extends ScoreScale>(
+export function postgresGroupingSql<S extends ScoreScale>(
   passages: string,
-): GroupingSql<StoredPassage<M>, S> {
+  scale: S,
+): GroupingSqlOf<FieldOf<StoredPassage>, S> {
   const { sql, bind, alias } = statementFragments();
   const column = (row: Fragment, name: string): Fragment =>
     sql`${row}.${fragment([quoteIdentifier(name)])}`;
@@ -43,17 +43,18 @@ export function postgresGroupingSql<M extends Metadata, S extends ScoreScale>(
   const field = (row: Fragment, name: string): Fragment =>
     sql`(SELECT p.${fragment([columnOf(name)])} FROM ${relation} p WHERE p."id" = ${column(row, 'id')})`;
   return {
+    scale,
     sql,
     bind,
     alias,
     with: materialized,
     query: (row) => column(row, 'query'),
     id: (row) => column(row, 'id'),
-    score: (row): ScoreColumn<S> => column(row, 'score'),
+    score: (row) => column(row, 'score'),
     collapseOf: (row) => column(row, 'collapse'),
     head: (row) => column(row, 'head'),
-    field: (row, name: FieldOf<StoredPassage<M>>) => field(row, name),
-    values: (row, name: FieldOf<StoredPassage<M>>) => {
+    field: (row, name: FieldOf<StoredPassage>) => field(row, name),
+    values: (row, name: FieldOf<StoredPassage>) => {
       const passage = alias();
       const stored = sql`${passage}.${fragment([columnOf(name)])}`;
       const read = sql`JOIN ${relation} ${passage} ON ${passage}."id" = ${column(row, 'id')}`;
@@ -71,10 +72,10 @@ export function postgresGroupingSql<M extends Metadata, S extends ScoreScale>(
     },
     collect: (value, order) => sql`jsonb_agg(${value} ORDER BY ${order})`,
     // The cell is text, as SQLite's, so a level above takes `max` of it.
-    collapse: ({ field: name, values, over }) =>
+    collapse: ({ field: name, nullPolicy, values, over }) =>
       over === undefined
-        ? sql`jsonb_build_object('field', ${bind(name)}, 'values', ${values})::text`
-        : sql`jsonb_build_object('field', ${bind(name)}, 'values', ${values}, 'over', (${over})::jsonb)::text`,
+        ? sql`jsonb_build_object('field', ${bind(name)}, 'nullPolicy', ${bind(nullPolicy)}, 'values', ${values})::text`
+        : sql`jsonb_build_object('field', ${bind(name)}, 'nullPolicy', ${bind(nullPolicy)}, 'values', ${values}, 'over', (${over})::jsonb)::text`,
     innerHits: ({ total, hits }) =>
       hits === undefined
         ? sql`jsonb_build_object('total', ${total})::text`

@@ -9,7 +9,14 @@ import type { PostgresQueryable, PostgresRow } from '@zukhruf/sql/postgres';
 import { waitFor } from '@zukhruf/testing/async';
 import { Postgres } from '@zukhruf/testing/postgres';
 
-import { FieldCollapse, InnerHits, type Metadata, SumScore } from '../index.ts';
+import {
+  FieldCollapse,
+  type GroupScore,
+  InnerHits,
+  type Metadata,
+  type ScoreScale,
+  SumScore,
+} from '../index.ts';
 import {
   AllWords,
   DropMostFrequent,
@@ -1485,9 +1492,21 @@ test('under a FieldCollapse on source, topK counts sources, not passages: where 
   assert.deepEqual(
     heads.map(({ passage, score, collapse }) => [passage.id, score, collapse]),
     [
-      ['a1', ranks.get('a1'), { field: 'source', values: ['A'] }],
-      ['b1', ranks.get('b1'), { field: 'source', values: ['B'] }],
-      ['c1', ranks.get('c1'), { field: 'source', values: ['C'] }],
+      [
+        'a1',
+        ranks.get('a1'),
+        { field: 'source', nullPolicy: 'collapse', values: ['A'] },
+      ],
+      [
+        'b1',
+        ranks.get('b1'),
+        { field: 'source', nullPolicy: 'collapse', values: ['B'] },
+      ],
+      [
+        'c1',
+        ranks.get('c1'),
+        { field: 'source', nullPolicy: 'collapse', values: ['C'] },
+      ],
     ],
   );
   assert.deepEqual(heads[1]?.passage, {
@@ -1580,16 +1599,18 @@ test('a FieldCollapse over another collapses the heads of the level below by the
         's1a',
         {
           field: 'metadata.product',
+          nullPolicy: 'collapse',
           values: ['p'],
-          over: { field: 'source', values: ['S1'] },
+          over: { field: 'source', nullPolicy: 'collapse', values: ['S1'] },
         },
       ],
       [
         's3a',
         {
           field: 'metadata.product',
+          nullPolicy: 'collapse',
           values: ['q'],
-          over: { field: 'source', values: ['S3'] },
+          over: { field: 'source', nullPolicy: 'collapse', values: ['S3'] },
         },
       ],
     ],
@@ -1715,7 +1736,16 @@ void test.each(
       const ranks = await engineRanks(pool);
       assert.deepEqual(
         heads.map(({ passage, collapse }) => [passage.id, collapse]),
-        [['h1', { field: 'metadata.tags', values: ['z', 'a'] }]],
+        [
+          [
+            'h1',
+            {
+              field: 'metadata.tags',
+              nullPolicy: 'collapse',
+              values: ['z', 'a'],
+            },
+          ],
+        ],
       );
       assert.deepEqual(heads[0]?.passage.metadata, { tags: ['z', 'a'] });
       assert.ok(
@@ -1770,4 +1800,32 @@ test('under InnerHits a keyword retriever gives each head it gives the other pas
       ['b1', [], 0],
     ],
   );
+});
+
+test('the grouping SQL of a keyword search states its scale, additive, which a group score of the host reads', async () => {
+  // Arrange
+  await using database = await server().database();
+  const pool = database.pool();
+  await contract(pool, [{ id: 'a1', source: 'A', text: 'rotate the key' }]);
+  const scales: string[] = [];
+  const recordsScale: GroupScore<ScoreScale> = {
+    aggregate: (score, sql) => {
+      scales.push(sql.scale);
+      return sql.sql`max(${score})`;
+    },
+  };
+  const retriever = new PgvectorKeywordRetriever({
+    matching: new AllWords(indexOver(pool)),
+    grouping: new FieldCollapse({
+      field: 'source',
+      groupScore: recordsScale,
+    }),
+  });
+
+  // Act
+  const heads = (await retriever.retrieve('rotate')).passages;
+
+  // Assert
+  assert.deepEqual(ids(heads), ['a1']);
+  assert.deepEqual(scales, ['additive']);
 });

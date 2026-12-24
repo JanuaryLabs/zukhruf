@@ -165,7 +165,7 @@ export class ExactSearch<
     const filter = where(dialect, options.filter, parameters);
     // A CAST target cannot be a parameter; sqlType checks the dimensions.
     const type = sqlType(Vector, identity.dimensions);
-    const sql = sqlServerGroupingSql<M, 'similarity'>(passages);
+    const sql = sqlServerGroupingSql(passages, 'similarity');
     const asked = sql.alias();
     const hits = sql.sql`
       SELECT q.[query] AS "query", p.[id] AS "id", 1 - VECTOR_DISTANCE('cosine', v.[vector], q.[vector]) AS "score"

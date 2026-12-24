@@ -145,7 +145,7 @@ export class SqliteExactSearch<
     grouping: SimilarityGrouping<M>,
   ): Head<ScoredPassage<StoredPassage<M>>, GroupKeys>[][] {
     const { database, metadata } = this.#relation;
-    const sql = sqliteGroupingSql<M, 'similarity'>(this.#relation.passages);
+    const sql = sqliteGroupingSql(this.#relation.passages, 'similarity');
     const queries: SQLInputValue[] = vectors.flatMap((vector, index) => [
       index,
       toSql(Vector.from(vector)),
