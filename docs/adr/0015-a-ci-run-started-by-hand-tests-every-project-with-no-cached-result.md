@@ -2,7 +2,7 @@
 
 Status: Accepted 2026-12-11.
 
-Amended on 2026-12-24 (#9902, #9906): the workflow is `.github/workflows/check-and-test.yml`, named Check and test, so the command below is `gh workflow run check-and-test.yml -R JanuaryLabs/zukhruf --ref main`. The plan job calls the action `test-plan`, which reads the reports of push runs and of the newest full run ([ADR 0018](./0018-a-repository-composes-its-ci-from-actions-and-the-test-machines-come-from-a-plan.md)).
+Amended on 2026-12-24 (#9902, #9906): the workflow is `.github/workflows/check-and-test.yml`, named Check and test, so the command below is `gh workflow run check-and-test.yml -R JanuaryLabs/zukhruf --ref main`. The plan job calls the action `test-plan`, which reads the reports of push runs and of the newest full run ([ADR 0018](./0018-a-repository-composes-its-ci-from-actions-and-the-test-machines-come-from-a-plan.md)). For decision 4, the action takes the task graph from a file (`--graph=<file>`) and not from stdout, where a plugin or a config may print too.
 
 Amended on 2026-12-24 (f1916e4af): the engine of a test machine asks `mirror.gcr.io` for the images of Docker Hub first, because Docker Hub's CDN dropped a layer in the middle of a test. The mirror can serve an older image for a short time after a tag moved, so a weekly run right after a move can still test the old version, and the next one tests the new. On 2026-12-24 the mirror had the same digests as Docker Hub for `mysql:lts`, whose tag had moved less than two days before, `mariadb:lts`, `postgres:18-alpine` and `alpine:latest`.
 
