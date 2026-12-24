@@ -1,5 +1,7 @@
 # no-static-method is a warning until the packages move off their statics
 
+Amended on 2026-12-24 (#9053): the message for an async static no longer advises an exported factory function. It now says to hang the act on the object that owns the resource (an instance method of that owner, or a constructor that does the work). This replaces the replacement in point 1 of the decision, and the sentence below that gives the work that opens a resource to a factory function of the module. Ezz rejected that shape on 2026-12-17 as "floating functions that is essentially the static class". For a store, [root ADR 0016](../../../../docs/adr/0016-a-store-is-one-class-for-each-concept-over-a-database-that-the-host-builds-once.md) decides: a class whose constructor takes the database.
+
 Status: Accepted 2026-12-11 (backlog #6278).
 
 Decision-makers: Ezz, on the rule and on what it allows. On 2026-12-11 he said "I hate static methods man", about the static factories of `@zukhruf/evals/ranking` (`Qrels.fromTrec`, `TestCollection.read`). Then he said "some static methods are fine to have, right? ... I was thinking factory, like to have exported factory functions with very clear, well-defined purpose". He accepted the allow list below with "let subagent build the rule and make sure it tests against all number of possibilities". The zukhruf session of 2026-12-11 that built the rule decided the cases that the ruling did not name. They are in [Decision](#decision).

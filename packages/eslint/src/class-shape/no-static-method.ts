@@ -59,8 +59,8 @@ function ownInstance(type: ts.Type, own: ts.Type): boolean {
 
 /**
  * Node ships pure conversions as statics (Array.from, URL.parse,
- * Temporal.PlainDate.from), and the work that opens a resource as factory
- * functions (fs.promises.open, net.createServer). So the rule allows one
+ * Temporal.PlainDate.from). An act on a resource hangs on the object that owns
+ * it, as an instance method or in its constructor. So the rule allows one
  * shape: a synchronous static `from` or `parse` that returns its own class, or
  * its own class or `null` or `undefined`, as `URL.parse` gives `null`. Each
  * other static method, and each static field that holds a function, is
@@ -79,7 +79,7 @@ const rule = ESLintUtils.RuleCreator.withoutDocs({
     schema: [],
     messages: {
       asyncStatic:
-        'Do not make an async static method. A static method that gives a Promise opens an object that the constructor cannot give. Export a factory function that gives the opened object, with a name for its act, such as openPostgresStore(options). Node does this with fs.promises.open(path), which gives a FileHandle. This rule is a warning now, and it becomes an error soon.',
+        'Do not make an async static method. Hang the act on the object that owns the resource (an instance method of that owner, or a constructor that does the work). This rule is a warning now, and it becomes an error soon.',
       formatByName:
         'Do not select a format with the name of a static method, such as fromTrec or parseJson. Make an object for each format (a Strategy) that has the instance methods parse and stringify, as JSON has, and give that object to the caller. This rule is a warning now, and it becomes an error soon.',
       staticHelper:
