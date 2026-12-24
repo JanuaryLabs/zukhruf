@@ -73,7 +73,7 @@ A directory that one acquisition owns, at its real path: empty, or with the file
 _Avoid_: Scratch directory, temp dir
 
 **Missing file**:
-No file is at the path, or a part of the path is a file and not a folder (`ENOENT`, `ENOTDIR`). A folder that the process may not search is not a missing file: its error reaches the caller. A file system rejects an open of a missing file with `FileNotFoundError`, and a listing of a missing folder too: a folder is a file, as in Go, and the name of a file is no folder (ADR 0017).
+No file is at the path, or a part of the path is a file and not a folder (`ENOENT`, `ENOTDIR`). A folder that the process may not search is not a missing file: its error reaches the caller. A file system rejects an open of a missing file with `FileNotFoundError`, and a listing of a missing folder, or a snapshot of a missing root or of a symbolic link to a missing file, too: a folder is a file, as in Go, and the name of a file is no folder (ADR 0017).
 _Avoid_: Absent, deleted (a missing file can also never have existed)
 
 **File system**:

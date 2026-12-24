@@ -1,6 +1,6 @@
-/** The file system has no file at the name that `open` was given, or no folder at the name that `readDir` was given. */
+/** The file system has no file at the name that `open` was given, no folder at the name that `readDir` was given, or no file or folder at a name that `snapshot` reads. */
 export class FileNotFoundError extends Error {
-  /** The name that `open` or `readDir` was given. */
+  /** The name that `open` or `readDir` was given, or that `snapshot` read: `.` for the root. */
   readonly path: string;
   /** The root of the file system. */
   readonly root: string;

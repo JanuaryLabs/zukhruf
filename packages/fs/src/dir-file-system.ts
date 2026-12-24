@@ -1,6 +1,6 @@
 import type { Dirent } from 'node:fs';
 import { type FileHandle, open, readdir } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, relative, sep } from 'node:path';
 
 import { hashDirectory } from './directory-hash.ts';
 import { isErrno } from './errno.ts';
@@ -45,8 +45,19 @@ export class DirFileSystem implements FileSystem {
   }
 
   /** `h1:` and the base64 of Go's `dirhash.Hash1` over every file under the root. */
-  snapshot(): Promise<string> {
-    return hashDirectory(this.root);
+  async snapshot(): Promise<string> {
+    try {
+      return await hashDirectory(this.root);
+    } catch (error) {
+      throw this.#missing(this.#nameOf(error), error);
+    }
+  }
+
+  /** The name of the path in Node's error, and `.` for the root. */
+  #nameOf(error: unknown): string {
+    const path: unknown = Reflect.get(Object(error), 'path');
+    if (typeof path !== 'string') return '.';
+    return relative(this.root, path).split(sep).join('/') || '.';
   }
 
   #missing(name: string, error: unknown): unknown {

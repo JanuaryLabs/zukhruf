@@ -17,7 +17,11 @@ export interface FileSystem {
    * system has no folder at the name.
    */
   readDir(name: string): Promise<readonly DirEntry[]>;
-  /** Names the bytes of the whole file system: the same bytes give the same snapshot. */
+  /**
+   * Names the bytes of the whole file system: the same bytes give the same
+   * snapshot. Rejects with `FileNotFoundError` of `.` when the root is no
+   * folder, and of the name of a symbolic link under it that points at no file.
+   */
   snapshot(): Promise<string>;
 }
 

@@ -258,6 +258,93 @@ test(
   },
 );
 
+void test.each(
+  [
+    ['not-made', 'ENOENT'],
+    ['corpus.jsonl', 'ENOTDIR'],
+  ] as const,
+  ([name, code]) =>
+    test(`snapshot of the root ${JSON.stringify(name)}, which is no folder, rejects with FileNotFoundError of "." as readDir does, whose cause is ${code}`, async () => {
+      // Arrange
+      await using folder = await new TemporaryFiles().directory('fs-dir-', {
+        files: { 'corpus.jsonl': '{}\n' },
+      });
+      const root = join(folder.path, name);
+      const fileSystem = new DirFileSystem(root);
+
+      // Act
+      const snapshot = () => fileSystem.snapshot();
+      const listed = () => fileSystem.readDir('.');
+
+      // Assert
+      await assert.rejects(snapshot, missing('.', root, code));
+      await assert.rejects(listed, missing('.', root, code));
+    }),
+);
+
+void test.each(
+  [
+    ['nowhere', 'ENOENT'],
+    ['a.txt/part', 'ENOTDIR'],
+  ] as const,
+  ([target, code]) =>
+    test(
+      `snapshot of a folder with a symbolic link to ${JSON.stringify(target)}, which is no file, rejects with FileNotFoundError of the link as open does, whose cause is ${code}`,
+      {
+        skip:
+          process.platform === 'win32'
+            ? 'a symbolic link needs a privilege on Windows'
+            : false,
+      },
+      async () => {
+        // Arrange
+        await using folder = await new TemporaryFiles().directory('fs-dir-', {
+          files: { 'corpus/a.txt': 'a\n' },
+        });
+        await symlink(target, join(folder.path, 'corpus/link.txt'));
+        const fileSystem = new DirFileSystem(folder.path);
+
+        // Act
+        const snapshot = () => fileSystem.snapshot();
+        const opened = () => fileSystem.open('corpus/link.txt');
+
+        // Assert
+        const missingLink = missing('corpus/link.txt', folder.path, code);
+        await assert.rejects(snapshot, missingLink);
+        await assert.rejects(opened, missingLink);
+      },
+    ),
+);
+
+test(
+  'snapshot of a folder with a symbolic link to itself rejects with ELOOP as it is, as open does',
+  {
+    skip:
+      process.platform === 'win32'
+        ? 'a symbolic link needs a privilege on Windows'
+        : false,
+  },
+  async () => {
+    // Arrange
+    await using folder = await new TemporaryFiles().directory('fs-dir-');
+    await symlink('loop.txt', join(folder.path, 'loop.txt'));
+    const fileSystem = new DirFileSystem(folder.path);
+
+    // Act
+    const snapshot = () => fileSystem.snapshot();
+    const opened = () => fileSystem.open('loop.txt');
+
+    // Assert
+    const loop = (error: unknown) => {
+      assert.ok(!(error instanceof FileNotFoundError));
+      assert.equal(Reflect.get(Object(error), 'code'), 'ELOOP');
+      return true;
+    };
+    await assert.rejects(snapshot, loop);
+    await assert.rejects(opened, loop);
+  },
+);
+
 test('readDir lists the entries of a folder by their base names, in the byte order of the names, with the folders marked', async () => {
   // Arrange: the names sort apart by UTF-8 bytes and by UTF-16 code units,
   // by case, and by "-" against ".".
