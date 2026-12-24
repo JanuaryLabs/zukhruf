@@ -67,9 +67,18 @@ const notifyDeclaration = {
   ],
 };
 
-/** Postgres's LISTEN and NOTIFY for one SQLite file, among the programs of one computer. */
+/**
+ * Postgres's LISTEN and NOTIFY for one SQLite file, among the programs of one
+ * computer. After an `error`, a listener can have a notification that it does
+ * not know of, so read the state again. A `warning` keeps no notification
+ * from a listener (ADR 0019).
+ */
 export class Notifications
-  extends EventEmitter<{ notification: [Notification]; error: [unknown] }>
+  extends EventEmitter<{
+    notification: [Notification];
+    error: [unknown];
+    warning: [unknown];
+  }>
   implements AsyncDisposable
 {
   readonly #database: SqliteDatabase;
@@ -113,20 +122,17 @@ export class Notifications
     this.#listeners = new PresenceGroup(`${path}.listeners`);
     this.#clock = options.clock;
     this.#maxQueued = options.maxQueuedNotifications ?? DEFAULT_MAX_QUEUED;
-    this.#wakes = new Wakes(
-      this.#listeners,
-      this.#clock,
-      (id) => {
-        if (this.#listener.kind !== 'listening') return false;
-        const { listening } = this.#listener;
-        if (listening.id !== id) return false;
-        listening.read();
-        return true;
-      },
-      (error) => {
-        this.emit('error', error);
-      },
-    );
+    this.#wakes = new Wakes({
+      connection: database.connection,
+      listeners: this.#listeners,
+      clock: this.#clock,
+      own: () =>
+        this.#listener.kind === 'listening'
+          ? this.#listener.listening
+          : undefined,
+      fail: this.#fail,
+      warn: this.#warn,
+    });
   }
 
   /** Resolves when the registration has committed; each notification that commits after it comes to `notification`. */
@@ -148,9 +154,8 @@ export class Notifications
             listeners: this.#listeners,
             clock: this.#clock,
             deliver: (row) => this.#deliver(row),
-            fail: (error) => {
-              this.emit('error', error);
-            },
+            fail: this.#fail,
+            warn: this.#warn,
           }).register(channel);
           this.#listener = { kind: 'listening', listening };
         } catch (error) {
@@ -180,9 +185,9 @@ export class Notifications
   /**
    * Inserts the notification in the current transaction of the sending
    * connection, or in a BEGIN IMMEDIATE transaction of its own. The wakes go
-   * out on the next microtask, after the transaction ended (ADR 0004). The
-   * first call provisions the tables first: in the caller's transaction when
-   * there is one, otherwise before the notify's own.
+   * out inside the call that ends that transaction (ADR 0019). The first call
+   * provisions the tables first: in the caller's transaction when there is
+   * one, otherwise before the notify's own.
    */
   notify(channel: string, payload = ''): void {
     checkChannel(channel);
@@ -192,11 +197,11 @@ export class Notifications
     const dead = this.#wakes.dead();
     // A transaction of the call's own that returns has committed the removal
     // of the dead listeners' rows. A removal in a savepoint commits or rolls
-    // back with the caller's transaction, whose end node:sqlite does not report
-    // (ADR 0004, ADR 0010).
+    // back with the caller's transaction, whose outcome node:sqlite does not
+    // report (ADR 0010).
     const connection = this.#database.connection;
     const own = !connection.isTransaction;
-    const listeners = transaction(
+    transaction(
       connection,
       () => {
         for (const id of dead.keys()) {
@@ -210,17 +215,20 @@ export class Notifications
         if (
           lowest !== null &&
           integer(ends, 'highest') - lowest >= this.#maxQueued
-        )
+        ) {
+          // A listener that read every row can be behind with its position. It
+          // writes that at this request, so a later notify finds room.
+          this.#wakes.requestPositions(addressed(sender.laggards.all()));
           throw new QueueFullError();
+        }
         sender.insert.run(channel, payload, process.pid);
-        return [
+        this.#wakes.wake([
           ...addressed(sender.addresses.all(channel)),
           ...this.#trimAtMostOnceASecond(sender),
-        ];
+        ]);
       },
       { mode: 'immediate' },
     );
-    this.#wakes.sent(listeners);
     if (own) this.#wakes.removed(dead);
     else sender.removalCheck.removedInCallersTransaction(dead);
   }
@@ -271,13 +279,19 @@ export class Notifications
     const prepared = prepare(
       this.#database.connection,
       this.#wakes,
-      (error) => {
-        this.emit('error', error);
-      },
+      this.#warn,
     );
     this.#sender = { kind: 'prepared', prepared };
     return prepared;
   }
+
+  readonly #fail = (error: unknown): void => {
+    this.emit('error', error);
+  };
+
+  readonly #warn = (error: unknown): void => {
+    this.emit('warning', error);
+  };
 
   // A notification listener that throws sends its error to `error`, and the
   // next notifications of the read still come.
@@ -321,7 +335,7 @@ interface Prepared {
 function prepare(
   connection: DatabaseSync,
   wakes: Wakes,
-  fail: (error: unknown) => void,
+  warn: (error: unknown) => void,
 ): Prepared {
   return {
     ends: connection.prepare(
@@ -345,7 +359,7 @@ function prepare(
     removeListener: connection.prepare(
       'DELETE FROM zukhruf_notify_listener WHERE id = ?',
     ),
-    removalCheck: new RemovalCheck(connection, wakes, fail),
+    removalCheck: new RemovalCheck(connection, wakes, warn),
   };
 }
 

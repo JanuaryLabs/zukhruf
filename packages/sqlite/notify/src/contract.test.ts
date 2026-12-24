@@ -158,8 +158,7 @@ describe('the contract with other programs', () => {
     test(`${form.name}: C3, C13: a notification committed before listen resolved does not come; one committed after does, by a wake from a sender program that sent before the listener came`, async (t) => {
       await using folder = await new TemporaryFiles().directory('notify-');
       const path = `${folder.path}/app.sqlite`;
-      // A listener on another channel keeps "before" from the trim; its clock
-      // never moves, so it never writes its position.
+      // A listener on another channel, so the file has a listener at "before".
       await using keeper = form.make({ path, clock: createClock() });
       await keeper.listen('other');
       await using sender = await startProgram(path, { signal: t.signal });
@@ -371,7 +370,7 @@ describe('the contract with other programs', () => {
   );
 
   void it.each(forms, ({ name: form }) =>
-    test(`${form}: C12: a notification of a sender program killed before its wake comes by the backstop of a listener program`, async (t) => {
+    test(`${form}: C12: a notification of a sender program killed before its wake comes to a listener program`, async (t) => {
       await using folder = await new TemporaryFiles().directory('notify-');
       const path = `${folder.path}/app.sqlite`;
       await using listener = await startProgram(path, {
@@ -393,20 +392,18 @@ describe('the contract with other programs', () => {
   );
 });
 
-describe('the backstop on the clock', () => {
+describe('a listener whose clock never moves', () => {
   void it.each(forms, (form) =>
-    test(`${form.name}: a sender program killed before its wake: the row comes at the next backstop of the listener`, async (t) => {
+    test(`${form.name}: a sender program killed before its wake: the end of its connection wakes the listener`, async (t) => {
       await using folder = await new TemporaryFiles().directory('notify-');
       const path = `${folder.path}/app.sqlite`;
-      const clock = createClock();
-      await using listener = form.make({ path, clock });
+      await using listener = form.make({ path, clock: createClock() });
       const heard = hear(listener);
       await listener.listen('jobs');
       await using sender = await startProgram(path, { signal: t.signal });
 
       sender.do({ do: 'notify and die', channel: 'jobs', payload: 'durable' });
       assert.equal((await sender.process.ended).signal, 'SIGKILL');
-      await clock.tickAsync(1000);
 
       assert.deepEqual(
         (await heard.count(1, { signal: t.signal })).map((n) => n.payload),
@@ -415,9 +412,8 @@ describe('the backstop on the clock', () => {
     }),
   );
 
-  test('a transaction held open across an await gets its wake before the commit; the backstop finds the row', async (t) => {
+  test('a transaction held open across an await gets its wake after the commit', async (t) => {
     await using folder = await new TemporaryFiles().directory('notify-');
-    const clock = createClock();
     using database = open(`${folder.path}/app.sqlite`, {
       journal: new WriteAheadLog({ synchronous: 'full' }),
     });
@@ -425,7 +421,7 @@ describe('the backstop on the clock', () => {
     // with no socket.
     await using notifications = new Notifications(
       new SqliteDatabase(database),
-      { clock: clock },
+      { clock: createClock() },
     );
     const heard = hear(notifications);
     await notifications.listen('jobs');
@@ -433,10 +429,8 @@ describe('the backstop on the clock', () => {
     database.exec('BEGIN IMMEDIATE');
     notifications.notify('jobs', 'late');
     await setImmediate();
-    database.exec('COMMIT');
-    await setImmediate();
     assert.deepEqual(heard.notifications, []);
-    await clock.tickAsync(1000);
+    database.exec('COMMIT');
 
     assert.deepEqual(
       (await heard.count(1, { signal: t.signal })).map((n) => n.payload),

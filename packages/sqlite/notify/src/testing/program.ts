@@ -35,11 +35,11 @@ export type Command =
   | { do: 'roll back'; channel: string; payload: string }
   /** Notifies and inserts a row of `jobs` in one transaction; prints `committed`, or `failed` with the error. */
   | { do: 'notify with a job'; channel: string; payload: string }
-  /** Notifies, then dies by SIGKILL before the microtask of the wakes. */
+  /** Notifies, and dies by SIGKILL inside the COMMIT, before the wakes. */
   | { do: 'notify and die'; channel: string; payload: string }
   /** Notifies, then stops reading its input and does not dispose, so only its own handles keep it alive. */
   | { do: 'notify and leave'; channel: string; payload: string }
-  /** Notifies and disposes in the same run of code, before the microtask of the wakes. */
+  /** Notifies and disposes in the same run of code. */
   | { do: 'notify and dispose'; channel: string; payload: string }
   /** Takes the write lock of the file in a BEGIN IMMEDIATE transaction; prints `locked`. */
   | { do: 'hold the write lock' }
@@ -71,6 +71,7 @@ function source(
       form === 'thread' ? import.meta.resolve(specifier) : specifier,
     );
   return `
+import { subscribe } from 'node:diagnostics_channel';
 import { createInterface } from 'node:readline';
 import { Lock } from ${resolved('@zukhruf/async')};
 import { SqliteDatabase } from ${resolved('@zukhruf/database/sqlite')};
@@ -115,8 +116,12 @@ const commands = {
     }
   },
   async 'notify and die'(command) {
+    // Node.js tells its subscribers in their order, so this one hears of the
+    // commit before the wakes of the package do.
+    subscribe('sqlite.db.query', ({ sql }) => {
+      if (sql === 'COMMIT') process.kill(process.pid, 'SIGKILL');
+    });
     notifications.notify(command.channel, command.payload);
-    process.kill(process.pid, 'SIGKILL');
   },
   async 'notify and leave'(command) {
     input.close();

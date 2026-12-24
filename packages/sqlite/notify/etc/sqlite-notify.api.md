@@ -35,6 +35,7 @@ export interface Notification {
 export class Notifications extends EventEmitter<{
     notification: [Notification];
     error: [unknown];
+    warning: [unknown];
 }> implements AsyncDisposable {
     [Symbol.asyncDispose](): Promise<void>;
     constructor(database: SqliteDatabase, options: {

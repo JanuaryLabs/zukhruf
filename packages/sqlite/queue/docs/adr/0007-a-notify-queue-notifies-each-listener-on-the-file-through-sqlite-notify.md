@@ -1,5 +1,7 @@
 # A notify queue notifies each listener on the file through sqlite-notify
 
+Superseded in part on 2026-12-24 (#10042) for the bound of a lost wake. `sqlite-notify` has no backstop any more: the kernel wakes a listener when a sender ends, and the few wakes that can still be lost wait for the next wake of that listener ([its ADR 0019](../../../notify/docs/adr/0019-the-kernel-wakes-a-listener-when-a-sender-ends-so-no-listener-polls.md)). Here the poll of the queue bounds them, `notifyPollingIntervalSeconds`, 30 by default. The rest stays true.
+
 Superseded in part on 2026-12-18 (#9371, #9372) for the tables of `sqlite-notify`, accepted and built on 2026-12-18 (c5934615) ([the paper](../paper/README.md)): the queue installs them no more. `start()` on a file builds `new Notifications(database, { clock })` over the queue's own `SqliteDatabase`, and that store provisions its own tables at its first `listen` or `notify` (sqlite-notify ADR 0015; this package's [ADR 0012](./0012-the-queue-takes-a-sqlite-database-that-the-host-built-and-provisions-its-tables-at-its-first-operation.md), point 7). The route below stays true.
 
 Superseded in part on 2026-12-02 (#6874) for the tables of `sqlite-notify`. `start()` no longer makes them: the host's `SqliteJobQueue.install(database, { rows })` installs them with the queue's tables, and the `Notifications` that `start()` makes on a queue file only checks them, before `start()` arms any timer, and throws `SchemaDriftError` when they drift ([ADR 0010](./0010-the-host-installs-the-tables-and-start-only-checks-them.md)).

@@ -1,5 +1,7 @@
 # A refused connect removes a listener only when its presence is free
 
+Superseded in part on 2026-12-24 (#10042) for the lost wake of a full listen queue. The sender connects once more after its commit, and a second refusal loses nothing, so nothing goes to `error`. A sender also asks the presence when a listener closed its connection, on every system ([ADR 0019](./0019-the-kernel-wakes-a-listener-when-a-sender-ends-so-no-listener-polls.md)).
+
 Status: Accepted 2026-11-24 by Ezz (backlog #5424). For the question of the fact that tells a dead listener from a live one whose connect is refused, Ezz chose "A FileLock presence (Recommended)". For the extraction of the presence into `@zukhruf/fs`, Ezz said: "I would avoid any kind of extraction right now, okay? Keep the copy and file it for later." The extraction is #5463.
 
 Amended on 2026-12-23 (#9684): the listeners of a database are a `PresenceGroup` of `@zukhruf/fs` ([its ADR 0019](../../../../fs/docs/adr/0019-a-presence-group-is-a-folder-with-a-presence-for-each-member.md)) in the folder `<database>.listeners`. The first `listen` joins it under the listener id, a sender asks `has(id)`, and a sender that removed the rows of dead listeners sweeps the group. The files keep their names. The sweep deletes the file of each listener that ended, also of one whose rows are still there: a missing file counts as a dead listener, as a free one does.

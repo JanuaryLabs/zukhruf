@@ -1,5 +1,7 @@
 # The queue is the truth and the wake is a hint
 
+Superseded in part on 2026-12-24 (#10042) for the backstop. No listener reads `PRAGMA data_version`, and nothing in the package reads on a period. The backstop stood for a sender that dies between its commit and its wake. On one computer the kernel tells that: a sender connects to each listener before its commit, and the end of that connection is a wake as well as the byte. A lost wake no longer has a bound of one second; the cases that remain are in [ADR 0019](./0019-the-kernel-wakes-a-listener-when-a-sender-ends-so-no-listener-polls.md). The queue is still the truth, and the wake of a notification still has no content. A sender that finds the queue full writes a byte with another value, which asks the listener to write its position; a lost one loses no notification.
+
 Postgres is a log that each listener reads, plus a signal with no content. The sender writes its notifications into a shared queue before its commit is marked, and signals each listening session after the commit. A signalled session reads the queue from its own position (`async.c:59-104`, confirmed in research 20g). The queue gives "only at commit", the payload and the order. The signal gives only the speed.
 
 A wake that carries the payload, with no table, is simpler. But then a sender that dies after its commit and before its wake loses the notification, and the order is the order of arrival, not of the commits (research 19 §4). Postgres has neither loss.

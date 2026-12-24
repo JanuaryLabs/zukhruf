@@ -49,23 +49,31 @@ The folder of the socket files of one user: `/tmp/zukhruf-sqlite-notify-<uid>`, 
 _Avoid_: Runtime directory (`XDG_RUNTIME_DIR` is another folder), socket directory, temp folder
 
 **Wake**:
-One byte that a sender writes to a listener's socket after its transaction. It carries nothing: it says "read the queue". Postgres's comments say a sender wakes a listener; Postgres sends a signal for it.
+What makes a listener read the queue: a sender's connection that comes to its socket, one byte that a sender writes on it when its transaction ends, or the end of the connection, which the kernel gives when the sender ends in any way (ADR 0019). It carries nothing of the notification: it says "read the queue". Postgres's comments say a sender wakes a listener; Postgres sends a signal for it.
 _Avoid_: Notification (a notification is a row), ping, message
 
-**Owed wake**:
-A wake that a connection must write when the wake in flight is flushed. A connection has at most one wake in flight and at most one owed. Ours, not an industry term (research 20e R3).
-_Avoid_: Pending wake, queued wake, retry
+**Position request**:
+The byte that a sender writes to each laggard when it finds the notification queue full. It is a wake that also asks: the listener reads, then writes its position at once (ADR 0019). Ours: Postgres's listener advances its position at each read, so its sender never asks.
+_Avoid_: Flush, acknowledgement, ping
 
-**Backstop**:
-The read of `PRAGMA data_version` that each listener does every second, and the read of the queue when it changed. It finds a row whose wake was lost. pg-boss keeps a poll for the same purpose; the word is ours, not an industry term.
-_Avoid_: Poll (the backstop is one poll; the wake is not a poll), fallback, heartbeat
+**Full listen queue**:
+The kernel's queue of connections that a listener's socket has not accepted, when it holds no more: 128 on macOS, 512 on Linux. A connect is then refused, although the listener lives. The listener reads when it accepts a connection of the queue, so a connect refused after the commit loses nothing (ADR 0019). listen(2) calls its size the backlog.
+_Avoid_: Full queue (that is the notification queue), busy listener
+
+**Error**:
+The event after which a listener can have a notification that it does not know of. The host then reads its state again (ADR 0019).
+_Avoid_: Failure event
+
+**Warning**:
+The event of a failure that keeps no notification from a listener, for example a position write on a full disk (ADR 0019). pg-boss has the same two events.
+_Avoid_: Soft error, notice
 
 **Highest id**:
 The highest id that the notification queue ever gave a row: the `seq` of `zukhruf_notify_queue` in `sqlite_sequence` (`HIGHEST_ID` in `src/schema.ts`). It stays right when the trim removed every row, because `AUTOINCREMENT` never gives an id again. The registration reads it as the position, and a channel delivers only the rows above the highest id at the commit of its `listen`.
 _Avoid_: Max id (`max(id)` falls when the trim removes the last rows), tail, head
 
 **Position**:
-The highest id that a listener has read, as the listener row keeps it. The listener writes it at most once a backstop interval, so it can be behind the listener's last id. Postgres's word (`QueuePosition`).
+The highest id that a listener has read, as the listener row keeps it. The listener writes it in the read of a wake, at most once a second, and at once at a position request, so it can be behind the listener's last id. Postgres's word (`QueuePosition`).
 _Avoid_: Cursor, offset, checkpoint (a WAL checkpoint moves the WAL into the database)
 
 **Last id**:
@@ -81,15 +89,15 @@ A queue with `maxQueuedNotifications` rows above the lowest position. `notify` t
 _Avoid_: Overflow, backpressure, limit reached
 
 **Dead listener**:
-A listener whose connect rejected with `NoServerError` of `@zukhruf/pipes` (cause `ECONNREFUSED`, `ENOENT`, `ENOTSOCK` or `ECONNRESET`), or that closed the sender's connection. Outside Linux, an `ECONNREFUSED` makes it dead only when its presence is free or missing (ADR 0011). The sender removes its rows in its next transaction, and again in each later one until the removal is known to have committed: at once after a transaction of its own, or by a read on the next microtask after the caller's transaction. Then it removes the socket file, and sweeps the presence files of the listeners that ended (ADR 0010, ADR 0011).
+A listener whose connect rejected with `NoServerError` of `@zukhruf/pipes` (cause `ECONNREFUSED`, `ENOENT`, `ENOTSOCK` or `ECONNRESET`), or that closed the sender's connection and whose presence is free. Outside Linux, an `ECONNREFUSED` makes it dead only when its presence is free or missing (ADR 0011). The sender removes its rows in its next transaction, and again in each later one until the removal is known to have committed: at once after a transaction of its own, or by a read on the next microtask after the caller's transaction. Then it removes the socket file, and sweeps the presence files of the listeners that ended (ADR 0010, ADR 0011).
 _Avoid_: Stale listener, zombie, orphan
 
 **Presence**:
-A listener's membership, under its id, in the `PresenceGroup` of `@zukhruf/fs` of the database: the kernel lock on its file `<database>.listeners/<listener id>.presence`, held from before its row is inserted until after its row is removed. The kernel frees it when the listener's process stops. A sender reads it only after a refused connect outside Linux: locked, the listener lives and its wake is lost; free or missing, it is dead (ADR 0011).
+A listener's membership, under its id, in the `PresenceGroup` of `@zukhruf/fs` of the database: the kernel lock on its file `<database>.listeners/<listener id>.presence`, held from before its row is inserted until after its row is removed. The kernel frees it when the listener's process stops. A sender reads it after a refused connect outside Linux, and after a listener closed the connection: locked, the listener lives; free or missing, it is dead (ADR 0011, ADR 0019).
 _Avoid_: Heartbeat, lock file, pid file
 
 **Laggard**:
-A listener at the lowest position, when that position is below the highest id. The trim waits for it. At its trim, a sender wakes each laggard, whatever its channels. Postgres's comment says a listener that is "far behind" (`SignalBackends`, `async.c`).
+A listener at the lowest position, when that position is below the highest id. The trim waits for it. At its trim, a sender wakes each laggard, whatever its channels, and when it finds the queue full, it sends each one a position request. Postgres's comment says a listener that is "far behind" (`SignalBackends`, `async.c`).
 _Avoid_: Straggler, slow consumer, blocker
 
 **Database**:

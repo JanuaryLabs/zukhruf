@@ -19,6 +19,7 @@ import { type Clock, untilAborted } from '@zukhruf/async';
 import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { it } from '@zukhruf/parameterized-test';
+import { PipeAddress } from '@zukhruf/pipes';
 import { Command } from '@zukhruf/process';
 import { ConnectionLostError, ServerWarning } from '@zukhruf/rpc';
 import {
@@ -36,7 +37,12 @@ import {
   Notifications,
   QueueFullError,
 } from '../index.ts';
-import { hear, listenerAddresses, startProgram } from '../testing/program.ts';
+import {
+  first,
+  hear,
+  listenerAddresses,
+  startProgram,
+} from '../testing/program.ts';
 import { NotificationsThread } from './index.ts';
 import { errors } from './protocol.ts';
 
@@ -659,10 +665,13 @@ describe('NotificationsThread', () => {
               clock: createClock(),
               maxQueuedNotifications: 1,
             });
-            // The listener keeps the first row, so the second finds the queue full.
+            // The trim of the first wakes the listener of another channel,
+            // which reads it. Nothing wakes it for the second, so the third
+            // finds the queue full.
             await notifications.listen('other');
             await notifications.notify('jobs', 'first');
             await notifications.notify('jobs', 'second');
+            await notifications.notify('jobs', 'third');
           },
         },
         {
@@ -750,21 +759,22 @@ describe('NotificationsThread', () => {
     );
 
     it("gives an error of its listener's read to 'error' with its class and fields", async (t) => {
-      // Arrange: a listener of each form, each on its own file and clock.
+      // Arrange: a listener of each form, each on its own file.
       await using folder = await new TemporaryFiles().directory('notify-');
       const errors: unknown[] = [];
       for (const form of forms) {
         const path = join(folder.path, `${form.name}.sqlite`);
-        const clock = createClock();
-        await using notifications = form.make({ path, clock });
+        await using notifications = form.make({ path, clock: createClock() });
         const heard = hear(notifications);
         await notifications.listen('jobs');
         // The table goes under the listener, which no operation does.
         using own = open(path);
         own.exec('DROP TABLE zukhruf_notify_queue');
 
-        // Act: the backstop finds the file changed and reads the queue.
-        await clock.tickAsync(1000);
+        // Act: a connection wakes the listener, which reads the queue.
+        await using _sender = await new PipeAddress(
+          first(listenerAddresses(path, process.pid)),
+        ).connect();
         await waitFor(() => assert.equal(heard.errors.length, 1), {
           signal: t.signal,
         });
@@ -784,11 +794,10 @@ describe('NotificationsThread', () => {
       // thread encodes each error, and comes again from the thread's Worker.
       await using folder = await new TemporaryFiles().directory('notify-');
       const path = join(folder.path, 'app.sqlite');
-      const clock = createClock();
       const threads = watchThreads(t);
       await using notifications = new NotificationsThread({
         path,
-        clock,
+        clock: createClock(),
       });
       const heard = hear(notifications);
       await notifications.listen('jobs');
@@ -800,7 +809,10 @@ describe('NotificationsThread', () => {
       });
       using own = open(path);
       own.exec('DROP TABLE zukhruf_notify_queue');
-      await clock.tickAsync(1000);
+      // A connection wakes the listener, whose read then fails.
+      await using _sender = await new PipeAddress(
+        first(listenerAddresses(path, process.pid)),
+      ).connect();
       await waitFor(() => assert.equal(heard.errors.length, 1), {
         signal: t.signal,
       });
@@ -909,8 +921,8 @@ describe('NotificationsThread', () => {
     await using sender = await startProgram(path, { signal: t.signal });
 
     using reader = open(path, { readOnly: true });
-    // The listener writes its position at its backstop, after the read that
-    // sent the row's notification to the host.
+    // The listener writes its position after the read that sent the row's
+    // notification to the host.
     const read = reader.prepare(
       'SELECT count(*) AS read FROM zukhruf_notify_queue q JOIN zukhruf_notify_listener l ON l.position >= q.id WHERE q.payload = ? AND l.process_id = ?',
     );
@@ -946,14 +958,14 @@ describe('NotificationsThread', () => {
         clock: globalThis,
       });
 
-      // Act: the listener's backstop waits on the clock.
+      // Act
       await notifications.listen('jobs');
 
       // Assert
       assert.equal(await timeouts.live(), before);
     });
 
-    it('that is not globalThis, arms every timer on it and leaves none armed after the dispose', async () => {
+    it('that is not globalThis, holds no timer on it while it listens, nor after the dispose', async () => {
       // Arrange: a clock over the system's timers that counts what is armed.
       await using folder = await new TemporaryFiles().directory('notify-');
       const armed = new Set<NodeJS.Timeout>();
@@ -986,7 +998,7 @@ describe('NotificationsThread', () => {
       await notifications[Symbol.asyncDispose]();
 
       // Assert
-      assert.ok(whileListening > 0, "The listener's backstop waits on it");
+      assert.equal(whileListening, 0);
       assert.equal(armed.size, 0);
     });
 
@@ -1039,8 +1051,8 @@ describe('NotificationsThread', () => {
         );
       });
 
-      it('gives a notification that the backstop reads on a tick to the listener before the clock settles', async (t) => {
-        // Arrange: a sender killed before its wake leaves the row to the backstop.
+      it('gives a notification that the end of a killed sender brought to the listener before the clock settles', async (t) => {
+        // Arrange
         await using folder = await new TemporaryFiles().directory('notify-');
         const path = join(folder.path, 'app.sqlite');
         const clock = attachable(createClock());
@@ -1059,7 +1071,6 @@ describe('NotificationsThread', () => {
         assert.equal((await sender.process.ended).signal, 'SIGKILL');
 
         // Act
-        await clock.tickAsync(1000);
         await clock.settle();
 
         // Assert
@@ -1070,8 +1081,8 @@ describe('NotificationsThread', () => {
       });
 
       it('says in idle() that it waited when a notification reached the host since the last idle(), so the clock asks every thread again', async (t) => {
-        // Arrange: a sender killed before its wake leaves the row to the
-        // backstop, so no call of the host is out when it reads the row.
+        // Arrange: a sender of another program, so no call of the host is
+        // out when the thread reads the row.
         await using folder = await new TemporaryFiles().directory('notify-');
         const path = join(folder.path, 'app.sqlite');
         const clock = attachable(createClock());
@@ -1090,8 +1101,8 @@ describe('NotificationsThread', () => {
         });
         assert.equal((await sender.process.ended).signal, 'SIGKILL');
 
-        // Act: the fire of the backstop goes to the thread before the idle.
-        await clock.tickAsync(1000);
+        // Act: the end of the sender's connection reaches the thread before
+        // the idle.
         const arrived = await clock.idle();
         const delivered = heard.notifications.length;
         const after = await clock.idle();

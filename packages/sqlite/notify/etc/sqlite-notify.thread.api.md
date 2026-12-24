@@ -21,6 +21,7 @@ export interface Notification {
 export class NotificationsThread extends EventEmitter<{
     notification: [Notification];
     error: [unknown];
+    warning: [unknown];
 }> implements AsyncDisposable {
     [Symbol.asyncDispose](): Promise<void>;
     constructor(options: {

@@ -12,6 +12,7 @@ export type PoolWarningSubject =
       readonly code:
         | 'ZUKHRUF_POOL_QUEUE_ERROR'
         | 'ZUKHRUF_POOL_NOTIFICATIONS_ERROR'
+        | 'ZUKHRUF_POOL_NOTIFICATIONS_WARNING'
         | 'ZUKHRUF_POOL_OWNER_CONNECTION_ERROR'
         | 'ZUKHRUF_POOL_FETCH_FAILED'
         | 'ZUKHRUF_POOL_REVISIONS_READ_FAILED'
@@ -26,6 +27,8 @@ const MESSAGES: Readonly<Record<PoolWarningSubject['code'], string>> = {
     'The queue of the store failed, and the pool goes on',
   ZUKHRUF_POOL_NOTIFICATIONS_ERROR:
     'The notifications of the store failed, and the backstop finds the lost wakes',
+  ZUKHRUF_POOL_NOTIFICATIONS_WARNING:
+    'The notifications of the store failed at their upkeep, and no wake is lost',
   ZUKHRUF_POOL_NOTIFY_FAILED:
     'A notify failed, and the backstop finds the lost wake',
   ZUKHRUF_POOL_OWNER_CONNECTION_ERROR:

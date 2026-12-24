@@ -118,6 +118,14 @@ export class Pool<Input, Output> implements AsyncDisposable {
         }),
       ),
     );
+    store.notifications.on('warning', (error) =>
+      process.emitWarning(
+        new PoolWarning(error, {
+          code: 'ZUKHRUF_POOL_NOTIFICATIONS_WARNING',
+          queue,
+        }),
+      ),
+    );
     store.notifications.on('notification', ({ channel, payload }) => {
       if (channel !== output) return;
       const wake = this.#wakes.get(payload);

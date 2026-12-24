@@ -333,6 +333,7 @@ A failure that no caller waits for is a process warning, in the shape of [root A
 | ----------------------- | -------------------------------------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `PoolWarning`           | `ZUKHRUF_POOL_QUEUE_ERROR`                         | `queue: <name>`                 | The queue of the store emits `'error'`. The pool goes on.                                                                                                                                                                             |
 | `PoolWarning`           | `ZUKHRUF_POOL_NOTIFICATIONS_ERROR`                 | `queue: <name>`                 | The notifications of the store emit `'error'`. The backstop finds the lost wakes.                                                                                                                                                     |
+| `PoolWarning`           | `ZUKHRUF_POOL_NOTIFICATIONS_WARNING`               | `queue: <name>`                 | The notifications of the store emit `'warning'`, for example when the disk is full. No wake is lost.                                                                                                                                  |
 | `PoolWarning`           | `ZUKHRUF_POOL_NOTIFY_FAILED`                       | `channel: <channel>`            | A notify fails after its write committed. The backstop finds the lost wake.                                                                                                                                                           |
 | `PoolWarning`           | `ZUKHRUF_POOL_OWNER_CONNECTION_ERROR`              | `queue: <name>`                 | The connection of an owner to a `Pool` breaks. The pool drops it.                                                                                                                                                                     |
 | `PoolWarning`           | `ZUKHRUF_POOL_FETCH_FAILED`                        | `queue: <name>`                 | A fetch of the owner fails. The owner waits for the backstop.                                                                                                                                                                         |
@@ -449,6 +450,7 @@ type PoolWarningSubject =
       readonly code:
         | 'ZUKHRUF_POOL_QUEUE_ERROR'
         | 'ZUKHRUF_POOL_NOTIFICATIONS_ERROR'
+        | 'ZUKHRUF_POOL_NOTIFICATIONS_WARNING'
         | 'ZUKHRUF_POOL_OWNER_CONNECTION_ERROR'
         | 'ZUKHRUF_POOL_FETCH_FAILED'
         | 'ZUKHRUF_POOL_REVISIONS_READ_FAILED'
@@ -548,7 +550,7 @@ class IdleTimeout implements Eviction {
 - [ADR 0015](./docs/adr/0015-the-store-is-a-required-input-and-computer-store-gives-the-store-of-the-computer.md): the store is a required input, and `computerStore` gives the store of the computer.
 - [ADR 0016](./docs/adr/0016-the-owners-sizing-caps-the-jobs-of-its-computer.md): the owner's sizing caps the jobs of its computer.
 - [ADR 0017](./docs/adr/0017-the-owner-asks-then-takes-as-many-jobs-as-it-has-free-workers.md): the owner asks, then takes as many jobs as it has free workers.
-- [ADR 0018](./docs/adr/0018-news-travels-by-push-through-the-notify-of-the-store-with-a-backstop.md): news travels by push through the notify of the store, with a backstop.
+- [ADR 0018](./docs/adr/0018-news-travels-by-push-through-the-notify-of-the-store-with-a-backstop.md): news travels by push through the notify of the store, with a backstop (superseded in part by sqlite-notify ADR 0019).
 - [ADR 0019](./docs/adr/0019-run-waits-and-a-failed-job-rejects-with-the-pools-error.md): `run` waits, and a failed job rejects with the pool's error.
 - [ADR 0020](./docs/adr/0020-a-cancel-of-a-shared-job-is-a-leave-and-of-any-other-job-a-drop-or-a-kill.md): a cancel of a shared job is a leave, and of any other job a drop or a kill.
 - [ADR 0021](./docs/adr/0021-a-caller-whose-host-is-gone-cancels-its-jobs-and-the-owner-learns-it-from-a-closed-connection.md): a caller whose host is gone cancels its jobs, and the owner learns it from a closed connection.
