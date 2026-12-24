@@ -42,6 +42,10 @@ export function createAuth(options: AuthOptions) {
 `;
 }
 
+/** The client of auth.cli.ts. The CLI opens no connection, and the module loads no env.ts, so no variable is sure to be set there. */
+export const cliPrismaTs = `  prisma: createPrisma({ connectionString: 'postgresql://localhost' }),
+`;
+
 /** The module that the better-auth CLI loads, with c12 and jiti. */
 export function authCliTs(dbPackageName: string): string {
   return `import { createPrisma } from '${dbPackageName}';
@@ -55,10 +59,7 @@ import { createAuth } from './auth.ts';
 // adapter, so the secret and the URL are placeholders. The export must be
 // named auth.
 export const auth = createAuth({
-  prisma: createPrisma({
-    connectionString: process.env.CONNECTION_STRING ?? '',
-  }),
-  // A throwaway secret of 32+ characters: the CLI only reads the schema.
+${cliPrismaTs}  // A throwaway secret of 32+ characters: the CLI only reads the schema.
   secret: 'the-better-auth-cli-reads-no-secret-from-here',
   baseURL: { fallback: 'http://localhost', allowedHosts: ['localhost'] },
   trustedOrigins: [],

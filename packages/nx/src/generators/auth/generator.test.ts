@@ -155,10 +155,7 @@ test('the factory and the CLI config load no env.ts and no startup.ts', async ()
   assert.doesNotMatch(auth, /process\.env|env\.ts'|startup\.ts'/);
   const cli = tree.read('apps/backend/src/auth.cli.ts', 'utf-8') ?? '';
   assert.match(cli, /^export const auth = createAuth\(\{/m);
-  assert.match(
-    cli,
-    /createPrisma\(\{\n\s+connectionString: process\.env\.CONNECTION_STRING \?\? '',\n\s+\}\)/,
-  );
+  assert.doesNotMatch(cli, /process\.env/);
   assert.match(cli, /import \{ createAuth \} from '\.\/auth\.ts';/);
   assert.doesNotMatch(cli, /env\.ts'|startup\.ts'/);
 });

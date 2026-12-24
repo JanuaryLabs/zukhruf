@@ -264,6 +264,11 @@
       "version": "0.8.755",
       "description": "The root .dockerignore that node-app or prisma wrote (it has the line **/.sdk-it/.project-hash) gets the lines **/test-results.xml, **/test-cpu.jsonl, **/.evlog and **/*.tsbuildinfo that are missing, as both write them now (#9894). The tests, the type check and the server write these files beside the source, so each run changed the build context and the next image build started again at COPY . . with nothing changed. Every other line stays, another generated line that the repo removed stays away, and a repo with no .dockerignore, or with one of its own, gets no change.",
       "implementation": "./dist/migrations/update-0-8-755/add-tool-output-dockerignore.js"
+    },
+    "correct-strict-lint-findings": {
+      "version": "0.8.759",
+      "description": "The seven lines of node-app, auth and prisma that the strict rules of @zukhruf/eslint refuse become the ones that they write now (#10109). src/app.ts mounts the route modules on a Hono of their own, const api, with app.route('/api', api), and the modules that a person added to the list stay; src/server.ts reads process.env.PORT with no fallback, when src/env.ts gives it the default; src/app.test.ts asserts each part of its condition by itself; src/auth.cli.ts gives createPrisma a placeholder and reads no variable; prisma.config.ts compares each URL with the empty string, so an empty variable still means not set. Each is found by its file, so a repo with no sdk-it.config.ts gets them too. A file whose text is not the generated one stays, and a next step names it when it still has the refused construct.",
+      "implementation": "./dist/migrations/update-0-8-759/correct-strict-lint-findings.js"
     }
   },
   "packageJsonUpdates": {

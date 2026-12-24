@@ -30,7 +30,7 @@ test('writes the Hono boot files and removes the scaffolding of @nx/node', async
     /^import '\.\/env\.ts';/,
   );
   const app = tree.read('apps/backend/src/app.ts', 'utf-8') ?? '';
-  assert.match(app, /app\.basePath\('\/api'\)/);
+  assert.match(app, /app\.route\('\/api', api\);/);
   assert.match(app, /import\('\.\/routes\/healthz\.route\.ts'\)/);
   assert.doesNotMatch(app, /ui\.route\.ts/);
   const logging = tree.read('apps/backend/src/logging.ts', 'utf-8') ?? '';

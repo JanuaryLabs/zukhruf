@@ -13,6 +13,7 @@ import { type Stack, backendToday } from '../../testing/backend-today.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
 import exit1AfterACrash from '../update-0-8-680/exit-1-after-a-crash.ts';
 import serveBackendsOnNode from '../update-0-8-730/serve-backends-on-node.ts';
+import correctStrictLintFindings from '../update-0-8-759/correct-strict-lint-findings.ts';
 import {
   answeringRouteImport,
   answeringRouteStep,
@@ -89,10 +90,12 @@ test('a backend that node-app wrote before @zukhruf/evlog gets the files, the de
   const tree = await beforeEvlog(backendAlone);
 
   const { nextSteps } = await moveBackendsToZukhrufEvlog(tree);
-  // The migration of 0.8.680 then brings the crash record of server.ts, and
-  // that of 0.8.730 its node header.
+  // The migration of 0.8.680 then brings the crash record of server.ts, that
+  // of 0.8.730 its node header, and that of 0.8.759 the lines that the strict
+  // lint allows.
   await exit1AfterACrash(tree);
   await serveBackendsOnNode(tree);
+  await correctStrictLintFindings(tree);
 
   const paths = [...sources, 'apps/backend/.env.example', 'apps/backend/.env'];
   assert.deepEqual(
@@ -111,10 +114,12 @@ test('the lines that pair, prisma and auth added stay, and the ui route of pair 
   const tree = await beforeEvlog(fullStack);
 
   await moveBackendsToZukhrufEvlog(tree);
-  // The migration of 0.8.680 then brings the crash record of server.ts, and
-  // that of 0.8.730 its node header.
+  // The migration of 0.8.680 then brings the crash record of server.ts, that
+  // of 0.8.730 its node header, and that of 0.8.759 the lines that the strict
+  // lint allows.
   await exit1AfterACrash(tree);
   await serveBackendsOnNode(tree);
+  await correctStrictLintFindings(tree);
 
   const paths = [...sources, uiRoutePath];
   assert.deepEqual(

@@ -1,3 +1,8 @@
+/** The lines of app.test.ts that check the body of an unknown route. */
+export const causeAssertionsTs = `  assert.ok(body instanceof Object);
+  assert.ok('cause' in body);
+`;
+
 export const appTestTs = `import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
@@ -19,6 +24,5 @@ test('rejects unknown API routes with a JSON cause', async (t) => {
 
   assert.equal(response.status, 404);
   const body: unknown = await response.json();
-  assert.ok(typeof body === 'object' && body !== null && 'cause' in body);
-});
+${causeAssertionsTs}});
 `;

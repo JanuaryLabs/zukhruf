@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 
 import { updateJson, writeJson } from '@nx/devkit';
 
+import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
+import { Command } from '@zukhruf/process';
 
 import {
   type GeneratedManifest,
@@ -10,7 +12,11 @@ import {
   readNxJson,
   readTsconfig,
 } from '../../testing/generated-json.ts';
-import { changes, generatorTree } from '../../testing/generator-tree.ts';
+import {
+  changes,
+  generatedFile,
+  generatorTree,
+} from '../../testing/generator-tree.ts';
 import { lintManifests } from '../../testing/lint-manifests.ts';
 import nodeAppGenerator from '../node-app/generator.ts';
 import { appPackageVersions, zukhrufVersion } from '../versions.ts';
@@ -29,14 +35,6 @@ test('writes a db package whose client is generated into src/prisma and not comm
   const config = tree.read('packages/db/prisma.config.ts', 'utf-8') ?? '';
   assert.match(config, /schema: '\.'/);
   assert.match(config, /migrations: \{ path: 'migrations' \}/);
-  assert.match(
-    config,
-    /url: process\.env\.CONNECTION_STRING \? env\('CONNECTION_STRING'\) : undefined/,
-  );
-  assert.match(
-    config,
-    /shadowDatabaseUrl: process\.env\.SHADOW_CONNECTION_STRING/,
-  );
   assert.doesNotMatch(config, /dotenv/);
   assert.match(
     tree.read('packages/db/migrations/migration_lock.toml', 'utf-8') ?? '',
@@ -651,3 +649,57 @@ test('the .env.example of the db package, and the .env written from it, set NODE
     );
   }
 });
+
+// This repo does not install prisma, so a module with the two exports stands
+// in. Its env() throws for a variable with no value, as prisma/config does.
+void test.each(
+  [
+    ['unset', {}, {}],
+    ['empty', { CONNECTION_STRING: '', SHADOW_CONNECTION_STRING: '' }, {}],
+    [
+      'set',
+      {
+        CONNECTION_STRING: 'postgresql://localhost/app',
+        SHADOW_CONNECTION_STRING: 'postgresql://localhost/shadow',
+      },
+      {
+        url: 'postgresql://localhost/app',
+        shadowDatabaseUrl: 'postgresql://localhost/shadow',
+      },
+    ],
+  ] as const,
+  ([state, variables, datasource]) =>
+    test(`the datasource of prisma.config.ts when both variables are ${state}`, async (t) => {
+      const tree = generatorTree();
+      await prismaGenerator(tree, { directory: 'packages/db' });
+      await using folder = await new TemporaryFiles().directory('zukhruf-nx-', {
+        files: {
+          'package.json': '{ "type": "module" }\n',
+          'prisma.config.ts': generatedFile(
+            tree,
+            'packages/db/prisma.config.ts',
+          ),
+          'node_modules/prisma/package.json':
+            '{ "name": "prisma", "type": "module", "exports": { "./config": "./config.js" } }\n',
+          'node_modules/prisma/config.js': `export const defineConfig = (config) => config;
+export function env(name) {
+  if (!process.env[name]) throw new Error(name + ' is not set');
+  return process.env[name];
+}
+`,
+          'print.js': `import config from './prisma.config.ts';
+console.log(JSON.stringify(config.datasource));
+`,
+        },
+      });
+
+      const run = await new Command(process.execPath, ['print.js'], {
+        cwd: folder.path,
+        env: variables,
+        clock: globalThis,
+      }).run({ signal: t.signal });
+
+      assert.equal(run.exitCode, 0, run.output);
+      assert.deepEqual(JSON.parse(run.stdout), datasource);
+    }),
+);
