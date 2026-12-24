@@ -227,7 +227,8 @@ export interface SqlServerDatabase extends Database {
  * A handle of a login that `login()` of a SQL Server database created. Its
  * disposal ends the sessions of the login, then drops its user, when the
  * database still exists, and the login: a login belongs to the server, not
- * to the database (ADR 0054).
+ * to the database. A user that owns something in the database, such as a
+ * schema, stays until the drop of the database (ADR 0054).
  */
 export interface SqlServerLogin extends AsyncDisposable {
   /** The name of the login and of its user in the database. */

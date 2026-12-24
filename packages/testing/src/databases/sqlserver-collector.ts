@@ -28,7 +28,10 @@ export const sqlserver: Collector = {
  * its sessions once and waits until the server removed them, since DROP
  * LOGIN fails with 15434 while a session of the login lives. A session that
  * ended before its KILL fails the KILL with 6106. A database that was
- * dropped first took the user with it. A login that is gone needs no drop,
+ * dropped first took the user with it. SQL Server refuses to drop a user that
+ * owns something (15138, 15183, 15421), gave a grant (15284) or is what a
+ * procedure runs as (15136), as the user of an app in db_owner does: that user
+ * stays until the drop of the database. A login that is gone needs no drop,
  * so a second disposal does nothing (ADR 0054). The disposal of a login and
  * its undo step both run it.
  */
@@ -53,5 +56,8 @@ BEGIN
     WAITFOR DELAY '00:00:00.010';
   ELSE BREAK;
 END;
-IF DB_ID(N'${database}') IS NOT NULL EXEC (N'USE [${database}]; DROP USER IF EXISTS [${user}];');
+BEGIN TRY
+  IF DB_ID(N'${database}') IS NOT NULL EXEC (N'USE [${database}]; DROP USER IF EXISTS [${user}];');
+END TRY
+BEGIN CATCH IF ERROR_NUMBER() NOT IN (15136, 15138, 15183, 15284, 15421) THROW; END CATCH;
 DROP LOGIN [${user}];`;

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 
 import sql from 'mssql';
+
+import { test } from '@zukhruf/parameterized-test';
 
 import { SqlServer, type SqlServerDatabase } from './sqlserver.ts';
 
@@ -104,6 +105,53 @@ test('the disposal of a login ends its live session, then leaves no login on the
     { logins: 0, users: 0, sessions: 0 },
   );
 });
+
+void test.each(
+  [
+    {
+      owns: 'a schema',
+      make: (user: string) => `CREATE SCHEMA own AUTHORIZATION [${user}];`,
+    },
+    {
+      owns: 'a role',
+      make: (user: string) => `CREATE ROLE own AUTHORIZATION [${user}];`,
+    },
+    {
+      owns: 'a table',
+      make: (user: string) =>
+        `CREATE TABLE dbo.own (id int); ALTER AUTHORIZATION ON dbo.own TO [${user}];`,
+    },
+    {
+      owns: 'a grant that it gave',
+      make: (user: string) =>
+        `CREATE ROLE reader; CREATE TABLE dbo.own (id int);
+GRANT SELECT ON dbo.own TO [${user}] WITH GRANT OPTION;
+EXECUTE AS USER = '${user}'; GRANT SELECT ON dbo.own TO reader; REVERT;`,
+    },
+    {
+      owns: 'the execution context of a procedure',
+      make: (user: string) =>
+        `EXEC ('CREATE PROCEDURE dbo.own WITH EXECUTE AS ''${user}'' AS SELECT 1');`,
+    },
+  ],
+  ({ owns, make }) =>
+    test(`the disposal of a login whose user has ${owns} drops the login and leaves the user to the drop of the database`, async () => {
+      // Arrange
+      await using database = await sqlServer.database();
+      await using login = await database.login();
+      await using owner = await openPool(database.config);
+      await owner.request().batch(make(login.user));
+
+      // Act
+      await login[Symbol.asyncDispose]();
+
+      // Assert
+      assert.deepEqual(
+        { ...(await principals(database, login.user)) },
+        { logins: 0, users: 1, sessions: 0 },
+      );
+    }),
+);
 
 test('two logins of one database are different logins, and each connects as itself', async () => {
   // Arrange
