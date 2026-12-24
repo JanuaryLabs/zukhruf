@@ -239,6 +239,7 @@ class StrongWolfe {
       this.#lsIter += 1;
     }
     this.#bracket = [this.#start, this.#bracket[1]];
+    return undefined;
   }
 
   #zoom(): Trial {

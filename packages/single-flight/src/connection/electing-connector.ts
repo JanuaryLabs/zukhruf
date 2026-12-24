@@ -192,11 +192,11 @@ class BetweenTries implements Disposable {
       clock: this.#clock,
       signal: AbortSignal.any([signal, stepped.signal]),
     });
-    const left = watching.observer.left.then((reason) => {
+    const left = watching.observer.left.then(async (reason) => {
       this.#settled(watching);
       // No pipe to watch: a new coordinator is starting, so only the step can tell.
-      if (reason === 'absent') return step;
-      this.#retries = 0;
+      if (reason === 'absent') await step;
+      else this.#retries = 0;
     });
     try {
       await Promise.race([step, left]);
