@@ -85,11 +85,14 @@ describe('a handle owns its container only when it created it', () => {
         (error: unknown) => error,
       );
       // @ts-expect-error A Container has no Symbol.asyncDispose.
-      const dispose: keyof typeof found = Symbol.asyncDispose;
+      const asyncDispose: keyof typeof found = Symbol.asyncDispose;
+      // @ts-expect-error Nor has it Symbol.dispose, which await using also takes.
+      const dispose: keyof typeof found = Symbol.dispose;
 
       // Assert
       assert.ok(inspected instanceof ContainerNotFoundError);
       assert.equal(inspected.container, first.id);
+      assert.equal(Reflect.has(found, asyncDispose), false);
       assert.equal(Reflect.has(found, dispose), false);
       assert.equal(found.id, first.id);
       assert.equal((await second.inspect()).Id, second.id);
