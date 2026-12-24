@@ -14,10 +14,11 @@ import * as ts from 'typescript';
 import {
   hooksProjectJson,
   hooksTsconfig,
+  scriptsTsconfig,
   tsconfigSolution,
 } from '../../generators/init/files.ts';
-import { scriptsTsconfig as backendScriptsTsconfig } from '../../generators/node-app/project/tsconfigs.ts';
-import { scriptsTsconfig as dbScriptsTsconfig } from '../../generators/prisma/files.ts';
+import { backendScripts } from '../../generators/node-app/project/tsconfigs.ts';
+import { dbScripts } from '../../generators/prisma/files.ts';
 import { projectRootsWith, updateJsonIfChanged } from '../workspace.ts';
 
 const ESLINT_CONFIG = /^eslint\.config\.[cm]?[jt]s$/;
@@ -98,7 +99,8 @@ interface Named {
 interface ScriptsProject {
   root: string;
   file: string;
-  scriptsTsconfig: (rootOffset: string) => object;
+  /** What the generator puts in the `include` of the project's tsconfig.scripts.json. */
+  include: string[];
 }
 
 /**
@@ -156,12 +158,12 @@ export default async function typeCheckConfigFiles(
     ...projectRootsWith(tree, 'sdk-it.config.ts').map((root) => ({
       root,
       file: 'sdk-it.config.ts',
-      scriptsTsconfig: backendScriptsTsconfig,
+      include: backendScripts,
     })),
     ...projectRootsWith(tree, 'prisma.config.ts').map((root) => ({
       root,
       file: 'prisma.config.ts',
-      scriptsTsconfig: dbScriptsTsconfig,
+      include: dbScripts,
     })),
   ];
   for (const project of projects) {
@@ -221,13 +223,13 @@ function nextStep(step: string): string {
 /** The tsconfig.scripts.json of a project that has none, and its reference. Returns the step by hand when it writes nothing. */
 function addScriptsTsconfig(
   tree: Tree,
-  { root, file, scriptsTsconfig }: ScriptsProject,
+  { root, file, include }: ScriptsProject,
   blockerOf: (file: string) => Named | undefined,
 ): string | undefined {
   const scriptsPath = joinPathFragments(root, 'tsconfig.scripts.json');
   if (tree.exists(scriptsPath)) return undefined;
   const tsconfigPath = joinPathFragments(root, 'tsconfig.json');
-  const content = scriptsTsconfig(offsetFromRoot(root));
+  const content = scriptsTsconfig(offsetFromRoot(root), include);
   const step = `write ${scriptsPath} as ${JSON.stringify(content)} and add {"path":"${SCRIPTS_REFERENCE}"} to the references of ${tsconfigPath}`;
   const target = joinPathFragments(root, file);
   const named = blockerOf(target);
