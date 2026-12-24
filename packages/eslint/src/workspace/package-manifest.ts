@@ -8,15 +8,29 @@ export interface Package {
   readonly root: string;
   /** The package.json `name`. */
   readonly name: string;
+  /** The names in its `dependencies` and `devDependencies`. */
+  readonly dependencies: readonly string[];
 }
 
 // Rules run once per linted file; most files of a run share a few folders.
 const packageByDirectory = new Map<string, Package | undefined>();
 
+function declaredDependencies(manifest: Record<string, unknown>): string[] {
+  return ['dependencies', 'devDependencies'].flatMap((field) => {
+    const packages = manifest[field];
+    return isRecord(packages) ? Object.keys(packages) : [];
+  });
+}
+
 function findPackage(directory: string): Package | undefined {
   const manifest = readJson(join(directory, 'package.json'));
-  const name = isRecord(manifest) ? manifest['name'] : undefined;
-  if (typeof name === 'string') return { root: directory, name };
+  if (isRecord(manifest) && typeof manifest['name'] === 'string') {
+    return {
+      root: directory,
+      name: manifest['name'],
+      dependencies: declaredDependencies(manifest),
+    };
+  }
   const parent = dirname(directory);
   return parent === directory ? undefined : packageInDirectory(parent);
 }

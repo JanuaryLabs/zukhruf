@@ -10,6 +10,8 @@ export interface RuleUnderTest {
   readonly configs: readonly string[];
   /** The `lib` of the fixture's tsconfig, when the code under lint needs one beyond TypeScript's default. */
   readonly lib?: readonly string[];
+  /** The other files of the workspace by path, such as the package.json of an app. */
+  readonly workspace?: Readonly<Record<string, string>>;
   /** What each message of the rule matches. */
   readonly message: RegExp;
 }
@@ -35,6 +37,7 @@ export async function reportedLines(
     'eslint.config.mjs': fixtureConfig(
       `{ plugins: { zukhruf }, extends: [${rule.configs.map((config) => `'${config}'`).join(', ')}] }`,
     ),
+    ...rule.workspace,
     [file]: `${lines.join('\n')}\n`,
   });
   const own = (await lint(workspace.root, [file])).filter(

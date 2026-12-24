@@ -1,6 +1,6 @@
 # The rules of test code are the namespace tests, which the config zukhruf/tests registers
 
-Amended on 2026-12-24: the namespace also holds two rules that `zukhruf/tests` does not turn on. The config `zukhruf/black-box-tests` registers the plugin too and turns them on ([ADR 0033](./0033-the-black-box-tests-of-a-server-import-no-code-of-the-app-and-no-backing-service.md)).
+Amended on 2026-12-24: the namespace also holds two rules that report only in the tests of a server app. `zukhruf/tests` turns them on with the others, and each finds its scope from the linted file ([ADR 0033](./0033-the-black-box-tests-of-a-server-import-no-code-of-the-app-and-no-backing-service.md)).
 
 Status: Accepted 2026-12-23.
 

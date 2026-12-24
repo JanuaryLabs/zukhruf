@@ -13,8 +13,7 @@ export type Namespace =
 /**
  * Where the one `recommended` preset of each plugin other than zukhruf
  * applies. Each concept of zukhruf says where its own preset applies, and the
- * concepts `tests` and `black-box-tests` turn on the rules of the plugin
- * `tests`, which has no preset.
+ * concept `tests` turns on the rules of the plugin `tests`, which has no preset.
  */
 export const RECOMMENDED = {
   island: 'everywhere',

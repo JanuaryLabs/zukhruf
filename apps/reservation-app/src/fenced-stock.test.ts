@@ -1,83 +1,86 @@
 import assert from 'node:assert/strict';
-import { join } from 'node:path';
 import { describe, test } from 'node:test';
 
-import { FencingToken } from '@zukhruf/fencing';
 import { TemporaryFiles } from '@zukhruf/fs';
 
-import { FencedStock } from './fenced-stock.ts';
+import { startReservationApp } from './testing/reservation-app.ts';
 
-async function stockOf(quantity: number) {
-  const directory = await new TemporaryFiles().directory('fenced-stock-test-');
-  const stock = new FencedStock(join(directory.path, 'inventory.db'));
-  stock.restock('product:42', quantity);
-  return {
-    stock,
-    [Symbol.asyncDispose]: async () => {
-      stock.close();
-      await directory.cleanup();
-    },
-  };
-}
+const RESERVED = { status: 201, outcome: 'reserved' };
+const SOLD_OUT = { status: 409, outcome: 'sold-out' };
 
 describe('Fenced stock', () => {
-  test('a holder that was superseded cannot reserve after the newer holder did', async () => {
-    // Arrange: the newer holder (token 34) reserves first.
-    await using fixture = await stockOf(2);
-    assert.equal(
-      fixture.stock.reserve('product:42', new FencingToken(34n)),
-      'reserved',
+  test('a holder that was superseded cannot reserve after the newer holder did', async (t) => {
+    // Arrange: one item left, and the holder with token 2 has reserved.
+    await using directory = await new TemporaryFiles().directory('stock-test-');
+    await using app = await startReservationApp({
+      directory: directory.path,
+      stock: { quantity: 1, fence: 2 },
+      signal: t.signal,
+    });
+
+    // Act: the superseded holder, with token 1, tries to reserve.
+    const late = await app.reserve();
+
+    // Assert: the stale write is refused, and it left the item to the holder with token 2.
+    assert.deepEqual(
+      late,
+      { status: 409, outcome: 'stale' },
+      'An older token must be refused as stale',
     );
-
-    // Act: the superseded holder (token 33) wakes up and tries to reserve.
-    const late = fixture.stock.reserve('product:42', new FencingToken(33n));
-
-    // Assert: the stale write is refused and the stock is untouched by it.
-    assert.equal(late, 'stale', 'An older token must be refused as stale');
-    assert.equal(
-      fixture.stock.quantity('product:42'),
-      1,
+    assert.deepEqual(
+      [await app.reserve(), await app.reserve()],
+      [RESERVED, SOLD_OUT],
       'Only the newer holder may consume stock',
     );
   });
 
-  test('one holder can reserve several items with the same token', async () => {
-    // Arrange
-    await using fixture = await stockOf(2);
-    const token = new FencingToken(7n);
+  test('one holder can reserve several items with the same token', async (t) => {
+    // Arrange: one item left, and the holder with token 1 has reserved.
+    await using directory = await new TemporaryFiles().directory('stock-test-');
+    await using app = await startReservationApp({
+      directory: directory.path,
+      stock: { quantity: 1, fence: 1 },
+      signal: t.signal,
+    });
 
-    // Act
-    const outcomes = [
-      fixture.stock.reserve('product:42', token),
-      fixture.stock.reserve('product:42', token),
-    ];
+    // Act: the holder with token 1 reserves again.
+    const again = await app.reserve();
 
     // Assert: a current holder is never fenced off by its own token.
-    assert.deepEqual(outcomes, ['reserved', 'reserved']);
-    assert.equal(fixture.stock.quantity('product:42'), 0);
+    assert.deepEqual([again, await app.reserve()], [RESERVED, SOLD_OUT]);
   });
 
-  test('running out of stock is reported apart from a stale token', async () => {
-    // Arrange
-    await using fixture = await stockOf(1);
-    fixture.stock.reserve('product:42', new FencingToken(1n));
+  test('running out of stock is reported apart from a stale token', async (t) => {
+    // Arrange: the holder with token 1 takes the last item.
+    await using directory = await new TemporaryFiles().directory('stock-test-');
+    await using app = await startReservationApp({
+      directory: directory.path,
+      stock: { quantity: 1 },
+      signal: t.signal,
+    });
+    assert.deepEqual(await app.reserve(), RESERVED);
 
     // Act: a newer holder arrives after the last item is gone.
-    const outcome = fixture.stock.reserve('product:42', new FencingToken(2n));
+    const answer = await app.reserve();
 
     // Assert
-    assert.equal(
-      outcome,
-      'sold-out',
+    assert.deepEqual(
+      answer,
+      SOLD_OUT,
       'A current holder facing no stock must see sold-out, not stale',
     );
   });
 
-  test('an unknown product is sold out', async () => {
-    await using fixture = await stockOf(1);
-    assert.equal(
-      fixture.stock.reserve('product:99', new FencingToken(1n)),
-      'sold-out',
-    );
+  test('an unknown product is sold out', async (t) => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('stock-test-');
+    await using app = await startReservationApp({
+      directory: directory.path,
+      stock: 'product not listed',
+      signal: t.signal,
+    });
+
+    // Act and assert
+    assert.deepEqual(await app.reserve(), SOLD_OUT);
   });
 });

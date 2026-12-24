@@ -21,6 +21,9 @@
     },
     {
       "path": "../../packages/fs/tsconfig.json"
+    },
+    {
+      "path": "../../packages/process"
     }
   ]
 }

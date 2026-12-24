@@ -1,196 +1,107 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
-import { join } from 'node:path';
 import { describe, test } from 'node:test';
-import { fileURLToPath } from 'node:url';
-import { promisify } from 'node:util';
 
 import { TemporaryFiles } from '@zukhruf/fs';
-import { Mutex } from '@zukhruf/mutex';
-import { TicketQueueFileStore } from '@zukhruf/mutex/file-system';
 import { waitFor } from '@zukhruf/testing/async';
 
-import { createApp } from './create-app.ts';
-import { FencedStock } from './fenced-stock.ts';
-
-const appRoot = fileURLToPath(new URL('../', import.meta.url));
-const createAppUrl = new URL('./create-app.ts', import.meta.url).href;
-const fencedStockUrl = new URL('./fenced-stock.ts', import.meta.url).href;
-
-/** Runs one copy of the app in its own process, sends one reservation, and gives back the status. */
-async function reserveFromOwnProcess(directory: string): Promise<number> {
-  const { stdout } = await promisify(execFile)(
-    process.execPath,
-    [
-      '--input-type=module',
-      '--eval',
-      `
-				import { join } from 'node:path';
-				import { Mutex } from '@zukhruf/mutex';
-				import { TicketQueueFileStore } from '@zukhruf/mutex/file-system';
-				import { createApp } from ${JSON.stringify(createAppUrl)};
-				import { FencedStock } from ${JSON.stringify(fencedStockUrl)};
-
-				const directory = ${JSON.stringify(directory)};
-				const app = createApp({
-					mutex: new Mutex(new TicketQueueFileStore(directory, { clock: globalThis })),
-					stock: new FencedStock(join(directory, 'inventory.db')),
-				});
-				const response = await app.request('/reserve', { method: 'POST' });
-				process.stdout.write(String(response.status));
-			`,
-    ],
-    { cwd: appRoot },
-  );
-  return Number(stdout.trim());
-}
+import { startReservationApp } from './testing/reservation-app.ts';
 
 describe('Reservation endpoint', () => {
-  test('two requests to the reservation endpoint cannot both reserve the last item', async () => {
-    // Arrange: the app wired like production, over its own directory, with one item left.
+  test('two requests to the reservation endpoint cannot both reserve the last item', async (t) => {
+    // Arrange: the app as it starts, with one item.
     await using directory = await new TemporaryFiles().directory('app-test-');
-    const stock = new FencedStock(join(directory.path, 'inventory.db'));
-    stock.seed('product:42', 1);
-    const app = createApp({
-      mutex: new Mutex(
-        new TicketQueueFileStore(directory.path, { clock: globalThis }),
-      ),
-      stock,
+    await using app = await startReservationApp({
+      directory: directory.path,
+      signal: t.signal,
     });
 
     // Act: both requests enter the reservation endpoint concurrently.
-    const requests = [
-      app.request('/reserve', { method: 'POST' }),
-      app.request('/reserve', { method: 'POST' }),
-    ];
+    const answers = await Promise.all([app.reserve(), app.reserve()]);
 
-    try {
-      const responses = await Promise.all(requests);
-      const outcomes = await Promise.all(
-        responses.map(async (response) => {
-          const body: unknown = await response.json();
-          return typeof body === 'object' && body !== null && 'outcome' in body
-            ? body.outcome
-            : undefined;
-        }),
-      );
-
-      // Assert: exactly one caller gets the item, whichever arrives first.
-      assert.deepEqual(
-        responses.map((response) => response.status).sort(),
-        [201, 409],
-        'With one item available, exactly one request must return 201 and the other 409',
-      );
-      assert.deepEqual(
-        outcomes.sort(),
-        ['reserved', 'sold-out'],
-        'The losing request must be told the product sold out, not that its lock was stale',
-      );
-      assert.equal(
-        stock.quantity('product:42'),
-        0,
-        'The single available item must be consumed exactly once',
-      );
-    } finally {
-      await Promise.allSettled(requests);
-      stock.close();
-    }
+    // Assert: exactly one caller gets the item, whichever arrives first.
+    assert.deepEqual(
+      answers.toSorted((a, b) => a.status - b.status),
+      [
+        { status: 201, outcome: 'reserved' },
+        { status: 409, outcome: 'sold-out' },
+      ],
+      'With one item available, exactly one request must get it, and the other must be told that the product sold out, not that its lock was stale',
+    );
+    assert.deepEqual(
+      await app.reserve(),
+      { status: 409, outcome: 'sold-out' },
+      'The single available item must be consumed exactly once',
+    );
   });
 
   test('a client that leaves while its reservation waits for the key reserves nothing', async (t) => {
     // Arrange: one item left, and another holder on the product's key.
     await using directory = await new TemporaryFiles().directory('app-test-');
-    const stock = new FencedStock(join(directory.path, 'inventory.db'));
-    stock.seed('product:42', 1);
-    const mutex = new Mutex(
-      new TicketQueueFileStore(directory.path, { clock: globalThis }),
-    );
-    const app = createApp({ mutex, stock });
-    const entered = Promise.withResolvers<void>();
-    const release = Promise.withResolvers<void>();
-    const holder = mutex.acquire('product:42', async () => {
-      entered.resolve();
-      await release.promise;
+    await using app = await startReservationApp({
+      directory: directory.path,
+      signal: t.signal,
     });
-    await entered.promise;
     const leave = new AbortController();
-
-    try {
-      // Act: the client sends its reservation, then leaves while it waits.
-      const response = app.request('/reserve', {
-        method: 'POST',
-        signal: leave.signal,
+    {
+      await using _holder = await app.holdKey();
+      const left = assert.rejects(app.reserve(leave.signal), {
+        name: 'AbortError',
       });
-      await waitFor(
-        async () => assert.equal(await mutex.waiting('product:42'), 1),
-        { signal: t.signal },
-      );
-      leave.abort();
+      const waiting = (count: number) =>
+        waitFor(async () => assert.equal(await app.waiting(), count), {
+          signal: t.signal,
+        });
+      await waiting(1);
 
-      // Assert: the request ends at once, the item is still there after the
-      // holder leaves, and the next caller gets the key. The store lets the
-      // client's attempt go in the background after the 499, so this is also
-      // what shows that no file in the directory is still open (#2344).
-      assert.equal((await response).status, 499);
-      release.resolve();
-      await holder;
-      assert.equal(
-        stock.quantity('product:42'),
-        1,
-        'A client that left must not consume the item',
-      );
-      assert.equal(
-        await mutex.acquire('product:42', async () => 'entered' as const),
-        'entered',
-        'A client that left must not keep the key',
-      );
-      // The callers get the key in their order, so a reservation that still
-      // waited for it has ended here.
-      assert.equal(
-        stock.quantity('product:42'),
-        1,
-        'A client that left must not consume the item later',
-      );
-    } finally {
-      release.resolve();
-      await holder;
-      stock.close();
+      // Act: the client leaves while its reservation waits.
+      leave.abort();
+      await left;
+
+      // Assert: the app ends the request at once, while the other holder still has the key.
+      await waiting(0);
+      assert.equal(await app.firstAnswer(), 499);
     }
+
+    // Assert: the item is still there and the next caller gets the key. The
+    // callers get the key in their order, so a reservation that still waited
+    // for it would have taken the item first.
+    assert.deepEqual(
+      [await app.reserve(), await app.reserve()],
+      [
+        { status: 201, outcome: 'reserved' },
+        { status: 409, outcome: 'sold-out' },
+      ],
+      'A client that left must neither consume the item nor keep the key',
+    );
   });
 
-  test('two app processes that share a directory reserve the last item only once', async () => {
-    // Arrange: one item in the shared stock, and two copies of the app, each in its own process.
+  test('two app processes that share a directory reserve the last item only once', async (t) => {
+    // Arrange: two copies of the app, each in its own process, over one stock with one item.
     await using directory = await new TemporaryFiles().directory('app-test-');
-    const stock = new FencedStock(join(directory.path, 'inventory.db'));
-    stock.seed('product:42', 1);
+    const options = { directory: directory.path, signal: t.signal };
+    await using first = await startReservationApp(options);
+    await using second = await startReservationApp(options);
 
-    try {
-      // Act: both processes reserve at the same time.
-      const started = performance.now();
-      const statuses = await Promise.all([
-        reserveFromOwnProcess(directory.path),
-        reserveFromOwnProcess(directory.path),
-      ]);
-      const elapsed = performance.now() - started;
+    // Act: both processes reserve at the same time.
+    const started = performance.now();
+    const answers = await Promise.all([first.reserve(), second.reserve()]);
+    const elapsed = performance.now() - started;
 
-      // Assert: the processes share the lock and the stock, so only one reservation succeeds.
-      // Each request holds the key for 1 s, so a shared lock runs them one after the other.
-      assert.ok(
-        elapsed >= 1900,
-        `Both requests finished in ${elapsed.toFixed(0)} ms; with a shared lock they take at least 2 s`,
-      );
-      assert.deepEqual(
-        statuses.sort(),
-        [201, 409],
-        'Across two app processes, exactly one request must return 201 and the other 409',
-      );
-      assert.equal(
-        stock.quantity('product:42'),
-        0,
-        'The single item must be consumed exactly once',
-      );
-    } finally {
-      stock.close();
-    }
+    // Assert: the processes share the lock and the stock, so only one reservation succeeds.
+    // Each request holds the key for 1 s, so a shared lock runs them one after the other.
+    assert.ok(
+      elapsed >= 1900,
+      `Both requests finished in ${elapsed.toFixed(0)} ms; with a shared lock they take at least 2 s`,
+    );
+    assert.deepEqual(
+      answers.map(({ status }) => status).toSorted((a, b) => a - b),
+      [201, 409],
+      'Across two app processes, exactly one request must return 201 and the other 409',
+    );
+    assert.deepEqual(
+      await first.reserve(),
+      { status: 409, outcome: 'sold-out' },
+      'The single item must be consumed exactly once',
+    );
   });
 });

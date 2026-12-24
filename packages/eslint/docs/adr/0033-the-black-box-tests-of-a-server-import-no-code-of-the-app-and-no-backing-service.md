@@ -1,5 +1,15 @@
 # The black-box tests of a server import no code of the app and no backing service, where a host puts the config
 
+Superseded in part on 2026-12-24 for the by-place config. Ezz ruled that both rules are on everywhere, after he saw that text2sql, theagentlab, factory, elt and meddit must fix their tests first. `zukhruf/tests` turns the rules on, and the config `zukhruf/black-box-tests` and the set `blackBoxTestRules` are gone. No host gives a place, so each rule finds its scope from the linted file ([ADR 0002](./0002-scope-from-the-linted-file.md)):
+
+- **A test file outside a folder named `testing`.**
+- **A project whose folder is under `apps/` of the workspace.** A library under `packages/` tests in its own process.
+- **No web client in `dependencies` or `devDependencies` of the nearest `package.json` with a `name`:** `react-dom`, `react-native`, `expo`, `next`, `electron`, `vite`, `@vitejs/*`. The test of a web component imports its component, and that is right. An app with no `package.json` below the workspace root takes the one of the root: a web client there puts each such app out of scope.
+
+The harness has two layouts. Ezz ruled on the same day that the black-box tests of an app can live in a folder `test/` beside `src/`, as in `apps/eval/dataset-builder` of agent-backlog. For a test in that folder, a relative import of a file in the same folder or through a folder named `testing` passes, and any other is reported. For a test beside its source, only an import through a folder named `testing` passes, as below.
+
+Measured on 2026-12-24 with this scope, the test files in scope that import the code of their app: semantic-layer 0 of 16; meddit 4 of 5; text2sql 57 of 68 (`apps/desktop/backend` 35, `apps/backend` 11, `apps/v2/backend` 7, `apps/authx/backend` 4); elt 6 of 7; factory 6 of 6; theagentlab 40 of 46; agent-backlog 1 of 17. The 2 of zukhruf's `apps/reservation-app` were fixed with this change. The rules and their tests are now in `src/test-files/`, and `server-test.test.ts` proves the scope.
+
 Status: Accepted 2026-12-24.
 
 Decision-makers: Ezz, on the two rules, on 2026-12-24. The zukhruf session of 2026-12-24 on the rest: a config that applies by place, the namespace, and the way the harness is found.

@@ -9,9 +9,10 @@ import {
 
 const RULE: RuleUnderTest = {
   id: 'tests/no-backing-service-import',
-  configs: ['zukhruf/base', 'zukhruf/tests', 'zukhruf/black-box-tests'],
+  configs: ['zukhruf/base', 'zukhruf/tests'],
+  workspace: { 'apps/server/package.json': '{ "name": "server" }' },
   message:
-    /reaches a database or a container behind it\. Start the services in the harness/,
+    /reaches a database or a container behind it\. Start the services in the harness, and/,
 };
 
 // Each test starts processes of its own over a workspace of its own, so the
@@ -70,7 +71,7 @@ describe('no-backing-service-import', () => {
         // Act
         const lines = await reportedLines(
           RULE,
-          'src/orders.test.ts',
+          'apps/server/src/orders.test.ts',
           packages.map((name) => `export * from '${name}';`),
         );
 
@@ -84,7 +85,7 @@ describe('no-backing-service-import', () => {
 
   test('a static, a type-only and a dynamic import are reported', async () => {
     // Act
-    const lines = await reportedLines(RULE, 'src/orders.test.ts', [
+    const lines = await reportedLines(RULE, 'apps/server/src/orders.test.ts', [
       `import { Client } from 'pg';`,
       `import type { Pool } from 'pg';`,
       `export const lazy = await import('pg');`,
@@ -98,7 +99,7 @@ describe('no-backing-service-import', () => {
 
   test('the fixtures of @zukhruf/testing that give no service, and a package whose name only starts with a banned one, are not reported', async () => {
     // Act
-    const lines = await reportedLines(RULE, 'src/orders.test.ts', [
+    const lines = await reportedLines(RULE, 'apps/server/src/orders.test.ts', [
       `export * from '@zukhruf/testing/async';`,
       `export * from '@zukhruf/testing/clock';`,
       `export * from '@zukhruf/testing/oidc';`,
