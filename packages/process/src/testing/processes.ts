@@ -10,8 +10,11 @@ import { findFile } from '../file.ts';
  * whose environment has no PATH: the folder of a program differs between
  * systems (NixOS has no `/bin/sleep` and no `/usr/bin/true`).
  */
-export const programPath = (name: string): Promise<string> =>
-  findFile(name, process.env, process.cwd());
+export async function programPath(name: string): Promise<string> {
+  const found = await findFile(name, process.env, process.cwd());
+  if (found.kind !== 'found') throw new Error(found.why);
+  return found.path;
+}
 
 /** Whether `pid` runs: it exists and is not a zombie that waits for its parent. */
 export function running(pid: number): boolean {

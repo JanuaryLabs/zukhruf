@@ -4,6 +4,8 @@ Superseded in part on 2026-11-28 (#6077) for the consequence that a caller write
 
 Status: Accepted 2026-11-27 (backlog #6077).
 
+Superseded in part on 2026-12-25 by [ADR 0017](./0017-starterror-is-a-family-and-the-leaf-says-whether-a-person-installs-the-program.md) for the class that a failed start rejects with. `StartError` is a family, and a run rejects with one of its four leaves; a missing `cwd` is no longer read as a missing program. The rest stays: the file is looked at before the start, and 126 and 127 are ends.
+
 Changed in part on 2026-11-27 (backlog #6161): on Windows there is no keeper, so a start that fails is a spawn error of execa, which the trial tells apart, and execa finds the file (`.cmd`, `PATHEXT`). The check that predicts runs only on macOS and Linux. The Windows path is not proven yet; CI has no Windows runner, and by the ruling of 2026-10-20 no step waits for a Windows run.
 
 Decision-makers: the zukhruf session of backlog #6077 proposes this from the leaders. Ezz rules on it in the review of the paper.

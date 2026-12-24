@@ -164,13 +164,19 @@ Only a `NodeProcess` has messages, because only a Node.js child can use the chan
 
 | Error                                 | When                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `StartError`                          | The process could not start: its file does not exist or is not executable, or the system refused the spawn, for example because the arguments pass its limit. Its `cause` is the error of the start, with its `code` (`ENOENT`, `EACCES`, `E2BIG`). `run()` and `start()` reject with it, so a process that never started never reads as exit code 0.                                                                                                                        |
+| `StartError`                          | The family of the four below: the process could not start. `run()` and `start()` reject with one of them, so a process that never started never reads as exit code 0. Catch it when the reason does not matter. `cause` is the error underneath, with its `code`. Neither the message nor the cause holds the arguments ([ADR 0017](./docs/adr/0017-starterror-is-a-family-and-the-leaf-says-whether-a-person-installs-the-program.md)).                                     |
+| `ProgramNotFoundError`                | No file is at the path, or the name is not on the `PATH` of `env`. Has `file`. Operational: the message names the file and what to do.                                                                                                                                                                                                                                                                                                                                       |
+| `ProgramNotExecutableError`           | This user may not run the path: no execute permission, a folder, or a closed folder above it, and then no file need be there. Has `path`. Operational.                                                                                                                                                                                                                                                                                                                       |
+| `WorkingDirectoryError`               | The process cannot enter `cwd`: it does not exist, is not a folder or is closed to this user. Has `cwd`. Comes before the two above, as a relative file is looked up from `cwd`.                                                                                                                                                                                                                                                                                             |
+| `SpawnRefusedError`                   | The system refused the start, such as `E2BIG` for arguments past its limit, `EAGAIN`, `ENOMEM` or `EMFILE`.                                                                                                                                                                                                                                                                                                                                                                  |
 | `ProcessEndedError`                   | A started process ended before what its caller waited for: the ready line or message of a start (`before it was ready`), the message that `next()` waits for (`before it sent 'held'`), or the next line of a coprocess (`before it sent a line`), which `exited()` of the coprocess resolves with. It has `end` and `stderr` (the stderr tail). Its message names the process, the end and the wait, never the command line, because arguments can hold prompts or secrets. |
 | `ExitError`                           | A run ended with an end that its caller does not accept. The caller makes it: `throw new ExitError(name, run)`. It has `end` and `stderr` (the stderr tail), and its message names the process and the end and holds the stderr tail, never the arguments. Operational: a host that prints the message prints the output of the command (see "Throw at an end that you do not accept").                                                                                      |
 | the reason of `signal`                | The signal aborted. The process is stopped first.                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `<name> gave a line that is not JSON` | A coprocess wrote a line that `JSON.parse` refuses. Only the `receive` of that line fails, and its `cause` is the error of `JSON.parse`.                                                                                                                                                                                                                                                                                                                                     |
 
 A non-zero exit code of a run is not an error.
+
+A script whose interpreter is missing starts and ends with 127, and a broken binary with 126: that is an end, not a `StartError`.
 
 ## What the package does not do
 
@@ -429,7 +435,32 @@ export class Coprocess implements AsyncDisposable {
   [Symbol.asyncDispose](): Promise<void>;
 }
 
-export class StartError extends Error {}
+/** The process could not start. A family: only a leaf is thrown. */
+export abstract class StartError extends Error {
+  abstract readonly name:
+    | 'ProgramNotFoundError'
+    | 'ProgramNotExecutableError'
+    | 'WorkingDirectoryError'
+    | 'SpawnRefusedError';
+}
+
+/** Operational. */
+export class ProgramNotFoundError extends StartError {
+  /** The file of the command, as the caller gave it. */
+  readonly file: string;
+}
+
+/** Operational. */
+export class ProgramNotExecutableError extends StartError {
+  /** The absolute path that this user may not run. */
+  readonly path: string;
+}
+
+export class WorkingDirectoryError extends StartError {
+  readonly cwd: string;
+}
+
+export class SpawnRefusedError extends StartError {}
 
 export class ProcessEndedError extends Error {
   readonly end: End;

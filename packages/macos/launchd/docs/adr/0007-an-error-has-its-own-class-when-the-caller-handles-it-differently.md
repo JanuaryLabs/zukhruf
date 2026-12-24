@@ -1,5 +1,7 @@
 # An error has its own class when the caller handles it differently
 
+Amended on 2026-12-25 (zukhruf #10255): `LaunchdUnavailableError` comes from the `ProgramNotFoundError` of `@zukhruf/process`, not from each `ENOENT` of the start. Node gives `ENOENT` for a missing current folder too, and that says nothing about macOS: the package passes that error on ([process ADR 0017](../../../../process/docs/adr/0017-starterror-is-a-family-and-the-leaf-says-whether-a-person-installs-the-program.md)).
+
 The maintainer's rule for errors is in [docker ADR 0007](../../../../docker/docs/adr/0007-an-error-has-its-own-class-when-the-caller-handles-it-differently.md): "I prefer naunced error classes for cases where an error expcetion actually make a differnce." (2026-10-20). A class for each exit code of launchctl would give classes that no caller handles. One class with the exit code would make each caller decode the code again.
 
 The exit codes of launchctl, decoded with `launchctl error` on macOS 27.2 (research record, 2026-11-15):

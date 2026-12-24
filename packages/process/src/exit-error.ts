@@ -1,9 +1,6 @@
-import { ErrorScope } from '@zukhruf/errors';
-
 import type { End } from './end.ts';
+import { errors } from './errors.ts';
 import { TAIL } from './started-process.ts';
-
-const errors = new ErrorScope('@zukhruf/process');
 
 /**
  * A run ended with an end that its caller does not accept, as Go's

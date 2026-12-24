@@ -310,7 +310,7 @@ An error has its own class when a caller does something different after it ([ADR
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
 | `ServiceNotFoundError`    | `kickstart()` or `kill()`, and launchctl exits 113 (Could not find specified service): the domain has no service with the label             | Install the job, or bootstrap its job file |
 | `PermissionDeniedError`   | The write or the removal of the job file fails with `EACCES` or `EPERM`, or launchctl exits 1 (Operation not permitted). Daemons need root. | Run as root, or install an agent           |
-| `LaunchdUnavailableError` | `/bin/launchctl` does not start (`ENOENT`): this system is not macOS                                                                        | Skip the work for launchd on this system   |
+| `LaunchdUnavailableError` | There is no `/bin/launchctl`: this system is not macOS                                                                                      | Skip the work for launchd on this system   |
 
 Each class extends a base class, so a broad catch still works. `LaunchdError` is the base of every error of the package. `LaunchctlError` is the base of every answer of launchctl that is an error: it has `args`, `exitCode` and `stderr`. An exit code with no class of its own is a `LaunchctlError`. For example, a bootstrap that launchd refuses often exits 5 (Input/output error) with no reason, and stderr says "Try re-running the command as root for richer errors." A bootstrap of a disabled service exits 5 too, not 119 (Service is disabled), so a disabled service has no class of its own. `launchctl error <code>` decodes each code.
 
@@ -666,7 +666,7 @@ export class ServiceNotFoundError extends LaunchctlError {
 /** EACCES or EPERM on the job file, or launchctl exit code 1. `cause` is the error of Node.js or the LaunchctlError. */
 export class PermissionDeniedError extends LaunchdError {}
 
-/** /bin/launchctl did not start (ENOENT): this system is not macOS. `cause` is the StartError of @zukhruf/process, whose own cause is the error of Node.js. */
+/** There is no /bin/launchctl: this system is not macOS. `cause` is the ProgramNotFoundError of @zukhruf/process, whose own cause is the error of Node.js. */
 export class LaunchdUnavailableError extends LaunchdError {}
 ```
 

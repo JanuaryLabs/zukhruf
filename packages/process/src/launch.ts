@@ -1,5 +1,7 @@
 import type { ChildProcess } from 'node:child_process';
 import { addAbortListener } from 'node:events';
+import { constants } from 'node:fs';
+import { access } from 'node:fs/promises';
 import { PassThrough, Readable, Writable } from 'node:stream';
 
 import { type Options, execa } from 'execa';
@@ -8,9 +10,20 @@ import { type Clock, untilAborted } from '@zukhruf/async';
 
 import type { Completed, End, Environment } from './end.ts';
 import { errorCode } from './error-code.ts';
-import { findFile } from './file.ts';
+import {
+  type FileLookup,
+  type Missing,
+  type NotExecutable,
+  findFile,
+} from './file.ts';
 import { KEEPER, environmentFixes } from './keeper.ts';
-import { StartError } from './start-error.ts';
+import {
+  ProgramNotExecutableError,
+  ProgramNotFoundError,
+  SpawnRefusedError,
+  type StartError,
+  WorkingDirectoryError,
+} from './start-error.ts';
 import {
   Output,
   StartedProcess,
@@ -70,7 +83,7 @@ export async function runUnderKeeper(
   signal?.throwIfAborted();
   if (process.platform === 'win32')
     return runOnWindows(target, { input, signal, ipc });
-  const { subprocess } = await spawnUnderKeeper(target, signal, {
+  const { subprocess, cwd } = await spawnUnderKeeper(target, signal, {
     stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe', 'pipe'],
     ...(input === undefined ? {} : { input }),
     ipc,
@@ -88,7 +101,8 @@ export async function runUnderKeeper(
     throw signal.reason;
   }
   stopped?.[Symbol.dispose]();
-  throwIfNotStarted(target, result);
+  if (neverStarted(result))
+    throw await startError(target, cwd, refused(result.cause));
   return completedFrom(result);
 }
 
@@ -115,7 +129,7 @@ export async function startUnderKeeper<Found extends object>(
   { stdin, stdout, stderr, signal, ready, channel }: Launch<Found>,
 ): Promise<Launched<Found>> {
   signal?.throwIfAborted();
-  const { subprocess } = await spawnUnderKeeper(target, signal, {
+  const { subprocess, cwd } = await spawnUnderKeeper(target, signal, {
     stdio: [
       stdin,
       stdout === 'stream' ? 'pipe' : stdout,
@@ -127,9 +141,7 @@ export async function startUnderKeeper<Found extends object>(
   });
   const pid = subprocess.pid;
   if (pid === undefined)
-    throw new StartError(`${target.name} could not start`, {
-      cause: (await subprocess).cause,
-    });
+    throw await startError(target, cwd, refused((await subprocess).cause));
   const stop = () =>
     stopGroup(pid, subprocess, { grace: target.grace, clock: target.clock });
   const piped = (stream: unknown) =>
@@ -203,14 +215,10 @@ async function graceSleep(
     [process.env, process.cwd()],
     [env, cwd],
   ] as const) {
-    try {
-      return await findFile('sleep', from, folder);
-    } catch (error) {
-      // Not on this PATH (ENOENT), or not runnable there (EACCES): try the
-      // next, then wait no grace. Another failure is not a missing sleep.
-      const code = errorCode(error);
-      if (code !== 'ENOENT' && code !== 'EACCES') throw error;
-    }
+    // Not on this PATH, or not runnable there: try the next, then wait no
+    // grace. Another failure is not a missing sleep, and findFile throws it.
+    const found = await findFile('sleep', from, folder);
+    if (found.kind === 'found') return found.path;
   }
   return '';
 }
@@ -233,12 +241,13 @@ async function spawnUnderKeeper<const O extends Options>(
 ) {
   const env = definedEnvironment(target.env);
   const cwd = target.cwd ?? process.cwd();
-  let path: string;
+  let found: FileLookup;
   try {
-    path = await findFile(target.file, env, cwd);
+    found = await findFile(target.file, env, cwd);
   } catch (cause) {
-    throw new StartError(`${target.name} could not start`, { cause });
+    throw await startError(target, cwd, refused(cause));
   }
+  if (found.kind !== 'found') throw await startError(target, cwd, found);
   const sleep = await graceSleep(env, cwd);
   signal?.throwIfAborted();
   // In an object: a ResultPromise is a thenable, which an async function would await.
@@ -252,7 +261,7 @@ async function spawnUnderKeeper<const O extends Options>(
       sleep,
       '/usr/bin/env',
       ...environmentFixes(env),
-      path,
+      found.path,
       ...target.args,
     ],
     {
@@ -268,7 +277,7 @@ async function spawnUnderKeeper<const O extends Options>(
   subprocess.nodeChildProcess.once('exit', () => {
     subprocess.stdio[3]?.destroy();
   });
-  return { subprocess };
+  return { subprocess, cwd };
 }
 
 /** The environment without the names whose value is undefined. */
@@ -292,10 +301,11 @@ async function runOnWindows(
   target: Target,
   { input, signal, ipc }: Run,
 ): Promise<Completed> {
+  const cwd = target.cwd ?? process.cwd();
   const result = await execa(target.file, target.args, {
     env: definedEnvironment(target.env),
     extendEnv: false,
-    cwd: target.cwd ?? process.cwd(),
+    cwd,
     stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
     ...(input === undefined ? {} : { input }),
     ...(signal === undefined ? {} : { cancelSignal: signal }),
@@ -308,34 +318,87 @@ async function runOnWindows(
     maxBuffer: Infinity,
   });
   if (signal?.aborted) throw signal.reason;
-  throwIfNotStarted(target, result);
+  if (neverStarted(result)) {
+    const refusal = refused(result.cause);
+    throw await startError(
+      target,
+      cwd,
+      errorCode(refusal.cause) === 'ENOENT'
+        ? {
+            kind: 'missing',
+            why: `there is no program ${target.file}. Install it, or correct its path.`,
+            cause: refusal.cause,
+          }
+        : refusal,
+    );
+  }
   return completedFrom(result);
 }
 
 /**
- * Throws a `StartError` when the process never started: execa failed
- * and the result has no exit code and no signal, as at a spawn that the
- * system refuses (`E2BIG` for arguments past its limit, `EAGAIN`, `ENOMEM`,
- * or on Windows `ENOENT`). Without it the run would read as exit code 0 with
- * no output.
+ * Whether the process never started: execa failed and the result has no exit
+ * code and no signal, as at a spawn that the system refuses (`E2BIG` for
+ * arguments past its limit, `EAGAIN`, `ENOMEM`, or on Windows `ENOENT`). Such
+ * a run would else read as exit code 0 with no output.
  */
-function throwIfNotStarted(
-  target: Target,
-  result: {
-    readonly failed: boolean;
-    readonly exitCode?: number | undefined;
-    readonly signal?: NodeJS.Signals | undefined;
-    readonly cause?: unknown;
-  },
-): void {
-  if (
+function neverStarted(result: {
+  readonly failed: boolean;
+  readonly exitCode?: number | undefined;
+  readonly signal?: NodeJS.Signals | undefined;
+}): boolean {
+  return (
     result.failed &&
     result.exitCode === undefined &&
     result.signal === undefined
-  )
-    throw new StartError(`${target.name} could not start`, {
-      cause: result.cause,
-    });
+  );
+}
+
+/** The system refused the search of the file, or the spawn. */
+interface Refused {
+  readonly kind: 'refused';
+  readonly cause: Error;
+}
+
+/**
+ * The refusal that Node.js gave as `cause`, without its `spawnargs`: Node puts
+ * the arguments there when the error comes as an event of the child process,
+ * and prints them for an uncaught error (ADR 0017).
+ */
+function refused(cause: unknown): Refused {
+  // `cause` is typed unknown, and the file system and execa give an Error.
+  if (!Error.isError(cause)) throw cause;
+  Reflect.deleteProperty(cause, 'spawnargs');
+  return { kind: 'refused', cause };
+}
+
+/**
+ * The leaf of a start that failed (ADR 0017). It looks at the folder first,
+ * and only now: a folder that the process cannot enter gives the same codes as
+ * a missing program, also for a relative file, and a good start pays nothing.
+ */
+async function startError(
+  target: Target,
+  cwd: string,
+  failure: Missing | NotExecutable | Refused,
+): Promise<StartError> {
+  const { name, file } = target;
+  try {
+    // The slash asks for a folder, so a file gives ENOTDIR.
+    await access(`${cwd}/`, constants.X_OK);
+  } catch (cause) {
+    return new WorkingDirectoryError(name, cwd, { cause });
+  }
+  const { cause } = failure;
+  switch (failure.kind) {
+    case 'missing':
+      return new ProgramNotFoundError(name, file, failure.why, { cause });
+    case 'not-executable':
+      return new ProgramNotExecutableError(name, failure.path, failure.why, {
+        cause,
+      });
+    case 'refused':
+      return new SpawnRefusedError(name, failure.cause);
+  }
 }
 
 /** Stops the group of the program at an abort of `signal`. */

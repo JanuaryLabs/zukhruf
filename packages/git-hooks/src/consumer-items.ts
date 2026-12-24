@@ -1,5 +1,4 @@
-import { isErrno } from '@zukhruf/fs';
-import { StartError } from '@zukhruf/process';
+import { ProgramNotFoundError } from '@zukhruf/process';
 
 import type { CommitMsg } from './commit-message.ts';
 import type { StagedCommit } from './commit.ts';
@@ -81,7 +80,7 @@ export class ConsumerItems extends Step<CommitMsg> {
     } catch (error) {
       // Without the CLI the step checks the form of the trailer only, so a
       // commit works on a machine with no agent-backlog (Ezz, 2026-12-15).
-      if (error instanceof StartError && isErrno(error.cause, 'ENOENT')) {
+      if (error instanceof ProgramNotFoundError) {
         if (problems.length > 0)
           return this.fail(`${changes} ${problems.join(' ')} ${ask}`);
         return this.pass(
@@ -116,7 +115,7 @@ export class ConsumerItems extends Step<CommitMsg> {
 
 // The items of agent-backlog of the ids that exist, in any repo: `items list
 // --item` leaves out an id it does not have. A missing CLI throws the
-// StartError of @zukhruf/process.
+// ProgramNotFoundError of @zukhruf/process.
 async function backlogItems(
   commit: StagedCommit,
   ids: readonly number[],

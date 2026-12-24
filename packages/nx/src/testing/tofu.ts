@@ -1,5 +1,4 @@
-import { isErrno } from '@zukhruf/fs';
-import { Command, ExitError, StartError } from '@zukhruf/process';
+import { Command, ExitError, ProgramNotFoundError } from '@zukhruf/process';
 
 /**
  * Whether OpenTofu runs on this machine: false when `tofu` is not on the PATH,
@@ -17,7 +16,7 @@ export const tofuOnPath: boolean = await new Command('tofu', ['version'], {
       return true;
     },
     (error: unknown) => {
-      if (error instanceof StartError && isErrno(error.cause, 'ENOENT')) {
+      if (error instanceof ProgramNotFoundError) {
         return false;
       }
       throw error;

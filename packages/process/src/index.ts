@@ -14,7 +14,13 @@ export {
 export type { Message, MessageMatch, NodeProcess } from './node-process.ts';
 export { ExitError } from './exit-error.ts';
 export { ProcessEndedError } from './process-ended-error.ts';
-export { StartError } from './start-error.ts';
+export {
+  ProgramNotExecutableError,
+  ProgramNotFoundError,
+  SpawnRefusedError,
+  StartError,
+  WorkingDirectoryError,
+} from './start-error.ts';
 export type {
   PipedProcess,
   Process,

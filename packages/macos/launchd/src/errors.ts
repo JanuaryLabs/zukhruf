@@ -47,10 +47,10 @@ export class PermissionDeniedError extends LaunchdError {
   }
 }
 
-/** /bin/launchctl did not start (ENOENT): this system is not macOS. `cause` is the StartError of @zukhruf/process, whose own cause is the error of Node.js. */
+/** There is no /bin/launchctl: this system is not macOS. `cause` is the ProgramNotFoundError of @zukhruf/process, whose own cause is the error of Node.js. */
 export class LaunchdUnavailableError extends LaunchdError {
   constructor(cause: Error) {
-    super(`/bin/launchctl did not start: ${cause.message}`, { cause });
+    super('launchd is not available: this system is not macOS', { cause });
     this.name = 'LaunchdUnavailableError';
   }
 }

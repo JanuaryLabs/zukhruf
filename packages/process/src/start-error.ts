@@ -1,10 +1,99 @@
+import { errors } from './errors.ts';
+
 /**
- * The process could not start: its file is not there or is not executable,
- * or the system refused the spawn (`E2BIG` for arguments past its limit,
- * `EAGAIN`, `ENOMEM`). The `cause` is the error of the file or of the spawn,
- * with its `code`. The message names the file and never the arguments, because
- * arguments can hold prompts or secrets.
+ * The process could not start. A family: only a leaf is thrown, and the leaf
+ * says whether a person installs or fixes the program (ADR 0017). `cause` is
+ * the error underneath, with its `code`. Neither the message nor the cause
+ * holds the arguments, because arguments can hold prompts or secrets.
  */
-export class StartError extends Error {
-  override readonly name = 'StartError';
+export abstract class StartError extends Error {
+  abstract override readonly name:
+    | 'ProgramNotFoundError'
+    | 'ProgramNotExecutableError'
+    | 'WorkingDirectoryError'
+    | 'SpawnRefusedError';
+  static {
+    errors.brandFamily(this, 'StartError');
+  }
+}
+
+/** No file is there to run: at the path, or on the `PATH` of the environment. */
+export class ProgramNotFoundError extends StartError {
+  override readonly name = 'ProgramNotFoundError';
+  static {
+    errors.brandOperational(this, 'ProgramNotFoundError');
+  }
+  /** The file of the command, as the caller gave it. */
+  readonly file: string;
+
+  /** `why` says where no file is, and what a person does about it. */
+  constructor(
+    process: string,
+    file: string,
+    why: string,
+    options: { cause: unknown },
+  ) {
+    super(`${process} could not start: ${why}`, options);
+    this.file = file;
+  }
+}
+
+/**
+ * This user may not run the path: it has no execute permission, it is not a
+ * file, or a folder above it is closed, and then no file need be there.
+ */
+export class ProgramNotExecutableError extends StartError {
+  override readonly name = 'ProgramNotExecutableError';
+  static {
+    errors.brandOperational(this, 'ProgramNotExecutableError');
+  }
+  /** The absolute path that this user may not run. */
+  readonly path: string;
+
+  /** `why` says what is wrong with the path, and what a person does about it. */
+  constructor(
+    process: string,
+    path: string,
+    why: string,
+    options: { cause: unknown },
+  ) {
+    super(`${process} could not start: ${why}`, options);
+    this.path = path;
+  }
+}
+
+/**
+ * The process cannot enter the `cwd` of its command. Not operational: the
+ * calling program chooses the folder. A host that takes it from a person wraps
+ * this in a marked class of its own.
+ */
+export class WorkingDirectoryError extends StartError {
+  override readonly name = 'WorkingDirectoryError';
+  static {
+    errors.brand(this, 'WorkingDirectoryError');
+  }
+  readonly cwd: string;
+
+  constructor(process: string, cwd: string, options: { cause: unknown }) {
+    super(
+      `${process} could not start: it cannot enter its folder ${cwd}`,
+      options,
+    );
+    this.cwd = cwd;
+  }
+}
+
+/**
+ * The system refused the start: `E2BIG` for arguments past its limit,
+ * `EAGAIN`, `ENOMEM`, `EMFILE`, or a path that it cannot follow.
+ */
+export class SpawnRefusedError extends StartError {
+  override readonly name = 'SpawnRefusedError';
+  static {
+    errors.brand(this, 'SpawnRefusedError');
+  }
+
+  constructor(process: string, cause: Error) {
+    super(`${process} could not start: ${cause.message}`, { cause });
+  }
 }
