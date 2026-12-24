@@ -1,5 +1,7 @@
 # The owner's labels remove the stack of a killed process
 
+Changed on 2026-12-24 (#10164) by the status of [ADR 0007](./0007-the-images-of-a-stack-are-built-once-in-each-process-under-a-tag-of-its-own.md): the engine keeps one image of each built service, the kept image, which has no label of the owner and stays. Each image that a stack runs still has the labels and goes.
+
 Status: Accepted 2026-12-24 (backlog #6585, #9883).
 
 Decision-makers: the zukhruf session of 2026-12-24. The [README of `@zukhruf/docker-reaper`](../../../docker-reaper/README.md) names Docker Compose as a tool that takes its labels.

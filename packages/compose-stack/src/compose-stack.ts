@@ -1,6 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import { isAbsolute } from 'node:path';
 
+import type { Compose } from '@json-types/compose';
+
 import { type Clock, Latch } from '@zukhruf/async';
 import type { CancelOptions, Environment } from '@zukhruf/docker';
 import type { DockerOwner } from '@zukhruf/docker-reaper';
@@ -19,6 +21,11 @@ import {
   withIngress,
 } from './ingress.ts';
 import { findContainers, join } from './joined-containers.ts';
+import {
+  keptModel,
+  removeReplacedImages,
+  servicesToKeep,
+} from './kept-images.ts';
 import {
   type ResolvedModel,
   STACK_NETWORK,
@@ -248,13 +255,30 @@ export class ComposeStack {
     await using directory = await this.#temporary.directory('compose-stack-', {
       files: { [VARIABLES_FILE]: variables.file },
     });
-    await this.#cli(directory.path, `${this.#name}-build`, variables).run(
-      {
-        model: JSON.stringify(buildModel(resolved, { tag: this.#tag, labels })),
-      },
-      ['build'],
+    const cli = this.#cli(directory.path, `${this.#name}-build`, variables);
+    const build = async (model: Compose, services: readonly string[] = []) => {
+      await cli.run(
+        { model: JSON.stringify(model) },
+        ['build', ...services],
+        signal,
+      );
+    };
+    await build(buildModel(resolved, { tag: this.#tag, labels }));
+    const { docker } = this.#owner;
+    const toKeep = await servicesToKeep(docker, resolved, {
+      name: this.#name,
+      tag: this.#tag,
       signal,
-    );
+    });
+    // With no service named, Compose builds each one.
+    if (toKeep.length === 0) return;
+    try {
+      await build(keptModel(resolved, this.#name), toKeep);
+    } catch (error) {
+      if (!(error instanceof ComposeCommandError)) throw error;
+      return;
+    }
+    await removeReplacedImages(docker, { signal });
   }
 
   #cli(

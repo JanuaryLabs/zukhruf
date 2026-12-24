@@ -45,7 +45,10 @@ export async function stackProcess(
   shop: { readonly file: string; readonly logDirectory: string },
   labels: Record<string, string>,
   signal: AbortSignal,
-  settings: Omit<StartSettings, 'logDirectory'> = {},
+  {
+    name = 'process',
+    ...settings
+  }: Omit<StartSettings, 'logDirectory'> & { readonly name?: string } = {},
 ) {
   const program = `
     import { readdirSync } from 'node:fs';
@@ -57,7 +60,7 @@ export async function stackProcess(
     const { env: environment } = process;
     const docker = await Docker.connect({ clock: globalThis, environment });
     const owner = new DockerOwner({ docker, images: ${JSON.stringify(IMAGES)}, labels: ${JSON.stringify(labels)}, clock: globalThis });
-    const stacks = new ComposeStack({ owner, environment, clock: globalThis, name: 'process', files: [${JSON.stringify(shop.file)}] });
+    const stacks = new ComposeStack({ owner, environment, clock: globalThis, name: ${JSON.stringify(name)}, files: [${JSON.stringify(shop.file)}] });
     const abort = new AbortController();
     const started = [];
     const commands = {

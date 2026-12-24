@@ -10,7 +10,11 @@ import { IMAGES } from './engine.ts';
 const DIND_IMAGE = 'docker:29.9.3-dind';
 
 /** A dockerd in a container of `outer`, with a client and an owner on it. */
-export async function engineOfItsOwn(outer: DockerOwner, signal: AbortSignal) {
+export async function engineOfItsOwn(
+  outer: DockerOwner,
+  signal: AbortSignal,
+  { imageStore = 'containerd' }: { imageStore?: 'containerd' | 'classic' } = {},
+) {
   const { docker } = outer;
   if ((await docker.images.inspect(DIND_IMAGE, { signal })) === undefined)
     await docker.images.pull(DIND_IMAGE, { signal });
@@ -40,7 +44,7 @@ export async function engineOfItsOwn(outer: DockerOwner, signal: AbortSignal) {
       Cmd: [
         'sh',
         '-c',
-        `dockerd --group ${process.getgid?.() ?? 0} --host ${host} > /tmp/engine.log 2>&1 &
+        `dockerd --feature containerd-snapshotter=${String(imageStore === 'containerd')} --group ${process.getgid?.() ?? 0} --host ${host} > /tmp/engine.log 2>&1 &
         until docker --host ${host} info > /dev/null 2>&1; do
           kill -0 $! || { cat /tmp/engine.log; exit 1; }
           sleep 0.1

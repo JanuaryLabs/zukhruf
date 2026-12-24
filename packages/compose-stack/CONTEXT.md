@@ -27,3 +27,7 @@ _Avoid_: external service, shared server (what it is, is the caller's knowledge)
 **Owner**:
 The `DockerOwner` of `@zukhruf/docker-reaper`. What a stack creates belongs to it.
 _Avoid_: run, session
+
+**Kept image**:
+The one image of a built service that stays on the engine after the process, for its layers only. A build of the same name and service that gives other layers replaces it, and no stack runs it.
+_Avoid_: cache image (the cache is BuildKit's), shared image
