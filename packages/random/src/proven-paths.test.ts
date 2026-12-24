@@ -3,6 +3,16 @@ import { test } from 'node:test';
 
 import { RandomState, defaultRng } from './index.ts';
 
+// The draws of a generator with no seed differ at each call, so no golden
+// fixture can hold them. The test cannot fail by chance in practice: each seed
+// has 128 random bits, so two seeds are equal once in 2^128 runs.
+test('defaultRng with no seed gives a generator with other draws at each call, as NumPy seeds it from the entropy of the operating system', () => {
+  const first = defaultRng();
+  const second = defaultRng();
+
+  assert.notDeepEqual(first.random(4), second.random(4));
+});
+
 // NumPy gives numbers for these calls, by paths that the golden fixture does
 // not prove. The port throws a RangeError, so it never gives numbers that
 // NumPy does not give. The golden fixture proves the range 2^53, the choice

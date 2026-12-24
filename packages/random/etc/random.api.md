@@ -15,7 +15,7 @@ export interface BitGenerator {
 }
 
 // @public (undocumented)
-export function defaultRng(seed: number | bigint): Generator_2;
+export function defaultRng(seed?: number | bigint): Generator_2;
 
 // @public (undocumented)
 class Generator_2 {
