@@ -43,13 +43,13 @@ The paths are in `packages/mutex/src/lock-stores`. The code that the single flig
 **The read of one JSON line: no longer in two places.**
 Since backlog #9490, `SocketConnection` (`socket/socket-connection.ts`) reads the socket with `JsonLinesDecoder` of `@zukhruf/json`, so `parse` in `socket/handshake.ts` is the one `JSON.parse` of a socket line left in this package. They differ in kind anyway: a line that is not JSON closes the connection, because the framing is broken ([ADR 0017](./adr/0017-a-connection-closes-only-when-its-framing-breaks.md)), but `parse` gives `undefined`, and the handshake reads that as no `hello` or no answer. The write side is in one place: `jsonLine` (`socket/json-line.ts`).
 
-**The listeners that come off a session that goes back to its pool.**
+**The listeners for the end of a session from a pool.**
 
-- Places: `detach` of the Postgres dialect (`postgres/postgres-store.ts`), and of the `GET_LOCK` dialect of MySQL and MariaDB (`mysql/get-lock-dialect.ts`).
-- Same: `off('error', …)` and `off('end', …)` with the two listeners of the session core (`session/session-lock-store.ts`).
-- Differs: nothing but the type of the session.
+- Places: `watch` of the `GET_LOCK` dialect of MySQL and MariaDB (`mysql/get-lock-dialect.ts`), and `onEnd` of the borrowed pg client of `@zukhruf/sql` (`packages/sql/src/pg/node-postgres-queryable.ts`).
+- Same: each makes the listeners `failed` and `closed`, puts them on `'error'` and `'end'`, and gives a `Disposable` that takes both off. `failed` calls `ended` with the error of the session.
+- Differs: `closed` calls `ended` with an `Error` that names the server in `watch`, and with `undefined` in `onEnd`. `watch` listens on a `GetLockSession`, and `onEnd` listens on the client of `pg`.
 
-Backlog #2899 is about this code. A third dialect with a pool is the time to move it into the session core.
+Backlog #2899 extracts this code at a third place.
 
 **Not counted: the lifecycle of a Docker engine claim.** `Claim` of `DockerEngineStore` (`docker/docker-engine-store.ts`) has a heartbeat, a lost lease, and a release, as the key session of the session core has. But a claim is a container, not a session: it is a lease of `@zukhruf/docker-lease`, and it climbs a ladder for its token. Thus it differs in kind, and it stays in its store. It uses only the in-process turn (`shared/in-process-turns.ts`) and the key digest (`shared/key-digest.ts`).
 
