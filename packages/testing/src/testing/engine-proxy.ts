@@ -236,16 +236,21 @@ export class EngineProxy implements AsyncDisposable {
     upstream.on('socket', (socket) => this.#track(socket));
     upstream.once('close', answered);
     // A client that left ends its long poll, such as a wait. The engine
-    // keeps an intercepted request: it already has it.
+    // keeps an intercepted request until it answers: it already has it.
     if (matching.length === 0)
       response.once('close', () => {
         upstream.destroy();
       });
     upstream.on('response', (answer) => {
+      // The body of a long poll can have no end of its own, so the answer ends
+      // with its client.
       if (response.destroyed) {
-        answer.resume();
+        answer.destroy();
         return;
       }
+      response.once('close', () => {
+        answer.destroy();
+      });
       response.writeHead(answer.statusCode ?? 502, answer.rawHeaders);
       // The engine sends the headers of a long poll, such as a wait, before
       // its body, and the Docker CLI waits for them.
