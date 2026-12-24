@@ -10,7 +10,7 @@ On 2026-11-16 a count over the repositories gave about 2,440 places that make a 
 
 - `@zukhruf/testing` has no `./fs` area and depends on `@zukhruf/fs`. Each importer imports `@zukhruf/fs`. No alias stays.
 - `directorySync(prefix, { parent })` gives a `Disposable` for code that cannot wait, such as the synchronous `Symbol.dispose` of the owner copy of `@zukhruf/sqlite-snapshot`. Node has both forms too: `mkdtempDisposable` and `mkdtempDisposableSync`.
-- `@zukhruf/fs` depends on `async` and `sqlite-open`, so their tests cannot import it ([ADR 0001](./0001-zukhruf-is-a-layered-standard-library.md)). The rule is off for these two packages, and `sqlite-open` keeps a copy (its `docs/copied-code.md`). Docker had a copy for the same reason with `@zukhruf/testing`; it uses `@zukhruf/fs` now.
+- `@zukhruf/fs` depends on `async`, `errors`, `sqlite-open` and, for its tests, `parameterized-test`, so their tests cannot import it ([ADR 0001](./0001-zukhruf-is-a-layered-standard-library.md)). The rule is off for these four packages, and `sqlite-open` keeps a copy (its `docs/copied-code.md`). Docker had a copy for the same reason with `@zukhruf/testing`; it uses `@zukhruf/fs` now.
 
 ## Considered Options
 
