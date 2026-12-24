@@ -6,6 +6,7 @@
 
 import { JSX } from 'react';
 import type { MotionValue } from 'motion/react';
+import type { PropsWithChildren } from 'react';
 import type { ReactNode } from 'react';
 
 // @public (undocumented)
@@ -49,15 +50,20 @@ export const Diagram: {
 // @public (undocumented)
 export type DiagramAccent = 'green' | 'primary' | 'neutral' | (string & {});
 
-// Warning: (ae-forgotten-export) The symbol "ChildrenProp" needs to be exported by the entry point index.d.ts
-// Warning: (ae-forgotten-export) The symbol "CellProps" needs to be exported by the entry point index.d.ts
-// Warning: (ae-forgotten-export) The symbol "CaptionProps" needs to be exported by the entry point index.d.ts
-//
 // @public (undocumented)
-export type DiagramApplianceProps = ChildrenProp & CellProps & CaptionProps & Pick<DiagramNode, 'textColor' | 'accent' | 'tone' | 'texture' | 'ports' | 'appliancePorts' | 'antenna'>;
+export type DiagramApplianceProps = PropsWithChildren<DiagramCellProps & DiagramCaptionProps & Pick<DiagramNode, 'textColor' | 'accent' | 'tone' | 'texture' | 'ports' | 'appliancePorts' | 'antenna'>>;
 
 // @public (undocumented)
-export type DiagramConnectorProps = ChildrenProp & CellProps & CaptionProps & Pick<DiagramNode, 'textColor' | 'accent' | 'tone' | 'texture' | 'icon' | 'ports'>;
+export type DiagramCaptionProps = Pick<DiagramNode, 'caption' | 'captionSide' | 'captionFrame' | 'captionColor'>;
+
+// @public
+export type DiagramCellProps = Pick<DiagramNode, 'id' | 'rowSpan' | 'colSpan'> & {
+    row: number;
+    col: number;
+};
+
+// @public (undocumented)
+export type DiagramConnectorProps = PropsWithChildren<DiagramCellProps & DiagramCaptionProps & Pick<DiagramNode, 'textColor' | 'accent' | 'tone' | 'texture' | 'icon' | 'ports'>>;
 
 // @public
 export type DiagramContentProps = {
@@ -95,9 +101,9 @@ export type DiagramEdgeLayer = 'background' | 'foreground';
 export type DiagramEdgeLineStyle = 'solid' | 'dashed' | 'dotted';
 
 // @public (undocumented)
-export type DiagramEdgeProps = ChildrenProp & Omit<DiagramEdge, 'label' | 'badgeLabel'> & {
+export type DiagramEdgeProps = PropsWithChildren<Omit<DiagramEdge, 'label' | 'badgeLabel'> & {
     badgeLabel?: string | string[];
-};
+}>;
 
 // @public (undocumented)
 export type DiagramEdgeWeight = 'regular' | 'bold';
@@ -114,9 +120,9 @@ export type DiagramFrameElement = {
 };
 
 // @public (undocumented)
-export type DiagramFrameProps = ChildrenProp & {
+export type DiagramFrameProps = PropsWithChildren<{
     label: string;
-};
+}>;
 
 // @public (undocumented)
 export type DiagramGraphIR = {
@@ -147,12 +153,12 @@ export type DiagramGroup = {
 };
 
 // @public (undocumented)
-export type DiagramGroupProps = ChildrenProp & Pick<DiagramGroup, 'id' | 'labelAlign' | 'labelSide' | 'accent' | 'tone' | 'texture' | 'frame' | 'fill' | 'ports' | 'row' | 'col' | 'rowSpan' | 'colSpan' | 'titleBand' | 'dividers'> & {
+export type DiagramGroupProps = PropsWithChildren<Pick<DiagramGroup, 'id' | 'labelAlign' | 'labelSide' | 'accent' | 'tone' | 'texture' | 'frame' | 'fill' | 'ports' | 'row' | 'col' | 'rowSpan' | 'colSpan' | 'titleBand' | 'dividers'> & {
     label?: string | string[];
-};
+}>;
 
 // @public (undocumented)
-export type DiagramJunctionProps = ChildrenProp & CellProps & CaptionProps & Pick<DiagramNode, 'textColor' | 'accent' | 'tone' | 'hidden'>;
+export type DiagramJunctionProps = PropsWithChildren<DiagramCellProps & DiagramCaptionProps & Pick<DiagramNode, 'textColor' | 'accent' | 'tone' | 'hidden'>>;
 
 // @public (undocumented)
 export type DiagramLabelAlign = 'start' | 'center' | 'end';
@@ -172,13 +178,13 @@ export type DiagramLane = {
 };
 
 // @public (undocumented)
-export type DiagramLaneProps = ChildrenProp & Pick<DiagramLane, 'id' | 'accent'>;
+export type DiagramLaneProps = PropsWithChildren<Pick<DiagramLane, 'id' | 'accent'>>;
 
 // @public (undocumented)
-export type DiagramLineProps = ChildrenProp & {
+export type DiagramLineProps = PropsWithChildren<{
     textColor?: DiagramTextColor;
     fontWeight?: number;
-};
+}>;
 
 // @public (undocumented)
 export type DiagramMarker = DiagramNode;
@@ -246,10 +252,10 @@ export type DiagramNodePort = {
 };
 
 // @public (undocumented)
-export type DiagramNodeProps = ChildrenProp & CellProps & CaptionProps & Pick<DiagramNode, 'frame' | 'textColor' | 'tone' | 'texture' | 'accent' | 'description' | 'items' | 'icon' | 'ports' | 'hidden' | 'stack' | 'stackDirection'>;
+export type DiagramNodeProps = PropsWithChildren<DiagramCellProps & DiagramCaptionProps & Pick<DiagramNode, 'frame' | 'textColor' | 'tone' | 'texture' | 'accent' | 'description' | 'items' | 'icon' | 'ports' | 'hidden' | 'stack' | 'stackDirection'>>;
 
 // @public
-export type DiagramNoteProps = ChildrenProp & CellProps & Pick<DiagramNode, 'target'>;
+export type DiagramNoteProps = PropsWithChildren<DiagramCellProps & Pick<DiagramNode, 'target'>>;
 
 // @public (undocumented)
 export type DiagramPaper = boolean | {
@@ -257,6 +263,9 @@ export type DiagramPaper = boolean | {
     stroke?: boolean;
     rx?: number;
 };
+
+// @public (undocumented)
+export type DiagramPaperFill = 'background' | 'surface';
 
 // @public (undocumented)
 export type DiagramProps = {
@@ -293,9 +302,9 @@ export type DiagramSignal = {
 export type DiagramSignalBox = 'source' | 'center' | 'target';
 
 // @public (undocumented)
-export type DiagramSignalProps = ChildrenProp & Omit<DiagramSignal, 'label' | 'boxed'> & {
+export type DiagramSignalProps = PropsWithChildren<Omit<DiagramSignal, 'label' | 'boxed'> & {
     boxed?: boolean | DiagramSignalBox;
-};
+}>;
 
 // @public (undocumented)
 export type DiagramStackDirection = 'up-left' | 'up-right' | 'down-left' | 'down-right';
@@ -447,9 +456,7 @@ export type PortLayout = {
 };
 
 // @public (undocumented)
-export type PrimitiveComponent<P> = ((props: P) => null) & {
-    [DIAGRAM_PRIMITIVE]: PrimitiveKind;
-};
+export type PrimitiveComponent<P> = (props: P) => null;
 
 // @public (undocumented)
 export function SvgGraphDiagram(input: SvgGraphDiagramProps): JSX.Element;
@@ -478,11 +485,6 @@ export type TextRun = {
     color?: DiagramTextColor;
     bounds: Box;
 };
-
-// Warnings were encountered during analysis:
-//
-// src/lib/compiler/diagram-compile.ts:65:3 - (ae-forgotten-export) The symbol "PrimitiveKind" needs to be exported by the entry point index.d.ts
-// src/lib/model/diagram-ir.ts:73:7 - (ae-forgotten-export) The symbol "DiagramPaperFill" needs to be exported by the entry point index.d.ts
 
 // (No @packageDocumentation comment for this package)
 

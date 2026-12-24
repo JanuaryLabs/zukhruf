@@ -28,6 +28,8 @@ export type {
 } from '../model/diagram-ir.ts';
 export type {
   DiagramApplianceProps,
+  DiagramCaptionProps,
+  DiagramCellProps,
   DiagramConnectorProps,
   DiagramContentProps,
   DiagramEdgeProps,

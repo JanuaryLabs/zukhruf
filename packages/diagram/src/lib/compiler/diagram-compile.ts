@@ -34,7 +34,7 @@ import type {
   DiagramSignalProps,
 } from '../react/diagram-types.ts';
 
-export const DIAGRAM_PRIMITIVE = Symbol.for('@zukhruf/diagram/primitive');
+const DIAGRAM_PRIMITIVE = Symbol.for('@zukhruf/diagram/primitive');
 
 const PRIMITIVE_KINDS = [
   'node',
@@ -61,9 +61,8 @@ const PRIMITIVE_KINDS = [
 
 export type PrimitiveKind = (typeof PRIMITIVE_KINDS)[number];
 
-export type PrimitiveComponent<P> = ((props: P) => null) & {
-  [DIAGRAM_PRIMITIVE]: PrimitiveKind;
-};
+// The marker of primitive() is not in the type: a consumer cannot write its key.
+export type PrimitiveComponent<P> = (props: P) => null;
 
 export function primitive<P>(kind: PrimitiveKind): PrimitiveComponent<P> {
   return Object.assign(() => null, { [DIAGRAM_PRIMITIVE]: kind });
