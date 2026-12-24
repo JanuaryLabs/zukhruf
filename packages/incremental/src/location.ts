@@ -1,7 +1,7 @@
 import { lstat, realpath } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 
-import { isAbsent } from './fingerprint.ts';
+import { isMissingFileError } from '@zukhruf/fs';
 
 /** Where a path leads on the disk, with each symbolic link resolved. */
 export type Location = {
@@ -17,7 +17,7 @@ export async function locate(path: string): Promise<Location | undefined> {
     const entry = await entryAt(path);
     return { entry, target: await resolveTarget(entry) };
   } catch (error) {
-    if (isAbsent(error)) return undefined;
+    if (isMissingFileError(error)) return undefined;
     throw error;
   }
 }
@@ -31,7 +31,7 @@ async function resolveTarget(entry: string): Promise<string> {
   try {
     return await realpath(entry);
   } catch (error) {
-    if (!isAbsent(error)) throw error;
+    if (!isMissingFileError(error)) throw error;
     // A link that leads to nothing is there, and only this finds it.
     await lstat(entry);
     return entry;

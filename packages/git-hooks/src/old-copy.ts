@@ -2,7 +2,7 @@ import type { BigIntStats } from 'node:fs';
 import { lstat, readdir, readlink, rm } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 
-import { isErrno } from '@zukhruf/fs';
+import { isErrno, isMissingFileError } from '@zukhruf/fs';
 import { ExitError } from '@zukhruf/process';
 
 import { place } from './clone-changes.ts';
@@ -112,7 +112,7 @@ export class WorkingCopies {
       try {
         stats = await lstat(file, { bigint: true });
       } catch (error) {
-        if (isErrno(error, 'ENOENT') || isErrno(error, 'ENOTDIR')) {
+        if (isMissingFileError(error)) {
           copies.set(path, { kind: 'none' });
           continue;
         }
@@ -225,8 +225,7 @@ export class WorkingCopies {
     try {
       stats = await lstat(file, { bigint: true });
     } catch (error) {
-      if (isErrno(error, 'ENOENT') || isErrno(error, 'ENOTDIR'))
-        return copy.kind === 'none';
+      if (isMissingFileError(error)) return copy.kind === 'none';
       if (refused(error)) return false;
       throw error;
     }

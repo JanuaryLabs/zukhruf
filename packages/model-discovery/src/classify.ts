@@ -2,7 +2,7 @@ import { open, readdir, realpath, stat } from 'node:fs/promises';
 import { constants } from 'node:os';
 import { basename, join } from 'node:path';
 
-import { isErrno } from '@zukhruf/fs';
+import { isErrno, isMissingFileError } from '@zukhruf/fs';
 
 import { sniff } from './formats.ts';
 import { ggufHeader } from './gguf-header.ts';
@@ -43,9 +43,6 @@ function isDeadlock(error: unknown): boolean {
   );
 }
 
-/** The codes of a path that no longer names a file; `ELOOP` is a dangling link loop. */
-const absences = ['ENOENT', 'ENOTDIR', 'ELOOP'];
-
 /**
  * What a failed read of `path` means: the file went away, or it refuses the
  * read. Any other error propagates.
@@ -54,7 +51,9 @@ export function unreached(
   error: unknown,
   path: string,
 ): Extract<Classified, { kind: 'gone' | 'problem' }> {
-  if (absences.some((code) => isErrno(error, code))) return { kind: 'gone' };
+  // `ELOOP` is a dangling link loop.
+  if (isMissingFileError(error) || isErrno(error, 'ELOOP'))
+    return { kind: 'gone' };
   const code = isDeadlock(error)
     ? 'EDEADLK'
     : refusals.find((each) => isErrno(error, each));

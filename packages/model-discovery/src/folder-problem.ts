@@ -1,6 +1,6 @@
 import { constants } from 'node:os';
 
-import { isErrno } from '@zukhruf/fs';
+import { isErrno, isMissingFileError } from '@zukhruf/fs';
 import { Client, FullDiskAccess } from '@zukhruf/tcc';
 
 import type { DiscoveryProblem } from './finding.ts';
@@ -10,9 +10,6 @@ export type ReadProblem = Extract<
   DiscoveryProblem,
   { kind: 'folder-unreadable' | 'file-unreadable' | 'folder-protected' }
 >;
-
-/** The codes of a path that names no folder: it does not exist, or it went away. */
-const absences = ['ENOENT', 'ENOTDIR'];
 
 /** The codes of a folder that is there and refuses the read. */
 const refusals = ['EACCES', 'EPERM'] as const;
@@ -41,7 +38,7 @@ function isDeadlock(error: unknown): boolean {
  * there, else the code of its refusal. Any other error propagates.
  */
 export function folderRefusal(error: unknown): Refusal | 'absent' {
-  if (absences.some((code) => isErrno(error, code))) return 'absent';
+  if (isMissingFileError(error)) return 'absent';
   const code = isDeadlock(error)
     ? 'EDEADLK'
     : refusals.find((each) => isErrno(error, each));

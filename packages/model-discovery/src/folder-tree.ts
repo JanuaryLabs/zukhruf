@@ -2,7 +2,7 @@ import type { Dirent } from 'node:fs';
 import { lstat, opendir, readdir, stat } from 'node:fs/promises';
 import { basename, dirname, extname, join, matchesGlob } from 'node:path';
 
-import { isErrno } from '@zukhruf/fs';
+import { isErrno, isMissingFileError } from '@zukhruf/fs';
 
 import type { Part } from './finding.ts';
 import {
@@ -155,7 +155,7 @@ export async function readFolder(
     try {
       kind = await entryKind(entry, path);
     } catch (error) {
-      if (['ENOENT', 'ENOTDIR'].some((code) => isErrno(error, code))) continue;
+      if (isMissingFileError(error)) continue;
       throw error;
     }
     if (kind === 'folder') {
@@ -279,13 +279,12 @@ export async function isCandidate(
 ): Promise<boolean> {
   let stats;
   try {
-    stats = await stat(path);
+    stats = await stat(path, { throwIfNoEntry: false });
   } catch (error) {
-    if (['ENOENT', 'ENOTDIR', 'ELOOP'].some((code) => isErrno(error, code)))
-      return false;
+    if (isErrno(error, 'ELOOP')) return false;
     throw error;
   }
-  if (!stats.isFile()) return false;
+  if (stats?.isFile() !== true) return false;
   // A dataless File Provider file (iCloud evicted it) is not read, so the
   // inventory's read of its head does not download it (`dataless` of today's `walk.ts`).
   if (process.platform === 'darwin' && stats.blocks === 0 && stats.size > 0)

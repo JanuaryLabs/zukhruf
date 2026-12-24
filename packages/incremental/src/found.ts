@@ -14,7 +14,9 @@ import {
 } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
-import { isAbsent, streamFingerprint } from './fingerprint.ts';
+import { isMissingFileError } from '@zukhruf/fs';
+
+import { streamFingerprint } from './fingerprint.ts';
 
 /** What a prune read at a recorded path, and the deletion of exactly that. */
 export interface Found extends AsyncDisposable {
@@ -115,7 +117,7 @@ export async function removeIf(
   try {
     await rename(entry, held);
   } catch (error) {
-    if (isAbsent(error)) return false;
+    if (isMissingFileError(error)) return false;
     throw error;
   }
   let decided = false;
@@ -125,7 +127,7 @@ export async function removeIf(
     decided = (await realpath(folder)) === folder && (await isDecided(held));
   } catch (error) {
     // Such as a link that leads to nothing by now.
-    if (!isAbsent(error)) throw error;
+    if (!isMissingFileError(error)) throw error;
   } finally {
     if (!decided) await putBack(held, entry);
   }
@@ -173,7 +175,7 @@ export async function find(
   try {
     return await readFile(entry);
   } catch (error) {
-    if (!isAbsent(error)) {
+    if (!isMissingFileError(error)) {
       // The kind decides, not the code: a mount can refuse a file with any code.
       if (!(await stat(entry)).isFile()) return undefined;
       throw error;
@@ -187,7 +189,7 @@ export async function find(
       fingerprint: await deletedTarget(entry),
     });
   } catch (error) {
-    if (isAbsent(error)) return undefined;
+    if (isMissingFileError(error)) return undefined;
     throw error;
   }
 }
