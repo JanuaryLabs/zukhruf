@@ -24,6 +24,7 @@ on:
       - .github/actions/tested-commit/**
       - .github/actions/wait-for-health/**
       - .github/workflows/actions.yml
+      - .github/workflows/expect.sh
       - tools/test-split/**
   push:
     branches: [main]
@@ -41,6 +42,7 @@ on:
       - .github/actions/tested-commit/**
       - .github/actions/wait-for-health/**
       - .github/workflows/actions.yml
+      - .github/workflows/expect.sh
       - tools/test-split/**
 
 permissions:
@@ -207,7 +209,7 @@ jobs:
           git init -q -b main
           git config user.name test
           git config user.email test@example.com
-          expect() { [ "$2" = "$3" ] || { echo "$1: got '$2', want '$3'" >&2; exit 1; }; }
+          . "$GITHUB_WORKSPACE/.github/workflows/expect.sh"
           manifest() { node -p "const m = require('./packages/$1/package.json'); m.version + ' ' + (m.dependencies?.a ?? '-')"; }
           run() {
             : > out
@@ -453,7 +455,7 @@ jobs:
           RED: ${{ steps.red.outcome }}
           LITTER: ${{ steps.litter.outcome }}
         run: |
-          expect() { [ "$2" = "$3" ] || { echo "$1: '$2', not '$3'" >&2; exit 1; }; }
+          . "$GITHUB_WORKSPACE/.github/workflows/expect.sh"
           expect 'machines for one project' "$MACHINES" 1
           expect 'machines when nothing changed' "$UNCHANGED" 0
           expect 'an unknown selection' "$UNKNOWN" failure
@@ -585,7 +587,7 @@ jobs:
           git config user.name test
           git config user.email test@example.com
           base() { sh "$RANGE" "$1" | sed -n 's/^base=//p'; }
-          expect() { [ "$2" = "$3" ] || { echo "$1: got $2, want $3" >&2; exit 1; }; }
+          . "$GITHUB_WORKSPACE/.github/workflows/expect.sh"
           git commit -q --allow-empty -m c1
           c1="$(git rev-parse HEAD)"
           expect "no tag, no green commit" "$(base '')" "$(git hash-object -t tree /dev/null)"

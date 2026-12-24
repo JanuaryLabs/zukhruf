@@ -4,12 +4,6 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 
 ## In two places
 
-**The `expect` helper of a workflow test job (shell).**
-
-- Places: the `affected-range` job and the `nx-release-version` job of `.github/workflows/actions.yml`.
-- Same: `expect <name> <got> <want>` fails the step with a message when `<got>` is not `<want>`.
-- Differs: the `nx-release-version` copy quotes the two values in its message, because they can be empty.
-
 **A release group that matches no project releases nothing (nx `RELEASE_GROUP_MATCHES_NO_PROJECTS`).**
 
 - Places: `.github/actions/nx-release-version/version.mjs` and `packages/git-hooks/src/shipped-paths-worker.ts`.
