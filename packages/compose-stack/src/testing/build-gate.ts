@@ -7,8 +7,9 @@ import { Latch } from '@zukhruf/async';
 
 /**
  * A server on this machine that a step of a Dockerfile asks, so a test knows
- * that the build runs that step. The step waits until `open()`. A build reaches
- * it with `network: host` on an engine of this machine.
+ * that the build runs that step. The step waits until `open()`. The step is an
+ * ADD, because the engine itself fetches its URL: a RUN needs `network: host`,
+ * which buildx 0.39 refuses to a build of Compose.
  */
 export async function buildGate() {
   const opened = new Latch();
@@ -21,9 +22,11 @@ export async function buildGate() {
   await once(server, 'listening');
   const address = server.address();
   assert.ok(typeof address === 'object' && address !== null);
+  /** Of this gate alone, so no earlier build has it in the cache. */
+  const url = `http://127.0.0.1:${address.port}/${randomUUID()}`;
   return {
-    /** Of this gate alone, so no earlier build has it in the cache. */
-    step: `RUN wget -q -O /dev/null http://127.0.0.1:${address.port}/${randomUUID()}`,
+    url,
+    step: `ADD ${url} /gate`,
     open: () => opened.open(),
     /** How many steps asked. */
     asked: () => asked.length,

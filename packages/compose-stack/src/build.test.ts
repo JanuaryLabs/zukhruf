@@ -163,7 +163,7 @@ test(
       {
         services: {
           api: {
-            build: { context: '.', network: 'host' },
+            build: '.',
             environment: { TOKEN: '${TOKEN:?}' },
             volumes: ['data:/data'],
           },
@@ -281,14 +281,13 @@ test(
     // Arrange
     await using scene = await engine(t.signal);
     await using gate = await buildGate();
-    // Each start gives another argument. So BuildKit cannot run the steps of two builds once, and each build that runs asks the gate.
+    // Each start gives another argument, which is in the URL. So BuildKit cannot run the steps of two builds once, and each build that runs asks the gate.
     await using shop = await app(
       {
         services: {
           api: {
             build: {
               context: '.',
-              network: 'host',
               args: { STARTED_BY: '${STARTED_BY}' },
             },
           },
@@ -298,7 +297,7 @@ test(
         Dockerfile: [
           `FROM ${IMAGE}`,
           'ARG STARTED_BY',
-          gate.step,
+          `ADD ${gate.url}/\${STARTED_BY} /gate`,
           'RUN echo "$STARTED_BY" > /version',
           'CMD ["sleep", "3600"]',
         ].join('\n'),
@@ -376,7 +375,7 @@ test(
     await using scene = await engine(t.signal);
     await using gate = await buildGate();
     await using shop = await app(
-      { services: { api: { build: { context: '.', network: 'host' } } } },
+      { services: { api: { build: '.' } } },
       { Dockerfile: `${DOCKERFILE}${gate.step}\n`, version: 'one' },
     );
     const stacks = new ComposeStack({
@@ -420,7 +419,7 @@ test(
     await using scene = await engine(t.signal);
     await using gate = await buildGate();
     await using shop = await app(
-      { services: { api: { build: { context: '.', network: 'host' } } } },
+      { services: { api: { build: '.' } } },
       { Dockerfile: `${DOCKERFILE}${gate.step}\n`, version: 'one' },
     );
     const stacks = new ComposeStack({
@@ -462,7 +461,7 @@ test(
     await using scene = await engine(t.signal);
     await using gate = await buildGate();
     await using shop = await app(
-      { services: { api: { build: { context: '.', network: 'host' } } } },
+      { services: { api: { build: '.' } } },
       { Dockerfile: `${DOCKERFILE}${gate.step}\n`, version: 'one' },
     );
     await using process = await stackProcess(shop.file, scene.labels, t.signal);
