@@ -612,6 +612,8 @@ class SqliteGroupedSnapshotIndex implements GroupedSnapshotIndex {
 }
 ```
 
+This entry also exports each type of the main entry that its two classes use, such as `SnapshotIndex`, `SavedSnapshot` and `SnapshotChanges`. So a file that imports only this entry can name them.
+
 Save each entry of the snapshot changes as the diff gives it, and give it back unchanged.
 
 ## Documentation
@@ -658,6 +660,7 @@ src/
   memory-snapshot-index.ts   MemorySnapshotIndex
   memory-grouped-snapshot-index.ts   MemoryGroupedSnapshotIndex
   sqlite.ts                  the exports of @zukhruf/snapshot-differential/sqlite
+  snapshot-types.ts          the types that both entries export
   sqlite/                    SqliteSnapshotIndex and SqliteGroupedSnapshotIndex
   snapshot-state.ts          the saved entries, the snapshot changes, and their guards
   deletion-policy.ts         DeletionPolicy, VanishedRecord, Verdict

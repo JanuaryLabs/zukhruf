@@ -17,24 +17,4 @@ export {
   type SnapshotDifferentialOptions,
   type SnapshotGroup,
 } from './snapshot-differential.ts';
-export type {
-  GroupedSnapshotIndex,
-  IndexedGroup,
-  MovedFromGroup,
-  SnapshotIndex,
-  UnreadGroup,
-  UnseenKey,
-  VanishedKey,
-} from './snapshot-index.ts';
-export type {
-  GroupedSnapshotChanges,
-  KeyedChanges,
-  SavedEntries,
-  SavedEntry,
-  SavedGroup,
-  SavedGroupedSnapshot,
-  SavedSnapshot,
-  SnapshotChanges,
-  StoredEntries,
-  UnknownEntry,
-} from './snapshot-state.ts';
+export type * from './snapshot-types.ts';

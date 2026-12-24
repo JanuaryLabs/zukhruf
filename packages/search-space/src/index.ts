@@ -12,17 +12,5 @@ export {
 export { type Random, sample } from './designs/sample.ts';
 export { runs, type Run, type RunsOptions } from './designs/runs.ts';
 export { type ScreeningOptions, screening } from './designs/screening.ts';
-export {
-  type Ban,
-  type Bound,
-  type Clause,
-  type Configuration,
-  type Factors,
-  type Level,
-  type Range,
-  type Scalar,
-  SearchSpace,
-  SearchSpaceError,
-  type Size,
-  type Values,
-} from './space.ts';
+export type * from './space-types.ts';
+export { type Clause, SearchSpace, SearchSpaceError } from './space.ts';

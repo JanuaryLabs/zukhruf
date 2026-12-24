@@ -10,7 +10,10 @@ export { QuadraticWeights } from './agreement/quadratic-weights.ts';
 export { Unweighted } from './agreement/unweighted.ts';
 export { BootstrapInterval } from './bootstrap/bootstrap-interval.ts';
 export { IidBootstrap } from './bootstrap/iid-bootstrap.ts';
-export { kendallTauB } from './correlation/kendall-tau-b.ts';
+export {
+  type KendallTauBResult,
+  kendallTauB,
+} from './correlation/kendall-tau-b.ts';
 export {
   BcaConfidenceInterval,
   type BcaEstimate,
@@ -25,7 +28,10 @@ export { RankDeficientError } from './least-squares/rank-deficient-error.ts';
 export { GraphicalBonferroni } from './multiple-testing/graphical-bonferroni.ts';
 export { Holm } from './multiple-testing/holm.ts';
 export type { MultipleTestCorrection } from './multiple-testing/multiple-test-correction.ts';
-export { PairedPermutation } from './permutation/paired-permutation.ts';
+export {
+  PairedPermutation,
+  type PairedPermutationResult,
+} from './permutation/paired-permutation.ts';
 export { Higher } from './quantile/higher.ts';
 export { InvertedCdf } from './quantile/inverted-cdf.ts';
 export { Linear } from './quantile/linear.ts';

@@ -7,7 +7,7 @@ const FLOAT32_EPSILON = 2 ** -23;
 // The options of RandomState.choice: with replacement and the weights p, or
 // without replacement and without p. NumPy's choice with both draws by
 // another path, which this port does not prove.
-type ChoiceOptions =
+export type RandomStateChoiceOptions =
   | { readonly p: ArrayLike<number>; readonly replace?: never }
   | { readonly replace: false; readonly p?: never };
 
@@ -54,12 +54,16 @@ export class RandomState {
   // choice(a, size): size items of a, or of arange(a) when a is a number,
   // with replacement (randint), with the weights p, or without replacement
   // (permutation(n)[:size]).
-  choice(a: number, size: number, options?: ChoiceOptions): number[];
-  choice<T>(a: readonly T[], size: number, options?: ChoiceOptions): T[];
+  choice(a: number, size: number, options?: RandomStateChoiceOptions): number[];
+  choice<T>(
+    a: readonly T[],
+    size: number,
+    options?: RandomStateChoiceOptions,
+  ): T[];
   choice<T>(
     a: number | readonly T[],
     size: number,
-    options?: ChoiceOptions,
+    options?: RandomStateChoiceOptions,
   ): (number | T)[] {
     const popSize = typeof a === 'number' ? a : a.length;
     if (popSize <= 0 && size !== 0)
@@ -97,7 +101,7 @@ export class RandomState {
   #choiceIndices(
     popSize: number,
     size: number,
-    options: ChoiceOptions | undefined,
+    options: RandomStateChoiceOptions | undefined,
   ): number[] {
     if (options?.replace === false) {
       if (size > popSize)

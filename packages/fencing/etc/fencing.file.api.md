@@ -6,15 +6,29 @@
 
 import type { Clock } from '@zukhruf/async';
 
-// Warning: (ae-forgotten-export) The symbol "TokenSource" needs to be exported by the entry point index.d.ts
-//
+// @public
+export class FencingToken {
+    constructor(value: bigint);
+    // (undocumented)
+    isNewerThan(other: FencingToken): boolean;
+    static parse(text: string): FencingToken | null;
+    // (undocumented)
+    toString(): string;
+    // (undocumented)
+    readonly value: bigint;
+}
+
 // @public
 export class FileTokenSource implements TokenSource {
     constructor(directory: string, input: {
         clock: Clock;
     });
-    // Warning: (ae-forgotten-export) The symbol "FencingToken" needs to be exported by the entry point index.d.ts
-    //
+    // (undocumented)
+    next(key: string): Promise<FencingToken>;
+}
+
+// @public
+export interface TokenSource {
     // (undocumented)
     next(key: string): Promise<FencingToken>;
 }

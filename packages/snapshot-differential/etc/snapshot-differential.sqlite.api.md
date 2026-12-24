@@ -4,8 +4,113 @@
 
 ```ts
 
-// Warning: (ae-forgotten-export) The symbol "GroupedSnapshotIndex" needs to be exported by the entry point sqlite.d.ts
-//
+// @public (undocumented)
+export type GroupedSnapshotChanges = {
+    readonly groups: KeyedChanges<SavedGroup>;
+    readonly unknown: KeyedChanges<UnknownEntry>;
+    readonly listed: KeyedChanges<true>;
+};
+
+// @public (undocumented)
+export interface GroupedSnapshotIndex extends AsyncDisposable {
+    // (undocumented)
+    begin(): void;
+    // (undocumented)
+    drop(group: string): void;
+    // (undocumented)
+    finish(continues: boolean): GroupedSnapshotChanges;
+    // (undocumented)
+    flush(): GroupedSnapshotChanges;
+    // (undocumented)
+    group(group: string): IndexedGroup | undefined;
+    // (undocumented)
+    list(group: string, failed: boolean): boolean;
+    // (undocumented)
+    movedFrom(): Iterable<MovedFromGroup>;
+    // (undocumented)
+    put(group: string, saved: SavedGroup): void;
+    // (undocumented)
+    saved(key: string): SavedEntry | undefined;
+    // (undocumented)
+    see(key: string): boolean;
+    // (undocumented)
+    unread(): Iterable<UnreadGroup>;
+    // (undocumented)
+    vanished(): Iterable<VanishedKey>;
+    // (undocumented)
+    wait(key: string, entry: UnknownEntry): void;
+}
+
+// @public (undocumented)
+export type IndexedGroup = {
+    readonly fingerprint: string | null;
+    records(): Iterable<readonly [string, SavedEntry]>;
+};
+
+// @public (undocumented)
+export type KeyedChanges<Value> = {
+    readonly put: Iterable<readonly [string, Value]>;
+    readonly remove: Iterable<string>;
+};
+
+// @public (undocumented)
+export type MovedFromGroup = {
+    readonly key: string;
+    readonly fingerprint: string | null;
+    readonly rest: readonly (readonly [string, SavedEntry])[];
+};
+
+// @public (undocumented)
+export type SavedEntries = Iterable<readonly [string, unknown]>;
+
+// @public (undocumented)
+export type SavedEntry = string | readonly [fingerprint: string, expiresBy: string];
+
+// @public (undocumented)
+export type SavedGroup = {
+    readonly fingerprint: string | null;
+    readonly snapshot: Readonly<Record<string, SavedEntry>>;
+};
+
+// @public (undocumented)
+export type SavedGroupedSnapshot<Entries = SavedEntries> = {
+    readonly groups: Entries;
+    readonly unknown: Entries;
+    readonly listed: Entries;
+};
+
+// @public (undocumented)
+export type SavedSnapshot<Entries = SavedEntries> = {
+    readonly snapshot: Entries;
+    readonly listed: Entries;
+};
+
+// @public (undocumented)
+export type SnapshotChanges = {
+    readonly snapshot: KeyedChanges<SavedEntry>;
+    readonly listed: KeyedChanges<true>;
+};
+
+// @public (undocumented)
+export interface SnapshotIndex extends AsyncDisposable {
+    // (undocumented)
+    begin(): void;
+    // (undocumented)
+    drop(key: string): void;
+    // (undocumented)
+    finish(continues: boolean): SnapshotChanges;
+    // (undocumented)
+    flush(): SnapshotChanges;
+    // (undocumented)
+    put(key: string, entry: SavedEntry): void;
+    // (undocumented)
+    saved(key: string): SavedEntry | undefined;
+    // (undocumented)
+    see(key: string): boolean;
+    // (undocumented)
+    unseen(): Iterable<UnseenKey>;
+}
+
 // @public (undocumented)
 export class SqliteGroupedSnapshotIndex implements GroupedSnapshotIndex {
     // (undocumented)
@@ -15,53 +120,32 @@ export class SqliteGroupedSnapshotIndex implements GroupedSnapshotIndex {
     begin(): void;
     // (undocumented)
     drop(group: string): void;
-    // Warning: (ae-forgotten-export) The symbol "SavedGroupedSnapshot" needs to be exported by the entry point sqlite.d.ts
-    // Warning: (ae-forgotten-export) The symbol "StoredEntries" needs to be exported by the entry point sqlite.d.ts
-    //
     // (undocumented)
     fill(saved: SavedGroupedSnapshot<StoredEntries>): Promise<void>;
     // (undocumented)
     finish(continues: boolean): GroupedSnapshotChanges;
-    // Warning: (ae-forgotten-export) The symbol "GroupedSnapshotChanges" needs to be exported by the entry point sqlite.d.ts
-    //
     // (undocumented)
     flush(): GroupedSnapshotChanges;
-    // Warning: (ae-forgotten-export) The symbol "IndexedGroup" needs to be exported by the entry point sqlite.d.ts
-    //
     // (undocumented)
     group(group: string): IndexedGroup | undefined;
     // (undocumented)
     list(group: string, failed: boolean): boolean;
-    // Warning: (ae-forgotten-export) The symbol "MovedFromGroup" needs to be exported by the entry point sqlite.d.ts
-    //
     // (undocumented)
     movedFrom(): Generator<MovedFromGroup>;
-    // Warning: (ae-forgotten-export) The symbol "SavedGroup" needs to be exported by the entry point sqlite.d.ts
-    //
     // (undocumented)
     put(group: string, saved: SavedGroup): void;
-    // Warning: (ae-forgotten-export) The symbol "SavedEntry" needs to be exported by the entry point sqlite.d.ts
-    //
     // (undocumented)
     saved(key: string): SavedEntry | undefined;
     // (undocumented)
     see(key: string): boolean;
-    // Warning: (ae-forgotten-export) The symbol "UnreadGroup" needs to be exported by the entry point sqlite.d.ts
-    //
     // (undocumented)
     unread(): Generator<UnreadGroup>;
-    // Warning: (ae-forgotten-export) The symbol "VanishedKey" needs to be exported by the entry point sqlite.d.ts
-    //
     // (undocumented)
     vanished(): Generator<VanishedKey>;
-    // Warning: (ae-forgotten-export) The symbol "UnknownEntry" needs to be exported by the entry point sqlite.d.ts
-    //
     // (undocumented)
     wait(key: string, entry: UnknownEntry): void;
 }
 
-// Warning: (ae-forgotten-export) The symbol "SnapshotIndex" needs to be exported by the entry point sqlite.d.ts
-//
 // @public (undocumented)
 export class SqliteSnapshotIndex implements SnapshotIndex {
     // (undocumented)
@@ -71,14 +155,10 @@ export class SqliteSnapshotIndex implements SnapshotIndex {
     begin(): void;
     // (undocumented)
     drop(key: string): void;
-    // Warning: (ae-forgotten-export) The symbol "SavedSnapshot" needs to be exported by the entry point sqlite.d.ts
-    //
     // (undocumented)
     fill(saved: SavedSnapshot<StoredEntries>): Promise<void>;
     // (undocumented)
     finish(continues: boolean): SnapshotChanges;
-    // Warning: (ae-forgotten-export) The symbol "SnapshotChanges" needs to be exported by the entry point sqlite.d.ts
-    //
     // (undocumented)
     flush(): SnapshotChanges;
     // (undocumented)
@@ -87,11 +167,42 @@ export class SqliteSnapshotIndex implements SnapshotIndex {
     saved(key: string): SavedEntry | undefined;
     // (undocumented)
     see(key: string): boolean;
-    // Warning: (ae-forgotten-export) The symbol "UnseenKey" needs to be exported by the entry point sqlite.d.ts
-    //
     // (undocumented)
     unseen(): Generator<UnseenKey>;
 }
+
+// @public (undocumented)
+export type StoredEntries = AsyncIterable<readonly [string, unknown]> | Iterable<readonly [string, unknown]>;
+
+// @public (undocumented)
+export type UnknownEntry = {
+    readonly saved: SavedEntry;
+    readonly holder?: string;
+};
+
+// @public (undocumented)
+export type UnreadGroup = {
+    readonly key: string;
+    readonly listed: boolean;
+    readonly failed: boolean;
+};
+
+// @public (undocumented)
+export type UnseenKey = {
+    readonly key: string;
+    readonly saved: SavedEntry;
+    readonly listed: boolean;
+};
+
+// @public (undocumented)
+export type VanishedKey = {
+    readonly key: string;
+    readonly saved: SavedEntry;
+    readonly holder: {
+        readonly key: string;
+        readonly listed: boolean;
+    } | undefined;
+};
 
 // (No @packageDocumentation comment for this package)
 

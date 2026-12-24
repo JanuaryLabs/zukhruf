@@ -5,6 +5,56 @@
 ```ts
 
 // @public
+export type Ban<F extends Factors> = {
+    readonly when: {
+        readonly [N in DeclaredFactor<F>['name']]?: ClauseFor<Extract<DeclaredFactor<F>, {
+            readonly name: N;
+        }>['factor']>;
+    };
+    readonly source: string;
+};
+
+// @public
+export type Bound = {
+    readonly gt?: number;
+    readonly gte?: number;
+    readonly lt?: number;
+    readonly lte?: number;
+};
+
+// @public
+export type BoxedIntersection<F extends Factors> = {
+    [K in keyof F]: (box: [FactorValues<K, F[K]>]) => void;
+}[keyof F] extends (box: infer I) => void ? I : never;
+
+// @public
+export type ClauseFor<D> = D extends Range ? D extends ContinuousRange ? Bound : readonly [number, ...number[]] | Bound : D extends readonly (infer L extends Level)[] ? readonly [L['value'], ...L['value'][]] : never;
+
+// @public
+export class Configuration<F extends Factors> {
+    constructor(values: Values<F>);
+    readonly id: string;
+    // (undocumented)
+    readonly values: Values<F>;
+}
+
+// @public
+export type ContinuousRange = Extract<Range, {
+    readonly type: 'float';
+    readonly step?: never;
+}>;
+
+// @public
+export type DeclaredFactor<F extends Factors> = {
+    [N in keyof F & string]: {
+        readonly name: N;
+        readonly factor: F[N];
+    } | (F[N] extends readonly (infer L)[] ? L extends {
+        readonly factors: infer C extends Factors;
+    } ? DeclaredFactor<C> : never : never);
+}[keyof F & string];
+
+// @public
 export type Estimate = {
     readonly estimate: number;
     readonly standardError: number;
@@ -13,6 +63,36 @@ export type Estimate = {
         readonly high: number;
     };
 };
+
+// @public
+export type Factor = readonly [Level, ...Level[]] | Range;
+
+// @public (undocumented)
+export type Factors = {
+    readonly [name: string]: Factor;
+};
+
+// @public
+export type FactorValues<N extends PropertyKey, D> = D extends Range ? {
+    readonly [K in N]: number;
+} : D extends readonly (infer L)[] ? LevelValues<N, L> : never;
+
+// @public
+export type Level = {
+    readonly value: Scalar;
+    readonly source: string;
+    readonly factors?: Factors;
+};
+
+// @public
+export type LevelValues<N extends PropertyKey, L> = ([PlainLevel<L>] extends [never] ? never : {
+    readonly [K in N]: Extract<PlainLevel<L>, Level>['value'];
+}) | (ParentLevel<L> extends infer P ? P extends {
+    readonly value: Scalar;
+    readonly factors: infer C extends Factors;
+} ? {
+    readonly [K in N]: P['value'];
+} & Values<C> : never : never);
 
 // @public
 export type MainEffects = {
@@ -28,9 +108,6 @@ export type MainEffects = {
     readonly residualDf: number;
 };
 
-// Warning: (ae-forgotten-export) The symbol "Factors" needs to be exported by the entry point index.d.ts
-// Warning: (ae-forgotten-export) The symbol "SearchSpace" needs to be exported by the entry point index.d.ts
-//
 // @public
 export function mainEffects<F extends Factors>(space: SearchSpace<F>, responses: readonly Response_2<F>[], input?: MainEffectsOptions): MainEffects[];
 
@@ -40,16 +117,96 @@ export type MainEffectsOptions = {
 };
 
 // @public
+export type ParentLevel<L> = L extends {
+    readonly factors: Factors;
+} ? L : never;
+
+// @public
+export type PlainLevel<L> = L extends {
+    readonly factors: Factors;
+} ? never : L;
+
+// @public
+export type Range =
+/** Every integer. */
+(RangeBounds & {
+    readonly type: 'int';
+    readonly step?: never;
+    readonly log?: never;
+}) | (RangeBounds & {
+    readonly type: 'int';
+    readonly step: number;
+    readonly log?: never;
+}) | (RangeBounds & {
+    readonly type: 'int';
+    readonly log: true;
+    readonly step?: never;
+})
+/** Continuous. */
+| (RangeBounds & {
+    readonly type: 'float';
+    readonly step?: never;
+    readonly log?: never;
+}) | (RangeBounds & {
+    readonly type: 'float';
+    readonly step: number;
+    readonly log?: never;
+})
+/** Continuous, drawn on a log scale. */
+| (RangeBounds & {
+    readonly type: 'float';
+    readonly log: true;
+    readonly step?: never;
+});
+
+// @public
+export type RangeBounds = {
+    readonly low: number;
+    readonly high: number;
+    readonly source: string;
+};
+
+// @public
 type Response_2<F extends Factors> = {
     readonly configuration: Configuration<F>;
     readonly value: number;
 };
 export { Response_2 as Response }
 
-// Warnings were encountered during analysis:
-//
-// src/analysis/main-effects.ts:24:3 - (ae-forgotten-export) The symbol "Scalar" needs to be exported by the entry point index.d.ts
-// src/analysis/main-effects.ts:41:3 - (ae-forgotten-export) The symbol "Configuration" needs to be exported by the entry point index.d.ts
+// @public
+export type Scalar = string | number | boolean;
+
+// @public
+export class SearchSpace<const F extends Factors> {
+    constructor(factors: F, options?: {
+        readonly bans: readonly Ban<F>[];
+    });
+    readonly bans: readonly Ban<F>[];
+    configuration(values: Values<F>): Configuration<F>;
+    contains(values: unknown): values is Values<F>;
+    readonly factors: F;
+    readonly size: Size;
+}
+
+// @public
+export type Size = {
+    readonly kind: 'exact';
+    readonly count: bigint;
+}
+/** Bans make holes; the count includes them. */
+| {
+    readonly kind: 'atMost';
+    readonly count: bigint;
+}
+/** A continuous range. */
+| {
+    readonly kind: 'infinite';
+};
+
+// @public
+export type Values<F extends Factors> = BoxedIntersection<F> extends infer B extends readonly [unknown] ? B[0] extends infer V ? V extends unknown ? {
+    [K in keyof V]: V[K];
+} : never : never : never;
 
 // (No @packageDocumentation comment for this package)
 
