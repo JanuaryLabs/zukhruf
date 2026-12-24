@@ -27,9 +27,7 @@ const owner = new DockerOwner({
   clock: globalThis,
 });
 const stacks = new ComposeStack({
-  docker,
   owner,
-  images: { lease: 'busybox:1.37.0' },
   environment: process.env,
   clock: globalThis,
   name: 'shop',
@@ -122,25 +120,15 @@ It sends the stop signal of the service, waits for the end and gives the exit co
 
 ```ts
 import type { Clock } from '@zukhruf/async';
-import type {
-  CancelOptions,
-  Docker,
-  EngineApi,
-  Environment,
-} from '@zukhruf/docker';
+import type { CancelOptions, EngineApi, Environment } from '@zukhruf/docker';
 import type { DockerOwner } from '@zukhruf/docker-reaper';
 
 export interface ComposeStackOptions {
-  /** The caller owns it, and it must live longer than each stack. */
-  readonly docker: Docker;
-  /** Each service, network, volume and built image of a stack belongs to it. */
+  /** Each service, network, volume and built image of a stack belongs to it, on its engine. It must live longer than each stack. */
   readonly owner: DockerOwner;
-  readonly images: {
-    /** `sh`, `cat`, `head` and `timeout`, for the build lease. */
-    readonly lease: string;
-  };
   /** Only `PATH` is read, to find the Docker CLI. */
   readonly environment: Environment;
+  /** Runs the grace that a cancelled Compose command gets to end. */
   readonly clock: Clock;
   /** The start of each project's name, and the name in the tags of its built images. */
   readonly name: string;
@@ -201,13 +189,13 @@ A name that is used twice rejects the start with a `TypeError`: a key of `contai
 
 ## What happens underneath
 
-| Call         | Underneath                                                                                                                                                                                                                                                            |
-| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `start()`    | `docker compose config` resolves the files. The model is changed as data. `docker compose build` runs once in each process, under a lease. `docker compose create`, then each container of `containers` joins the network, then `docker compose up --wait --no-build` |
-| `fetch()`    | A `CONNECT` tunnel through the ingress, the one published port of the stack                                                                                                                                                                                           |
-| `stop()`     | Stop and wait, through the Engine API                                                                                                                                                                                                                                 |
-| the disposal | The output goes to `logDirectory`, each joined container leaves the network, then `docker compose down --volumes`                                                                                                                                                     |
-| a `SIGKILL`  | The reaper of the owner removes the containers, the volumes, the network and the built images ([ADR 0006](./docs/adr/0006-the-owners-labels-remove-the-stack-of-a-killed-process.md) names what it needs first)                                                       |
+| Call         | Underneath                                                                                                                                                                                                                                             |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `start()`    | `docker compose config` resolves the files. The model is changed as data. `docker compose build` runs once in each process. `docker compose create`, then each container of `containers` joins the network, then `docker compose up --wait --no-build` |
+| `fetch()`    | A `CONNECT` tunnel through the ingress, the one published port of the stack                                                                                                                                                                            |
+| `stop()`     | Stop and wait, through the Engine API                                                                                                                                                                                                                  |
+| the disposal | The output goes to `logDirectory`, each joined container leaves the network, then `docker compose down --volumes`                                                                                                                                      |
+| a `SIGKILL`  | The reaper of the owner removes the containers, the volumes, the network and the built images ([ADR 0006](./docs/adr/0006-the-owners-labels-remove-the-stack-of-a-killed-process.md) names what it needs first)                                        |
 
 The machine needs the Docker CLI with the Compose v2 plugin ([ADR 0004](./docs/adr/0004-the-package-runs-the-compose-cli-through-command-of-zukhruf-process.md)).
 
@@ -247,5 +235,5 @@ No maintained JavaScript implementation of Compose exists, so each candidate run
 4. [The package runs the Compose CLI through Command of @zukhruf/process](./docs/adr/0004-the-package-runs-the-compose-cli-through-command-of-zukhruf-process.md)
 5. [One ingress proxy passes only the ports that the Compose files publish](./docs/adr/0005-one-ingress-proxy-passes-only-the-ports-that-the-compose-files-publish.md)
 6. [The owner's labels remove the stack of a killed process](./docs/adr/0006-the-owners-labels-remove-the-stack-of-a-killed-process.md)
-7. [The images of a stack are built once in each process, under a lease](./docs/adr/0007-the-images-of-a-stack-are-built-once-in-each-process-under-a-lease.md)
+7. [The images of a stack are built once in each process, under a tag of its own](./docs/adr/0007-the-images-of-a-stack-are-built-once-in-each-process-under-a-tag-of-its-own.md)
 8. [The output of the services goes to a directory at the disposal](./docs/adr/0008-the-output-of-the-services-goes-to-a-directory-at-the-disposal.md)

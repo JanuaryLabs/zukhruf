@@ -27,7 +27,3 @@ _Avoid_: external service, shared server (what it is, is the caller's knowledge)
 **Owner**:
 The `DockerOwner` of `@zukhruf/docker-reaper`. What a stack creates belongs to it.
 _Avoid_: run, session
-
-**Build lease**:
-The lease of `@zukhruf/docker-lease` that lets one process at a time build the images of a stack's name.
-_Avoid_: build lock
