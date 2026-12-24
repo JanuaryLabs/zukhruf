@@ -1,8 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { readJson, updateJson, writeJson } from '@nx/devkit';
+import { updateJson, writeJson } from '@nx/devkit';
 
+import {
+  type GeneratedManifest,
+  readKeys,
+  readManifest,
+  readTsconfig,
+} from '../../testing/generated-json.ts';
 import { generatorTree } from '../../testing/generator-tree.ts';
 import libraryGenerator from './generator.ts';
 
@@ -14,7 +20,7 @@ const options = {
 
 function workspace() {
   const tree = generatorTree();
-  updateJson(tree, 'package.json', (json) => ({
+  updateJson(tree, 'package.json', (json: object) => ({
     ...json,
     repository: { type: 'git', url: 'https://github.com/acme/source' },
   }));
@@ -23,11 +29,14 @@ function workspace() {
 
 test('a public Node library with the source condition first in its export map', async () => {
   const tree = workspace();
-  updateJson(tree, 'package.json', (json) => ({ ...json, license: 'MIT' }));
+  updateJson(tree, 'package.json', (json: object) => ({
+    ...json,
+    license: 'MIT',
+  }));
 
   await libraryGenerator(tree, { ...options, tags: 'layer:island, std:tool' });
 
-  assert.deepEqual(readJson(tree, 'packages/signals/package.json'), {
+  assert.deepEqual(readManifest(tree, 'packages/signals/package.json'), {
     name: '@acme/signals',
     version: '0.1.0',
     description: 'Signals of a session.',
@@ -52,11 +61,11 @@ test('a public Node library with the source condition first in its export map', 
   });
   assert.equal(
     Object.keys(
-      readJson(tree, 'packages/signals/package.json').exports['.'],
+      readManifest(tree, 'packages/signals/package.json').exports['.'],
     )[0],
     '@acme/source',
   );
-  assert.deepEqual(readJson(tree, 'packages/signals/project.json'), {
+  assert.deepEqual(readKeys(tree, 'packages/signals/project.json'), {
     name: 'signals',
     $schema: '../../node_modules/nx/schemas/project-schema.json',
     sourceRoot: 'packages/signals/src',
@@ -68,7 +77,7 @@ test('a public Node library with the source condition first in its export map', 
     'export {};\n',
   );
   assert.ok(
-    readJson(tree, 'tsconfig.json').references.some(
+    readTsconfig(tree, 'tsconfig.json').references.some(
       (reference: { path: string }) => reference.path === './packages/signals',
     ),
   );
@@ -80,11 +89,11 @@ test('on the bundler base of init, the library tsconfig resolves and emits as No
   await libraryGenerator(tree, options);
 
   assert.equal(
-    readJson(tree, 'tsconfig.base.json').compilerOptions.moduleResolution,
+    readTsconfig(tree, 'tsconfig.base.json').compilerOptions.moduleResolution,
     'Bundler',
   );
   assert.deepEqual(
-    readJson(tree, 'packages/signals/tsconfig.lib.json').compilerOptions,
+    readTsconfig(tree, 'packages/signals/tsconfig.lib.json').compilerOptions,
     {
       module: 'NodeNext',
       moduleResolution: 'NodeNext',
@@ -97,7 +106,7 @@ test('on the bundler base of init, the library tsconfig resolves and emits as No
       tsBuildInfoFile: 'dist/tsconfig.lib.tsbuildinfo',
     },
   );
-  const spec = readJson(tree, 'packages/signals/tsconfig.spec.json');
+  const spec = readTsconfig(tree, 'packages/signals/tsconfig.spec.json');
   assert.equal(spec.compilerOptions.module, 'NodeNext');
   assert.equal(spec.compilerOptions.emitDeclarationOnly, true);
   assert.equal(spec.compilerOptions.rewriteRelativeImportExtensions, false);
@@ -117,7 +126,7 @@ test('on a NodeNext base, as in zukhruf and elt, the library tsconfig adds no co
   await libraryGenerator(tree, options);
 
   assert.deepEqual(
-    readJson(tree, 'packages/signals/tsconfig.lib.json').compilerOptions,
+    readTsconfig(tree, 'packages/signals/tsconfig.lib.json').compilerOptions,
     {
       rootDir: 'src',
       outDir: 'dist',
@@ -170,7 +179,7 @@ test('a private library is private and has no publishConfig', async () => {
 
   await libraryGenerator(tree, { ...options, visibility: 'private' });
 
-  const manifest = readJson(tree, 'packages/signals/package.json');
+  const manifest = readManifest(tree, 'packages/signals/package.json');
   assert.equal(manifest.private, true);
   assert.equal(manifest.publishConfig, undefined);
 });
@@ -195,7 +204,7 @@ test('the folder of a package on paper keeps its README and its source', async (
 test('a second run keeps the package as it is', async () => {
   const tree = workspace();
   await libraryGenerator(tree, options);
-  updateJson(tree, 'packages/signals/package.json', (json) => ({
+  updateJson(tree, 'packages/signals/package.json', (json: object) => ({
     ...json,
     version: '0.8.0',
   }));
@@ -203,11 +212,11 @@ test('a second run keeps the package as it is', async () => {
   await libraryGenerator(tree, options);
 
   assert.equal(
-    readJson(tree, 'packages/signals/package.json').version,
+    readManifest(tree, 'packages/signals/package.json').version,
     '0.8.0',
   );
   assert.equal(
-    readJson(tree, 'tsconfig.json').references.filter(
+    readTsconfig(tree, 'tsconfig.json').references.filter(
       (reference: { path: string }) => reference.path === './packages/signals',
     ).length,
     1,
@@ -237,7 +246,7 @@ test('a folder that holds another package stops the generator', async () => {
 test('on the bundler base, the library adds @types/node to the root for types node, and keeps a version that is there', async () => {
   const fresh = workspace();
   const pinned = workspace();
-  updateJson(pinned, 'package.json', (json) => ({
+  updateJson(pinned, 'package.json', (json: GeneratedManifest) => ({
     ...json,
     devDependencies: { ...json.devDependencies, '@types/node': '25.0.0' },
   }));
@@ -246,22 +255,26 @@ test('on the bundler base, the library adds @types/node to the root for types no
   await libraryGenerator(pinned, options);
 
   assert.match(
-    readJson(fresh, 'package.json').devDependencies['@types/node'],
+    readManifest(fresh, 'package.json').devDependencies['@types/node'] ?? '',
     /^\^?\d+\.\d+\.\d+$/,
   );
   assert.equal(
-    readJson(pinned, 'package.json').devDependencies['@types/node'],
+    readManifest(pinned, 'package.json').devDependencies['@types/node'],
     '25.0.0',
   );
 });
 
 test('on a root with no dependencies, as the preset leaves it, the library adds no empty dependencies', async () => {
   const tree = workspace();
-  updateJson(tree, 'package.json', ({ dependencies: _, ...json }) => json);
+  updateJson(
+    tree,
+    'package.json',
+    ({ dependencies: _, ...json }: GeneratedManifest) => json,
+  );
 
   await libraryGenerator(tree, options);
 
-  assert.equal('dependencies' in readJson(tree, 'package.json'), false);
+  assert.equal('dependencies' in readManifest(tree, 'package.json'), false);
 });
 
 test('a public library in a workspace with no repository stops the generator', async () => {
@@ -280,7 +293,7 @@ test('a private library needs no repository', async () => {
   await libraryGenerator(tree, { ...options, visibility: 'private' });
 
   assert.equal(
-    readJson(tree, 'packages/signals/package.json').repository,
+    readManifest(tree, 'packages/signals/package.json').repository,
     undefined,
   );
 });

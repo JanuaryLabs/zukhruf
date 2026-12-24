@@ -5,6 +5,7 @@ import { type Tree, updateJson } from '@nx/devkit';
 
 import libraryGenerator from '../../generators/library/generator.ts';
 import uiPackageGenerator from '../../generators/ui-package/generator.ts';
+import type { GeneratedTsconfig } from '../../testing/generated-json.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
 import addLibraryEslintConfig from './add-library-eslint-config.ts';
 
@@ -72,16 +73,24 @@ test('browser code gets no Modern Node: a UI package, and a library whose tsconf
   tree.delete('packages/ui/eslint.config.mjs');
   await libraryGenerator(tree, { ...options, importPath: '@acme/dom' });
   tree.delete('packages/dom/eslint.config.mjs');
-  updateJson(tree, 'packages/dom/tsconfig.lib.json', (tsconfig) => ({
-    ...tsconfig,
-    compilerOptions: { ...tsconfig.compilerOptions, lib: ['ESNext', 'DOM'] },
-  }));
+  updateJson(
+    tree,
+    'packages/dom/tsconfig.lib.json',
+    (tsconfig: GeneratedTsconfig) => ({
+      ...tsconfig,
+      compilerOptions: { ...tsconfig.compilerOptions, lib: ['ESNext', 'DOM'] },
+    }),
+  );
   await libraryGenerator(tree, { ...options, importPath: '@acme/jsx' });
   tree.delete('packages/jsx/eslint.config.mjs');
-  updateJson(tree, 'packages/jsx/tsconfig.lib.json', (tsconfig) => ({
-    ...tsconfig,
-    compilerOptions: { ...tsconfig.compilerOptions, jsx: 'react-jsx' },
-  }));
+  updateJson(
+    tree,
+    'packages/jsx/tsconfig.lib.json',
+    (tsconfig: GeneratedTsconfig) => ({
+      ...tsconfig,
+      compilerOptions: { ...tsconfig.compilerOptions, jsx: 'react-jsx' },
+    }),
+  );
   const before = changes(tree);
 
   addLibraryEslintConfig(tree);
@@ -91,7 +100,7 @@ test('browser code gets no Modern Node: a UI package, and a library whose tsconf
 
 test('an application gets no config, because the library generator makes only libraries', async () => {
   const tree = await libraryBefore();
-  updateJson(tree, 'packages/signals/project.json', (project) => ({
+  updateJson(tree, 'packages/signals/project.json', (project: object) => ({
     ...project,
     projectType: 'application',
   }));

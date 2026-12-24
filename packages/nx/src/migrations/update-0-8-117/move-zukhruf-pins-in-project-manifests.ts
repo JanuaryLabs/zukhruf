@@ -5,6 +5,7 @@ import {
   formatFiles,
   getProjects,
   joinPathFragments,
+  parseJson,
   readJson,
 } from '@nx/devkit';
 import { satisfies, validRange } from 'semver';
@@ -24,7 +25,7 @@ const PIN = /^(?<style>[\^~]?)(?<version>\d+\.\d+\.\d+(?:-[\w.]+)?)$/;
 
 /** The @zukhruf packages that `nx migrate @zukhruf/nx` moves with it: `packageGroup` of this package. */
 function packageGroup(): ReadonlySet<string> {
-  const manifest: { 'nx-migrations': { packageGroup: string[] } } = JSON.parse(
+  const manifest = parseJson<{ 'nx-migrations': { packageGroup: string[] } }>(
     readFileSync(new URL('../../../package.json', import.meta.url), 'utf-8'),
   );
   return new Set(manifest['nx-migrations'].packageGroup);
@@ -53,7 +54,7 @@ export default async function moveZukhrufPinsInProjectManifests(
   if (version === undefined) {
     return {
       nextSteps: [
-        `${name}: package.json pins @zukhruf/nx at ${rootPin}, not at one version, so no project pin moves (#5688)`,
+        `${name}: package.json pins @zukhruf/nx at ${String(rootPin)}, not at one version, so no project pin moves (#5688)`,
       ],
     };
   }

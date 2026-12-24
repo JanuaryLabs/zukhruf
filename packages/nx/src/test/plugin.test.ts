@@ -108,15 +108,15 @@ test('the key of the test target names the Node version, the platform and the CP
     'packages/a/src/x.test.ts': passing('x'),
   });
 
-  const runtime = (await probe.targets('a'))['test']?.inputs.find(
-    (input) => typeof input === 'object' && 'runtime' in input,
+  const [runtime] = ((await probe.targets('a'))['test']?.inputs ?? []).flatMap(
+    (input) =>
+      typeof input === 'object' && 'runtime' in input ? [input.runtime] : [],
   );
-  assert.ok(
-    runtime && 'runtime' in runtime,
-    'the test target has no runtime input',
-  );
+  if (runtime === undefined) {
+    throw new Error('the test target has no runtime input');
+  }
   // Nx runs a runtime input in the shell, with the Node of the run first on PATH.
-  const printed = await new Command('sh', ['-c', runtime.runtime], {
+  const printed = await new Command('sh', ['-c', runtime], {
     cwd: probe.path,
     env: { PATH: `${dirname(process.execPath)}:/usr/bin:/bin` },
     clock: globalThis,
@@ -237,7 +237,7 @@ void test.each(
       };
       await using probe = await workspace(t.signal, files);
       const first = await probe.nx('run', 'a:test');
-      await probe.write(edited, `${files[edited]}An edit.\n`);
+      await probe.write(edited, `${await probe.read(edited)}An edit.\n`);
 
       const second = await probe.nx('run', 'a:test');
 
@@ -287,7 +287,7 @@ void test.each(
             'concurrent-node-test',
             'test-file',
             'documentation',
-          ].map(async (name) => [
+          ].map(async (name): Promise<[string, string]> => [
             `tools/nx/src/test/${name}.ts`,
             await source(`${name}.ts`),
           ]),
@@ -322,7 +322,7 @@ void test.each(
       });
       const first = await probe.nx('run', 'a:test');
       const replayed = await probe.nx('run', 'a:test');
-      await probe.write(edited, `${files[edited]}${appended}`);
+      await probe.write(edited, `${await probe.read(edited)}${appended}`);
 
       const after = await probe.nx('run', 'a:test');
 
@@ -364,7 +364,7 @@ void test.each(
             'concurrent-node-test',
             'test-file',
             'documentation',
-          ].map(async (name) => [
+          ].map(async (name): Promise<[string, string]> => [
             `tools/nx/src/test/${name}.ts`,
             await source(`${name}.ts`),
           ]),
@@ -423,7 +423,7 @@ void test.each(
       }
       const first = await probe.nx('run', 'a:test');
       const replayed = await probe.nx('run', 'a:test');
-      await probe.write(edited, `${files[edited]}// An edit.\n`);
+      await probe.write(edited, `${await probe.read(edited)}// An edit.\n`);
 
       const after = await probe.nx('run', 'a:test');
 
@@ -537,7 +537,7 @@ test('with the option bun, a project also gets test-bun, which runs the same tes
     { env: 'DOCKER_HOST' },
     { env: 'BUN_OPTIONS' },
   ]);
-  assert.equal(target?.outputs, undefined);
+  assert.equal(target.outputs, undefined);
   assert.equal(without?.['test-bun'], undefined);
   assert.equal(withTimeout?.['test-bun'], undefined);
   assert.notEqual(withBun?.['test'], undefined);

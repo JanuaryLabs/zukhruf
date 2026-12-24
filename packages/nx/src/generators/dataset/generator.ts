@@ -25,7 +25,7 @@ export interface DatasetOptions {
 }
 
 const TAG = 'type:dataset';
-const NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+const NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 // The names of datasets.Split (datasets 5.2.0, splits.py:455-457); `dev` is
 // only a file-name alias of `validation` there (data_files.py:45).
 const SPLITS = 'train,validation,test';

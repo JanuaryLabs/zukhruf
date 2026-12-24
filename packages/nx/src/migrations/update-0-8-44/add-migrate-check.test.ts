@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { type NxJsonConfiguration, readJson, updateJson } from '@nx/devkit';
+import { type NxJsonConfiguration, updateJson } from '@nx/devkit';
 
 import prismaGenerator from '../../generators/prisma/generator.ts';
+import { readNxJson } from '../../testing/generated-json.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
 import addMigrateCheckDefault from './add-migrate-check.ts';
 
@@ -14,8 +15,9 @@ test('a db package generated before #4937 gets the typecheck dependencies that t
   await prismaGenerator(tree, { directory: 'packages/db' });
   updateJson(tree, 'nx.json', (nxJson: NxJsonConfiguration) => {
     const typecheck = nxJson.targetDefaults?.['typecheck'];
-    assert.ok(typecheck !== undefined && !Array.isArray(typecheck));
-    assert.ok(typecheck.dependsOn !== undefined);
+    if (Array.isArray(typecheck) || typecheck?.dependsOn === undefined) {
+      throw new Error('the generator writes no typecheck.dependsOn');
+    }
     typecheck.dependsOn = typecheck.dependsOn.filter(
       (dependency) => dependency !== 'migrate:check',
     );
@@ -27,8 +29,8 @@ test('a db package generated before #4937 gets the typecheck dependencies that t
   await addMigrateCheckDefault(tree);
 
   assert.deepEqual(
-    readJson(tree, 'nx.json').targetDefaults.typecheck.dependsOn,
-    readJson(today, 'nx.json').targetDefaults.typecheck.dependsOn,
+    readNxJson(tree).targetDefaults.typecheck.dependsOn,
+    readNxJson(today).targetDefaults.typecheck.dependsOn,
   );
   assert.equal(tree.read('nx.json', 'utf-8'), after);
 });

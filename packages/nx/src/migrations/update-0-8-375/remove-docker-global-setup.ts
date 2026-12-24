@@ -15,7 +15,7 @@ const TAG = 'test:docker';
 const SETUP = 'src/testing/docker-global-setup.ts';
 /** The one statement of a setup that only re-exports the setup of @zukhruf/testing, as its README gave it, in either order. */
 const REEXPORT =
-  /^export\s*\{\s*(?:globalSetup\s*,\s*globalTeardown|globalTeardown\s*,\s*globalSetup)\s*,?\s*\}\s*from\s*(['"])@zukhruf\/testing\/docker-global-setup\1\s*;?$/;
+  /^export\s*\{\s*(?:globalSetup\s*,\s*globalTeardown|globalTeardown\s*,\s*globalSetup)\s*(?:,\s*)?\}\s*from\s*(['"])@zukhruf\/testing\/docker-global-setup\1\s*;?$/;
 
 interface Tagged {
   tags?: string[];

@@ -109,7 +109,9 @@ function otherProjectNames(tree: Tree): Set<string> {
     if (basename(path) === 'package.json') packageJsonRoots.add(folder);
   });
   const isInWorkspaces = buildPackageJsonWorkspacesMatcher(
-    buildPackageJsonPatterns(tree.root, (file: string) => readJson(tree, file)),
+    buildPackageJsonPatterns(tree.root, (file: string) =>
+      readJson<PackageJson>(tree, file),
+    ),
   );
   const names = new Set<string>();
   for (const folder of projectJsonRoots.union(packageJsonRoots)) {
@@ -136,7 +138,7 @@ function otherProjectNames(tree: Tree): Set<string> {
 /** Nx's name for a workspace root: `@elt/source` for `elt`, `@s/source` for `@s/n`. */
 function sourceName(packageName: string): string {
   const scope = packageName.startsWith('@')
-    ? packageName.slice(1).split('/')[0]
+    ? packageName.slice(1).replace(/\/.*$/s, '')
     : packageName;
   return `@${scope}/source`;
 }

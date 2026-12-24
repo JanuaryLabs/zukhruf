@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { type NxJsonConfiguration, readJson, updateJson } from '@nx/devkit';
+import { type NxJsonConfiguration, updateJson } from '@nx/devkit';
 
 import nodeAppGenerator from '../../generators/node-app/generator.ts';
+import { readNxJson } from '../../testing/generated-json.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
 import addPortlessProxyEnv from './add-portless-proxy-env.ts';
 
@@ -23,7 +24,7 @@ test('a repo with a portless target gets the unprivileged HTTPS proxy env, with 
 
   await addPortlessProxyEnv(tree);
 
-  assert.deepEqual(readJson(tree, 'nx.json').targetDefaults.portless, {
+  assert.deepEqual(readNxJson(tree).targetDefaults.portless, {
     options: { env: { PORTLESS_UNPRIVILEGED: '1', PORTLESS_HTTPS: '1' } },
   });
 });
@@ -40,10 +41,10 @@ test('a proxy env that is there keeps its values', async () => {
 
   await addPortlessProxyEnv(tree);
 
-  assert.deepEqual(
-    readJson(tree, 'nx.json').targetDefaults.portless.options.env,
-    { PORTLESS_HTTPS: '0', PORTLESS_UNPRIVILEGED: '1' },
-  );
+  assert.deepEqual(readNxJson(tree).targetDefaults.portless.options.env, {
+    PORTLESS_HTTPS: '0',
+    PORTLESS_UNPRIVILEGED: '1',
+  });
 });
 
 test('a second run writes nothing', async () => {

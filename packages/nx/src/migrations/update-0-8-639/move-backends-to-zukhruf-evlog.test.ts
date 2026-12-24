@@ -94,13 +94,11 @@ test('a backend that node-app wrote before @zukhruf/evlog gets the files, the de
   await exit1AfterACrash(tree);
   await serveBackendsOnNode(tree);
 
-  for (const path of [
-    ...sources,
-    'apps/backend/.env.example',
-    'apps/backend/.env',
-  ]) {
-    assert.equal(read(tree, path), read(expected, path), path);
-  }
+  const paths = [...sources, 'apps/backend/.env.example', 'apps/backend/.env'];
+  assert.deepEqual(
+    new Map(paths.map((path) => [path, read(tree, path)])),
+    new Map(paths.map((path) => [path, read(expected, path)])),
+  );
   assert.deepEqual(
     readJson(tree, 'apps/backend/package.json'),
     readJson(expected, 'apps/backend/package.json'),
@@ -118,9 +116,11 @@ test('the lines that pair, prisma and auth added stay, and the ui route of pair 
   await exit1AfterACrash(tree);
   await serveBackendsOnNode(tree);
 
-  for (const path of [...sources, uiRoutePath]) {
-    assert.equal(read(tree, path), read(expected, path), path);
-  }
+  const paths = [...sources, uiRoutePath];
+  assert.deepEqual(
+    new Map(paths.map((path) => [path, read(tree, path)])),
+    new Map(paths.map((path) => [path, read(expected, path)])),
+  );
   assert.equal(
     readJson<Manifest>(tree, 'apps/backend/package.json').dependencies?.[
       '@zukhruf/evlog'

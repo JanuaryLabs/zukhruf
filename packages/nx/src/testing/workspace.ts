@@ -3,6 +3,8 @@ import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { parseJson } from '@nx/devkit';
+
 import { TemporaryFiles } from '@zukhruf/fs';
 import { Command, ExitError } from '@zukhruf/process';
 
@@ -70,7 +72,7 @@ export async function workspace<Target>({
   for (const name of links) {
     manifests.set(
       name,
-      JSON.parse(
+      parseJson<Manifest>(
         await readFile(join(zukhrufModules, name, 'package.json'), 'utf8'),
       ),
     );
@@ -177,7 +179,7 @@ export async function workspace<Target>({
   const targets = async (project: string) => {
     const shown = await nx('show', 'project', project, '--json');
     assert.equal(shown.exitCode, 0, shown.output);
-    const configuration: { targets: Record<string, Target> } = JSON.parse(
+    const configuration = parseJson<{ targets: Record<string, Target> }>(
       shown.stdout,
     );
     return configuration.targets;

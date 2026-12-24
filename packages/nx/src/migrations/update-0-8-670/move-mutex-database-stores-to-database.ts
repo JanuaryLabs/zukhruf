@@ -217,7 +217,7 @@ class Rewrite {
   /** `await <store>.install(…);` alone in a block: the statement goes. */
   #dropInstall(statement: ts.ExpressionStatement): boolean {
     const call = statementCall(statement);
-    if (call === undefined || call.method !== 'install') return false;
+    if (call?.method !== 'install') return false;
     const store = this.#store(call.receiver);
     if (store === undefined) return false;
     const expression = ts.isAwaitExpression(statement.expression)
@@ -491,8 +491,8 @@ class Rewrite {
   /** `export { <removed> } from '<mutex module>'`. */
   #reExport(node: ts.ExportDeclaration): void {
     const module = loadedModule(node);
-    const exported =
-      module === undefined ? undefined : mutexExports.get(module);
+    if (module === undefined) return;
+    const exported = mutexExports.get(module);
     const clause = node.exportClause;
     if (exported === undefined || clause === undefined) return;
     if (!ts.isNamedExports(clause)) return;
@@ -568,8 +568,7 @@ function effectFree(node: ts.Expression): boolean {
     );
   const found = members(node);
   return (
-    found !== undefined &&
-    found.values().every((member) => effectFree(initializer(member)))
+    found?.values().every((member) => effectFree(initializer(member))) === true
   );
 }
 
@@ -620,8 +619,7 @@ function adapted(connect: ts.Expression): ts.Expression | undefined {
     ? members(body)
     : undefined;
   if (
-    session === undefined ||
-    session.size !== 3 ||
+    session?.size !== 3 ||
     !noop(initializer(session.get('on'))) ||
     !noop(initializer(session.get('close')))
   )

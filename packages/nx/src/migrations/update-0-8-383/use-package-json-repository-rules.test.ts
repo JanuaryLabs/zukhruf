@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { readJson, writeJson } from '@nx/devkit';
+import { writeJson } from '@nx/devkit';
 
 import { rootToolVersions } from '../../generators/versions.ts';
+import { readManifest } from '../../testing/generated-json.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
 import usePackageJsonRepositoryRules from './use-package-json-repository-rules.ts';
 
@@ -47,14 +48,19 @@ test('each package.json that declares @zukhruf/eslint gets eslint-plugin-package
 
   const { nextSteps } = await usePackageJsonRepositoryRules(tree);
 
-  assert.deepEqual(readJson(tree, 'package.json').devDependencies, {
+  assert.deepEqual(readManifest(tree, 'package.json').devDependencies, {
     '@zukhruf/eslint': '0.8.382',
     'eslint-plugin-package-json': version,
   });
-  assert.deepEqual(readJson(tree, 'apps/web/package.json').devDependencies, {
-    'eslint-plugin-package-json': version,
+  assert.deepEqual(
+    readManifest(tree, 'apps/web/package.json').devDependencies,
+    {
+      'eslint-plugin-package-json': version,
+    },
+  );
+  assert.deepEqual(readManifest(tree, 'apps/api/package.json'), {
+    name: 'api',
   });
-  assert.deepEqual(readJson(tree, 'apps/api/package.json'), { name: 'api' });
   assert.deepEqual(nextSteps.toSorted(), [
     `use-package-json-repository-rules: apps/web/package.json devDependencies eslint-plugin-package-json ${version}; run npm install`,
     `use-package-json-repository-rules: package.json devDependencies eslint-plugin-package-json ${version}; run npm install`,
@@ -75,7 +81,7 @@ test('a package.json that declares eslint-plugin-package-json keeps its version'
 
   await usePackageJsonRepositoryRules(tree);
 
-  assert.deepEqual(readJson(tree, 'package.json'), manifest);
+  assert.deepEqual(readManifest(tree, 'package.json'), manifest);
 });
 
 test('a repository that is a URL string becomes an object, with the folder as directory below the root', async () => {
@@ -92,11 +98,11 @@ test('a repository that is a URL string becomes an object, with the folder as di
 
   const { nextSteps } = await usePackageJsonRepositoryRules(tree);
 
-  assert.deepEqual(readJson(tree, 'package.json').repository, {
+  assert.deepEqual(readManifest(tree, 'package.json').repository, {
     type: 'git',
     url: 'https://github.com/acme/repo',
   });
-  assert.deepEqual(readJson(tree, 'libs/greet/package.json').repository, {
+  assert.deepEqual(readManifest(tree, 'libs/greet/package.json').repository, {
     type: 'git',
     url: 'https://github.com/acme/repo',
     directory: 'libs/greet',
@@ -115,7 +121,7 @@ test('a shorthand repository stays', async () => {
 
   await usePackageJsonRepositoryRules(tree);
 
-  assert.deepEqual(readJson(tree, 'package.json'), manifest);
+  assert.deepEqual(readManifest(tree, 'package.json'), manifest);
 });
 
 test('a repo whose eslint.config does not import @zukhruf/eslint/nx changes no package.json', async () => {

@@ -158,7 +158,7 @@ test('PackageName renders the name of the package', async () => {
 }
 
 export function publicApiTest(importPath: string): string {
-  const packageName = importPath.split('/').at(-1);
+  const packageName = importPath.slice(importPath.lastIndexOf('/') + 1);
   return `import assert from 'node:assert/strict';
 import { test } from 'node:test';
 

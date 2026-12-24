@@ -36,7 +36,7 @@ export default function removeMkshShellVariant(tree: Tree): {
     )
       return;
     const before = tree.read(path, 'utf8');
-    if (before === null || !before.includes(variant)) return;
+    if (!before?.includes(variant)) return;
     const after = removeVariant(path, before, nextSteps);
     if (after !== before) tree.write(path, after);
   });

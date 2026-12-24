@@ -371,7 +371,7 @@ function eslintBlocks(tree: Tree): Block[] {
   visitNotIgnoredFiles(tree, '', (path) => {
     if (!ESLINT_CONFIG.test(posix.basename(path))) return;
     const text = tree.read(path, 'utf8');
-    if (text === null || !text.includes('allowDefaultProject')) return;
+    if (!text?.includes('allowDefaultProject')) return;
     const source = ts.createSourceFile(
       path,
       text,

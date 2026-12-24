@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { readJson, writeJson } from '@nx/devkit';
+import { writeJson } from '@nx/devkit';
 
 import { appPackageVersions } from '../../generators/versions.ts';
+import { readManifest } from '../../testing/generated-json.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
 import useEslintTailwindExport from './use-eslint-tailwind-export.ts';
 
@@ -163,14 +164,19 @@ test('each package.json that declares @zukhruf/eslint gets eslint-plugin-better-
 
   const { nextSteps } = await useEslintTailwindExport(tree);
 
-  assert.deepEqual(readJson(tree, 'package.json').devDependencies, {
+  assert.deepEqual(readManifest(tree, 'package.json').devDependencies, {
     '@zukhruf/eslint': '0.8.381',
     'eslint-plugin-better-tailwindcss': version,
   });
-  assert.deepEqual(readJson(tree, 'apps/web/package.json').devDependencies, {
-    'eslint-plugin-better-tailwindcss': version,
+  assert.deepEqual(
+    readManifest(tree, 'apps/web/package.json').devDependencies,
+    {
+      'eslint-plugin-better-tailwindcss': version,
+    },
+  );
+  assert.deepEqual(readManifest(tree, 'apps/api/package.json'), {
+    name: 'api',
   });
-  assert.deepEqual(readJson(tree, 'apps/api/package.json'), { name: 'api' });
   assert.deepEqual(
     nextSteps.filter((message) => message.includes('package.json')).toSorted(),
     [
@@ -197,7 +203,7 @@ test('a package.json that declares eslint-plugin-better-tailwindcss keeps its ve
 
   await useEslintTailwindExport(tree);
 
-  assert.deepEqual(readJson(tree, 'package.json'), manifest);
+  assert.deepEqual(readManifest(tree, 'package.json'), manifest);
 });
 
 test('a repo whose configs read no tailwind config changes nothing', async () => {

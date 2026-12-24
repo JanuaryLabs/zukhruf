@@ -61,19 +61,20 @@ test('a db package gets the local Postgres, its targets, the local URL and ^up o
   assert.match(compose, /^ {6}POSTGRES_DB: acme$/m);
   const { up, down } = readJson<Manifest>(tree, 'packages/db/package.json').nx
     .targets;
-  assert.ok(up !== undefined && down !== undefined);
+  assert.ok(up);
+  assert.ok(down);
   assert.ok(
     readJson<Manifest>(tree, 'apps/backend/package.json').nx.targets[
       'serve'
     ]?.dependsOn?.includes('^up'),
   );
-  for (const path of envFiles) {
-    assert.match(
-      tree.read(path, 'utf-8') ?? '',
-      new RegExp(`^CONNECTION_STRING=${url}$`, 'm'),
-      path,
-    );
-  }
+  const connectionString = new RegExp(`^CONNECTION_STRING=${url}$`, 'm');
+  assert.deepEqual(
+    envFiles.filter(
+      (path) => !connectionString.test(tree.read(path, 'utf-8') ?? ''),
+    ),
+    [],
+  );
 });
 
 test('the targets it writes are the ones the prisma generator writes now', async () => {

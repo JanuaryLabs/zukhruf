@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs';
 import { dirname, extname, join, relative } from 'node:path';
 
 import {
@@ -6,6 +5,7 @@ import {
   type TargetConfiguration,
   createNodesFromFiles,
   normalizePath,
+  readJsonFile,
 } from '@nx/devkit';
 
 import { scriptInputs } from '../inputs/workspace-input.ts';
@@ -64,18 +64,20 @@ export const createNodes: CreateNodes = [
 // Nx merges the tags of a root's project.json and of its package.json's `nx`
 // field, so both files are read; a root has one or both.
 function tags(projectRoot: string): string[] {
-  const projectJson = readManifest<{ tags?: string[] }>(
-    join(projectRoot, 'project.json'),
-  );
-  const packageJson = readManifest<{ nx?: { tags?: string[] } }>(
-    join(projectRoot, 'package.json'),
-  );
+  const projectJson = readManifest(join(projectRoot, 'project.json'));
+  const packageJson = readManifest(join(projectRoot, 'package.json'));
   return [...(projectJson?.tags ?? []), ...(packageJson?.nx?.tags ?? [])];
 }
 
-function readManifest<T>(path: string): T | undefined {
+/** A `project.json` has its tags at the top, and a `package.json` in `nx`. */
+interface Tagged {
+  tags?: string[];
+  nx?: { tags?: string[] };
+}
+
+function readManifest(path: string): Tagged | undefined {
   try {
-    return JSON.parse(readFileSync(path, 'utf8'));
+    return readJsonFile<Tagged>(path);
   } catch (error) {
     if (Error.isError(error) && 'code' in error && error.code === 'ENOENT') {
       return undefined;

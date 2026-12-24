@@ -2,13 +2,9 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-import {
-  type NxJsonConfiguration,
-  readJson,
-  readJsonFile,
-  updateJson,
-} from '@nx/devkit';
+import { type NxJsonConfiguration, readJsonFile, updateJson } from '@nx/devkit';
 
+import { readNxJson } from '../../testing/generated-json.ts';
 import {
   changes,
   generatorTree,
@@ -38,7 +34,7 @@ test('a repo that ran init before the documentation left production gets the nx.
 
   await excludeDocumentationFromProduction(tree);
 
-  assert.deepEqual(readJson(tree, 'nx.json'), readJson(today, 'nx.json'));
+  assert.deepEqual(readNxJson(tree), readNxJson(today));
 });
 
 test('a production of its own keeps its entries and gets only the documentation paths it lacks', async () => {
@@ -57,7 +53,7 @@ test('a production of its own keeps its entries and gets only the documentation 
 
   await excludeDocumentationFromProduction(tree);
 
-  assert.deepEqual(readJson(tree, 'nx.json').namedInputs.production, [
+  assert.deepEqual(readNxJson(tree).namedInputs.production, [
     'default',
     '!{projectRoot}/sdk-it.config.ts',
     '!{projectRoot}/CONTEXT.md',
@@ -78,8 +74,8 @@ test('a repo with no production gets the production that init writes', async () 
   await excludeDocumentationFromProduction(tree);
 
   assert.deepEqual(
-    readJson(tree, 'nx.json').namedInputs.production,
-    readJson(today, 'nx.json').namedInputs.production,
+    readNxJson(tree).namedInputs.production,
+    readNxJson(today).namedInputs.production,
   );
 });
 
@@ -118,11 +114,11 @@ test('a repo with only some of the plugins that init writes gets no change', asy
     );
     return nxJson;
   });
-  const before = readJson(tree, 'nx.json');
+  const before = readNxJson(tree);
 
   await excludeDocumentationFromProduction(tree);
 
-  assert.deepEqual(readJson(tree, 'nx.json'), before);
+  assert.deepEqual(readNxJson(tree), before);
 });
 
 test('migrations.json names the module of the migration, so nx migrate runs it', () => {

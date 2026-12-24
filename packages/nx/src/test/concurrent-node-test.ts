@@ -38,8 +38,10 @@ function enter(args: unknown[]) {
   const at = args.findLastIndex((arg) => typeof arg === 'function');
   const body = args[at];
   if (typeof body !== 'function') return args;
-  const entered = function (this: unknown, ...parameters: unknown[]) {
-    return inside.run(true, () => Reflect.apply(body, this, parameters));
+  const entered = function (this: unknown, ...parameters: unknown[]): unknown {
+    return inside.run(true, (): unknown =>
+      Reflect.apply(body, this, parameters),
+    );
   };
   Object.defineProperty(entered, 'length', { value: body.length });
   Object.defineProperty(entered, 'name', { value: body.name });
@@ -109,7 +111,8 @@ class Batch implements Phase {
 
   add({ declare }: Pending) {
     this.#declarations.push(declare);
-    const { promise, resolve } = Promise.withResolvers<void>();
+    const { promise, resolve }: PromiseWithResolvers<void> =
+      Promise.withResolvers();
     this.#waiting.push(resolve);
     return promise;
   }

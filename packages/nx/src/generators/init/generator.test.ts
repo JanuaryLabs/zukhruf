@@ -2,10 +2,17 @@ import assert from 'node:assert/strict';
 import { matchesGlob } from 'node:path';
 import { test } from 'node:test';
 
-import { type Tree, readJson, writeJson } from '@nx/devkit';
+import { type Tree, writeJson } from '@nx/devkit';
 import { createTreeWithEmptyWorkspace } from '@nx/devkit/testing';
 import { format } from 'prettier';
 
+import {
+  readKeys,
+  readManifest,
+  readNxJson,
+  readTsconfig,
+} from '../../testing/generated-json.ts';
+import { changes } from '../../testing/generator-tree.ts';
 import { nxVersion, zukhrufVersion } from '../versions.ts';
 import initGenerator from './generator.ts';
 
@@ -26,7 +33,7 @@ test('the sort-imports config groups the imports of the workspace scope', async 
 
   await initGenerator(tree);
 
-  assert.deepEqual(readJson(tree, '.prettierrc').importOrder, [
+  assert.deepEqual(readKeys(tree, '.prettierrc').importOrder, [
     '^\\./env(\\.ts)?$',
     '^\\./startup(\\.ts)?$',
     '^node:(.*)$',
@@ -47,7 +54,7 @@ test('a fresh workspace gets each root file of the standard', async () => {
 
   await initGenerator(tree);
 
-  for (const path of [
+  const paths = [
     'tsconfig.base.json',
     'tsconfig.json',
     '.npmrc',
@@ -65,10 +72,12 @@ test('a fresh workspace gets each root file of the standard', async () => {
     '.vscode/extensions.json',
     'AGENTS.md',
     'CLAUDE.md',
-  ]) {
-    assert.ok(tree.exists(path), path);
-  }
-  const packageJson = readJson(tree, 'package.json');
+  ];
+  assert.deepEqual(
+    paths.filter((path) => !tree.exists(path)),
+    [],
+  );
+  const packageJson = readManifest(tree, 'package.json');
   assert.equal(packageJson.private, true);
   assert.equal(packageJson.type, 'module');
   assert.deepEqual(packageJson.workspaces, ['apps/*', 'packages/*', 'tools/*']);
@@ -84,9 +93,11 @@ test('a fresh workspace gets each root file of the standard', async () => {
     'npm:@typescript/typescript6@6.0.2',
   );
   assert.equal(packageJson.devDependencies['eslint-node-test'], '1.0.1');
-  for (const name of ['@zukhruf/eslint', '@zukhruf/git-hooks', '@zukhruf/nx']) {
-    assert.equal(packageJson.devDependencies[name], zukhrufVersion, name);
-  }
+  assert.partialDeepStrictEqual(packageJson.devDependencies, {
+    '@zukhruf/eslint': zukhrufVersion,
+    '@zukhruf/git-hooks': zukhrufVersion,
+    '@zukhruf/nx': zukhrufVersion,
+  });
   assert.deepEqual(packageJson.allowScripts, {
     nx: false,
     'unrs-resolver': false,
@@ -98,12 +109,15 @@ test('a fresh workspace gets each root file of the standard', async () => {
     /^strict-allow-scripts=true$/m,
   );
   assert.equal(tree.read('.nvmrc', 'utf-8'), 'lts/*\n');
-  const { compilerOptions } = readJson(tree, 'tsconfig.base.json');
+  const { compilerOptions } = readTsconfig(tree, 'tsconfig.base.json');
   assert.equal(compilerOptions.moduleResolution, 'Bundler');
   assert.equal(compilerOptions.noUnusedLocals, true);
   assert.equal(compilerOptions.noUnusedParameters, true);
+  assert.equal(compilerOptions.allowUnreachableCode, false);
+  assert.equal(compilerOptions.allowUnusedLabels, false);
+  assert.equal(compilerOptions.noUncheckedSideEffectImports, true);
   assert.equal(tree.read('CLAUDE.md', 'utf-8'), '@AGENTS.md\n');
-  const nxJson = readJson(tree, 'nx.json');
+  const nxJson = readNxJson(tree);
   assert.equal(nxJson.analytics, false);
   assert.deepEqual(nxJson.tui, { enabled: false });
   assert.deepEqual(nxJson.namedInputs.production.slice(-5), [
@@ -140,9 +154,11 @@ test('a fresh workspace gets each root file of the standard', async () => {
   assert.deepEqual(lint.dependsOn, ['generate', '^sdk', '^build', '...']);
   assert.deepEqual(test.dependsOn, ['generate', '^sdk', '...']);
   assert.deepEqual(dev.dependsOn, ['generate', '^sdk', '...']);
-  for (const cached of [typecheck, build, lint]) {
-    assert.deepEqual(cached.inputs, ['...', generatedCode]);
-  }
+  const cachedInputs = ['...', generatedCode];
+  assert.deepEqual(
+    [typecheck.inputs, build.inputs, lint.inputs],
+    [cachedInputs, cachedInputs, cachedInputs],
+  );
   assert.equal(test.inputs, undefined);
   assert.equal(dev.inputs, undefined);
   assert.equal(nxJson.sync.applyChanges, true);
@@ -174,17 +190,17 @@ test('the hooks are the Nx project hooks, which the solution references, and no 
 
   await initGenerator(tree);
 
-  assert.equal(readJson(tree, '.husky/project.json').name, 'hooks');
-  const tsconfig = readJson(tree, '.husky/tsconfig.json');
-  for (const hook of ['pre-commit.ts', 'pre-push.ts', 'commit-msg.ts']) {
-    assert.ok(
-      tsconfig.include.some((glob: string) => matchesGlob(hook, glob)),
-      hook,
-    );
-  }
+  assert.equal(readKeys(tree, '.husky/project.json').name, 'hooks');
+  const tsconfig = readTsconfig(tree, '.husky/tsconfig.json');
+  assert.deepEqual(
+    ['pre-commit.ts', 'pre-push.ts', 'commit-msg.ts'].filter(
+      (hook) => !tsconfig.include.some((glob) => matchesGlob(hook, glob)),
+    ),
+    [],
+  );
   assert.match(tsconfig.compilerOptions.outDir, /^out-tsc/);
   assert.match(tsconfig.compilerOptions.tsBuildInfoFile, /^out-tsc\//);
-  assert.deepEqual(readJson(tree, 'tsconfig.json').references, [
+  assert.deepEqual(readTsconfig(tree, 'tsconfig.json').references, [
     { path: './.husky' },
   ]);
   assert.doesNotMatch(
@@ -201,12 +217,15 @@ test('each hook that the generator creates is executable', async () => {
   const modes = tree
     .listChanges()
     .filter((change) => matchesGlob(change.path, '.husky/*.ts'))
-    .map((change) => [change.path, change.options?.mode]);
-  assert.deepEqual(modes.toSorted(), [
-    ['.husky/commit-msg.ts', '755'],
-    ['.husky/pre-commit.ts', '755'],
-    ['.husky/pre-push.ts', '755'],
-  ]);
+    .map((change) => [change.path, change.options?.mode] as const);
+  assert.deepEqual(
+    new Map(modes),
+    new Map([
+      ['.husky/commit-msg.ts', '755'],
+      ['.husky/pre-commit.ts', '755'],
+      ['.husky/pre-push.ts', '755'],
+    ]),
+  );
 });
 
 test('the Nx family gets one exact version, also over a newer one', async () => {
@@ -219,17 +238,15 @@ test('the Nx family gets one exact version, also over a newer one', async () => 
 
   await initGenerator(tree);
 
-  const { dependencies, devDependencies } = readJson(tree, 'package.json');
+  const { dependencies, devDependencies } = readManifest(tree, 'package.json');
   assert.equal(dependencies['@nx/node'], nxVersion);
-  for (const name of [
-    'nx',
-    '@nx/devkit',
-    '@nx/eslint',
-    '@nx/eslint-plugin',
-    '@nx/js',
-  ]) {
-    assert.equal(devDependencies[name], nxVersion, name);
-  }
+  assert.partialDeepStrictEqual(devDependencies, {
+    nx: nxVersion,
+    '@nx/devkit': nxVersion,
+    '@nx/eslint': nxVersion,
+    '@nx/eslint-plugin': nxVersion,
+    '@nx/js': nxVersion,
+  });
 });
 
 test('a root tool that is there keeps its version', async () => {
@@ -245,7 +262,7 @@ test('a root tool that is there keeps its version', async () => {
 
   await initGenerator(tree);
 
-  const { devDependencies, allowScripts } = readJson(tree, 'package.json');
+  const { devDependencies, allowScripts } = readManifest(tree, 'package.json');
   assert.equal(devDependencies['eslint'], '10.1.0');
   assert.equal(devDependencies['@zukhruf/nx'], 'file:../zukhruf-nx.tgz');
   assert.deepEqual(allowScripts, { nx: true, 'unrs-resolver': false });
@@ -256,19 +273,21 @@ test('a repo with only a backend gets no wiring of one kind of app', async () =>
 
   await initGenerator(tree);
 
-  const { devDependencies } = readJson(tree, 'package.json');
-  for (const name of Object.keys(devDependencies)) {
-    assert.doesNotMatch(
-      name,
-      /react|vite|vitest|tailwind|esbuild|@nx\/node|testing-library|happy-dom/,
-    );
-  }
-  const nxJson = readJson(tree, 'nx.json');
+  const { devDependencies } = readManifest(tree, 'package.json');
+  assert.deepEqual(
+    Object.keys(devDependencies).filter((name) =>
+      /react|vite|tailwind|esbuild|@nx\/node|testing-library|happy-dom/.test(
+        name,
+      ),
+    ),
+    [],
+  );
+  const nxJson = readNxJson(tree);
   assert.equal(nxJson.generators, undefined);
   assert.equal(nxJson.sync.generatorOptions, undefined);
   assert.equal(nxJson.targetDefaults['@nx/esbuild:esbuild'], undefined);
   assert.doesNotMatch(JSON.stringify(nxJson), /tailwind/);
-  assert.deepEqual(readJson(tree, '.prettierrc').plugins, [
+  assert.deepEqual(readKeys(tree, '.prettierrc').plugins, [
     '@trivago/prettier-plugin-sort-imports',
   ]);
   assert.doesNotMatch(
@@ -280,23 +299,11 @@ test('a repo with only a backend gets no wiring of one kind of app', async () =>
 test('a second run changes nothing', async () => {
   const tree = workspace();
   await initGenerator(tree);
-  const firstRun = new Map(
-    tree
-      .listChanges()
-      .map((change) => [change.path, change.content?.toString()]),
-  );
+  const firstRun = changes(tree);
 
   await initGenerator(tree);
 
-  const secondRun = tree.listChanges();
-  assert.equal(secondRun.length, firstRun.size);
-  for (const change of secondRun) {
-    assert.equal(
-      change.content?.toString(),
-      firstRun.get(change.path),
-      change.path,
-    );
-  }
+  assert.deepEqual(changes(tree), firstRun);
 });
 
 test('the scripts and allowScripts that are there keep their order', async () => {
@@ -310,7 +317,7 @@ test('the scripts and allowScripts that are there keep their order', async () =>
 
   await initGenerator(tree);
 
-  const packageJson = readJson(tree, 'package.json');
+  const packageJson = readManifest(tree, 'package.json');
   assert.deepEqual(Object.entries(packageJson.scripts), [
     ['build', 'nx run-many -t build'],
     ['prepare', 'husky'],
@@ -337,7 +344,7 @@ test('the target defaults and lines that are there stay', async () => {
 
   await initGenerator(tree);
 
-  const nxJson = readJson(tree, 'nx.json');
+  const nxJson = readNxJson(tree);
   assert.deepEqual(nxJson.targetDefaults.build, {
     dependsOn: ['^build', '^sdk', 'generate', '...'],
     inputs: ['...', { dependentTasksOutputFiles: '**/*.ts' }],
@@ -397,7 +404,7 @@ test('the prettier config keeps a side-effect import where it is', async () => {
   ].join('\n');
 
   const formatted = await format(source, {
-    ...readJson(tree, '.prettierrc'),
+    ...readKeys(tree, '.prettierrc'),
     filepath: 'src/main.ts',
   });
 
@@ -421,7 +428,7 @@ test('a prettier config that is there stays', async () => {
 
   await initGenerator(tree);
 
-  assert.deepEqual(readJson(tree, '.prettierrc'), { singleQuote: false });
+  assert.deepEqual(readKeys(tree, '.prettierrc'), { singleQuote: false });
 });
 
 test('a fresh workspace caps the local Nx cache at 1 GB', async () => {
@@ -429,7 +436,7 @@ test('a fresh workspace caps the local Nx cache at 1 GB', async () => {
 
   await initGenerator(tree);
 
-  assert.equal(readJson(tree, 'nx.json').maxCacheSize, '1GB');
+  assert.equal(readNxJson(tree).maxCacheSize, '1GB');
 });
 
 test('a cache cap that is there stays', async () => {
@@ -438,7 +445,7 @@ test('a cache cap that is there stays', async () => {
 
   await initGenerator(tree);
 
-  assert.equal(readJson(tree, 'nx.json').maxCacheSize, '5GB');
+  assert.equal(readNxJson(tree).maxCacheSize, '5GB');
 });
 
 test('the test and serve target defaults run under production, and a NODE_ENV that is there stays', async () => {
@@ -451,7 +458,7 @@ test('the test and serve target defaults run under production, and a NODE_ENV th
 
   await initGenerator(tree);
 
-  const { targetDefaults } = readJson(tree, 'nx.json');
+  const { targetDefaults } = readNxJson(tree);
   assert.deepEqual(targetDefaults.test.options, {
     env: { NODE_ENV: 'production' },
   });

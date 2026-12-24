@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict';
 
-import { readJson, writeJson } from '@nx/devkit';
+import { writeJson } from '@nx/devkit';
 
 import { test } from '@zukhruf/parameterized-test';
 
+import {
+  readManifest,
+  readNxJson,
+  readTsconfig,
+} from '../../testing/generated-json.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
 import { lintManifests } from '../../testing/lint-manifests.ts';
 import nodeAppGenerator from '../node-app/generator.ts';
@@ -61,11 +66,11 @@ test('prisma.config.ts is type-checked by tsconfig.scripts.json, not by the defa
   await prismaGenerator(tree, { directory: 'packages/db' });
 
   assert.ok(tree.exists('packages/db/prisma.config.ts'));
-  const scripts = readJson(tree, 'packages/db/tsconfig.scripts.json');
+  const scripts = readTsconfig(tree, 'packages/db/tsconfig.scripts.json');
   assert.deepEqual(scripts.include, ['prisma.config.ts']);
   assert.match(scripts.compilerOptions.outDir, /^out-tsc\//);
   assert.match(scripts.compilerOptions.tsBuildInfoFile, /^out-tsc\//);
-  assert.deepEqual(readJson(tree, 'packages/db/tsconfig.json').references, [
+  assert.deepEqual(readTsconfig(tree, 'packages/db/tsconfig.json').references, [
     { path: './tsconfig.lib.json' },
     { path: './tsconfig.test.json' },
     { path: './tsconfig.scripts.json' },
@@ -84,7 +89,7 @@ test('the manifest exports the client and the test helper, and writes no Prisma 
 
   await prismaGenerator(tree, { directory: 'packages/db' });
 
-  const manifest = readJson(tree, 'packages/db/package.json');
+  const manifest = readManifest(tree, 'packages/db/package.json');
   assert.equal(manifest.name, '@acme/db');
   assert.equal(manifest.type, 'module');
   assert.deepEqual(manifest.exports['.'], {
@@ -139,7 +144,8 @@ test('the up target starts the local Postgres, waits for it, and migrates only i
 
   await prismaGenerator(tree, { directory: 'packages/db', port: 5435 });
 
-  const { up, down } = readJson(tree, 'packages/db/package.json').nx.targets;
+  const { up, down } = readManifest(tree, 'packages/db/package.json').nx
+    .targets;
   assert.deepEqual(up, {
     executor: 'nx:run-commands',
     options: {
@@ -177,7 +183,7 @@ test('the Prisma CLI, client and adapter have one exact stable version', async (
 
   await prismaGenerator(tree, { directory: 'packages/db' });
 
-  const { dependencies, devDependencies } = readJson(
+  const { dependencies, devDependencies } = readManifest(
     tree,
     'packages/db/package.json',
   );
@@ -218,13 +224,13 @@ test('src/testing.ts applies the migrations once into a @zukhruf/testing templat
   );
   assert.doesNotMatch(testing, /export[^\n]*applySchema/);
   assert.equal(
-    readJson(tree, 'packages/db/package.json').devDependencies[
+    readManifest(tree, 'packages/db/package.json').devDependencies[
       '@zukhruf/testing'
     ],
     zukhrufVersion,
   );
   assert.equal(
-    readJson(tree, 'packages/db/tsconfig.lib.json').compilerOptions
+    readTsconfig(tree, 'packages/db/tsconfig.lib.json').compilerOptions
       .rewriteRelativeImportExtensions,
     true,
   );
@@ -294,7 +300,7 @@ test('nx.json lists the prisma plugin once, and migrate:check runs before typech
   await prismaGenerator(tree, { directory: 'packages/db' });
   await prismaGenerator(tree, { directory: 'packages/db' });
 
-  const { plugins, targetDefaults } = readJson(tree, 'nx.json');
+  const { plugins, targetDefaults } = readNxJson(tree);
   assert.equal(
     plugins.filter((entry: unknown) => entry === '@zukhruf/nx/prisma').length,
     1,
@@ -314,7 +320,7 @@ test('the root gets @zukhruf/testing and the install scripts of Prisma', async (
 
   await prismaGenerator(tree, { directory: 'packages/db' });
 
-  const root = readJson(tree, 'package.json');
+  const root = readManifest(tree, 'package.json');
   assert.equal(root.devDependencies['@zukhruf/testing'], zukhrufVersion);
   assert.equal(root.allowScripts['@prisma/engines'], true);
   assert.equal(root.allowScripts.prisma, false);
@@ -356,7 +362,7 @@ test('a backend connects to the database before it serves and disconnects on SIG
     server,
     /async onSignal\(\) \{[\s\S]*await prisma\.\$disconnect\(\);\n\s+await flushLogs\(\);/,
   );
-  const manifest = readJson(tree, 'apps/backend/package.json');
+  const manifest = readManifest(tree, 'apps/backend/package.json');
   assert.ok(!('@acme/db' in manifest.dependencies), 'the bundle inlines it');
   assert.deepEqual(
     {
@@ -365,7 +371,7 @@ test('a backend connects to the database before it serves and disconnects on SIG
       pg: manifest.dependencies.pg,
       tslib: manifest.dependencies.tslib,
     },
-    readJson(tree, 'packages/db/package.json').dependencies,
+    readManifest(tree, 'packages/db/package.json').dependencies,
   );
   assert.equal(manifest.nx.projectType, 'application');
   assert.equal(manifest.nx.tags, undefined);
@@ -421,7 +427,7 @@ test("the backend's serve runs the up target of the db package it imports first"
   });
 
   assert.deepEqual(
-    readJson(tree, 'apps/backend/package.json').nx.targets.serve,
+    readManifest(tree, 'apps/backend/package.json').nx.targets.serve,
     {
       dependsOn: ['^build', '^up'],
       options: { env: { NODE_ENV: 'production', NODE_NO_WARNINGS: '1' } },
@@ -504,7 +510,9 @@ test('a db package outside the workspace globs is added to workspaces', async ()
 
   await prismaGenerator(tree, { directory: 'apps/v2/db' });
 
-  assert.ok(readJson(tree, 'package.json').workspaces.includes('apps/v2/db'));
+  assert.ok(
+    readManifest(tree, 'package.json').workspaces.includes('apps/v2/db'),
+  );
   assert.match(
     tree.read('apps/v2/db/eslint.config.mjs', 'utf-8') ?? '',
     /from '\.\.\/\.\.\/\.\.\/eslint\.config\.mjs'/,
@@ -514,7 +522,7 @@ test('a db package outside the workspace globs is added to workspaces', async ()
 test('a second run keeps the files of the package', async () => {
   const tree = generatorTree();
   await prismaGenerator(tree, { directory: 'packages/db' });
-  const schema = `${tree.read('packages/db/schema.prisma', 'utf-8')}// edited\n`;
+  const schema = `${tree.read('packages/db/schema.prisma', 'utf-8') ?? ''}// edited\n`;
   tree.write('packages/db/schema.prisma', schema);
 
   await prismaGenerator(tree, { directory: 'packages/db' });

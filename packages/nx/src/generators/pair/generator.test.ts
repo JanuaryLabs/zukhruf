@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { readJson, writeJson } from '@nx/devkit';
+import { writeJson } from '@nx/devkit';
 
+import { readManifest } from '../../testing/generated-json.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
 import { lintManifests } from '../../testing/lint-manifests.ts';
 import { lintNodeEnv } from '../../testing/lint-node-env.ts';
@@ -19,7 +20,7 @@ test('the web gets the client of the api, and the api serves the web build', asy
 
   await pairGenerator(tree, { api: 'apps/backend', web: 'apps/web' });
 
-  const web = readJson(tree, 'apps/web/package.json');
+  const web = readManifest(tree, 'apps/web/package.json');
   assert.equal(web.dependencies['@acme/backend-client'], '*');
   assert.equal(web.dependencies.zod, appPackageVersions.zod);
   assert.equal(

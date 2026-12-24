@@ -48,7 +48,7 @@ export function mods(
     if (declared === undefined) {
       continue;
     }
-    const named = Reflect.get(Object(declared), 'hooks');
+    const named: unknown = Reflect.get(Object(declared), 'hooks');
     for (const path of [
       'hooks/hooks.json',
       ...(typeof named === 'string' ? [named] : []),

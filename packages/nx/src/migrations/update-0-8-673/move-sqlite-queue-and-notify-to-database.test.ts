@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 
-import { type Tree, readJson, writeJson } from '@nx/devkit';
+import { type Tree, writeJson } from '@nx/devkit';
 
 import { test } from '@zukhruf/parameterized-test';
 
+import { readManifest } from '../../testing/generated-json.ts';
 import { generatorTree } from '../../testing/generator-tree.ts';
 import moveSqliteQueueAndNotifyToDatabase from './move-sqlite-queue-and-notify-to-database.ts';
 
@@ -71,7 +72,7 @@ using database = open(path);
 database.exec('VACUUM');
 `,
       );
-      assert.deepEqual(readJson(tree, 'package.json'), {
+      assert.deepEqual(readManifest(tree, 'package.json'), {
         name: '@acme/source',
         dependencies: {
           '@zukhruf/sqlite-notify': '^0.8.69',
@@ -243,7 +244,7 @@ import { SqliteDatabase } from '@zukhruf/database/sqlite';
 export const store = ${after};
 `,
       );
-      assert.deepEqual(readJson(tree, 'package.json'), {
+      assert.deepEqual(readManifest(tree, 'package.json'), {
         name: '@acme/source',
         dependencies: {
           '@zukhruf/database': '^0.8.70',
@@ -285,7 +286,7 @@ import { open, WriteAheadLog } from '@zukhruf/sqlite-open';
 await using listener = new Notifications(new SqliteDatabase(open(path, { journal: new WriteAheadLog({ synchronous: 'full' }) })), { clock: globalThis });
 `,
   );
-  assert.deepEqual(readJson(tree, 'libs/chat/package.json'), {
+  assert.deepEqual(readManifest(tree, 'libs/chat/package.json'), {
     name: '@acme/chat',
     devDependencies: {
       '@zukhruf/database': '~0.8.69',
@@ -675,12 +676,12 @@ export const thread = await NotificationsThread.create({ path: file, clock: glob
   const { nextSteps: first } = await moveSqliteQueueAndNotifyToDatabase(tree);
   const once = tree.read(path, 'utf8');
   assert.equal(first.length, 11);
-  const manifest = readJson(tree, 'package.json');
+  const manifest = readManifest(tree, 'package.json');
 
   const { nextSteps } = await moveSqliteQueueAndNotifyToDatabase(tree);
 
   assert.equal(tree.read(path, 'utf8'), once);
-  assert.deepEqual(readJson(tree, 'package.json'), manifest);
+  assert.deepEqual(readManifest(tree, 'package.json'), manifest);
   assert.deepEqual(nextSteps, []);
 });
 

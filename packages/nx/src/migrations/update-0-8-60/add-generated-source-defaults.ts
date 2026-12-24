@@ -85,8 +85,7 @@ function shadows(tree: Tree): string[] {
       }
       if (
         target === 'generate' &&
-        dependsOn !== undefined &&
-        dependsOn.some((dependency) =>
+        dependsOn?.some((dependency) =>
           generatedSourceReaders.includes(targetName(dependency)),
         )
       ) {

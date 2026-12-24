@@ -342,11 +342,7 @@ class Rewrite {
     if (constructed === 'SqliteCheckpointStore') {
       const options = args.length === 1 ? members(args[0]) : undefined;
       const database = initializer(options?.get('database'));
-      if (
-        options === undefined ||
-        options.size !== 1 ||
-        database === undefined
-      ) {
+      if (options?.size !== 1 || database === undefined) {
         this.#file.byHand(
           node,
           'new SqliteCheckpointStore(…) takes options other than { database }',
@@ -653,16 +649,18 @@ class Rewrite {
 
   /** `import * as m from '<gone subpath>'` reads a store this cannot follow. */
   #namespaceImport(node: ts.ImportDeclaration): void {
+    const module = moduleName(node);
     const bindings = node.importClause?.namedBindings;
     if (
-      !goneModules.has(moduleName(node) ?? '') ||
+      module === undefined ||
+      !goneModules.has(module) ||
       bindings === undefined ||
       !ts.isNamespaceImport(bindings)
     )
       return;
     this.#file.nextStep(
       node,
-      `imports ${moduleName(node)} as a namespace, a subpath that @zukhruf/checkpoint no longer has, so it stays; import CheckpointStore from '${checkpoint}' and build it over a Database of @zukhruf/database by hand.`,
+      `imports ${module} as a namespace, a subpath that @zukhruf/checkpoint no longer has, so it stays; import CheckpointStore from '${checkpoint}' and build it over a Database of @zukhruf/database by hand.`,
     );
   }
 

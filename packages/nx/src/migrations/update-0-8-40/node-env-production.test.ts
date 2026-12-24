@@ -150,34 +150,32 @@ test('a repo of the old shape gets the NODE_ENV configuration that the generator
   assert.equal(env(tree, 'apps/web/package.json', 'dev'), 'development');
   assert.equal(env(tree, 'apps/web/package.json', 'serve'), 'development');
   assert.equal(env(tree, 'apps/web/package.json', 'test'), 'test');
-  for (const path of [
-    'apps/backend/.env.example',
-    'apps/backend/.env',
-    'packages/db/.env.example',
-    'infra/.env.example',
-  ]) {
-    assert.match(
-      tree.read(path, 'utf-8') ?? '',
+  const missing = (paths: string[], line: RegExp) =>
+    paths.filter((path) => !line.test(tree.read(path, 'utf-8') ?? ''));
+  assert.deepEqual(
+    missing(
+      [
+        'apps/backend/.env.example',
+        'apps/backend/.env',
+        'packages/db/.env.example',
+        'infra/.env.example',
+      ],
       /^NODE_ENV=production$/m,
-      path,
-    );
-  }
-  for (const path of [
+    ),
+    [],
+  );
+  const workflows = [
     '.github/workflows/ci.yml',
     '.github/workflows/deploy.yml',
-  ]) {
-    const workflow = tree.read(path, 'utf-8') ?? '';
-    assert.match(
-      workflow,
-      /^env:\n(?: {2}.*\n)*? {2}NODE_ENV: production\n/m,
-      path,
-    );
-    assert.match(
-      workflow,
-      /^env:\n(?: {2}.*\n)*? {2}npm_config_include: dev\n/m,
-      path,
-    );
-  }
+  ];
+  assert.deepEqual(
+    missing(workflows, /^env:\n(?: {2}.*\n)*? {2}NODE_ENV: production\n/m),
+    [],
+  );
+  assert.deepEqual(
+    missing(workflows, /^env:\n(?: {2}.*\n)*? {2}npm_config_include: dev\n/m),
+    [],
+  );
   assert.match(
     tree.read('infra/src/environments/production/main.tf', 'utf-8') ?? '',
     /^ +ALLOWED_ORIGINS = "https:\/\/\$\{local\.host\}"$/m,

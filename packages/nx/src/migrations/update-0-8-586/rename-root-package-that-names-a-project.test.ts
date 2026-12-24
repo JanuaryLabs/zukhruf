@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 
-import { readJson, writeJson } from '@nx/devkit';
+import { writeJson } from '@nx/devkit';
 
 import { test } from '@zukhruf/parameterized-test';
 
+import { readKeys, readManifest } from '../../testing/generated-json.ts';
 import { generatorTree } from '../../testing/generator-tree.ts';
 import renameRootPackageThatNamesAProject from './rename-root-package-that-names-a-project.ts';
 
@@ -25,15 +26,15 @@ test('a root package named as a project.json project is renamed @<name>/source i
 
   renameRootPackageThatNamesAProject(tree);
 
-  assert.equal(readJson(tree, 'package.json').name, '@elt/source');
-  assert.deepEqual(readJson(tree, 'package-lock.json'), lock('@elt/source'));
-  assert.equal(readJson(tree, 'packages/elt/project.json').name, 'elt');
+  assert.equal(readManifest(tree, 'package.json').name, '@elt/source');
+  assert.deepEqual(readKeys(tree, 'package-lock.json'), lock('@elt/source'));
+  assert.equal(readKeys(tree, 'packages/elt/project.json').name, 'elt');
 });
 
 test('a scoped root package named as a workspace package is renamed @<scope>/source', async () => {
   const tree = generatorTree('@s/n');
   writeJson(tree, 'package.json', {
-    ...readJson(tree, 'package.json'),
+    ...readManifest(tree, 'package.json'),
     workspaces: ['packages/*'],
   });
   writeJson(tree, 'package-lock.json', lock('@s/n'));
@@ -41,8 +42,8 @@ test('a scoped root package named as a workspace package is renamed @<scope>/sou
 
   renameRootPackageThatNamesAProject(tree);
 
-  assert.equal(readJson(tree, 'package.json').name, '@s/source');
-  assert.deepEqual(readJson(tree, 'package-lock.json'), lock('@s/source'));
+  assert.equal(readManifest(tree, 'package.json').name, '@s/source');
+  assert.deepEqual(readKeys(tree, 'package-lock.json'), lock('@s/source'));
 });
 
 test('a root package whose name no project has stays as it is', async () => {
@@ -54,7 +55,7 @@ test('a root package whose name no project has stays as it is', async () => {
   renameRootPackageThatNamesAProject(tree);
 
   assert.equal(tree.read('package.json', 'utf8'), before);
-  assert.deepEqual(readJson(tree, 'package-lock.json'), lock('elt'));
+  assert.deepEqual(readKeys(tree, 'package-lock.json'), lock('elt'));
 });
 
 test('a package.json that no workspaces glob matches and no project.json sits beside is no project', async () => {
@@ -63,7 +64,7 @@ test('a package.json that no workspaces glob matches and no project.json sits be
 
   renameRootPackageThatNamesAProject(tree);
 
-  assert.equal(readJson(tree, 'package.json').name, 'elt');
+  assert.equal(readManifest(tree, 'package.json').name, 'elt');
 });
 
 test('a clash in a workspace with no package-lock.json renames package.json and writes no lockfile', async () => {
@@ -72,7 +73,7 @@ test('a clash in a workspace with no package-lock.json renames package.json and 
 
   renameRootPackageThatNamesAProject(tree);
 
-  assert.equal(readJson(tree, 'package.json').name, '@elt/source');
+  assert.equal(readManifest(tree, 'package.json').name, '@elt/source');
   assert.equal(tree.exists('package-lock.json'), false);
 });
 
@@ -83,7 +84,7 @@ test('a root package whose new name is taken too stays and is named in a next st
 
   const { nextSteps } = renameRootPackageThatNamesAProject(tree);
 
-  assert.equal(readJson(tree, 'package.json').name, 'elt');
+  assert.equal(readManifest(tree, 'package.json').name, 'elt');
   assert.equal(nextSteps.length, 1);
   assert.match(nextSteps[0] ?? '', /@elt\/source is taken too/);
 });

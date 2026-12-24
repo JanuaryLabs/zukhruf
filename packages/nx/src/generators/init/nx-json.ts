@@ -117,7 +117,13 @@ export function mergeGeneratorDefaults(
   return { ...generators, [collection]: existing };
 }
 
-export type TargetDefault = Partial<TargetConfiguration>;
+/** The options of a target, of which the generators read `env`. Nx types them as `any`. */
+export interface TargetOptions {
+  [option: string]: unknown;
+  env?: Record<string, string>;
+}
+
+export type TargetDefault = Partial<TargetConfiguration<TargetOptions>>;
 
 /** Changes each entry of a target default: Nx 24 takes one entry or a list of entries. */
 export function updateTargetDefault(

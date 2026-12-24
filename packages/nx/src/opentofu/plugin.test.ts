@@ -160,7 +160,7 @@ test('each environment is a configuration, production is the default, and typech
     staging: { cwd: 'packages/infra/src/environments/staging' },
   });
   assert.equal(
-    infra?.['init']?.options.cwd,
+    infra['init'].options.cwd,
     'packages/infra/src/environments/production',
   );
   assert.equal(
@@ -168,7 +168,7 @@ test('each environment is a configuration, production is the default, and typech
     'packages/other/src/environments/dev',
   );
   assert.equal(
-    infra?.['typecheck']?.options.command,
+    infra['typecheck']?.options.command,
     [
       'tofu -chdir=environments/production init -backend=false -input=false -lockfile=readonly && tofu -chdir=environments/production validate',
       'tofu -chdir=environments/staging init -backend=false -input=false -lockfile=readonly && tofu -chdir=environments/staging validate',

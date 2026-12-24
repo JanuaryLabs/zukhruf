@@ -99,11 +99,11 @@ test('a project with prisma.config.ts gets generate, migrate, migrate:check, mig
   // The diff script of this package, from the project root.
   assert.match(
     targets['migrate:check']?.options.command ?? '',
-    /^node "(\.\.\/)+.*\/prisma\/scripts\/migrate-diff\.[jt]s" check$/,
+    /^node "\.\.\/.*\/prisma\/scripts\/migrate-diff\.[jt]s" check$/,
   );
   assert.match(
     targets['migrate:create']?.options.command ?? '',
-    /^node "(\.\.\/)+.*\/prisma\/scripts\/migrate-diff\.[jt]s" create$/,
+    /^node "\.\.\/.*\/prisma\/scripts\/migrate-diff\.[jt]s" create$/,
   );
   assert.equal(targets['typecheck'], undefined);
   assert.equal(targets['build'], undefined);
@@ -142,9 +142,9 @@ test('each output is relative to the file of its generator block, and a block wi
     '{projectRoot}/generated/client',
     '{projectRoot}/prisma/erd.svg',
   ]);
-  assert.equal(nested?.['generate']?.cache, true);
+  assert.equal(nested['generate'].cache, true);
   assert.equal(fallback?.['generate']?.cache, false);
-  assert.equal(fallback?.['generate']?.outputs, undefined);
+  assert.equal(fallback['generate'].outputs, undefined);
 });
 
 test('generate replays from the cache, restores its output, and runs again when a model file changes', async (t) => {

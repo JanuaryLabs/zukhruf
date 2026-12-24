@@ -175,7 +175,7 @@ function insert(
   replacement: string,
 ): void {
   const content = tree.read(path, 'utf-8');
-  if (content === null || !content.includes(marker)) {
+  if (!content?.includes(marker)) {
     throw new Error(
       `${path} has no ${JSON.stringify(marker)}, so the generator cannot wire auth into it.`,
     );
@@ -193,7 +193,7 @@ function wireStartup(tree: Tree, path: string, dbPackageName: string): void {
     dbImport,
     `${dbImport}\nimport { createAuth } from './auth.ts';\n`,
   );
-  tree.write(path, `${tree.read(path, 'utf-8')}${startupAuthTs}`);
+  tree.write(path, `${tree.read(path, 'utf-8') ?? ''}${startupAuthTs}`);
 }
 
 /**

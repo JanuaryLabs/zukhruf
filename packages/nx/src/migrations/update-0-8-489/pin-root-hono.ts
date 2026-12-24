@@ -26,8 +26,9 @@ interface Manifest {
  */
 export default function pinRootHono(tree: Tree): { nextSteps: string[] } {
   const root = readJson<Manifest>(tree, 'package.json');
-  if (root.dependencies?.['hono'] ?? root.devDependencies?.['hono'])
-    return { nextSteps: [] };
+  const declared =
+    root.dependencies?.['hono'] ?? root.devDependencies?.['hono'];
+  if (declared !== undefined && declared !== '') return { nextSteps: [] };
   const pins = new Map<string, string[]>();
   for (const { root: projectRoot } of getProjects(tree).values()) {
     const path = joinPathFragments(projectRoot, 'package.json');
@@ -38,8 +39,9 @@ export default function pinRootHono(tree: Tree): { nextSteps: string[] } {
     if (version === undefined || valid(version) === null) continue;
     pins.set(version, [...(pins.get(version) ?? []), path]);
   }
-  const [only, ...others] = pins.keys();
-  if (only === undefined) return { nextSteps: [] };
+  const [first, ...others] = pins;
+  if (first === undefined) return { nextSteps: [] };
+  const [only, paths] = first;
   if (others.length > 0) {
     const named = [...pins].map(
       ([version, paths]) => `${version} (${paths.join(', ')})`,
@@ -56,7 +58,7 @@ export default function pinRootHono(tree: Tree): { nextSteps: string[] } {
   }));
   return {
     nextSteps: [
-      `pin-root-hono: package.json devDependencies hono ${only}, the pin of ${pins.get(only)?.join(', ')} (#7272)`,
+      `pin-root-hono: package.json devDependencies hono ${only}, the pin of ${paths.join(', ')} (#7272)`,
     ],
   };
 }

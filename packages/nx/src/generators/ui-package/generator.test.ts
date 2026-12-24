@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { readJson } from '@nx/devkit';
-
+import { readManifest } from '../../testing/generated-json.ts';
 import {
   changes,
   generatorTree,
@@ -19,7 +18,7 @@ test('a buildable React package with a development export of its source', async 
 
   await uiPackageGenerator(tree, options);
 
-  const manifest = readJson(tree, 'packages/ui/package.json');
+  const manifest = readManifest(tree, 'packages/ui/package.json');
   assert.equal(manifest.name, '@acme/ui');
   assert.equal(manifest.private, true);
   assert.equal(manifest.type, 'module');
@@ -72,36 +71,35 @@ test('a buildable React package with a development export of its source', async 
   assert.doesNotMatch(componentTest, /\bact\b/);
   assert.match(componentTest, /await import\('@acme\/ui'\)/);
   assert.match(componentTest, /await GlobalRegistrator\.unregister\(\);/);
-  for (const name of ['@happy-dom/global-registrator', 'react-dom'] as const) {
-    assert.equal(
-      manifest.devDependencies[name],
-      appPackageVersions[name],
-      name,
-    );
-  }
+  assert.partialDeepStrictEqual(manifest.devDependencies, {
+    '@happy-dom/global-registrator':
+      appPackageVersions['@happy-dom/global-registrator'],
+    'react-dom': appPackageVersions['react-dom'],
+  });
   assert.ok(!tree.exists('packages/ui/.babelrc'));
   assert.ok(!tree.exists('packages/ui/README.md'));
-  for (const residue of [
-    '@babel/core',
-    '@babel/preset-react',
-    '@swc/core',
-    'ajv',
-    'vite-plugin-dts',
-    'eslint-plugin-react',
-  ]) {
-    assert.ok(!rootPackageNames(tree).includes(residue), residue);
-  }
-  for (const name of [
-    'eslint-plugin-react-hooks',
-    'eslint-plugin-better-tailwindcss',
-  ] as const) {
-    assert.equal(
-      readJson(tree, 'package.json').devDependencies[name],
-      appPackageVersions[name],
-      name,
-    );
-  }
-  assert.equal(readJson(tree, 'package.json').allowScripts.fsevents, false);
+  const names = new Set(rootPackageNames(tree));
+  assert.deepEqual(
+    [
+      '@babel/core',
+      '@babel/preset-react',
+      '@swc/core',
+      'ajv',
+      'vite-plugin-dts',
+      'eslint-plugin-react',
+    ].filter((name) => names.has(name)),
+    [],
+  );
+  assert.partialDeepStrictEqual(
+    readManifest(tree, 'package.json').devDependencies,
+    {
+      'eslint-plugin-react-hooks':
+        appPackageVersions['eslint-plugin-react-hooks'],
+      'eslint-plugin-better-tailwindcss':
+        appPackageVersions['eslint-plugin-better-tailwindcss'],
+    },
+  );
+  assert.equal(readManifest(tree, 'package.json').allowScripts.fsevents, false);
 });
 
 test('a second run keeps the files of the package', async () => {

@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-import { readJson, readJsonFile, writeJson } from '@nx/devkit';
+import { readJsonFile, writeJson } from '@nx/devkit';
 
+import { readKeys, readManifest } from '../../testing/generated-json.ts';
 import { generatorTree } from '../../testing/generator-tree.ts';
 import removeDockerGlobalSetup from './remove-docker-global-setup.ts';
 
@@ -26,9 +27,9 @@ test('the tag test:docker goes from each project.json and from the nx tags of ea
 
   assert.deepEqual(
     [
-      readJson(tree, 'packages/a/project.json').tags,
-      readJson(tree, 'packages/b/package.json').nx.tags,
-      readJson(tree, 'packages/c/project.json').tags,
+      readKeys(tree, 'packages/a/project.json').tags,
+      readManifest(tree, 'packages/b/package.json').nx.tags,
+      readKeys(tree, 'packages/c/project.json').tags,
     ],
     [['layer:island', 'std:base'], [], ['scope:c']],
   );
@@ -129,7 +130,7 @@ test('a second run writes nothing', async () => {
 
   assert.equal(tree.read('packages/a/project.json', 'utf8'), once);
   assert.equal(tree.listChanges().length, changed);
-  assert.deepEqual(readJson(tree, 'packages/a/project.json').tags, [
+  assert.deepEqual(readKeys(tree, 'packages/a/project.json').tags, [
     'std:base',
   ]);
 });
@@ -146,7 +147,7 @@ test('a project.json that is not JSON is named in a next step and left, and the 
   const { nextSteps } = await removeDockerGlobalSetup(tree);
 
   assert.equal(tree.read('packages/a/project.json', 'utf8'), broken);
-  assert.deepEqual(readJson(tree, 'packages/b/project.json').tags, []);
+  assert.deepEqual(readKeys(tree, 'packages/b/project.json').tags, []);
   assert.match(nextSteps[0] ?? '', /packages\/a\/project\.json is not JSON/);
 });
 

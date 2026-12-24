@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { type NxJsonConfiguration, readJson, updateJson } from '@nx/devkit';
+import { type NxJsonConfiguration, updateJson } from '@nx/devkit';
 
 import prismaGenerator from '../../generators/prisma/generator.ts';
+import { readNxJson } from '../../testing/generated-json.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
 import addPrismaClientInputs from './add-prisma-client-inputs.ts';
 
@@ -30,14 +31,12 @@ test('a repo with the prisma plugin gets the client input on typecheck and build
 
   await addPrismaClientInputs(tree);
 
-  const { targetDefaults } = readJson(tree, 'nx.json');
-  for (const target of ['typecheck', 'build']) {
-    assert.deepEqual(
-      targetDefaults[target].inputs,
-      ['production', '^production', '...', clientInput],
-      target,
-    );
-  }
+  const { targetDefaults } = readNxJson(tree);
+  const inputs = ['production', '^production', '...', clientInput];
+  assert.deepEqual(
+    [targetDefaults.typecheck.inputs, targetDefaults.build.inputs],
+    [inputs, inputs],
+  );
 });
 
 test('a second run writes nothing', async () => {

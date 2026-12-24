@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { type Tree, readJson, writeJson } from '@nx/devkit';
+import { type Tree, writeJson } from '@nx/devkit';
 
 import { DatasetCard, validateDataset } from '@zukhruf/evals/hugging-face';
 import { DirFileSystem, TemporaryFiles } from '@zukhruf/fs';
 
+import { readKeys, readNxJson } from '../../testing/generated-json.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
 import datasetGenerator from './generator.ts';
 
@@ -27,7 +28,7 @@ test('a dataset project tagged type:dataset whose card names an empty JSONL file
 
   await datasetGenerator(tree, { name: 'pages' });
 
-  assert.deepEqual(readJson(tree, 'packages/pages-dataset/project.json'), {
+  assert.deepEqual(readKeys(tree, 'packages/pages-dataset/project.json'), {
     name: 'pages-dataset',
     $schema: '../../node_modules/nx/schemas/project-schema.json',
     projectType: 'library',
@@ -46,13 +47,13 @@ test('a dataset project tagged type:dataset whose card names an empty JSONL file
       ['test', ['data/test.jsonl']],
     ]),
   );
-  for (const split of ['train', 'validation', 'test']) {
-    assert.equal(
+  assert.deepEqual(
+    ['train', 'validation', 'test'].map((split) =>
       tree.read(`packages/pages-dataset/data/${split}.jsonl`, 'utf-8'),
-      '',
-    );
-  }
-  assert.ok(readJson(tree, 'nx.json').plugins.includes('@zukhruf/nx/dataset'));
+    ),
+    ['', '', ''],
+  );
+  assert.ok(readNxJson(tree).plugins.includes('@zukhruf/nx/dataset'));
 });
 
 test('the folder it writes has no problem for validateDataset', async () => {
@@ -76,7 +77,7 @@ test('the splits, the config, the folder and more tags come from the options', a
   });
   await using folder = await onDisk(tree, 'datasets/offers');
 
-  assert.deepEqual(readJson(tree, 'datasets/offers/project.json').tags, [
+  assert.deepEqual(readKeys(tree, 'datasets/offers/project.json').tags, [
     'type:dataset',
     'scope:evals',
   ]);

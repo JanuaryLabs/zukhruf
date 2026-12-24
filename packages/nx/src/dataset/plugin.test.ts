@@ -69,11 +69,11 @@ test('a project tagged type:dataset in its project.json or its package.json gets
     outputs: [],
   });
   assert.deepEqual(pages['dataset']?.inputs, ['default']);
-  assert.equal(pages['dataset']?.dependsOn, undefined);
+  assert.equal(pages['dataset'].dependsOn, undefined);
   // The script of this package, from the project root.
   assert.match(
-    pages['dataset']?.options.command ?? '',
-    /^node "(\.\.\/)+.*\/dataset\/scripts\/check\.[jt]s"$/,
+    pages['dataset'].options.command,
+    /^node "\.\.\/.*\/dataset\/scripts\/check\.[jt]s"$/,
   );
   assert.notEqual(ipay['dataset'], undefined);
   assert.equal(notes['dataset'], undefined);

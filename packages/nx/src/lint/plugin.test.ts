@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import { parseJson } from '@nx/devkit';
+
 import { TemporaryFiles } from '@zukhruf/fs';
 
 import {
@@ -62,7 +64,7 @@ const externalInputs = async (
 ) => {
   const shown = await probe.nx('show', 'target', 'inputs', task, '--json');
   assert.equal(shown.exitCode, 0, shown.output);
-  const inputs: { external: string[] } = JSON.parse(shown.stdout);
+  const inputs = parseJson<{ external: string[] }>(shown.stdout);
   return inputs.external;
 };
 
@@ -162,13 +164,16 @@ test('the plugin stops the graph when it comes before @nx/eslint/plugin, when a 
     ),
   );
 
-  for (const result of shown) {
-    assert.notEqual(result.exitCode, 0, result.output);
-    assert.match(
-      result.output,
-      /List @zukhruf\/nx\/lint after each @nx\/eslint\/plugin entry/,
-    );
-  }
+  assert.deepEqual(
+    shown.filter(
+      (result) =>
+        result.exitCode === 0 ||
+        !/List @zukhruf\/nx\/lint after each @nx\/eslint\/plugin entry/.test(
+          result.output,
+        ),
+    ),
+    [],
+  );
 });
 
 test('the plugin stops the graph when @zukhruf/eslint does not resolve', async (t) => {
@@ -356,7 +361,7 @@ test('targetDefaults with "..." adds a lint package to the inputs of both plugin
       },
     },
   );
-  const nxJson = JSON.parse(await probe.read('nx.json'));
+  const nxJson = parseJson<object>(await probe.read('nx.json'));
   await writeFile(
     join(probe.path, 'nx.json'),
     `${JSON.stringify({
@@ -403,7 +408,7 @@ test('lint hashes the test.json of an installed @zukhruf/nx by its lockfile node
             'lint/plugin.js',
             'inputs/workspace-input.js',
             'project-roots.js',
-          ].map(async (path) => [
+          ].map(async (path): Promise<[string, string]> => [
             `node_modules/@zukhruf/nx/dist/${path}`,
             await built(`dist/${path}`),
           ]),
@@ -493,7 +498,7 @@ test('a root that @nx/eslint/plugin lints gets lint:overrides, which runs the bi
       outputs: [],
     },
   );
-  assert.deepEqual(inputs, targets['lint']?.inputs);
+  assert.deepEqual(inputs, targets['lint'].inputs);
 });
 
 test('a workspace that holds @zukhruf/eslint as its own source runs the source of the bin in lint:overrides', async (t) => {
@@ -550,7 +555,7 @@ test('a custom target name of @nx/eslint/plugin depends on lint:overrides, and a
   const [a, b] = await Promise.all(['a', 'b'].map(probe.targets));
 
   assert.deepEqual(a?.['eslint']?.dependsOn, ['lint:overrides']);
-  assert.notEqual(a?.['lint:overrides'], undefined);
+  assert.notEqual(a['lint:overrides'], undefined);
   assert.equal(b?.['lint:overrides'], undefined);
 });
 
@@ -657,7 +662,7 @@ test('lint:overrides runs again when a file that targetDefaults gives lint chang
     join(probe.path, 'node_modules/.bin/zukhruf-eslint-overrides'),
     0o755,
   );
-  const nxJson = JSON.parse(await probe.read('nx.json'));
+  const nxJson = parseJson<object>(await probe.read('nx.json'));
   await writeFile(
     join(probe.path, 'nx.json'),
     `${JSON.stringify({

@@ -6,6 +6,7 @@ import {
   formatFiles,
   getProjects,
   joinPathFragments,
+  parseJson,
   readJson,
   writeJson,
 } from '@nx/devkit';
@@ -122,7 +123,7 @@ function clientPlan(
   path: string,
   backend: string,
 ): Plan<ClientManifest> {
-  const today: TodayClient = JSON.parse(clientManifest(manifest.name, backend));
+  const today = parseJson<TodayClient>(clientManifest(manifest.name, backend));
   const { nx } = manifest;
   const sdk = nx?.targets?.['sdk'];
   const wanted = today.nx.targets.sdk;

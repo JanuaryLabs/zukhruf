@@ -6,12 +6,13 @@ import {
   type TargetConfiguration,
   createNodesFromFiles,
   normalizePath,
+  readJsonFile,
 } from '@nx/devkit';
 import * as ts from 'typescript';
 
 import { workspaceInput } from '../inputs/workspace-input.ts';
 import { projectRootFiles } from '../project-roots.ts';
-import { typesEntries } from './exports.ts';
+import { type Manifest, typesEntries } from './exports.ts';
 
 // The script of the targets ships beside this file: `.ts` in the source that
 // zukhruf runs, `.js` in the build that npm installs.
@@ -83,9 +84,9 @@ export const createNodes: CreateNodes = [
 
 // A project root with no package.json, such as a project.json root of an
 // app, publishes nothing.
-function manifest(projectRoot: string) {
+function manifest(projectRoot: string): Manifest {
   try {
-    return JSON.parse(readFileSync(join(projectRoot, 'package.json'), 'utf8'));
+    return readJsonFile<Manifest>(join(projectRoot, 'package.json'));
   } catch (error) {
     if (Error.isError(error) && 'code' in error && error.code === 'ENOENT') {
       return {};
@@ -131,8 +132,7 @@ function libInputs(
       files.push(located.input);
     } else if (located.kind === 'installed') {
       const [scope = '', name = ''] = normalizePath(file)
-        .split('/node_modules/')
-        .at(-1)!
+        .replace(/^.*\/node_modules\//s, '')
         .split('/');
       packages.push(scope.startsWith('@') ? `${scope}/${name}` : scope);
     }

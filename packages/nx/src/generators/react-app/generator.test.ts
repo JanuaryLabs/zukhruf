@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { readJson } from '@nx/devkit';
-
+import {
+  readKeys,
+  readManifest,
+  readNxJson,
+  readTsconfig,
+} from '../../testing/generated-json.ts';
 import {
   generatorTree,
   rootPackageNames,
@@ -28,7 +32,7 @@ test('the entry point is a React Router 8 SPA in data mode', async () => {
     tree.read('apps/web/src/app/app.tsx', 'utf-8') ?? '',
     /Welcome to web/,
   );
-  const packageJson = readJson(tree, 'apps/web/package.json');
+  const packageJson = readManifest(tree, 'apps/web/package.json');
   assert.equal(packageJson.name, '@acme/web');
   assert.deepEqual(packageJson.dependencies, {
     react: appPackageVersions.react,
@@ -77,9 +81,7 @@ test('the Vite config, index.html and styles carry no brand', async () => {
   assert.match(styles, /@import ['"]tailwindcss['"];/);
   assert.match(styles, /nx-tailwind-sources:start/);
   assert.match(styles, /@custom-variant dark \(&:is\(\.dark, \.dark \*\)\);/);
-  for (const path of ['apps/web/vite.config.ts', 'apps/web/index.html']) {
-    assert.doesNotMatch(tree.read(path, 'utf-8') ?? '', /[Ff]actory|text2sql/);
-  }
+  assert.doesNotMatch(viteConfig + indexHtml, /[Ff]actory|text2sql/);
 });
 
 test('the portless domain comes from the workspace scope', async () => {
@@ -88,7 +90,7 @@ test('the portless domain comes from the workspace scope', async () => {
   await reactAppGenerator(tree, { directory: 'apps/web' });
 
   assert.equal(
-    readJson(tree, 'apps/web/package.json').nx.targets.portless.command,
+    readManifest(tree, 'apps/web/package.json').nx.targets.portless.command,
     'portless --name web.meddit -- nx run @meddit/web:dev --output-style=stream-without-prefixes',
   );
 });
@@ -111,31 +113,31 @@ test('the project config loads the React, React Router and Tailwind lint configs
   assert.doesNotMatch(eslintConfig, /configs\['tailwind'\]/);
   assert.doesNotMatch(eslintConfig, /entryPoint/);
   assert.doesNotMatch(eslintConfig, /flat\/react/);
-  const rootPackageJson = readJson(tree, 'package.json');
-  for (const plugin of [
+  const rootPackageJson = readManifest(tree, 'package.json');
+  const plugins = [
     '@eslint-react/eslint-plugin',
     'eslint-plugin-better-tailwindcss',
     'eslint-plugin-jsx-a11y-x',
     'eslint-plugin-react-hooks',
     'eslint-plugin-react-you-might-not-need-an-effect',
-  ] as const) {
-    assert.equal(
-      rootPackageJson.devDependencies[plugin],
-      appPackageVersions[plugin],
-      plugin,
-    );
-  }
-  for (const name of [
-    'eslint-plugin-import',
-    'eslint-plugin-jsx-a11y',
-    'eslint-plugin-react',
-    '@swc/core',
-    '@vitest/ui',
-    'react',
-    'react-dom',
-  ]) {
-    assert.ok(!rootPackageNames(tree).includes(name), name);
-  }
+  ] as const;
+  assert.deepEqual(
+    plugins.map((plugin) => rootPackageJson.devDependencies[plugin]),
+    plugins.map((plugin) => appPackageVersions[plugin]),
+  );
+  const names = new Set(rootPackageNames(tree));
+  assert.deepEqual(
+    [
+      'eslint-plugin-import',
+      'eslint-plugin-jsx-a11y',
+      'eslint-plugin-react',
+      '@swc/core',
+      '@vitest/ui',
+      'react',
+      'react-dom',
+    ].filter((name) => names.has(name)),
+    [],
+  );
 });
 
 test('tsc --build of the app writes to out-tsc, not to the dist of Vite', async () => {
@@ -143,7 +145,7 @@ test('tsc --build of the app writes to out-tsc, not to the dist of Vite', async 
 
   await reactAppGenerator(tree, { directory: 'apps/web' });
 
-  const { compilerOptions } = readJson(tree, 'apps/web/tsconfig.app.json');
+  const { compilerOptions } = readTsconfig(tree, 'apps/web/tsconfig.app.json');
   assert.equal(compilerOptions.outDir, 'out-tsc');
   assert.equal(
     compilerOptions.tsBuildInfoFile,
@@ -156,16 +158,18 @@ test('component tests run with Vitest once, in testMode run', async () => {
 
   await reactAppGenerator(tree, { directory: 'apps/web' });
 
-  const nxJson = readJson(tree, 'nx.json');
-  const vitest = nxJson.plugins.find(
-    (entry: string | { plugin: string }) =>
-      typeof entry === 'object' && entry.plugin === '@nx/vitest',
+  const nxJson = readNxJson(tree);
+  const vitest = nxJson.plugins.filter(
+    (entry) => typeof entry === 'object' && entry.plugin === '@nx/vitest',
   );
-  assert.equal(vitest?.options.testMode, 'run');
-  assert.deepEqual(readJson(tree, 'apps/web/package.json').nx.targets.test, {
-    options: { env: { NODE_ENV: 'test' } },
-  });
-  const spec = readJson(tree, 'apps/web/tsconfig.spec.json');
+  assert.partialDeepStrictEqual(vitest, [{ options: { testMode: 'run' } }]);
+  assert.deepEqual(
+    readManifest(tree, 'apps/web/package.json').nx.targets.test,
+    {
+      options: { env: { NODE_ENV: 'test' } },
+    },
+  );
+  const spec = readTsconfig(tree, 'apps/web/tsconfig.spec.json');
   assert.ok(
     spec.compilerOptions.types.includes('@testing-library/jest-dom/vitest'),
   );
@@ -174,7 +178,7 @@ test('component tests run with Vitest once, in testMode run', async () => {
   const seed = tree.read('apps/web/src/app/app.test.tsx', 'utf-8') ?? '';
   assert.match(seed, /render\(<App \/>\)/);
   assert.match(seed, /finally \{\n\s+cleanup\(\);/);
-  const { devDependencies } = readJson(tree, 'package.json');
+  const { devDependencies } = readManifest(tree, 'package.json');
   assert.equal(devDependencies.vitest, appPackageVersions.vitest);
   assert.equal(
     devDependencies['@vitest/coverage-v8'],
@@ -188,7 +192,7 @@ test('after node-app, the test default stays the one of init, with no ^build of 
 
   await reactAppGenerator(tree, { directory: 'apps/web' });
 
-  assert.deepEqual(readJson(tree, 'nx.json').targetDefaults.test, {
+  assert.deepEqual(readNxJson(tree).targetDefaults.test, {
     options: { env: { NODE_ENV: 'production' } },
     dependsOn: ['generate', '^sdk', '...'],
   });
@@ -199,7 +203,7 @@ test('a web app alone starts the portless proxy unprivileged on HTTPS, with no T
 
   await reactAppGenerator(tree, { directory: 'apps/web' });
 
-  assert.deepEqual(readJson(tree, 'nx.json').targetDefaults.portless, {
+  assert.deepEqual(readNxJson(tree).targetDefaults.portless, {
     options: { env: { PORTLESS_UNPRIVILEGED: '1', PORTLESS_HTTPS: '1' } },
   });
 });
@@ -209,7 +213,7 @@ test('a web app alone gets only the test target default of init', async () => {
 
   await reactAppGenerator(tree, { directory: 'apps/web' });
 
-  assert.deepEqual(readJson(tree, 'nx.json').targetDefaults.test, {
+  assert.deepEqual(readNxJson(tree).targetDefaults.test, {
     options: { env: { NODE_ENV: 'production' } },
     dependsOn: ['generate', '^sdk', '...'],
   });
@@ -221,7 +225,7 @@ test('a web app alone denies the install script of the fsevents that vite brings
   await reactAppGenerator(tree, { directory: 'apps/web' });
 
   // strict-allow-scripts stops npm install on a package with no decision.
-  assert.equal(readJson(tree, 'package.json').allowScripts?.fsevents, false);
+  assert.equal(readManifest(tree, 'package.json').allowScripts.fsevents, false);
 });
 
 test('Tailwind is wired in nx.json, .prettierrc and the root packages', async () => {
@@ -229,27 +233,27 @@ test('Tailwind is wired in nx.json, .prettierrc and the root packages', async ()
 
   await reactAppGenerator(tree, { directory: 'apps/web' });
 
-  const nxJson = readJson(tree, 'nx.json');
+  const nxJson = readNxJson(tree);
   const sync = '@juristr/nx-tailwind-sync:source-directives';
   assert.deepEqual(nxJson.sync.generatorOptions[sync], {
     additionalStylePaths: ['styles.css'],
   });
-  for (const target of ['build', 'dev', 'serve']) {
-    assert.ok(
-      nxJson.targetDefaults[target].syncGenerators.includes(sync),
-      target,
-    );
-  }
+  assert.deepEqual(
+    (['build', 'dev', 'serve'] as const).filter(
+      (target) => !nxJson.targetDefaults[target].syncGenerators.includes(sync),
+    ),
+    [],
+  );
   assert.equal(nxJson.generators['@nx/react'].application.bundler, 'vite');
   assert.equal(
     nxJson.generators['@nx/react'].application.unitTestRunner,
     'none',
   );
-  assert.deepEqual(readJson(tree, '.prettierrc').plugins, [
+  assert.deepEqual(readKeys(tree, '.prettierrc').plugins, [
     '@trivago/prettier-plugin-sort-imports',
     'prettier-plugin-tailwindcss',
   ]);
-  const rootPackageJson = readJson(tree, 'package.json');
+  const rootPackageJson = readManifest(tree, 'package.json');
   assert.equal(
     rootPackageJson.devDependencies.tailwindcss,
     appPackageVersions.tailwindcss,
@@ -258,11 +262,14 @@ test('Tailwind is wired in nx.json, .prettierrc and the root packages', async ()
   assert.deepEqual(rootPackageJson.overrides['@juristr/nx-tailwind-sync'], {
     '@nx/devkit': nxVersion,
   });
-  for (const name of rootPackageNames(tree)) {
-    if (name === 'nx' || name.startsWith('@nx/')) {
-      assert.equal(rootPackageJson.devDependencies[name], nxVersion, name);
-    }
-  }
+  assert.deepEqual(
+    rootPackageNames(tree).filter(
+      (name) =>
+        (name === 'nx' || name.startsWith('@nx/')) &&
+        rootPackageJson.devDependencies[name] !== nxVersion,
+    ),
+    [],
+  );
 });
 
 test('the Vitest config gives each test the 300 s test limit of zukhruf', async () => {
@@ -301,7 +308,7 @@ test('the web dev servers run under development and its component tests under te
 
   await reactAppGenerator(tree, { directory: 'apps/web' });
 
-  const { targets } = readJson(tree, 'apps/web/package.json').nx;
+  const { targets } = readManifest(tree, 'apps/web/package.json').nx;
   assert.deepEqual(
     [targets.dev, targets.serve, targets.test.options],
     [
@@ -313,13 +320,14 @@ test('the web dev servers run under development and its component tests under te
   // The env of a project target replaces the env of the target default (Nx
   // 24 merges a plain object by replacing it), so these win over the
   // production of targetDefaults.test and .serve, which the backend gets.
-  const { targetDefaults } = readJson(tree, 'nx.json');
+  const { targetDefaults } = readNxJson(tree);
   assert.deepEqual(
     [targetDefaults.test.options.env, targetDefaults.serve.options.env],
     [{ NODE_ENV: 'production' }, { NODE_ENV: 'production' }],
   );
   assert.deepEqual(
-    readJson(tree, 'apps/backend/package.json').nx.targets.serve.options.env,
+    readManifest(tree, 'apps/backend/package.json').nx.targets.serve.options
+      .env,
     { NODE_ENV: 'production', NODE_NO_WARNINGS: '1' },
   );
 });

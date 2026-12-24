@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
+import { parseJson } from '@nx/devkit';
+
 import { Command, ExitError } from '@zukhruf/process';
 
 import { workspace } from './testing/workspace.ts';
@@ -55,7 +57,7 @@ async function releasedWorkspace(signal: AbortSignal) {
       // workspace are on PATH, as npx sets it: the preVersionCommand of nx
       // release calls nx by its name.
       env: {
-        PATH: `${join(probe.path, 'node_modules/.bin')}:${process.env['PATH']}`,
+        PATH: `${join(probe.path, 'node_modules/.bin')}:${process.env['PATH'] ?? ''}`,
         HOME: join(probe.path, 'home'),
         GIT_CONFIG_GLOBAL: '/dev/null',
         GIT_CONFIG_NOSYSTEM: '1',
@@ -87,7 +89,7 @@ async function releasedWorkspace(signal: AbortSignal) {
     /** The version of signals after `nx release version`. */
     release: async () => {
       await run('nx', 'release', 'version');
-      const manifest: { version: string } = JSON.parse(
+      const manifest = parseJson<{ version: string }>(
         await probe.read('packages/signals/package.json'),
       );
       return manifest.version;

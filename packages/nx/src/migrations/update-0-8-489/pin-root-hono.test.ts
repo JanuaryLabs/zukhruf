@@ -58,7 +58,7 @@ test('a root that declares hono keeps its version', async () => {
   assert.deepEqual(nextSteps, []);
 });
 
-test('a repo where no project pins hono stays as it is', async () => {
+test('a repo where no project pins hono stays as it is', () => {
   const tree = generatorTree();
   tree.write(
     'libs/util/package.json',
@@ -98,6 +98,6 @@ test('projects that pin different versions of hono leave the root as it is, and 
 
   assert.deepEqual(changes(tree), before);
   assert.deepEqual(nextSteps, [
-    `pin-root-hono: the projects pin different versions of hono, ${backend} (apps/backend/package.json), 4.13.19 (apps/admin/package.json); give them one version and add it to the root devDependencies, so npm installs one copy (#7272)`,
+    `pin-root-hono: the projects pin different versions of hono, ${String(backend)} (apps/backend/package.json), 4.13.19 (apps/admin/package.json); give them one version and add it to the root devDependencies, so npm installs one copy (#7272)`,
   ]);
 });

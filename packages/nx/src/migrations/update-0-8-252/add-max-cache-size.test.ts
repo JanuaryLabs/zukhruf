@@ -2,13 +2,9 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-import {
-  type NxJsonConfiguration,
-  readJson,
-  readJsonFile,
-  updateJson,
-} from '@nx/devkit';
+import { type NxJsonConfiguration, readJsonFile, updateJson } from '@nx/devkit';
 
+import { readNxJson } from '../../testing/generated-json.ts';
 import {
   changes,
   generatorTree,
@@ -26,7 +22,7 @@ test('a repo that ran init before the cap gets the nx.json that init writes now'
 
   await addMaxCacheSize(tree);
 
-  assert.deepEqual(readJson(tree, 'nx.json'), readJson(today, 'nx.json'));
+  assert.deepEqual(readNxJson(tree), readNxJson(today));
 });
 
 test('a cache cap that is there stays', async () => {
@@ -35,11 +31,11 @@ test('a cache cap that is there stays', async () => {
     nxJson.maxCacheSize = '5GB';
     return nxJson;
   });
-  const before = readJson(tree, 'nx.json');
+  const before = readNxJson(tree);
 
   await addMaxCacheSize(tree);
 
-  assert.deepEqual(readJson(tree, 'nx.json'), before);
+  assert.deepEqual(readNxJson(tree), before);
 });
 
 test('a repo whose nx.json init did not write gets no change', async () => {
@@ -63,11 +59,11 @@ test('a repo with only some of the plugins that init writes gets no change', asy
     );
     return nxJson;
   });
-  const before = readJson(tree, 'nx.json');
+  const before = readNxJson(tree);
 
   await addMaxCacheSize(tree);
 
-  assert.deepEqual(readJson(tree, 'nx.json'), before);
+  assert.deepEqual(readNxJson(tree), before);
 });
 
 test('migrations.json names the module of the migration, so nx migrate runs it', () => {

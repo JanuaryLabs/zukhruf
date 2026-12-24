@@ -4,12 +4,13 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { type Tree, readJson } from '@nx/devkit';
+import { type Tree } from '@nx/devkit';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 import { Command } from '@zukhruf/process';
 
+import { readManifest } from '../../testing/generated-json.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
 import { lintBlackBoxTests } from '../../testing/lint-black-box-tests.ts';
 import { lintManifests } from '../../testing/lint-manifests.ts';
@@ -293,8 +294,8 @@ test('better-auth and its CLI have one exact version', async () => {
 
   await authGenerator(tree, options);
 
-  const backend = readJson(tree, 'apps/backend/package.json');
-  const root = readJson(tree, 'package.json');
+  const backend = readManifest(tree, 'apps/backend/package.json');
+  const root = readManifest(tree, 'package.json');
   assert.deepEqual(
     [backend.dependencies['better-auth'], root.devDependencies.auth],
     ['1.7.30', '1.7.30'],
@@ -334,7 +335,7 @@ test('auth:generate and auth:check run the CLI on a generated client, with the d
 
   await authGenerator(tree, options);
 
-  const { targets } = readJson(tree, 'apps/backend/package.json').nx;
+  const { targets } = readManifest(tree, 'apps/backend/package.json').nx;
   const generateClient = ['^generate'];
   assert.deepEqual(targets['auth:generate'], {
     executor: 'nx:run-commands',
@@ -399,7 +400,7 @@ test('the web gets a client on its own origin and an exact better-auth', async (
   );
   assert.match(client, /^export const authClient = createAuthClient\(\);$/m);
   assert.equal(
-    readJson(tree, 'apps/web/package.json').dependencies['better-auth'],
+    readManifest(tree, 'apps/web/package.json').dependencies['better-auth'],
     appPackageVersions['better-auth'],
   );
 });
@@ -415,7 +416,7 @@ test('the backend trusts the origins of the Vite dev server and portless, and ke
   });
   tree.write(
     'apps/backend/.env',
-    `${tree.read('apps/backend/.env', 'utf-8')}`.replace(
+    (tree.read('apps/backend/.env', 'utf-8') ?? '').replace(
       /^ALLOWED_ORIGINS=.*$/m,
       'ALLOWED_ORIGINS=https://admin.example.com',
     ),
@@ -486,7 +487,7 @@ test('the backend gets a session middleware that loads startup.ts only on a requ
     /^export const signedIn = requireSession\(sessions\);$/m,
   );
   assert.equal(
-    readJson(tree, 'apps/backend/package.json').dependencies[
+    readManifest(tree, 'apps/backend/package.json').dependencies[
       '@zukhruf/authentication'
     ],
     zukhrufVersion,
@@ -517,7 +518,7 @@ test('the web gets a loader guard on its client, with the paths left to the host
   );
   assert.doesNotMatch(session, /twoFactorSetup|'\/sign-in'/);
   assert.equal(
-    readJson(tree, 'apps/web/package.json').dependencies[
+    readManifest(tree, 'apps/web/package.json').dependencies[
       '@zukhruf/authentication'
     ],
     zukhrufVersion,
@@ -534,12 +535,12 @@ test('the web gets the react-router that @zukhruf/authentication peers on, and k
     backend: 'apps/backend',
   });
   const withReactRouter = (version: string) => {
-    const manifest = readJson(tree, 'apps/web/package.json');
+    const manifest = readManifest(tree, 'apps/web/package.json');
     manifest.dependencies['react-router'] = version;
     tree.write('apps/web/package.json', JSON.stringify(manifest));
   };
   const reactRouter = () =>
-    readJson(tree, 'apps/web/package.json').dependencies['react-router'];
+    readManifest(tree, 'apps/web/package.json').dependencies['react-router'];
 
   withReactRouter('8.5.1');
   await authGenerator(tree, { ...options, web: 'apps/web' });

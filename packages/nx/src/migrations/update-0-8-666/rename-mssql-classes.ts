@@ -301,7 +301,7 @@ function moveChanges(
       for (const { element } of joining.filter((move) => move.from === from))
         changes.push(removal(source, from, element));
     }
-    if (target !== undefined && target.module.text === MSSQL) {
+    if (target?.module.text === MSSQL) {
       const start = target.module.getStart(source);
       changes.push(
         {
@@ -400,7 +400,7 @@ function warnUnfollowed(
   const fix = (read: string): string =>
     read === MOVED
       ? `import ${MOVED} from '${SQLSERVER}'`
-      : `read ${renamed.get(read)} of '${MSSQL}'`;
+      : `read ${String(renamed.get(read))} of '${MSSQL}'`;
   const visit = (node: ts.Node): void => {
     if (ts.isImportDeclaration(node)) return;
     if (ts.isExportDeclaration(node)) {

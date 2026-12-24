@@ -5,6 +5,8 @@ import { dirname, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stripVTControlCharacters } from 'node:util';
 
+import { parseJson } from '@nx/devkit';
+
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 import { Command } from '@zukhruf/process';
@@ -455,7 +457,7 @@ void test.each(
       );
       const counts = (lines: string[]) =>
         lines.filter((line) =>
-          /^ℹ (tests|pass|fail|cancelled|skipped|todo) /.test(line),
+          /^ℹ (?:tests|pass|fail|cancelled|skipped|todo) /.test(line),
         );
       await using plain = await new Command(
         process.execPath,
@@ -1054,9 +1056,7 @@ const cpuLines = async (folder: string) =>
   (await readFile(join(folder, 'test-cpu.jsonl'), 'utf8'))
     .split('\n')
     .filter(Boolean)
-    .map((line): { file: string; cpu: number; wall: number } =>
-      JSON.parse(line),
-    )
+    .map((line) => parseJson<{ file: string; cpu: number; wall: number }>(line))
     .toSorted((a, b) => a.file.localeCompare(b.file));
 
 // The variable that asks the runner for test-cpu.jsonl.
@@ -1103,8 +1103,8 @@ void test(
     assert.equal(busy?.file, join('src', 'busy.test.mjs'));
     assert.equal(idle?.file, join('src', 'idle.test.mjs'));
     assert.deepEqual(rest, []);
-    assert.ok((busy?.cpu ?? 0) >= 0.95, String(busy?.cpu));
-    assert.ok((idle?.cpu ?? Infinity) < (busy?.cpu ?? 0), String(idle?.cpu));
+    assert.ok(busy.cpu >= 0.95, String(busy.cpu));
+    assert.ok(idle.cpu < busy.cpu, String(idle.cpu));
   },
 );
 
@@ -1166,14 +1166,15 @@ void test(
       Number(await readFile(seen('spinning'), 'utf8')) / 1000;
     assert.equal(loading?.file, join('src', 'loading.test.mjs'));
     assert.ok(
-      (loading?.wall ?? 0) >= Math.max(loadingSeen, 0.3),
+      loading.wall >= Math.max(loadingSeen, 0.3),
       `${JSON.stringify(loading)}, ${loadingSeen} s seen`,
     );
     assert.equal(spinning?.file, join('src', 'spinning.test.mjs'));
     assert.ok(
-      (spinning?.wall ?? 0) >= spinningSeen && spinningSeen > 0,
+      spinning.wall >= spinningSeen,
       `${JSON.stringify(spinning)}, ${spinningSeen} s seen`,
     );
+    assert.ok(spinningSeen > 0, `${spinningSeen} s seen`);
     // The suite of the loading file leaves out the 300 ms of its loading, and
     // wall counts it: a bound that grows with the load, not a fixed one (a fixed
     // CPU bound failed on a loaded CI machine, run 51008132687).
@@ -1186,8 +1187,8 @@ void test(
         report,
       )?.[1];
     assert.ok(
-      (loading?.wall ?? 0) - Number(loadingSuite) >= 0.3,
-      `${JSON.stringify(loading)}, suite ${loadingSuite} s`,
+      loading.wall - Number(loadingSuite) >= 0.3,
+      `${JSON.stringify(loading)}, suite ${loadingSuite ?? 'missing'} s`,
     );
   },
 );

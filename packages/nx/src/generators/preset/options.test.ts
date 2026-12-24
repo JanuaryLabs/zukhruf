@@ -1,18 +1,22 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
-import { readJson, updateJson } from '@nx/devkit';
+import { parseJson, updateJson } from '@nx/devkit';
 import { validateOptsAgainstSchema } from 'nx/src/utils/params';
 
 import { test } from '@zukhruf/parameterized-test';
 
+import { readKeys, readManifest } from '../../testing/generated-json.ts';
 import { generatorTree } from '../../testing/generator-tree.ts';
 import presetGenerator from './generator.ts';
 
 test('the preset passes the license, the holder and the push switch to init', async () => {
   const tree = generatorTree();
   // nx new writes "license": "MIT" whatever the repo's license is.
-  updateJson(tree, 'package.json', (json) => ({ ...json, license: 'MIT' }));
+  updateJson(tree, 'package.json', (json: object) => ({
+    ...json,
+    license: 'MIT',
+  }));
 
   await presetGenerator(tree, {
     name: 'acme',
@@ -22,12 +26,12 @@ test('the preset passes the license, the holder and the push switch to init', as
     agentsMayPush: true,
   });
 
-  assert.equal(readJson(tree, 'package.json').license, 'Apache-2.0');
+  assert.equal(readManifest(tree, 'package.json').license, 'Apache-2.0');
   assert.match(
     tree.read('LICENSE', 'utf-8') ?? '',
     new RegExp(`\\n {3}Copyright ${new Date().getUTCFullYear()} Acme Ltd\\n`),
   );
-  assert.deepEqual(readJson(tree, '.claude/settings.json'), {
+  assert.deepEqual(readKeys(tree, '.claude/settings.json'), {
     env: { SHARED_CHECKOUT: '1' },
     permissions: { allow: ['Bash(git commit:*)', 'Bash(git push:*)'] },
   });
@@ -50,7 +54,7 @@ test('the preset with no push switch writes no .claude/settings.json', async () 
 const github = 'https://github.com/acme/source';
 
 async function readSchema(generator: 'preset' | 'init') {
-  return JSON.parse(
+  return parseJson<Parameters<typeof validateOptsAgainstSchema>[1]>(
     await readFile(
       new URL(`../${generator}/schema.json`, import.meta.url),
       'utf-8',
@@ -110,6 +114,6 @@ void test.each(
     test(`the ${generator} schema takes ${JSON.stringify(options)}`, async () => {
       const schema = await readSchema(generator);
 
-      assert.doesNotThrow(() => validateOptsAgainstSchema(options, schema));
+      validateOptsAgainstSchema(options, schema);
     }),
 );

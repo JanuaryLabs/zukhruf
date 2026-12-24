@@ -36,7 +36,7 @@ const environment = {
   ANTHROPIC_API_KEY: 'invalid',
 };
 
-async function claude(args: string[]) {
+async function claude(args: [string, ...string[]]) {
   const name = `claude ${args[0]}`;
   let completed;
   try {
@@ -66,7 +66,7 @@ async function claude(args: string[]) {
 }
 
 // `claude --version` prints `2.1.351 (Claude Code)`.
-const [version] = (await claude(['--version'])).trim().split(' ', 1);
+const version = (await claude(['--version'])).trim().replace(/ .*$/s, '');
 const types = join(plugin, '.claude-plugin', 'types');
 await rm(types, { recursive: true, force: true });
 await claude([

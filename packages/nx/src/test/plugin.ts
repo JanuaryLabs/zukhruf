@@ -264,8 +264,17 @@ function selection(tests: string[]) {
 // root, as `.` would run every folder. Without `./`, Bun takes a word as a part
 // of any path: `src` also runs `fixtures/inner/src`.
 function bunPaths(tests: string[]) {
-  const paths = new Set(tests.map((test) => `./${test.split('/')[0]}`));
+  const paths = new Set(tests.map((test) => `./${test.replace(/\/.*$/s, '')}`));
   return [...paths].toSorted().map((path) => `"${path}"`);
+}
+
+function isVite(module: unknown): module is typeof import('vite') {
+  return (
+    typeof module === 'object' &&
+    module !== null &&
+    'resolveConfig' in module &&
+    typeof module.resolveConfig === 'function'
+  );
 }
 
 // The rule of `@nx/vitest`: a `vite.config.*` whose resolved config has
@@ -276,11 +285,11 @@ async function hasViteTest(workspaceRoot: string, file: string | undefined) {
   if (file === undefined) {
     return false;
   }
-  const vite: typeof import('vite') = await import(
-    pathToFileURL(
-      createRequire(join(workspaceRoot, 'package.json')).resolve('vite'),
-    ).href
+  const path = createRequire(join(workspaceRoot, 'package.json')).resolve(
+    'vite',
   );
+  const vite: unknown = await import(pathToFileURL(path).href);
+  if (!isVite(vite)) throw new TypeError(`${path} exports no resolveConfig`);
   const config = await vite.resolveConfig(
     { configFile: join(workspaceRoot, file), mode: 'development' },
     'build',
