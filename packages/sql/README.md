@@ -434,6 +434,17 @@ A host passes the forced settings to no one: `SqlServerDataSourceOptions` has no
 // @zukhruf/sql/mssql
 import type * as mssql from 'mssql';
 
+export type {
+  SqlServerConnection,
+  SqlServerDataSource,
+  SqlServerIsolationLevel,
+  SqlServerParameter,
+  SqlServerParameters,
+  SqlServerQueryable,
+  SqlServerRow,
+  SqlServerTransaction,
+} from '@zukhruf/sql/sqlserver';
+
 export type SqlServerDataSourceOptions = Omit<
   mssql.config,
   'requestTimeout' | 'validateConnection' | 'options' | 'pool' | 'beforeConnect'
@@ -450,7 +461,7 @@ export interface SqlServerConnectionStringOptions {
   readonly pool?: SqlServerPoolOptions; // wins over Max Pool Size and Min Pool Size of the string
 }
 
-type SqlServerPoolOptions = Omit<
+export type SqlServerPoolOptions = Omit<
   mssql.PoolOpts<mssql.Connection>,
   'acquireTimeoutMillis'
 >; // the caller's signal ends a wait for a connection
@@ -472,7 +483,11 @@ export class MssqlDataSource implements SqlServerDataSource, AsyncDisposable {
   [Symbol.asyncDispose](): Promise<void>; // pool.close()
 }
 
+export type MssqlModule = typeof mssql; // the module that the data source loads at its first call
+export type { OpenTransaction }; // the mssql transaction under a MssqlTransaction; the class itself is not exported
+
 export class MssqlTransaction implements SqlServerTransaction {
+  constructor(open: OpenTransaction, signal: AbortSignal | undefined); // a host never makes one: `transaction()` gives it
   query: SqlServerQueryable['query'];
   transaction<T>(
     work: (transaction: MssqlTransaction) => Promise<T>,
@@ -557,7 +572,17 @@ export interface SqlServerConnection
   [Symbol.asyncDispose](): Promise<void>; // release()
 }
 
+export interface SqlServerMessage {
+  readonly message: string;
+  readonly number: number;
+  readonly state: number;
+  readonly class: number; // the severity
+  readonly procName: string;
+  readonly lineNumber: number;
+} // a server message, as mssql copies it from tedious
+
 export class SqlServerError extends Error {
+  constructor(message: SqlServerMessage, cause: unknown);
   readonly number: number;
   readonly state: number;
   readonly severity: number;
@@ -608,7 +633,7 @@ The type leaves out every key that the package forces, the nested ones too, beca
 // @zukhruf/sql/postgres
 
 export type PostgresParameter = PostgresScalar | readonly PostgresScalar[]; // an array goes as a Postgres array: cast it, as $1::float8[]
-type PostgresScalar =
+export type PostgresScalar =
   string | number | bigint | boolean | Date | Uint8Array | null;
 export type PostgresRow = Readonly<Record<string, unknown>>;
 
@@ -678,6 +703,16 @@ export function quoteIdentifier(name: string): string; // RangeError over 63 byt
 // @zukhruf/sql/postgres-js
 import type postgres from 'postgres';
 
+export type {
+  PostgresConnection,
+  PostgresDataSource,
+  PostgresIsolationLevel,
+  PostgresParameter,
+  PostgresQueryable,
+  PostgresRow,
+  PostgresScalar,
+} from '@zukhruf/sql/postgres';
+
 export class PostgresJsQueryable implements PostgresDataSource {
   constructor(sql: postgres.Sql);
   query: PostgresQueryable['query'];
@@ -695,6 +730,16 @@ export class PostgresJsReservedQueryable implements PostgresQueryable {
 ```ts
 // @zukhruf/sql/pg
 import type pg from 'pg';
+
+export type {
+  PostgresConnection,
+  PostgresDataSource,
+  PostgresIsolationLevel,
+  PostgresParameter,
+  PostgresQueryable,
+  PostgresRow,
+  PostgresScalar,
+} from '@zukhruf/sql/postgres';
 
 export class NodePostgresQueryable implements PostgresDataSource {
   constructor(pool: pg.Pool);

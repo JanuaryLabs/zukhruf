@@ -846,6 +846,16 @@ export class SchemaDriftError extends Error {
 // @zukhruf/schema-drift/sqlite
 import type { DatabaseSync } from 'node:sqlite';
 
+export type {
+  Drift,
+  DriftedObject,
+  DriftReport,
+  Leftover,
+  ObjectKind,
+  RemovedTable,
+  Rows,
+} from '@zukhruf/schema-drift';
+
 export class SqliteDeclaration {
   /** The statements as the caller gave them, in order, frozen. */
   readonly statements: readonly string[];
@@ -869,6 +879,16 @@ export class SqliteDeclaration {
 // @zukhruf/schema-drift/postgres
 
 // PostgresQueryable is the port of @zukhruf/sql/postgres.
+
+export type {
+  Drift,
+  DriftedObject,
+  DriftReport,
+  Leftover,
+  ObjectKind,
+  RemovedTable,
+  Rows,
+} from '@zukhruf/schema-drift';
 
 /** Each element is a CREATE statement, or a COMMENT ON statement that describes an object of an earlier element. */
 export class PostgresDeclaration {
@@ -901,6 +921,16 @@ export class PostgresDeclaration {
 // @zukhruf/schema-drift/sqlserver
 
 // SqlServerQueryable is the port of @zukhruf/sql/sqlserver.
+
+export type {
+  Drift,
+  DriftedObject,
+  DriftReport,
+  Leftover,
+  ObjectKind,
+  RemovedTable,
+  Rows,
+} from '@zukhruf/schema-drift';
 
 export class SqlServerDeclaration {
   /** The statements as the caller gave them, in order, frozen. */

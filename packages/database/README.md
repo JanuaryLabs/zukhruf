@@ -158,7 +158,7 @@ class PostgresDatabaseTransaction {
 // and SqlServerDatabaseTransaction, the same shape over SqlServerQueryable, SqlServerIsolationLevel,
 // SqlServerDataSource and SqlServerConnection.
 
-// @zukhruf/database
+// @zukhruf/database: also exports the six classes that the unions name, as types only
 type Database = SqliteDatabase | PostgresDatabase | SqlServerDatabase; // a store narrows by `engine`
 type DatabaseTransaction =
   | SqliteDatabaseTransaction

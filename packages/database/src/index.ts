@@ -8,6 +8,15 @@ import type {
   SqlServerDatabaseTransaction,
 } from './sqlserver.ts';
 
+export type {
+  PostgresDatabase,
+  PostgresDatabaseTransaction,
+  SqliteDatabase,
+  SqliteDatabaseTransaction,
+  SqlServerDatabase,
+  SqlServerDatabaseTransaction,
+};
+
 /** The database that a store takes; the store picks its driver by `engine`. */
 export type Database = SqliteDatabase | PostgresDatabase | SqlServerDatabase;
 

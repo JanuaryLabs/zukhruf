@@ -19,11 +19,4 @@ export {
   mapDriverError,
 } from './postgres-error.ts';
 export { quoteIdentifier } from './quote-identifier.ts';
-export type {
-  PostgresConnection,
-  PostgresDataSource,
-  PostgresIsolationLevel,
-  PostgresParameter,
-  PostgresQueryable,
-  PostgresRow,
-} from './postgres-queryable.ts';
+export type * from './postgres-queryable.ts';

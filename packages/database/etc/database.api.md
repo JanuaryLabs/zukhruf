@@ -15,19 +15,105 @@ import type { SqlServerDataSource } from '@zukhruf/sql/sqlserver';
 import type { SqlServerIsolationLevel } from '@zukhruf/sql/sqlserver';
 import type { SqlServerQueryable } from '@zukhruf/sql/sqlserver';
 
-// Warning: (ae-forgotten-export) The symbol "SqliteDatabase" needs to be exported by the entry point index.d.ts
-// Warning: (ae-forgotten-export) The symbol "PostgresDatabase" needs to be exported by the entry point index.d.ts
-// Warning: (ae-forgotten-export) The symbol "SqlServerDatabase" needs to be exported by the entry point index.d.ts
-//
 // @public
 export type Database = SqliteDatabase | PostgresDatabase | SqlServerDatabase;
 
-// Warning: (ae-forgotten-export) The symbol "SqliteDatabaseTransaction" needs to be exported by the entry point index.d.ts
-// Warning: (ae-forgotten-export) The symbol "PostgresDatabaseTransaction" needs to be exported by the entry point index.d.ts
-// Warning: (ae-forgotten-export) The symbol "SqlServerDatabaseTransaction" needs to be exported by the entry point index.d.ts
-//
 // @public
 export type DatabaseTransaction = SqliteDatabaseTransaction | PostgresDatabaseTransaction | SqlServerDatabaseTransaction;
+
+// @public
+export class PostgresDatabase<Q extends PostgresQueryable = PostgresQueryable> {
+    constructor(queryable: Q, options: {
+        readonly schema: string;
+        readonly migrate?: boolean;
+    });
+    readonly engine = "postgres";
+    provision(declaration: {
+        readonly name: string;
+        readonly statements: readonly string[];
+    }, options: {
+        readonly rows: Rows;
+        readonly signal?: AbortSignal;
+    }): Promise<void>;
+    readonly queryable: Q;
+    reserve(this: PostgresDatabase<PostgresDataSource>, options?: {
+        readonly signal?: AbortSignal;
+    }): Promise<PostgresConnection>;
+    readonly schema: string;
+    transaction<T>(work: (transaction: PostgresDatabaseTransaction) => Promise<T>, options?: {
+        readonly signal?: AbortSignal;
+        readonly isolationLevel?: PostgresIsolationLevel;
+    }): Promise<T>;
+}
+
+// @public
+export class PostgresDatabaseTransaction {
+    constructor(transaction: PostgresQueryable, options: {
+        readonly schema: string;
+    });
+    readonly engine = "postgres";
+    readonly queryable: PostgresQueryable;
+    readonly schema: string;
+}
+
+// @public
+export class SqliteDatabase {
+    constructor(connection: DatabaseSync, options?: {
+        readonly migrate?: boolean;
+    });
+    readonly connection: DatabaseSync;
+    readonly engine = "sqlite";
+    provision(declaration: {
+        readonly name: string;
+        readonly statements: readonly string[];
+    }, options: {
+        readonly rows: Rows;
+        readonly signal?: AbortSignal;
+    }): void;
+    transaction<T>(work: (transaction: SqliteDatabaseTransaction) => T extends PromiseLike<unknown> ? never : T): T;
+}
+
+// @public
+export class SqliteDatabaseTransaction {
+    constructor(connection: DatabaseSync);
+    readonly connection: DatabaseSync;
+    readonly engine = "sqlite";
+}
+
+// @public
+export class SqlServerDatabase<Q extends SqlServerQueryable = SqlServerQueryable> {
+    constructor(queryable: Q, options: {
+        readonly schema: string;
+        readonly migrate?: boolean;
+    });
+    readonly engine = "sqlserver";
+    provision(declaration: {
+        readonly name: string;
+        readonly statements: readonly string[];
+    }, options: {
+        readonly rows: Rows;
+        readonly signal?: AbortSignal;
+    }): Promise<void>;
+    readonly queryable: Q;
+    reserve(this: SqlServerDatabase<SqlServerDataSource>, options?: {
+        readonly signal?: AbortSignal;
+    }): Promise<SqlServerConnection>;
+    readonly schema: string;
+    transaction<T>(work: (transaction: SqlServerDatabaseTransaction) => Promise<T>, options?: {
+        readonly signal?: AbortSignal;
+        readonly isolationLevel?: SqlServerIsolationLevel;
+    }): Promise<T>;
+}
+
+// @public
+export class SqlServerDatabaseTransaction {
+    constructor(transaction: SqlServerQueryable, options: {
+        readonly schema: string;
+    });
+    readonly engine = "sqlserver";
+    readonly queryable: SqlServerQueryable;
+    readonly schema: string;
+}
 
 // (No @packageDocumentation comment for this package)
 
