@@ -17,7 +17,10 @@ import { appDirectory, projectNameOf } from '../app-directory.ts';
 import { envMarker, infraRoot } from '../dokploy/files.ts';
 import { addEnvEntry } from '../env-file.ts';
 import initGenerator from '../init/generator.ts';
+import { insertAt } from '../insert-at.ts';
 import { nodeAppDirectory, portOf } from '../node-app/node-app.ts';
+import { notFoundMarker } from '../node-app/source/app.ts';
+import { envSchemaMarker } from '../node-app/source/env.ts';
 import { harnessEnvMarker } from '../node-app/source/harness.ts';
 import { uiMountComment, uiRouteImport } from '../pair/files.ts';
 import {
@@ -62,6 +65,8 @@ const viteOrigin = 'http://localhost:5173';
 
 /** The module that the better-auth CLI loads, relative to the backend root. */
 const cliConfig = 'src/auth.cli.ts';
+
+const purpose = 'wire auth into it';
 
 /**
  * better-auth on a node-app and the db package that it is wired to: the auth
@@ -162,33 +167,25 @@ function writeIfMissing(tree: Tree, path: string, content: string): void {
   if (!tree.exists(path)) tree.write(path, content);
 }
 
-/** Replaces `marker` in a file of the backend, or stops when the file has no marker. */
-function insert(
-  tree: Tree,
-  path: string,
-  marker: string,
-  replacement: string,
-): void {
-  const content = tree.read(path, 'utf-8');
-  if (!content?.includes(marker)) {
-    throw new Error(
-      `${path} has no ${JSON.stringify(marker)}, so the generator cannot wire auth into it.`,
-    );
-  }
-  tree.write(path, content.replace(marker, replacement));
-}
-
 /** startup.ts creates the auth from the client that the prisma generator wired. */
 function wireStartup(tree: Tree, path: string, dbPackageName: string): void {
   if (tree.read(path, 'utf-8')?.includes('export const auth =')) return;
   const dbImport = `from '${dbPackageName}';\n`;
-  insert(
+  insertAt(
     tree,
     path,
     dbImport,
     `${dbImport}\nimport { createAuth } from './auth.ts';\n`,
+    purpose,
   );
   tree.write(path, `${tree.read(path, 'utf-8') ?? ''}${startupAuthTs}`);
+}
+
+/** The line of app.ts above which the auth routes go: before pair's UI mount. */
+function authMarkerOf(app: string): string {
+  if (!app.includes(uiRouteImport)) return notFoundMarker;
+  if (app.includes(uiMountComment)) return `\n${uiMountComment}`;
+  return '\n// pair fixed the path of the web build';
 }
 
 /**
@@ -198,38 +195,37 @@ function wireStartup(tree: Tree, path: string, dbPackageName: string): void {
 function mountRoutes(tree: Tree, path: string): void {
   const app = tree.read(path, 'utf-8') ?? '';
   if (app.includes(authMount)) return;
-  const marker = !app.includes(uiRouteImport)
-    ? '\napp.notFound((c) =>'
-    : app.includes(uiMountComment)
-      ? `\n${uiMountComment}`
-      : '\n// pair fixed the path of the web build';
-  insert(
+  const marker = authMarkerOf(app);
+  insertAt(
     tree,
     path,
     marker,
     `\n// better-auth answers under /api/auth.\n${authMount}\n${marker}`,
+    purpose,
   );
 }
 
 function wireEnvironment(tree: Tree, backendRoot: string): void {
   const envPath = `${backendRoot}/src/env.ts`;
   if (!tree.read(envPath, 'utf-8')?.includes('BETTER_AUTH_SECRET:')) {
-    insert(
+    insertAt(
       tree,
       envPath,
-      'const env = z.object({\n',
-      `const env = z.object({\n${authEnvTs}`,
+      envSchemaMarker,
+      `${envSchemaMarker}${authEnvTs}`,
+      purpose,
     );
   }
   // A backend that an older node-app wrote has no harness.
   const harnessPath = `${backendRoot}/src/testing/server.ts`;
   const harness = tree.read(harnessPath, 'utf-8');
   if (harness !== null && !harness.includes('BETTER_AUTH_SECRET:')) {
-    insert(
+    insertAt(
       tree,
       harnessPath,
       harnessEnvMarker,
       `${harnessEnvMarker}${harnessAuthTs}`,
+      purpose,
     );
   }
   const url = `http://localhost:${portOf(tree, backendRoot)}`;

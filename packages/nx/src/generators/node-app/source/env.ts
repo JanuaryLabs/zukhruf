@@ -1,10 +1,12 @@
+/** The line of env.ts below which a generator declares a variable. */
+export const envSchemaMarker = 'const env = z.object({\n';
+
 export function envTs(port: number): string {
   return `import z from 'zod';
 
 import { flushLogs, log } from './logging.ts';
 
-const env = z.object({
-  PORT: z.string().optional().default('${port}'),
+${envSchemaMarker}  PORT: z.string().optional().default('${port}'),
   // The bind address: 127.0.0.1 in .env, 0.0.0.0 in the image.
   HOST: z.string().min(1),
   // Kept a string: process.env stays string-valued so the ProcessEnv

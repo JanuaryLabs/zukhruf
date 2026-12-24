@@ -8,7 +8,7 @@ import { dockerfile } from './dockerfile.ts';
 
 const executor = '@nx/esbuild:esbuild';
 
-export const createRequireBanner =
+const createRequireBanner =
   "import { createRequire as nodeCreateRequire } from 'node:module'; const require = nodeCreateRequire(import.meta.url);";
 
 const tsSolutionTsconfigInput = {

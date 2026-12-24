@@ -49,3 +49,10 @@ export function changes(tree: Tree): Map<string, string | undefined> {
       .map((change) => [change.path, change.content?.toString()]),
   );
 }
+
+/** The file that a generator wrote at `path`. */
+export function generatedFile(tree: Tree, path: string): string {
+  const content = tree.read(path, 'utf-8');
+  if (content === null) throw new Error(`No generator wrote ${path}`);
+  return content;
+}

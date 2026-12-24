@@ -576,6 +576,37 @@ test('a backend whose build has an executor of no server build stops the generat
   );
 });
 
+void test.each(
+  [
+    ['src/env.ts', 'const env = z.object({\n'],
+    [
+      'src/testing/server.ts',
+      "import { NodeCommand } from '@zukhruf/process';",
+    ],
+    ['src/testing/server.ts', '  const server = resources.use(\n'],
+    ['src/testing/server.ts', "        HOST: '127.0.0.1',\n"],
+    ['src/server.ts', "import './startup.ts';"],
+    ['src/server.ts', '    await flushLogs();\n'],
+  ] as const,
+  ([path, marker]) =>
+    test(`a backend whose ${path} has no ${JSON.stringify(marker)} stops the generator, which names both`, async () => {
+      const tree = generatorTree();
+      await nodeAppGenerator(tree, { directory: 'apps/backend' });
+      const file = `apps/backend/${path}`;
+      tree.write(file, (tree.read(file, 'utf-8') ?? '').replaceAll(marker, ''));
+
+      await assert.rejects(
+        prismaGenerator(tree, {
+          directory: 'packages/db',
+          backend: 'apps/backend',
+        }),
+        {
+          message: `${file} has no ${JSON.stringify(marker)}, so the generator cannot wire the database into it.`,
+        },
+      );
+    }),
+);
+
 test('what prisma writes lints clean under @zukhruf/eslint', async () => {
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: 'apps/backend' });

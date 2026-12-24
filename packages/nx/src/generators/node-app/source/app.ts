@@ -1,3 +1,6 @@
+/** The line of app.ts above which a generator registers a route. */
+export const notFoundMarker = '\napp.notFound((c) =>';
+
 export const appTs = `import { requestLogging } from '@zukhruf/evlog/hono';
 import { Hono } from 'hono';
 import { compress } from 'hono/compress';
@@ -38,8 +41,7 @@ app.use('/api/*', compress());
 for await (const route of [import('./routes/healthz.route.ts')]) {
   route.default(app.basePath('/api'));
 }
-
-app.notFound((c) =>
+${notFoundMarker}
   c.json(
     {
       error: 'Not Found',

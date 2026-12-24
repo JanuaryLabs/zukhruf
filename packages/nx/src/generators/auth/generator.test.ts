@@ -65,6 +65,29 @@ test('a backend that the db package is not wired into stops the generator', asyn
   });
 });
 
+void test.each(
+  [
+    ['src/app.ts', '\napp.notFound((c) =>'],
+    ['src/env.ts', 'const env = z.object({\n'],
+    ['src/testing/server.ts', "        HOST: '127.0.0.1',\n"],
+  ] as const,
+  ([path, marker]) =>
+    test(`a backend whose ${path} has no ${JSON.stringify(marker)} stops the generator, which names both`, async () => {
+      const tree = generatorTree();
+      await nodeAppGenerator(tree, { directory: 'apps/backend' });
+      await prismaGenerator(tree, {
+        directory: 'packages/db',
+        backend: 'apps/backend',
+      });
+      const file = `apps/backend/${path}`;
+      tree.write(file, (tree.read(file, 'utf-8') ?? '').replaceAll(marker, ''));
+
+      await assert.rejects(authGenerator(tree, options), {
+        message: `${file} has no ${JSON.stringify(marker)}, so the generator cannot wire auth into it.`,
+      });
+    }),
+);
+
 test('a second run adds nothing twice and keeps the secret of .env', async () => {
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
