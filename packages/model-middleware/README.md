@@ -1,6 +1,6 @@
 # @zukhruf/model-middleware
 
-A model call is the slow and paid part of an AI program, and a run whose inputs did not change pays for each call again. This package wraps an AI SDK model so that each call through it asks the model only for the input that it did not answer before. A hit gives back exactly what the model gave the first time. One store keeps the answers of every model: an embedding, a reranking, a language, a decision, an image, a speech and a transcription model. The package also batches the calls that arrive together at a decision, an embedding or a reranking model into one model call, lets an equal call to a language, an image, a speech or a transcription model share the call in progress, wraps the model types that the AI SDK cannot wrap, gives each model type its default settings, and shapes the input and the output of a call: an instruction, a cut, a split, a check, unit vectors, a generate answer from a stream and the JSON schema in the prompt. It bounds the time of each attempt of a call, so that the retries of the AI SDK try a model that hangs again. It limits the calls to a model with a concurrency limit or a rate limit that several models of one server can share. It caps the calls and the tokens of a run with one usage budget that every model of the run shares. It falls back to the next model when an attempt fails before it answers, and skips a model that keeps failing for a time. It gives a language call that ends with no content and the finish reason `error` or `other` as a retryable error, so the AI SDK sends it again, and gives the host's own error in place of an error of a language call. It traces each call of an image model, which the AI SDK does not trace, through the host's telemetry integrations or as an OpenTelemetry span. It gives a model of each kind that the host cannot build, such as one whose key is missing, whose every call fails with the host's error. Its call layer gives one result for each text of an embedding or a rerank call, so a text that the model refuses fails alone. It also puts a host's system messages first in every language call, and makes a host's settings win over the caller's for each model kind.
+A model call is the slow and paid part of an AI program, and a run whose inputs did not change pays for each call again. This package wraps an AI SDK model so that each call through it asks the model only for the input that it did not answer before. A hit gives back exactly what the model gave the first time. One store keeps the answers of every model: an embedding, a reranking, a language, a decision, an image, a speech and a transcription model. The package also batches the calls that arrive together at a decision, an embedding or a reranking model into one model call, lets an equal call to a language, an image, a speech or a transcription model share the call in progress, wraps the model types that the AI SDK cannot wrap, gives each model type its default settings, and shapes the input and the output of a call: an instruction, a cut, a split, a check, unit vectors, a generate answer from a stream and the JSON schema in the prompt. It bounds the time of each attempt of a call, so that the retries of the AI SDK try a model that hangs again. It limits the calls to a model with a concurrency limit or a rate limit that several models of one server can share. It caps the calls and the tokens of a run with one usage budget that every model of the run shares. It falls back to the next model when an attempt fails before it answers, and skips a model that keeps failing for a time. It gives a language call that ends with no content and the finish reason `error` or `other` as a retryable error, so the AI SDK sends it again, and gives the host's own error in place of an error of a language call. It traces each call of an image model, which the AI SDK does not trace, through the host's telemetry integrations or as an OpenTelemetry span. It gives a model of each kind that the host cannot build, such as one whose key is missing, whose every call fails with the host's error. Its call layer gives one result for each text of an embedding or a rerank call, so a text that the model refuses fails alone. It gives one error for a model call that failed in a way that a person can fix. It also puts a host's system messages first in every language call, and makes a host's settings win over the caller's for each model kind.
 
 The words in these documents have one meaning each. See the glossary in [CONTEXT.md](./CONTEXT.md).
 
@@ -932,6 +932,148 @@ ranking.slice(0, 10); // the top ten accepted documents, with their indexes in d
 - A vector of numbers that are not finite, or of another width, is a check of the model layer: wrap the model with `embeddingValidationMiddleware`, whose error rejects the call. The call layer has no checks of its own.
 - `rerankEach` takes no `topN`: each call would cut its own group. It joins the scores of several calls into one ranking, which only a pointwise reranker allows. Cut the ranking with `slice`.
 
+## Say why a model call failed
+
+A person can fix some failures of a model call: a missing key, a spent quota, a wrong model name, a lost network. The AI SDK has a class for each, and they hold the prompt and the response beside the message. `modelCallError` of `@zukhruf/model-middleware/calls` gives one `ModelCallError` for all of them, or `undefined` for any other error ([ADR 0030](./docs/adr/0030-a-failed-model-call-is-one-owned-error-with-a-kind-that-the-caller-makes-outside-the-call.md)). `generateText`, `generateObject`, `embed` and `embedMany` reject with the error, so write this line in the `catch` around the call:
+
+```ts
+throw modelCallError(error) ?? error;
+```
+
+`streamText` gives a failure in two ways. See "A call of `streamText`" below.
+
+This program asks a gateway that refuses each request:
+
+```ts title="ask.ts"
+import { createGateway } from '@ai-sdk/gateway';
+import { generateText } from 'ai';
+
+import { report } from '@zukhruf/errors';
+import { modelCallError } from '@zukhruf/model-middleware/calls';
+
+let requests = 0;
+const gateway = createGateway({
+  apiKey: 'a-key',
+  // Stands in for the server, which refuses each request.
+  fetch: async () => {
+    requests++;
+    return Response.json(
+      { error: { message: 'Too many requests', type: 'rate_limit_exceeded' } },
+      { status: 429, headers: { 'retry-after-ms': '1' } },
+    );
+  },
+});
+
+async function ask(prompt: string): Promise<string> {
+  try {
+    const { text } = await generateText({
+      model: gateway('openai/gpt-5-mini'),
+      prompt,
+    });
+    return text;
+  } catch (error) {
+    throw modelCallError(error) ?? error;
+  }
+}
+
+try {
+  await ask('What is a refund?');
+} catch (error) {
+  console.log(report(error));
+  console.log(`${requests} requests`);
+}
+```
+
+Output:
+
+```
+{
+  kind: 'operational',
+  message: 'The model call failed with HTTP 429: Too many requests'
+}
+3 requests
+```
+
+| `failure.kind`   | When                                                                                                                                                     | Other field  |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------ |
+| `not-configured` | The host gave no key or no setting. The message names the variable                                                                                       | none         |
+| `no-such-model`  | The provider object or the registry has no such model                                                                                                    | `modelId`    |
+| `refused`        | The provider answered with an error. `statusCode` is its HTTP status, 400 or more, or `undefined` when it sent the error inside its stream and gave none | `statusCode` |
+| `no-answer`      | No answer came, a timeout middleware of this package ended the call, the answer had no body, or the connection broke in it                               | none         |
+
+- **Use it outside the call, not in a middleware.** A middleware runs inside the retries of the AI SDK, which send a call again only for the AI SDK's own errors. The 429 above is sent three times. With `modelCallError` in an `errorTranslationMiddleware` it is sent once.
+- It is `undefined` for a bug (`InvalidArgumentError`, a `TypeError`), for an answer that the AI SDK cannot use (`NoObjectGeneratedError`, `TypeValidationError`), and for an abort or a timeout of the caller's signal. `?? error` throws those as they are.
+- A `RetryError` is judged by its last error. A `TypeError` after two 429s is a bug, not a refusal.
+- `generateText` gives the same error for an AI Gateway with no key and for one with a wrong key, so both are `not-configured`. From `embed` a wrong key is `refused` with 401.
+- **Known key shapes are masked in the message.** It keeps the status and the provider's words, as one line of at most 400 characters. A known key shape in them becomes `[redacted]`: Google repeats the whole key of a suspended project in its 403.
+- The mask knows the prefixes of common providers (`sk-…`, `AIza…` and others), a JWT, a key after a label such as `api_key:`, `Bearer` or `?key=`, and each run of 32 or more letters and digits that holds a digit. So it also masks a trace id of 32 characters. A request id stays, because a provider asks you to quote it: a run after `req_` or after the words `request ID`. A key of another shape passes, and so does a part of a prompt that the provider repeats.
+- `@openrouter/ai-sdk-provider` puts the text of its upstream in the message. One line of plain text of at most 200 characters stays, such as `m is temporarily rate-limited upstream`. In place of a page, JSON or a longer text, the message is `[<upstream>] Provider returned error`.
+- The error holds its message and its `failure` only: no request, response, header or `cause`.
+
+### A call of `streamText`
+
+A failure of `streamText` comes in one of two ways:
+
+- The provider refuses the call, or sends an error inside its stream: `stream` has an `error` part, and `onError` gets the error. Nothing is thrown.
+- The connection breaks after the answer began: reading the stream throws the raw error. There is no `error` part, and `onError` is not called.
+
+So read `stream`, throw the error of an `error` part, and put one `catch` around the loop:
+
+```ts title="stream.ts"
+import { createGateway } from '@ai-sdk/gateway';
+import { streamText } from 'ai';
+
+import { report } from '@zukhruf/errors';
+import { modelCallError } from '@zukhruf/model-middleware/calls';
+
+const gateway = createGateway({
+  apiKey: 'a-key',
+  // Stands in for the server, which refuses each request.
+  fetch: async () =>
+    Response.json(
+      { error: { message: 'Too many requests', type: 'rate_limit_exceeded' } },
+      { status: 429, headers: { 'retry-after-ms': '1' } },
+    ),
+});
+
+const result = streamText({
+  model: gateway('openai/gpt-5-mini'),
+  prompt: 'What is a refund?',
+  // The default prints the raw error, which holds the prompt.
+  onError: () => {},
+});
+
+try {
+  for await (const part of result.stream) {
+    if (part.type === 'error') throw part.error;
+    if (part.type === 'text-delta') process.stdout.write(part.text);
+  }
+} catch (error) {
+  console.log(report(modelCallError(error) ?? error));
+}
+```
+
+Output:
+
+```
+{
+  kind: 'operational',
+  message: 'The model call failed with HTTP 429: Too many requests'
+}
+```
+
+| What the program reads | The provider refuses the call                             | An error inside the stream       | The connection breaks in the stream |
+| ---------------------- | --------------------------------------------------------- | -------------------------------- | ----------------------------------- |
+| `stream`               | An `error` part                                           | An `error` part                  | Throws the raw error                |
+| `textStream`           | Ends with no text                                         | Ends after the text that came    | Throws the raw error                |
+| `await result.text`    | Rejects with a `NoOutputGeneratedError` that has no cause | Resolves with the text that came | Rejects with the raw error          |
+| `onError`              | Gets the raw error                                        | Gets the raw error               | Not called                          |
+
+- `modelCallError` reads each raw error of the table. It gives `undefined` for the `NoOutputGeneratedError`.
+- A program that reads `textStream` or `text` needs both: `modelCallError` in `onError`, and in a `catch` around the read.
+- Give `onError` always. Without it, the AI SDK prints the raw error of an `error` part with `console.error`, and `inspect` of that error shows the prompt.
+- `toUIMessageStreamResponse()` answers 200, and sends `An error occurred.` for an `error` part. To send the reason, give it `onError: (error) => modelCallError(error)?.message ?? 'An error occurred.'`. When the connection breaks, the body of the response fails with the raw error.
+
 ## Keep the cache in Postgres or SQL Server
 
 The store takes the database that the host built once, of [`@zukhruf/database`](../database/README.md), and names no engine. The table goes in the schema of the database.
@@ -1009,7 +1151,7 @@ The store keeps the first value that it got for a key. A `set` with a key that t
 
 ## Errors
 
-An error of the model, of `store.get` or of `store.set` reaches the caller as it is, unless an `errorTranslationMiddleware` gives the host's own error in its place (see the table). A failed model call writes nothing. The first call of a store waits for its table (see "The table of the store"). The package has one error class, `BudgetExceededError`, because its next step differs from every other one: the run is over, and a retry is refused too.
+An error of the model, of `store.get` or of `store.set` reaches the caller as it is, unless an `errorTranslationMiddleware` gives the host's own error in its place (see the table). A failed model call writes nothing. The first call of a store waits for its table (see "The table of the store"). The package has two error classes. The next step after `BudgetExceededError` differs from every other one: the run is over, and a retry is refused too. `ModelCallError` is made only by `modelCallError`, which the caller calls.
 
 | Error                                            | When                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -1023,6 +1165,7 @@ An error of the model, of `store.get` or of `store.set` reaches the caller as it
 | `APICallError` of `@ai-sdk/provider`, no status  | `emptyResponseMiddleware`: the call ended with no content part and the finish reason `error` or `other`. `isRetryable` is true, so the AI SDK tries again while `maxRetries` lasts. The message names the model id and the finish reason, unified and raw; `url` is empty and `requestBodyValues` are the call options without the signal and the headers.                                                                                                                           |
 | The host's error of a language call              | `errorTranslationMiddleware`: `translate(error)` in place of the rejection of `doGenerate` or `doStream`, of each `error` part and of a failed read of the stream; the error that `translate` throws when it throws. An error after the call's own signal aborted passes untranslated.                                                                                                                                                                                               |
 | `BudgetExceededError`                            | A budget middleware: the `UsageBudget` of the call reached its `maxCalls` or its `maxTokens`, so the call never reached its model. `budget` is that budget, and the message names the limit and the count. The AI SDK does not retry it; when it refuses a retry, the call rejects with `RetryError` of `ai`, whose `lastError` it is.                                                                                                                                               |
+| `ModelCallError` of `/calls`                     | `modelCallError` gives it for a model call that failed in a way that a person can fix. `failure` names which (see "Say why a model call failed"). `report` of `@zukhruf/errors` gives its message.                                                                                                                                                                                                                                                                                   |
 | `CoalescingWarning`                              | A warning (`process.emitWarning`), not a rejection: every caller of a shared stream of a coalescing middleware left, and the cancel of the model's stream failed. Its `code` is `ZUKHRUF_MODEL_MIDDLEWARE_STREAM_CANCEL_FAILED`, its `detail` names the model, and its `cause` is the failure. No caller sees it, since every caller already left.                                                                                                                                   |
 | `RangeError`                                     | `new UsageBudget` got a `maxCalls` or a `maxTokens` that is not an integer of 0 or more.                                                                                                                                                                                                                                                                                                                                                                                             |
 | The errors of a coalescing middleware            | Each caller of a failed shared call rejects with the first caller's own error. A caller that aborts rejects with its signal's reason; the stream of a stream caller errors with it.                                                                                                                                                                                                                                                                                                  |
@@ -1528,6 +1671,22 @@ function rerankEach(
     documents: readonly string[];
   },
 ): Promise<RerankEachResult>;
+
+type ModelCallFailure =
+  | { readonly kind: 'not-configured' }
+  | { readonly kind: 'no-such-model'; readonly modelId: string }
+  // 400 or more; undefined for an error inside a stream with no status
+  | { readonly kind: 'refused'; readonly statusCode: number | undefined }
+  | { readonly kind: 'no-answer' };
+
+class ModelCallError extends Error {
+  readonly name: 'ModelCallError';
+  readonly failure: ModelCallFailure;
+  constructor(message: string, failure: ModelCallFailure);
+}
+
+// Outside the call: throw modelCallError(error) ?? error
+function modelCallError(error: unknown): ModelCallError | undefined;
 ```
 
 The model types are those of `@ai-sdk/provider`.
@@ -1563,6 +1722,7 @@ The model types are those of `@ai-sdk/provider`.
 - [ADR 0027](./docs/adr/0027-an-empty-response-middleware-turns-an-empty-error-or-other-finish-into-a-retryable-error.md): an empty-response middleware turns an empty `error` or `other` finish into a retryable error.
 - [ADR 0028](./docs/adr/0028-an-instruction-middleware-puts-its-system-messages-first-in-every-language-call.md): an instruction middleware puts its system messages first in every language call
 - [ADR 0029](./docs/adr/0029-an-override-settings-middleware-merges-the-call-under-its-settings.md): an override settings middleware merges the call under its settings
+- [ADR 0030](./docs/adr/0030-a-failed-model-call-is-one-owned-error-with-a-kind-that-the-caller-makes-outside-the-call.md): a failed model call is one owned error with a kind, that the caller makes outside the call
 - [Copied code](./docs/copied-code.md): the test helpers that another place also has, and the merge, the split and the fold copied from the AI SDK.
 
 ## Why not an npm package

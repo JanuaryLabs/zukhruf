@@ -22,6 +22,42 @@ export type EmbedEachResult = {
     readonly reason: unknown;
 };
 
+// @public
+export class ModelCallError extends Error {
+    constructor(message: string, failure: ModelCallFailure);
+    // (undocumented)
+    readonly failure: ModelCallFailure;
+    // (undocumented)
+    readonly name = "ModelCallError";
+}
+
+// @public
+export function modelCallError(error: unknown): ModelCallError | undefined;
+
+// @public
+export type ModelCallFailure =
+/** The host gave no key or no setting. */
+    {
+    readonly kind: 'not-configured';
+}
+/** The provider object has no model of this id. */
+| {
+    readonly kind: 'no-such-model';
+    readonly modelId: string;
+}
+/**
+* The provider answered with an error. Its HTTP status is 400 or more, and
+* undefined when the provider sent the error inside its stream and gave none.
+*/
+| {
+    readonly kind: 'refused';
+    readonly statusCode: number | undefined;
+}
+/** No answer came, or it broke off: the network, a timeout, or an empty response. */
+| {
+    readonly kind: 'no-answer';
+};
+
 // @public (undocumented)
 export type RankedDocument = RerankResult<string>['ranking'][number];
 

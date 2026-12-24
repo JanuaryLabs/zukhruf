@@ -1,0 +1,262 @@
+import {
+  GatewayAuthenticationError,
+  GatewayError,
+  GatewayResponseError,
+} from '@ai-sdk/gateway';
+import {
+  AISDKError,
+  APICallError,
+  EmptyResponseBodyError,
+  LoadAPIKeyError,
+  LoadSettingError,
+  NoSuchModelError,
+} from '@ai-sdk/provider';
+import { RetryError, StreamProviderError } from 'ai';
+
+import { ErrorScope } from '@zukhruf/errors';
+
+const errors = new ErrorScope('@zukhruf/model-middleware');
+
+/**
+ * Why a model call failed, for the person who reads it. It does not say whether
+ * to retry or to start another route (ADR 0030).
+ */
+export type ModelCallFailure =
+  /** The host gave no key or no setting. */
+  | { readonly kind: 'not-configured' }
+  /** The provider object has no model of this id. */
+  | { readonly kind: 'no-such-model'; readonly modelId: string }
+  /**
+   * The provider answered with an error. Its HTTP status is 400 or more, and
+   * undefined when the provider sent the error inside its stream and gave none.
+   */
+  | { readonly kind: 'refused'; readonly statusCode: number | undefined }
+  /** No answer came, or it broke off: the network, a timeout, or an empty response. */
+  | { readonly kind: 'no-answer' };
+
+/**
+ * A model call that failed in a way that a person can fix: a key, a quota, a
+ * model name, the network. `report` of `@zukhruf/errors` gives its message,
+ * which holds the status and the provider's own words. The constructor masks
+ * the known key shapes in the message and makes it one line of at most 400
+ * characters. A key of another shape stays in it. The error keeps no
+ * `cause`: the AI SDK's error holds the request, the response and their
+ * headers, and a printer that walks the causes would print them.
+ */
+export class ModelCallError extends Error {
+  override readonly name = 'ModelCallError';
+
+  static {
+    errors.brandOperational(this, 'ModelCallError');
+  }
+
+  readonly failure: ModelCallFailure;
+
+  constructor(message: string, failure: ModelCallFailure) {
+    super(printable(message));
+    this.failure = failure;
+  }
+}
+
+/**
+ * Gives the `ModelCallError` of what a call of `ai` threw, or undefined when it
+ * is no failed model call: a bug, an answer that the SDK cannot use, an abort.
+ *
+ * Use it outside the call: `throw modelCallError(error) ?? error`. Inside, in a
+ * middleware, it stops the retries of the AI SDK, which send only its own
+ * errors again (ADR 0030).
+ */
+export function modelCallError(error: unknown): ModelCallError | undefined {
+  if (error instanceof ModelCallError) return error;
+  // The reason does not say what failed: `maxRetriesExceeded` also ends a call
+  // whose last attempt threw a TypeError.
+  if (RetryError.isInstance(error)) return modelCallError(error.lastError);
+  if (LoadAPIKeyError.isInstance(error) || LoadSettingError.isInstance(error))
+    return new ModelCallError(error.message, { kind: 'not-configured' });
+  if (NoSuchModelError.isInstance(error))
+    return new ModelCallError(error.message, {
+      kind: 'no-such-model',
+      modelId: error.modelId,
+    });
+  if (GatewayError.isInstance(error)) return gatewayCallError(error);
+  if (isReplacedGatewayError(error)) return gatewayNotConfigured();
+  // The provider reported it, so it did answer, also when it gave no status.
+  if (StreamProviderError.isInstance(error))
+    return refused(error.statusCode, error);
+  if (APICallError.isInstance(error)) {
+    const { statusCode } = error;
+    if (statusCode === undefined || isOwnTimeout(error)) return noAnswer(error);
+    if (statusCode >= 400) return refused(statusCode, error);
+    // The status came, and the body did not, or the connection broke in it. An
+    // answer that the SDK cannot read has such a status too, and is neither.
+    return error.isRetryable ||
+      error.responseBody === '' ||
+      EmptyResponseBodyError.isInstance(error.cause)
+      ? noAnswer(error)
+      : undefined;
+  }
+  return undefined;
+}
+
+/**
+ * The timeout middlewares of this package give a 408, so that the AI SDK sends
+ * the call again, and no server sent it. Their cause is the signal's reason.
+ */
+function isOwnTimeout({ statusCode, cause }: APICallError): boolean {
+  return (
+    statusCode === 408 && Error.isError(cause) && cause.name === 'TimeoutError'
+  );
+}
+
+/**
+ * The gateway gives each failure a status, also one that no server sent: 401
+ * with no key, 408 for a timeout of its own, 500 for a lost network and for a
+ * bug in `fetch`. Its cause says which. A 401 whose cause is no answer of the
+ * server comes from the search for the key: no key, or whatever the host's own
+ * `apiKey` function threw.
+ */
+function gatewayCallError(error: GatewayError): ModelCallError | undefined {
+  if (GatewayResponseError.isInstance(error))
+    return modelCallError(error.cause);
+  if (
+    GatewayAuthenticationError.isInstance(error) &&
+    error.cause !== undefined &&
+    !APICallError.isInstance(error.cause)
+  ) {
+    return isMissingGatewayKey(error.cause)
+      ? gatewayNotConfigured()
+      : modelCallError(error.cause);
+  }
+  // @ai-sdk/gateway does not export this class.
+  if (error.name === 'GatewayTimeoutError') return noAnswer(error);
+  return error.statusCode >= 400 ? refused(error.statusCode, error) : undefined;
+}
+
+function isMissingGatewayKey(cause: unknown): boolean {
+  return (
+    LoadAPIKeyError.isInstance(cause) ||
+    // Of @vercel/oidc, which @ai-sdk/gateway does not export.
+    (Error.isError(cause) && cause.name === 'VercelOidcTokenError')
+  );
+}
+
+/**
+ * `generateText` and its siblings replace a GatewayAuthenticationError by a
+ * plain error, in production by an AISDKError, with no marker, status or cause
+ * (`wrapGatewayError` of `ai`), so only the name is left.
+ */
+function isReplacedGatewayError(error: unknown): boolean {
+  return (
+    Error.isError(error) &&
+    (error.name === 'GatewayAuthenticationError' ||
+      (error.name === 'GatewayError' && AISDKError.isInstance(error)))
+  );
+}
+
+function gatewayNotConfigured(): ModelCallError {
+  return new ModelCallError(
+    'The AI Gateway got no valid key: set the AI_GATEWAY_API_KEY environment variable.',
+    { kind: 'not-configured' },
+  );
+}
+
+/** What an error of the AI SDK says, and where it can hold a response body. */
+type ProviderError = {
+  readonly message: string;
+  readonly data?: unknown;
+  readonly responseBody?: string | undefined;
+};
+
+function refused(
+  statusCode: number | undefined,
+  error: ProviderError,
+): ModelCallError {
+  const what =
+    statusCode === undefined
+      ? 'The provider refused the model call'
+      : `The model call failed with HTTP ${statusCode}`;
+  return new ModelCallError(withProviderWords(what, error), {
+    kind: 'refused',
+    statusCode,
+  });
+}
+
+function noAnswer(error: ProviderError): ModelCallError {
+  return new ModelCallError(
+    withProviderWords('The model call got no answer', error),
+    { kind: 'no-answer' },
+  );
+}
+
+/**
+ * The provider's words, and never a response body in their place. The provider
+ * of OpenRouter puts `metadata.raw`, the body of its upstream, in the message
+ * when that is not JSON. A short reason stays; for any other body the `message`
+ * field beside it, which is OpenRouter's own, takes its place.
+ */
+function withProviderWords(
+  what: string,
+  { message, data, responseBody }: ProviderError,
+): string {
+  const answer = field(data, 'error');
+  const raw = field(field(answer, 'metadata'), 'raw');
+  const ownMessage = field(answer, 'message');
+  const replacement = typeof ownMessage === 'string' ? ownMessage : '';
+  const words =
+    typeof raw === 'string' && raw !== '' && !isShortReason(raw)
+      ? message.replace(raw, () => replacement)
+      : message;
+  const isBody =
+    (responseBody !== undefined &&
+      responseBody !== '' &&
+      words.includes(responseBody)) ||
+    /<(?:!doctype|html|head|body)\b/i.test(words);
+  return isBody || words.trim() === '' ? what : `${what}: ${words}`;
+}
+
+const REASON_LIMIT = 200;
+
+/** One line of plain text: no page, and no JSON. */
+function isShortReason(raw: string): boolean {
+  const text = raw.trim();
+  return text.length <= REASON_LIMIT && !/[\r\n<]|^[{[]/.test(text);
+}
+
+function field(value: unknown, key: string): unknown {
+  return typeof value === 'object' && value !== null
+    ? Reflect.get(value, key)
+    : undefined;
+}
+
+/**
+ * The shapes of a key, after LiteLLM's `secret_redaction.py` (ADR 0030). The
+ * first two find a key of any shape by the label before it, which stays. The
+ * last one needs no brand: a run of 32 or more letters and digits with a digit,
+ * but not a request id, which a provider asks the person to quote.
+ */
+const KEYS: readonly RegExp[] = [
+  /(?<=(?<![a-z0-9])api[ _-]?key['"]? ?[:=] ?['"]?)(?=[\w.~+/-]*\d)[\w.~+/-]{8,}(?![\w*])/gi,
+  /(?<=[?&](?:api[_-]?key|key|access_token|token|sig)=)[^\s&'"]+/gi,
+  /(?<=\bBearer )(?=[\w.~+/-]*\d|[\w.~+/-]{20})[\w.~+/-]{10,}=*/gi,
+  /(?<![A-Za-z0-9])(?:sk[-_]|csk-|gsk_|xai-|hf_|dapi|AIza|AQ\.|vck_|pplx-|nvapi-|r8_|fw_|pa-)[\w-]{16,}/g,
+  /(?<![A-Za-z0-9])ya29\.[\w.~+/-]{20,}/g,
+  /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g,
+  /(?<![\w-])eyJ[\w-]{10,}\.[\w-]+\.[\w-]*/g,
+  /(?<![a-z0-9]|\breq_|\brequest id:? )(?=[a-z]*\d)[a-z0-9]{32,}/gi,
+];
+
+const MESSAGE_LIMIT = 400;
+
+/**
+ * One line with no key. The spaces go first, so the mask reads at most one in a
+ * row, and the cut comes last, because a cut key has no known shape.
+ */
+function printable(message: string): string {
+  const line = KEYS.reduce(
+    (text, key) => text.replace(key, '[redacted]'),
+    message.replace(/\s+/g, ' ').trim(),
+  );
+  return line.length > MESSAGE_LIMIT
+    ? `${line.slice(0, MESSAGE_LIMIT - 1)}…`
+    : line;
+}
