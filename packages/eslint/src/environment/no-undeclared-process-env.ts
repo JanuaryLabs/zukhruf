@@ -39,7 +39,7 @@ function processEnvRead(
   }
   const key = memberKey(node);
   const property = node['property'];
-  if (!key || !isAstNode(property)) return undefined;
+  if (key === undefined || key === '' || !isAstNode(property)) return undefined;
   return { key, property };
 }
 
@@ -144,8 +144,7 @@ function parseDeclaredEnvKeys(startupPath: string): Set<string> {
     true,
     ts.ScriptKind.TS,
   );
-  const keys = new Set<string>();
-  let foundEnvSchema = false;
+  const schemas: ts.ObjectLiteralExpression[] = [];
 
   function visit(node: ts.Node): void {
     if (
@@ -155,21 +154,7 @@ function parseDeclaredEnvKeys(startupPath: string): Set<string> {
       node.initializer
     ) {
       const objectLiteral = zodObjectLiteral(node.initializer);
-      if (objectLiteral) {
-        foundEnvSchema = true;
-        for (const property of objectLiteral.properties) {
-          if (
-            ts.isPropertyAssignment(property) ||
-            ts.isShorthandPropertyAssignment(property) ||
-            ts.isMethodDeclaration(property)
-          ) {
-            const key = staticPropertyName(property.name);
-            if (key) {
-              keys.add(key);
-            }
-          }
-        }
-      }
+      if (objectLiteral) schemas.push(objectLiteral);
     }
 
     ts.forEachChild(node, visit);
@@ -177,12 +162,23 @@ function parseDeclaredEnvKeys(startupPath: string): Set<string> {
 
   visit(sourceFile);
 
-  if (!foundEnvSchema) {
+  if (schemas.length === 0) {
     throw new Error(
       `Could not find "const env = z.object(...)" in ${startupPath}`,
     );
   }
 
+  const keys = new Set<string>();
+  for (const property of schemas.flatMap((schema) => [...schema.properties])) {
+    if (
+      ts.isPropertyAssignment(property) ||
+      ts.isShorthandPropertyAssignment(property) ||
+      ts.isMethodDeclaration(property)
+    ) {
+      const key = staticPropertyName(property.name);
+      if (key !== undefined) keys.add(key);
+    }
+  }
   return keys;
 }
 
@@ -190,7 +186,7 @@ function declaredEnvOf(startupPath: string): DeclaredEnv {
   try {
     const { mtimeMs } = statSync(startupPath);
     const cached = declaredByStartupPath.get(startupPath);
-    if (cached && cached.mtimeMs === mtimeMs) {
+    if (cached?.mtimeMs === mtimeMs) {
       return cached;
     }
 
@@ -241,7 +237,7 @@ const rule: Rule.RuleModule = {
     const declared = declaredEnvOf(startupPath);
     const { error } = declared;
 
-    if (error) {
+    if (error !== undefined) {
       // One report per file, on its first read of process.env.
       const reads: AstNode[] = [];
       return {

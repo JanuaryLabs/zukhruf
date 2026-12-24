@@ -1,4 +1,8 @@
-import { ESLintUtils, type TSESTree } from '@typescript-eslint/utils';
+import {
+  AST_NODE_TYPES,
+  ESLintUtils,
+  type TSESTree,
+} from '@typescript-eslint/utils';
 import {
   isIntrinsicNullType,
   isIntrinsicUndefinedType,
@@ -21,13 +25,13 @@ type MessageId =
   'asyncStatic' | 'formatByName' | 'staticHelper' | 'notOwnValue';
 
 /** `from` or `parse` and then a new word, such as `fromTrec` or `parse_json`. */
-const FORMAT_BY_NAME = /^(from|parse)[^a-z]/;
+const FORMAT_BY_NAME = /^(?:from|parse)[^a-z]/;
 
 /** `Symbol.hasInstance` and the other well-known symbols: the language picks these names. */
 function wellKnownSymbol(key: TSESTree.Node): boolean {
   return (
-    key.type === 'MemberExpression' &&
-    key.object.type === 'Identifier' &&
+    key.type === AST_NODE_TYPES.MemberExpression &&
+    key.object.type === AST_NODE_TYPES.Identifier &&
     key.object.name === 'Symbol'
   );
 }
@@ -38,10 +42,13 @@ function wellKnownSymbol(key: TSESTree.Node): boolean {
  */
 function chosenName(member: StaticFunction): string | undefined {
   const { key } = member;
-  if (key.type === 'Identifier' || key.type === 'PrivateIdentifier') {
+  if (
+    key.type === AST_NODE_TYPES.Identifier ||
+    key.type === AST_NODE_TYPES.PrivateIdentifier
+  ) {
     return key.name;
   }
-  if (key.type === 'Literal') return String(key.value);
+  if (key.type === AST_NODE_TYPES.Literal) return String(key.value);
   return undefined;
 }
 
@@ -116,7 +123,7 @@ const rule = ESLintUtils.RuleCreator.withoutDocs({
     const check = (member: StaticFunction) => {
       if (member.computed && wellKnownSymbol(member.key)) return;
       const declaration = services.esTreeNodeToTSNodeMap.get(
-        member.type === 'MethodDefinition' ? member : member.value,
+        member.type === AST_NODE_TYPES.MethodDefinition ? member : member.value,
       );
       const returns = returnType(declaration);
       const name = chosenName(member);
@@ -132,7 +139,8 @@ const rule = ESLintUtils.RuleCreator.withoutDocs({
         }
         if (
           (name !== 'from' && name !== 'parse') ||
-          (member.type === 'MethodDefinition' && member.kind !== 'method')
+          (member.type === AST_NODE_TYPES.MethodDefinition &&
+            member.kind !== 'method')
         ) {
           return 'staticHelper';
         }
@@ -146,15 +154,16 @@ const rule = ESLintUtils.RuleCreator.withoutDocs({
     return {
       'MethodDefinition[static=true]'(node: TSESTree.MethodDefinition) {
         // An overload signature has no body; the implementation is reported.
-        if (node.value.type === 'TSEmptyBodyFunctionExpression') return;
+        if (node.value.type === AST_NODE_TYPES.TSEmptyBodyFunctionExpression)
+          return;
         check(node);
       },
       // A `declare` field has no value, so it is never checked.
       'PropertyDefinition[static=true]'(node: TSESTree.PropertyDefinition) {
         const { value } = node;
         if (
-          value?.type === 'ArrowFunctionExpression' ||
-          value?.type === 'FunctionExpression'
+          value?.type === AST_NODE_TYPES.ArrowFunctionExpression ||
+          value?.type === AST_NODE_TYPES.FunctionExpression
         ) {
           check({ ...node, value });
         }

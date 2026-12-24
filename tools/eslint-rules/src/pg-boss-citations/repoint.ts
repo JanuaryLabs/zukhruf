@@ -23,6 +23,7 @@ import { TemporaryFiles } from '@zukhruf/fs';
 import { Command, ExitError } from '@zukhruf/process';
 
 import { type Citation, citations, commentCitations } from './citations.ts';
+import { versionOf } from './pinned-dist.ts';
 
 const RECORD = 'pg-boss-citations.json';
 
@@ -162,10 +163,6 @@ function pinnedVersion(manifest: string): string {
     throw new Error(`${manifest} has no pg-boss dependency`);
   }
   return pin;
-}
-
-function versionOf(manifest: string): string {
-  return String(JSON.parse(readFileSync(manifest, 'utf8')).version);
 }
 
 function recordedVersion(record: string): string {

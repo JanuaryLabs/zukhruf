@@ -6,6 +6,7 @@ import {
   isAstNode,
   isType,
 } from '../authoring/ast.ts';
+import { entriesAt } from '../unknown-values.ts';
 import { DECLARATIONS, rootName } from './declarations.ts';
 import { runsInTestTarget } from './test-target.ts';
 
@@ -21,9 +22,7 @@ function declarationName(callee: unknown): string | undefined {
 }
 
 function timeoutOption(options: AstNode): AstNode | undefined {
-  const properties = Array.isArray(options['properties'])
-    ? options['properties']
-    : [];
+  const properties = entriesAt(options, 'properties');
   return properties.find(
     (property: unknown): property is AstNode =>
       isType(property, 'Property') &&
@@ -60,7 +59,7 @@ const rule: Rule.RuleModule = {
         if (!isAstNode(node)) return;
         const name = declarationName(node['callee']);
         if (name === undefined || !DECLARATIONS.has(name)) return;
-        const args = Array.isArray(node['arguments']) ? node['arguments'] : [];
+        const args = entriesAt(node, 'arguments');
         for (const argument of args) {
           if (!isType(argument, 'ObjectExpression')) continue;
           const property = timeoutOption(argument);

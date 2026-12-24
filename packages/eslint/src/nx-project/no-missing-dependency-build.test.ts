@@ -131,8 +131,8 @@ describe('no-missing-dependency-build', () => {
     ).filter(({ ruleId }) => ruleId === 'zukhruf/no-missing-dependency-build');
 
     // Assert
-    const reported = findings.map(
-      ({ message }) => /^Target "([^"]+)"/.exec(message)?.[1],
+    const reported = findings.map(({ message }) =>
+      String(/^Target "([^"]+)"/.exec(message)?.[1]),
     );
     assert.deepEqual(reported.toSorted(), [
       'lazy',

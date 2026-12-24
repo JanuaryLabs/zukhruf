@@ -6,6 +6,7 @@ import type { Rule } from 'eslint';
 import { satisfies, validRange } from 'semver';
 
 import { isType } from '../authoring/ast.ts';
+import { contextWithOptions } from '../authoring/rule-options.ts';
 import { isRecord, stringsAt } from '../unknown-values.ts';
 
 // Nx's own selector for an entry of `dependencies`, `peerDependencies` or
@@ -34,16 +35,12 @@ export function withInstalledVersions(rule: Rule.RuleModule): Rule.RuleModule {
     create(context) {
       const options: unknown = context.options[0];
       const listeners = rule.create(
-        Object.create(context, {
-          options: {
-            value: [
-              {
-                ...(isRecord(options) ? options : {}),
-                checkVersionMismatches: false,
-              },
-            ],
+        contextWithOptions(context, [
+          {
+            ...(isRecord(options) ? options : {}),
+            checkVersionMismatches: false,
           },
-        }),
+        ]),
       );
       // Nx returns no listeners where it checks nothing: a file that is not a
       // package.json, no cached graph, or a project without a build target.

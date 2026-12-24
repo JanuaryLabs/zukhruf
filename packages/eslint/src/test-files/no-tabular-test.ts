@@ -1,4 +1,5 @@
 import {
+  AST_NODE_TYPES,
   ESLintUtils,
   type ParserServices,
   type TSESLint,
@@ -102,8 +103,8 @@ function isNode(value: unknown): value is Node {
 
 function isFunction(node: Node | null | undefined): node is FunctionNode {
   return (
-    node?.type === 'ArrowFunctionExpression' ||
-    node?.type === 'FunctionExpression'
+    node?.type === AST_NODE_TYPES.ArrowFunctionExpression ||
+    node?.type === AST_NODE_TYPES.FunctionExpression
   );
 }
 
@@ -112,21 +113,21 @@ function rootOf(node: Node | null | undefined): string | undefined {
   let current = node;
   for (;;) {
     switch (current?.type) {
-      case 'Identifier':
+      case AST_NODE_TYPES.Identifier:
         return current.name;
-      case 'ThisExpression':
+      case AST_NODE_TYPES.ThisExpression:
         return 'this';
-      case 'MemberExpression':
+      case AST_NODE_TYPES.MemberExpression:
         current = current.object;
         break;
-      case 'CallExpression':
+      case AST_NODE_TYPES.CallExpression:
         current = current.callee;
         break;
-      case 'TSNonNullExpression':
-      case 'TSAsExpression':
+      case AST_NODE_TYPES.TSNonNullExpression:
+      case AST_NODE_TYPES.TSAsExpression:
         current = current.expression;
         break;
-      case 'AwaitExpression':
+      case AST_NODE_TYPES.AwaitExpression:
         current = current.argument;
         break;
       default:
@@ -139,12 +140,12 @@ function unwrap(node: Node | null | undefined): Node | undefined {
   let current = node ?? undefined;
   for (;;) {
     switch (current?.type) {
-      case 'TSAsExpression':
-      case 'TSSatisfiesExpression':
-      case 'TSNonNullExpression':
+      case AST_NODE_TYPES.TSAsExpression:
+      case AST_NODE_TYPES.TSSatisfiesExpression:
+      case AST_NODE_TYPES.TSNonNullExpression:
         current = current.expression;
         break;
-      case 'AwaitExpression':
+      case AST_NODE_TYPES.AwaitExpression:
         current = current.argument;
         break;
       default:
@@ -167,8 +168,8 @@ function patternNames(
 
 function rowNamesOf(loop: TSESTree.ForOfStatement): Set<string> {
   return patternNames(
-    loop.left.type === 'VariableDeclaration'
-      ? loop.left.declarations[0]?.id
+    loop.left.type === AST_NODE_TYPES.VariableDeclaration
+      ? loop.left.declarations[0].id
       : loop.left,
   );
 }
@@ -177,14 +178,14 @@ function rowNamesOf(loop: TSESTree.ForOfStatement): Set<string> {
 function isReference(identifier: TSESTree.Identifier): boolean {
   const { parent } = identifier;
   if (
-    parent.type === 'MemberExpression' &&
+    parent.type === AST_NODE_TYPES.MemberExpression &&
     parent.property === identifier &&
     !parent.computed
   ) {
     return false;
   }
   return !(
-    parent.type === 'Property' &&
+    parent.type === AST_NODE_TYPES.Property &&
     parent.key === identifier &&
     !parent.computed &&
     (!parent.shorthand || parent.value !== identifier)
@@ -193,24 +194,26 @@ function isReference(identifier: TSESTree.Identifier): boolean {
 
 /** `assert.equal(…)`, `expect(…)`, `assertValid(…)` or `t.assert.equal(…)`. */
 function isAssertion(call: Call): boolean {
-  if (call.type !== 'CallExpression') return false;
+  if (call.type !== AST_NODE_TYPES.CallExpression) return false;
   const root = rootOf(call.callee) ?? '';
   const { callee } = call;
   return (
     ASSERTS.has(root) ||
-    /^(assert|expect)[A-Z]/.test(root) ||
-    (callee.type === 'MemberExpression' &&
-      callee.object.type === 'MemberExpression' &&
+    /^(?:assert|expect)[A-Z]/.test(root) ||
+    (callee.type === AST_NODE_TYPES.MemberExpression &&
+      callee.object.type === AST_NODE_TYPES.MemberExpression &&
       propertyName(callee.object) === 'assert')
   );
 }
 
 /** A call that declares a test or a suite, also a `t.test(…)` subtest: such a loop is prefer-each's. */
 function declares(call: Call): boolean {
-  if (call.type !== 'CallExpression') return false;
+  if (call.type !== AST_NODE_TYPES.CallExpression) return false;
   const { callee } = call;
   const name =
-    callee.type === 'MemberExpression' ? propertyName(callee) : undefined;
+    callee.type === AST_NODE_TYPES.MemberExpression
+      ? propertyName(callee)
+      : undefined;
   return (
     DECLARATIONS.has(rootOf(callee) ?? '') || name === 'test' || name === 'it'
   );
@@ -239,7 +242,7 @@ class Tree {
   refersTo(root: Node, names: ReadonlySet<string>): boolean {
     for (const node of this.nodes(root)) {
       if (
-        node.type === 'Identifier' &&
+        node.type === AST_NODE_TYPES.Identifier &&
         names.has(node.name) &&
         isReference(node)
       ) {
@@ -252,7 +255,8 @@ class Tree {
   calls(root: Node): Call[] {
     return [...this.nodes(root)].filter(
       (node): node is Call =>
-        node.type === 'CallExpression' || node.type === 'NewExpression',
+        node.type === AST_NODE_TYPES.CallExpression ||
+        node.type === AST_NODE_TYPES.NewExpression,
     );
   }
 }
@@ -270,26 +274,26 @@ class FileNames {
 
   constructor(program: TSESTree.Program, tree: Tree) {
     for (const statement of program.body) {
-      if (statement.type === 'ImportDeclaration') {
+      if (statement.type === AST_NODE_TYPES.ImportDeclaration) {
         for (const specifier of statement.specifiers) {
           this.#imports.set(specifier.local.name, statement.source.value);
         }
       }
       const declaration =
-        statement.type === 'ExportNamedDeclaration'
+        statement.type === AST_NODE_TYPES.ExportNamedDeclaration
           ? statement.declaration
           : statement;
       if (
-        (declaration?.type === 'FunctionDeclaration' ||
-          declaration?.type === 'ClassDeclaration') &&
+        (declaration?.type === AST_NODE_TYPES.FunctionDeclaration ||
+          declaration?.type === AST_NODE_TYPES.ClassDeclaration) &&
         declaration.id
       ) {
         this.moduleFunctions.add(declaration.id.name);
       }
-      if (declaration?.type === 'VariableDeclaration') {
+      if (declaration?.type === AST_NODE_TYPES.VariableDeclaration) {
         for (const declarator of declaration.declarations) {
           if (
-            declarator.id.type === 'Identifier' &&
+            declarator.id.type === AST_NODE_TYPES.Identifier &&
             makesFunction(declarator)
           ) {
             this.moduleFunctions.add(declarator.id.name);
@@ -300,8 +304,8 @@ class FileNames {
     for (const name of this.moduleFunctions) this.outerFunctions.add(name);
     for (const node of tree.nodes(program)) {
       if (
-        node.type === 'VariableDeclarator' &&
-        node.id.type === 'Identifier' &&
+        node.type === AST_NODE_TYPES.VariableDeclarator &&
+        node.id.type === AST_NODE_TYPES.Identifier &&
         node.init &&
         node.parent.kind === 'const' &&
         !this.#constants.has(node.id.name)
@@ -310,10 +314,10 @@ class FileNames {
         if (value !== undefined) this.#constants.set(node.id.name, value);
       }
       const name =
-        node.type === 'FunctionDeclaration'
+        node.type === AST_NODE_TYPES.FunctionDeclaration
           ? node.id?.name
-          : node.type === 'VariableDeclarator' &&
-              node.id.type === 'Identifier' &&
+          : node.type === AST_NODE_TYPES.VariableDeclarator &&
+              node.id.type === AST_NODE_TYPES.Identifier &&
               makesFunction(node)
             ? node.id.name
             : undefined;
@@ -336,7 +340,8 @@ class FileNames {
 
 function makesFunction(declarator: TSESTree.VariableDeclarator): boolean {
   return (
-    isFunction(declarator.init) || declarator.init?.type === 'ClassExpression'
+    isFunction(declarator.init) ||
+    declarator.init?.type === AST_NODE_TYPES.ClassExpression
   );
 }
 
@@ -403,25 +408,27 @@ class ValueFacts {
 
 function* patternIdentifiers(pattern: Node): Generator<TSESTree.Identifier> {
   switch (pattern.type) {
-    case 'Identifier':
+    case AST_NODE_TYPES.Identifier:
       yield pattern;
       break;
-    case 'ObjectPattern':
+    case AST_NODE_TYPES.ObjectPattern:
       for (const property of pattern.properties) {
         yield* patternIdentifiers(
-          property.type === 'RestElement' ? property.argument : property.value,
+          property.type === AST_NODE_TYPES.RestElement
+            ? property.argument
+            : property.value,
         );
       }
       break;
-    case 'ArrayPattern':
+    case AST_NODE_TYPES.ArrayPattern:
       for (const element of pattern.elements) {
         if (element) yield* patternIdentifiers(element);
       }
       break;
-    case 'AssignmentPattern':
+    case AST_NODE_TYPES.AssignmentPattern:
       yield* patternIdentifiers(pattern.left);
       break;
-    case 'RestElement':
+    case AST_NODE_TYPES.RestElement:
       yield* patternIdentifiers(pattern.argument);
       break;
     default:
@@ -466,8 +473,12 @@ class CaseLoop {
       return undefined;
     }
     let table = unwrap(loop.right);
-    if (table?.type === 'Identifier') table = names.constant(table.name);
-    if (table?.type !== 'ArrayExpression' || table.elements.length < 2) {
+    if (table?.type === AST_NODE_TYPES.Identifier)
+      table = names.constant(table.name);
+    if (
+      table?.type !== AST_NODE_TYPES.ArrayExpression ||
+      table.elements.length < 2
+    ) {
       return undefined;
     }
     const calls = tree.calls(loop.body);
@@ -492,12 +503,13 @@ class CaseLoop {
     this.#rows = rowNamesOf(loop);
     const locals = new Set<string>();
     for (const node of tree.nodes(loop.body)) {
-      if (node.type === 'VariableDeclarator') patternNames(node.id, locals);
+      if (node.type === AST_NODE_TYPES.VariableDeclarator)
+        patternNames(node.id, locals);
     }
     this.#bodyLocals = locals;
     for (const node of tree.nodes(test.body)) {
       if (
-        node.type === 'VariableDeclarator' &&
+        node.type === AST_NODE_TYPES.VariableDeclarator &&
         node.range[1] <= loop.range[0]
       ) {
         for (const name of patternNames(node.id)) this.#before.set(name, node);
@@ -505,7 +517,7 @@ class CaseLoop {
     }
     const outerRows = new Set<string>();
     for (let node: Node | undefined = test.parent; node; node = node.parent) {
-      if (node.type === 'ForOfStatement') {
+      if (node.type === AST_NODE_TYPES.ForOfStatement) {
         for (const name of rowNamesOf(node)) outerRows.add(name);
       }
     }
@@ -522,7 +534,7 @@ class CaseLoop {
       grew = false;
       for (const node of tree.nodes(loop.body)) {
         if (
-          node.type !== 'VariableDeclarator' ||
+          node.type !== AST_NODE_TYPES.VariableDeclarator ||
           !node.init ||
           !tree.refersTo(node.init, tainted)
         ) {
@@ -548,7 +560,7 @@ class CaseLoop {
           (call.arguments.some((argument) =>
             this.#tree.refersTo(argument, this.#tainted),
           ) ||
-            (call.callee.type === 'Identifier' &&
+            (call.callee.type === AST_NODE_TYPES.Identifier &&
               this.#rows.has(call.callee.name))),
       );
     if (
@@ -576,9 +588,12 @@ class CaseLoop {
   #accumulates(): boolean {
     return this.#tree.nodes(this.#loop.body).some((node) => {
       let target: TSESTree.Node | undefined;
-      if (node.type === 'AssignmentExpression' && node.operator !== '=') {
+      if (
+        node.type === AST_NODE_TYPES.AssignmentExpression &&
+        node.operator !== '='
+      ) {
         target = node.left;
-      } else if (node.type === 'UpdateExpression') {
+      } else if (node.type === AST_NODE_TYPES.UpdateExpression) {
         target = node.argument;
       }
       const root = rootOf(target);
@@ -603,8 +618,8 @@ class CaseLoop {
     for (const call of rowCalls) {
       const root = rootOf(call.callee);
       if (
-        call.type !== 'CallExpression' ||
-        call.callee.type !== 'MemberExpression' ||
+        call.type !== AST_NODE_TYPES.CallExpression ||
+        call.callee.type !== AST_NODE_TYPES.MemberExpression ||
         root === undefined ||
         !this.#before.has(root) ||
         !isStatement(call) ||
@@ -624,10 +639,10 @@ class CaseLoop {
   ): boolean {
     if (row === null) return true;
     switch (row.type) {
-      case 'AwaitExpression':
-      case 'ThisExpression':
+      case AST_NODE_TYPES.AwaitExpression:
+      case AST_NODE_TYPES.ThisExpression:
         return false;
-      case 'CallExpression':
+      case AST_NODE_TYPES.CallExpression:
         return (
           !top ||
           (!this.#before.has(rootOf(row.callee) ?? '') &&
@@ -641,10 +656,10 @@ class CaseLoop {
                 ),
             ))
         );
-      case 'Identifier':
-      case 'MemberExpression':
+      case AST_NODE_TYPES.Identifier:
+      case AST_NODE_TYPES.MemberExpression:
         return !this.#isResult(rootOf(row), 'row');
-      case 'SpreadElement':
+      case AST_NODE_TYPES.SpreadElement:
         return this.#writtenOut(row.argument, false);
       default:
         return true;
@@ -656,11 +671,11 @@ class CaseLoop {
     row: TSESTree.Expression | TSESTree.SpreadElement | null,
   ): boolean {
     return (
-      row?.type === 'ArrayExpression' &&
+      row?.type === AST_NODE_TYPES.ArrayExpression &&
       row.elements.some(
         (element) =>
-          (element?.type === 'Identifier' ||
-            element?.type === 'MemberExpression') &&
+          (element?.type === AST_NODE_TYPES.Identifier ||
+            element?.type === AST_NODE_TYPES.MemberExpression) &&
           this.#isResult(rootOf(element), 'row'),
       )
     );
@@ -671,13 +686,17 @@ class CaseLoop {
       call.arguments.some((argument) =>
         this.#tree.refersTo(argument, this.#rows),
       ) ||
-      (call.callee.type === 'Identifier' && this.#rows.has(call.callee.name));
-    if (call.type === 'NewExpression') {
+      (call.callee.type === AST_NODE_TYPES.Identifier &&
+        this.#rows.has(call.callee.name));
+    if (call.type === AST_NODE_TYPES.NewExpression) {
       return usesRow && !GLOBALS.has(rootOf(call.callee) ?? '');
     }
     let base: Node = call.callee;
-    while (base.type === 'MemberExpression') base = base.object;
-    if (base.type !== 'Identifier' && base.type !== 'ThisExpression') {
+    while (base.type === AST_NODE_TYPES.MemberExpression) base = base.object;
+    if (
+      base.type !== AST_NODE_TYPES.Identifier &&
+      base.type !== AST_NODE_TYPES.ThisExpression
+    ) {
       return false;
     }
     const root = rootOf(call.callee);
@@ -688,8 +707,8 @@ class CaseLoop {
       subject &&
       !call.arguments.some(
         (argument) =>
-          (argument.type === 'Identifier' ||
-            argument.type === 'MemberExpression') &&
+          (argument.type === AST_NODE_TYPES.Identifier ||
+            argument.type === AST_NODE_TYPES.MemberExpression) &&
           this.#isResult(rootOf(argument)),
       )
     );
@@ -718,8 +737,8 @@ class CaseLoop {
   #actsOnInstance(call: TSESTree.CallExpression, root: string): boolean {
     return (
       this.#before.has(root) &&
-      call.callee.type === 'MemberExpression' &&
-      call.callee.object.type === 'Identifier' &&
+      call.callee.type === AST_NODE_TYPES.MemberExpression &&
+      call.callee.object.type === AST_NODE_TYPES.Identifier &&
       this.#factsOf(root).instance &&
       this.#acquired(root) &&
       call.arguments.some((argument) =>
@@ -730,12 +749,12 @@ class CaseLoop {
 
   #acquired(name: string): boolean {
     const value = unwrap(this.#before.get(name)?.init);
-    if (value?.type === 'NewExpression') {
+    if (value?.type === AST_NODE_TYPES.NewExpression) {
       return !GLOBALS.has(rootOf(value.callee) ?? '');
     }
     return (
-      value?.type === 'CallExpression' &&
-      value.callee.type === 'Identifier' &&
+      value?.type === AST_NODE_TYPES.CallExpression &&
+      value.callee.type === AST_NODE_TYPES.Identifier &&
       !this.#before.has(value.callee.name)
     );
   }
@@ -754,7 +773,7 @@ class CaseLoop {
       if (isAssertion(call)) return false;
       const root = rootOf(call.callee) ?? '';
       const subject =
-        call.type === 'NewExpression'
+        call.type === AST_NODE_TYPES.NewExpression
           ? !GLOBALS.has(root)
           : this.#names.moduleFunctions.has(root) ||
             this.#names.importsSubject(root);
@@ -818,14 +837,15 @@ class CaseLoop {
       .nodes(value)
       .some(
         (node) =>
-          node.type === 'CallExpression' ||
-          node.type === 'NewExpression' ||
-          node.type === 'AwaitExpression' ||
-          node.type === 'ThisExpression',
+          node.type === AST_NODE_TYPES.CallExpression ||
+          node.type === AST_NODE_TYPES.NewExpression ||
+          node.type === AST_NODE_TYPES.AwaitExpression ||
+          node.type === AST_NODE_TYPES.ThisExpression,
       );
     if (!computed && !this.#readsNonData(value, name)) return 'data';
     if (
-      (value.type !== 'NewExpression' && value.type !== 'CallExpression') ||
+      (value.type !== AST_NODE_TYPES.NewExpression &&
+        value.type !== AST_NODE_TYPES.CallExpression) ||
       this.#before.has(rootOf(value.callee) ?? '') ||
       GLOBALS.has(rootOf(value.callee) ?? '') ||
       value.arguments.some((argument) => this.#readsNonData(argument, name))
@@ -857,7 +877,7 @@ class CaseLoop {
     let reads = false;
     for (const each of this.#tree.nodes(node)) {
       if (
-        each.type === 'Identifier' &&
+        each.type === AST_NODE_TYPES.Identifier &&
         each.name !== self &&
         this.#before.has(each.name) &&
         isReference(each) &&
@@ -881,16 +901,19 @@ function enclosingTestCase(node: Node): FunctionNode | undefined {
 function isStatement(call: Call): boolean {
   const { parent } = call;
   return (
-    parent.type === 'ExpressionStatement' ||
-    (parent.type === 'AwaitExpression' &&
-      parent.parent.type === 'ExpressionStatement')
+    parent.type === AST_NODE_TYPES.ExpressionStatement ||
+    (parent.type === AST_NODE_TYPES.AwaitExpression &&
+      parent.parent.type === AST_NODE_TYPES.ExpressionStatement)
   );
 }
 
 /** A loop inside a callback of the test, such as one that `waitFor` retries, cannot become `test.each`. */
 function enclosingFunction(node: Node): Node | undefined {
   for (let current = node.parent; current; current = current.parent) {
-    if (isFunction(current) || current.type === 'FunctionDeclaration') {
+    if (
+      isFunction(current) ||
+      current.type === AST_NODE_TYPES.FunctionDeclaration
+    ) {
       return current;
     }
   }

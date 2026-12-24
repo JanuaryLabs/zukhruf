@@ -1,15 +1,17 @@
+import { z } from 'zod';
+
 import { type Commit, type Outcome, Step } from '@zukhruf/git-hooks';
 
 const project = 'tools/peer-dependencies';
 
-interface ProjectJson {
-  targets: { check: { inputs: readonly unknown[] } };
-}
+const PROJECT_JSON = z.object({
+  targets: z.object({ check: z.object({ inputs: z.array(z.unknown()) }) }),
+});
 
 // The files that the check reads are the inputs of its nx target, so the
 // step reads them from the staged project.json and the two lists cannot
 // drift. `default` is each file of the project, as nx reads it.
-function inputGlobs({ targets }: ProjectJson): string[] {
+function inputGlobs({ targets }: z.infer<typeof PROJECT_JSON>): string[] {
   return targets.check.inputs.map((input) => {
     if (input === 'default') return `${project}/**`;
     if (typeof input === 'string' && input.startsWith('{workspaceRoot}/'))
@@ -33,7 +35,7 @@ export class PeerDependencies extends Step<Commit> {
     const projectJson = await tree.read(`${project}/project.json`);
     if (projectJson === undefined)
       return this.fail(`the staged commit has no ${project}/project.json`);
-    const projectConfig: ProjectJson = JSON.parse(projectJson);
+    const projectConfig = PROJECT_JSON.parse(JSON.parse(projectJson));
     if (!(await commit.touches(inputGlobs(projectConfig))))
       return this.skip('no staged file that the peer check reads');
     const snapshot = await commit.snapshot({ packages: true });
@@ -47,7 +49,7 @@ export class PeerDependencies extends Step<Commit> {
       );
     const output = `${stdout}${stderr}`.trimEnd();
     return this.fail(
-      `node ${project}/src/check.ts exited with ${status}:\n${output}`,
+      `node ${project}/src/check.ts exited with ${String(status)}:\n${output}`,
     );
   }
 }

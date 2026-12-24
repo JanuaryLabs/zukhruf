@@ -5,6 +5,7 @@ import type { Rule } from 'eslint';
 
 import { isType } from '../authoring/ast.ts';
 import { objectProperties } from '../authoring/json-ast.ts';
+import { entriesAt } from '../unknown-values.ts';
 import { projectOf } from '../workspace/project-manifest.ts';
 import { workspaceRootOf } from '../workspace/workspace-root.ts';
 
@@ -15,9 +16,7 @@ function stringValue(node: unknown): string | undefined {
 }
 
 function arrayElements(node: unknown): unknown[] {
-  return isType(node, 'JSONArrayExpression') && Array.isArray(node['elements'])
-    ? node['elements']
-    : [];
+  return isType(node, 'JSONArrayExpression') ? entriesAt(node, 'elements') : [];
 }
 
 /**

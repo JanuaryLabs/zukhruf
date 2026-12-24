@@ -7,6 +7,7 @@ import {
   isType,
   resolvedVariable,
 } from '../authoring/ast.ts';
+import { entriesAt } from '../unknown-values.ts';
 
 const LOOPS = ['WhileStatement', 'DoWhileStatement', 'ForStatement'];
 const ASSERT_EQUAL = new Set([
@@ -147,7 +148,7 @@ function hasClockRead(context: Rule.RuleContext, node: AstNode): boolean {
 /** The expression that an assertion checks for truth: `assert(x)`, `assert.ok(x)`, `assert.equal(x, true)`. */
 function assertedTrue(call: AstNode): unknown {
   const callee = call['callee'];
-  const args = Array.isArray(call['arguments']) ? call['arguments'] : [];
+  const args = entriesAt(call, 'arguments');
   if (identifierName(callee) === 'assert') return args[0];
   if (!isType(callee, 'MemberExpression')) return undefined;
   const object = callee['object'];

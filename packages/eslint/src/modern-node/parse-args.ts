@@ -1,4 +1,9 @@
-import { ASTUtils, ESLintUtils, type TSESTree } from '@typescript-eslint/utils';
+import {
+  ASTUtils,
+  AST_NODE_TYPES,
+  ESLintUtils,
+  type TSESTree,
+} from '@typescript-eslint/utils';
 
 import { eslintRule } from '../authoring/rule-module.ts';
 
@@ -7,7 +12,7 @@ function isArgumentOf(
   node: TSESTree.Node,
 ): boolean {
   return (
-    call?.type === 'CallExpression' &&
+    call?.type === AST_NODE_TYPES.CallExpression &&
     call.arguments.some((argument) => argument === node)
   );
 }
@@ -21,12 +26,14 @@ function goesToCall(node: TSESTree.Node): boolean {
   const { parent } = node;
   if (isArgumentOf(parent, node)) return true;
   return (
-    parent?.type === 'Property' &&
+    parent?.type === AST_NODE_TYPES.Property &&
     parent.value === node &&
     !parent.computed &&
-    ((parent.key.type === 'Identifier' && parent.key.name === 'args') ||
-      (parent.key.type === 'Literal' && parent.key.value === 'args')) &&
-    parent.parent.type === 'ObjectExpression' &&
+    ((parent.key.type === AST_NODE_TYPES.Identifier &&
+      parent.key.name === 'args') ||
+      (parent.key.type === AST_NODE_TYPES.Literal &&
+        parent.key.value === 'args')) &&
+    parent.parent.type === AST_NODE_TYPES.ObjectExpression &&
     isArgumentOf(parent.parent.parent, parent.parent)
   );
 }
@@ -36,12 +43,12 @@ function passedWhole(argv: TSESTree.MemberExpression): boolean {
   if (goesToCall(argv)) return true;
   const slice = argv.parent;
   return (
-    slice.type === 'MemberExpression' &&
+    slice.type === AST_NODE_TYPES.MemberExpression &&
     slice.object === argv &&
     !slice.computed &&
-    slice.property.type === 'Identifier' &&
+    slice.property.type === AST_NODE_TYPES.Identifier &&
     slice.property.name === 'slice' &&
-    slice.parent.type === 'CallExpression' &&
+    slice.parent.type === AST_NODE_TYPES.CallExpression &&
     slice.parent.callee === slice &&
     goesToCall(slice.parent)
   );
@@ -56,12 +63,12 @@ function passedWhole(argv: TSESTree.MemberExpression): boolean {
 function isEntryScriptPath(argv: TSESTree.MemberExpression): boolean {
   const index = argv.parent;
   return (
-    index.type === 'MemberExpression' &&
+    index.type === AST_NODE_TYPES.MemberExpression &&
     index.object === argv &&
     index.computed &&
-    index.property.type === 'Literal' &&
+    index.property.type === AST_NODE_TYPES.Literal &&
     index.property.value === 1 &&
-    index.parent.type !== 'BinaryExpression'
+    index.parent.type !== AST_NODE_TYPES.BinaryExpression
   );
 }
 
@@ -83,7 +90,7 @@ const rule = ESLintUtils.RuleCreator.withoutDocs({
     return {
       MemberExpression(node) {
         if (
-          node.object.type !== 'Identifier' ||
+          node.object.type !== AST_NODE_TYPES.Identifier ||
           node.object.name !== 'process'
         ) {
           return;

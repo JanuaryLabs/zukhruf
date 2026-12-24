@@ -31,7 +31,7 @@ const VALUE_FLAGS = new Set([
 const SCRIPT = /\.(?:[cm]?ts|[cm]?js)$/;
 const GLOB = /[*?[{]/;
 const OPERATOR = /^(?:&&|\|\||[;|&\n])/;
-const ENV_ASSIGNMENT = /^[A-Za-z_]\w*=/;
+const ENV_ASSIGNMENT = /^[a-z_]\w*=/i;
 
 /**
  * The simple commands of a shell command line, each as its words: quotes are
@@ -47,7 +47,7 @@ export function simpleCommands(line: string): string[][] {
   };
   for (let index = 0; index < line.length; index++) {
     const char = line.charAt(index);
-    if (quote) {
+    if (quote !== undefined) {
       if (char === quote) quote = undefined;
       else if (char === '\\' && quote === '"' && index + 1 < line.length) {
         index++;
@@ -56,7 +56,7 @@ export function simpleCommands(line: string): string[][] {
       continue;
     }
     const operator = OPERATOR.exec(line.slice(index))?.[0];
-    if (operator) {
+    if (operator !== undefined) {
       endWord();
       commands.push([]);
       index += operator.length - 1;

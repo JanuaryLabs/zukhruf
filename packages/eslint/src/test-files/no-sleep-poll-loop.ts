@@ -6,6 +6,7 @@ import {
   isAstNode,
   isType,
 } from '../authoring/ast.ts';
+import { entriesAt } from '../unknown-values.ts';
 
 const TIMERS = new Set(['setTimeout', 'sleep', 'delay']);
 const LOOPS = new Set(['WhileStatement', 'DoWhileStatement', 'ForStatement']);
@@ -32,9 +33,7 @@ function isTimerCall(node: unknown): boolean {
 function isTimer(awaited: unknown): boolean {
   if (isTimerCall(awaited)) return true;
   if (!isType(awaited, 'NewExpression')) return false;
-  const executor = Array.isArray(awaited['arguments'])
-    ? awaited['arguments'][0]
-    : undefined;
+  const [executor] = entriesAt(awaited, 'arguments');
   const body = isAstNode(executor) ? executor['body'] : undefined;
   return (
     isTimerCall(body) ||

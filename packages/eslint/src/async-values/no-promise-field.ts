@@ -1,4 +1,8 @@
-import { ESLintUtils, type TSESTree } from '@typescript-eslint/utils';
+import {
+  AST_NODE_TYPES,
+  ESLintUtils,
+  type TSESTree,
+} from '@typescript-eslint/utils';
 import {
   intersectionConstituents,
   isSymbolFlagSet,
@@ -146,8 +150,8 @@ function fieldName(
     | TSESTree.TSAbstractAccessorProperty
     | TSESTree.TSParameterProperty,
 ): TSESTree.Node {
-  if (node.type !== 'TSParameterProperty') return node.key;
-  return node.parameter.type === 'AssignmentPattern'
+  if (node.type !== AST_NODE_TYPES.TSParameterProperty) return node.key;
+  return node.parameter.type === AST_NODE_TYPES.AssignmentPattern
     ? node.parameter.left
     : node.parameter;
 }

@@ -2,6 +2,7 @@ import nx from '@nx/eslint-plugin';
 import type { Rule } from 'eslint';
 
 import { ruleOf } from '../authoring/rule-module.ts';
+import { contextWithOptions } from '../authoring/rule-options.ts';
 import { testSupportFiles } from '../manifest/test-support.ts';
 import { withInstalledVersions } from '../nx-policy/installed-versions.ts';
 import { isRecord, stringsAt } from '../unknown-values.ts';
@@ -37,20 +38,14 @@ const rule: Rule.RuleModule = {
       node,
       isRecord(options) && options['includeTransitiveDependencies'] === true,
     );
-    const projectContext: Rule.RuleContext = Object.create(context, {
-      options: {
-        value: [
-          {
-            ...(isRecord(options) ? options : {}),
-            ignoredFiles: [
-              ...stringsAt(options, 'ignoredFiles'),
-              ...testSupport,
-            ],
-          },
-        ],
-      },
-    });
-    return nxDependencyChecks.create(projectContext);
+    return nxDependencyChecks.create(
+      contextWithOptions(context, [
+        {
+          ...(isRecord(options) ? options : {}),
+          ignoredFiles: [...stringsAt(options, 'ignoredFiles'), ...testSupport],
+        },
+      ]),
+    );
   },
 };
 

@@ -11,14 +11,19 @@ import type { Rule } from 'eslint';
 
 import { type AstNode, isAstNode, isType } from '../authoring/ast.ts';
 import { objectProperties } from '../authoring/json-ast.ts';
-import { isRecord } from '../unknown-values.ts';
+import { entriesAt, isRecord } from '../unknown-values.ts';
 import { readJson } from '../workspace/project-manifest.ts';
 import { type Script, scriptsRun } from './command-scripts.ts';
 import { packageEntry, splitSpecifier } from './package-entry.ts';
 import { loadedSpecifiers, relativeModule } from './static-imports.ts';
 import { taskClosure } from './task-closure.ts';
 
-type Devkit = typeof import('@nx/devkit');
+type Devkit = Pick<
+  typeof import('@nx/devkit'),
+  | 'getOutputsForTargetAndConfiguration'
+  | 'readCachedProjectGraph'
+  | 'workspaceRoot'
+>;
 
 interface WorkspacePackage {
   readonly node: ProjectGraphProjectNode;
@@ -36,17 +41,33 @@ interface BuiltImport {
 
 const RUNS_SOURCE = /\.(?:[cm]?ts|[cm]?js)$/;
 
+function isDevkit(value: unknown): value is Devkit {
+  return (
+    isRecord(value) &&
+    typeof value['getOutputsForTargetAndConfiguration'] === 'function' &&
+    typeof value['readCachedProjectGraph'] === 'function' &&
+    typeof value['workspaceRoot'] === 'string'
+  );
+}
+
 // @nx/devkit is an optional peer of this entry, which non-Nx repos load too,
 // so it is required only when a project.json is linted.
 function loadDevkit(): Devkit | undefined {
+  let devkit: unknown;
   try {
-    return createRequire(import.meta.url)('@nx/devkit');
+    devkit = createRequire(import.meta.url)('@nx/devkit');
   } catch (error) {
     if (isRecord(error) && error['code'] === 'MODULE_NOT_FOUND') {
       return undefined;
     }
     throw error;
   }
+  if (!isDevkit(devkit)) {
+    throw new TypeError(
+      '@nx/devkit does not export what no-missing-dependency-build reads',
+    );
+  }
+  return devkit;
 }
 
 // There is no cached graph before Nx builds one, as on a fresh clone; Nx's
@@ -82,11 +103,8 @@ function commandLines(
       typeof options['cwd'] === 'string'
         ? resolve(root, interpolate(options['cwd'], node))
         : root;
-    const commands = [
-      options['command'],
-      ...(Array.isArray(options['commands']) ? options['commands'] : []),
-    ];
-    return commands.flatMap((command: unknown) => {
+    const commands = [options['command'], ...entriesAt(options, 'commands')];
+    return commands.flatMap((command) => {
       const line = isRecord(command) ? command['command'] : command;
       return typeof line === 'string'
         ? [{ line: interpolate(line, node), cwd }]
@@ -138,13 +156,17 @@ class BuiltImportFinder {
     const found: BuiltImport[] = [];
     const seen = new Set<string>();
     const queue = [file];
-    for (let current = queue.pop(); current; current = queue.pop()) {
+    for (
+      let current = queue.pop();
+      current !== undefined;
+      current = queue.pop()
+    ) {
       if (seen.has(current)) continue;
       seen.add(current);
       for (const specifier of loadedSpecifiers(current)) {
         if (specifier.startsWith('.')) {
           const module = relativeModule(current, specifier);
-          if (module) queue.push(module);
+          if (module !== undefined) queue.push(module);
           continue;
         }
         const { name, subpath } = splitSpecifier(specifier);
@@ -188,7 +210,7 @@ class BuiltImportFinder {
 
 function rootObject(program: unknown): AstNode | undefined {
   if (!isAstNode(program)) return undefined;
-  const [statement] = Array.isArray(program['body']) ? program['body'] : [];
+  const [statement] = entriesAt(program, 'body');
   return isType(statement, 'JSONExpressionStatement') &&
     isType(statement['expression'], 'JSONObjectExpression')
     ? statement['expression']
@@ -212,14 +234,12 @@ function addDependencyBuild(
   const dependsOn = propertyNamed(value, 'dependsOn')?.['value'];
   if (dependsOn !== undefined) {
     if (!isType(dependsOn, 'JSONArrayExpression')) return undefined;
-    const [first] = Array.isArray(dependsOn['elements'])
-      ? dependsOn['elements']
-      : [];
+    const [first] = entriesAt(dependsOn, 'elements');
     return isAstNode(first)
       ? (fixer) => fixer.insertTextBefore(first, '"^build", ')
       : (fixer) => fixer.replaceText(dependsOn, '["^build"]');
   }
-  const [first] = Array.isArray(value['properties']) ? value['properties'] : [];
+  const [first] = entriesAt(value, 'properties');
   return isType(first, 'JSONProperty')
     ? (fixer) => fixer.insertTextBefore(first, '"dependsOn": ["^build"], ')
     : (fixer) => fixer.replaceText(value, '{ "dependsOn": ["^build"] }');

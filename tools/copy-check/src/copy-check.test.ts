@@ -249,7 +249,7 @@ test('a helper of one name in three test files of a package, with a renamed vari
     ['one.test.ts', 'two.test.ts'],
     ['one.test.ts', 'testing/three.ts'],
     ['two.test.ts', 'testing/three.ts'],
-  ]) {
+  ] as const) {
     assert.ok(
       lines.some(
         (line) =>

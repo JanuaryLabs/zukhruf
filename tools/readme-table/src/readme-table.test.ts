@@ -52,7 +52,7 @@ async function git(workspace: string, ...args: string[]) {
     clock: globalThis,
     cwd: workspace,
   }).run();
-  if (ran.exitCode !== 0) throw new ExitError(`git ${args[0]}`, ran);
+  if (ran.exitCode !== 0) throw new ExitError(`git ${args.join(' ')}`, ran);
 }
 
 test('a staged package with no row fails the check, and says how to fix it', async () => {

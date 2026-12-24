@@ -46,7 +46,8 @@ export function workspacePackageName(
  * the builds: the source's code never loads the target.
  */
 export function isImport({ type }: ProjectGraphDependency): boolean {
-  return type !== DependencyType.implicit;
+  const implicit: string = DependencyType.implicit;
+  return type !== implicit;
 }
 
 /**

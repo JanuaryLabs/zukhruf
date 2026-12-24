@@ -9,7 +9,7 @@ import {
   isType,
   resolvedVariable,
 } from '../authoring/ast.ts';
-import { isRecord } from '../unknown-values.ts';
+import { entriesAt, isRecord } from '../unknown-values.ts';
 
 /** Timers that take a callback: `setTimeout(() => reject(...), ms)`. */
 const CALLBACK_TIMERS = new Set(['setTimeout']);
@@ -92,7 +92,7 @@ function rejectingExecutor(context: Rule.RuleContext, node: AstNode): boolean {
   ) {
     return false;
   }
-  const params = Array.isArray(executor['params']) ? executor['params'] : [];
+  const params = entriesAt(executor, 'params');
   return calledByTimer(declared(context, executor, identifierName(params[1])));
 }
 
@@ -260,9 +260,7 @@ function estreeMarker(context: Rule.RuleContext, node: AstNode): Marker {
     member(name) {
       const object = uncast(node);
       if (!isType(object, 'ObjectExpression')) return undefined;
-      const properties: unknown[] = Array.isArray(object['properties'])
-        ? object['properties']
-        : [];
+      const properties: unknown[] = entriesAt(object, 'properties');
       const property = properties.find(
         (candidate) =>
           isType(candidate, 'Property') &&
@@ -331,7 +329,7 @@ function resolvingExecutorMarker(
   ) {
     return undefined;
   }
-  const params = Array.isArray(executor['params']) ? executor['params'] : [];
+  const params = entriesAt(executor, 'params');
   return timerResolvedMarker(
     context,
     declared(context, executor, identifierName(params[0])),
@@ -474,9 +472,7 @@ function isRace(node: unknown): node is AstNode {
 
 function raceElements(race: AstNode): unknown[] {
   const array = argumentsOf(race)[0];
-  return isType(array, 'ArrayExpression') && Array.isArray(array['elements'])
-    ? array['elements']
-    : [];
+  return isType(array, 'ArrayExpression') ? entriesAt(array, 'elements') : [];
 }
 
 /** The marker of a race against one timer that resolves. */
@@ -825,9 +821,7 @@ class Reads {
     if (isType(pattern, 'Identifier')) {
       bindings.push({ name: identifierName(pattern), marker });
     } else if (isType(pattern, 'ObjectPattern')) {
-      const properties: unknown[] = Array.isArray(pattern['properties'])
-        ? pattern['properties']
-        : [];
+      const properties: unknown[] = entriesAt(pattern, 'properties');
       for (const property of properties) {
         const key =
           isType(property, 'Property') && property['computed'] !== true

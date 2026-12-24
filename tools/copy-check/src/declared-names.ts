@@ -20,10 +20,11 @@ export function declaredNames(
     const first = line(node.getStart(source));
     const last = line(node.end);
     if (last < start || first > end) return false;
-    let narrower = false;
+    const collected: boolean[] = [];
     ts.forEachChild(node, (child) => {
-      if (collect(child)) narrower = true;
+      collected.push(collect(child));
     });
+    const narrower = collected.includes(true);
     const name = declarationName(node);
     if (name === undefined) return narrower;
     if (!narrower) names.add(name);

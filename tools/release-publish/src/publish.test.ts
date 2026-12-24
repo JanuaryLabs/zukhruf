@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { symlink } from 'node:fs/promises';
 import { join } from 'node:path';
+import { text } from 'node:stream/consumers';
 import { fileURLToPath } from 'node:url';
 
 import { TemporaryFiles } from '@zukhruf/fs';
@@ -55,7 +56,7 @@ async function registry(
   const staging = new Map<string, number>();
   const published: string[] = [];
   const server = new HttpServer(async (request, response) => {
-    for await (const chunk of request) void chunk;
+    await text(request);
     const path = decodeURIComponent(request.url ?? '').slice(1);
     if (request.method === 'PUT') {
       published.push(path);

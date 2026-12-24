@@ -1,6 +1,7 @@
 import {
+  AST_NODE_TYPES,
   ESLintUtils,
-  type TSESLint,
+  TSESLint,
   type TSESTree,
 } from '@typescript-eslint/utils';
 
@@ -21,8 +22,8 @@ function importOf(
   const definition = scope.references.find(
     (reference) => reference.identifier === node,
   )?.resolved?.defs[0];
-  return definition?.type === 'ImportBinding' &&
-    definition.parent.type === 'ImportDeclaration' &&
+  return definition?.type === TSESLint.Scope.DefinitionType.ImportBinding &&
+    definition.parent.type === AST_NODE_TYPES.ImportDeclaration &&
     SOURCES.has(definition.parent.source.value)
     ? definition.node
     : undefined;
@@ -33,17 +34,20 @@ function isApiErrorClass(
   right: TSESTree.Expression,
 ): boolean {
   if (
-    right.type === 'MemberExpression' &&
+    right.type === AST_NODE_TYPES.MemberExpression &&
     !right.computed &&
-    right.property.type === 'Identifier' &&
+    right.property.type === AST_NODE_TYPES.Identifier &&
     right.property.name === 'APIError'
   ) {
-    return importOf(scope, right.object)?.type === 'ImportNamespaceSpecifier';
+    return (
+      importOf(scope, right.object)?.type ===
+      AST_NODE_TYPES.ImportNamespaceSpecifier
+    );
   }
   const node = importOf(scope, right);
   return (
-    node?.type === 'ImportSpecifier' &&
-    node.imported.type === 'Identifier' &&
+    node?.type === AST_NODE_TYPES.ImportSpecifier &&
+    node.imported.type === AST_NODE_TYPES.Identifier &&
     node.imported.name === 'APIError'
   );
 }

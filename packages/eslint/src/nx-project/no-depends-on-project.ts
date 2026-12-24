@@ -2,6 +2,7 @@ import type { Rule } from 'eslint';
 
 import { isType } from '../authoring/ast.ts';
 import { objectProperties } from '../authoring/json-ast.ts';
+import { entriesAt } from '../unknown-values.ts';
 import { projectTargets } from './targets.ts';
 
 /**
@@ -41,9 +42,7 @@ const rule: Rule.RuleModule = {
           const dependsOn = new Map(objectProperties(target)).get('dependsOn');
           const entries = dependsOn?.['value'];
           if (!isType(entries, 'JSONArrayExpression')) continue;
-          const elements: unknown[] = Array.isArray(entries['elements'])
-            ? entries['elements']
-            : [];
+          const elements = entriesAt(entries, 'elements');
           for (const entry of elements) {
             const projects = new Map(objectProperties(entry)).get('projects');
             if (projects === undefined) continue;

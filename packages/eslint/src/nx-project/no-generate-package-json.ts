@@ -13,7 +13,7 @@ const ESBUILD = '@nx/esbuild:esbuild';
 
 function usesPackageManagerWorkspaces(root: string): boolean {
   const manifest = readJsonc(join(root, 'package.json'));
-  if (isRecord(manifest) && manifest['workspaces']) return true;
+  if (isRecord(manifest) && Boolean(manifest['workspaces'])) return true;
   return /^packages\s*:/m.test(
     readText(join(root, 'pnpm-workspace.yaml')) ?? '',
   );
@@ -38,7 +38,9 @@ function isTsSolutionWorkspace(root: string): boolean {
   if (!isRecord(solution) || solution['extends'] !== './tsconfig.base.json') {
     return false;
   }
-  if (!solution['files'] && !solution['include']) return false;
+  if (!(Boolean(solution['files']) || Boolean(solution['include']))) {
+    return false;
+  }
   if (!emptyOrUnset(solution['files']) || !emptyOrUnset(solution['include'])) {
     return false;
   }
@@ -116,7 +118,9 @@ const rule: Rule.RuleModule = {
             );
             if (option === undefined) continue;
             const setting = option['value'];
-            if (!isType(setting, 'JSONLiteral') || !setting['value']) continue;
+            const generates =
+              isType(setting, 'JSONLiteral') && Boolean(setting['value']);
+            if (!generates) continue;
             context.report({
               node: option,
               messageId: 'generatePackageJson',

@@ -86,7 +86,7 @@ const rule: Rule.RuleModule = {
   create(context) {
     const filename = context.physicalFilename;
     const workspaceRoot = workspaceRootOf(dirname(filename));
-    if (!workspaceRoot) {
+    if (workspaceRoot === undefined) {
       return {};
     }
     const roots = assetRoots(workspaceRoot, filename);
@@ -166,7 +166,7 @@ const rule: Rule.RuleModule = {
         return;
       }
       const baseRoot = rootResolving(base, existsSync);
-      if (!baseRoot) {
+      if (baseRoot === undefined) {
         context.report({
           node: element,
           messageId: 'missingPattern',
@@ -193,7 +193,7 @@ const rule: Rule.RuleModule = {
         return;
       }
       const inputRoot = rootResolving(input, isDirectory);
-      if (!inputRoot) {
+      if (inputRoot === undefined) {
         context.report({
           node: value,
           messageId: 'missingInput',

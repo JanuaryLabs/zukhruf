@@ -19,16 +19,19 @@ const SOURCES_OF: Record<string, readonly string[]> = {
  * list; none when the file cannot be read.
  */
 function compilerOptions(tsconfig: string): ts.CompilerOptions | undefined {
-  const { config, error } = ts.readConfigFile(tsconfig, ts.sys.readFile);
-  if (error || !isRecord(config)) return undefined;
+  const read: { config?: unknown; error?: ts.Diagnostic } = ts.readConfigFile(
+    tsconfig,
+    (path) => ts.sys.readFile(path),
+  );
+  if (read.error || !isRecord(read.config)) return undefined;
   const host: ts.ParseConfigHost = {
     useCaseSensitiveFileNames: ts.sys.useCaseSensitiveFileNames,
     readDirectory: () => [],
-    fileExists: ts.sys.fileExists,
-    readFile: ts.sys.readFile,
+    fileExists: (path) => ts.sys.fileExists(path),
+    readFile: (path) => ts.sys.readFile(path),
   };
   return ts.parseJsonConfigFileContent(
-    config,
+    read.config,
     host,
     dirname(tsconfig),
     undefined,

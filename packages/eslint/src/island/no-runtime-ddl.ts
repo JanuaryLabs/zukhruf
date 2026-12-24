@@ -1,5 +1,6 @@
 import {
   ASTUtils,
+  AST_NODE_TYPES,
   ESLintUtils,
   type TSESLint,
   type TSESTree,
@@ -54,8 +55,14 @@ function keptDdl(text: string): Statement[] {
     const statement = piece.trim();
     const match = DDL.exec(statement);
     const groups = match?.groups;
-    if (!match || !groups?.['verb'] || !groups['kind']) continue;
-    if (groups['temp']) continue;
+    if (
+      !match ||
+      groups?.['verb'] === undefined ||
+      groups['kind'] === undefined
+    ) {
+      continue;
+    }
+    if (groups['temp'] !== undefined) continue;
     const kind = groups['kind'].toUpperCase();
     let name = (groups['name'] ?? '').replace(/[("]+$/, '');
     if (kind === 'INDEX') {
@@ -65,7 +72,7 @@ function keptDdl(text: string): Statement[] {
       const rest = statement.slice(match[0].length);
       const table =
         /\bon\s+(\S+?)\s*\(/i.exec(rest) ?? /\bon\s+(\S+)/i.exec(rest);
-      if (table?.[1]) name = table[1];
+      if (table?.[1] !== undefined) name = table[1];
     }
     // A SQL Server #table, or an object of SQLite's temp or Postgres's
     // pg_temp schema, lives for one session.
@@ -144,16 +151,19 @@ const rule = ESLintUtils.RuleCreator.withoutDocs({
     ) {
       if (seen.has(node)) return;
       seen.add(node);
-      if (node.type === 'Literal' || node.type === 'TemplateLiteral') {
+      if (
+        node.type === AST_NODE_TYPES.Literal ||
+        node.type === AST_NODE_TYPES.TemplateLiteral
+      ) {
         declared.add(node);
       }
-      if (node.type === 'Identifier') {
+      if (node.type === AST_NODE_TYPES.Identifier) {
         for (const definition of ASTUtils.findVariable(
           source.getScope(node),
           node,
         )?.defs ?? []) {
           if (
-            definition.node.type === 'VariableDeclarator' &&
+            definition.node.type === AST_NODE_TYPES.VariableDeclarator &&
             definition.node.init
           ) {
             markDeclared(definition.node.init, seen);
@@ -178,39 +188,36 @@ const rule = ESLintUtils.RuleCreator.withoutDocs({
     ): string | undefined {
       if (seen.has(expression)) return undefined;
       seen.add(expression);
-      if (expression.type === 'Literal') {
+      if (expression.type === AST_NODE_TYPES.Literal) {
         return typeof expression.value === 'string'
           ? expression.value
           : undefined;
       }
-      if (expression.type === 'TemplateLiteral') {
+      if (expression.type === AST_NODE_TYPES.TemplateLiteral) {
         return readText(expression, seen);
       }
       if (
-        expression.type === 'CallExpression' &&
+        expression.type === AST_NODE_TYPES.CallExpression &&
         expression.arguments.length > 0 &&
         expression.arguments.every(
           (argument) =>
-            argument.type === 'Literal' && typeof argument.value === 'string',
+            argument.type === AST_NODE_TYPES.Literal &&
+            typeof argument.value === 'string',
         )
       ) {
         return (
           PLACEHOLDER +
-          expression.arguments
-            .map((argument) =>
-              argument.type === 'Literal' ? String(argument.value) : '',
-            )
-            .join('')
+          expression.arguments.map((argument) => argument.value).join('')
         );
       }
-      if (expression.type !== 'Identifier') return undefined;
+      if (expression.type !== AST_NODE_TYPES.Identifier) return undefined;
       const definition = ASTUtils.findVariable(
         source.getScope(expression),
         expression,
       )?.defs[0];
       if (
-        definition?.node.type !== 'VariableDeclarator' ||
-        definition.parent?.type !== 'VariableDeclaration' ||
+        definition?.node.type !== AST_NODE_TYPES.VariableDeclarator ||
+        definition.parent?.type !== AST_NODE_TYPES.VariableDeclaration ||
         definition.parent.kind !== 'const' ||
         !definition.node.init
       ) {
@@ -223,7 +230,7 @@ const rule = ESLintUtils.RuleCreator.withoutDocs({
       node: TSESTree.Literal | TSESTree.TemplateLiteral,
       seen = new Set<TSESTree.Node>(),
     ): string | undefined {
-      if (node.type === 'Literal') {
+      if (node.type === AST_NODE_TYPES.Literal) {
         return typeof node.value === 'string' ? node.value : undefined;
       }
       return node.quasis
@@ -241,7 +248,10 @@ const rule = ESLintUtils.RuleCreator.withoutDocs({
 
     function inspect(node: TSESTree.Literal | TSESTree.TemplateLiteral) {
       // A literal inside a template is read as part of that template.
-      if (node.type === 'Literal' && node.parent.type === 'TemplateLiteral') {
+      if (
+        node.type === AST_NODE_TYPES.Literal &&
+        node.parent.type === AST_NODE_TYPES.TemplateLiteral
+      ) {
         return;
       }
       const text = readText(node);
@@ -256,9 +266,9 @@ const rule = ESLintUtils.RuleCreator.withoutDocs({
         if (!DRIFT_IMPORT.test(node.source.value)) return;
         for (const specifier of node.specifiers) {
           if (
-            specifier.type === 'ImportSpecifier' &&
+            specifier.type === AST_NODE_TYPES.ImportSpecifier &&
             DECLARATION_IMPORT.test(
-              specifier.imported.type === 'Identifier'
+              specifier.imported.type === AST_NODE_TYPES.Identifier
                 ? specifier.imported.name
                 : specifier.imported.value,
             )
@@ -269,7 +279,7 @@ const rule = ESLintUtils.RuleCreator.withoutDocs({
       },
       NewExpression(node) {
         if (
-          node.callee.type === 'Identifier' &&
+          node.callee.type === AST_NODE_TYPES.Identifier &&
           (DECLARATION_CLASS.test(node.callee.name) ||
             declarationNames.has(node.callee.name))
         ) {
@@ -278,9 +288,9 @@ const rule = ESLintUtils.RuleCreator.withoutDocs({
       },
       CallExpression(node) {
         if (
-          node.callee.type !== 'MemberExpression' ||
+          node.callee.type !== AST_NODE_TYPES.MemberExpression ||
           node.callee.computed ||
-          node.callee.property.type !== 'Identifier'
+          node.callee.property.type !== AST_NODE_TYPES.Identifier
         ) {
           return;
         }

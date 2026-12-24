@@ -115,11 +115,11 @@ const rule: Rule.RuleModule = {
             continue;
           }
           const key = propertyKeyName(property);
-          if (!key || !pathEnvKeys.has(key)) {
+          if (key === undefined || !pathEnvKeys.has(key)) {
             continue;
           }
           const method = bannedMethodInChain(property['value']);
-          if (method) {
+          if (method !== undefined) {
             context.report({
               node: property,
               messageId: 'noDefault',

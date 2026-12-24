@@ -47,7 +47,7 @@ function implementationPaths(collectionPath: string): string[] {
     return isRecord(entries) ? Object.values(entries) : [];
   }).flatMap((entry) => {
     const path = isRecord(entry)
-      ? entry['implementation'] || entry['factory']
+      ? [entry['implementation'], entry['factory']].find(Boolean)
       : undefined;
     if (typeof path !== 'string') return [];
     const module = resolve(dirname(collectionPath), path.replace(/#.*$/, ''));

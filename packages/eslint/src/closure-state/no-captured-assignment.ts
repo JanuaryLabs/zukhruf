@@ -1,4 +1,8 @@
-import { ESLintUtils, type TSESLint } from '@typescript-eslint/utils';
+import {
+  AST_NODE_TYPES,
+  ESLintUtils,
+  TSESLint,
+} from '@typescript-eslint/utils';
 
 import { eslintRule } from '../authoring/rule-module.ts';
 
@@ -6,8 +10,9 @@ import { eslintRule } from '../authoring/rule-module.ts';
 function assignable(variable: TSESLint.Scope.Variable): boolean {
   return variable.defs.some(
     (def) =>
-      def.type === 'Parameter' ||
-      (def.type === 'Variable' && def.parent.kind !== 'const'),
+      def.type === TSESLint.Scope.DefinitionType.Parameter ||
+      (def.type === TSESLint.Scope.DefinitionType.Variable &&
+        def.parent.kind !== 'const'),
   );
 }
 
@@ -18,7 +23,7 @@ function assignable(variable: TSESLint.Scope.Variable): boolean {
 function lazyMemo(reference: TSESLint.Scope.Reference): boolean {
   const { parent } = reference.identifier;
   return (
-    parent.type === 'AssignmentExpression' &&
+    parent.type === AST_NODE_TYPES.AssignmentExpression &&
     parent.operator === '??=' &&
     parent.left === reference.identifier
   );
@@ -43,7 +48,11 @@ const rule = ESLintUtils.RuleCreator.withoutDocs({
         for (const scope of context.sourceCode.scopeManager?.scopes ?? []) {
           for (const variable of scope.variables) {
             const owner = variable.scope.variableScope;
-            if (owner.type !== 'function' || !assignable(variable)) continue;
+            if (
+              owner.type !== TSESLint.Scope.ScopeType.function ||
+              !assignable(variable)
+            )
+              continue;
             for (const reference of variable.references) {
               if (
                 reference.isWrite() &&

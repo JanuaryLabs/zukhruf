@@ -260,7 +260,7 @@ describe('composition', () => {
     const findings = await lint(workspace.root, ['src']);
 
     // Assert
-    assert.deepEqual(ruleIds(findings).toSorted(), [
+    assert.deepEqual(ruleIds(findings).map(String).toSorted(), [
       'zukhruf/no-api-error-instanceof',
       'zukhruf/no-catch-around-next',
       'zukhruf/no-http-exception-factory',

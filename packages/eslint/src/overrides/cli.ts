@@ -65,14 +65,16 @@ async function projectFiles(
 /** The things each finding line counts, files or blocks, by the line. */
 class Findings {
   readonly #unit: string;
-  readonly #things = new Map<string, string[]>();
+  readonly #things = new Map<string, [string, ...string[]]>();
 
   constructor(unit: 'file' | 'block') {
     this.#unit = unit;
   }
 
   add(line: string, thing: string): void {
-    this.#things.set(line, [...(this.#things.get(line) ?? []), thing]);
+    const things = this.#things.get(line);
+    if (things) things.push(thing);
+    else this.#things.set(line, [thing]);
   }
 
   lines(): string[] {

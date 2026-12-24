@@ -32,7 +32,7 @@ describe('hermes', () => {
     const findings = await lint(workspace.root, ['.']);
 
     // Assert
-    const ruleIds = findings.map(({ ruleId }) => ruleId).sort();
+    const ruleIds = findings.map(({ ruleId }) => String(ruleId)).sort();
     assert.deepEqual(ruleIds, [
       'es-x/no-intl-listformat',
       'es-x/no-intl-pluralrules',

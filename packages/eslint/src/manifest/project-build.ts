@@ -69,6 +69,7 @@ export class ProjectBuild {
 
   constructor(graph: ProjectGraph, project: ProjectGraphProjectNode) {
     const build = project.data.targets?.['build'];
+    const options: unknown = build?.options;
     const esbuild = build?.executor?.includes('esbuild') === true;
     const typescript =
       build?.executor === '@nx/js:tsc' ||
@@ -78,13 +79,13 @@ export class ProjectBuild {
       project.data.projectType !== 'application' ||
       typescript ||
       build?.executor === 'nx:noop' ||
-      (esbuild && build?.options?.bundle === false)
+      (esbuild && isRecord(options) && options['bundle'] === false)
     ) {
       this.shape = 'unbundled';
       this.inlined = [];
       return;
     }
-    const externals = esbuild ? esbuildExternals(build?.options) : [];
+    const externals = esbuild ? esbuildExternals(options) : [];
     const external = (name: string) =>
       externals.some((pattern) => matchesExternal(name, pattern));
     const installs = graph.dependencies[project.name]

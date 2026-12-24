@@ -23,7 +23,7 @@ test('each package that the declarations of an export import is a dependency or 
   for (const file of files) {
     const text = await readFile(file, 'utf8');
     for (const [, specifier] of text.matchAll(
-      /(?:from\s*|import\()\s*['"]([^'"]+)['"]/g,
+      /(?:from|import\()\s*['"]([^'"]+)['"]/g,
     )) {
       if (specifier === undefined || specifier.startsWith('node:')) continue;
       if (specifier.startsWith('.'))

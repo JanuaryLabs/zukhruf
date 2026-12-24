@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 
 import { isTestFile } from '../authoring/path-scope.ts';
 import { subpathTargets } from '../manifest/package-exports.ts';
-import { isRecord } from '../unknown-values.ts';
+import { entriesAt, isRecord } from '../unknown-values.ts';
 import { projectOf } from '../workspace/project-manifest.ts';
 import { readJsonc, readText } from '../workspace/root-files.ts';
 import { workspaceRootOf } from '../workspace/workspace-root.ts';
@@ -110,9 +110,7 @@ function pluginPatterns(manifestPath: string): TestTarget {
 /** The test target that the test plugin of nx.json at `root` gives; none without the plugin. */
 function pluginTarget(root: string): TestTarget | undefined {
   const nxJson = readJsonc(join(root, 'nx.json'));
-  const plugins = isRecord(nxJson) ? nxJson['plugins'] : undefined;
-  if (!Array.isArray(plugins)) return undefined;
-  for (const entry of plugins) {
+  for (const entry of entriesAt(nxJson, 'plugins')) {
     const specifier = isRecord(entry) ? entry['plugin'] : entry;
     if (typeof specifier !== 'string') continue;
     const manifestPath = testPluginManifest(specifier, root);

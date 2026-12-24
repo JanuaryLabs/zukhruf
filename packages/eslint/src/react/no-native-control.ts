@@ -1,11 +1,15 @@
-import { ESLintUtils, type TSESTree } from '@typescript-eslint/utils';
+import {
+  AST_NODE_TYPES,
+  ESLintUtils,
+  type TSESTree,
+} from '@typescript-eslint/utils';
 
 import { eslintRule } from '../authoring/rule-module.ts';
 
 const SHADCN = '@zukhruf/shadcn';
 
 /** The exports of @zukhruf/shadcn's `native-select.tsx`, which wrap `<select>`. */
-const nativeSelectExport = /^NativeSelect(Option|OptGroup)?$/;
+const nativeSelectExport = /^NativeSelect(?:Option|OptGroup)?$/;
 
 /** The components of @zukhruf/shadcn that render an `<input>` with the `type` they are given. */
 const KIT_INPUTS: ReadonlySet<string> = new Set([
@@ -44,17 +48,17 @@ function kitBindings(program: TSESTree.Program) {
   const namespaces = new Set<string>();
   for (const statement of program.body) {
     if (
-      statement.type !== 'ImportDeclaration' ||
+      statement.type !== AST_NODE_TYPES.ImportDeclaration ||
       statement.source.value !== SHADCN
     ) {
       continue;
     }
     for (const specifier of statement.specifiers) {
-      if (specifier.type === 'ImportNamespaceSpecifier') {
+      if (specifier.type === AST_NODE_TYPES.ImportNamespaceSpecifier) {
         namespaces.add(specifier.local.name);
       } else if (
-        specifier.type === 'ImportSpecifier' &&
-        specifier.imported.type === 'Identifier' &&
+        specifier.type === AST_NODE_TYPES.ImportSpecifier &&
+        specifier.imported.type === AST_NODE_TYPES.Identifier &&
         KIT_INPUTS.has(specifier.imported.name)
       ) {
         inputs.set(specifier.local.name, specifier.imported.name);
@@ -74,17 +78,17 @@ function literalValues(
 ): readonly string[] {
   if (node == null) return [];
   switch (node.type) {
-    case 'Literal':
+    case AST_NODE_TYPES.Literal:
       return typeof node.value === 'string' ? [node.value] : [];
-    case 'TemplateLiteral':
+    case AST_NODE_TYPES.TemplateLiteral:
       return node.expressions.length === 0
         ? node.quasis.map((quasi) => quasi.value.cooked ?? '')
         : [];
-    case 'JSXExpressionContainer':
-      return node.expression.type === 'JSXEmptyExpression'
+    case AST_NODE_TYPES.JSXExpressionContainer:
+      return node.expression.type === AST_NODE_TYPES.JSXEmptyExpression
         ? []
         : literalValues(node.expression);
-    case 'ConditionalExpression':
+    case AST_NODE_TYPES.ConditionalExpression:
       return [
         ...literalValues(node.consequent),
         ...literalValues(node.alternate),
@@ -98,8 +102,8 @@ function literalValues(
 function controlsOf(element: TSESTree.JSXOpeningElement): Set<Control> {
   const type = element.attributes.find(
     (attribute): attribute is TSESTree.JSXAttribute =>
-      attribute.type === 'JSXAttribute' &&
-      attribute.name.type === 'JSXIdentifier' &&
+      attribute.type === AST_NODE_TYPES.JSXAttribute &&
+      attribute.name.type === AST_NODE_TYPES.JSXIdentifier &&
       attribute.name.name === 'type',
   );
   const controls = new Set<Control>();
@@ -148,10 +152,11 @@ const rule = ESLintUtils.RuleCreator.withoutDocs({
 
     /** The kit export that a JSX name stands for, when it is one. */
     const kitName = (name: TSESTree.JSXTagNameExpression) => {
-      if (name.type === 'JSXIdentifier') return inputs.get(name.name);
+      if (name.type === AST_NODE_TYPES.JSXIdentifier)
+        return inputs.get(name.name);
       if (
-        name.type === 'JSXMemberExpression' &&
-        name.object.type === 'JSXIdentifier' &&
+        name.type === AST_NODE_TYPES.JSXMemberExpression &&
+        name.object.type === AST_NODE_TYPES.JSXIdentifier &&
         namespaces.has(name.object.name)
       ) {
         return name.property.name;
@@ -167,8 +172,8 @@ const rule = ESLintUtils.RuleCreator.withoutDocs({
         if (node.source.value !== SHADCN) return;
         for (const specifier of node.specifiers) {
           if (
-            specifier.type === 'ImportSpecifier' &&
-            specifier.imported.type === 'Identifier' &&
+            specifier.type === AST_NODE_TYPES.ImportSpecifier &&
+            specifier.imported.type === AST_NODE_TYPES.Identifier &&
             nativeSelectExport.test(specifier.imported.name)
           ) {
             report(specifier, 'select');
@@ -179,7 +184,7 @@ const rule = ESLintUtils.RuleCreator.withoutDocs({
         if (node.source?.value !== SHADCN) return;
         for (const specifier of node.specifiers) {
           if (
-            specifier.local.type === 'Identifier' &&
+            specifier.local.type === AST_NODE_TYPES.Identifier &&
             nativeSelectExport.test(specifier.local.name)
           ) {
             report(specifier, 'select');
@@ -188,7 +193,8 @@ const rule = ESLintUtils.RuleCreator.withoutDocs({
       },
       JSXOpeningElement(node) {
         const { name } = node;
-        const native = name.type === 'JSXIdentifier' ? name.name : undefined;
+        const native =
+          name.type === AST_NODE_TYPES.JSXIdentifier ? name.name : undefined;
         const kit = kitName(name);
         if (native === 'select' || nativeSelectExport.test(kit ?? '')) {
           report(node, 'select');
