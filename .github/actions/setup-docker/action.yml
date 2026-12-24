@@ -1,0 +1,16 @@
+name: Set up Docker for tests
+description: Prepares the runner's Docker engine for tests that start containers. It pulls Docker Hub's images through mirror.gcr.io, and when the disk has less than min-free-gb free, it deletes the runner's preinstalled toolchains. Other repositories use it as JanuaryLabs/zukhruf/.github/actions/setup-docker@main.
+
+inputs:
+  min-free-gb:
+    description: The free disk, in GB, that the images and containers of the job need.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Prepare the engine and the disk
+      shell: bash
+      env:
+        MIN_FREE_GB: ${{ inputs.min-free-gb }}
+      run: bash "$GITHUB_ACTION_PATH/setup-docker.sh"

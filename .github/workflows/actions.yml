@@ -16,6 +16,7 @@ on:
       - .github/actions/dokploy-deploy/**
       - .github/actions/nx-release-version/**
       - .github/actions/release-tag/**
+      - .github/actions/setup-docker/**
       - .github/actions/setup-workspace/**
       - .github/actions/tested-commit/**
       - .github/actions/wait-for-health/**
@@ -28,6 +29,7 @@ on:
       - .github/actions/dokploy-deploy/**
       - .github/actions/nx-release-version/**
       - .github/actions/release-tag/**
+      - .github/actions/setup-docker/**
       - .github/actions/setup-workspace/**
       - .github/actions/tested-commit/**
       - .github/actions/wait-for-health/**
@@ -346,6 +348,52 @@ jobs:
         env:
           REFUSED: ${{ steps.refused.outcome }}
         run: '[ "$REFUSED" = failure ] || { echo "a refused tag passed" >&2; exit 1; }'
+
+  setup-docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: The disk has more than 1 GB free
+        uses: $/.github/actions/setup-docker
+        with:
+          min-free-gb: '1'
+
+      - name: The engine asks the mirror first, still pulls, and no toolchain is gone
+        run: |
+          docker info --format '{{json .RegistryConfig.Mirrors}}' | grep -F mirror.gcr.io
+          docker run --rm busybox:1.37.0 true
+          [ -d /usr/local/lib/android ] || { echo "it deleted a toolchain with enough disk free" >&2; exit 1; }
+
+      - name: No disk has 100 TB free
+        uses: $/.github/actions/setup-docker
+        with:
+          min-free-gb: '100000'
+
+      - name: The toolchains go, beside this step
+        run: |
+          for _ in $(seq 1 90); do
+            [ -d /usr/local/lib/android ] || [ -d /usr/share/dotnet ] || exit 0
+            sleep 2
+          done
+          echo "the toolchains are still there after 3 minutes" >&2
+          exit 1
+
+      - name: The size is not a number
+        id: no-number
+        continue-on-error: true
+        uses: $/.github/actions/setup-docker
+        with:
+          min-free-gb: 20 GB
+
+      - name: A size that is not a number fails the step
+        env:
+          OUTCOME: ${{ steps.no-number.outcome }}
+        run: '[ "$OUTCOME" = failure ] || { echo "min-free-gb: 20 GB passed" >&2; exit 1; }'
 
   setup-workspace:
     runs-on: ubuntu-latest
