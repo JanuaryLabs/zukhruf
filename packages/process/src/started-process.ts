@@ -42,6 +42,12 @@ export interface StdoutLines {
   lines(): AsyncIterable<string>;
 }
 
+/** What a start with `ready: { line }` waited for. */
+export interface ReadyLine {
+  /** The whole line that matched. `lines()` gives it too. */
+  readonly readyLine: string;
+}
+
 /** The stdout of a start with stdout 'stream'. */
 export interface StdoutStream {
   /** The bytes of stdout from the first one, also those before the read. */
@@ -207,13 +213,14 @@ export class StartedProcess<Stdin extends Writable | null = Writable | null>
     return this.#output.lines();
   }
 
-  /** Resolves at the first line that `line` names; rejects when the process ends first. */
-  async ready(line: string | RegExp): Promise<void> {
+  /** The first line that `line` names; rejects when the process ends first. */
+  async ready(line: string | RegExp): Promise<ReadyLine> {
     const matches =
       typeof line === 'string'
         ? (seen: string) => seen === line
         : (seen: string) => line.test(seen);
-    for await (const seen of this.lines()) if (matches(seen)) return;
+    for await (const seen of this.lines())
+      if (matches(seen)) return { readyLine: seen };
     throw new ProcessEndedError(
       this.name,
       await this.ended,

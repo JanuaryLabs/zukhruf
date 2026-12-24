@@ -4,6 +4,7 @@ import type { Completed, Environment } from './end.ts';
 import { type Target, runUnderKeeper, startUnderKeeper } from './launch.ts';
 import type {
   Process,
+  ReadyLine,
   StartedBase,
   StderrOption,
   StdinOption,
@@ -69,14 +70,20 @@ export class Command {
     return runUnderKeeper(this.#target, { input, signal, ipc: false });
   }
 
+  /** Starts the command, and resolves at its ready line, which the process gives as `readyLine` (ADR 0006). */
+  start<In extends StdinOption = 'pipe', Err extends StderrOption = 'pipe'>(
+    options: StartOptions<In, 'pipe', Err> & {
+      readonly ready: { readonly line: string | RegExp };
+    },
+  ): Promise<Process<In, 'pipe', Err> & ReadyLine>;
   /** Starts the command, and resolves when it is ready (ADR 0006); the options type the process (ADR 0016). */
   start<
     In extends StdinOption = 'pipe',
     Out extends StdoutOption = 'pipe',
     Err extends StderrOption = 'pipe',
   >(options?: StartOptions<In, Out, Err>): Promise<Process<In, Out, Err>>;
-  // The signature above ties the type to the options, which no runtime value proves.
-  start(
+  // The signatures above tie the type to the options, which no runtime value proves.
+  async start(
     options: Starting & {
       readonly stdin?: StdinOption;
       readonly stdout?: StdoutOption;
@@ -85,7 +92,7 @@ export class Command {
     } = {},
   ): Promise<StartedBase> {
     const { ready } = options;
-    return startUnderKeeper(this.#target, {
+    const { started, found } = await startUnderKeeper(this.#target, {
       stdin: options.stdin ?? 'pipe',
       stdout: options.stdout ?? 'pipe',
       stderr: options.stderr ?? 'pipe',
@@ -93,9 +100,10 @@ export class Command {
       ready:
         ready === undefined
           ? undefined
-          : (started) => started.ready(ready.line),
+          : (launched) => launched.ready(ready.line),
       channel: undefined,
     });
+    return Object.assign(started, found);
   }
 }
 

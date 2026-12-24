@@ -153,13 +153,6 @@ import z from 'zod';
 const STARTED = /"event":"server\\.started"/;
 const startedEvent = z.object({ port: z.number() });
 
-async function listeningPort(lines: AsyncIterable<string>): Promise<number> {
-  for await (const line of lines) {
-    if (STARTED.test(line)) return startedEvent.parse(JSON.parse(line)).port;
-  }
-  throw new Error('The server logged no server.started event.');
-}
-
 /** Starts src/server.ts in a process of its own, on a free port of 127.0.0.1. */
 export async function startServer({ signal }: { signal: AbortSignal }) {
   await using resources = new AsyncDisposableStack();
@@ -176,7 +169,7 @@ ${harnessEnvMarker}      },
       clock: globalThis,
     }).start({ ready: { line: STARTED }, signal }),
   );
-  const port = await listeningPort(server.process.lines());
+  const { port } = startedEvent.parse(JSON.parse(server.readyLine));
   const owned = resources.move();
   return {
     url: \`http://127.0.0.1:\${String(port)}\`,

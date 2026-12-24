@@ -132,6 +132,7 @@ export class Container {
         noOverwriteDirNonDir?: boolean;
     }): Promise<void>;
     readFile(path: string, options?: RequestOptions): Promise<Uint8Array>;
+    readLogs(options?: RequestOptions & LogQuery): AsyncIterable<OutputChunk>;
     remove(options?: RequestOptions & {
         force?: boolean;
         v?: boolean;

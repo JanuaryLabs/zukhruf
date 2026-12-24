@@ -674,6 +674,17 @@ export class Container {
     return readOutput(this.#logs(false, options));
   }
 
+  /**
+   * The logs until now, chunk by chunk, for output that does not fit in memory.
+   * The iteration ends when the engine has sent what it has, also while the
+   * container runs.
+   */
+  readLogs(
+    options: RequestOptions & LogQuery = {},
+  ): AsyncIterable<OutputChunk> {
+    return this.#logs(false, options);
+  }
+
   /** The logs as the container writes them. The iteration ends when the container stops. */
   followLogs(
     options: RequestOptions & LogQuery = {},

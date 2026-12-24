@@ -22,7 +22,6 @@ import type {
   Subject,
 } from '../testing/contract/subject.ts';
 import { roundsFor } from '../testing/contract/window.ts';
-import { handOver } from '../testing/hand-over.ts';
 import { hold } from '../testing/hold.ts';
 import { modesUrl, mutexUrl } from '../testing/module-urls.ts';
 import { strictlyIncreases } from '../testing/strictly-increases.ts';
@@ -378,22 +377,25 @@ function processes<H extends Host>(
         );
       });
 
-      test(
-        'a waiter keeps waiting while the holder is frozen, and gets the key once it resumes and releases',
-        {
-          skip:
-            process.platform === 'win32'
-              ? 'Windows cannot freeze a process with SIGSTOP'
-              : false,
-        },
-        async (t) => {
-          // Arrange: this process asks first, so a SocketStore leads from here and
-          // freezing the holder never freezes the coordinator.
-          await using fixture = await store.fixture(process.env);
-          await using host = await store.open(fixture.location);
-          const mutex = new Mutex(host.store);
-          await mutex.acquire('warm-up', async () => {});
-          const releasingHolder = `
+      // A store whose lease ends on the server's clock cannot tell a frozen
+      // holder from a dead one, so its key moves (ADR 0035).
+      if (store.leaseDuration === undefined)
+        test(
+          'a waiter keeps waiting while the holder is frozen, and gets the key once it resumes and releases',
+          {
+            skip:
+              process.platform === 'win32'
+                ? 'Windows cannot freeze a process with SIGSTOP'
+                : false,
+          },
+          async (t) => {
+            // Arrange: this process asks first, so a SocketStore leads from here and
+            // freezing the holder never freezes the coordinator.
+            await using fixture = await store.fixture(process.env);
+            await using host = await store.open(fixture.location);
+            const mutex = new Mutex(host.store);
+            await mutex.acquire('warm-up', async () => {});
+            const releasingHolder = `
 					${workerPrelude(fixture.location)}
 					const release = Promise.withResolvers();
 					process.on('message', (command) => {
@@ -405,35 +407,36 @@ function processes<H extends Host>(
 					});
 					process.send({ type: 'released' });
 				`;
-          // The holder must take the key
-          await using holder = await new NodeCommand(releasingHolder, {
-            name: 'holder',
-            env: process.env,
-            clock: globalThis,
-          }).start({
-            ready: { message: 'holding' },
-            admit: (child) => sharing.admit(host, child),
-            signal: t.signal,
-          });
+            // The holder must take the key
+            await using holder = await new NodeCommand(releasingHolder, {
+              name: 'holder',
+              env: process.env,
+              clock: globalThis,
+            }).start({
+              ready: { message: 'holding' },
+              admit: (child) => sharing.admit(host, child),
+              signal: t.signal,
+            });
 
-          // Another process holds another key; it is killed below.
-          await using killed = await new NodeCommand(
-            holderSource(sharing.module, fixture.location),
-            { name: 'killed holder', env: process.env, clock: globalThis },
-          ).start({
-            ready: { message: 'entered' },
-            admit: (child) => sharing.admit(host, child),
-            signal: t.signal,
-          });
+            // Another process holds another key; it is killed below.
+            await using killed = await new NodeCommand(
+              holderSource(sharing.module, fixture.location),
+              { name: 'killed holder', env: process.env, clock: globalThis },
+            ).start({
+              ready: { message: 'entered' },
+              admit: (child) => sharing.admit(host, child),
+              signal: t.signal,
+            });
 
-          // Act: the holder freezes, and this process waits for the key.
-          holder.process.signal('SIGSTOP');
-          const acquire = mutex.acquire(
-            'product:42',
-            async (lease) => lease.token,
-          );
-          const waiter = watch(acquire);
-          if (store.leaseDuration === undefined) {
+            // Act: the holder freezes, and this process waits for the key.
+            using frozen = new DisposableStack();
+            frozen.defer(() => holder.process.signal('SIGCONT'));
+            holder.process.signal('SIGSTOP');
+            const acquire = mutex.acquire(
+              'product:42',
+              async (lease) => lease.token,
+            );
+            const waiter = watch(acquire);
             // This process takes the key of a holder that is killed only now,
             // and then takes it again, so a store that mistakes the frozen
             // holder for a gone one has given its key away by then.
@@ -443,30 +446,81 @@ function processes<H extends Host>(
               await mutex.acquire('report:daily', async () => {}, {
                 signal: t.signal,
               });
-          } else {
-            // The lease of a dead holder ends no sooner than the one of the
-            // frozen holder. So another store hands a key over three times: the
-            // waiter for the key of the frozen holder has tried again by then.
-            await using peer = await store.open(fixture.location);
-            await handOver(
-              { from: new Mutex(peer.store), to: mutex },
-              { times: 3, signal: t.signal },
-            );
-          }
-          const whileFrozen = waiter.now.status;
-          holder.process.signal('SIGCONT');
-          holder.send({ type: 'release' });
+            const whileFrozen = waiter.now.status;
+            frozen.dispose();
+            holder.send({ type: 'release' });
 
-          // Assert: a frozen holder can resume at any time, so its key stays its own.
-          assert.equal(
-            whileFrozen,
-            'pending',
-            'A waiter took the key of a frozen holder, which can still resume and write',
-          );
-          // The waiter must get the key once the holder releases it.
-          await untilAborted(acquire, t.signal);
-        },
-      );
+            // Assert: a frozen holder can resume at any time, so its key stays its own.
+            assert.equal(
+              whileFrozen,
+              'pending',
+              'A waiter took the key of a frozen holder, which can still resume and write',
+            );
+            // The waiter must get the key once the holder releases it.
+            await untilAborted(acquire, t.signal);
+          },
+        );
+      else
+        test(
+          'a waiter gets the key of a frozen holder with a higher token once the lease ended, and the holder gets LeaseLostError when it resumes',
+          {
+            skip:
+              process.platform === 'win32'
+                ? 'Windows cannot freeze a process with SIGSTOP'
+                : false,
+          },
+          async (t) => {
+            // Arrange: another process holds the key until it loses its lease.
+            await using fixture = await store.fixture(process.env);
+            await using host = await store.open(fixture.location);
+            const mutex = new Mutex(host.store);
+            const losingHolder = `
+					import { once } from 'node:events';
+					${workerPrelude(fixture.location)}
+					setInterval(() => {}, 1000);
+					const outcome = await mutex.acquire('product:42', async (lease) => {
+						process.send({ type: 'holding', token: String(lease.token) });
+						await once(lease.signal, 'abort');
+					}).then(() => 'completed', (error) => error.name);
+					process.send({ type: 'ended', outcome });
+				`;
+            await using holder = await new NodeCommand(losingHolder, {
+              name: 'holder',
+              env: process.env,
+              clock: globalThis,
+            }).start({
+              ready: { message: 'holding' },
+              admit: (child) => sharing.admit(host, child),
+              signal: t.signal,
+            });
+            const holding = holder.messages.find(
+              (message) => message.type === 'holding',
+            );
+
+            // Act: the holder freezes, and resumes only after this process got the key.
+            using frozen = new DisposableStack();
+            frozen.defer(() => holder.process.signal('SIGCONT'));
+            holder.process.signal('SIGSTOP');
+            const token = await mutex.acquire(
+              'product:42',
+              async (lease) => lease.token.value,
+              { signal: t.signal },
+            );
+            frozen.dispose();
+            const ended = await holder.next('ended', { signal: t.signal });
+
+            // Assert
+            assert.ok(
+              token > BigInt(String(holding?.token)),
+              'A fenced resource can refuse the late writes of the resumed holder only when the token of the waiter is higher',
+            );
+            assert.equal(
+              ended.outcome,
+              'LeaseLostError',
+              'The resumed holder must learn that it lost its key',
+            );
+          },
+        );
     },
   );
   describe(

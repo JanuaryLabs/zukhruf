@@ -36,6 +36,12 @@ describe('the logs of a container that the engine is removing', () => {
     [
       ['logs()', (container: Container) => container.logs()],
       [
+        'readLogs()',
+        async (container: Container) => {
+          for await (const _chunk of container.readLogs());
+        },
+      ],
+      [
         'followLogs()',
         async (container: Container) => {
           for await (const _chunk of container.followLogs());
@@ -143,6 +149,121 @@ describe('container.logs()', () => {
       // Assert
       assert.equal(logs.stderr, '');
       assert.match(logs.stdout, /err/);
+    } finally {
+      await removeLabeled(docker, run);
+    }
+  });
+});
+
+describe('container.readLogs()', () => {
+  test('the iteration gives both streams in the order of the engine and ends while the container runs', async (t) => {
+    // Arrange
+    await using docker = await connect(IMAGE, t.signal);
+    const run = await heldRun(t.signal);
+    try {
+      const container = await startScript(
+        docker,
+        run,
+        'echo a; sleep 0.2; echo b >&2; sleep 0.2; echo c; sleep 300',
+      );
+      // The engine has all three lines once it followed the last one.
+      for await (const { data } of container.followLogs({ signal: t.signal })) {
+        if (new TextDecoder().decode(data).includes('c')) break;
+      }
+
+      // Act
+      const chunks = await Array.fromAsync(
+        container.readLogs({ signal: t.signal }),
+        ({ stream, data }) => ({
+          stream,
+          text: new TextDecoder().decode(data),
+        }),
+      );
+
+      // Assert
+      assert.deepEqual(chunks, [
+        { stream: 'stdout', text: 'a\n' },
+        { stream: 'stderr', text: 'b\n' },
+        { stream: 'stdout', text: 'c\n' },
+      ]);
+      assert.equal((await container.inspect()).State?.Status, 'running');
+    } finally {
+      await removeLabeled(docker, run);
+    }
+  });
+
+  test('an output of 3 MB in one line comes whole', async (t) => {
+    // Arrange: one long line, so a frame spans the reads of the connection.
+    await using docker = await connect(IMAGE, t.signal);
+    const run = await heldRun(t.signal);
+    try {
+      const container = await startScript(docker, run, 'seq -s , 1 500000');
+      await container.wait({ condition: 'not-running' });
+      const written = Buffer.from(
+        `${Array.from({ length: 500_000 }, (_, index) => index + 1).join(',')}\n`,
+      );
+
+      // Act
+      const pieces = await Array.fromAsync(
+        container.readLogs({ signal: t.signal }),
+        ({ data }) => data,
+      );
+
+      // Assert
+      const read = Buffer.concat(pieces);
+      assert.equal(read.byteLength, written.byteLength);
+      assert.ok(read.equals(written), 'the bytes differ from the output');
+    } finally {
+      await removeLabeled(docker, run);
+    }
+  });
+
+  test('an abort of the signal in the middle of the output rejects the iteration with its reason', async (t) => {
+    // Arrange: 3 MB, so the output is not all received at the abort.
+    await using docker = await connect(IMAGE, t.signal);
+    const run = await heldRun(t.signal);
+    try {
+      const container = await startScript(docker, run, 'seq 1 500000');
+      await container.wait({ condition: 'not-running' });
+      const controller = new AbortController();
+      const reason = new Error('the caller stopped reading');
+
+      // Act
+      const reading = (async () => {
+        for await (const _chunk of container.readLogs({
+          signal: controller.signal,
+        })) {
+          controller.abort(reason);
+        }
+      })();
+
+      // Assert
+      await assert.rejects(reading, (error: unknown) => error === reason);
+    } finally {
+      await removeLabeled(docker, run);
+    }
+  });
+
+  test('the logs of a container that does not exist reject with ContainerNotFoundError', async (t) => {
+    // Arrange
+    await using docker = await connect(IMAGE, t.signal);
+    const run = await heldRun(t.signal);
+    try {
+      const container = await startScript(docker, run, 'true');
+      await container.remove({ force: true });
+
+      // Act
+      const reading = (async () => {
+        for await (const _chunk of container.readLogs({ signal: t.signal }));
+      })();
+
+      // Assert
+      await assert.rejects(reading, (error: unknown) => {
+        assert.ok(error instanceof ContainerNotFoundError, String(error));
+        assert.equal(error.container, container.id);
+        assert.equal(error.status, 404);
+        return true;
+      });
     } finally {
       await removeLabeled(docker, run);
     }

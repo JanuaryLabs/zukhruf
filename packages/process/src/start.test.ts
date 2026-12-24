@@ -583,14 +583,56 @@ void test.each(
     }),
 );
 
-test('a ready line as a regular expression resolves the start at the first line that matches', async () => {
+test('a ready line as a regular expression resolves the start at the first line that matches, and readyLine is that whole line', async () => {
   // Act
   await using started = await node(
-    "console.log('starting'); console.log('listening on 4321'); setInterval(() => {}, 1000);",
-  ).start({ ready: { line: /^listening on \d+$/ } });
+    "console.log('starting'); console.log('listening on 4321 (http)'); console.log('listening on 9999'); setInterval(() => {}, 1000);",
+  ).start({ ready: { line: /^listening on \d+/ } });
 
   // Assert
-  assert.equal(typeof started.pid, 'number');
+  assert.equal(started.readyLine, 'listening on 4321 (http)');
+});
+
+test('lines() after a ready line gives every line from the first one, the ready line too', async () => {
+  // Arrange
+  await using started = await node(
+    "console.log('starting'); console.log('ready'); console.log('working');",
+  ).start({ ready: { line: 'ready' } });
+
+  // Act
+  const lines = await Array.fromAsync(started.lines());
+
+  // Assert
+  assert.deepEqual(lines, ['starting', 'ready', 'working']);
+});
+
+test('(types) a started process has readyLine only when its start was given a ready line', () => {
+  // Assert: only the type checker reads these starts, so none runs.
+  const typed = async (
+    command: Command,
+    options: StartOptions,
+  ): Promise<unknown[]> => {
+    const atLine = await command.start({
+      stdin: 'ignore',
+      stderr: 'stream',
+      ready: { line: 'x' },
+    });
+    const atOnce = await command.start();
+    const perhaps = await command.start(options);
+    const readyLine: string = atLine.readyLine;
+    return [
+      readyLine,
+      atLine.lines,
+      atLine.stderr,
+      // @ts-expect-error the other options still type the process: stdin 'ignore' gives no stdin
+      atLine.stdin,
+      // @ts-expect-error a start with no ready waited for no line
+      atOnce.readyLine,
+      // @ts-expect-error these options may hold no ready line
+      perhaps.readyLine,
+    ];
+  };
+  assert.equal(typeof typed, 'function');
 });
 
 test('a start with no ready line resolves while the process runs', async () => {

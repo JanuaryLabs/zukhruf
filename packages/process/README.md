@@ -79,6 +79,7 @@ await using holding = await owner.start({
 ```
 
 - `line` is a string that a whole line equals, or a regular expression that a line matches.
+- `readyLine` of the started process is the whole line that matched, so a caller takes the port or the URL out of it, with a regular expression or `JSON.parse`. The process has it only when the start was given a `ready.line`, and the type says so.
 - When the process ends before it is ready, the start rejects with `ProcessEndedError`, which holds the end and the stderr tail.
 - The wait has no time limit of its own. The `signal` is its limit; in a test, give `t.signal`.
 - `lines()` of the started process gives the lines of stdout from the first one, also those that came before the call. After the ready line, the package reads stdout only while a caller iterates `lines()`. A process that writes much to stdout that nobody reads waits at its write, as with a pipe in a shell; give `stdout: 'ignore'` for such a process.
@@ -137,7 +138,7 @@ When the process ends, `exited()` resolves with a `ProcessEndedError` that holds
 
 ## Run JavaScript source in its own Node.js
 
-`new NodeCommand(source, options)` says to run `source` as an ES module in a new Node.js, with an IPC channel back to this process. `options` are those of `Command` and `nodeOptions`, the Node.js flags before the source. `start()` gives a `NodeProcess`: `next(match, { signal })` resolves with the first message that `match` selects, sent before or after the call, a `type` or a function of the message, and `send(message)` sends one. Its `ready` also takes `{ message }`, and `admit` gets the child before it can send. `run()` runs the source to its end, with the channel, and gives what `Command#run` gives. The name of the command is `argv[1]` of the source; without a `name`, it is the file of Node.js. When the process ends first, `next()` rejects with `ProcessEndedError`, and `send` throws `ERR_IPC_CHANNEL_CLOSED`.
+`new NodeCommand(source, options)` says to run `source` as an ES module in a new Node.js, with an IPC channel back to this process. `options` are those of `Command` and `nodeOptions`, the Node.js flags before the source. `start()` gives a `NodeProcess`: `next(match, { signal })` resolves with the first message that `match` selects, sent before or after the call, a `type` or a function of the message, and `send(message)` sends one. Its `ready` also takes `{ message }`, and the `NodeProcess` then has `readyMessage`, the message that matched; after `ready: { line }` it has `readyLine`. `admit` gets the child before it can send. `run()` runs the source to its end, with the channel, and gives what `Command#run` gives. The name of the command is `argv[1]` of the source; without a `name`, it is the file of Node.js. When the process ends first, `next()` rejects with `ProcessEndedError`, and `send` throws `ERR_IPC_CHANNEL_CLOSED`.
 
 ```ts
 const holder = new NodeCommand(
@@ -193,7 +194,7 @@ A non-zero exit code of a run is not an error.
 | the npm package `tokenshare` (theagentlabdev/tokenshare) and its CLI's tests              | `Coprocess` over `Command#start` to run the tunnel sidecar for `tokenshare lend` (`packages/cli/src/lend-tunnel.ts`, cf8d299); `Command#run` and `Command#start` with `ready: { line }` in the tests, to run the CLI as a member's machine would (`packages/cli/src/tokenshare.test.ts`, 4b60742)                    | none                                   |
 | agent-backlog `apps/cli`'s test helpers                                                   | `Command#start` with `ready: { line }` to wait for the server's URL, and `stderrTail()` (`src/testing/started-server.ts`, agent-backlog 46fbee8); `stop()`, whose `End.signal` proves the SIGTERM stop (`src/testing/remote-cli.ts`, 99bd5ee)                                                                        | none                                   |
 | `@zukhruf/powerd`'s `PowerHelper`                                                         | `Coprocess` over `Command#start` with `ready: { line }` to run the helper `zukhruf-power-events` with an empty environment, `ProcessEndedError` and `End` for its `HelperExitError`, `StartError` passed through (`packages/macos/powerd/src/power-helper.ts`, `power-monitor.ts`)                                   | context-compiler #9177                 |
-| the test harness of an app that `@zukhruf/nx/node-app` generates                          | `NodeCommand#start` with `ready: { line }` runs `src/server.ts` in a process of its own, and `lines()` gives the port that it logs (`src/testing/server.ts` of the app, 27861a8b0)                                                                                                                                   | #9914                                  |
+| the test harness of an app that `@zukhruf/nx/node-app` generates                          | `NodeCommand#start` with `ready: { line }` runs `src/server.ts` in a process of its own, and `readyLine` gives the port that it logs (`src/testing/server.ts` of the app, 27861a8b0)                                                                                                                                 | #9914                                  |
 | `@zukhruf/compose-stack`                                                                  | `Command#run` of each `docker compose` call, with the model as `input` and the `signal` of the start, and `ExitError` when a signal ends it (`src/compose-cli.ts`, b134e42f8)                                                                                                                                        | #6585                                  |
 
 ## The same concepts in other systems
@@ -288,11 +289,22 @@ export class Command {
   readonly file: string;
   readonly args: readonly string[];
   run(options?: RunOptions): Promise<Completed>;
+  start<In extends StdinOption = 'pipe', Err extends StderrOption = 'pipe'>(
+    options: StartOptions<In, 'pipe', Err> & {
+      readonly ready: { readonly line: string | RegExp };
+    },
+  ): Promise<Process<In, 'pipe', Err> & ReadyLine>;
   start<
     In extends StdinOption = 'pipe',
     Out extends StdoutOption = 'pipe',
     Err extends StderrOption = 'pipe',
   >(options?: StartOptions<In, Out, Err>): Promise<Process<In, Out, Err>>;
+}
+
+/** What a start with ready: { line } waited for. */
+interface ReadyLine {
+  /** The whole line that matched. */
+  readonly readyLine: string;
 }
 
 /** What every started process has, whatever its stdio. */
@@ -364,7 +376,23 @@ export interface NodeStartOptions extends Starting {
 export class NodeCommand {
   constructor(source: string, options: NodeCommandOptions);
   run(options?: RunOptions): Promise<Completed>;
+  start(
+    options: NodeStartOptions & {
+      readonly ready: { readonly line: string | RegExp };
+    },
+  ): Promise<NodeProcess & ReadyLine>;
+  start(
+    options: NodeStartOptions & {
+      readonly ready: { readonly message: MessageMatch };
+    },
+  ): Promise<NodeProcess & ReadyMessage>;
   start(options?: NodeStartOptions): Promise<NodeProcess>;
+}
+
+/** What a start with ready: { message } waited for. */
+interface ReadyMessage {
+  /** The message that matched. */
+  readonly readyMessage: Message;
 }
 
 export interface NodeProcess extends AsyncDisposable {

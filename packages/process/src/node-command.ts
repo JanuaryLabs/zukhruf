@@ -9,13 +9,20 @@ import {
   targetOf,
 } from './command.ts';
 import type { Completed } from './end.ts';
-import { type Target, runUnderKeeper, startUnderKeeper } from './launch.ts';
+import {
+  type ReadyWait,
+  type Target,
+  runUnderKeeper,
+  startUnderKeeper,
+} from './launch.ts';
 import {
   Channel,
   type MessageMatch,
   type NodeProcess,
+  type ReadyMessage,
   StartedNodeProcess,
 } from './node-process.ts';
+import type { ReadyLine } from './started-process.ts';
 
 export interface NodeCommandOptions extends CommandOptions {
   /** Node.js flags before the source. */
@@ -53,34 +60,54 @@ export class NodeCommand {
     return runUnderKeeper(this.#target, { input, signal, ipc: true });
   }
 
+  /** Starts the source, and resolves at its ready line, which the process gives as `readyLine` (ADR 0006). */
+  start(
+    options: NodeStartOptions & {
+      readonly ready: { readonly line: string | RegExp };
+    },
+  ): Promise<NodeProcess & ReadyLine>;
+  /** Starts the source, and resolves at its ready message, which the process gives as `readyMessage` (ADR 0006). */
+  start(
+    options: NodeStartOptions & {
+      readonly ready: { readonly message: MessageMatch };
+    },
+  ): Promise<NodeProcess & ReadyMessage>;
   /** Starts the source, and resolves when it is ready (ADR 0006). */
+  start(options?: NodeStartOptions): Promise<NodeProcess>;
   async start(options: NodeStartOptions = {}): Promise<NodeProcess> {
     const { ready } = options;
     const channel = new Latch<Channel>();
-    const piped = await startUnderKeeper(this.#target, {
+    const { started, found } = await startUnderKeeper(this.#target, {
       stdin: 'pipe',
       stdout: 'pipe',
       stderr: options.stderr ?? 'pipe',
       signal: options.signal,
-      ready:
-        ready === undefined
-          ? undefined
-          : 'line' in ready
-            ? (started) => started.ready(ready.line)
-            : async (started) => {
-                const opened = await channel.wait();
-                await opened.next(
-                  ready.message,
-                  started,
-                  undefined,
-                  'it was ready',
-                );
-              },
+      ready: ready === undefined ? undefined : this.#readyWait(ready, channel),
       channel: (child) => {
         channel.open(new Channel(child));
         options.admit?.(child);
       },
     });
-    return new StartedNodeProcess(piped, await channel.wait());
+    return Object.assign(
+      new StartedNodeProcess(started, await channel.wait()),
+      found,
+    );
+  }
+
+  #readyWait(
+    ready: NonNullable<NodeStartOptions['ready']>,
+    channel: Latch<Channel>,
+  ): ReadyWait<ReadyLine | ReadyMessage> {
+    if ('line' in ready) return (launched) => launched.ready(ready.line);
+    return async (launched) => {
+      const opened = await channel.wait();
+      const readyMessage = await opened.next(
+        ready.message,
+        launched,
+        undefined,
+        'it was ready',
+      );
+      return { readyMessage };
+    };
   }
 }

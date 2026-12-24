@@ -291,6 +291,40 @@ test('start({ ready: { message } }) resolves at the first selected message, whic
   );
 });
 
+test('readyMessage is the first message that the ready function selects, not an earlier or a later one', async () => {
+  // Act
+  await using started = await node(
+    "for (let n = 1; n <= 3; n++) process.send({ type: 'listening', n }); setInterval(() => {}, 1000);",
+  ).start({ ready: { message: (message) => Number(message['n']) >= 2 } });
+
+  // Assert
+  assert.deepEqual(started.readyMessage, { type: 'listening', n: 2 });
+});
+
+test('(types) a NodeProcess has readyLine only after a ready line, and readyMessage only after a ready message', () => {
+  // Assert: only the type checker reads these starts, so none runs.
+  const typed = async (command: NodeCommand): Promise<unknown[]> => {
+    const atLine = await command.start({ ready: { line: 'x' } });
+    const atMessage = await command.start({ ready: { message: 'x' } });
+    const atOnce = await command.start();
+    const readyLine: string = atLine.readyLine;
+    const readyMessage: Message = atMessage.readyMessage;
+    return [
+      readyLine,
+      readyMessage,
+      // @ts-expect-error a ready line is no message
+      atLine.readyMessage,
+      // @ts-expect-error a ready message is no line
+      atMessage.readyLine,
+      // @ts-expect-error a start with no ready waited for no line
+      atOnce.readyLine,
+      // @ts-expect-error a start with no ready waited for no message
+      atOnce.readyMessage,
+    ];
+  };
+  assert.equal(typeof typed, 'function');
+});
+
 test('a ready function sees each message once, in the order sent', async () => {
   // Arrange
   const seen: unknown[] = [];
@@ -395,7 +429,7 @@ test('an abort after the ready message stops the process, and its end is SIGTERM
   assert.deepEqual(await started.process.ended, { signal: 'SIGTERM' });
 });
 
-test('start({ ready: { line } }) of a NodeCommand resolves at that line of stdout', async () => {
+test('start({ ready: { line } }) of a NodeCommand resolves at that line of stdout, and readyLine is that line', async () => {
   // Arrange
   const startedAt = performance.now();
 
@@ -406,6 +440,7 @@ test('start({ ready: { line } }) of a NodeCommand resolves at that line of stdou
 
   // Assert
   assert.ok(performance.now() - startedAt >= 300);
+  assert.equal(started.readyLine, 'listening');
   assert.equal(
     (await started.process.lines()[Symbol.asyncIterator]().next()).value,
     'listening',

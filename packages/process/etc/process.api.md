@@ -18,6 +18,12 @@ export class Command {
     // (undocumented)
     readonly file: string;
     run(input?: RunOptions): Promise<Completed>;
+    // Warning: (ae-forgotten-export) The symbol "ReadyLine" needs to be exported by the entry point index.d.ts
+    start<In extends StdinOption = 'pipe', Err extends StderrOption = 'pipe'>(options: StartOptions<In, 'pipe', Err> & {
+        readonly ready: {
+            readonly line: string | RegExp;
+        };
+    }): Promise<Process<In, 'pipe', Err> & ReadyLine>;
     start<In extends StdinOption = 'pipe', Out extends StdoutOption = 'pipe', Err extends StderrOption = 'pipe'>(options?: StartOptions<In, Out, Err>): Promise<Process<In, Out, Err>>;
 }
 
@@ -87,6 +93,17 @@ export type MessageMatch = string | ((message: Message) => boolean);
 export class NodeCommand {
     constructor(source: string, input: NodeCommandOptions);
     run(input?: RunOptions): Promise<Completed>;
+    start(options: NodeStartOptions & {
+        readonly ready: {
+            readonly line: string | RegExp;
+        };
+    }): Promise<NodeProcess & ReadyLine>;
+    // Warning: (ae-forgotten-export) The symbol "ReadyMessage" needs to be exported by the entry point index.d.ts
+    start(options: NodeStartOptions & {
+        readonly ready: {
+            readonly message: MessageMatch;
+        };
+    }): Promise<NodeProcess & ReadyMessage>;
     start(options?: NodeStartOptions): Promise<NodeProcess>;
 }
 

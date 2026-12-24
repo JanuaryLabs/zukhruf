@@ -20,5 +20,5 @@ The Docker CLI does not read the Content-Type to choose. It reads the TTY settin
 
 - An exec and `spawn()` choose from `Tty` of the exec config. They send no extra request.
 - `attach()`, and thus `containers.run()`, choose from `Config.Tty` of the inspect that `attach()` already sends for the state of the container.
-- `logs()` and `followLogs()` send one inspect before the logs, as `docker logs` does, and choose from its `Config.Tty`. A missing container is a `ContainerNotFoundError` from that inspect.
+- `logs()`, `readLogs()` and `followLogs()` send one inspect before the logs, as `docker logs` does, and choose from its `Config.Tty`. A missing container is a `ContainerNotFoundError` from that inspect.
 - No code reads the Content-Type of an output answer any more. The hijacked connection no longer carries it.

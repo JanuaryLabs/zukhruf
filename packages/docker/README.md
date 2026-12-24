@@ -353,7 +353,7 @@ A container or an exec with a TTY (`Tty: true`) gives a raw stream. Then each ch
 
 ## Read the logs
 
-`container.logs()` gives the logs until now: standard output, standard error and `output`, as `exec()` does. `container.followLogs()` gives chunks as the container writes them. The iteration ends when the container stops. When the signal aborts first, the iteration rejects with the reason of the signal. Both take the query of the Engine API: `tail`, `since` and `timestamps`.
+`container.logs()` gives the logs until now: standard output, standard error and `output`, as `exec()` does. `container.readLogs()` gives the same logs chunk by chunk, for output that does not fit in memory. The iteration ends when the engine has sent what it has, also while the container runs. `container.followLogs()` gives chunks as the container writes them. The iteration ends when the container stops. When the signal aborts first, each iteration rejects with the reason of the signal. All three take the query of the Engine API: `tail`, `since` and `timestamps`.
 
 ```ts
 const { output } = await postgres.logs({ tail: 50 });
@@ -973,6 +973,7 @@ export class Container {
   ): Promise<{ host: string; port: number } | undefined>;
 
   logs(options?: RequestOptions & LogQuery): Promise<Output>;
+  readLogs(options?: RequestOptions & LogQuery): AsyncIterable<OutputChunk>;
   followLogs(options?: RequestOptions & LogQuery): AsyncIterable<OutputChunk>;
   exec(
     body: EngineApi.ExecConfig,
@@ -1361,7 +1362,7 @@ Each call sends these requests of the Engine API:
 | `start()`, `stop()`, `restart()`, `kill()`, `pause()`, `unpause()`, `rename()`, `wait()` | `POST /containers/{id}/start`, `/stop`, `/restart`, `/kill`, `/pause`, `/unpause`, `/rename`, `/wait`                                                                                                                             |
 | `container.remove()`                                                                     | `DELETE /containers/{id}`                                                                                                                                                                                                         |
 | `container.commit()`                                                                     | `POST /commit`                                                                                                                                                                                                                    |
-| `container.logs()`, `followLogs()`                                                       | `GET /containers/{id}/logs`                                                                                                                                                                                                       |
+| `container.logs()`, `readLogs()`, `followLogs()`                                         | `GET /containers/{id}/logs`                                                                                                                                                                                                       |
 | `container.attach()`                                                                     | `POST /containers/{id}/attach` (hijacked)                                                                                                                                                                                         |
 | `container.exec()`, `spawn()`                                                            | `POST /containers/{id}/exec`, `POST /exec/{id}/start` (hijacked), `GET /exec/{id}/json`                                                                                                                                           |
 | `container.stat()`, `readFile()`, `getArchive()`                                         | `HEAD`, `GET /containers/{id}/archive`                                                                                                                                                                                            |

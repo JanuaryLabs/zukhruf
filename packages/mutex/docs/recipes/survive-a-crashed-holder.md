@@ -72,6 +72,6 @@ SQLite asks the kernel for the file lock. When a process stops for any reason, a
 
 ## Things to know
 
-- **A crash is not a freeze.** A frozen process keeps its key, because it can continue at any time. Only a [fenced resource](./fence-a-database.md) protects you from a frozen holder.
+- **A crash is not a freeze.** In most lock stores, a frozen process keeps its key, because it can continue at any time. But a waiter can get the key from [SocketStore](../stores/socket-store.md#failure-modes) when its leader fails over, and from [SqlServerStore](../stores/sqlserver-store.md#failure-modes) when the lease ends. See [failure modes](../concepts/failure-modes.md). Only a [fenced resource](./fence-a-database.md) protects you from a frozen holder.
 - **The work of the crashed holder can be half done.** The lock store releases the key, but it cannot undo the writes. Use database transactions for work that must be all or nothing.
 - **Worker threads are the same.** If a thread stops but its process does not, the kernel ends the locks of that thread, and the key is released. See [failure modes](../concepts/failure-modes.md).
