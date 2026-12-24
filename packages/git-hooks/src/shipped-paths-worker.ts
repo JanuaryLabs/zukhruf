@@ -19,32 +19,42 @@ if (requestFile === undefined || resultFile === undefined)
   throw new TypeError('usage: shipped-paths-worker <request> <result>');
 
 const nx = createRequire(join(process.cwd(), 'package.json'));
-const nxJsonModule: typeof import('nx/src/config/nx-json.js') = nx(
-  nx.resolve('nx/src/config/nx-json'),
+const { readNxJson } = load<typeof import('nx/src/config/nx-json.js')>(
+  'nx/src/config/nx-json',
+  'readNxJson',
 );
-const projectGraphModule: typeof import('nx/src/project-graph/project-graph.js') =
-  nx(nx.resolve('nx/src/project-graph/project-graph'));
-const fileMapModule: typeof import('nx/src/project-graph/file-map-utils.js') =
-  nx(nx.resolve('nx/src/project-graph/file-map-utils'));
-const releaseConfigModule: typeof import('nx/src/command-line/release/config/config.js') =
-  nx(nx.resolve('nx/src/command-line/release/config/config'));
-const affectedModule: typeof import('nx/src/project-graph/affected/affected-tasks.js') =
-  nx(nx.resolve('nx/src/project-graph/affected/affected-tasks'));
-const fileUtilsModule: typeof import('nx/src/project-graph/file-utils.js') = nx(
-  nx.resolve('nx/src/project-graph/file-utils'),
+const { createProjectGraphAsync } = load<
+  typeof import('nx/src/project-graph/project-graph.js')
+>('nx/src/project-graph/project-graph', 'createProjectGraphAsync');
+const { createProjectFileMapUsingProjectGraph } = load<
+  typeof import('nx/src/project-graph/file-map-utils.js')
+>(
+  'nx/src/project-graph/file-map-utils',
+  'createProjectFileMapUsingProjectGraph',
 );
-const projectRootsModule: typeof import('nx/src/project-graph/utils/find-project-for-path.js') =
-  nx(nx.resolve('nx/src/project-graph/utils/find-project-for-path'));
-const projectGraphUtilsModule: typeof import('nx/src/utils/project-graph-utils.js') =
-  nx(nx.resolve('nx/src/utils/project-graph-utils'));
-const { readNxJson } = nxJsonModule;
-const { createProjectGraphAsync } = projectGraphModule;
-const { createProjectFileMapUsingProjectGraph } = fileMapModule;
-const { createNxReleaseConfig } = releaseConfigModule;
-const { computeAffectedTasks } = affectedModule;
-const { calculateFileChanges } = fileUtilsModule;
-const { createProjectRootMappings, findProjectForPath } = projectRootsModule;
-const { getProjectSourceRoot, projectHasTarget } = projectGraphUtilsModule;
+const { createNxReleaseConfig } = load<
+  typeof import('nx/src/command-line/release/config/config.js')
+>('nx/src/command-line/release/config/config', 'createNxReleaseConfig');
+const { computeAffectedTasks } = load<
+  typeof import('nx/src/project-graph/affected/affected-tasks.js')
+>('nx/src/project-graph/affected/affected-tasks', 'computeAffectedTasks');
+const { calculateFileChanges } = load<
+  typeof import('nx/src/project-graph/file-utils.js')
+>('nx/src/project-graph/file-utils', 'calculateFileChanges');
+const { createProjectRootMappings, findProjectForPath } = load<
+  typeof import('nx/src/project-graph/utils/find-project-for-path.js')
+>(
+  'nx/src/project-graph/utils/find-project-for-path',
+  'createProjectRootMappings',
+  'findProjectForPath',
+);
+const { getProjectSourceRoot, projectHasTarget } = load<
+  typeof import('nx/src/utils/project-graph-utils.js')
+>(
+  'nx/src/utils/project-graph-utils',
+  'getProjectSourceRoot',
+  'projectHasTarget',
+);
 
 const parsed: unknown = JSON.parse(await readFile(requestFile, 'utf8'));
 if (
@@ -82,10 +92,14 @@ const released = new Set(
 // The Conventional Commits types that nx release makes a version of, in the
 // order of the resolved config: its defaults, then the types that the repo
 // adds.
-const releasingTypes = Object.entries<{ readonly semverBump: string }>(
-  nxReleaseConfig.conventionalCommits.types ?? {},
-)
-  .filter(([, { semverBump }]) => semverBump !== 'none')
+const types: unknown = nxReleaseConfig.conventionalCommits.types ?? {};
+if (typeof types !== 'object' || types === null)
+  throw new TypeError('nx release gives no commit types');
+const releasingTypes = Object.entries(types)
+  .filter(
+    ([, type]: [string, unknown]) =>
+      Reflect.get(Object(type), 'semverBump') !== 'none',
+  )
   .map(([type]) => type);
 
 // nx matches each changed path against the inputs of each build and test
@@ -173,6 +187,29 @@ await writeFile(
   resultFile,
   JSON.stringify({ releasingTypes, packages, apiReports }),
 );
+
+// A module of the nx of the snapshot, once it has each function that this
+// file calls: another version of nx can lack one.
+function load<Module>(
+  path: string,
+  ...names: (keyof Module & string)[]
+): Module {
+  const module: unknown = nx(nx.resolve(path));
+  if (!hasFunctions<Module>(module, names))
+    throw new TypeError(`${path} of this nx has no ${names.join(' or no ')}`);
+  return module;
+}
+
+function hasFunctions<Module>(
+  module: unknown,
+  names: readonly (keyof Module & string)[],
+): module is Module {
+  return (
+    typeof module === 'object' &&
+    module !== null &&
+    names.every((name) => typeof Reflect.get(module, name) === 'function')
+  );
+}
 
 function byProject([left]: [string, unknown], [right]: [string, unknown]) {
   return left.localeCompare(right);

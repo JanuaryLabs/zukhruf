@@ -112,7 +112,11 @@ test('a header without "!", "breaking changes" in lower case, "BREAKING CHANGE:"
   );
 
   // Assert
-  for (const result of results) assert.equal(result.code, 0, result.stderr);
+  assert.deepEqual(
+    results.filter(({ code }) => code !== 0),
+    [],
+    'Each commit must pass',
+  );
   assert.equal(
     await repo.git('log', '-1', '--format=%s'),
     "Merge branch 'side'\n",

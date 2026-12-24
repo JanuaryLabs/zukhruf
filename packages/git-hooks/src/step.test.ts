@@ -105,7 +105,8 @@ await preCommit([new Design()]);
   // Assert
   assert.equal(result.code, 0, result.stderr);
   const snapshot = /checked the staged copy in (\S+)/.exec(result.stderr)?.[1];
-  assert.ok(snapshot, 'The step must report the snapshot it read');
+  if (snapshot === undefined)
+    throw new Error('The step must report the snapshot it read');
   assert.equal(
     existsSync(snapshot),
     false,

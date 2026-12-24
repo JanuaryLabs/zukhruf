@@ -13,7 +13,7 @@ interface Setting {
 // at the first `;` or `#` that no backslash escapes.
 function iniValue(raw: string): string {
   const value = raw.trim();
-  if (/^(".*"|'.*')$/.test(value)) return value.slice(1, -1);
+  if (/^(?:".*"|'.*')$/.test(value)) return value.slice(1, -1);
   let unescaped = '';
   let escaped = false;
   for (const character of value) {
@@ -82,7 +82,7 @@ export class NpmrcPolicy extends Step<Commit> {
         'legacy-peer-deps=true without a comment above it that names the peer conflict and its backlog item (#<id>)',
       );
     else if (peers.values[0] !== 'true' && peers.values[0] !== 'false')
-      problems.push(`legacy-peer-deps=${peers.values[0]}: write false`);
+      problems.push(`legacy-peer-deps=${String(peers.values[0])}: write false`);
     const scripts = found.get('strict-allow-scripts');
     if (scripts === undefined) problems.push('no strict-allow-scripts');
     else if (scripts.values.length > 1)
@@ -90,7 +90,9 @@ export class NpmrcPolicy extends Step<Commit> {
         `strict-allow-scripts set ${scripts.values.length} times; npm reads a repeated key as a list`,
       );
     else if (scripts.values[0] !== 'true')
-      problems.push(`strict-allow-scripts=${scripts.values[0]}: write true`);
+      problems.push(
+        `strict-allow-scripts=${String(scripts.values[0])}: write true`,
+      );
     if (problems.length === 0)
       return this.pass(
         peers?.values[0] === 'true'

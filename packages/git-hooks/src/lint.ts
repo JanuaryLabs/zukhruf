@@ -32,7 +32,7 @@ function isLintResults(value: unknown): value is readonly LintResult[] {
   return (
     Array.isArray(value) &&
     value.every(
-      (result) =>
+      (result: unknown) =>
         typeof result === 'object' &&
         result !== null &&
         'filePath' in result &&

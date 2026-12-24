@@ -55,10 +55,8 @@ function printed(stderr: string, step: string): Record<string, unknown> {
   const line = new RegExp(`^${step}\\s+(\\{.*\\})$`, 'm').exec(stderr);
   assert.ok(line, `The hook must print what the ${step} step saw:\n${stderr}`);
   const value: unknown = JSON.parse(line[1] ?? '');
-  assert.ok(
-    typeof value === 'object' && value !== null && !Array.isArray(value),
-    stderr,
-  );
+  if (typeof value !== 'object' || value === null || Array.isArray(value))
+    throw new TypeError(stderr);
   return Object.fromEntries(Object.entries(value));
 }
 
@@ -162,9 +160,15 @@ await preCommit([new Show()]);
   assert.equal(result.code, 0, result.stderr);
   const seen = printed(result.stderr, 'env');
   const hook = seen.hook;
-  assert.ok(typeof hook === 'object' && hook !== null);
-  for (const name of ['GIT_INDEX_FILE', 'GIT_DIR', 'GIT_WORK_TREE'])
-    assert.ok(name in hook, `git must give the hook ${name}`);
+  if (typeof hook !== 'object' || hook === null)
+    throw new TypeError('The step printed no environment of the hook');
+  assert.deepEqual(
+    ['GIT_INDEX_FILE', 'GIT_DIR', 'GIT_WORK_TREE'].filter(
+      (name) => !(name in hook),
+    ),
+    [],
+    'git must give the hook each of them',
+  );
   const cache = join(repo.root, '.git/git-hooks/nx-pre-commit');
   assert.equal(seen.nxCacheDirectory, cache);
   const tool = {
@@ -400,14 +404,14 @@ test('only a snapshot with packages has bin and nxCacheDirectory, and a packages
   const read = async (commit: Commit, flag: boolean) => {
     const plain = await commit.snapshot();
     // @ts-expect-error a snapshot without packages has no node_modules/.bin.
-    await plain.bin('nx', []);
+    const bin: unknown = plain.bin;
     // @ts-expect-error a snapshot without packages has no nx cache to read.
-    assert.ok(plain.nxCacheDirectory);
+    const cache: unknown = plain.nxCacheDirectory;
     // @ts-expect-error the type of the snapshot must be known.
     await commit.snapshot({ packages: flag });
     const packaged = await commit.snapshot({ packages: true });
     await packaged.bin('nx', []);
-    return packaged.nxCacheDirectory;
+    return [bin, cache, packaged.nxCacheDirectory];
   };
   assert.equal(typeof read, 'function');
 });
@@ -550,16 +554,16 @@ test('a commit that names its paths (git commit --only) cannot stage what a step
   // Assert
   assert.notEqual(result.code, 0, result.stderr);
   assert.match(result.stderr, /git commit --only <your paths> .*gen\/new\.txt/);
-  for (const path of [
-    'gen/changed.txt',
-    'gen/link',
-    'gen/old.txt',
-    'gen/run.sh',
-  ])
-    assert.match(
-      result.stderr,
-      new RegExp(`^\\s+${path.replace('.', '\\.')}$`, 'm'),
-    );
+  assert.deepEqual(
+    ['gen/changed.txt', 'gen/link', 'gen/old.txt', 'gen/run.sh'].filter(
+      (path) =>
+        !new RegExp(`^\\s+${path.replace('.', '\\.')}$`, 'm').test(
+          result.stderr,
+        ),
+    ),
+    [],
+    result.stderr,
+  );
   assert.equal((await repo.git('rev-parse', 'HEAD')).trim(), head);
 });
 

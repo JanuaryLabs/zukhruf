@@ -61,10 +61,10 @@ describe('Token sources', () => {
 
       // Assert
       assert.ok(
-        minted.every(
-          (token, index) =>
-            index === 0 || token.isNewerThan(minted[index - 1]!),
-        ),
+        minted.every((token, index) => {
+          const before = minted[index - 1];
+          return before === undefined || token.isNewerThan(before);
+        }),
         'Every token must be newer than the one minted before it',
       );
     }),
@@ -87,7 +87,7 @@ describe('Token sources', () => {
     // Assert
     assert.ok(
       next.isNewerThan(last),
-      `The restarted source minted ${next}, which must be newer than ${last}`,
+      `The restarted source minted ${next.toString()}, which must be newer than ${last.toString()}`,
     );
   });
 
@@ -104,7 +104,7 @@ describe('Token sources', () => {
     // Assert
     assert.ok(
       first.isNewerThan(oldest),
-      `The new epoch's first token (${first}) must beat the old epoch's latest (${oldest})`,
+      `The new epoch's first token (${first.toString()}) must beat the old epoch's latest (${oldest.toString()})`,
     );
   });
 

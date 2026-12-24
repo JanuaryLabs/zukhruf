@@ -53,8 +53,12 @@ test(
       }),
     );
     assert.equal(new Set(subnets).size, 3);
-    for (const subnet of subnets)
-      assert.match(subnet, /^10\.237\.2(4\d|5[0-5])\.\d+\/26$/);
+    assert.deepEqual(
+      subnets.filter(
+        (subnet) => !/^10\.237\.2(?:4\d|5[0-5])\.\d+\/26$/.test(subnet),
+      ),
+      [],
+    );
     assert.equal((await containers()).length, 3);
     const outside = await own.docker.networks.find('compose-stack-outside');
     assert.deepEqual((await outside?.inspect())?.Labels, {});

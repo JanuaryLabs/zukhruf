@@ -46,10 +46,7 @@ test('preCommit: a step that stages another file while it runs passes, and the o
   assert.equal(outcomes.length, 2);
   assert.equal(outcomes[0]?.kind, 'pass');
   assert.equal(outcomes[1]?.kind, 'fail');
-  assert.match(
-    outcomes[1]?.message ?? '',
-    /the index changed while the hook ran/,
-  );
+  assert.match(outcomes[1].message, /the index changed while the hook ran/);
 });
 
 test('preCommit: a failing step is the last outcome, no step after it runs, and no second outcome says that the commit stops', async () => {

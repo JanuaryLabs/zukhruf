@@ -1,4 +1,3 @@
-import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { type ServerResponse, createServer } from 'node:http';
@@ -21,7 +20,8 @@ export async function buildGate() {
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const address = server.address();
-  assert.ok(typeof address === 'object' && address !== null);
+  if (address === null || typeof address === 'string')
+    throw new Error('the server has no port');
   /** Of this gate alone, so no earlier build has it in the cache. */
   const url = `http://127.0.0.1:${address.port}/${randomUUID()}`;
   return {

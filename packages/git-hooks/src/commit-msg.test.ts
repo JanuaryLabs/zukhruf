@@ -97,10 +97,10 @@ await commitMsg([new Opens(), new Throws()]);
 
 test('a commit-msg step reads the staged commit but cannot stage files: generate is a type error there', () => {
   // A function that is never called: the type checker reads it.
-  const run = async ({ commit }: CommitMsg) => {
+  const run = async ({ commit }: CommitMsg): Promise<unknown> => {
     await commit.changes();
     // @ts-expect-error git commits the index after the commit-msg hook, so a commit-msg step has no generate.
-    await commit.generate(['*'], async () => {});
+    return commit.generate;
   };
   assert.equal(typeof run, 'function');
 });

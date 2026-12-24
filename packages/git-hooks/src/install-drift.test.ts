@@ -355,10 +355,8 @@ test('a push holds a lease on the install that it builds on while its hook runs,
     { signal: t.signal, interval: 100 },
   );
   const [install, ...others] = await readdir(installs);
-  assert.ok(
-    install !== undefined && others.length === 0,
-    'The push made one install',
-  );
+  assert.deepEqual(others, [], 'The push made one install');
+  if (install === undefined) throw new Error('The push made no install');
   const leases = join(installs, install, 'leases');
   const duringHook = await readdir(leases);
 

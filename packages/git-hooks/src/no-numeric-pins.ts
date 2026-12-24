@@ -5,7 +5,7 @@ import { type Outcome, Step } from './step.ts';
 
 // The places that pick a Node or npm version, and the numeric forms each one
 // accepts. lts/*, node:lts-* and npm@latest name no number.
-const NUMERIC_NODE_VERSION = /^\s*-?\s*node-version:\s*['"]?v?\d/;
+const NUMERIC_NODE_VERSION = /^\s*(?:-\s*)?node-version:\s*['"]?v?\d/;
 const NUMERIC_NODE_IMAGE = /^\s*FROM\s+(--\S+\s+)*node:v?\d/i;
 const NUMERIC_NPM = /\bnpm@\d/;
 const NUMERIC_NVMRC = /^\s*v?\d/;
@@ -15,7 +15,7 @@ function isWorkflow(path: string): boolean {
 }
 
 function isDockerfile(path: string): boolean {
-  return /(^|\.)dockerfile(\.|$)/i.test(basename(path));
+  return /(?:^|\.)dockerfile(?:\.|$)/i.test(basename(path));
 }
 
 function isObject(value: unknown): value is object {

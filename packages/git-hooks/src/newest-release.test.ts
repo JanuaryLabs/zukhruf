@@ -97,7 +97,7 @@ async function registry(
                     version,
                     dependencies,
                     dist: {
-                      tarball: `${url}/${name}/-/${name.split('/').at(-1)}-${version}.tgz`,
+                      tarball: `${url}/${name}/-/${name.slice(name.lastIndexOf('/') + 1)}-${version}.tgz`,
                       integrity: `sha512-${hash('sha512', tarball, 'base64')}`,
                       shasum: hash('sha1', tarball, 'hex'),
                     },
@@ -111,7 +111,8 @@ async function registry(
       }
       const bytes = packages.find(
         ({ name, version }) =>
-          path === `/${name}/-/${name.split('/').at(-1)}-${version}.tgz` &&
+          path ===
+            `/${name}/-/${name.slice(name.lastIndexOf('/') + 1)}-${version}.tgz` &&
           released.has(`${name}@${version}`) &&
           !unserved.has(`${name}@${version}`),
       )?.tarball;
@@ -131,14 +132,19 @@ async function registry(
       response.end(bytes);
     })();
   });
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  await new Promise<void>((resolve) => {
+    server.listen(0, '127.0.0.1', resolve);
+  });
   const address = server.address();
-  assert.ok(typeof address === 'object' && address !== null);
+  if (typeof address !== 'object' || address === null)
+    throw new TypeError('The registry listens on no port');
   const url = `http://127.0.0.1:${address.port}`;
   const close = async () => {
     if (!server.listening) return;
     server.closeAllConnections();
-    await new Promise((resolve) => server.close(resolve));
+    await new Promise((resolve) => {
+      server.close(resolve);
+    });
   };
   return {
     url,
@@ -211,13 +217,13 @@ async function releasedRepository(
   const peered = peerPin !== undefined || Object.keys(nextPeers).length > 0;
   const peerVersions = peered ? ['1.0.0', '1.1.0', '1.2.0', '2.0.0'] : [];
   const index = (version: string) => `exports.version = '${version}';\n`;
-  for (const {
-    name,
-    version,
-    dependencies = {},
-    peerDependencies = {},
-    files = { 'index.js': index(version) },
-  } of [
+  const sources: readonly {
+    readonly name: string;
+    readonly version: string;
+    readonly dependencies?: Readonly<Record<string, string>>;
+    readonly peerDependencies?: Readonly<Record<string, string>>;
+    readonly files?: Readonly<Record<string, string>>;
+  }[] = [
     {
       name: '@zukhruf/x',
       version: '1.0.0',
@@ -254,13 +260,14 @@ async function releasedRepository(
           },
         ]
       : []),
-  ] satisfies {
-    readonly name: string;
-    readonly version: string;
-    readonly dependencies?: Readonly<Record<string, string>>;
-    readonly peerDependencies?: Readonly<Record<string, string>>;
-    readonly files?: Readonly<Record<string, string>>;
-  }[]) {
+  ];
+  for (const {
+    name,
+    version,
+    dependencies = {},
+    peerDependencies = {},
+    files = { 'index.js': index(version) },
+  } of sources) {
     await using source = await new TemporaryFiles().directory(`pack-`, {
       parent: top,
       files: {
@@ -398,7 +405,7 @@ async function releasedRepository(
       (await repo.gitIn(repo.remote, 'rev-parse', 'main')).trim(),
     // The pin of @zukhruf/x in a package.json of a commit.
     pin: async (commit: string, path: string) => {
-      const manifest: Manifest = JSON.parse(
+      const manifest = parseManifest(
         await repo.git('show', `${commit}:${path}`),
       );
       return manifest.dependencies?.['@zukhruf/x'];
@@ -406,14 +413,14 @@ async function releasedRepository(
     // The version of a package, @zukhruf/x by default, that a lockfile of a
     // commit installs.
     locked: async (commit: string, path: string, name = '@zukhruf/x') => {
-      const lockfile: LockfileJson = JSON.parse(
+      const lockfile = parseLockfile(
         await repo.git('show', `${commit}:${path}`),
       );
       return lockfile.packages[`node_modules/${name}`]?.version;
     },
     // The version of @zukhruf/x installed in a folder of the working tree.
     installed: async (folder: string) => {
-      const manifest: Manifest = JSON.parse(
+      const manifest = parseManifest(
         await readFile(
           join(repo.root, folder, 'node_modules/@zukhruf/x/package.json'),
           'utf8',
@@ -426,15 +433,58 @@ async function releasedRepository(
 
 // What the tests read of a package.json and of a package-lock.json.
 interface Manifest {
+  readonly name?: string;
   readonly version?: string;
   readonly dependencies?: Readonly<Record<string, string>>;
   readonly devDependencies?: Readonly<Record<string, string>>;
+  readonly optionalDependencies?: Readonly<Record<string, string>>;
+  readonly peerDependencies?: Readonly<Record<string, string>>;
 }
 
 interface LockfileJson {
-  readonly packages: Readonly<
-    Record<string, { readonly version?: string } | undefined>
-  >;
+  readonly packages: Readonly<Record<string, Manifest | undefined>>;
+}
+
+function isManifest(value: unknown): value is Manifest {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    (!('name' in value) || typeof value.name === 'string') &&
+    (!('version' in value) || typeof value.version === 'string')
+  );
+}
+
+function isLockfile(value: unknown): value is LockfileJson {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'packages' in value &&
+    typeof value.packages === 'object' &&
+    value.packages !== null &&
+    Object.values(value.packages).every(isManifest)
+  );
+}
+
+function parseManifest(text: string): Manifest {
+  const manifest: unknown = JSON.parse(text);
+  if (!isManifest(manifest)) throw new TypeError(`Not a package.json: ${text}`);
+  return manifest;
+}
+
+function parseLockfile(text: string): LockfileJson {
+  const lockfile: unknown = JSON.parse(text);
+  if (!isLockfile(lockfile)) throw new TypeError('Not a package-lock.json');
+  return lockfile;
+}
+
+// The abbreviated commit that the step says it moved @zukhruf to 1.1.0 with.
+function bumpedAs(stderr: string): string {
+  const sha =
+    /^bump\s+@zukhruf packages moved to 1\.1\.0 in 2 lockfiles as ([0-9a-f]{7}); push again$/m.exec(
+      stderr,
+    )?.[1];
+  if (sha === undefined) throw new Error(stderr);
+  return sha;
 }
 
 test('a push of the checked-out branch whose lockfiles install an older release commits the move of each pin and each lockfile to the newest release, stops the push once, and the next push passes', async () => {
@@ -450,11 +500,7 @@ test('a push of the checked-out branch whose lockfiles install an older release 
 
   // Assert
   assert.notEqual(stopped.code, 0, stopped.stderr);
-  const sha =
-    /^bump\s+@zukhruf packages moved to 1\.1\.0 in 2 lockfiles as ([0-9a-f]{7}); push again$/m.exec(
-      stopped.stderr,
-    )?.[1];
-  assert.ok(sha, stopped.stderr);
+  const sha = bumpedAs(stopped.stderr);
   const bump = await repo.head();
   assert.ok(bump.startsWith(sha));
   assert.equal((await repo.git('rev-parse', `${bump}^`)).trim(), repo.local);
@@ -719,11 +765,7 @@ test('a push that sends no commit, with the checked-out branch level with its re
 
   // Assert
   assert.notEqual(stopped.code, 0, stopped.stderr);
-  const sha =
-    /^bump\s+@zukhruf packages moved to 1\.1\.0 in 2 lockfiles as ([0-9a-f]{7}); push again$/m.exec(
-      stopped.stderr,
-    )?.[1];
-  assert.ok(sha, stopped.stderr);
+  const sha = bumpedAs(stopped.stderr);
   const bump = await repo.head();
   assert.ok(bump.startsWith(sha));
   assert.equal((await repo.git('rev-parse', `${bump}^`)).trim(), repo.local);
@@ -766,11 +808,7 @@ test('a push of the checked-out branch as HEAD, such as git push origin HEAD, wh
 
   // Assert
   assert.notEqual(stopped.code, 0, stopped.stderr);
-  const sha =
-    /^bump\s+@zukhruf packages moved to 1\.1\.0 in 2 lockfiles as ([0-9a-f]{7}); push again$/m.exec(
-      stopped.stderr,
-    )?.[1];
-  assert.ok(sha, stopped.stderr);
+  const sha = bumpedAs(stopped.stderr);
   const bump = await repo.head();
   assert.ok(bump.startsWith(sha));
   assert.equal((await repo.git('rev-parse', `${bump}^`)).trim(), repo.local);
@@ -1048,7 +1086,7 @@ test('a release that raises a peer minimum above the version that the repo pins 
   );
   const bump = await repo.head();
   assert.equal((await repo.git('rev-parse', `${bump}^`)).trim(), repo.local);
-  const manifest: Manifest = JSON.parse(
+  const manifest = parseManifest(
     await repo.git('show', `${bump}:package.json`),
   );
   assert.equal(manifest.devDependencies?.['peer'], '1.2.0');
@@ -1078,7 +1116,7 @@ test('a release whose peer the repo does not pin moves the pins of the scope alo
   );
   assert.doesNotMatch(result.stderr, /moved peer/);
   const bump = await repo.head();
-  const manifest: Manifest = JSON.parse(
+  const manifest = parseManifest(
     await repo.git('show', `${bump}:package.json`),
   );
   assert.deepEqual(manifest.dependencies, { '@zukhruf/x': '^1.1.0' });
@@ -1144,7 +1182,7 @@ test('a step of two scopes whose lockfiles install an older release of both comm
     (await repo.git('log', '-1', '--format=%s', bump)).trim(),
     'chore(deps): @zukhruf packages move to 1.1.0 and @eltjs packages move to 0.2.0',
   );
-  const manifest: Manifest = JSON.parse(
+  const manifest = parseManifest(
     await repo.git('show', `${bump}:package.json`),
   );
   assert.deepEqual(manifest.dependencies, {
@@ -1193,7 +1231,7 @@ await prePush([new NewestRelease({ scopes: ['@eltjs', '@zukhruf'] })]);
   assert.doesNotMatch(result.stderr, /moved @zukhruf\/x/);
   const bump = await repo.head();
   assert.equal((await repo.git('rev-parse', `${bump}^`)).trim(), repo.local);
-  const manifest: Manifest = JSON.parse(
+  const manifest = parseManifest(
     await repo.git('show', `${bump}:package.json`),
   );
   assert.deepEqual(manifest.dependencies, {
@@ -1269,15 +1307,27 @@ test('a step for each scope stops every push when the move of the first scope br
   const second = await repo.push('--quiet', 'origin', 'main');
 
   // Assert
-  for (const result of [first, second]) {
-    assert.notEqual(result.code, 0, result.stderr);
-    assert.match(
-      result.stderr,
-      /^bump\s+the pre-commit hook of the repo failed on the move of @zukhruf to 1\.1\.0:$/m,
-    );
-    assert.match(result.stderr, /Cannot find module '@zukhruf\/x\/old\.js'/);
-    assert.doesNotMatch(result.stderr, /@eltjs packages/);
-  }
+  const stopped = {
+    passed: false,
+    failedOnTheMove: true,
+    missesTheOldModule: true,
+    namesEltjs: false,
+  };
+  assert.deepEqual(
+    [first, second].map(({ code, stderr }) => ({
+      passed: code === 0,
+      failedOnTheMove:
+        /^bump\s+the pre-commit hook of the repo failed on the move of @zukhruf to 1\.1\.0:$/m.test(
+          stderr,
+        ),
+      missesTheOldModule: /Cannot find module '@zukhruf\/x\/old\.js'/.test(
+        stderr,
+      ),
+      namesEltjs: /@eltjs packages/.test(stderr),
+    })),
+    [stopped, stopped],
+    `${first.stderr}\n${second.stderr}`,
+  );
   assert.equal(await repo.head(), repo.local);
   assert.equal(await repo.git('status', '--porcelain'), '');
 });
@@ -1321,8 +1371,7 @@ async function lockedEntries(
   commit: string,
   path: string,
 ): Promise<Readonly<Record<string, unknown>>> {
-  const lockfile: { readonly packages: Readonly<Record<string, unknown>> } =
-    JSON.parse(await repo.git('show', `${commit}:${path}`));
+  const lockfile = parseLockfile(await repo.git('show', `${commit}:${path}`));
   return lockfile.packages;
 }
 
@@ -1353,15 +1402,20 @@ test('a lockfile whose workspaces are packages of a checkout beside the repo mov
   const bump = await repo.head();
   assert.equal(await repo.locked(bump, 'package-lock.json'), '1.1.0');
   const after = await lockedEntries(repo, bump, 'package-lock.json');
-  for (const key of [
+  const eltKeys = [
     '../elt/packages/a',
     '../elt/packages/b',
     'node_modules/@elt/a',
     'node_modules/@elt/b',
-  ]) {
-    assert.notEqual(before[key], undefined, key);
-    assert.deepEqual(after[key], before[key], key);
-  }
+  ];
+  assert.deepEqual(
+    eltKeys.filter((key) => before[key] === undefined),
+    [],
+  );
+  assert.deepEqual(
+    eltKeys.map((key) => after[key]),
+    eltKeys.map((key) => before[key]),
+  );
   assert.deepEqual(await elt(), eltFiles);
 });
 
@@ -1427,9 +1481,9 @@ test('a lockfile of a project that links a folder of the repo moves to the newes
   );
   const bump = await repo.head();
   assert.equal(await repo.locked(bump, 'tool/package-lock.json'), '1.1.0');
-  const lockfile: {
-    readonly packages: Readonly<Record<string, unknown>>;
-  } = JSON.parse(await repo.git('show', `${bump}:tool/package-lock.json`));
+  const lockfile = parseLockfile(
+    await repo.git('show', `${bump}:tool/package-lock.json`),
+  );
   assert.deepEqual(lockfile.packages['node_modules/shared'], {
     resolved: '../shared',
     link: true,
@@ -1444,18 +1498,9 @@ const zukhruf = new URL('../../../', import.meta.url).pathname;
 // An optional dependency that zukhruf did not install, such as the binary of
 // another platform, is left out.
 async function packedNx(top: string): Promise<Published[]> {
-  const lockfile: {
-    readonly packages: Readonly<
-      Record<
-        string,
-        {
-          readonly dependencies?: Readonly<Record<string, string>>;
-          readonly optionalDependencies?: Readonly<Record<string, string>>;
-          readonly peerDependencies?: Readonly<Record<string, string>>;
-        }
-      >
-    >;
-  } = JSON.parse(await readFile(join(zukhruf, 'package-lock.json'), 'utf8'));
+  const lockfile = parseLockfile(
+    await readFile(join(zukhruf, 'package-lock.json'), 'utf8'),
+  );
   // The key of the folder that `name` resolves to from the folder `from`.
   const resolve = (from: string, name: string): string | undefined => {
     for (let base = from; ;) {
@@ -1512,30 +1557,30 @@ async function packedNx(top: string): Promise<Published[]> {
   const served = new Set<string>();
   const published: Published[] = [];
   for (const key of folders) {
-    const manifest: Record<string, unknown> & {
-      readonly name: string;
-      readonly version: string;
-      readonly dependencies?: Readonly<Record<string, string>>;
-      readonly optionalDependencies?: Readonly<Record<string, string>>;
-    } = JSON.parse(await readFile(join(zukhruf, key, 'package.json'), 'utf8'));
-    if (served.has(`${manifest.name}@${manifest.version}`)) continue;
-    served.add(`${manifest.name}@${manifest.version}`);
+    const manifest = parseManifest(
+      await readFile(join(zukhruf, key, 'package.json'), 'utf8'),
+    );
+    const { name, version } = manifest;
+    if (name === undefined || version === undefined)
+      throw new TypeError(`${key} has no name or no version`);
+    if (served.has(`${name}@${version}`)) continue;
+    served.add(`${name}@${version}`);
     published.push({
-      name: manifest.name,
-      version: manifest.version,
+      name,
+      version,
       dependencies: manifest.dependencies ?? {},
       manifest: {
         ...manifest,
         optionalDependencies: Object.fromEntries(
-          Object.entries(manifest.optionalDependencies ?? {}).filter(([name]) =>
-            names.has(name),
+          Object.entries(manifest.optionalDependencies ?? {}).filter(
+            ([optional]) => names.has(optional),
           ),
         ),
       },
       tarball: await readFile(
         join(
           destination,
-          `${manifest.name.replace(/^@/, '').replace('/', '-')}-${manifest.version}.tgz`,
+          `${name.replace(/^@/, '').replace('/', '-')}-${version}.tgz`,
         ),
       ),
     });
@@ -1717,7 +1762,7 @@ async function migratingRepository(
       (await repo.gitIn(repo.remote, 'rev-parse', 'main')).trim(),
     // The version of `name` that the root lockfile of `commit` installs.
     locked: async (commit: string, name: string) => {
-      const lockfile: LockfileJson = JSON.parse(
+      const lockfile = parseLockfile(
         await repo.git('show', `${commit}:package-lock.json`),
       );
       return lockfile.packages[`node_modules/${name}`]?.version;
@@ -1789,7 +1834,7 @@ test('a move of @zukhruf/nx whose release moves a third-party pin in its package
     /^bump\s+@zukhruf packages moved to 1\.1\.0 in 1 lockfile as [0-9a-f]{7}; push again$/m,
   );
   const bump = await repo.head();
-  const manifest: Manifest = JSON.parse(
+  const manifest = parseManifest(
     await repo.git('show', `${bump}:package.json`),
   );
   assert.deepEqual(

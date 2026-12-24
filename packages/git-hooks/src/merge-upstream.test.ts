@@ -127,7 +127,7 @@ test('a push of a branch behind its remote branch merges it as git pull does, pl
     /^pull\s+merged 1 commit from origin\/main as ([0-9a-f]{7}); push again$/m.exec(
       stopped.stderr,
     )?.[1];
-  assert.ok(sha, stopped.stderr);
+  if (sha === undefined) throw new Error(stopped.stderr);
   const merge = await repo.head();
   assert.ok(merge.startsWith(sha));
   assert.equal(
@@ -400,11 +400,12 @@ test('a merge that brings a lockfile whose tarball npm cannot fetch keeps the pa
     response.statusCode = 404;
     response.end('{}');
   });
-  await new Promise<void>((resolve) =>
-    registry.listen(0, '127.0.0.1', resolve),
-  );
+  await new Promise<void>((resolve) => {
+    registry.listen(0, '127.0.0.1', resolve);
+  });
   const address = registry.address();
-  assert.ok(typeof address === 'object' && address !== null);
+  if (typeof address !== 'object' || address === null)
+    throw new TypeError('The registry listens on no port');
   // probe-dep 1.0.0 is in the npm cache of the .npmrc, which npm reads by the
   // integrity of the lockfile, so its install fetches nothing; 1.1.0 is not.
   const pack = async (version: string) => {
@@ -478,10 +479,10 @@ test('a merge that brings a lockfile whose tarball npm cannot fetch keeps the pa
     result.stderr,
     /^pull\s+merged 1 commit from origin\/main as [0-9a-f]{7}; push again$/m,
   );
-  assert.equal(
-    JSON.parse(await repo.read('node_modules/probe-dep/package.json')).version,
-    '1.0.0',
+  const probeDep: unknown = JSON.parse(
+    await repo.read('node_modules/probe-dep/package.json'),
   );
+  assert.equal(Reflect.get(Object(probeDep), 'version'), '1.0.0');
   assert.match(
     result.stderr,
     /^\s+npm could not install package-lock\.json, so node_modules keeps the packages it held before; when the cause below is fixed, run `npx --yes npm@latest ci --include=dev` in \.:$/m,
@@ -836,8 +837,9 @@ test('a merge of more incoming paths than fit in the arguments of one program pl
     result.stderr,
     /^pull\s+merged 1 commit from origin\/main as [0-9a-f]{7}; push again$/m,
   );
-  for (const name of [names[0] ?? '', names.at(-1) ?? ''])
-    assert.equal(await repo.read(`${deep}/${name}`), `${name}\n`);
+  const [first, last] = [names[0] ?? '', names.at(-1) ?? ''];
+  assert.equal(await repo.read(`${deep}/${first}`), `${first}\n`);
+  assert.equal(await repo.read(`${deep}/${last}`), `${last}\n`);
   assert.equal(await repo.git('status', '--porcelain'), '');
 });
 

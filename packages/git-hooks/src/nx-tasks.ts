@@ -56,7 +56,7 @@ export async function runTasks(
   if (failed.length === 0)
     return {
       kind: 'failed',
-      headline: `nx exited with ${status}`,
+      headline: `nx exited with ${String(status)}`,
       details: shown(`${stdout}\n${stderr}`),
     };
   const details: string[] = [];

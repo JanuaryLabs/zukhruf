@@ -45,7 +45,7 @@ export class Codegen extends Step<Commit> {
           ]);
           if (status !== 0)
             throw new Error(
-              `nx run ${target} exited with ${status}:\n${`${stdout}${stderr}`.trimEnd()}`,
+              `nx run ${target} exited with ${String(status)}:\n${`${stdout}${stderr}`.trimEnd()}`,
             );
         }
       });
@@ -77,7 +77,7 @@ async function affectedProjects(commit: Commit): Promise<string[]> {
   ]);
   if (status !== 0)
     throw new Error(
-      `nx show projects exited with ${status}:\n${stderr.trimEnd()}`,
+      `nx show projects exited with ${String(status)}:\n${stderr.trimEnd()}`,
     );
   const projects: unknown = JSON.parse(stdout);
   if (

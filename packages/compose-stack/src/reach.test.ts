@@ -15,8 +15,29 @@ import {
   openThrough,
 } from './testing/through-proxy.ts';
 
+function isEchoed(value: unknown): value is Echoed {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'name' in value &&
+    typeof value.name === 'string' &&
+    'method' in value &&
+    typeof value.method === 'string' &&
+    'url' in value &&
+    typeof value.url === 'string' &&
+    'headers' in value &&
+    Array.isArray(value.headers) &&
+    value.headers.every((each) => typeof each === 'string') &&
+    'body' in value &&
+    typeof value.body === 'string'
+  );
+}
+
 function echoed(body: string): Echoed {
-  return JSON.parse(body);
+  const value: unknown = JSON.parse(body);
+  if (!isEchoed(value))
+    throw new Error(`No answer of the echo server: ${body}`);
+  return value;
 }
 
 /** The values of a header, as the service got them. */
@@ -69,20 +90,24 @@ test('what a client outside the stack reaches', async (t) => {
   await t.test(
     'fetch reaches a published port by the name of the service, also with a dot, with a capital and with no port in the URL',
     async () => {
-      for (const url of [
+      const urls = [
         'http://echo:8080/',
         'http://echo/',
         'http://ECHO:8080/',
         'http://issuer.localhost:9090/',
         'http://Capital:8080/',
-      ]) {
+      ];
+      const answers: unknown[] = [];
+      for (const url of urls) {
         const response = await stack.fetch(new URL(url));
-
-        assert.equal(response.status, 200, url);
-        assert.deepEqual(header(echoed(await response.text()), 'host'), [
-          new URL(url).host,
-        ]);
+        const host = header(echoed(await response.text()), 'host');
+        answers.push({ url, status: response.status, host });
       }
+
+      assert.deepEqual(
+        answers,
+        urls.map((url) => ({ url, status: 200, host: [new URL(url).host] })),
+      );
     },
   );
 
@@ -94,7 +119,8 @@ test('what a client outside the stack reaches', async (t) => {
       try {
         await once(server, 'listening');
         const address = server.address();
-        assert.ok(typeof address === 'object' && address !== null);
+        if (address === null || typeof address === 'string')
+          throw new Error('the server has no port');
         const direct = `127.0.0.1:${address.port}`;
         const form = new FormData();
         form.set('field', 'value');
@@ -128,18 +154,24 @@ test('what a client outside the stack reaches', async (t) => {
           (send: typeof fetch, host: string) =>
             send(`http://${host}/form`, { method: 'POST', body: form }),
         ];
+        const sent: unknown[] = [];
+        const expected: unknown[] = [];
         for (const call of calls) {
           // Act
           const response = await call(stack.fetch, 'echo:8080');
-
-          // Assert
-          assert.ok(response instanceof Response);
-          const expected = await call(fetch, direct);
-          assert.deepEqual(
-            comparable(echoed(await response.text()), 'echo:8080'),
-            comparable(echoed(await expected.text()), direct),
-          );
+          const platform = await call(fetch, direct);
+          sent.push({
+            isResponse: response instanceof Response,
+            request: comparable(echoed(await response.text()), 'echo:8080'),
+          });
+          expected.push({
+            isResponse: true,
+            request: comparable(echoed(await platform.text()), direct),
+          });
         }
+
+        // Assert
+        assert.deepEqual(sent, expected);
       } finally {
         server.close();
         server.closeAllConnections();
@@ -259,15 +291,27 @@ test('what a client outside the stack reaches', async (t) => {
         (await scene.docker.containers.inspect(echo?.id ?? '')) ?? {};
       const [network] = Object.values(NetworkSettings?.Networks ?? {});
       const address = network?.IPAddress;
-      assert.ok(address);
-      for (const listening of ['echo:9090', 'echo:5353', 'internal:8080']) {
-        const [host, port] = listening.split(':');
+      if (address === undefined || address === '')
+        throw new Error('the service echo has no address');
+      const listening: unknown[] = [];
+      for (const [host, port] of [
+        ['echo', 9090],
+        ['echo', 5353],
+        ['internal', 8080],
+      ] as const) {
         const reached = await stack.fetch(
           `http://issuer.localhost:9090/reach?host=${host}&port=${port}`,
         );
-        assert.equal(await reached.text(), 'connected', listening);
+        listening.push([host, port, await reached.text()]);
       }
+      assert.deepEqual(listening, [
+        ['echo', 9090, 'connected'],
+        ['echo', 5353, 'connected'],
+        ['internal', 8080, 'connected'],
+      ]);
 
+      const answers: unknown[] = [];
+      const refusals: unknown[] = [];
       for (const [host, port] of [
         ['echo', 9090],
         ['echo', 5353],
@@ -286,15 +330,32 @@ test('what a client outside the stack reaches', async (t) => {
           t.signal,
         );
 
-        // Assert
-        assert.equal(absolute.status, 403, url);
-        assert.equal(tunnel.status, 403, url);
-        for (const input of [url, new URL(url), new Request(url)])
-          await assert.rejects(stack.fetch(input), {
-            name: 'TypeError',
-            message: `The Compose files do not publish port ${port} of "${host}", so the stack does not reach it. They publish capital:8080, echo:80, echo:8080, issuer.localhost:9090.`,
-          });
+        const fetched = await Promise.all(
+          [url, new URL(url), new Request(url)].map((input) =>
+            stack.fetch(input).then(
+              ({ status }) => `answered with ${status}`,
+              (error: unknown) => String(error),
+            ),
+          ),
+        );
+        answers.push({
+          url,
+          absolute: absolute.status,
+          tunnel: tunnel.status,
+          fetched,
+        });
+        const refusal = `TypeError: The Compose files do not publish port ${port} of "${host}", so the stack does not reach it. They publish capital:8080, echo:80, echo:8080, issuer.localhost:9090.`;
+        refusals.push({
+          url,
+          absolute: 403,
+          tunnel: 403,
+          fetched: [refusal, refusal, refusal],
+        });
       }
+
+      // Assert
+      assert.equal(answers.length, 6);
+      assert.deepEqual(answers, refusals);
       await assert.rejects(stack.fetch('https://echo/'), /port 443 of "echo"/);
     },
   );
@@ -309,23 +370,25 @@ test('what a client outside the stack reaches', async (t) => {
       const [outcome] = await Promise.allSettled([stack.fetch(redirect)]);
 
       // Node rejects, and Bun gives the 403 of the ingress.
-      if (outcome.status === 'fulfilled')
-        assert.equal(outcome.value.status, 403);
-      else assert.ok(outcome.reason instanceof TypeError);
+      const refused =
+        outcome.status === 'fulfilled'
+          ? outcome.value.status === 403
+          : outcome.reason instanceof TypeError;
+      assert.equal(refused, true, JSON.stringify(outcome));
     },
   );
 
   await t.test(
     'only the ingress has a port on the host, on 127.0.0.1, and the network outside has no label of the owner',
     async () => {
+      const asked: { service: string; HostIp: string | undefined }[] = [];
       const containers = await Promise.all(
         (await scene.all()).map(async ({ id, service }) => {
           const { NetworkSettings, HostConfig } =
             (await scene.docker.containers.inspect(id)) ?? {};
           // Asked for by name, because an engine can have 127.0.0.1 as its default.
-          for (const asked of Object.values(HostConfig?.PortBindings ?? {}))
-            for (const { HostIp } of asked ?? [])
-              assert.equal(HostIp, '127.0.0.1', service);
+          for (const bindings of Object.values(HostConfig?.PortBindings ?? {}))
+            for (const { HostIp } of bindings) asked.push({ service, HostIp });
           return Object.entries(NetworkSettings?.Ports ?? {}).flatMap(
             ([port, bindings]) =>
               (bindings ?? []).map((binding) => ({
@@ -337,6 +400,7 @@ test('what a client outside the stack reaches', async (t) => {
         }),
       );
 
+      assert.deepEqual(asked, [{ service: 'ingress', HostIp: '127.0.0.1' }]);
       assert.deepEqual(containers.flat(), [
         {
           service: 'ingress',
@@ -398,21 +462,28 @@ test('two stacks at once: each fetch reaches its own service, and a service of o
       if (Config?.Env?.includes(`NAME=${name}`))
         addresses.set(name, network?.IPAddress ?? '');
   }
+  const reached: unknown[] = [];
   for (const [stack, own, other] of [
     [first, 'first', 'second'],
     [second, 'second', 'first'],
   ] as const) {
     const response = await stack.fetch('http://echo:8080/');
-    assert.equal(echoed(await response.text()).name, own);
     const reach = async (name: string) => {
-      const reached = await stack.fetch(
-        `http://echo:8080/reach?host=${addresses.get(name)}&port=8080`,
+      const answer = await stack.fetch(
+        `http://echo:8080/reach?host=${String(addresses.get(name))}&port=8080`,
       );
-      return reached.text();
+      return answer.text();
     };
-    assert.equal(await reach(own), 'connected');
-    assert.match(await reach(other), /ENETUNREACH/);
+    reached.push({
+      name: echoed(await response.text()).name,
+      own: await reach(own),
+      other: /ENETUNREACH/.exec(await reach(other))?.[0],
+    });
   }
+  assert.deepEqual(reached, [
+    { name: 'first', own: 'connected', other: 'ENETUNREACH' },
+    { name: 'second', own: 'connected', other: 'ENETUNREACH' },
+  ]);
 });
 
 test('the disposal ends each response that still streams, and a fetch after it does not reach who has the port of the ingress then', async (t) => {
@@ -442,8 +513,10 @@ test('the disposal ends each response that still streams, and a fetch after it d
     (error) => {
       assert.ok(error instanceof TypeError);
       // On Node the stack ends it before the ingress goes. On Bun only the end of the ingress does.
-      if (process.versions['bun'] === undefined)
-        assert.match(String(error.cause), /^ClientDestroyedError/);
+      assert.match(
+        String(error.cause),
+        process.versions['bun'] === undefined ? /^ClientDestroyedError/ : /^/,
+      );
       return true;
     },
   );
@@ -458,9 +531,13 @@ test('the disposal ends each response that still streams, and a fetch after it d
   await fetched;
   await proxied;
   assert.deepEqual(await scene.left(), []);
-  const next = createServer((socket) => socket.destroy());
+  const next = createServer((socket) => {
+    socket.destroy();
+  });
   let reached = 0;
-  next.on('connection', () => reached++);
+  next.on('connection', () => {
+    reached++;
+  });
   next.listen(Number(stack.proxy.port), '127.0.0.1');
   try {
     await once(next, 'listening').catch((error: unknown) => {
@@ -533,7 +610,8 @@ test('the name of a published service that does not run reaches nothing outside 
   await using away = await outsider(scene.owner, t.signal);
   const container = await scene.docker.containers.find(away.id);
   const outside = await scene.docker.networks.find('compose-stack-outside');
-  assert.ok(container && outside);
+  assert.ok(container);
+  assert.ok(outside);
   await outside.connect(container, { Aliases: [name] });
 
   // Act

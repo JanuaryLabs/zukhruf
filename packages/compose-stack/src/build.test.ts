@@ -105,7 +105,10 @@ test('two processes with a changed tree between them each run their own image, a
   const versions = await Promise.all(
     (await scene.containers()).map(({ id }) => readVersion(scene.docker, id)),
   );
-  assert.deepEqual(versions.toSorted(), ['one', 'one', 'two']);
+  assert.deepEqual(
+    versions.toSorted((a, b) => String(a).localeCompare(String(b))),
+    ['one', 'one', 'two'],
+  );
 });
 
 test('a SIGKILL of the process leaves no container, network, volume or image', async (t) => {
@@ -377,11 +380,16 @@ test('a build that fails rejects each start that waited for it, and the next sta
   );
 
   // Assert
-  for (const start of failed) {
-    assert.equal(start.status, 'rejected');
-    assert.ok(start.reason instanceof ComposeCommandError);
-    assert.match(start.reason.stderr, /version/);
-  }
+  assert.deepEqual(
+    failed.map(
+      (start) =>
+        start.status === 'rejected' &&
+        start.reason instanceof ComposeCommandError &&
+        /version/.test(start.reason.stderr),
+    ),
+    [true, true],
+    failed.map((start) => JSON.stringify(start)).join('\n'),
+  );
   assert.deepEqual(left, []);
   const [api] = await scene.containers();
   assert.equal(await readVersion(scene.docker, api?.id), 'one');
@@ -469,7 +477,8 @@ test(
       status: 'rejected',
       reason: 'the first leaves',
     });
-    assert.ok(second.status === 'fulfilled', String(second));
+    if (second.status === 'rejected')
+      throw new Error('the second start rejected', { cause: second.reason });
     await using _stack = second.value;
     const [api, ...others] = await scene.containers();
     assert.deepEqual(others, []);

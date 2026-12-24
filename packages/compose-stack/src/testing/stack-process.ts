@@ -28,6 +28,18 @@ interface Reply {
   readonly temporary: readonly string[];
 }
 
+function isReply(value: unknown): value is Reply {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'outcome' in value &&
+    typeof value.outcome === 'string' &&
+    'temporary' in value &&
+    Array.isArray(value.temporary) &&
+    value.temporary.every((each) => typeof each === 'string')
+  );
+}
+
 /** A process with an owner and a `ComposeStack` of its own. It starts one more stack at each `start()` and keeps it until `dispose()`. */
 export async function stackProcess(
   shop: { readonly file: string; readonly logDirectory: string },
@@ -84,7 +96,10 @@ export async function stackProcess(
   const lines = child.lines()[Symbol.asyncIterator]();
   const send = (command: string) => child.stdin.write(`${command}\n`);
   const replied = async (outcome: string) => {
-    const reply: Reply = JSON.parse((await lines.next()).value ?? '{}');
+    const next = await lines.next();
+    const reply: unknown = next.done === true ? {} : JSON.parse(next.value);
+    if (!isReply(reply))
+      throw new Error(`No reply of the process: ${JSON.stringify(reply)}`);
     assert.equal(reply.outcome, outcome);
     return reply;
   };

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { hash } from 'node:crypto';
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -78,7 +79,7 @@ test('the disposal writes stdout and stderr of each service that ran, and of the
   const log = (service: string) =>
     readFile(join(logDirectory, `${service}.log`), 'utf8');
   // The engine keeps a line with no end back until the service has ended.
-  assert.equal(await log('web'), `${engineHas?.output}no newline`);
+  assert.equal(await log('web'), `${engineHas.output}no newline`);
   assert.equal(await log('silent'), '');
   assert.equal(await log('pair'), 'one of two\none of two\n');
   assert.equal(await log('elsewhere'), 'kept\n');
@@ -106,8 +107,12 @@ test('a log of 7 MB arrives whole', async (t) => {
   // Assert
   const lines = Array.from({ length: 1_000_000 }, (_, index) => index + 1);
   const log = await readFile(join(shop.logDirectory, 'web.log'), 'utf8');
-  // No assert.equal, because its message would have both texts.
-  assert.ok(log === `${lines.join('\n')}\n`, `the log has ${log.length} bytes`);
+  // The hashes, because the message of an unequal text would have both texts.
+  assert.equal(
+    hash('sha256', log),
+    hash('sha256', `${lines.join('\n')}\n`),
+    `the log has ${log.length} bytes`,
+  );
 });
 
 test('a second start with the same directory writes over the logs of the first', async (t) => {

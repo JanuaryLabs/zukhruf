@@ -55,7 +55,7 @@ function shown(stderr: string): Record<string, unknown> {
   const line = /^packages\s+(\{.*\})$/m.exec(stderr);
   assert.ok(line, `The hook must print what the step saw:\n${stderr}`);
   const value: unknown = JSON.parse(line[1] ?? '');
-  assert.ok(typeof value === 'object' && value !== null, stderr);
+  if (typeof value !== 'object' || value === null) throw new TypeError(stderr);
   return Object.fromEntries(Object.entries(value));
 }
 
@@ -216,14 +216,17 @@ test('a commit whose root lockfile and two nested lockfiles all have no installe
 
   // Assert
   assert.match(first.stderr, installing);
-  for (const project of ['tool', 'tool2'])
-    assert.match(
-      first.stderr,
-      new RegExp(
-        `^packages\\s+the staged commit: the installed packages differ from ${project}/package-lock\\.json; installing it`,
-        'm',
-      ),
-    );
+  assert.deepEqual(
+    ['tool', 'tool2'].filter(
+      (project) =>
+        !new RegExp(
+          `^packages\\s+the staged commit: the installed packages differ from ${project}/package-lock\\.json; installing it`,
+          'm',
+        ).test(first.stderr),
+    ),
+    [],
+    first.stderr,
+  );
   assert.equal(second.code, 0, second.stderr);
   assert.doesNotMatch(
     second.stderr,

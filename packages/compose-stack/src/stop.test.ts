@@ -58,10 +58,13 @@ test('stop sends the stop signal of the service, waits for the end and gives the
       return [service, inspected?.State?.Status];
     }),
   );
-  assert.deepEqual(states.toSorted(), [
-    ['api', 'exited'],
-    ['worker', 'running'],
-  ]);
+  assert.deepEqual(
+    states.toSorted(([a], [b]) => String(a).localeCompare(String(b))),
+    [
+      ['api', 'exited'],
+      ['worker', 'running'],
+    ],
+  );
   assert.equal(await stack.stop('api', { signal: t.signal }), 7);
 });
 
@@ -179,7 +182,10 @@ void test.each(
           return inspected.State.ExitCode;
         }),
       );
-      assert.deepEqual(codes.toSorted(), [first, second].toSorted());
+      assert.deepEqual(
+        codes.toSorted((a, b) => Number(a) - Number(b)),
+        [first, second].toSorted((a, b) => a - b),
+      );
     }),
 );
 
