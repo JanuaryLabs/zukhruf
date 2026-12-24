@@ -98,14 +98,16 @@ async function weakeningLines(
   const generated = new Findings('file');
   for (const file of files) {
     const path = join(root, file);
+    // First, because it throws for a file with no config file, where
+    // findConfigFile gives undefined: the check could not run.
+    const hostConfig = await host.calculateConfigForFile(path);
     const configFile = await host.findConfigFile(path);
     if (configFile === undefined) continue;
-    // Loaded before the file's own config is known: a preset scoped to a glob
+    // Loaded before a file with no config is skipped: a preset scoped to a glob
     // that matches no file gives no file a config, and its scope is a finding.
     const config =
       configs.get(configFile) ?? (await loadHostConfig(configFile));
     configs.set(configFile, config);
-    const hostConfig = await host.calculateConfigForFile(path);
     if (hostConfig === undefined) continue;
     const presetConfig = await config.presetConfig(path);
     if (presetConfig === undefined) continue;

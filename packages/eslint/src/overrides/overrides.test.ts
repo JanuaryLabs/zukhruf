@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { rm } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 
 import { describe, test } from '@zukhruf/parameterized-test';
@@ -368,6 +369,28 @@ describe('zukhruf-eslint-overrides', () => {
       [
         'eslint.config.mjs: zukhruf/base, a preset of every file, is scoped to packages/app/src/legacy/** in N blocks, e.g. block N "UserConfig[N] > zukhruf/base[N]"',
       ],
+    );
+  });
+
+  test('a host with no ESLint config file fails with exit 2', async () => {
+    // Arrange
+    await using fixture = await workspace(
+      `{ plugins: { zukhruf }, extends: ['zukhruf/base'] }`,
+      { 'src/a.ts': 'export {};\n' },
+    );
+    await rm(fixture.path('eslint.config.mjs'));
+
+    // Act
+    const { exitCode, lines, stderr } = await overrides(fixture.root);
+
+    // Assert
+    assert.deepEqual(
+      { exitCode, lines, first: stderr.split('\n')[0] },
+      {
+        exitCode: 2,
+        lines: [],
+        first: 'Could not find config file.',
+      },
     );
   });
 
