@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-11-30 (backlog #6676, #6678).
 
+Amended on 2026-12-24 (#9902, #9906) for decisions 2 and 6: the workflow is `.github/workflows/check-and-test.yml`, named Check and test, and its job `ci` is `checks`. The dokploy and npm-release generators write the wiring in a file of the same name.
+
 Decision-makers: Ezz, who chose on four splits (AskUserQuestion, 2026-11-29 and 2026-11-30): "our own HTTP cache server, not Nx Cloud"; a setup that is "portable", with nothing that only he owns, so it can be repeated for a client; "option B", in which only CI on a push to main writes; and "check /ready first" over a CI run that fails while the server is down. The zukhruf session d5422351 chose the server and wired zukhruf's CI.
 
 Nx keeps the result of each cached task in a cache. A run that finds the hash of a task in the cache replays its output and does not run the task. A cache that only one machine has helps only that machine. In zukhruf's CI, 94% of the task time that runs is tests, and every CI step that owns the run in zukhruf, deepagents, elt and meddit is `nx affected` (#6676). These facts made the cache that CI had too small:
