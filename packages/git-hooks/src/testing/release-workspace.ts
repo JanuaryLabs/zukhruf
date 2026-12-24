@@ -43,6 +43,13 @@ export interface StagedChange {
 export interface ReleaseWorkspace {
   // The top of the working tree.
   readonly root: string;
+  // Leaves a merge in progress: `theirs` is a commit of a side branch,
+  // `ours` a commit of the current branch, and git merged the side branch
+  // without a commit.
+  startMerge(changes: {
+    readonly theirs: StagedChange;
+    readonly ours: StagedChange;
+  }): Promise<void>;
   // Stages the change and runs the steps on the staged commit with the
   // message, as the commit-msg hook runs them.
   commit(message: string, change: StagedChange): Promise<readonly Outcome[]>;
@@ -66,6 +73,11 @@ export async function releaseWorkspace(
   const write = async (path: string, content: string) => {
     await mkdir(dirname(join(root, path)), { recursive: true });
     await writeFile(join(root, path), content);
+  };
+  const stage = async ({ changed = [], deleted = [] }: StagedChange) => {
+    for (const path of changed) await appendFile(join(root, path), '\n');
+    for (const path of deleted) await rm(join(root, path));
+    await git('add', ...changed, ...deleted);
   };
   await write('.gitignore', 'node_modules\n.nx\n');
   await git('init', '--quiet');
@@ -118,10 +130,17 @@ export async function releaseWorkspace(
   await git('commit', '--quiet', '--no-verify', '-m', 'base');
   return {
     root,
-    async commit(message, { changed = [], deleted = [] }) {
-      for (const path of changed) await appendFile(join(root, path), '\n');
-      for (const path of deleted) await rm(join(root, path));
-      await git('add', ...changed, ...deleted);
+    async startMerge({ theirs, ours }) {
+      await git('switch', '--quiet', '--create', 'side');
+      await stage(theirs);
+      await git('commit', '--quiet', '--no-verify', '-m', 'theirs');
+      await git('switch', '--quiet', '-');
+      await stage(ours);
+      await git('commit', '--quiet', '--no-verify', '-m', 'ours');
+      await git('merge', '--quiet', '--no-commit', 'side');
+    },
+    async commit(message, change) {
+      await stage(change);
       await writeFile(join(top, 'message'), `${message}\n`);
       return commitMsg(
         { root, environment: hookEnvironment, file: join(top, 'message') },

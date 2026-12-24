@@ -2,6 +2,8 @@
 
 Amended on 2026-12-16: agent-backlog's CLI took a noun–verb grammar with no aliases. The step now asks `agent-backlog items list --item <ids> --json`, which still leaves out an id it does not have, and reads the items from the `items` array of its list document, `{ "items": [ … ], "pagination": { "next": … } }`, in place of a bare array. `show <id>` is now `items inspect <id>`, which exits 1 for an unknown id. Point 3 and the last Consequence below keep the old command names as written; the decision is unchanged. While the installed agent-backlog and the installed @zukhruf/git-hooks disagree on the grammar, the step fails with the CLI's error, since it catches only the `ENOENT` of the start (point 7).
 
+Amended on 2026-12-24 (#9606, #10015): a merge answers only for a report whose staged content differs from every parent, HEAD and each commit of MERGE_HEAD, because each merged commit carries its own trailer. Before, the step compared a merge with HEAD alone, so it refused the merge of a `git pull` for the API changes of the commits that the merge brought in. git finds the paths: `git diff --name-only` of the staged tree and all the parents is a combined diff, which lists only the files that differ from each parent. A report that git merges cleanly from changes of both sides differs from both, so it still needs the trailer.
+
 Status: Accepted 2026-12-15 (backlog #8368).
 
 Decision-makers: the owner, 2026-12-15 (session 77cedb94, recorded on #8368), for the trailer, `Consumers: none`, the check of each id in another repo, the refusal text and that completeness is not checked. The implementer session of step 6 of that plan, for how the step reads the items and the texts of a wrong trailer.

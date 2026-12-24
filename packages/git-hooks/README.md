@@ -268,6 +268,7 @@ interface StagedCommit {
   readonly installRoot: string;
   tree(): Promise<Tree>;
   changes(): Promise<readonly DiffEntry[]>;
+  ownPaths(): Promise<readonly string[]>; // differ from every parent
   touches(globs: readonly string[]): Promise<boolean>;
   gitCommonDirectory(): Promise<string>; // a real path, the same in each worktree
   snapshot(options?: { readonly packages?: false }): Promise<Snapshot>;
@@ -363,6 +364,8 @@ interface ProcessResult {
 `tree.entries(globs?)` lists the tree entries, without folders. Each entry has its `path` and its `kind`: `file` (also an executable file), `link` or `submodule`. With `globs`, it lists only the paths that match one of them, as `path.matchesGlob` of Node matches them. `tree.read(path)` gives the content of an entry as UTF-8 text, or `undefined` when the tree has no file or link at `path`. The content of a link is the path that it points to, so a step that checks content reads only the entries of the kind `file`.
 
 `commit.changes()` gives the diff entries from the tree of `HEAD` to the staged tree. Each entry has its `path` and its `change`: `added`, `modified`, `deleted` or `type-changed`. An entry that is not deleted also has the `kind` of its new entry. A rename is a deleted entry and an added entry. A step that checks content skips the deleted entries. `commit.touches(globs)` says whether a diff entry matches one of the globs, and deleted entries count. Thus a commit that only deletes `package-lock.json` touches `package-lock.json`.
+
+`commit.ownPaths()` gives the paths whose staged content differs from every parent of the commit. While a merge is in progress, `changes()` also has the paths that the merge takes from the merged commits, and `ownPaths()` does not. For any other commit, both have the same paths. Both also have the same paths in a `pre-merge-commit` hook: git writes `MERGE_HEAD`, the file that names the merged commits, only after that hook, so there the paths from the merged commits count as own paths.
 
 `commit.gitCommonDirectory()` gives the common folder of the repo as a real path: the `.git` folder of its main checkout, which each worktree shares, so a step that asks a tool about the repo names it the same way from each checkout.
 
@@ -988,7 +991,7 @@ When several packages lack a test, the step writes one sentence for each. A pack
 
 ## Name the items of the consumers of an API change
 
-`ConsumerItems` stops a commit that changes the public API of a published package unless its message names, in a `Consumers` trailer, the agent-backlog item that the author filed in each repo that uses the package, so each consumer gets the migration as work ([ADR 0013](./docs/adr/0013-a-commit-that-changes-a-public-api-names-the-items-of-its-consumers.md)). The public API of a package is its API Extractor report: `etc/<name>[.<subpath>].api.md` in the folder of its project, one for each entry point, as the `api-report` target of `@zukhruf/nx` writes it. A commit that adds, changes or deletes a report of a project in the repo's release group changes the API.
+`ConsumerItems` stops a commit that changes the public API of a published package unless its message names, in a `Consumers` trailer, the agent-backlog item that the author filed in each repo that uses the package, so each consumer gets the migration as work ([ADR 0013](./docs/adr/0013-a-commit-that-changes-a-public-api-names-the-items-of-its-consumers.md)). The public API of a package is its API Extractor report: `etc/<name>[.<subpath>].api.md` in the folder of its project, one for each entry point, as the `api-report` target of `@zukhruf/nx` writes it. A commit that adds, changes or deletes a report of a project in the repo's release group changes the API. A merge does so only when the report differs from that of every parent, as each merged commit carries its own trailer.
 
 ```text
 consumers this commit changes the public API of @zukhruf/fs (packages/fs/etc/fs.api.md). File an item in each repo that uses it and name them in a trailer: Consumers: meddit#8123, elt#8124
@@ -1126,6 +1129,7 @@ interface StagedCommit {
   readonly installRoot: string;
   tree(): Promise<Tree>;
   changes(): Promise<readonly DiffEntry[]>;
+  ownPaths(): Promise<readonly string[]>; // differ from every parent
   touches(globs: readonly string[]): Promise<boolean>;
   gitCommonDirectory(): Promise<string>; // a real path, the same in each worktree
   snapshot(options?: { readonly packages?: false }): Promise<Snapshot>;

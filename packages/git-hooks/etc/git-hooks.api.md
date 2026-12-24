@@ -404,6 +404,8 @@ export class StagedCommit {
     // (undocumented)
     get installRoot(): string;
     // (undocumented)
+    ownPaths(): Promise<readonly string[]>;
+    // (undocumented)
     protected readonly root: string;
     // (undocumented)
     snapshot(options?: {

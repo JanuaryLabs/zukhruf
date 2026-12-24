@@ -1,5 +1,12 @@
 import assert from 'node:assert/strict';
-import { chmod, mkdir, realpath, symlink, writeFile } from 'node:fs/promises';
+import {
+  appendFile,
+  chmod,
+  mkdir,
+  realpath,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
@@ -7,7 +14,7 @@ import { TemporaryFiles } from '@zukhruf/fs';
 import { Command } from '@zukhruf/process';
 
 import { ConsumerItems } from './consumer-items.ts';
-import { isolatedEnvironment } from './testing/hooked-repository.ts';
+import { hookedGit, isolatedEnvironment } from './testing/hooked-repository.ts';
 import { releaseWorkspace } from './testing/release-workspace.ts';
 
 interface Item {
@@ -336,6 +343,81 @@ test('a commit that changes the API report of a private package passes with no t
     {
       kind: 'pass',
       message: 'no API report of a published package changes',
+    },
+  ]);
+});
+
+test('a merge that takes the API report as a merged commit has it passes with no trailer', async () => {
+  // Arrange
+  await using top = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await workspace(top.path);
+  await repo.startMerge({
+    theirs: { changed: ['packages/fs/etc/fs.api.md'] },
+    ours: { changed: ['packages/fs/src/index.ts'] },
+  });
+
+  // Act
+  const outcomes = await repo.commit("Merge branch 'side'", {});
+
+  // Assert
+  assert.deepEqual(outcomes, [
+    { kind: 'pass', message: 'no API report changes' },
+  ]);
+});
+
+test('a merge of two branches that takes the API report as the second merged commit has it passes with no trailer', async () => {
+  // Arrange
+  await using top = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await workspace(top.path);
+  const git = async (...args: string[]) => {
+    const run = await hookedGit(args, {
+      cwd: repo.root,
+      env: isolatedEnvironment(top.path),
+    });
+    assert.equal(run.code, 0, run.stderr);
+  };
+  await git('branch', 'base');
+  for (const [branch, path] of [
+    ['first', 'packages/tools/src/index.ts'],
+    ['second', 'packages/fs/etc/fs.api.md'],
+    ['ours', 'packages/fs/src/index.ts'],
+  ] as const) {
+    await git('switch', '--quiet', '--create', branch, 'base');
+    await appendFile(join(repo.root, path), '\n');
+    await git('commit', '--quiet', '--no-verify', '--all', '-m', branch);
+  }
+  await git('merge', '--quiet', '--no-commit', 'first', 'second');
+
+  // Act
+  const outcomes = await repo.commit("Merge branches 'first' and 'second'", {});
+
+  // Assert
+  assert.deepEqual(outcomes, [
+    { kind: 'pass', message: 'no API report changes' },
+  ]);
+});
+
+test('a merge whose API report differs from that of every parent and has no Consumers trailer is stopped, and the hook names only that report', async () => {
+  // Arrange
+  await using top = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await workspace(top.path);
+  await repo.startMerge({
+    theirs: {
+      changed: ['packages/fs/etc/fs.api.md', 'packages/fs/etc/fs.watch.api.md'],
+    },
+    ours: { changed: ['packages/fs/src/index.ts'] },
+  });
+
+  // Act
+  const outcomes = await repo.commit("Merge branch 'side'", {
+    changed: ['packages/fs/etc/fs.api.md'],
+  });
+
+  // Assert
+  assert.deepEqual(outcomes, [
+    {
+      kind: 'fail',
+      message: `${asked} ${ask}`,
     },
   ]);
 });
