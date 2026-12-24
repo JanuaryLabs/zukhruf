@@ -378,7 +378,9 @@ jobs:
           cp -r "$RUNNER_TEMP/.github" "$RUNNER_TEMP/tools" .
           printf '%s\n' node_modules .nx test-cpu.jsonl .github tools > .gitignore
           echo "{ \"name\": \"root\", \"private\": true, \"workspaces\": [\"packages/*\"], \"devDependencies\": { \"nx\": \"$nx\" } }" > package.json
-          echo '{}' > nx.json
+          # A plugin that prints to stdout, as deepagents' docs site does.
+          echo 'console.log("[noise] on stdout"); export const name = "noise";' > noise.mjs
+          echo '{ "plugins": ["./noise.mjs"] }' > nx.json
           project() {
             mkdir -p "packages/$1"
             echo "{ \"name\": \"$1\", \"version\": \"0.0.0\", \"scripts\": { \"test\": \"$2\" } }" > "packages/$1/package.json"

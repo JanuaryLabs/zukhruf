@@ -1,8 +1,8 @@
 // Plans the test machines of a CI run from the task graph on stdin. Run it in
 // the workspace root, where it globs the test files:
 //
-//   npx nx affected -t test --graph=stdout |
-//     node main.ts --profiles <dir> --target-minutes 5 --max-machines 12 --cpus 4
+//   npx nx affected -t test --graph=graph.json
+//   node main.ts --profiles <dir> --target-minutes 5 --max-machines 12 --cpus 4 < graph.json
 //
 // --profiles holds a folder per earlier run, each with a folder per artifact,
 // as `gh run download` lays them out:
