@@ -3,22 +3,33 @@ import type { Server } from 'node:net';
 import type { PipeAddress } from './pipe-address.ts';
 import type { PipeEndpoint } from './pipe-endpoint.ts';
 
-/** The key of the one call that makes a `PipeServer`. `PipeEndpoint#listen` calls it; the package index does not export it. */
-export const ownServer = Symbol('PipeServer.own');
+// ownServer() reaches the private constructor through the bridge, which the
+// class fills in its static block, so a host cannot make a PipeServer.
+const bridge: {
+  own: (endpoint: PipeEndpoint, server: Server) => PipeServer;
+} = {
+  own: () => {
+    throw new Error('pipes: the PipeServer class has not loaded');
+  },
+};
+
+/** Owns a `net.Server` that listens on the path of `endpoint`. `PipeEndpoint#listen` calls it; the package index does not export it. */
+export function ownServer(endpoint: PipeEndpoint, server: Server): PipeServer {
+  return bridge.own(endpoint, server);
+}
 
 /** The owner of the socket file while it listens on the path of one endpoint. */
 export class PipeServer implements AsyncDisposable {
   readonly endpoint: PipeEndpoint;
   readonly #server: Server;
 
+  static {
+    bridge.own = (endpoint, server) => new PipeServer(endpoint, server);
+  }
+
   private constructor(endpoint: PipeEndpoint, server: Server) {
     this.endpoint = endpoint;
     this.#server = server;
-  }
-
-  /** Owns a `net.Server` that listens on the path of `endpoint`. */
-  static [ownServer](endpoint: PipeEndpoint, server: Server): PipeServer {
-    return new PipeServer(endpoint, server);
   }
 
   /** Where clients connect, as Go's `Listener.Addr()`: the address of its endpoint. */

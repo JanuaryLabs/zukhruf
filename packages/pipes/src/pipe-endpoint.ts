@@ -5,7 +5,7 @@ import { type Socket, createServer } from 'node:net';
 import { isAbsolute, win32 } from 'node:path';
 
 import { PipeAddress } from './pipe-address.ts';
-import { PipeServer, ownServer } from './pipe-server.ts';
+import { type PipeServer, ownServer } from './pipe-server.ts';
 import { UnsafeFolderError } from './unsafe-folder-error.ts';
 
 export interface PipeEndpointOptions {
@@ -51,7 +51,7 @@ export class PipeEndpoint {
       server.close();
       throw error;
     }
-    return PipeServer[ownServer](this, server);
+    return ownServer(this, server);
   }
 }
 

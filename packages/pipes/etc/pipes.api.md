@@ -4,7 +4,6 @@
 
 ```ts
 
-import type { Server } from 'node:net';
 import { Socket } from 'node:net';
 
 // @public
@@ -44,7 +43,6 @@ export interface PipeListenOptions {
 
 // @public
 export class PipeServer implements AsyncDisposable {
-    static [ownServer](endpoint: PipeEndpoint, server: Server): PipeServer;
     // (undocumented)
     [Symbol.asyncDispose](): Promise<void>;
     get address(): PipeAddress;
