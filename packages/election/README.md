@@ -427,9 +427,11 @@ class SqliteElection extends LeaderElection<SqliteAttempt> {
 }
 
 class LeaderObserver implements Disposable {
-  get left(): Promise<'closed' | 'ended' | 'absent'>;
+  get left(): Promise<LeaveReason | 'absent'>;
   [Symbol.dispose](): void;
 }
+
+type LeaveReason = 'closed' | 'ended'; // the leader closed its pipe, or the observer ended it
 
 export { NetworkDirectoryError } from '@zukhruf/fs';
 export { LeaseLostError } from '@zukhruf/lease';

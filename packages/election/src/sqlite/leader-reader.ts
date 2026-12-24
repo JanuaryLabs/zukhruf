@@ -9,7 +9,7 @@ import { unrefed } from './leader-pipe.ts';
 import { type LeaderRecord, readLeaderRecord } from './leader-record.ts';
 
 /** Why a reader's leader left: it closed its pipe, or the reader ended it and then the pipe closed. */
-export type Left = 'closed' | 'ended';
+export type LeaveReason = 'closed' | 'ended';
 
 export interface ReaderOptions {
   clock: Clock;
@@ -35,7 +35,7 @@ export interface ReaderOptions {
 export async function readLeader(
   recordPath: string,
   options: ReaderOptions,
-): Promise<Left | 'absent'> {
+): Promise<LeaveReason | 'absent'> {
   const record = await readLeaderRecord(recordPath);
   if (record === undefined) return 'absent';
   let socket: Socket;
@@ -63,8 +63,8 @@ function untilLeft(
   socket: Socket,
   { processId, leaseDuration }: LeaderRecord,
   { clock, ref, signal }: ReaderOptions,
-): Promise<Left> {
-  const { promise, resolve, reject } = Promise.withResolvers<Left>();
+): Promise<LeaveReason> {
+  const { promise, resolve, reject } = Promise.withResolvers<LeaveReason>();
   if (signal.aborted) {
     socket.destroy();
     reject(signal.reason);

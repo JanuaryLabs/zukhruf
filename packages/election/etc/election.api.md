@@ -36,8 +36,7 @@ export abstract class LeaderElection<Claim> {
 export class LeaderObserver implements Disposable {
     [Symbol.dispose](): void;
     constructor(recordPath: string, clock: Clock);
-    // Warning: (ae-forgotten-export) The symbol "Left" needs to be exported by the entry point index.d.ts
-    get left(): Promise<Left | 'absent'>;
+    get left(): Promise<LeaveReason | 'absent'>;
 }
 
 // @public
@@ -75,6 +74,9 @@ export class LeaderSelectorWarning extends Error {
 }
 
 export { LeaseLostError }
+
+// @public
+export type LeaveReason = 'closed' | 'ended';
 
 export { NetworkDirectoryError }
 
