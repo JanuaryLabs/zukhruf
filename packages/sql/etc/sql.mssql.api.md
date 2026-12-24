@@ -70,7 +70,7 @@ export type SqlServerDataSourceOptions = Omit<mssql.config, 'requestTimeout' | '
 
 // Warnings were encountered during analysis:
 //
-// src/mssql/sqlserver-data-source.ts:139:7 - (ae-forgotten-export) The symbol "SqlServerIsolationLevel" needs to be exported by the entry point index.d.ts
+// src/mssql/sqlserver-data-source.ts:141:7 - (ae-forgotten-export) The symbol "SqlServerIsolationLevel" needs to be exported by the entry point index.d.ts
 
 // (No @packageDocumentation comment for this package)
 
