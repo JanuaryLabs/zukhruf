@@ -1255,6 +1255,89 @@ void test.each(
     }),
 );
 
+void test.each(
+  [
+    {
+      side: 'declared',
+      older: 'id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT',
+      newer: 'rowid INTEGER PRIMARY KEY AUTOINCREMENT, _rowid_ TEXT, oid TEXT',
+    },
+    {
+      side: 'stored',
+      older: 'rowid INTEGER PRIMARY KEY AUTOINCREMENT, _rowid_ TEXT, oid TEXT',
+      newer: 'id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT',
+    },
+  ],
+  ({ side, older, newer }) =>
+    test(`with rows keep, an AUTOINCREMENT table that shares no column with its declaration keeps no row and gives the id 1 again, when the columns of the ${side} table take the three names of the rowid`, async () => {
+      await using scratch = await new TemporaryFiles().directory('drift-');
+      using database = open(join(scratch.path, 'data.sqlite'));
+      database.exec(`CREATE TABLE jobs (${older}) STRICT;
+      INSERT INTO jobs DEFAULT VALUES;
+      INSERT INTO jobs DEFAULT VALUES`);
+      const declaration = new SqliteDeclaration(
+        [`CREATE TABLE jobs (${newer}) STRICT`],
+        { name: 'test' },
+      );
+
+      declaration.apply(database, { rows: 'keep' });
+
+      assert.equal(declaration.drift(database).drift, 'fits');
+      assert.equal(count(database, 'jobs'), 0);
+      database.exec('INSERT INTO jobs DEFAULT VALUES');
+      assert.deepEqual(rows(database, 'SELECT last_insert_rowid() AS id'), [
+        { id: 1 },
+      ]);
+    }),
+);
+
+test('with rows keep, a WITHOUT ROWID table that shares no column with its AUTOINCREMENT declaration keeps no row and gives the id 1, also when sqlite_sequence has a leftover row for it', async () => {
+  await using scratch = await new TemporaryFiles().directory('drift-');
+  using database = open(join(scratch.path, 'data.sqlite'));
+  // SQLite makes sqlite_sequence with the first AUTOINCREMENT table.
+  database.exec(`CREATE TABLE runs (id INTEGER PRIMARY KEY AUTOINCREMENT) STRICT;
+    CREATE TABLE jobs (id INTEGER PRIMARY KEY, name TEXT) STRICT, WITHOUT ROWID;
+    INSERT INTO jobs VALUES (1, 'a');
+    INSERT INTO sqlite_sequence (name, seq) VALUES ('jobs', 3)`);
+  const declaration = new SqliteDeclaration(
+    [
+      'CREATE TABLE jobs (number INTEGER PRIMARY KEY AUTOINCREMENT, note TEXT) STRICT',
+    ],
+    { name: 'test' },
+  );
+
+  declaration.apply(database, { rows: 'keep' });
+
+  assert.equal(declaration.drift(database).drift, 'fits');
+  assert.equal(count(database, 'jobs'), 0);
+  database.exec('INSERT INTO jobs DEFAULT VALUES');
+  assert.deepEqual(rows(database, 'SELECT last_insert_rowid() AS id'), [
+    { id: 1 },
+  ]);
+});
+
+test('with rows keep, a table that loses AUTOINCREMENT and changes the case of its name writes its counter into a leftover row of sqlite_sequence that has the new name', async () => {
+  await using scratch = await new TemporaryFiles().directory('drift-');
+  using database = open(join(scratch.path, 'data.sqlite'));
+  database.exec(`CREATE TABLE jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT) STRICT;
+    INSERT INTO jobs VALUES (5, 'a');
+    INSERT INTO sqlite_sequence (name, seq) VALUES ('JOBS', 77)`);
+  const declaration = new SqliteDeclaration(
+    ['CREATE TABLE JOBS (id INTEGER PRIMARY KEY, name TEXT) STRICT'],
+    { name: 'test' },
+  );
+
+  declaration.apply(database, { rows: 'keep' });
+
+  assert.equal(declaration.drift(database).drift, 'fits');
+  assert.deepEqual(rows(database, 'SELECT id, name FROM JOBS'), [
+    { id: 5, name: 'a' },
+  ]);
+  assert.deepEqual(rows(database, 'SELECT name, seq FROM sqlite_sequence'), [
+    { name: 'JOBS', seq: 5 },
+  ]);
+});
+
 test('with rows keep, a stale virtual table fails apply before any change, and its index still finds the right rows', async () => {
   await using scratch = await new TemporaryFiles().directory('drift-');
   using database = open(join(scratch.path, 'data.sqlite'));

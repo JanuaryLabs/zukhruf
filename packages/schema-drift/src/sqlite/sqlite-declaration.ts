@@ -479,18 +479,14 @@ export class SqliteDeclaration {
     // AUTOINCREMENT gives no id that the table gave before, also when its row
     // is gone. sqlite_sequence keeps the largest such id. The copy gives no
     // id larger than the old counter.
-    // SQLite refuses the keyword as a name without quotes.
-    const autoincrement = object.sql
-      .matchAll(TOKEN)
-      .some(([token]) => token.toUpperCase() === 'AUTOINCREMENT');
-    if (counter !== undefined && autoincrement) {
+    // The copy makes SQLite write a row only for a table with AUTOINCREMENT, so
+    // for any other table the UPDATE can change only a leftover row that already
+    // has its name. A rebuild with nothing to copy writes no row, so its ids
+    // start again at 1 (ADR 0003).
+    if (counter !== undefined)
       database
-        .prepare('DELETE FROM sqlite_sequence WHERE "name" = ?')
-        .run(object.name);
-      database
-        .prepare('INSERT INTO sqlite_sequence ("name", "seq") VALUES (?, ?)')
-        .run(object.name, counter);
-    }
+        .prepare('UPDATE sqlite_sequence SET "seq" = ? WHERE "name" = ?')
+        .run(counter, object.name);
     database.exec(`DROP TABLE ${quoteIdentifier(old)}`);
   }
 }
@@ -563,22 +559,19 @@ function same(object: SchemaObject, found: SchemaObject): boolean {
   return tokens(object.sql) === tokens(found.sql);
 }
 
-// A space, a comment, a string, a quoted name, a word or one other character,
-// by the rules of the tokenizer of SQLite (tokenize.c). The text that
-// sqlite_schema keeps ends at the last token of the statement, so no comment,
-// string or name in it runs to the end of the text without its end. SQLite
-// reads U+FEFF as a space, except inside a word.
-const TOKEN =
-  /[ \t\n\f\r]+|--[^\n]*|\/\*[\s\S]*?\*\/|'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]|\ufeff|[\w$\u0080-\uffff]+|[\s\S]/gy;
-
 // The text without its comments, with one space between two tokens, and none
-// next to ( ) , or ;. A string or a quoted name stays as it is.
+// next to ( ) , or ;. A string or a quoted name stays as it is, by the rules
+// of the tokenizer of SQLite (tokenize.c). The text that sqlite_schema keeps
+// ends at the last token of the statement, so no comment, string or name in it
+// runs to the end of the text without its end.
 function tokens(sql: string): string {
   const tight = new Set(['(', ')', ',', ';']);
   let text = '';
   let previous = '';
   let gap = false;
-  for (const [token] of sql.matchAll(TOKEN)) {
+  for (const [token] of sql.matchAll(
+    /[ \t\n\f\r]+|--[^\n]*|\/\*[\s\S]*?\*\/|'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]|[\s\S]/gy,
+  )) {
     if (/^(?:[ \t\n\f\r]|--|\/\*)/.test(token)) {
       gap = true;
       continue;
