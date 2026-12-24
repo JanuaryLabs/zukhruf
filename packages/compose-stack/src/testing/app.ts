@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 
 import type { Compose } from '@json-types/compose';
@@ -9,15 +10,17 @@ export async function app(
   compose: Compose,
   files: Record<string, string> = {},
 ) {
+  // BuildKit keeps the files of a context by the name of its folder, and takes a file with the size and time of the kept one as unchanged. So two tests with one name could get the files of each other.
+  const name = `app-${randomUUID()}`;
   const folder = await new TemporaryFiles().directory('compose-stack-test-', {
     files: Object.fromEntries(
       Object.entries({
         ...files,
         'compose.yaml': JSON.stringify(compose),
-      }).map(([name, content]) => [`app/${name}`, content]),
+      }).map(([file, content]) => [`${name}/${file}`, content]),
     ),
   });
-  const path = join(folder.path, 'app');
+  const path = join(folder.path, name);
   return {
     ...folder,
     path,

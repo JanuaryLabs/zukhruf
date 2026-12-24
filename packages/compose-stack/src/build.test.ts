@@ -172,9 +172,10 @@ test('a second ComposeStack with an unchanged tree builds no kept image', async 
   await using scene = await engine(t.signal);
   await using kept = keptImages(scene.docker);
   await using cli = await recordingCli();
+  // Content of this test alone: a build of the same content with `no_cache`, as the next test has it, gives BuildKit a second result with other layers.
   await using shop = await app(
     { services: { api: { build: '.' } } },
-    { Dockerfile: DOCKERFILE, version: 'one' },
+    { Dockerfile: DOCKERFILE, version: kept.name },
   );
   const start = async () => {
     const stacks = new ComposeStack({
@@ -207,7 +208,7 @@ test('the kept image has the layers of the last build, also when the service has
     { services: { api: { build: { context: '.', no_cache: true } } } },
     {
       Dockerfile: `${DOCKERFILE}RUN cat /proc/sys/kernel/random/uuid > /random\n`,
-      version: 'one',
+      version: kept.name,
     },
   );
   const layers = async () => {
