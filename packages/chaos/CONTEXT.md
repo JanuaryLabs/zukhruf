@@ -33,5 +33,5 @@ A stream that stops after a count of bytes and keeps its connection open. `Stall
 _Avoid_: Limit, freeze
 
 **Vanish**:
-A side of a connection that is gone with no word: no byte, no end and no reset (ECONNRESET) of it reaches the other side, as a gateway for a machine that stopped; any other error of its socket ends the connection. `Vanish`; our own term (mutex ADR 0035). Toxiproxy gets the same with a `timeout` of 0 and then a `slow_close` on the same stream, for as long as the delay of the `slow_close` (probed on 2026-12-13 against Toxiproxy 2.13.0).
+A side of a connection that is gone with no word: while the toxic is in place, no byte, no end and no reset (ECONNRESET) of it reaches the other side, as a gateway for a machine that stopped; any other error of its socket ends the connection. At the removal of the toxic, a held end or reset reaches the other side, and the dropped bytes stay dropped. `Vanish`; our own term (mutex ADR 0035). Toxiproxy gets the same with a `timeout` of 0 and then a `slow_close` on the same stream, for as long as the delay of the `slow_close` (probed on 2026-12-13 against Toxiproxy 2.13.0).
 _Avoid_: Partition (it forwards the close), disappear
