@@ -128,14 +128,30 @@ export function keyOf(values: readonly KeyValue[]): string {
   );
 }
 
+function notWritten(key: string): TypeError {
+  return new TypeError(
+    `Key ${key} is not one that a snapshot differential wrote`,
+  );
+}
+
 // The primary key values of a key that keyOf wrote.
 export function keyValuesOf(key: string): KeyValue[] {
-  const values: SavedKeyValue[] = JSON.parse(key);
-  return values.map((value) => {
-    if (typeof value !== 'object') return value;
-    return 'bytes' in value
-      ? Uint8Array.fromBase64(value.bytes, { alphabet: 'base64url' })
-      : BigInt(value.bigint);
+  const values: unknown = JSON.parse(key);
+  if (!Array.isArray(values)) throw notWritten(key);
+  return values.map((value: unknown) => {
+    if (
+      typeof value === 'string' ||
+      typeof value === 'number' ||
+      typeof value === 'boolean'
+    )
+      return value;
+    if (typeof value === 'object' && value !== null) {
+      if ('bytes' in value && typeof value.bytes === 'string')
+        return Uint8Array.fromBase64(value.bytes, { alphabet: 'base64url' });
+      if ('bigint' in value && typeof value.bigint === 'string')
+        return BigInt(value.bigint);
+    }
+    throw notWritten(key);
   });
 }
 

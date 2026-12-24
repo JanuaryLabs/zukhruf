@@ -14,7 +14,9 @@ export class Retention extends DeletionPolicy {
   constructor(horizon: string) {
     super();
     if (!isTimestamp(horizon))
-      throw new TypeError(`Retention horizon ${horizon} is not a timestamp`);
+      throw new TypeError(
+        `Retention horizon ${String(horizon)} is not a timestamp`,
+      );
     this.horizon = horizon;
   }
 

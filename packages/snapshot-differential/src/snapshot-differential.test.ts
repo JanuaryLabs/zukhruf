@@ -133,8 +133,9 @@ async function collect<State>(
     else if (change.type === 'update') updated.push(change.record.id);
     else if (change.type === 'delete') deleted.push(String(change.key.id));
     else states.push(change.state);
-  const [state, ...more] = states;
-  assert.ok(state !== undefined && more.length === 0, 'one state, last');
+  assert.equal(states.length, 1, 'one state, last');
+  const [state] = states;
+  if (state === undefined) throw new Error('the diff gave no state');
   return { inserted, updated, deleted, state };
 }
 
@@ -200,21 +201,35 @@ function copyOf(store: GroupedStore): GroupedStore {
   };
 }
 
+// The CPU time of a fill in key order and in random order, as a program prints it.
+function isFillTimes(
+  value: unknown,
+): value is { readonly inOrder: number; readonly random: number } {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'inOrder' in value &&
+    'random' in value &&
+    typeof value.inOrder === 'number' &&
+    typeof value.random === 'number'
+  );
+}
+
 // A group as a store saved it.
 function storedGroup(saved: unknown): {
   readonly fingerprint: unknown;
   readonly snapshot: object;
 } {
-  assert.ok(
+  if (
     typeof saved === 'object' &&
-      saved !== null &&
-      'fingerprint' in saved &&
-      'snapshot' in saved &&
-      typeof saved.snapshot === 'object' &&
-      saved.snapshot !== null,
-    'a saved group',
-  );
-  return { fingerprint: saved.fingerprint, snapshot: saved.snapshot };
+    saved !== null &&
+    'fingerprint' in saved &&
+    'snapshot' in saved &&
+    typeof saved.snapshot === 'object' &&
+    saved.snapshot !== null
+  )
+    return { fingerprint: saved.fingerprint, snapshot: saved.snapshot };
+  throw new TypeError('not a saved group');
 }
 
 function group(
@@ -290,7 +305,7 @@ void test.each(strategies, (strategy) =>
     const puts: string[] = [];
     await using index = await strategy.plain();
     const counted = new Proxy(index, {
-      get(target, property) {
+      get(target, property): unknown {
         if (property === 'put')
           return (key: string, entry: Parameters<SnapshotIndex['put']>[1]) => {
             puts.push(key);
@@ -565,7 +580,7 @@ void test.each(strategies, (strategy) =>
     );
 
     assert.deepEqual(last.deleted, ['c']);
-    assert.deepEqual(Object.fromEntries([...store.snapshot].sort()), {
+    assert.deepEqual(Object.fromEntries(store.snapshot), {
       '["a"]': loaded.get('["a"]'),
       '["b"]': loaded.get('["b"]'),
     });
@@ -1525,7 +1540,7 @@ void test.each(strategies, (strategy) =>
         Object.keys(state.groups.put.get('two')?.snapshot ?? {}),
         ['["c"]'],
       );
-      assert.deepEqual(state.groups.put.get('two')?.fingerprint, 'v1');
+      assert.equal(state.groups.put.get('two')?.fingerprint, 'v1');
     }
   }),
 );
@@ -1908,7 +1923,7 @@ void test.each(
         row.strategy.grouped(saved),
         (error) =>
           error instanceof TypeError &&
-          /^Saved entry .+ of (groups|unknown|listed) is not one that a snapshot differential wrote$/.test(
+          /^Saved entry .+ of (?:groups|unknown|listed) is not one that a snapshot differential wrote$/.test(
             error.message,
           ),
       );
@@ -2177,11 +2192,10 @@ void test.each(strategies, (strategy) =>
       items(policy).diffGroups([{ key: 'one', kept: true }], rescanned),
     );
 
-    const two = storedGroup(loaded.groups.get('two')).snapshot;
-    assert.deepEqual(
-      [...judged],
-      [['["b"]', { saved: Object.values(two)[0] }]],
+    const two: unknown[] = Object.values(
+      storedGroup(loaded.groups.get('two')).snapshot,
     );
+    assert.deepEqual([...judged], [['["b"]', { saved: two[0] }]]);
     for (const { state } of [part, last, rescan])
       assert.deepEqual(keysOf(state).unknown, { put: [], remove: [] });
   }),
@@ -3130,15 +3144,7 @@ void test.each(
 
       if (run.exitCode !== 0) throw new ExitError(`the ${index} program`, run);
       const times: unknown = JSON.parse(run.stdout);
-      assert.ok(
-        typeof times === 'object' &&
-          times !== null &&
-          'inOrder' in times &&
-          'random' in times &&
-          typeof times.inOrder === 'number' &&
-          typeof times.random === 'number',
-        run.stdout,
-      );
+      assert.ok(isFillTimes(times), run.stdout);
       assert.ok(
         times.random < 2 * times.inOrder,
         `random order ${Math.round(times.random / 1000)} ms of CPU, key order ${Math.round(times.inOrder / 1000)} ms`,
@@ -3181,7 +3187,7 @@ test('a SQLite index gives the changes of a diff until the next diff of the inde
     index,
   ))
     if (change.type === 'finish') state = change.state;
-  assert.ok(state !== undefined, 'the diff gave its state');
+  if (state === undefined) throw new Error('the diff gave no state');
   const { put } = state.snapshot;
   const before = [...put].map(([key]) => key);
 
@@ -3660,7 +3666,7 @@ void test.each(strategies, (strategy) =>
     );
 
     assert.deepEqual(updated, ['c']);
-    assert.ok(state !== undefined, 'the diff gave its first state');
+    if (state === undefined) throw new Error('the diff gave no first state');
     assert.deepEqual(keysOf(state).groups, {
       put: ['three', 'two'],
       remove: [],
@@ -3901,10 +3907,8 @@ test('a SQLite index gives the changes of a state until its diff yields the next
     if ('state' in change) states.push(change.state);
   const [earlier] = states;
   const last = states.at(-1);
-  assert.ok(
-    earlier !== undefined && last !== undefined,
-    'the diff gave its states',
-  );
+  if (earlier === undefined || last === undefined)
+    throw new Error('the diff gave no states');
 
   assert.equal(states.length, 3);
   assert.throws(
