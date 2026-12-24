@@ -34,7 +34,7 @@ _Avoid_: Update (npm updates dependencies), build (the build compiles the genera
 
 **RTL mode**:
 The mode of the shadcn CLI that writes logical classes in place of classes that name left or right, for example `ps-2.5` in place of `pl-2.5`. `"rtl": true` in `components.json` turns it on, and the sync uses it since commit 8bf86523. A test of `src/styles.test.ts` fails when the built CSS has no logical classes, so a sync without RTL mode fails.
-_Avoid_: RTL patch (no patch mirrors a component), mirror block, direction (`dir` and `DirectionProvider` set the direction of a page)
+_Avoid_: RTL patch (the mode mirrors the components; the drawer patch only defines `origin-start` and `origin-end`, two classes that the mode writes and Tailwind CSS does not have), mirror block, direction (`dir` and `DirectionProvider` set the direction of a page)
 
 **Logical class**:
 A Tailwind class that names a side by the direction of the text, not by left or right, for example `ps-2.5`, `end-2` and `text-start`. It sets a CSS logical property, for example `pe-8` sets `padding-inline-end` ([CSS Logical Properties and Values](https://www.w3.org/TR/css-logical-1/)). Thus a component mirrors itself in a right-to-left page.
