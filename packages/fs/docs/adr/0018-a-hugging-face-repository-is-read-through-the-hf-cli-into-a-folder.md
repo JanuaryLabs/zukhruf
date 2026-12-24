@@ -1,5 +1,7 @@
 # A Hugging Face repository is read through the hf CLI into a folder
 
+Amended on 2026-12-25 (#10225) by Ezz, who chose "Yes, throw": `new DirFileSystem('')` throws a `TypeError` with the code `ERR_INVALID_ARG_VALUE`. A host gives it the trimmed output of `hf download`, and before, an empty output made `open` and `readDir` read the working directory, while `snapshot` rejected with `FileNotFoundError`. Go's `os.DirFS` refuses an empty root too, with "os: DirFS with empty root" at each open (`src/os/file.go:848` of Go 1.26.10). `.` is the root for the working directory.
+
 Status: Accepted 2026-12-17 (backlog #9032).
 
 Amended on 2026-12-24 (#9902): the workflow that installs `huggingface_hub` is `.github/workflows/check-and-test.yml`, which was `ci.yml`.

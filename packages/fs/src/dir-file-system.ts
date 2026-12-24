@@ -11,13 +11,23 @@ import {
   assertValidFolderName,
   byName,
 } from './file-system.ts';
+import { invalidArgument } from './invalid-argument.ts';
 import { assertValidName } from './valid-name.ts';
 
 /** A folder on the disk as a file system, as Go's `os.DirFS`. */
 export class DirFileSystem implements FileSystem {
   readonly root: string;
 
+  /**
+   * Throws a `TypeError` with the code `ERR_INVALID_ARG_VALUE` for an empty
+   * `root`, which Go's `os.DirFS` refuses too: `join` would read it as the
+   * working directory. The name of the working directory is `.`.
+   */
   constructor(root: string) {
+    if (root === '')
+      throw invalidArgument(
+        'The root of a DirFileSystem is "", which names no folder: give the path of a folder, or "." for the working directory',
+      );
     this.root = root;
   }
 

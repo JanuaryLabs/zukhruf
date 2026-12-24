@@ -1,3 +1,5 @@
+import { invalidArgument } from './invalid-argument.ts';
+
 /**
  * Throws a `TypeError` with the code `ERR_INVALID_ARG_VALUE` when `name` is
  * not valid as `fs.ValidPath` of Go says: relative, with `/` between its
@@ -51,8 +53,5 @@ export function assertValidFileName(name: string, suffix: string): void {
 }
 
 function invalidName(name: string, reason: string): TypeError {
-  return Object.assign(
-    new TypeError(`The name ${JSON.stringify(name)} ${reason}`),
-    { code: 'ERR_INVALID_ARG_VALUE' },
-  );
+  return invalidArgument(`The name ${JSON.stringify(name)} ${reason}`);
 }

@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto';
 import { type FileHandle, open, readdir } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
 
+import { invalidArgument } from './invalid-argument.ts';
+
 /** One buffer of this size reads every file: a stream for each file took about twice the CPU (#10224). */
 const bufferBytes = 1024 * 1024;
 
@@ -28,11 +30,8 @@ export async function hashDirectory(folder: string): Promise<string> {
     .sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)));
   const withNewline = names.find((name) => name.includes('\n'));
   if (withNewline !== undefined)
-    throw Object.assign(
-      new TypeError(
-        `The file ${JSON.stringify(withNewline)} of ${folder} has a newline in its name, which Go's dirhash.Hash1 refuses`,
-      ),
-      { code: 'ERR_INVALID_ARG_VALUE' },
+    throw invalidArgument(
+      `The file ${JSON.stringify(withNewline)} of ${folder} has a newline in its name, which Go's dirhash.Hash1 refuses`,
     );
   const summary = createHash('sha256');
   const buffer = Buffer.allocUnsafeSlow(bufferBytes);

@@ -40,6 +40,25 @@ async function untilSettled(
   while (!settled.signal.aborted) await change();
 }
 
+test('an empty root is refused with ERR_INVALID_ARG_VALUE, so it never reads the working directory', () => {
+  // Act and assert
+  assert.throws(() => new DirFileSystem(''), refused(''));
+});
+
+test('the root "." is the working directory', async () => {
+  // Arrange
+  const fileSystem = new DirFileSystem('.');
+
+  // Act
+  const entries = await fileSystem.readDir('.');
+
+  // Assert
+  assert.deepEqual(
+    entries,
+    await new DirFileSystem(process.cwd()).readDir('.'),
+  );
+});
+
 test('open gives a handle that reads the bytes of a file in a folder of the root', async () => {
   // Arrange
   await using folder = await new TemporaryFiles().directory('fs-dir-', {
