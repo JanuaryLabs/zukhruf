@@ -43,13 +43,13 @@ function runOrder(stages: readonly Stage[]): string[] {
 }
 
 function problemsOf(build: () => unknown): readonly string[] {
-  try {
-    build();
-  } catch (error) {
-    assert.ok(error instanceof InvalidPipelineError);
-    return error.problems;
-  }
-  assert.fail('the constructor accepted the list');
+  let problems: readonly string[] = [];
+  assert.throws(build, (error: unknown) => {
+    if (!(error instanceof InvalidPipelineError)) return false;
+    problems = error.problems;
+    return true;
+  });
+  return problems;
 }
 
 test('the constructor names every problem of one list at once', () => {

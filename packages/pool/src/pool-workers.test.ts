@@ -103,19 +103,6 @@ const queueMethods = [
 
 type QueueMethod = (typeof queueMethods)[number];
 
-// The methods of the store's queue that tests fake, as the store answers
-// them. A fake that reaches the store calls one of these, since the prototype
-// leads back to the replacement.
-const realQueue = {
-  send: SqliteJobQueueThread.prototype.send,
-  getQueues: SqliteJobQueueThread.prototype.getQueues,
-  findJobs: SqliteJobQueueThread.prototype.findJobs,
-  cancel: SqliteJobQueueThread.prototype.cancel,
-  getQueueStats: SqliteJobQueueThread.prototype.getQueueStats,
-  fetch: SqliteJobQueueThread.prototype.fetch,
-  stop: SqliteJobQueueThread.prototype.stop,
-} satisfies Record<QueueMethod, unknown>;
-
 type QueueFakes = Partial<
   Record<
     QueueMethod,
@@ -123,12 +110,19 @@ type QueueFakes = Partial<
   >
 >;
 
-// As statfs: each method of realQueue is replaced once, for the whole
+/** The method as a plain function, for a call with `Reflect.apply` that gives it its `this`. */
+function readMethod(jobs: SqliteJobQueueThread, method: QueueMethod) {
+  const found: unknown = Reflect.get(jobs, method);
+  if (typeof found !== 'function') throw new TypeError(`No method ${method}`);
+  return found;
+}
+
+// As statfs: each of these methods is replaced once, for the whole
 // process, by one that calls the fake of the onQueue scope it runs in, or the
 // real method outside any.
 const queueFakes = new AsyncLocalStorage<QueueFakes>();
 for (const method of queueMethods) {
-  const real = realQueue[method];
+  const real = readMethod(SqliteJobQueueThread.prototype, method);
   Object.assign(SqliteJobQueueThread.prototype, {
     [method](this: SqliteJobQueueThread, ...args: unknown[]): unknown {
       return Reflect.apply(queueFakes.getStore()?.[method] ?? real, this, args);
@@ -139,6 +133,11 @@ for (const method of queueMethods) {
 /** Runs `scope` with `fakes`: they answer the calls of the store's queue that `scope` makes, and each callback and promise started in it. */
 function onQueue<T>(fakes: QueueFakes, scope: () => T): T {
   return queueFakes.run(fakes, scope);
+}
+
+/** Runs `scope` outside any fake: the calls of the store's queue that it makes reach the store. A fake reaches the store with it. */
+function onRealQueue<T>(scope: () => T): T {
+  return queueFakes.exit(scope);
 }
 
 // The queue of the kind that each host builds: "echo", revision 1.
@@ -252,6 +251,30 @@ type Report =
   | { called: true }
   | { blocking: true };
 
+const reportKeys = [
+  'created',
+  'constructed',
+  'started',
+  'refused',
+  'disposed',
+  'called',
+  'blocking',
+];
+
+function isReport(value: unknown): value is Report {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    reportKeys.some((key) => key in value)
+  );
+}
+
+function parseReport(line: string): Report {
+  const report: unknown = JSON.parse(line);
+  if (!isReport(report)) throw new TypeError(`Not a report: ${line}`);
+  return report;
+}
+
 /** A host process and its reports; its disposal stops it when it still runs. */
 class Host implements AsyncDisposable {
   readonly reports: Report[] = [];
@@ -264,7 +287,7 @@ class Host implements AsyncDisposable {
 
   async #record(): Promise<void> {
     for await (const line of this.process.lines()) {
-      const report: Report = JSON.parse(line);
+      const report = parseReport(line);
       this.reports.push(report);
     }
   }
@@ -279,7 +302,7 @@ class Host implements AsyncDisposable {
 
   async #first(match: (report: Report) => boolean): Promise<Report> {
     for await (const line of this.process.lines()) {
-      const report: Report = JSON.parse(line);
+      const report = parseReport(line);
       if (match(report)) return report;
     }
     throw new Error(
@@ -466,7 +489,7 @@ describe('PoolWorkers', { concurrency: true }, () => {
 
     const id = await sending.jobs.send(queue, { input: { id: 'a' } });
 
-    const [job] = await sending.jobs.findJobs(queue, { id: id! });
+    const [job] = await sending.jobs.findJobs(queue, { id: present(id) });
     assert.deepEqual(
       [
         job?.policy,
@@ -537,8 +560,8 @@ describe('PoolWorkers', { concurrency: true }, () => {
     const jobs = await settled(t, sending.jobs, 5);
     // A fetched job is active from its startedOn until its completedOn.
     const moments = jobs.flatMap(({ startedOn, completedOn }) => [
-      { at: startedOn!.getTime(), change: 1 },
-      { at: completedOn!.getTime(), change: -1 },
+      { at: present(startedOn).getTime(), change: 1 },
+      { at: present(completedOn).getTime(), change: -1 },
     ]);
     moments.sort((a, b) => a.at - b.at || a.change - b.change);
     let active = 0;
@@ -755,7 +778,7 @@ describe('PoolWorkers lends its workers', { concurrency: true }, () => {
     await clock.tick(0);
     assert.equal(created.length, 1);
 
-    created[0]!.release();
+    present(created[0]).release();
     await waitFor(() => assert.ok(created.length >= 2), {
       signal: t.signal,
       interval: 10,
@@ -763,12 +786,12 @@ describe('PoolWorkers lends its workers', { concurrency: true }, () => {
     await clock.tick(0);
     assert.equal(created.length, 2);
 
-    created[1]!.release();
+    present(created[1]).release();
     await waitFor(() => assert.equal(created.length, 3), {
       signal: t.signal,
       interval: 10,
     });
-    created[2]!.release();
+    present(created[2]).release();
     await workers.ready();
   });
 
@@ -804,13 +827,13 @@ describe('PoolWorkers lends its workers', { concurrency: true }, () => {
       });
       assert.equal(created.length, 1, 'no worker may start beside the leader');
 
-      created[0]!.release();
+      present(created[0]).release();
       await workers.ready();
       assert.equal(created.length, 3);
       assert.equal(await job, 'during warm-up');
 
-      process.kill(await created[1]!.pid(), 'SIGKILL');
-      await created[1]!.exited();
+      process.kill(await present(created[1]).pid(), 'SIGKILL');
+      await present(created[1]).exited();
       const results = await Promise.all(
         Array.from({ length: 3 }, (_, index) => pool.run(String(index))),
       );
@@ -905,8 +928,8 @@ describe('PoolWorkers lends its workers', { concurrency: true }, () => {
     sizing.current = 1;
     sizing.kept = 1;
     assert.equal(await run('f'), 'f');
-    await created[1]!.exited();
-    assert.equal(created[0]!.dead, false);
+    await present(created[1]).exited();
+    assert.equal(present(created[0]).dead, false);
     assert.equal(await run('g'), 'g');
     assert.equal(created.length, 2);
   });
@@ -967,8 +990,8 @@ describe('PoolWorkers lends its workers', { concurrency: true }, () => {
 
     await Promise.all(handles.map((handle) => handle.result()));
     const [, beforeResize, afterResize] = sizing.samples;
-    assert.equal(beforeResize!.measurable, false);
-    assert.equal(afterResize!.measurable, true);
+    assert.equal(present(beforeResize).measurable, false);
+    assert.equal(present(afterResize).measurable, true);
   });
 
   test('an eager owner replaces an idle worker that exits on its own, before any job needs it', async (t) => {
@@ -989,12 +1012,12 @@ describe('PoolWorkers lends its workers', { concurrency: true }, () => {
     await using pool = new Pool({ kind: echo(), store, clock: globalThis });
     await workers.ready();
 
-    process.kill(await created[0]!.pid(), 'SIGKILL');
+    process.kill(await present(created[0]).pid(), 'SIGKILL');
     await waitFor(() => assert.equal(created.length, 3), {
       signal: t.signal,
       interval: 10,
     });
-    await created[2]!.ready();
+    await present(created[2]).ready();
 
     assert.deepEqual(await Promise.all([pool.run('a'), pool.run('b')]), [
       'a',
@@ -1058,10 +1081,10 @@ describe('PoolWorkers lends its workers', { concurrency: true }, () => {
 
       // A worker that exits is in no count, and its replacement starts after
       // the back-off.
-      created[0]!.kill();
+      present(created[0]).kill();
       await until({ starting: 0, idle: 1, lent: 0, waiting: 0 });
       await until({ starting: 1, idle: 1, lent: 0, waiting: 0 });
-      created[2]!.release();
+      present(created[2]).release();
       await until({ starting: 0, idle: 2, lent: 0, waiting: 0 });
     } finally {
       // A failed count leaves jobs at the gate or before a worker that warms
@@ -1111,7 +1134,7 @@ describe('PoolWorkers lends its workers', { concurrency: true }, () => {
       );
       const before = workers.stats;
 
-      created[0]!.kill();
+      present(created[0]).kill();
       await waitFor(
         () =>
           assert.deepEqual(workers.stats, {
@@ -1155,7 +1178,7 @@ describe('PoolWorkers lends its workers', { concurrency: true }, () => {
       waiting: 0,
     });
 
-    created[0]!.kill();
+    present(created[0]).kill();
     await waitFor(
       () =>
         assert.deepEqual(workers.stats, {
@@ -1420,15 +1443,13 @@ describe(
 
       await Array.fromAsync({ length: 1500 }, () => pool.start('job'));
       await clock.until(changes.when(() => ended === 1500));
-      assert.ok(
-        created.length > 2,
-        `the owner started ${created.length} workers`,
-      );
+      const grown: number = created.length;
+      assert.ok(grown > 2, `the owner started ${grown} workers`);
       // The step that tried a third worker kept it: a worker that a step tries
       // and closes would also count above.
       await untilExited(t, workers, created);
       assert.equal(
-        created[2]!.dead,
+        present(created[2]).dead,
         false,
         'the owner closed the third worker, which paid',
       );
@@ -1469,7 +1490,7 @@ describe('PoolWorkers backs off on a fake clock', { concurrency: true }, () => {
     // The early exits in a row.
     for (const wait of [1_000, 2_000, 4_000, 8_000, 16_000, 32_000, 60_000]) {
       const known = created.length;
-      const worker = created.at(-1)!;
+      const worker = present(created.at(-1));
       worker.kill();
       await worker.exited();
       await clock.tick(wait - 1);
@@ -1512,7 +1533,7 @@ describe('PoolWorkers backs off on a fake clock', { concurrency: true }, () => {
 
     // One more worker after each failure in a row.
     for (const wait of waits) {
-      await created.at(-1)!.exited();
+      await present(created.at(-1)).exited();
       await waitFor(() => assert.equal(owner.stats.starting, 0), {
         signal: t.signal,
         interval: 5,
@@ -1617,8 +1638,8 @@ describe('PoolWorkers backs off on a fake clock', { concurrency: true }, () => {
     await clock.tick(0);
     const quiet = clock.countTimers();
     // An early exit puts the slot in a back-off of 1 s.
-    created[0]!.kill();
-    await created[0]!.exited();
+    present(created[0]).kill();
+    await present(created[0]).exited();
 
     // The job does not wait out the back-off: it starts a worker now, whose
     // warm-up fails. A job that waits anyway fails at the limit of the test,
@@ -1789,8 +1810,8 @@ describe('PoolWorkers backs off on a fake clock', { concurrency: true }, () => {
     });
     await using pool = new Pool({ kind: echo(), store, clock });
     await owner.ready();
-    created[0]!.kill();
-    await created[0]!.exited();
+    present(created[0]).kill();
+    await present(created[0]).exited();
     assert.deepEqual(owner.stats, {
       starting: 0,
       idle: 0,
@@ -1834,8 +1855,8 @@ describe('PoolWorkers backs off on a fake clock', { concurrency: true }, () => {
     // The owner rests on its backstop once its first fetch answered.
     await clock.tick(0);
     const before = clock.countTimers();
-    created[0]!.kill();
-    await created[0]!.exited();
+    present(created[0]).kill();
+    await present(created[0]).exited();
     await waitFor(
       () =>
         assert.equal(
@@ -1872,15 +1893,15 @@ describe('PoolWorkers backs off on a fake clock', { concurrency: true }, () => {
     });
     await using pool = new Pool({ kind: echo(), store, clock });
     await owner.ready();
-    created[0]!.kill();
-    await created[0]!.exited();
+    present(created[0]).kill();
+    await present(created[0]).exited();
     await clock.tick(1_000);
     assert.equal(await pool.run('up'), 'up');
 
     // The worker runs ten minutes on the clock.
     await clock.tick(600_000);
-    created[1]!.kill();
-    await created[1]!.exited();
+    present(created[1]).kill();
+    await present(created[1]).exited();
     assert.equal(owner.stats.starting, 1);
   });
 
@@ -1908,8 +1929,8 @@ describe('PoolWorkers backs off on a fake clock', { concurrency: true }, () => {
     await using pool = new Pool({ kind: echo(), store, clock });
     await owner.ready();
     const run = (text: string) => pool.run(text);
-    created[1]!.kill();
-    await created[1]!.exited();
+    present(created[1]).kill();
+    await present(created[1]).exited();
     // Slot 1 backs off: its worker is gone and no new one starts yet.
     assert.deepEqual(owner.stats, {
       starting: 0,
@@ -1993,7 +2014,7 @@ describe('PoolWorkers backs off on a fake clock', { concurrency: true }, () => {
         signal: t.signal,
         interval: 5,
       });
-      const crashed = created.at(-1)!;
+      const crashed = present(created.at(-1));
       crashed.kill();
       await crashed.exited();
       await clock.tick(999);
@@ -2276,7 +2297,7 @@ describe('PoolWorkers evicts on a fake clock', { concurrency: true }, () => {
       lent: 0,
       waiting: 0,
     });
-    assert.equal(created[0]!.dead, false);
+    assert.equal(present(created[0]).dead, false);
 
     await clock.tick(1);
     assert.deepEqual(owner.stats, {
@@ -2285,7 +2306,7 @@ describe('PoolWorkers evicts on a fake clock', { concurrency: true }, () => {
       lent: 0,
       waiting: 0,
     });
-    await created[0]!.exited();
+    await present(created[0]).exited();
     assert.equal(created.length, 1);
   });
 
@@ -2343,14 +2364,14 @@ describe('PoolWorkers evicts on a fake clock', { concurrency: true }, () => {
     );
 
     // The end of the job started a new idle timeout of 1 s.
-    await clock.tick(ends[0]! + 999 - clock.Date.now());
+    await clock.tick(present(ends[0]) + 999 - clock.Date.now());
     assert.deepEqual(owner.stats, {
       starting: 0,
       idle: 1,
       lent: 0,
       waiting: 0,
     });
-    assert.equal(created[0]!.dead, false);
+    assert.equal(present(created[0]).dead, false);
     await clock.tick(1);
     assert.deepEqual(owner.stats, {
       starting: 0,
@@ -2358,7 +2379,7 @@ describe('PoolWorkers evicts on a fake clock', { concurrency: true }, () => {
       lent: 0,
       waiting: 0,
     });
-    await created[0]!.exited();
+    await present(created[0]).exited();
     assert.equal(created.length, 1);
   });
 
@@ -2394,7 +2415,11 @@ describe('PoolWorkers evicts on a fake clock', { concurrency: true }, () => {
         interval: 5,
       });
       await clock.tick(deadline + 1 - clock.Date.now());
-      assert.equal(created[0]!.dead, false, 'the lent worker was evicted');
+      assert.equal(
+        present(created[0]).dead,
+        false,
+        'the lent worker was evicted',
+      );
       assert.deepEqual(owner.stats, {
         starting: 0,
         idle: 0,
@@ -2406,7 +2431,7 @@ describe('PoolWorkers evicts on a fake clock', { concurrency: true }, () => {
       assert.equal(await held.result(), 'held');
     }
 
-    await clock.tick(ends[0]! + 999 - clock.Date.now());
+    await clock.tick(present(ends[0]) + 999 - clock.Date.now());
     assert.deepEqual(owner.stats, {
       starting: 0,
       idle: 1,
@@ -2420,7 +2445,7 @@ describe('PoolWorkers evicts on a fake clock', { concurrency: true }, () => {
       lent: 0,
       waiting: 0,
     });
-    await created[0]!.exited();
+    await present(created[0]).exited();
   });
 
   void test.each(
@@ -2563,7 +2588,11 @@ describe('PoolWorkers evicts on a fake clock', { concurrency: true }, () => {
         interval: 5,
       });
       await clock.tick(5_000);
-      assert.equal(created[1]!.dead, false, 'the kept worker was evicted');
+      assert.equal(
+        present(created[1]).dead,
+        false,
+        'the kept worker was evicted',
+      );
     } finally {
       gate.open();
       assert.equal(await held.result(), 'held');
@@ -2571,7 +2600,7 @@ describe('PoolWorkers evicts on a fake clock', { concurrency: true }, () => {
 
     sizing.current = 2;
     assert.equal(await run('b'), 'b');
-    await clock.tick(ends.at(-1)! + 999 - clock.Date.now());
+    await clock.tick(present(ends.at(-1)) + 999 - clock.Date.now());
     assert.deepEqual(owner.stats, {
       starting: 0,
       idle: 2,
@@ -2597,7 +2626,7 @@ describe('PoolWorkers evicts on a fake clock', { concurrency: true }, () => {
     const taken: boolean[] = [];
     class Watching extends EchoWorker {
       override async run(text: string): Promise<string> {
-        taken.push(signals[0]!.aborted);
+        taken.push(present(signals[0]).aborted);
         return super.run(text);
       }
     }
@@ -2618,15 +2647,15 @@ describe('PoolWorkers evicts on a fake clock', { concurrency: true }, () => {
     await using pool = new Pool({ kind: echo(), store, clock: globalThis });
     await owner.ready();
     assert.equal(signals.length, 1);
-    assert.equal(signals[0]!.aborted, false);
+    assert.equal(present(signals[0]).aborted, false);
 
     assert.equal(await pool.run('busy'), 'busy');
     assert.deepEqual(taken, [true], 'a job took the worker');
     assert.equal(signals.length, 2);
-    assert.equal(signals[1]!.aborted, false);
+    assert.equal(present(signals[1]).aborted, false);
 
     await owner[Symbol.asyncDispose]();
-    assert.equal(signals[1]!.aborted, true);
+    assert.equal(present(signals[1]).aborted, true);
   });
 
   test('a worker evicted after it ran 10 minutes ends the back-off', async (t) => {
@@ -2654,8 +2683,8 @@ describe('PoolWorkers evicts on a fake clock', { concurrency: true }, () => {
     await using pool = new Pool({ kind: echo(), store, clock });
     await owner.ready();
     // An early exit starts the back-off.
-    created[0]!.kill();
-    await created[0]!.exited();
+    present(created[0]).kill();
+    await present(created[0]).exited();
     await clock.tick(1_000);
     await waitFor(() => assert.equal(owner.stats.idle, 1), {
       signal: t.signal,
@@ -2663,11 +2692,11 @@ describe('PoolWorkers evicts on a fake clock', { concurrency: true }, () => {
     });
 
     await clock.tick(660_000);
-    await created[1]!.exited();
+    await present(created[1]).exited();
     assert.equal(await pool.run('again'), 'again');
 
-    created[2]!.kill();
-    await created[2]!.exited();
+    present(created[2]).kill();
+    await present(created[2]).exited();
     await clock.tick(999);
     assert.equal(holds(owner), 0, 'the owner still waits at 999 ms');
     // The last settle of the step waits for the warm-up, so the worker is warm.
@@ -2718,14 +2747,17 @@ describe('PoolWorkers lends in order', { concurrency: true }, () => {
           interval: 5,
         });
         first.open();
-        await jobs[0]!.result();
+        await present(jobs[0]).result();
         // The touches of the second job answer while the clock moves.
         await clock.tick(30_000);
-        await created[0]!.exited();
+        await present(created[0]).exited();
         second.open();
-        await jobs[1]!.result();
+        await present(jobs[1]).result();
 
-        assert.equal(await pool.run('pid'), String(await created[1]!.pid()));
+        assert.equal(
+          await pool.run('pid'),
+          String(await present(created[1]).pid()),
+        );
         assert.equal(created.length, 2);
       },
     );
@@ -2750,10 +2782,13 @@ describe('PoolWorkers lends in order', { concurrency: true }, () => {
         'a',
         'b',
       ]);
-      created[0]!.kill();
-      await created[0]!.exited();
+      present(created[0]).kill();
+      await present(created[0]).exited();
 
-      assert.equal(await pool.run('pid'), String(await created[1]!.pid()));
+      assert.equal(
+        await pool.run('pid'),
+        String(await present(created[1]).pid()),
+      );
       assert.equal(created.length, 2);
     });
 
@@ -2779,10 +2814,13 @@ describe('PoolWorkers lends in order', { concurrency: true }, () => {
       });
       await using pool = new Pool({ kind: echo(), store, clock });
       await owner.ready();
-      created[0]!.kill();
-      await created[0]!.exited();
+      present(created[0]).kill();
+      await present(created[0]).exited();
 
-      assert.equal(await pool.run('pid'), String(await created[1]!.pid()));
+      assert.equal(
+        await pool.run('pid'),
+        String(await present(created[1]).pid()),
+      );
       assert.equal(created.length, 2);
     });
 
@@ -2812,10 +2850,13 @@ describe('PoolWorkers lends in order', { concurrency: true }, () => {
           interval: 10,
         });
 
-        assert.equal(await pool.run('pid'), String(await created[1]!.pid()));
+        assert.equal(
+          await pool.run('pid'),
+          String(await present(created[1]).pid()),
+        );
         assert.equal(created.length, 2);
       } finally {
-        created[0]!.release();
+        present(created[0]).release();
       }
     });
   });
@@ -2845,16 +2886,22 @@ describe('PoolWorkers lends in order', { concurrency: true }, () => {
 
     for (let job = 0; job < 4; job++) {
       await clock.tick(500);
-      assert.equal(await pool.run('pid'), String(await created[0]!.pid()));
+      assert.equal(
+        await pool.run('pid'),
+        String(await present(created[0]).pid()),
+      );
     }
-    await Promise.all([created[1]!.exited(), created[2]!.exited()]);
+    await Promise.all([
+      present(created[1]).exited(),
+      present(created[2]).exited(),
+    ]);
     assert.deepEqual(owner.stats, {
       starting: 0,
       idle: 1,
       lent: 0,
       waiting: 0,
     });
-    assert.equal(created[0]!.dead, false);
+    assert.equal(present(created[0]).dead, false);
     assert.equal(created.length, 3);
   });
 
@@ -2946,10 +2993,10 @@ describe('PoolWorkers lends in order', { concurrency: true }, () => {
     });
     // The touches of the job answer while the clock moves.
     await clock.tick(30_000);
-    await created[1]!.exited();
+    await present(created[1]).exited();
     // An early exit during the job puts the first slot in a back-off of 1 s
     // once the job ends.
-    created[0]!.kill();
+    present(created[0]).kill();
     await assert.rejects(held.result(), /Echo worker exited/);
 
     assert.equal(await pool.run('empty'), 'empty');
@@ -3016,11 +3063,10 @@ describe('PoolWorkers when its store fails', () => {
     try {
       // A pass of the queue's supervisor and the owner's fetch each fail.
       await waitFor(
-        () =>
-          assert.ok(
-            failed(passFailed) && failed(fetchFailed),
-            'a pass and a fetch failed',
-          ),
+        () => {
+          assert.ok(failed(passFailed), 'a pass failed');
+          assert.ok(failed(fetchFailed), 'a fetch failed');
+        },
         { signal: t.signal, interval: 50 },
       );
       hidden[Symbol.dispose]();
@@ -3093,14 +3139,16 @@ describe('PoolWorkers when its store fails', () => {
         warning.message,
         `The queue of the store failed, and the pool goes on: ${warning.cause.message}`,
       );
-      for (const each of warnings)
-        assert.ok(
-          each instanceof PoolWarning &&
+      const others = warnings.filter(
+        (each) =>
+          !(
+            each instanceof PoolWarning &&
             ['ZUKHRUF_POOL_QUEUE_ERROR', 'ZUKHRUF_POOL_NOTIFY_FAILED'].includes(
               each.code,
-            ),
-          `only the pass and the notify fail: ${String(each)}`,
-        );
+            )
+          ),
+      );
+      assert.deepEqual(others, [], 'only the pass and the notify fail');
     } finally {
       process.off('warning', onWarning);
     }
@@ -3296,7 +3344,9 @@ describe('PoolWorkers when its campaign fails', () => {
     };
     process.on('warning', onWarning);
     using listening = new DisposableStack();
-    listening.defer(() => process.off('warning', onWarning));
+    listening.defer(() => {
+      process.off('warning', onWarning);
+    });
     await using host = new HeldWorkers().offer(
       clock,
       join(folder.path, 'store.sqlite'),
@@ -3337,12 +3387,17 @@ describe('PoolWorkers when its campaign fails', () => {
 
     // Assert: client-go's RetryPeriod of 2 s with its JitterFactor of 1.2,
     // so each campaign starts 2 s to 4.4 s after the failure before it.
-    const waits = [failures[1]!.at - failures[0]!.at, owned - failures[1]!.at];
-    for (const wait of waits)
-      assert.ok(wait >= 2_000 && wait <= 4_400, `A wait of ${wait} ms`);
+    const waits = [
+      present(failures[1]).at - present(failures[0]).at,
+      owned - present(failures[1]).at,
+    ];
+    assert.deepEqual(
+      waits.filter((wait) => wait < 2_000 || wait > 4_400),
+      [],
+    );
     assert.equal(failures.length, 2);
     assert.ok(stillUnready, 'A failed campaign must not end the host');
-    const { warning } = failures[0]!;
+    const { warning } = present(failures[0]);
     assert.ok(warning instanceof LeaderSelectorWarning);
     assert.deepEqual(Object.assign({}, warning), {
       name: 'LeaderSelectorWarning',
@@ -3373,7 +3428,9 @@ describe('PoolWorkers when its campaign fails', () => {
     };
     process.on('warning', onWarning);
     using listening = new DisposableStack();
-    listening.defer(() => process.off('warning', onWarning));
+    listening.defer(() => {
+      process.off('warning', onWarning);
+    });
     await using _host = new HeldWorkers().offer(
       clock,
       join(folder.path, 'store.sqlite'),
@@ -3396,15 +3453,20 @@ describe('PoolWorkers when its campaign fails', () => {
       },
       { signal: t.signal, interval: CAMPAIGN_IO_MS },
     );
-    const gaps = failures.slice(1, 7).map((at, i) => at - failures[i]!);
+    const gaps = failures.slice(0, 7).flatMap((at, i) => {
+      const before = failures[i - 1];
+      return before === undefined ? [] : [at - before];
+    });
 
     // Assert: 6 waits, each uniform in 2 s to 4.4 s. A fixed wait, or one
     // with a jitter of a few ms, spreads by 10 ms at most; 6 random waits
     // spread by less than 100 ms with odds of about 6 * (100 / 2400)^5,
     // below 1 in a million.
     assert.equal(gaps.length, 6);
-    for (const gap of gaps)
-      assert.ok(gap >= 2_000 && gap <= 4_400, `A wait of ${gap} ms`);
+    assert.deepEqual(
+      gaps.filter((gap) => gap < 2_000 || gap > 4_400),
+      [],
+    );
     assert.ok(
       Math.max(...gaps) - Math.min(...gaps) > 100,
       `Waits that do not vary: ${gaps.join(', ')}`,
@@ -3445,20 +3507,22 @@ describe('PoolWorkers when its campaign fails', () => {
         // later, so the host backs off once the listener hears it. A
         // listener, not a mock of process.emitWarning, which the tests that
         // run beside this one share.
-        const backingOff = Promise.withResolvers<void>();
+        const backingOff = new Latch();
         const onWarning = (warning: Error) => {
           if (
             warning instanceof LeaderSelectorWarning &&
             warning.detail === `election: ${claim}`
           )
-            backingOff.resolve();
+            backingOff.open();
         };
         process.on('warning', onWarning);
         using listening = new DisposableStack();
-        listening.defer(() => process.off('warning', onWarning));
+        listening.defer(() => {
+          process.off('warning', onWarning);
+        });
         await using host = new HeldWorkers().offer(clock, store, echoKind(1));
         const ready = assert.rejects(host.offered.ready(), ends);
-        await untilAborted(backingOff.promise, t.signal);
+        await untilAborted(backingOff.wait(), t.signal);
 
         // Act
         await act(host, store);
@@ -3649,9 +3713,13 @@ describe('A Pool opens its store at its first call', () => {
     // Assert: both calls got the failure of one open, and the store holds
     // only the job of the call after it. The counts lag up to one pass of
     // the store's monitor.
-    assert.ok(start.status === 'rejected' && stats.status === 'rejected');
+    assert.equal(start.status, 'rejected');
+    assert.equal(stats.status, 'rejected');
     assert.equal(start.reason, stats.reason);
-    assert.equal(start.reason?.code, 'EEXIST', String(start.reason));
+    const reason: unknown = start.reason;
+    assert.ok(Error.isError(reason));
+    assert.ok('code' in reason);
+    assert.equal(reason.code, 'EEXIST', String(reason));
     await waitFor(
       async () =>
         assert.deepEqual(await pool.stats(), { waiting: 1, running: 0 }),
@@ -3845,9 +3913,9 @@ describe(
 
       stop.abort();
       await assert.rejects(waiting, { name: 'AbortError' });
-      assert.equal(created[0]!.dead, false);
+      assert.equal(present(created[0]).dead, false);
 
-      created[0]!.release();
+      present(created[0]).release();
       await owner.ready();
       assert.equal(await pool.run('later'), 'later');
       assert.equal(created.length, 1);
@@ -3916,15 +3984,15 @@ describe(
       // An early exit puts slot 0 in a back-off, after which it starts a worker
       // that warms up while no job has it. The eviction lets the idle worker of
       // slot 1 go, which leaves its slot empty.
-      created[0]!.kill();
-      await created[0]!.exited();
+      present(created[0]).kill();
+      await present(created[0]).exited();
       await clock.tick(1_000);
       await waitFor(() => assert.equal(created.length, 3), {
         signal: t.signal,
         interval: 5,
       });
       await clock.tick(30_000);
-      await created[1]!.exited();
+      await present(created[1]).exited();
       assert.deepEqual(owner.stats, {
         starting: 1,
         idle: 0,
@@ -3938,11 +4006,11 @@ describe(
           signal: t.signal,
           interval: 10,
         });
-        created[2]!.release();
+        present(created[2]).release();
         assert.equal(await job, 'joined');
         assert.equal(created.length, 3);
       } finally {
-        created[2]!.release();
+        present(created[2]).release();
         await Promise.allSettled([job]);
       }
     });
@@ -4241,13 +4309,13 @@ describe(
           ...args: Parameters<SqliteJobQueueThread['getQueues']>
         ) {
           if (toldNewer) heardNewer.open();
-          return realQueue.getQueues.apply(this, args);
+          return onRealQueue(() => this.getQueues(...args));
         },
         async fetch(
           this: SqliteJobQueueThread,
           ...args: Parameters<SqliteJobQueueThread['fetch']>
         ) {
-          const jobs = await realQueue.fetch.apply(this, args);
+          const jobs = await onRealQueue(() => this.fetch(...args));
           if (holding && jobs.length > 0) {
             holding = false;
             reading.open();
@@ -4359,7 +4427,7 @@ describe(
           this: SqliteJobQueueThread,
           ...args: Parameters<SqliteJobQueueThread['findJobs']>
         ) {
-          const jobs = await realQueue.findJobs.apply(this, args);
+          const jobs = await onRealQueue(() => this.findJobs(...args));
           if (args[1]?.id !== started.id) return jobs;
           if (holding) {
             holding = false;
@@ -4409,8 +4477,7 @@ describe(
       // The job reaches the store with no wake, as when its sender ends
       // between the send and the notify.
       await using sending = await sender(store, clock);
-      const id = await sending.jobs.send(queue, { input: 'missed' });
-      assert.ok(id, 'the store took the job');
+      const id = present(await sending.jobs.send(queue, { input: 'missed' }));
       // The Pool's clock runs from the date of the owner's clock: by the real
       // date, the job would be past its retention.
       const running: WallClock = {
@@ -4524,13 +4591,11 @@ describe('A Pool host while another connection holds the write lock of the store
       { name: 'lock wait host', env: process.env, clock: globalThis },
     ).start({ stderr: 'inherit' });
     const [line] = await untilAborted(Array.fromAsync(host.lines()), t.signal);
-    assert.ok(line, 'the lock wait host printed its report');
-    const report: {
-      waitedForTheLock: boolean;
-      result: { output: string } | { error: string };
-      mainLateness: number;
-      controlLateness: number;
-    } = JSON.parse(line);
+    const report: unknown = JSON.parse(present(line));
+    assert.ok(
+      isLockWaitReport(report),
+      'the lock wait host printed its report',
+    );
     t.diagnostic(
       `timer lateness while the lock was held: main ${report.mainLateness} ms, control ${report.controlLateness} ms`,
     );
@@ -4540,7 +4605,11 @@ describe('A Pool host while another connection holds the write lock of the store
     // block, the main thread ran at most 2 ms later than the control thread
     // in 12 runs on 4 CPUs, idle and with 32 busy loops (#7895), so a gap of
     // 500 ms leaves the scheduler 250 times that.
-    assert.ok(report.waitedForTheLock, 'the run ended before the lock freed');
+    assert.equal(
+      report.waitedForTheLock,
+      true,
+      'the run ended before the lock freed',
+    );
     assert.deepEqual(report.result, { output: 'held' });
     assert.ok(
       report.mainLateness - report.controlLateness < 500,
@@ -4567,7 +4636,7 @@ describe('Pool disposed while the store has not answered', () => {
         this: SqliteJobQueueThread,
         ...args: Parameters<SqliteJobQueueThread['send']>
       ) {
-        const id = await realQueue.send.apply(this, args);
+        const id = await onRealQueue(() => this.send(...args));
         const [, data] = args;
         if (
           typeof data === 'object' &&
@@ -4631,7 +4700,7 @@ describe('Pool disposed while the store has not answered', () => {
           await answer.wait();
           throw failure;
         }
-        return realQueue.send.apply(this, args);
+        return onRealQueue(() => this.send(...args));
       },
     };
     try {
@@ -4888,14 +4957,13 @@ function holdAnswers(
   const stopped = new Latch();
   const queues = new WeakSet<SqliteJobQueueThread>();
   let stops = 0;
-  const call = realQueue[method];
   const fakes: QueueFakes = {
     async stop(
       this: SqliteJobQueueThread,
       ...args: Parameters<SqliteJobQueueThread['stop']>
     ) {
       if (queues.has(this)) stops++;
-      await realQueue.stop.apply(this, args);
+      await onRealQueue(() => this.stop(...args));
       if (queues.has(this)) stopped.open();
     },
   };
@@ -4903,7 +4971,9 @@ function holdAnswers(
     this: SqliteJobQueueThread,
     ...args: unknown[]
   ) {
-    const answered: unknown = await Reflect.apply(call, this, args);
+    const answered: unknown = await onRealQueue((): unknown =>
+      Reflect.apply(readMethod(this, method), this, args),
+    );
     if (holds(args)) {
       queues.add(this);
       held.open();
@@ -5110,13 +5180,13 @@ describe(
       try {
         // A disposal before the worker runs the job only cancels the job
         // (ADR 0021), so the test waits for the run on the worker.
-        await untilAborted(created[0]!.running.wait(), t.signal);
+        await untilAborted(present(created[0]).running.wait(), t.signal);
 
         // No touch comes on this clock, so only the closed connection to the
         // caller tells the owner.
         await pool[Symbol.asyncDispose]();
 
-        await waitFor(() => assert.equal(created[0]!.dead, true), {
+        await waitFor(() => assert.equal(present(created[0]).dead, true), {
           signal: t.signal,
           interval: 5,
         });
@@ -5187,14 +5257,7 @@ describe(
           },
           { signal: t.signal, interval: 10 },
         );
-        const { data } = sent;
-        assert.ok(
-          typeof data === 'object' &&
-            data !== null &&
-            'caller' in data &&
-            typeof data.caller === 'string',
-        );
-        const address = data.caller;
+        const address = callerAddress(sent.data);
         caller.send('block');
         await caller.report((report) => 'blocking' in report, {
           signal: t.signal,
@@ -5278,14 +5341,7 @@ describe(
           },
           { signal: t.signal, interval: 10 },
         );
-        const { data } = sent;
-        assert.ok(
-          typeof data === 'object' &&
-            data !== null &&
-            'caller' in data &&
-            typeof data.caller === 'string',
-        );
-        const address = data.caller;
+        const address = callerAddress(sent.data);
         caller.send('block');
         await caller.report((report) => 'blocking' in report, {
           signal: t.signal,
@@ -5611,8 +5667,10 @@ describe('PoolWorkers on a fake clock', { concurrency: true }, () => {
     const touched = await sending.jobs.findJobs(queue);
     assert.equal(touched.length, 2);
     for (const job of touched) {
-      const at = job.heartbeatOn!.getTime() - job.startedOn!.getTime();
-      assert.ok(at >= 5_000 && at < 5_100, `touched at ${at}`);
+      const at =
+        present(job.heartbeatOn).getTime() - present(job.startedOn).getTime();
+      assert.ok(at >= 5_000, `touched at ${at}`);
+      assert.ok(at < 5_100, `touched at ${at}`);
     }
     await clock.tick(19_000);
     const running = await sending.jobs.findJobs(queue);
@@ -5862,8 +5920,8 @@ describe('Pool and PoolWorkers across revisions', { concurrency: true }, () => {
     await clock.until(newer.offered.ready());
     await untilRunning(t, newerWorkers, 'd');
     const [outcome] = await untilAborted(ready, t.signal);
-    assert.equal(outcome!.status, 'rejected');
-    deprecatedFrom(1, 2)(outcome!.reason);
+    assert.equal(outcome.status, 'rejected');
+    deprecatedFrom(1, 2)(outcome.reason);
     assert.equal(standby.created(), 0);
     newerWorkers.answer('d');
     assert.deepEqual(await untilAborted(d.result(), t.signal), { id: 'd' });
@@ -5907,8 +5965,8 @@ describe('Pool and PoolWorkers across revisions', { concurrency: true }, () => {
     });
     assert.equal(standby.created(), 0);
     const [outcome] = await untilAborted(standbyReady, t.signal);
-    assert.equal(outcome!.status, 'rejected');
-    deprecatedFrom(1, 2)(outcome!.reason);
+    assert.equal(outcome.status, 'rejected');
+    deprecatedFrom(1, 2)(outcome.reason);
   });
 
   test('a host learns of the newest revision when the store holds more queues of the kind than one read gives', async (t) => {
@@ -6291,6 +6349,45 @@ class Interval {
   }
 }
 
+/** The value, or an error when there is none. */
+function present<T>(value: T | null | undefined): T {
+  if (value === null || value === undefined)
+    throw new Error('The test expects a value here.');
+  return value;
+}
+
+interface LockWaitReport {
+  waitedForTheLock: boolean;
+  result: { output: string } | { error: string };
+  mainLateness: number;
+  controlLateness: number;
+}
+
+function isLockWaitReport(value: unknown): value is LockWaitReport {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'waitedForTheLock' in value &&
+    'result' in value &&
+    'mainLateness' in value &&
+    typeof value.mainLateness === 'number' &&
+    'controlLateness' in value &&
+    typeof value.controlLateness === 'number'
+  );
+}
+
+/** The address of the caller that the envelope of a job names. */
+function callerAddress(envelope: unknown): string {
+  if (
+    typeof envelope === 'object' &&
+    envelope !== null &&
+    'caller' in envelope &&
+    typeof envelope.caller === 'string'
+  )
+    return envelope.caller;
+  throw new TypeError('The job names no caller.');
+}
+
 /** Waits until the store has `count` jobs of the queue, each settled or cancelled. */
 function settled(t: TestContext, jobs: SqliteJobQueue, count: number) {
   return waitFor(
@@ -6565,15 +6662,15 @@ class Held extends EchoWorker {
 class Conditions {
   readonly #waiting = new Set<{
     readonly holds: () => boolean;
-    readonly met: () => void;
+    readonly met: Latch;
   }>();
 
   /** Resolves once `holds` returns true. */
   when(holds: () => boolean): Promise<void> {
     if (holds()) return Promise.resolve();
-    const { promise, resolve } = Promise.withResolvers<void>();
-    this.#waiting.add({ holds, met: resolve });
-    return promise;
+    const met = new Latch();
+    this.#waiting.add({ holds, met });
+    return met.wait();
   }
 
   /** An event that can change a condition happened. */
@@ -6581,7 +6678,7 @@ class Conditions {
     for (const condition of this.#waiting)
       if (condition.holds()) {
         this.#waiting.delete(condition);
-        condition.met();
+        condition.met.open();
       }
   }
 }

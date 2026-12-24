@@ -180,8 +180,9 @@ export class Store<Input, Output> implements AsyncDisposable {
         const digits = name.slice(prefix.length);
         if (/^\d+$/.test(digits)) newest = Math.max(newest, Number(digits));
       }
-      if (ofKind.length < QUEUES_PAGE) break;
-      after = page.at(-1)!.name;
+      const last = page.at(-1);
+      if (last === undefined || ofKind.length < QUEUES_PAGE) break;
+      after = last.name;
     }
     return newest > kind.revision
       ? new DeprecatedRevisionError({

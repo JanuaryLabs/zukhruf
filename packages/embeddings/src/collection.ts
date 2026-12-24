@@ -100,14 +100,21 @@ export class Collection {
       text === undefined ? [] : [text],
     );
     // embedMany gives one embedding for each text, in their order.
-    const embeddings =
+    const embeddings = (
       texts.length === 0
         ? []
-        : (await embedMany({ model: this.#model, values: texts })).embeddings;
-    let nextEmbedding = 0;
-    const vectors = documents.map(({ vector }) =>
-      UnitVector.normalize(Vector.from(vector ?? embeddings[nextEmbedding++]!)),
-    );
+        : (await embedMany({ model: this.#model, values: texts })).embeddings
+    ).values();
+    const rows = documents.map(({ id, vector, publishedAt }) => {
+      const values = vector ?? embeddings.next().value;
+      if (values === undefined)
+        throw new Error(`The model gave no embedding for document ${id}`);
+      return {
+        id,
+        publishedAt,
+        vector: UnitVector.normalize(Vector.from(values)),
+      };
+    });
 
     transaction(
       this.#database,
@@ -116,15 +123,11 @@ export class Collection {
           `INSERT INTO "embedding_document" ("id", "published_at", "vector") VALUES (?, ?, ?)
           ON CONFLICT ("id") DO UPDATE SET "published_at" = excluded."published_at", "vector" = excluded."vector"`,
         );
-        for (const [index, document] of documents.entries())
-          write.run(
-            document.id,
-            document.publishedAt.getTime(),
-            toSql(vectors[index]!),
-          );
+        for (const { id, publishedAt, vector } of rows)
+          write.run(id, publishedAt.getTime(), toSql(vector));
         this.#checkDimension(
-          documents.map(({ id }) => id),
-          vectors,
+          rows.map(({ id }) => id),
+          rows.map(({ vector }) => vector),
         );
       },
       { mode: 'immediate' },

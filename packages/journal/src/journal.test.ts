@@ -313,13 +313,14 @@ describe('remove', () => {
   test('is no error when the file is missing', async () => {
     // Arrange
     await using scratch = await new TemporaryFiles().directory('journal-');
-    const journal = new Journal(join(scratch.path, 'run.jsonl'), done);
+    const path = join(scratch.path, 'run.jsonl');
+    const journal = new Journal(path, done);
 
     // Act
-    const removing = journal.remove();
+    await journal.remove();
 
     // Assert
-    await assert.doesNotReject(removing);
+    await assert.rejects(readFile(path), { code: 'ENOENT' });
   });
 
   test('runs after the appends that were called before it', async () => {

@@ -1,7 +1,3 @@
-import { hash } from 'node:crypto';
-
-import canonicalize from 'canonicalize';
-
 import {
   ClosedWorld,
   MemorySnapshotIndex,
@@ -9,6 +5,7 @@ import {
 } from '@zukhruf/snapshot-differential';
 
 import type { CodeIdentity, PackageIdentity } from './code-identity.ts';
+import { canonicalFingerprint } from './fingerprint.ts';
 import type { Fingerprints, LockEntry } from './lock.ts';
 import type { StageIdentity } from './stage.ts';
 import type { Reason } from './status.ts';
@@ -121,15 +118,12 @@ export function stageIdentity(
   if (current.code.untracked.length > 0) return { kind: 'untracked' };
   return {
     kind: 'tracked',
-    fingerprint: `sha256:${hash(
-      'sha256',
-      canonicalize({
-        definition: current.definition,
-        modules: Object.fromEntries(current.code.modules),
-        packages: Object.fromEntries(packageFingerprints(current.code)),
-        inputs: Object.fromEntries(current.inputs),
-      })!,
-    )}`,
+    fingerprint: canonicalFingerprint({
+      definition: current.definition,
+      modules: Object.fromEntries(current.code.modules),
+      packages: Object.fromEntries(packageFingerprints(current.code)),
+      inputs: Object.fromEntries(current.inputs),
+    }),
   };
 }
 
@@ -146,7 +140,12 @@ function packageReason(
   installed: ReadonlyMap<string, PackageIdentity>,
 ): Reason {
   const name = difference.key;
-  const now = (): string => installed.get(name)!.version;
+  const now = (): string => {
+    const identity = installed.get(name);
+    if (identity === undefined)
+      throw new Error(`The stage loads no package "${name}"`);
+    return identity.version;
+  };
   if (difference.change === 'new')
     return {
       kind: 'package',
@@ -270,7 +269,12 @@ async function diffOf(
         throw new TypeError(
           `The ${name} snapshot deleted a key that is not a path`,
         );
-      found.push({ key, change: 'deleted', before: saved[key]! });
+      const before = saved[key];
+      if (before === undefined)
+        throw new Error(
+          `The ${name} snapshot deleted "${key}", which the lock does not hold`,
+        );
+      found.push({ key, change: 'deleted', before });
     } else if (change.type === 'finish') {
       for (const key of change.state.snapshot.remove)
         snapshot.delete(pathOf(name, key));

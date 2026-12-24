@@ -1,4 +1,4 @@
-import { Backoff, type Clock, Future, delay } from '@zukhruf/async';
+import { Backoff, type Clock, Future, Latch, delay } from '@zukhruf/async';
 
 import type { Eviction } from './eviction.ts';
 import type { PoolStats } from './pool-stats.ts';
@@ -153,7 +153,9 @@ export class Slots<
       free.find(
         ({ state }) => state.kind === 'empty' || state.kind === 'lost',
       ) ??
-      free.find(({ state }) => state.kind === 'backoff')!;
+      free.find(({ state }) => state.kind === 'backoff');
+    if (slot === undefined)
+      throw new Error('No slot is free: each slot that runs has a job.');
     this.#lent.add(slot);
     // A job takes the worker before its eviction lets it go.
     if (slot.state.kind === 'ready') slot.state.idle.abort();
@@ -254,11 +256,11 @@ export class Slots<
   }
 
   #spawn(slot: Slot<T>): Future<T> {
-    const turn = Promise.withResolvers<void>();
+    const turn = new Latch();
     const outcome: Future<T> = Future.run(async () => {
       let worker: T;
       try {
-        await this.#startup.turn(turn.promise);
+        await this.#startup.turn(turn.wait());
         this.#stopped.signal.throwIfAborted();
         worker = this.#create();
         this.#workers.add(worker);
@@ -281,7 +283,7 @@ export class Slots<
         }
         throw reason;
       } finally {
-        turn.resolve();
+        turn.open();
       }
       if (slot.state.kind === 'starting' && slot.state.outcome === outcome)
         this.#rest(slot, worker, this.#clock.performance.now());

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 
 import { test } from '@zukhruf/parameterized-test';
 
+import * as ownErrors from './errors.ts';
 import {
   DeprecatedRevisionError,
   DisposedError,
@@ -11,18 +12,33 @@ import {
   PoolWarning,
   WorkerUnavailableError,
 } from './index.ts';
+import * as ownWarnings from './pool-warning.ts';
 
 // A module that Node loads again under another URL is a second module record,
 // with classes of its own: the second copy of the package that a host loads
 // when it links another package which brings its own copy.
-async function secondCopy<T>(file: string): Promise<T> {
-  const copy: T = await import(new URL(`${file}?copy`, import.meta.url).href);
+async function secondCopy<T extends object>(file: string, own: T): Promise<T> {
+  const copy: unknown = await import(
+    new URL(`${file}?copy`, import.meta.url).href
+  );
+  if (!isCopy(copy, own)) throw new TypeError(`Not a copy of ${file}`);
   return copy;
 }
 
-const errors = await secondCopy<typeof import('./errors.ts')>('./errors.ts');
-const warnings =
-  await secondCopy<typeof import('./pool-warning.ts')>('./pool-warning.ts');
+/** Whether `copy` has each export of `own`, of the same type. */
+function isCopy<T extends object>(copy: unknown, own: T): copy is T {
+  return (
+    typeof copy === 'object' &&
+    copy !== null &&
+    Object.keys(own).every(
+      (name) =>
+        typeof Reflect.get(copy, name) === typeof Reflect.get(own, name),
+    )
+  );
+}
+
+const errors = await secondCopy('./errors.ts', ownErrors);
+const warnings = await secondCopy('./pool-warning.ts', ownWarnings);
 
 void test.each(
   [

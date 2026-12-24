@@ -33,10 +33,15 @@ const NUMPY_TOLERANCE = 1e-13;
 // paired=True) of each case at each alpha, with its bootstrap distribution,
 // and the observed statistic and the jackknife that _bca_interval reads;
 // bca/generate.py makes it. null is an end that SciPy gives as NaN.
+type Cut = {
+  readonly alpha: number;
+  readonly low: number | null;
+  readonly high: number | null;
+};
 const cuts = fixture.cases.flatMap(({ cuts, ...estimate }) =>
-  cuts
-    .filter((cut) => cut.low !== null && cut.high !== null)
-    .map((cut) => ({ ...estimate, ...cut })),
+  cuts.flatMap(({ alpha, low, high }: Cut) =>
+    low === null || high === null ? [] : [{ ...estimate, alpha, low, high }],
+  ),
 );
 
 void test.each(
@@ -64,8 +69,8 @@ void test.each(
 
       assert.ok(actual);
       for (const [end, expected] of [
-        [actual.low, low ?? Number.NaN],
-        [actual.high, high ?? Number.NaN],
+        [actual.low, low],
+        [actual.high, high],
       ] as const)
         assert.ok(
           Math.abs(end - expected) <= NUMPY_TOLERANCE,

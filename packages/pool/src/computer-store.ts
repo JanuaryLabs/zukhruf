@@ -14,16 +14,22 @@ function stateFolder(env: Record<string, string | undefined>): string {
     case 'darwin':
       return join(home(env), 'Library', 'Application Support');
     case 'win32':
-      if (!env.LOCALAPPDATA) throw new Error('%LOCALAPPDATA% is not defined');
-      return env.LOCALAPPDATA;
+      return defined(env.LOCALAPPDATA, '%LOCALAPPDATA%');
     default:
       // The XDG Base Directory specification: an unset or empty
       // XDG_STATE_HOME means ~/.local/state.
-      return env.XDG_STATE_HOME || join(home(env), '.local', 'state');
+      return env.XDG_STATE_HOME === undefined || env.XDG_STATE_HOME === ''
+        ? join(home(env), '.local', 'state')
+        : env.XDG_STATE_HOME;
   }
 }
 
 function home(env: Record<string, string | undefined>): string {
-  if (!env.HOME) throw new Error('$HOME is not defined');
-  return env.HOME;
+  return defined(env.HOME, '$HOME');
+}
+
+function defined(value: string | undefined, name: string): string {
+  if (value === undefined || value === '')
+    throw new Error(`${name} is not defined`);
+  return value;
 }

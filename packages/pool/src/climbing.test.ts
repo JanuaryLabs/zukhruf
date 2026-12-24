@@ -67,7 +67,9 @@ class Model {
     for (const [index, job] of this.#jobs.entries())
       if (job && job.finished < (this.#jobs[slot]?.finished ?? Infinity))
         slot = index;
-    const { started, finished } = this.#jobs[slot]!;
+    const next = this.#jobs[slot];
+    assert.ok(next);
+    const { started, finished } = next;
     const waited = this.clients > this.#jobs.filter(Boolean).length;
     this.#jobs[slot] = undefined;
     this.now = finished;

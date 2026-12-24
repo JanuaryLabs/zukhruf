@@ -110,7 +110,10 @@ test('hill climbing under steady work stops doubling the pause between two steps
   // windows of a little more than two seconds: more than 44 seconds and less
   // than 110. A cap of 8 windows gives 28 to 62 seconds, and a cap of 32 gives
   // 76 to 206, so 37 capped gaps all in range leave neither a chance.
-  const gaps = tries.slice(1).map((at, index) => at - tries[index]!);
+  const gaps = tries.flatMap((at, index) => {
+    const before = tries[index - 1];
+    return before === undefined ? [] : [at - before];
+  });
   assert.equal(
     tries.length,
     40,
@@ -175,7 +178,7 @@ void test.each([0, Infinity, 2 ** 31], (after) =>
 
 void test.each([1, 2_147_483_647], (after) =>
   test(`an idle timeout takes ${after} ms, a time that a timer can keep`, () => {
-    assert.doesNotThrow(() => new IdleTimeout({ after }), String(after));
+    assert.ok(new IdleTimeout({ after }) instanceof IdleTimeout);
   }),
 );
 

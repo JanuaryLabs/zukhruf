@@ -73,7 +73,7 @@ test('IidBootstrap.interval gives its method the statistic of every resample, in
 
   const interval = bootstrap.interval(
     [3, 7],
-    (resample) => resample[0]! * 10 + resample[1]!,
+    (resample) => resample.reduce((digits, value) => digits * 10 + value),
     {
       level: 1,
       of: (distribution) => {
@@ -105,7 +105,9 @@ test('a resample whose statistic has no value is left out of the distribution, a
   // The resamples are [3, 3], [7, 7], [3, 7] and [7, 3]; one with no 7 has no
   // value.
   const statistic = (resample: readonly number[]) =>
-    resample.includes(7) ? resample[0]! * 10 + resample[1]! : undefined;
+    resample.includes(7)
+      ? resample.reduce((digits, value) => digits * 10 + value)
+      : undefined;
 
   const interval = bootstrap.interval([3, 7], statistic, {
     level: 1,

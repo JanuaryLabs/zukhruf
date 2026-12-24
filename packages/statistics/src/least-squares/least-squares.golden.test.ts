@@ -33,15 +33,15 @@ void test.each(
 
       assert.ok(
         allClose(fit.coefficients, coefficients),
-        `${fit.coefficients} != ${coefficients}`,
+        `${JSON.stringify(fit.coefficients)} != ${JSON.stringify(coefficients)}`,
       );
       assert.ok(
         allClose(fit.standardErrors, standardErrors),
-        `${fit.standardErrors} != ${standardErrors}`,
+        `${JSON.stringify(fit.standardErrors)} != ${JSON.stringify(standardErrors)}`,
       );
       assert.ok(
         allClose(fit.covariance.flat(), covariance.flat()),
-        `${fit.covariance} != ${covariance}`,
+        `${JSON.stringify(fit.covariance)} != ${JSON.stringify(covariance)}`,
       );
       assert.ok(close(fit.scale, scale), `${fit.scale} != ${scale}`);
       assert.equal(fit.residualDf, residualDf);
@@ -69,7 +69,7 @@ void test.each(
           intervals.flatMap(({ low, high }) => [low, high]),
           expected.flat(),
         ),
-        `${intervals.map(({ low, high }) => `[${low}, ${high}]`)} != ${expected}`,
+        `${JSON.stringify(intervals)} != ${JSON.stringify(expected)}`,
       );
     }),
 );
