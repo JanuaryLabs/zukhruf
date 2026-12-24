@@ -11,6 +11,7 @@ export const createNodes: CreateNodes<TestOptions>;
 
 // @public (undocumented)
 export interface TestOptions {
+    bun?: boolean;
     // (undocumented)
     flags?: string[];
     // (undocumented)

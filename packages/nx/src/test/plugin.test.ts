@@ -495,6 +495,72 @@ test('a Vitest project gets no test target, and a Vite project without test does
   );
 });
 
+test('with the option bun, a project also gets test-bun, which runs the same test files on Bun, keyed by the Bun revision, the platform, the CPU type and the Docker engine, and its test target does not change', async (t) => {
+  const files = {
+    'packages/a/package.json': packageJson('a'),
+    'packages/a/root.test.ts': passing('root'),
+    'packages/a/src/deep/x.test.ts': passing('x'),
+    'packages/a/src/y.test.mts': passing('y'),
+    'packages/a/eval/z.test.ts': passing('z'),
+  };
+  await using plain = await workspace(t.signal, files);
+  await using probe = await workspace(t.signal, files, {
+    plugin: pluginEntry,
+    options: { bun: true, timeout: 10_000 },
+  });
+  await using sameTimeout = await workspace(t.signal, files, {
+    plugin: pluginEntry,
+    options: { timeout: 10_000 },
+  });
+
+  const [without, withBun, withTimeout] = await Promise.all(
+    [plain, probe, sameTimeout].map((each) => each.targets('a')),
+  );
+
+  const target = withBun?.['test-bun'];
+  assert.partialDeepStrictEqual(target, {
+    executor: 'nx:run-commands',
+    options: {
+      command:
+        'bun test --parallel --concurrent --timeout=10000 --path-ignore-patterns="**/*{.spec,_spec,_test}.{ts,tsx,mts,cts,js,jsx,mjs,cjs}" --path-ignore-patterns="**/*.test.{tsx,jsx,cjs}" {args} "./eval" "./root.test.ts" "./src"',
+      cwd: 'packages/a',
+    },
+    cache: true,
+    dependsOn: ['^build'],
+  });
+  assert.deepEqual(target?.inputs, [
+    'default',
+    '^default',
+    { runtime: 'bun --revision' },
+    { runtime: 'bun -p process.platform+process.arch' },
+    { env: 'DOCKER_CONTEXT' },
+    { env: 'DOCKER_HOST' },
+    { env: 'BUN_OPTIONS' },
+  ]);
+  assert.equal(target?.outputs, undefined);
+  assert.equal(without?.['test-bun'], undefined);
+  assert.equal(withTimeout?.['test-bun'], undefined);
+  assert.notEqual(withBun?.['test'], undefined);
+  assert.deepEqual(withBun?.['test'], withTimeout?.['test']);
+});
+
+test('with the option bun, a Vitest project gets neither test nor test-bun', async (t) => {
+  await using probe = await workspace(
+    t.signal,
+    {
+      'packages/a/package.json': packageJson('a'),
+      'packages/a/vitest.config.ts': 'export default {};\n',
+      'packages/a/src/x.test.ts': passing('x'),
+    },
+    { plugin: pluginEntry, options: { bun: true } },
+  );
+
+  const targets = await probe.targets('a');
+
+  assert.equal(targets['test'], undefined);
+  assert.equal(targets['test-bun'], undefined);
+});
+
 test('the workspace root and a folder outside the workspaces get no test target', async (t) => {
   await using probe = await workspace(t.signal, {
     'project.json': '{ "name": "probe" }\n',

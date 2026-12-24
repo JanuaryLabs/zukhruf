@@ -273,15 +273,17 @@ zukhruf builds this package, so it lists the plugin by path, as it does for `for
 export const createNodes: CreateNodes<{
   timeout?: number;
   flags?: string[];
+  bun?: boolean;
 }>;
 ```
 
 Unlike `format`, this plugin takes options. The repos use different flags, so each difference is a parameter:
 
-| Option    | Default                                                   | Effect                                                                                                                                                                                                                                                   |
-| --------- | --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `timeout` | the `timeout` of [`test.json`](test.json), `300000` today | the value of `--test-timeout`, in milliseconds                                                                                                                                                                                                           |
-| `flags`   | `[]`                                                      | more Node flags for each project of the workspace, for example `["--experimental-test-module-mocks"]`; never `--test-concurrency` or `--test-isolation=none` (see [The tests of a file run at the same time](#the-tests-of-a-file-run-at-the-same-time)) |
+| Option    | Default                                                   | Effect                                                                                                                                                                                                                                                                  |
+| --------- | --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `timeout` | the `timeout` of [`test.json`](test.json), `300000` today | the value of `--test-timeout`, in milliseconds                                                                                                                                                                                                                          |
+| `flags`   | `[]`                                                      | more Node flags for each project of the workspace, for example `["--experimental-test-module-mocks"]`; never `--test-concurrency` or `--test-isolation=none` (see [The tests of a file run at the same time](#the-tests-of-a-file-run-at-the-same-time))                |
+| `bun`     | `false`                                                   | `true` also gives each project that gets `test` a `test-bun` target, which runs the same test files with `bun test` and needs `bun` on the PATH; `flags` does not reach it ([ADR 0038](./docs/adr/0038-the-option-bun-of-the-test-area-gives-each-project-test-bun.md)) |
 
 `@zukhruf/nx/test.json` holds the defaults of this plugin: `timeout`, and `testFile`, `viteConfig` and `vitestConfig` as RegExp source strings. The plugin and the `react-app` generator import it, and `tests/no-own-test-timeout` of `@zukhruf/eslint` reads the three patterns from the `@zukhruf/nx` that `nx.json` names, so a change of a pattern reaches the rule. It is a public export (#8509): `@zukhruf/eslint` cannot import `@zukhruf/nx`, which depends on it.
 
