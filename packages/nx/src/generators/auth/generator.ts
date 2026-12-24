@@ -17,9 +17,9 @@ import { appDirectory, projectNameOf } from '../app-directory.ts';
 import { envMarker, infraRoot } from '../dokploy/files.ts';
 import { addEnvEntry } from '../env-file.ts';
 import initGenerator from '../init/generator.ts';
+import { nodeAppDirectory, portOf } from '../node-app/node-app.ts';
 import { harnessEnvMarker } from '../node-app/source/harness.ts';
 import { uiMountComment, uiRouteImport } from '../pair/files.ts';
-import { portOf } from '../pair/generator.ts';
 import {
   rootDependencyNames,
   settleRootDependencies,
@@ -76,13 +76,8 @@ export default async function authGenerator(
   options: AuthOptions,
 ): Promise<GeneratorCallback> {
   const initTask = await initGenerator(tree);
-  const backendRoot = appDirectory(options.backend).projectRoot;
+  const backendRoot = nodeAppDirectory(tree, options.backend).projectRoot;
   const dbRoot = appDirectory(options.db).projectRoot;
-  if (!tree.exists(`${backendRoot}/sdk-it.config.ts`)) {
-    throw new Error(
-      `${backendRoot} has no sdk-it.config.ts, so it is not a node-app. Run @zukhruf/nx:node-app ${backendRoot} first.`,
-    );
-  }
   if (
     !tree.exists(`${dbRoot}/prisma.config.ts`) ||
     !tree

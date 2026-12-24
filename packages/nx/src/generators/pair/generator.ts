@@ -7,7 +7,9 @@ import {
 } from '@nx/devkit';
 
 import { appDirectory, projectNameOf } from '../app-directory.ts';
-import { dockerfile } from '../node-app/files.ts';
+import { writeDockerfile } from '../node-app/image/image.ts';
+import { nodeAppDirectory, portOf } from '../node-app/node-app.ts';
+import { serverBuildOf } from '../node-app/server-build/server-builds.ts';
 import { appPackageVersions as versions } from '../versions.ts';
 import {
   apiTs,
@@ -23,13 +25,6 @@ export interface PairOptions {
   api: string;
   /** The project root of a react-app, for example `apps/web`. */
   web: string;
-}
-
-/** PORT is the generator's line in .env.example, so it is the one line worth reading. */
-export function portOf(tree: Tree, apiRoot: string): number {
-  const example = tree.read(`${apiRoot}/.env.example`, 'utf-8') ?? '';
-  const match = /^PORT=(\d+)$/m.exec(example);
-  return match ? Number(match[1]) : 3000;
 }
 
 /**
@@ -77,20 +72,17 @@ export default async function pairGenerator(
   tree: Tree,
   options: PairOptions,
 ): Promise<void> {
-  const { projectRoot: apiRoot, name: apiDirectory } = appDirectory(
+  const { projectRoot: apiRoot, name: apiDirectory } = nodeAppDirectory(
+    tree,
     options.api,
   );
   const webRoot = appDirectory(options.web).projectRoot;
-  if (!tree.exists(`${apiRoot}/sdk-it.config.ts`)) {
-    throw new Error(
-      `${apiRoot} has no sdk-it.config.ts, so it is not a node-app. Run @zukhruf/nx:node-app ${apiRoot} first.`,
-    );
-  }
   if (!tree.exists(`${webRoot}/vite.config.ts`)) {
     throw new Error(
       `${webRoot} has no vite.config.ts, so it is not a react-app. Run @zukhruf/nx:react-app ${webRoot} first.`,
     );
   }
+  const serverBuild = serverBuildOf(tree, apiRoot);
   const apiName = projectNameOf(tree, apiRoot);
   const webName = projectNameOf(tree, webRoot);
   const client = readJson<{ name: string }>(
@@ -118,18 +110,12 @@ export default async function pairGenerator(
     apiTs(client.name, `create${names(apiDirectory).className}`),
   );
   mountUi(tree, apiRoot);
-  tree.write(
-    `${apiRoot}/Dockerfile`,
-    dockerfile({
-      projectRoot: apiRoot,
-      projectName: apiName,
-      port: portOf(tree, apiRoot),
-      workspaces:
-        readJson<{ workspaces?: string[] }>(tree, 'package.json').workspaces ??
-        [],
-      spa: { projectName: webName, projectRoot: webRoot },
-    }),
-  );
+  writeDockerfile(tree, serverBuild, {
+    projectRoot: apiRoot,
+    projectName: apiName,
+    port: portOf(tree, apiRoot),
+    spa: { projectName: webName, projectRoot: webRoot },
+  });
 
   await formatFiles(tree);
 }

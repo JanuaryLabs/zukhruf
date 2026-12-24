@@ -148,6 +148,10 @@ _Avoid_: Link, connect, full-stack app
 The package `@<scope>/<app>-client` in `<app>/.sdk-it`, which `sdk-it generate` writes from the Hono routes of a backend. Only its `package.json` and `tsconfig.json` are committed; its `sdk` target writes the rest, and `^sdk` runs it before a consumer typechecks, builds, tests, lints or runs `dev` (ADR 0019). The client names its backend in `implicitDependencies`, and `sdk` runs the backend's `build-deps` first, so the db generator runs before sdk-it reads the backend's types (ADR 0021).
 _Avoid_: SDK (the CLI is sdk-it), API client package
 
+**Server build**:
+How the image of a backend gets the server's code: the `build` target of the backend, its default in `nx.json`, the root packages it needs, what the backend's manifest declares for a workspace package, and the Dockerfile. The one server build of today is the esbuild bundle. `pair` and `prisma` read which one a backend has from the executor of its `build` target, and stop on an executor that no server build has.
+_Avoid_: Bundler (a server build need not bundle), build target (that is one part of it), deploy mode
+
 **Build sha**:
 The commit that an image is built from: the `BUILD_SHA` build arg of the Dockerfile, an env variable in the image, and the `sha` of `/api/healthz`. It is `null` in a process that is not an image.
 _Avoid_: Version, revision, git hash

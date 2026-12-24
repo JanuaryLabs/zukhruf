@@ -12,6 +12,7 @@ import {
   unique,
 } from '../../init/nx-json.ts';
 import { addPortlessProxyEnv } from '../../portless-env.ts';
+import type { ServerBuild } from '../server-build/contract.ts';
 
 /** The plugin that @nx/node registers to infer serve from a tsx header. */
 export const tsxPlugin = '@nx/js/tsx';
@@ -28,7 +29,11 @@ export function registerNodeScripts(
     : [...entries, nodeScriptsPlugin];
 }
 
-export function mergeNodeNxJson(tree: Tree, hadTsxPlugin: boolean): void {
+export function mergeNodeNxJson(
+  tree: Tree,
+  hadTsxPlugin: boolean,
+  bundler: ServerBuild['nxBundler'],
+): void {
   updateJson(tree, 'nx.json', (nxJson: NxJsonConfiguration) => {
     nxJson.plugins = registerNodeScripts(
       (nxJson.plugins ?? []).filter(
@@ -49,7 +54,7 @@ export function mergeNodeNxJson(tree: Tree, hadTsxPlugin: boolean): void {
     nxJson.generators = mergeGeneratorDefaults(nxJson.generators, '@nx/node', {
       application: {
         framework: 'none',
-        bundler: 'esbuild',
+        bundler,
         linter: 'eslint',
         unitTestRunner: 'none',
         e2eTestRunner: 'none',

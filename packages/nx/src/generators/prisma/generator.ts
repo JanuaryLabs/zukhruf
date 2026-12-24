@@ -17,7 +17,9 @@ import { appDirectory } from '../app-directory.ts';
 import { addEnvEntry } from '../env-file.ts';
 import initGenerator from '../init/generator.ts';
 import { pluginName, unique, updateTargetDefault } from '../init/nx-json.ts';
-import { dockerignore } from '../node-app/files.ts';
+import { dockerignore } from '../node-app/image/dockerignore.ts';
+import { nodeAppDirectory } from '../node-app/node-app.ts';
+import { serverBuildOf } from '../node-app/server-build/server-builds.ts';
 import {
   harnessEnvMarker,
   harnessServerMarker,
@@ -68,10 +70,6 @@ interface PackageJson {
   };
 }
 
-/**
- * The npm packages of the db package. A backend bundles the package, so its
- * deploy manifest declares them in place of the package (ADR 0011).
- */
 const packageDependencies = {
   '@prisma/adapter-pg': versions['@prisma/adapter-pg'],
   '@prisma/client': versions['@prisma/client'],
@@ -107,15 +105,7 @@ export default async function prismaGenerator(
   const backendRoot =
     options.backend === undefined
       ? undefined
-      : appDirectory(options.backend).projectRoot;
-  if (
-    backendRoot !== undefined &&
-    !tree.exists(`${backendRoot}/sdk-it.config.ts`)
-  ) {
-    throw new Error(
-      `${backendRoot} has no sdk-it.config.ts, so it is not a node-app. Run @zukhruf/nx:node-app ${backendRoot} first.`,
-    );
-  }
+      : nodeAppDirectory(tree, options.backend).projectRoot;
   const before = rootDependencyNames(tree);
 
   const packageJsonPath = `${projectRoot}/package.json`;
@@ -370,6 +360,7 @@ function wireBackend(
   packageName: string,
   database: LocalDatabase,
 ) {
+  const serverBuild = serverBuildOf(tree, backendRoot);
   const envPath = `${backendRoot}/src/env.ts`;
   if (!tree.read(envPath, 'utf-8')?.includes('CONNECTION_STRING:')) {
     insert(
@@ -453,11 +444,9 @@ function wireBackend(
     tree,
     `${backendRoot}/package.json`,
     (packageJson: PackageJson) => {
-      // The esbuild bundle inlines the db package and leaves its npm packages
-      // external, so prune-lockfile and dependency-checks need them here.
       packageJson.dependencies = {
         ...packageJson.dependencies,
-        ...packageDependencies,
+        ...serverBuild.dependenciesOn({ dependencies: packageDependencies }),
       };
       // serve starts the local Postgres and migrates it first, so the
       // backend and its portless target start on a machine with no database.

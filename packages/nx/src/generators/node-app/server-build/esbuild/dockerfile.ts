@@ -1,18 +1,7 @@
-// The Dockerfile and the .dockerignore. Each is a string in a .ts module, so
-// tsc puts it in dist with no copy step (ADR 0009).
+import type { Image } from '../contract.ts';
 
-export interface DockerfileOptions {
-  projectRoot: string;
-  projectName: string;
-  port: number;
-  /** The `workspaces` of the root package.json: npm ci reads the manifest of each. */
-  workspaces: string[];
-  /** The paired web app, whose build the image serves. */
-  spa?: { projectName: string; projectRoot: string };
-}
-
-export function dockerfile(options: DockerfileOptions): string {
-  const { projectRoot, projectName, port, workspaces, spa } = options;
+export function dockerfile(image: Image): string {
+  const { projectRoot, projectName, port, workspaces, spa } = image;
   const manifests = workspaces
     .map((workspace) => `${workspace.replace(/\/+$/, '')}/package.json`)
     .join(' ');
@@ -67,17 +56,3 @@ HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \\
 CMD ["node", "--enable-source-maps", "${projectRoot}/dist/server.js"]
 `;
 }
-
-export const dockerignore = `.git
-.nx
-node_modules
-**/node_modules
-**/dist
-**/out-tsc
-**/coverage
-**/.env
-**/.env.*
-**/.sdk-it/src
-**/.sdk-it/dist
-**/.sdk-it/.project-hash
-`;

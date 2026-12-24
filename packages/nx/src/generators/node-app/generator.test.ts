@@ -33,7 +33,8 @@ import { lintNodeEnv } from '../../testing/lint-node-env.ts';
 import prismaGenerator from '../prisma/generator.ts';
 import { appPackageVersions, nxVersion, zukhrufVersion } from '../versions.ts';
 import { clientManifest, clientTsconfig } from './client/package.ts';
-import nodeAppGenerator, { createRequireBanner } from './generator.ts';
+import nodeAppGenerator from './generator.ts';
+import { createRequireBanner } from './server-build/esbuild/esbuild.ts';
 
 /** The file that node-app wrote at `path`. */
 function generatedFile(tree: Tree, path: string): string {
