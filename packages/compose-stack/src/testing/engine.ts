@@ -20,6 +20,16 @@ export const skipRemote = await (async () => {
     : `the engine ${docker.host} does not share this machine's network and folders`;
 })();
 
+/** The owner of what stays longer than a stack. It ends with the test process, also when that is killed. */
+export const processOwner = new DockerOwner({
+  docker: await Docker.connect({
+    clock: globalThis,
+    environment: process.env,
+  }),
+  images: IMAGES,
+  clock: globalThis,
+});
+
 /** One test's owner on the shared engine, and what the engine has of its stacks. */
 export async function engine(signal: AbortSignal) {
   await using stack = new AsyncDisposableStack();
