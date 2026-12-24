@@ -5,7 +5,7 @@ import { join, normalize, posix } from 'node:path';
 import { Future, type WallClock, poll } from '@zukhruf/async';
 import { FileLock, TemporaryFiles } from '@zukhruf/fs';
 
-import { type Git, gitIn } from '../git.ts';
+import { type RunGit, gitIn } from '../git.ts';
 import { hasInstallDrift } from './drift.ts';
 import { installFor, leaseInstall } from './installs.ts';
 import { copyLinkedManifests } from './linked-manifests.ts';
@@ -20,7 +20,7 @@ export class MissingLockfileError extends Error {
 }
 
 // One clone of the repo, checked out at a commit, in a temporary folder.
-export interface Clone {
+export interface SnapshotClone {
   readonly folder: string;
   // The tool environment, with NX_DAEMON=false and the nx cache of the hook.
   readonly environment: NodeJS.ProcessEnv;
@@ -29,14 +29,14 @@ export interface Clone {
 
 // A clone that no other caller shares. `relink` gives it the packages of its
 // lockfiles as they are now, after a work changed one.
-export interface PrivateClone extends Clone, AsyncDisposable {
+export interface PrivateSnapshotClone extends SnapshotClone, AsyncDisposable {
   readonly relink: () => Promise<void>;
 }
 
 // A clone, and what its disposal frees: the folder, and the lease on the
 // install that its node_modules links to.
 interface Opened {
-  readonly clone: Future<Clone>;
+  readonly clone: Future<SnapshotClone>;
   packages: Future<void> | undefined;
   readonly resources: AsyncDisposableStack;
 }
@@ -48,12 +48,12 @@ interface Opened {
 // of their own.
 export type HookKind = 'pre-commit' | 'commit-msg' | 'pre-push';
 
-interface SnapshotsOptions {
+export interface SnapshotsOptions {
   readonly hook: HookKind;
   // The top of the working tree: the folder where git runs the hook.
   readonly root: string;
   // git on the repo, with the hook environment.
-  readonly git: Git;
+  readonly git: RunGit;
   // The hook environment without the git variables of the repo.
   readonly toolEnvironment: NodeJS.ProcessEnv;
   // Prints a line of progress, such as an install or a wait for a lock.
@@ -66,7 +66,7 @@ interface SnapshotsOptions {
 // The folder `git-hooks` in the common git folder of the repo, where both
 // hooks keep the installs, the locks and the nx caches. Linked worktrees use
 // the same one.
-export async function stateFolder(git: Git): Promise<string> {
+export async function stateFolder(git: RunGit): Promise<string> {
   const state = join(
     (
       await git('rev-parse', '--path-format=absolute', '--git-common-dir')
@@ -86,7 +86,7 @@ export class Snapshots implements AsyncDisposable {
   readonly toolEnvironment: NodeJS.ProcessEnv;
   readonly #hook: HookKind;
   readonly #root: string;
-  readonly #git: Git;
+  readonly #git: RunGit;
   readonly #notice: (message: string) => void;
   readonly #clock: WallClock;
   readonly #stack = new AsyncDisposableStack();
@@ -112,7 +112,11 @@ export class Snapshots implements AsyncDisposable {
 
   // The clone of `commit`, with a node_modules when `packages` is true.
   // `name` names the commit in a notice or an error.
-  async open(commit: string, name: string, packages: boolean): Promise<Clone> {
+  async open(
+    commit: string,
+    name: string,
+    packages: boolean,
+  ): Promise<SnapshotClone> {
     if (this.#hook === 'pre-push') {
       await this.#holdBuildLock();
       await this.#evictOtherThan(commit);
@@ -133,7 +137,10 @@ export class Snapshots implements AsyncDisposable {
   // snapshot never see them. npm rewrites a lockfile there as in the repo,
   // with the manifest of each folder beside the repo that a lockfile links
   // (`copyLinkedManifests`). Disposing it deletes the clone.
-  async openPrivate(commit: string, name: string): Promise<PrivateClone> {
+  async openPrivate(
+    commit: string,
+    name: string,
+  ): Promise<PrivateSnapshotClone> {
     const resources = new AsyncDisposableStack();
     try {
       const clone = await this.#clone(commit, resources);
@@ -197,7 +204,7 @@ export class Snapshots implements AsyncDisposable {
   async #clone(
     commit: string,
     resources: AsyncDisposableStack,
-  ): Promise<Clone> {
+  ): Promise<SnapshotClone> {
     const cache = join(
       await stateFolder(this.#git),
       this.#hook === 'pre-push' ? 'nx' : 'nx-pre-commit',
@@ -248,7 +255,7 @@ export class Snapshots implements AsyncDisposable {
   // gets its packages in the same way, so its project loads what its own
   // install loads.
   async #link(
-    clone: Clone,
+    clone: SnapshotClone,
     name: string,
     resources: AsyncDisposableStack,
   ): Promise<void> {
@@ -265,7 +272,7 @@ export class Snapshots implements AsyncDisposable {
   // lock, so a hook never deletes an install that a snapshot of another hook
   // links to.
   async #linkProject(
-    clone: Clone,
+    clone: SnapshotClone,
     project: string,
     name: string,
     resources: AsyncDisposableStack,
@@ -308,7 +315,7 @@ export class Snapshots implements AsyncDisposable {
 // the commit, other than the root, whose package-lock.json git tracks, that
 // has a package.json, and that is neither a workspace of the root nor in
 // node_modules. Paths are relative to the clone, with `/`, as git gives them.
-export async function nestedProjects(clone: Clone): Promise<string[]> {
+export async function nestedProjects(clone: SnapshotClone): Promise<string[]> {
   const workspaces = new Set(
     (await workspaceFolders(clone.folder)).map(normalize),
   );
@@ -333,7 +340,7 @@ export async function nestedProjects(clone: Clone): Promise<string[]> {
 // Deletes each node_modules folder that `#link` made in the clone: the one of
 // each project with a lockfile, and the one of each of its workspaces. The
 // links in them go, not what they point to.
-async function unlinkPackages(clone: Clone): Promise<void> {
+async function unlinkPackages(clone: SnapshotClone): Promise<void> {
   for (const project of ['', ...(await nestedProjects(clone))]) {
     const folder = join(clone.folder, project);
     for (const workspace of ['', ...(await workspaceFolders(folder))])

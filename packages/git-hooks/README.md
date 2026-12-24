@@ -1070,17 +1070,19 @@ class Sync extends Step<Commit> {
   constructor(options?: { stage?: readonly string[] }); // default: ['**/tsconfig*.json']
 } // name: 'sync'
 class Codegen extends Step<Commit> {
-  constructor(options: {
-    readonly when?: readonly string[]; // nx projects; default: every commit
-    readonly run: readonly string[]; // nx targets, in order
-    readonly stage: readonly string[]; // globs of the generated files
-  });
+  constructor(options: CodegenOptions);
 } // name: 'codegen'
+interface CodegenOptions {
+  readonly when?: readonly string[]; // nx projects; default: every commit
+  readonly run: readonly string[]; // nx targets, in order
+  readonly stage: readonly string[]; // globs of the generated files
+}
 class AffectedTests extends Step<Commit> {
-  constructor(options?: {
-    readonly targets?: readonly string[]; // default: ['test']
-  });
+  constructor(options?: AffectedTestsOptions);
 } // name: 'test'
+interface AffectedTestsOptions {
+  readonly targets?: readonly string[]; // default: ['test']
+}
 class NoNumericPins extends Step<Commit> {} // name: 'pins'
 class NpmrcPolicy extends Step<Commit> {} // name: 'npmrc'
 class LockfileSync extends Step<Commit> {} // name: 'lockfile'
@@ -1104,17 +1106,19 @@ class DependencyChecks extends Step<Commit> {} // name: 'dependencies'
 // Pre-push steps.
 class MergeUpstream extends Step<Push> {} // name: 'pull'
 class NewestRelease extends Step<Push> {
-  constructor(options: {
-    readonly scopes: readonly [string, ...string[]]; // such as ['@zukhruf', '@eltjs']
-  });
+  constructor(options: NewestReleaseOptions);
 } // name: 'bump'
+interface NewestReleaseOptions {
+  readonly scopes: readonly [string, ...string[]]; // such as ['@zukhruf', '@eltjs']
+}
 class Build extends Step<Push> {
-  constructor(options?: {
-    readonly targets?: readonly string[]; // default: ['build']
-    readonly parallel?: number; // default: the nx default
-    readonly env?: Readonly<Record<string, string>>; // for nx only, over NODE_ENV=production
-  });
+  constructor(options?: BuildOptions);
 } // name: 'build'
+interface BuildOptions {
+  readonly targets?: readonly string[]; // default: ['build']
+  readonly parallel?: number; // default: the nx default
+  readonly env?: Readonly<Record<string, string>>; // for nx only, over NODE_ENV=production
+}
 
 // Commit-msg steps.
 class NxReleaseScope extends Step<CommitMsg> {} // name: 'scope'
@@ -1217,32 +1221,33 @@ type UpstreamMerge =
   | { readonly kind: 'busy' } // another git command holds index.lock: nothing written
   | { readonly kind: 'unrelated' } // no merge base: the remote history was rewritten
   | { readonly kind: 'rewritten'; readonly count: number } // commits of the branch that the remote dropped or rewrote
-  | {
-      readonly kind: 'merged' | 'fastForwarded';
-      readonly sha: string;
-      readonly count: number;
-      readonly paths: readonly string[];
-      readonly placed: readonly string[]; // the working-tree copies that got the new content
-      readonly notices: readonly string[];
-    };
+  | ({ readonly kind: 'merged' } & UpstreamAdvance)
+  | ({ readonly kind: 'fastForwarded' } & UpstreamAdvance);
+
+// The commit that mergeUpstream put on the branch.
+interface UpstreamAdvance {
+  readonly sha: string;
+  readonly count: number; // the commits of the remote branch that the branch lacked
+  readonly paths: readonly string[];
+  readonly placed: readonly string[]; // the working-tree copies that got the new content
+  readonly notices: readonly string[];
+}
+
+// One line that git gives the pre-push hook on its standard input.
+interface RefLine {
+  readonly localRef: string;
+  readonly localSha: string;
+  readonly remoteRef: string;
+  readonly remoteSha: string;
+}
 
 type RefUpdate =
-  | {
-      readonly localRef: string;
-      readonly localSha: string;
-      readonly remoteRef: string;
-      readonly remoteSha: string;
+  | (RefLine & {
       readonly kind: 'create' | 'update';
       readonly head: string;
       readonly base: string | undefined; // undefined: the remote has no commit of that history
-    }
-  | {
-      readonly localRef: string;
-      readonly localSha: string;
-      readonly remoteRef: string;
-      readonly remoteSha: string;
-      readonly kind: 'delete';
-    };
+    })
+  | (RefLine & { readonly kind: 'delete' });
 
 // The subject of a commit-msg step.
 interface CommitMsg {
@@ -1313,6 +1318,56 @@ interface ProcessResult {
   readonly stderr: string;
 }
 
+// What the hook builds the subjects and their snapshots from.
+interface StagedCommitOptions {
+  readonly root: string;
+  readonly environment: NodeJS.ProcessEnv; // the hook environment
+  readonly snapshots: Snapshots;
+}
+
+interface CommitOptions extends StagedCommitOptions {
+  readonly notice: (message: string) => void;
+  readonly generated: (tree: string) => void; // gets the staged tree after each generate that staged files
+}
+
+interface PushOptions {
+  readonly root: string;
+  readonly environment: NodeJS.ProcessEnv; // the hook environment
+  readonly snapshots: Snapshots;
+  readonly remote: { readonly name: string; readonly url: string };
+  readonly input: string; // the standard input of the hook
+}
+
+interface Snapshots extends AsyncDisposable {
+  readonly toolEnvironment: NodeJS.ProcessEnv;
+  open(commit: string, name: string, packages: boolean): Promise<SnapshotClone>;
+  openPrivate(commit: string, name: string): Promise<PrivateSnapshotClone>;
+}
+
+interface SnapshotsOptions {
+  readonly hook: HookKind;
+  readonly root: string;
+  readonly git: RunGit;
+  readonly toolEnvironment: NodeJS.ProcessEnv;
+  readonly notice: (message: string) => void;
+  readonly clock: WallClock; // of @zukhruf/async
+}
+
+type HookKind = 'pre-commit' | 'commit-msg' | 'pre-push';
+
+type RunGit = (...args: string[]) => Promise<string>; // the standard output of one git command
+
+// The clone of the repo that a snapshot runs its tools in.
+interface SnapshotClone {
+  readonly folder: string;
+  readonly environment: NodeJS.ProcessEnv; // the tool environment
+  readonly nxCacheDirectory: string;
+}
+
+interface PrivateSnapshotClone extends SnapshotClone, AsyncDisposable {
+  readonly relink: () => Promise<void>;
+}
+
 // @zukhruf/git-hooks/testing: each function runs the steps as its hook runs
 // them, on the repo at root, and gives the outcome of each step that ran.
 function preCommit(
@@ -1334,7 +1389,7 @@ function commitMsg(
 ): Promise<readonly Outcome[]>;
 ```
 
-`Commit`, `StagedCommit`, `Push`, `CommitMessage`, `Tree`, `Snapshot` and `PackagedSnapshot` are classes in `src/`, but a step gets them from the hook and never builds one ([src/index.ts](./src/index.ts)). The three `@zukhruf/git-hooks/testing` functions share their names with the hook functions, and take the root and the hook environment that a test gives ([src/testing.ts](./src/testing.ts)).
+`Commit`, `StagedCommit`, `Push`, `CommitMessage`, `Tree`, `Snapshot`, `PackagedSnapshot` and `PrivateSnapshot` are classes in `src/`, but a step gets them from the hook and never builds one, so both entries export them as types ([src/hook-types.ts](./src/hook-types.ts)). `Snapshots`, also exported as a type, is what the hook builds the subject of its steps from; no step gets it. `@zukhruf/git-hooks/testing` also exports `Step` as a type. The three `@zukhruf/git-hooks/testing` functions share their names with the hook functions, and take the root and the hook environment that a test gives ([src/testing.ts](./src/testing.ts)).
 
 ## Documentation
 

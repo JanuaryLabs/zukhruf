@@ -10,7 +10,7 @@ import type { PrivateSnapshot, Snapshot } from './snapshot/snapshot.ts';
 import { workspaceFolders } from './snapshot/workspaces.ts';
 import { type Outcome, Step } from './step.ts';
 
-interface NewestReleaseOptions {
+export interface NewestReleaseOptions {
   // The npm scopes whose packages move to their newest release in one move,
   // such as `['@zukhruf', '@eltjs']`. Scopes whose packages depend on each
   // other move together: a move of one alone can break on the old release of

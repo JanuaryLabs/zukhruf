@@ -6,7 +6,7 @@ import { TemporaryFiles, createExclusive, isErrno } from '@zukhruf/fs';
 import { Command, ExitError } from '@zukhruf/process';
 
 import { store, written } from './clone-changes.ts';
-import { type Git, gitIn } from './git.ts';
+import { type RunGit, gitIn } from './git.ts';
 import {
   type Entry,
   type Placement,
@@ -15,7 +15,7 @@ import {
   treeEntries,
 } from './old-copy.ts';
 import { PrivateSnapshot } from './snapshot/snapshot.ts';
-import type { PrivateClone, Snapshots } from './snapshot/snapshots.ts';
+import type { PrivateSnapshotClone, Snapshots } from './snapshot/snapshots.ts';
 
 // The branch that HEAD is on, and the commit that it names.
 export interface Branch {
@@ -182,7 +182,7 @@ export async function commitToBranch({
 async function preCommit(
   root: string,
   environment: NodeJS.ProcessEnv,
-  clone: PrivateClone,
+  clone: PrivateSnapshotClone,
   paths: readonly string[],
 ): Promise<
   { readonly kind: 'passed' } | Extract<BranchCommit, { kind: 'refused' }>
@@ -237,7 +237,7 @@ async function hooksFolder(
 }
 
 // The commit that `mergeUpstream` put on the branch.
-interface Advanced {
+export interface UpstreamAdvance {
   readonly sha: string;
   // The commits of the remote branch that the branch lacked.
   readonly count: number;
@@ -280,10 +280,10 @@ export type UpstreamMerge =
   | { readonly kind: 'rewritten'; readonly count: number }
   // A merge commit with the commit of the branch and the remote branch as
   // its parents.
-  | ({ readonly kind: 'merged' } & Advanced)
+  | ({ readonly kind: 'merged' } & UpstreamAdvance)
   // The commit of the branch was an ancestor of the remote branch, so the
   // branch moved to the remote branch, as git pull fast-forwards.
-  | ({ readonly kind: 'fastForwarded' } & Advanced);
+  | ({ readonly kind: 'fastForwarded' } & UpstreamAdvance);
 
 export interface UpstreamMergeOptions {
   // The repo at `root`, with the hook environment.
@@ -660,7 +660,7 @@ type Advance =
 // the hook runs. `copies` were read before the branch moved, so nothing hashes
 // a file after it.
 async function advance(
-  git: Git,
+  git: RunGit,
   root: string,
   environment: NodeJS.ProcessEnv,
   {
@@ -826,7 +826,7 @@ async function stage(
 // does not have differs when a file is there. The working-tree copy of a
 // gitlink is not read.
 async function changedFrom(
-  git: Git,
+  git: RunGit,
   root: string,
   environment: NodeJS.ProcessEnv,
   old: ReadonlyMap<string, Entry>,
@@ -854,7 +854,7 @@ async function changedFrom(
 // <path>`) in it, with the commit of `branch` as its parent. The tree is
 // written from a private index, so the index of the repo does not change.
 async function commitOf(
-  git: Git,
+  git: RunGit,
   root: string,
   environment: NodeJS.ProcessEnv,
   branch: Branch,

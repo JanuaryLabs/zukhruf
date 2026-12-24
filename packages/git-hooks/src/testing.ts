@@ -7,6 +7,9 @@ import { runPreCommit } from './run/pre-commit.ts';
 import { runPrePush } from './run/pre-push.ts';
 import type { Outcome, Step } from './step.ts';
 
+export type * from './hook-types.ts';
+export type { Step } from './step.ts';
+
 // Each function runs steps as its hook runs them, on the repo at `root`, and
 // gives the outcome of each step that ran, so a repo tests its own steps
 // through the real loop. `environment` stands for the hook environment.

@@ -2,7 +2,7 @@ import { join } from 'node:path';
 
 import { Command } from '@zukhruf/process';
 
-import type { Clone, PrivateClone } from './snapshots.ts';
+import type { PrivateSnapshotClone, SnapshotClone } from './snapshots.ts';
 
 // What a command gave: its exit code, or null when a signal ended it, and its
 // output. The field names are those of Node's `spawnSync`.
@@ -27,7 +27,7 @@ export class Snapshot {
   readonly folder: string;
   readonly #environment: NodeJS.ProcessEnv;
 
-  constructor(clone: Clone) {
+  constructor(clone: SnapshotClone) {
     this.folder = clone.folder;
     this.#environment = clone.environment;
   }
@@ -61,7 +61,7 @@ export class PackagedSnapshot extends Snapshot {
   // The nx cache of the state folder, where nx writes the summary of its run.
   readonly nxCacheDirectory: string;
 
-  constructor(clone: Clone) {
+  constructor(clone: SnapshotClone) {
     super(clone);
     this.nxCacheDirectory = clone.nxCacheDirectory;
   }
@@ -90,7 +90,7 @@ export class PackagedSnapshot extends Snapshot {
 export class PrivateSnapshot extends PackagedSnapshot {
   readonly #relink: () => Promise<void>;
 
-  constructor(clone: PrivateClone) {
+  constructor(clone: PrivateSnapshotClone) {
     super(clone);
     this.#relink = clone.relink;
   }

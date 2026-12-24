@@ -6,7 +6,7 @@ import { isErrno } from '@zukhruf/fs';
 import { ExitError } from '@zukhruf/process';
 
 import { place } from './clone-changes.ts';
-import { type Git, gitIn } from './git.ts';
+import { type RunGit, gitIn } from './git.ts';
 
 // The mode and the object of a path in a tree or in the index.
 export interface Entry {
@@ -41,7 +41,7 @@ type Copy =
 // The mode and the object of each path in the tree of `sha`. The whole tree
 // is read, so no path goes into the arguments of git.
 export async function treeEntries(
-  git: Git,
+  git: RunGit,
   sha: string,
 ): Promise<Map<string, Entry>> {
   const entries = new Map<string, Entry>();
@@ -59,7 +59,7 @@ export async function treeEntries(
 
 // The mode and the object of each path in the index, at stage 0. The whole
 // index is read, so no path goes into the arguments of git.
-export async function indexEntries(git: Git): Promise<Map<string, Entry>> {
+export async function indexEntries(git: RunGit): Promise<Map<string, Entry>> {
   const entries = new Map<string, Entry>();
   for (const record of (await git('ls-files', '-s', '-z')).split('\0')) {
     if (record === '') continue;

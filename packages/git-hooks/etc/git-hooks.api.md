@@ -8,12 +8,17 @@ import { WallClock } from '@zukhruf/async';
 
 // @public (undocumented)
 export class AffectedTests extends Step<Commit> {
-    // Warning: (ae-forgotten-export) The symbol "AffectedTestsOptions" needs to be exported by the entry point index.d.ts
     constructor(input?: AffectedTestsOptions);
     // (undocumented)
     readonly name = "test";
     // (undocumented)
     run(commit: Commit): Promise<Outcome>;
+}
+
+// @public (undocumented)
+export interface AffectedTestsOptions {
+    // (undocumented)
+    readonly targets?: readonly string[];
 }
 
 // @public (undocumented)
@@ -48,7 +53,6 @@ export type BranchCommit = {
 
 // @public (undocumented)
 export class Build extends Step<Push> {
-    // Warning: (ae-forgotten-export) The symbol "BuildOptions" needs to be exported by the entry point index.d.ts
     constructor(input?: BuildOptions);
     // (undocumented)
     readonly name = "build";
@@ -57,8 +61,17 @@ export class Build extends Step<Push> {
 }
 
 // @public (undocumented)
+export interface BuildOptions {
+    // (undocumented)
+    readonly env?: Readonly<Record<string, string>>;
+    // (undocumented)
+    readonly parallel?: number;
+    // (undocumented)
+    readonly targets?: readonly string[];
+}
+
+// @public (undocumented)
 export class Codegen extends Step<Commit> {
-    // Warning: (ae-forgotten-export) The symbol "CodegenOptions" needs to be exported by the entry point index.d.ts
     constructor(input: CodegenOptions);
     // (undocumented)
     readonly name = "codegen";
@@ -67,8 +80,17 @@ export class Codegen extends Step<Commit> {
 }
 
 // @public (undocumented)
+export interface CodegenOptions {
+    // (undocumented)
+    readonly run: readonly string[];
+    // (undocumented)
+    readonly stage: readonly string[];
+    // (undocumented)
+    readonly when?: readonly string[];
+}
+
+// @public (undocumented)
 export class Commit extends StagedCommit {
-    // Warning: (ae-forgotten-export) The symbol "CommitOptions" needs to be exported by the entry point index.d.ts
     constructor(input: CommitOptions);
     // (undocumented)
     generate(globs: readonly string[], work: (snapshot: PackagedSnapshot) => Promise<void>): Promise<Generated>;
@@ -96,6 +118,14 @@ export interface CommitMsg {
 
 // @public (undocumented)
 export function commitMsg(steps: readonly Step<CommitMsg>[]): Promise<void>;
+
+// @public (undocumented)
+export interface CommitOptions extends StagedCommitOptions {
+    // (undocumented)
+    readonly generated: (tree: string) => void;
+    // (undocumented)
+    readonly notice: (message: string) => void;
+}
 
 // @public (undocumented)
 export class ConsumerItems extends Step<CommitMsg> {
@@ -158,6 +188,9 @@ export type Generated = {
 };
 
 // @public (undocumented)
+export type HookKind = 'pre-commit' | 'commit-msg' | 'pre-push';
+
+// @public (undocumented)
 export class InstallScriptsReviewed extends Step<Commit> {
     // (undocumented)
     readonly name = "install-scripts";
@@ -183,12 +216,17 @@ export class MergeUpstream extends Step<Push> {
 
 // @public (undocumented)
 export class NewestRelease extends Step<Push> {
-    // Warning: (ae-forgotten-export) The symbol "NewestReleaseOptions" needs to be exported by the entry point index.d.ts
     constructor(input: NewestReleaseOptions);
     // (undocumented)
     readonly name = "bump";
     // (undocumented)
     run(push: Push): Promise<Outcome>;
+}
+
+// @public (undocumented)
+export interface NewestReleaseOptions {
+    // (undocumented)
+    readonly scopes: readonly [string, ...string[]];
 }
 
 // @public (undocumented)
@@ -273,8 +311,7 @@ export interface Outcome {
 
 // @public (undocumented)
 export class PackagedSnapshot extends Snapshot {
-    // Warning: (ae-forgotten-export) The symbol "Clone" needs to be exported by the entry point index.d.ts
-    constructor(clone: Clone);
+    constructor(clone: SnapshotClone);
     // (undocumented)
     bin(name: string, args: readonly string[], options?: RunOptions): Promise<ProcessResult>;
     // (undocumented)
@@ -289,10 +326,15 @@ export function prePush(steps: readonly Step<Push>[]): Promise<void>;
 
 // @public (undocumented)
 export class PrivateSnapshot extends PackagedSnapshot {
-    // Warning: (ae-forgotten-export) The symbol "PrivateClone" needs to be exported by the entry point index.d.ts
-    constructor(clone: PrivateClone);
+    constructor(clone: PrivateSnapshotClone);
     // (undocumented)
     relinkPackages(): Promise<void>;
+}
+
+// @public (undocumented)
+export interface PrivateSnapshotClone extends SnapshotClone, AsyncDisposable {
+    // (undocumented)
+    readonly relink: () => Promise<void>;
 }
 
 // @public (undocumented)
@@ -332,8 +374,6 @@ export class Push {
     lockfileFolders(sha: string): Promise<readonly string[]>;
     // (undocumented)
     mergeUpstream(branch: Branch): Promise<UpstreamMerge>;
-    // Warning: (ae-forgotten-export) The symbol "PushOptions" needs to be exported by the entry point index.d.ts
-    //
     // (undocumented)
     static read(options: PushOptions): Promise<Push>;
     // (undocumented)
@@ -355,8 +395,35 @@ export class Push {
     readonly updates: readonly RefUpdate[];
 }
 
-// Warning: (ae-forgotten-export) The symbol "RefLine" needs to be exported by the entry point index.d.ts
-//
+// @public (undocumented)
+export interface PushOptions {
+    // (undocumented)
+    readonly environment: NodeJS.ProcessEnv;
+    // (undocumented)
+    readonly input: string;
+    // (undocumented)
+    readonly remote: {
+        readonly name: string;
+        readonly url: string;
+    };
+    // (undocumented)
+    readonly root: string;
+    // (undocumented)
+    readonly snapshots: Snapshots;
+}
+
+// @public (undocumented)
+export interface RefLine {
+    // (undocumented)
+    readonly localRef: string;
+    // (undocumented)
+    readonly localSha: string;
+    // (undocumented)
+    readonly remoteRef: string;
+    // (undocumented)
+    readonly remoteSha: string;
+}
+
 // @public (undocumented)
 export type RefUpdate = (RefLine & {
     readonly kind: 'create' | 'update';
@@ -375,6 +442,9 @@ export class ReleaseType extends Step<CommitMsg> {
 }
 
 // @public (undocumented)
+export type RunGit = (...args: string[]) => Promise<string>;
+
+// @public (undocumented)
 export interface RunOptions {
     // (undocumented)
     readonly env?: Readonly<Record<string, string>>;
@@ -384,7 +454,7 @@ export interface RunOptions {
 
 // @public (undocumented)
 export class Snapshot {
-    constructor(clone: Clone);
+    constructor(clone: SnapshotClone);
     // (undocumented)
     readonly folder: string;
     // (undocumented)
@@ -392,17 +462,53 @@ export class Snapshot {
 }
 
 // @public (undocumented)
+export interface SnapshotClone {
+    // (undocumented)
+    readonly environment: NodeJS.ProcessEnv;
+    // (undocumented)
+    readonly folder: string;
+    // (undocumented)
+    readonly nxCacheDirectory: string;
+}
+
+// @public (undocumented)
+export class Snapshots implements AsyncDisposable {
+    // (undocumented)
+    [Symbol.asyncDispose](): Promise<void>;
+    constructor(input: SnapshotsOptions);
+    // (undocumented)
+    open(commit: string, name: string, packages: boolean): Promise<SnapshotClone>;
+    // (undocumented)
+    openPrivate(commit: string, name: string): Promise<PrivateSnapshotClone>;
+    // (undocumented)
+    readonly toolEnvironment: NodeJS.ProcessEnv;
+}
+
+// @public (undocumented)
+export interface SnapshotsOptions {
+    // (undocumented)
+    readonly clock: WallClock;
+    // (undocumented)
+    readonly git: RunGit;
+    // (undocumented)
+    readonly hook: HookKind;
+    // (undocumented)
+    readonly notice: (message: string) => void;
+    // (undocumented)
+    readonly root: string;
+    // (undocumented)
+    readonly toolEnvironment: NodeJS.ProcessEnv;
+}
+
+// @public (undocumented)
 export class StagedCommit {
-    // Warning: (ae-forgotten-export) The symbol "StagedCommitOptions" needs to be exported by the entry point index.d.ts
     constructor(input: StagedCommitOptions);
     // (undocumented)
     changes(): Promise<readonly DiffEntry[]>;
     // (undocumented)
     protected readonly environment: NodeJS.ProcessEnv;
-    // Warning: (ae-forgotten-export) The symbol "Git" needs to be exported by the entry point index.d.ts
-    //
     // (undocumented)
-    protected readonly git: Git;
+    protected readonly git: RunGit;
     // (undocumented)
     gitCommonDirectory(): Promise<string>;
     // (undocumented)
@@ -419,8 +525,6 @@ export class StagedCommit {
     snapshot(options: {
         readonly packages: true;
     }): Promise<PackagedSnapshot>;
-    // Warning: (ae-forgotten-export) The symbol "Snapshots" needs to be exported by the entry point index.d.ts
-    //
     // (undocumented)
     protected readonly snapshots: Snapshots;
     // (undocumented)
@@ -431,6 +535,16 @@ export class StagedCommit {
     touches(globs: readonly string[]): Promise<boolean>;
     // (undocumented)
     tree(): Promise<Tree>;
+}
+
+// @public (undocumented)
+export interface StagedCommitOptions {
+    // (undocumented)
+    readonly environment: NodeJS.ProcessEnv;
+    // (undocumented)
+    readonly root: string;
+    // (undocumented)
+    readonly snapshots: Snapshots;
 }
 
 // @public (undocumented)
@@ -474,7 +588,7 @@ export class Tree {
     // (undocumented)
     readonly id: string;
     // (undocumented)
-    static list(id: string, git: Git): Promise<Tree>;
+    static list(id: string, git: RunGit): Promise<Tree>;
     // (undocumented)
     read(path: string): Promise<string | undefined>;
 }
@@ -487,8 +601,20 @@ export interface TreeEntry {
     readonly path: string;
 }
 
-// Warning: (ae-forgotten-export) The symbol "Advanced" needs to be exported by the entry point index.d.ts
-//
+// @public (undocumented)
+export interface UpstreamAdvance {
+    // (undocumented)
+    readonly count: number;
+    // (undocumented)
+    readonly notices: readonly string[];
+    // (undocumented)
+    readonly paths: readonly string[];
+    // (undocumented)
+    readonly placed: readonly string[];
+    // (undocumented)
+    readonly sha: string;
+}
+
 // @public (undocumented)
 export type UpstreamMerge = {
     readonly kind: 'fetchFailed';
@@ -514,9 +640,9 @@ export type UpstreamMerge = {
     readonly count: number;
 } | ({
     readonly kind: 'merged';
-} & Advanced) | ({
+} & UpstreamAdvance) | ({
     readonly kind: 'fastForwarded';
-} & Advanced);
+} & UpstreamAdvance);
 
 // (No @packageDocumentation comment for this package)
 

@@ -10,7 +10,7 @@ import {
   commitToBranch,
   mergeUpstream,
 } from './branch-commit.ts';
-import { type Git, gitIn } from './git.ts';
+import { type RunGit, gitIn } from './git.ts';
 import { npmLatest } from './npm/npm-latest.ts';
 import { type RefUpdate, readRefUpdates } from './ref-update.ts';
 import {
@@ -21,7 +21,7 @@ import {
 import { type Snapshots, nestedProjects } from './snapshot/snapshots.ts';
 import { type DiffEntry, Tree, changesBetween } from './tree.ts';
 
-interface PushOptions {
+export interface PushOptions {
   // The top of the working tree: the folder where git runs the hook.
   readonly root: string;
   // The hook environment, for the git commands on the repo.
@@ -42,12 +42,12 @@ export class Push {
   readonly updates: readonly RefUpdate[];
   readonly #root: string;
   readonly #environment: NodeJS.ProcessEnv;
-  readonly #git: Git;
+  readonly #git: RunGit;
   readonly #snapshots: Snapshots;
 
   private constructor(
     { root, environment, snapshots, remote }: PushOptions,
-    git: Git,
+    git: RunGit,
     updates: readonly RefUpdate[],
   ) {
     this.remote = remote;
