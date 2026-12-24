@@ -119,8 +119,20 @@ The step of a plan for a manual stage that is not a target: it is shown with its
 _Avoid_: Skip (a skipped stage is up to date), frozen
 
 **Run event**:
-One item of the stream that a run gives: `skip`, `start`, `done` or `cutoff`.
+One item of the stream that a run gives: `skip`, `start`, `done` or `cutoff`, and under the failure policy `keep-going` also `failed` or `upstream-failed`.
 _Avoid_: Log, message, progress line
+
+**Failure policy**:
+What a run does after a stage failed: `stop` starts no other stage, and `keep-going` runs each stage that has no failed stage upstream. The host chooses it for one run. Kubernetes has a `failurePolicy` for an admission webhook; the value is Make's `--keep-going`.
+_Avoid_: Bail (Nx's flag for `stop`), fail fast, error mode
+
+**Failed stage**:
+A stage that threw, or did not write a declared output. A stage that finished is not failed, also when the host counts its result as incomplete.
+_Avoid_: Broken stage, errored stage
+
+**Upstream-failed**:
+A stage that a run did not start because a stage upstream of it failed. Airflow's `upstream_failed`. Its files are those of an earlier run, or are not there.
+_Avoid_: Skipped (a skipped stage is up to date), blocked, cancelled
 
 **Early cutoff**:
 An upstream stage ran and wrote the same bytes, so a stage downstream stays up to date and does not run. The term is from Mokhov, Mitchell and Peyton Jones, "Build Systems à la Carte" (2018). Bazel gets it from action keys made of input digests; Nx and Turborepo do not have it.

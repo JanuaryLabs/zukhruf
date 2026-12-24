@@ -1,7 +1,5 @@
 # Recipe: Keep going past a failed stage
 
-> **Design for review.** This recipe is the API on paper of [ADR 0014](../adr/0014-a-run-keeps-going-past-a-failed-stage-only-when-the-host-asks.md) (backlog #10153, 2026-12-24). `failurePolicy`, the events `failed` and `upstream-failed`, and `StagesFailedError` are not built, so the program does not run yet, and the recipe has no output block.
-
 **Use case.** An evaluation ranks documents with two systems and scores each ranking. A last stage compares the scores. The system `dense` needs a server, and its address is not set on this machine. The run stops at `dense`, so `bm25` gets no score, though it needs no server.
 
 **What you need.** A `Pipeline`, and the failure policy `keep-going`.
@@ -93,7 +91,7 @@ try {
   for await (const event of pipeline.run({ failurePolicy: 'keep-going' }))
     switch (event.type) {
       case 'failed':
-        console.error(event.error.message, event.error.cause);
+        console.error(event.type, event.stage, String(event.error.cause));
         break;
       case 'upstream-failed':
         console.log(event.type, event.stage, 'after', event.failed.join(', '));
@@ -115,20 +113,34 @@ node evaluate.ts
 EMBEDDING_URL=http://localhost:8080 node evaluate.ts
 ```
 
-## What each call returns
+Output:
 
-This is what the design says, not the output of a run.
+```
+$ node evaluate.ts
+start rank:dense
+failed rank:dense Error: EMBEDDING_URL is not set
+start rank:bm25
+done rank:bm25
+upstream-failed score:dense after rank:dense
+start score:bm25
+done score:bm25
+upstream-failed compare after rank:dense
+1 stage failed
+$ EMBEDDING_URL=http://localhost:8080 node evaluate.ts
+start rank:dense
+done rank:dense
+skip rank:bm25
+start score:dense
+done score:dense
+skip score:bm25
+start compare
+done compare
+```
 
-| Stage         | The first run                         | The second run  |
-| ------------- | ------------------------------------- | --------------- |
-| `rank:dense`  | `start`, `failed`                     | `start`, `done` |
-| `rank:bm25`   | `start`, `done`                       | `skip`          |
-| `score:dense` | `upstream-failed`, after `rank:dense` | `start`, `done` |
-| `score:bm25`  | `start`, `done`                       | `skip`          |
-| `compare`     | `upstream-failed`, after `rank:dense` | `start`, `done` |
+## What the output shows
 
-- **The first run** then ends with a `StagesFailedError`. Its `message` is `1 stage failed`. Its `errors` has one `StageFailedError`, whose `stage` is `rank:dense` and whose `cause` is the error that the stage threw. The program exits with 1. The lock has the entries of `rank:bm25` and `score:bm25`.
-- **The second run** ends with no error, and the lock has all five entries.
+- **The first run** makes the score of `bm25`, though `rank:dense` failed before it. `score:dense` and `compare` read what `rank:dense` did not make, so they do not start. The run then ends with a `StagesFailedError`. Its `errors` has one `StageFailedError`, whose `stage` is `rank:dense` and whose `cause` is the error that the stage threw. The program exits with 1. The lock has the entries of `rank:bm25` and `score:bm25`.
+- **The second run** starts the repaired stage and the two that did not start, and skips the others. It ends with no error, and the lock has all five entries.
 
 ## Things to know
 
@@ -141,9 +153,11 @@ This is what the design says, not the output of a run.
     throw event.error;
   ```
 
-- **You can stop after some failures.** Count the `failed` events and leave the loop at your limit. A `break` ends the stream with no error, so set the exit status yourself.
+- **You can stop after some failures.** Count the `failed` events and leave the loop at your limit. A `break` ends the stream with no error, so set the exit status yourself. The file lock is free when the stream emits `close`, a moment after the `break`: a second run before that is a `PipelineBusyError`.
+- **`report` of `@zukhruf/errors` can print the end of the run in place of the events.** It gives the count and a line for each stage when a person can fix each failure, and the stack of each error when one is a bug ([Errors](../../README.md#errors)).
+- **A stage that finished is not a failed stage,** also when you count its result as incomplete. The stages that read it run. Throw from its `run` when they must not.
 - **`upstream-failed` is not `skip`.** A `skip` says that the stage is up to date. The files of an `upstream-failed` stage are those of an earlier run, or are not there.
 - **The next run starts a failed stage again, unless its files are as recorded.** The content decides ([ADR 0005](../adr/0005-a-stage-is-stale-when-a-content-fingerprint-of-what-it-used-changed.md)). A stage that wrote the recorded bytes again and then threw gives `skip`, when nothing else changed.
 - **The next run checks each stage that did not start.** One that has an entry in the lock does not run when the repaired stage writes the same bytes as before (`cutoff`).
-- **An abort still stops the run at once.** The stream ends with the signal's reason, not with a `StagesFailedError`.
+- **An abort still stops the run at once.** The stream ends with the signal's reason, not with a `StagesFailedError`, also when the signal aborts while the last `failed` event still waits in the stream. Once you have read the last event, the run has ended, and an abort changes nothing.
 - **A broken pipeline is not a failed stage.** A lock that cannot be written, or a code module that does not parse, ends the run under both policies ([ADR 0014](../adr/0014-a-run-keeps-going-past-a-failed-stage-only-when-the-host-asks.md), point 8).

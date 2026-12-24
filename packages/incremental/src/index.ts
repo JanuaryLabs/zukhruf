@@ -27,12 +27,16 @@ export type {
 } from './stage.ts';
 export { StageFailedError } from './stage-failed-error.ts';
 export { type GraphEdge, type GraphNode, StageGraph } from './stage-graph.ts';
+export { StagesFailedError } from './stages-failed-error.ts';
 export type {
   Change,
+  FailurePolicy,
+  KeepGoingEvent,
   PlanStep,
   Reason,
   Reasons,
   RunEvent,
+  RunOptions,
   Selection,
   Status,
 } from './status.ts';

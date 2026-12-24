@@ -140,7 +140,7 @@ The input fingerprints are taken before the stage runs, and the output fingerpri
 
 `run` takes the pipeline's file lock, then runs the plan one stage at a time, and gives an `EventStream<RunEvent>`: an object-mode `Readable` of Node whose `for await` types each event, so `event.type` narrows it. It goes wherever a `Readable` goes, and has Node's stream operators, such as `take()` and `find()`. In the callback of an operator an event is `any`, because the `Readable` of `@types/node` has no type parameter.
 
-The stream reads one event ahead, so a stage runs while the host handles its `start`. How a host stops decides which stages start (eight stages, stopped at the first `done`, Node 26.15.0):
+The stream reads one event ahead, so a stage runs while the host handles its `start`. How a host stops decides which stages start (eight stages, stopped at the first `done`, Node 26.15.0; a `keep-going` run stopped at the first `failed` gives the same in the first three rows and the last):
 
 | The host stops with                                    | Stages that started |
 | ------------------------------------------------------ | ------------------- |
@@ -150,7 +150,7 @@ The stream reads one event ahead, so a stage runs while the host handles its `st
 | `filter()` of every `done`, then `take(1)`             | The first three.    |
 | `filter()` of the first stage's `done`, then `take(1)` | All eight.          |
 
-Only `break` and `take()` on the stream itself stop a run at once. An operator that buffers, such as `filter()`, `map()` or `find()`, reads more events before the host gets one, and can let every remaining stage start. A host that stops at an event uses `for await` with `break`, which is exact also after an `await` in the loop.
+Only `break` and `take()` on the stream itself stop a run at once. An operator that buffers, such as `filter()`, `map()` or `find()`, reads more events before the host gets one, and can let every remaining stage start. A host that stops at an event uses `for await` with `break`, which is exact also after an `await` in the loop. The run behind the stream ends a moment later: the file lock is free when the stream emits `close`.
 
 | Event    | Meaning                                                                                          |
 | -------- | ------------------------------------------------------------------------------------------------ |
@@ -161,13 +161,35 @@ Only `break` and `take()` on the stream itself stop a run at once. An operator t
 
 - The status of each stage is computed again just before it, so an upstream stage that wrote the same bytes cuts the run off there (early cutoff).
 - After each stage, the lock is written again with `atomicWrite` of `@zukhruf/fs`, as DVC writes `dvc.lock` after each stage.
-- A stage that throws, or that does not write a declared output, ends the stream with `StageFailedError`. The lock keeps the stages before it. The failed stage keeps its old entry, and no stage after it runs.
+- A stage that throws, or that does not write a declared output, ends the stream with `StageFailedError`. The lock keeps the stages before it. The failed stage keeps its old entry, and no stage after it runs. A host can ask the run to go on (see "Keep going past a failed stage").
 - The `signal` stops the run before the next stage, and the running stage gets it. An abort ends the stream with the signal's reason, between two stages and during one, as Node's functions that take a signal end; the aborted stage writes no lock entry. A stage that throws while the signal is not aborted fails as `StageFailedError`, with its error as the `cause`.
 - A manual stage that is not a target gives no event: it never runs, and `plan` shows it as `hold`.
 - The lock is written after each stage that ran. A run in which every stage is skipped or cut off does not write it, unless the removal policy of a stage changed: the run records the policies before any stage.
 - The file lock `<lock>.lock` is a SQLite file that stays beside the lock. The host keeps it out of git.
 - A run never deletes an output, before or after a stage ([ADR 0008](./docs/adr/0008-the-package-never-deletes-an-output.md)). Only a prune does (see "Delete the outputs that no stage declares any more").
 - A stage gets its `identity`. A stage with tracked code gets `{ kind: 'tracked', fingerprint }`: the sha256 of the canonical JSON of the definition, modules, packages and inputs that its lock entry records after the run, without the outputs. A stage that keeps partial progress, such as a journal of the queries it answered, keys it by this fingerprint, so a stage that failed reads its progress when it runs again, and a changed stage never reads the progress of an earlier one. A stage with untracked code gets `{ kind: 'untracked' }` and keeps no partial progress, as DVC keeps no run-cache for an `always_changed` stage ([ADR 0012](./docs/adr/0012-a-stage-gets-its-own-fingerprint-to-key-its-partial-progress.md)).
+
+## Keep going past a failed stage
+
+A run stops at the first failed stage. A host whose other stages do not need that one asks for more with `failurePolicy: 'keep-going'`, as `make -k`, `bazel --keep_going` and `dvc repro --keep-going` do ([ADR 0014](./docs/adr/0014-a-run-keeps-going-past-a-failed-stage-only-when-the-host-asks.md), and a [recipe](./docs/recipes/keep-going-past-a-failed-stage.md)):
+
+```ts
+for await (const event of pipeline.run({ failurePolicy: 'keep-going' }))
+  if (event.type === 'failed') console.error(event.stage, event.error.cause);
+```
+
+The run then does this for each selected stage, in run order:
+
+| The stage                                            | `stop`, or no `failurePolicy`                | `keep-going`                                                                                        |
+| ---------------------------------------------------- | -------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| It fails                                             | The stream ends with its `StageFailedError`. | A `failed` event with that error.                                                                   |
+| It has a failed stage upstream                       | No event.                                    | An `upstream-failed` event, and it does not start. `failed` names each failed stage upstream of it. |
+| It comes later and reads nothing from the failed one | No event.                                    | It runs when it is stale.                                                                           |
+
+- **A `keep-going` run with a failure ends with one `StagesFailedError`** after its last event, also when one stage failed. A stream that reaches its end with no error is a run with no failure.
+- **The two events are in the type of a `keep-going` run only.** Its stream is an `EventStream<KeepGoingEvent>`, and that of any other run an `EventStream<RunEvent>`.
+- **The lock records the stages that succeeded.** A failed or `upstream-failed` stage keeps its old entry. The next run starts a failed stage again, unless its files and what it uses equal that entry.
+- **Only a stage that throws, or that does not write a declared output, is a failed stage.** One that finished is `done`, also when your program counts its result as incomplete. An abort, or an error of the package itself such as a code module that does not parse, ends the run at once.
 
 ## Delete the outputs that no stage declares any more
 
@@ -261,7 +283,8 @@ An **operational** error is one that a person can fix without a change of the pr
 | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `InvalidPipelineError` | The constructor got a list that cannot be ordered: a name used twice, a removal policy that is not one of the two, two writers of one path, nested outputs, a path outside the root, a cycle. `problems` lists each one.                                                                                                                                               |
 | `UnknownTargetError`   | A target names no stage, or in a prune no prunable one. `known` lists the names it can take. A command line answers it as a usage error.                                                                                                                                                                                                                               |
-| `StageFailedError`     | A stage threw, or did not write a declared output. `stage` names it. `cause` is the stage's own error, or a `MissingOutputError`. The cause decides: `report` finds the error operational when its cause is.                                                                                                                                                           |
+| `StageFailedError`     | A stage threw, or did not write a declared output. `stage` names it. `cause` is the stage's own error, or a `MissingOutputError`. The cause decides: `report` finds the error operational when its cause is. It ends a run, or comes in a `failed` event of a `keep-going` run.                                                                                        |
+| `StagesFailedError`    | The end of a `keep-going` run in which a stage failed. It extends `AggregateError`: `errors` holds the `StageFailedError` of each failed stage, in run order, and the message is the count, such as `2 stages failed`. The members decide: `report` finds it operational when each cause is, and then prints a line for each stage.                                    |
 | `MissingOutputError`   | The `cause` of a `StageFailedError`: `path` is the declared output that is not there after the run.                                                                                                                                                                                                                                                                    |
 | `LockFileError`        | The lock file is not JSON, is of another format than 3, or is not of this package's shape, such as a recorded output outside the root. A person converts a lock of another format (see "Commit the lock file"), restores a broken one from version control, or deletes it, and every stage runs again. `path` names it. Operational: the message ends with the remedy. |
 | `PipelineBusyError`    | Another run or prune holds the pipeline's file lock. `lock` names the file. Operational: `Another run or prune holds the file lock <path>: wait until it ends, then run again`.                                                                                                                                                                                        |
@@ -285,15 +308,15 @@ An **operational** error is one that a person can fix without a change of the pr
 
 The stages of `@capricious/stages` (one per split of a collection since capricious ADR 0006, 2026-12-15), with no fill stage (retrieval-eval 69d6304: the judge's hole search and the score compute the filled qrels in memory from the answer key, every judgments file and the collection's grade scale, retrieval-eval 51dfc87):
 
-| Stage                                         | Trigger   | Inputs                                                                                                                                       | Outputs                                                                                                 | Definition                                                             | Code                                                                                                                                       |
-| --------------------------------------------- | --------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `run:<collection>@<split>/<system>`, one each | automatic | none; the collection is in the definition                                                                                                    | `runs/<collection>/<split>/<system>.txt` and its speed record `runs/<collection>/<split>/<system>.json` | `{ depth, collection: <snapshot id> }`                                 | the stages module, the module that each worker runs (`OnWorkers.modules` of `@capricious/run`, `serve.ts`), the system's, the collection's |
-| `judge:<collection>@<split>/<judge>`          | manual    | the run files of every evaluation of that collection and judge; it reads its earlier judgments files as its outputs                          | the folder `judgments/<collection>/<split>/<judge>`                                                     | `{ pool, model, providerOptions, prompt, collection: <snapshot id> }`  | the stages module, the judge's, the collection's                                                                                           |
-| `score:<evaluation>@<split>`                  | automatic | the run files, `{ glob: 'judgments/<collection>/<split>/<judge>/*.json', exclude: ['judgments/<collection>/<split>/<judge>/*.batch.json'] }` | `scores/<evaluation>/<split>/<system>.txt` each                                                         | `{ measures, scale, collection: <snapshot id> }`                       | the stages module, the evaluation's                                                                                                        |
-| `judge-check:<collection>@<split>/<judge>`    | manual    | the run files of every evaluation of that collection and judge                                                                               | the folder `judge-checks/<collection>/<split>/<judge>`: the pairs that people graded                    | `{ pool, model, providerOptions, prompt, collection: <snapshot id> }`  | the stages module, the judge's, the collection's                                                                                           |
-| `agreement:<collection>@<split>/<judge>`      | automatic | the judge-check folder's `*.json` less `*.batch.json`, and the run files when 5 or more systems pool it                                      | `agreements/<collection>/<split>/<judge>.json`: kappa, alpha and tau of the judge against people        | `{ pool, model, providerOptions, prompt, collection: <snapshot id> }`  | the stages module, the judge's, the collection's                                                                                           |
-| `compare:<comparison>`                        | automatic | the scores files of the comparison's systems                                                                                                 | `verdicts/<comparison>.json`                                                                            | `{ design, test }`                                                     | the stages module                                                                                                                          |
-| `report:<comparison>`                         | automatic | the scores files, run files and speed records of the comparison's systems, and its verdicts file                                             | `reports/<comparison>.html`                                                                             | `{ past, speeds, higherIsBetter }`; the verdicts file holds the design | the stages module                                                                                                                          |
+| Stage                                         | Trigger   | `removalPolicy` | Inputs                                                                                                                                       | Outputs                                                                                                 | Definition                                                             | Code                                                                                                                                       |
+| --------------------------------------------- | --------- | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `run:<collection>@<split>/<system>`, one each | automatic | `'retain'`      | none; the collection is in the definition                                                                                                    | `runs/<collection>/<split>/<system>.txt` and its speed record `runs/<collection>/<split>/<system>.json` | `{ depth, collection: <snapshot id> }`                                 | the stages module, the module that each worker runs (`OnWorkers.modules` of `@capricious/run`, `serve.ts`), the system's, the collection's |
+| `judge:<collection>@<split>/<judge>`          | manual    | `'retain'`      | the run files of every evaluation of that collection and judge; it reads its earlier judgments files as its outputs                          | the folder `judgments/<collection>/<split>/<judge>`                                                     | `{ pool, model, providerOptions, prompt, collection: <snapshot id> }`  | the stages module, the judge's, the collection's                                                                                           |
+| `score:<evaluation>@<split>`                  | automatic | `'delete'`      | the run files, `{ glob: 'judgments/<collection>/<split>/<judge>/*.json', exclude: ['judgments/<collection>/<split>/<judge>/*.batch.json'] }` | `scores/<evaluation>/<split>/<system>.txt` each                                                         | `{ measures, scale, collection: <snapshot id> }`                       | the stages module, the evaluation's                                                                                                        |
+| `judge-check:<collection>@<split>/<judge>`    | manual    | `'retain'`      | the run files of every evaluation of that collection and judge                                                                               | the folder `judge-checks/<collection>/<split>/<judge>`: the pairs that people graded                    | `{ pool, model, providerOptions, prompt, collection: <snapshot id> }`  | the stages module, the judge's, the collection's                                                                                           |
+| `agreement:<collection>@<split>/<judge>`      | automatic | `'delete'`      | the judge-check folder's `*.json` less `*.batch.json`, and the run files when 5 or more systems pool it                                      | `agreements/<collection>/<split>/<judge>.json`: kappa, alpha and tau of the judge against people        | `{ pool, model, providerOptions, prompt, collection: <snapshot id> }`  | the stages module, the judge's, the collection's                                                                                           |
+| `compare:<comparison>`                        | automatic | `'delete'`      | the scores files of the comparison's systems                                                                                                 | `verdicts/<comparison>.json`                                                                            | `{ design, test }`                                                     | the stages module                                                                                                                          |
+| `report:<comparison>`                         | automatic | `'delete'`      | the scores files, run files and speed records of the comparison's systems, and its verdicts file                                             | `reports/<comparison>.html`                                                                             | `{ past, speeds, higherIsBetter }`; the verdicts file holds the design | the stages module                                                                                                                          |
 
 `score` reads the judgments folder that `judge` writes, so `judge` orders before `score`. A target `score:<evaluation>@<split>` does not run the manual `judge`: it reads the judgments as they are.
 
@@ -317,6 +340,8 @@ The stages of `@capricious/stages` (one per split of a collection since capricio
 | Removal policy    | AWS CDK `RemovalPolicy`; CloudFormation `DeletionPolicy`; Kubernetes reclaim policies                                                                     |
 | Prune             | `npm prune`; `tar_prune()` of targets; Ninja `-t cleandead`; `dvc remove --outs`                                                                          |
 | Run events        | `run()` of `node:test` gives a `TestsStream`                                                                                                              |
+| Failure policy    | `make -k`; `bazel --keep_going`; `dvc repro --keep-going`; Nx's `--nxBail`; Turborepo's `--continue`                                                      |
+| Upstream-failed   | Airflow's `upstream_failed`; Nx's status `skipped`                                                                                                        |
 | One run at a time | DVC's repository lock; wireit's lock file                                                                                                                 |
 
 ## API
@@ -501,6 +526,27 @@ type RunEvent =
   | { readonly type: 'done'; readonly stage: string }
   | { readonly type: 'cutoff'; readonly stage: string };
 
+/** One item of the stream that a `keep-going` run gives. */
+type KeepGoingEvent =
+  | RunEvent
+  | {
+      readonly type: 'failed';
+      readonly stage: string;
+      readonly error: StageFailedError;
+    }
+  /** The stage did not start: `failed` names each failed stage upstream of it, in run order. */
+  | {
+      readonly type: 'upstream-failed';
+      readonly stage: string;
+      readonly failed: readonly [string, ...string[]];
+    };
+
+/** What a run does after a stage failed. `stop` starts no other stage. `keep-going` runs each stage that has no failed stage upstream. */
+type FailurePolicy = 'stop' | 'keep-going';
+
+/** What a run takes under each failure policy. */
+type RunOptions = Selection & { readonly signal?: AbortSignal };
+
 /** Targets by name. No targets: every automatic stage. */
 type Selection = {
   readonly targets?: readonly [string, ...string[]];
@@ -579,8 +625,11 @@ class Pipeline {
   graph(): StageGraph; // no I/O
   plan(selection?: Selection): Promise<Plan>; // reads, never writes
   run(
-    selection?: Selection & { readonly signal?: AbortSignal },
+    options?: RunOptions & { readonly failurePolicy?: 'stop' },
   ): EventStream<RunEvent>;
+  run(
+    options: RunOptions & { readonly failurePolicy: FailurePolicy },
+  ): EventStream<KeepGoingEvent>;
   planPrune(selection?: PruneSelection): Promise<PrunePlan>; // reads, never writes
   prune(
     selection?: PruneSelection & { readonly signal?: AbortSignal },
@@ -597,6 +646,9 @@ class UnknownTargetError extends Error {
 class StageFailedError extends Error {
   readonly stage: string; // cause: the stage's error, or a MissingOutputError
 }
+class StagesFailedError extends AggregateError {
+  errors: [StageFailedError, ...StageFailedError[]]; // in run order
+}
 class MissingOutputError extends Error {
   readonly path: RelativePath;
 }
@@ -612,14 +664,14 @@ class PipelineBusyError extends Error {
 
 ## What a call does underneath
 
-| Call                   | What happens                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `new Pipeline({...})`  | Normalizes each path to POSIX under the root. Builds an edge from each writer to each reader whose input overlaps its output, also from a manual stage. Sorts the stages with Kahn's algorithm, ties in list order. Throws `InvalidPipelineError` with every problem at once. No I/O.                                                                                                                                                             |
-| `graph()`              | Gives the nodes and edges that the constructor built.                                                                                                                                                                                                                                                                                                                                                                                             |
-| `plan(selection)`      | Checks the targets. Selects the targets and the automatic stages upstream of them. Reads the lock. For each stage in order, compares the lock entry with the definition, the code closure, the inputs and the outputs, and collects every reason. A stage downstream of one that will run gets `upstream`. Writes nothing.                                                                                                                        |
-| `run(selection)`       | `FileLock.tryLock()` of `@zukhruf/fs` on `<lock>.lock`, else `PipelineBusyError`. For each selected stage in order: computes the status again; up to date gives `skip`, or `cutoff` when an upstream stage ran in this call; stale fingerprints the code and the inputs, calls `run`, checks each output, fingerprints the outputs, then writes the lock with `atomicWrite`. A throw or a missing output ends the stream with `StageFailedError`. |
-| `planPrune(selection)` | Reads the lock. Finds the prunable stages, checks the targets against them, and decides each recorded file from the disk, by its real path. Writes nothing.                                                                                                                                                                                                                                                                                       |
-| `prune(selection)`     | Takes the file lock as `run` does. For each prunable stage by name: decides each file with the code of `planPrune`, takes it with a rename and deletes it when its fate is `delete` and it is still the file that was read, then drops the records that are safe to forget and writes the lock with `atomicWrite`.                                                                                                                                |
+| Call                   | What happens                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `new Pipeline({...})`  | Normalizes each path to POSIX under the root. Builds an edge from each writer to each reader whose input overlaps its output, also from a manual stage. Sorts the stages with Kahn's algorithm, ties in list order. Throws `InvalidPipelineError` with every problem at once. No I/O.                                                                                                                                                                                                                                                                                              |
+| `graph()`              | Gives the nodes and edges that the constructor built.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `plan(selection)`      | Checks the targets. Selects the targets and the automatic stages upstream of them. Reads the lock. For each stage in order, compares the lock entry with the definition, the code closure, the inputs and the outputs, and collects every reason. A stage downstream of one that will run gets `upstream`. Writes nothing.                                                                                                                                                                                                                                                         |
+| `run(options)`         | `FileLock.tryLock()` of `@zukhruf/fs` on `<lock>.lock`, else `PipelineBusyError`. For each selected stage in order: computes the status again; up to date gives `skip`, or `cutoff` when an upstream stage ran in this call; stale fingerprints the code and the inputs, calls `run`, checks each output, fingerprints the outputs, then writes the lock with `atomicWrite`. A throw or a missing output ends the stream with `StageFailedError`; under `keep-going` it gives `failed`, each stage below it gives `upstream-failed`, and the stream ends with `StagesFailedError`. |
+| `planPrune(selection)` | Reads the lock. Finds the prunable stages, checks the targets against them, and decides each recorded file from the disk, by its real path. Writes nothing.                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `prune(selection)`     | Takes the file lock as `run` does. For each prunable stage by name: decides each file with the code of `planPrune`, takes it with a rename and deletes it when its fate is `delete` and it is still the file that was read, then drops the records that are safe to forget and writes the lock with `atomicWrite`.                                                                                                                                                                                                                                                                 |
 
 ## Why not an npm package
 
@@ -637,7 +689,7 @@ class PipelineBusyError extends Error {
 **Recipes**
 
 - [Delete the outputs of a removed stage](./docs/recipes/delete-the-outputs-of-a-removed-stage.md).
-- [Keep going past a failed stage](./docs/recipes/keep-going-past-a-failed-stage.md) (proposed, not built).
+- [Keep going past a failed stage](./docs/recipes/keep-going-past-a-failed-stage.md).
 
 **Decisions**
 
@@ -654,4 +706,4 @@ class PipelineBusyError extends Error {
 - [ADR 0011](./docs/adr/0011-a-package-is-fingerprinted-by-its-installed-bytes.md): a package is fingerprinted by its installed bytes, and the lock is format 2 (format 3 since ADR 0013).
 - [ADR 0012](./docs/adr/0012-a-stage-gets-its-own-fingerprint-to-key-its-partial-progress.md): a stage gets its own fingerprint to key its partial progress.
 - [ADR 0013](./docs/adr/0013-a-prune-deletes-the-outputs-of-undeclared-stages-only-when-the-host-asks.md): a prune deletes the outputs of undeclared stages, only when the host asks.
-- [ADR 0014](./docs/adr/0014-a-run-keeps-going-past-a-failed-stage-only-when-the-host-asks.md): a run keeps going past a failed stage, only when the host asks (proposed, not built).
+- [ADR 0014](./docs/adr/0014-a-run-keeps-going-past-a-failed-stage-only-when-the-host-asks.md): a run keeps going past a failed stage, only when the host asks.
