@@ -432,7 +432,7 @@ await using queries = await scifact.open('queries.jsonl');
 | A Hub repository at a commit in a folder | `hf download <repo> --revision <commit> --format quiet` of huggingface_hub, which is `snapshot_download` with `allow_patterns` and prints the folder of the commit in its cache; `hf_hub_download` gives the path of one file in it                                                                                                                            |
 | A hash of a tree of files                | Go [`dirhash.Hash1`](https://pkg.go.dev/golang.org/x/mod/sumdb/dirhash#Hash1), the `h1:` of `go.sum`; npm's `integrity`; `ir_datasets` `expected_md5`; the commit of a git repository                                                                                                                                                                          |
 | A whole file read from a file system     | Go [`fs.ReadFile`](https://pkg.go.dev/io/fs#ReadFile) `ReadFile(fsys, name) ([]byte, error)`; fsspec `AbstractFileSystem.cat_file`; Node `readFile` of `node:fs/promises` on the disk                                                                                                                                                                          |
-| A missing file                           | Go `fs.ErrNotExist`; Node `ENOENT`; huggingface_hub `EntryNotFoundError`; .NET `IFileInfo.Exists` false                                                                                                                                                                                                                                                        |
+| A missing file                           | Go `fs.ErrNotExist`; Git `is_missing_file_error`; Node `ENOENT`; huggingface_hub `EntryNotFoundError`; .NET `IFileInfo.Exists` false                                                                                                                                                                                                                           |
 | A listing of a folder                    | Go [`fs.ReadDirFS`](https://pkg.go.dev/io/fs#ReadDirFS) `ReadDir(name) ([]DirEntry, error)`; fsspec `AbstractFileSystem.ls`; `listFiles` of `@huggingface/hub`                                                                                                                                                                                                 |
 | A group whose members others can list    | Erlang [`pg`](https://www.erlang.org/doc/apps/kernel/pg.html) `join` and `get_members`; Curator [`GroupMember`](https://github.com/apache/curator/blob/0d09f025051f3a4def75bdeb472b0e7a20a0b12b/curator-recipes/src/main/java/org/apache/curator/framework/recipes/nodes/GroupMember.java#L43-L132) `getCurrentMembers`, over the ephemeral nodes of ZooKeeper |
 | A glob over a file system                | fsspec `AbstractFileSystem.glob`, which Hugging Face `datasets` resolves `data_files` with; Go [`fs.Glob`](https://pkg.go.dev/io/fs#Glob); Node [`path.matchesGlob`](https://nodejs.org/api/path.html#pathmatchesglobpath-pattern)                                                                                                                             |
@@ -478,11 +478,25 @@ console.log(await glob(msmarco, 'corpus/test-*'));
 import { isErrno } from '@zukhruf/fs';
 
 try {
-  await readFile(path, 'utf8');
+  await mkdir(path);
 } catch (error) {
-  if (!isErrno(error, 'ENOENT')) throw error;
+  if (!isErrno(error, 'EEXIST')) throw error;
 }
 ```
+
+`isMissingFileError(error)` tells if `error` says that no file is at the path: `ENOENT`, or `ENOTDIR` for a path through a file, for example `file/store`. A folder that the process may not search (`EACCES`) is not a missing file.
+
+```ts
+import { isMissingFileError } from '@zukhruf/fs';
+
+try {
+  await readFile(path, 'utf8');
+} catch (error) {
+  if (!isMissingFileError(error)) throw error;
+}
+```
+
+A listing of a path that is a file gives `ENOTDIR` too. There `isMissingFileError` says that no folder is at the path. `stat` needs neither function: with `throwIfNoEntry: false` it gives `undefined` for a missing file. The `stat` of `node:fs/promises` has this option from Node.js 24.15 and 25.7. An older version ignores it and throws, so `FileStamp.read` needs one of these versions too.
 
 ## Errors
 
@@ -532,6 +546,7 @@ function patiently<T>(
   options: { clock: Clock },
 ): Promise<T>;
 function isErrno(error: unknown, code: string): boolean;
+function isMissingFileError(error: unknown): boolean;
 function assertLocalDirectory(directory: string): Promise<void>;
 
 class NetworkDirectoryError extends Error {
@@ -691,3 +706,4 @@ class FileNotFoundError extends Error {
 - [ADR 0017](./docs/adr/0017-a-file-system-lists-a-folder-and-matches-a-glob-as-go-io-fs-does.md): a file system lists a folder and matches a glob as Go's `io/fs` does (accepted; amended 2026-12-17: the matcher is Node's `path.posix.matchesGlob`; superseded in part by ADR 0018).
 - [ADR 0018](./docs/adr/0018-a-hugging-face-repository-is-read-through-the-hf-cli-into-a-folder.md): a Hugging Face repository is read through the `hf` CLI into a folder (accepted; amended 2026-12-25: a `DirFileSystem` refuses an empty root).
 - [ADR 0019](./docs/adr/0019-a-presence-group-is-a-folder-with-a-presence-for-each-member.md): a presence group is a folder with a presence for each member (accepted).
+- [ADR 0020](./docs/adr/0020-one-predicate-says-that-no-file-is-at-a-path.md): one predicate says that no file is at a path (accepted).

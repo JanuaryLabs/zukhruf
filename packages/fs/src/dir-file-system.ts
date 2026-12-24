@@ -3,7 +3,7 @@ import { type FileHandle, open, readdir } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
 
 import { hashDirectory } from './directory-hash.ts';
-import { isErrno } from './errno.ts';
+import { isMissingFileError } from './errno.ts';
 import { FileNotFoundError } from './file-not-found-error.ts';
 import {
   type DirEntry,
@@ -78,7 +78,7 @@ export class DirFileSystem implements FileSystem {
   }
 
   #missing(kind: 'file' | 'folder', name: string, error: unknown): unknown {
-    return isErrno(error, 'ENOENT') || isErrno(error, 'ENOTDIR')
+    return isMissingFileError(error)
       ? new FileNotFoundError(kind, name, this.root, { cause: error })
       : error;
   }

@@ -247,6 +247,36 @@ describe('createExclusive', () => {
     );
   });
 
+  test('a create at a path that cannot hold a draft rejects with the error of its write, not with a SuppressedError', async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('zukhruf-fs-');
+    const file = join(directory.path, 'file');
+    await writeFile(file, 'content');
+    const clock = globalThis;
+
+    // Act
+    const inNoFolder = createExclusive(
+      join(directory.path, 'no-folder', 'job.lock'),
+      'pid 1',
+      { clock },
+    );
+    const throughFile = createExclusive(join(file, 'job.lock'), 'pid 1', {
+      clock,
+    });
+    const nameTooLong = createExclusive(
+      join(directory.path, 'n'.repeat(300)),
+      'pid 1',
+      { clock },
+    );
+
+    // Assert
+    await Promise.all([
+      assert.rejects(inNoFolder, { code: 'ENOENT', syscall: 'open' }),
+      assert.rejects(throughFile, { code: 'ENOTDIR', syscall: 'open' }),
+      assert.rejects(nameTooLong, { code: 'ENAMETOOLONG', syscall: 'open' }),
+    ]);
+  });
+
   test('no draft stays in the directory, whether the file was created or already there', async () => {
     // Arrange
     await using directory = await new TemporaryFiles().directory('zukhruf-fs-');

@@ -1,14 +1,6 @@
 import { type BigIntStats, statSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 
-import { isErrno } from './errno.ts';
-
-// Absence: no file at the path, or a part of the path that is a file and not
-// a folder. A folder that the process may not search is not absence: stat
-// fails with EACCES, and that error reaches the caller.
-const absent = (error: unknown) =>
-  isErrno(error, 'ENOENT') || isErrno(error, 'ENOTDIR');
-
 /**
  * What the file system says about the file at a path: its device, inode,
  * size, and the times of its last write and its last change, to the
@@ -36,22 +28,21 @@ export class FileStamp {
         : `${stats.dev}:${stats.ino}:${stats.size}:${stats.mtimeNs}:${stats.ctimeNs}`;
   }
 
+  // `throwIfNoEntry: false` gives undefined for ENOENT and ENOTDIR. A folder
+  // that the process may not search is not absence: stat fails with EACCES,
+  // and that error reaches the caller.
   static async read(path: string): Promise<FileStamp> {
-    try {
-      return new FileStamp(path, await stat(path, { bigint: true }));
-    } catch (error) {
-      if (absent(error)) return new FileStamp(path, undefined);
-      throw error;
-    }
+    return new FileStamp(
+      path,
+      await stat(path, { bigint: true, throwIfNoEntry: false }),
+    );
   }
 
   static readSync(path: string): FileStamp {
-    try {
-      return new FileStamp(path, statSync(path, { bigint: true }));
-    } catch (error) {
-      if (absent(error)) return new FileStamp(path, undefined);
-      throw error;
-    }
+    return new FileStamp(
+      path,
+      statSync(path, { bigint: true, throwIfNoEntry: false }),
+    );
   }
 
   equals(other: FileStamp): boolean {

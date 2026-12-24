@@ -123,6 +123,9 @@ export function glob(fileSystem: FileSystem, pattern: string): Promise<string[]>
 export function isErrno(error: unknown, code: string): boolean;
 
 // @public
+export function isMissingFileError(error: unknown): boolean;
+
+// @public
 export class NetworkDirectoryError extends Error {
     constructor(directory: string, fileSystem: string);
     // (undocumented)
