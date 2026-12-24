@@ -51,6 +51,13 @@ export function declaredPort(
   return match ? Number(match[1]) : undefined;
 }
 
+/** Reads the port of a node-app, or stops when its .env.example does not say it. */
 export function portOf(tree: Tree, projectRoot: string): number {
-  return declaredPort(tree, projectRoot) ?? 3000;
+  const port = declaredPort(tree, projectRoot);
+  if (port === undefined) {
+    throw new Error(
+      `${projectRoot}/.env.example has no line PORT=<number>, so the port of the server is not known. Add the line with the port that the server listens on.`,
+    );
+  }
+  return port;
 }
