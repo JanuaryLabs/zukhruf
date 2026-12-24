@@ -1,3 +1,5 @@
+import { once } from 'node:events';
+
 import type { Stream, Toxic, ToxicStub } from '../toxic.ts';
 
 export interface VanishOptions {
@@ -5,9 +7,10 @@ export interface VanishOptions {
 }
 
 /**
- * Drops each chunk, the end and the reset of its input: the other side never
- * learns that this side ended, as a gateway for a machine that is gone. Our
- * own fault (mutex ADR 0035): a `Timeout` of 0 still forwards the end.
+ * Drops each chunk of its input, and holds the end and the reset: the other
+ * side does not learn that this side ended, as a gateway for a machine that is
+ * gone; at the removal, the end or the reset goes on. Our own fault (mutex ADR
+ * 0035): a `Timeout` of 0 still forwards the end.
  */
 export class Vanish implements Toxic {
   readonly stream: Stream;
@@ -25,7 +28,7 @@ export class Vanish implements Toxic {
     } catch (error) {
       if (!isReset(error)) throw error;
     }
-    if (!signal.aborted) await new Promise<never>(() => {});
+    if (!signal.aborted) await once(signal, 'abort');
   }
 }
 
