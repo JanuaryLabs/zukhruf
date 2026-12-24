@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-11-18 by the owner (backlog #4672).
 
+Status, 2026-12-24 (#10125): decision 2 holds, but nothing writes the manifest and the lockfile into the output any more. The image of a node-app installs from the root lockfile, and `prune-lockfile` is gone from it ([ADR 0010 of @zukhruf/nx](../../../nx/docs/adr/0010-the-app-generators-move-here-and-call-the-generators-of-nx.md), #10017).
+
 The agent of #3342 left two rules of the monorepo standard as prose ([ADR 0009](./0009-project-config-rules-read-the-file-not-the-graph.md)):
 
 1. The root `package.json` lists each project folder in `workspaces` with single-`*` globs (`apps/*`, `packages/*`) and names a dot folder by its path, never with `**`. npm matches workspaces without `dot`, and a `**` makes a workspace of each untracked folder below it and of each `dist/package.json` that a build writes.

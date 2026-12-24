@@ -79,7 +79,7 @@ function optionObjects(target: AstNode): unknown[] {
 /**
  * The esbuild executor of Nx throws when `generatePackageJson` is set in a TS
  * solution workspace. There the project's own package.json is the deploy
- * manifest, and `prune-lockfile` writes it with the lockfile into the output.
+ * manifest, and the image installs it from the root lockfile.
  */
 const rule: Rule.RuleModule = {
   meta: {
@@ -91,7 +91,7 @@ const rule: Rule.RuleModule = {
     schema: [],
     messages: {
       generatePackageJson:
-        'Target "{{target}}" sets generatePackageJson, and this is a TS solution workspace: @nx/esbuild:esbuild throws on it. Remove the option. The project\'s package.json is its deploy manifest; run the prune-lockfile target to write it and the lockfile into the output.',
+        'Target "{{target}}" sets generatePackageJson, and this is a TS solution workspace: @nx/esbuild:esbuild throws on it. Remove the option. The project\'s package.json is its deploy manifest; an image installs it from the root lockfile with npm ci --omit=dev --workspace <package>.',
     },
   },
   create(context) {
