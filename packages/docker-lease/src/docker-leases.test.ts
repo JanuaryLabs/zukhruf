@@ -9,6 +9,7 @@ import { describe } from 'node:test';
 
 import {
   ClientDisposedError,
+  ConnectionFailedError,
   Docker,
   ImageNotFoundError,
 } from '@zukhruf/docker';
@@ -1986,9 +1987,13 @@ describe('a restart of an engine with live-restore', () => {
       await using scene = await engine(t.signal, daemon.host);
       const lease = await scene.leases.acquire(scene.name);
       const unnamed = await scene.leases.hold();
+      // The engine ends before or inside an answer to the waiter, and only the
+      // first is a ConnectionFailedError (ADR 0011 of @zukhruf/docker).
       const waiting = assert.rejects(
         scene.leases.acquire(scene.name, { signal: t.signal }),
-        { name: 'ConnectionFailedError' },
+        (error) =>
+          error instanceof ConnectionFailedError ||
+          Reflect.get(Object(error), 'code') === 'ECONNRESET',
       );
       await running(scene, 3, t.signal);
 
