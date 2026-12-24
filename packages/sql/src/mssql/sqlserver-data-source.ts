@@ -15,6 +15,7 @@ import {
   keepLoginRefusal,
 } from './mssql-error.ts';
 import type { MssqlModule } from './mssql-module.ts';
+import { endTlsWithConnection } from './mssql-tls.ts';
 import { reserve } from './sqlserver-connection.ts';
 import { send, stream } from './sqlserver-statement.ts';
 import { type MssqlTransaction, transact } from './sqlserver-transaction.ts';
@@ -24,7 +25,8 @@ import { type MssqlTransaction, transact } from './sqlserver-transaction.ts';
  * nested keys go too: mssql reads `options.requestTimeout` before the
  * top-level `requestTimeout` (mssql/lib/tedious/connection-pool.js:43).
  * `beforeConnect` is the package's: it reads the server's number of a refused
- * login, and keeps a connection that got a fatal error out of the pool.
+ * login, keeps a connection that got a fatal error out of the pool, and ends
+ * the TLS socket with its connection.
  */
 export type SqlServerDataSourceOptions = Omit<
   mssql.config,
@@ -208,6 +210,7 @@ export class MssqlDataSource implements SqlServerDataSource, AsyncDisposable {
       beforeConnect: (connection) => {
         keepLoginRefusal(connection);
         doomOnFatalError(connection);
+        endTlsWithConnection(connection);
       },
     };
     const pool = new driver.ConnectionPool(forced);

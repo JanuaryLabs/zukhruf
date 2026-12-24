@@ -38,9 +38,14 @@ for run in $(sort -u <<< "$earlier"); do
 done
 wait
 
+# In a file and not on stdout, where a plugin or a config that Nx loads may
+# print too: deepagents' docs site prints "[MDX] generated files" there.
+graph="$RUNNER_TEMP/test-plan-graph.json"
+npx nx "$SELECTION" -t test ${EXCLUDE:+--exclude="$EXCLUDE"} --graph="$graph"
+
 # The planner sits beside this action in the repository's copy, which has no
 # node_modules, so it imports only Node's own modules.
-npx nx "$SELECTION" -t test ${EXCLUDE:+--exclude="$EXCLUDE"} --graph=stdout |
-  node "$GITHUB_ACTION_PATH/../../../tools/test-split/src/main.ts" \
-    --profiles "$reports" --target-minutes "$TARGET_MINUTES" \
-    --max-machines "$MAX_MACHINES" --cpus "$(nproc)" >> "$GITHUB_OUTPUT"
+node "$GITHUB_ACTION_PATH/../../../tools/test-split/src/main.ts" \
+  --profiles "$reports" --target-minutes "$TARGET_MINUTES" \
+  --max-machines "$MAX_MACHINES" --cpus "$(nproc)" \
+  < "$graph" >> "$GITHUB_OUTPUT"

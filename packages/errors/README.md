@@ -233,6 +233,8 @@ These were the three copies of the knowledge (strike 3). All three have moved on
 
 The three have only leaves: no branded class of theirs has a subclass, so the families of ADR 0005 change nothing for them.
 
+`@zukhruf/compose-stack` uses the package from its first version (b134e42f8, #6585): one module-private `new ErrorScope('@zukhruf/compose-stack')` in `src/errors.ts` brands `ComposeStackStartError` and `ComposeCommandError`, two leaves.
+
 Every other error class of zukhruf, about 150 classes in 31 packages, is backlog #6274, which Ezz parked on 2026-11-28. It is not part of this package's first release. Docker is the first tree among them: it throws `DockerError` and `DockerEngineError` themselves today (`container-process.ts`, `containers.ts` and `multiplexed-stream.ts` throw `DockerError`; `engine-client.ts`, `progress.ts` and `build-progress.ts` throw `DockerEngineError`). When docker moves, each becomes a family, and the cases it threw get a new leaf, such as `EngineRequestError`.
 
 ## Layer

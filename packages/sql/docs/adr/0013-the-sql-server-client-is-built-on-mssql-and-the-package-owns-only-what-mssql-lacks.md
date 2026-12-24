@@ -6,6 +6,8 @@ Superseded in part on 2026-12-17 by [ADR 0017](./0017-a-transaction-gives-the-va
 
 Status: Accepted 2026-12-10 (backlog #6882).
 
+Amended on 2026-12-24 (#9953): the package owns one more thing that mssql lacks. The `beforeConnect` hook destroys the TLS socket of a connection when the connection ends (`src/mssql/mssql-tls.ts`), by tedious's public `secure` event. tedious destroys the network socket only; Node collects the TLS socket, and Bun 1.5.0 kept each one: 2,056 after 1,028 connections, and 0 with the hook.
+
 Amended on 2026-12-10 (1a04b038): `no-tedious` is off for two test files that drive tedious itself, this package's `src/sqlserver/sqlserver-data-source.test.ts` and mutex's tedious lease subject; `tedious` is a devDependency of the package for that test only.
 
 Amended on 2026-12-10 (3e5b445d): zukhruf's `eslint.config.mjs` turns `no-mssql` off for a second path, `packages/testing/src/databases/**`: the SQL Server fixture of `@zukhruf/testing` cannot import this package without an nx build cycle (testing ADR 0052), so it keeps its own mssql connections.

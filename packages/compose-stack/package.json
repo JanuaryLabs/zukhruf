@@ -20,7 +20,6 @@
     "black-box-testing",
     "testing"
   ],
-  "private": true,
   "type": "module",
   "exports": {
     "./package.json": "./package.json",
@@ -45,6 +44,7 @@
     "@zukhruf/async": "*",
     "@zukhruf/docker": "*",
     "@zukhruf/docker-reaper": "*",
+    "@zukhruf/errors": "*",
     "@zukhruf/fs": "*",
     "@zukhruf/process": "*",
     "undici": "^8.14.1"

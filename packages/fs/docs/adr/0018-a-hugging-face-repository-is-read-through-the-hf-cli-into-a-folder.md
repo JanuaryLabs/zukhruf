@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-12-17 (backlog #9032).
 
+Amended on 2026-12-24 (#9902): the workflow that installs `huggingface_hub` is `.github/workflows/check-and-test.yml`, which was `ci.yml`.
+
 Decision-makers: Ezz, on 2026-12-17: asked whether to keep `HfFileSystem` or make Python's `hf` a runtime need of the Node libraries so that it can go, he chose "Spawn hf" ("I do not want to plug copy things and make a package out of them. I also would like to utilize the available packages like the CLI or the client as much as possible"). He ruled the same day that no code is kept for backward compatibility: the consumers follow the package. The zukhruf session 8e7070b8 decided the rest from the evidence below.
 
 `HfFileSystem` of `@zukhruf/fs/hugging-face` was our glue over `@huggingface/hub`: it checked the repository name with a port of `validate_repo_id`, checked the commit, turned one error message of `downloadFileToCacheDir` into a `FileNotFoundError` ([ADR 0013](./0013-a-missing-file-is-a-filenotfounderror-that-open-rejects-with.md)), read the `X-Error-Code` header of `listFiles` for a missing folder ([ADR 0017](./0017-a-file-system-lists-a-folder-and-matches-a-glob-as-go-io-fs-does.md)), and kept a listing cache of its own. The vendor's CLI already does each part:

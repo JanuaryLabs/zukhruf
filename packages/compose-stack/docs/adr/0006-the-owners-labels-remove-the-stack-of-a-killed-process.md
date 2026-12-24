@@ -1,6 +1,6 @@
 # The owner's labels remove the stack of a killed process
 
-Status: Proposed 2026-12-24 (backlog #6585, #9883).
+Status: Accepted 2026-12-24 (backlog #6585, #9883).
 
 Decision-makers: the zukhruf session of 2026-12-24. The [README of `@zukhruf/docker-reaper`](../../../docker-reaper/README.md) names Docker Compose as a tool that takes its labels.
 
@@ -18,9 +18,12 @@ A killed process does not run its disposal. Its stack must go without a later ru
 
 ## Consequences
 
+- A killed process leaves its temporary folder on its own machine. It holds the names of the variables and no value ([ADR 0004](./0004-the-package-runs-the-compose-cli-through-command-of-zukhruf-process.md)).
 - `DockerOwner` gives its client as `docker` since 58c611f32 (#9903).
 - A joined container belongs to another owner. The reaper disconnects it from the network of a killed stack since 561f2f2c7 (#9883), so the network goes at once and the container keeps running.
 
 ## Confirmation
 
 Measured in semantic-layer on 2026-12-24 with 0.8.733: after a kill, the containers and volumes went, and the network stayed until the other user of the shared server ended.
+
+The tests of this package prove the decision on the real engine. After a `SIGKILL` of the process, no container, network, volume or built image is left, also when the kill comes during the build or while a service gets ready (`src/build.test.ts`). When the stack joined a container of another owner, the stack and its network go, and that container runs on and is off the network (`src/joined-containers.test.ts`).

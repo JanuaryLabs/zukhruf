@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-11-22 by the owner, who picked both checks and said: "we need to have them in separate workflow and should not run after each [push] … like nightly jobs".
 
+Amended on 2026-12-24 (#9902) for decision 5: the workflow `ci.yml` of this repository is now `check-and-test.yml`.
+
 The tests of the generators write to a virtual `Tree` and assert its text. No test ran a generated workspace as its CI runs it. In 4 days, meddit found 20 of 37 incidents of the generators while each generator test passed. #5219 is one: the test of the db package ran before `generate` on a fresh checkout.
 
 A fix of generated output reaches an older repo only through a migration (ADR 0017). On 2026-11-22, 9 fix commits had shipped no migration. No check compared a migrated repo with a new one.
