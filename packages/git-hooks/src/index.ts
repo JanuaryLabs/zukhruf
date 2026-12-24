@@ -2,7 +2,7 @@ export { AffectedTests } from './affected-tests.ts';
 export { Build } from './build.ts';
 export { Codegen } from './codegen.ts';
 export type { Commit, Generated, StagedCommit } from './commit.ts';
-export type { CommitMessage, CommitMsg } from './commit-message.ts';
+export type { CommitMessage, CommitMsg, Trailer } from './commit-message.ts';
 export { ConsumerItems } from './consumer-items.ts';
 export { DependencyChecks } from './dependency-checks.ts';
 export { DockerfileInstallsFromLockfile } from './dockerfile-installs.ts';
@@ -36,6 +36,7 @@ export type {
   PackagedSnapshot,
   PrivateSnapshot,
   ProcessResult,
+  RunOptions,
   Snapshot,
 } from './snapshot/snapshot.ts';
 export { type Outcome, Step } from './step.ts';

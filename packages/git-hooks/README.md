@@ -1253,10 +1253,12 @@ interface CommitMsg {
 interface CommitMessage {
   readonly text: string; // without comment lines
   readonly subject: string; // as git log --format=%s gives it
-  readonly trailers: readonly {
-    readonly key: string;
-    readonly value: string;
-  }[];
+  readonly trailers: readonly Trailer[];
+}
+
+interface Trailer {
+  readonly key: string;
+  readonly value: string;
 }
 
 interface Tree {

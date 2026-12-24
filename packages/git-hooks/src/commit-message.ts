@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import type { StagedCommit } from './commit.ts';
 import { gitIn } from './git.ts';
 
-interface Trailer {
+export interface Trailer {
   readonly key: string;
   readonly value: string;
 }
