@@ -444,7 +444,7 @@ export interface CancelOptions {
 /** A domain-target of launchctl(1). */
 export type Domain = `gui/${number}` | `user/${number}` | 'system';
 
-/** One label in one domain. A handle: it holds no state, and it exists also when launchd has no such service. */
+/** One label in one domain. A handle: it holds no state, and it exists also when launchd has no such service. `Launchd` makes it; the types `JobFile` and `Launchctl` of its constructor are exported as types only. */
 export class Service {
   readonly label: string;
   /** The job file: <folder>/<label>.plist. */
@@ -617,35 +617,47 @@ export interface MachService {
   HideUntilCheckIn?: boolean;
 }
 
-/** One socket: a Unix domain socket at a path, a secure Unix domain socket, or a network socket. A form never takes the keys of another form (they are `?: never` in the code). */
+/** The keys that only a Unix domain socket takes. */
+export interface UnixDomainSocketKeys {
+  SockPathOwner?: number;
+  SockPathGroup?: number;
+  /** Decimal: property lists have no octal. */
+  SockPathMode?: number;
+}
+
+/** The keys that only a network socket takes. */
+export interface NetworkSocketKeys {
+  SockNodeName?: string;
+  /** A port number, or a service name such as 'ssh'. */
+  SockServiceName?: string | number;
+  SockFamily?: 'IPv4' | 'IPv6' | 'IPv4v6';
+  SockProtocol?: 'TCP' | 'UDP';
+  Bonjour?: boolean | string | readonly string[];
+  MulticastGroup?: string;
+}
+
+/** The keys of another form, which a socket never takes. */
+export type AbsentKeys<Keys> = { [Key in keyof Keys]?: never };
+
+/** One socket: a Unix domain socket at a path, a secure Unix domain socket, or a network socket. A form never takes the keys of another form. */
 export type Socket = {
   SockType?: 'stream' | 'dgram' | 'seqpacket';
   /** true (the default) listens; false connects. */
   SockPassive?: boolean;
 } & (
-  | {
+  | ({
       SockPathName: AbsolutePath;
-      SockPathOwner?: number;
-      SockPathGroup?: number;
-      /** Decimal: property lists have no octal. */
-      SockPathMode?: number;
-    }
-  | {
+      SecureSocketWithKey?: never;
+    } & UnixDomainSocketKeys &
+      AbsentKeys<NetworkSocketKeys>)
+  | ({
+      SockPathName?: never;
       /** The name of the environment variable that gets the path. */
       SecureSocketWithKey: string;
-      SockPathOwner?: number;
-      SockPathGroup?: number;
-      SockPathMode?: number;
-    }
-  | {
-      SockNodeName?: string;
-      /** A port number, or a service name such as 'ssh'. */
-      SockServiceName?: string | number;
-      SockFamily?: 'IPv4' | 'IPv6' | 'IPv4v6';
-      SockProtocol?: 'TCP' | 'UDP';
-      Bonjour?: boolean | string | readonly string[];
-      MulticastGroup?: string;
-    }
+    } & UnixDomainSocketKeys &
+      AbsentKeys<NetworkSocketKeys>)
+  | ({ SockPathName?: never; SecureSocketWithKey?: never } & NetworkSocketKeys &
+      AbsentKeys<UnixDomainSocketKeys>)
 );
 
 /** The two event streams of xpc_events(3). The keys of a stream are event names of your own. */
