@@ -1,61 +1,48 @@
-// Plans the test machines of a CI run. Pipe it the task graph of the tasks to
-// split, and give it the artifacts of earlier runs, one folder per run, and
-// the CPUs of a test machine:
+// Plans the test machines of a CI run from the task graph on stdin. Run it in
+// the workspace root, where it globs the test files:
 //
 //   npx nx affected -t test --graph=stdout |
-//     node tools/test-split/src/main.ts --profiles <dir> --minutes 5 --machines 12 --cpus 4
+//     node main.ts --profiles <dir> --target-minutes 5 --max-machines 12 --cpus 4
 //
-// A run's folder holds a folder for each artifact, as gh run download lays
-// them out, with the Nx profile `.nx/nx-profile.json`, and the JUnit report
-// `<project root>/test-results.xml` and the CPU and wall seconds of each test
-// file `<project root>/test-cpu.jsonl` of each project that its machine
-// tested.
-// The profile tells which tasks ran or came from the cache, and so have their
-// reports, and which failed or were skipped; the reports give the work and the
-// CPU of their tests (plan.ts, packages/nx ADR 0030).
+// --profiles holds a folder per earlier run, each with a folder per artifact,
+// as `gh run download` lays them out:
 //
-// When NX_SKIP_NX_CACHE is 'true', as ci.yml sets it for a manual or
-// scheduled run, every machine runs the builds that its tests depend on,
-// which a run with the cache restores, so the plan adds their time from the
-// profiles of the runs that ran them (#9581).
+//   .nx/nx-profile.json            which tasks ran, came from the cache or failed
+//   <project root>/test-cpu.jsonl  the seconds of each test file
+//   machine.json                   {"setup": <seconds before the tests>}
 //
 // It prints `matrix=<json>` and `machines=<count>` for GITHUB_OUTPUT, and the
-// plan to stderr. Each entry of the matrix has `projects`, for
-// `nx run-many -t test --projects`, `shard`, empty or the `i/k` of
-// `--test-shard` for its one project, and `files`, empty or the test files
-// of its one project, by their paths from the project root and split by
-// spaces, to forward after `--`. The files are a piece of a project whose
-// test files the plan deals by their wall time, as --test-shard deals them
-// blind to it (#9597, plan.ts): the files that the `--selection` globs of its
-// test command find in the project root, as Node's test runner globs them, at
-// the checkout that it runs in, which must be the workspace root.
+// plan to stderr. A matrix entry has `projects`, for `nx run-many --projects`,
+// and `files`: empty, or the files of its one project to forward after `--`,
+// split by spaces.
+//
+// With NX_SKIP_NX_CACHE 'true' every machine runs the builds that its tests
+// depend on, so the plan adds their time.
+//
+// This file and plan.ts run from a download with no node_modules: import only
+// Node's own modules.
 import { glob, readFile, readdir } from 'node:fs/promises';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { text } from 'node:stream/consumers';
 import { parseArgs } from 'node:util';
 
 import {
   type Builds,
   type Machine,
+  type Options,
   type Run,
   type Runner,
   type Task,
+  type TimedFile,
   type TraceEvent,
   building,
   built,
   measured,
+  newestFirst,
   plan,
 } from './plan.ts';
 
 const target = 'test';
-const report = 'test-results.xml';
-const cpuReport = 'test-cpu.jsonl';
-// Matches a command that runs Node's test runner, which `--test-shard=i/k`
-// cuts. Two forms: `node --test`, and the runner of @zukhruf/nx/test
-// (`node "<path>/test/scripts/run.ts" --test`, or `run.js` when installed),
-// which passes its flags to `node --test`. Node flags can come first.
-const nodeTest =
-  /^node(?: -\S+)*(?: "[^"]*[/\\]test[/\\]scripts[/\\]run\.[jt]s")? --test(?: |$)/;
 // The globs that the test target of @zukhruf/nx/test gives its runner, which
 // runs them when it is forwarded no test file.
 const selection = /--selection=(?:"([^"]*)"|(\S+))/g;
@@ -63,8 +50,8 @@ const selection = /--selection=(?:"([^"]*)"|(\S+))/g;
 const { values } = parseArgs({
   options: {
     profiles: { type: 'string' },
-    minutes: { type: 'string' },
-    machines: { type: 'string' },
+    'target-minutes': { type: 'string' },
+    'max-machines': { type: 'string' },
     cpus: { type: 'string' },
   },
 });
@@ -122,8 +109,8 @@ const testTasks: Task[] = await Promise.all(
     })),
 );
 
-const earlier = await runs(profiles);
-const works = measured(earlier, target, roots);
+const earlier = newestFirst(await runs(profiles));
+const times = measured(earlier, target, roots);
 const builds: Builds =
   process.env['NX_SKIP_NX_CACHE'] === 'true'
     ? {
@@ -134,26 +121,31 @@ const builds: Builds =
         ),
       }
     : { from: 'cache' };
-const options = {
-  target: positive('minutes') * 60_000,
-  machines: Math.floor(positive('machines')),
+const options: Options = {
+  target: positive('target-minutes') * 60_000,
+  setup: Math.max(
+    0,
+    ...(earlier.find(({ setups }) => setups.length > 0)?.setups ?? []),
+  ),
+  machines: Math.floor(positive('max-machines')),
   cpus: Math.floor(positive('cpus')),
   builds,
 };
-const machines = plan(testTasks, works, options);
+if (options.setup >= options.target) {
+  warn(
+    `the setup of a machine takes ${minutes(options.setup)} min, which leaves its tests nothing of the target of ${minutes(options.target)} min, so the plan takes up to ${options.machines} machines`,
+  );
+}
+const machines = plan(testTasks, times, options);
 
-for (const [index, machine] of machines.entries()) {
-  const names = describe(machine);
-  const own =
-    machine.kind !== 'tasks'
-      ? testTasks.filter(({ project }) => project === machine.project)
-      : machine.tasks.map(({ task }) => task);
-  const dependencyBuilds =
-    options.builds.from === 'run'
-      ? ` (${minutes(building(own, options))} min of dependency builds)`
-      : '';
+if (times.size === 0) {
   console.error(
-    `Machine ${index + 1}: ${minutes(machine.duration)} min${dependencyBuilds}: ${names}`,
+    'No earlier run measured a test file, so the plan deals the files evenly by count',
+  );
+}
+for (const [index, machine] of machines.entries()) {
+  console.error(
+    `Machine ${index + 1}: ${times.size === 0 ? '' : `${duration(machine)}: `}${describe(machine)}`,
   );
 }
 
@@ -163,7 +155,6 @@ const include = machines.map((machine, index) => ({
     machine.kind === 'tasks'
       ? machine.tasks.map(({ task }) => task.project).join(',')
       : machine.project,
-  shard: machine.kind === 'shard' ? machine.shard : '',
   files: machine.kind === 'files' ? machine.files.join(' ') : '',
 }));
 process.stdout.write(
@@ -189,32 +180,41 @@ function needs(id: string): string[] {
   return [...found];
 }
 
+function duration(machine: Machine): string {
+  const own =
+    machine.kind === 'files'
+      ? testTasks.filter(({ project }) => project === machine.project)
+      : machine.tasks.map(({ task }) => task);
+  const parts = [
+    ...(options.setup > 0 ? [`${minutes(options.setup)} min of setup`] : []),
+    ...(options.builds.from === 'run'
+      ? [`${minutes(building(own, options))} min of dependency builds`]
+      : []),
+  ];
+  return `${minutes(options.setup + machine.duration)} min${parts.length > 0 ? ` (${parts.join(', ')})` : ''}`;
+}
+
 function describe(machine: Machine): string {
   switch (machine.kind) {
-    case 'shard':
-      return `${machine.project} (shard ${machine.shard})`;
     case 'files':
       return `${machine.project} (${machine.files.length} test files)`;
     case 'tasks':
       return machine.tasks
         .map(
-          ({ task, work, cpu }) =>
-            `${task.project} (${works.has(task.project) ? `${minutes(work)} min of work, ${cpu === undefined ? 'no CPU measure' : `${minutes(cpu)} min of CPU`}` : 'not measured'})`,
+          ({ task, wall, cpu }) =>
+            `${task.project} (${times.has(task.project) ? `${minutes(wall)} min of work, ${minutes(cpu)} min of CPU` : task.runner.kind === 'selection' ? `${task.runner.files.length} test files, not measured` : 'not measured'})`,
         )
         .join(', ');
   }
 }
 
 async function runner(command: string, root: string): Promise<Runner> {
-  if (!nodeTest.test(command)) {
-    return { kind: 'other' };
-  }
   const globs = command
     .matchAll(selection)
     .map(([, quoted, bare]) => quoted ?? bare ?? '')
     .toArray();
   if (globs.length === 0) {
-    return { kind: 'node-test' };
+    return { kind: 'whole' };
   }
   // As Node's test runner globs its patterns: no file under node_modules.
   const files = await Array.fromAsync(
@@ -226,7 +226,7 @@ async function runner(command: string, root: string): Promise<Runner> {
   return { kind: 'selection', files: [...new Set(files)] };
 }
 
-function positive(name: 'minutes' | 'machines' | 'cpus') {
+function positive(name: 'target-minutes' | 'max-machines' | 'cpus') {
   const value = Number(values[name]);
   if (!(value > 0)) {
     throw new Error(`--${name} must be a number above 0, got ${values[name]}`);
@@ -238,8 +238,11 @@ function minutes(milliseconds: number) {
   return (milliseconds / 60_000).toFixed(1);
 }
 
-// One folder per run, holding a folder per artifact. No folder means no
-// earlier run.
+function warn(message: string) {
+  console.error(`Warning: ${message}`);
+}
+
+// No folder means no earlier run.
 async function runs(folder: string): Promise<Run[]> {
   const entries = await readdir(folder, { withFileTypes: true }).catch(
     (error: unknown) => {
@@ -252,48 +255,110 @@ async function runs(folder: string): Promise<Run[]> {
   return Promise.all(
     entries
       .filter((entry) => entry.isDirectory())
-      .map(async (entry) => {
-        const run = join(folder, entry.name);
-        const files = await readdir(run, { recursive: true });
-        const traces = await Promise.all(
-          files
-            .filter(
-              (file) =>
-                file === 'nx-profile.json' || file.endsWith('/nx-profile.json'),
-            )
-            .map(async (file): Promise<TraceEvent[]> =>
-              JSON.parse(await readFile(join(run, file), 'utf8')),
-            ),
-        );
-        // `<artifact>/<project root>/test-results.xml`, and beside it the
-        // `test-cpu.jsonl` of the same machine when its runner wrote one.
-        const kept = new Set(files);
-        const reports = await Promise.all(
-          files
-            .filter((file) => file.endsWith(`/${report}`))
-            .map(async (file) => {
-              const folder = file.slice(0, -`/${report}`.length);
-              const cpu = `${folder}/${cpuReport}`;
-              return {
-                root: folder.slice(folder.indexOf('/') + 1),
-                xml: await readFile(join(run, file), 'utf8'),
-                ...(kept.has(cpu)
-                  ? { cpu: await readFile(join(run, cpu), 'utf8') }
-                  : {}),
-              };
-            }),
-        );
-        return {
-          events: traces.flat(),
-          reports: new Map(
-            Map.groupBy(reports, ({ root }) => root)
-              .entries()
-              .map(([root, found]) => [
-                root,
-                found.map(({ root: _, ...entry }) => entry),
-              ]),
-          ),
-        };
-      }),
+      .map((entry) => earlierRun(join(folder, entry.name))),
   );
+}
+
+async function earlierRun(folder: string): Promise<Run> {
+  const paths = await readdir(folder, { recursive: true });
+  const named = (name: string) =>
+    paths.filter((path) => basename(path) === name);
+  const events = await Promise.all(
+    named('nx-profile.json').map((path) =>
+      report(join(folder, path), traceEvents),
+    ),
+  );
+  const files = await Promise.all(
+    named('test-cpu.jsonl').map(async (path) => ({
+      // `<artifact>/<project root>`; Nx names the workspace root '.'.
+      root: dirname(path).split('/').slice(1).join('/') || '.',
+      timed: await report(join(folder, path), timedFiles),
+    })),
+  );
+  const setups = await Promise.all(
+    named('machine.json')
+      .filter((path) => path.split('/').length === 2)
+      .map((path) => report(join(folder, path), setupTime)),
+  );
+  return {
+    events: events.flatMap((found) => found ?? []),
+    files: new Map(
+      Map.groupBy(files, ({ root }) => root)
+        .entries()
+        .map(([root, found]) => [
+          root,
+          found.flatMap(({ timed }) => timed ?? []),
+        ]),
+    ),
+    setups: setups.filter((setup) => setup !== undefined),
+  };
+}
+
+// What `parse` reads in the file. A file that cannot be read, or in which it
+// finds no report, counts as missing: a plan without it still runs every test.
+async function report<T>(
+  path: string,
+  parse: (content: string) => T | undefined,
+): Promise<T | undefined> {
+  let found: T | undefined;
+  try {
+    found = parse(await readFile(path, 'utf8'));
+  } catch (error) {
+    if (
+      !(error instanceof SyntaxError) &&
+      !(Error.isError(error) && 'code' in error)
+    ) {
+      throw error;
+    }
+  }
+  if (found === undefined) {
+    warn(`${path} is not a readable report, so the plan counts it as missing`);
+  }
+  return found;
+}
+
+function traceEvents(content: string): TraceEvent[] | undefined {
+  const events: unknown = JSON.parse(content);
+  return Array.isArray(events) &&
+    events.every((event) => typeof event === 'object' && event !== null)
+    ? events
+    : undefined;
+}
+
+function setupTime(content: string): number | undefined {
+  const machine: unknown = JSON.parse(content);
+  return typeof machine === 'object' &&
+    machine !== null &&
+    'setup' in machine &&
+    typeof machine.setup === 'number' &&
+    machine.setup >= 0
+    ? machine.setup * 1000
+    : undefined;
+}
+
+// One line for each test file: `{"file": <path>, "cpu": <seconds>, "wall":
+// <seconds>}`. A line with no wall time is no measure.
+function timedFiles(content: string): TimedFile[] | undefined {
+  const timed: TimedFile[] = [];
+  for (const line of content.split('\n')) {
+    if (line.trim() === '') continue;
+    const entry: unknown = JSON.parse(line);
+    if (typeof entry !== 'object' || entry === null) return undefined;
+    if (!('wall' in entry)) continue;
+    if (
+      !('file' in entry) ||
+      typeof entry.file !== 'string' ||
+      !('cpu' in entry) ||
+      typeof entry.cpu !== 'number' ||
+      typeof entry.wall !== 'number'
+    ) {
+      return undefined;
+    }
+    timed.push({
+      file: entry.file,
+      wall: entry.wall * 1000,
+      cpu: entry.cpu * 1000,
+    });
+  }
+  return timed;
 }

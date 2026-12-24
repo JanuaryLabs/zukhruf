@@ -242,7 +242,7 @@ jobs:
           PROFILES: ${{ runner.temp }}/profiles
         run: |
           npx nx "$SELECTION" -t test --exclude='tag:platform:darwin' --graph=stdout |
-            node tools/test-split/src/main.ts --profiles "$PROFILES" --minutes 5 --machines 12 --cpus "$(node -p 'os.availableParallelism()')" >> "$GITHUB_OUTPUT"
+            node tools/test-split/src/main.ts --profiles "$PROFILES" --target-minutes 5 --max-machines 12 --cpus "$(node -p 'os.availableParallelism()')" >> "$GITHUB_OUTPUT"
 
   # One machine for each entry of the plan. A failed machine leaves the others
   # running, so each reports its tests.
@@ -449,10 +449,9 @@ jobs:
       # name test-<machine>.
       - name: Test this machine's projects
         id: tests
-        run: npx nx run-many -t test --projects="$PROJECTS" ${SHARD:+"--test-shard=$SHARD"} ${FILES:+-- $FILES}
+        run: npx nx run-many -t test --projects="$PROJECTS" ${FILES:+-- $FILES}
         env:
           PROJECTS: ${{ matrix.projects }}
-          SHARD: ${{ matrix.shard }}
           # The test files of a piece of one project, split by spaces, which
           # the shell splits into one argument each: no test file name has a
           # space (tools/test-split).
