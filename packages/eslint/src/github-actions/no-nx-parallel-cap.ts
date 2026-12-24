@@ -41,7 +41,7 @@ const rule: Rule.RuleModule = {
       envCap:
         'NX_PARALLEL is "{{value}}". Set it to 100%, so Nx runs one task per processor of the runner (#6729).',
       parallelFlag:
-        'A run step passes --parallel to Nx, which caps the run below NX_PARALLEL. Remove the flag and set NX_PARALLEL: 100% in the env of the workflow (#6729).',
+        'A run step passes --parallel to Nx, which caps the run below NX_PARALLEL. Remove the flag. The setup-workspace action sets NX_PARALLEL to 100% for its job; a job without it sets NX_PARALLEL: 100% in its env (#6729).',
     },
   },
   create(context) {

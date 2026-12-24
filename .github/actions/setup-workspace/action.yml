@@ -1,5 +1,5 @@
 name: Set up the workspace
-description: Installs the newest Node.js LTS, the latest npm, and the workspace's npm dependencies, and connects Nx to a self-hosted remote cache when one is given and answers. Other repositories use it as JanuaryLabs/zukhruf/.github/actions/setup-workspace@main.
+description: Installs the newest Node.js LTS, the latest npm, and the workspace's npm dependencies, sets NX_PARALLEL=100% for the rest of the job, and connects Nx to a self-hosted remote cache when one is given and answers. Other repositories use it as JanuaryLabs/zukhruf/.github/actions/setup-workspace@main.
 
 inputs:
   registry-url:
