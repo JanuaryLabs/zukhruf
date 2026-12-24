@@ -329,7 +329,7 @@ function stopOnAbort(
   programEnded: Promise<unknown>,
   signal: AbortSignal,
 ): { promise: Promise<void> } & Disposable {
-  const stop = Promise.withResolvers<void>();
+  const stop: PromiseWithResolvers<void> = Promise.withResolvers();
   // Also calls the listener when the signal aborted during the spawn.
   const listening = addAbortListener(signal, () => {
     stopGroup(pgid, programEnded, {

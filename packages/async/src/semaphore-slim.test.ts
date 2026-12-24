@@ -52,12 +52,13 @@ describe('SemaphoreSlim', () => {
     );
   });
 
-  test('a second dispose of one permit frees nothing more', async () => {
+  test('a second dispose of one permit frees nothing more', () => {
     // Arrange
     const semaphore = new SemaphoreSlim(2);
     const first = semaphore.tryAcquire();
     const second = semaphore.tryAcquire();
-    assert.ok(first && second);
+    assert.ok(first);
+    assert.ok(second);
 
     // Act
     first[Symbol.dispose]();

@@ -3,7 +3,7 @@ import { once } from 'node:events';
 
 import postgres from 'postgres';
 
-import { untilAborted } from '@zukhruf/async';
+import { Latch, untilAborted } from '@zukhruf/async';
 import { suite, test } from '@zukhruf/parameterized-test';
 import { waitFor } from '@zukhruf/testing/async';
 import {
@@ -209,15 +209,15 @@ void suite.each(adapters, (adapter) =>
       await using opened = adapter.open(database, 2);
       await using connection = await opened.source.reserve();
       const pid = await backendPid(connection);
-      const locked = Promise.withResolvers<void>();
-      const held = Promise.withResolvers<void>();
+      const locked = new Latch();
+      const held = new Latch();
       const transaction = connection.transaction(async (open) => {
         await open.query('SELECT pg_advisory_xact_lock(42)', []);
-        locked.resolve();
-        await held.promise;
+        locked.open();
+        await held.wait();
       });
       transaction.catch(() => {});
-      await untilAborted(locked.promise, t.signal);
+      await untilAborted(locked.wait(), t.signal);
 
       try {
         // Act
@@ -235,7 +235,7 @@ void suite.each(adapters, (adapter) =>
           },
         );
       } finally {
-        held.resolve();
+        held.open();
       }
       await assert.rejects(transaction, PostgresConnectionClosedError);
     });

@@ -50,7 +50,9 @@ const judges: Partial<
         const fileSystem = linuxNetworkFileSystems.get(
           BigInt.asUintN(32, type),
         );
-        return fileSystem ? { kind: 'network', fileSystem } : local;
+        return fileSystem === undefined
+          ? local
+          : { kind: 'network', fileSystem };
       },
       () => unknown,
     ),

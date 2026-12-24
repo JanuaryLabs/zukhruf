@@ -8,7 +8,9 @@ describe('Future', () => {
   test('a failure that nobody waits for leaves no unhandled rejection', async () => {
     // Arrange
     const unhandled: unknown[] = [];
-    const record = (reason: unknown) => unhandled.push(reason);
+    const record = (reason: unknown) => {
+      unhandled.push(reason);
+    };
     process.on('unhandledRejection', record);
     try {
       const rejected = new Future<string>();

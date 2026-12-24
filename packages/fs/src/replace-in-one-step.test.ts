@@ -41,10 +41,8 @@ function recordDiskWrites() {
         (event) => event.op === 'rename' && dirname(event.to) === directory,
       );
       const event = events[index];
-      assert.ok(
-        event?.op === 'rename',
-        'The file must be replaced in one step',
-      );
+      if (event?.op !== 'rename')
+        throw new Error('The file must be replaced in one step');
       return { index, from: event.from, to: event.to };
     },
     async open(...args: Parameters<typeof real.open>) {

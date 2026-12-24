@@ -3,7 +3,7 @@ import { setImmediate as afterPendingReactions } from 'node:timers/promises';
 
 import { describe, test } from '@zukhruf/parameterized-test';
 
-import { ErrGroup } from './index.ts';
+import { ErrGroup, Latch } from './index.ts';
 
 /** Resolves when `signal` aborts. */
 const aborted = (signal: AbortSignal) =>
@@ -14,9 +14,9 @@ const aborted = (signal: AbortSignal) =>
 interface AbortSource {
   signal: AbortSignal | undefined;
   /** Aborts the group, and resolves once it has aborted. */
-  abort(group: ErrGroup): void | Promise<void>;
+  abort: (group: ErrGroup) => void | Promise<void>;
   /** Asserts how the run settles after this abort. */
-  settles(running: Promise<void>): Promise<void>;
+  settles: (running: Promise<void>) => Promise<void>;
 }
 
 /** Each way the group aborts before a later `go` or `tryGo`. */
@@ -144,17 +144,19 @@ describe('A failure of a work', () => {
   test('a failure leaves no unhandled rejection while the other works settle', async () => {
     // Arrange
     const unhandled: unknown[] = [];
-    const record = (reason: unknown) => unhandled.push(reason);
+    const record = (reason: unknown) => {
+      unhandled.push(reason);
+    };
     process.on('unhandledRejection', record);
     const failure = new Error('The model refused the article');
-    const release = Promise.withResolvers<void>();
+    const release = new Latch();
     try {
       // Act
       const running = ErrGroup.run(
         { limit: 2, signal: undefined },
         async (group) => {
           await group.go(async () => {
-            await release.promise;
+            await release.wait();
           });
           await group.go(async () => {
             throw failure;
@@ -166,7 +168,7 @@ describe('A failure of a work', () => {
 
       // Assert
       assert.deepEqual(unhandled, []);
-      release.resolve();
+      release.open();
       await assert.rejects(running, (error) => error === failure);
     } finally {
       process.off('unhandledRejection', record);
@@ -330,14 +332,14 @@ describe('A go after the abort', () => {
   test("a go that waits for a place when the group aborts leaves the line, rejects with the group's reason, and its work never starts", async () => {
     // Arrange
     const failure = new Error('The model refused the article');
-    const release = Promise.withResolvers<void>();
+    const release = new Latch();
     const started: string[] = [];
     let waiting: Promise<void> | undefined;
     const running = ErrGroup.run(
       { limit: 1, signal: undefined },
       async (group) => {
         await group.go(async () => {
-          await release.promise;
+          await release.wait();
           throw failure;
         });
         waiting = group.go(async () => {
@@ -349,11 +351,14 @@ describe('A go after the abort', () => {
     await afterPendingReactions();
 
     // Act
-    release.resolve();
+    release.open();
 
     // Assert
     await assert.rejects(running, (error) => error === failure);
-    await assert.rejects(waiting!, (error) => error === failure);
+    await assert.rejects(
+      async () => waiting,
+      (error) => error === failure,
+    );
     assert.deepEqual(started, [], 'The waiter must not start its work');
   });
 
@@ -403,7 +408,8 @@ describe('A go after the abort', () => {
       test(`a go that waits for a place never starts its work under an aborted signal when ${source} comes ${steps} steps after the place frees: it rejects with the group's reason, or its work started before the abort`, async () => {
         // Arrange
         const { signal, abort, settles } = arrange();
-        const free = Promise.withResolvers<void>();
+        // Not a Latch: its wait takes a step more, and this test counts the steps.
+        const free: PromiseWithResolvers<void> = Promise.withResolvers();
         const abortedWhenStarted: boolean[] = [];
         let kept: ErrGroup | undefined;
         let outcome: Promise<unknown> | undefined;
@@ -423,7 +429,7 @@ describe('A go after the abort', () => {
               (error: unknown) => error,
             );
           free.resolve();
-          for (let step = 0; step < steps; step++) await null;
+          for (let step = 0; step < steps; step++) await Promise.resolve();
           abort(group);
         });
 
@@ -433,7 +439,8 @@ describe('A go after the abort', () => {
         if (settled === 'started')
           assert.deepEqual(abortedWhenStarted, [false]);
         else {
-          assert.equal(settled, kept!.signal.reason);
+          assert.ok(kept);
+          assert.equal(settled, kept.signal.reason);
           assert.deepEqual(
             abortedWhenStarted,
             [],
@@ -471,7 +478,7 @@ describe('The stop', () => {
 
   test("works that rethrow the group's reason after the stop are no failure, and the run resolves", async () => {
     // Arrange
-    const goal = Promise.withResolvers<void>();
+    const goal = new Latch();
 
     // Act
     const running = ErrGroup.run(
@@ -482,11 +489,11 @@ describe('The stop', () => {
             await aborted(signal);
             throw signal.reason;
           });
-        await goal.promise;
+        await goal.wait();
         group.stop();
       },
     );
-    goal.resolve();
+    goal.open();
 
     // Assert
     await running;
@@ -550,9 +557,7 @@ describe('The limit', () => {
 
   test('at most limit works run at once, and go resolves when its work started, not when it ended', async () => {
     // Arrange
-    const releases = Array.from({ length: 5 }, () =>
-      Promise.withResolvers<void>(),
-    );
+    const releases = Array.from({ length: 5 }, () => new Latch());
     let inFlight = 0;
     let peak = 0;
     const startedWhenGoResolved: boolean[] = [];
@@ -567,7 +572,7 @@ describe('The limit', () => {
             started = true;
             inFlight++;
             peak = Math.max(peak, inFlight);
-            await release.promise;
+            await release.wait();
             inFlight--;
           });
           startedWhenGoResolved.push(started);
@@ -576,7 +581,7 @@ describe('The limit', () => {
     );
     for (const release of releases) {
       await afterPendingReactions();
-      release.resolve();
+      release.open();
     }
 
     // Assert
@@ -588,7 +593,7 @@ describe('The limit', () => {
   test('go while a place is free starts its work before go returns, and go on a full group starts its work only once a place frees', async () => {
     // Arrange
     const releases = new Map(
-      ['a', 'b', 'c'].map((name) => [name, Promise.withResolvers<void>()]),
+      ['a', 'b', 'c'].map((name) => [name, new Latch()]),
     );
     const started: string[] = [];
     const startedWhenGoReturned: boolean[] = [];
@@ -600,7 +605,7 @@ describe('The limit', () => {
         for (const [name, release] of releases) {
           const going = group.go(async () => {
             started.push(name);
-            await release.promise;
+            await release.wait();
           });
           startedWhenGoReturned.push(started.includes(name));
           await going;
@@ -609,7 +614,7 @@ describe('The limit', () => {
     );
     await afterPendingReactions();
     const startedWhileFull = [...started];
-    for (const release of releases.values()) release.resolve();
+    for (const release of releases.values()) release.open();
 
     // Assert
     await running;
@@ -620,7 +625,7 @@ describe('The limit', () => {
 
   test('a limit of Infinity starts every work without a wait', async () => {
     // Arrange
-    const release = Promise.withResolvers<void>();
+    const release = new Latch();
     let started = 0;
 
     // Act
@@ -630,13 +635,13 @@ describe('The limit', () => {
         for (let search = 0; search < 100; search++)
           await group.go(async () => {
             started++;
-            await release.promise;
+            await release.wait();
           });
       },
     );
     await afterPendingReactions();
     const startedBeforeAnyEnd = started;
-    release.resolve();
+    release.open();
 
     // Assert
     await running;
@@ -664,7 +669,7 @@ describe('tryGo', () => {
 
   test('tryGo at the limit gives false and starts nothing', async () => {
     // Arrange
-    const release = Promise.withResolvers<void>();
+    const release = new Latch();
     const started: string[] = [];
     let given: boolean | undefined;
 
@@ -673,7 +678,7 @@ describe('tryGo', () => {
       { limit: 1, signal: undefined },
       async (group) => {
         await group.go(async () => {
-          await release.promise;
+          await release.wait();
         });
         given = group.tryGo(async () => {
           started.push('over the limit');
@@ -681,7 +686,7 @@ describe('tryGo', () => {
       },
     );
     await afterPendingReactions();
-    release.resolve();
+    release.open();
 
     // Assert
     await running;
@@ -740,8 +745,11 @@ describe('The end of the run', () => {
       kept = group;
     });
 
+    assert.ok(kept);
+    const group = kept;
+
     // Act
-    const going = kept!.go(async () => {
+    const going = group.go(async () => {
       started.push('go');
     });
 
@@ -751,7 +759,7 @@ describe('The end of the run', () => {
     await assert.rejects(going, plainError);
     assert.throws(
       () =>
-        kept!.tryGo(async () => {
+        group.tryGo(async () => {
           started.push('tryGo');
         }),
       plainError,
@@ -781,22 +789,20 @@ describe('The end of the run', () => {
 describe('map', () => {
   test('map resolves with the results in input order when the works end out of order', async () => {
     // Arrange
-    const ends = new Map(
-      ['a', 'b', 'c'].map((item) => [item, Promise.withResolvers<void>()]),
-    );
+    const ends = { a: new Latch(), b: new Latch(), c: new Latch() };
 
     // Act
     const mapping = ErrGroup.map(
-      ['a', 'b', 'c'],
+      ['a', 'b', 'c'] as const,
       { limit: 3, signal: undefined },
       async (item) => {
-        await ends.get(item)!.promise;
+        await ends[item].wait();
         return item.toUpperCase();
       },
     );
-    for (const item of ['c', 'a', 'b']) {
+    for (const item of ['c', 'a', 'b'] as const) {
       await afterPendingReactions();
-      ends.get(item)!.resolve();
+      ends[item].open();
     }
 
     // Assert
@@ -805,7 +811,7 @@ describe('map', () => {
 
   test('map reads the next item of an async iterable only when a place is free', async () => {
     // Arrange
-    const release = Promise.withResolvers<void>();
+    const release = new Latch();
     let read = 0;
     async function* feed() {
       for (let article = 0; article < 5; article++) {
@@ -819,13 +825,13 @@ describe('map', () => {
       feed(),
       { limit: 2, signal: undefined },
       async (article) => {
-        await release.promise;
+        await release.wait();
         return article;
       },
     );
     await afterPendingReactions();
     const readWhileFull = read;
-    release.resolve();
+    release.open();
 
     // Assert
     assert.deepEqual(await mapping, [0, 1, 2, 3, 4]);

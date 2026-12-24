@@ -17,6 +17,13 @@ import { TemporaryFiles } from './temporary-files.ts';
 
 const importPresence = `import { Presence } from ${JSON.stringify(new URL('./presence.ts', import.meta.url).href)};`;
 
+/** The value, or an error when there is none. */
+function present<T>(value: T | null | undefined): T {
+  if (value === null || value === undefined)
+    throw new Error('The test expects a value here.');
+  return value;
+}
+
 /**
  * Starts an owner in a new process that opens the presence at `path` and
  * stays until it is killed. Resolves once the owner says that it holds it.
@@ -37,13 +44,16 @@ async function startOwner(path: string) {
     ],
     { stdio: ['ignore', 'pipe', 'inherit'] },
   );
-  const exited = once(owner, 'exit');
-  const [line] = await Promise.race([
+  const exited: Promise<unknown[]> = once(owner, 'exit');
+  const printed: unknown[] = await Promise.race([
     once(createInterface({ input: owner.stdout }), 'line'),
     exited.then(([code]) => {
-      throw new Error(`The owner exited with ${code} before it was present`);
+      throw new Error(
+        `The owner exited with ${String(code)} before it was present`,
+      );
     }),
   ]);
+  const [line] = printed;
   assert.equal(line, 'present');
   return {
     exited,
@@ -65,10 +75,8 @@ async function inAnotherProcess(expression: string): Promise<string> {
     ],
     { stdio: ['ignore', 'pipe', 'inherit'] },
   );
-  const [output, [code]] = await Promise.all([
-    text(other.stdout),
-    once(other, 'close'),
-  ]);
+  const closed: Promise<unknown[]> = once(other, 'close');
+  const [output, [code]] = await Promise.all([text(other.stdout), closed]);
   assert.equal(code, 0, 'The other process must exit cleanly');
   return output.trimEnd();
 }
@@ -128,10 +136,11 @@ async function startCheckers(paths: string[], count: number) {
   try {
     await Promise.all(
       checkers.map(async (checker) => {
-        const [line] = await once(
+        const printed: unknown[] = await once(
           createInterface({ input: checker.stdout }),
           'line',
         );
+        const [line] = printed;
         assert.equal(line, 'checking');
       }),
     );
@@ -234,10 +243,11 @@ async function startEndlessCheck(path: string) {
     },
   };
   try {
-    const [line] = await once(
+    const printed: unknown[] = await once(
       createInterface({ input: reader.stdout }),
       'line',
     );
+    const [line] = printed;
     assert.equal(line, 'reading');
   } catch (error) {
     await stop[Symbol.asyncDispose]();
@@ -394,7 +404,7 @@ describe('Presence', () => {
 
     // Assert
     for (const [index, path] of paths.entries()) {
-      const results = [first[index], second[index]].sort();
+      const results = [first[index], second[index]];
       assert.equal(
         results.filter((result) => result === 'removed').length,
         1,
@@ -486,10 +496,10 @@ describe('Presence', () => {
 
     // Act
     await presence.remove({ clock: globalThis });
-    const disposing = () => presence[Symbol.dispose]();
+    // A throw of the disposal fails the test.
+    presence[Symbol.dispose]();
 
     // Assert
-    assert.doesNotThrow(disposing);
     assert.deepEqual(await readdir(directory.path), []);
     assert.equal(
       await inAnotherProcess(`Presence.check(${JSON.stringify(path)})`),
@@ -509,11 +519,11 @@ describe('Presence', () => {
 
     // Act
     presence[Symbol.dispose]();
-    const disposingAgain = () => presence[Symbol.dispose]();
+    // A throw of the second disposal fails the test.
+    presence[Symbol.dispose]();
 
     // Assert
     assert.equal(whileOpen, 'present');
-    assert.doesNotThrow(disposingAgain);
     assert.equal(
       await inAnotherProcess(`Presence.check(${JSON.stringify(path)})`),
       'ended',
@@ -549,21 +559,20 @@ describe('Presence', () => {
   test('removeIfEnded of an ended presence that another process checks without a pause gives up after 1 second with its error, not before and not much later, and the file stays', async () => {
     // Arrange
     await using directory = await new TemporaryFiles().directory('zukhruf-fs-');
-    const [path] = endedPresences(directory.path, 1);
-    assert.ok(path);
+    const path = present(endedPresences(directory.path, 1)[0]);
     await using _check = await startEndlessCheck(path);
     const clock = createClock();
-    let settled = false;
+    const outcome = { settled: false };
     const removing = Presence.removeIfEnded(path, { clock });
     removing.then(
-      () => (settled = true),
-      () => (settled = true),
+      () => (outcome.settled = true),
+      () => (outcome.settled = true),
     );
 
     // Act: each attempt is synchronous, so the fake clock alone paces the
     // deleter's waits between checks.
-    while (clock.now < 1000 && !settled) await clock.tickAsync(5);
-    const settledBeforeOneSecond = settled;
+    while (clock.now < 1000 && !outcome.settled) await clock.tickAsync(5);
+    const settledBeforeOneSecond = outcome.settled;
     await clock.tickAsync(100);
 
     // Assert: the last wait of the backoff is 100 ms, so the give-up comes
@@ -574,7 +583,7 @@ describe('Presence', () => {
       `The deleter must wait out checks for 1 second; it settled at ${clock.now} ms`,
     );
     assert.equal(
-      settled,
+      outcome.settled,
       true,
       'The deleter must give up within 100 ms after 1 second',
     );
@@ -590,8 +599,7 @@ describe('Presence', () => {
       await using directory = await new TemporaryFiles().directory(
         'zukhruf-fs-',
       );
-      const [path] = endedPresences(directory.path, 1);
-      assert.ok(path);
+      const path = present(endedPresences(directory.path, 1)[0]);
       using holder = new DisposableStack();
       holder.use(hold(path));
       const released = setTimeout(() => holder.dispose(), 100);
@@ -618,16 +626,16 @@ describe('Presence', () => {
     const owner = await startOwner(path);
     try {
       const clock = createClock();
-      let settled = false;
+      const outcome = { settled: false };
       const opening = Presence.open(path, { clock });
       opening.then(
-        () => (settled = true),
-        () => (settled = true),
+        () => (outcome.settled = true),
+        () => (outcome.settled = true),
       );
 
       // Act
-      while (clock.now < 1000 && !settled) await clock.tickAsync(5);
-      const settledBeforeOneSecond = settled;
+      while (clock.now < 1000 && !outcome.settled) await clock.tickAsync(5);
+      const settledBeforeOneSecond = outcome.settled;
       await clock.tickAsync(100);
 
       // Assert
@@ -637,7 +645,7 @@ describe('Presence', () => {
         `open must wait for 1 second before it names an owner; it settled at ${clock.now} ms`,
       );
       assert.equal(
-        settled,
+        outcome.settled,
         true,
         'open must settle within 100 ms after 1 second',
       );
@@ -651,20 +659,19 @@ describe('Presence', () => {
   test('open of a presence that another process checks without a pause gives up after 1 second with its error, not before and not much later', async () => {
     // Arrange
     await using directory = await new TemporaryFiles().directory('zukhruf-fs-');
-    const [path] = endedPresences(directory.path, 1);
-    assert.ok(path);
+    const path = present(endedPresences(directory.path, 1)[0]);
     await using _check = await startEndlessCheck(path);
     const clock = createClock();
-    let settled = false;
+    const outcome = { settled: false };
     const opening = Presence.open(path, { clock });
     opening.then(
-      () => (settled = true),
-      () => (settled = true),
+      () => (outcome.settled = true),
+      () => (outcome.settled = true),
     );
 
     // Act
-    while (clock.now < 1000 && !settled) await clock.tickAsync(5);
-    const settledBeforeOneSecond = settled;
+    while (clock.now < 1000 && !outcome.settled) await clock.tickAsync(5);
+    const settledBeforeOneSecond = outcome.settled;
     await clock.tickAsync(100);
 
     // Assert
@@ -674,7 +681,7 @@ describe('Presence', () => {
       `open must wait out checks for 1 second; it settled at ${clock.now} ms`,
     );
     assert.equal(
-      settled,
+      outcome.settled,
       true,
       'open must give up within 100 ms after 1 second',
     );
@@ -699,8 +706,7 @@ describe('Presence', () => {
       await using directory = await new TemporaryFiles().directory(
         'zukhruf-fs-',
       );
-      const [path] = endedPresences(directory.path, 1);
-      assert.ok(path);
+      const path = present(endedPresences(directory.path, 1)[0]);
       await chmod(path, 0o000);
       try {
         // Act
@@ -734,8 +740,7 @@ describe('Presence', () => {
       await using directory = await new TemporaryFiles().directory(
         'zukhruf-fs-',
       );
-      const [path] = endedPresences(directory.path, 1);
-      assert.ok(path);
+      const path = present(endedPresences(directory.path, 1)[0]);
       await chmod(path, 0o444);
 
       // Act: tryOpen runs in another process, as a fault there loops without
@@ -756,9 +761,10 @@ describe('Presence', () => {
         ],
         { stdio: ['ignore', 'pipe', 'inherit'], timeout: 5000 },
       );
+      const closed: Promise<unknown[]> = once(opener, 'exit');
       const [opened, [, signal]] = await Promise.all([
         text(opener.stdout),
-        once(opener, 'exit'),
+        closed,
       ]);
       const removing = Presence.removeIfEnded(path, { clock: globalThis });
 

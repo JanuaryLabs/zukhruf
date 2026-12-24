@@ -26,13 +26,41 @@ const electionIn = (directory: string, clock: Clock = globalThis) =>
     epochFile: 'term.epoch',
   });
 
+/** What a leader published. The tests check the members that they read. */
+interface PublishedRecord {
+  readonly address: string;
+}
+
+function isPublishedRecord(value: unknown): value is PublishedRecord {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'address' in value &&
+    typeof value.address === 'string'
+  );
+}
+
+/** Reads the record that the leader of `directory` published. */
+async function publishedRecord(directory: string): Promise<PublishedRecord> {
+  const path = join(directory, 'term.lock.leader');
+  const record: unknown = JSON.parse(await readFile(path, 'utf8'));
+  if (!isPublishedRecord(record))
+    throw new TypeError(`Not the record of a leader: ${path}`);
+  return record;
+}
+
+interface LeaseTimes {
+  leaseDuration: number;
+  heartbeatInterval: number;
+}
+
 /**
  * A process that campaigns with the given lease until it wins, reports it,
  * keeps the term until killed, and answers each message with a pong of its id.
  */
 const leaderSource = (
   directory: string,
-  { leaseDuration, heartbeatInterval }: Record<string, number>,
+  { leaseDuration, heartbeatInterval }: LeaseTimes,
 ) => `
 	import { SqliteElection } from ${JSON.stringify(indexUrl.href)};
 	setInterval(() => {}, 1000);
@@ -95,7 +123,7 @@ const publishedLeaderSource = (directory: string) => `
  */
 const forgetfulLeaderSource = (
   directory: string,
-  { leaseDuration, heartbeatInterval }: Record<string, number>,
+  { leaseDuration, heartbeatInterval }: LeaseTimes,
 ) => `
 	import { SqliteElection } from ${JSON.stringify(indexUrl.href)};
 	class ForgetfulElection extends SqliteElection {
@@ -374,7 +402,7 @@ describe('A candidate that waits on the leader of a SQLite election', () => {
       { name: 'holder', env: process.env, clock: globalThis },
     ).start({ ready: { message: 'holding' }, signal: t.signal });
     try {
-      const record = JSON.parse(await readFile(recordPath, 'utf8'));
+      const record = await publishedRecord(directory.path);
       await writeFile(
         recordPath,
         JSON.stringify({ ...record, processId: holder.process.pid }),
@@ -439,13 +467,15 @@ describe('A candidate that waits on the leader of a SQLite election', () => {
     const expected = (retry: number) => Math.min(1000, 25 * 1.6 ** retry);
     // A timer of the clock rounds its time to whole milliseconds, so a wait
     // at the edge of the jitter can be up to 1 ms outside it.
-    waits.forEach((wait, retry) => {
-      assert.ok(
-        wait >= Math.floor(expected(retry) * 0.8) &&
-          wait <= Math.ceil(expected(retry) * 1.2),
-        `Wait ${retry} was ${wait} ms, not ${expected(retry)} ms ±20 %: ${waits.join(', ')}`,
-      );
-    });
+    assert.deepEqual(
+      waits.filter(
+        (wait, retry) =>
+          wait < Math.floor(expected(retry) * 0.8) ||
+          wait > Math.ceil(expected(retry) * 1.2),
+      ),
+      [],
+      `Each wait must be its time of the formula ±20 %: ${waits.join(', ')}`,
+    );
     // A timer of the clock rounds its time to whole milliseconds, so only a
     // wait more than 1 ms away from the formula shows the jitter.
     assert.ok(
@@ -479,9 +509,7 @@ describe('A candidate that waits on the leader of a SQLite election', () => {
       try {
         await leader.next('leader', { signal: t.signal });
         leader.process.signal('SIGSTOP');
-        const { address } = JSON.parse(
-          await readFile(join(directory.path, 'term.lock.leader'), 'utf8'),
-        );
+        const { address } = await publishedRecord(directory.path);
         for (let refused = false; !refused;) {
           const socket = connect(address);
           queued.push(socket);
@@ -610,12 +638,12 @@ describe('The leader of a SQLite election', () => {
       leaseDuration: 300,
       heartbeatInterval: 100,
     }).campaign();
-    const record = JSON.parse(
-      await readFile(join(directory.path, 'term.lock.leader'), 'utf8'),
-    );
+    const record = await publishedRecord(directory.path);
     const socket = connect(record.address);
     const bytes: Buffer[] = [];
-    socket.on('data', (chunk: Buffer) => bytes.push(chunk));
+    socket.on('data', (chunk: Buffer) => {
+      bytes.push(chunk);
+    });
     const received = () => Buffer.concat(bytes).length;
 
     try {
@@ -662,12 +690,12 @@ describe('The leader of a SQLite election', () => {
     try {
       using observer = electionIn(directory.path).observe();
       const left = track(observer.left);
-      const record = JSON.parse(
-        await readFile(join(directory.path, 'term.lock.leader'), 'utf8'),
-      );
+      const record = await publishedRecord(directory.path);
       const socket = connect(record.address);
       const bytes: Buffer[] = [];
-      socket.on('data', (chunk: Buffer) => bytes.push(chunk));
+      socket.on('data', (chunk: Buffer) => {
+        bytes.push(chunk);
+      });
       const received = () => Buffer.concat(bytes).length;
 
       try {
@@ -708,9 +736,7 @@ describe('The leader of a SQLite election', () => {
         }),
         { name: 'leader', env: process.env, clock: globalThis },
       ).start({ ready: { message: 'leader' }, signal: t.signal });
-      const { address } = JSON.parse(
-        await readFile(join(directory.path, 'term.lock.leader'), 'utf8'),
-      );
+      const { address } = await publishedRecord(directory.path);
       leader.process.signal('SIGKILL');
       await leader.process.ended;
       await access(address);
@@ -738,9 +764,7 @@ describe('The leader of a SQLite election', () => {
         }),
         { name: 'leader', env: process.env, clock: globalThis },
       ).start({ ready: { message: 'leader' }, signal: t.signal });
-      const { address } = JSON.parse(
-        await readFile(join(directory.path, 'term.lock.leader'), 'utf8'),
-      );
+      const { address } = await publishedRecord(directory.path);
       leader.process.signal('SIGKILL');
       await leader.process.ended;
       await rm(address);

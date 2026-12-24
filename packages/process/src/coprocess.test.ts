@@ -190,7 +190,7 @@ test('a coprocess and another reader of lines() each get every line', async () =
   // Assert
   assert.deepEqual([first, second], [{ echo: { n: 1 } }, { echo: { n: 2 } }]);
   assert.deepEqual(
-    read.map(({ value }) => value),
+    read.map(({ value }): unknown => value),
     ['{"echo":{"n":1}}', '{"echo":{"n":2}}'],
   );
 });
@@ -226,9 +226,13 @@ void test.each(SENDS, ({ when, code, act }) =>
     await using coprocess = new Coprocess(await echo().start());
     const { stdin } = coprocess.process;
     // A listener of 'close' only: events.once would add an 'error' listener of its own.
-    const closed = new Promise((resolve) => stdin.once('close', resolve));
+    const closed = new Promise<void>((resolve) => {
+      stdin.once('close', () => resolve());
+    });
     const uncaught: unknown[] = [];
-    const record = (error: unknown) => uncaught.push(error);
+    const record = (error: unknown) => {
+      uncaught.push(error);
+    };
     process.on('uncaughtException', record);
 
     try {
@@ -280,7 +284,8 @@ void test.each(
       assert.ok(error instanceof ProcessEndedError);
       assert.deepEqual(error.end, { signal: 'SIGTERM' });
       assert.equal(error.message, 'Echo ended (SIGTERM) before it sent a line');
-      await assert.doesNotReject(coprocess[Symbol.asyncDispose]());
+      // A disposal that rejects after the end fails the test.
+      await coprocess[Symbol.asyncDispose]();
     }),
 );
 

@@ -29,16 +29,24 @@ describe('untilAborted', () => {
     // Arrange
     const shutdown = new AbortController();
 
+    const failure = new Error('work failed');
+    const ends: unknown[] = [];
+
     // Act
     for (let wait = 0; wait < 5; wait++) {
-      await untilAborted(Promise.resolve(wait), shutdown.signal);
-      await assert.rejects(
-        untilAborted(Promise.reject(new Error('work failed')), shutdown.signal),
-        { message: 'work failed' },
+      ends.push(await untilAborted(Promise.resolve(wait), shutdown.signal));
+      ends.push(
+        await untilAborted(Promise.reject(failure), shutdown.signal).catch(
+          (error: unknown) => error,
+        ),
       );
     }
 
     // Assert
+    assert.deepEqual(
+      ends,
+      [0, 1, 2, 3, 4].flatMap((wait) => [wait, failure]),
+    );
     assert.equal(
       getEventListeners(shutdown.signal, 'abort').length,
       0,

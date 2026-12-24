@@ -29,7 +29,8 @@ export class ProcessChannelConnection<
    * reports its error through the callback.
    */
   protected deliver(envelope: Record<string, unknown>): Promise<void> {
-    const { promise, resolve, reject } = Promise.withResolvers<void>();
+    const { promise, resolve, reject }: PromiseWithResolvers<void> =
+      Promise.withResolvers();
     this.#send(envelope, undefined, undefined, (error) => {
       if (error) reject(new ConnectionClosedError({ cause: error }));
       else resolve();

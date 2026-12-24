@@ -6,7 +6,7 @@ import { setImmediate } from 'node:timers/promises';
 import mssql from 'mssql';
 import { Connection, Request, RequestError } from 'tedious';
 
-import { untilAborted } from '@zukhruf/async';
+import { Latch, untilAborted } from '@zukhruf/async';
 import { test } from '@zukhruf/parameterized-test';
 import { waitFor } from '@zukhruf/testing/async';
 import { SqlServer, type SqlServerDatabase } from '@zukhruf/testing/sqlserver';
@@ -68,7 +68,7 @@ test(
     // Assert
     assert.deepEqual(first, { spid: next?.['spid'], lockTimeout: 1234 });
     assert.deepEqual(next, {
-      spid: first?.['spid'],
+      spid: first['spid'],
       lockTimeout: -1,
       staged: null,
     });
@@ -172,17 +172,17 @@ void test.each(calls, ({ call, start }) =>
         ...database.config,
         pool: { max: 1 },
       });
-      const holds = Promise.withResolvers<void>();
-      const held = Promise.withResolvers<void>();
+      const holds = new Latch();
+      const held = new Latch();
       const holding = source.transaction(async () => {
-        holds.resolve();
-        await held.promise;
+        holds.open();
+        await held.wait();
       });
       const controller = new AbortController();
       const reason = new Error('the caller left');
 
       try {
-        await untilAborted(holds.promise, t.signal);
+        await untilAborted(holds.wait(), t.signal);
 
         // Act
         const waiting = start(source, controller.signal);
@@ -199,7 +199,7 @@ void test.each(calls, ({ call, start }) =>
           (error) => error === reason,
         );
       } finally {
-        held.resolve();
+        held.open();
         await holding;
       }
     },
@@ -217,7 +217,8 @@ void test.each(calls, ({ call, start }) =>
     silent.listen(0, '127.0.0.1');
     await once(silent, 'listening', { signal: t.signal });
     const address = silent.address();
-    assert.ok(typeof address === 'object' && address !== null);
+    if (typeof address !== 'object' || address === null)
+      throw new TypeError('The server listens on no port');
     const source = new MssqlDataSource({
       server: '127.0.0.1',
       port: address.port,
@@ -375,8 +376,8 @@ void test.each<{
           {},
         );
         await using other = new MssqlDataSource(database.config);
-        const first = Promise.withResolvers<void>();
-        const second = Promise.withResolvers<void>();
+        const first = new Latch();
+        const second = new Latch();
         // Each transaction takes one row, then the row that the other took.
         await Promise.all([
           source.transaction(async (transaction) => {
@@ -384,8 +385,8 @@ void test.each<{
               'UPDATE dbo.pair SET v = 1 WHERE id = 1',
               {},
             );
-            first.resolve();
-            await second.promise;
+            first.open();
+            await second.wait();
             await transaction.query(
               'UPDATE dbo.pair SET v = 1 WHERE id = 2',
               {},
@@ -396,8 +397,8 @@ void test.each<{
               'UPDATE dbo.pair SET v = 2 WHERE id = 2',
               {},
             );
-            second.resolve();
-            await first.promise;
+            second.open();
+            await first.wait();
             await transaction.query(
               'UPDATE dbo.pair SET v = 2 WHERE id = 1',
               {},
@@ -616,13 +617,10 @@ test(
       assert.equal(error.number, 1505);
       assert.match(error.message, /duplicate key/);
       const { cause } = error;
-      assert.ok(
-        typeof cause === 'object' &&
-          cause !== null &&
-          'number' in cause &&
-          'precedingErrors' in cause &&
-          Array.isArray(cause.precedingErrors),
-      );
+      assert.ok(cause instanceof Object);
+      assert.ok('number' in cause);
+      assert.ok('precedingErrors' in cause);
+      assert.ok(Array.isArray(cause.precedingErrors));
       assert.deepEqual(
         [
           ...cause.precedingErrors.map(
@@ -1108,7 +1106,8 @@ test(
       `${connection} WHERE session_id = @@SPID`,
       {},
     );
-    assert.ok(kept && idle);
+    assert.ok(kept);
+    assert.ok(idle);
     const open = await waitFor(
       async () => {
         const rows = await observer.query(

@@ -17,6 +17,7 @@ import { APICallError, Output } from 'ai';
 import { MockLanguageModelV4, MockProviderV4 } from 'ai/test';
 import { z } from 'zod';
 
+import { Latch } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
 
 import { Running } from './attempt.ts';
@@ -99,10 +100,10 @@ function scriptedProvider({
     checks: () => checks,
     reads: () => reads,
     checked(count: number): Promise<void> {
-      const { promise, resolve } = Promise.withResolvers<void>();
-      waits.push({ count, resolve });
-      if (checks >= count) resolve();
-      return promise;
+      const enough = new Latch();
+      waits.push({ count, resolve: () => enough.open() });
+      if (checks >= count) enough.open();
+      return enough.wait();
     },
   };
 }
@@ -235,14 +236,16 @@ describe('ProviderBatch', () => {
       interval: 1_000,
       clock: createClock(),
     };
+    let first: string | undefined;
     for await (const result of new ProviderBatch(options).send({
       requests,
       output: Output.object({ schema: score }),
       signal: undefined,
     })) {
-      assert.equal(result.id, 'q1');
+      first = result.id;
       break;
     }
+    assert.equal(first, 'q1');
 
     // Act
     const results = await Array.fromAsync(
@@ -292,7 +295,9 @@ describe('ProviderBatch', () => {
       }),
     );
     await fake.checked(1);
-    const during = JSON.parse(await readFile(reference, 'utf8'));
+    const during = savedFile.parse(
+      JSON.parse(await readFile(reference, 'utf8')),
+    );
     controller.abort(reason);
     await assert.rejects(sent, reason);
     const resumed = await Array.fromAsync(
@@ -304,7 +309,7 @@ describe('ProviderBatch', () => {
     );
 
     // Assert
-    assert.equal(during.attempts[0].batch.id, 'batch-1');
+    assert.equal(during.attempts[0]?.batch.id, 'batch-1');
     assert.equal(fake.started.length, 1);
     assert.deepEqual(
       resumed.map(({ id }) => id),
@@ -935,7 +940,7 @@ describe('ProviderBatch', () => {
     ];
     const events: string[] = [];
     const created: unknown[] = [];
-    const firstCheck = Promise.withResolvers<void>();
+    const firstCheck = new Latch();
     let checks = 0;
     async function messageBatches(
       input: string | URL | Request,
@@ -952,7 +957,7 @@ describe('ProviderBatch', () => {
         checks++;
         const status = checks === 1 ? 'in_progress' : 'ended';
         events.push(`status ${status}`);
-        firstCheck.resolve();
+        firstCheck.open();
         return Response.json(messageBatch(status));
       }
       if (route === `GET ${resultsUrl}`) {
@@ -995,7 +1000,7 @@ describe('ProviderBatch', () => {
         results.push(result);
       }
     })();
-    await firstCheck.promise;
+    await firstCheck.wait();
     await clock.tickAsync(1_000);
     await sent;
 
@@ -1334,10 +1339,10 @@ function routeApi({
     },
     reads: () => reads,
     checked(count: number): Promise<void> {
-      const { promise, resolve } = Promise.withResolvers<void>();
-      waits.push({ count, resolve });
-      if (checks >= count) resolve();
-      return promise;
+      const enough = new Latch();
+      waits.push({ count, resolve: () => enough.open() });
+      if (checks >= count) enough.open();
+      return enough.wait();
     },
   };
 }
@@ -1398,16 +1403,16 @@ function recorder() {
     events.filter((event) => event.kind === kind).length;
   return {
     events,
-    progress(event: BatchProgress) {
+    progress: (event: BatchProgress) => {
       events.push(event);
       for (const wait of waits)
         if (count(wait.kind) >= wait.count) wait.resolve();
     },
     seen(kind: BatchProgress['kind'], times: number): Promise<void> {
-      const { promise, resolve } = Promise.withResolvers<void>();
-      waits.push({ kind, count: times, resolve });
-      if (count(kind) >= times) resolve();
-      return promise;
+      const enough = new Latch();
+      waits.push({ kind, count: times, resolve: () => enough.open() });
+      if (count(kind) >= times) enough.open();
+      return enough.wait();
     },
   };
 }
@@ -1445,16 +1450,17 @@ async function settled<T>(
   sent: Promise<T>,
   intervals: number,
 ): Promise<T> {
-  let done = false;
+  // An object, because the compiler keeps `false` of a variable that only a callback sets.
+  const send = { done: false };
   sent.then(
     () => {
-      done = true;
+      send.done = true;
     },
     () => {
-      done = true;
+      send.done = true;
     },
   );
-  for (let moved = 0; !done;) {
+  for (let moved = 0; !send.done;) {
     if (clock.countTimers() === 0) {
       await setImmediate();
       continue;
@@ -2860,7 +2866,7 @@ describe('ProviderBatch failover', () => {
     // @ts-expect-error A failover takes two routes or more.
     const one = () => new Failover([route], new NoNewCompletedFor(1_000));
     // @ts-expect-error Only an ended attempt has results.
-    const read = () => running.results();
+    const read = (): unknown => running.results;
 
     // Assert
     assert.equal(typeof one, 'function');

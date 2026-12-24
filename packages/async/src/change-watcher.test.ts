@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
+import { execFileSync } from 'node:child_process';
 
 import { createClock } from '@sinonjs/fake-timers';
 
@@ -20,8 +19,6 @@ import {
   poll,
   untilAborted,
 } from './index.ts';
-
-const execFileAsync = promisify(execFile);
 
 const waitForTimer = (
   clock: ReturnType<typeof createClock>,
@@ -187,7 +184,7 @@ describe('ChangeWatcher', () => {
       error: failure,
     });
     assert.equal(
-      failed?.get(other)?.state,
+      failed.get(other)?.state,
       'changed',
       'A failed gauge must not hold up the others',
     );
@@ -224,12 +221,8 @@ describe('ChangeWatcher', () => {
     // Assert
     const outcome = outcomes?.get(hung);
     assert.equal(outcome?.state, 'failed');
-    assert.equal(
-      outcome?.state === 'failed' &&
-        outcome.error instanceof DOMException &&
-        outcome.error.name,
-      'TimeoutError',
-    );
+    assert.ok(outcome.error instanceof DOMException);
+    assert.equal(outcome.error.name, 'TimeoutError');
     assert.equal(outcomes?.get(other)?.state, 'changed');
     assert.equal(
       clock.countTimers(),
@@ -439,7 +432,7 @@ describe('ChangeWatcher', () => {
     // Assert
     const outcomes = (await next).value ?? undefined;
     assert.equal(outcomes?.get(nan)?.state, 'unchanged');
-    assert.equal(outcomes?.get(group)?.state, 'unchanged');
+    assert.equal(outcomes.get(group)?.state, 'unchanged');
   });
 
   test('a gauge reads one time in a check, also when it is watched itself, is a member of two groups, and is given two times', async (t) => {
@@ -503,7 +496,7 @@ describe('ChangeWatcher', () => {
         error: failure,
       });
       assert.deepEqual(
-        outcomes?.get(group),
+        outcomes.get(group),
         { state: 'failed', error: failure },
         'The group must fail with the error of its member, not hang or time out',
       );
@@ -651,7 +644,7 @@ describe('ChangeWatcher', () => {
     assert.equal(clock.countTimers(), 0);
   });
 
-  test('a process that aborts a watch during its wait ends at once, because the timer of the wait stops', async () => {
+  test('a process that aborts a watch during its wait ends at once, because the timer of the wait stops', () => {
     // Arrange
     const program = `
         import { ChangeWatcher, Gauge } from ${JSON.stringify(import.meta.resolve('./index.ts'))};
@@ -663,20 +656,18 @@ describe('ChangeWatcher', () => {
         await checks.next();
       `;
 
-    // Act
-    const run = execFileAsync(
+    // Act: a process that ends only after the interval of 60 seconds fails at the timeout.
+    const stdout = execFileSync(
       process.execPath,
       ['--input-type=module', '--eval', program],
       {
+        encoding: 'utf8',
         timeout: 5_000,
       },
     );
 
     // Assert
-    await assert.doesNotReject(
-      run,
-      'The process must end when the watch is aborted, not after the interval of 60 seconds',
-    );
+    assert.equal(stdout, '');
   });
 
   test('after a slow consumer, the next check still waits the full interval from when the consumer asks', async () => {

@@ -451,7 +451,9 @@ test('admit gets the IPC-carrying ChildProcess, and a listener that it attaches 
   ).start({
     admit: (child) => {
       children.push(child);
-      child.on('message', (message) => seen.push(message));
+      child.on('message', (message) => {
+        seen.push(message);
+      });
     },
   });
   await started.next('first', { signal: t.signal });
@@ -695,6 +697,13 @@ const withoutMacOs = (env: Record<string, unknown>) =>
     Object.entries(env).filter(([name]) => name !== '__CF_USER_TEXT_ENCODING'),
   );
 
+/** The environment that a process sent. */
+function variables(env: unknown): Record<string, unknown> {
+  if (typeof env !== 'object' || env === null)
+    throw new TypeError('The process sent no environment');
+  return { ...env };
+}
+
 test('the source gets the given environment and nothing else', async (t) => {
   // Arrange
   await using started = await node(
@@ -706,8 +715,7 @@ test('the source gets the given environment and nothing else', async (t) => {
   const { env } = await started.next('env', { signal: t.signal });
 
   // Assert
-  assert.ok(typeof env === 'object' && env !== null);
-  assert.deepEqual(withoutMacOs({ ...env }), { ZUKHRUF_GIVEN: 'yes' });
+  assert.deepEqual(withoutMacOs(variables(env)), { ZUKHRUF_GIVEN: 'yes' });
 });
 
 test('the source gets an OLDPWD that is not a folder and a _, which the shell of the keeper would drop or set', async (t) => {
@@ -721,8 +729,7 @@ test('the source gets an OLDPWD that is not a folder and a _, which the shell of
   const { env } = await started.next('env', { signal: t.signal });
 
   // Assert
-  assert.ok(typeof env === 'object' && env !== null);
-  assert.deepEqual(withoutMacOs({ ...env }), {
+  assert.deepEqual(withoutMacOs(variables(env)), {
     OLDPWD: '/nonexistent',
     _: '/x',
   });
@@ -739,8 +746,10 @@ test('with env: process.env, the source gets the whole environment of this proce
   const { env } = await started.next('env', { signal: t.signal });
 
   // Assert
-  assert.ok(typeof env === 'object' && env !== null);
-  assert.deepEqual(withoutMacOs({ ...env }), withoutMacOs({ ...process.env }));
+  assert.deepEqual(
+    withoutMacOs(variables(env)),
+    withoutMacOs({ ...process.env }),
+  );
 });
 
 test('the disposal stops the group: ended gives SIGTERM, a child of the source ends, and the disposal resolves when stdout has closed', async (t) => {
@@ -918,5 +927,5 @@ test('(types) a ready message and admit exist only on NodeCommand#start; a Proce
     // @ts-expect-error next needs a signal, also in its options
     started.next('held', {}),
   ];
-  void unsignalled;
+  assert.equal(typeof unsignalled, 'function');
 });

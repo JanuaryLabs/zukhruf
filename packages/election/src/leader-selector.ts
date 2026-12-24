@@ -105,22 +105,26 @@ export class LeaderSelector implements AsyncDisposable {
   }
 
   async #loop(stop: AbortSignal): Promise<void> {
-    while (!stop.aborted) {
+    // A call, because the compiler keeps the first answer of stop.aborted, and
+    // the signal can abort during the campaign.
+    const stopped = () => stop.aborted;
+    while (!stopped()) {
       const state = this.#state;
       if (state instanceof Idle)
         await untilAborted(state.requeued.wait(), stop);
-      let term: Term;
+      let term: Term | undefined;
       try {
-        // A campaign with no time limit resolves only with a term.
-        term = (await this.#election.campaign({
+        term = await this.#election.campaign({
           timeout: Infinity,
           signal: stop,
-        }))!;
+        });
       } catch (failure) {
-        if (stop.aborted && failure === stop.reason) throw failure;
+        if (stopped() && failure === stop.reason) throw failure;
         await this.#requeue.afterFailedCampaign(failure, stop);
         continue;
       }
+      if (term === undefined)
+        throw new Error('A campaign with no time limit resolved with no term.');
       await this.#lead(term, stop);
       this.#state = this.#requeue.afterTerm();
     }

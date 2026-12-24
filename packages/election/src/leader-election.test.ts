@@ -5,7 +5,7 @@ import { setImmediate as drain } from 'node:timers/promises';
 import { createClock } from '@sinonjs/fake-timers';
 
 // A backend is written against the package's public entry, as an outside author would.
-import { type Clock, delay } from '@zukhruf/async';
+import { type Clock, Latch, delay } from '@zukhruf/async';
 import { describe, test } from '@zukhruf/parameterized-test';
 import { waitFor } from '@zukhruf/testing/async';
 
@@ -165,7 +165,9 @@ describe('A term that its backend takes away', () => {
     };
     using listening = new DisposableStack();
     process.on('warning', onWarning);
-    listening.defer(() => process.off('warning', onWarning));
+    listening.defer(() => {
+      process.off('warning', onWarning);
+    });
 
     const freeing = new Error('The connection to the backend is gone');
     const lease = new AbortController();
@@ -211,7 +213,9 @@ describe('A term that its backend takes away', () => {
     };
     using listening = new DisposableStack();
     process.on('warning', onWarning);
-    listening.defer(() => process.off('warning', onWarning));
+    listening.defer(() => {
+      process.off('warning', onWarning);
+    });
 
     const unwatching = new Error('The watcher of the claim already broke');
     const lease = new AbortController();
@@ -259,7 +263,9 @@ describe('A term that its backend takes away', () => {
     };
     using listening = new DisposableStack();
     process.on('warning', onWarning);
-    listening.defer(() => process.off('warning', onWarning));
+    listening.defer(() => {
+      process.off('warning', onWarning);
+    });
 
     const unwatching = new Error('The watcher of the claim already broke');
     const freeing = new Error('The connection to the backend is gone');
@@ -301,7 +307,9 @@ describe('A term that its backend takes away', () => {
     };
     using listening = new DisposableStack();
     process.on('warning', onWarning);
-    listening.defer(() => process.off('warning', onWarning));
+    listening.defer(() => {
+      process.off('warning', onWarning);
+    });
 
     const failure = new Error('The connection to the backend is gone');
     const lease = new AbortController();
@@ -349,7 +357,9 @@ describe('A term that its backend takes away', () => {
         };
         using listening = new DisposableStack();
         process.on('warning', onWarning);
-        listening.defer(() => process.off('warning', onWarning));
+        listening.defer(() => {
+          process.off('warning', onWarning);
+        });
 
         const unwatching = new Error(unwatchMessage);
         const freeing = new Error(closeMessage);
@@ -449,18 +459,18 @@ describe('A term that its leader resigns', () => {
   test('resign stops watching, then gives the claim up, then frees it, once; a second caller waits for the first, and the signal never aborts', async () => {
     // Arrange: the release and the close answer only when the test lets them,
     // so the second resign comes while they run.
-    const releasing = Promise.withResolvers<void>();
-    const release = Promise.withResolvers<void>();
-    const closing = Promise.withResolvers<void>();
-    const close = Promise.withResolvers<void>();
+    const releasing = new Latch();
+    const release = new Latch();
+    const closing = new Latch();
+    const close = new Latch();
     const election = new ScriptedElection(globalThis, {
       duringRelease: async () => {
-        releasing.resolve();
-        await release.promise;
+        releasing.open();
+        await release.wait();
       },
       duringClose: async () => {
-        closing.resolve();
-        await close.promise;
+        closing.open();
+        await close.wait();
       },
     });
     const term = await election.campaign();
@@ -472,7 +482,7 @@ describe('A term that its leader resigns', () => {
       events.push('first settled');
       return result;
     });
-    await releasing.promise;
+    await releasing.wait();
     const second = settle(term.resign()).then((result) => {
       events.push('second settled');
       return result;
@@ -480,11 +490,11 @@ describe('A term that its leader resigns', () => {
     await drain();
     const stepsWhileReleasing = [...election.steps];
     events.push('release answers');
-    release.resolve();
-    await closing.promise;
+    release.open();
+    await closing.wait();
     await drain();
     events.push('close answers');
-    close.resolve();
+    close.open();
     const results = await Promise.all([first, second]);
 
     // Assert
@@ -543,7 +553,8 @@ describe('A term that its leader resigns', () => {
     const result = await settle(term.resign());
 
     // Assert
-    assert.ok('error' in result && result.error instanceof SuppressedError);
+    assert.ok('error' in result);
+    assert.ok(result.error instanceof SuppressedError);
     assert.equal(result.error.suppressed, releasing);
     assert.equal(result.error.error, freeing);
     assert.deepEqual(election.steps.slice(-2), ['release 1', 'close 1']);
@@ -597,7 +608,8 @@ describe('A term that its leader resigns', () => {
         const result = await settle(term.resign());
 
         // Assert
-        assert.ok('error' in result && result.error instanceof SuppressedError);
+        assert.ok('error' in result);
+        assert.ok(result.error instanceof SuppressedError);
         assert.equal(result.error.error, freeing);
         assert.equal(result.error.suppressed, releasing);
         assert.equal(
@@ -812,7 +824,8 @@ describe('A campaign', () => {
     const result = await settle(election.campaign());
 
     // Assert
-    assert.ok('error' in result && result.error instanceof SuppressedError);
+    assert.ok('error' in result);
+    assert.ok(result.error instanceof SuppressedError);
     assert.equal(result.error.suppressed, failure);
     assert.equal(result.error.error, freeing);
     assert.deepEqual(election.steps, ['open 1', 'try 1', 'close 1']);
@@ -861,7 +874,8 @@ describe('A campaign', () => {
         const result = await settle(election.campaign());
 
         // Assert
-        assert.ok('error' in result && result.error instanceof SuppressedError);
+        assert.ok('error' in result);
+        assert.ok(result.error instanceof SuppressedError);
         assert.equal(result.error.error, freeing);
         assert.equal(result.error.suppressed, failure);
         assert.equal(
@@ -920,7 +934,8 @@ describe('A campaign', () => {
     const result = await settle(election.campaign());
 
     // Assert
-    assert.ok('error' in result && result.error instanceof SuppressedError);
+    assert.ok('error' in result);
+    assert.ok(result.error instanceof SuppressedError);
     assert.equal(result.error.error, gone);
     assert.equal(result.error.suppressed, failure);
     assert.equal(
@@ -944,7 +959,8 @@ describe('A campaign', () => {
     const result = await settle(election.campaign());
 
     // Assert: the close ran after the release, so its error suppresses the release's.
-    assert.ok('error' in result && result.error instanceof SuppressedError);
+    assert.ok('error' in result);
+    assert.ok(result.error instanceof SuppressedError);
     assert.equal(result.error.suppressed, failure);
     assert.ok(result.error.error instanceof SuppressedError);
     assert.equal(result.error.error.suppressed, releasing);
@@ -1022,7 +1038,8 @@ describe('A campaign that its caller stops', () => {
     const result = await settle(election.campaign({ signal: stop.signal }));
 
     // Assert: the close ran after the release, so its error suppresses the release's.
-    assert.ok('error' in result && result.error instanceof SuppressedError);
+    assert.ok('error' in result);
+    assert.ok(result.error instanceof SuppressedError);
     assert.equal(result.error.suppressed, reason);
     assert.ok(result.error.error instanceof SuppressedError);
     assert.equal(result.error.error.suppressed, releasing);
@@ -1065,7 +1082,8 @@ describe('A campaign that its caller stops', () => {
         const result = await settle(election.campaign({ signal: stop.signal }));
 
         // Assert
-        assert.ok('error' in result && result.error instanceof SuppressedError);
+        assert.ok('error' in result);
+        assert.ok(result.error instanceof SuppressedError);
         assert.equal(result.error.suppressed, failure);
         assert.equal(
           result.error.message,

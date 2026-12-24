@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { setImmediate as afterPendingReactions } from 'node:timers/promises';
-import { promisify } from 'node:util';
 
 import { createClock } from '@sinonjs/fake-timers';
 
@@ -12,8 +11,6 @@ import {
   TokenBucketRateLimiter,
   type TokenBucketRateLimiterOptions,
 } from './index.ts';
-
-const execFileAsync = promisify(execFile);
 
 describe('TokenBucketRateLimiter', () => {
   test('a full bucket gives tokenLimit acquires at once, and the next one waits', async () => {
@@ -322,6 +319,7 @@ describe('TokenBucketRateLimiter', () => {
   test('a period longer than one timer can hold gives its token only at its end, on a chain of a few timers', async () => {
     // Arrange: createClock() fires a timer above 2^31-1 ms after 1 ms, as Node.js does.
     const timers = createClock();
+    const typed: Clock = timers;
     let started = 0;
     const clock: Clock = {
       setTimeout: (callback, ms) => {
@@ -329,7 +327,7 @@ describe('TokenBucketRateLimiter', () => {
         return timers.setTimeout(callback, ms);
       },
       clearTimeout: timers.clearTimeout,
-      performance: timers.performance,
+      performance: typed.performance,
     };
     const period = 2 ** 31 + 1_000;
     const limiter = new TokenBucketRateLimiter({
@@ -387,7 +385,7 @@ describe('TokenBucketRateLimiter', () => {
     );
   });
 
-  test('a process whose only waiter cancelled ends at once, before the next period', async () => {
+  test('a process whose only waiter cancelled ends at once, before the next period', () => {
     // Arrange: a period of 60 s, longer than the 5 s that the run waits.
     const program = `
         import { TokenBucketRateLimiter } from ${JSON.stringify(import.meta.resolve('./index.ts'))};
@@ -400,17 +398,17 @@ describe('TokenBucketRateLimiter', () => {
       `;
 
     // Act
-    const { stdout } = await execFileAsync(
+    const stdout = execFileSync(
       process.execPath,
       ['--input-type=module', '--eval', program],
-      { timeout: 5_000 },
+      { encoding: 'utf8', timeout: 5_000 },
     );
 
     // Assert
     assert.equal(stdout, 'cancelled\n');
   });
 
-  test('a process whose only pending work is a waiter stays alive until the period gives it the token', async () => {
+  test('a process whose only pending work is a waiter stays alive until the period gives it the token', () => {
     // Arrange
     const program = `
         import { TokenBucketRateLimiter } from ${JSON.stringify(import.meta.resolve('./index.ts'))};
@@ -420,10 +418,10 @@ describe('TokenBucketRateLimiter', () => {
       `;
 
     // Act
-    const { stdout } = await execFileAsync(
+    const stdout = execFileSync(
       process.execPath,
       ['--input-type=module', '--eval', program],
-      { timeout: 5_000 },
+      { encoding: 'utf8', timeout: 5_000 },
     );
 
     // Assert

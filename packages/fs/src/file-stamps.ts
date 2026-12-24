@@ -13,11 +13,13 @@ export class FileStamps {
   }
 
   static async read(paths: readonly string[]): Promise<FileStamps> {
-    return new FileStamps(await Promise.all(paths.map(FileStamp.read)));
+    return new FileStamps(
+      await Promise.all(paths.map((path) => FileStamp.read(path))),
+    );
   }
 
   static readSync(paths: readonly string[]): FileStamps {
-    return new FileStamps(paths.map(FileStamp.readSync));
+    return new FileStamps(paths.map((path) => FileStamp.readSync(path)));
   }
 
   /** When the newest of the files was written; undefined when none is present. */
@@ -33,6 +35,8 @@ export class FileStamps {
   }
 
   toString(): string {
-    return this.stamps.map((stamp) => `${stamp.path}=${stamp}`).join('\n');
+    return this.stamps
+      .map((stamp) => `${stamp.path}=${stamp.toString()}`)
+      .join('\n');
   }
 }

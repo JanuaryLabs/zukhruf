@@ -75,10 +75,8 @@ async function createExclusiveUnderFileSizeLimit(
     ],
     { stdio: ['ignore', 'pipe', 'inherit'] },
   );
-  const [output, [code]] = await Promise.all([
-    text(creator.stdout),
-    once(creator, 'close'),
-  ]);
+  const closed: Promise<unknown[]> = once(creator, 'close');
+  const [output, [code]] = await Promise.all([text(creator.stdout), closed]);
   assert.equal(code, 0, 'The creating process must exit cleanly');
   return JSON.parse(output);
 }
@@ -92,8 +90,9 @@ function failWriteHalfway(code: string) {
   return {
     failure,
     async writeFile(...[path, content]: Parameters<typeof real.writeFile>) {
-      const text = String(content);
-      await real.writeFile(path, text.slice(0, text.length / 2));
+      if (typeof content !== 'string')
+        throw new TypeError('This fake writes only text.');
+      await real.writeFile(path, content.slice(0, content.length / 2));
       throw failure;
     },
   };
@@ -210,7 +209,8 @@ describe('createExclusive', () => {
       const [draft] = (await readdir(directory.path)).filter(
         (name) => name !== 'job.lock',
       );
-      assert.ok(draft, 'The draft that the disk refused to remove stays');
+      if (draft === undefined)
+        throw new Error('The draft that the disk refused to remove stays');
       assert.deepEqual(
         Object.assign({}, warning, { message: warning.message }),
         {
@@ -335,7 +335,7 @@ describe('createExclusive', () => {
     assert.equal(disk.links.length, 1, 'The file must appear in one step');
     assert.equal(disk.links[0]?.to, path);
     assert.equal(
-      disk.links[0]?.content,
+      disk.links[0].content,
       content,
       'The draft must hold all of the content before it appears at the path',
     );

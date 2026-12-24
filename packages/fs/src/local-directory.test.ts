@@ -176,8 +176,8 @@ describe('A network directory', () => {
             () => assertLocalDirectory(directory.path),
           );
 
-          // Assert
-          await assert.doesNotReject(checking);
+          // Assert: a refusal rejects here and fails the test.
+          await checking;
         },
       ),
   );
@@ -219,8 +219,8 @@ describe('A network directory', () => {
         () => assertLocalDirectory(directory.path),
       );
 
-      // Assert
-      await assert.doesNotReject(checking);
+      // Assert: a refusal rejects here and fails the test.
+      await checking;
     },
   );
 
@@ -264,7 +264,7 @@ describe('A network directory', () => {
       );
 
       // Assert: the judged directory is not asked again, though the mount is live for a directory not yet judged.
-      await assert.doesNotReject(checking);
+      await checking;
       await assert.rejects(
         mounts.run(nfs, () =>
           assertLocalDirectory(join(directory.path, 'sibling')),
@@ -294,8 +294,8 @@ describe('A network directory', () => {
         () => assertLocalDirectory(directory.path),
       );
 
-      // Assert
-      await assert.doesNotReject(checking);
+      // Assert: a refusal rejects here and fails the test.
+      await checking;
     },
   );
 
@@ -342,8 +342,8 @@ describe('A network directory', () => {
       // Act
       const checking = assertLocalDirectory('\\\\?\\' + directory.path);
 
-      // Assert
-      await assert.doesNotReject(checking);
+      // Assert: a refusal rejects here and fails the test.
+      await checking;
     },
   );
 });

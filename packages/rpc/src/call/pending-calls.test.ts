@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import { describe, test } from 'node:test';
 import { isDeepStrictEqual } from 'node:util';
 
-import { untilAborted } from '@zukhruf/async';
+import { Latch, untilAborted } from '@zukhruf/async';
 import { waitFor } from '@zukhruf/testing/async';
 
 import { ConnectionSupervisor, PendingCalls, type Settler } from '../index.ts';
@@ -37,6 +37,13 @@ function pendingOver(threads: ReturnType<typeof threadConnector<Request>>) {
   return { link, calls };
 }
 
+/** The value, or an error when there is none. */
+function present<T>(value: T | null | undefined): T {
+  if (value === null || value === undefined)
+    throw new Error('The test expects a value here.');
+  return value;
+}
+
 /**
  * What `thread` heard on the open connection of `link`, in order, up to a
  * marker that the test sends last: a connection keeps the order of its
@@ -48,15 +55,15 @@ async function heardBy(
   signal: AbortSignal,
 ) {
   const heard: unknown[] = [];
-  const marked = Promise.withResolvers<void>();
+  const marked = new Latch();
   thread.on('message', (message: unknown) => {
     if (typeof message !== 'object' || message === null) return;
     if (!('heard' in message)) return;
-    if (isDeepStrictEqual(message.heard, { id: 'marker' })) marked.resolve();
+    if (isDeepStrictEqual(message.heard, { id: 'marker' })) marked.open();
     else heard.push(message.heard);
   });
   assert.ok(link.send({ id: 'marker' }), 'The marker must go out');
-  await untilAborted(marked.promise, signal);
+  await untilAborted(marked.wait(), signal);
   return heard;
 }
 
@@ -66,7 +73,7 @@ describe('A call that went out on a connection that was lost', () => {
     await using threads = threadConnector<Request>(recorder);
     const { link, calls } = pendingOver(threads);
     const answer = watch(calls.add('a', { id: 'a' }, 'resend'));
-    const first = threads.threads[0]!;
+    const first = present(threads.threads[0]);
     assert.deepEqual(await report(first, t.signal), { heard: { id: 'a' } });
 
     try {
@@ -76,9 +83,10 @@ describe('A call that went out on a connection that was lost', () => {
       await untilAborted(connected, t.signal);
 
       // Assert
-      assert.deepEqual(await heardBy(link, threads.threads[1]!, t.signal), [
-        { id: 'a' },
-      ]);
+      assert.deepEqual(
+        await heardBy(link, present(threads.threads[1]), t.signal),
+        [{ id: 'a' }],
+      );
       assert.equal(answer.now.status, 'pending');
     } finally {
       await link.close();
@@ -93,23 +101,27 @@ describe('A call that went out on a connection that was lost', () => {
     const answer = calls.add(
       'try',
       { id: 'try' },
-      { atLoss: (call) => lost.push({ status: link.status, call }) },
+      {
+        atLoss: (call) => {
+          lost.push({ status: link.status, call });
+        },
+      },
     );
-    const first = threads.threads[0]!;
+    const first = present(threads.threads[0]);
     assert.deepEqual(await report(first, t.signal), { heard: { id: 'try' } });
 
     try {
       // Act: the thread ends; a new call comes as the loss is heard, before the next thread is there.
       let queuedAt: string | undefined;
-      const disconnected = Promise.withResolvers<void>();
+      const disconnected = new Latch();
       link.once('disconnected', () => {
         queuedAt = link.status;
         void calls.add('queued', { id: 'queued' }, 'resend');
-        disconnected.resolve();
+        disconnected.open();
       });
       const connected = once(link, 'connected');
       await first.terminate();
-      await untilAborted(disconnected.promise, t.signal);
+      await untilAborted(disconnected.wait(), t.signal);
       lost[0]?.call.resolve('busy');
 
       // Assert
@@ -130,9 +142,10 @@ describe('A call that went out on a connection that was lost', () => {
         'The call must be out of the table',
       );
       await untilAborted(connected, t.signal);
-      assert.deepEqual(await heardBy(link, threads.threads[1]!, t.signal), [
-        { id: 'queued' },
-      ]);
+      assert.deepEqual(
+        await heardBy(link, present(threads.threads[1]), t.signal),
+        [{ id: 'queued' }],
+      );
     } finally {
       await link.close();
     }
@@ -149,7 +162,7 @@ describe('A call that went out on a connection that was lost', () => {
         { atReconnect: (call) => call.resolve(`busy at ${link.status}`) },
       ),
     );
-    const first = threads.threads[0]!;
+    const first = present(threads.threads[0]);
     assert.deepEqual(await report(first, t.signal), { heard: { id: 'try' } });
     let atLoss: string | undefined;
     link.once('disconnected', () => {
@@ -171,7 +184,10 @@ describe('A call that went out on a connection that was lost', () => {
         status: 'fulfilled',
         value: 'busy at connected',
       });
-      assert.deepEqual(await heardBy(link, threads.threads[1]!, t.signal), []);
+      assert.deepEqual(
+        await heardBy(link, present(threads.threads[1]), t.signal),
+        [],
+      );
     } finally {
       await link.close();
     }

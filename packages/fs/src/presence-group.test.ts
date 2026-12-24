@@ -5,6 +5,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
+import { setImmediate as nextTurn } from 'node:timers/promises';
 
 import { createClock } from '@sinonjs/fake-timers';
 
@@ -122,7 +123,8 @@ describe('PresenceGroup', () => {
     assert.deepEqual(filesWhileJoined, ['a.presence']);
     assert.equal(runsAfterLeave, false);
     assert.deepEqual(filesAfterLeave, []);
-    await assert.doesNotReject(async () => member[Symbol.asyncDispose]());
+    // A throw of the second disposal fails the test.
+    await member[Symbol.asyncDispose]();
   });
 
   test(
@@ -174,12 +176,12 @@ describe('PresenceGroup', () => {
       assert.ok(error.message.includes(JSON.stringify(path)), error.message);
       return true;
     });
-    let settled = false;
+    const outcome = { settled: false };
     joining.then(
-      () => (settled = true),
-      () => (settled = true),
+      () => (outcome.settled = true),
+      () => (outcome.settled = true),
     );
-    while (!settled) await clock.tickAsync(100);
+    while (!outcome.settled) await clock.tickAsync(100);
     const answerOfOther = await other.line();
     const seenByOther = await other.line();
 
@@ -199,13 +201,13 @@ describe('PresenceGroup', () => {
     assert.equal(holder.tryLock(), true);
     const clock = createClock();
     const joining = group.join('a', { clock });
-    let settled = false;
+    const outcome = { settled: false };
     joining.then(
-      () => (settled = true),
-      () => (settled = true),
+      () => (outcome.settled = true),
+      () => (outcome.settled = true),
     );
-    while (!settled && clock.countTimers() === 0) {
-      await new Promise(setImmediate);
+    while (!outcome.settled && clock.countTimers() === 0) {
+      await nextTurn();
     }
     holder[Symbol.dispose]();
     const filesBeforeSweep = await readdir(directory.path);
@@ -262,7 +264,10 @@ describe('PresenceGroup', () => {
     for (const joiner of joiners) joiner.say('go');
     const kept: string[] = [];
     for (const joiner of joiners) {
-      kept.push(...JSON.parse(await joiner.line()));
+      const names: unknown = JSON.parse(await joiner.line());
+      if (!Array.isArray(names))
+        throw new TypeError('The joiner gave no list.');
+      kept.push(...names.map(String));
     }
     await group.sweep({ clock: globalThis });
 

@@ -3,7 +3,7 @@ import type { ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { describe } from 'node:test';
 
-import { untilAborted } from '@zukhruf/async';
+import { Latch, untilAborted } from '@zukhruf/async';
 import { test } from '@zukhruf/parameterized-test';
 import { NodeCommand } from '@zukhruf/process';
 
@@ -166,7 +166,9 @@ describe('A call whose connection is lost', () => {
         // Arrange: the call goes out on the port at once, and the thread ends before it answers.
         await using thread = startThread(row.body);
         const heard: unknown[] = [];
-        thread.on('error', (error) => heard.push(error));
+        thread.on('error', (error) => {
+          heard.push(error);
+        });
         await using client = new Client<{ ping(): string }>(
           new ConnectionSupervisor(new WorkerConnection(thread, { tag })),
           { errors: new ErrorCodec([]), answers: { ping: isString } },
@@ -183,10 +185,11 @@ describe('A call whose connection is lost', () => {
         const cause = lost.cause;
         // A thread's error crosses by Node's serializer, which gives an object of Error.prototype without the slot that Error.isError reads.
         assert.ok(isErrorObject(cause));
+        const code: unknown = Reflect.get(cause, 'code');
         assert.deepEqual(
           {
             class: cause.constructor.name,
-            code: Reflect.get(cause, 'code'),
+            code,
             message: cause.message.slice(0, row.cause.message.length),
           },
           row.cause,
@@ -255,14 +258,16 @@ describe('A call whose connection is lost', () => {
         import * as rpc from ${JSON.stringify(rpcUrl.href)};
         const link = new rpc.ConnectionSupervisor(new rpc.ProcessChannelConnection(process.send.bind(process), { tag: ${JSON.stringify(tag)} }));
         const heard = [];
-        link.on('disconnected', (reason) => heard.push(reason === undefined ? 'none' : String(reason)));
+        link.on('disconnected', (reason) => { heard.push(reason === undefined ? 'none' : String(reason)); });
         const client = new rpc.Client(link, { errors: new rpc.ErrorCodec([]), answers: { ping: (answer) => typeof answer === 'string' } });
         const lost = await client.call('ping', []).catch((error) => error);
         console.log(JSON.stringify({ lost: lost.constructor.name, hasCause: Object.hasOwn(lost, 'cause'), disconnected: heard }));
       `,
       { name: 'asker', env: process.env, clock: globalThis },
     ).start({
-      admit: (child) => child.once('message', () => child.disconnect()),
+      admit: (child) => {
+        child.once('message', () => child.disconnect());
+      },
       signal: t.signal,
     });
 
@@ -291,12 +296,14 @@ describe('A call whose connection is lost', () => {
   test("has as its cause the rejection of a send to a connection whose peer is gone before the connection reports its close, the reason that the link's disconnected hears", async (t) => {
     // Arrange: a connection that rejects each send, as an adapter rejects a send to a dead peer (rpc ADR 0005), and never emits close.
     const refusal = new ConnectionClosedError({ cause: new Error('EPIPE') });
-    const peer = scriptedPeer<RpcMessage, RpcMessage>(async () => {
+    const peer = scriptedPeer<RpcMessage>(async () => {
       throw refusal;
     });
     const link = new ConnectionSupervisor(peer.connection);
     const heard: unknown[] = [];
-    link.on('disconnected', (reason) => heard.push(reason));
+    link.on('disconnected', (reason) => {
+      heard.push(reason);
+    });
     await using client = new Client<{ ping(): string }>(link, {
       errors: new ErrorCodec([]),
       answers: { ping: isString },
@@ -488,13 +495,13 @@ describe('A notification', () => {
     const thread = threads.threads[0];
     assert.ok(thread, 'The notifications must open the connection');
     const recorded: unknown[] = [];
-    const all = Promise.withResolvers<void>();
+    const all = new Latch();
     thread.on('message', (message: unknown) => {
       if (typeof message !== 'object' || message === null) return;
       if (!('recorded' in message)) return;
-      if (recorded.push(message) === 3) all.resolve();
+      if (recorded.push(message) === 3) all.open();
     });
-    await untilAborted(all.promise, t.signal);
+    await untilAborted(all.wait(), t.signal);
     assert.deepEqual(recorded, [
       { recorded: 'first' },
       { recorded: 'second' },
@@ -709,7 +716,9 @@ describe('A value that the channel refuses', () => {
   test('in a notification that waited for the connection is dropped with a ClientWarning when it goes out, and the notifications after it arrive', async (t) => {
     // Arrange: three notifications wait for the connection; the second has a WeakMap.
     const warnings: unknown[] = [];
-    const onWarning = (warning: unknown) => warnings.push(warning);
+    const onWarning = (warning: unknown) => {
+      warnings.push(warning);
+    };
     process.on('warning', onWarning);
     try {
       await using thread = startThread(echoing);
@@ -718,11 +727,11 @@ describe('A value that the channel refuses', () => {
         { errors: new ErrorCodec([]), answers: echoingAnswers },
       );
       const recorded: unknown[] = [];
-      const both = Promise.withResolvers<void>();
+      const both = new Latch();
       thread.on('message', (message: unknown) => {
         if (typeof message !== 'object' || message === null) return;
         if (!('recorded' in message)) return;
-        if (recorded.push(message) === 2) both.resolve();
+        if (recorded.push(message) === 2) both.open();
       });
 
       // Act
@@ -731,7 +740,7 @@ describe('A value that the channel refuses', () => {
       client.notify('record', ['third']);
 
       // Assert
-      await untilAborted(both.promise, t.signal);
+      await untilAborted(both.wait(), t.signal);
       assert.deepEqual(recorded, [
         { recorded: 'first' },
         { recorded: 'third' },

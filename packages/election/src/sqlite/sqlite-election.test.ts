@@ -172,7 +172,8 @@ describe('A SQLite election across processes', () => {
       { name: 'leader', env: process.env, clock: globalThis },
     ).start({ signal: t.signal });
     const { epoch } = await leader.next('leader', { signal: t.signal });
-    assert.ok(typeof epoch === 'string', 'The leader must report its epoch');
+    if (typeof epoch !== 'string')
+      throw new TypeError('The leader must report its epoch');
     assert.equal(
       await election.campaign({ timeout: 100 }),
       undefined,
@@ -257,7 +258,7 @@ describe('A SQLite election across processes', () => {
       assert.ok(successor, 'The candidate must win after the loss');
 
       // Assert
-      assert.equal(successor?.epoch, 2n);
+      assert.equal(successor.epoch, 2n);
     } finally {
       stop.abort();
       await lost.resign();
@@ -273,7 +274,9 @@ describe('A SQLite election across processes', () => {
     const election = electionIn(directory.path);
     await using _leader = await election.campaign();
     let ticks = 0;
-    const timer = setInterval(() => ticks++, 5);
+    const timer = setInterval(() => {
+      ticks++;
+    }, 5);
 
     try {
       // Act: campaign for 300 ms against the sitting leader.

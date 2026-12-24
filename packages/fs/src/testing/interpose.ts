@@ -45,7 +45,7 @@ export function interpose<const Name extends FunctionName>(
     Object.fromEntries(
       names.map((name) => [
         name,
-        (...args: unknown[]) =>
+        (...args: unknown[]): unknown =>
           Reflect.apply(
             fakes.getStore()?.[name] ?? real[name],
             undefined,

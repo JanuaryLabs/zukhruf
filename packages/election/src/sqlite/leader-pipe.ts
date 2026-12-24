@@ -47,7 +47,9 @@ export class LeaderPipe {
       // A reader that leaves while a heartbeat is on its way is no failure of the leader.
       socket.on('error', () => {});
       connections.add(socket);
-      socket.once('close', () => connections.delete(socket));
+      socket.once('close', () => {
+        connections.delete(socket);
+      });
       socket.write(HEARTBEAT);
     });
     return new LeaderPipe(
@@ -94,7 +96,7 @@ export function unrefed(timer: unknown): unknown {
     'unref' in timer &&
     typeof timer.unref === 'function'
   ) {
-    timer.unref();
+    Reflect.apply(timer.unref, timer, []);
   }
   return timer;
 }

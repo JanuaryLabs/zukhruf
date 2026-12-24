@@ -24,10 +24,14 @@ export interface ChangeWatcherOptions {
   clock: WallClock;
 }
 
+function isList(value: Value): value is readonly Value[] {
+  return Array.isArray(value);
+}
+
 // Two values are the same when Object.is says so, member by member for a
 // list. Thus NaN is the same as NaN.
 function same(a: Value, b: Value): boolean {
-  if (Array.isArray(a) && Array.isArray(b))
+  if (isList(a) && isList(b))
     return a.length === b.length && a.every((value, i) => same(value, b[i]));
   return Object.is(a, b);
 }
@@ -43,7 +47,7 @@ async function untilRead<V>(read: Promise<V>, signal: AbortSignal): Promise<V> {
     if (!signal.aborted) throw error;
     throw await Promise.race([
       read.then(
-        () => signal.reason,
+        (): unknown => signal.reason,
         (own: unknown) => own,
       ),
       nextTurn(signal.reason),
@@ -78,17 +82,20 @@ export class ChangeWatcher<G extends Gauge> {
   ): AsyncGenerator<ReadonlyMap<G, Outcome>, void, undefined> {
     const watchStarted = this.#clock.Date.now();
     const last = new Map<G, Value>();
+    // A call, because the compiler keeps the first answer of signal.aborted
+    // for the rest of the loop, and the signal can abort at each await.
+    const stopped = () => signal.aborted;
     for (let first = true; ; first = false) {
-      if (signal.aborted) return;
+      if (stopped()) return;
       if (!first)
         try {
           await delay(this.#interval, { clock: this.#clock, signal });
         } catch (error) {
-          if (signal.aborted) return;
+          if (stopped()) return;
           throw error;
         }
       const outcomes = await this.#check(watchStarted, last, signal);
-      if (signal.aborted) return;
+      if (stopped()) return;
       yield outcomes;
     }
   }

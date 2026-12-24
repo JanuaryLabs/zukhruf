@@ -122,7 +122,9 @@ describe('A server', () => {
   test("warns with ServerWarning when a notification's method throws, and answers the next call", async (t) => {
     // Arrange: the thread notifies a method that throws, then calls `ping`.
     const warnings: unknown[] = [];
-    const onWarning = (warning: unknown) => warnings.push(warning);
+    const onWarning = (warning: unknown) => {
+      warnings.push(warning);
+    };
     process.on('warning', onWarning);
     try {
       await using thread = startThread(`
@@ -463,11 +465,8 @@ describe('An answer that the channel refuses', () => {
 
     // Assert
     assert.ok(refused instanceof RemoteSerializationError, String(refused));
-    assert.ok(
-      refused.cause instanceof DOMException &&
-        refused.cause.name === 'DataCloneError',
-      String(refused.cause),
-    );
+    assert.ok(refused.cause instanceof DOMException, String(refused.cause));
+    assert.equal(refused.cause.name, 'DataCloneError');
     assert.equal(await untilAborted(client.call('ping', []), t.signal), 'pong');
   });
 

@@ -33,9 +33,11 @@ export async function send(
       ? undefined
       : addAbortListener(signal, () => request.cancel());
   try {
-    const result = await request.query<SqlServerRow>(sql);
     // mssql gives no recordset when the statement gives no result set
-    // (mssql/lib/base/request.js:543, `recordsets && recordsets[0]`).
+    // (mssql/lib/base/request.js:543, `recordsets && recordsets[0]`), which
+    // @types/mssql leaves out.
+    const result: { readonly recordset?: readonly SqlServerRow[] } =
+      await request.query<SqlServerRow>(sql);
     return result.recordset ?? [];
   } catch (error) {
     throw mapDriverError(error);
@@ -129,10 +131,15 @@ export function stream(
   void request.query(sql);
 
   async function* rows(): AsyncGenerator<SqlServerRow, void, undefined> {
+    // Ends the stream at an abort. The reader gets the reason of the signal in
+    // its place, which can be a value that is no Error.
+    const interrupted = new Error('The signal aborted the statement');
     using _abort =
       signal === undefined
         ? undefined
-        : addAbortListener(signal, () => readable.destroy(signal.reason));
+        : addAbortListener(signal, () => {
+            readable.destroy(interrupted);
+          });
     try {
       for await (const row of readable) {
         // Leaving the loop destroys the stream, and mssql then lets the
@@ -145,7 +152,7 @@ export function stream(
       const late = await untilAborted(ended, signal);
       if (late.length > 0) throw late[0];
     } catch (error) {
-      throw mapDriverError(error);
+      throw mapDriverError(error === interrupted ? signal?.reason : error);
     } finally {
       // A reader that left early, or an abort: the server stops the statement.
       if (!finished) request.cancel();

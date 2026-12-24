@@ -25,7 +25,8 @@ interface AfterClose {
 function settled(send: Promise<void>): Promise<string> {
   return send.then(
     () => 'nothing',
-    (error: Error) => error.constructor.name,
+    (error: unknown) =>
+      Error.isError(error) ? error.constructor.name : typeof error,
   );
 }
 
@@ -52,7 +53,9 @@ void test.each(
         await using thread = startThread(threadPeer);
         const connection = new WorkerConnection(thread, { tag });
         const emitted: unknown[] = [];
-        connection.on('message', (message) => emitted.push(message));
+        connection.on('message', (message) => {
+          emitted.push(message);
+        });
 
         await connection.close();
         const sent = await settled(connection.send({ n: 1 }));
@@ -83,7 +86,9 @@ void test.each(
           tag,
         });
         const emitted: unknown[] = [];
-        connection.on('message', (message) => emitted.push(message));
+        connection.on('message', (message) => {
+          emitted.push(message);
+        });
 
         await connection.close();
         const sent = await settled(connection.send({ n: 1 }));
@@ -102,7 +107,10 @@ void test.each(
           // The peer of threadPeer, on the other port of this thread.
           let heard = 0;
           port2.on('message', (message: { type?: string } | undefined) => {
-            if (message?.type !== 'speak') return void heard++;
+            if (message?.type !== 'speak') {
+              heard++;
+              return;
+            }
             port2.postMessage({ [tag]: 'spoken' });
             port2.postMessage({ type: 'spoke', heard });
           });
@@ -112,7 +120,9 @@ void test.each(
           });
           const connection = new ParentPortConnection(port1, { tag });
           const emitted: unknown[] = [];
-          connection.on('message', (message) => emitted.push(message));
+          connection.on('message', (message) => {
+            emitted.push(message);
+          });
           connection.ref();
 
           await connection.close();
@@ -144,7 +154,7 @@ void test.each(
 						import * as rpc from ${JSON.stringify(rpcUrl.href)};
 						const connection = new rpc.ProcessChannelConnection(process.send.bind(process), { tag: ${JSON.stringify(tag)} });
 						const emitted = [];
-						connection.on('message', (message) => emitted.push(message));
+						connection.on('message', (message) => { emitted.push(message); });
 						connection.ref();
 						await connection.close();
 						const sent = await connection.send({ n: 1 }).then(() => 'nothing', (error) => error.constructor.name);

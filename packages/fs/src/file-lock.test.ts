@@ -66,13 +66,16 @@ async function startHolder(source: string) {
     ['--expose-gc', '--input-type=module', '--eval', source],
     { stdio: ['ignore', 'pipe', 'inherit'] },
   );
-  const exited = once(holder, 'exit');
-  const [line] = await Promise.race([
+  const exited: Promise<unknown[]> = once(holder, 'exit');
+  const printed: unknown[] = await Promise.race([
     once(createInterface({ input: holder.stdout }), 'line'),
     exited.then(([code]) => {
-      throw new Error(`The holder exited with ${code} before it held the lock`);
+      throw new Error(
+        `The holder exited with ${String(code)} before it held the lock`,
+      );
     }),
   ]);
+  const [line] = printed;
   assert.equal(line, 'holding');
   return {
     exited,
@@ -99,10 +102,8 @@ async function tryLockInAnotherProcess(path: string): Promise<boolean> {
     ],
     { stdio: ['ignore', 'pipe', 'inherit'] },
   );
-  const [output, [code]] = await Promise.all([
-    text(contender.stdout),
-    once(contender, 'close'),
-  ]);
+  const closed: Promise<unknown[]> = once(contender, 'close');
+  const [output, [code]] = await Promise.all([text(contender.stdout), closed]);
   assert.equal(code, 0, 'The other process must exit cleanly');
   assert.match(output, /^(locked|refused)\n$/);
   return output === 'locked\n';
@@ -390,7 +391,8 @@ describe('FileLock', () => {
       assert.throws(checking, (error: unknown) => {
         assert.ok(error instanceof UnavailableError, String(error));
         assert.equal(error.path, path);
-        assert.ok(Error.isError(error.cause) && 'errcode' in error.cause);
+        assert.ok(Error.isError(error.cause));
+        assert.ok('errcode' in error.cause);
         assert.equal(error.cause.errcode, 14);
         return true;
       });
@@ -423,7 +425,8 @@ describe('FileLock', () => {
       const denied = (error: unknown) => {
         assert.ok(error instanceof DeniedError, String(error));
         assert.equal(error.path, path);
-        assert.ok(Error.isError(error.cause) && 'errcode' in error.cause);
+        assert.ok(Error.isError(error.cause));
+        assert.ok('errcode' in error.cause);
         assert.equal(error.cause.errcode, 8);
         return true;
       };
@@ -468,10 +471,11 @@ describe('FileLock', () => {
       );
       const exited = once(other, 'exit');
       try {
-        const [otherOutcome] = await once(
+        const printed: unknown[] = await once(
           createInterface({ input: other.stdout }),
           'line',
         );
+        const [otherOutcome] = printed;
         using lock = FileLock.open(path);
 
         // Act
@@ -502,7 +506,8 @@ describe('FileLock', () => {
     const firstAgain = first.tryLock();
     first[Symbol.dispose]();
     const secondAfterDispose = second.tryLock();
-    const disposingAgain = () => first[Symbol.dispose]();
+    // A throw of the second dispose fails the test.
+    first[Symbol.dispose]();
 
     // Assert
     assert.equal(secondAfterUnlock, true, 'An unlock must free the lock');
@@ -512,7 +517,6 @@ describe('FileLock', () => {
       true,
       'A dispose must free the lock that the handle held',
     );
-    assert.doesNotThrow(disposingAgain);
   });
 
   test('tryLock on a handle that holds the lock, and unlock on one that does not, throw', async () => {

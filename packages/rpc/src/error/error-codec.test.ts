@@ -85,7 +85,7 @@ describe('An error that crosses from a thread', () => {
 
     // Act
     const call = client.call('fail', ['listed']);
-    const stack = report(threads.threads[0]!, t.signal);
+    const stack = report(present(threads.threads[0]), t.signal);
     const failure: unknown = await untilAborted(call, t.signal).catch(
       (error: unknown) => error,
     );
@@ -123,12 +123,9 @@ describe('An error that crosses from a thread', () => {
 
     // Assert
     assert.ok(failure instanceof ServerError, String(failure));
+    const code: unknown = Reflect.get(failure, 'code');
     assert.deepEqual(
-      {
-        name: failure.name,
-        message: failure.message,
-        code: Reflect.get(failure, 'code'),
-      },
+      { name: failure.name, message: failure.message, code },
       { name: 'QuotaError', message: 'over the quota', code: 'Q1' },
     );
   });
@@ -217,7 +214,7 @@ describe('An error that crosses from a thread', () => {
 
         // Act
         const call = client.call('fail', [kind]);
-        const stack = report(threads.threads[0]!, t.signal);
+        const stack = report(present(threads.threads[0]), t.signal);
         const failure: unknown = await untilAborted(call, t.signal).catch(
           (error: unknown) => error,
         );
@@ -382,3 +379,10 @@ describe('A codec', () => {
     assert.throws(() => new ErrorCodec([TypeError]), RangeError);
   });
 });
+
+/** The value, or an error when there is none. */
+function present<T>(value: T | null | undefined): T {
+  if (value === null || value === undefined)
+    throw new Error('The test expects a value here.');
+  return value;
+}

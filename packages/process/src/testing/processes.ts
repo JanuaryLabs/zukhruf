@@ -36,7 +36,7 @@ export function groupExists(pgid: number): boolean {
     process.kill(-pgid, 0);
     return true;
   } catch (error) {
-    const code = Reflect.get(Object(error), 'code');
+    const code: unknown = Reflect.get(Object(error), 'code');
     if (code === 'EPERM') return true;
     if (code === 'ESRCH') return false;
     throw error;
@@ -48,7 +48,7 @@ export function killGroup(pgid: number): void {
   try {
     process.kill(-pgid, 'SIGKILL');
   } catch (error) {
-    const code = Reflect.get(Object(error), 'code');
+    const code: unknown = Reflect.get(Object(error), 'code');
     if (code !== 'ESRCH' && code !== 'EPERM') throw error;
   }
 }

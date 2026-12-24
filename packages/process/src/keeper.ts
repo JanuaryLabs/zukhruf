@@ -80,12 +80,13 @@ const SHELL_VARIABLES = ['PWD', 'SHLVL', 'OLDPWD', '_'] as const;
 export function environmentFixes(
   env: Readonly<Record<string, string>>,
 ): string[] {
-  const given = SHELL_VARIABLES.filter((name) => name in env);
   return [
-    ...SHELL_VARIABLES.filter((name) => !(name in env)).flatMap((name) => [
-      '-u',
-      name,
-    ]),
-    ...given.map((name) => `${name}=${env[name]}`),
+    ...SHELL_VARIABLES.filter((name) => env[name] === undefined).flatMap(
+      (name) => ['-u', name],
+    ),
+    ...SHELL_VARIABLES.flatMap((name) => {
+      const value = env[name];
+      return value === undefined ? [] : [`${name}=${value}`];
+    }),
   ];
 }

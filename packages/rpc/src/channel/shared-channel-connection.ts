@@ -113,9 +113,9 @@ export abstract class SharedChannelConnection<Outgoing>
   ) {
     super();
     this.#channel = channel;
-    this.#goneListeners = goneEvents.map(({ name, reason }) => ({
-      name,
-      listener: (...args: unknown[]) => this.#gone(reason(...args)),
+    this.#goneListeners = goneEvents.map((event) => ({
+      name: event.name,
+      listener: (...args: unknown[]) => this.#gone(event.reason(...args)),
     }));
     this.#envelope = new Envelope(tag);
   }

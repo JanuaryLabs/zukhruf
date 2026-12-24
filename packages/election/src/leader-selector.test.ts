@@ -6,7 +6,13 @@ import { setImmediate as afterPendingReactions } from 'node:timers/promises';
 
 import { createClock } from '@sinonjs/fake-timers';
 
-import { Backoff, type Clock, delay } from '@zukhruf/async';
+import {
+  Backoff,
+  type Clock,
+  Latch,
+  delay,
+  untilAborted,
+} from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { describe, test } from '@zukhruf/parameterized-test';
 import { waitFor } from '@zukhruf/testing/async';
@@ -135,14 +141,16 @@ const both = [
   ['without autoRequeue', {}],
 ] as const;
 
+/** The value, or an error when there is none. */
+function present<T>(value: T | null | undefined): T {
+  if (value === null || value === undefined)
+    throw new Error('The test expects a value here.');
+  return value;
+}
+
 /** Holds the leadership until `signal` aborts, and then rejects with its reason, as a writer that runs until it is stopped. */
 const untilStopped = (signal: AbortSignal) =>
-  new Promise<never>((_resolve, reject) => {
-    signal.throwIfAborted();
-    signal.addEventListener('abort', () => reject(signal.reason), {
-      once: true,
-    });
-  });
+  untilAborted(new Promise<never>(() => {}), signal);
 
 /** Resolves when `signal` aborts. */
 const aborted = (signal: AbortSignal) =>
@@ -163,7 +171,7 @@ const settledSoon = async (promise: Promise<unknown>) => {
 
 /** The steps of `election` that give a won claim up or free an attempt. */
 const endings = (election: ScriptedElection) =>
-  election.steps.filter((step) => /^(release|close) /.test(step));
+  election.steps.filter((step) => /^(?:release|close) /.test(step));
 
 /** The number of campaigns that tried the claim of `election`. */
 const tries = (election: ScriptedElection) =>
@@ -630,14 +638,16 @@ describe('A campaign that fails', () => {
     };
     using listening = new DisposableStack();
     process.on('warning', onWarning);
-    listening.defer(() => process.off('warning', onWarning));
+    listening.defer(() => {
+      process.off('warning', onWarning);
+    });
 
     const clock = createClock();
-    const [first, second, third] = [1, 2, 3].map(
-      (attempt) => new Error(`The backend is down (${attempt})`),
-    );
+    const first = new Error('The backend is down (1)');
+    const second = new Error('The backend is down (2)');
+    const third = new Error('The backend is down (3)');
     const election = new ScriptedElection(globalThis, {
-      tries: [first!, second!, 1n, third!, 2n],
+      tries: [first, second, 1n, third, 2n],
     });
     const epochs: bigint[] = [];
     await using _selector = LeaderSelector.start(
@@ -694,7 +704,7 @@ describe('A campaign that fails', () => {
         name: 'LeaderSelectorWarning',
         code: 'ZUKHRUF_ELECTION_LEADER_SELECTOR_CAMPAIGN_FAILED',
         detail: 'election: scripted',
-        message: `The campaign failed, and the selector campaigns again: ${failure!.message}`,
+        message: `The campaign failed, and the selector campaigns again: ${failure.message}`,
         cause: failure,
         isClass: true,
       })),
@@ -765,7 +775,9 @@ describe('A campaign that fails', () => {
     };
     using listening = new DisposableStack();
     process.on('warning', onWarning);
-    listening.defer(() => process.off('warning', onWarning));
+    listening.defer(() => {
+      process.off('warning', onWarning);
+    });
 
     const clock = createClock();
     await using directory = await new TemporaryFiles().directory(
@@ -846,9 +858,9 @@ describe('A lost term', () => {
     await waitFor(() => assert.deepEqual(epochs, [1n, 2n]), {
       signal: t.signal,
     });
-    assert.ok(signals[0]!.reason instanceof LeaseLostError);
+    assert.ok(present(signals[0]).reason instanceof LeaseLostError);
     assert.equal(clock.countTimers(), 0, 'A loss waits no back-off');
-    assert.equal(signals[1]!.aborted, false);
+    assert.equal(present(signals[1]).aborted, false);
     assert.deepEqual(endings(election), ['close 1']);
   });
 
@@ -942,8 +954,8 @@ describe('An interrupt', () => {
     await waitFor(() => assert.equal(signals.length, 2), {
       signal: t.signal,
     });
-    assert.equal(signals[0]!.aborted, true);
-    assert.equal(signals[1]!.aborted, false);
+    assert.equal(present(signals[0]).aborted, true);
+    assert.equal(present(signals[1]).aborted, false);
     assert.deepEqual(endings(election), ['release 1', 'close 1']);
     assert.equal(clock.countTimers(), 0, 'An interrupt waits no back-off');
   });
@@ -998,7 +1010,7 @@ describe('An interrupt', () => {
     await waitFor(() => assert.equal(signals.length, 1), {
       signal: t.signal,
     });
-    assert.equal(signals[0]!.aborted, false);
+    assert.equal(present(signals[0]).aborted, false);
   });
 
   test('over a SQLite election, with autoRequeue, an interrupt resigns the term and campaigns again', async (t) => {
@@ -1089,12 +1101,12 @@ describe('The state of the selector', () => {
     // Arrange: another candidate leads until the test pushes a won try.
     const answers: Array<bigint | 'busy' | Error> = ['busy'];
     const election = new ScriptedElection(globalThis, { tries: answers });
-    const release = Promise.withResolvers<void>();
+    const release = new Latch();
     let running = false;
     await using selector = LeaderSelector.start(election, {
       takeLeadership: async () => {
         running = true;
-        await release.promise;
+        await release.wait();
         running = false;
       },
     });
@@ -1105,7 +1117,7 @@ describe('The state of the selector', () => {
     answers.push(1n);
     await waitFor(() => assert.equal(running, true), { signal: t.signal });
     assert.equal(selector.hasLeadership, true, 'While the task runs');
-    release.resolve();
+    release.open();
     await waitFor(() => assert.equal(running, false), { signal: t.signal });
     await afterPendingReactions();
     assert.equal(selector.hasLeadership, false, 'After the task returned');
@@ -1119,7 +1131,9 @@ describe('The state of the selector', () => {
     };
     using listening = new DisposableStack();
     process.on('warning', onWarning);
-    listening.defer(() => process.off('warning', onWarning));
+    listening.defer(() => {
+      process.off('warning', onWarning);
+    });
 
     const clock = createClock();
     const answers: Array<bigint | 'busy' | Error> = ['busy'];

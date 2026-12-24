@@ -403,7 +403,10 @@ test("with stderr 'stream', the ProcessEndedError of a start holds no stderr, be
 
 test('a started process has only the streams that its options give', () => {
   // Assert: only the type checker reads these starts, so none runs.
-  const typed = async (command: Command, socket: Socket) => {
+  const typed = async (
+    command: Command,
+    socket: Socket,
+  ): Promise<unknown[]> => {
     const piped = await command.start();
     const streamed = await command.start({
       stdout: 'stream',
@@ -424,14 +427,14 @@ test('a started process has only the streams that its options give', () => {
     const stdin: Writable = inherited.stdin;
     const stdout: Readable = streamed.stdout;
     const stderr: Readable = streamed.stderr;
-    return [
+    const members: unknown[] = [
       stdin,
       stdout,
       stderr,
       // @ts-expect-error with stdout 'stream', the caller reads the bytes, so there are no lines
-      streamed.lines(),
+      streamed.lines,
       // @ts-expect-error with stderr 'stream', the caller reads stderr, so there is no tail
-      streamed.stderrTail(),
+      streamed.stderrTail,
       // @ts-expect-error with stdout 'pipe', stdout gives lines, not the bytes
       piped.stdout,
       // @ts-expect-error with stderr 'pipe', stderr gives a tail, not the bytes
@@ -441,22 +444,23 @@ test('a started process has only the streams that its options give', () => {
       // @ts-expect-error with stdin a socket, the process has no stdin
       socketed.stdin,
       // @ts-expect-error with stdout 'inherit', there are no lines
-      inherited.lines(),
+      inherited.lines,
       // @ts-expect-error with stderr 'inherit', there is no tail
-      inherited.stderrTail(),
+      inherited.stderrTail,
       // @ts-expect-error with stdout 'inherit', stdout is not the caller's to read
       inherited.stdout,
       // @ts-expect-error with stderr 'inherit', stderr is not the caller's to read
       inherited.stderr,
       // @ts-expect-error with stdout 'ignore', there are no lines
-      ignoredStdout.lines(),
+      ignoredStdout.lines,
       // @ts-expect-error with stderr 'ignore', there is no tail
-      ignoredStdout.stderrTail(),
+      ignoredStdout.stderrTail,
       // @ts-expect-error with stdout a socket, there are no lines
-      toSocket.lines(),
+      toSocket.lines,
       // @ts-expect-error a ready line needs stdout 'pipe', not 'stream'
       command.start({ stdout: 'stream', ready: { line: 'x' } }),
     ];
+    return members;
   };
   assert.equal(typeof typed, 'function');
 });

@@ -1,13 +1,10 @@
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { describe, test } from 'node:test';
-import { promisify } from 'node:util';
 
 import { createClock } from '@sinonjs/fake-timers';
 
 import { timeout } from './timeout.ts';
-
-const execFileAsync = promisify(execFile);
 
 describe('timeout', () => {
   test('a timeout that the block disposed never aborts, and leaves no timer on the clock', async () => {
@@ -138,7 +135,7 @@ describe('timeout', () => {
     );
   });
 
-  test('a process whose only pending work is a timeout that leaves ref out ends before the signal aborts, as with AbortSignal.timeout', async () => {
+  test('a process whose only pending work is a timeout that leaves ref out ends before the signal aborts, as with AbortSignal.timeout', () => {
     // Arrange: 60 s count in parts of 6 s, longer than the 5 s that the run
     // waits, so a part that keeps the process alive fails the run.
     const program = `
@@ -148,10 +145,10 @@ describe('timeout', () => {
       `;
 
     // Act
-    const { stdout } = await execFileAsync(
+    const stdout = execFileSync(
       process.execPath,
       ['--input-type=module', '--eval', program],
-      { timeout: 5_000 },
+      { encoding: 'utf8', timeout: 5_000 },
     );
 
     // Assert
@@ -162,7 +159,7 @@ describe('timeout', () => {
     );
   });
 
-  test('a process that other work keeps alive past the first parts of a timeout that leaves ref out still ends before the signal aborts: no part keeps it alive', async () => {
+  test('a process that other work keeps alive past the first parts of a timeout that leaves ref out still ends before the signal aborts: no part keeps it alive', () => {
     // Arrange: 2 s count in ten parts of 200 ms. A timer of 500 ms keeps the
     // process alive while the second and the third part start.
     const program = `
@@ -173,10 +170,10 @@ describe('timeout', () => {
       `;
 
     // Act
-    const { stdout } = await execFileAsync(
+    const stdout = execFileSync(
       process.execPath,
       ['--input-type=module', '--eval', program],
-      { timeout: 10_000 },
+      { encoding: 'utf8', timeout: 10_000 },
     );
 
     // Assert
@@ -187,7 +184,7 @@ describe('timeout', () => {
     );
   });
 
-  test('a process whose only pending work is a timeout with ref true stays alive through each part until the signal aborts with a TimeoutError', async () => {
+  test('a process whose only pending work is a timeout with ref true stays alive through each part until the signal aborts with a TimeoutError', () => {
     // Arrange: 200 ms count in ten parts of 20 ms.
     const program = `
         import { timeout } from ${JSON.stringify(import.meta.resolve('./timeout.ts'))};
@@ -196,10 +193,10 @@ describe('timeout', () => {
       `;
 
     // Act
-    const { stdout } = await execFileAsync(
+    const stdout = execFileSync(
       process.execPath,
       ['--input-type=module', '--eval', program],
-      { timeout: 10_000 },
+      { encoding: 'utf8', timeout: 10_000 },
     );
 
     // Assert

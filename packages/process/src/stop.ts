@@ -1,4 +1,4 @@
-import { type Clock, poll } from '@zukhruf/async';
+import { type Clock, Latch, poll } from '@zukhruf/async';
 
 import { errorCode } from './error-code.ts';
 
@@ -22,16 +22,16 @@ export async function stopGroup(
   // A frozen member gets the SIGTERM only when it runs again, so it would wait
   // out the grace; systemd's kill_and_sigcont sends SIGCONT for the same reason.
   signalGroup(pgid, 'SIGCONT');
-  const killed = Promise.withResolvers<void>();
+  const killed = new Latch();
   const timer = clock.setTimeout(() => {
     signalGroup(pgid, 'SIGKILL');
-    killed.resolve();
+    killed.open();
   }, grace);
   const settled = new AbortController();
   try {
     const killedFirst = await Promise.race([
       programEnded.then(() => false),
-      killed.promise.then(() => true),
+      killed.wait().then(() => true),
     ]);
     if (killedFirst) return;
     const emptied = poll(async () => (groupIsEmpty(pgid) ? true : undefined), {
@@ -41,7 +41,7 @@ export async function stopGroup(
     }).catch((error: unknown) => {
       if (!settled.signal.aborted) throw error;
     });
-    await Promise.race([killed.promise, emptied]);
+    await Promise.race([killed.wait(), emptied]);
   } finally {
     settled.abort();
     clock.clearTimeout(timer);

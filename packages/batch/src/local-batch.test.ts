@@ -7,6 +7,8 @@ import { APICallError, Output } from 'ai';
 import { MockLanguageModelV4, MockProviderV4 } from 'ai/test';
 import { z } from 'zod';
 
+import { Latch } from '@zukhruf/async';
+
 import type { BatchResult } from './batch.ts';
 import { LocalBatch } from './local-batch.ts';
 import { UnknownPriceError } from './unknown-price-error.ts';
@@ -285,7 +287,7 @@ describe('LocalBatch', () => {
 
   test('each result comes as soon as its call ends', async () => {
     // Arrange
-    const slowMayEnd = Promise.withResolvers<void>();
+    const slowMayEnd = new Latch();
     const batch = new LocalBatch({
       provider: new MockProviderV4({
         languageModels: {
@@ -293,7 +295,7 @@ describe('LocalBatch', () => {
             provider: 'anthropic.messages',
             modelId: 'claude-haiku-4-5',
             doGenerate: async () => {
-              await slowMayEnd.promise;
+              await slowMayEnd.wait();
               return reply('{"score":1}');
             },
           }),
@@ -320,7 +322,7 @@ describe('LocalBatch', () => {
     })) {
       arrived.push(result.id);
       // The slow call ends only once the fast result was given.
-      if (result.id === 'fast') slowMayEnd.resolve();
+      if (result.id === 'fast') slowMayEnd.open();
     }
 
     // Assert
@@ -331,8 +333,8 @@ describe('LocalBatch', () => {
     // Arrange
     let running = 0;
     let most = 0;
-    const twoRunning = Promise.withResolvers<void>();
-    const mayEnd = Promise.withResolvers<void>();
+    const twoRunning = new Latch();
+    const mayEnd = new Latch();
     const batch = new LocalBatch({
       provider: new MockProviderV4({
         languageModels: {
@@ -342,8 +344,8 @@ describe('LocalBatch', () => {
             doGenerate: async () => {
               running++;
               most = Math.max(most, running);
-              if (running === 2) twoRunning.resolve();
-              await mayEnd.promise;
+              if (running === 2) twoRunning.open();
+              await mayEnd.wait();
               running--;
               return reply('{"score":1}');
             },
@@ -367,11 +369,11 @@ describe('LocalBatch', () => {
         signal: undefined,
       }),
     );
-    await twoRunning.promise;
+    await twoRunning.wait();
     // One turn of the event loop: a third call would start in it.
     await setImmediate();
     const startedBeforeAnyEnded = running;
-    mayEnd.resolve();
+    mayEnd.open();
     const results = await sent;
 
     // Assert
@@ -382,8 +384,8 @@ describe('LocalBatch', () => {
 
   test('an abort starts no new call and stops the batch with its reason', async () => {
     // Arrange
-    const firstStarted = Promise.withResolvers<void>();
-    const firstMayEnd = Promise.withResolvers<void>();
+    const firstStarted = new Latch();
+    const firstMayEnd = new Latch();
     let calls = 0;
     const batch = new LocalBatch({
       provider: new MockProviderV4({
@@ -393,10 +395,10 @@ describe('LocalBatch', () => {
             modelId: 'claude-haiku-4-5',
             doGenerate: async () => {
               calls++;
-              firstStarted.resolve();
+              firstStarted.open();
               // The call in flight ends as usual after the abort, so only
               // the abort can keep the next request from starting.
-              await firstMayEnd.promise;
+              await firstMayEnd.wait();
               return reply('{"score":1}');
             },
           }),
@@ -419,9 +421,9 @@ describe('LocalBatch', () => {
         signal: controller.signal,
       }),
     );
-    await firstStarted.promise;
+    await firstStarted.wait();
     controller.abort(reason);
-    firstMayEnd.resolve();
+    firstMayEnd.open();
 
     // Assert
     await assert.rejects(sent, reason);

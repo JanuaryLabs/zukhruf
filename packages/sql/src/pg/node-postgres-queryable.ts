@@ -506,9 +506,12 @@ class Borrowed {
    * gets no cancel, since the backend may run the next borrower's statement.
    */
   async #cancel(statement: { readonly ended: boolean }): Promise<void> {
-    if (statement.ended) return;
+    // A call, because the compiler keeps the first answer of statement.ended,
+    // and the statement can end during the connect.
+    const ended = () => statement.ended;
+    if (ended()) return;
     const canceller = await connect(this.#pool);
-    if (statement.ended) {
+    if (ended()) {
       canceller.giveBack();
       return;
     }
