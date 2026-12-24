@@ -259,6 +259,11 @@
       "version": "0.8.752",
       "description": "The image of a node-app installs its packages from the root lockfile (#10017). The target prune-lockfile of @nx/js wrote a lockfile with the root's version of a package also when the backend declares another one, and npm ci stopped the image build. In each project whose Dockerfile runs prune-lockfile, that file gets the stages that node-app writes now: manifests, dependencies (npm pkg delete devDependencies, then npm ci --omit=dev --ignore-scripts --workspace <package>) and build, the runtime stage copies /workspace of dependencies in place of its own npm ci, and prune-lockfile leaves the build command and the targets of the package.json. Every other line stays, also those that a person added. A Dockerfile that lost one of the texts node-app wrote stays as a whole, and a next step names the edits to make by hand; one with no prune-lockfile gets no change. A prune-lockfile that another target names stays and is logged.",
       "implementation": "./dist/migrations/update-0-8-752/install-image-from-root-lockfile.js"
+    },
+    "add-tool-output-dockerignore": {
+      "version": "0.8.755",
+      "description": "The root .dockerignore that node-app or prisma wrote (it has the line **/.sdk-it/.project-hash) gets the lines **/test-results.xml, **/test-cpu.jsonl, **/.evlog and **/*.tsbuildinfo that are missing, as both write them now (#9894). The tests, the type check and the server write these files beside the source, so each run changed the build context and the next image build started again at COPY . . with nothing changed. Every other line stays, another generated line that the repo removed stays away, and a repo with no .dockerignore, or with one of its own, gets no change.",
+      "implementation": "./dist/migrations/update-0-8-755/add-tool-output-dockerignore.js"
     }
   },
   "packageJsonUpdates": {
