@@ -77,7 +77,8 @@ export class Server<Local extends Methods<Local>> {
    * goes without the fields that it cannot carry (rpc ADR 0008). Any other
    * answer that the channel refuses goes as a `RemoteSerializationError` in
    * its place, with the refusal as its cause, so the caller does not wait for
-   * ever (rpc ADR 0005).
+   * ever (rpc ADR 0005). The refusal can be an error that a getter of the
+   * returned value threw, so it goes as a thrown error does.
    */
   async #answer(link: ConnectionSupervisor<RpcMessage>, request: RpcRequest) {
     let response: RpcResponse;
@@ -86,21 +87,15 @@ export class Server<Local extends Methods<Local>> {
     } catch (error) {
       response = { id: request.id, error: this.#errors.encode(error) };
     }
-    const refusals: unknown[] = [];
-    for (const answer of carriable(response)) {
-      try {
-        link.send(answer);
-        return;
-      } catch (refusal) {
-        refusals.push(refusal);
-      }
+    try {
+      sendCarriable(link, response);
+    } catch (refusal) {
+      const error = new RemoteSerializationError({ cause: refusal });
+      sendCarriable(link, {
+        id: request.id,
+        error: this.#errors.encode(error),
+      });
     }
-    link.send({
-      id: request.id,
-      error: this.#errors.encode(
-        new RemoteSerializationError({ cause: refusals[0] }),
-      ),
-    });
   }
 
   async #run(notification: RpcNotification) {
@@ -131,9 +126,26 @@ export class Server<Local extends Methods<Local>> {
   }
 }
 
+/** Sends the first of the `carriable` answers that the channel takes, or throws its first refusal when it takes none. */
+function sendCarriable(
+  link: ConnectionSupervisor<RpcMessage>,
+  response: RpcResponse,
+) {
+  const refusals: unknown[] = [];
+  for (const answer of carriable(response)) {
+    try {
+      link.send(answer);
+      return;
+    } catch (refusal) {
+      refusals.push(refusal);
+    }
+  }
+  throw refusals[0];
+}
+
 /**
- * `response`, and then, for a thrown error, the same without what each
- * serializer refuses. The channel's own send decides which one goes.
+ * `response`, and then, for an error, the same without what each serializer
+ * refuses. The channel's own send decides which one goes.
  */
 function* carriable(response: RpcResponse): Generator<RpcResponse> {
   yield response;

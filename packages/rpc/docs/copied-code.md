@@ -1,6 +1,6 @@
 # Code that is in two places
 
-This repository follows the Rule of Three, and it counts places, not packages. This note records the code that is in two places inside this package, and the test helpers that it copied. While both places exist, a fix to one place goes into the other place too, and the commit names both files.
+This repository follows the Rule of Three, and it counts places, not packages. This note records the code that is in two places inside this package, the read that it copied from `@zukhruf/errors`, and the test helpers that it copied. While both places exist, a fix to one place goes into the other place too, and the commit names both files.
 
 The paths are in `packages/rpc/src`.
 
@@ -31,6 +31,12 @@ The paths are in `packages/rpc/src`.
 - Places: the constructor of `ChildProcessConnection` (`channel/child-process-connection.ts`) and of `ProcessChannelConnection` (`channel/process-channel-connection.ts`).
 - Same: each gives `SharedChannelConnection` the event `{ name: 'disconnect', reason: () => undefined }`. `disconnect` tells no reason, and the other end may still run: the exit of a child is not known yet when it comes, and a parent that disconnects goes on.
 - Differs: nothing in the event. The channel is the child for one and `process` for the other.
+
+**The read of a field that can throw.** Written a second time by #10111 (ADR 0008).
+
+- Places: `read` in `packages/errors/src/index.ts` (the source) and `read` in `error/error-codec.ts` (the copy).
+- Same: each gives the value of `Reflect.get(target, field)`, and a stand-in for it when the read throws, whatever it throws.
+- Differs: the stand-in. The source gives `undefined`, because `report` prints a field that it cannot read as one that is not there. The copy gives the symbol `unread`, because the codec names a field that it cannot read, and not one that is `undefined`. The copy takes a `string` for the field, and the source a `PropertyKey`.
 
 **`pipes` of a test.** Counts the `PipeWrap` entries of a list of `process.getActiveResourcesInfo()`, which tells whether an IPC channel is ref'd (#4984 step 1b).
 

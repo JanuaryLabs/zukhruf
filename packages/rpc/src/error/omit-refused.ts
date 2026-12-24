@@ -13,10 +13,10 @@ export function omitRefused(
   encoded: EncodedReason,
   serialize: Serializer,
 ): EncodedReason {
-  if ('value' in encoded) return encoded;
   if ('domException' in encoded) {
     return { domException: omitCause(encoded.domException, serialize) };
   }
+  if (!('fields' in encoded)) return encoded;
   const { carried = [], refused = [] } = Object.groupBy(
     Object.entries(encoded.fields),
     ([, value]) => (carries(serialize, value) ? 'carried' : 'refused'),

@@ -45,5 +45,5 @@ An `ErrorCodec`: it turns a thrown value into data that crosses, and back, as an
 _Avoid_: Serializer, transformer
 
 **Omitted field**:
-An own field of a thrown error, or its cause, that was left out because the channel refused the error with it. `omittedFields` gives the names. A value that the channel changes or drops without a refusal is not one (ADR 0008).
+An own field of an error, or its message, stack or cause, that was left out because the codec could not read it, or because a serializer or a channel refused it. `omittedFields` gives the names. A value that the channel changes or drops without a refusal is not one (ADR 0008).
 _Avoid_: Dropped field, lost field, redacted field

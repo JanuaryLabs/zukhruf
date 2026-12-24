@@ -1,3 +1,4 @@
+import type { ChildProcess } from 'node:child_process';
 import { on } from 'node:events';
 import { Worker } from 'node:worker_threads';
 
@@ -8,6 +9,8 @@ import {
   type NodeStartOptions,
 } from '@zukhruf/process';
 
+import type { RpcMessage } from '../call/rpc-message.ts';
+import { ChildProcessConnection } from '../channel/child-process-connection.ts';
 import { WorkerConnection } from '../channel/worker-connection.ts';
 import type { Connection } from '../connection/connection.ts';
 
@@ -122,19 +125,61 @@ export function startServer(
   ).start(options);
 }
 
+/** A peer that serves this process, and this end of the connection to it. */
+export interface ServingPeer extends AsyncDisposable {
+  connection: Connection<RpcMessage>;
+}
+
+/** The two kinds of peer that serve `target` to this process with the checks `methods`: a thread and a child process. */
+export const servingPeers: readonly {
+  channel: string;
+  start: (
+    target: string,
+    methods: string,
+    signal: AbortSignal,
+  ) => Promise<ServingPeer>;
+}[] = [
+  {
+    channel: "a thread's port",
+    async start(target, methods) {
+      const thread = startThread(serving(target, methods));
+      return {
+        connection: new WorkerConnection(thread, { tag }),
+        [Symbol.asyncDispose]: () => thread[Symbol.asyncDispose](),
+      };
+    },
+  },
+  {
+    channel: "an 'advanced' IPC channel",
+    async start(target, methods, signal) {
+      const admitted = Promise.withResolvers<ChildProcess>();
+      const server = await startServer(target, methods, {
+        admit: admitted.resolve,
+        signal,
+      });
+      return {
+        connection: new ChildProcessConnection(await admitted.promise, { tag }),
+        [Symbol.asyncDispose]: () => server[Symbol.asyncDispose](),
+      };
+    },
+  },
+];
+
 /**
  * A child process that runs `body` with `client` in scope: a `Client` over
- * the IPC channel to this process, whose answers `answers` checks.
+ * the IPC channel to this process, whose answers `answers` checks. Its
+ * messages go out through `send`.
  */
 export function startAsker(
   body: string,
   answers: string,
   options: NodeStartOptions,
+  send = 'process.send.bind(process)',
 ): Promise<NodeProcess> {
   return new NodeCommand(
     `
 		import * as rpc from ${JSON.stringify(rpcUrl.href)};
-		const channel = new rpc.ProcessChannelConnection(process.send.bind(process), { tag: ${JSON.stringify(tag)} });
+		const channel = new rpc.ProcessChannelConnection(${send}, { tag: ${JSON.stringify(tag)} });
 		const client = new rpc.Client(new rpc.ConnectionSupervisor(channel), {
 			errors: new rpc.ErrorCodec([]),
 			answers: ${answers},

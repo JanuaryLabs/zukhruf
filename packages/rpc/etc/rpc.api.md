@@ -133,7 +133,7 @@ export type EncodedReason = EncodedError | EncodedDOMException | EncodedValue;
 // @public
 export interface EncodedValue {
     // (undocumented)
-    value: unknown;
+    value?: unknown;
 }
 
 // @public
@@ -144,8 +144,7 @@ export class ErrorCodec {
     constructor(classes: readonly ErrorClass[]);
     // (undocumented)
     decode(encoded: EncodedReason): unknown;
-    // (undocumented)
-    encode(reason: unknown): EncodedReason;
+    encode(reason: unknown, serialize?: Serializer): EncodedReason;
 }
 
 // @public
@@ -256,6 +255,9 @@ export type RpcResponse = {
     id: string;
     error: EncodedReason;
 };
+
+// @public
+export type Serializer = (value: unknown) => unknown;
 
 // @public
 export class Server<Local extends Methods<Local>> {

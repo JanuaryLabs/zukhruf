@@ -1,4 +1,4 @@
-import { type EncodedReason, isEncodedReason } from '../error/error-codec.ts';
+import type { EncodedReason } from '../error/error-codec.ts';
 import { isRecord } from '../shared/is-record.ts';
 
 /**
@@ -24,6 +24,10 @@ export interface RpcNotification {
 export type RpcResponse =
   { id: string; result: unknown } | { id: string; error: EncodedReason };
 
+/** A response as it arrives. Its error is unchecked: one that the codec cannot read still tells which call it answers. */
+export type ReceivedResponse =
+  { id: string; result: unknown } | { id: string; error: unknown };
+
 /** A received request or notification, checked before the server reads it. */
 export function isRpcCall(
   message: unknown,
@@ -37,11 +41,10 @@ export function isRpcCall(
 }
 
 /** A received response, checked before the client reads it. A JSON line drops a `result` that is `undefined`. */
-export function isRpcResponse(message: unknown): message is RpcResponse {
+export function isRpcResponse(message: unknown): message is ReceivedResponse {
   return (
     isRecord(message) &&
     typeof message.id === 'string' &&
-    !Object.hasOwn(message, 'method') &&
-    (!Object.hasOwn(message, 'error') || isEncodedReason(message.error))
+    !Object.hasOwn(message, 'method')
   );
 }

@@ -5,15 +5,22 @@
 const omittedKey = Symbol.for('@zukhruf/rpc.omittedFields');
 
 /**
- * The names of the own fields that were left out of `error` because a channel
- * refused it with them, such as a function on a thread's port, and `'cause'`
- * for a refused cause. Empty when no channel refused the error, which does not
- * say that every value arrived as it was thrown: a channel can change or drop
- * a value and refuse nothing. IPC gives a `Response` as `{}`, and JSON drops a
- * function (rpc ADR 0008).
+ * The names of what was left out of `error`. The codec leaves out what it
+ * cannot read: an own field whose getter throws, a function `toJSON`,
+ * `'message'` for one that has no text, `'stack'` for one that is no string,
+ * and `'cause'` for one that is a getter, that closes a circle or that comes
+ * after 256 errors. It also leaves out the own fields that a serializer or a
+ * channel refuses, such as a function on a thread's port, and `'cause'` for a
+ * refused cause. Empty when the whole error was read and nothing refused it,
+ * which does not say that every value arrived as it was thrown: a channel can
+ * change or drop a value and refuse nothing. IPC gives a `Response` as `{}`,
+ * and JSON drops a function (rpc ADR 0008).
  */
 export function omittedFields(error: Error): readonly string[] {
-  const names: unknown = Reflect.get(error, omittedKey);
+  const names: unknown = Object.getOwnPropertyDescriptor(
+    error,
+    omittedKey,
+  )?.value;
   return isNames(names) ? names : [];
 }
 
