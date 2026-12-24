@@ -795,52 +795,67 @@ describe('PoolWorkers lends its workers', { concurrency: true }, () => {
     await workers.ready();
   });
 
-  test(
-    'a leader-first owner starts the others together once the first is ready, and replaces a crashed worker at once',
-    { todo: '#6754' },
-    async (t) => {
-      await using folder = await new TemporaryFiles().directory('pool-');
-      const store = join(folder.path, 'store.sqlite');
-      const created: EchoWorker[] = [];
-      await using workers = lending(store, {
-        size: new Fixed(3),
-        startup: new LeaderFirst(),
-        eviction: new NoEviction(),
-        create: () => {
-          const worker = new EchoWorker();
-          created.push(worker);
-          // Only the leader waits for the test; it models a cold cache.
-          if (created.length > 1) worker.release();
-          return worker;
-        },
-      });
-      await using pool = new Pool({ kind: echo(), store, clock: globalThis });
-      await waitFor(() => assert.equal(created.length, 1), {
+  test('a leader-first owner starts the others together once the first is ready, and replaces a crashed worker for the job that needs its slot', async (t) => {
+    await using folder = await new TemporaryFiles().directory('pool-');
+    const store = join(folder.path, 'store.sqlite');
+    const gate = new Latch();
+    class Gated extends EchoWorker {
+      override async run(text: string): Promise<string> {
+        if (text !== 'during warm-up') await gate.wait();
+        return super.run(text);
+      }
+    }
+    const created: EchoWorker[] = [];
+    await using workers = lending(store, {
+      size: new Fixed(3),
+      startup: new LeaderFirst(),
+      eviction: new NoEviction(),
+      create: () => {
+        const worker = new Gated();
+        created.push(worker);
+        // Only the leader waits for the test; it models a cold cache.
+        if (created.length > 1) worker.release();
+        return worker;
+      },
+    });
+    await using pool = new Pool({ kind: echo(), store, clock: globalThis });
+    await waitFor(() => assert.equal(created.length, 1), {
+      signal: t.signal,
+      interval: 10,
+    });
+    const job = pool.run('during warm-up');
+    // The owner lent the job the slot of the leader, whose worker it waits for.
+    await waitFor(() => assert.equal(workers.stats.waiting, 1), {
+      signal: t.signal,
+      interval: 10,
+    });
+    assert.equal(created.length, 1, 'no worker may start beside the leader');
+
+    present(created[0]).release();
+    await workers.ready();
+    assert.equal(created.length, 3);
+    assert.equal(await job, 'during warm-up');
+
+    process.kill(await present(created[1]).pid(), 'SIGKILL');
+    await present(created[1]).exited();
+    const jobs = ['0', '1', '2'].map((text) => pool.run(text));
+    try {
+      // Each job keeps its worker at the gate, so two jobs hold the two live
+      // workers and the third needs the slot of the crashed one (#6754).
+      await waitFor(() => assert.equal(workers.stats.lent, 3), {
         signal: t.signal,
         interval: 10,
       });
-      const job = pool.run('during warm-up');
-      // The owner lent the job the slot of the leader, whose worker it waits for.
-      await waitFor(() => assert.equal(workers.stats.waiting, 1), {
-        signal: t.signal,
-        interval: 10,
-      });
-      assert.equal(created.length, 1, 'no worker may start beside the leader');
-
-      present(created[0]).release();
-      await workers.ready();
-      assert.equal(created.length, 3);
-      assert.equal(await job, 'during warm-up');
-
-      process.kill(await present(created[1]).pid(), 'SIGKILL');
-      await present(created[1]).exited();
-      const results = await Promise.all(
-        Array.from({ length: 3 }, (_, index) => pool.run(String(index))),
-      );
-      assert.deepEqual(results, ['0', '1', '2']);
       assert.equal(created.length, 4);
-    },
-  );
+      gate.open();
+      assert.deepEqual(await Promise.all(jobs), ['0', '1', '2']);
+    } finally {
+      // A failed wait leaves jobs at the gate; they settle before the owner
+      // disposes, so the wait's own error is the one reported.
+      gate.open();
+      await Promise.allSettled(jobs);
+    }
+  });
 
   test('a worker that fails to start fails the job waiting for it, and the next job starts another', async () => {
     await using folder = await new TemporaryFiles().directory('pool-');
