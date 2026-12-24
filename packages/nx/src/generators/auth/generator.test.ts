@@ -36,7 +36,7 @@ test('a backend that is not a node-app stops the generator', async () => {
     authGenerator(tree, { backend: 'apps/api', db: 'packages/db' }),
     {
       message:
-        'apps/api has no sdk-it.config.ts, so it is not a node-app. Run @zukhruf/nx:node-app apps/api first.',
+        'apps/api has no src/server.ts with the line "// @nx-target-name: serve", so it is not a node-app. Run @zukhruf/nx:node-app apps/api first.',
     },
   );
 });

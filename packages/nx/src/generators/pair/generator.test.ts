@@ -82,10 +82,27 @@ test('an api that is not a node-app stops the generator', async () => {
   const tree = generatorTree();
   await reactAppGenerator(tree, { directory: 'apps/web' });
   writeJson(tree, 'apps/backend/package.json', { name: '@acme/backend' });
+  tree.write('apps/backend/src/server.ts', "import './startup.ts';\n");
 
   await assert.rejects(
     pairGenerator(tree, { api: 'apps/backend', web: 'apps/web' }),
-    /apps\/backend has no sdk-it\.config\.ts, so it is not a node-app\. Run @zukhruf\/nx:node-app apps\/backend first\./,
+    /apps\/backend has no src\/server\.ts with the line "\/\/ @nx-target-name: serve", so it is not a node-app\. Run @zukhruf\/nx:node-app apps\/backend first\./,
+  );
+});
+
+test('an api that dropped its generated client stops the generator, which names the client', async () => {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  await reactAppGenerator(tree, { directory: 'apps/web' });
+  tree.delete('apps/backend/sdk-it.config.ts');
+  tree.delete('apps/backend/.sdk-it');
+
+  await assert.rejects(
+    pairGenerator(tree, { api: 'apps/backend', web: 'apps/web' }),
+    {
+      message:
+        'apps/backend has no .sdk-it/package.json, the generated client that pair gives to the web app. Run @zukhruf/nx:node-app apps/backend first, which writes it.',
+    },
   );
 });
 

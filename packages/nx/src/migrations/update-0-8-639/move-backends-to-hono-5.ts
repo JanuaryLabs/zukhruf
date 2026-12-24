@@ -1,7 +1,7 @@
 import { type Tree, formatFiles, joinPathFragments } from '@nx/devkit';
 
 import { appPackageVersions } from '../../generators/versions.ts';
-import { projectRootsWith, raiseDeclaredPins } from '../workspace.ts';
+import { nodeAppRoots, raiseDeclaredPins } from '../workspace.ts';
 
 const name = 'move-backends-to-hono-5';
 
@@ -55,25 +55,22 @@ export const answeringRouteStep = `    // Hono 5 restores c.req.routeIndex when 
 `;
 
 /**
- * #8159: node-app writes Hono 5. In each backend node-app wrote (a project
- * with sdk-it.config.ts), the hono packages that its package.json declares
- * move to node-app's pins, in their section and never down. Hono 5 restores
- * c.req.routeIndex when next() returns, so the routePath() that node-app
- * wrote after `await next()` in src/logging.ts stamps the route of
- * evlogRequestContext itself on every wide event: a logging.ts with that step
- * as node-app wrote it gets the step node-app writes now, and a logging.ts
- * that calls routePath() in another form stays, each call a next step with
- * its file and line (ADR 0017 decision 7).
+ * #8159: node-app writes Hono 5. In each backend node-app wrote, the hono
+ * packages that its package.json declares move to node-app's pins, in their
+ * section and never down. Hono 5 restores c.req.routeIndex when next() returns,
+ * so the routePath() that node-app wrote after `await next()` in src/logging.ts
+ * stamps the route of evlogRequestContext itself on every wide event: a
+ * logging.ts with that step as node-app wrote it gets the step node-app writes
+ * now, and a logging.ts that calls routePath() in another form stays, each call
+ * a next step with its file and line (ADR 0017 decision 7).
  */
 export default async function moveBackendsToHono5(
   tree: Tree,
 ): Promise<{ nextSteps: string[] }> {
-  const nextSteps = projectRootsWith(tree, 'sdk-it.config.ts').flatMap(
-    (root) => [
-      ...movePins(tree, joinPathFragments(root, 'package.json')),
-      ...moveRouteStep(tree, joinPathFragments(root, 'src/logging.ts')),
-    ],
-  );
+  const nextSteps = nodeAppRoots(tree).flatMap((root) => [
+    ...movePins(tree, joinPathFragments(root, 'package.json')),
+    ...moveRouteStep(tree, joinPathFragments(root, 'src/logging.ts')),
+  ]);
   await formatFiles(tree);
   return { nextSteps };
 }

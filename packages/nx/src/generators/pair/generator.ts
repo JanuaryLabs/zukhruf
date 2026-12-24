@@ -89,10 +89,13 @@ export default async function pairGenerator(
   const serverBuild = serverBuildOf(tree, apiRoot);
   const apiName = projectNameOf(tree, apiRoot);
   const webName = projectNameOf(tree, webRoot);
-  const client = readJson<{ name: string }>(
-    tree,
-    `${apiRoot}/.sdk-it/package.json`,
-  );
+  const clientPath = `${apiRoot}/.sdk-it/package.json`;
+  if (!tree.exists(clientPath)) {
+    throw new Error(
+      `${apiRoot} has no .sdk-it/package.json, the generated client that pair gives to the web app. Run @zukhruf/nx:node-app ${apiRoot} first, which writes it.`,
+    );
+  }
+  const client = readJson<{ name: string }>(tree, clientPath);
 
   updateJson(
     tree,

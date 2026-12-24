@@ -1,3 +1,5 @@
+import { serveHeader } from '../node-app.ts';
+
 /**
  * The lines of server.ts that record a crash, above createTerminus. The
  * generator writes them, and a migration adds them to a server.ts that has
@@ -25,7 +27,7 @@ export const portTs = 'const port = Number.parseInt(process.env.PORT, 10);';
  * itself, so serve needs no tsx (#9834).
  */
 export const serverTs = `#!/usr/bin/env node
-// @nx-target-name: serve
+${serveHeader}
 import './startup.ts';
 
 import { createTerminus } from '@godaddy/terminus';
