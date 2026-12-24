@@ -100,6 +100,23 @@ remove() {
   [ "$kind" = volume ] && ids=$(owned volume) && ! echo "$ids" | grep -qxF "$id"
 }
 
+# remove_network <id>
+# A container of another owner can stay on the network for as long as it runs, so
+# it is disconnected. One of $OWNER goes, and its end starts the next try.
+remove_network() {
+  remove "$1" network network --force && return
+  mine=$(owned container) || return
+  # The engine lists an endpoint with no sandbox by "ep-" and its own id, and
+  # only the name leads to its container then.
+  endpoints=$(docker network inspect --format '{{range $key, $endpoint := .Containers}}{{println $key $endpoint.Name}}{{end}}' "$1") || return
+  echo "$endpoints" | while read -r container name; do
+    case $container in ep-*) container=$name ;; esac
+    # What fails here holds the network, and the removal says so.
+    [ -z "$container" ] || echo "$mine" | grep -qxF "$container" || docker network disconnect --force "$1" "$container"
+  done
+  remove "$1" network network --force
+}
+
 # look <kind> <command> <more arguments of it>
 # Insists on the command for each object of the kind.
 look() {
@@ -178,7 +195,7 @@ folder() (
 sweep() (
   insist "container/$OWNER" remove "$OWNER" container id --force --volumes &
   insist list/container look container remove container id --force --volumes &
-  insist list/network look network remove network network --force &
+  insist list/network look network remove_network &
   insist list/volume look volume remove volume volume &
   insist list/step look step undo &
   insist list/folder look folder folder &

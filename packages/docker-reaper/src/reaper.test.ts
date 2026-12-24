@@ -70,6 +70,60 @@ describe('the reaper of an owner', () => {
       }),
   );
 
+  test('removes the network of a killed owner at once from a container of another owner, which keeps running on the network of an owner that lives', async (t) => {
+    // Arrange
+    await using scene = await engine(t.signal);
+    await using living = new DockerOwner({
+      ...scene,
+      images: IMAGES,
+      clock: globalThis,
+    });
+    const kept = `reaper-kept-${scene.run}`;
+    const killed = `reaper-killed-${scene.run}`;
+    await scene.docker.networks.create({
+      Name: kept,
+      Labels: await living.labels(),
+    });
+    const foreign = await scene.docker.containers.create({
+      ...SLEEP,
+      Labels: scene.labels,
+      HostConfig: { NetworkMode: kept },
+    });
+    await foreign.start();
+    await using child = await owner(
+      `const network = await docker.networks.create({ Name: '${killed}', Labels: await owner.labels() });
+       const own = await owner.container(${JSON.stringify({ ...SLEEP, HostConfig: { NetworkMode: killed } })});
+       await own.container.start();
+       await network.connect(await docker.containers.find('${foreign.id}'));
+       console.log('connected'); ${STAY}`,
+      scene,
+      t.signal,
+    );
+    await child.lines()[Symbol.asyncIterator]().next();
+    const observed = async () => {
+      const { State, NetworkSettings } =
+        (await scene.docker.containers.inspect(foreign.id)) ?? {};
+      return {
+        running: State?.Running,
+        names: Object.keys(NetworkSettings?.Networks ?? {}).toSorted(),
+      };
+    };
+    assert.deepEqual(await observed(), {
+      running: true,
+      names: [kept, killed].toSorted(),
+    });
+
+    // Act
+    child.signal('SIGKILL');
+
+    // Assert
+    await objectsLeft(scene, [kept], t.signal);
+    // The other container, and the lease of the owner that lives with its reaper.
+    await left(scene, 3, t.signal);
+    assert.deepEqual(await observed(), { running: true, names: [kept] });
+    assert.deepEqual(await scene.objects(), [kept]);
+  });
+
   test('answers before the labels are given', { skip }, async (t) => {
     // Arrange
     await using scene = await engine(t.signal);
