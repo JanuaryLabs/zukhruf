@@ -579,8 +579,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # A throwaway history: c1, c2 tagged release/1.0.0, c3.
-      - name: The base is the newer of the last green commit and the tag
+      # A throwaway history: c1, c2 tagged release/1.0.0, c3. A tag can be on a
+      # commit that no run checked, so it never moves the base (#8378).
+      - name: The base is the last green commit, or the empty tree
         env:
           RANGE: ${{ github.workspace }}/.github/actions/affected-range/range.sh
         run: |
@@ -595,18 +596,13 @@ jobs:
           expect "no tag, no green commit" "$(base '')" "$(git hash-object -t tree /dev/null)"
           expect "no tag, green c1" "$(base "$c1")" "$c1"
           git commit -q --allow-empty -m c2
-          c2="$(git rev-parse HEAD)"
           git tag release/1.0.0
           git commit -q --allow-empty -m c3
           c3="$(git rev-parse HEAD)"
-          expect "green c1 before the tag" "$(base "$c1")" "$c2"
+          expect "green c1 before the tag" "$(base "$c1")" "$c1"
           expect "green c3 after the tag" "$(base "$c3")" "$c3"
-          expect "no green commit, tag" "$(base '')" "$c2"
+          expect "no green commit, tag" "$(base '')" "$(git hash-object -t tree /dev/null)"
           expect "head" "$(sh "$RANGE" "$c3" | sed -n 's/^head=//p')" "$c3"
-          # A host that releases before CI passes: a tag never moves the base.
-          tagless() { sh "$RANGE" "$1" '' | sed -n 's/^base=//p'; }
-          expect "no tested tags, green c1 before the tag" "$(tagless "$c1")" "$c1"
-          expect "no tested tags, no green commit" "$(tagless '')" "$(git hash-object -t tree /dev/null)"
 
       - name: Find what changed in this repository
         id: range

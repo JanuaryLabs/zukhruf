@@ -1,5 +1,7 @@
 # Release does not wait for CI
 
+Amended on 2026-12-24 (#8378), by the owner ("Delete the input"): `affected-range` has no input `tested-tags` any more, and no tag moves its base. The base is the commit of the last successful run, or the empty tree when there is none. The last consequence below, that other repositories keep the default `release/*`, is no longer true: no repository releases after a green CI, and in a `deploy.yml` that did not give `tested-tags: ''` the default took a release tag on a commit that was never deployed as the base, so that commit's change did not ship (tokenshare, deploy run 49405761883).
+
 Superseded in part on 2026-11-22 (#3271) for how the release versions and tags a commit. The release writes no commit to `main`, tags the pushed commit through the GitHub API and merges nothing into `main` ([ADR 0008](./0008-the-release-writes-no-commit-and-tags-the-pushed-commit.md)).
 
 Superseded in part on 2026-11-22 (#4985) for the other repositories that use `affected-range`. deepagents, sdk-it and elt now release each push before CI too, and give `tested-tags: ''` ([ADR 0009](./0009-every-repository-releases-each-push-with-no-git-writes.md)).
