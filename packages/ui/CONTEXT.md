@@ -49,7 +49,7 @@ The `tooltip` prop: a text that a kit `Tooltip` shows when the user hovers over 
 _Avoid_: Title (the `title` attribute is a different thing), hint, label (an `aria-label` is a different thing)
 
 **Stylesheet**:
-`styles.css`, the one CSS file that an app imports after `@zukhruf/shadcn/styles.css`. It registers the `dist` folder with `@source`, so Tailwind CSS makes the classes of the components.
+`styles.css`, the one CSS file that an app imports after `@zukhruf/shadcn/styles.css`. It registers the `dist` folder with `@source`, so Tailwind CSS makes the classes of the components. It also sizes the mark of a status indicator and holds it to the first word, and it sets the defaults of `--success` and `--warning`, which `@zukhruf/shadcn` does not set.
 _Avoid_: Theme (the theme comes from `@zukhruf/shadcn` and the app), CSS bundle
 
 **Editable**:
@@ -83,3 +83,23 @@ _Avoid_: Pending (a pending promise is a different thing), loading (the loading 
 **Final focus**:
 The element that gets focus when a key ends an edit (Escape, or Enter that commits or cancels): the `finalFocus` ref, or by default the preview. It gets focus in a microtask after the commit that removes the input, before any frame, so a dialog's focus manager never finds focus on the body. An edit that a blur ended does not move focus, so a user who moved focus keeps it. How the edit ended decides, not where focus is. The name is Base UI's, and Base UI returns a dialog's final focus in a microtask too.
 _Avoid_: Restore focus, return focus target
+
+**Status indicator**:
+`StatusIndicator`, a small mark that says what state one thing is in, with its text or its accessible name. "Status indicator" is the name of the pattern in Carbon.
+_Avoid_: Status dot (a dot is one of the marks), status light, badge (a kit `Badge` is a pill that can hold a status indicator)
+
+**Status**:
+The `status` prop: `success`, `warning`, `error`, `in-progress`, `neutral`, `off` or `unknown`. It picks the shape and the color together. The app maps its own states to it.
+_Avoid_: Variant, tone (a tone is a color only), state (the state is the app's own)
+
+**Mark**:
+The drawing of a status indicator. Each status has its own shape, so the color is never the only signal. The mark is as large as the text, `1em`.
+_Avoid_: Icon (the icon is a prop of `TheButton`), dot, glyph
+
+**Neutral**, **off** and **unknown**:
+The three quiet statuses. Neutral is known, and neither good nor bad: idle, waiting, paused. Off is switched off by the user. Unknown means that nobody has a reading.
+_Avoid_: Idle (one case of neutral), disabled, none
+
+**Mark only**:
+The form of a status indicator with an `aria-label` and no text. The mark is then an image with that name.
+_Avoid_: Compact (Carbon's flag), icon-only

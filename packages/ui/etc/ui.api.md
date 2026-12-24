@@ -5,8 +5,10 @@
 ```ts
 
 import { Button } from '@zukhruf/shadcn';
+import type { ComponentProps } from 'react';
 import { JSX } from 'react';
 import { LucideIcon } from 'lucide-react';
+import type { ReactElement } from 'react';
 import { ReactNode } from 'react';
 import { RefObject } from 'react';
 
@@ -26,6 +28,32 @@ export namespace Editable {
     export { EditablePreview as Preview };
     export { EditableInput as Input };
 }
+
+// @public
+export type Status =
+/** It worked, or it is up to date: a check. */
+'success'
+/** It works, but it needs attention: a filled triangle with an exclamation mark. */
+| 'warning'
+/** It failed: a filled circle with a cross. */
+| 'error'
+/** It runs now: an open arc that turns. */
+| 'in-progress'
+/** Known, and neither good nor bad (idle, waiting, paused): a small solid dot. */
+| 'neutral'
+/** Switched off: a hollow ring. */
+| 'off'
+/** Nobody has a reading: a short dash. */
+| 'unknown';
+
+// @public
+export function StatusIndicator(input: StatusIndicatorProps): ReactElement;
+
+// Warning: (ae-forgotten-export) The symbol "WithText" needs to be exported by the entry point index.d.ts
+// Warning: (ae-forgotten-export) The symbol "MarkOnly" needs to be exported by the entry point index.d.ts
+//
+// @public (undocumented)
+export type StatusIndicatorProps = WithText | MarkOnly;
 
 // Warning: (ae-forgotten-export) The symbol "TheButtonProps" needs to be exported by the entry point index.d.ts
 //
