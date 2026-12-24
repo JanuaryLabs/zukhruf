@@ -33,7 +33,7 @@ export class Service {
     this.#clock = clock;
   }
 
-  /** One `launchctl print <target>`: exit code 113 and the lines `pid =` and `last exit code =`. */
+  /** One `launchctl print <target>`: exit code 113, the line `pid =`, and the line that says how the last run ended. */
   state({ signal }: CancelOptions = {}): Promise<ServiceState> {
     return this.#launchctl.print(this.target, signal);
   }

@@ -1,5 +1,7 @@
 # The state of one service comes from print, and only two of its lines
 
+Superseded in part on 2026-12-25 for `lastExitStatus` and the rule of two lines. `lastExit` says how the last run ended, from the one line that `print` has for it: `last exit code`, `last terminating signal` or `last exit reason` ([ADR 0009](./0009-the-state-says-how-the-last-run-ended-from-the-one-line-that-print-has-for-it.md)).
+
 A caller asks three questions about a service. Is it loaded? Does its process run, and with which PID? How did its process end the last time? Two subcommands answer them:
 
 - `print <service-target>`. Its output includes "information about its origin on-disk, its current state, execution context, and last exit status" (launchctl(1), lines 218-220). But: "IMPORTANT: This output is NOT API in any sense at all. Do NOT rely on the structure or information emitted for ANY reason. It may change from release to release without warning." (lines 222-224).

@@ -15,11 +15,11 @@ import { QueueFullError } from '../queue-full-error.ts';
 export const tag = '@zukhruf/sqlite-notify';
 
 /**
- * The classes that the notifications throw or give to `error`, with the
- * `SchemaDriftError` of their first provision. The built-ins,
- * and the errors of `node:sqlite` (an `Error` with `errcode` and `errstr`),
- * cross without a list, so `instanceof` and the result code read as on the
- * main thread.
+ * The classes that the notifications throw or give to `error` or `warning`,
+ * with the `SchemaDriftError` of their first provision. The built-ins, and the
+ * errors of `node:sqlite` (an `Error` with `errcode` and `errstr`), cross
+ * without a list, so `instanceof` and the result code read as on the main
+ * thread.
  */
 export const errors = new ErrorCodec([
   DeniedError,
@@ -67,6 +67,7 @@ export interface ThreadMethods {
 export interface HostMethods {
   notification(notification: Notification): void;
   error(error: EncodedReason): void;
+  warning(warning: EncodedReason): void;
   arm(timer: number, ms: number): void;
   disarm(timer: number): void;
 }
@@ -113,6 +114,8 @@ export const hostParams = {
     isString(params[0].payload),
   error: (params): params is [EncodedReason] =>
     params.length === 1 && isEncodedReason(params[0]),
+  warning: (params): params is [EncodedReason] =>
+    params.length === 1 && isEncodedReason(params[0]),
   arm: (params): params is [number, number] =>
     params.length === 2 && isNumber(params[0]) && isNumber(params[1]),
   disarm: (params): params is [number] =>
@@ -144,6 +147,7 @@ export const threadAnswers = {
 export const hostAnswers = {
   notification: isVoid,
   error: isVoid,
+  warning: isVoid,
   arm: isVoid,
   disarm: isVoid,
 } satisfies {

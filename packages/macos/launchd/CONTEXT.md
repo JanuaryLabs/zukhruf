@@ -61,13 +61,17 @@ _Avoid_: On and off, the `Disabled` key (the key in the job file that the overri
 An instruction to launchd to "run the specified service immediately, regardless of its configured launch conditions" (launchctl(1), lines 97-99). With `-k`, launchd first kills the process that runs: a restart that does not read the job file again.
 _Avoid_: Start (the legacy subcommand, launchctl(1), lines 449-452), reload (a reload reads the job file again: bootout, then bootstrap)
 
-**Last exit status**:
-How the process of a service ended the last time (launchctl(1), lines 218-220). `launchctl print` shows it in the line `last exit code`.
-_Avoid_: Exit code (the code of launchctl itself), return code
+**Run**:
+One process of a service, from its start to its end. A service with `KeepAlive` has many runs, one after the other.
+_Avoid_: Instance, launch (the start only)
+
+**Last exit**:
+How the newest ended run of a service ended, counted since launchd loaded the service. launchctl(1) calls it the last exit status (lines 218-220). It has one of five kinds: never exited, a code (the process exited with a number), a signal (a process signal ended it), the system (macOS ended it, and launchd names the reason) and unknown. While a service runs, its last exit is the one of the run before.
+_Avoid_: Last exit status (it says that there is always a number), crash (a requested stop also ends a run), return code
 
 **Exit code**:
-The code with which launchctl ends. 0 is success. Another code is the error, and `launchctl error <code>` decodes it (launchctl(1), lines 585-588). For example, 113 is "Could not find specified service".
-_Avoid_: Status, last exit status (of a service)
+The number with which a process ends when it exits by itself. The code of a run is in the last exit. Everywhere else in these documents, it is the code of launchctl: 0 is success. Another code is the error, and `launchctl error <code>` decodes it (launchctl(1), lines 585-588). For example, 113 is "Could not find specified service".
+_Avoid_: Status
 
 **Process signal**:
 A Unix signal, such as `SIGTERM`, that `launchctl kill` sends to the process of a running service (launchctl(1), lines 198-201).

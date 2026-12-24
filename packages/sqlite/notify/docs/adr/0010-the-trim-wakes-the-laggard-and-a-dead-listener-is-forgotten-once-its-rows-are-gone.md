@@ -1,5 +1,7 @@
 # The trim wakes the laggard, and a dead listener is forgotten once its rows are gone
 
+Superseded in part on 2026-12-24 (#10042) for the backstop and for a `close`. A laggard writes its position in the read of a wake, a full queue sends the laggards a position request, and a closed connection marks a listener dead only when its presence is free ([ADR 0019](./0019-the-kernel-wakes-a-listener-when-a-sender-ends-so-no-listener-polls.md)).
+
 One file holds every channel. The trim and the full check read the lowest position over all listeners, whatever their channels ([ADR 0005](./0005-a-row-stays-until-each-listener-read-it.md)). Before this decision, a sender found a dead listener only when a wake to that listener's own channel failed ([ADR 0003](./0003-no-hub-each-listener-serves-its-own-socket.md)). Thus a listener that was killed on a channel that nobody sends on again kept its row. Its position held the trim of every channel, and each sender on every channel got `QueueFullError` when the queue was full (backlog #4396). The pool for the computer (#3527) puts every pool of the computer in one file, so a killed host of a quiet pool fills the queue for all.
 
 A second defect has the same result. When `notify` runs in a caller's transaction, it runs in a savepoint. The sender forgot the dead listeners and removed their socket files when the savepoint was released. When the caller's transaction then rolled back, the removal of the rows rolled back too, and the sender did not know the rows any more.

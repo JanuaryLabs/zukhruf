@@ -1,5 +1,7 @@
 # A row stays until each listener read it
 
+Superseded in part on 2026-12-24 (#10042) for the moment of the position write, which was the backstop. A listener writes its position in the read of a wake, at most once a second, and at once at a position request. A `notify` that finds the queue full sends that request to the listeners at the lowest position ([ADR 0019](./0019-the-kernel-wakes-a-listener-when-a-sender-ends-so-no-listener-polls.md)).
+
 Changed in part on 2026-11-15 (#4396) by [ADR 0010](./0010-the-trim-wakes-the-laggard-and-a-dead-listener-is-forgotten-once-its-rows-are-gone.md): at its trim, a sender also wakes the laggards, the listeners at the lowest position, whatever their channels. A dead laggard refuses the connect, and the sender removes its rows. The rest of the decision below stays true.
 
 The notification queue grows with each `notify`. Something must delete the rows. The prior art differs (research 19 §2): Solid Cable trims rows older than one day, so a listener that is slower loses rows; honker leaves the trim to the caller. Postgres keeps each entry until every listener has read it, and fails the sender when the queue is full: "transactions calling NOTIFY will fail at commit" (C10).

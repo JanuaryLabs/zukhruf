@@ -77,6 +77,9 @@ class NotifyThread implements ThreadMethods {
     notifications.on('error', (error) =>
       host.notify('error', [errors.encode(error, structuredClone)]),
     );
+    notifications.on('warning', (warning) =>
+      host.notify('warning', [errors.encode(warning)]),
+    );
     this.#engine = { kind: 'open', notifications, connection };
   }
 
@@ -113,8 +116,8 @@ class NotifyThread implements ThreadMethods {
   /**
    * A TestClock gives its targets a turn of the event loop before it asks
    * them (clock.js:193-200). The notifications' loop is this thread's, so the
-   * turn is taken here: a backstop that a fire woke has read the file and
-   * sent its notifications before this answer.
+   * turn is taken here: a wake that came before the question has read the
+   * queue and sent its notifications before this answer.
    */
   async idle() {
     await setImmediate();

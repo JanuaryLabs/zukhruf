@@ -40,6 +40,7 @@ export interface ThreadHost {
   readonly remote: boolean;
   notification(notification: Notification): void;
   error(error: unknown): void;
+  warning(warning: unknown): void;
   /** The thread threw an error that nothing in it caught, and ends. */
   crashed(thread: EngineThread, error: unknown): void;
   /** The thread ended without being asked to. */
@@ -49,8 +50,9 @@ export interface ThreadHost {
 /**
  * One worker thread of the notifications, from its spawn to its exit, and
  * the host's end of its link: a `Client` for the thread's methods, and a
- * `Server` of the notifications, the errors and the timers. A link carries
- * one thread only, so a call in flight on a lost thread never goes out again.
+ * `Server` of the notifications, the errors, the warnings and the timers. A
+ * link carries one thread only, so a call in flight on a lost thread never goes
+ * out again.
  */
 export class EngineThread {
   readonly #worker: Worker;
@@ -64,7 +66,7 @@ export class EngineThread {
   #out = 0;
   /** Broadcasts each answer, so that `idle` waits while calls are out. */
   readonly #answered = new Cond();
-  /** What reached the host from the thread, counted: the answers, the notifications and the errors. */
+  /** What reached the host from the thread, counted: the answers, the notifications, the errors and the warnings. */
   #arrivals = 0;
   #arrivalsAtIdle = 0;
   /** Whether the host still talks to the thread, or let it go. */
@@ -212,6 +214,10 @@ export class EngineThread {
       error: (error) => {
         this.#arrivals++;
         host.error(errors.decode(error));
+      },
+      warning: (warning) => {
+        this.#arrivals++;
+        host.warning(errors.decode(warning));
       },
       arm: (timer, ms) => {
         this.#timers.set(

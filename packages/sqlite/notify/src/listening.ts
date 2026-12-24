@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 import type { Socket } from 'node:net';
 import type { DatabaseSync, StatementSync } from 'node:sqlite';
 
-import { type Clock, delay } from '@zukhruf/async';
+import type { Clock } from '@zukhruf/async';
 import type { PresenceGroup } from '@zukhruf/fs';
 import { PipeEndpoint, type PipeServer } from '@zukhruf/pipes';
 import {
@@ -16,6 +16,7 @@ import { transaction } from '@zukhruf/sqlite-transaction';
 
 import { integer, text } from './columns.ts';
 import { HIGHEST_ID } from './schema.ts';
+import { POSITION_REQUEST } from './wake-bytes.ts';
 
 /** One row of the notification queue, as the listener reads it. */
 export interface QueuedNotification {
@@ -32,28 +33,43 @@ export interface ListeningOptions {
   readonly clock: Clock;
   /** Gets each row of a channel that this listener listens on, in id order. */
   readonly deliver: (notification: QueuedNotification) => void;
-  /** Gets a failure that no caller awaits. */
+  /** Gets a failed read: a notification can wait for the next wake. */
   readonly fail: (error: unknown) => void;
+  /** Gets a failed position write, which keeps no notification from the listener. */
+  readonly warn: (error: unknown) => void;
 }
 
-// The backstop reads data_version once a second (ADR 0002), and writes the
-// position at most as often (ADR 0005).
-const BACKSTOP_INTERVAL = 1000;
+// The listener writes its position at most this often, but for a position
+// request: a write at each wake takes the write lock from the senders (ADR
+// 0019).
+const POSITION_INTERVAL = 1000;
 
-/** The connections that senders made to the listener's socket. Any byte that comes is a wake. */
-class Inbox extends EventEmitter<{ wake: [] }> {
+/**
+ * The connections that senders made to the listener's socket. A connection
+ * that comes, a byte on it and its end are each a wake: the kernel gives the
+ * end of each sender, however it ends (ADR 0019).
+ */
+class Inbox extends EventEmitter<{
+  wake: [];
+  'position request': [];
+}> {
   readonly #sockets = new Set<Socket>();
 
   accept(socket: Socket): void {
-    this.#sockets.add(socket);
-    socket.on('data', () => {
+    const wake = () => {
       this.emit('wake');
+    };
+    this.#sockets.add(socket);
+    socket.on('data', (bytes) => {
+      this.emit(bytes.includes(POSITION_REQUEST) ? 'position request' : 'wake');
     });
+    socket.on('end', wake);
     // A sender that goes away is normal; its close follows.
-    socket.on('error', () => {});
+    socket.on('error', wake);
     socket.on('close', () => {
       this.#sockets.delete(socket);
     });
+    wake();
   }
 
   destroy(): void {
@@ -63,8 +79,8 @@ class Inbox extends EventEmitter<{ wake: [] }> {
 
 /**
  * A listener from its registration to its last unlisten: its presence, its
- * own connection to the file, its socket, its row and the backstop. Each
- * first `listen` makes a new one, with a new listener id and a new socket.
+ * own connection to the file, its socket and its row. Each first `listen`
+ * makes a new one, with a new listener id and a new socket.
  */
 export class Listening {
   /** 16 random bytes in hex: the name of the socket and the key of the row. */
@@ -77,13 +93,10 @@ export class Listening {
   // Each channel, with the highest id at the commit of its listen: the
   // channel delivers only the rows above it (C3).
   readonly #channels: Map<string, number>;
-  // Aborts at the end of the listener: the backstop stops, and reads stop.
-  readonly #ended = new AbortController();
   readonly #rows: StatementSync;
-  readonly #dataVersion: StatementSync;
   #last: number;
   #position: number;
-  #seenVersion: number;
+  #lastPositionWrite = -Infinity;
 
   constructor(
     id: string,
@@ -106,10 +119,8 @@ export class Listening {
     this.#rows = database.prepare(
       'SELECT id, channel, payload, process_id FROM zukhruf_notify_queue WHERE id > ? ORDER BY id',
     );
-    this.#dataVersion = database.prepare('PRAGMA data_version');
-    this.#seenVersion = this.#readDataVersion();
     inbox.on('wake', () => this.read());
-    void this.#runBackstop(this.#ended.signal).catch(options.fail);
+    inbox.on('position request', () => this.readAndWritePosition());
   }
 
   /** A later listen: one BEGIN IMMEDIATE transaction inserts the channel row and reads the highest id. */
@@ -145,7 +156,6 @@ export class Listening {
   /** Removes this listener's rows, closes its socket and its connection, and ends its presence last. */
   async end(): Promise<void> {
     if (this.#hasEnded()) return;
-    this.#ended.abort();
     this.#channels.clear();
     await using ending = new AsyncDisposableStack();
     ending.use(this.#presence);
@@ -165,12 +175,26 @@ export class Listening {
     );
   }
 
+  /** A wake: reads, and writes the position when the last write was long enough ago. */
+  read(): void {
+    this.#read();
+    const now = this.#options.clock.performance.now();
+    if (now - this.#lastPositionWrite >= POSITION_INTERVAL)
+      this.#advancePosition();
+  }
+
+  /** A position request: reads, and writes the position at once. */
+  readAndWritePosition(): void {
+    this.#read();
+    this.#advancePosition();
+  }
+
   /**
    * Reads the rows above the last id on the listener's own connection,
    * outside a transaction, with one statement read to the end (research 20b
    * T4), and delivers the rows of its channels.
    */
-  read(): void {
+  #read(): void {
     if (this.#hasEnded()) return;
     let rows: QueuedNotification[];
     try {
@@ -193,51 +217,30 @@ export class Listening {
     }
   }
 
+  // A listener has a channel until its end.
   #hasEnded(): boolean {
-    return this.#ended.signal.aborted;
+    return this.#channels.size === 0;
   }
 
-  async #runBackstop(signal: AbortSignal): Promise<void> {
-    for (;;) {
-      try {
-        await delay(BACKSTOP_INTERVAL, { clock: this.#options.clock, signal });
-      } catch (error) {
-        if (signal.aborted) return;
-        throw error;
-      }
-      this.#check();
-    }
-  }
-
-  // The backstop: reads the queue when data_version changed, then writes the
-  // position when it moved. A busy file skips the write until the next check.
-  #check(): void {
-    try {
-      const version = this.#readDataVersion();
-      if (version !== this.#seenVersion) {
-        this.#seenVersion = version;
-        this.read();
-      }
-    } catch (error) {
-      this.#options.fail(error);
-    }
-    if (this.#hasEnded() || this.#last <= this.#position) return;
+  // A write that fails waits for a later wake: a sender wakes the listener at
+  // the lowest position again at each trim, and requests the position again at
+  // each full queue.
+  #advancePosition(): void {
+    if (this.#hasEnded() || this.#last === this.#position) return;
+    this.#lastPositionWrite = this.#options.clock.performance.now();
     try {
       this.#writePosition();
       this.#position = this.#last;
     } catch (error) {
-      // Another connection holds the write lock past the busy timeout: the
-      // position waits for the next backstop.
       if (sqliteResultCode(error)?.code !== SQLITE_BUSY)
-        this.#options.fail(error);
+        this.#options.warn(error);
     }
   }
 
   // node:sqlite is synchronous, so a write that waits for the lock stops the
   // event loop of the listener. The busy timeout is a setting of the
   // connection (node:sqlite has none for one statement), so the write runs
-  // with a busy timeout of 0: a busy file fails it at once, and the next
-  // backstop tries again (ADR 0005).
+  // with a busy timeout of 0: a busy file fails it at once (ADR 0005).
   #writePosition(): void {
     const timeout = integer(
       this.#database.prepare('PRAGMA busy_timeout').get(),
@@ -251,10 +254,6 @@ export class Listening {
     } finally {
       this.#database.exec(`PRAGMA busy_timeout = ${timeout}`);
     }
-  }
-
-  #readDataVersion(): number {
-    return integer(this.#dataVersion.get(), 'data_version');
   }
 }
 

@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-11-20 (backlog #3527). Built on one computer (2026-11-20): the owner listens on "a new job" and tells "an output" after each settle; each `Pool` listens on "an output" before it sends, tells "a new job" after each send and again while its job waits, and reads the store at each wake and at its backstop of 1 s. News that comes while the owner's fetch or a result's read of the store is out is counted, so it is not lost (`docs/copied-code.md`). Postgres `LISTEN` / `NOTIFY` waits for ADR 0025.
 
+Superseded in part on 2026-12-24 (#10042) for the reason of the interval of 1 s. `sqlite-notify` has no backstop any more: the kernel wakes a listener when a sender ends ([its ADR 0019](../../../sqlite/notify/docs/adr/0019-the-kernel-wakes-a-listener-when-a-sender-ends-so-no-listener-polls.md)). The pool keeps its own backstop at 1 s, because it finds what no notification tells: a host that ended between the commit of the store and its notify, and a job that the monitor of the store failed. The cost of the backstop of `sqlite-notify` in an idle host, under Consequences, is gone too.
+
 Two kinds of news travel between the hosts of a pool (map tickets 10 and 11):
 
 1. A host wrote a new job, and the owner must learn it.

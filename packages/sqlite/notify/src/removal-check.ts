@@ -11,7 +11,7 @@ import type { Wakes } from './wakes.ts';
 export class RemovalCheck {
   readonly #database: DatabaseSync;
   readonly #wakes: Wakes;
-  readonly #fail: (error: unknown) => void;
+  readonly #warn: (error: unknown) => void;
   readonly #listener: StatementSync;
   // The dead listeners whose rows the notifies of this turn removed; a
   // microtask is queued while the map is not empty.
@@ -20,11 +20,11 @@ export class RemovalCheck {
   constructor(
     database: DatabaseSync,
     wakes: Wakes,
-    fail: (error: unknown) => void,
+    warn: (error: unknown) => void,
   ) {
     this.#database = database;
     this.#wakes = wakes;
-    this.#fail = fail;
+    this.#warn = warn;
     this.#listener = database.prepare(
       'SELECT 1 FROM zukhruf_notify_listener WHERE id = ?',
     );
@@ -48,7 +48,7 @@ export class RemovalCheck {
         new Map(pending.filter(([id]) => this.#listener.get(id) === undefined)),
       );
     } catch (error) {
-      this.#fail(error);
+      this.#warn(error);
     }
   }
 }

@@ -43,9 +43,9 @@ function positionsIn(path: string): number[] {
     .map((row) => Number(row['position']));
 }
 
-// The sender connects on the microtask after its notify. A connect that the
-// test starts after that one ends after it too, so by then the sender knows
-// whether the listener is dead.
+// The sender connects inside its notify. A connect that the test starts after
+// that one ends after it too, so by then the sender knows whether the listener
+// is dead.
 async function connectAfterTheSender(address: string): Promise<string> {
   await Promise.resolve();
   try {
@@ -97,16 +97,11 @@ describe('the queue holds a row until each listener read it', () => {
   test('C10: a full queue fails the sender program with QueueFullError, and its transaction does not commit; the listener position frees it', async (t) => {
     await using folder = await new TemporaryFiles().directory('notify-');
     const path = `${folder.path}/app.sqlite`;
-    const clock = createClock();
-    using listenerConnection = open(path, {
-      journal: new WriteAheadLog({ synchronous: 'full' }),
-    });
-    await using listener = new Notifications(
-      new SqliteDatabase(listenerConnection),
-      { clock: clock },
-    );
-    const heard = hear(listener);
-    await listener.listen('jobs');
+    await using listener = await startProgram(path, { signal: t.signal });
+    listener.do({ do: 'listen', channel: 'jobs' });
+    await listener.printedOne((p) => p.event === 'listened');
+    // Stopped, the listener reads nothing, so its position stays.
+    listener.process.signal('SIGSTOP');
     await using sender = await startProgram(path, {
       signal: t.signal,
       maxQueuedNotifications: 3,
@@ -125,7 +120,6 @@ describe('the queue holds a row until each listener read it', () => {
     assert.equal((await send('j0'))?.event, 'committed');
     assert.equal((await send('j1'))?.event, 'committed');
     assert.equal((await send('j2'))?.event, 'committed');
-    await heard.count(3, { signal: t.signal });
     assert.deepEqual(await send('j3'), {
       event: 'failed',
       name: 'QueueFullError',
@@ -134,11 +128,14 @@ describe('the queue holds a row until each listener read it', () => {
     });
     assert.deepEqual(jobsIn(path), ['j0', 'j1', 'j2']);
 
-    await clock.tickAsync(1000);
+    listener.process.signal('SIGCONT');
+    await waitFor(() => assert.deepEqual(positionsIn(path), [3]), {
+      signal: t.signal,
+    });
 
     assert.equal((await send('j4'))?.event, 'committed');
     assert.deepEqual(
-      (await heard.count(4, { signal: t.signal })).map((n) => n.payload),
+      (await listener.heard(4)).map((n) => n.payload),
       ['j0', 'j1', 'j2', 'j4'],
     );
   });
@@ -220,7 +217,7 @@ describe('the queue holds a row until each listener read it', () => {
     );
   });
 
-  test('a position write that finds the file busy is skipped, and a later backstop writes it', async (t) => {
+  test('a position write that finds the file busy is skipped, and a later wake writes it', async (t) => {
     await using folder = await new TemporaryFiles().directory('notify-');
     const path = `${folder.path}/app.sqlite`;
     const clock = createClock();
@@ -233,19 +230,23 @@ describe('the queue holds a row until each listener read it', () => {
     );
     const heard = hear(listener);
     await listener.listen('jobs');
-    await using other = await startProgram(path, { signal: t.signal });
-    other.do({ do: 'notify', channel: 'jobs', payloads: ['read'] });
+    using holder = open(path, {
+      journal: new WriteAheadLog({ synchronous: 'full' }),
+    });
+
+    // The listener of the same instance reads on the next microtask, and the
+    // holder has the write lock by then.
+    listener.notify('jobs', 'read');
+    holder.exec('BEGIN IMMEDIATE');
     await heard.count(1, { signal: t.signal });
-    other.do({ do: 'hold the write lock' });
-    await other.printedOne((p) => p.event === 'locked');
-
-    await clock.tickAsync(1000);
     assert.deepEqual(positionsIn(path), [0]);
-    other.do({ do: 'release the write lock' });
-    await other.printedOne((p) => p.event === 'released');
-    await clock.tickAsync(1000);
+    holder.exec('COMMIT');
+    // Past the interval of the position writes.
+    clock.tick(1000);
+    listener.notify('jobs', 'read later');
+    await heard.count(2, { signal: t.signal });
 
-    assert.deepEqual(positionsIn(path), [1]);
+    assert.deepEqual(positionsIn(path), [2]);
     assert.deepEqual(heard.errors, []);
   });
 });
@@ -675,7 +676,7 @@ describe("a listener's presence beside the database", () => {
   });
 
   test(
-    'a sender in the process of a live listener whose listen queue is full asks its presence, which stays locked for every program: the listener keeps its rows, the lost wake goes to error, and it gets every notification',
+    'a sender in the process of a live listener whose listen queue is full asks its presence, which stays locked for every program: the listener keeps its rows and gets every notification, and nothing goes to error',
     {
       skip:
         process.platform !== 'darwin' &&
@@ -758,8 +759,7 @@ describe("a listener's presence beside the database", () => {
           (await heard.count(2, { signal: t.signal })).map((n) => n.payload),
           ['n0', 'n1'],
         );
-        assert.equal(errors.length, 1);
-        assert.ok(errors[0] instanceof NoServerError);
+        assert.deepEqual(errors, []);
       } finally {
         await flood.terminate();
       }

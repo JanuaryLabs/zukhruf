@@ -7,6 +7,7 @@ import {
   PermissionDeniedError,
   ServiceNotFoundError,
 } from '../errors.ts';
+import type { LastExit } from '../service/last-exit.ts';
 import type { ServiceState } from '../service/service-state.ts';
 import type { Domain } from './domain.ts';
 
@@ -22,10 +23,14 @@ const NO_SUCH_PROCESS = 3;
 const IN_PROGRESS = 36;
 const SERVICE_NOT_FOUND = 113;
 
-// Two top-level lines of `print`, which "is NOT API" (launchctl(1), lines
-// 222-224): the package reads no other part of it (ADR 0006).
+// Top-level lines of `print`, which "is NOT API" (launchctl(1), lines
+// 222-224): the package reads no other part of it (ADR 0006). A service has
+// one of the last four, or a form that they do not match (ADR 0009).
 const PID = /^\tpid = (\d+)$/m;
-const LAST_EXIT_CODE = /^\tlast exit code = (\d+)/m;
+const NEVER_EXITED = /^\tlast exit code = \(never exited\)$/m;
+const LAST_EXIT_CODE = /^\tlast exit code = (\d+)(?:: .+)?$/m;
+const LAST_TERMINATING_SIGNAL = /^\tlast terminating signal = .+: (\d+)$/m;
+const LAST_EXIT_REASON = /^\tlast exit reason = (.+)$/m;
 
 /** `/bin/launchctl`, and what its answers mean for each subcommand that the package runs. */
 export class Launchctl {
@@ -36,11 +41,10 @@ export class Launchctl {
     if (answer.exitCode === SERVICE_NOT_FOUND) return { state: 'not loaded' };
     this.#succeeded(args, answer);
     const pid = PID.exec(answer.stdout)?.[1];
-    const code = LAST_EXIT_CODE.exec(answer.stdout)?.[1];
-    const lastExitStatus = code === undefined ? undefined : Number(code);
+    const lastExit = this.#lastExit(answer.stdout);
     return pid === undefined
-      ? { state: 'not running', lastExitStatus }
-      : { state: 'running', pid: Number(pid), lastExitStatus };
+      ? { state: 'not running', lastExit }
+      : { state: 'running', pid: Number(pid), lastExit };
   }
 
   /** true when launchd has forgotten the service; false while the bootout goes on. */
@@ -90,6 +94,17 @@ export class Launchctl {
   ): Promise<void> {
     const args = ['kill', String(processSignal), target];
     this.#found(args, await this.#run(args, signal), target);
+  }
+
+  #lastExit(print: string): LastExit {
+    if (NEVER_EXITED.test(print)) return { kind: 'never exited' };
+    const code = LAST_EXIT_CODE.exec(print)?.[1];
+    if (code !== undefined) return { kind: 'code', code: Number(code) };
+    const signal = LAST_TERMINATING_SIGNAL.exec(print)?.[1];
+    if (signal !== undefined) return { kind: 'signal', signal: Number(signal) };
+    const reason = LAST_EXIT_REASON.exec(print)?.[1];
+    if (reason !== undefined) return { kind: 'system', reason };
+    return { kind: 'unknown' };
   }
 
   #found(args: readonly string[], answer: Answer, target: string): void {

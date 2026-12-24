@@ -36,7 +36,11 @@ type Phase =
  * pg-boss's LISTEN reconnects (db.js:159-178).
  */
 export class NotificationsThread
-  extends EventEmitter<{ notification: [Notification]; error: [unknown] }>
+  extends EventEmitter<{
+    notification: [Notification];
+    error: [unknown];
+    warning: [unknown];
+  }>
   implements AsyncDisposable
 {
   readonly #options: EngineOptions;
@@ -217,7 +221,7 @@ export class NotificationsThread
         }
         this.#failures++;
         this.#phase = this.#attempt(backoff(this.#failures), true);
-        this.#error(error);
+        this.#report('error', error);
       },
     );
     return { kind: wait > 0 ? 'backoff' : 'opening', attempt };
@@ -285,18 +289,18 @@ export class NotificationsThread
     try {
       this.emit('notification', notification);
     } catch (error) {
-      this.#error(error);
+      this.#report('error', error);
     }
   }
 
   /**
-   * An `error` that nobody hears, or that a listener throws, ends the host
-   * as it ends the main thread's process; the link's server would make it a
-   * warning.
+   * An `error` that nobody hears, or what a listener of the event throws,
+   * ends the host as it ends the main thread's process; the link's server
+   * would make it a process warning.
    */
-  #error(error: unknown) {
+  #report(event: 'error' | 'warning', error: unknown) {
     try {
-      this.emit('error', error);
+      this.emit(event, error);
     } catch (thrown) {
       process.nextTick(() => {
         throw thrown;
@@ -309,12 +313,13 @@ export class NotificationsThread
       clock: this.#clock,
       remote: this.#remote,
       notification: (notification) => this.#deliver(notification),
-      error: (error) => this.#error(error),
+      error: (error) => this.#report('error', error),
+      warning: (warning) => this.#report('warning', warning),
       // A crash during an attempt fails the attempt, which reports it once.
       crashed: (thread, error) => {
         const phase = this.#phase;
         if (phase.kind === 'live' && phase.thread === thread)
-          this.#error(error);
+          this.#report('error', error);
       },
       lost: (thread) => {
         const phase = this.#phase;

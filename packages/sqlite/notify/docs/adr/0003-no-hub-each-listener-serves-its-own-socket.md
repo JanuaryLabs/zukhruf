@@ -1,5 +1,7 @@
 # No hub: each listener serves its own socket
 
+Superseded in part on 2026-12-24 (#10042) for the moment of the connect, for the owed wake and for a `close`. A sender connects inside its transaction. It writes a wake for each transaction, inside the call that ends it, and owes none: the size of the listener's socket and its listen queue are the limit for a hung one. A `close` removes a listener's rows only when its presence is free ([ADR 0019](./0019-the-kernel-wakes-a-listener-when-a-sender-ends-so-no-listener-polls.md)).
+
 Changed in part on 2026-11-15 (#4396) by [ADR 0010](./0010-the-trim-wakes-the-laggard-and-a-dead-listener-is-forgotten-once-its-rows-are-gone.md): a sender also wakes the laggards at its trim, so a dead listener on a channel that nobody sends on is found too. After a `notify` in the caller's transaction, the sender reads on the next microtask whether a dead listener's rows are gone, and removes them again in each `notify` until they are. Only then does it remove the socket file. The rest of the decision below stays true.
 
 The wake must reach each listening program. Two shapes fit the contract with the table (research 19 §4). In a hub, an elected program serves one socket, and each program connects to it. With no hub, each listener serves its own socket and writes its address in the file, and a sender connects to each address. `@zukhruf/mutex` and `@zukhruf/single-flight` use a hub.

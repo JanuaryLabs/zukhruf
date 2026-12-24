@@ -461,6 +461,14 @@ export class SqliteJobQueue
     notifications.on('error', (error) => {
       this.emit('error', toError(error));
     });
+    // No notification is missing after it (sqlite-notify ADR 0019).
+    notifications.on('warning', (error) => {
+      this.emit('warning', {
+        message:
+          'The notifier of the queue file failed; no notification is missing.',
+        data: { type: 'notifier_warning', error: toError(error).message },
+      });
+    });
     return { kind: 'file', notifications };
   }
 

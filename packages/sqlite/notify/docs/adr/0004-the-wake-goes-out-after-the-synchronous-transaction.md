@@ -1,5 +1,7 @@
 # The wake goes out after the synchronous transaction
 
+Superseded in part on 2026-12-24 (#10042) for the moment of the wakes. They go out inside the call that ends the transaction, which the `sqlite.db.query` diagnostics channel of Node.js tells, also for a transaction that stays open across an `await`. On the microtask, they waited for all the work that the sender did after its commit. Only the listener of the sending instance still reads on the next microtask. A program that is killed before its wakes wakes the listeners by the end of its connections ([ADR 0019](./0019-the-kernel-wakes-a-listener-when-a-sender-ends-so-no-listener-polls.md)). The rest of the decision below stays true.
+
 Postgres signals the listeners after the commit (`AtCommit_Notify`, `async.c:70-80`). `node:sqlite` has no commit hook: its `Database` has no update, commit or WAL hook (research 19 §2, read in the prototype of Node 26.13.0). So `notify` cannot learn when the caller's transaction commits.
 
 The family has a rule that gives the same moment. "`work` must be synchronous. `node:sqlite` is synchronous, and a transaction cannot stay open across an `await`" (`packages/sqlite/transaction/README.md`). A transaction of the family begins and ends in one synchronous run of code.

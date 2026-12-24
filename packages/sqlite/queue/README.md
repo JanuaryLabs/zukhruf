@@ -2,7 +2,7 @@
 
 A program sends jobs to a queue, and workers do the jobs later, also after the program restarts. [pg-boss](https://github.com/timgit/pg-boss) is a job queue that keeps its jobs in Postgres. A program that has no Postgres server, for example a desktop app or a CLI, cannot use it. This package keeps the jobs in one SQLite file through `node:sqlite`, and gives the API of pg-boss: the same method names, the same options, the same results and the same errors. The API is a declared subset of pg-boss: 19 methods of `PgBoss`.
 
-Zero divergence is the contract. A parity suite runs each scenario on real pg-boss 12.39.0 over PGlite, then on this package on the main thread and on `SqliteJobQueueThread`. Then it compares what each form returned, stored and emitted with what pg-boss did. A test passes only when each form is equal to pg-boss. Thus a program can change from one engine to the other and keep its code. The divergences that the package accepts each have their own record: one release of the package works on a queue file, where pg-boss lets an older release run on a newer schema ([ADR 0013](./docs/adr/0013-the-file-records-no-release-and-one-release-of-the-package-works-on-a-file.md)), a `startAfter` string outside the forms that this package resolves throws `UnsupportedStartAfterError` ([Errors](#errors)), and `fetch()` and `work()` take neither of the two sort options that pg-boss deprecated ([ADR 0011](./docs/adr/0011-fetch-and-work-take-no-sort-options.md)).
+Zero divergence is the contract. A parity suite runs each scenario on real pg-boss 12.39.0 over PGlite, then on this package on the main thread and on `SqliteJobQueueThread`. Then it compares what each form returned, stored and emitted with what pg-boss did. A test passes only when each form is equal to pg-boss. Thus a program can change from one engine to the other and keep its code. The divergences that the package accepts each have their own record: one release of the package works on a queue file, where pg-boss lets an older release run on a newer schema ([ADR 0013](./docs/adr/0013-the-file-records-no-release-and-one-release-of-the-package-works-on-a-file.md)), a `startAfter` string outside the forms that this package resolves throws `UnsupportedStartAfterError` ([Errors](#errors)), `fetch()` and `work()` take neither of the two sort options that pg-boss deprecated ([ADR 0011](./docs/adr/0011-fetch-and-work-take-no-sort-options.md)), and a `warning` of `@zukhruf/sqlite-notify`, after which no notification is missing, is a `warning` of the type `notifier_warning`, which pg-boss does not have ([ADR 0019 of `@zukhruf/sqlite-notify`](../notify/docs/adr/0019-the-kernel-wakes-a-listener-when-a-sender-ends-so-no-listener-polls.md)).
 
 The words in these documents have one meaning each. See the glossary in [CONTEXT.md](./CONTEXT.md).
 
@@ -328,7 +328,8 @@ interface SqliteJobQueueOptions
   useListenNotify?: boolean; // default: false
 }
 
-// The events are error, warning, wip and stopped, with the payloads of pg-boss.
+// The events are error, warning, wip and stopped, with the payloads of pg-boss,
+// except the warning of the type notifier_warning, which pg-boss does not have.
 class SqliteJobQueue
   extends EventEmitter<
     Pick<PgBossEventMap, 'error' | 'warning' | 'wip' | 'stopped'>
@@ -424,7 +425,7 @@ class SqliteJobQueueThread
 - [0004 The schema is a declaration and keeps the jobs](./docs/adr/0004-the-schema-is-a-declaration-and-keeps-the-jobs.md) (superseded in part by ADRs 0010 and 0012)
 - [0005 The queue keeps the durability of pg-boss](./docs/adr/0005-the-queue-keeps-the-durability-of-pg-boss.md) (superseded in part by ADR 0012)
 - [0006 The file records the release that made its schema, and an older release leaves it alone](./docs/adr/0006-the-file-records-the-release-that-made-its-schema-and-an-older-release-leaves-it-alone.md) (superseded by ADR 0013)
-- [0007 A notify queue notifies each listener on the file through sqlite-notify](./docs/adr/0007-a-notify-queue-notifies-each-listener-on-the-file-through-sqlite-notify.md) (superseded in part by ADRs 0010 and 0012)
+- [0007 A notify queue notifies each listener on the file through sqlite-notify](./docs/adr/0007-a-notify-queue-notifies-each-listener-on-the-file-through-sqlite-notify.md) (superseded in part by ADRs 0010 and 0012 and sqlite-notify ADR 0019)
 - [0008 The engine runs in a thread of its own, and the handlers stay on the host](./docs/adr/0008-the-engine-runs-in-a-thread-of-its-own-and-the-handlers-stay-on-the-host.md)
 - [0009 A write that meets the lock of another process waits for it off the thread, until stop()](./docs/adr/0009-a-write-that-meets-the-lock-of-another-process-waits-for-it-off-the-thread-until-stop.md) (changed in part by ADR 0012)
 - [0010 The host installs the tables, and start() only checks them](./docs/adr/0010-the-host-installs-the-tables-and-start-only-checks-them.md) (superseded by ADRs 0012 to 0014)
