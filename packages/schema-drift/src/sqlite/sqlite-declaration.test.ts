@@ -1224,6 +1224,7 @@ void test.each(
   [
     'CREATE TABLE events (at TEXT) STRICT; CREATE TABLE notes (body TEXT) STRICT',
     'CREATE TABLE events (at TEXT) STRICT; notes',
+    'CREATE TABLE events (at TEXT) STRICT; /* a */ notes /* b */',
   ],
   (element) =>
     test(`an element with two statements fails when the declaration is made: ${element}`, () => {

@@ -514,7 +514,7 @@ function declare(blank: DatabaseSync, element: string): SchemaObject {
   // prepare compiles the first statement of the text and ignores the rest.
   const statement = blank.prepare(element);
   statement.run();
-  if (holds(blank, element.slice(statement.sourceSQL.length)))
+  if (!NO_STATEMENT.test(element.slice(statement.sourceSQL.length)))
     throw new Error(
       `An element of a declaration holds one statement. This element holds more: ${element}`,
     );
@@ -534,22 +534,11 @@ function declare(blank: DatabaseSync, element: string): SchemaObject {
   };
 }
 
-// Whether the text holds a statement. SQLite compiles no statement from a
-// text of spaces, comments and semicolons, and prepare then throws
-// ERR_INVALID_ARG_VALUE. Any other failure means that the text holds a
-// statement that does not compile.
-function holds(database: DatabaseSync, text: string): boolean {
-  try {
-    database.prepare(text);
-    return true;
-  } catch (error) {
-    return !(
-      Error.isError(error) &&
-      'code' in error &&
-      error.code === 'ERR_INVALID_ARG_VALUE'
-    );
-  }
-}
+// The text that SQLite compiles to no statement: spaces, comments and
+// semicolons (tokenize.c). It is matched, not prepared: prepare of node:sqlite
+// refuses such a text on Node, and gives a statement for it on Bun.
+const NO_STATEMENT =
+  /^(?:[ \t\n\f\r;]|--[^\n]*(?:\n|$)|\/\*(?=[^])(?:[^*]|\*(?!\/))*(?:\*\/|$))*$/;
 
 // Whether two objects have the same tokens. A comment or a change of the
 // spaces between tokens does not change the object, so it does not rebuild a

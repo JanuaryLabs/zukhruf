@@ -645,7 +645,12 @@ test('PRAGMA main.table_info reads the main database, not a located one', async 
 });
 
 void test.each(
-  ['SELECT 2', 'malformed sql', 'SELECT * FROM absent.t'],
+  [
+    'SELECT 2',
+    'malformed sql',
+    'SELECT * FROM absent.t',
+    '/* a */ SELECT 2 /* b */',
+  ],
   (tail) =>
     test(`raw SQL rejects a second statement before executing and detaches: ${tail}`, async () => {
       await using scratch = await new TemporaryFiles().directory('federation-');
