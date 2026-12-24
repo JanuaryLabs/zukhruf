@@ -27,6 +27,7 @@ const PRESETS = `{ plugins: { zukhruf }, extends: ['zukhruf/base', 'zukhruf/test
 
 /** The rules that zukhruf leaves off for good, with their reasons in docs/adr/0034 or beside the rule. */
 const OFF_FOR_GOOD = [
+  '@typescript-eslint/no-unnecessary-type-parameters',
   '@typescript-eslint/no-unsafe-enum-assignment',
   '@typescript-eslint/no-unused-vars',
   '@typescript-eslint/require-await',

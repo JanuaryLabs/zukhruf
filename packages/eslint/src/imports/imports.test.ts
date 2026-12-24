@@ -2,7 +2,7 @@ import { test } from 'node:test';
 
 import { typescriptRuleTester } from '../testing/rule-tester.ts';
 import noOtherTestRunner from './no-other-test-runner.ts';
-import noPlaywrightTest from './no-playwright-test.ts';
+import noPlaywrightTest from './no-playwright-runner.ts';
 import noRawDatabaseSync from './no-raw-database-sync.ts';
 import noStateManagers from './no-state-managers.ts';
 import noTestFileImport from './no-test-file-import.ts';

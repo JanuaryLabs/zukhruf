@@ -34,7 +34,7 @@ import noHonoValidator from '../imports/no-hono-validator.ts';
 import noMssql from '../imports/no-mssql.ts';
 import noNock from '../imports/no-nock.ts';
 import noOtherTestRunner from '../imports/no-other-test-runner.ts';
-import noPlaywrightTest from '../imports/no-playwright-test.ts';
+import noPlaywrightTest from '../imports/no-playwright-runner.ts';
 import noRawDatabaseSync from '../imports/no-raw-database-sync.ts';
 import noRawTempDirectory from '../imports/no-raw-temp-directory.ts';
 import noStateManagers from '../imports/no-state-managers.ts';
@@ -42,6 +42,7 @@ import noTedious from '../imports/no-tedious.ts';
 import noTestFileImport from '../imports/no-test-file-import.ts';
 import noZodToJsonSchema from '../imports/no-zod-to-json-schema.ts';
 import noTsBesideDts from '../language/no-ts-beside-dts.ts';
+import noUnnecessaryTypeParameters from '../language/no-unnecessary-type-parameters.ts';
 import noOfSuffix from '../naming/no-of-suffix.ts';
 import { withoutOffList } from '../off-list.ts';
 import noReflectGetChain from '../payloads/no-reflect-get-chain.ts';
@@ -74,6 +75,7 @@ const rules = {
   'no-captured-assignment': noCapturedAssignment,
   'no-node-env': noNodeEnv,
   'no-ts-beside-dts': noTsBesideDts,
+  'no-unnecessary-type-parameters': noUnnecessaryTypeParameters,
   'no-of-suffix': noOfSuffix,
   'no-static-method': noStaticMethod,
   'no-reflect-get-chain': noReflectGetChain,
@@ -159,6 +161,11 @@ export const base: Concept = {
           // nothing. The compiler refuses an enum of our own
           // (erasableSyntaxOnly), so it could guard only one of a dependency.
           '@typescript-eslint/no-unsafe-enum-assignment': 'off',
+          // It also reports the type parameter of an abstract class that each
+          // subclass gives, which is a contract. zukhruf's rule is the same
+          // one without its check of classes.
+          '@typescript-eslint/no-unnecessary-type-parameters': 'off',
+          'zukhruf/no-unnecessary-type-parameters': 'error',
           // `() => close()` hands on a call whose value nobody reads.
           '@typescript-eslint/no-confusing-void-expression': [
             'error',

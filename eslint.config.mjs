@@ -453,6 +453,17 @@ export default defineConfig(
       // shadcn's chart (registry, 2026-11-20) reads the Legend's
       // verticalAlign, which recharts 3.11 deprecates for position.
       '@typescript-eslint/no-deprecated': 'off',
+      // The strict checks of zukhruf/base that the stock code of the shadcn
+      // CLI fails (packages/eslint/docs/adr/0034).
+      '@typescript-eslint/strict-boolean-expressions': 'off',
+      '@typescript-eslint/no-unnecessary-condition': 'off',
+      '@typescript-eslint/restrict-template-expressions': 'off',
+      '@typescript-eslint/prefer-nullish-coalescing': 'off',
+      '@typescript-eslint/no-unsafe-assignment': 'off',
+      '@typescript-eslint/no-unnecessary-type-assertion': 'off',
+      '@typescript-eslint/no-confusing-void-expression': 'off',
+      '@typescript-eslint/no-unsafe-member-access': 'off',
+      '@typescript-eslint/no-unsafe-argument': 'off',
     },
   },
   // Every child process of zukhruf starts through @zukhruf/process, so it ends

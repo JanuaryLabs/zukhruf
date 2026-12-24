@@ -1,5 +1,7 @@
 # The presets take the strict community sets as errors, without the rules of an off list that only gets shorter
 
+Amended on 2026-12-24 (#9839): `no-unnecessary-type-parameters` of `typescript-eslint` left the off list and stays off. `zukhruf/no-unnecessary-type-parameters` is on in its place (see [Decision](#decision)).
+
 Status: Accepted 2026-12-24 (backlog #9839).
 
 Decision-makers: Ezz, on the place and the severity, on 2026-12-24: "every rule in zkuhrf is strict and must be", and on the order, that the 69 rules that still have old findings get their fixes "now". The context-compiler session of 2026-12-24 on the rest, from the counts and probes below.
@@ -29,10 +31,11 @@ A decision that the package already made on a rule wins over the set. For exampl
 - `prefer-test-context-assert` asks for `t.assert`, and the tests assert with `node:assert`.
 - `prefer-context-mock` reports the shared `mock`, as `tests/no-global-test-mock` does, and it advises `t.mock`, which `tests/no-monkey-patch` refuses on a shared object. One case has no rule now: `nt.mock.fn()` on a namespace import, which `tests/no-global-test-mock` does not see yet.
 
-**Two rules of `typescript-eslint` stay off.**
+**Three rules of `typescript-eslint` stay off.**
 
 - `require-await`: an async function with no `await` keeps a synchronous throw a rejection.
 - `no-unsafe-enum-assignment` makes the lint of `packages/shell` about six times as long (see Confirmation), and it has no finding in zukhruf or elt. The compiler option `erasableSyntaxOnly`, which `init` of `@zukhruf/nx` sets, refuses an enum in our own code, so the rule could guard only an enum of a dependency.
+- `no-unnecessary-type-parameters` has no options, and it also reports the type parameter of an abstract class that each subclass gives. That parameter is a contract: `Step<Subject>` in `@zukhruf/git-hooks`, and `BiomeStream<E>` and `KnowledgeStream<E>` in elt. `zukhruf/no-unnecessary-type-parameters` is the same rule without its check of classes, and `base` turns it on. In a function signature the rule finds casts in disguise, such as `parseBody<T>(response): T`. A test fails when the rule of `typescript-eslint` stops reporting such a class, because the rule of zukhruf then has no reason to exist.
 
 **The other rules of `eslint-node-test` that share ground with a rule of `tests` stay on**, because each catches something that ours does not (see Confirmation).
 
@@ -48,7 +51,7 @@ A decision that the package already made on a rule wins over the set. For exampl
 - A repo that installs the release gets an error for each finding of the rules that are on. elt had 72 on the day of the decision, 70 of them auto-fixable, and context-compiler had 3. Read each automatic fix: `--fix` turns `x !== true` into `!x`, which lets a truthy value that is no boolean pass. In `packages/ssh` it would have accepted a key with a signature that ssh2 could not check.
 - context-compiler can delete a rule from its own block when the rule leaves the list.
 - `eslint-plugin-regexp` is a required peer of the package. `init` of `@zukhruf/nx` adds it, and `nx migrate` moves it in a repo that declares it.
-- `node-test/no-import-test-files` is on the list with two findings that are not test files: `fix-test.ts` and `no-playwright-test.ts`, whose names end in `-test`. It has no options, so the files need other names before it can go on.
+- `node-test/no-import-test-files` has no options, and it also reports a file that is no test when its name ends in `-test`. Two files got other names for it: `fix-test-step.ts` in `@zukhruf/git-hooks`, and `no-playwright-runner.ts` here, whose rule is still `zukhruf/no-playwright-test`.
 - Ten rules had five findings or fewer that `--fix` can fix. Their places are fixed with this decision, and they are not on the list.
 
 ## Confirmation
