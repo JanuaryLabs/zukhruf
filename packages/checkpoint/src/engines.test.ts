@@ -1,17 +1,8 @@
 import assert from 'node:assert/strict';
 
-import type {
-  PostgresDatabase,
-  PostgresDatabaseTransaction,
-} from '@zukhruf/database/postgres';
-import {
-  SqliteDatabase,
-  type SqliteDatabaseTransaction,
-} from '@zukhruf/database/sqlite';
-import type {
-  SqlServerDatabase,
-  SqlServerDatabaseTransaction,
-} from '@zukhruf/database/sqlserver';
+import type { PostgresDatabase } from '@zukhruf/database/postgres';
+import { SqliteDatabase } from '@zukhruf/database/sqlite';
+import type { SqlServerDatabase } from '@zukhruf/database/sqlserver';
 import { test } from '@zukhruf/parameterized-test';
 import type { NodePostgresQueryable } from '@zukhruf/sql/pg';
 import { open } from '@zukhruf/sqlite-open';
@@ -62,13 +53,17 @@ test('the write of each engine has the nature of its engine: an async SQLite wri
   assert.deepEqual([postgres, any, group.name], [sqlite, sqlite, 'copy']);
 });
 
-/** Whether a store of the engine `E` takes `Given` as its database. */
-type StoreTakes<
-  E extends 'sqlite' | 'postgres' | 'sqlserver',
+/** Whether a store of the engine `E` takes `Given` as its database; `any` is taken. */
+type StoreTakes<E extends 'sqlite' | 'postgres' | 'sqlserver', Given> = [
   Given,
-> = Given extends ConstructorParameters<typeof CheckpointStore<E>>[0]
+] extends [ConstructorParameters<typeof CheckpointStore<E>>[0]]
   ? true
   : false;
+
+/** What `transaction()` of the database `D` hands its work. */
+type TransactionOf<
+  D extends { transaction: (work: never, ...rest: never[]) => unknown },
+> = Parameters<Parameters<D['transaction']>[0]>[0];
 
 test('a store takes a database over any queryable of its engine, and not the database of a transaction on any engine', () => {
   // Assert: `nx run checkpoint:typecheck` proves each value of these types. The
@@ -79,9 +74,9 @@ test('a store takes a database over any queryable of its engine, and not the dat
     sqlserver: StoreTakes<'sqlserver', SqlServerDatabase>;
   } = { overAPool: true, sqlite: true, sqlserver: true };
   const refused: {
-    postgres: StoreTakes<'postgres', PostgresDatabaseTransaction>;
-    sqlite: StoreTakes<'sqlite', SqliteDatabaseTransaction>;
-    sqlserver: StoreTakes<'sqlserver', SqlServerDatabaseTransaction>;
+    postgres: StoreTakes<'postgres', TransactionOf<PostgresDatabase>>;
+    sqlite: StoreTakes<'sqlite', TransactionOf<SqliteDatabase>>;
+    sqlserver: StoreTakes<'sqlserver', TransactionOf<SqlServerDatabase>>;
   } = { postgres: false, sqlite: false, sqlserver: false };
   assert.deepEqual(Object.values(taken), [true, true, true]);
   assert.deepEqual(Object.values(refused), [false, false, false]);
