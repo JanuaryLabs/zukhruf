@@ -235,6 +235,8 @@ The three have only leaves: no branded class of theirs has a subclass, so the fa
 
 `@zukhruf/compose-stack` uses the package from its first version (b134e42f8, #6585): one module-private `new ErrorScope('@zukhruf/compose-stack')` in `src/errors.ts` brands `ComposeStackStartError` and `ComposeCommandError`, two leaves.
 
+semantic-layer uses it too (f3b94d0, #9941), with five leaves: `new ErrorScope('@workspace/mcp')` in `src/error-scope.ts`, which the package does not export, brands four classes in three modules, and `new ErrorScope('@workspace/warehouse')` in `src/warehouse.ts` brands `WarehouseNotReadyError`.
+
 Every other error class of zukhruf, about 150 classes in 31 packages, is backlog #6274, which Ezz parked on 2026-11-28. It is not part of this package's first release. Docker is the first tree among them: it throws `DockerError` and `DockerEngineError` themselves today (`container-process.ts`, `containers.ts` and `multiplexed-stream.ts` throw `DockerError`; `engine-client.ts`, `progress.ts` and `build-progress.ts` throw `DockerEngineError`). When docker moves, each becomes a family, and the cases it threw get a new leaf, such as `EngineRequestError`.
 
 ## Layer
