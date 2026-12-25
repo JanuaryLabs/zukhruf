@@ -17,8 +17,14 @@
     },
     "port": {
       "type": "number",
-      "description": "The host port of the local Postgres in compose.dev.yml. Two repos whose stacks run at once need two ports.",
-      "default": 5432
+      "multipleOf": 1,
+      "minimum": 1,
+      "maximum": 65535,
+      "description": "The host port of the local Postgres in compose.dev.yml. Two repos whose stacks run at once need two ports. The db packages of one repo share the server, so a new package gets the port of the compose.dev.yml that is there, and 5432 when there is none. A package that is there keeps its port."
+    },
+    "database": {
+      "type": "string",
+      "description": "The database of the package on the local Postgres. A new package gets the workspace scope when it is unset, so a second db package needs a name of its own, for example evidence. A package that is there keeps its database."
     }
   },
   "required": ["directory"],

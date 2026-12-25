@@ -1,5 +1,7 @@
 // The content of each file that prisma writes. Each is a string in a .ts
 // module, so tsc puts it in dist with no copy step (ADR 0009).
+import { stringify } from 'yaml';
+
 import { postgresImage } from '../dokploy/files.ts';
 
 export const schemaPrisma = `// The models go in models/*.prisma. The generate target writes the client into
@@ -155,7 +157,7 @@ export const dbScripts = ['prisma.config.ts'];
 export interface LocalDatabase {
   /** The host port, on 127.0.0.1. */
   port: number;
-  /** The database, named after the workspace scope. */
+  /** The database of the package. The databases of two db packages share the server. */
   name: string;
 }
 
@@ -179,6 +181,14 @@ export function composeDevYml(
   database: LocalDatabase,
   packageName: string,
 ): string {
+  // Compose reads $$ as one $. The quotes let YAML read the name null as a string.
+  const name = stringify(
+    database.name.replaceAll('$', () => '$$'),
+    {
+      defaultStringType: 'QUOTE_SINGLE',
+      lineWidth: 0,
+    },
+  ).trimEnd();
   return `# The local Postgres of development, which @zukhruf/nx:prisma writes. \`nx run
 # ${packageName}:up\` starts it and applies the migrations, and the serve
 # target of a wired backend runs up first. It listens on 127.0.0.1 only; the
@@ -191,14 +201,14 @@ services:
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
-      POSTGRES_DB: ${database.name}
+      POSTGRES_DB: ${name}
     # Postgres 18 keeps its data in a folder of its major version under
     # /var/lib/postgresql, so the volume holds the parent folder.
     volumes:
       - database:/var/lib/postgresql
     # up waits for this check before it applies the migrations.
     healthcheck:
-      test: ['CMD', 'pg_isready', '-U', 'postgres', '-d', '${database.name}']
+      test: ['CMD', 'pg_isready', '-U', 'postgres', '-d', ${name}]
       interval: 2s
       timeout: 5s
       retries: 15

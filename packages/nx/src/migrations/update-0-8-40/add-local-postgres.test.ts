@@ -58,7 +58,7 @@ test('a db package gets the local Postgres, its targets, the local URL and ^up o
 
   const compose = tree.read('compose.dev.yml', 'utf-8') ?? '';
   assert.match(compose, /^ {6}- '127\.0\.0\.1:5432:5432'$/m);
-  assert.match(compose, /^ {6}POSTGRES_DB: acme$/m);
+  assert.match(compose, /^ {6}POSTGRES_DB: 'acme'$/m);
   const { up, down } = readJson<Manifest>(tree, 'packages/db/package.json').nx
     .targets;
   assert.ok(up);
