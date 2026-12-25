@@ -84,8 +84,7 @@ async function installKey(snapshot: string): Promise<string> {
   try {
     npmrc = await readFile(join(snapshot, '.npmrc'));
   } catch (error) {
-    if (!Error.isError(error) || !('code' in error) || error.code !== 'ENOENT')
-      throw error;
+    if (!isErrno(error, 'ENOENT')) throw error;
     npmrc = Buffer.alloc(0);
   }
   return hash('sha256', Buffer.concat([lockfile, Buffer.from([0]), npmrc]));
