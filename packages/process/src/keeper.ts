@@ -61,9 +61,10 @@ const IGNORED = [
  *
  * The watcher gets each signal to the group, also one that the program handles
  * and lives through. So it ignores all that it can (IGNORED), the SIGTERM of a
- * stop too, and so does the `sleep` of the grace. Only the end of fd 3 or a
- * SIGKILL ends it. It does not handle them: in dash, bash and busybox ash a
- * handler ends its `read`, and an exec resets it.
+ * stop too, and so does the `sleep` of the grace. Only the end of fd 3, a
+ * SIGKILL or, on Linux, a signal that the C library keeps for itself (32 and
+ * 33, on musl also 34) ends it. It does not handle them: in dash, bash and
+ * busybox ash a handler ends its `read`, and an exec resets it.
  *
  * At the end of fd 3 it exits when the program is gone: the parent closes its
  * end of fd 3 when the program exits. Else the parent ended, in any way, and the
@@ -85,17 +86,20 @@ const IGNORED = [
  * `sleep` stay positional parameters, which no environment holds. The `_` of
  * `read` is in the watcher, not on the way to the program.
  *
- * `/usr/bin/env` makes the last exec, with `-u NAME` for each variable that
- * `sh` adds and the caller did not give, and `NAME=value` for each that the
- * caller gave, so the program gets the caller's environment and nothing else
- * (ADR 0003). The shell cannot do it itself: the `exec` of bash rewrites
- * SHLVL (an unset SHLVL arrives as 0, a given 7 as 6; probed 2026-11-27). A
- * file whose path holds `=` would be read by env as an assignment.
+ * `/usr/bin/env` makes the last exec, with `-u NAME` for each of
+ * SHELL_VARIABLES that the caller did not give, and `NAME=value` for each that
+ * the caller gave. So the keeper itself changes no variable of the caller; ADR
+ * 0003 lists the others that the shell adds, changes or drops by itself. The
+ * shell cannot put them back: the `exec` of bash rewrites SHLVL (an unset SHLVL
+ * arrives as 0, a given 7 as 6; probed 2026-11-27). A file whose path holds `=`
+ * would be read by env as an assignment.
  *
  * Each line was probed on bash 3.2 as /bin/sh, dash, zsh and busybox ash
- * (2026-11-27 and, for the double fork, 2026-11-28, #6077), but the command
- * substitution and the list of ignored signals on bash 5.3 in place of bash 3.2:
- * only `kill -SIG -N` reads the same in all four, and the shell's own job
+ * (2026-11-27 and, for the double fork, 2026-11-28, #6077), but these on bash
+ * 5.3 in place of bash 3.2: the command substitution with the `exec >/dev/null`
+ * that ends its wait, the list of ignored signals, the `"$1" "$2"` of the
+ * watcher, the `shift 2` after its start, and the `sleep` at `$3`. Only
+ * `kill -SIG -N` reads the same in all four, and the shell's own job
  * notices ("Killed: 9") go to /dev/null, not to the program. A stop empties the
  * group in 1 to 5 ms, and a program that ignores SIGTERM, whose parent is killed
  * during a stop, ends at the grace.
@@ -117,10 +121,10 @@ exec "$@"
 `;
 
 /**
- * The variables that `sh` adds to the environment of its children, rewrites
- * or drops: bash as /bin/sh drops an OLDPWD that is not a folder and loses
+ * The variables that the last exec puts back as the caller gave them, or
+ * unsets: bash as /bin/sh drops an OLDPWD that is not a folder and loses
  * `_` on the way to the target (a NodeCommand with `env: process.env` lacked
- * both, 2026-11-27).
+ * both, 2026-11-27). ADR 0003 lists what else the shell changes.
  */
 const SHELL_VARIABLES = ['PWD', 'SHLVL', 'OLDPWD', '_'] as const;
 
