@@ -1094,7 +1094,7 @@ A project root gets the target when the `tags` of its `project.json` or the `nx.
 | --------- | ----------------------------------------- | --------------- | ------ | ------- |
 | `dataset` | `node <package>/dataset/scripts/check.js` | `{projectRoot}` | yes    | nothing |
 
-- The script prints, on stderr, one line for each problem, each starting with the file it is about: a missing `README.md`, a card that `DatasetCard` refuses, a split path that matches no data file, and a data file that no split names. [Check a dataset folder](../evals/README.md#check-a-dataset-folder) of `@zukhruf/evals` says which files are data.
+- The script prints, on stderr, one line for each problem, each starting with the file it is about: a missing `README.md`, a card that `DatasetCard` refuses, a split path with an empty, `.` or `..` part, a split path that matches no data file, and a data file that no split names. [Check a dataset folder](../evals/README.md#check-a-dataset-folder) of `@zukhruf/evals` says which files are data.
 - The plugin does not import `@zukhruf/evals`: Nx loads a plugin while it builds the graph, before any build, so only the script imports it, when the task runs.
 - The inputs are the project's files (`default`) and the checker: installed from npm, the lockfile entry of `@zukhruf/nx`, whose edges reach `@zukhruf/evals`; in a workspace that holds `@zukhruf/nx` as its source, as zukhruf does, the script's file and the `src` of `@zukhruf/evals` and of the workspace packages it depends on, with their test files left out, and the packages those install as `externalDependencies`. There, the script runs with `--conditions=@zukhruf/source`, so the target needs no build.
 

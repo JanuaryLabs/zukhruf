@@ -1,5 +1,7 @@
 # A dataset project gets a dataset target that checks its folder against its card
 
+Amended on 2026-12-25 (#10865) for the `refused-card` line of decision 2: its message is not always that of `DatasetCard`'s error. `DatasetCard` accepts a split path with an empty, `.` or `..` part, such as `./corpus.jsonl` or `../corpus.jsonl`, and `validateDataset` refuses it, with one `refused-card` problem for each such path. The line is `README.md: ` and the message of that refusal, and the target fails on it as on every other problem.
+
 Status: Accepted 2026-12-19 (zukhruf #9426 step 1d).
 
 Decision-makers: Ezz (2026-12-19: every dataset in his repos is a Hugging Face dataset from day zero, enforced by a check; "A: split by owner"); the implementer session of #9426 step 1d, on the target's name, its inputs and its messages.
