@@ -146,6 +146,17 @@ export class FlightClient {
       throw new Error('This single flight is closed.');
     }
     const id = randomUUID();
+    // A reassert with the longest token (EpochTokenSource mints up to 63 bits)
+    // is the longest line that carries a key. Once it can be made, no later
+    // send of the key throws. A key that does not fit rejects its caller here,
+    // before anything is kept.
+    const reassert: FlightRequest = {
+      op: 'reassert',
+      id,
+      key,
+      token: new FencingToken((1n << 63n) - 1n).toString(),
+    };
+    jsonLine(reassert);
     this.#runs.set(id, { onJoin, locking: undefined });
     const answer = this.#calls.add(id, { op: 'run', id, key }, 'resend');
     try {

@@ -3,6 +3,7 @@ import { constants } from 'node:buffer';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
+import { queryObjects } from 'node:v8';
 
 import { Latch, untilAborted } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
@@ -369,4 +370,68 @@ void describe('A socket store whose flight ends with a text that is longer as JS
       }
     },
   );
+});
+
+void describe('A socket store whose key is longer as JSON than a string can be', () => {
+  void test('a key whose run would fit, and whose reassert after a reconnect could be one character too long, rejects its call and never leads (the test takes about 1.2 GB of memory)', async (t) => {
+    // Arrange
+    const longestToken = (1n << 63n) - 1n;
+    const line = `{"op":"reassert","id":"${randomUUID()}","key":"","token":"${longestToken}"}\n`;
+    const room = constants.MAX_STRING_LENGTH - line.length + 1;
+    // JSON writes the first character in six, so the key itself is small.
+    const key = '\u0001'.repeat(Math.floor(room / 6)) + 'x'.repeat(room % 6);
+    await using directory = await new TemporaryFiles().directory('flights-');
+    await using store = new SocketStore(directory.path, {
+      clock: globalThis,
+      codec: asIs,
+    });
+    const flights = new SingleFlight(store);
+
+    // Act
+    const call = flights.run(key, async () => 'The work ran', {
+      signal: t.signal,
+    });
+
+    // Assert
+    await assert.rejects(call, {
+      name: 'RangeError',
+      message: 'Invalid string length',
+    });
+  });
+
+  void test('a call that rejects for a key of 600 MB as JSON leaves nothing of its caller in the store, and the next key leads (the test takes about 800 MB of memory)', async (t) => {
+    // Arrange
+    class Caller {
+      joined = false;
+    }
+    await using directory = await new TemporaryFiles().directory('flights-');
+    await using store = new SocketStore(directory.path, {
+      clock: globalThis,
+      codec: asIs,
+    });
+    const flights = new SingleFlight(store);
+    // The caller lives in this function only, so after the call just the store could hold it.
+    const refused = () => {
+      const caller = new Caller();
+      return flights.run('\u0001'.repeat(100_000_000), async () => 'Ran', {
+        onJoin: () => {
+          caller.joined = true;
+        },
+        signal: t.signal,
+      });
+    };
+
+    // Act
+    await assert.rejects(refused, {
+      name: 'RangeError',
+      message: 'Invalid string length',
+    });
+
+    // Assert: queryObjects collects the garbage first.
+    assert.equal(queryObjects(Caller, { format: 'count' }), 0);
+    assert.deepEqual(
+      await flights.run('sync', async () => 'done', { signal: t.signal }),
+      { value: 'done', joined: false },
+    );
+  });
 });
