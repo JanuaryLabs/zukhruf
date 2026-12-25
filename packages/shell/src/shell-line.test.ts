@@ -3994,6 +3994,20 @@ suite('wrappers', () => {
         'npm --bogus install',
         'npm',
       ],
+      ['env -u with no value', 'env -u', 'env'],
+      ['sudo -u with no value', 'sudo -u', 'sudo'],
+      ['nice -n with no value', 'nice -n', 'nice'],
+      ['timeout -k with no value', 'timeout -k', 'timeout'],
+      ['pnpm -C with no value', 'pnpm -C', 'pnpm'],
+      ['pnpm --registry with no value', 'pnpm --registry', 'pnpm'],
+      [
+        'pnpm exec --resume-from with no value',
+        'pnpm exec --resume-from',
+        'pnpm',
+      ],
+      ['pnpm exec -F with no value', 'pnpm exec -F', 'pnpm'],
+      ['su -c with no value', 'su -c', 'su'],
+      ['script -c with no value', 'script -c', 'script'],
     ] as const,
     ([shape, text, name]) =>
       test(`${shape} is the program itself`, async () => {
@@ -4002,6 +4016,32 @@ suite('wrappers', () => {
 
         // Assert
         assert.deepEqual([command?.name, command?.wrappers], [name, []]);
+      }),
+  );
+
+  // A wrapper whose last option has no value stops with a usage error, and the shell goes on.
+  void test.each(
+    [
+      ['env -u; git push', ['env -u', 'git push']],
+      ['nice -n; git push --force', ['nice -n', 'git push --force']],
+      ['su -c; git push', ['su -c', 'git push']],
+      ['script -c; git push', ['script -c', 'git push']],
+      ['env -u && git push', ['env -u', 'git push']],
+      ['git status | env -u', ['git status', 'env -u']],
+      ['env -u A git push', ['git push']],
+    ] as const,
+    ([text, expected]) =>
+      test(`${text} runs ${expected.join(' and ')}`, async () => {
+        // Act
+        const commands = await programs(text);
+
+        // Assert
+        assert.deepEqual(
+          commands.map(({ program, args }) =>
+            [program, ...args].map((word) => word.text).join(' '),
+          ),
+          expected,
+        );
       }),
   );
 

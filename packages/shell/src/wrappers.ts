@@ -1222,9 +1222,12 @@ type Meant =
   | Extract<Unwrapped, { kind: 'split' | 'unknown-option' }>;
 
 // The word before `at` is the `--` that ended the options, as getopt's callers test it
-// (ssh's opt_terminated, sudo's got_end_of_args).
-const ended = (words: readonly Token[], at: number): boolean =>
-  at > 0 && unquote(nth(words, at - 1).written) === '--';
+// (ssh's opt_terminated, sudo's got_end_of_args). A last option whose value is not there
+// leaves `at` one past the end of the words (`env -u`), where no word stands before it.
+function ended(words: readonly Token[], at: number): boolean {
+  const before = words[at - 1];
+  return before !== undefined && unquote(before.written) === '--';
+}
 
 // The refusal of words a wrapper read, each as one option, value or operand, where the shell
 // may make none or several of one: the words after it then stand elsewhere, so the walk

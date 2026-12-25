@@ -659,6 +659,8 @@ const WRAPPER_ROWS: readonly (readonly [string, OracleStart, RealPrograms])[] =
     ["watch -n 1 'git push'", {}, { watch: 'procps-ng' }],
     ['x=-x; watch $x git push', {}, { watch: 'procps-ng' }],
     ['cd a && npx git push', { folders: ['a'] }, { npx: 'npm 12' }],
+    ['env -u; git push', {}, {}],
+    ['nice -n; git push --force', {}, { nice: 'GNU coreutils' }],
   ];
 
 void test.each(
