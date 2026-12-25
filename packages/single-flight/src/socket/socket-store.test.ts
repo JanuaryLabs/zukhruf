@@ -1,10 +1,18 @@
 import assert from 'node:assert/strict';
+import { constants } from 'node:buffer';
+import { randomUUID } from 'node:crypto';
+import { join } from 'node:path';
+import { createInterface } from 'node:readline';
 
 import { Latch, untilAborted } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
+import { Server } from '@zukhruf/net';
 import { describe, test } from '@zukhruf/parameterized-test';
+import { UnchangedJournal, open } from '@zukhruf/sqlite-open';
 
 import { SingleFlight } from '../index.ts';
+import { isRecord } from '../shared/is-record.ts';
+import { directorySocket } from '../testing/directory-socket.ts';
 import { type Codec, FlightFailedError, SocketStore } from './index.ts';
 
 const json: Codec<unknown> = {
@@ -165,5 +173,200 @@ void describe('A socket store whose work throws a value that cannot cross as it 
         assert.ok(ofJoiner instanceof FlightFailedError);
         assert.deepEqual(ofJoiner.failure, failure);
       }),
+  );
+});
+
+// JSON.stringify of such a text would throw in `encode`, before the store sends anything.
+const asIs: Codec<string> = {
+  encode: (value) => value,
+  decode: (text) => text,
+};
+
+void describe('A socket store whose flight ends with a text that is longer as JSON than a string can be', () => {
+  void test.each(
+    [
+      {
+        ends: 'returns a value of 600 MB as JSON (the test takes about 700 MB of memory)',
+        // Made here, so nothing holds the text once the flight ended. JSON writes this character in six.
+        end: async () => '\u0001'.repeat(100_000_000),
+        ofLeader: { name: 'RangeError', message: 'Invalid string length' },
+        failure: { name: 'RangeError', message: 'Invalid string length' },
+      },
+      {
+        ends: 'returns a flat text of 540 MB as JSON (the test takes about 1.1 GB of memory)',
+        // Text from a Buffer is flat, and V8's fast path of JSON.stringify ends the process for it.
+        end: async () => Buffer.alloc(270_000_000, '"').toString('latin1'),
+        ofLeader: { name: 'RangeError', message: 'Invalid string length' },
+        failure: { name: 'RangeError', message: 'Invalid string length' },
+      },
+      {
+        ends: 'throws an error with a message of 600 MB as JSON (the test takes about 700 MB of memory)',
+        end: async (): Promise<string> => {
+          throw new TypeError('\u0001'.repeat(100_000_000));
+        },
+        ofLeader: { name: 'TypeError' },
+        failure: {
+          name: 'Error',
+          message: 'The thrown value is too long to send',
+        },
+      },
+    ],
+    ({ ends, end, ofLeader, failure }) =>
+      test(`when the work ${ends}, the leader rejects, a joiner in another store rejects with FlightFailedError, and both stores close`, async (t) => {
+        // Arrange
+        await using directory = await new TemporaryFiles().directory(
+          'flights-',
+        );
+        await using leadingStore = new SocketStore(directory.path, {
+          clock: globalThis,
+          codec: asIs,
+        });
+        await using joiningStore = new SocketStore(directory.path, {
+          clock: globalThis,
+          codec: asIs,
+        });
+        const started = new Latch();
+        const joined = new Latch();
+        const ending = new Latch();
+        const leader = new SingleFlight(leadingStore).run('sync', async () => {
+          started.open();
+          await ending.wait();
+          return end();
+        });
+        await untilAborted(started.wait(), t.signal);
+        const joiner = new SingleFlight(joiningStore).run(
+          'sync',
+          async () => 'A joiner ran the work',
+          { onJoin: () => joined.open(), signal: t.signal },
+        );
+        await untilAborted(joined.wait(), t.signal);
+
+        // Act
+        ending.open();
+
+        // Assert
+        await Promise.all([
+          assert.rejects(leader, ofLeader),
+          assert.rejects(joiner, { name: 'FlightFailedError', failure }),
+        ]);
+      }),
+  );
+
+  void test('when the line of the leader just fits and the line to a joiner is two characters too long (the test takes about 700 MB of memory), the leader and a joiner in another store reject, and both stores close', async (t) => {
+    // Arrange
+    const line = `{"op":"land","id":"${randomUUID()}","outcome":{"value":""}}\n`;
+    const room = constants.MAX_STRING_LENGTH - line.length;
+    await using directory = await new TemporaryFiles().directory('flights-');
+    await using leadingStore = new SocketStore(directory.path, {
+      clock: globalThis,
+      codec: asIs,
+    });
+    await using joiningStore = new SocketStore(directory.path, {
+      clock: globalThis,
+      codec: asIs,
+    });
+    const started = new Latch();
+    const joined = new Latch();
+    const ending = new Latch();
+    const leader = new SingleFlight(leadingStore).run('sync', async () => {
+      started.open();
+      await ending.wait();
+      // JSON writes the first character in six, so the text itself is small.
+      return '\u0001'.repeat(Math.floor(room / 6)) + 'x'.repeat(room % 6);
+    });
+    await untilAborted(started.wait(), t.signal);
+    const joiner = new SingleFlight(joiningStore).run(
+      'sync',
+      async () => 'A joiner ran the work',
+      { onJoin: () => joined.open(), signal: t.signal },
+    );
+    await untilAborted(joined.wait(), t.signal);
+
+    // Act
+    ending.open();
+
+    // Assert
+    const refusal = { name: 'RangeError', message: 'Invalid string length' };
+    await Promise.all([
+      assert.rejects(leader, refusal),
+      assert.rejects(joiner, { name: 'FlightFailedError', failure: refusal }),
+    ]);
+  });
+
+  void test(
+    'a value too long to send that lands while no connection is open rejects its leader, and the next connection gets the failure (the test takes about 700 MB of memory)',
+    {
+      skip:
+        process.platform === 'win32'
+          ? 'A single flight on Windows meets its coordinator on a named pipe'
+          : false,
+    },
+    async (t) => {
+      // Arrange: a coordinator holds the term, hangs up when the work starts, and holds its second welcome back.
+      await using directory = await new TemporaryFiles().directory('flights-');
+      const claim = open(join(directory.path, 'flight.lock'), {
+        journal: new UnchangedJournal(),
+        timeout: 0,
+      });
+      claim.exec('BEGIN EXCLUSIVE');
+      try {
+        const working = new Latch();
+        const reconnecting = new Latch();
+        const rejected = new Latch();
+        const landed = Promise.withResolvers<unknown>();
+        let connections = 0;
+        await using _coordinator = await new Server((peer) => {
+          const first = ++connections === 1;
+          const answer = (message: object) =>
+            peer.write(`${JSON.stringify(message)}\n`);
+          const welcome = () => answer({ op: 'welcome' });
+          peer.on('error', () => {});
+          // readline emits the socket's errors again, e.g. a reset on Linux when the client closes with unread data.
+          createInterface({ input: peer })
+            .on('error', () => {})
+            .on('line', (line) => {
+              const message: unknown = JSON.parse(line);
+              assert.ok(isRecord(message));
+              const { op, id, outcome } = message;
+              if (op === 'hello' && first) welcome();
+              if (op === 'hello' && !first) {
+                reconnecting.open();
+                void rejected.wait().then(welcome);
+              }
+              if (op === 'run')
+                answer({ op: 'lead', id, token: String((1n << 32n) + 1n) });
+              if (op === 'land') {
+                landed.resolve(outcome);
+                answer({ op: 'ack', id });
+              }
+            });
+          if (first) void working.wait().then(() => peer.destroy());
+        }).serve(directorySocket(directory.path));
+        await using store = new SocketStore(directory.path, {
+          clock: globalThis,
+          codec: asIs,
+        });
+
+        // Act
+        const leader = new SingleFlight(store).run('sync', async () => {
+          working.open();
+          await reconnecting.wait();
+          return '\u0001'.repeat(100_000_000);
+        });
+
+        // Assert
+        const refusal = {
+          name: 'RangeError',
+          message: 'Invalid string length',
+        };
+        await assert.rejects(leader, refusal);
+        rejected.open();
+        const outcome = await untilAborted(landed.promise, t.signal);
+        assert.deepEqual(outcome, { failure: refusal });
+      } finally {
+        claim.exec('ROLLBACK');
+        claim.close();
+      }
+    },
   );
 });

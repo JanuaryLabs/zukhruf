@@ -157,7 +157,7 @@ Output:
 true 42
 ```
 
-A codec that cannot encode the value fails the flight for all callers: `encode` throws, or it gives a value that is not a string. For example, `JSON.stringify(undefined)` gives `undefined`, although its type says `string`. The leader rejects with the error of `encode`, or with a `TypeError` when `encode` gave no string. Each joiner rejects with `FlightFailedError`, which describes that error. After a lost lease, the leader rejects with `LeaseLostError`, and its `cause` is that error. A codec that cannot decode the text fails only the call that decodes it.
+A codec that cannot encode the value fails the flight for all callers: `encode` throws, or it gives a value that is not a string. For example, `JSON.stringify(undefined)` gives `undefined`, although its type says `string`. The leader rejects with the error of `encode`, or with a `TypeError` when `encode` gave no string. Each joiner rejects with `FlightFailedError`, which describes that error. After a lost lease, the leader rejects with `LeaseLostError`, and its `cause` is that error. A codec that cannot decode the text fails only the call that decodes it. On Node 26, `JSON.stringify(value)` ends the process when the value holds one text of 256 MiB or more ([nodejs/node#66489](https://github.com/nodejs/node/issues/66489)). In a codec for such values, write `JSON.stringify(value, null)`.
 
 ## Cancel a wait
 
@@ -218,11 +218,12 @@ Version 0.3.13 to 0.3.15 had a pull design. These parts changed:
 | Error                                    | When                                                                                                                                                                                                                       |
 | ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | The original error of the work           | The caller is the leader, and its work threw. In a `MemoryStore`, also a joiner whose leader's work threw: the same error object.                                                                                          |
-| `FlightFailedError`                      | `SocketStore`: the caller is a joiner, and the work of its leader threw, or `encode` threw or gave no string in the leader.                                                                                                |
+| `FlightFailedError`                      | `SocketStore`: the caller is a joiner, and the work of its leader threw, or `encode` threw, gave no string, or gave a text that is too long to send, in the leader.                                                        |
 | `FlightInterruptedError`                 | `SocketStore`: the caller is a joiner, and its flight is interrupted: the leader's process stopped, or the leader lost the lease.                                                                                          |
 | `LeaseLostError`                         | The caller is the leader, and it lost the lease: the call rejects with the reason of the lease's signal. When its work then threw, the call rejects with a new `LeaseLostError`, and its `cause` is the error of the work. |
 | The error of `encode`                    | The caller is the leader, and `encode` threw.                                                                                                                                                                              |
 | `TypeError`                              | `SocketStore`: the caller is the leader, and `encode` gave a value that is not a string.                                                                                                                                   |
+| `RangeError`                             | `SocketStore`: the caller is the leader, and the text of `encode` is longer as one line of JSON than V8's longest string (about 512 MB). Each joiner gets `FlightFailedError`, which describes this error.                 |
 | The error of `decode`                    | The caller's own `decode` threw. Only that caller rejects.                                                                                                                                                                 |
 | `ProtocolVersionError`                   | `SocketStore`, each caller: the coordinator speaks another protocol version.                                                                                                                                               |
 | `NetworkDirectoryError`                  | `SocketStore`, each caller: the directory is on a network file system.                                                                                                                                                     |
@@ -234,6 +235,7 @@ In a `SocketStore`, a joiner in the leader's own process is a joiner too: it get
 - An `undefined` `name` reads `Error`, and an `undefined` `message` reads as empty text, as in `Error.prototype.toString`. Another `name` or `message` that is not a string reads as `String` gives it.
 - A thrown value that is not an error has the `name` `Error`, and its `message` is `String(value)`. A thrown string is the `message` as it is, and a plain object reads `[object Object]`, without its fields.
 - When reading the `name`, the `message` or the `code` of an error throws, or `String` cannot convert a value, as for an object with no prototype, the `name` is `Error`, the `message` is `The thrown value cannot be read`, and there is no `code`.
+- When the failure is longer as one line of JSON than V8's longest string (about 512 MB), the `name` is `Error`, the `message` is `The thrown value is too long to send`, and there is no `code`. The leader still gets the thrown value itself.
 
 `LeaseLostError` is the class of [`@zukhruf/lease`](../lease/README.md). This package exports it too, because the call of a leader rejects with it.
 
@@ -358,7 +360,7 @@ export { NetworkDirectoryError } from '@zukhruf/fs';
 - [ADR 0013](./docs/adr/0013-a-single-flight-takes-a-flight-store.md): a single flight takes a flight store.
 - Superseded: [ADR 0001](./docs/adr/0001-a-joiner-follows-its-flight-record-without-acquiring-the-key.md), [ADR 0002](./docs/adr/0002-a-flight-that-all-callers-left-is-abandoned.md) and [ADR 0009](./docs/adr/0009-the-next-coordinator-skips-the-grace-window-after-a-clean-shutdown.md).
 
-**Copied code**: [Code copied from the mutex](./docs/copied-from-mutex.md): each copied file, what changed, and why; the rules that the single flight shares with the mutex; and the code that is in two places inside the single flight.
+**Copied code**: [Code copied into this package](./docs/copied-code.md): a rule that the single flight shares with `@zukhruf/rpc`. [Code copied from the mutex](./docs/copied-from-mutex.md): each copied file, what changed, and why; the rules that the single flight shares with the mutex; and the code that is in two places inside the single flight.
 
 ## Development
 

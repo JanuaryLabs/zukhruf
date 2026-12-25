@@ -650,6 +650,35 @@ describe('Socket store lock server failure', () => {
   });
 });
 
+describe('Socket store with a key too long to send', () => {
+  // With no null replacer in `jsonLine`, Node 26.15 ends this whole test process here: https://github.com/nodejs/node/issues/66489
+  test('an acquire of a flat key of 540 MB as JSON rejects with a RangeError, and the store still grants another key (the test takes about 1.1 GB of memory)', async (t) => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('mutex-test-');
+    await using store = new SocketStore(directory.path, {
+      clock: globalThis,
+    });
+    const mutex = new Mutex(store);
+
+    // Act: text from a Buffer is flat, and nothing holds it once the acquire ended.
+    const refused = mutex.acquire(
+      Buffer.alloc(270_000_000, '"').toString('latin1'),
+      async () => 'entered',
+      { signal: t.signal },
+    );
+
+    // Assert
+    await assert.rejects(refused, {
+      name: 'RangeError',
+      message: 'Invalid string length',
+    });
+    const entered = await mutex.acquire('product:42', async () => 'entered', {
+      signal: t.signal,
+    });
+    assert.equal(entered, 'entered');
+  });
+});
+
 describe('Socket store roles', () => {
   test('a store that becomes the leader reports only the leader role', async () => {
     // Arrange

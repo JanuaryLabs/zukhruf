@@ -49,6 +49,11 @@ The paths are in `packages/rpc/src`.
 - Same: each listens to `connected`, `disconnected`, `unavailable` and `failed`, and pushes one string for each event, in order, into the array that it returns.
 - Differs: `supervised()` makes its own supervisor over a scripted connector, records each `message` too, and writes a failure as `failed: ` and its `String(error)`. `record()` takes a supervisor that a test made over a real adapter, records no message, and writes a failure by its class, as `failed: TypeError`.
 
+**The answer in the place of one that the channel refuses.** Written a second time by #10819, in another package.
+
+- Places: `#answer` and `sendCarriable` in `call/server.ts` (the source) and `carriable` in `packages/single-flight/src/client/flight-client.ts` of `@zukhruf/single-flight` (the copy).
+- Same and differs: [the ledger of the single flight](../../single-flight/docs/copied-code.md) tells it. A third place is the time to extract the rule (backlog #10866).
+
 ## In more than two places
 
 **`isRecord`.** `shared/is-record.ts` is the third copy of `packages/mutex/src/shared/is-record.ts` and `packages/single-flight/src/shared/is-record.ts`. It stays a copy: one home would give this package a dependency that it does not have (root ADR 0001, rule 4).

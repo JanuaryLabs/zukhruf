@@ -31,7 +31,7 @@ A caller that joined a flight. The coordinator told it which flight it joined, a
 _Avoid_: Follower, waiter
 
 **Landing**:
-The leader ends its flight with a value or an error. The store gives that outcome to each joiner: a `MemoryStore` gives the leader's own value or error, and the coordinator of a `SocketStore` pushes it as text.
+The leader ends its flight with a value or an error. The store gives that outcome to each joiner: a `MemoryStore` gives the leader's own value or error, and the coordinator of a `SocketStore` pushes it as text. A value whose text is too long to send lands as an error.
 _Avoid_: Release, commit
 
 **Outcome**:

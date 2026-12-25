@@ -9,6 +9,7 @@ import {
   type TakenCall,
 } from '@zukhruf/rpc';
 
+import { jsonLine } from '../connection/json-line.ts';
 import { KeyHold } from '../key-lock/key-hold.ts';
 import type { KeyLocks } from '../key-lock/key-locks.ts';
 import {
@@ -23,7 +24,11 @@ export interface Lead {
   readonly token: FencingToken;
   /** Aborts with a `LeaseLostError` once the flight is no longer this leader's. */
   readonly signal: AbortSignal;
-  /** Ends the flight with `outcome` for every joiner. Kept and sent again until a coordinator acknowledges it. */
+  /**
+   * Ends the flight with `outcome` for every joiner. Kept and sent again until
+   * a coordinator acknowledges it. Throws, and lands nothing, for a value that
+   * does not fit in one line, so its leader can still land a failure.
+   */
   land(outcome: Outcome): void;
   /** The work settled. The key's lock waits for this, so call it on every path, also when the work never landed. */
   ended(): void;
@@ -66,6 +71,30 @@ interface Held {
   hold: KeyHold;
   /** The outcome this leader landed, kept until a coordinator acknowledges it, and the hold that keeps the process alive until then. */
   landing: { outcome: Outcome; keepAlive: Disposable } | undefined;
+}
+
+/**
+ * What the joiners of the flight of `id` can get of `outcome`. A line longer
+ * than V8's longest string cannot be made. The line that carries an outcome to
+ * a joiner is the longest one that carries it, so once that line can be made,
+ * no send of the landing throws, here or in the coordinator, now or after a
+ * reconnect. A value that does not fit throws. A failure that does not fit
+ * becomes one that says so, because nothing is left to land in its place.
+ */
+function carriable(id: string, outcome: Outcome): Outcome {
+  const landed: FlightResponse = { op: 'landed', id, outcome };
+  try {
+    jsonLine(landed);
+    return outcome;
+  } catch (refusal) {
+    if ('value' in outcome) throw refusal;
+    return {
+      failure: {
+        name: 'Error',
+        message: 'The thrown value is too long to send',
+      },
+    };
+  }
 }
 
 /**
@@ -226,12 +255,13 @@ export class FlightClient {
       land: (outcome) => {
         // A lost flight is no longer this leader's to land.
         if (this.#held.get(id) !== held || held.landing) return;
-        held.landing = { outcome, keepAlive: this.#link.hold() };
+        const carried = carriable(id, outcome);
+        held.landing = { outcome: carried, keepAlive: this.#link.hold() };
         this.#landed.set(key, hold);
         void hold.released().then(() => {
           if (this.#landed.get(key) === hold) this.#landed.delete(key);
         });
-        this.#link.send({ op: 'land', id, outcome });
+        this.#link.send({ op: 'land', id, outcome: carried });
       },
       ended: () => hold.workEnded(),
     };
