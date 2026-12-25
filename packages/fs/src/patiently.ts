@@ -2,7 +2,10 @@ import { Backoff, type Clock, delay } from '@zukhruf/async';
 
 import { isErrno } from './errno.ts';
 
-/** How long to retry a file operation that another handle refuses for a moment: Windows, or a check of a presence. */
+/**
+ * How long to retry a file operation that is refused for a moment: by Windows,
+ * by a deleter of a presence, or by a read of its file that stays open.
+ */
 export const PATIENCE = 1000;
 
 export const PATIENCE_BACKOFF = new Backoff({

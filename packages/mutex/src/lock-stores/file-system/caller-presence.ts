@@ -30,9 +30,9 @@ export class CallerPresence {
 
   /**
    * Claims the presence of `caller`, whose record is at `record`. Its id is
-   * new, but a check or a deleter can hold the file's lock for a moment,
-   * which `Presence.open` waits out on `clock`. A lock that an owner holds
-   * fails the claim.
+   * new, but a deleter can hold the file's lock for a moment, and a read of
+   * the file can stay open, which `Presence.open` waits out on `clock`. A lock
+   * that an owner holds fails the claim.
    */
   static async claim(
     record: string,
