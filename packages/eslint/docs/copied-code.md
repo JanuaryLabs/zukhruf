@@ -47,6 +47,14 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 - Not a third place: `rootVitestConfig` in `packages/nx/src/generators/react-app/root-vitest-config.ts`. It matches the root files that `@nx/vitest` writes or leaves in place, in the extensions that `tsc` reads: also `vitest.workspace` and `vitest.projects`, which Vitest 4 does not load, and no JavaScript file. Its owner is the `configuration` generator of `@nx/vitest`, so it changes when that generator does, not when Vite or Vitest loads one more file name.
 - Extraction waits for a third place (backlog #8520, "a third consumer").
 
+**The stat data that says a file is unchanged.**
+
+- Places: `FileStamp` in `packages/fs/src/file-stamp.ts`, the source; copied into `fileStamp` of `src/workspace/parsed-file.ts`.
+- Same: the device, the inode, the size, and the write and change times in nanoseconds, from one bigint stat, joined into one string.
+- Differs: a missing file has a stamp of its own in the source; the copy lets the error of `statSync` reach the caller. The copy has no path, no `modifiedAt` and no asynchronous read.
+- `@zukhruf/fs` is already the shared home, but the copy cannot import it: the root ESLint config runs `packages/eslint/src` before any `dist` exists ([ADR 0003](adr/0003-the-workspace-lints-with-source.md)).
+- Mirror the fields in both: a change to the source changes the copy in the same commit, and the commit names both files.
+
 ## Found when copy-check began to read shipped code (2026-12-16)
 
 | Copy                                                                      | Source                                                  | What changed                                                                                                                                                 |
