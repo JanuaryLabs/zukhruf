@@ -38,10 +38,11 @@ export type BatchOptions = {
 
 // One result for each request, keyed by the request's id, in the order the
 // results arrive: the AI SDK's own batch item, succeeded (with its output, or
-// the outputError of a reply that does not fit the output), failed, cancelled
-// or expired. The output is unknown: the caller narrows it with its own
-// schema where it reads it. A succeeded item also carries its cost in US
-// dollars, from genai-prices (ADR 0009); the other items carry none.
+// the outputError of a reply that does not fit the output or whose Output
+// threw), failed, cancelled or expired. The output is unknown: the caller
+// narrows it with its own schema where it reads it. A succeeded item also
+// carries its cost in US dollars, from genai-prices (ADR 0009); the other
+// items carry none.
 export type BatchResult =
   Experimental_TextBatchItemResult<
     ToolSet,

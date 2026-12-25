@@ -1,5 +1,7 @@
 # A local batch gives every answer to its reader before its error, and the reader's pace holds its calls back
 
+Changed on 2026-12-25 (#10660), by a subagent of the capricious session 769dd6c7: of the two inputs that the Consequences below name for a paid answer that is not given, a host's own `Output` that throws is none any more. Its error is the `outputError` of that result, and the send goes on ([ADR 0003](./0003-both-batches-give-the-ai-sdks-batch-item.md)). A usage that genai-prices refuses still stops the send and loses that answer, because a succeeded result must have a `cost`. When nothing stopped the send before it, the send rejects with an error that names the request and has the error of genai-prices as its `cause`; a second such reply, or one after an abort, is lost with no name. A reply whose `timestamp` is an Invalid Date, for example of a server that gives `created` in microseconds, is given to the reader, and its `response` has the `id` and the `modelId` but no `timestamp`. A provider that breaks the AI SDK's types, with no `usage` or a `timestamp` that is no `Date`, still loses its answer, and that error names no request.
+
 Status: Accepted 2026-12-25 (backlog #10289).
 
 Decision-makers: a subagent of the capricious session 769dd6c7, from the sources and the probes below. The review of #10289 by another subagent of that session found the lost error of a `break` and the failed results of the calls that a stop cut.

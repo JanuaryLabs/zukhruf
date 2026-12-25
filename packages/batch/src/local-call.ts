@@ -20,6 +20,13 @@ import { type ModelPrices, noUsage } from './model-prices.ts';
 
 type LanguageModel = ReturnType<LanguageModelProvider['languageModel']>;
 
+// The output of a reply, or why it has none.
+type OutputResult =
+  | { readonly output: unknown }
+  | {
+      readonly outputError: { readonly message: string; readonly type: string };
+    };
+
 // One request sent as its own generateText call (Command): its result is the
 // batch item that a provider batch gives for the same reply, with its cost
 // at the standard price. An AI SDK error of the call is the request's failed
@@ -76,6 +83,7 @@ export class LocalCall {
       // The reason can be the error of another call, such as a
       // NoObjectGeneratedError with that call's text, so it is no answer here.
       if (this.#signal.aborted && error === this.#signal.reason) throw error;
+      // A model that makes a call of its own can throw this error of that call.
       if (NoObjectGeneratedError.isInstance(error)) {
         const { text, usage, finishReason } = error;
         if (
@@ -88,7 +96,7 @@ export class LocalCall {
             usage,
             finishReason,
             error,
-            cost: this.#cost(model, usage),
+            cost: this.#costOfReply(model, usage),
           });
       }
       // An answer or a refusal whose body the abort cut is an APICallError with
@@ -122,12 +130,28 @@ export class LocalCall {
     });
   }
 
+  // The reply is paid by now, so the error names its request. genai-prices
+  // refuses, for example, more cached input tokens than input tokens.
+  #costOfReply(
+    model: LanguageModel,
+    usage: LanguageModelUsage,
+  ): ModelPriceCalculationResult {
+    try {
+      return this.#cost(model, usage);
+    } catch (cause) {
+      throw new Error(
+        `The reply to request ${this.#request.id} came, but genai-prices cannot price its usage`,
+        { cause },
+      );
+    }
+  }
+
   async #reply(model: LanguageModel): Promise<BatchResult> {
     const { id, type, model: _, ...options } = this.#request;
     const reply = await generateText({
       ...options,
       model,
-      output: this.#output,
+      output: settled(this.#output),
       abortSignal: this.#signal,
     });
     const { response, providerMetadata } = reply.finalStep;
@@ -142,10 +166,15 @@ export class LocalCall {
         ? {}
         : { rawFinishReason: reply.rawFinishReason }),
       usage: reply.usage,
-      cost: this.#cost(model, reply.usage),
+      cost: this.#costOfReply(model, reply.usage),
       response: {
         id: response.id,
-        timestamp: response.timestamp.toISOString(),
+        // The reply is paid, and its date can be an Invalid Date, for example of
+        // a server that gives `created` in microseconds: provider-utils makes
+        // the date with no check (create-language-model-response-metadata.ts).
+        ...(Number.isNaN(response.timestamp.getTime())
+          ? {}
+          : { timestamp: response.timestamp.toISOString() }),
         modelId: response.modelId,
       },
       ...(providerMetadata === undefined ? {} : { providerMetadata }),
@@ -153,8 +182,8 @@ export class LocalCall {
     };
   }
 
-  // A reply that does not fit the output: a provider batch gives it as
-  // succeeded with an outputError, and keeps its text and usage.
+  // The reply that a NoObjectGeneratedError of the model holds: succeeded with
+  // an outputError, and with its text and usage.
   #unfitReply({
     text,
     usage,
@@ -200,22 +229,38 @@ export class LocalCall {
     };
   }
 
-  // The output of a reply, or why it has none (NoOutputGeneratedError: the
-  // reply ended for another reason than "stop" with no text), as a provider
-  // batch gives them.
-  #outputResult(reply: { readonly output: unknown }):
-    | { readonly output: unknown }
-    | {
-        readonly outputError: {
-          readonly message: string;
-          readonly type: string;
-        };
-      } {
+  // NoOutputGeneratedError: the reply ended for another reason than "stop" with
+  // no text, so nothing parsed it. A provider batch gives the same outputError.
+  #outputResult(reply: { readonly output: OutputResult }): OutputResult {
     try {
-      return { output: reply.output };
+      return reply.output;
     } catch (error) {
       if (!AISDKError.isInstance(error)) throw error;
       return { outputError: { message: error.message, type: error.name } };
     }
   }
+}
+
+// The output, but a parse that throws gives its error as an outputError.
+// generateText parses after the reply was paid, and an error out of the parse
+// loses the reply. Any error is caught, as parseBatchOutput of the AI SDK does
+// for a provider batch (ADR 0003).
+function settled(output: Output.Output<unknown>): Output.Output<OutputResult> {
+  return {
+    name: output.name,
+    responseFormat: output.responseFormat,
+    async parseCompleteOutput(options, context) {
+      try {
+        return { output: await output.parseCompleteOutput(options, context) };
+      } catch (error) {
+        return {
+          outputError: Error.isError(error)
+            ? { message: error.message, type: error.name }
+            : { message: String(error), type: 'Error' },
+        };
+      }
+    },
+    parsePartialOutput: (options) => output.parsePartialOutput(options),
+    createElementStreamTransform: () => output.createElementStreamTransform(),
+  };
 }

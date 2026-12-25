@@ -2400,3 +2400,295 @@ describe('A failed result of a LocalBatch', () => {
     });
   });
 });
+
+describe('A paid reply of a LocalBatch', () => {
+  void parameterized.each(
+    [
+      {
+        name: 'a TypeError',
+        thrown: new TypeError('a defect'),
+        outputError: { type: 'TypeError', message: 'a defect' },
+      },
+      {
+        name: 'an error of the AI SDK',
+        thrown: new InvalidArgumentError({
+          parameter: 'grade',
+          value: 9,
+          message: 'no such grade',
+        }),
+        outputError: {
+          type: 'AI_InvalidArgumentError',
+          message: 'Invalid argument for parameter grade: no such grade',
+        },
+      },
+      {
+        name: 'a string',
+        thrown: 'no grade',
+        outputError: { type: 'Error', message: 'no grade' },
+      },
+    ],
+    ({
+      name,
+      thrown,
+      outputError,
+    }: {
+      readonly name: string;
+      readonly thrown: unknown;
+      readonly outputError: { readonly type: string; readonly message: string };
+    }) =>
+      test(`whose own Output throws ${name} is succeeded with that outputError, and the other requests still give results`, async () => {
+        // Arrange
+        const text = Output.text();
+        const batch = new LocalBatch({
+          provider: new MockProviderV4({
+            languageModels: {
+              ok: haiku(async () => reply('fits')),
+              odd: haiku(async () => reply('odd')),
+            },
+          }),
+          model: 'ok',
+          concurrency: 1,
+        });
+
+        // Act
+        const results = await collect(
+          batch.send({
+            requests: [
+              { id: 'q1', type: 'text', model: 'odd', prompt: 'p' },
+              ...textRequests(['q2']),
+            ],
+            output: {
+              ...text,
+              parseCompleteOutput: async (options, context) => {
+                if (options.text === 'odd') throw thrown;
+                return text.parseCompleteOutput(options, context);
+              },
+            },
+            signal: undefined,
+          }),
+        );
+
+        // Assert
+        const [odd, fits] = results;
+        assert.equal(odd?.status, 'succeeded');
+        assert.deepEqual(odd.outputError, outputError);
+        assert.equal(odd.text, 'odd');
+        assert.equal(odd.usage.inputTokens, 10);
+        assert.equal(odd.usage.outputTokens, 3);
+        assert.deepEqual(odd.cost, standardCost());
+        assert.equal(fits?.status, 'succeeded');
+        assert.equal(fits.output, 'fits');
+      }),
+  );
+
+  test('that is the JSON null is succeeded with the output null', async () => {
+    // Arrange
+    const batch = new LocalBatch({
+      provider: new MockProviderV4({
+        languageModels: { m: haiku(async () => reply('null')) },
+      }),
+      model: 'm',
+      concurrency: 1,
+    });
+
+    // Act
+    const [result] = await collect(
+      batch.send({
+        requests: textRequests(['q1']),
+        output: Output.json(),
+        signal: undefined,
+      }),
+    );
+
+    // Assert
+    assert.equal(result?.status, 'succeeded');
+    assert.equal(result.outputError, undefined);
+    assert.equal(result.output, null);
+  });
+
+  test("that does not fit the output keeps the provider's response", async () => {
+    // Arrange
+    const batch = new LocalBatch({
+      provider: new MockProviderV4({
+        languageModels: {
+          m: haiku(async () => ({
+            ...reply('not json'),
+            response: {
+              id: 'r1',
+              timestamp: new Date(0),
+              modelId: 'claude-haiku-4-5',
+            },
+          })),
+        },
+      }),
+      model: 'm',
+      concurrency: 1,
+    });
+
+    // Act
+    const [result] = await collect(
+      batch.send({
+        requests: textRequests(['q1']),
+        output: Output.object({ schema: score }),
+        signal: undefined,
+      }),
+    );
+
+    // Assert
+    assert.equal(result?.status, 'succeeded');
+    assert.equal(result.outputError?.type, 'AI_NoObjectGeneratedError');
+    assert.deepEqual(result.response, {
+      id: 'r1',
+      timestamp: '1970-01-01T00:00:00.000Z',
+      modelId: 'claude-haiku-4-5',
+    });
+  });
+
+  void parameterized.each(
+    [
+      {
+        name: 'that does not fit the output',
+        text: 'not json',
+        output: undefined,
+        outputError: 'AI_NoObjectGeneratedError',
+      },
+      {
+        name: 'that fits the output',
+        text: '{"score":2}',
+        output: { score: 2 },
+        outputError: undefined,
+      },
+    ],
+    ({
+      name,
+      text,
+      output,
+      outputError,
+    }: {
+      readonly name: string;
+      readonly text: string;
+      readonly output: { readonly score: number } | undefined;
+      readonly outputError: string | undefined;
+    }) =>
+      test(`${name} and has an Invalid Date reaches the reader with no timestamp, and the next request is sent`, async () => {
+        // Arrange
+        const batch = new LocalBatch({
+          provider: new MockProviderV4({
+            languageModels: {
+              ok: haiku(async () => reply('{"score":1}')),
+              undated: haiku(async () => ({
+                ...reply(text),
+                response: {
+                  id: 'r1',
+                  timestamp: new Date(Number.NaN),
+                  modelId: 'claude-haiku-4-5',
+                },
+              })),
+            },
+          }),
+          model: 'ok',
+          concurrency: 1,
+        });
+
+        // Act
+        const results = await collect(
+          batch.send({
+            requests: [
+              { id: 'q1', type: 'text', model: 'undated', prompt: 'p' },
+              ...textRequests(['q2']),
+            ],
+            output: Output.object({ schema: score }),
+            signal: undefined,
+          }),
+        );
+
+        // Assert
+        const [undated, next] = results;
+        assert.equal(undated?.status, 'succeeded');
+        assert.equal(undated.text, text);
+        assert.deepEqual(undated.output, output);
+        assert.equal(undated.outputError?.type, outputError);
+        assert.deepEqual(undated.response, {
+          id: 'r1',
+          modelId: 'claude-haiku-4-5',
+        });
+        assert.equal(next?.status, 'succeeded');
+        assert.deepEqual(next.output, { score: 1 });
+      }),
+  );
+
+  // More cached input tokens than input tokens, which genai-prices refuses.
+  const impossible = {
+    ...reply('').usage,
+    inputTokens: { total: 10, noCache: 0, cacheRead: 50, cacheWrite: 0 },
+  };
+  void parameterized.each(
+    [
+      {
+        name: 'that genai-prices refuses to price',
+        generate: async () => ({ ...reply(secret), usage: impossible }),
+      },
+      {
+        name: 'that a model throws as unfit and genai-prices refuses to price',
+        generate: async () => {
+          throw new NoObjectGeneratedError({
+            message: 'the reply was cut',
+            text: secret,
+            response: {
+              id: 'r1',
+              timestamp: new Date(0),
+              modelId: 'claude-haiku-4-5',
+            },
+            usage: asLanguageModelUsage(impossible),
+            finishReason: 'length',
+          });
+        },
+      },
+    ],
+    ({
+      name,
+      generate,
+    }: {
+      readonly name: string;
+      readonly generate: MockLanguageModelV4['doGenerate'];
+    }) =>
+      test(`${name} stops the batch with an error that names its request and holds no text of it`, async () => {
+        // Arrange
+        const batch = new LocalBatch({
+          provider: new MockProviderV4({
+            languageModels: {
+              ok: haiku(async () => reply('fits')),
+              unpriceable: haiku(generate),
+            },
+          }),
+          model: 'ok',
+          concurrency: 1,
+        });
+        const read: string[] = [];
+
+        // Act
+        const reading = Array.fromAsync(
+          batch.send({
+            requests: [
+              ...textRequests(['q1']),
+              { id: 'q2', type: 'text', model: 'unpriceable', prompt: secret },
+            ],
+            output: Output.text(),
+            signal: undefined,
+          }),
+          ({ id }) => read.push(id),
+        );
+
+        // Assert
+        await assert.rejects(reading, (error) => {
+          assert.ok(Error.isError(error));
+          assert.match(error.message, /request q2\b/);
+          assert.ok(Error.isError(error.cause));
+          assert.match(error.cause.message, /cache_read_tokens \(50\)/);
+          assert.ok(!inspect(error, { depth: null }).includes(secret));
+          return true;
+        });
+        assert.deepEqual(read, ['q1']);
+      }),
+  );
+});

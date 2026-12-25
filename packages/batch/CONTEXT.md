@@ -69,7 +69,7 @@ The AI SDK structured output that every request of one send answers in.
 _Avoid_: Schema, format
 
 **Output error**:
-Why a succeeded result has no output: its reply does not fit the output, or it ended with no text.
+Why a succeeded result has no output: its reply does not fit the output, the `Output` threw while it parsed the reply, or the reply ended with no text.
 _Avoid_: Parse error, invalid result
 
 **Cost**:
