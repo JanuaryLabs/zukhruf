@@ -1,3 +1,4 @@
+import { cn } from 'cn';
 import { useEffect, useMemo, useRef } from 'react';
 
 import { compileGraph } from '../../compiler/diagram-compile.ts';
@@ -217,6 +218,11 @@ function drawGraphCanvas(
   canvas.height = Math.round(viewBox.h * dpr);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.fontKerning = TEXT_SHAPING.fontKerning;
+  // A canvas context has no property for ligatures. Chrome turns them off for
+  // the dgm-text-shaping class of the canvas element, and also for any letter
+  // spacing but 0. By their sources (not measured), Safari needs the class and
+  // Firefox the spacing. This spacing is too small to change a width.
+  ctx.letterSpacing = '0.000001px';
   ctx.clearRect(0, 0, viewBox.w, viewBox.h);
   ctx.translate(-viewBox.x, -viewBox.y);
 
@@ -381,6 +387,7 @@ function GraphCanvas({
       aria-label={title.join(' ')}
       role="img"
       {...viewportProps}
+      className={cn('dgm-text-shaping', viewportProps.className)}
     />
   );
 }

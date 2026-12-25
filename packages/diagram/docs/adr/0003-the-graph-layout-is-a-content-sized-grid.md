@@ -1,5 +1,7 @@
 # The graph layout is a content-sized grid
 
+Amended on 2026-12-25 (#2799) for the last consequence, "A canvas has no switch for ligatures": `CanvasGraphDiagram` now draws text with ligatures off, as the table measures it. A canvas context has no property for ligatures, but two settings turn them off. The first is `font-variant-ligatures: none` on the `<canvas>` element, from the class `dgm-text-shaping` that the SVG and HTML renderers also use. The second is a `letterSpacing` other than 0. The renderer uses `0.000001px`, which adds no width. In Chrome 158, the letter spacing alone gave the measured width in 240 of 240 cases (24 strings in the 10 fonts of the layout), with kerning kept. The class alone, on a `CanvasGraphDiagram` with five texts, drew the same pixels as the letter spacing alone. Before, the ligature `<--` in Geist Sans 14/600 was 25.2 pixels wide where the table gives 19.5, so a text could go out of its box. We did not measure Safari and Firefox. Their sources say that Safari needs the class and that Firefox needs the letter spacing.
+
 The graph layout put each node in a grid of fixed pixel tracks. A node was 176 pixels wide, and a row had a fixed height. The layout did not measure text, and it did not refuse an overlap. When the content did not fit, the author moved the parts with pixel props: fractional rows and columns, guides, waypoints, label offsets, and group padding. The engine trusted these values.
 
 The homelab example shows the result. It drew about 30 defects that we measured in the browser:

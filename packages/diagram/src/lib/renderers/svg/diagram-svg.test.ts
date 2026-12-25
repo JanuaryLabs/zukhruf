@@ -467,6 +467,30 @@ test('canvas graph diagram draws the graph on a canvas', () => {
   assert.doesNotMatch(markup, /<svg/);
 });
 
+test('the canvas element carries dgm-text-shaping, as the svg and html outputs do', () => {
+  // Arrange
+  const output = createElement(CanvasGraphDiagram, {
+    title: 'canvas-text-shaping-test',
+    defaultMode: 'static',
+    viewport: { fit: 'natural' },
+    children: createElement(
+      Diagram.Note,
+      { id: 'note', row: 0, col: 0 },
+      '--> offset',
+    ),
+  });
+
+  // Act
+  const markup = render(output);
+
+  // Assert
+  // styles.test.ts proves what an app's stylesheet makes of dgm-text-shaping.
+  assert.match(
+    markup,
+    /<canvas[^>]*class="dgm-text-shaping block max-w-none shrink-0"/,
+  );
+});
+
 test('natural timeline viewport uses the same zoom contract as graph diagrams', () => {
   const markup = render(
     createElement(SvgTimelineDiagram, {
