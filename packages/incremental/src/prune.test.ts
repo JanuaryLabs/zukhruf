@@ -2105,7 +2105,8 @@ test('a file that a declared stage still records stays while a dropped output of
       file: { action: 'leave', path: 'moved/x.txt', why: 'used', by: 'a' },
     },
   ]);
-  assert.deepEqual(await written(root.path), ['moved/x.txt']);
+  // One file under two names: the listing goes through the link `out/sub`.
+  assert.deepEqual(await written(root.path), ['moved/x.txt', 'out/sub/x.txt']);
 });
 
 test(
