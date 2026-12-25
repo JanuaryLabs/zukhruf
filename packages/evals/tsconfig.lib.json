@@ -18,6 +18,9 @@
       "path": "../testing/tsconfig.lib.json"
     },
     {
+      "path": "../hugging-face/tsconfig.lib.json"
+    },
+    {
       "path": "../random/tsconfig.lib.json"
     },
     {

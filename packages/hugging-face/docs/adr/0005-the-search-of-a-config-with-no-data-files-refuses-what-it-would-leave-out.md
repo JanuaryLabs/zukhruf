@@ -6,7 +6,7 @@ Decision-makers: the zukhruf session of 2026-12-25, from the rules of `datasets`
 
 A config can declare no `data_files`, and a dataset can have no card. `datasets` then searches for the files by their names (`_get_data_files_patterns`, `data_files.py:259-300`). It tries its rules in order, and the first rule that matches a file wins for the whole folder. What that rule does not match is not read, and nothing says so. With `train/x.parquet` and `test.parquet`, the rule for folders wins, and the test file is gone.
 
-The card of `@zukhruf/evals` refuses a config with no `data_files` (`packages/evals/src/hugging-face/dataset-card.ts:98-102`), because it does not have the search.
+The card that `@zukhruf/evals` had until 2026-12-25 refused a config with no `data_files`, because it did not have the search.
 
 ## Decision
 
@@ -30,7 +30,7 @@ The package has the search of `datasets`, and refuses the config when the winnin
 
 - **Drop the files with no message, as `datasets` does.** The caller would load a part of a dataset and take it for the whole.
 - **Report them as `undeclared` and resolve the config.** Undeclared files are left out by the author, who wrote the card. Here a guess left them out.
-- **No search, as in evals.** Each dataset with no `configs` would be refused, and `datasets` loads them.
+- **No search, as evals had it.** Each dataset with no `configs` would be refused, and `datasets` loads them.
 - **Look at data files only when the winner is picked.** `eval.yaml` beside `a.parquet` would resolve to `train`, where `datasets` fails. But a `test/` folder that holds only a picture would lose here and win in `datasets` (probed: `test/p.png` beside `a.parquet` gives the picture only), so the package would give another answer with no error.
 - **Folders as configs.** `en/` and `fr/` look like two tables, but `datasets` joins them into one (`load.py:465-472`).
 
@@ -43,7 +43,7 @@ The package has the search of `datasets`, and refuses the config when the winnin
 
 ## Confirmation
 
-This is not written yet, so no test of the package confirms it. Recorded on 2026-12-25 from `datasets` 5.2.0, one folder for each case, in [`datasets-5.2.0.json`](../../src/testing/datasets-5.2.0.json):
+The search is written, in [`data-files-search.ts`](../../src/data-files-search.ts). [`dataset-files.test.ts`](../../src/dataset-files.test.ts) runs each of the 138 recorded folders, the cases below among them. The mutation run of 2026-12-25 made 193 breaks of the source. The tests caught 164 of them, and all 193 after sixteen more recorded folders and four more tests. Recorded on 2026-12-25 from `datasets` 5.2.0, one folder for each case, in [`datasets-5.2.0.json`](../../src/testing/datasets-5.2.0.json):
 
 - `search-shards-beside-another-file`: sharded files of the splits `train` and `prompt` in `data/`, and `extra.parquet` beside the folder. The extra file is absent from the answer.
 - `search-split-folder-beside-a-split-file`: `train/a.parquet` and `test.parquet`. Only `train` is given.

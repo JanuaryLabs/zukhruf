@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-12-17.
 
+Amended 2026-12-25 (#10632) by [hugging-face ADR 0001](../../../../hugging-face/docs/adr/0001-the-dataset-card-and-its-data-files-are-a-package-since-elt-needs-them-without-evals.md) for decision 5: the card is `DatasetCard` of `@zukhruf/hugging-face`, whose `configs` and `config(name)?.patterns` take the place of `names` and `dataFiles`.
+
 Decision-makers: Ezz, on 2026-12-17, who chose typed parquet over keeping `dataset_info` ("Parquet (Recommended)") and approved the API: `QueryFormat.fields` as parquet `SchemaElement` lists, one per field, in place of `features` ("Go (Recommended)"), each list non-empty by its type. The paths stay those of ranking ADR 0015, decision 4 (Ezz, 2026-12-13): only the format of the files changes. The implementer session of this change, on the detail below that the approval leaves open: the read of a missing file as no rows.
 
 ## Context

@@ -6,7 +6,7 @@ import {
   writeJson,
 } from '@nx/devkit';
 
-import { DatasetCard } from '@zukhruf/evals/hugging-face';
+import { DatasetCard } from '@zukhruf/hugging-face';
 
 import { appDirectory } from '../app-directory.ts';
 import initGenerator from '../init/generator.ts';
@@ -82,10 +82,8 @@ export default async function datasetGenerator(
 
   const card = splits.reduce(
     (each, split) => each.withSplit(config, split, path(split)),
-    DatasetCard.parse('README.md', `---\n---\n# ${name}\n`),
+    DatasetCard.parse('README.md', `# ${name}\n`),
   );
-  // Refuses a split name that Hugging Face datasets refuses.
-  card.dataFiles(config);
 
   writeJson(tree, projectJsonPath, {
     name,

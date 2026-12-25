@@ -6,9 +6,9 @@ import { parquetMetadata, parquetReadObjects } from 'hyparquet';
 import { parse } from 'yaml';
 
 import { DirFileSystem, TemporaryFiles } from '@zukhruf/fs';
+import { DatasetCard } from '@zukhruf/hugging-face';
 import { test } from '@zukhruf/parameterized-test';
 
-import { DatasetCard } from '../hugging-face/index.ts';
 import { isJsonObject } from '../json/is-json-object.ts';
 import { lines } from '../testing/lines.ts';
 import {
@@ -365,6 +365,7 @@ void test('read takes an id from _id or from id (MTEB v2), and a number id, in t
         { _id: 'd2', text: 'by _id' },
       ),
       'queries.jsonl': lines({ id: 1, text: 'one' }),
+      'qrels/train.jsonl': SCIFACT['qrels/train.jsonl'],
       'qrels/test.jsonl': lines({ 'query-id': 1, 'corpus-id': 7, score: 1 }),
     },
   });
@@ -420,7 +421,33 @@ void test.each(
         ),
       },
       error:
-        /^RefusedDataError: The split "test" of the config "default" names the glob "qrels\/test-\*", which matches no file$/,
+        /^RefusedDataError: The split "test" of the config "default" names "qrels\/test-\*", which matches no data file$/,
+    },
+    {
+      name: 'a file that is not in the folder',
+      layout: new HfDatasetLayout({ split: 'test' }),
+      files: {
+        ...SCIFACT,
+        'README.md': SCIFACT['README.md'].replace(
+          'qrels/test.jsonl',
+          'qrels/gone.jsonl',
+        ),
+      },
+      error:
+        /^RefusedDataError: The split "test" of the config "default" names "qrels\/gone\.jsonl", which matches no data file$/,
+    },
+    {
+      name: 'a config with no data_files whose files the search cannot place',
+      layout: new HfDatasetLayout({ split: 'test' }),
+      files: {
+        ...SCIFACT,
+        'README.md': SCIFACT['README.md'].replace(
+          '  data_files:\n  - split: corpus\n    path: corpus.jsonl\n',
+          '',
+        ),
+      },
+      error:
+        /^RefusedDataError: The config "corpus" names no data_files, and the search of datasets leaves out corpus\.jsonl, queries\.jsonl$/,
     },
     {
       name: 'a file that is neither JSON Lines nor parquet',
@@ -431,6 +458,7 @@ void test.each(
           'qrels/test.jsonl',
           'qrels/test.tsv',
         ),
+        'qrels/test.tsv': 'q1\td1\t1\n',
       },
       error:
         /^RefusedDataError: The split "test" of the config "default" names "qrels\/test\.tsv", which is neither JSON Lines \(\.jsonl\) nor parquet \(\.parquet\)$/,
@@ -444,6 +472,7 @@ void test.each(
           'path: qrels/test.jsonl',
           'path:\n    - qrels/test.jsonl\n    - qrels/more.parquet',
         ),
+        'qrels/more.parquet': 'PAR1',
       },
       error:
         /^RefusedDataError: The split "test" of the config "default" names files of the extensions \.jsonl and \.parquet, and one split is read in one form$/,
@@ -453,7 +482,14 @@ void test.each(
       layout: new HfDatasetLayout({ split: 'test' }),
       files: { ...SCIFACT, 'README.md': '# SciFact\n' },
       error:
-        /^RefusedDataError: README\.md has no YAML front matter between two --- lines, so it names no configs$/,
+        /^RefusedDataError: README\.md has no config "default" or "qrels" for the qrels; it names no configs$/,
+    },
+    {
+      name: 'a folder with no README.md',
+      layout: new HfDatasetLayout({ subset: 'search', split: 'test' }),
+      files: { 'corpus.jsonl': SCIFACT['corpus.jsonl'] },
+      error:
+        /^RefusedDataError: README\.md has no config "search-corpus"; it names no configs$/,
     },
   ],
   ({ name, layout, files, error }) =>
@@ -472,6 +508,209 @@ void test.each(
       );
     }),
 );
+
+void test('read finds the files of a config that names no data_files by the search of datasets below its data_dir', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('search-', {
+    files: {
+      'README.md': `---
+configs:
+- config_name: corpus
+  data_dir: corpus
+- config_name: queries
+  data_dir: queries
+- config_name: default
+  data_dir: qrels
+---
+`,
+      'corpus/all.jsonl': SCIFACT['corpus.jsonl'],
+      'queries/all.jsonl': SCIFACT['queries.jsonl'],
+      'qrels/train.jsonl': SCIFACT['qrels/train.jsonl'],
+      'qrels/test.jsonl': SCIFACT['qrels/test.jsonl'],
+    },
+  });
+
+  // Act
+  const read = await new HfDatasetLayout({ split: 'test' }).read(
+    new DirFileSystem(folder.path),
+  );
+
+  // Assert
+  assert.equal(read.corpus.size, 2);
+  assert.deepEqual(read.queries, new Map([['1', '1 in 5 million in UK']]));
+  assert.deepEqual(grades(read.qrels), { '1': { '5836': 1 } });
+});
+
+void test('write to a repository whose configs have a data_dir writes each file below it, which read reads back', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('data-dir-', {
+    files: {
+      'README.md': `---
+configs:
+- config_name: corpus
+  data_dir: v1
+  data_files: corpus.parquet
+- config_name: queries
+  data_dir: v1
+  data_files: queries.parquet
+- config_name: default
+  data_dir: v1
+  data_files:
+  - split: test
+    path: qrels/test.parquet
+---
+`,
+    },
+  });
+  const collection = new TestCollection({
+    corpus: new MemoryCorpus(AGENT_BACKLOG_CORPUS),
+    queries: new Map([['lookup-1', 'workers']]),
+    qrels: new Qrels(new Map([['lookup-1', new Map([['6106', 1]])]])),
+    ignoreIdenticalIds: false,
+  });
+  const layout = new HfDatasetLayout({ split: 'test' });
+
+  // Act
+  await layout.write(collection, folder.path);
+
+  // Assert
+  const read = await layout.read(new DirFileSystem(folder.path));
+  assert.deepEqual(await documents(read.corpus), [...AGENT_BACKLOG_CORPUS]);
+  assert.deepEqual(read.queries, collection.queries);
+  assert.deepEqual(grades(read.qrels), grades(collection.qrels));
+  assert.deepEqual(
+    (await readdir(folder.path, { recursive: true })).toSorted(),
+    [
+      'README.md',
+      'v1',
+      'v1/corpus.parquet',
+      'v1/qrels',
+      'v1/qrels/test.parquet',
+      'v1/queries.parquet',
+    ],
+  );
+});
+
+void test('write to a repository whose README.md has no front matter adds the configs before its text', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('text-', {
+    files: { 'README.md': '# SciFact\n' },
+  });
+  const topics = new Topics({
+    corpus: new MemoryCorpus(AGENT_BACKLOG_CORPUS),
+    queries: new Map([['lookup-1', 'workers']]),
+    ignoreIdenticalIds: false,
+  });
+
+  // Act
+  await new HfDatasetLayout({ split: 'test' }).write(topics, folder.path);
+
+  // Assert
+  assert.equal(
+    await readFile(join(folder.path, 'README.md'), 'utf8'),
+    `---
+configs:
+- config_name: corpus
+  data_files:
+  - split: corpus
+    path: corpus.parquet
+- config_name: queries
+  data_files:
+  - split: queries
+    path: queries.parquet
+---
+# SciFact
+`,
+  );
+});
+
+void test('write to a repository whose corpus config names no data_files refuses with a RefusedDataError, and leaves the files as they were', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('no-files-', {
+    files: { 'README.md': '---\nconfigs:\n- config_name: corpus\n---\n' },
+  });
+  const topics = new Topics({
+    corpus: new MemoryCorpus(AGENT_BACKLOG_CORPUS),
+    queries: new Map([['lookup-1', 'workers']]),
+    ignoreIdenticalIds: false,
+  });
+
+  // Act
+  const write = new HfDatasetLayout({ split: 'test' }).write(
+    topics,
+    folder.path,
+  );
+
+  // Assert
+  await assert.rejects(
+    write,
+    /^RefusedDataError: The config "corpus" of README\.md names no data_files, and write adds rows to one parquet file that the card names$/,
+  );
+  assert.deepEqual(await readdir(folder.path), ['README.md']);
+});
+
+void test.each(
+  [
+    {
+      name: 'names configs',
+      yaml: 'configs:\n- config_name: corpus\n  data_files: corpus.parquet\n',
+    },
+    { name: 'has an empty list of configs', yaml: 'configs: []\n' },
+  ],
+  ({ name, yaml }) =>
+    test(`write to a repository whose .huggingface.yaml ${name} refuses with a RefusedDataError, since read would not see the configs that it merges into README.md, and leaves the files as they were`, async () => {
+      // Arrange
+      const files = { '.huggingface.yaml': yaml, 'README.md': '# T\n' };
+      await using folder = await new TemporaryFiles().directory('yaml-', {
+        files,
+      });
+      const topics = new Topics({
+        corpus: new MemoryCorpus(AGENT_BACKLOG_CORPUS),
+        queries: new Map([['lookup-1', 'workers']]),
+        ignoreIdenticalIds: false,
+      });
+
+      // Act
+      const write = new HfDatasetLayout({ split: 'test' }).write(
+        topics,
+        folder.path,
+      );
+
+      // Assert
+      await assert.rejects(
+        write,
+        /^RefusedDataError: \.huggingface\.yaml has configs, which take the place of those of README\.md: write merges its configs into README\.md, so the card that it writes would not be the card that is read$/,
+      );
+      const left = await readdir(folder.path);
+      assert.deepEqual(left.sort(), Object.keys(files));
+      assert.equal(
+        await readFile(join(folder.path, 'README.md'), 'utf8'),
+        files['README.md'],
+      );
+    }),
+);
+
+void test('write to a repository whose .huggingface.yaml has other keys only writes the configs, which readTopics reads', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('yaml-', {
+    files: { '.huggingface.yaml': 'license: mit\n' },
+  });
+  const layout = new HfDatasetLayout({ split: 'test' });
+
+  // Act
+  await layout.write(
+    new Topics({
+      corpus: new MemoryCorpus(AGENT_BACKLOG_CORPUS),
+      queries: new Map([['lookup-1', 'workers']]),
+      ignoreIdenticalIds: false,
+    }),
+    folder.path,
+  );
+
+  // Assert
+  const read = await layout.readTopics(new DirFileSystem(folder.path));
+  assert.deepEqual(read.queries, new Map([['lookup-1', 'workers']]));
+});
 
 void test('new HfDatasetLayout refuses a split name that Hugging Face datasets refuses, such as one with a dash', () => {
   // Act
@@ -722,8 +961,8 @@ void test('write of two subsets shares one corpus.parquet and one queries.parque
   );
   assert.deepEqual(
     ['search', 'similar'].map((subset) => [
-      card.dataFiles(`${subset}-corpus`),
-      card.dataFiles(`${subset}-queries`),
+      card.config(`${subset}-corpus`)?.patterns,
+      card.config(`${subset}-queries`)?.patterns,
     ]),
     [
       [
@@ -737,7 +976,7 @@ void test('write of two subsets shares one corpus.parquet and one queries.parque
     ],
   );
   assert.deepEqual(
-    card.dataFiles('search-qrels'),
+    card.config('search-qrels')?.patterns,
     new Map([['dev', ['qrels/search/dev.parquet']]]),
   );
 });
@@ -925,7 +1164,10 @@ void test('write of topics with no qrels writes the corpus and the queries, whic
     'README.md',
     await readFile(join(folder.path, 'README.md'), 'utf8'),
   );
-  assert.deepEqual(card.names(), ['search-corpus', 'search-queries']);
+  assert.deepEqual(
+    card.configs.map(({ name }) => name),
+    ['search-corpus', 'search-queries'],
+  );
 });
 
 void test('write of a test collection after topics of the same split adds the qrels config and file and keeps the rows of the topics, so read reads the split', async () => {
@@ -973,7 +1215,7 @@ void test('write of a test collection after topics of the same split adds the qr
     await readFile(join(folder.path, 'README.md'), 'utf8'),
   );
   assert.deepEqual(
-    card.dataFiles('search-qrels'),
+    card.config('search-qrels')?.patterns,
     new Map([['dev', ['qrels/search/dev.parquet']]]),
   );
 });
@@ -1014,7 +1256,7 @@ void test('write of topics to a repository whose card has a qrels config leaves 
     await readFile(join(folder.path, 'README.md'), 'utf8'),
   );
   assert.deepEqual(
-    card.dataFiles('default'),
+    card.config('default')?.patterns,
     new Map([['test', ['qrels/test.parquet']]]),
   );
   assert.deepEqual(await readFile(qrels), before);

@@ -4,13 +4,13 @@ Status: Accepted 2026-12-25 (backlog #10632).
 
 Decision-makers: Ezz, on 2026-12-25, who approved the API ("Go, as on paper") and left the npm name to the session ("go with your pick"). The zukhruf session of that day, on the name, the home and the rest, from the count and the survey below.
 
-`@zukhruf/evals` holds the only reader of a Hugging Face dataset card, as its subpath `./hugging-face`. [evals ADR 0021](../../../evals/docs/adr/0021-a-hugging-face-dataset-card-is-a-subpath-that-ranking-imports.md) considered a package and wrote down when it would come:
+Until this decision, `@zukhruf/evals` held the only reader of a Hugging Face dataset card, as its subpath `./hugging-face`. [evals ADR 0021](../../../evals/docs/adr/0021-a-hugging-face-dataset-card-is-a-subpath-that-ranking-imports.md) considered a package and wrote down when it would come:
 
 > **A new package, such as `@zukhruf/hf-datasets`.** One more package for one class whose only writer today is `HfDatasetLayout`; a subpath keeps the layout and the card in one release. The card moves out when a consumer outside evals needs it without evals.
 
 That consumer is here: `@eltjs/sdk-hugging-face-dataset` of elt reads a downloaded dataset and scores nothing. With the subpath it would install three Parquet packages and five Markdown and scoring peers that it never calls.
 
-The resolver, which turns the paths of a split into files, is also in more than one place. `validateDataset` (`packages/evals/src/hugging-face/validate-dataset.ts:84-103`) and `HfDatasetLayout` (`packages/evals/src/ranking/hf-dataset-layout.ts:323-358`) each have one, mteb opens each path as a name, and elt needs it too. That is past the third place of the Rule of Three.
+The resolver, which turns the paths of a split into files, was also in more than one place. `validateDataset` and `HfDatasetLayout` of evals each had one, mteb opens each path as a name, and elt needs it too. That is past the third place of the Rule of Three.
 
 ## Decision
 
@@ -35,15 +35,15 @@ The resolver, which turns the paths of a split into files, is also in more than 
 
 ## Consequences
 
-- Until the move, evals ADRs 0021 and 0024 still hold. The commit that moves the card marks decisions 1 and 2 of 0021, and 0024, as superseded.
+- Decisions 1 and 2 of evals ADR 0021, and evals ADR 0024, are superseded.
 - `@zukhruf/nx` drops its dependency on `@zukhruf/evals`, whose only use there is the dataset check and generator.
-- The package is public, because the public evals and nx depend on it and elt installs it from npm. It stays `"private": true` until it is whole.
+- The package is public, because the public evals and nx depend on it and elt installs it from npm. It was `"private": true` until the move.
 - capricious no longer gets a `FileNotFoundError` from `HfDatasetLayout.read`, so its `collection-loader.ts:95` no longer says which file is missing.
 - The layout of the Hub cache stays out. `@zukhruf/model-discovery` and elt share three facts of it and differ in the rest. That is two places, and a third decides its home.
 
 ## Confirmation
 
-Nothing has moved yet, so no test confirms this. What was read on 2026-12-25:
+The move of 2026-12-25 confirms it: `HfDatasetLayout` ([`hf-dataset-layout.test.ts`](../../../evals/src/ranking/hf-dataset-layout.test.ts)) and the dataset check of `@zukhruf/nx` ([`check.test.ts`](../../../nx/src/dataset/scripts/check.test.ts)) run on this package, and `@zukhruf/evals` has no card. What was read on 2026-12-25:
 
 - A search for `config_name` and `data_files` over the TypeScript and Python of the owner's repositories found no other implementation.
 - The vendor has two libraries: `huggingface_hub` owns the text of the card (`repocard.py:37`, `:420`), and `datasets` owns the configs and the data files (`utils/metadata.py:46-189`, `data_files.py:303-406`). This package takes the card of the first and the data files of the second.

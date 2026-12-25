@@ -33,7 +33,7 @@
       "path": "../evlog/tsconfig.lib.json"
     },
     {
-      "path": "../evals/tsconfig.lib.json"
+      "path": "../hugging-face/tsconfig.lib.json"
     }
   ]
 }

@@ -3,9 +3,10 @@ import { test } from 'node:test';
 
 import { type Tree, writeJson } from '@nx/devkit';
 
-import { DatasetCard, validateDataset } from '@zukhruf/evals/hugging-face';
-import { DirFileSystem, TemporaryFiles } from '@zukhruf/fs';
+import { TemporaryFiles } from '@zukhruf/fs';
+import { DatasetCard } from '@zukhruf/hugging-face';
 
+import { datasetCheck } from '../../testing/dataset-check.ts';
 import { readKeys, readNxJson } from '../../testing/generated-json.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
 import datasetGenerator from './generator.ts';
@@ -38,9 +39,12 @@ test('a dataset project tagged type:dataset whose card names an empty JSONL file
     'README.md',
     tree.read('packages/pages-dataset/README.md', 'utf-8') ?? '',
   );
-  assert.deepEqual(card.names(), ['pages']);
   assert.deepEqual(
-    card.dataFiles('pages'),
+    card.configs.map(({ name }) => name),
+    ['pages'],
+  );
+  assert.deepEqual(
+    card.config('pages')?.patterns,
     new Map([
       ['train', ['data/train.jsonl']],
       ['validation', ['data/validation.jsonl']],
@@ -56,13 +60,16 @@ test('a dataset project tagged type:dataset whose card names an empty JSONL file
   assert.ok(readNxJson(tree).plugins.includes('@zukhruf/nx/dataset'));
 });
 
-test('the folder it writes has no problem for validateDataset', async () => {
+test('the dataset check passes on the folder that it writes', async () => {
   const tree = generatorTree();
 
   await datasetGenerator(tree, { name: 'pages' });
   await using folder = await onDisk(tree, 'packages/pages-dataset');
 
-  assert.deepEqual(await validateDataset(new DirFileSystem(folder.path)), []);
+  assert.deepEqual(await datasetCheck(folder.path), {
+    exitCode: 0,
+    lines: [],
+  });
 });
 
 test('the splits, the config, the folder and more tags come from the options', async () => {
@@ -86,13 +93,16 @@ test('the splits, the config, the folder and more tags come from the options', a
     tree.read('datasets/offers/README.md', 'utf-8') ?? '',
   );
   assert.deepEqual(
-    card.dataFiles('held_out'),
+    card.config('held_out')?.patterns,
     new Map([
       ['tune', ['data/tune.jsonl']],
       ['confirm', ['data/confirm.jsonl']],
     ]),
   );
-  assert.deepEqual(await validateDataset(new DirFileSystem(folder.path)), []);
+  assert.deepEqual(await datasetCheck(folder.path), {
+    exitCode: 0,
+    lines: [],
+  });
 });
 
 test('a second run keeps the project as it is', async () => {
@@ -124,8 +134,8 @@ test('it refuses a split name that Hugging Face datasets refuses', async () => {
   await assert.rejects(
     datasetGenerator(tree, { name: 'pages', splits: 'train,held-out' }),
     {
-      name: 'RefusedDataError',
-      message: /"held-out", which is not a split name/,
+      name: 'RangeError',
+      message: /has the split 'held-out': .* and no dash$/,
     },
   );
 });

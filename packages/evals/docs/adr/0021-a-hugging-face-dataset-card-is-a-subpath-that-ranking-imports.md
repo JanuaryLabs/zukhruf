@@ -10,6 +10,8 @@ Superseded in part on 2026-12-17 by [ranking ADR 0023](./ranking/0023-a-hugging-
 
 Amended 2026-12-25 (#10865): a refusal of what a file holds is a `RefusedDataError`; the checks of an argument keep their class.
 
+Superseded in part on 2026-12-25 (#10632) by [hugging-face ADR 0001](../../../hugging-face/docs/adr/0001-the-dataset-card-and-its-data-files-are-a-package-since-elt-needs-them-without-evals.md) for decisions 1 and 2. The card is `DatasetCard` of the package `@zukhruf/hugging-face`, and the subpath `@zukhruf/evals/hugging-face` is deleted with no re-export. The condition below, "The card moves out when a consumer outside evals needs it without evals", came true: elt reads a downloaded dataset and scores nothing. `HfDatasetLayout` of `./ranking` imports the package, so no subpath imports another subpath.
+
 Decision-makers: Ezz, on 2026-12-16, who approved the API on paper (#8779): the subpath `@zukhruf/evals/hugging-face` with a public `DatasetCard` (`parse`, `names`, `dataFiles`, `features`, `withSplit`, `withFeatures`, `toString`) and the types `Dtype`, `Feature`, `Features` and `DataFiles`; a required `features` on `QueryFormat`; and the features of the corpus, queries and qrels configs in `HfDatasetLayout.write`. The paper also named a static constructor of the card with no front matter; the #8779 follow-up of the same day left it out, since the lint rule zukhruf/no-static-method permits only a static `from` or `parse`, and `parse(name, '---\n---\n')` gives that card. The implementer session of #8779, on the details below that the paper leaves open: the older `sequence` key on read, the sort of the written configs, and the errors.
 
 ## Context

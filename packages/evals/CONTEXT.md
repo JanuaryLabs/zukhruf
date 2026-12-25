@@ -20,7 +20,7 @@ _Avoid_: output, response, prediction (runner words)
 The kind of value that an answer is: a structured value, a set of labels, a ranked list or a partition. Each shape has one family.
 
 **Family**:
-The scorers of one shape of answer and their rules, under one import path, such as `./classification`. A family imports only the core; `./ranking` also imports the dataset card of `./hugging-face` (ADR 0021).
+The scorers of one shape of answer and their rules, under one import path, such as `./classification`. A family imports only the core, and never another subpath.
 _Avoid_: module, plugin
 
 **Reference implementation**:
@@ -311,7 +311,7 @@ A block of rows of a parquet file, whose columns are compressed one by one, so a
 _Avoid_: page (a part of one column inside a row group), chunk, batch
 
 **Split files**:
-The files that hold one split of one config of a Hugging Face dataset card, in order: the paths of the card, each name as it is and each glob, such as `corpus/test-*`, as the matches of `glob` of `@zukhruf/fs` in its order (fs ADR 0017). A **shard** is one of these files, such as `test-00000-of-00004.parquet`, which `push_to_hub` writes at about 500 MB each. A split reads its shards one after another, as datasets' parquet builder walks them by `file_idx`, and all of them have one extension, `.jsonl` or `.parquet` (ranking ADR 0022).
+The files that hold one split of one config of a Hugging Face dataset card, in order: the paths of the card, each name as it is and each glob, such as `corpus/test-*`, as its matches in the order of their bytes. `DatasetFolder` of `@zukhruf/hugging-face` gives them. A **shard** is one of these files, such as `test-00000-of-00004.parquet`, which `push_to_hub` writes at about 500 MB each. A split reads its shards one after another, as datasets' parquet builder walks them by `file_idx`, and all of them have one extension, `.jsonl` or `.parquet` (ranking ADR 0022).
 _Avoid_: partition (a word of databases for data split by a key; shards split by size), part, chunk
 
 **Topics**:
@@ -518,23 +518,7 @@ Every leaf pair of a comparison agrees, and every item has a pair. Under the nul
 
 ### Hugging Face cards
 
-The words of `./hugging-face` (ADR 0021), which `HfDatasetLayout` of `./ranking` reads and writes, and of its dataset check (ADR 0024).
-
-**Dataset card**:
-The `README.md` of a Hugging Face dataset repository: YAML front matter between its first two `---` lines, then text. Its `configs` name the files of each config. `DatasetCard` holds one, and its `withSplit` gives a new card. It declares no column types: each parquet file carries them in its schema (ranking ADR 0023).
-_Avoid_: README (any repository has one), metadata (the Hub's word for the front matter alone)
-
-**Config**:
-One named table of a dataset repository, the Hub's "subset": an entry of the card's `configs` with its `config_name` and the `data_files` of each split, datasets' `MetadataConfigs`. All splits of a config share its column types, which datasets takes from the parquet schema of the config's first file. A `QueryFormat` gives the parquet schema of the fields it writes as its `fields`.
-_Avoid_: subset (a Hugging Face subset of `./ranking` is three configs), table
-
-**Data file**:
-A file of a dataset folder that datasets' builders read as a table or text: `.csv`, `.tsv`, `.json`, `.jsonl`, `.ndjson`, `.parquet`, `.geoparquet`, `.gpq`, `.arrow` or `.txt`. A hidden folder, a `__` folder, `node_modules`, and the code and manifests at the folder's top (`src`, `dist`, `package.json`, `project.json`, `tsconfig*.json`) hold none (ADR 0024).
-_Avoid_: asset, fixture
-
-**Dataset problem**:
-What `validateDataset` finds when a dataset folder and its card disagree: a missing card, a card that `DatasetCard` refuses, a split path that matches no data file (a folder alone does not count), or a data file that no config and split declares (ADR 0024).
-_Avoid_: error (only the refused card carries one), violation
+Card, config, split, pattern, data file and problem are words of [`@zukhruf/hugging-face`](../hugging-face/CONTEXT.md), whose card `HfDatasetLayout` of `./ranking` reads and writes. All splits of a config share its column types, which datasets takes from the parquet schema of the config's first file (ranking ADR 0023). A subset of `./ranking` is three configs, where the Hub calls one config a subset.
 
 ### Reports
 

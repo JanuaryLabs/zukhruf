@@ -41,7 +41,7 @@ What a config does to the data files that it is about, also when it is refused. 
 _Avoid_: hold (a split of a resolved config holds its files), own
 
 **Undeclared file**:
-A data file that no config claims, so it is never also in a problem. It is reported and refuses nothing, because the author wrote the card.
+A data file that no config claims, so it is never also in a problem. A hidden file, a file in a hidden or `__` folder and a file with one of the six names that `datasets` ignores, such as `dataset_info.json`, are not counted: `datasets` skips them. An undeclared file is reported and refuses nothing, because the author wrote the card.
 _Avoid_: orphan, unplaced file (a data file that the search left out, which refuses its config)
 
 ### The answer

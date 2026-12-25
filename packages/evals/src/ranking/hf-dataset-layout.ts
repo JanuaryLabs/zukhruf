@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { extname, join } from 'node:path';
+import { extname, join, posix } from 'node:path';
 
 import type { SchemaElement } from 'hyparquet';
 import { fileWriter, parquetWriteRows } from 'hyparquet-writer';
@@ -8,24 +8,25 @@ import {
   DirFileSystem,
   FileNotFoundError,
   type FileSystem,
-  glob,
   isErrno,
 } from '@zukhruf/fs';
+import {
+  type DataFiles,
+  type DataFilesPatterns,
+  type DataFilesProblem,
+  DatasetCard,
+  type DatasetConfig,
+  type DatasetFiles,
+  DatasetFolder,
+  RefusedCardError,
+} from '@zukhruf/hugging-face';
 
-import { DatasetCard } from '../hugging-face/dataset-card.ts';
-import { pathRefusal } from '../hugging-face/path-refusal.ts';
 import { RefusedDataError } from '../refused-data-error.ts';
 import type { Document } from './corpus.ts';
 import { Drafts } from './drafts.ts';
 import { readQrels } from './hf-qrels.ts';
 import { JsonLinesFile } from './json-lines-file.ts';
-import {
-  type Layout,
-  fulfilled,
-  readText,
-  splitData,
-  topicsData,
-} from './layout.ts';
+import { type Layout, fulfilled, splitData, topicsData } from './layout.ts';
 import { ParquetFile } from './parquet-file.ts';
 import type { Qrels } from './qrels.ts';
 import { type QueryFormat, type WhenText, orText } from './query-format.ts';
@@ -53,8 +54,8 @@ type Rows<T> = {
 } & (AsyncIterable<readonly [string, T]> | Iterable<readonly [string, T]>);
 
 const CARD = 'README.md';
-// The card of a repository with no README.md yet: no config and no text.
-const NEW_CARD = '---\n---\n';
+// Its top-level keys take the place of those of the card in a read.
+const STANDALONE_YAML = '.huggingface.yaml';
 // MTEB renames _id to id (retrieval_dataset_loaders.py:159-162), and its v2
 // repositories write id.
 const IDS: IdFields = ['_id', 'id'];
@@ -80,9 +81,10 @@ const QRELS = [
   string('corpus-id', 'REQUIRED'),
   [{ name: 'score', type: 'INT64', repetition_type: 'REQUIRED' }],
 ] satisfies readonly Column[];
-// A split name of Hugging Face datasets (datasets/naming.py:29).
+// A split name of Hugging Face datasets (datasets/naming.py:29), a copy of
+// SPLIT_NAME of @zukhruf/hugging-face (docs/copied-code.md).
 const SPLIT = /^\w+(?:\.\w+)*$/;
-// The wildcards of fsspec's glob, which datasets resolves a path with.
+// The wildcards of fsspec's glob: a path with one names no file to write.
 const GLOB = /[*?[]/;
 // The reader of each extension that a split's files may have.
 const READERS = new Map<string, (name: string) => RowFile>([
@@ -97,8 +99,9 @@ const READERS = new Map<string, (name: string) => RowFile>([
  * (retrieval_dataset_loaders.py:123-200), `<subset>-corpus`,
  * `<subset>-queries` and `<subset>-qrels`, or with no subset `corpus`,
  * `queries` (or `query`) and `default` (or `qrels`). A split is the list of
- * its files in the order of the card, each glob resolved with `glob` of
- * `@zukhruf/fs`, and its files are JSON Lines or parquet (ranking ADR 0022).
+ * its files in the order of the card, as `DatasetFolder` of
+ * `@zukhruf/hugging-face` resolves them, and its files are JSON Lines or
+ * parquet (ranking ADR 0022).
  */
 export class HfDatasetLayout<Q = string> implements Layout<Q> {
   readonly #subset: string | undefined;
@@ -129,15 +132,12 @@ export class HfDatasetLayout<Q = string> implements Layout<Q> {
   }
 
   async read(fileSystem: FileSystem): Promise<SplitData<Q>> {
-    const card = DatasetCard.parse(CARD, await readText(fileSystem, CARD));
-    const names = card.names();
-    const qrels = this.#qrels(names);
+    const dataset = await readDataset(fileSystem);
+    const qrels = this.#qrels(dataset.card);
     if (qrels === undefined)
-      throw new RefusedDataError(
-        `${CARD} has no config "default" or "qrels" for the qrels; its configs are ${names.join(', ')}`,
-      );
-    const files = await this.#topicsFiles(card, fileSystem);
-    const qrelsFiles = await this.#files(card, qrels, fileSystem);
+      throw noConfig(dataset.card, '"default" or "qrels" for the qrels');
+    const files = this.#topicsFiles(dataset);
+    const qrelsFiles = this.#files(dataset, qrels);
     const [topics, grades] = await Promise.allSettled([
       topicsData(fileSystem, files, IDS, this.#queryFormat),
       readQrels(fileSystem, qrelsFiles),
@@ -152,10 +152,10 @@ export class HfDatasetLayout<Q = string> implements Layout<Q> {
 
   /** The corpus and every query of the split; the card needs no qrels config. */
   async readTopics(fileSystem: FileSystem): Promise<TopicsData<Q>> {
-    const card = DatasetCard.parse(CARD, await readText(fileSystem, CARD));
+    const dataset = await readDataset(fileSystem);
     return topicsData(
       fileSystem,
-      await this.#topicsFiles(card, fileSystem),
+      this.#topicsFiles(dataset),
       IDS,
       this.#queryFormat,
     );
@@ -176,23 +176,26 @@ export class HfDatasetLayout<Q = string> implements Layout<Q> {
    * `query-id` and `corpus-id` are strings, the qrels' `score` an `INT64`,
    * and the queries' `_id` a string beside the query format's `fields`. Each
    * file is written beside its path and moved onto it once every file is
-   * whole, so a refused row leaves the files as they were.
+   * whole, so a refused row leaves the files as they were. A folder whose
+   * `.huggingface.yaml` has `configs` is refused: a read takes those, not the
+   * configs that a write merges into `README.md`.
    */
   async write(topics: Topics<Q>, directory: string): Promise<void> {
-    const text = await readIfAny(join(directory, CARD));
-    const card = DatasetCard.parse(CARD, text ?? NEW_CARD);
-    const names = card.names();
+    const card = await cardToMerge(directory);
+    const names = { corpus: this.#corpus(), queries: this.#queries(card) };
     const configs = {
-      corpus: this.#corpus(),
-      queries: this.#queries(names),
+      corpus: card.config(names.corpus),
+      queries: card.config(names.queries),
     };
     const paths = {
-      corpus: names.includes(configs.corpus)
-        ? this.#written(card, configs.corpus)
-        : 'corpus.parquet',
-      queries: names.includes(configs.queries)
-        ? this.#written(card, configs.queries)
-        : 'queries.parquet',
+      corpus:
+        configs.corpus === undefined
+          ? 'corpus.parquet'
+          : this.#written(configs.corpus),
+      queries:
+        configs.queries === undefined
+          ? 'queries.parquet'
+          : this.#written(configs.queries),
     };
     const folder = new DirFileSystem(directory);
     await using drafts = new Drafts();
@@ -224,21 +227,25 @@ export class HfDatasetLayout<Q = string> implements Layout<Q> {
       ),
     );
 
-    const withCorpus = names.includes(configs.corpus)
-      ? card
-      : card.withSplit(configs.corpus, 'corpus', paths.corpus);
-    let next = names.includes(configs.queries)
-      ? withCorpus
-      : withCorpus.withSplit(configs.queries, 'queries', paths.queries);
+    const withCorpus =
+      configs.corpus === undefined
+        ? card.withSplit(names.corpus, 'corpus', paths.corpus)
+        : card;
+    let next =
+      configs.queries === undefined
+        ? withCorpus.withSplit(names.queries, 'queries', paths.queries)
+        : withCorpus;
     if (topics instanceof TopicsWithQrels) {
-      const config = this.#qrels(names) ?? 'default';
+      const config = this.#qrels(card) ?? 'default';
       const path =
         this.#subset === undefined
           ? `qrels/${this.#split}.parquet`
           : `qrels/${this.#subset}/${this.#split}.parquet`;
       next = next.withSplit(config, this.#split, path);
       await writeParquet(
-        await drafts.draft(join(directory, path)),
+        await drafts.draft(
+          join(directory, card.config(config)?.dataDir ?? '', path),
+        ),
         QRELS,
         qrelsRows(topics.qrels),
       );
@@ -257,13 +264,10 @@ export class HfDatasetLayout<Q = string> implements Layout<Q> {
       : { format: 'hf', subset: this.#subset, split: this.#split };
   }
 
-  async #topicsFiles(
-    card: DatasetCard,
-    fileSystem: FileSystem,
-  ): Promise<TopicsFiles> {
+  #topicsFiles(dataset: DatasetFiles): TopicsFiles {
     return {
-      corpus: await this.#files(card, this.#corpus(), fileSystem),
-      queries: await this.#files(card, this.#queries(card.names()), fileSystem),
+      corpus: this.#files(dataset, this.#corpus()),
+      queries: this.#files(dataset, this.#queries(dataset.card)),
     };
   }
 
@@ -273,76 +277,45 @@ export class HfDatasetLayout<Q = string> implements Layout<Q> {
 
   // MTEB reads the config `query` when the repository has one
   // (retrieval_dataset_loaders.py:171-175).
-  #queries(names: readonly string[]): string {
+  #queries(card: DatasetCard): string {
     if (this.#subset !== undefined) return `${this.#subset}-queries`;
-    return names.includes('query') ? 'query' : 'queries';
+    return card.config('query') === undefined ? 'queries' : 'query';
   }
 
   // MTEB's v1 repositories name the qrels `default`, and its writer names
   // them `qrels` (retrieval_dataset_loaders.py:191-200, retrieval.py:721).
-  #qrels(names: readonly string[]): string | undefined {
+  #qrels(card: DatasetCard): string | undefined {
     if (this.#subset !== undefined) return `${this.#subset}-qrels`;
-    return ['default', 'qrels'].find((name) => names.includes(name));
+    return ['default', 'qrels'].find((name) => card.config(name) !== undefined);
   }
 
-  // The split of the config, the split of the layout or the config's only
-  // split, as MTEB's _get_split (retrieval_dataset_loaders.py:123-135), so
-  // one corpus serves every split; and its paths in the order of the card,
-  // each relative to its folder.
-  #splitPaths(
-    card: DatasetCard,
-    config: string,
-  ): { readonly split: string; readonly paths: readonly string[] } {
-    const files = card.dataFiles(config);
-    if (files === undefined)
-      throw new RefusedDataError(
-        `${CARD} has no config "${config}"; its configs are ${card.names().join(', ')}`,
-      );
-    const splits = [...files];
+  // The split of the layout or the config's only split, as MTEB's _get_split
+  // (retrieval_dataset_loaders.py:123-135), so one corpus serves every split.
+  #pick(config: string, splits: DataFiles | DataFilesPatterns) {
+    const entries = [...splits];
     const picked =
-      splits.length === 1
-        ? splits[0]
-        : splits.find(([split]) => split === this.#split);
+      entries.length === 1
+        ? entries[0]
+        : entries.find(([split]) => split === this.#split);
     if (picked === undefined)
       throw new RefusedDataError(
-        `The config "${config}" of ${CARD} has no split "${this.#split}", and more than one split: ${[...files.keys()].join(', ')}`,
+        `The config "${config}" of ${CARD} has no split "${this.#split}", and more than one split: ${[...splits.keys()].join(', ')}`,
       );
-    const [split, paths] = picked;
-    for (const path of paths) {
-      const refusal = pathRefusal(CARD, { config, split, path });
-      if (refusal !== undefined) throw refusal;
-    }
-    return { split, paths };
+    return picked;
   }
 
   // The files of the config's split, in the order of the card, as datasets'
-  // parquet builder walks them by file_idx: a path with no wildcard is opened
-  // by its name, with no listing, and a glob gives its matches in the order
-  // of glob (fs ADR 0017). The files of a split have one extension, so one
-  // reader reads the split.
-  async #files(
-    card: DatasetCard,
-    config: string,
-    fileSystem: FileSystem,
-  ): Promise<readonly RowFile[]> {
-    const { split, paths } = this.#splitPaths(card, config);
+  // parquet builder walks them by file_idx. The files of a split have one
+  // extension, so one reader reads the split.
+  #files(dataset: DatasetFiles, config: string): readonly RowFile[] {
+    const files = dataset.config(config);
+    if (files === undefined) throw noConfig(dataset.card, `"${config}"`);
+    if (files.kind === 'refused')
+      throw new RefusedDataError(files.problems.map(described).join('; '));
+    const [split, names] = this.#pick(config, files.splits);
     const named = `The split "${split}" of the config "${config}"`;
-    const matches = await Promise.allSettled(
-      paths.map(async (path) => {
-        if (!GLOB.test(path)) return [path];
-        const found = await glob(fileSystem, path);
-        if (found.length === 0)
-          throw new RefusedDataError(
-            `${named} names the glob "${path}", which matches no file`,
-          );
-        return found;
-      }),
-    );
-    const names = matches.flatMap(fulfilled);
-    if (names.length === 0)
-      throw new RefusedDataError(`${named} names no file`);
     const extensions = new Set(names.map((name) => extname(name)));
-    const files = names.map((name) => {
+    const read = names.map((name) => {
       const reader = READERS.get(extname(name));
       if (reader === undefined)
         throw new RefusedDataError(
@@ -354,23 +327,92 @@ export class HfDatasetLayout<Q = string> implements Layout<Q> {
       throw new RefusedDataError(
         `${named} names files of the extensions ${[...extensions].join(' and ')}, and one split is read in one form`,
       );
-    return files;
+    return read;
   }
 
-  // The one parquet file of the config's split, which write adds rows to.
-  #written(card: DatasetCard, config: string): string {
-    const { split, paths } = this.#splitPaths(card, config);
-    const [path] = paths;
-    if (
-      path === undefined ||
-      paths.length > 1 ||
-      GLOB.test(path) ||
-      extname(path) !== '.parquet'
-    )
-      throw new RangeError(
-        `The split "${split}" of the config "${config}" names the paths ${JSON.stringify(paths)}, and write adds rows to one parquet file (.parquet)`,
+  // The one parquet file of the config's split, which write adds rows to: the
+  // file that the card names, which may not be there yet.
+  #written({ name, dataDir = '', patterns }: DatasetConfig): string {
+    if (patterns === undefined)
+      throw new RefusedDataError(
+        `The config "${name}" of ${CARD} names no data_files, and write adds rows to one parquet file that the card names`,
       );
-    return path;
+    const [split, paths] = this.#pick(name, patterns);
+    const [path] = paths;
+    if (paths.length > 1 || GLOB.test(path) || extname(path) !== '.parquet')
+      throw new RangeError(
+        `The split "${split}" of the config "${name}" names the paths ${JSON.stringify(paths)}, and write adds rows to one parquet file (.parquet)`,
+      );
+    return posix.join(dataDir, path);
+  }
+}
+
+async function readDataset(fileSystem: FileSystem): Promise<DatasetFiles> {
+  try {
+    return await new DatasetFolder(fileSystem).resolve();
+  } catch (error) {
+    if (!(error instanceof RefusedCardError)) throw error;
+    throw refusedCard(error);
+  }
+}
+
+// The card that write merges its configs into.
+async function cardToMerge(directory: string): Promise<DatasetCard> {
+  const text = await readIfAny(join(directory, CARD));
+  const yaml = await readIfAny(join(directory, STANDALONE_YAML));
+  try {
+    const card = DatasetCard.parse(CARD, text ?? '');
+    if (yaml !== undefined && replacesConfigs(yaml))
+      throw new RefusedDataError(
+        `${STANDALONE_YAML} has configs, which take the place of those of ${CARD}: write merges its configs into ${CARD}, so the card that it writes would not be the card that is read`,
+      );
+    return card;
+  } catch (error) {
+    if (!(error instanceof RefusedCardError)) throw error;
+    throw refusedCard(error);
+  }
+}
+
+// Whether the YAML has the key configs, also with an empty list: then a card
+// with no config and a card with one are read with the same configs.
+function replacesConfigs(yaml: string): boolean {
+  const none = DatasetCard.parse(CARD, '');
+  const one = none.withSplit('corpus', 'corpus', 'corpus.parquet');
+  return (
+    none.replacedBy(STANDALONE_YAML, yaml).configs.length ===
+    one.replacedBy(STANDALONE_YAML, yaml).configs.length
+  );
+}
+
+function refusedCard(error: RefusedCardError): RefusedDataError {
+  return new RefusedDataError(error.message, { cause: error });
+}
+
+function noConfig({ configs }: DatasetCard, wanted: string): RefusedDataError {
+  const named =
+    configs.length === 0
+      ? 'it names no configs'
+      : `its configs are ${configs.map(({ name }) => name).join(', ')}`;
+  return new RefusedDataError(`${CARD} has no config ${wanted}; ${named}`);
+}
+
+// Why a config gives no files. The dataset check of @zukhruf/nx says the same
+// problems in lines of its own (docs/copied-code.md).
+function described(problem: DataFilesProblem): string {
+  const config = `The config "${problem.config}"`;
+  switch (problem.kind) {
+    case 'unmatched-pattern':
+      return `The split "${problem.split}" of the config "${problem.config}" names "${problem.pattern}", which matches no data file`;
+    case 'unsupported-pattern':
+      return `The split "${problem.split}" of the config "${problem.config}" names the glob "${problem.pattern}", which holds [^x], [!x], [[:class:]], a backslash or a ** inside a part, and is not supported`;
+    case 'unplaced-files':
+      return `${config} names no data_files, and the search of datasets leaves out ${problem.files.join(', ')}`;
+    case 'unsupported-files':
+      return `${config} names no data_files, and the search of datasets finds logs or agent tasks, which are no tables: ${problem.files.join(', ')}`;
+    case 'refused-split-name':
+      return `${config} names no data_files, and the name of ${problem.file} gives the split "${problem.split}", which has a dash`;
+    case 'no-data-files':
+      return `${config} names no data_files, and the search of datasets finds no data file`;
   }
 }
 

@@ -2,6 +2,18 @@
 
 Amended on 2026-12-25 (#10865) for the `refused-card` line of decision 2: its message is not always that of `DatasetCard`'s error. `DatasetCard` accepts a split path with an empty, `.` or `..` part, such as `./corpus.jsonl` or `../corpus.jsonl`, and `validateDataset` refuses it, with one `refused-card` problem for each such path. The line is `README.md: ` and the message of that refusal, and the target fails on it as on every other problem.
 
+Amended on 2026-12-25 (#10632) for the owner of the check: this area now holds the rule of #9426 and knows which entries of a project are no data, and `@zukhruf/evals` holds neither ([hugging-face ADR 0001](../../../hugging-face/docs/adr/0001-the-dataset-card-and-its-data-files-are-a-package-since-elt-needs-them-without-evals.md)). `validateDataset` is deleted. `scripts/check` resolves the project folder with `DatasetFolder` of `@zukhruf/hugging-face`, through a `DirFileSystem` whose listings leave out each `node_modules`, and at the root `src`, `dist`, `package.json`, `project.json` and `tsconfig*.json`. `@zukhruf/nx` depends on `@zukhruf/hugging-face` in place of `@zukhruf/evals`, so read the one for the other in decisions 3 and 4 and in the consequences below. The lines of decision 2 are now:
+
+| What                                                                            | Line                                                                                                                                                  |
+| ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| No `README.md`, or a card that names no config                                  | `README.md names no config. A Hugging Face dataset has a card in README.md whose configs name the data files of each split.`                          |
+| A `RefusedCardError`: the card or `.huggingface.yaml` breaks a rule             | The message of the error, which names the file. It is the only line, since no file is declared                                                        |
+| A config with no `data_files`, also when the search of datasets finds its files | `README.md: the config <config> declares no data_files.`                                                                                              |
+| A problem of `@zukhruf/hugging-face`                                            | One line, or one for each file of the problem, such as `README.md: the path <path> of the split <split> of the config <config> matches no data file.` |
+| An undeclared data file                                                         | `<path>: no split of any config in README.md names this data file.`                                                                                   |
+
+A split path with an empty, `.` or `..` part now refuses the card, so it is the only line. A data file is told as datasets tells it: by any suffix and with its case, so an undeclared `rows.csv.gz` now fails the check, and `rows.CSV` and a file that datasets ignores by its name, such as `dataset_info.json`, no longer do. [`check.test.ts`](../../src/dataset/scripts/check.test.ts) runs the script over a folder for each line.
+
 Status: Accepted 2026-12-19 (zukhruf #9426 step 1d).
 
 Decision-makers: Ezz (2026-12-19: every dataset in his repos is a Hugging Face dataset from day zero, enforced by a check; "A: split by owner"); the implementer session of #9426 step 1d, on the target's name, its inputs and its messages.

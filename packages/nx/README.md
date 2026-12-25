@@ -1054,7 +1054,7 @@ The backlog item of the area is #8921.
 
 > Status: shipped (#9426).
 
-Every dataset of these repos is a Hugging Face dataset: a `README.md` card whose `configs` name the data files of each split. A data file that no split names is a file that `load_dataset` never reads, and a split path that matches no file makes it fail. The `dataset` area is an Nx inference plugin. It gives each project tagged `type:dataset` a `dataset` target that checks the project folder against its card with `validateDataset` of `@zukhruf/evals/hugging-face` ([ADR 0037](./docs/adr/0037-a-dataset-project-gets-a-dataset-target-that-checks-its-folder-against-its-card.md)). The rule `no-untagged-dataset` of `@zukhruf/eslint` makes a project named `…dataset` carry the tag, and the [dataset generator](#dataset-generator) writes a new dataset project that passes both.
+Every dataset of these repos is a Hugging Face dataset: a `README.md` card whose `configs` name the data files of each split. A data file that no split names is a file that `load_dataset` never reads, and a split path that matches no file makes it fail. The `dataset` area is an Nx inference plugin. It gives each project tagged `type:dataset` a `dataset` target that checks the project folder against its card with `DatasetFolder` of [`@zukhruf/hugging-face`](../hugging-face/README.md) ([ADR 0037](./docs/adr/0037-a-dataset-project-gets-a-dataset-target-that-checks-its-folder-against-its-card.md)). The rule `no-untagged-dataset` of `@zukhruf/eslint` makes a project named `…dataset` carry the tag, and the [dataset generator](#dataset-generator) writes a new dataset project that passes both.
 
 ### Use the dataset area
 
@@ -1094,9 +1094,11 @@ A project root gets the target when the `tags` of its `project.json` or the `nx.
 | --------- | ----------------------------------------- | --------------- | ------ | ------- |
 | `dataset` | `node <package>/dataset/scripts/check.js` | `{projectRoot}` | yes    | nothing |
 
-- The script prints, on stderr, one line for each problem, each starting with the file it is about: a missing `README.md`, a card that `DatasetCard` refuses, a split path with an empty, `.` or `..` part, a split path that matches no data file, and a data file that no split names. [Check a dataset folder](../evals/README.md#check-a-dataset-folder) of `@zukhruf/evals` says which files are data.
-- The plugin does not import `@zukhruf/evals`: Nx loads a plugin while it builds the graph, before any build, so only the script imports it, when the task runs.
-- The inputs are the project's files (`default`) and the checker: installed from npm, the lockfile entry of `@zukhruf/nx`, whose edges reach `@zukhruf/evals`; in a workspace that holds `@zukhruf/nx` as its source, as zukhruf does, the script's file and the `src` of `@zukhruf/evals` and of the workspace packages it depends on, with their test files left out, and the packages those install as `externalDependencies`. There, the script runs with `--conditions=@zukhruf/source`, so the target needs no build.
+- The script prints, on stderr, a line for each problem: no `README.md` or a card that names no config, a card that `DatasetCard` refuses, a config that declares no `data_files`, a split path that matches no data file, each other [problem of `@zukhruf/hugging-face`](../hugging-face/README.md#errors), and a data file that no split names. A line starts with the file that it is about. The line of a refused card is the message of the error, which names the file, and no other line comes with it.
+- A config must declare its `data_files`, also when the search of datasets finds them, because the search guesses from names.
+- A dataset project also holds code, so these are no data: each `node_modules`, and at the root `src`, `dist`, `package.json`, `project.json` and `tsconfig*.json`. `@zukhruf/hugging-face` says which of the other files are data.
+- The plugin does not import `@zukhruf/hugging-face`: Nx loads a plugin while it builds the graph, before any build, so only the script imports it, when the task runs.
+- The inputs are the project's files (`default`) and the checker: installed from npm, the lockfile entry of `@zukhruf/nx`, whose edges reach `@zukhruf/hugging-face`; in a workspace that holds `@zukhruf/nx` as its source, as zukhruf does, the script's file and the `src` of `@zukhruf/hugging-face` and of the workspace packages it depends on, with their test files left out, and the packages those install as `externalDependencies`. There, the script runs with `--conditions=@zukhruf/source`, so the target needs no build.
 
 ### Migrate a workspace to the dataset area
 
@@ -2088,11 +2090,11 @@ The schema sets `additionalProperties: false`. The default splits are the names 
 
 ### What the dataset generator writes
 
-| File                 | Content                                                                                                                                  |
-| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `project.json`       | the name `<name>-dataset`, `projectType: library` and the tags, `type:dataset` first                                                     |
-| `README.md`          | the card, written by `DatasetCard` of `@zukhruf/evals/hugging-face`: one config with `data_files` of `data/<split>.jsonl` for each split |
-| `data/<split>.jsonl` | empty. JSONL, because datasets' json builder reads it with no schema declared, a row is one line to append, and Git diffs it by row      |
+| File                 | Content                                                                                                                             |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `project.json`       | the name `<name>-dataset`, `projectType: library` and the tags, `type:dataset` first                                                |
+| `README.md`          | the card, written by `DatasetCard` of `@zukhruf/hugging-face`: one config with `data_files` of `data/<split>.jsonl` for each split  |
+| `data/<split>.jsonl` | empty. JSONL, because datasets' json builder reads it with no schema declared, a row is one line to append, and Git diffs it by row |
 
 The card for `pages`:
 

@@ -22,7 +22,7 @@ import {
 } from './index.ts';
 
 // A folder as a file system that keeps the name of each folder it lists, so
-// a test can see whether a split was resolved by a listing.
+// a test can see how often a read lists a folder.
 class ListedFileSystem implements FileSystem {
   readonly listed: string[] = [];
   readonly #folder: DirFileSystem;
@@ -183,16 +183,14 @@ void test.each(
     {
       name: 'a glob',
       path: 'corpus/test-*',
-      lists: true,
     },
     {
       name: 'the names of its files',
       path: '\n    - corpus/test-00000-of-00002.parquet\n    - corpus/test-00001-of-00002.parquet',
-      lists: false,
     },
   ],
-  ({ name, path, lists }) =>
-    test(`readTopics of a corpus split that the card names by ${name} lists ${lists ? 'a folder' : 'no folder'} and gives every document`, async () => {
+  ({ name, path }) =>
+    test(`readTopics of a corpus split that the card names by ${name} lists each folder once and gives every document`, async () => {
       // Arrange
       await using folder = await new TemporaryFiles().directory('named-', {
         files: {
@@ -216,10 +214,13 @@ void test.each(
       // Assert
       assert.deepEqual(
         {
-          lists: fileSystem.listed.length > 0,
+          listed: fileSystem.listed.toSorted(),
           ids: (await Array.fromAsync(topics.corpus)).map(([id]) => id),
         },
-        { lists, ids: ['d1', 'd2', 'd3', 'd4', 'd5'] },
+        {
+          listed: ['.', 'corpus', 'data', 'queries'],
+          ids: ['d1', 'd2', 'd3', 'd4', 'd5'],
+        },
       );
     }),
 );

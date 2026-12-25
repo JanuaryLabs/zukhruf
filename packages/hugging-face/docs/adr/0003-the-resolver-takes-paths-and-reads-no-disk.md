@@ -34,6 +34,6 @@ To say which files a split holds, the package needs the card and the names of th
 
 ## Confirmation
 
-Each of the 122 recorded cases of `datasets` runs in two ways that must give one answer: `DatasetFolder#resolve` over the folder, and `card.resolve` with its paths ([`dataset-folder.test.ts`](../../src/dataset-folder.test.ts)). [`dataset-files.test.ts`](../../src/dataset-files.test.ts) compares the second with the recorded answer.
+Each of the 138 recorded cases of `datasets` runs in two ways that must give one answer: `DatasetFolder#resolve` over the folder, and `card.resolve` with its paths ([`dataset-folder.test.ts`](../../src/dataset-folder.test.ts)). [`dataset-files.test.ts`](../../src/dataset-files.test.ts) compares the first with the recorded answer. The mutation run of 2026-12-25 made 193 breaks of the source. The tests caught 164 of them, and all 193 after sixteen more recorded folders and four more tests.
 
 Recorded on 2026-12-25 from `datasets` 5.2.0, in [`datasets-5.2.0.json`](../../src/testing/datasets-5.2.0.json): a later config whose file is missing does not stop a good first config (`path-with-no-file-after-a-good-config`). As the first config, it stops every config of the card (`path-with-no-file-before-a-good-config`). Here it never does. The file of `undeclared-file` is left unread with no message.

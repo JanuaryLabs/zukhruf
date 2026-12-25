@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 
 import { report } from '@zukhruf/errors';
 import { DirFileSystem, type FileSystem, TemporaryFiles } from '@zukhruf/fs';
+import { RefusedCardError } from '@zukhruf/hugging-face';
 import { test } from '@zukhruf/parameterized-test';
 
-import { RefusedDataError as RefusedCardError } from '../hugging-face/index.ts';
 import { lines } from '../testing/lines.ts';
 import {
   BeirLayout,
@@ -253,10 +253,6 @@ void test.each(
     }),
 );
 
-test('./ranking and ./hugging-face export one RefusedDataError', () => {
-  assert.equal(RefusedCardError, RefusedDataError);
-});
-
 const PATHS = [
   './corpus.jsonl',
   '../corpus.jsonl',
@@ -294,8 +290,9 @@ configs:
         assert.ok(error instanceof RefusedDataError);
         assert.equal(
           error.message,
-          `The split "train" of the config "corpus" names "${path}": a path is relative to the folder of README.md, with no empty, "." or ".." part`,
+          `The config "corpus" of README.md names "${path}": a path is relative to the root of the dataset, with no empty, "." or ".." part`,
         );
+        assert.ok(error.cause instanceof RefusedCardError);
         return true;
       });
     }),

@@ -112,10 +112,7 @@ async function* corpusLines(corpus: Corpus): AsyncGenerator<string> {
   for await (const [id, document] of corpus) yield corpusLine(id, document);
 }
 
-export async function readText(
-  fileSystem: FileSystem,
-  name: string,
-): Promise<string> {
+async function readText(fileSystem: FileSystem, name: string): Promise<string> {
   await using file = await fileSystem.open(name);
   return await file.readFile('utf8');
 }

@@ -56,7 +56,7 @@ A second probe gave 60,000 random patterns to fsspec 2026.9.0 and to the matcher
 
 The matcher is written, in [`data-files-pattern.ts`](../../src/data-files-pattern.ts). [`data-files-pattern.test.ts`](../../src/data-files-pattern.test.ts) proves it on each entry of the recorded table: the answer is that of fsspec or a refusal, except for the 2 entries that cannot occur, which the test names. It also names each recorded pattern that is refused. The random patterns were a probe on 2026-12-25, and no test repeats them.
 
-The resolver is not written yet, so no test runs the cases below. The recorded cases of `datasets` 5.2.0 in [`datasets-5.2.0.json`](../../src/testing/datasets-5.2.0.json) show the meaning of fsspec from the card to the files:
+The resolver is written too, in [`dataset-files.ts`](../../src/dataset-files.ts), and [`dataset-files.test.ts`](../../src/dataset-files.test.ts) runs each of the 138 recorded folders, the cases below among them. The mutation run of 2026-12-25 made 193 breaks of the source. The tests caught 164 of them, and all 193 after sixteen more recorded folders and four more tests. The recorded cases of `datasets` 5.2.0 in [`datasets-5.2.0.json`](../../src/testing/datasets-5.2.0.json) show the meaning of fsspec from the card to the files:
 
-- `braces-in-a-glob-are-text`, `parentheses-in-a-glob-are-text` and `glob-question-mark-beside-a-name-with-an-emoji`: the package must give the same files.
+- `braces-in-a-glob-are-text`, `parentheses-in-a-glob-are-text` and `glob-question-mark-beside-a-name-with-an-emoji`: the package gives the same files.
 - `glob-class-negated-with-a-caret`, `glob-class-by-its-posix-name`, `glob-with-a-backslash` and `glob-class-negated`: `datasets` gives files, and the package gives `unsupported-pattern`.

@@ -1,5 +1,7 @@
 # A dataset folder is checked against its card by the subpath that owns the card
 
+Superseded on 2026-12-25 (#10632) by [hugging-face ADR 0001](../../../hugging-face/docs/adr/0001-the-dataset-card-and-its-data-files-are-a-package-since-elt-needs-them-without-evals.md) and by the amendment of that day in [nx ADR 0037](../../../nx/docs/adr/0037-a-dataset-project-gets-a-dataset-target-that-checks-its-folder-against-its-card.md). `validateDataset` and `DatasetProblem` are deleted, and the check is split by owner. `DatasetFolder` of `@zukhruf/hugging-face` gives the files of each config, the `problems` of each refused config and the `undeclared` data files, by the rules of datasets. The rule that a dataset must have a card that declares every data file (#9426), and the entries of a project that are no data (decision 6), live in the dataset check of `@zukhruf/nx`.
+
 Status: Accepted 2026-12-19 (zukhruf #9426 step 1c).
 
 Amended 2026-12-25 (#10865): a refusal of what a file holds is a `RefusedDataError`; the checks of an argument keep their class. A path of a split with an empty, `.` or `..` part is a `refused-card` problem, and the check goes on with the other paths (decision 4).

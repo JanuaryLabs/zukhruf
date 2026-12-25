@@ -10,6 +10,10 @@ The paired bootstrap, the shell of the report page and the verdicts of many scor
 - `HtmlRenderer`: the styles, the tooltip script, the escape and the number formats, and the page shell ([report ADR 0003](adr/report/0003-a-page-is-html-or-markdown-text-in-the-base-layer.md)). mteb's depth and queries views are `Cutoffs` and `TestScores` ([report ADR 0007](adr/report/0007-cutoffs-draws-a-score-at-each-cut-off-and-test-scores-draws-each-tests-score-in-two-runs.md)).
 - The verdicts of many scores: `PairedVerdicts` of the core (since #7631), then `ManyToOneVerdicts` (since #7746, [ADR 0013](adr/0013-many-changes-are-compared-with-one-baseline-as-one-family-whose-secondary-scores-wait-for-their-primary.md)); `Verdicts` of `./report` renders the verdicts of one change. Backlog #6288 closes with no copy to extract.
 
+## Moved out with the dataset card
+
+`pathRefusal` of `src/hugging-face/path-refusal.ts`, a copy of the path rule of `@zukhruf/fs` (`isValidName`, `src/valid-name.ts`, #10865), left this package with the dataset card (#10632). `DatasetCard.parse` of `@zukhruf/hugging-face` holds the rule now (`isInside`, `src/dataset-card.ts`), and [its ledger](../../hugging-face/docs/copied-code.md) records the copy.
+
 ## Extracted at their third place
 
 - **The check that each experiment of a comparison has its own id.** It was copied in `src/scoring/many-to-one-verdicts.ts` and `src/scoring/all-pairs-verdicts.ts` (#7746). `RiskAwareDecision` was its third place (capricious #8014), so it moved beside `IdentifiedExperiment`: `assertOwnIds` of `src/scoring/paired-comparison.ts`, which all three call.
@@ -27,7 +31,7 @@ The paired bootstrap, the shell of the report page and the verdicts of many scor
 
 **The configs of a Hugging Face dataset card and MTEB's names for the parts of a retrieval split (source code).**
 
-- Home: the card is `DatasetCard` of `./hugging-face`, `src/hugging-face/dataset-card.ts` (#8779, [ADR 0021](adr/0021-a-hugging-face-dataset-card-is-a-subpath-that-ranking-imports.md)), public and designed from datasets' `MetadataConfigs`: `configs` and the `data_files` of each split; the column types are the parquet schema of each file ([ranking ADR 0023](adr/ranking/0023-a-hugging-face-dataset-layout-writes-parquet-whose-schema-types-each-column.md)). MTEB's names stay in `src/ranking/hf-dataset-layout.ts` ([ranking ADR 0015](adr/ranking/0015-a-hugging-face-dataset-layout-reads-a-subset-and-split-by-mtebs-config-names-and-writes-as-push-to-hub-does.md)).
+- Home: the card is `DatasetCard` of [`@zukhruf/hugging-face`](../../hugging-face/README.md) (#10632, [hugging-face ADR 0001](../../hugging-face/docs/adr/0001-the-dataset-card-and-its-data-files-are-a-package-since-elt-needs-them-without-evals.md)); the column types are the parquet schema of each file ([ranking ADR 0023](adr/ranking/0023-a-hugging-face-dataset-layout-writes-parquet-whose-schema-types-each-column.md)). MTEB's names stay in `src/ranking/hf-dataset-layout.ts` ([ranking ADR 0015](adr/ranking/0015-a-hugging-face-dataset-layout-reads-a-subset-and-split-by-mtebs-config-names-and-writes-as-push-to-hub-does.md)).
 - Copy: Ezz's mteb repository (`~/Desktop/experiments/mteb`): `packages/mteb/src/abstasks/retrieval-dataset-loaders.ts` (`#name`, `#queriesConfig`, `#loadQrels`, `#splitOf`, lines 142-205), MTEB's config names only (#8021). The card itself has one home since mteb 75a6ea8 (#8784): the loader reads it through `DatasetCard`, and mteb's own card parser is deleted with `loadDataset`.
 - Same: the configs `<subset>-corpus|queries|qrels`, or `corpus`, `query` over `queries`, and `default` then `qrels`; the asked split or the config's only split.
 - Changed: evals reads the config `query` only with no subset, where mteb reads it for a subset too; mteb also reads the optional `top_ranked` and `instruction` configs; mteb reads one JSON Lines file for each split, where evals reads the list of a split's files, globs resolved, as JSON Lines or parquet ([ranking ADR 0022](adr/ranking/0022-a-corpus-stays-on-disk-and-is-read-by-id-or-in-order.md)).
@@ -41,12 +45,19 @@ The paired bootstrap, the shell of the report page and the verdicts of many scor
 - The set of the errors of a read is a second copy too: `#readErrors` of `Decoder` in `src/ranking/parquet-file.ts` (copy, #10865) and `isReadFailure` of `OpenFile` in elt's `packages/codecs/parquet/src/open-file.ts` (source), so that an error of the read is not called a bad file. The decompressor case differs: elt's also keeps a `RangeError` of the decompressor out of "bad file", because it can be a lack of memory; here a good file whose page cannot be allocated is refused as bad data. Backlog #8994 covers this pair too.
 - A fix to one copy is made in all three, and the commit names the files. Backlog #8994 moves the adapter into one place designed from hyparquet's `asyncBufferFromFile` and the `FileSystem` port. It is due at this third place (root ADR 0001, rule 2); Ezz deferred it until elt's Parquet files source is released. The source is on npm since 2026-12-25 (elt a812a3123), so the deferral is over. #8994 now waits for the decision that it names: whether `@zukhruf/fs` gets the random-access reader.
 
-**The rule of a path that a FileSystem of @zukhruf/fs takes (source code).**
+**The split name of Hugging Face datasets (source code).**
 
-- Places: `isValidName` of `@zukhruf/fs`, `src/valid-name.ts` (source, not exported) and `pathRefusal` of `src/hugging-face/path-refusal.ts` (copy, #10865).
-- Same: Go's `fs.ValidPath`: a path split at `/` has no empty, `.` or `..` part.
-- Changed: the source throws a `TypeError`, as a name is the caller's argument, and on Windows also refuses a `\` and a `:`; the copy gives a `RefusedDataError` that names the config, the split and the path, as the path is what a card holds.
-- A fix to the rule is made in both, and the commit names both files. A third place asks `@zukhruf/fs` to export the rule.
+- Places: `SPLIT_NAME` of `packages/hugging-face/src/dataset-card.ts` (source, not exported by the package) and `SPLIT` of `packages/evals/src/ranking/hf-dataset-layout.ts` (copy, #10632).
+- Same: `_split_re` of datasets (`datasets/naming.py:29`): words joined by dots, with no dash.
+- Changed: the source takes a letter or a number of any script, as `\w` of Python does; the copy takes ASCII letters and digits only. The copy checks the `split` that a host gives to the constructor of `HfDatasetLayout`, with a `RangeError`.
+- A fix to the rule is made in both, and the commit names both files. A third place asks `@zukhruf/hugging-face` to export the rule.
+
+**A sentence for each problem of a config (source code).**
+
+- Places: `describe` of `packages/nx/src/dataset/scripts/check.ts` (source, #9426) and `described` of `packages/evals/src/ranking/hf-dataset-layout.ts` (copy, #10632).
+- Same: one `switch` over the kinds of `DataFilesProblem` of `@zukhruf/hugging-face`, and what each one means.
+- Changed: the source prints lines, each of which starts with the file that it is about, so a problem with several files gives several lines; the copy gives one part of the message of a `RefusedDataError`, which names the config first.
+- A new kind stops both from compiling. A fix to what a kind means is made in both, and the commit names both files. A third place asks `@zukhruf/hugging-face` for the sentence.
 
 **A write through a draft beside the file and a rename (source code).**
 

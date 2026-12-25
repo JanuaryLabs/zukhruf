@@ -32,7 +32,7 @@ A data file has one of these suffixes in its name: `.csv`, `.tsv`, `.json`, `.js
 
 ## Confirmation
 
-This is not written yet, so no test of the package confirms it. The table of extensions was read in `datasets` 5.2.0. Recorded on 2026-12-25, in [`datasets-5.2.0.json`](../../src/testing/datasets-5.2.0.json):
+The list of suffixes is written, in [`data-file.ts`](../../src/data-file.ts). [`dataset-files.test.ts`](../../src/dataset-files.test.ts) runs each of the 138 recorded folders, and a test of its own holds the ten suffixes. The mutation run of 2026-12-25 made 193 breaks of the source. The tests caught 164 of them, and all 193 after sixteen more recorded folders and four more tests. The table of extensions was read in `datasets` 5.2.0. Recorded on 2026-12-25, in [`datasets-5.2.0.json`](../../src/testing/datasets-5.2.0.json):
 
 - `two-csv-files-beside-a-parquet-file`: with no card, `datasets` gives the two CSV files only.
 - `compressed-csv`: `a.csv.gz` is given. `extension-in-capitals`: `a.PARQUET` is not found.
@@ -40,4 +40,4 @@ This is not written yet, so no test of the package confirms it. The table of ext
 
 Probed on the same day: a glob over `a.png` and `b.parquet`, and one over `a.zip` and `b.csv`, give both files.
 
-evals has the same ten extensions today (`packages/evals/src/hugging-face/validate-dataset.ts:34-45`).
+evals had the same ten extensions until its card moved here.

@@ -1,13 +1,16 @@
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+
+import { DirFileSystem } from '@zukhruf/fs';
 
 import {
   type ConfigFiles,
   DatasetCard,
   type DatasetFiles,
+  DatasetFolder,
   RefusedCardError,
 } from './index.ts';
 
@@ -54,22 +57,11 @@ function readOracle(): Oracle {
   return oracle;
 }
 
-/** The answer for a case folder, or `refused` for its card. */
-function resolveCase(name: string): DatasetFiles | 'refused' {
-  const folder = join(testing, 'cases', name);
-  const paths = readdirSync(folder, { recursive: true, withFileTypes: true })
-    .filter((entry) => entry.isFile())
-    .map((entry) => relative(folder, join(entry.parentPath, entry.name)));
-  const [readme = '', yaml = '{}'] = ['README.md', '.huggingface.yaml'].map(
-    (file) =>
-      paths.includes(file)
-        ? readFileSync(join(folder, file), 'utf8')
-        : undefined,
-  );
+/** The answer for a case folder, or `refused` for its card. dataset-folder.test.ts proves that card.resolve gives the same. */
+async function resolveCase(name: string): Promise<DatasetFiles | 'refused'> {
+  const folder = new DirFileSystem(join(testing, 'cases', name));
   try {
-    return DatasetCard.parse('README.md', readme)
-      .replacedBy('.huggingface.yaml', yaml)
-      .resolve(paths);
+    return await new DatasetFolder(folder).resolve();
   } catch (error) {
     if (error instanceof RefusedCardError) return 'refused';
     throw error;
@@ -142,7 +134,7 @@ const WHERE_DATASETS_FAILS: Readonly<Record<string, readonly object[]>> = {
   'extension-in-capitals': [unmatched('train', 'a.PARQUET')],
 };
 
-void test('each recorded case has the files of each split that datasets gives, or the answer where the package must differ', () => {
+void test('each recorded case has the files of each split that datasets gives, or the answer where the package must differ', async () => {
   const { cases, divergences } = readOracle();
   const expected = Object.entries(cases).map(([name, recorded]) => {
     const answer =
@@ -164,25 +156,32 @@ void test('each recorded case has the files of each split that datasets gives, o
     ];
   });
 
-  const actual = Object.keys(cases).map((name) => {
-    const files = resolveCase(name);
-    return [name, files === 'refused' ? files : files.configs.map(shown)];
-  });
+  const actual = await Promise.all(
+    Object.keys(cases).map(async (name) => {
+      const files = await resolveCase(name);
+      return [name, files === 'refused' ? files : files.configs.map(shown)];
+    }),
+  );
 
   assert.equal(actual.length, 138);
   assert.deepEqual(actual, expected);
 });
 
-void test('the undeclared files of the recorded cases are the data files that no config claims', () => {
+void test('the undeclared files of the recorded cases are the data files that no config claims', async () => {
   const { cases, divergences } = readOracle();
 
+  const answers = await Promise.all(
+    Object.keys(cases).map(async (name) => ({
+      name,
+      files: await resolveCase(name),
+    })),
+  );
   const undeclared = Object.fromEntries(
-    Object.keys(cases).flatMap((name) => {
-      const files = resolveCase(name);
-      return files === 'refused' || files.undeclared.length === 0
+    answers.flatMap(({ name, files }) =>
+      files === 'refused' || files.undeclared.length === 0
         ? []
-        : [[name, files.undeclared]];
-    }),
+        : [[name, files.undeclared]],
+    ),
   );
 
   const recorded = divergences.filter(

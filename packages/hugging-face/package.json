@@ -20,7 +20,6 @@
     "data-files",
     "yaml"
   ],
-  "private": true,
   "type": "module",
   "exports": {
     "./package.json": "./package.json",
@@ -41,8 +40,8 @@
     "access": "public"
   },
   "dependencies": {
-    "@zukhruf/errors": "*",
-    "@zukhruf/fs": "*",
+    "@zukhruf/errors": "^0.8.70",
+    "@zukhruf/fs": "^0.8.70",
     "minimatch": "^11.0.23",
     "yaml": "^2.9.1"
   }

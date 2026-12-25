@@ -1,7 +1,5 @@
 # @zukhruf/hugging-face
 
-> **Private: nothing is published yet, and no consumer uses the package (2026-12-25, backlog #10632).** The API below is written and tested. [`@zukhruf/evals`](../evals/README.md) still has a card and a check of its own, and they move here in a later step.
-
 Read the card of a Hugging Face dataset, and find which files each split of each config holds.
 
 A Hugging Face dataset is a folder of data files with a `README.md`. The YAML at the top of that file, the card, says which files belong to which table (a config) and to which part of it (a split). When the card does not say it, the Python library `datasets` finds the files by their names. This package gives the same answer in TypeScript, by the rules of `datasets` 5.2.0. It takes a list of paths or a folder, so it needs no download, no network and no Python.
@@ -188,15 +186,15 @@ Later, each with its trigger:
 
 ## Who uses it
 
-Nobody yet. These consumers move onto the package in later steps:
+`@zukhruf/evals` and `@zukhruf/nx` use the package. elt, capricious and mteb are planned consumers, and each moves in its own item:
 
-| Consumer                                         | How                                                                                                            | Record                                                                                                              |
-| ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `HfDatasetLayout` of `@zukhruf/evals`            | `DatasetFolder#resolve`, then the files of a split; `withSplit` and `toString` for a write                     | [ADR 0001](./docs/adr/0001-the-dataset-card-and-its-data-files-are-a-package-since-elt-needs-them-without-evals.md) |
-| The dataset check and generator of `@zukhruf/nx` | `problems` and `undeclared` beside its own rule; `withSplit` for a new card                                    | #9426, [ADR 0003](./docs/adr/0003-the-resolver-takes-paths-and-reads-no-disk.md)                                    |
-| elt, `@eltjs/sdk-hugging-face-dataset`           | `parse`, `replacedBy` and `resolve` with the paths of a commit                                                 | [ADR 0001](./docs/adr/0001-the-dataset-card-and-its-data-files-are-a-package-since-elt-needs-them-without-evals.md) |
-| capricious, `packages/datasets`                  | `withSplit` to write a release, `DatasetFolder#resolve` to check it, `patterns` to list the splits of a config | Its own item, not filed yet                                                                                         |
-| mteb, `RetrievalDatasetLoader`                   | `parse` and `patterns` only, since its repository gives no listing                                             | Its own item, not filed yet                                                                                         |
+| Consumer                                         | How                                                                                                            | Record                                                                                                                          |
+| ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `HfDatasetLayout` of `@zukhruf/evals`            | `DatasetFolder#resolve`, then the files of a split; `withSplit` and `toString` for a write                     | [ADR 0001](./docs/adr/0001-the-dataset-card-and-its-data-files-are-a-package-since-elt-needs-them-without-evals.md)             |
+| The dataset check and generator of `@zukhruf/nx` | `problems` and `undeclared` beside its own rule; `withSplit` for a new card                                    | #9426, [ADR 0003](./docs/adr/0003-the-resolver-takes-paths-and-reads-no-disk.md)                                                |
+| elt, `@eltjs/sdk-hugging-face-dataset`           | `parse`, `replacedBy` and `resolve` with the paths of a commit                                                 | elt #10078, [ADR 0001](./docs/adr/0001-the-dataset-card-and-its-data-files-are-a-package-since-elt-needs-them-without-evals.md) |
+| capricious, `packages/datasets`                  | `withSplit` to write a release, `DatasetFolder#resolve` to check it, `patterns` to list the splits of a config | capricious #10995                                                                                                               |
+| mteb, `RetrievalDatasetLoader`                   | `parse` and `patterns` only, since its repository gives no listing                                             | mteb #10996                                                                                                                     |
 
 ## The same concepts in other systems
 
@@ -338,6 +336,7 @@ export class RefusedCardError extends Error {}
 **Reference**
 
 - [Ported from `datasets`](./docs/ported-from-datasets.md): what is ported, what is left out, and each difference with its reason.
+- [Copied code](./docs/copied-code.md): the path rule of `@zukhruf/fs`.
 
 **Decisions**
 

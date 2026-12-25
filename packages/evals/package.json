@@ -1,7 +1,7 @@
 {
   "name": "@zukhruf/evals",
   "version": "0.8.70",
-  "description": "Scores the answers of an eval against their labels and shows runs on pages: a core of ratios and totals, ./structured, ./classification as scikit-learn, ./ranking as trec_eval with TREC, BEIR and ranx files, ./hugging-face cards, ./promptfoo, ./report.",
+  "description": "Scores the answers of an eval against their labels and shows runs on pages: a core of ratios and totals, ./structured, ./classification as scikit-learn, ./ranking as trec_eval with TREC, BEIR, ranx and Hugging Face dataset files, ./promptfoo, ./report.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -25,7 +25,6 @@
     "qrels",
     "beir",
     "hugging-face",
-    "dataset-card",
     "ndcg",
     "precision",
     "recall",
@@ -46,12 +45,6 @@
       "types": "./dist/classification/index.d.ts",
       "import": "./dist/classification/index.js",
       "default": "./dist/classification/index.js"
-    },
-    "./hugging-face": {
-      "@zukhruf/source": "./src/hugging-face/index.ts",
-      "types": "./dist/hugging-face/index.d.ts",
-      "import": "./dist/hugging-face/index.js",
-      "default": "./dist/hugging-face/index.js"
     },
     "./promptfoo": {
       "@zukhruf/source": "./src/promptfoo/index.ts",
@@ -91,13 +84,13 @@
   "dependencies": {
     "@zukhruf/errors": "^0.8.70",
     "@zukhruf/fs": "^0.8.70",
+    "@zukhruf/hugging-face": "^0.8.70",
     "@zukhruf/python": "^0.8.70",
     "@zukhruf/random": "^0.8.70",
     "@zukhruf/statistics": "^0.8.70",
     "hyparquet": "^1.35.2",
     "hyparquet-compressors": "^1.1.5",
-    "hyparquet-writer": "^0.18.10",
-    "yaml": "^2.9.1"
+    "hyparquet-writer": "^0.18.10"
   },
   "peerDependencies": {
     "@cfworker/json-schema": "4.1.6",
@@ -128,6 +121,7 @@
     "munkres": "^2.1.1",
     "promptfoo": "0.126.0",
     "python-random": "1.0.0",
+    "yaml": "^2.9.1",
     "zod": "4.6.7"
   }
 }

@@ -15,8 +15,8 @@ const tag = 'type:dataset';
 
 // The script of the dataset target ships in `scripts/` beside this file: `.ts`
 // in the source that zukhruf runs, `.js` in the build that npm installs. Only
-// the script imports @zukhruf/evals: Nx loads this module while it builds the
-// graph, before any build (ADR 0037).
+// the script imports @zukhruf/hugging-face: Nx loads this module while it
+// builds the graph, before any build (ADR 0037).
 const check = join(
   import.meta.dirname,
   'scripts',
@@ -28,8 +28,8 @@ const node =
 /**
  * Gives the `dataset` target to each project tagged `type:dataset` (ADR
  * 0037). It checks the project folder against its Hugging Face card with
- * `validateDataset` of `@zukhruf/evals/hugging-face`, prints each problem and
- * fails when there is one.
+ * `DatasetFolder` of `@zukhruf/hugging-face`, prints each problem and fails
+ * when there is one.
  */
 export const createNodes: CreateNodes = [
   '{package.json,**/package.json,project.json,**/project.json}',
