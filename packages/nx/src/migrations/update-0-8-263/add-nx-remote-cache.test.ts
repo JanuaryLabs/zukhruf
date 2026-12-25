@@ -644,6 +644,12 @@ jobs:
         '    env: *missing\n    steps:',
       ),
     },
+    {
+      shape: 'each of 16 anchors reads the one above it twice',
+      text: `${oneJob('npx nx affected -t test')}
+x-0: &x0 [a]
+${Array.from({ length: 16 }, (_, index) => `x-${index + 1}: &x${index + 1} [*x${index}, *x${index}]\n`).join('')}`,
+    },
   ],
   ({ shape, text }) =>
     test(`a ci.yml where ${shape} stays as it was, and one next step says what to add by hand`, () => {

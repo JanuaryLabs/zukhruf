@@ -647,6 +647,137 @@ ${withEnv('env: *nx\n\n')}`,
     }),
 );
 
+/** The next step for the env on `line` whose NX_PARALLEL the rest of the file needs. */
+const neededStep = (line: number) =>
+  `name-ci-workflow-check-and-test: ${deployPath}:${line} sets NX_PARALLEL in an env that stays: without the line of NX_PARALLEL, the file is not valid YAML or another value in it changes, as when an alias reads it. setup-workspace@main sets it itself, so remove it by hand, after each alias that reads it has a value of its own (#10738).`;
+
+/** An anchor with one alias more than yaml reads by default. */
+const readOften = `x-branch: &branch main
+x-branches:
+${'  - *branch\n'.repeat(101)}
+`;
+
+/** withEnv with `jobEnv` as the env of its job. */
+const withJobEnv = (env: string, jobEnv: string) =>
+  withEnv(env).replace(
+    '    runs-on: ubuntu-latest\n',
+    `    runs-on: ubuntu-latest\n    env${jobEnv}\n`,
+  );
+
+test('an env that a job reads through an alias keeps its only variable, with a next step for the env and one for the alias', () => {
+  const workflow = withJobEnv('env: &nx\n  NX_PARALLEL: 100%\n\n', ': *nx');
+  const tree = workspace({ [deployPath]: workflow });
+
+  const { nextSteps } = nameCiWorkflowCheckAndTest(tree);
+
+  assert.equal(tree.read(deployPath, 'utf-8'), workflow);
+  assert.deepEqual(nextSteps, [
+    neededStep(5),
+    `name-ci-workflow-check-and-test: ${deployPath}:11 sets NX_PARALLEL in an env that is in braces or an alias, so it stays; setup-workspace@main sets it itself, so remove it by hand (#10726).`,
+  ]);
+});
+
+void test.each(
+  [
+    {
+      reason: 'whose anchor a merge key reads',
+      workflow: withJobEnv(
+        'env: &nx\n  NX_PARALLEL: 100%\n\n',
+        ':\n      <<: *nx\n      SHA: main',
+      ),
+      line: 5,
+    },
+    {
+      reason: 'that a job without setup-workspace reads too',
+      workflow: `${withEnv('env: &nx\n  NX_PARALLEL: 100%\n  SHA: main\n\n')}  probe:
+    runs-on: ubuntu-latest
+    env: *nx
+    steps:
+      - run: npx nx run-many -t test
+`,
+      line: 5,
+    },
+    {
+      reason: 'where an alias reads the value of the variable',
+      workflow: withJobEnv(
+        'env:\n  NX_PARALLEL: &all 100%\n\n',
+        ':\n      WORKERS: *all',
+      ),
+      line: 5,
+    },
+    {
+      reason: 'where an alias would read an older anchor of the same name',
+      workflow: `x-workers: &all 1
+
+${withJobEnv('env:\n  NX_PARALLEL: &all 100%\n\n', ':\n      WORKERS: *all')}`,
+      line: 7,
+    },
+    {
+      reason: 'that holds an alias of itself',
+      workflow: withEnv('env: &nx\n  NX_PARALLEL: 100%\n  SELF: *nx\n\n'),
+      line: 5,
+    },
+    {
+      reason: 'where the value stands on the line below its key',
+      workflow: withEnv('env:\n  NX_PARALLEL:\n    100%\n  SHA: main\n\n'),
+      line: 5,
+    },
+    {
+      reason: 'in a file that is not valid YAML',
+      workflow: `${withEnv('env:\n  NX_PARALLEL: 100%\n\n')}x-open: [\n`,
+      line: 5,
+    },
+    {
+      reason: 'in a file where each of 12 anchors reads the one above it twice',
+      workflow: `${withEnv('env:\n  NX_PARALLEL: 100%\n\n')}
+x-0: &x0 [a]
+${Array.from({ length: 12 }, (_, index) => `x-${index + 1}: &x${index + 1} [*x${index}, *x${index}]\n`).join('')}`,
+      line: 5,
+    },
+  ],
+  ({ reason, workflow, line }) =>
+    test(`an env ${reason} keeps NX_PARALLEL, with a next step`, () => {
+      const tree = workspace({ [deployPath]: workflow });
+
+      const { nextSteps } = nameCiWorkflowCheckAndTest(tree);
+
+      assert.equal(tree.read(deployPath, 'utf-8'), workflow);
+      assert.deepEqual(nextSteps, [neededStep(line)]);
+    }),
+);
+
+void test.each(
+  [
+    {
+      reason: 'an anchor that no alias reads',
+      before: withEnv('env: &nx\n  NX_PARALLEL: 100%\n\n'),
+      after: withEnv(''),
+    },
+    {
+      reason: 'another variable for the job that reads its anchor',
+      before: withJobEnv(
+        'env: &nx\n  NX_PARALLEL: 100%\n  SHA: main\n\n',
+        ': *nx',
+      ),
+      after: withJobEnv('env: &nx\n  SHA: main\n\n', ': *nx'),
+    },
+    {
+      reason: 'an anchor elsewhere in the file that 101 aliases read',
+      before: `${readOften}${withEnv('env:\n  NX_PARALLEL: 100%\n\n')}`,
+      after: `${readOften}${withEnv('')}`,
+    },
+  ],
+  ({ reason, before, after }) =>
+    test(`an env with ${reason} loses NX_PARALLEL`, () => {
+      const tree = workspace({ [deployPath]: before });
+
+      const { nextSteps } = nameCiWorkflowCheckAndTest(tree);
+
+      assert.equal(tree.read(deployPath, 'utf-8'), after);
+      assert.deepEqual(nextSteps, []);
+    }),
+);
+
 void test.each(
   [
     {

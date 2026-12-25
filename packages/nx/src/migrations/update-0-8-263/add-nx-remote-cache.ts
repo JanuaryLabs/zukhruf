@@ -116,12 +116,14 @@ export default function addNxRemoteCache(tree: Tree): {
 function means(text: string, document: Document): boolean {
   const written = parseDocument(text);
   if (written.errors.length > 0) return false;
-  // The limit guards a server against a stranger's file, and this file is the repo's own.
-  const options = { maxAliasCount: -1 };
+  // The default limit of 100 guards a server against a stranger's file, and this file is the
+  // repo's own. Anchors that nest double the comparison at each level, so a limit stays.
+  const options = { maxAliasCount: 10_000 };
   try {
     return isDeepStrictEqual(written.toJS(options), document.toJS(options));
   } catch (error) {
-    // An alias with no anchor is no parse error, and yaml throws when it reads it.
+    // An alias with no anchor is no parse error, and yaml throws when it reads it,
+    // as it does above the limit.
     if (error instanceof ReferenceError) return false;
     throw error;
   }

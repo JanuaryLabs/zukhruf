@@ -3,6 +3,7 @@ import { join } from 'node:path';
 
 import { type Tree, visitNotIgnoredFiles } from '@nx/devkit';
 import {
+  type Document,
   type Scalar,
   type YAMLMap,
   isAlias,
@@ -65,6 +66,10 @@ const shown = 20;
  *
  * #10726: a variable in an env that is in braces or an alias has no line of
  * its own to cut, so it stays, with a next step.
+ *
+ * #10738: a cut is written only when the rest of the workflow keeps its
+ * values. An alias can read the env or the variable, and a job that reads it
+ * does not have to call setup-workspace.
  */
 export default function nameCiWorkflowCheckAndTest(tree: Tree): {
   nextSteps: string[];
@@ -103,9 +108,14 @@ export default function nameCiWorkflowCheckAndTest(tree: Tree): {
 
 /** A next step for each variable that dropRedundantEnv leaves in the workflow. */
 function keptEnvSteps(tree: Tree, path: string): string[] {
-  return redundantEntries(tree.read(path, 'utf-8') ?? '').map(
-    ({ envLine, variable }) =>
-      `name-ci-workflow-check-and-test: ${path}:${envLine + 1} sets ${variable} in an env that is in braces or an alias, so it stays; setup-workspace@main sets it itself, so remove it by hand (#10726).`,
+  const text = tree.read(path, 'utf-8') ?? '';
+  return redundantEntries(text, parseDocument(text)).map(
+    ({ envLine, variable, hasLines }) => {
+      const place = `name-ci-workflow-check-and-test: ${path}:${envLine + 1} sets ${variable} in an env that`;
+      return hasLines
+        ? `${place} stays: without the line of ${variable}, the file is not valid YAML or another value in it changes, as when an alias reads it. setup-workspace@main sets it itself, so remove it by hand, after each alias that reads it has a value of its own (#10738).`
+        : `${place} is in braces or an alias, so it stays; setup-workspace@main sets it itself, so remove it by hand (#10726).`;
+    },
   );
 }
 
@@ -196,24 +206,59 @@ function renameScalars(text: string, nodes: unknown[]): string {
 }
 
 function dropRedundantEnv(text: string): string {
-  const entry = redundantEntries(text).find(({ block }) => block !== undefined);
-  if (entry?.block === undefined) return text;
+  const values = otherValues(text);
+  if (values === undefined) return text;
+  const edited = redundantEntries(text, parseDocument(text))
+    .filter(({ hasLines }) => hasLines)
+    .map(({ envLine, env, variable }) =>
+      withoutKey(text, envLine, env, variable),
+    )
+    .find((without) => otherValues(without) === values);
   // One removal moves the positions of the rest, so the text is read again.
-  return dropRedundantEnv(
-    withoutKey(text, entry.envLine, entry.block, entry.variable),
-  );
+  return edited === undefined ? text : dropRedundantEnv(edited);
+}
+
+/**
+ * The values of the workflow, as JSON, without each variable that
+ * setup-workspace sets itself, or undefined when the text is not valid YAML.
+ */
+function otherValues(text: string): string | undefined {
+  const read = parseDocument(text);
+  if (read.errors.length > 0) return undefined;
+  let json: string;
+  try {
+    // JSON writes each alias out, so each job that reads an env has its own.
+    // The default limit of 100 guards a server against a stranger's file, and this file is the
+    // repo's own. Anchors that nest double the JSON at each level, so a limit stays.
+    json = JSON.stringify(read.toJS({ maxAliasCount: 10_000 }));
+  } catch (error) {
+    // An alias with no anchor is no parse error: yaml throws when it reads it.
+    // JSON.stringify throws a TypeError for an alias inside its own anchor.
+    if (error instanceof ReferenceError || error instanceof TypeError) {
+      return undefined;
+    }
+    throw error;
+  }
+  const document = parseDocument(json);
+  for (const { owner, env, variable } of redundantEntries(json, document)) {
+    env.delete(variable);
+    if (env.items.length === 0) owner.delete('env');
+  }
+  return JSON.stringify(document);
 }
 
 interface RedundantEntry {
   variable: string;
   envLine: number;
-  /** The env, when it is a map with a line for each key. */
-  block: YAMLMap | undefined;
+  /** The workflow or the job. */
+  owner: YAMLMap;
+  env: YAMLMap;
+  /** Whether the env has a line for each key: it is not in braces or an alias. */
+  hasLines: boolean;
 }
 
 /** Each variable that setup-workspace sets itself, in the env of the workflow or of a job that calls it. */
-function redundantEntries(text: string): RedundantEntry[] {
-  const document = parseDocument(text);
+function redundantEntries(text: string, document: Document): RedundantEntry[] {
   const root = document.contents;
   if (!isMap(root)) return [];
   const jobs = root.get('jobs');
@@ -232,7 +277,9 @@ function redundantEntries(text: string): RedundantEntry[] {
       .map(([variable]) => ({
         variable,
         envLine: lineOf(text, pair.key),
-        block: env === given && !env.flow ? env : undefined,
+        owner,
+        env,
+        hasLines: env === given && !env.flow,
       }));
   });
 }
