@@ -207,6 +207,10 @@ const batch = new LocalBatch({
 // batch.send({ requests, output, signal }) is unchanged: the same requests give results of the same shape.
 ```
 
+Each call is paid, so an answer reaches the reader before an error does. When a call fails with a defect or the signal aborts, no new call starts, the calls in flight are aborted, and the results that wait are read before the send rejects. A call that was cut this way has no answer and gives no result, but the provider may still bill it. The first read starts the calls, and a call keeps its place until the reader asks for the next result: at most `concurrency` requests are in flight or not yet read. The body of the loop also holds the place, so at a `concurrency` of 1 no call runs during it ([ADR 0017](./docs/adr/0017-a-local-batch-gives-every-answer-to-its-reader-before-its-error-and-the-readers-pace-holds-its-calls-back.md)).
+
+To stop early and keep every paid answer, abort the signal and read on until the send rejects. A `break` or a throw in the loop also stops the calls, but up to `concurrency - 1` paid answers are then not read. A `break` after a defect or an abort still throws it.
+
 ### Resume after a crash
 
 `ProviderBatch` saves each start to `reference` just before it asks the provider: its route, that route's provider and model, the ids of its requests, their sha256 and the time. Once the provider answers, it adds the batch to that entry. Each save is on the disk before the next step ([ADR 0013](./docs/adr/0013-a-start-is-saved-before-its-provider-is-asked-and-an-unknown-start-is-never-sent-again.md)). When the process ends during the wait, run the same `send` again: it finds the file, attaches to every batch in it, and starts none of them again.

@@ -1,6 +1,6 @@
 import { AISDKError } from 'ai';
 
-import { ErrGroup } from '@zukhruf/async';
+import { Cond, ErrGroup, Latch, untilAborted } from '@zukhruf/async';
 
 import { BatchDefaults } from './batch-defaults.ts';
 import {
@@ -22,6 +22,11 @@ import { leaving } from './leaving.ts';
 import { LocalCall } from './local-call.ts';
 import { ModelPrices, noUsage } from './model-prices.ts';
 
+// What comes to the reader of a send: the result of a call, which holds its
+// place until it is read, or the end of all calls.
+type Arrival =
+  { readonly result: BatchResult; readonly read: Latch } | 'settled';
+
 // Sends each request as its own generateText call through the provider, at
 // most concurrency at once, for a provider that has no batch API
 // (OpenRouter): full price, no wait. Each result comes as soon as its call
@@ -30,8 +35,10 @@ import { ModelPrices, noUsage } from './model-prices.ts';
 // providerOptions takes the batch's, as in a provider batch. An AI SDK error
 // of one call is that request's failed result; any other error, such as an
 // UnknownPriceError for a model that genai-prices has no price for, stops the
-// batch, and leaves as every error of the package does (ADR 0015). counter,
-// when given, counts the requests for an estimate before a send (ADR 0010).
+// batch, and leaves as every error of the package does (ADR 0015). Every
+// answer that waits is read before that error, and the reader's pace holds the
+// calls back (ADR 0017). counter, when given, counts the requests for an
+// estimate before a send (ADR 0010).
 export class LocalBatch implements Batch {
   readonly #provider: LanguageModelProvider;
   readonly #counter: TokenCounter | undefined;
@@ -57,28 +64,66 @@ export class LocalBatch implements Batch {
     this.#concurrency = concurrency;
   }
 
-  send({ requests, output, signal }: BatchOptions): AsyncIterable<BatchResult> {
-    return new ReadableStream<BatchResult>({
-      start: (controller) => {
-        ErrGroup.map(
-          requests,
-          { limit: this.#concurrency, signal },
-          async (request, groupSignal) => {
-            const call = new LocalCall({
-              provider: this.#provider,
-              prices: this.#prices,
-              request: this.#defaults.request(request),
-              output,
-              signal: groupSignal,
-            });
-            controller.enqueue(await call.result());
-          },
-        ).then(
-          () => controller.close(),
-          (error: unknown) => controller.error(leaving(error, signal)),
-        );
+  // The calls start at the first read. Each one keeps its place until the reader
+  // asks for the result after its own, so at most concurrency requests are in
+  // flight or not yet read (ADR 0017).
+  async *send({
+    requests,
+    output,
+    signal,
+  }: BatchOptions): AsyncIterable<BatchResult> {
+    const left = new AbortController();
+    const arrivals: Arrival[] = [];
+    const arrived = new Cond();
+    const arrive = (arrival: Arrival) => {
+      arrivals.push(arrival);
+      arrived.broadcast();
+    };
+    const calls = ErrGroup.map(
+      requests,
+      {
+        limit: this.#concurrency,
+        signal:
+          signal === undefined
+            ? left.signal
+            : AbortSignal.any([signal, left.signal]),
       },
-    });
+      async (request, groupSignal) => {
+        const call = new LocalCall({
+          provider: this.#provider,
+          prices: this.#prices,
+          request: this.#defaults.request(request),
+          output,
+          signal: groupSignal,
+        });
+        const result = await call.result();
+        const read = new Latch();
+        arrive({ result, read });
+        // A stop ends the wait, and the answer stays in arrivals to be read.
+        await untilAborted(read.wait(), groupSignal);
+      },
+    );
+    // The group settles once every call has, so its end arrives after the last
+    // answer, and the reader gets each paid answer before the error.
+    void Promise.allSettled([calls]).then(() => arrive('settled'));
+    try {
+      for (;;) {
+        const arrival = arrivals.shift();
+        if (arrival === undefined) await arrived.wait({ signal: undefined });
+        else if (arrival === 'settled') break;
+        else {
+          yield arrival.result;
+          arrival.read.open();
+        }
+      }
+    } finally {
+      left.abort();
+      // Waits for the calls in flight. A reader that breaks also gets a defect or
+      // the caller's abort; its own leave is no failure.
+      await calls.catch((error: unknown) => {
+        if (error !== left.signal.reason) throw leaving(error, signal);
+      });
+    }
   }
 
   // What send would pay for the same options, before it pays (ADR 0010): the

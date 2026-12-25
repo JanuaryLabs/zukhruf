@@ -15,6 +15,7 @@ import type {
   LanguageModelProvider,
   ModelRequest,
 } from './batch.ts';
+import { leaving } from './leaving.ts';
 import { type ModelPrices, noUsage } from './model-prices.ts';
 
 type LanguageModel = ReturnType<LanguageModelProvider['languageModel']>;
@@ -23,7 +24,9 @@ type LanguageModel = ReturnType<LanguageModelProvider['languageModel']>;
 // batch item that a provider batch gives for the same reply, with its cost
 // at the standard price. An AI SDK error of the call is the request's failed
 // result; any other error, such as an UnknownPriceError, goes to the caller.
-// After the AI SDK's retries, the last error is the error of the call.
+// After the AI SDK's retries, the last error is the error of the call. A call
+// that the abort of signal cut has no result of its own, so its error goes to
+// the caller too (ADR 0017).
 export class LocalCall {
   readonly #provider: LanguageModelProvider;
   readonly #prices: ModelPrices;
@@ -84,6 +87,14 @@ export class LocalCall {
             cost: this.#cost(model, usage),
           });
       }
+      // An answer or a refusal whose body the abort cut is an APICallError with
+      // the reason below it. A refusal that came whole has no reason below it,
+      // unless it is the reason itself.
+      if (
+        this.#signal.aborted &&
+        leaving(error, this.#signal) === this.#signal.reason
+      )
+        throw error;
       if (!AISDKError.isInstance(error)) throw error;
       return this.#failure(error);
     }
