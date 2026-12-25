@@ -68,10 +68,18 @@ export class Journal<Entry> {
    * line. Each write first cuts a torn last line off, and makes the folder of
    * a missing file. When a write fails, each append that waits for it rejects
    * with its error, though the file can hold the first of their lines. No
-   * fsync (ADR 0003).
+   * fsync (ADR 0003). An entry that `JSON.stringify` refuses, or gives no text
+   * for, rejects alone, and nothing is written for it.
    */
   async append(entry: Entry): Promise<void> {
-    const line = `${JSON.stringify(entry)}\n`;
+    // Typed as a string, but it is `undefined` for a value with no JSON text,
+    // such as a function, or an object whose `toJSON` gives `undefined`.
+    const json: unknown = JSON.stringify(entry);
+    if (typeof json !== 'string')
+      throw new TypeError(
+        'The entry has no JSON text: JSON.stringify gives undefined for it',
+      );
+    const line = `${json}\n`;
     if (this.#group.state === 'open') this.#group.lines.push(line);
     else this.#group = this.#newGroup(line);
     await this.#group.written.wait();

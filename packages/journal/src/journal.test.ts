@@ -445,6 +445,73 @@ describe('append', () => {
     assert.ok(refusal instanceof TypeError);
     assert.equal(await readFile(path, 'utf8'), '{"query":"q2"}\n');
   });
+
+  test('rejects each entry that has no JSON text and leaves the file as it was', async () => {
+    // Arrange
+    const before = '{"query":"q1"}\n{"query":"q2","sc';
+    await using scratch = await new TemporaryFiles().directory('journal-', {
+      files: { 'run.jsonl': before },
+    });
+    const path = join(scratch.path, 'run.jsonl');
+    const journal = new Journal(path, (value) => value);
+
+    // Act
+    const outcomes = await Promise.all(
+      [undefined, () => 'q2', Symbol('q2'), { toJSON: () => undefined }].map(
+        (entry) => journal.append(entry).then(() => 'written', String),
+      ),
+    );
+
+    // Assert
+    const refusal =
+      'TypeError: The entry has no JSON text: JSON.stringify gives undefined for it';
+    assert.deepEqual(outcomes, [refusal, refusal, refusal, refusal]);
+    assert.deepEqual(await journal.read(), [{ query: 'q1' }]);
+    assert.equal(await readFile(path, 'utf8'), before);
+  });
+
+  test('rejects only the entries with no JSON text among appends that are written together', async () => {
+    // Arrange
+    await using scratch = await new TemporaryFiles().directory('journal-');
+    const path = join(scratch.path, 'run.jsonl');
+    const journal = new Journal(path, (value) => value);
+    const writing = journal.append(0);
+    await nextTurn();
+
+    // Act
+    const outcomes = await Promise.allSettled(
+      [
+        1,
+        undefined,
+        2,
+        () => 'q',
+        3,
+        Symbol('q'),
+        4,
+        { toJSON: () => undefined },
+        5,
+      ].map((entry) => journal.append(entry)),
+    );
+    await writing;
+
+    // Assert
+    assert.deepEqual(
+      outcomes.map(({ status }) => status),
+      [
+        'fulfilled',
+        'rejected',
+        'fulfilled',
+        'rejected',
+        'fulfilled',
+        'rejected',
+        'fulfilled',
+        'rejected',
+        'fulfilled',
+      ],
+    );
+    assert.equal(await readFile(path, 'utf8'), '0\n1\n2\n3\n4\n5\n');
+    assert.deepEqual(await journal.read(), [0, 1, 2, 3, 4, 5]);
+  });
 });
 
 describe('remove', () => {

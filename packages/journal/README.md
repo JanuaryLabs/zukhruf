@@ -80,7 +80,7 @@ A crash can stop a write in the middle of a line. A line counts only when its ne
 - Each write first cuts a torn last line off the file, so the new line starts a line of its own. It reads the last byte of the file for that, and more only when that byte is not a newline. It makes the folder of a missing file.
 - When a write fails, each `append` in it rejects with the same error. The file can still hold the first lines of that write, each a whole entry, so a `read` can give an entry whose `append` rejected, and gives it twice when the host appended it again.
 - The calls of one `Journal` run in the order of the calls, also when the caller does not wait for each `append`. A `read` or `remove` waits for the calls before it.
-- An entry that JSON cannot hold, such as a `bigint`, rejects with the `TypeError` of `JSON.stringify` and writes nothing. The other appends are not affected.
+- An entry that `JSON.stringify` refuses rejects with its error, such as the `TypeError` for a `bigint` or a cycle, and writes nothing. For `undefined`, a function, a symbol, or an object whose `toJSON` gives `undefined`, `JSON.stringify` gives no text, and `append` rejects with a `TypeError`. The other appends are not affected. JSON changes some values with no error: `NaN` and `Infinity` become `null`, and a field that is `undefined` or a function is left out.
 - `append` does not call fsync. A crash of the process loses no line whose `append` resolved. A crash of the operating system or a power loss can lose the last lines, and their items run again ([ADR 0003](./docs/adr/0003-an-append-does-not-call-fsync.md)).
 
 ## Name the journal after the work
