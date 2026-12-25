@@ -18,8 +18,9 @@ export interface InstalledOutsideLink {
 // The packages in `node_modules` of the repo at `repo`, a real path, and in
 // `node_modules` of each of its workspaces, that bring in a folder outside the
 // repo. A workspace link points inside the repo. A snapshot's node_modules is
-// a mirror: each entry links to the entry of the same name in the install it
-// mirrors (`linkPackages`), so such a link is judged by that entry.
+// a mirror (`linkPackages`): each other entry is a copy of the installed
+// package, or a link to the entry of the same name in the install it mirrors,
+// so such a link is judged by that entry.
 export async function installedOutsideLinks(
   repo: string,
 ): Promise<InstalledOutsideLink[]> {
