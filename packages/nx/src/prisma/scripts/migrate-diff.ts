@@ -49,20 +49,9 @@ interface Shadow extends AsyncDisposable {
 }
 
 class PostgresShadow implements Shadow {
-  static async create(): Promise<PostgresShadow> {
-    // Imported here: @zukhruf/testing is an optional peer, and a repo whose
-    // db packages all use SQLite need not install it.
-    const { Postgres } = await import('@zukhruf/testing/postgres');
-    return new PostgresShadow(
-      await new Postgres({ environment: process.env }).database(),
-    );
-  }
-
   readonly #database: AsyncDisposable & { connectionString: string };
 
-  private constructor(
-    database: AsyncDisposable & { connectionString: string },
-  ) {
+  constructor(database: AsyncDisposable & { connectionString: string }) {
     this.#database = database;
   }
 
@@ -82,7 +71,14 @@ class SqliteShadow implements Shadow {
 }
 
 const shadows: Record<string, () => Promise<Shadow>> = {
-  postgresql: () => PostgresShadow.create(),
+  postgresql: async () => {
+    // Imported here: @zukhruf/testing is an optional peer, and a repo whose
+    // db packages all use SQLite need not install it.
+    const { Postgres } = await import('@zukhruf/testing/postgres');
+    return new PostgresShadow(
+      await new Postgres({ environment: process.env }).database(),
+    );
+  },
   sqlite: async () => new SqliteShadow(),
 };
 
