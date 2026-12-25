@@ -10,7 +10,7 @@ export const INGRESS_PORT = 3128;
 /** The ingress of each stack is on it, for its port on the host. It belongs to no owner, and no stack removes it. */
 export const OUTSIDE_NETWORK = 'compose-stack-outside';
 
-/** Squid 7.2 has `forwarded_for` and `via`, which Squid 8 drops. */
+/** It holds squid 7.7: the tag keeps the version that Ubuntu 26.04 came out with (ADR 0005). */
 const IMAGE =
   'ubuntu/squid:7.2-26.04@sha256:51e524f1b8c72b5ce15c288ba0b1618771cee09dc1a317b0dd7d81dc4f441312';
 
