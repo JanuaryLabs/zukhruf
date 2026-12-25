@@ -1382,9 +1382,194 @@ describe('A received reason', () => {
     // Assert
     assert.equal(accepted, true);
   });
+
+  void test.each(
+    [
+      { member: 'value', other: { value: 'a string' } },
+      { member: 'value that is undefined', other: { value: undefined } },
+      {
+        member: 'domException',
+        other: {
+          domException: {
+            name: 'AbortError',
+            message: 'stopped',
+            stack: undefined,
+          },
+        },
+      },
+    ],
+    ({ member, other }) =>
+      test(`with the members of an error and a member ${member} is that error`, () => {
+        // Arrange
+        const received = {
+          name: 'TypeError',
+          message: 'the real message',
+          stack: undefined,
+          fields: { code: 'E_API' },
+          ...other,
+        };
+
+        // Act
+        const accepted = isEncodedReason(received);
+        const decoded: unknown = new ErrorCodec([]).decode(received);
+
+        // Assert
+        assert.equal(accepted, true);
+        assert.ok(decoded instanceof TypeError, String(decoded));
+        assert.equal(decoded.message, 'the real message');
+        assert.deepEqual(Object.fromEntries(Object.entries(decoded)), {
+          code: 'E_API',
+        });
+      }),
+  );
+
+  test('with the members of a DOMException and a member value is that DOMException', () => {
+    // Arrange
+    const received = {
+      domException: {
+        name: 'AbortError',
+        message: 'stopped',
+        stack: undefined,
+      },
+      value: 'a string',
+    };
+
+    // Act
+    const accepted = isEncodedReason(received);
+    const decoded: unknown = new ErrorCodec([]).decode(received);
+
+    // Assert
+    assert.equal(accepted, true);
+    assert.ok(decoded instanceof DOMException, String(decoded));
+    assert.equal(decoded.name, 'AbortError');
+  });
+
+  void test.each(
+    [
+      {
+        of: 'an error with a message that is no string',
+        reason: { name: 'TypeError', message: 1, fields: {} },
+      },
+      {
+        of: 'an error with fields that are text',
+        reason: { name: 'TypeError', message: 'm', fields: 'code' },
+      },
+      {
+        of: 'a DOMException with a name that is no string',
+        reason: { domException: { name: 20, message: 'stopped' } },
+      },
+      {
+        of: 'an error with a wrong message and a good DOMException',
+        reason: {
+          name: 'TypeError',
+          message: 1,
+          fields: {},
+          domException: { name: 'AbortError', message: 'stopped' },
+        },
+      },
+    ],
+    ({ of, reason }) =>
+      test(`is refused as ${of}, also when it has a member value`, () => {
+        // Act
+        const accepted = isEncodedReason({ ...reason, value: 'a string' });
+
+        // Assert
+        assert.equal(accepted, false);
+      }),
+  );
+
+  test('is refused as an error with fields that are text, also when it inherits them', () => {
+    // Arrange
+    const received: unknown = Object.assign(Object.create({ fields: 'code' }), {
+      name: 'TypeError',
+      message: 'm',
+      value: 'a string',
+    });
+
+    // Act
+    const accepted = isEncodedReason(received);
+
+    // Assert
+    assert.equal(accepted, false);
+  });
+
+  void test.each(
+    [
+      {
+        like: 'an encoded error',
+        value: { name: 'TypeError', message: 'm', fields: {} },
+      },
+      {
+        like: 'an encoded DOMException',
+        value: { domException: { name: 'AbortError', message: 'stopped' } },
+      },
+      { like: 'an encoded value', value: { value: 'a string' } },
+    ],
+    ({ like, value }) =>
+      test(`of a thrown value that looks like ${like} is that value, because it crosses inside the member value`, () => {
+        // Arrange
+        const errors = new ErrorCodec([]);
+        const received = structuredClone(errors.encode(value));
+
+        // Act
+        const accepted = isEncodedReason(received);
+        const decoded = errors.decode(received);
+
+        // Assert
+        assert.equal(accepted, true);
+        assert.deepEqual(decoded, value);
+      }),
+  );
+});
+
+describe('What decode gives', () => {
+  test('is typed as an Error for an encoded error', () => {
+    // Arrange
+    const encoded = {
+      name: 'JobError',
+      message: 'the real message',
+      stack: undefined,
+      fields: {},
+    };
+
+    // Act: this line compiles only when decode gives an Error.
+    const decoded: Error = new ErrorCodec([]).decode(encoded);
+
+    // Assert
+    assert.ok(decoded instanceof ServerError, String(decoded));
+    assert.equal(decoded.message, 'the real message');
+  });
+
+  test('is typed as unknown for an encoded reason, which can be a plain value', () => {
+    // Arrange
+    const errors = new ErrorCodec([]);
+    const encoded = errors.encode('a string');
+
+    // Act
+    // @ts-expect-error TS2322: a thrown value can be no error
+    const decoded: Error = errors.decode(encoded);
+
+    // Assert
+    assert.equal(decoded, 'a string');
+  });
 });
 
 describe('A codec', () => {
+  test('refuses a class that does not extend Error, which TypeScript takes for an error class by its members', () => {
+    // Arrange
+    class Lookalike {
+      name = 'Lookalike';
+      message = '';
+    }
+
+    // Act and Assert
+    assert.throws(() => new ErrorCodec([Lookalike]), {
+      name: 'TypeError',
+      message:
+        'The class "Lookalike" does not extend the Error of this realm: the codec rebuilds errors only.',
+    });
+  });
+
   test('refuses two classes of one name, because the name is what crosses', () => {
     // Arrange: two classes named DatabaseError, and one that takes a native class's name.
     const named = () => class DatabaseError extends Error {};

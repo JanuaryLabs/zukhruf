@@ -98,19 +98,30 @@ const unread = Symbol('unread');
  * not read it or a channel refused it.
  */
 export class ErrorCodec {
-  readonly #classes = new Map<string, ErrorClass>();
+  readonly #classes = new Map<string, KnownClass>();
 
-  /** Throws a `RangeError` when two classes have one name, because the name is what crosses. */
+  /**
+   * Throws a `RangeError` when two classes have one name, because the name is
+   * what crosses, and a `TypeError` for a class that does not extend `Error`.
+   * `ErrorClass` cannot refuse such a class: TypeScript compares classes by
+   * their members, and a `name` and a `message` are all that an `Error` needs.
+   */
   constructor(classes: readonly ErrorClass[]) {
     for (const errorClass of [...natives, ...own, ...classes]) {
       const known = this.#classes.get(errorClass.name);
-      if (known === errorClass) continue;
+      if (known?.errorClass === errorClass) continue;
       if (known) {
         throw new RangeError(
           `Two error classes are named "${errorClass.name}": the codec tells them apart by name only.`,
         );
       }
-      this.#classes.set(errorClass.name, errorClass);
+      const native = nativeBaseOf(errorClass);
+      if (!native) {
+        throw new TypeError(
+          `The class "${errorClass.name}" does not extend the Error of this realm: the codec rebuilds errors only.`,
+        );
+      }
+      this.#classes.set(errorClass.name, { errorClass, native });
     }
   }
 
@@ -128,8 +139,16 @@ export class ErrorCodec {
     return serialize ? omitRefused(encoded, serialize) : encoded;
   }
 
+  /**
+   * The error of an `EncodedError`: an instance of its listed or native class,
+   * or a `ServerError`. A record with `fields` is an error, whatever other
+   * member it has.
+   */
+  decode(encoded: EncodedError): Error;
+  /** The thrown value: an error, a `DOMException`, or a value that is no error, as it is. */
+  decode(encoded: EncodedReason): unknown;
   decode(encoded: EncodedReason): unknown {
-    if ('value' in encoded) return encoded.value;
+    if ('fields' in encoded) return this.#decodeError(encoded);
     if ('domException' in encoded) {
       const { name, message, stack, cause, omitted } = encoded.domException;
       const error = new DOMException(
@@ -140,10 +159,13 @@ export class ErrorCodec {
       if (omitted) markOmitted(error, omitted);
       return error;
     }
-    if (!('fields' in encoded)) return undefined;
+    return encoded.value;
+  }
+
+  #decodeError(encoded: EncodedError): Error {
     const known = this.#classes.get(encoded.name);
     const error: unknown = known
-      ? Reflect.construct(nativeBaseOf(known), [encoded.message], known)
+      ? Reflect.construct(known.native, [encoded.message], known.errorClass)
       : Reflect.construct(Error, [encoded.message], ServerError);
     if (!Error.isError(error))
       throw new TypeError(`The class ${encoded.name} made no error.`);
@@ -159,14 +181,25 @@ export class ErrorCodec {
   }
 }
 
-/** Whether `value` has the shape that `encode` gives, checked before a received reason is decoded. */
+/**
+ * Whether `value` has the shape that `encode` gives, checked before a received
+ * reason is decoded. It tests the members in the order of `decode`, so what it
+ * checks is what `decode` reads: a record with `fields` is an error, whatever
+ * other member it has.
+ */
 export function isEncodedReason(value: unknown): value is EncodedReason {
   if (!isRecord(value)) return false;
-  // An array, a Map or a bare error has no keys either, and is no encoded value.
-  if (Object.hasOwn(value, 'value') || isDeepStrictEqual(value, {})) {
-    return true;
+  if ('fields' in value) {
+    return (
+      typeof value.name === 'string' &&
+      typeof value.message === 'string' &&
+      (value.stack === undefined || typeof value.stack === 'string') &&
+      isRecord(value.fields) &&
+      (value.cause === undefined || isEncodedReason(value.cause)) &&
+      (value.omitted === undefined || isNames(value.omitted))
+    );
   }
-  if (Object.hasOwn(value, 'domException')) {
+  if ('domException' in value) {
     const { domException } = value;
     return (
       isRecord(domException) &&
@@ -179,14 +212,8 @@ export function isEncodedReason(value: unknown): value is EncodedReason {
       (domException.omitted === undefined || isNames(domException.omitted))
     );
   }
-  return (
-    typeof value.name === 'string' &&
-    typeof value.message === 'string' &&
-    (value.stack === undefined || typeof value.stack === 'string') &&
-    isRecord(value.fields) &&
-    (value.cause === undefined || isEncodedReason(value.cause)) &&
-    (value.omitted === undefined || isNames(value.omitted))
-  );
+  // An array, a Map or a bare error has no keys either, and is no encoded value.
+  return Object.hasOwn(value, 'value') || isDeepStrictEqual(value, {});
 }
 
 /** `reason` as it crosses. `chain` holds the errors that lead to it by their causes. */
@@ -358,17 +385,25 @@ function isDOMException(value: unknown): value is DOMException {
   }
 }
 
-/** The native class that `errorClass` extends, so the rebuilt error is a native error, as `Error.isError` checks. */
-function nativeBaseOf(errorClass: ErrorClass): ErrorClass {
+/** A class that a codec rebuilds, and the native class that it extends, which makes the rebuilt error a native error, as `Error.isError` checks. */
+interface KnownClass {
+  readonly errorClass: ErrorClass;
+  readonly native: ErrorClass;
+}
+
+/** The nearest native class whose prototype the instances of `errorClass` inherit, or `undefined` when they are no errors. */
+function nativeBaseOf(errorClass: ErrorClass): ErrorClass | undefined {
   for (
-    let current: unknown = errorClass;
-    typeof current === 'function';
-    current = Object.getPrototypeOf(current)
+    let prototype: unknown = errorClass.prototype;
+    isRecord(prototype);
+    prototype = Object.getPrototypeOf(prototype)
   ) {
-    const native = natives.find((candidate) => candidate === current);
+    const native = natives.find(
+      (candidate) => candidate.prototype === prototype,
+    );
     if (native) return native;
   }
-  return Error;
+  return undefined;
 }
 
 /** An own data property, also for a key such as `__proto__`, which an assignment would not make. */

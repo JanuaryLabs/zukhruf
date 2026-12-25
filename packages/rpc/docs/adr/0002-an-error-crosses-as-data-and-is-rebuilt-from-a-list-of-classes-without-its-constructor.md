@@ -1,5 +1,7 @@
 # An error crosses as data and is rebuilt from a list of classes, without its constructor
 
+Amended on 2026-12-25 (#10936): `decode` and `isEncodedReason` test the members of a record in one order, `fields`, then `domException`, then `value`. A record with `fields` is an error, whatever other member it has, and is refused when its error members are wrong. The constructor refuses a listed class that does not extend `Error`. So `decode` of an `EncodedError` always gives an `Error`, and an overload says so; see "Amendment: the order of the members" below.
+
 Amended on 2026-12-24 (#10033): an encoded error and an encoded `DOMException` can carry `omitted`, the names of the fields that were left out because a channel refused the error with them, or because the codec could not read them (#10111) ([ADR 0008](./0008-a-thrown-error-crosses-without-the-fields-that-its-channel-refuses-and-names-them.md)).
 
 Amended on 2026-11-28 (#6337): a `DOMException` crosses as `{ domException: { name, message, stack, cause } }` and arrives as a `DOMException` with its name, so with its `code`, as the DOMException serialization steps of WebIDL give it; see "Amendment: a DOMException" below.
@@ -41,3 +43,15 @@ A subclass of `DOMException` arrives as a plain `DOMException`, as the structure
 Leaders (paper `~/.claude/plans/6336/paper.md`): Node's structured clone and birpc keep the `DOMException`; comlink keeps only the name, on a plain `Error`; vscode-jsonrpc keeps the message text; StreamJsonRpc keeps the type name.
 
 Confirmation: `src/error/error-codec.test.ts` throws, in a worker thread, the reason of an aborted signal (`AbortError`, 20), of a timed-out signal (`TimeoutError`, 23) and the refusal of a clone (`DataCloneError`, 25), and checks each name, code, message and the thread's stack; a `DOMException` with a cause, a `DOMException` as the cause of an `Error`, a subclass, and an object with the prototype of `DOMException` alone. They failed before the change, except the last, which guards the brand check. Mutations M1 to M10 were CAUGHT (`mutate.mjs`, 2026-11-28).
+
+## Amendment: the order of the members (#10936)
+
+Before it, `decode` and `isEncodedReason` tested `value` first. A record with the members of an error and a member `value` decoded to that value, and `isEncodedReason` accepted it and checked no other member. `encode` never gives such a record, but another program can send one, and TypeScript takes it for an `EncodedError`. So the type `Error` for a decoded `EncodedError` was not true.
+
+`fields` is a required member of an `EncodedError` only, so both functions now test it first, then `domException`, then `value`. A thrown value that looks like an encoded error stays a value: `encode` puts it inside `{ value }`, and the record around it has no `fields`.
+
+A listed class that extends nothing, such as `class Lookalike { name = 'Lookalike'; message = '' }`, compiles as an `ErrorClass`, because TypeScript compares classes by their members. Its rebuilt instance was not an `instanceof Error`. The constructor now looks for the native class in the chain of prototypes, and throws a `TypeError` when there is none.
+
+- **`value?: never` on `EncodedError`** lost: `isEncodedReason` would still accept the record from the wire and give it that type.
+
+Confirmation: a probe of 45 thrown values, each over no channel, `structuredClone`, `v8.serialize` and JSON, gave the same result before and after the change (Node 26.15.0, 2026-12-25). `src/error/error-codec.test.ts` has the records with two members, the values that look like encoded ones, the refused class and the two types of `decode`.

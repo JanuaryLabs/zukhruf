@@ -149,7 +149,7 @@ export type ErrorClass = abstract new (...args: never[]) => Error;
 // @public
 export class ErrorCodec {
     constructor(classes: readonly ErrorClass[]);
-    // (undocumented)
+    decode(encoded: EncodedError): Error;
     decode(encoded: EncodedReason): unknown;
     encode(reason: unknown, serialize?: Serializer): EncodedReason;
 }

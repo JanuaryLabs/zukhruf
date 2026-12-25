@@ -130,7 +130,18 @@ A call holds the link from its add until it is taken, so the process exits only 
 
 ## Carry errors across
 
-`new ErrorCodec(classes)` encodes a thrown value as `{ name, message, stack, fields, cause }`, a `DOMException` as `{ domException: { name, message, stack, cause } }`, and rebuilds it on the other end. Each of the two shapes also has `omitted`, the names of what was left out, when the codec could not read a part of it or a channel refused one. `structuredClone` and `v8.serialize` rebuild every error as its native base class and drop own fields such as `code`. The codec rebuilds an error of a listed class, or of a native class (`Error`, `TypeError`, `RangeError` and the others that HTML's structured clone keeps), as an instance of that class with the peer's message, stack, cause and own fields. It does not run the class's constructor. A `DOMException`, such as the `AbortError` of an aborted signal, arrives as a `DOMException` with its name, so with its `code`, and with its message, stack and cause, as the structured clone gives it; a subclass arrives as a plain `DOMException`, without its own fields. An error of a class that the codec does not list arrives as a `ServerError` with the peer's name, message and fields. A thrown value that is not an error arrives as it is.
+`new ErrorCodec(classes)` encodes a thrown value as `{ name, message, stack, fields, cause }`, a `DOMException` as `{ domException: { name, message, stack, cause } }`, and rebuilds it on the other end. Each of the two shapes also has `omitted`, the names of what was left out, when the codec could not read a part of it or a channel refused one. `structuredClone` and `v8.serialize` rebuild every error as its native base class and drop own fields such as `code`. The codec rebuilds an error of a listed class, or of a native class (`Error`, `TypeError`, `RangeError` and the others that HTML's structured clone keeps), as an instance of that class with the peer's message, stack, cause and own fields. It does not run the class's constructor. A `DOMException`, such as the `AbortError` of an aborted signal, arrives as a `DOMException` with its name, so with its `code`, and with its message, stack and cause, as the structured clone gives it; a subclass arrives as a plain `DOMException`, without its own fields. An error of a class that the codec does not list arrives as a `ServerError` with the peer's name, message and fields. A thrown value that is not an error arrives as it is. Each listed class must extend the `Error` of the realm that loads the codec: the constructor refuses any other class with a `TypeError`, also one of another `node:vm` context.
+
+`decode` reads the first of these members that the record has, and `isEncodedReason` checks that same member. `encode` never gives two of them, but a record of another program can have both, and the first one decides ([ADR 0002](./docs/adr/0002-an-error-crosses-as-data-and-is-rebuilt-from-a-list-of-classes-without-its-constructor.md)):
+
+| The record has    | `decode` gives                                         | Its type  |
+| ----------------- | ------------------------------------------------------ | --------- |
+| 1. `fields`       | The error: its listed or native class or `ServerError` | `Error`   |
+| 2. `domException` | The `DOMException`                                     | `unknown` |
+| 3. `value`        | The value, also when it looks like an encoded error    | `unknown` |
+| No member         | `undefined`, which JSON drops                          | `unknown` |
+
+The type is `Error` when the argument is typed as an `EncodedError`. For an `EncodedReason`, which can be a plain value, it is `unknown`.
 
 When the channel refuses the error, the server sends it again without what the channel cannot carry: the own fields that it refuses, or a cause that is not an error and that it refuses. The class, the message, the stack and every other field go. `omittedFields(error)` gives the names of what was left out, and a log that prints the error shows them too. A cause that is an error has its own names (ADR 0008).
 
@@ -173,15 +184,15 @@ response.end(JSON.stringify(errors.encode(error, JSON.stringify))); // a JSON bo
 
 ## Errors
 
-| Error                      | When                                                                                                                                                                                                                                        |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ConnectionLostError`      | A call was in flight on a connection that was lost, the client was disposed, or no peer can come again.                                                                                                                                     |
-| `ServerError`              | The peer threw an error of a class that this end's codec does not list.                                                                                                                                                                     |
-| `ConnectionClosedError`    | A send of an adapter cannot reach the peer, because the peer is gone or this end closed the connection.                                                                                                                                     |
-| `RemoteSerializationError` | The peer ran the method, and its channel could not carry the value that it returned, or a thrown value that is not an error. The `cause` is the channel's error.                                                                            |
-| The channel's own error    | A call or a notification has a value that the channel cannot carry. Nothing is sent, and the link goes on.                                                                                                                                  |
-| `TypeError`                | The server has no such method, the parameters fail its check, the answer fails the client's check, or its error is not one that `isEncodedReason` accepts. As `failed` of a supervisor: its connector gave a connection that it had before. |
-| `RangeError`               | Two classes of an `ErrorCodec` have one name, or `PendingCalls.add` gets an id that waits already.                                                                                                                                          |
+| Error                      | When                                                                                                                                                                                                                                                                                                     |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ConnectionLostError`      | A call was in flight on a connection that was lost, the client was disposed, or no peer can come again.                                                                                                                                                                                                  |
+| `ServerError`              | The peer threw an error of a class that this end's codec does not list.                                                                                                                                                                                                                                  |
+| `ConnectionClosedError`    | A send of an adapter cannot reach the peer, because the peer is gone or this end closed the connection.                                                                                                                                                                                                  |
+| `RemoteSerializationError` | The peer ran the method, and its channel could not carry the value that it returned, or a thrown value that is not an error. The `cause` is the channel's error.                                                                                                                                         |
+| The channel's own error    | A call or a notification has a value that the channel cannot carry. Nothing is sent, and the link goes on.                                                                                                                                                                                               |
+| `TypeError`                | The server has no such method, the parameters fail its check, the answer fails the client's check, or its error is not one that `isEncodedReason` accepts. As `failed` of a supervisor: its connector gave a connection that it had before. As `new ErrorCodec`: a listed class does not extend `Error`. |
+| `RangeError`               | Two classes of an `ErrorCodec` have one name, or `PendingCalls.add` gets an id that waits already.                                                                                                                                                                                                       |
 
 ## What the package does not do
 
@@ -267,6 +278,7 @@ export class Server<Local extends Methods<Local>> {
 export class ErrorCodec {
   constructor(classes: readonly ErrorClass[]);
   encode(reason: unknown, serialize?: Serializer): EncodedReason;
+  decode(encoded: EncodedError): Error;
   decode(encoded: EncodedReason): unknown;
 }
 /** Throws when it cannot carry `value`; what it returns is not read. */
