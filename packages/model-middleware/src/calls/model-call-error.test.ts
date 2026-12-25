@@ -267,7 +267,19 @@ void test.each(
     },
     {
       name: 'an APICallError of status 200 that is not retryable, an answer that the SDK cannot read',
-      error: apiCallError(200, 'Invalid JSON response'),
+      error: new APICallError({
+        message: 'Invalid JSON response',
+        cause: SECRETS.cause,
+        statusCode: 200,
+        responseHeaders: SECRETS.responseHeaders,
+        responseBody: SECRETS.responseBody,
+        url: SECRETS.url,
+        requestBodyValues: SECRETS.requestBodyValues,
+      }),
+    },
+    {
+      name: 'an APICallError of status 302 with data, a redirect that was not followed',
+      error: apiCallError(302, 'moved'),
     },
     {
       name: 'an abort',
@@ -684,6 +696,100 @@ void test.each(
         modelCallError(openRouterError(raw))?.message,
         `The model call failed with HTTP 502: [Upstream] ${words}`,
       );
+    }),
+);
+
+/**
+ * The error that @openrouter/ai-sdk-provider makes for an answer of status 200
+ * whose body has an `error`: `data` is that object, and not the whole body.
+ */
+const openRouterErrorIn200 = (code: number, message: string) =>
+  new APICallError({
+    url: SECRETS.url,
+    requestBodyValues: SECRETS.requestBodyValues,
+    responseHeaders: SECRETS.responseHeaders,
+    message,
+    statusCode: 200,
+    data: { code, message, type: null, param: null },
+  });
+
+void test('an error that the provider sends with a status of 200 is a refusal with no status, and the key in its words is masked', () => {
+  // Arrange
+  const key = `sk-or-v1-${'0123456789abcdef'.repeat(4)}`;
+  const error = openRouterErrorIn200(401, `Incorrect API key provided: ${key}`);
+
+  // Act
+  const failed = modelCallError(error);
+
+  // Assert
+  assert.deepEqual(failed?.failure, { kind: 'refused', statusCode: undefined });
+  assert.equal(
+    failed.message,
+    'The provider refused the model call: Incorrect API key provided: [redacted]',
+  );
+  for (const text of [
+    ...reachable(failed),
+    inspect(failed, { depth: Infinity, showHidden: true }),
+  ]) {
+    assert.equal(text.includes(key), false, text);
+    assert.doesNotMatch(text, /SECRET/);
+  }
+});
+
+void test('an error that the provider sends with a status of 200 and that quotes a long prompt is cut to 400 characters', () => {
+  // Arrange
+  const error = openRouterErrorIn200(400, 'the quoted prompt '.repeat(50));
+
+  // Act
+  const failed = modelCallError(error);
+
+  // Assert
+  assert.deepEqual(failed?.failure, { kind: 'refused', statusCode: undefined });
+  assert.equal(failed.message.length, 400);
+  assert.match(
+    failed.message,
+    /^The provider refused the model call: the quoted prompt .*…$/,
+  );
+});
+
+void test.each(
+  [
+    {
+      name: 'that is no JSON',
+      message: 'Invalid JSON response',
+      successfulResponseHandler: createJsonResponseHandler(
+        jsonSchema({ type: 'object' }),
+      ),
+    },
+    {
+      name: 'whose reader throws',
+      message: 'Failed to process successful response',
+      successfulResponseHandler: async () => {
+        throw new Error('bug');
+      },
+    },
+  ],
+  ({ name, message, successfulResponseHandler }) =>
+    test(`an answer of status 200 ${name} is no failed model call`, async () => {
+      // Arrange
+      const error = await rejection(() =>
+        postJsonToApi({
+          url: 'https://p.test',
+          body: { prompt: 'hi' },
+          successfulResponseHandler,
+          failedResponseHandler: createStatusCodeErrorResponseHandler(),
+          fetch: async () => new Response('no JSON', { status: 200 }),
+        }),
+      );
+
+      // Act
+      const failed = modelCallError(error);
+
+      // Assert
+      assert.ok(APICallError.isInstance(error));
+      assert.equal(error.message, message);
+      assert.equal(error.statusCode, 200);
+      assert.equal(failed, undefined);
     }),
 );
 

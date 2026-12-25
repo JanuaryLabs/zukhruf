@@ -46,8 +46,9 @@ export type ModelCallFailure =
     readonly modelId: string;
 }
 /**
-* The provider answered with an error. Its HTTP status is 400 or more, and
-* undefined when the provider sent the error inside its stream and gave none.
+* The provider answered with an error. Its HTTP status is 400 or more. It is
+* undefined when the provider sent the error inside its stream and gave none,
+* or in the body of an answer with a 2xx status.
 */
 | {
     readonly kind: 'refused';

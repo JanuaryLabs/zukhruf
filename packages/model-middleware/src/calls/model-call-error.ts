@@ -27,8 +27,9 @@ export type ModelCallFailure =
   /** The provider object has no model of this id. */
   | { readonly kind: 'no-such-model'; readonly modelId: string }
   /**
-   * The provider answered with an error. Its HTTP status is 400 or more, and
-   * undefined when the provider sent the error inside its stream and gave none.
+   * The provider answered with an error. Its HTTP status is 400 or more. It is
+   * undefined when the provider sent the error inside its stream and gave none,
+   * or in the body of an answer with a 2xx status.
    */
   | { readonly kind: 'refused'; readonly statusCode: number | undefined }
   /** No answer came, or it broke off: the network, a timeout, or an empty response. */
@@ -89,12 +90,17 @@ export function modelCallError(error: unknown): ModelCallError | undefined {
       return noAnswer(hasNoReason(error) ? withReason(error) : error);
     if (isOwnTimeout(error)) return noAnswer(error);
     if (statusCode >= 400) return refused(statusCode, error);
-    // The status came, and the body did not, or the connection broke in it. An
-    // answer that the SDK cannot read has such a status too, and is neither.
-    return error.isRetryable ||
+    // The status came, and the body did not, or the connection broke in it.
+    if (
+      error.isRetryable ||
       error.responseBody === '' ||
       EmptyResponseBodyError.isInstance(error.cause)
-      ? noAnswer(error)
+    )
+      return noAnswer(error);
+    // OpenRouter can send its error with a 200. Only an error object that the
+    // provider sent is in `data`: an answer that the SDK cannot read sets none.
+    return statusCode < 300 && error.data !== undefined
+      ? refused(undefined, error)
       : undefined;
   }
   return undefined;
