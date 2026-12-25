@@ -454,6 +454,40 @@ await preCommit([new Show()]);
   );
 });
 
+test('an index that the hook cannot read stops the commit with the error of Node: the step does not read it as an empty tree', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await repository(
+    folder.path,
+    `import { rename, symlink } from 'node:fs/promises';
+import { type Commit, Step, preCommit } from '@zukhruf/git-hooks';
+class Show extends Step<Commit> {
+  readonly name = 'unreadable';
+  async run(commit: Commit) {
+    // A link to itself: no user can read it, root included.
+    await rename('.git/index', '.git/index.kept');
+    await symlink('index', '.git/index');
+    try {
+      return this.pass((await commit.tree()).id);
+    } finally {
+      await rename('.git/index.kept', '.git/index');
+    }
+  }
+}
+await preCommit([new Show()]);
+`,
+  );
+  await repo.write('a.txt', 'a\n');
+  await repo.git('add', 'package.json', 'a.txt');
+
+  // Act
+  const result = await repo.commit('first');
+
+  // Assert
+  assert.notEqual(result.code, 0, result.stderr);
+  assert.match(result.stderr, /ELOOP/);
+});
+
 // A step that runs commit.generate with the globs `gen/**`: its work writes a
 // new file, changes a file, deletes a file, makes a link and an executable
 // script under gen/, and writes other.txt outside the globs. It prints what

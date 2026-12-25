@@ -169,12 +169,7 @@ export class StagedCommit {
         index,
       );
     } catch (error) {
-      if (
-        !Error.isError(error) ||
-        !('code' in error) ||
-        error.code !== 'ENOENT'
-      )
-        throw error;
+      if (!isErrno(error, 'ENOENT')) throw error;
     }
     return (
       await gitIn(this.root, { ...this.environment, GIT_INDEX_FILE: index })(
