@@ -40,7 +40,7 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 - Copy: `assertCopy` in `src/exit-error.test.ts`.
 - Same: it narrows the module of a `?copy` import to the type of the original, and refuses one whose exports have other names.
 - Differs: nothing.
-- A fix goes into each; the extraction is zukhruf #10254. The other copies are in `packages/fs/src/errors.test.ts`, `packages/incremental/src/errors.test.ts` and `packages/vectors/src/vector-class.test.ts`, and `packages/pool/src/errors.test.ts` has the same check in its own form.
+- A fix goes into each; the extraction is zukhruf #10254. The other copies are in `packages/fs/src/errors.test.ts`, `packages/incremental/src/errors.test.ts` and `packages/vectors/src/vector-class.test.ts`, and `packages/pool/src/errors.test.ts` has the same check in its own form. `packages/journal/src/journal.test.ts` has it in an inline form for one class, `CorruptJournalError`.
 
 ## Found when copy-check began to read shipped code (2026-12-16)
 
