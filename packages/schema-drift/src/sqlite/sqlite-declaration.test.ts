@@ -1090,6 +1090,155 @@ test('with rows keep, a rebuild that breaks a view fails apply, also when the de
   ]);
 });
 
+void test.each(
+  [
+    {
+      name: 'an index under its name in another letter case',
+      declared: 'CREATE INDEX NAMED ON runs (id)',
+      made: { type: 'index', name: 'NAMED' },
+    },
+    {
+      name: 'a view',
+      declared: 'CREATE VIEW named AS SELECT 1 AS id',
+      made: { type: 'view', name: 'named' },
+    },
+  ],
+  ({ name, declared, made }) =>
+    test(`with rows replace, a stored index whose name the declaration gives to another object is stale, so apply replaces every object of the declaration: ${name}`, async () => {
+      await using scratch = await new TemporaryFiles().directory('drift-');
+      using database = open(join(scratch.path, 'data.sqlite'));
+      database.exec(`CREATE TABLE runs (id INTEGER);
+        CREATE INDEX named ON runs (id);
+        INSERT INTO runs VALUES (1)`);
+      const declaration = new SqliteDeclaration(
+        ['CREATE TABLE runs (id INTEGER)', declared],
+        { name: 'test' },
+      );
+
+      declaration.apply(database, { rows: 'replace' });
+
+      assert.equal(declaration.drift(database).drift, 'fits');
+      assert.deepEqual(
+        rows(
+          database,
+          "SELECT type, name FROM sqlite_schema WHERE lower(name) = 'named'",
+        ),
+        [made],
+      );
+      assert.equal(count(database, 'runs'), 0);
+    }),
+);
+
+void test.each(
+  [
+    {
+      name: 'a view, and a child refers to the table with ON DELETE CASCADE',
+      foreignKeys: 1,
+      declared: [
+        'CREATE VIEW jobs AS SELECT 1 AS id',
+        'CREATE TABLE tasks (job INTEGER REFERENCES jobs (id) ON DELETE CASCADE)',
+      ],
+    },
+    {
+      name: 'a view, and foreign keys are off',
+      foreignKeys: 0,
+      declared: [
+        'CREATE VIEW jobs AS SELECT 1 AS id',
+        'CREATE TABLE tasks (job INTEGER REFERENCES jobs (id) ON DELETE CASCADE)',
+      ],
+    },
+    {
+      name: 'a view, and the declaration names no other table',
+      foreignKeys: 1,
+      declared: ['CREATE VIEW jobs AS SELECT 1 AS id'],
+    },
+    {
+      name: 'an index',
+      foreignKeys: 1,
+      declared: [
+        'CREATE TABLE runs (id INTEGER PRIMARY KEY)',
+        'CREATE INDEX jobs ON runs (id)',
+      ],
+    },
+    {
+      name: 'a view, and apply turned foreign keys off to rebuild another table',
+      foreignKeys: 1,
+      declared: [
+        'CREATE TABLE runs (id INTEGER PRIMARY KEY, at TEXT)',
+        'CREATE VIEW jobs AS SELECT 1 AS id',
+      ],
+    },
+  ],
+  ({ name, foreignKeys, declared }) =>
+    test(`with rows keep, apply refuses a table with rows whose name the declaration gives to another kind of object, with SchemaDriftError naming its rows, and changes nothing: ${name}`, async () => {
+      await using scratch = await new TemporaryFiles().directory('drift-');
+      using database = open(join(scratch.path, 'data.sqlite'));
+      database.exec(`CREATE TABLE jobs (id INTEGER PRIMARY KEY);
+        CREATE TABLE tasks (job INTEGER REFERENCES jobs (id) ON DELETE CASCADE);
+        CREATE TABLE runs (id INTEGER PRIMARY KEY);
+        CREATE TABLE steps (run INTEGER REFERENCES runs (id));
+        INSERT INTO jobs VALUES (1), (2);
+        INSERT INTO tasks VALUES (1);
+        INSERT INTO runs VALUES (1);
+        INSERT INTO steps VALUES (1);
+        PRAGMA foreign_keys = ${foreignKeys}`);
+      const before = stored(database);
+      const declaration = new SqliteDeclaration(declared, { name: 'test' });
+
+      assert.throws(
+        () => declaration.apply(database, { rows: 'keep' }),
+        (error) => {
+          assert.ok(error instanceof SchemaDriftError);
+          assert.deepEqual(error.objects, [
+            { name: 'jobs', kind: 'table', drift: 'removed', rows: 2 },
+          ]);
+          return true;
+        },
+      );
+
+      assert.deepEqual(stored(database), before);
+      assert.deepEqual(rows(database, 'SELECT * FROM jobs'), [
+        { id: 1 },
+        { id: 2 },
+      ]);
+      assert.deepEqual(rows(database, 'SELECT * FROM tasks'), [{ job: 1 }]);
+      assert.deepEqual(rows(database, 'SELECT * FROM runs'), [{ id: 1 }]);
+      assert.deepEqual(rows(database, 'SELECT * FROM steps'), [{ run: 1 }]);
+      assert.equal(pragma(database, 'foreign_keys'), foreignKeys);
+      assert.equal(pragma(database, 'legacy_alter_table'), 0);
+    }),
+);
+
+void test.each(
+  [
+    { kind: 'view', declared: 'CREATE VIEW jobs AS SELECT 1 AS id' },
+    { kind: 'index', declared: 'CREATE INDEX jobs ON runs (id)' },
+  ],
+  ({ kind, declared }) =>
+    test(`with rows keep, an empty table whose name the declaration gives to another kind of object is replaced, and the other tables keep their rows: ${kind}`, async () => {
+      await using scratch = await new TemporaryFiles().directory('drift-');
+      using database = open(join(scratch.path, 'data.sqlite'));
+      new SqliteDeclaration(
+        ['CREATE TABLE jobs (id INTEGER)', 'CREATE TABLE runs (id INTEGER)'],
+        { name: 'test' },
+      ).apply(database, { rows: 'keep' });
+      database.exec('INSERT INTO runs VALUES (1)');
+      const declaration = new SqliteDeclaration(
+        ['CREATE TABLE runs (id INTEGER)', declared],
+        { name: 'test' },
+      );
+
+      declaration.apply(database, { rows: 'keep' });
+
+      assert.equal(declaration.drift(database).drift, 'fits');
+      assert.deepEqual(rows(database, 'SELECT * FROM runs'), [{ id: 1 }]);
+      assert.deepEqual(
+        ledger(database).filter(({ name }) => name === 'jobs'),
+        [{ kind, name: 'jobs', owner: 'test' }],
+      );
+    }),
+);
+
 test('with rows replace, a stale trigger can have the name of a table that another table refers to', async () => {
   await using scratch = await new TemporaryFiles().directory('drift-');
   using database = open(join(scratch.path, 'data.sqlite'));
@@ -2477,6 +2626,269 @@ test('apply refuses, before any change, a declaration that names an object of an
     { kind: 'table', name: 'runs', owner: '@zukhruf/runs/sqlite' },
   ]);
 });
+
+void test.each(
+  [
+    {
+      name: 'a view under the name of its table',
+      rows: 'keep',
+      owned: 'CREATE TABLE named (id INTEGER)',
+      declared: 'CREATE VIEW named AS SELECT 1 AS id',
+      held: 'named (table)',
+    },
+    {
+      name: 'a view under the name of its table',
+      rows: 'replace',
+      owned: 'CREATE TABLE named (id INTEGER)',
+      declared: 'CREATE VIEW named AS SELECT 1 AS id',
+      held: 'named (table)',
+    },
+    {
+      name: 'an index under the name of its table in another letter case',
+      rows: 'replace',
+      owned: 'CREATE TABLE named (id INTEGER)',
+      declared: 'CREATE INDEX NAMED ON notes (id)',
+      held: 'NAMED (table)',
+    },
+    {
+      name: 'a virtual table under the name of its table',
+      rows: 'replace',
+      owned: 'CREATE TABLE named (id INTEGER)',
+      declared: 'CREATE VIRTUAL TABLE named USING fts5(id)',
+      held: 'named (table)',
+    },
+    {
+      name: 'a table under the name of its index',
+      rows: 'keep',
+      owned: 'CREATE INDEX named ON runs (id)',
+      declared: 'CREATE TABLE named (id INTEGER)',
+      held: 'named (index)',
+    },
+    {
+      name: 'a table under the name of its index',
+      rows: 'replace',
+      owned: 'CREATE INDEX named ON runs (id)',
+      declared: 'CREATE TABLE named (id INTEGER)',
+      held: 'named (index)',
+    },
+    {
+      name: 'a table under the name of its view',
+      rows: 'keep',
+      owned: 'CREATE VIEW named AS SELECT id FROM runs',
+      declared: 'CREATE TABLE named (id INTEGER)',
+      held: 'named (view)',
+    },
+  ] as const,
+  ({ name, rows: given, owned, declared, held }) =>
+    test(`apply with rows ${given} refuses, before any change, a declaration that gives the name of an object of another declaration to another kind of object, with the message that names the owner: ${name}`, async () => {
+      await using scratch = await new TemporaryFiles().directory('drift-');
+      using database = open(join(scratch.path, 'data.sqlite'));
+      new SqliteDeclaration(['CREATE TABLE runs (id INTEGER)', owned], {
+        name: 'first',
+      }).apply(database, { rows: 'keep' });
+      database.exec('INSERT INTO runs VALUES (1)');
+      const before = stored(database);
+      const claimed = ledger(database);
+      const second = new SqliteDeclaration(
+        ['CREATE TABLE notes (id INTEGER)', declared],
+        { name: 'second' },
+      );
+
+      assert.throws(() => second.apply(database, { rows: given }), {
+        name: 'Error',
+        message: `An object of the declaration belongs to another declaration: ${held} belongs to 'first'.`,
+      });
+
+      assert.deepEqual(stored(database), before);
+      assert.deepEqual(ledger(database), claimed);
+      assert.deepEqual(rows(database, 'SELECT * FROM runs'), [{ id: 1 }]);
+    }),
+);
+
+void test.each(
+  [
+    {
+      name: 'a view under the name of its table',
+      rows: 'keep',
+      owned: 'CREATE TABLE named (id INTEGER)',
+      declared: 'CREATE VIEW named AS SELECT 1 AS id',
+      held: 'named (table)',
+    },
+    {
+      name: 'a view under the name of its table',
+      rows: 'replace',
+      owned: 'CREATE TABLE named (id INTEGER)',
+      declared: 'CREATE VIEW named AS SELECT 1 AS id',
+      held: 'named (table)',
+    },
+    {
+      name: 'a virtual table under the name of its table',
+      rows: 'keep',
+      owned: 'CREATE TABLE named (id INTEGER)',
+      declared: 'CREATE VIRTUAL TABLE named USING fts5(id)',
+      held: 'named (table)',
+    },
+    {
+      name: 'a view under the name of its virtual table',
+      rows: 'keep',
+      owned: 'CREATE VIRTUAL TABLE named USING fts5(id)',
+      declared: 'CREATE VIEW named AS SELECT 1 AS id',
+      held: 'named (virtual table)',
+    },
+  ] as const,
+  ({ name, rows: given, owned, declared, held }) =>
+    test(`apply with rows ${given} refuses a name that a table with rows of another declaration has, with the message that names the owner, and changes nothing: ${name}`, async () => {
+      await using scratch = await new TemporaryFiles().directory('drift-');
+      using database = open(join(scratch.path, 'data.sqlite'));
+      new SqliteDeclaration([owned], { name: 'first' }).apply(database, {
+        rows: 'keep',
+      });
+      database.exec('INSERT INTO named VALUES (1)');
+      const before = stored(database);
+      const claimed = ledger(database);
+      const kept = rows(database, 'SELECT * FROM named');
+      const second = new SqliteDeclaration([declared], { name: 'second' });
+
+      assert.throws(() => second.apply(database, { rows: given }), {
+        name: 'Error',
+        message: `An object of the declaration belongs to another declaration: ${held} belongs to 'first'.`,
+      });
+
+      assert.deepEqual(stored(database), before);
+      assert.deepEqual(ledger(database), claimed);
+      assert.equal(kept.length, 1);
+      assert.deepEqual(rows(database, 'SELECT * FROM named'), kept);
+    }),
+);
+
+test('apply refuses a view under the name of a table of another declaration, also when a person dropped the table', async () => {
+  await using scratch = await new TemporaryFiles().directory('drift-');
+  using database = open(join(scratch.path, 'data.sqlite'));
+  new SqliteDeclaration(['CREATE TABLE named (id INTEGER)'], {
+    name: 'first',
+  }).apply(database, { rows: 'keep' });
+  database.exec('DROP TABLE named');
+  const second = new SqliteDeclaration(
+    ['CREATE VIEW named AS SELECT 1 AS id'],
+    { name: 'second' },
+  );
+
+  assert.throws(() => second.apply(database, { rows: 'keep' }), {
+    message:
+      "An object of the declaration belongs to another declaration: named (table) belongs to 'first'.",
+  });
+
+  assert.deepEqual(stored(database), [ledgerTable]);
+});
+
+test('apply gives a ledger row the declared kind, when a person made the declared view in place of the table', async () => {
+  await using scratch = await new TemporaryFiles().directory('drift-');
+  using database = open(join(scratch.path, 'data.sqlite'));
+  new SqliteDeclaration(['CREATE TABLE named (id INTEGER)'], {
+    name: 'test',
+  }).apply(database, { rows: 'keep' });
+  const view = 'CREATE VIEW named AS SELECT 1 AS id';
+  database.exec(`DROP TABLE named; ${view}`);
+
+  new SqliteDeclaration([view], { name: 'test' }).apply(database, {
+    rows: 'keep',
+  });
+
+  assert.deepEqual(ledger(database), [
+    { kind: 'view', name: 'named', owner: 'test' },
+  ]);
+});
+
+test('with rows keep, apply refuses a removed table with rows, also when the declaration still names a trigger of its name', async () => {
+  await using scratch = await new TemporaryFiles().directory('drift-');
+  using database = open(join(scratch.path, 'data.sqlite'));
+  const runs = 'CREATE TABLE runs (id INTEGER)';
+  const trigger =
+    'CREATE TRIGGER named AFTER INSERT ON runs BEGIN SELECT 1; END';
+  new SqliteDeclaration([runs, 'CREATE TABLE named (id INTEGER)', trigger], {
+    name: 'test',
+  }).apply(database, { rows: 'keep' });
+  database.exec('INSERT INTO named VALUES (1)');
+  const declaration = new SqliteDeclaration([runs, trigger], { name: 'test' });
+
+  assert.throws(
+    () => declaration.apply(database, { rows: 'keep' }),
+    (error) => {
+      assert.ok(error instanceof SchemaDriftError);
+      assert.deepEqual(error.objects, [
+        { name: 'named', kind: 'table', drift: 'removed', rows: 1 },
+      ]);
+      return true;
+    },
+  );
+
+  assert.deepEqual(rows(database, 'SELECT * FROM named'), [{ id: 1 }]);
+});
+
+test('a trigger can have the name of a table of another declaration, and the table keeps its rows', async () => {
+  await using scratch = await new TemporaryFiles().directory('drift-');
+  using database = open(join(scratch.path, 'data.sqlite'));
+  const first = new SqliteDeclaration(['CREATE TABLE named (id INTEGER)'], {
+    name: 'first',
+  });
+  first.apply(database, { rows: 'keep' });
+  database.exec('INSERT INTO named VALUES (1)');
+  const second = new SqliteDeclaration(
+    [
+      'CREATE TABLE notes (id INTEGER)',
+      'CREATE TRIGGER named AFTER INSERT ON notes BEGIN SELECT 1; END',
+    ],
+    { name: 'second' },
+  );
+
+  second.apply(database, { rows: 'keep' });
+  first.apply(database, { rows: 'keep' });
+
+  assert.equal(first.drift(database).drift, 'fits');
+  assert.equal(second.drift(database).drift, 'fits');
+  assert.deepEqual(rows(database, 'SELECT * FROM named'), [{ id: 1 }]);
+});
+
+// An older version let a second declaration take the name of an object of
+// another kind, and left the ledger rows of both.
+void test.each(['keep', 'replace'] as const, (given) =>
+  test(`in a ledger that names two owners for one name, the owner of the stored kind holds it, and apply with rows ${given} of the other one keeps its rows`, async () => {
+    await using scratch = await new TemporaryFiles().directory('drift-');
+    using database = open(join(scratch.path, 'data.sqlite'));
+    const runs = 'CREATE TABLE runs (id INTEGER)';
+    const first = new SqliteDeclaration(
+      [runs, 'CREATE INDEX named ON runs (id)'],
+      { name: 'first' },
+    );
+    first.apply(database, { rows: 'keep' });
+    database.exec(`DROP INDEX named;
+      CREATE TABLE named (id INTEGER);
+      INSERT INTO named VALUES (1), (2);
+      INSERT INTO zukhruf_schema_drift (name, kind, owner) VALUES ('named', 'table', 'second')`);
+    const second = new SqliteDeclaration(['CREATE TABLE named (id INTEGER)'], {
+      name: 'second',
+    });
+
+    second.apply(database, { rows: given });
+    assert.throws(() => first.apply(database, { rows: given }), {
+      name: 'Error',
+      message:
+        "An object of the declaration belongs to another declaration: named (table) belongs to 'second'.",
+    });
+    new SqliteDeclaration([runs], { name: 'first' }).apply(database, {
+      rows: given,
+    });
+
+    assert.deepEqual(rows(database, 'SELECT * FROM named'), [
+      { id: 1 },
+      { id: 2 },
+    ]);
+    assert.deepEqual(ledger(database), [
+      { kind: 'table', name: 'named', owner: 'second' },
+      { kind: 'table', name: 'runs', owner: 'first' },
+    ]);
+  }),
+);
 
 test('a declaration that composes another one owns its objects: the component check passes, and its own apply is refused', async () => {
   await using scratch = await new TemporaryFiles().directory('drift-');

@@ -105,7 +105,7 @@ The `name` of the declaration that a ledger row belongs to, in the column `owner
 _Avoid_: Creator, author, part-of (kubectl's label for the same fact)
 
 **Removed object**:
-An object whose ledger row the declaration's `name` owns and whose statement the declaration no longer has. `apply` drops it (a schema only loses its row); with `rows: 'keep'`, a removed table with rows makes `apply` throw `SchemaDriftError` with the drift `removed`. On SQLite, a trigger has a namespace of its own, so a table that becomes a view under its name is stale, not removed.
+An object whose ledger row the declaration's `name` owns and whose statement the declaration no longer has. `apply` drops it (a schema only loses its row); with `rows: 'keep'`, a removed table with rows makes `apply` throw `SchemaDriftError` with the drift `removed`. On SQLite, a trigger has a namespace of its own, so a table that becomes a view under its name is stale, not removed; with `rows: 'keep'`, `apply` still refuses it with the drift `removed` when it has rows, because a view keeps none.
 _Avoid_: Orphan (an orphan has no owner), leftover (a leftover is a removed object that `drift` lists), stale (a stale object is still declared)
 
 **Leftover**:

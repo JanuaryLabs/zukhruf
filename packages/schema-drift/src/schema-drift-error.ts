@@ -2,7 +2,8 @@ import type { DriftedObject, RemovedTable } from './drift.ts';
 
 /**
  * check found an object that is missing or stale, or apply with rows 'keep'
- * found a table with rows that the declaration no longer names (ADR 0016).
+ * found a table with rows that the declaration no longer names as a table
+ * (ADR 0016).
  * The next step: apply the declaration, or move the rows.
  */
 export class SchemaDriftError extends Error {

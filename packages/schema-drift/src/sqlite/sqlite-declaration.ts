@@ -35,7 +35,7 @@ const LEDGER_TABLE = `CREATE TABLE ${LEDGER} (name TEXT NOT NULL COLLATE NOCASE,
 
 // A ledger row of the name that the declaration no longer names, and the
 // object that the database stores for it, with the table of an index or a
-// trigger.
+// trigger. An object that another declaration owns is not the row's.
 type Removed = {
   readonly kind: string;
   readonly name: string;
@@ -46,6 +46,9 @@ type Removed = {
 // A declared object and the stored object of the same name in its namespace,
 // whose tokens differ.
 type Stale = { readonly object: SchemaObject; readonly found: SchemaObject };
+
+// What a ledger row says of the object that it names.
+type LedgerRow = { readonly kind: string; readonly owner: string };
 
 // The tables, indexes, views and triggers a caller owns in a SQLite database,
 // by the CREATE statements that make them, one statement for each object.
@@ -143,12 +146,6 @@ export class SqliteDeclaration {
       this.#removed(database).length === 0
     )
       return;
-    if (rows === 'keep')
-      for (const { object, found } of this.#stale(database))
-        if (virtual(object) || virtual(found))
-          throw new Error(
-            `The virtual table ${object.name} cannot keep its rows: declare it in its own declaration, and apply that one with rows: 'replace'.`,
-          );
     // SQLite ignores PRAGMA foreign_keys in a transaction. With foreign keys
     // on, the rename of a referenced table changes the references to the old
     // table, and its drop then deletes the rows that refer to it.
@@ -170,29 +167,44 @@ export class SqliteDeclaration {
             this.#name,
             this.#objects.map((object, index) => ({
               qualified: object.name,
-              kind: kind(object),
-              owner: owners?.[index] ?? null,
+              kind: owners?.[index]?.kind ?? kind(object),
+              owner: owners?.[index]?.owner ?? null,
             })),
           );
+          // After the owners: its advice, rows 'replace', does not help with an
+          // object of another declaration.
+          if (rows === 'keep')
+            for (const { object, found } of this.#stale(database))
+              if (virtual(object) || virtual(found))
+                throw new Error(
+                  `The virtual table ${object.name} cannot keep its rows: declare it in its own declaration, and apply that one with rows: 'replace'.`,
+                );
           // Each object that the name owns and no longer names goes (ADR
           // 0002). With rows 'keep', a table with rows refuses first, as
-          // Prisma and sqlpackage refuse a drop that loses data.
+          // Prisma and sqlpackage refuse a drop that loses data. A table whose
+          // name the declaration gives to a view or an index is dropped too.
           const removed = this.#removed(database);
           if (rows === 'keep') {
-            const full = removed.flatMap(({ found }): RemovedTable[] => {
-              if (found?.object.type !== 'table') return [];
+            const dropped = [
+              ...removed.flatMap(({ found }) =>
+                found === undefined ? [] : [found.object],
+              ),
+              ...this.#stale(database).flatMap(({ object, found }) =>
+                object.type === 'table' ? [] : [found],
+              ),
+            ];
+            const full = dropped.flatMap(({ type, name }): RemovedTable[] => {
+              if (type !== 'table') return [];
               const count = Number(
                 database
-                  .prepare(
-                    `SELECT count(*) AS n FROM ${qualified(found.object.name)}`,
-                  )
+                  .prepare(`SELECT count(*) AS n FROM ${qualified(name)}`)
                   .get()?.n,
               );
               return count === 0
                 ? []
                 : [
                     {
-                      name: found.object.name,
+                      name,
                       kind: 'table',
                       drift: 'removed',
                       rows: count,
@@ -279,52 +291,49 @@ export class SqliteDeclaration {
 
   // The objects that the ledger says this name owns and that the declaration
   // no longer names, each with what the database stores under its name. A
-  // trigger has a namespace of its own; tables, indexes and views share one,
-  // so a table that becomes a view under its name is stale, not removed.
+  // table that becomes a view under its name is stale, not removed.
   #removed(database: DatabaseSync): Removed[] {
     if (stored(database, { type: 'table', name: LEDGER }) === undefined)
       return [];
-    const named = (trigger: boolean) =>
-      new Set(
-        this.#objects
-          .filter(({ type }) => (type === 'trigger') === trigger)
-          .map(({ name }) => name.toLowerCase()),
-      );
-    const triggerNames = named(true);
-    const otherNames = named(false);
+    const declared = new Set(
+      this.#objects.map(({ type, name }) => namespaced(type, name)),
+    );
     return database
       .prepare(`SELECT kind, name FROM ${qualified(LEDGER)} WHERE owner = ?`)
       .all(this.#name)
       .map((row) => ({ kind: String(row.kind), name: String(row.name) }))
-      .filter(
-        ({ kind: owned, name }) =>
-          !(owned === 'trigger' ? triggerNames : otherNames).has(
-            name.toLowerCase(),
-          ),
-      )
-      .map((row) => ({ ...row, found: present(database, row) }));
+      .filter((row) => !declared.has(namespaced(row.kind, row.name)))
+      .map((row) => {
+        const found = present(database, row);
+        const owned =
+          found !== undefined &&
+          ledgerRow(database, found.object)?.owner === this.#name;
+        return { ...row, found: owned ? found : undefined };
+      });
   }
 
-  // Whether the ledger holds a row of this name for each declared object.
+  // Whether the ledger holds a row of this name for each declared object, of
+  // its kind.
   #claimed(database: DatabaseSync): boolean {
+    const owners = this.#owners(database);
     return (
-      this.#owners(database)?.every((owner) => owner === this.#name) ?? false
+      owners !== undefined &&
+      this.#objects.every(
+        (object, index) =>
+          owners[index]?.owner === this.#name &&
+          owners[index].kind === kind(object),
+      )
     );
   }
 
-  // The owner that the ledger holds for each declared object, in the order of
+  // The ledger row that owns the name of each declared object, in the order of
   // the declaration, or undefined when the database has no ledger. The lookup
   // in sqlite_schema predicts rather than tries: a read of a missing table
   // fails only with SQLite's generic error 1.
-  #owners(database: DatabaseSync): unknown[] | undefined {
+  #owners(database: DatabaseSync): (LedgerRow | undefined)[] | undefined {
     if (stored(database, { type: 'table', name: LEDGER }) === undefined)
       return undefined;
-    const row = database.prepare(
-      `SELECT owner FROM ${qualified(LEDGER)} WHERE kind = ? AND name = ?`,
-    );
-    return this.#objects.map(
-      (object) => row.get(kind(object), object.name)?.owner,
-    );
+    return this.#objects.map((object) => ledgerRow(database, object));
   }
 
   // The ledger records the name that owns each declared object, as a kubectl
@@ -371,19 +380,15 @@ export class SqliteDeclaration {
 
   // The indexes and triggers on the declared tables that the declaration does
   // not name. An index that the CREATE TABLE makes for a PRIMARY KEY or a
-  // UNIQUE has no SQL in sqlite_schema, so it is never one of them. A trigger
-  // has a namespace of its own, so a declared table, view or index of its name
-  // does not name it, and a declared trigger does not name an index.
+  // UNIQUE has no SQL in sqlite_schema, so it is never one of them.
   #undeclared(database: DatabaseSync): SchemaObject[] {
     const tables = new Set(
       this.#objects
         .filter(({ type }) => type === 'table')
         .map(({ name }) => name.toLowerCase()),
     );
-    const key = (type: unknown, name: unknown) =>
-      `${String(type === 'trigger')} ${String(name).toLowerCase()}`;
     const declared = new Set(
-      this.#objects.map(({ type, name }) => key(type, name)),
+      this.#objects.map(({ type, name }) => namespaced(type, name)),
     );
     return database
       .prepare(
@@ -393,7 +398,7 @@ export class SqliteDeclaration {
       .filter(
         ({ type, name, tbl_name }) =>
           tables.has(String(tbl_name).toLowerCase()) &&
-          !declared.has(key(type, name)),
+          !declared.has(namespaced(type, name)),
       )
       .map(({ type, name, sql }) => ({
         type: String(type),
@@ -656,19 +661,48 @@ function sequence(database: DatabaseSync, table: string): number | undefined {
   return row === undefined ? undefined : Number(row.seq);
 }
 
+// The name in the namespace of the type. A trigger can have the name of a
+// table, a view or an index, which share one namespace
+// (https://sqlite.org/lang_createtable.html). SQLite takes names that differ
+// only in ASCII case for one object.
+function namespaced(type: unknown, name: unknown): string {
+  return `${String(type === 'trigger')} ${String(name).toLowerCase()}`;
+}
+
+// The ledger row that owns the name of the object in its namespace. It can have
+// another kind than the object: a table that one declaration owns is not free
+// for the view of another. The apply of a version before #10590 could leave the
+// rows of two owners for one name; the one of the stored kind then owns it.
+function ledgerRow(
+  database: DatabaseSync,
+  object: SchemaObject,
+): LedgerRow | undefined {
+  const rows = database
+    .prepare(
+      `SELECT kind, name, owner FROM ${qualified(LEDGER)} WHERE name = ?`,
+    )
+    .all(object.name)
+    .filter(
+      (row) =>
+        namespaced(row.kind, row.name) === namespaced(object.type, object.name),
+    )
+    .map((row) => ({ kind: String(row.kind), owner: String(row.owner) }));
+  const holder = kind(stored(database, object) ?? object);
+  return rows.find((row) => row.kind === holder) ?? rows[0];
+}
+
 // The object that the database stores under the name, in the namespace of the
-// type. A trigger can have the name of a table, a view or an index, which share
-// one namespace (https://sqlite.org/lang_createtable.html). SQLite takes names
-// that differ only in ASCII case for one object.
+// type.
 function stored(
   database: DatabaseSync,
   { type, name }: Pick<SchemaObject, 'type' | 'name'>,
 ): SchemaObject | undefined {
   const row = database
     .prepare(
-      `SELECT "type", "name", "sql" FROM sqlite_schema WHERE lower("name") = lower(?) AND ("type" = 'trigger') = ?`,
+      `SELECT "type", "name", "sql" FROM sqlite_schema WHERE lower("name") = lower(?)`,
     )
-    .get(name, type === 'trigger' ? 1 : 0);
+    .all(name)
+    .find((row) => namespaced(row.type, row.name) === namespaced(type, name));
   return row === undefined
     ? undefined
     : { type: String(row.type), name: String(row.name), sql: String(row.sql) };
@@ -817,9 +851,13 @@ function present(
 ): Removed['found'] {
   const found = database
     .prepare(
-      `SELECT "type", "name", "sql", "tbl_name" FROM sqlite_schema WHERE lower("name") = lower(?) AND ("type" = 'trigger') = ? AND "sql" IS NOT NULL`,
+      `SELECT "type", "name", "sql", "tbl_name" FROM sqlite_schema WHERE lower("name") = lower(?) AND "sql" IS NOT NULL`,
     )
-    .get(row.name, row.kind === 'trigger' ? 1 : 0);
+    .all(row.name)
+    .find(
+      ({ type, name }) =>
+        namespaced(type, name) === namespaced(row.kind, row.name),
+    );
   return found === undefined
     ? undefined
     : {
