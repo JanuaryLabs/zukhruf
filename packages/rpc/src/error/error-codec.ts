@@ -15,7 +15,12 @@ export interface EncodedError {
   name: string;
   message: string;
   stack: string | undefined;
-  /** The error's own properties other than `message`, `stack` and `cause`, such as `code`. */
+  /**
+   * The error's own properties other than `message`, `stack` and `cause`, such
+   * as `code`, and `name` when it is an own property. An error of a listed
+   * class that is rebuilt without a `name` here has the one of the class's
+   * prototype: `Error`, when only the constructor sets the name.
+   */
   fields: Record<string, unknown>;
   cause?: EncodedReason;
   /** The names of what was left out: each own field, and `message`, `stack` or `cause`, that the codec could not read or that a serializer or a channel refused (rpc ADR 0008). */

@@ -1,5 +1,7 @@
 # An error crosses as data and is rebuilt from a list of classes, without its constructor
 
+Amended on 2026-12-25 (#10977): a rebuilt error of a listed or a native class has the `name` that its record has in `fields`, or else the one that it inherits from its class. `RemoteSerializationError` has its name on its prototype; see "Amendment: the name of a rebuilt error" below.
+
 Amended on 2026-12-25 (#10936): `decode` and `isEncodedReason` test the members of a record in one order, `fields`, then `domException`, then `value`. A record with `fields` is an error, whatever other member it has, and is refused when its error members are wrong. The constructor refuses a listed class that does not extend `Error`. So `decode` of an `EncodedError` always gives an `Error`, and an overload says so; see "Amendment: the order of the members" below.
 
 Amended on 2026-12-24 (#10033): an encoded error and an encoded `DOMException` can carry `omitted`, the names of the fields that were left out because a channel refused the error with them, or because the codec could not read them (#10111) ([ADR 0008](./0008-a-thrown-error-crosses-without-the-fields-that-its-channel-refuses-and-names-them.md)).
@@ -55,3 +57,14 @@ A listed class that extends nothing, such as `class Lookalike { name = 'Lookalik
 - **`value?: never` on `EncodedError`** lost: `isEncodedReason` would still accept the record from the wire and give it that type.
 
 Confirmation: a probe of 45 thrown values, each over no channel, `structuredClone`, `v8.serialize` and JSON, gave the same result before and after the change (Node 26.15.0, 2026-12-25). `src/error/error-codec.test.ts` has the records with two members, the values that look like encoded ones, the refused class and the two types of `decode`.
+
+## Amendment: the name of a rebuilt error (#10977)
+
+The member `name` of a record is the name of the class. The `name` of the error itself is one of its `fields` when it is an own property, as it is after `this.name = 'DatabaseError'` in a constructor or a class field. `encode` sends it, so a listed class that sets its name so keeps it, also a name that is not the name of the class. An error with no own `name` inherits one, and so does the rebuilt error of a listed or a native class. A `ServerError` stands for a class that is not listed, so without a `name` in `fields` it has the name of that class.
+
+`RemoteSerializationError` set its name in its constructor. A record that a program makes by hand, with no `name` in `fields`, was rebuilt as an instance of the class with the name `Error`. `SocketStore` of `@zukhruf/single-flight` makes such a record. The name is now on the prototype of the class, as the name of a native class is, so the rebuilt error has it and `fields` does not. A program that makes a record of a class of its own puts the name in `fields`, or on the prototype of the class. `encode` no longer sends `name` in the `fields` of a `RemoteSerializationError`, so a peer with an earlier version of this package rebuilds it as an instance of the class with the name `Error`.
+
+- **`decode` sets the name of the class when `fields` has none** lost: the codec cannot tell a hand-made record from one that `encode` made for a class that sets no name. Such an error has the name `Error` on the end that threw it, and would get another name on this end. The name would also be an own property, which the error did not have, and an enumerable one after a second crossing.
+- **`name` in the `fields` of the hand-made record** lost: each rebuilt error would show an own `name` that the class can give.
+
+Confirmation: a probe of 23 errors, native, listed and unlisted, each over no channel, `structuredClone`, `v8.serialize` and JSON, gave the same names and own names before and after the change, except that a `RemoteSerializationError` has no own `name` (Node 26.15.0, 2026-12-25). `src/error/error-codec.test.ts` has the record with no `name` in `fields`, a class that sets another name and a class that sets none.

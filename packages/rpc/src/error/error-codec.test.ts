@@ -1552,6 +1552,98 @@ describe('What decode gives', () => {
     // Assert
     assert.equal(decoded, 'a string');
   });
+
+  test('has the name RemoteSerializationError, and no name of its own, for a record of that class whose fields have no name', () => {
+    // Arrange
+    const encoded = {
+      name: 'RemoteSerializationError',
+      message: 'the real message',
+      stack: undefined,
+      fields: {},
+    };
+
+    // Act
+    const decoded = new ErrorCodec([]).decode(encoded);
+
+    // Assert
+    assert.ok(decoded instanceof RemoteSerializationError, String(decoded));
+    assert.equal(decoded.name, 'RemoteSerializationError');
+    assert.equal(Object.hasOwn(decoded, 'name'), false);
+  });
+
+  test('has no field that a RemoteSerializationError did not have, and its name, after a round trip', () => {
+    // Arrange
+    const errors = new ErrorCodec([]);
+    const thrown = new RemoteSerializationError();
+
+    // Act
+    const decoded: unknown = errors.decode(
+      structuredClone(errors.encode(thrown)),
+    );
+
+    // Assert
+    assert.ok(decoded instanceof RemoteSerializationError, String(decoded));
+    assert.equal(decoded.name, 'RemoteSerializationError');
+    assert.deepEqual(Object.keys(decoded), []);
+    assert.deepEqual(Object.keys(RemoteSerializationError.prototype), []);
+    assert.equal(JSON.stringify(decoded), '{}');
+  });
+
+  test('has the name that the constructor of a listed subclass of RemoteSerializationError set', () => {
+    // Arrange
+    class RefusedPageError extends RemoteSerializationError {
+      constructor() {
+        super();
+        this.name = 'RefusedPageError';
+      }
+    }
+    const errors = new ErrorCodec([RefusedPageError]);
+
+    // Act
+    const decoded: unknown = errors.decode(
+      structuredClone(errors.encode(new RefusedPageError())),
+    );
+
+    // Assert
+    assert.ok(decoded instanceof RefusedPageError, String(decoded));
+    assert.equal(decoded.name, 'RefusedPageError');
+  });
+
+  test('has the name that the constructor of a listed class set, also when it is not the name of the class', () => {
+    // Arrange
+    class DatabaseError extends Error {
+      constructor(message: string) {
+        super(message);
+        this.name = 'ERR_DATABASE';
+      }
+    }
+    const errors = new ErrorCodec([DatabaseError]);
+
+    // Act
+    const decoded: unknown = errors.decode(
+      structuredClone(errors.encode(new DatabaseError('no such table: jobs'))),
+    );
+
+    // Assert
+    assert.ok(decoded instanceof DatabaseError, String(decoded));
+    assert.equal(decoded.name, 'ERR_DATABASE');
+  });
+
+  test('has the name Error, and no name of its own, for an error of a listed class that sets no name', () => {
+    // Arrange
+    class QuotaError extends Error {}
+    const errors = new ErrorCodec([QuotaError]);
+
+    // Act
+    const decoded: unknown = errors.decode(
+      structuredClone(errors.encode(new QuotaError('over the quota'))),
+    );
+
+    // Assert
+    assert.ok(decoded instanceof QuotaError, String(decoded));
+    assert.equal(decoded.name, 'Error');
+    assert.equal(Object.hasOwn(decoded, 'name'), false);
+  });
 });
 
 describe('A codec', () => {

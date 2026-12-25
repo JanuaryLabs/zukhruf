@@ -7,11 +7,20 @@
  * (StreamJsonRpc's `RemoteSerializationException`).
  */
 export class RemoteSerializationError extends Error {
+  // The codec rebuilds this class without its constructor, so the name is on the
+  // prototype, with the attributes that the name of a native class has (rpc ADR 0002).
+  static {
+    Object.defineProperty(this.prototype, 'name', {
+      value: 'RemoteSerializationError',
+      writable: true,
+      configurable: true,
+    });
+  }
+
   constructor(options?: ErrorOptions) {
     super(
       'The peer ran the method, but its channel refused to carry the answer.',
       options,
     );
-    this.name = 'RemoteSerializationError';
   }
 }
