@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 
@@ -17,18 +18,61 @@ export async function programPath(name: string): Promise<string> {
   return found.path;
 }
 
-/** Whether `pid` runs: it exists and is not a zombie that waits for its parent. */
-export function running(pid: number): boolean {
+/** The state that `ps` shows for `pid`, and '' when no process has the pid. */
+function readState(pid: number): string {
   try {
-    const stat = execFileSync('ps', ['-o', 'stat=', '-p', String(pid)], {
+    return execFileSync('ps', ['-o', 'stat=', '-p', String(pid)], {
       encoding: 'utf8',
     }).trim();
-    return stat !== '' && !stat.startsWith('Z');
   } catch (error) {
     // ps exits with 1 when no process has the pid.
-    if (Reflect.get(Object(error), 'status') === 1) return false;
+    if (Reflect.get(Object(error), 'status') === 1) return '';
     throw error;
   }
+}
+
+/** Whether `pid` runs: it exists and is not a zombie that waits for its parent. */
+export function running(pid: number): boolean {
+  const state = readState(pid);
+  return state !== '' && !state.startsWith('Z');
+}
+
+/**
+ * Blocks this program, its event loop too, until `met` is true for the state of
+ * `pid`. Only what other processes do without this program can make it true:
+ * one that writes to a full pipe of this program waits for its event loop.
+ *
+ * The timeout of a test cannot fire in a blocked program, so this throws when
+ * the process is gone, or after 60 s. To write a line or to exit, a process
+ * needs only CPU time: at most 1 s with 40 copies of a test file on 32 CPUs.
+ * The test runner gives a test 300 s.
+ */
+export function blockUntil(
+  pid: number,
+  awaited: string,
+  met: (state: string) => boolean,
+): void {
+  const start = performance.now();
+  for (;;) {
+    const state = readState(pid);
+    if (met(state)) return;
+    const waited = Math.round(performance.now() - start);
+    if (state === '' || waited > 60_000)
+      throw new assert.AssertionError({
+        message: `${awaited}: not so after ${waited} ms, and ps shows '${state}' for the process ${pid}`,
+      });
+  }
+}
+
+/**
+ * Blocks this program until Node.js can find the exit of `pid`, a child that
+ * it has not reaped. On Linux, ps shows a zombie before the last thread of the
+ * program has ended, with an 'l' for the threads, and the exit comes only then.
+ */
+export function blockUntilExitWaits(pid: number): void {
+  blockUntil(pid, 'its exit waits to be found', (state) =>
+    /^Z[^l]*$/.test(state),
+  );
 }
 
 /**

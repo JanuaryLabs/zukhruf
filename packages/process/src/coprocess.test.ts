@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { hash } from 'node:crypto';
-import { statSync } from 'node:fs';
+import { appendFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
 
@@ -16,10 +16,11 @@ import {
 } from './index.ts';
 import {
   Processes,
+  blockUntil,
+  blockUntilExitWaits,
   groupExists,
   groupOf,
   pidIn,
-  running,
 } from './testing/processes.ts';
 
 /** The stdio of a child that holds the stdout or the stderr of its program, or both. */
@@ -195,19 +196,19 @@ test('each answer that the program wrote before its exit comes first, and then t
 });
 
 test('a program whose exit is found together with that of another one, while this program is busy, loses neither its last value nor its stderr tail, while a child holds stdout and stderr', async () => {
-  // Arrange: this program blocks until the first one is gone. So one poll gives
-  // its value and its exit, in this order. At the value it blocks until the
-  // second one is gone too. Node.js then finds both exits, and that poll gave
-  // no output of the second one.
+  // Arrange: this program blocks until the exit of the first one waits. So one
+  // poll gives its value and its exit, in this order. At the value it blocks
+  // until the exit of the second one waits too. Node.js then finds both exits,
+  // and that poll gave no output of the second one.
   await using first = new Coprocess(await echoWithChild(HOLDS_BOTH).start());
   await using second = new Coprocess(await echoWithChild(HOLDS_BOTH).start());
   setTimeout(() => {
     first.send({ exit: 3, last: 'first' });
-    while (running(first.process.pid));
+    blockUntilExitWaits(first.process.pid);
   }, 1);
   assert.equal(await first.receive(), 'first');
   second.send({ exit: 3, last: 'second', stderr: 'the cause' });
-  while (running(second.process.pid));
+  blockUntilExitWaits(second.process.pid);
 
   // Act
   const value = await second.receive().catch((error: unknown) => error);
@@ -228,16 +229,18 @@ void test.each(
     test(`a request, or a receive after it, rejects at the exit of the program while a child writes a line to ${output} in each turn of the event loop of this program`, async (t) => {
       // Arrange
       await using folder = await new TemporaryFiles().directory('process-', {
-        files: { writes: '' },
+        files: { asks: '', writes: '' },
       });
       const pids = join(folder.path, 'pids');
+      const asks = join(folder.path, 'asks');
       const writes = join(folder.path, 'writes');
       await using coprocess = new Coprocess(
         await echoWithChild(
           stdio,
-          `const { appendFileSync, writeFileSync } = require('node:fs');
+          `const { appendFileSync, statSync, writeFileSync } = require('node:fs');
            writeFileSync(${JSON.stringify(pids)}, process.pid + '\\n');
            setInterval(() => {
+             if (statSync(${JSON.stringify(writes)}).size === statSync(${JSON.stringify(asks)}).size) return;
              process.${output}.write('"log"\\n');
              appendFileSync(${JSON.stringify(writes)}, '.');
            }, 1);
@@ -245,17 +248,21 @@ void test.each(
         ).start(),
       );
       const child = await pidIn(pids, t.signal);
-      // Blocks until the child has written: its second count from now comes
-      // after a write from now.
-      const writesOn = () => {
-        const before = statSync(writes).size;
-        while (statSync(writes).size < before + 2)
-          if (!running(child)) return false;
-        return true;
+      // The child writes one line for each ask. One that writes without an ask
+      // fills the pipe while this program is busy, and then it waits for this
+      // program at its write.
+      const writeOnce = () => {
+        appendFileSync(asks, '.');
+        const asked = statSync(asks).size;
+        blockUntil(
+          child,
+          `the child wrote line ${asked}`,
+          () => statSync(writes).size === asked,
+        );
       };
 
-      // Act: the child writes for 60 s, so the wait has a bound, in turns of the
-      // event loop.
+      // Act: each turn of the event loop has a line, so the wait has a bound,
+      // in turns.
       let error: unknown = 'still waits';
       const untilLost = async () => {
         await coprocess.request({ exit: 3 });
@@ -266,14 +273,15 @@ void test.each(
       });
       await coprocess.process.exited;
       for (let turn = 0; turn < 100 && error === 'still waits'; turn++) {
-        writesOn();
+        writeOnce();
         await setImmediate();
       }
 
       // Assert
       assert.ok(error instanceof ProcessEndedError);
       assert.deepEqual(error.end, { exitCode: 3 });
-      assert.ok(writesOn());
+      // The child still writes: this throws when it is gone.
+      writeOnce();
     }),
 );
 
@@ -295,11 +303,11 @@ test('a program whose exit is found together with that of another one, while thi
   assert.equal(await second.receive(), 'up');
   setTimeout(() => {
     first.send({ exit: 3, last: 'first' });
-    while (running(first.process.pid));
+    blockUntilExitWaits(first.process.pid);
   }, 1);
   assert.equal(await first.receive(), 'first');
   second.send('exit');
-  while (running(second.process.pid));
+  blockUntilExitWaits(second.process.pid);
 
   // Act
   const value = await second.receive().catch((error: unknown) => error);
