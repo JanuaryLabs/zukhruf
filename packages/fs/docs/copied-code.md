@@ -14,16 +14,18 @@ The tests of `createExclusive`, of `atomicWrite` and `durableWrite`, and of `ass
 
 ## Copied: the same replacement on other targets (#8550)
 
-Six more places replace a function that the whole process shares, once at load, with one that calls the fake or the record of the `AsyncLocalStorage` scope that the call runs in, or the real function outside any:
+These places also replace a function that the whole process shares, once, with one that calls the fake or the record of the `AsyncLocalStorage` scope that the call runs in, or the real function outside any:
 
 - `captureLogs` in `packages/nx/src/testing/logger.ts`: the methods of the logger of `@nx/devkit` (35fce55a).
 - `onNative` in `packages/testing/src/databases/duckdb.integration.test.ts`: `connect` and `closeSync` on the prototype of `DuckDBInstance`, for the one test whose connect fails (no real cause reaches the fixture).
 - `renames` in `packages/mutex/src/lock-stores/file-system/ticket-queue-file-store.test.ts`: `rename` of `node:fs/promises`, for the Act of the test whose holder pauses before it replaces the queue file (#8550; it was a `t.mock.method` that reached the tests beside it).
 - `onQueue` in `packages/pool/src/pool-workers.test.ts`: the methods on the prototype of `SqliteJobQueueThread` (e9122aa0).
 - `DateFollowsClock` in `packages/sqlite/queue/src/testing/date-follows-clock.ts`: `Date.now`.
-- `DateFollowsClock` in `packages/context/test/helpers/date-follows-clock.ts` of deepagents: `Date.now` and `new Date()`.
+- `scopedFetch` in `packages/batch/src/start-record.test.ts`: the global `fetch`.
+- `blurs` in `packages/ui/src/editable/final-focus-inside-a-base-ui-dialog.test.ts`: `removeChild` on the prototype of `Node`, replaced in the one test of the file, not at load, because the test makes the DOM.
+- `DateFollowsClock` in `packages/context/src/testing/date-follows-clock.fixture.ts` of deepagents: `Date.now` and `new Date()`. The tests of its React and devtool packages replace more targets in the same way, such as `navigator.platform` in `packages/react/input/src/testing/page-platform.ts`; this list does not name them all.
 
-Each target is in one place, so only the replacement is copied, and the knowledge is in two repositories. Thus no domain-free primitive goes in. ADR 0016 of `@zukhruf/testing` asks for three repositories. The ruling of 2026-12-02 (above) keeps such a replacement out of `@zukhruf/testing`. And the tests of this package cannot import `@zukhruf/testing`, because it depends on this package. A fix to the replacement goes into each place, and the commit names each file.
+In this repository each target is in one place, so only the replacement is copied, and the knowledge is in two repositories. Thus no domain-free primitive goes in. ADR 0016 of `@zukhruf/testing` asks for three repositories. The ruling of 2026-12-02 (above) keeps such a replacement out of `@zukhruf/testing`. And the tests of this package cannot import `@zukhruf/testing`, because it depends on this package. A fix to the replacement goes into each place, and the commit names each file.
 
 ## Copied: the UTF-8 byte order of names (#8979)
 
