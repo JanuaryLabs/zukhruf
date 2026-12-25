@@ -110,6 +110,47 @@ function selectorsOf(list: string) {
 }
 
 /**
+ * The width that the utilities of the stylesheet give the ToggleGroup of
+ * `markup` when the at-rules `holding` hold. `appClasses` are classes that the
+ * app writes, whose theme has the width `nav`. The rules load without their layer, because happy-dom drops each
+ * rule in a @layer (#5256). The :is(.x > *) that Tailwind writes for the *: variant
+ * loads as `.x > :where(*)`, of the same specificity (0,1,0), because happy-dom
+ * matches no child in the first.
+ */
+async function toggleGroupWidth(
+  markup: string,
+  holding: string[],
+  appClasses: string,
+) {
+  const css = await buildAppStylesheet(
+    `@theme { --container-nav: 13rem; } @source inline("${appClasses}");`,
+  );
+  const window = new Window();
+  try {
+    const style = window.document.createElement('style');
+    style.textContent = rulesOf(css)
+      .filter(
+        ({ blocks: [layer, ...conditions] }) =>
+          (layer === '@layer theme' || layer === '@layer utilities') &&
+          conditions.every((condition) => holding.includes(condition)),
+      )
+      .map(
+        ({ selectors, declarations }) =>
+          `${selectors.join()} { ${declarations.join(';')} }`,
+      )
+      .join('\n')
+      .replaceAll(/(?<!:not\():is\((\S+ > )\*\)/g, '$1:where(*)');
+    window.document.head.append(style);
+    window.document.body.innerHTML = markup;
+    const group = window.document.querySelector('[data-slot="toggle-group"]');
+    assert.ok(group);
+    return window.getComputedStyle(group).width;
+  } finally {
+    await window.happyDOM.close();
+  }
+}
+
+/**
  * A document with `markup` inside an element of the direction `page`, and the
  * utilities of the stylesheet. happy-dom drops each rule in a @layer (#5256) and
  * matches neither :dir() nor the rtl variant's [dir="rtl"] *, so the rules load
@@ -449,6 +490,87 @@ describe('the stylesheet of @zukhruf/shadcn', () => {
     );
   });
 
+  test('a ToggleGroup in a Field that stacks its children is as wide as its content, by a rule right behind the *:w-full of the Field', async () => {
+    // Act
+    const css = await buildAppStylesheet(
+      '@theme { --container-nav: 13rem; } @source inline("*:w-1/2 *:w-nav *:w-[200px] *:max-w-40 **:w-40");',
+    );
+
+    // Assert
+    const rules = rulesOf(css);
+    const stretch = rules.findIndex(({ selectors }) =>
+      selectors.includes(String.raw`:is(.\*\:w-full > *)`),
+    );
+    assert.deepEqual(rules[stretch + 1], {
+      selectors: [
+        String.raw`:where(.group\/field.\*\:w-full) > :where([data-slot='toggle-group'].w-fit):not(:is(.\*\:w-full-own > *))`,
+      ],
+      declarations: ['width: fit-content'],
+      blocks: ['@layer utilities'],
+    });
+  });
+
+  void test.each(
+    [
+      { width: 'fit-content' },
+      { orientation: 'responsive', width: 'fit-content' },
+      { orientation: 'responsive', wide: true, width: 'auto' },
+      { orientation: 'horizontal', width: 'fit-content' },
+      { own: 'max-w-xs', width: 'fit-content' },
+      { own: 'w-full', width: '100%' },
+      { own: 'w-full max-w-xs', width: '100%' },
+      { own: 'w-40', width: '100%' },
+      { own: 'w-[200px]', width: '100%' },
+      { own: 'size-40', width: '100%' },
+      { own: 'w-40!', width: 'calc(4px * 40)' },
+      { own: 'md:w-full', width: '100%' },
+      { own: 'md:w-40', width: 'calc(4px * 40)' },
+      { own: 'md:w-[200px]', width: '200px' },
+      { own: 'md:size-40', width: 'calc(4px * 40)' },
+      { own: 'md:[width:200px]', width: '200px' },
+      { field: '*:w-auto', width: 'auto' },
+      { field: '*:w-40', width: 'calc(4px * 40)' },
+      { field: '*:w-nav', width: '208px' },
+      { field: 'md:*:w-80', width: 'calc(4px * 80)' },
+      { field: '[&>*]:w-40', width: 'calc(4px * 40)' },
+      { field: '*:data-[slot=toggle-group]:w-40', width: 'calc(4px * 40)' },
+      { field: '[&>[data-slot=toggle-group]]:w-full', width: '100%' },
+    ] as const,
+    ({
+      own = '',
+      field = '',
+      orientation = 'vertical' as const,
+      wide = false,
+      width,
+    }) =>
+      test(`a ToggleGroup with the classes "${own}" in a ${wide ? 'wide ' : ''}${orientation} Field with the classes "${field}" has the width ${width}`, async () => {
+        // Arrange
+        const { createElement: h } = await import('react');
+        const { renderToStaticMarkup } = await import('react-dom/server');
+        const kit = await import('@zukhruf/shadcn');
+        const markup = renderToStaticMarkup(
+          h(
+            kit.Field,
+            { orientation, className: field },
+            h(kit.ToggleGroup, { className: own }),
+          ),
+        );
+
+        // Act
+        const computed = await toggleGroupWidth(
+          markup,
+          [
+            '@media (width >= 48rem)',
+            ...(wide ? ['@container field-group (width >= 28rem)'] : []),
+          ],
+          `${own} ${field}`,
+        );
+
+        // Assert
+        assert.equal(computed.replace(' !important', ''), width);
+      }),
+  );
+
   test('the description of a destructive Alert takes the full --destructive, in the layer of the utility it beats', async () => {
     // Act
     const css = await buildAppStylesheet();
@@ -732,6 +854,13 @@ describe('the stylesheet of @zukhruf/shadcn', () => {
       ],
       [h(kit.FieldLabel), 'field-label', ['text-sm']],
       [h(kit.FieldTitle), 'field-label', ['text-sm']],
+      [h(kit.Field), 'field', ['group/field', '*:w-full']],
+      [
+        h(kit.Field, { orientation: 'responsive' }),
+        'field',
+        ['group/field', '*:w-full'],
+      ],
+      [h(kit.ToggleGroup), 'toggle-group', ['w-fit']],
       [
         h(kit.Alert, { variant: 'destructive' }),
         'alert',

@@ -223,6 +223,24 @@
 }
 
 /*
+ * a ToggleGroup in a Field that stacks its children is as wide as its content.
+ * The Field's *:w-full and the group's w-fit are both (0,1,0), and Tailwind emits
+ * a variant after a plain utility, so the group was stretched. The patch beats
+ * that one class only: *:w-full-own has the variant and the property of *:w-full,
+ * and its name starts with it, so Tailwind emits it right behind. :not(&) matches
+ * the group, which has no parent with *:w-full-own, and gives the rule the (0,1,0)
+ * of *:w-full. Thus each width of a host that beats *:w-full also beats the patch,
+ * on the group (md:w-40) and on the Field (md:*:w-80, [&>*]:w-40).
+ */
+@source inline("*:w-full-own");
+@utility w-full-own {
+  :where(.group\/field.\*\:w-full)
+    > :where([data-slot='toggle-group'].w-fit):not(&) {
+    width: fit-content;
+  }
+}
+
+/*
  * the description of a destructive Alert takes the full --destructive. nova's
  * 90% of it is 4.496:1 on the light card by axe-core, under the 4.5:1 of WCAG
  * 2.2 SC 1.4.3; the full colour is 4.77:1, and 6.2:1 in dark. nova's class is
