@@ -82,4 +82,4 @@ StandardInput: {
   - Podman keeps the lines of a group in a list: [`pkg/systemd/parser/unitfile.go`](https://github.com/containers/podman/blob/v5.7.0/pkg/systemd/parser/unitfile.go#L36), line 36 of v5.7.0.
   - `systemd-unit-edit` 0.1.5 (crates.io) adds a line at the end of a section with each call of `add()`: `src/unit.rs` line 607.
 
-The whole test target ran on 2026-12-26 on the source of this commit, on one Linux machine with 32 cores that other work loaded: 2,280 tests in 46 files, and all passed. The run on all cores took 6 min 46 s (load average 11 at its start and 84 at its end). The run on four cores (`taskset -c 0-3`) took 16 min 53 s (load average 84 at its start and 32 at its end).
+The whole test target ran on 2026-12-26 on the source of zukhruf 2a5df6b5f, on one Linux machine with 32 cores that other work loaded: 2,280 tests in 46 files, and all passed. The run on all cores took 6 min 46 s (load average 11 at its start and 84 at its end). The run on four cores (`taskset -c 0-3`) took 16 min 53 s (load average 84 at its start and 32 at its end).

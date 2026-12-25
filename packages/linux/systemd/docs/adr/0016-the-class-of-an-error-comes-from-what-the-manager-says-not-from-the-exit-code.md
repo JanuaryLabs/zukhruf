@@ -1,5 +1,7 @@
 # The class of an error comes from what the manager says, not from the exit code
 
+Superseded in part on 2026-12-26 (#10186) for the test of question 1. The class is `SystemdUnavailableError` when the start fails with the `ProgramNotFoundError` of `@zukhruf/process`, and no longer for each start that fails with `ENOENT`. A start also has that code when the folder of the calling program is deleted. The call then rejects with the `WorkingDirectoryError` of `@zukhruf/process`. A start has that code too when the machine has no `/bin/sh`, with which `@zukhruf/process` starts each program. The call then rejects with the `SpawnRefusedError` of `@zukhruf/process`, and #10662 asks whether a missing shell gets a class of its own there. The sentence "Each other answer leads to the next question" has an exception at question 1: a `StartError` that is no `ProgramNotFoundError` goes to the caller, and the package asks no other question.
+
 Status: Accepted 2026-12-25 (backlog #10186).
 
 Decision-makers: the session of #10186, from probes of a running systemd and from the source of systemd.
@@ -78,7 +80,9 @@ These tests run a real systemd 263 and 259, but for those marked "stand-in", whi
   - "each verb that fails on a unit that is … and … rejects with the class for what the verb needs" (stand-in, four states)
   - "… on stderr is a PermissionDeniedError" and "… on stderr is a ProgramFailedError" (stand-in)
 - `src/systemctl.test.ts`:
-  - "systemctl is not on the PATH: SystemdUnavailableError, whose cause is the StartError"
+  - "systemctl is not on the PATH: SystemdUnavailableError, whose cause is the ProgramNotFoundError"
+  - "the folder of the calling program is deleted: the WorkingDirectoryError of @zukhruf/process, and not SystemdUnavailableError"
+  - "no /bin/sh on the machine: the SpawnRefusedError of @zukhruf/process, and not SystemdUnavailableError"
   - "a start and a reload that the system manager refuses to a user: PermissionDeniedError, with exit code 4 and 1 in its cause"
   - "a unit with RefuseManualStart=yes, for root: ProgramFailedError, though its exit code 4 is the one of a refused user"
   - "an answer that systemctl reads from the files with no user bus: ProgramFailedError, not ManagerUnavailableError"
@@ -107,4 +111,4 @@ The texts of question 2 are the same in the source of systemd at both tags:
 - `: Access denied`: `_bus_error_message()` puts it in place of what the manager said (`src/libsystemd/sd-bus/bus-error.c`, v263 lines 577 to 581, v259 lines 580 to 584). When polkit wants a password, the text of the manager begins with the same words (`src/shared/bus-polkit.c`, v263 line 367, v259 line 332).
 - The refused connection: `bus_log_connect_full()` (`src/shared/bus-util.c`, v263 lines 58 to 66, v259 lines 59 to 67).
 
-The whole test target ran on 2026-12-26 on the source of this commit, on one Linux machine with 32 cores that other work loaded: 2,280 tests in 46 files, and all passed. The run on all cores took 6 min 46 s (load average 11 at its start and 84 at its end). The run on four cores (`taskset -c 0-3`) took 16 min 53 s (load average 84 at its start and 32 at its end).
+The whole test target ran on 2026-12-26 on the source of zukhruf 2a5df6b5f, on one Linux machine with 32 cores that other work loaded: 2,280 tests in 46 files, and all passed. The run on all cores took 6 min 46 s (load average 11 at its start and 84 at its end). The run on four cores (`taskset -c 0-3`) took 16 min 53 s (load average 84 at its start and 32 at its end).

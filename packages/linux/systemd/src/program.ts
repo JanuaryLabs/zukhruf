@@ -6,7 +6,7 @@ import {
   type Completed,
   type Environment,
   ExitError,
-  StartError,
+  ProgramNotFoundError,
 } from '@zukhruf/process';
 
 import {
@@ -99,7 +99,7 @@ export async function completeSystemdProgram(
   try {
     run = await command.run(options);
   } catch (error) {
-    if (error instanceof StartError && isMissingFile(error.cause))
+    if (error instanceof ProgramNotFoundError)
       throw new SystemdUnavailableError(program, error);
     throw error;
   }
@@ -136,8 +136,4 @@ export async function isBooted(): Promise<boolean> {
   } catch {
     return false;
   }
-}
-
-function isMissingFile(cause: unknown): boolean {
-  return Error.isError(cause) && 'code' in cause && cause.code === 'ENOENT';
 }

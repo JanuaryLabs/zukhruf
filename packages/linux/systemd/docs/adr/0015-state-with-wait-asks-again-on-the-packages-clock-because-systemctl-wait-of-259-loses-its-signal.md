@@ -65,4 +65,4 @@ A caller that gives no `signal` would thus wait for ever, with no message.
   - The `signal` taken from only the poll. The program still has it, so the wait ends at the next `systemctl`, at most one interval later. The test with the clock whose timers never fire catches it.
   - `unknown` is no known state, or it counts as a state of the start.
 
-The whole test target ran on 2026-12-26 on the source of this commit, on one Linux machine with 32 cores that other work loaded: 2,280 tests in 46 files, and all passed. The run on all cores took 6 min 46 s (load average 11 at its start and 84 at its end). The run on four cores (`taskset -c 0-3`) took 16 min 53 s (load average 84 at its start and 32 at its end).
+The whole test target ran on 2026-12-26 on the source of zukhruf 2a5df6b5f, on one Linux machine with 32 cores that other work loaded: 2,280 tests in 46 files, and all passed. The run on all cores took 6 min 46 s (load average 11 at its start and 84 at its end). The run on four cores (`taskset -c 0-3`) took 16 min 53 s (load average 84 at its start and 32 at its end).

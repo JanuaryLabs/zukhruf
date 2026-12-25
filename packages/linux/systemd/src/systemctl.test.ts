@@ -20,10 +20,10 @@ const PRELUDE = `
   import assert from 'node:assert/strict';
   import { execFileSync } from 'node:child_process';
   import { once } from 'node:events';
-  import { mkdir, readFile, readlink, rename, writeFile } from 'node:fs/promises';
+  import { mkdir, readFile, readlink, rename, rmdir, writeFile } from 'node:fs/promises';
   import { connect, createServer } from 'node:net';
   import { pipeline } from 'node:stream';
-  import { ExitError, StartError } from '@zukhruf/process';
+  import { ExitError, ProgramNotFoundError, SpawnRefusedError, StartError, WorkingDirectoryError } from '@zukhruf/process';
   import * as systemd from '@zukhruf/systemd';
   const run = (scope, ...args) =>
     new systemd.Manager([scope], { env: process.env, clock: globalThis }).systemctl(args);
@@ -62,14 +62,43 @@ const FILES_OF_OTHERS = `
 const OUTCOMES: { outcome: string; login: Login; module: string }[] = [
   {
     outcome:
-      'systemctl is not on the PATH: SystemdUnavailableError, whose cause is the StartError',
+      'systemctl is not on the PATH: SystemdUnavailableError, whose cause is the ProgramNotFoundError',
     login: RUNNER,
     module: `
       process.env.PATH = '/nowhere';
       await assert.rejects(run('--user', 'daemon-reload'), (error) => {
         assert.ok(error instanceof systemd.SystemdUnavailableError, error);
         assert.ok(error instanceof systemd.SystemdError);
-        assert.ok(error.cause instanceof StartError);
+        assert.ok(error.cause instanceof ProgramNotFoundError);
+        return true;
+      });
+    `,
+  },
+  {
+    outcome:
+      'the folder of the calling program is deleted: the WorkingDirectoryError of @zukhruf/process, and not SystemdUnavailableError',
+    login: RUNNER,
+    module: `
+      await mkdir('/tmp/deleted');
+      process.chdir('/tmp/deleted');
+      await rmdir('/tmp/deleted');
+      await assert.rejects(run('--user', 'daemon-reload'), (error) => {
+        assert.ok(error instanceof WorkingDirectoryError, error);
+        assert.ok(!(error instanceof systemd.SystemdError));
+        return true;
+      });
+    `,
+  },
+  {
+    outcome:
+      'no /bin/sh on the machine: the SpawnRefusedError of @zukhruf/process, and not SystemdUnavailableError',
+    login: ROOT,
+    module: `
+      await rename('/bin/sh', '/bin/away');
+      await assert.rejects(run('--system', 'daemon-reload'), (error) => {
+        assert.ok(error instanceof SpawnRefusedError, error);
+        assert.ok(!(error instanceof systemd.SystemdError));
+        assert.equal(error.cause.message, 'spawn /bin/sh ENOENT');
         return true;
       });
     `,
