@@ -236,3 +236,114 @@
     color: var(--destructive);
   }
 }
+
+/*
+ * a side Sheet keeps to the physical edge that `side` names in both directions,
+ * as shadcn's own RTL example expects (side={dir === 'rtl' ? 'left' : 'right'}),
+ * and as the sidebar does. The RTL mode of the shadcn CLI keeps left-0 and
+ * right-0 but reverses the slide and the edge line, so on a right-to-left page
+ * the Sheet slid in from the middle and drew its line on the window's edge.
+ * Each patch puts the physical value back under the class it replaces; the bare
+ * [data-side] is the attribute more that beats that class.
+ */
+@layer utilities {
+  [data-side][data-side='left'] {
+    @variant rtl {
+      &.data-\[side\=left\]\:border-e {
+        @apply border-r border-l-0;
+      }
+
+      &.rtl\:data-\[side\=left\]\:data-starting-style\:-translate-x-\[-2\.5rem\][data-starting-style],
+      &.rtl\:data-\[side\=left\]\:data-ending-style\:-translate-x-\[-2\.5rem\][data-ending-style] {
+        @apply translate-x-[-2.5rem];
+      }
+    }
+  }
+
+  [data-side][data-side='right'] {
+    @variant rtl {
+      &.data-\[side\=right\]\:border-s {
+        @apply border-r-0 border-l;
+      }
+
+      &.rtl\:data-\[side\=right\]\:data-starting-style\:-translate-x-\[2\.5rem\][data-starting-style],
+      &.rtl\:data-\[side\=right\]\:data-ending-style\:-translate-x-\[2\.5rem\][data-ending-style] {
+        @apply translate-x-[2.5rem];
+      }
+    }
+  }
+}
+
+/*
+ * a left or right Drawer keeps to the physical edge that swipeDirection names.
+ * Base UI measures the swipe in physical pixels and closes a left drawer only on
+ * a swipe to the left, and --closed-transform and --translate-x are physical
+ * too. The RTL mode of the shadcn CLI made only the place, the scale origin, the
+ * corners, the edge line and the bleed logical, so on a right-to-left page a left
+ * drawer sat on the right edge and closed across the window. Each patch puts the
+ * physical value back under the class it replaces. The reversed rows keep the
+ * swipe handle on the inner edge. A row runs by the Drawer's own direction, and
+ * the rtl variant also matches a dir="ltr" Drawer inside a right-to-left page,
+ * so that rule leaves such a Drawer out. The physical values hold in both
+ * directions, and the other rules must reach it as the rtl classes do.
+ */
+@layer utilities {
+  .group\/drawer-popup[data-swipe-direction='left'] {
+    @variant rtl {
+      &.data-\[swipe-direction\=left\]\:start-0 {
+        @apply right-auto left-0;
+      }
+
+      &.data-\[swipe-direction\=left\]\:origin-start {
+        @apply origin-left;
+      }
+
+      &.data-\[swipe-direction\=left\]\:rounded-e-xl {
+        @apply rounded-l-none rounded-r-xl;
+      }
+
+      &.data-\[swipe-direction\=left\]\:border-e {
+        @apply border-r border-l-0;
+      }
+
+      &.data-\[swipe-direction\=left\]\:after\:end-full {
+        @apply after:right-full after:left-auto;
+      }
+    }
+  }
+
+  .group\/drawer-popup[data-swipe-direction='right'] {
+    @variant rtl {
+      &.data-\[swipe-direction\=right\]\:end-0 {
+        @apply right-0 left-auto;
+      }
+
+      &.data-\[swipe-direction\=right\]\:origin-end {
+        @apply origin-right;
+      }
+
+      &.data-\[swipe-direction\=right\]\:rounded-s-xl {
+        @apply rounded-l-xl rounded-r-none;
+      }
+
+      &.data-\[swipe-direction\=right\]\:border-s {
+        @apply border-r-0 border-l;
+      }
+
+      &.data-\[swipe-direction\=right\]\:after\:start-full {
+        @apply after:right-auto after:left-full;
+      }
+    }
+  }
+
+  .group\/drawer-popup[data-swipe-axis='x'] {
+    @variant rtl {
+      &:not(:where(:dir(ltr))) {
+        &.data-\[swipe-axis\=x\]\:flex-row,
+        & [data-slot='drawer-swipe-handle'] {
+          @apply flex-row-reverse;
+        }
+      }
+    }
+  }
+}

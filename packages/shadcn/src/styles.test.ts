@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
-import { describe, test } from 'node:test';
+import { describe } from 'node:test';
 
 import { Window } from 'happy-dom';
+
+import { test } from '@zukhruf/parameterized-test';
 
 import { buildAppStylesheet } from './testing/build-app-stylesheet.ts';
 
@@ -43,25 +45,38 @@ function layerOf(css: string, rule: RegExp) {
 
 /**
  * Each style rule of `css`: its selectors, split at the commas of the list and
- * with their whitespace normalised, and the preludes of the blocks that
- * enclose it, the outermost first.
+ * with their whitespace normalised, its own declarations, and the preludes of
+ * the blocks that enclose it, the outermost first.
  */
 function rulesOf(css: string) {
-  const rules: { selectors: string[]; blocks: string[] }[] = [];
+  const rules: {
+    selectors: string[];
+    declarations: string[];
+    blocks: string[];
+  }[] = [];
+  const open: ((typeof rules)[number] | undefined)[] = [];
   const enclosing: string[] = [];
   let prelude = '';
   for (const character of css.replaceAll(/\/\*[\s\S]*?\*\//g, '')) {
     if (character === '{') {
       const trimmed = prelude.trim();
-      if (!trimmed.startsWith('@')) {
-        rules.push({ selectors: selectorsOf(trimmed), blocks: [...enclosing] });
-      }
+      const rule = trimmed.startsWith('@')
+        ? undefined
+        : {
+            selectors: selectorsOf(trimmed),
+            declarations: [],
+            blocks: [...enclosing],
+          };
+      if (rule) rules.push(rule);
+      open.push(rule);
       enclosing.push(trimmed);
       prelude = '';
     } else if (character === '}') {
       enclosing.pop();
+      open.pop();
       prelude = '';
     } else if (character === ';') {
+      open.at(-1)?.declarations.push(prelude.trim());
       prelude = '';
     } else {
       prelude += character;
@@ -92,6 +107,31 @@ function selectorsOf(list: string) {
       .replaceAll(/\s+\)/g, ')')
       .trim(),
   );
+}
+
+/**
+ * A document with `markup` inside an element of the direction `page`, and the
+ * utilities of the stylesheet. happy-dom drops each rule in a @layer (#5256) and
+ * matches neither :dir() nor the rtl variant's [dir="rtl"] *, so the rules load
+ * without their layer. `markup` has a dir of its own that differs from the
+ * page's: the rtl variant then always matches, and :dir() reads that dir.
+ */
+async function openNested(page: string, markup: string) {
+  const css = await buildAppStylesheet();
+  const window = new Window();
+  const style = window.document.createElement('style');
+  style.textContent = rulesOf(css.replaceAll(/['"]/g, ''))
+    .filter(({ blocks }) => blocks.join() === '@layer utilities')
+    .map(
+      ({ selectors, declarations }) =>
+        `${selectors.join()} { ${declarations.join(';')} }`,
+    )
+    .join('\n')
+    .replaceAll(':where(:dir(rtl), [dir=rtl], [dir=rtl] *)', '')
+    .replaceAll(':dir(ltr)', '[dir=ltr]');
+  window.document.head.append(style);
+  window.document.body.innerHTML = `<div dir="${page}">${markup}</div>`;
+  return window;
 }
 
 describe('the stylesheet of @zukhruf/shadcn', () => {
@@ -172,7 +212,7 @@ describe('the stylesheet of @zukhruf/shadcn', () => {
     );
   });
 
-  test('a left or right drawer scales from the edge it sits on, and a right-to-left page flips that edge', async () => {
+  test('a left or right drawer scales from the edge it sits on, by the logical origin classes that the shadcn CLI writes', async () => {
     // Act
     const css = await buildAppStylesheet();
 
@@ -423,6 +463,224 @@ describe('the stylesheet of @zukhruf/shadcn', () => {
       'In an earlier layer the patch loses to the text-destructive/90 of the Alert, whose contrast on the light card is under 4.5:1',
     );
   });
+
+  void test.each(
+    [
+      {
+        effect: 'a left Sheet slides in from the left',
+        nova: String.raw`.rtl\:data-\[side\=left\]\:data-starting-style\:-translate-x-\[-2\.5rem\]:where(:dir(rtl), [dir=rtl], [dir=rtl] *)[data-side=left][data-starting-style]`,
+        patch: String.raw`[data-side][data-side=left]:where(:dir(rtl), [dir=rtl], [dir=rtl] *).rtl\:data-\[side\=left\]\:data-starting-style\:-translate-x-\[-2\.5rem\][data-starting-style]`,
+        sets: '--tw-translate-x: -2.5rem',
+      },
+      {
+        effect: 'a left Sheet slides out to the left',
+        nova: String.raw`.rtl\:data-\[side\=left\]\:data-ending-style\:-translate-x-\[-2\.5rem\]:where(:dir(rtl), [dir=rtl], [dir=rtl] *)[data-side=left][data-ending-style]`,
+        patch: String.raw`[data-side][data-side=left]:where(:dir(rtl), [dir=rtl], [dir=rtl] *).rtl\:data-\[side\=left\]\:data-ending-style\:-translate-x-\[-2\.5rem\][data-ending-style]`,
+        sets: '--tw-translate-x: -2.5rem',
+      },
+      {
+        effect: 'a left Sheet has its edge line on the right',
+        nova: String.raw`.data-\[side\=left\]\:border-e[data-side=left]`,
+        patch: String.raw`[data-side][data-side=left]:where(:dir(rtl), [dir=rtl], [dir=rtl] *).data-\[side\=left\]\:border-e`,
+        sets: 'border-right-width: 1px; border-left-width: 0px',
+      },
+      {
+        effect: 'a right Sheet slides in from the right',
+        nova: String.raw`.rtl\:data-\[side\=right\]\:data-starting-style\:-translate-x-\[2\.5rem\]:where(:dir(rtl), [dir=rtl], [dir=rtl] *)[data-side=right][data-starting-style]`,
+        patch: String.raw`[data-side][data-side=right]:where(:dir(rtl), [dir=rtl], [dir=rtl] *).rtl\:data-\[side\=right\]\:data-starting-style\:-translate-x-\[2\.5rem\][data-starting-style]`,
+        sets: '--tw-translate-x: 2.5rem',
+      },
+      {
+        effect: 'a right Sheet slides out to the right',
+        nova: String.raw`.rtl\:data-\[side\=right\]\:data-ending-style\:-translate-x-\[2\.5rem\]:where(:dir(rtl), [dir=rtl], [dir=rtl] *)[data-side=right][data-ending-style]`,
+        patch: String.raw`[data-side][data-side=right]:where(:dir(rtl), [dir=rtl], [dir=rtl] *).rtl\:data-\[side\=right\]\:data-ending-style\:-translate-x-\[2\.5rem\][data-ending-style]`,
+        sets: '--tw-translate-x: 2.5rem',
+      },
+      {
+        effect: 'a right Sheet has its edge line on the left',
+        nova: String.raw`.data-\[side\=right\]\:border-s[data-side=right]`,
+        patch: String.raw`[data-side][data-side=right]:where(:dir(rtl), [dir=rtl], [dir=rtl] *).data-\[side\=right\]\:border-s`,
+        sets: 'border-right-width: 0px; border-left-width: 1px',
+      },
+      {
+        effect: 'a left Drawer sits on the left edge',
+        nova: String.raw`.data-\[swipe-direction\=left\]\:start-0[data-swipe-direction=left]`,
+        patch: String.raw`.group\/drawer-popup[data-swipe-direction=left]:where(:dir(rtl), [dir=rtl], [dir=rtl] *).data-\[swipe-direction\=left\]\:start-0`,
+        sets: 'right: auto; left: 0px',
+      },
+      {
+        effect: 'a left Drawer scales from the left edge',
+        nova: String.raw`.data-\[swipe-direction\=left\]\:origin-start[data-swipe-direction=left]`,
+        patch: String.raw`.group\/drawer-popup[data-swipe-direction=left]:where(:dir(rtl), [dir=rtl], [dir=rtl] *).data-\[swipe-direction\=left\]\:origin-start`,
+        sets: 'transform-origin: 0',
+      },
+      {
+        effect: 'a left Drawer rounds its right corners',
+        nova: String.raw`.data-\[swipe-direction\=left\]\:rounded-e-xl[data-swipe-direction=left]`,
+        patch: String.raw`.group\/drawer-popup[data-swipe-direction=left]:where(:dir(rtl), [dir=rtl], [dir=rtl] *).data-\[swipe-direction\=left\]\:rounded-e-xl`,
+        sets: 'border-top-left-radius: 0; border-bottom-left-radius: 0; border-top-right-radius: calc(var(--radius) * 1.4); border-bottom-right-radius: calc(var(--radius) * 1.4)',
+      },
+      {
+        effect: 'a left Drawer has its edge line on the right',
+        nova: String.raw`.data-\[swipe-direction\=left\]\:border-e[data-swipe-direction=left]`,
+        patch: String.raw`.group\/drawer-popup[data-swipe-direction=left]:where(:dir(rtl), [dir=rtl], [dir=rtl] *).data-\[swipe-direction\=left\]\:border-e`,
+        sets: 'border-right-width: 1px; border-left-width: 0px',
+      },
+      {
+        effect: 'a left Drawer bleeds past the left edge',
+        nova: String.raw`.data-\[swipe-direction\=left\]\:after\:end-full[data-swipe-direction=left]::after`,
+        patch: String.raw`.group\/drawer-popup[data-swipe-direction=left]:where(:dir(rtl), [dir=rtl], [dir=rtl] *).data-\[swipe-direction\=left\]\:after\:end-full::after`,
+        sets: 'right: 100%; left: auto',
+      },
+      {
+        effect: 'a right Drawer sits on the right edge',
+        nova: String.raw`.data-\[swipe-direction\=right\]\:end-0[data-swipe-direction=right]`,
+        patch: String.raw`.group\/drawer-popup[data-swipe-direction=right]:where(:dir(rtl), [dir=rtl], [dir=rtl] *).data-\[swipe-direction\=right\]\:end-0`,
+        sets: 'right: 0px; left: auto',
+      },
+      {
+        effect: 'a right Drawer scales from the right edge',
+        nova: String.raw`.data-\[swipe-direction\=right\]\:origin-end[data-swipe-direction=right]`,
+        patch: String.raw`.group\/drawer-popup[data-swipe-direction=right]:where(:dir(rtl), [dir=rtl], [dir=rtl] *).data-\[swipe-direction\=right\]\:origin-end`,
+        sets: 'transform-origin: 100%',
+      },
+      {
+        effect: 'a right Drawer rounds its left corners',
+        nova: String.raw`.data-\[swipe-direction\=right\]\:rounded-s-xl[data-swipe-direction=right]`,
+        patch: String.raw`.group\/drawer-popup[data-swipe-direction=right]:where(:dir(rtl), [dir=rtl], [dir=rtl] *).data-\[swipe-direction\=right\]\:rounded-s-xl`,
+        sets: 'border-top-left-radius: calc(var(--radius) * 1.4); border-bottom-left-radius: calc(var(--radius) * 1.4); border-top-right-radius: 0; border-bottom-right-radius: 0',
+      },
+      {
+        effect: 'a right Drawer has its edge line on the left',
+        nova: String.raw`.data-\[swipe-direction\=right\]\:border-s[data-swipe-direction=right]`,
+        patch: String.raw`.group\/drawer-popup[data-swipe-direction=right]:where(:dir(rtl), [dir=rtl], [dir=rtl] *).data-\[swipe-direction\=right\]\:border-s`,
+        sets: 'border-right-width: 0px; border-left-width: 1px',
+      },
+      {
+        effect: 'a right Drawer bleeds past the right edge',
+        nova: String.raw`.data-\[swipe-direction\=right\]\:after\:start-full[data-swipe-direction=right]::after`,
+        patch: String.raw`.group\/drawer-popup[data-swipe-direction=right]:where(:dir(rtl), [dir=rtl], [dir=rtl] *).data-\[swipe-direction\=right\]\:after\:start-full::after`,
+        sets: 'right: auto; left: 100%',
+      },
+      {
+        effect: 'a side Drawer keeps its swipe handle on the inner edge',
+        nova: String.raw`.data-\[swipe-axis\=x\]\:flex-row[data-swipe-axis=x]`,
+        patch: String.raw`.group\/drawer-popup[data-swipe-axis=x]:where(:dir(rtl), [dir=rtl], [dir=rtl] *):not(:where(:dir(ltr))).data-\[swipe-axis\=x\]\:flex-row`,
+        sets: 'flex-direction: row-reverse',
+      },
+      {
+        effect:
+          'the swipe handle of a side Drawer draws its bar beside the content',
+        nova: String.raw`.data-\[swipe-axis\=x\]\:flex-row[data-swipe-axis=x]`,
+        patch: String.raw`.group\/drawer-popup[data-swipe-axis=x]:where(:dir(rtl), [dir=rtl], [dir=rtl] *):not(:where(:dir(ltr))) [data-slot=drawer-swipe-handle]`,
+        sets: 'flex-direction: row-reverse',
+      },
+    ],
+    ({ effect, nova, patch, sets }) =>
+      test(`on a right-to-left page ${effect}, in the layer of the utility it beats`, async () => {
+        // Act
+        const css = await buildAppStylesheet();
+
+        // Assert
+        const rules = rulesOf(css.replaceAll(/['"]/g, ''));
+        const patches = rules.filter(({ selectors }) =>
+          selectors.includes(patch),
+        );
+        assert.deepEqual(
+          patches.map(({ blocks }) => blocks),
+          [['@layer utilities']],
+          'In an earlier layer the patch loses to the class that the RTL mode of the shadcn CLI wrote',
+        );
+        assert.partialDeepStrictEqual(
+          new Set(patches.flatMap(({ declarations }) => declarations)),
+          new Set(sets.split('; ')),
+        );
+        assert.ok(
+          rules.some(({ selectors }) => selectors.includes(nova)),
+          `The kit no longer has ${nova}, which the patch is keyed on`,
+        );
+      }),
+  );
+
+  void test.each(
+    [
+      { page: 'rtl', own: 'ltr', side: 'left', slide: '-2.5rem' },
+      { page: 'rtl', own: 'ltr', side: 'right', slide: '2.5rem' },
+      { page: 'ltr', own: 'rtl', side: 'left', slide: '-2.5rem' },
+      { page: 'ltr', own: 'rtl', side: 'right', slide: '2.5rem' },
+    ],
+    ({ page, own, side, slide }) =>
+      test(`a ${side} Sheet with dir="${own}" on a dir="${page}" page slides from the ${side}`, async () => {
+        // Arrange
+        const window = await openNested(
+          page,
+          `<div dir="${own}" data-side="${side}" data-ending-style class="data-[side=left]:data-ending-style:translate-x-[-2.5rem] rtl:data-[side=left]:data-ending-style:-translate-x-[-2.5rem] data-[side=right]:data-ending-style:translate-x-[2.5rem] rtl:data-[side=right]:data-ending-style:-translate-x-[2.5rem]"></div>`,
+        );
+        try {
+          const sheet = window.document.querySelector('[data-side]');
+          assert.ok(sheet);
+
+          // Act
+          const style = window.getComputedStyle(sheet);
+
+          // Assert
+          assert.equal(style.getPropertyValue('--tw-translate-x'), slide);
+        } finally {
+          await window.happyDOM.close();
+        }
+      }),
+  );
+
+  void test.each(
+    [
+      { page: 'rtl', own: 'ltr', side: 'left', row: 'row', bar: '' },
+      { page: 'rtl', own: 'ltr', side: 'right', row: 'row', bar: '' },
+      {
+        page: 'ltr',
+        own: 'rtl',
+        side: 'left',
+        row: 'row-reverse',
+        bar: 'row-reverse',
+      },
+      {
+        page: 'ltr',
+        own: 'rtl',
+        side: 'right',
+        row: 'row-reverse',
+        bar: 'row-reverse',
+      },
+    ],
+    ({ page, own, side, row, bar }) =>
+      test(`a ${side} Drawer with dir="${own}" on a dir="${page}" page sits on the ${side} edge with its swipe handle on the inner edge`, async () => {
+        // Arrange
+        const window = await openNested(
+          page,
+          `<div dir="${own}" data-swipe-axis="x" data-swipe-direction="${side}" class="group/drawer-popup data-[swipe-axis=x]:flex-row data-[swipe-direction=left]:start-0 data-[swipe-direction=right]:end-0"><div data-slot="drawer-swipe-handle"></div></div>`,
+        );
+        try {
+          const drawer = window.document.querySelector('[data-swipe-axis]');
+          const handle = window.document.querySelector('[data-slot]');
+          assert.ok(drawer);
+          assert.ok(handle);
+
+          // Act
+          const popup = window.getComputedStyle(drawer);
+          const grip = window.getComputedStyle(handle);
+
+          // Assert
+          assert.deepEqual(
+            {
+              place: popup.getPropertyValue(side),
+              row: popup.flexDirection,
+              bar: grip.flexDirection,
+            },
+            { place: '0px', row, bar },
+          );
+        } finally {
+          await window.happyDOM.close();
+        }
+      }),
+  );
 
   test('each component still has the nova class that its patch is keyed on, so a sync that drops one fails here', async () => {
     // Arrange
