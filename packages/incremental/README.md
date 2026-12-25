@@ -151,7 +151,9 @@ The stream reads one event ahead, so a stage runs while the host handles its `st
 | `filter()` of every `done`, then `take(1)`             | The first three.    |
 | `filter()` of the first stage's `done`, then `take(1)` | All eight.          |
 
-Only `break` and `take()` on the stream itself stop a run at once. An operator that buffers, such as `filter()`, `map()` or `find()`, reads more events before the host gets one, and can let every remaining stage start. A host that stops at an event uses `for await` with `break`, which is exact also after an `await` in the loop. The run behind the stream ends a moment later: the file lock is free when the stream emits `close`.
+Only `break` and `take()` on the stream itself stop a run at once. An operator that buffers, such as `filter()`, `map()` or `find()`, reads more events before the host gets one, and can let every remaining stage start. A host that stops at an event uses `for await` with `break`, which is exact also after an `await` in the loop.
+
+The file lock is free when a loop over the stream ends, so the host can call `run` or `prune` in the next statement. A `break` or a `throw` in the loop therefore waits for the work in flight: the stage that runs ends, and is recorded when it succeeded and the lock can be written, or the check of the next stage ends, and that stage does not start. A stage that fails then gives no error, and the next run starts it again. To leave sooner, abort the `signal` before the `break`: a stage that listens to it ends at once. A stage that ignores the signal, or that waits for something the host does after the loop, holds the `break` until it ends. `take()` on the stream itself waits too, when the host reads it to its end. Any other way out returns while the lock is still held. After `find()`, after a `break` in a loop over `filter()` or `take()`, and in place of `stream.destroy()`, call `await stream[Symbol.asyncDispose]()` in the next statement. After `find()` or such a `break`, `once(stream, 'close')` rejects with an `AbortError`.
 
 | Event    | Meaning                                                                                          |
 | -------- | ------------------------------------------------------------------------------------------------ |
@@ -218,7 +220,7 @@ A prune looks at each file that the lock records and that its stage no longer de
 - **A target limits the prune.** `prune({ targets: ['score'] })` leaves each other stage as it is. A target with nothing to prune is an `UnknownTargetError` with the prunable stages.
 - **You delete a retained output by hand.** Then name its stage in `targets`, and the prune drops the entry. A link that leads to nothing is still there: delete it too. While the file is there, the entry goes only when another `retain` stage records the file: a `delete` stage that wrote the same file never frees it. A prune with no targets never does, because on a fresh clone the files can be absent.
 - **A glob is no use of a file,** for a declared stage: a glob that reads old outputs is the defect that a prune removes. The files that an undeclared stage read stay as long as its entry does, also those that a glob matched.
-- **A prune that stops is completed by the next one.** The files go before the records, and the lock is written after each stage. The `signal` ends the stream with its reason before the next file.
+- **A prune that stops is completed by the next one.** The files go before the records, and the lock is written after each stage. The `signal` ends the stream with its reason before the next file. A host can call `prune` again in the statement after its loop: the file lock is free when the loop ends, as for a run (see "Run the stages"). Before the first event, stop a prune with the `signal`: a `destroy()` takes effect at the first event only, and the file of that event can be deleted by then.
 - **A prune reads no event ahead.** A host that leaves the `for await` at a file has lost no file after it. An operator that buffers reads ahead, and so deletes ahead: `filter()` can delete every remaining file.
 - **Give each lock one list of stages and its own output folder.** A prune takes the stages of another list on the same lock as undeclared. It does not see the stages of another lock over the same folder.
 - **A file in no lock entry is invisible to a prune,** such as one that a stage writes and does not declare.
@@ -573,7 +575,7 @@ type PruneFile =
   | {
       readonly action: 'leave';
       readonly path: RelativePath;
-      /** The lock has no record of its bytes: an edit, a run that failed after it wrote, or a link that leads to nothing. Or its folder has a name that is not UTF-8. */
+      /** The lock has no record of its bytes: an edit, a run that failed after it wrote, or a link that leads to nothing or cannot be followed. Or its folder may not be entered, or has a name that is not UTF-8. */
       readonly why: 'modified';
     }
   | {
@@ -619,7 +621,7 @@ class PrunePlan {
   toString(): string; // one line for each file, and one for each entry that goes
 }
 
-/** An object-mode Readable of Node whose iteration types each event. */
+/** An object-mode Readable of Node whose iteration types each event, and ends when the stream has closed. */
 interface EventStream<Event> extends Readable {
   [Symbol.asyncIterator](): NodeJS.AsyncIterator<Event>;
 }

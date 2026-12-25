@@ -153,7 +153,7 @@ done compare
     throw event.error;
   ```
 
-- **You can stop after some failures.** Count the `failed` events and leave the loop at your limit. A `break` ends the stream with no error, so set the exit status yourself. The file lock is free when the stream emits `close`, a moment after the `break`: a second run before that is a `PipelineBusyError`.
+- **You can stop after some failures.** Count the `failed` events and leave the loop at your limit. A `break` ends the stream with no error, so set the exit status yourself. The `break` returns when the file lock is free, so you can run again in the next statement.
 - **`report` of `@zukhruf/errors` can print the end of the run in place of the events.** It gives the count and a line for each stage when a person can fix each failure, and the stack of each error when one is a bug ([Errors](../../README.md#errors)).
 - **A stage that finished is not a failed stage,** also when you count its result as incomplete. The stages that read it run. Throw from its `run` when they must not.
 - **`upstream-failed` is not `skip`.** A `skip` says that the stage is up to date. The files of an `upstream-failed` stage are those of an earlier run, or are not there.

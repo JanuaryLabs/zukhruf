@@ -1,8 +1,10 @@
 # A run keeps going past a failed stage only when the host asks
 
+Changed 2026-12-25 (#10209): the file lock is free when the host's `for await` ends, not a moment later (point 10). The iterator of the stream waits for its `close` ([ADR 0006](./0006-the-package-prints-nothing-and-a-run-is-a-stream-of-events.md)). So a second run in the statement after a `break` gets the lock, where the run of the measurements below was a `PipelineBusyError`. A `break` while a stage runs returns once that stage ends, and the stage is recorded when it succeeded; the error of a failed lock write is dropped then, as before.
+
 Status: Accepted 2026-12-25 (backlog #10153).
 
-Decision-makers: the implementer sessions of #10153, from the leaders below and a critique of the first draft. Ezz put the change in scope on 2026-12-24 ("All six steps", on how far the redesign of failures goes), and ruled that a stream API returns Node's object-mode `Readable`.
+Decision-makers: the implementer sessions of #10153, from the leaders below and a critique of the first draft; a subagent of the capricious session 769dd6c7, on 2026-12-25, on the loop that waits for the lock (#10209), from Node's source. Ezz put the change in scope on 2026-12-24 ("All six steps", on how far the redesign of failures goes), and ruled that a stream API returns Node's object-mode `Readable`.
 
 The [recipe](../recipes/keep-going-past-a-failed-stage.md) shows it as a caller writes it.
 

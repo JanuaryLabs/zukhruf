@@ -1,13 +1,12 @@
 import { stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { inspect } from 'node:util';
 
 import { FileLock, isErrno } from '@zukhruf/fs';
 
 import { CodeReader, codeIdentity } from './code-identity.ts';
-import type { EventStream } from './event-stream.ts';
+import { type EventStream, eventStream } from './event-stream.ts';
 import {
   definitionFingerprint,
   inputFingerprints,
@@ -239,10 +238,11 @@ export class Pipeline {
     options: RunOptions & { readonly failurePolicy?: FailurePolicy } = {},
   ): EventStream<KeepGoingEvent> {
     // Reads one event ahead, so a stage runs while the host handles its start.
-    return Readable.from(
+    return eventStream(
       options.failurePolicy === 'keep-going'
         ? this.#events(options, (run) => this.#keepGoing(run))
         : this.#events(options, (run) => this.#stopAtFailure(run)),
+      { highWaterMark: 1 },
     );
   }
 
@@ -462,7 +462,7 @@ export class Pipeline {
     selection: PruneSelection & { readonly signal?: AbortSignal } = {},
   ): EventStream<PruneEvent> {
     // Reads no event ahead: a host that stops at a file has lost none after it.
-    return Readable.from(this.#pruneEvents(selection), { highWaterMark: 0 });
+    return eventStream(this.#pruneEvents(selection), { highWaterMark: 0 });
   }
 
   async *#pruneEvents({

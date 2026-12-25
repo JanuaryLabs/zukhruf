@@ -863,6 +863,37 @@ test('a prune waits for the host at each event: a host that stops at a file has 
   assert.deepEqual(Object.keys(await saved(root.path)), ['a']);
 });
 
+test('a break in the for await of a prune frees the file lock before the next statement, 100 times', async () => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('prune-', { files });
+  const stages = [
+    writer(root.path, 'a', 'delete', { 'a/1.txt': '1', 'a/2.txt': '2' }),
+  ];
+  const pipeline = over(root.path, []);
+  const outcomes: PromiseSettledResult<PruneEvent[]>[] = [];
+
+  // Act: both prunes are in one function. An async function around the first
+  // one gives a lock that is freed too late the time to be free.
+  for (let time = 0; time < 100; time++) {
+    await run(root.path, stages);
+    for await (const { type } of pipeline.prune()) if (type === 'file') break;
+    outcomes.push(
+      ...(await Promise.allSettled([Array.fromAsync(pipeline.prune())])),
+    );
+  }
+
+  // Assert
+  const rest = {
+    status: 'fulfilled',
+    value: [
+      { type: 'file', stage: 'a', file: { action: 'delete', path: 'a/2.txt' } },
+      { type: 'forget', stage: 'a' },
+    ],
+  };
+  assert.equal(outcomes.length, 100);
+  for (const outcome of outcomes) assert.deepEqual(outcome, rest);
+});
+
 test("a prune is a stream with Node's operators, whose iteration types each event", async () => {
   // Arrange
   await using root = await new TemporaryFiles().directory('prune-', { files });

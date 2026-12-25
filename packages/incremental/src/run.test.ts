@@ -1750,7 +1750,6 @@ test('a host that breaks at a failed event starts no later stage, and the next r
 
   // Act
   for await (const event of stream) if (event.type === 'failed') break;
-  await closed(stream);
   const before = [...called];
   const next = await drain(pipeline.run({ failurePolicy: 'keep-going' }));
 
@@ -1758,6 +1757,133 @@ test('a host that breaks at a failed event starts no later stage, and the next r
   assert.deepEqual(before, []);
   assert.deepEqual(called, ['b']);
   assert.ok(next.error instanceof StagesFailedError);
+});
+
+void test.each(
+  [
+    {
+      host: 'breaks at the start event',
+      stop: async (stream: EventStream<RunEvent>) => {
+        for await (const { type } of stream) if (type === 'start') break;
+      },
+    },
+    {
+      host: 'throws at the start event',
+      stop: async (stream: EventStream<RunEvent>) => {
+        const mine = new Error('mine');
+        await assert.rejects(
+          async () => {
+            for await (const { type } of stream)
+              if (type === 'start') throw mine;
+          },
+          (error) => error === mine,
+        );
+      },
+    },
+    {
+      host: 'reads take(1) to its end',
+      stop: async (stream: EventStream<RunEvent>) => {
+        await stream.take(1).toArray();
+      },
+    },
+    {
+      host: 'disposes of the stream after the first event',
+      stop: async (stream: EventStream<RunEvent>) => {
+        await stream[Symbol.asyncIterator]().next();
+        await stream[Symbol.asyncDispose]();
+      },
+    },
+    {
+      host: 'destroys the stream after the first event and waits for its close',
+      stop: async (stream: EventStream<RunEvent>) => {
+        await stream[Symbol.asyncIterator]().next();
+        stream.destroy();
+        await closed(stream);
+      },
+    },
+    {
+      host: 'finds the first event and waits for the close of the stream',
+      stop: async (stream: EventStream<RunEvent>) => {
+        await stream.find(() => true);
+        await closed(stream);
+      },
+    },
+  ],
+  ({ host, stop }) =>
+    test(`a host that ${host} gets the file lock when it runs again at once, 100 times`, async () => {
+      // Arrange
+      await using root = await new TemporaryFiles().directory('incremental-', {
+        files,
+      });
+      const pipeline = pipelineOf(root.path, [
+        rank(root.path, writes(root.path, 'runs/rank.txt', 'ranked')),
+      ]);
+      const errors: unknown[] = [];
+
+      // Act: without its output, the stage starts in each run that is stopped.
+      for (let time = 0; time < 100; time++) {
+        await rm(join(root.path, 'runs'), { recursive: true, force: true });
+        await stop(pipeline.run());
+        const { error } = await drain(pipeline.run());
+        if (error !== undefined) errors.push(error);
+      }
+
+      // Assert
+      assert.deepEqual(errors, []);
+    }),
+);
+
+test('a break during the work of a stage returns once that stage is recorded, and no later stage starts', async () => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('incremental-', {
+    files,
+  });
+  const begun: PromiseWithResolvers<void> = Promise.withResolvers();
+  const finish: PromiseWithResolvers<void> = Promise.withResolvers();
+  const called: string[] = [];
+  const pipeline = pipelineOf(root.path, [
+    making(root.path, 'a', [], async () => {
+      called.push('a');
+      begun.resolve();
+      await finish.promise;
+      await put(root.path, 'made/a', 'a');
+    }),
+    making(root.path, 'b', [], async () => {
+      called.push('b');
+      await put(root.path, 'made/b', 'b');
+    }),
+  ]);
+  const stream = pipeline.run();
+  const returned: string[] = [];
+
+  // Act: the turns of the event loop give a break that does not wait the time
+  // to return while the stage still works.
+  const left = (async () => {
+    for await (const { type } of stream) {
+      await begun.promise;
+      if (type === 'start') break;
+    }
+    returned.push('the break');
+  })();
+  while (!stream.destroyed) await scheduler.yield();
+  for (let turn = 0; turn < 100; turn++) await scheduler.yield();
+  const returnedEarly = [...returned];
+  finish.resolve();
+  await left;
+  const calledBefore = [...called];
+  const next = await Array.fromAsync(pipeline.run());
+
+  // Assert
+  assert.deepEqual(returnedEarly, []);
+  assert.deepEqual(calledBefore, ['a']);
+  assert.deepEqual(
+    next.map(({ type, stage }) => [type, stage]),
+    [
+      ['skip', 'a'],
+      ['start', 'b'],
+      ['done', 'b'],
+    ],
+  );
 });
 
 void test.each(

@@ -4,7 +4,7 @@
 
 ```ts
 
-import type { Readable } from 'node:stream';
+import { Readable } from 'node:stream';
 
 // Warning: (ae-forgotten-export) The symbol "StageFields" needs to be exported by the entry point index.d.ts
 //
