@@ -15,7 +15,11 @@
           "runtime": "zig version"
         },
         {
-          "externalDependencies": ["execa", "which-command"]
+          "json": "{workspaceRoot}/packages/process/package.json",
+          "fields": ["dependencies.execa", "dependencies.which-command"]
+        },
+        {
+          "externalDependencies": []
         }
       ],
       "outputs": ["{projectRoot}/lib"],
