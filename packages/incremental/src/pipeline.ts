@@ -234,29 +234,36 @@ export class Pipeline {
   run(
     options: RunOptions & { readonly failurePolicy: FailurePolicy },
   ): EventStream<KeepGoingEvent>;
-  run(
-    options: RunOptions & { readonly failurePolicy?: FailurePolicy } = {},
-  ): EventStream<KeepGoingEvent> {
-    // Reads one event ahead, so a stage runs while the host handles its start.
+  run({
+    targets,
+    signal = new AbortController().signal,
+    failurePolicy,
+  }: RunOptions & {
+    readonly failurePolicy?: FailurePolicy;
+  } = {}): EventStream<KeepGoingEvent> {
     return eventStream(
-      options.failurePolicy === 'keep-going'
-        ? this.#events(options, (run) => this.#keepGoing(run))
-        : this.#events(options, (run) => this.#stopAtFailure(run)),
-      { highWaterMark: 1 },
+      failurePolicy === 'keep-going'
+        ? this.#events(targets, signal, (run) => this.#keepGoing(run))
+        : this.#events(targets, signal, (run) => this.#stopAtFailure(run)),
+      // Reads one event ahead, so a stage runs while the host handles its start.
+      { signal, highWaterMark: 1 },
     );
   }
 
-  async *#events<Event>(
-    { targets, signal = new AbortController().signal }: RunOptions,
-    eventsOf: (run: Run) => AsyncGenerator<Event>,
-  ): AsyncGenerator<Event> {
+  // Returns the failure of a stage that ends the run. An error that it throws
+  // is the signal's reason or one of the package's own work (ADR 0014).
+  async *#events<Event, Failure>(
+    targets: Selection['targets'],
+    signal: AbortSignal,
+    eventsOf: (run: Run) => AsyncGenerator<Event, Failure>,
+  ): AsyncGenerator<Event, Failure> {
     const roles = this.#roles(targets);
     const lockPath = join(this.#root, this.#lock);
     using fileLock = FileLock.open(`${lockPath}.lock`);
     if (!fileLock.tryLock()) throw new PipelineBusyError(`${this.#lock}.lock`);
     const entries = await readLock(lockPath, this.#lock);
     if (this.#recordPolicies(entries)) await writeLock(lockPath, entries);
-    yield* eventsOf({
+    return yield* eventsOf({
       selected: this.#ordered.filter((each) => roles.get(each) === 'select'),
       signal,
       lockPath,
@@ -266,15 +273,20 @@ export class Pipeline {
     });
   }
 
-  async *#stopAtFailure(run: Run): AsyncGenerator<RunEvent> {
+  async *#stopAtFailure(
+    run: Run,
+  ): AsyncGenerator<RunEvent, StageFailedError | undefined> {
     for (const ordered of run.selected) {
       run.signal.throwIfAborted();
       const failure = yield* this.#stage(ordered, run);
-      if (failure !== undefined) throw failure;
+      if (failure !== undefined) return failure;
     }
+    return undefined;
   }
 
-  async *#keepGoing(run: Run): AsyncGenerator<KeepGoingEvent> {
+  async *#keepGoing(
+    run: Run,
+  ): AsyncGenerator<KeepGoingEvent, StagesFailedError | undefined> {
     // Each failure in run order, with the failed stage and each stage that did
     // not start because of it.
     const failures = new Map<StageFailedError, Set<Linked>>();
@@ -298,9 +310,9 @@ export class Pipeline {
       yield { type: 'failed', stage: ordered.stage.name, error: failure };
     }
     const [first, ...rest] = failures.keys();
-    if (first === undefined) return;
+    if (first === undefined) return undefined;
     run.signal.throwIfAborted();
-    throw new StagesFailedError([first, ...rest]);
+    return new StagesFailedError([first, ...rest]);
   }
 
   // Runs one stage when it is stale. Gives its events and returns its failure:
@@ -330,12 +342,16 @@ export class Pipeline {
         ),
         identity: stageIdentity(current),
       });
-      await this.#checkOutputs(ordered.outputs);
     } catch (error) {
       // An abort ends the run with the signal's reason, during a stage as
       // between two stages, as Node's functions that take a signal do.
       signal.throwIfAborted();
       return new StageFailedError(stage.name, { cause: error });
+    }
+    const missing = await this.#missingOutput(ordered.outputs);
+    if (missing !== undefined) {
+      signal.throwIfAborted();
+      return new StageFailedError(stage.name, { cause: missing });
     }
     const outputs = await outputFingerprints(this.#root, ordered.outputs);
     entries.set(
@@ -355,14 +371,18 @@ export class Pipeline {
     return undefined;
   }
 
-  // Each declared output is there after the run: a file, or a folder.
-  async #checkOutputs(outputs: readonly RelativePath[]): Promise<void> {
+  // Each declared output is there after the run: a file, or a folder. Gives
+  // the error of the first one that is not.
+  async #missingOutput(
+    outputs: readonly RelativePath[],
+  ): Promise<MissingOutputError | undefined> {
     for (const output of outputs) {
       const stats = await stat(join(this.#root, output), {
         throwIfNoEntry: false,
       });
-      if (stats === undefined) throw new MissingOutputError(output);
+      if (stats === undefined) return new MissingOutputError(output);
     }
+    return undefined;
   }
 
   // Puts the policy of each declared stage in its entry, also of a stage that
@@ -468,6 +488,7 @@ export class Pipeline {
         ? destroyed.signal
         : AbortSignal.any([selection.signal, destroyed.signal]);
     return eventStream(this.#pruneEvents(selection.targets, signal), {
+      signal,
       // Reads no event ahead: a host that stops at a file has lost none after it.
       highWaterMark: 0,
       destroy(error, callback) {
@@ -480,7 +501,7 @@ export class Pipeline {
   async *#pruneEvents(
     targets: PruneSelection['targets'],
     signal: AbortSignal,
-  ): AsyncGenerator<PruneEvent> {
+  ): AsyncGenerator<PruneEvent, undefined> {
     const lockPath = join(this.#root, this.#lock);
     using fileLock = FileLock.open(`${lockPath}.lock`);
     if (!fileLock.tryLock()) throw new PipelineBusyError(`${this.#lock}.lock`);
@@ -509,6 +530,7 @@ export class Pipeline {
         await writeLock(lockPath, pruning.entries);
       if (entry === 'forget') yield { type: 'forget', stage: stage.name };
     }
+    return undefined;
   }
 
   async #pruning(targets: PruneSelection['targets']): Promise<Pruning> {

@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import { hash } from 'node:crypto';
-import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { once } from 'node:events';
+import {
+  chmod,
+  mkdir,
+  readFile,
+  readdir,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { scheduler } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
@@ -1973,6 +1981,317 @@ test('a break during the work of a stage returns once that stage is recorded, an
       ['done', 'b'],
     ],
   );
+});
+
+const unwritable =
+  process.platform === 'win32' || process.getuid?.() === 0
+    ? 'chmod does not refuse a write in a folder on Windows or for root'
+    : false;
+
+void test.each(
+  [
+    { moment: 'while the stage works', leavesFirst: true },
+    { moment: 'after the write was refused', leavesFirst: false },
+  ],
+  ({ moment, leavesFirst }) =>
+    test(
+      `a break ${moment} throws the error of a lock that cannot be written after the stage, and the file lock is free in its catch`,
+      { skip: unwritable },
+      async () => {
+        // Arrange: the first work of the stage leaves a root that refuses the
+        // new lock. One of the host and the stage waits for the other.
+        await using root = await new TemporaryFiles().directory(
+          'incremental-',
+          { files },
+        );
+        const called: string[] = [];
+        const ended = async () => {
+          while (!stream.destroyed) await scheduler.yield();
+        };
+        const pipeline = pipelineOf(root.path, [
+          making(root.path, 'a', [], async () => {
+            called.push('a');
+            await put(root.path, 'made/a', 'a');
+            if (called.length > 1) return;
+            if (leavesFirst) await ended();
+            await chmod(root.path, 0o555);
+          }),
+        ]);
+        const stream = pipeline.run();
+
+        // Act
+        const errors: unknown[] = [];
+        const next: unknown[] = [];
+        try {
+          for await (const { type } of stream) {
+            if (!leavesFirst) await ended();
+            if (type === 'start') break;
+          }
+        } catch (error) {
+          await chmod(root.path, 0o755);
+          errors.push(error);
+          next.push(...(await Array.fromAsync(pipeline.run())));
+        } finally {
+          await chmod(root.path, 0o755);
+        }
+
+        // Assert
+        assert.equal(errors.length, 1);
+        assert.equal(record(errors[0])['code'], 'EACCES');
+        assert.deepEqual(next, [
+          { type: 'start', stage: 'a', reasons: [{ kind: 'never-run' }] },
+          { type: 'done', stage: 'a' },
+        ]);
+      },
+    ),
+);
+
+test(
+  'a host that throws in its loop gets its own error, also when the lock cannot be written after the stage',
+  { skip: unwritable },
+  async () => {
+    // Arrange
+    await using root = await new TemporaryFiles().directory('incremental-', {
+      files,
+    });
+    const stream = pipelineOf(root.path, [
+      making(root.path, 'a', [], async () => {
+        await put(root.path, 'made/a', 'a');
+        while (!stream.destroyed) await scheduler.yield();
+        await chmod(root.path, 0o555);
+      }),
+    ]).run();
+    const mine = new Error('mine');
+
+    // Act, Assert
+    try {
+      await assert.rejects(
+        async () => {
+          for await (const { type } of stream) if (type === 'start') throw mine;
+        },
+        (error) => error === mine,
+      );
+    } finally {
+      await chmod(root.path, 0o755);
+    }
+    await assert.rejects(lockText(root.path), { code: 'ENOENT' });
+  },
+);
+
+void test.each(
+  [
+    {
+      host: 'finds the first event and disposes of the stream',
+      leave: async (stream: EventStream<RunEvent>) => {
+        await stream.find(() => true);
+        await stream[Symbol.asyncDispose]();
+      },
+      codes: ['EACCES', 'ABORT_ERR'],
+    },
+    {
+      host: 'breaks out of a loop over filter() and disposes of the stream',
+      leave: async (stream: EventStream<RunEvent>) => {
+        for await (const { type } of stream.filter(() => true))
+          if (type === 'start') break;
+        await stream[Symbol.asyncDispose]();
+      },
+      codes: ['EACCES', 'ABORT_ERR'],
+    },
+    {
+      host: 'reads the first event and disposes of the stream',
+      leave: async (stream: EventStream<RunEvent>) => {
+        await stream[Symbol.asyncIterator]().next();
+        await stream[Symbol.asyncDispose]();
+      },
+      codes: ['EACCES', 'ABORT_ERR'],
+    },
+    {
+      host: 'destroys the stream and listens for its error',
+      leave: async (stream: EventStream<RunEvent>) => {
+        await stream[Symbol.asyncIterator]().next();
+        // Rejects with the `error` event.
+        const close = once(stream, 'close');
+        stream.destroy();
+        await close;
+      },
+      codes: ['EACCES'],
+    },
+    {
+      host: 'destroys the stream with an error of its own and listens for its error',
+      leave: async (stream: EventStream<RunEvent>) => {
+        await stream[Symbol.asyncIterator]().next();
+        const close = once(stream, 'close');
+        stream.destroy(Object.assign(new Error('mine'), { code: 'MINE' }));
+        await close;
+      },
+      codes: ['EACCES', 'MINE'],
+    },
+  ],
+  ({ host, leave, codes }) =>
+    test(
+      `a host that ${host} during a stage gets the error of a lock that cannot be written after it`,
+      { skip: unwritable },
+      async () => {
+        // Arrange
+        await using root = await new TemporaryFiles().directory(
+          'incremental-',
+          { files },
+        );
+        const stream = pipelineOf(root.path, [
+          making(root.path, 'a', [], async () => {
+            await put(root.path, 'made/a', 'a');
+            while (!stream.destroyed) await scheduler.yield();
+            await chmod(root.path, 0o555);
+          }),
+        ]).run();
+
+        // Act
+        const errors: unknown[] = [];
+        try {
+          await leave(stream);
+        } catch (error) {
+          const heard: readonly unknown[] =
+            error instanceof AggregateError ? error.errors : [error];
+          errors.push(...heard);
+        } finally {
+          await closed(stream);
+          await chmod(root.path, 0o755);
+        }
+
+        // Assert
+        assert.deepEqual(
+          errors.map((error) => record(error)['code']),
+          codes,
+        );
+      },
+    ),
+);
+
+void test.each(
+  [
+    { host: 'breaks during it', breaksOut: true },
+    { host: 'reads the run to its end', breaksOut: false },
+  ],
+  ({ host, breaksOut }) =>
+    test(
+      `under keep-going, a stage that leaves the folder of its output closed to a look-up ends the run with that error, not with a failure of the stage, when the host ${host}`,
+      { skip: unwritable },
+      async () => {
+        // Arrange
+        await using root = await new TemporaryFiles().directory(
+          'incremental-',
+          { files },
+        );
+        const stream = pipelineOf(root.path, [
+          making(root.path, 'a', [], async () => {
+            await put(root.path, 'made/a', 'a');
+            while (breaksOut && !stream.destroyed) await scheduler.yield();
+            await chmod(join(root.path, 'made'), 0o000);
+          }),
+        ]).run({ failurePolicy: 'keep-going' });
+
+        // Act, Assert
+        try {
+          await assert.rejects(
+            async () => {
+              for await (const { type } of stream)
+                if (breaksOut && type === 'start') break;
+            },
+            { code: 'EACCES', syscall: 'stat' },
+          );
+        } finally {
+          await chmod(join(root.path, 'made'), 0o755);
+        }
+      },
+    ),
+);
+
+void test.each(
+  (['stop', 'keep-going'] as const).flatMap((failurePolicy) => [
+    {
+      stage: 'fails by itself',
+      failurePolicy,
+      end: () => Promise.reject(new Error('no key')),
+      recorded: false,
+    },
+    {
+      stage: 'ends well',
+      failurePolicy,
+      end: async () => {},
+      recorded: true,
+    },
+    {
+      stage: 'stops at an abort of the host',
+      failurePolicy,
+      end: async (controller: AbortController) => {
+        controller.abort();
+        controller.signal.throwIfAborted();
+      },
+      recorded: false,
+    },
+  ]),
+  ({ stage, failurePolicy, end, recorded }) =>
+    test(`under ${failurePolicy}, a break during a stage that then ${stage} returns with no error`, async () => {
+      // Arrange
+      await using root = await new TemporaryFiles().directory('incremental-', {
+        files,
+      });
+      const controller = new AbortController();
+      const stream = pipelineOf(root.path, [
+        making(root.path, 'a', [], async () => {
+          await put(root.path, 'made/a', 'a');
+          while (!stream.destroyed) await scheduler.yield();
+          await end(controller);
+        }),
+      ]).run({ failurePolicy, signal: controller.signal });
+
+      // Act: an error of the break fails the test.
+      for await (const { type } of stream) if (type === 'start') break;
+
+      // Assert
+      const locked = (await readdir(root.path)).includes(lockName);
+      assert.equal(locked, recorded);
+    }),
+);
+
+test('a break at the failed event of the last stage returns with no error, though the run has ended with a StagesFailedError', async () => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('incremental-', {
+    files,
+  });
+  const stream = pipelineOf(root.path, [
+    making(root.path, 'a', [], breaks('no key')),
+  ]).run({ failurePolicy: 'keep-going' });
+
+  // Act: an error of the break fails the test.
+  for await (const { type } of stream) {
+    if (type !== 'failed') continue;
+    while (!stream.destroyed) await scheduler.yield();
+    break;
+  }
+
+  // Assert
+  assert.ok(stream.errored instanceof StagesFailedError);
+});
+
+test('a break at a done event throws the error of the check of the next stage, whose code module does not parse', async () => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('incremental-', {
+    files: { ...files, 'code/broken.ts': 'export const = 1;\n' },
+  });
+  const pipeline = pipelineOf(root.path, [
+    making(root.path, 'a', [], writes(root.path, 'made/a', 'a')),
+    {
+      ...making(root.path, 'broken', [], breaks('never runs')),
+      code: [pathToFileURL(join(root.path, 'code/broken.ts'))],
+    },
+  ]);
+
+  // Act, Assert
+  await assert.rejects(async () => {
+    for await (const { type } of pipeline.run()) if (type === 'done') break;
+  }, SyntaxError);
+  assert.deepEqual(Object.keys(await lockStages(root.path)), ['a']);
 });
 
 void test.each(
