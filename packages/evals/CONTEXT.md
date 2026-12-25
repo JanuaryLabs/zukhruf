@@ -584,7 +584,7 @@ A class that builds one section from its input, such as `Summary` of a run log o
 A claim and the primitives that show its numbers. What a building block gives (core ADR 0008).
 
 **Claim**:
-The title of a section, computed from its numbers, such as "No difference beyond chance on values_recall (+4.6 [−0.6, +12.7])" (report ADR 0002).
+The title of a section, computed from its numbers, such as "No difference of deepseek over haiku beyond chance on values_recall (+4.6 [−0.6, +12.7])" (report ADR 0002).
 
 **Primitive**:
 One part of a section to draw, as data with no HTML: a table, bars, a scatter, a line, a heatmap, value pairs or a note. The set is closed (core ADR 0008).

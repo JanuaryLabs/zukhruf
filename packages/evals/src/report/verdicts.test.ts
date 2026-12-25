@@ -420,7 +420,7 @@ void test.each(
       scores: { values_f1: 'rises', recall: 'falls' },
       extreme: [499, 0],
       claim:
-        'No difference beyond chance on values_f1 (+0.500, simultaneous [-1.000, +0.500] at 95%); the other score is not beyond chance: the primary score did not pass',
+        'No difference of deepseek over haiku beyond chance on values_f1 (+0.500, simultaneous [-1.000, +0.500] at 95%); the other score is not beyond chance: the primary score did not pass',
     },
     {
       name: 'a primary score better beyond chance, and two secondary scores',
@@ -433,21 +433,22 @@ void test.each(
       name: 'an untested primary score, with no other score',
       scores: { values_f1: 'empty' },
       extreme: [0],
-      claim: 'values_f1 is untested: no resample gave it a whole in both runs',
+      claim:
+        'values_f1 is untested for deepseek against haiku: no resample gave it a whole in both runs',
     },
     {
       name: 'an untested primary score, and two secondary scores behind its closed gate of which one is untested',
       scores: { values_f1: 'empty', recall: 'rises', precision: 'empty' },
       extreme: [0, 0, 0],
       claim:
-        'values_f1 is untested: no resample gave it a whole in both runs; of the other 2 scores, 1 not beyond chance and 1 untested: the primary score did not pass',
+        'values_f1 is untested for deepseek against haiku: no resample gave it a whole in both runs; of the other 2 scores, 1 not beyond chance and 1 untested: the primary score did not pass',
     },
     {
       name: 'an untested primary score, and two tested secondary scores behind its closed gate',
       scores: { values_f1: 'empty', recall: 'rises', precision: 'falls' },
       extreme: [0, 0, 0],
       claim:
-        'values_f1 is untested: no resample gave it a whole in both runs; the other 2 scores are not beyond chance: the primary score did not pass',
+        'values_f1 is untested for deepseek against haiku: no resample gave it a whole in both runs; the other 2 scores are not beyond chance: the primary score did not pass',
     },
     {
       name: 'a primary score worse beyond chance, and two secondary scores behind its closed gate that are untested',
@@ -508,7 +509,7 @@ void test.each(
       rising: [],
       comparison: oneResample,
       claim:
-        'values_f1 is untested: no resample gave it a whole in both runs; the other 1,200 scores are untested',
+        'values_f1 is untested for deepseek against haiku: no resample gave it a whole in both runs; the other 1,200 scores are untested',
     },
     {
       name: 'an untested primary score, and one other score behind its closed gate',
@@ -516,7 +517,7 @@ void test.each(
       rising: ['recall'],
       comparison: oneResample,
       claim:
-        'values_f1 is untested: no resample gave it a whole in both runs; of the other 1,201 scores, 1 not beyond chance and 1,200 untested: the primary score did not pass',
+        'values_f1 is untested for deepseek against haiku: no resample gave it a whole in both runs; of the other 1,201 scores, 1 not beyond chance and 1,200 untested: the primary score did not pass',
     },
     {
       name: 'a primary score better beyond chance, and one other score better',
@@ -711,6 +712,56 @@ test('the claim names the family when it holds more than one change', () => {
     'deepseek is better than haiku beyond chance on values_f1, corrected for 3 changes: +0.500, simultaneous [0, ∞); of the other 1 score, 1 better and 0 worse',
   );
 });
+
+void test.each(
+  [
+    {
+      name: 'with no difference',
+      shape: 'rises',
+      claims: [
+        'No difference of deepseek over haiku beyond chance on values_f1, corrected for 2 changes (+0.500, simultaneous [-1.000, +0.500] at 97.5%)',
+        'No difference of qwen over haiku beyond chance on values_f1, corrected for 2 changes (+0.500, simultaneous [-1.000, +0.500] at 97.5%)',
+      ],
+    },
+    {
+      name: 'untested',
+      shape: 'empty',
+      claims: [
+        'values_f1 is untested for deepseek against haiku: no resample gave it a whole in both runs',
+        'values_f1 is untested for qwen against haiku: no resample gave it a whole in both runs',
+      ],
+    },
+  ] as const,
+  ({ name, shape, claims }) =>
+    test(`two changes of one family with the same numbers have claims that name their change: ${name}`, () => {
+      const deepseek = pairOf({ values_f1: shape });
+      const qwen = new RunPair(
+        deepseek.baseline,
+        log('qwen', [...deepseek.change.samples]),
+      );
+
+      const [first, second] = new ManyToOneVerdicts({
+        primary: higher('values_f1'),
+        secondaries: [],
+        comparison: scripted(499, 499),
+      }).verdicts({
+        baseline: experimentsOf(deepseek).baseline,
+        changes: [
+          ...experimentsOf(deepseek).changes,
+          ...experimentsOf(qwen).changes,
+        ],
+      });
+
+      assert.ok(second);
+      assert.deepEqual(
+        [
+          new Verdicts(deepseek, { verdicts: first }).claim,
+          new Verdicts(qwen, { verdicts: second }).claim,
+        ],
+        claims,
+      );
+    }),
+);
 
 void test.each(
   [

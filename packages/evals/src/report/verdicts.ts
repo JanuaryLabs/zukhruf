@@ -26,8 +26,8 @@ import {
 type Result = TestedVerdict['result'];
 
 // The labels of the two runs of the pair, as TestsMoved heads its columns
-// with them: a claim of better or worse names the run that is better or
-// worse, and the run it is compared with.
+// with them: a claim names the change and the run it is compared with, since
+// a page has one Verdicts for each change of a family.
 type Labels = { readonly baseline: string; readonly change: string };
 
 // ", corrected for 3 changes" when the family holds more than one change.
@@ -49,9 +49,9 @@ const ledOf = (
 ): string => {
   const { name } = primary.verdict;
   if (primary.result === 'untested')
-    return `${name} is untested: no resample gave it a whole in both runs`;
+    return `${name} is untested for ${change} against ${baseline}: no resample gave it a whole in both runs`;
   if (primary.result === 'inconclusive')
-    return `No difference beyond chance on ${name}${corrected(family)} (${differenceIn(primary)})`;
+    return `No difference of ${change} over ${baseline} beyond chance on ${name}${corrected(family)} (${differenceIn(primary)})`;
   return `${change} is ${primary.result} than ${baseline} beyond chance on ${name}${corrected(family)}: ${differenceIn(primary)}`;
 };
 
@@ -84,9 +84,9 @@ const claimOf = (verdicts: ChangeVerdicts, labels: Labels): string => {
 // secondary score can pass only when the primary score is better. The pair's
 // runs must be the verdicts' runs: the info.id of each log is the id of the
 // verdicts, and a pair of other ids is a RangeError. The claim leads with the primary score,
-// naming the change and the baseline by their labels when it is better or
-// worse and the family when it holds more than one change, and counts the
-// secondary scores (report ADR 0002); its interval is the primary score's
+// naming the change and the baseline by their labels in each result and, for
+// a tested primary score, the family when it holds more than one change, and
+// counts the secondary scores (report ADR 0002); its interval is the primary score's
 // simultaneous interval, which agrees with the verdict of the family, where
 // the marginal one may not (ADR 0019). Each row shows both intervals. An
 // untested score, as Summary shows a bar it could not test, has a row with no
