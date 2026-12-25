@@ -441,6 +441,7 @@ class SqliteJobQueueThread
 - [0013 The file records no release, and one release of the package works on a file](./docs/adr/0013-the-file-records-no-release-and-one-release-of-the-package-works-on-a-file.md)
 - [0014 The thread form takes the path, and builds its database inside its thread](./docs/adr/0014-the-thread-form-takes-the-path-and-builds-its-database-inside-its-thread.md)
 - [0015 Hosts move with a migration of @zukhruf/nx that rewrites each call it can prove, and logs the rest](./docs/adr/0015-hosts-move-with-a-migration-of-zukhruf-nx-that-rewrites-each-call-it-can-prove-and-logs-the-rest.md)
+- [0016 The oracle gives an error without the parameters that PGlite puts on it](./docs/adr/0016-the-oracle-gives-an-error-without-the-parameters-that-pglite-puts-on-it.md)
 
 ## Development
 

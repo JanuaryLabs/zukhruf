@@ -29,7 +29,7 @@ The tests in `src/parity`. Each scenario runs on real pg-boss over PGlite, then 
 _Avoid_: Conformance tests, compatibility tests, golden tests
 
 **Oracle**:
-Real pg-boss 12.39.0 on an in-memory PGlite, in the parity suite. What it observes is correct by definition.
+Real pg-boss 12.39.0 on an in-memory PGlite, in the parity suite, whose errors come without the parameters that PGlite puts on them (ADR 0016). What it observes is correct by definition.
 _Avoid_: Reference implementation, baseline, mock
 
 **Observation**:

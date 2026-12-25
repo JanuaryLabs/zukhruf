@@ -213,9 +213,26 @@ export class PgBossBackend {
     const errors: Error[] = [];
     const clock = new TestClock(ParityRun.start);
     const events = new RunEvents(clock);
+    const adapter = fromPglite(pglite);
     const boss = new PgBoss({
       backend: 'pglite',
-      db: fromPglite(pglite),
+      db: {
+        ...adapter,
+        // PGlite 0.6.1 puts the parameters of the failed call on its error,
+        // which node-postgres does not. pg-boss's fail() then stores a refused
+        // output again, inside the error, and is refused itself
+        // (docs/adr/0016).
+        executeSql: async (text, values) => {
+          try {
+            return await adapter.executeSql(text, values);
+          } catch (error) {
+            if (Error.isError(error)) {
+              Reflect.deleteProperty(error, 'params');
+            }
+            throw error;
+          }
+        },
+      },
       clock,
       migrate: false,
       schedule: false,

@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
-import { describe, it } from 'node:test';
+import { describe } from 'node:test';
+
+import { it } from '@zukhruf/parameterized-test';
 
 import { flush } from '../testing/flush.ts';
 import { id } from '../testing/job-id.ts';
+import { poll } from '../testing/poll.ts';
 import * as Parity from './parity.ts';
 
 // An output with each serialized error's stack replaced by whether it was
@@ -36,6 +39,17 @@ function driverError(error: unknown) {
     code: 'code' in error ? error.code : undefined,
   };
 }
+
+const invalidJson = {
+  name: 'error',
+  message: 'invalid input syntax for type json',
+  code: '22P02',
+};
+const unsupportedEscape = {
+  name: 'error',
+  message: 'unsupported Unicode escape sequence',
+  code: '22P05',
+};
 
 describe('outputs', () => {
   it('store what a one-job handler returns or throws, as pg-boss serializes it', async () => {
@@ -191,16 +205,6 @@ describe('outputs', () => {
     // before the driver sees it (manager.js:2202-2210). A
     // rejected fail() changes nothing; a rejected completion fails the job
     // with the driver's error (manager.js:725, 736-753).
-    const invalidJson = {
-      name: 'error',
-      message: 'invalid input syntax for type json',
-      code: '22P02',
-    };
-    const unsupportedEscape = {
-      name: 'error',
-      message: 'unsupported Unicode escape sequence',
-      code: '22P05',
-    };
     assert.deepStrictEqual(observed, {
       given: { state: 'failed', output: { a: 1 } },
       rejected: {
@@ -212,6 +216,94 @@ describe('outputs', () => {
         bigint: { error: null, state: 'failed' },
       },
       returnsDate: { state: 'failed', output: invalidJson },
+    });
+  });
+
+  // The refused completion throws, and the fail that follows stores the
+  // driver's error, which does not hold the output (manager.js:725, 736-753).
+  void it.each(
+    [
+      {
+        name: '\\u0000 in a value',
+        value: { text: 'a\u0000b' },
+        refusal: unsupportedEscape,
+      },
+      {
+        name: '\\u0000 in a key',
+        value: { 'a\u0000b': 1 },
+        refusal: unsupportedEscape,
+      },
+      {
+        name: 'a lone surrogate',
+        value: { text: 'a\ud800' },
+        refusal: invalidJson,
+      },
+    ],
+    ({ name, value, refusal }) =>
+      it(`retries a job whose handler returned ${name}, with the refusal as its output and no error event`, async () => {
+        const observed = await Parity.assertSame(
+          async ({ queue, clock, errors }) => {
+            await queue.start();
+            await queue.createQueue('jobs', { retryLimit: 1 });
+            await queue.send('jobs', null, { id: id(1) });
+            let calls = 0;
+            await queue.work('jobs', async () => {
+              calls += 1;
+              return value;
+            });
+            const seen = async () => {
+              const [job] = await queue.findJobs('jobs');
+              return { state: job?.state, output: driverError(job?.output) };
+            };
+            await flush(clock);
+            const first = await seen();
+            await poll(clock);
+            return { first, last: await seen(), calls, errors: errors.length };
+          },
+        );
+
+        assert.deepStrictEqual(observed, {
+          first: { state: 'retry', output: refusal },
+          last: { state: 'failed', output: refusal },
+          calls: 2,
+          errors: 0,
+        });
+      }),
+  );
+
+  // Here the fail itself is refused: the thrown error holds the escape.
+  it('leaves a job active, with an error event, when its handler throws an error that jsonb cannot store', async () => {
+    const observed = await Parity.assertSame(
+      async ({ queue, clock, errors }) => {
+        await queue.start();
+        await queue.createQueue('jobs', { retryLimit: 1 });
+        await queue.send('jobs', null, { id: id(1) });
+        await queue.work('jobs', async () => {
+          throw new Error('a\u0000b');
+        });
+        await flush(clock);
+        const [job] = await queue.findJobs('jobs');
+        return {
+          state: job?.state,
+          output: job?.output,
+          errors: errors.map((error) => ({
+            code: 'code' in error ? error.code : undefined,
+            message: error.message.replace(/Worker: .*\)/, 'Worker: <worker>)'),
+          })),
+        };
+      },
+    );
+
+    assert.deepStrictEqual(observed, {
+      state: 'active',
+      output: null,
+      errors: [
+        {
+          code: '22P05',
+          message:
+            'unsupported Unicode escape sequence (Queue: jobs, Worker: <worker>)',
+        },
+      ],
     });
   });
 });
