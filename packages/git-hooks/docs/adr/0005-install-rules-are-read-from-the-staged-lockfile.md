@@ -1,5 +1,7 @@
 # Two install rules of the monorepo standard are read from the staged lockfile
 
+Amended on 2026-12-25 (#5650): the `packages` option of `OneRuntimeCopy` adds to `react`, `react-dom` and `zod`, where it replaced them. A repo that named one more package lost the check of the three with no message. The one known use of the option to leave a default out, `packages: ['react', 'react-dom']` in context-compiler, left a version drift unchecked: `zod` 4.6.5 at the root and 4.6.7 in nine nested folders (#9947). ESLint treats its default file patterns the same way: they always match, and only an explicit ignore takes a file out. Here `allowed` is that explicit way. Not taken: a second option `extraPackages`, which keeps the option that can drop a default in silence.
+
 The monorepo standard (`packages/nx/README.md`, `## monorepo standard`) kept two install rules as prose, with no check (#4651):
 
 1. Keep one copy of each shared runtime package, and run `npm ls <pkg>` after each generator. Two copies of `react` fail with "Invalid hook call", and tooling that pins `zod` 3 puts a second `zod` in a bundle.

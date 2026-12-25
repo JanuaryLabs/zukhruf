@@ -2,9 +2,13 @@ import type { Commit } from './commit.ts';
 import { Lockfile } from './npm/lockfile.ts';
 import { type Outcome, Step } from './step.ts';
 
+// Always checked: a repo that names more packages keeps these. A copy that is
+// no fault goes into `allowed`, by its folder.
+const DEFAULT_PACKAGES = ['react', 'react-dom', 'zod'];
+
 export interface OneRuntimeCopyOptions {
-  // The runtime packages that must have one folder each. Replaces the
-  // default list.
+  // More runtime packages that must have one folder each, beside react,
+  // react-dom and zod, such as `ai`.
   readonly packages?: readonly string[];
   // A folder of the lockfile that may hold a second copy, such as
   // `node_modules/@expo/cli/node_modules/zod`, with the reason.
@@ -18,15 +22,12 @@ export interface OneRuntimeCopyOptions {
 // runs no npm (ADR 0005).
 export class OneRuntimeCopy extends Step<Commit> {
   readonly name = 'runtime-copies';
-  readonly #packages: readonly string[];
+  readonly #packages: ReadonlySet<string>;
   readonly #allowed: Readonly<Record<string, string>>;
 
-  constructor({
-    packages = ['react', 'react-dom', 'zod'],
-    allowed = {},
-  }: OneRuntimeCopyOptions = {}) {
+  constructor({ packages = [], allowed = {} }: OneRuntimeCopyOptions = {}) {
     super();
-    this.#packages = packages;
+    this.#packages = new Set([...DEFAULT_PACKAGES, ...packages]);
     this.#allowed = allowed;
   }
 
@@ -59,7 +60,7 @@ export class OneRuntimeCopy extends Step<Commit> {
           `${key} is allowed, but package-lock.json no longer has it: remove it from allowed`,
         );
     if (problems.length === 0)
-      return this.pass(`one copy of ${this.#packages.join(', ')}`);
+      return this.pass(`one copy of ${[...this.#packages].join(', ')}`);
     return this.fail(
       [
         'package-lock.json installs a runtime package more than once:',

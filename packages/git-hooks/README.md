@@ -144,7 +144,7 @@ await preCommit([new NoNumericPins(), new DockerfileInstallsFromLockfile()]);
 
 `OneRuntimeCopy` runs when a commit changes `package-lock.json`. It reads the staged lockfile, which lists each folder that `npm ci` installs, nested folders too, such as `node_modules/a/node_modules/react`. The commit stops when a runtime package has more than one folder, and the hook names each folder with its version. Two copies of `react` fail with "Invalid hook call", and two copies of `zod` put both in a bundle. Two folders of the same version count as two copies, because each is its own module. A workspace link is not a copy.
 
-The packages are `react`, `react-dom` and `zod`. `packages` replaces the list. Tooling that pins an older major, such as `zod` 3 for `@expo/cli`, gets its own copy when the root declares the runtime major: npm hoists the root's and nests the tool's. Name that folder in `allowed`, with the reason. The commit stops when an allowed folder is no longer in the lockfile, so remove it then.
+The step always checks `react`, `react-dom` and `zod`. `packages` names more, such as `ai`. Tooling that pins an older major, such as `zod` 3 for `@expo/cli`, gets its own copy when the root declares the runtime major: npm hoists the root's and nests the tool's. Name that folder in `allowed`, with the reason. The commit stops when an allowed folder is no longer in the lockfile, so remove it then.
 
 ```ts
 import { LockfileSync, OneRuntimeCopy, preCommit } from '@zukhruf/git-hooks';
@@ -1131,7 +1131,7 @@ class OneRuntimeCopy extends Step<Commit> {
   constructor(options?: OneRuntimeCopyOptions);
 } // name: 'runtime-copies'
 interface OneRuntimeCopyOptions {
-  readonly packages?: readonly string[]; // default: ['react', 'react-dom', 'zod']
+  readonly packages?: readonly string[]; // checked beside react, react-dom and zod; default: []
   readonly allowed?: Readonly<Record<string, string>>; // lockfile folder: reason
 }
 class NoOutsideLinks extends Step<Commit> {
