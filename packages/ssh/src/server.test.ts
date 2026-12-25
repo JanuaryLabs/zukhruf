@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
-import { type Socket, connect, createServer } from 'node:net';
+import { type Socket, connect } from 'node:net';
 import { join } from 'node:path';
 import type { Readable } from 'node:stream';
 import { text } from 'node:stream/consumers';
@@ -10,6 +10,8 @@ import { setImmediate as nextMacrotask } from 'node:timers/promises';
 import { createClock } from '@sinonjs/fake-timers';
 
 import { Latch } from '@zukhruf/async';
+import { Server, TcpEndpoint } from '@zukhruf/net';
+import { PipeEndpoint } from '@zukhruf/pipes';
 import { Command, ExitError as ProcessExitError } from '@zukhruf/process';
 
 import {
@@ -82,32 +84,13 @@ async function command(
   }
 }
 
-/** A TCP server on 127.0.0.1 that answers each connection with what it read, in upper case. */
-async function upperCaseServer(): Promise<{
-  readonly port: number;
-  close(): Promise<void>;
-}> {
-  const server = createServer({ allowHalfOpen: true }, (socket) => {
+/** A TCP server that answers each connection with what it read, in upper case. */
+const upperCaseServer = new Server(
+  (socket) => {
     void readToEnd(socket).then((data) => socket.end(data.toUpperCase()));
-  });
-  const listening = new Latch();
-  server.listen(0, '127.0.0.1', () => {
-    listening.open();
-  });
-  await listening.wait();
-  const address = server.address();
-  if (address === null || typeof address === 'string') {
-    throw new Error('no TCP port');
-  }
-  return {
-    port: address.port,
-    close: async () => {
-      const closed = new Latch();
-      server.close(() => closed.open());
-      await closed.wait();
-    },
-  };
-}
+  },
+  { allowHalfOpen: true },
+);
 
 /** The data of `stream` up to its end. Unlike text() of node:stream/consumers, it keeps the stream open for writing. */
 async function readToEnd(stream: Readable): Promise<string> {
@@ -581,28 +564,16 @@ test(
       });
     });
     const agent = join(rig.directory, 'agent.sock');
-    const agentServer = createServer((socket) => {
+    await using _agentServer = await new Server((socket) => {
       socket.destroy();
-    });
-    const listening = new Latch();
-    agentServer.listen(agent, () => {
-      listening.open();
-    });
-    await listening.wait();
+    }).serve(new PipeEndpoint(agent, { prefix: 'ssh' }));
 
-    try {
-      // Act
-      const ssh = await rig.ssh(
-        ['-A', '-o', `IdentityAgent=${agent}`],
-        ['true'],
-      );
+    // Act
+    const ssh = await rig.ssh(['-A', '-o', `IdentityAgent=${agent}`], ['true']);
 
-      // Assert
-      assert.equal(ssh.code, 0, ssh.stderr);
-      assert.ok(types.includes('auth-agent-req@openssh.com'), types.join());
-    } finally {
-      agentServer.close();
-    }
+    // Assert
+    assert.equal(ssh.code, 0, ssh.stderr);
+    assert.ok(types.includes('auth-agent-req@openssh.com'), types.join());
   },
 );
 
@@ -611,7 +582,7 @@ test(
   { skip: noSsh },
   async () => {
     // Arrange
-    const target = await upperCaseServer();
+    const target = await upperCaseServer.serve(new TcpEndpoint());
     const seen: { address?: string } = {};
     try {
       await using rig = await startSshClientRig(async (socket) => {
@@ -626,20 +597,24 @@ test(
           }
           seen.address = channel.address;
           const stream = channel.accept();
-          const upstream = connect(target.port, '127.0.0.1');
+          const upstream = connect(target.address.port, '127.0.0.1');
           stream.pipe(upstream).pipe(stream);
         }
       });
 
       // Act
-      const ssh = await rig.ssh(['-W', `127.0.0.1:${target.port}`], [], {
-        input: 'ping',
-      });
+      const ssh = await rig.ssh(
+        ['-W', `127.0.0.1:${target.address.port}`],
+        [],
+        {
+          input: 'ping',
+        },
+      );
 
       // Assert
       assert.equal(ssh.code, 0, ssh.stderr);
       assert.equal(ssh.stdout, 'PING');
-      assert.equal(seen.address, `127.0.0.1:${target.port}`);
+      assert.equal(seen.address, `127.0.0.1:${target.address.port}`);
     } finally {
       await target.close();
     }
@@ -724,7 +699,7 @@ test(
   { skip: noSsh },
   async () => {
     // Arrange
-    const target = await upperCaseServer();
+    const target = await upperCaseServer.serve(new TcpEndpoint());
     const seen: { address?: string; reply?: string } = {};
     try {
       await using rig = await startSshClientRig(async (socket) => {
@@ -759,7 +734,12 @@ test(
 
       // Act
       const ssh = await rig.ssh(
-        ['-o', 'ExitOnForwardFailure=yes', '-R', `0:127.0.0.1:${target.port}`],
+        [
+          '-o',
+          'ExitOnForwardFailure=yes',
+          '-R',
+          `0:127.0.0.1:${target.address.port}`,
+        ],
         ['true'],
       );
 
@@ -835,29 +815,20 @@ test(
     });
     const local = join(rig.directory, 'local.sock');
     const remote = join(rig.directory, 'remote.sock');
-    const localServer = createServer({ allowHalfOpen: true }, (socket) => {
-      void readToEnd(socket).then((data) => socket.end(data.toUpperCase()));
-    });
-    const listening = new Latch();
-    localServer.listen(local, () => {
-      listening.open();
-    });
-    await listening.wait();
+    await using _localServer = await upperCaseServer.serve(
+      new PipeEndpoint(local, { prefix: 'ssh' }),
+    );
 
-    try {
-      // Act
-      const ssh = await rig.ssh(
-        ['-o', 'ExitOnForwardFailure=yes', '-R', `${remote}:${local}`],
-        ['true'],
-      );
+    // Act
+    const ssh = await rig.ssh(
+      ['-o', 'ExitOnForwardFailure=yes', '-R', `${remote}:${local}`],
+      ['true'],
+    );
 
-      // Assert
-      assert.equal(ssh.code, 0, ssh.stderr);
-      assert.equal(seen.path, remote);
-      assert.equal(seen.reply, 'PING');
-    } finally {
-      localServer.close();
-    }
+    // Assert
+    assert.equal(ssh.code, 0, ssh.stderr);
+    assert.equal(seen.path, remote);
+    assert.equal(seen.reply, 'PING');
   },
 );
 

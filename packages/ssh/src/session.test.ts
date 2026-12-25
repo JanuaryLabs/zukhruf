@@ -16,6 +16,7 @@ import {
 } from './index.ts';
 import { dial } from './testing/dial.ts';
 import { hostKey } from './testing/host-key.ts';
+import { serveSsh2 } from './testing/ssh2-server.ts';
 import { startSshd } from './testing/sshd.ts';
 
 const noSshd = process.platform === 'win32' ? 'Windows has no sshd' : false;
@@ -532,34 +533,28 @@ test(
   },
 );
 
-/** An ssh2 server on 127.0.0.1 that accepts every user and each session channel, and gives each exec request to `exec`, with its connection and the refusal of the request, and never answers it otherwise. */
-async function startExecServer(
+/** An ssh2 server that accepts every user and each session channel, and gives each exec request to `exec`, with its connection and the refusal of the request, and never answers it otherwise. */
+function execServer(
   exec: (connection: ssh2.Connection, reject: () => void) => void,
-) {
-  const server = new ssh2.Server({ hostKeys: [hostKey()] }, (connection) => {
+): ssh2.Server {
+  return new ssh2.Server({ hostKeys: [hostKey()] }, (connection) => {
     connection.on('error', () => {});
     connection.on('authentication', (context) => context.accept());
     connection.on('session', (accept) => {
       accept().on('exec', (_accept, reject) => exec(connection, reject));
     });
   });
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  const address = server.address();
-  assert.ok(address instanceof Object);
-  return {
-    address: `127.0.0.1:${address.port}`,
-    [Symbol.dispose]: () => void server.close(),
-  };
 }
 
 test('when the connection is lost after the channel opened and before the server answered the exec, start rejects with ExitMissingError whose cause is the error that ended the connection, as wait does after the start (#7880)', async () => {
   // Arrange: the server ends the connection when the exec request comes,
   // before it answers it, as a command that kills sshd at once can (#7854).
-  using server = await startExecServer((connection) => {
-    connection.end();
-  });
-  await using client = await Client.dial(server.address, {
+  await using server = await serveSsh2(
+    execServer((connection) => {
+      connection.end();
+    }),
+  );
+  await using client = await Client.dial(`127.0.0.1:${server.address.port}`, {
     user: 'test',
     auth: [{ type: 'password', password: 'test' }],
     hostKey: () => undefined,
@@ -585,8 +580,10 @@ test('when the connection is lost after the channel opened and before the server
 
 test('when the server refuses the exec and the connection stays up, start rejects with the refusal of ssh2, which has no cause', async () => {
   // Arrange
-  using server = await startExecServer((_connection, reject) => reject());
-  await using client = await Client.dial(server.address, {
+  await using server = await serveSsh2(
+    execServer((_connection, reject) => reject()),
+  );
+  await using client = await Client.dial(`127.0.0.1:${server.address.port}`, {
     user: 'test',
     auth: [{ type: 'password', password: 'test' }],
     hostKey: () => undefined,

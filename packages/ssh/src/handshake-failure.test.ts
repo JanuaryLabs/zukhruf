@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
-import { type Server, type Socket, createServer } from 'node:net';
+import type { Socket } from 'node:net';
 
 import { createClock } from '@sinonjs/fake-timers';
 import ssh2 from 'ssh2';
 
+import { Server, TcpEndpoint } from '@zukhruf/net';
 import { test } from '@zukhruf/parameterized-test';
 
 import {
@@ -15,22 +15,7 @@ import {
 } from './index.ts';
 import { KeyError, KnownHosts, RevokedError } from './knownhosts.ts';
 import { hostKey } from './testing/host-key.ts';
-
-/** Listens on a free port of 127.0.0.1 until disposal. */
-async function serve(
-  server: ssh2.Server | Server,
-): Promise<AsyncDisposable & { readonly port: number }> {
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  const address = server.address();
-  assert.ok(address instanceof Object);
-  return {
-    port: address.port,
-    async [Symbol.asyncDispose]() {
-      server.close();
-    },
-  };
-}
+import { serveSsh2 } from './testing/ssh2-server.ts';
 
 /** An ssh2 server whose host key is a new P-256 key, and that refuses every auth method but password, and every password. */
 function refusingServer(): ssh2.Server {
@@ -50,12 +35,12 @@ function dial(port: number, config: Partial<ClientConfig> = {}) {
   });
 }
 
-void test("a server that refuses every auth method rejects the dial with AuthenticationError, whose message is Go's, ssh: handshake failed: and the refusal", async () => {
+void test("a server that refuses every auth method rejects the dial with AuthenticationError, whose message is Go's, ssh: handshake failed: and the refusal", async (t) => {
   // Arrange
-  await using server = await serve(refusingServer());
+  await using server = await serveSsh2(refusingServer());
 
   // Act
-  const dialing = dial(server.port);
+  const dialing = dial(server.address.port);
 
   // Assert
   await assert.rejects(dialing, (error) => {
@@ -68,6 +53,7 @@ void test("a server that refuses every auth method rejects the dial with Authent
     assert.deepEqual(error.allowed, ['password']);
     return true;
   });
+  await server.shutdown(t.signal);
 });
 
 void test.each(
@@ -104,7 +90,7 @@ void test.each(
     },
   ],
   ({ name, config }) =>
-    test(`the same error of ${name} on two dials rejects each with a new Error, Go's ssh: handshake failed: and its message once, whose cause it is, and leaves the error of the caller as it is`, async () => {
+    test(`the same error of ${name} on two dials rejects each with a new Error, Go's ssh: handshake failed: and its message once, whose cause it is, and leaves the error of the caller as it is`, async (t) => {
       // Arrange
       const server = new ssh2.Server(
         { hostKeys: [hostKey()] },
@@ -121,14 +107,14 @@ void test.each(
           });
         },
       );
-      await using listening = await serve(server);
+      await using listening = await serveSsh2(server);
       const cause = new Error('the cause');
       const thrown = new Error('the callback refused', { cause });
 
       // Act
       const refusals = await Promise.all(
         [1, 2].map(() =>
-          dial(listening.port, config(thrown)).then(
+          dial(listening.address.port, config(thrown)).then(
             async (client) => {
               await client.close();
               return 'logged in';
@@ -150,16 +136,17 @@ void test.each(
       }
       assert.equal(thrown.message, 'the callback refused');
       assert.equal(thrown.cause, cause);
+      await listening.shutdown(t.signal);
     }),
 );
 
 void test("a hostKey of KnownHosts that does not know the key rejects the dial with a new KeyError, Go's ssh: handshake failed: and the message of the KeyError of KnownHosts, which is its cause", async () => {
   // Arrange
-  await using server = await serve(refusingServer());
+  await using server = await serveSsh2(refusingServer());
   const knownHosts = await KnownHosts.read([]);
 
   // Act
-  const dialing = dial(server.port, {
+  const dialing = dial(server.address.port, {
     hostKey: (hostname, port, key) => knownHosts.check(hostname, port, key),
   });
 
@@ -168,13 +155,13 @@ void test("a hostKey of KnownHosts that does not know the key rejects the dial w
     assert.ok(error instanceof KeyError, String(error));
     assert.equal(
       error.message,
-      `ssh: handshake failed: knownhosts: the host key of [127.0.0.1]:${server.port} is unknown`,
+      `ssh: handshake failed: knownhosts: the host key of [127.0.0.1]:${server.address.port} is unknown`,
     );
     assert.deepEqual(error.want, []);
     assert.ok(error.cause instanceof KeyError);
     assert.equal(
       error.cause.message,
-      `knownhosts: the host key of [127.0.0.1]:${server.port} is unknown`,
+      `knownhosts: the host key of [127.0.0.1]:${server.address.port} is unknown`,
     );
     return true;
   });
@@ -199,14 +186,14 @@ void test.each(
   ({ name, thrown: make }) =>
     test(`the same ${name} that hostKey throws on two dials rejects each with a new ${name} with its fields, Go's ssh: handshake failed: and its message once, whose cause it is, and leaves it as it is`, async () => {
       // Arrange
-      await using server = await serve(refusingServer());
+      await using server = await serveSsh2(refusingServer());
       const thrown = make();
       const message = thrown.message;
 
       // Act
       const refusals = await Promise.all(
         [1, 2].map(() =>
-          dial(server.port, {
+          dial(server.address.port, {
             hostKey: () => {
               throw thrown;
             },
@@ -256,15 +243,13 @@ void test.each(
   ({ name, greet, message }) =>
     test(`a server that closes the connection ${name} rejects the dial with Go's ssh: handshake failed: before the text of the close`, async () => {
       // Arrange
-      await using server = await serve(
-        createServer((socket) => {
-          socket.on('error', () => {});
-          greet(socket);
-        }),
-      );
+      await using server = await new Server((socket) => {
+        socket.on('error', () => {});
+        greet(socket);
+      }).serve(new TcpEndpoint());
 
       // Act
-      const dialing = dial(server.port);
+      const dialing = dial(server.address.port);
 
       // Assert
       await assert.rejects(dialing, { message });
@@ -273,10 +258,9 @@ void test.each(
 
 void test("a refused TCP connect rejects the dial with the error of Node.js as it is, as Go's Dial returns the error of net.Dial: the handshake has not begun", async () => {
   // Arrange
-  const closed = createServer();
-  const port = (await serve(closed)).port;
-  closed.close();
-  await once(closed, 'close');
+  const closed = await new Server(() => undefined).serve(new TcpEndpoint());
+  const { port } = closed.address;
+  await closed.close();
 
   // Act
   const dialing = dial(port);
@@ -295,14 +279,12 @@ void test('an error of the connection after the dial resolved is no handshake fa
     connection.on('error', () => {});
     connection.on('authentication', (context) => context.accept());
   });
-  await using server = await serve(
-    createServer((socket) => {
-      socket.on('error', () => {});
-      sockets.push(socket);
-      ssh.injectSocket(socket);
-    }),
-  );
-  await using client = await dial(server.port);
+  await using server = await new Server((socket) => {
+    socket.on('error', () => {});
+    sockets.push(socket);
+    ssh.injectSocket(socket);
+  }).serve(new TcpEndpoint());
+  await using client = await dial(server.address.port);
 
   // Act
   for (const socket of sockets) socket.resetAndDestroy();

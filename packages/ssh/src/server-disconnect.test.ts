@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
-import { createServer } from 'node:net';
 
 import { createClock } from '@sinonjs/fake-timers';
 import ssh2 from 'ssh2';
 
+import { Server, TcpEndpoint } from '@zukhruf/net';
 import { test } from '@zukhruf/parameterized-test';
 
 import { Client } from './index.ts';
 import { hostKey } from './testing/host-key.ts';
+import { serveSsh2 } from './testing/ssh2-server.ts';
 
 /**
  * The parts of an ssh2 1.17.0 Protocol that its disconnect() uses to send
@@ -65,35 +65,29 @@ void test.each(
   ({ name, reason, description, message }) =>
     test(`when the server sends SSH_MSG_DISCONNECT with ${name}, wait() rejects with Go's text: the reason code and the description that Go's %q quotes`, async () => {
       // Arrange
-      const server = new ssh2.Server(
-        { hostKeys: [hostKey()] },
-        (connection) => {
+      await using server = await serveSsh2(
+        new ssh2.Server({ hostKeys: [hostKey()] }, (connection) => {
           connection.on('error', () => {});
           connection.on('authentication', (context) => context.accept());
           connection.once('ready', () =>
             sendDisconnect(connection, reason, description),
           );
-        },
+        }),
       );
-      server.listen(0, '127.0.0.1');
-      await once(server, 'listening');
-      try {
-        const address = server.address();
-        assert.ok(address instanceof Object);
 
-        // Act
-        await using client = await Client.dial(`127.0.0.1:${address.port}`, {
+      // Act
+      await using client = await Client.dial(
+        `127.0.0.1:${server.address.port}`,
+        {
           user: 'test',
           auth: [{ type: 'password', password: 'test' }],
           hostKey: () => undefined,
           clock: createClock(),
-        });
+        },
+      );
 
-        // Assert
-        await assert.rejects(client.wait(), { message });
-      } finally {
-        server.close();
-      }
+      // Assert
+      await assert.rejects(client.wait(), { message });
     }),
 );
 
@@ -114,40 +108,32 @@ void test.each(
     },
   ],
   ({ name, reason, description, message }) =>
-    test(`when the server sends SSH_MSG_DISCONNECT with ${name} before the user authentication ends, the dial rejects with Go's text, ssh: handshake failed: and the disconnect`, async () => {
+    test(`when the server sends SSH_MSG_DISCONNECT with ${name} before the user authentication ends, the dial rejects with Go's text, ssh: handshake failed: and the disconnect`, async (t) => {
       // Arrange
-      const server = new ssh2.Server(
-        { hostKeys: [hostKey()] },
-        (connection) => {
+      await using server = await serveSsh2(
+        new ssh2.Server({ hostKeys: [hostKey()] }, (connection) => {
           connection.on('error', () => {});
           connection.once('authentication', () =>
             sendDisconnect(connection, reason, description),
           );
-        },
+        }),
       );
-      server.listen(0, '127.0.0.1');
-      await once(server, 'listening');
-      try {
-        const address = server.address();
-        assert.ok(address instanceof Object);
 
-        // Act
-        const dialing = Client.dial(`127.0.0.1:${address.port}`, {
-          user: 'test',
-          auth: [{ type: 'password', password: 'test' }],
-          hostKey: () => undefined,
-          clock: createClock(),
-        });
+      // Act
+      const dialing = Client.dial(`127.0.0.1:${server.address.port}`, {
+        user: 'test',
+        auth: [{ type: 'password', password: 'test' }],
+        hostKey: () => undefined,
+        clock: createClock(),
+      });
 
-        // Assert
-        await assert.rejects(dialing, { message });
-      } finally {
-        server.close();
-      }
+      // Assert
+      await assert.rejects(dialing, { message });
+      await server.shutdown(t.signal);
     }),
 );
 
-void test("when the server sends SSH_MSG_DISCONNECT in place of its KEXINIT, during the key exchange, the dial rejects with Go's text, ssh: handshake failed: and the disconnect", async () => {
+void test("when the server sends SSH_MSG_DISCONNECT in place of its KEXINIT, during the key exchange, the dial rejects with Go's text, ssh: handshake failed: and the disconnect", async (t) => {
   // Arrange
   // An SSH_MSG_DISCONNECT packet in the clear (RFC 4253 §6), with
   // SSH_DISCONNECT_KEY_EXCHANGE_FAILED, as a server sends it before keys exist.
@@ -162,32 +148,25 @@ void test("when the server sends SSH_MSG_DISCONNECT in place of its KEXINIT, dur
   packet.writeUInt32BE(1 + payload.length + padding, 0);
   packet[4] = padding;
   payload.copy(packet, 5);
-  const server = createServer((socket) => {
+  await using server = await new Server((socket) => {
     socket.on('error', () => {});
     socket.write('SSH-2.0-test\r\n');
     socket.once('data', () => {
       socket.write(packet);
     });
+  }).serve(new TcpEndpoint());
+
+  // Act
+  const dialing = Client.dial(`127.0.0.1:${server.address.port}`, {
+    user: 'test',
+    auth: [{ type: 'password', password: 'test' }],
+    hostKey: () => undefined,
+    clock: createClock(),
   });
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  try {
-    const address = server.address();
-    assert.ok(address instanceof Object);
 
-    // Act
-    const dialing = Client.dial(`127.0.0.1:${address.port}`, {
-      user: 'test',
-      auth: [{ type: 'password', password: 'test' }],
-      hostKey: () => undefined,
-      clock: createClock(),
-    });
-
-    // Assert
-    await assert.rejects(dialing, {
-      message: String.raw`ssh: handshake failed: ssh: disconnect, reason 3: "no common \"kex\""`,
-    });
-  } finally {
-    server.close();
-  }
+  // Assert
+  await assert.rejects(dialing, {
+    message: String.raw`ssh: handshake failed: ssh: disconnect, reason 3: "no common \"kex\""`,
+  });
+  await server.shutdown(t.signal);
 });
