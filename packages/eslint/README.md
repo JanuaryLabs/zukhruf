@@ -379,7 +379,7 @@ The fix writes the installed version. An alias spec `npm:<name>@<range>` is chec
 
 ## React
 
-`@zukhruf/eslint/react` gives the configs that the React community maintains. The package adds no rule of its own to them. It gives each of their rules that is on as an error, also one that its plugin ships as a warning ([ADR 0031](./docs/adr/0031-every-rule-ships-as-an-error-and-two-stay-warnings-until-zukhruf-has-no-finding-of-theirs.md)), and it sets the options of one rule, below. Use it in the `eslint.config.mjs` of a React project. Put it first, and then the root config, as before:
+`@zukhruf/eslint/react` gives the configs that the React community maintains. The package adds no rule of its own to them. It gives each of their rules that is on as an error, also one that its plugin ships as a warning ([ADR 0031](./docs/adr/0031-every-rule-ships-as-an-error-and-two-stay-warnings-until-zukhruf-has-no-finding-of-theirs.md)), it sets the options of one rule, below, and it turns on again 3 rules that one of the configs turns off, also below. Use it in the `eslint.config.mjs` of a React project. Put it first, and then the root config, as before:
 
 ```js
 import react from '@zukhruf/eslint/react';
