@@ -75,7 +75,7 @@ test('a run whose signal aborts while the run spawns its process rejects with it
   using spawns = new Spawns(() => controller.abort(reason));
   const run = spawns.run(() =>
     new Command(process.execPath, ['-e', 'setInterval(() => {}, 1000);'], {
-      clock: globalThis,
+      clock: createClock(),
       env: {},
     }).run({ signal: controller.signal }),
   );
@@ -96,7 +96,7 @@ test('an abort during a run rejects with its reason only when no member of the p
       '-c',
       `echo $$ > '${pids}'; /bin/sh -c "${lingering}" >/dev/null 2>&1 & wait`,
     ],
-    { clock: globalThis, env: {} },
+    { clock: createClock(), env: {} },
   );
   const controller = new AbortController();
   const reason = new Error('stop');

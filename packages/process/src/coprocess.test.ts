@@ -63,12 +63,10 @@ lines.on('line', (line) => {
 });
 `;
 
-const echo = () =>
-  new Command(process.execPath, ['-e', ECHO], {
-    clock: globalThis,
-    env: {},
-    name: 'Echo',
-  });
+const echo = ({
+  clock = globalThis,
+}: { clock?: CommandOptions['clock'] } = {}) =>
+  new Command(process.execPath, ['-e', ECHO], { clock, env: {}, name: 'Echo' });
 
 /** The process of `echo()`, with a child in its group that has `stdio` and runs `source`. */
 const echoWithChild = (
@@ -736,7 +734,7 @@ test('close() of a program that ignores the end of stdin waits until a stop, and
 
 test('the disposal stops the process group and resolves after its end', async () => {
   // Arrange
-  const started = await echo().start();
+  const started = await echo({ clock: createClock() }).start();
   const group = groupOf(started.pid);
 
   let ended = false;

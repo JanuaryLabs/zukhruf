@@ -410,7 +410,7 @@ test("a 'stream' stdout that nobody reads gives, after a stop, every byte that t
   );
 });
 
-test("a stop reads on from a 'stream' only when the group is gone: of a child that ignores SIGTERM and writes without end until the SIGKILL, the stream holds only what the buffers do", async (t) => {
+test("a stop reads on from a 'stream' only once the program has exited and no member of the group can run on: of a child that ignores SIGTERM and writes without end until the SIGKILL, the stream holds only what the buffers do", async (t) => {
   // Arrange: the child writes once the process itself has exited, else the
   // SIGTERM could end the process first, and the stop waits for its first
   // bytes. The child could write gigabytes in the grace, and the buffers hold
