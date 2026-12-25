@@ -7,6 +7,7 @@ import {
   BinCmdOperator,
   BinTestOperator,
   type BinaryCmd,
+  type CallExpr,
   type CaseClause,
   CaseOperator,
   type CmdSubst,
@@ -21,6 +22,8 @@ import {
   type Node,
   ParExpOperator,
   type ProcSubst,
+  RedirOperator,
+  type Redirect,
   type Stmt,
   type Word as SyntaxWord,
   UnAritOperator,
@@ -41,7 +44,7 @@ import {
 } from './environment.ts';
 import { type FolderCommand, cd, unknownMove } from './folder.ts';
 import { returned } from './frames.ts';
-import { readOptions } from './getopt.ts';
+import { MASK, readOptions } from './getopt.ts';
 import { ENV as ENV_OPTIONS } from './grammars.generated.ts';
 import { movedExport } from './maintained.ts';
 import {
@@ -146,9 +149,12 @@ import {
   type FedText,
   type Known,
   type Positional,
+  argumentFields,
   arithmValue,
   assignedWord,
   commandWords,
+  knownFields,
+  maskedText,
   nodeText,
   positionalFrom,
   scriptText,
@@ -157,6 +163,7 @@ import {
   stdoutToFile,
   toWord,
   unescapeAnsiC,
+  valueWord,
   wordFields,
   wordValue,
 } from './words.ts';
@@ -168,7 +175,7 @@ import {
   SHELL_PRECOMMANDS,
   SSH,
   SU,
-  TIME,
+  TIME_KEYWORD,
   type Unwrapped,
   WATCH,
   WRAPPERS,
@@ -177,8 +184,8 @@ import {
   dockerCommand,
   npmRunner,
   onPath,
+  programOptions,
   unwrap,
-  unwrapSubcommand,
 } from './wrappers.ts';
 
 // The EXIT traps a shell may run as it exits, from the scope it may end with.
@@ -393,11 +400,14 @@ function* ignoringErrexit<T>(walker: Walker, steps: () => Steps<T>): Steps<T> {
   return result;
 }
 
-// Whether a command that failed, leaving `failed`, ends the shell: errexit holds there
-// and the walk does not stand where it is ignored. Where errexit is not known, the paths
-// run on, as they do with it off.
-const errexits = (walker: Walker, failed: Scope): boolean =>
-  !walker.ignoresErrexit && failed.options.errexit === true;
+// Adds the paths where a command failed, leaving `failed`: they end the shell where errexit
+// holds there and the walk does not stand where it is ignored, and run on where it is off.
+// Where errexit is not known, as after `set -e > log`, the shell may do either.
+function addFailed(walker: Walker, ends: Ends, failed: Scope): Ends {
+  const errexit = !walker.ignoresErrexit && failed.options.errexit;
+  if (errexit !== false) add(ends, 'exit', clone(failed));
+  return errexit === true ? ends : add(ends, 'next', failed);
+}
 
 // Walks `steps` with the jumps of its commands going where `reach` says.
 function* within<T>(
@@ -448,27 +458,106 @@ function* statement(
   const passed = take(ends, 'passed');
   if (passed !== undefined) add(ends, 'next', passed);
   const failed = take(ends, 'failed');
-  if (failed !== undefined)
-    add(
-      ends,
-      !stmt?.negated && errexits(walker, failed) ? 'exit' : 'next',
-      failed,
-    );
-  return ends;
+  if (failed === undefined) return ends;
+  return stmt?.negated === true
+    ? add(ends, 'next', failed)
+    : addFailed(walker, ends, failed);
 }
 
-// Whether each redirection of the statement goes to /dev/null, which the shell opens:
-// another may fail, and the command fails with it (bash 5.3.9: `[ -n x ] > /nope/f`
-// fails), so a test with one has no status the walk knows.
-const redirectsOnlyToDevNull = (
-  walker: Walker,
+// The bytes a pipe takes in one write on every system (POSIX's _POSIX_PIPE_BUF); the newline
+// bash adds to a here-string is one of them.
+const PIPE_BYTES = 512;
+
+// Whether each redirection of the statement surely opens, by the text of the statement
+// alone: what a target with an expansion names depends on values, IFS, options and the
+// order of the shell's steps, so it never surely opens. Any other redirection may fail, and
+// the command then does not run (bash 5.3.9: `[ -n x ] > /nope/f` fails), so the statement
+// also leaves as refusedEnds says. A descriptor past the limit of open files fails, and
+// `{fd}>` where fd is readonly (probed), so only one of a single digit counts.
+function redirectionsHold(
+  source: Buffer,
   stmt: Stmt,
-  scope: Scope,
-): boolean =>
-  stmt.redirs.every((node) => {
-    const { target } = redirection(walker, node, scope);
-    return target?.kind === 'known' && target.value === '/dev/null';
-  });
+  variant: ShellVariant,
+): boolean {
+  // The descriptors open for output by the redirections before, which the shell processes
+  // from left to right (bash(1) REDIRECTION).
+  const outputs = new Set<string>();
+  for (const node of stmt.redirs) {
+    const input = source[node.opPos.offset] === '<'.charCodeAt(0);
+    const fd = node.n?.value ?? (input ? '0' : '1');
+    if (!/^\d$/.test(fd)) return false;
+    if (!redirectionOpens(source, node, fd, variant, outputs)) return false;
+    if (input) outputs.delete(fd);
+    else outputs.add(fd);
+  }
+  return true;
+}
+
+// Whether a word holds no expansion and a pipe takes its text, counted before quote
+// removal, which makes no text longer. `$"…"` is translated by the locale.
+function isShortText(word: SyntaxWord): boolean {
+  const parts = word.parts.flatMap((part) =>
+    part.type === 'DblQuoted' && !part.dollar ? part.parts : [part],
+  );
+  return (
+    parts.every((part) => part.type === 'Lit' || part.type === 'SglQuoted') &&
+    Buffer.byteLength(parts.map(({ value }) => value).join('')) < PIPE_BYTES
+  );
+}
+
+function redirectionOpens(
+  source: Buffer,
+  node: Redirect,
+  fd: string,
+  variant: ShellVariant,
+  outputs: ReadonlySet<string>,
+): boolean {
+  if (node.word === null) return false;
+  const target = scriptText(source, node.word);
+  switch (node.op) {
+    // bash feeds a here-document and a here-string alike (redir.c here_document_to_fd): a
+    // short text through a pipe, an empty one from /dev/null and a long one from a temporary
+    // file. zsh writes each to a temporary file.
+    case RedirOperator.Hdoc:
+    case RedirOperator.DashHdoc:
+      return (
+        variant === 'bash' && (node.hdoc === null || isShortText(node.hdoc))
+      );
+    // bash expands a `~` that starts a here-string or stands after a `:` in it (probed).
+    case RedirOperator.WordHdoc:
+      return (
+        variant === 'bash' && !target.includes('~') && isShortText(node.word)
+      );
+    // A copy fails where the line closed the descriptor it copies, and `<&FILE` is an
+    // ambiguous redirect.
+    case RedirOperator.DplIn:
+      return false;
+    // `>&FILE` opens the file on descriptor 1 alone: `2>&FILE` is an ambiguous redirect.
+    // POSIX leaves it unspecified (XCU 2.7.6), and dash refuses it.
+    case RedirOperator.DplOut:
+      return (
+        outputs.has(target) ||
+        (variant !== 'posix' && fd === '1' && target === '/dev/null')
+      );
+    default:
+      return target === '/dev/null';
+  }
+}
+
+// `{name}>` writes the number of the descriptor it opens to the variable, and one that fails
+// writes nothing.
+function forgetDescriptor(redirect: Redirect, scope: Scope): void {
+  const name = /^\{([a-z_]\w*)/i.exec(redirect.n?.value ?? '')?.[1];
+  if (name === undefined) return;
+  const written = target(scope, name);
+  if (written === null) {
+    forgetAll(scope);
+    return;
+  }
+  const was = scope.variables.get(written);
+  forgetNumber(scope, written);
+  scope.variables.update(written, (now) => joinVariable(was, now));
+}
 
 // The paths out of a statement, with those where its command is known to fail on
 // `failed` and those where it is known to pass on `passed` (see Edge).
@@ -482,9 +571,19 @@ function* statementEnds(
   const stdoutRedirected =
     filtered || stmt.redirs.some((r) => stdoutToFile(walker.source, r));
   // Substitutions in a redirect target and in an unquoted heredoc run too.
-  for (const redirect of stmt.redirs)
+  for (const redirect of stmt.redirs) {
     yield* substitutions(walker, stmt, redirect, scope);
-  if (!stmt.cmd) return next(scope);
+    forgetDescriptor(redirect, scope);
+  }
+  const refused =
+    stmt.background ||
+    redirectionsHold(walker.source, stmt, scope.options.variant)
+      ? undefined
+      : refusedScope(walker, stmt.cmd, scope);
+  if (!stmt.cmd)
+    return refused === undefined
+      ? next(scope)
+      : next(scope).set('failed', refused);
   if (!stmt.background) {
     const before = optionVariables(scope);
     const ends = stmt.negated
@@ -492,6 +591,11 @@ function* statementEnds(
           command(walker, stmt, scope, stdoutRedirected),
         )
       : yield* command(walker, stmt, scope, stdoutRedirected);
+    if (refused !== undefined)
+      merge(
+        ends,
+        refusedEnds(walker, stmt.cmd, refused, joined(ends), stmt.negated),
+      );
     for (const at of ends.values()) optionsWritten(before, at);
     return ends;
   }
@@ -500,6 +604,78 @@ function* statementEnds(
     command(walker, stmt, own, stdoutRedirected),
   );
   return next(scope);
+}
+
+// The commands whose words the shell expands before their redirections (bash(1) SIMPLE
+// COMMAND EXPANSION); a compound command runs after them.
+type SimpleCommand = CallExpr | DeclClause | LetClause;
+const isSimple = (cmd: Command | null): cmd is SimpleCommand =>
+  cmd?.type === 'CallExpr' ||
+  cmd?.type === 'DeclClause' ||
+  cmd?.type === 'LetClause';
+
+// The scope a statement reaches its redirections with: the one before it, after what the
+// expansions of its words write.
+function refusedScope(
+  walker: Walker,
+  cmd: Command | null,
+  scope: Scope,
+): Scope {
+  const refused = clone(scope);
+  if (isSimple(cmd)) forgetExpansionWrites(walker, cmd, refused);
+  return refused;
+}
+
+// Whether a command name surely results from the words of a command, read in `scope`: one
+// of them surely makes a field, and no alias may stand in the program's place, whose text
+// may give no word.
+function surelyNamed(
+  walker: Walker,
+  cmd: SimpleCommand,
+  scope: Scope,
+): boolean {
+  let words: readonly SyntaxWord[];
+  if (cmd.type === 'CallExpr') words = cmd.args;
+  else if (cmd.type === 'LetClause') words = [letWord(cmd)];
+  else words = cmd.variant === null ? [] : [litWord(cmd.variant)];
+  return (
+    aliasCommand(walker, words, scope) === null &&
+    lexemes(walker.source, words, scope).some((word) => {
+      const fields = positionalFrom([word]);
+      return fields !== null && fields.length > 0;
+    })
+  );
+}
+
+// The paths out of a statement whose redirection failed, from `before`, the scope of
+// refusedScope; `after` is the scope its command left. A command that did not run (bash(1)
+// REDIRECTION) changed nothing of this shell and the statement fails. Where no command name
+// results, the shell assigns to its own variables, before the redirections in bash and
+// after them in zsh (bash(1) SIMPLE COMMAND EXPANSION; probed), so where one may not, the
+// scopes before and after the command meet. In POSIX mode a special builtin that fails so
+// ends the shell (POSIX XCU 2.8.1; probed: `bash --posix -c 'eval : < nofile; echo b'`
+// prints no b), and assignments alone do not (XCU 2.9.1.3: the command fails; probed: `x=2
+// < nofile; echo b` prints b). bash does not turn that failure of a compound command over
+// for a `!` (probed: `! { :; } > /nope/f || echo b` prints b) and POSIX does (XCU 2.9.2), so
+// the status of a negated one is not known.
+function refusedEnds(
+  walker: Walker,
+  cmd: Command,
+  before: Scope,
+  after: Scope | undefined,
+  negated: boolean,
+): Ends {
+  if (!isSimple(cmd)) return new Map([[negated ? 'next' : 'failed', before]]);
+  const failed = surelyNamed(walker, cmd, before)
+    ? before
+    : join(before, after);
+  const ends: Ends = new Map([['failed', failed]]);
+  if (cmd.type === 'CallExpr' && cmd.args.length === 0) return ends;
+  // Any simple command with words, not only a special builtin: only an EXIT trap sees the
+  // extra path.
+  if (isBashOptions(before.options) && before.options.posix !== false)
+    ends.set('exit', clone(failed));
+  return ends;
 }
 
 // The variables that hold options, and the options, before a statement.
@@ -715,15 +891,13 @@ function hidesWrites(
   });
 }
 
-// The $( ), backticks and <( ) inside `node` (a word, an assignment, a test or
-// arithmetic expression of `stmt`) run in a subshell whose stdout the outer command reads.
-// A variable an expansion in it writes is forgotten (see `expansionWrite`).
-function* substitutions(
+// Forgets each variable an expansion inside `node` writes (see `expansionWrite`), and
+// gives the $( ), backticks and <( ) in it.
+function forgetExpansionWrites(
   walker: Walker,
-  stmt: Stmt,
   node: unknown,
   scope: Scope,
-): Steps<void> {
+): readonly (CmdSubst | ProcSubst)[] {
   const found: (CmdSubst | ProcSubst)[] = [];
   walk(node, (child: Node) => {
     if (child.type !== 'CmdSubst' && child.type !== 'ProcSubst') {
@@ -738,7 +912,19 @@ function* substitutions(
     found.push(child);
     return false;
   });
-  for (const child of found) {
+  return found;
+}
+
+// The $( ), backticks and <( ) inside `node` (a word, an assignment, a test or
+// arithmetic expression of `stmt`) run in a subshell whose stdout the outer command reads.
+// A variable an expansion in it writes is forgotten.
+function* substitutions(
+  walker: Walker,
+  stmt: Stmt,
+  node: unknown,
+  scope: Scope,
+): Steps<void> {
+  for (const child of forgetExpansionWrites(walker, node, scope)) {
     // The substitution's script starts a path of its own.
     const { path, substitution } = walker;
     walker.substitution = { stmt, path: [...path], outer: substitution };
@@ -871,10 +1057,11 @@ function* command(
       );
       for (const at of [passed, failedBefore])
         if (at !== undefined) add(jumped, 'next', at);
-      // Under errexit the shell ends where the last part ran and failed.
-      if (failedLast !== undefined)
-        add(jumped, errexits(walker, failedLast) ? 'exit' : 'next', failedLast);
-      return jumped;
+      if (failedLast === undefined) return jumped;
+      // Under errexit the shell ends where the last part ran and failed, but not after a `!`.
+      return cmd.y?.negated === true
+        ? add(jumped, 'next', failedLast)
+        : addFailed(walker, jumped, failedLast);
     }
     case 'Subshell':
       yield* subshell(walker, scope, (own) =>
@@ -887,15 +1074,19 @@ function* command(
       return yield* ifClause(walker, cmd, scope, filtered);
     case 'WhileClause':
       // The condition runs, and the body after it on the paths where it passes (fails, for
-      // `until`); the others leave the loop. A `continue` in either tries it again.
+      // `until`); the others leave the loop. A `continue` in either tries it again. The
+      // shells differ on one in the condition: dash tries the condition again whatever the
+      // status (src/eval.c evalloop), and bash takes the status for the condition's (probed:
+      // `until continue; do a; done; b` runs b alone), so there it may end the loop too.
       return yield* loop(walker, scope, function* (head) {
         const status = yield* within(walker, inLoop(walker), () =>
           condition(walker, cmd.cond, head, filtered),
         );
         const checked = rounded(status.jumped);
-        const [runs, stops] = cmd.until
+        const [runs, ends] = cmd.until
           ? [status.failed, status.passed]
           : [status.passed, status.failed];
+        const stops = join(ends, checked.again);
         if (runs === undefined) return { ...checked, stops };
         const body = yield* round(walker, runs, (at) =>
           statements(walker, cmd.do, at, filtered),
@@ -1005,7 +1196,7 @@ function* command(
           scope,
           filtered,
           walker.calls,
-          positionalFrom(walker.source, cmd.args, scope),
+          positionalFrom(lexemes(walker.source, cmd.args, scope)),
         );
       }
       // Under `set -a` bash exports each function it declares, to bash and sh.
@@ -1059,7 +1250,6 @@ function* command(
     }
     case 'TestClause': {
       yield* substitutions(walker, stmt, cmd, scope);
-      if (!redirectsOnlyToDevNull(walker, stmt, scope)) return next(scope);
       const passed = conditionalStatus(cmd.x, scope.options, (word) => {
         const known = toWord(walker.source, word, scope, 'word');
         return {
@@ -1660,7 +1850,13 @@ const lexemes = (
 ): Lexeme[] =>
   args.map((node) => {
     const value = wordValue(source, node, known, 'word');
-    return { node, value, written: value ?? nodeText(source, node) };
+    return {
+      node,
+      value,
+      written: value ?? nodeText(source, node),
+      masked: value ?? maskedText(source, node, known),
+      fields: argumentFields(source, node, known, 'word'),
+    };
   });
 
 // A wrapper the walk took off: its name, the range of its own words, and what it does to
@@ -1675,9 +1871,10 @@ interface Taken {
 // What a script runs besides the program: env -S's string, which the walk does not read;
 // the script that a runner's -c gives sh (null when the
 // walk does not know it); the shell npm starts with no command, which reads its script
-// from stdin; the words after an option that the wrapper's synopsis does not have, which
-// the walk cannot read; or npm under an environment that may set a key of its config that
-// changes what it runs.
+// from stdin; the words after an option that the wrapper's synopsis does not have, or after a
+// word that may be an option or an assignment or that the shell may make none or several
+// words of, which the walk cannot read; or npm under an environment that may set a key of its
+// config that changes what it runs.
 type Runs =
   | { readonly kind: 'split' }
   | { readonly kind: 'sh'; readonly script: string | null }
@@ -1755,7 +1952,9 @@ function* program(
     reads: npm ? words.length : at + 1,
   });
   if (timed) {
-    const options = unwrap(TIME, words, 0);
+    const options = unwrap(TIME_KEYWORD, words, 0).next;
+    if (options?.kind === 'unknown-option')
+      return found({ kind: 'unknown-option' });
     if (options?.kind === 'next' && options.at < words.length) {
       wrappers.push({ name: 'time', from: 0, to: options.at, edits: [] });
       at = options.at;
@@ -1773,8 +1972,8 @@ function* program(
     if (wrapper.kind === 'npm') {
       runner = 'npm';
       next = npmRunner(yield* npmParser(walker), wrapper, words, at + 1);
-    } else if (wrapper.kind === 'subcommands') {
-      const taken = unwrapSubcommand(wrapper, words, at + 1);
+    } else {
+      const taken = unwrap(wrapper, words, at + 1);
       // pnpm runs a name that no script has as pnpm exec does, with its config.
       if (
         (name === 'pnpm' || name === 'pn') &&
@@ -1783,7 +1982,7 @@ function* program(
         runner = 'pnpm exec';
       layered = taken.script;
       next = taken.next;
-    } else next = unwrap(wrapper, words, at + 1);
+    }
     if (next === null) break;
     // A runner with no command after it runs on its own: it is the program.
     if (
@@ -1807,9 +2006,7 @@ function* program(
         {
           kind: 'sh',
           script:
-            next.at < words.length
-              ? joinedScript(walker, words.slice(next.at), scope)
-              : null,
+            next.at < words.length ? joinedScript(words.slice(next.at)) : null,
         },
         moved(cwd, next.folders),
       );
@@ -1863,8 +2060,8 @@ function simpleCommand(
   filtered: boolean,
   mayBeShadowed: boolean,
 ): ProgramCommand | UnknownProgramCommand {
-  const word = (lexeme: Lexeme) =>
-    toWord(walker.source, lexeme.node, scope, 'word');
+  const word = ({ node, value }: Lexeme) =>
+    valueWord(walker.source, node, value);
   const wrappers: Wrapped[] = found.wrappers.map(({ name, from, to }) => ({
     name,
     words: words.slice(from, to).map(word),
@@ -1889,7 +2086,7 @@ function simpleCommand(
     wrappers,
     args: words
       .slice(found.at + 1)
-      .flatMap(({ node }) => commandWords(walker.source, node, scope)),
+      .flatMap(({ node, fields }) => commandWords(walker.source, node, fields)),
     redirects: stmt.redirs.map((node) => redirection(walker, node, scope)),
     stdin: stdinText(walker.source, stmt),
     stdout: filtered ? 'redirected' : 'inherited',
@@ -1898,12 +2095,13 @@ function simpleCommand(
     substitution: walker.substitution,
     executionEnvironment: scope.environment,
   } as const;
-  const program = word(nth(words, found.at));
+  const named = nth(words, found.at);
+  const program = word(named);
   if (program.kind === 'unknown')
     return { ...shared, kind: 'unknown-program', program };
   // A brace expansion, a pattern or a split in the program word makes words that the walk
   // does not name (a split one is read again as its fields before it gets here).
-  const fields = wordFields(walker.source, program.node, scope, 'word');
+  const fields = knownFields(named.node, named.fields);
   return fields?.length === 1 && fields[0] === program.value
     ? {
         ...shared,
@@ -1970,14 +2168,9 @@ const quote = (text: string) => `'${text.replaceAll("'", String.raw`'\''`)}'`;
 // The words a command joins with spaces into a script for another shell (ssh's command,
 // watch's, a runner's in shell mode), each one's fields as this shell makes them. Null when
 // the walk does not know them.
-function joinedScript(
-  walker: Walker,
-  words: readonly Lexeme[],
-  known: Known,
-): string | null {
+function joinedScript(words: readonly Lexeme[]): string | null {
   const parts = words.map(
-    ({ node }) =>
-      wordFields(walker.source, node, known, 'word')?.join(' ') ?? null,
+    ({ node, fields }) => knownFields(node, fields)?.join(' ') ?? null,
   );
   return parts.every((part) => part !== null) ? parts.join(' ') : null;
 }
@@ -1985,22 +2178,24 @@ function joinedScript(
 // The command as text again when field splitting changes a word the wrappers read
 // (`found.reads`: up to the program word, or every word npm reads): `x="rm -rf"; $x /`.
 // That word becomes its fields, quoted, and every other word and assignment stays as
-// written. Null when no word changes.
+// written. A `"$@"` of no parameter or several has fields the walk knows and no one value, so a
+// wrapper refuses it where it may be an option: there (`refused`) each such word becomes its
+// fields (`r() { env -u A "$@"; }; r node x`). Null when no word changes.
 function splitCommand(
   walker: Walker,
   words: readonly Lexeme[],
   found: Found,
   assigns: readonly Assign[],
-  scope: Known,
+  refused: boolean,
 ): string | null {
   const written = (node: Assign | SyntaxWord) => nodeText(walker.source, node);
-  const read = words.slice(0, found.reads);
-  const split = read.map((lexeme) => {
-    const fields = wordFields(walker.source, lexeme.node, scope, 'word');
+  const split = words.map(({ node, value, fields: made }, i) => {
+    const fields = knownFields(node, made);
+    const respelled = value === null ? refused : i < found.reads;
     if (
-      lexeme.value === null ||
+      !respelled ||
       fields === null ||
-      (fields.length === 1 && fields[0] === lexeme.value)
+      (fields.length === 1 && fields[0] === value)
     )
       return null;
     return fields.map(quote).join(' ');
@@ -2008,9 +2203,52 @@ function splitCommand(
   if (split.every((text) => text === null)) return null;
   return [
     ...assigns.map(written),
-    ...read.map(({ node }, i) => split[i] ?? written(node)),
-    ...words.slice(found.reads).map(({ node }) => written(node)),
+    ...words.map(({ node }, i) => split[i] ?? written(node)),
   ].join(' ');
+}
+
+// Whether the statement or a pipe feeds a command a stdin that may hold a script.
+function isFed(walker: Walker, stmt: Stmt, scope: Scope): boolean {
+  const fed = stdinScript(walker, stmt, scope);
+  return !(fed.kind === 'none' || (fed.kind === 'text' && fed.text === ''));
+}
+
+// The shell or ssh that a command read again (see splitCommand) starts, where the statement or
+// a pipe feeds its stdin, which may hold its script: the text read again has no redirection
+// and no pipe, so the walk would miss that script (`X='bash -x'; $X <<< 'git push'`).
+// #10411 reads the command once, with its stdin, and takes this away. Null for any other.
+function* fedShell(
+  walker: Walker,
+  stmt: Stmt,
+  words: readonly Lexeme[],
+  assigns: readonly Assign[],
+  scope: Scope,
+  filtered: boolean,
+): Generator<NpmLoad, ProgramCommand | null, NpmParser> {
+  if (!isFed(walker, stmt, scope)) return null;
+  const timed = walker.timed.has(stmt);
+  const fields = words.flatMap(eachField);
+  if (fields.length === 0) return null;
+  const found = yield* program(walker, fields, scope, WRAPPERS, timed);
+  const command = simpleCommand(
+    walker,
+    stmt,
+    found.words,
+    found,
+    assigns,
+    scope,
+    filtered,
+    false,
+  );
+  if (command.kind !== 'program') return null;
+  const { name } = command;
+  // npm with no command starts a shell that reads its script from stdin.
+  return found.runs?.kind === 'stdin' ||
+    name === 'ssh' ||
+    SHELL_LANGUAGES.has(name) ||
+    UNREAD_SHELLS.has(name)
+    ? command
+    : null;
 }
 
 function* call(
@@ -2141,7 +2379,13 @@ function* programCall(
   const timed = walker.timed.has(stmt);
   const found = yield* program(walker, given, scope, WRAPPERS, timed);
   const { words } = found;
-  const split = splitCommand(walker, words, found, assigns, scope);
+  // The text read again has no redirection and no pipe (see fedShell), so a refusal stays one
+  // where the statement has either: `r() { env -u A "$@" > /etc/x; }` writes /etc/x.
+  const refused =
+    found.runs?.kind === 'unknown-option' &&
+    stmt.redirs.length === 0 &&
+    !isFed(walker, stmt, scope);
+  const split = splitCommand(walker, words, found, assigns, refused);
   if (split !== null) {
     const unsplit = simpleCommand(
       walker,
@@ -2153,7 +2397,8 @@ function* programCall(
       filtered,
       shadowed,
     );
-    return yield* reread(
+    const by = yield* fedShell(walker, stmt, words, assigns, scope, filtered);
+    const ends = yield* reread(
       walker,
       split,
       { kind: 'split', in: walker.script },
@@ -2161,6 +2406,8 @@ function* programCall(
       filtered,
       unsplit,
     );
+    if (by !== null) yield { kind: 'unwalked', reason: 'unknown-text', by };
+    return ends;
   }
   const lookup = functionAt(words, timed, scope);
   if (lookup === undefined)
@@ -2225,11 +2472,7 @@ function* programCall(
     assigns,
     scope,
     filtered,
-    positionalFrom(
-      walker.source,
-      words.slice(lookup.found.at + 1).map(({ node }) => node),
-      scope,
-    ),
+    positionalFrom(words.slice(lookup.found.at + 1)),
   );
   if (called.kind === 'declared') return ran;
   // Where the function may not be declared, the builtin or program of the name runs.
@@ -2305,7 +2548,13 @@ function* programRuns(
       environment,
       runner(walker, stmt, runs, command, scope, filtered),
     );
-    return next(scope);
+    // The word that may be an option of `command` or of another precommand may name a
+    // builtin instead, which may change anything of this shell.
+    return runs.kind === 'unknown-option' &&
+      SHELL_PRECOMMANDS.has(command.name) &&
+      found.wrappers.every(({ name }) => SHELL_PRECOMMANDS.has(name))
+      ? unreadEnds(walker, scope, walker.reach)
+      : next(scope);
   }
   return yield* npmShimmed(
     found,
@@ -2392,7 +2641,7 @@ function functionAt(
   const wrappers: Taken[] = [];
   let at = 0;
   if (timed) {
-    const options = unwrap(TIME, words, 0);
+    const options = unwrap(TIME_KEYWORD, words, 0).next;
     if (options?.kind === 'next' && options.at < words.length) {
       wrappers.push({ name: 'time', from: 0, to: options.at, edits: [] });
       at = options.at;
@@ -2546,7 +2795,7 @@ function* clauseCall(
           assigns,
           scope,
           filtered,
-          positionalFrom(walker.source, args.slice(1), scope),
+          positionalFrom(words.slice(1)),
         )
       : unreadEnds(walker, scope, walker.reach);
   if (called.kind === 'declared') return ran;
@@ -2873,10 +3122,7 @@ function* builtinRuns(
 ): Steps<Ends> {
   const name = builtin[0]?.written ?? '';
   // `test` and `[` with operands the walk knows pass or fail as the shell's would.
-  if (
-    (name === 'test' || name === '[') &&
-    redirectsOnlyToDevNull(walker, stmt, scope)
-  ) {
+  if (name === 'test' || name === '[') {
     const passed = testStatus(
       name,
       builtin.slice(1).map(({ value, node }) => {
@@ -2909,7 +3155,7 @@ function* builtinRuns(
   else if (name === 'set') {
     setShellOptions(scope, setCommand(scope.options, values(builtin)));
     writeArraySet(scope, arraySet(scope.options.variant, values(builtin)));
-    const given = setPositional(walker, builtin, scope);
+    const given = setPositional(builtin, scope);
     if (given !== undefined) scope.positional = given;
   } else if (name === 'shift') scope.positional = shifted(builtin, scope);
   // A `local` of sh that the walk does not read as a declaration (`command local -`, see
@@ -2973,14 +3219,16 @@ function* builtinRuns(
     yield* trap(walker, builtin, command, scope, filtered);
     return next(scope);
   } else if (name === 'eval') {
-    // eval joins its arguments and runs them as a script of this shell.
-    const values = builtin
-      .slice(builtin[1]?.written === '--' ? 2 : 1)
-      .map(({ value }) => value);
-    if (values.every((value) => value !== null))
+    // eval joins its arguments, the fields of its words, and runs them as a script of this
+    // shell.
+    const given = builtin.slice(1).flatMap(eachField);
+    const script = joinedScript(
+      given[0]?.written === '--' ? given.slice(1) : given,
+    );
+    if (script !== null)
       return yield* reread(
         walker,
-        values.join(' '),
+        script,
         { kind: 'eval', in: walker.script },
         scope,
         filtered,
@@ -3004,7 +3252,6 @@ function* builtinRuns(
 // and +A set an array instead, and its -s sorts them, which the walk does not do. Null
 // where an option word is one the walk does not know.
 function setPositional(
-  walker: Walker,
   builtin: readonly Lexeme[],
   scope: Scope,
 ): Positional | undefined {
@@ -3018,11 +3265,7 @@ function setPositional(
       const from = ends ? at + 1 : at;
       if (word === '-' && from === builtin.length) return undefined;
       if (sorted) return null;
-      return positionalFrom(
-        walker.source,
-        builtin.slice(from).map(({ node }) => node),
-        scope,
-      );
+      return positionalFrom(builtin.slice(from));
     }
     const letters = word.slice(1);
     if (zsh && letters.includes('A')) return undefined;
@@ -4524,17 +4767,18 @@ function* startupFile(
 
 // The commands a command starts beside its own: a shell's script, or an unwalked item
 // for that of a shell the walk does not read; the command of find
-// -exec, -execdir, -ok or -okdir, up to `;` or `+`; xargs' command; the script ssh's host
-// runs (its words, or else its stdin), read as bash; the script watch runs through sh -c,
-// again and again; and the shell that docker run or exec starts in a container.
+// -exec, -execdir, -ok or -okdir, up to `;` or `{} +`; xargs' command; the script ssh's
+// host runs (its words, or else its stdin), read as bash; the script watch runs through
+// sh -c, again and again; and the shell that docker run or exec starts in a container.
 function* runs(
   walker: Walker,
   stmt: Stmt,
-  words: readonly Lexeme[],
+  given: readonly Lexeme[],
   by: ProgramCommand,
   scope: Scope,
   filtered: boolean,
 ): Steps<void> {
+  const words = given.flatMap(eachField);
   const name = by.name;
   const cwd = by.place.kind === 'local' ? by.place.cwd : null;
   const shell = SHELL_LANGUAGES.get(name);
@@ -4561,9 +4805,15 @@ function* runs(
       const where = FIND_RUNS.get(nth(words, i).written);
       if (where === undefined) continue;
       const end = words.findIndex(
-        ({ written }, j) => j > i && (written === ';' || written === '+'),
+        ({ written }, j) =>
+          j > i &&
+          (written === ';' ||
+            (written === '+' && mayBePaths(nth(words, j - 1)))),
       );
-      const command = words.slice(i + 1, end === -1 ? words.length : end);
+      const last = words[end]?.written === '+' ? end - 1 : null;
+      const command = words
+        .slice(i + 1, end === -1 ? words.length : end)
+        .map((word, j) => withPaths(word, i + 1 + j === last));
       yield* started(
         walker,
         stmt,
@@ -4576,13 +4826,13 @@ function* runs(
       i = end;
     }
   } else if (name === 'xargs') {
-    const after = unwrap(XARGS, words, 1);
+    const after = programOptions(XARGS, words);
     if (after?.kind === 'unknown-option')
       yield { kind: 'unwalked', reason: 'unknown-option', by };
     else if (after?.kind === 'next')
       yield* started(walker, stmt, words.slice(after.at), cwd, scope, filtered);
   } else if (name === 'ssh') {
-    const after = unwrap(SSH, words, 1);
+    const after = programOptions(SSH, words);
     if (after?.kind === 'unknown-option') {
       yield { kind: 'unwalked', reason: 'unknown-option', by };
       return;
@@ -4610,7 +4860,7 @@ function* runs(
     let script: Fed;
     if (command.length === 0) script = stdinScript(walker, stmt, scope);
     else {
-      const joined = joinedScript(walker, command, scope);
+      const joined = joinedScript(command);
       script = joined === null ? { kind: 'unknown' } : argument(walker, joined);
     }
     if (script.kind === 'unknown')
@@ -4620,7 +4870,7 @@ function* runs(
   } else if (name === 'watch') {
     // watch joins its words and runs them through `sh -c`, again and again; with -x it
     // runs them as a command of their own.
-    const after = unwrap(WATCH, words, 1);
+    const after = programOptions(WATCH, words);
     if (after?.kind === 'unknown-option') {
       yield { kind: 'unwalked', reason: 'unknown-option', by };
       return;
@@ -4637,7 +4887,7 @@ function* runs(
       );
       return;
     }
-    const script = joinedScript(walker, words.slice(after.at), scope);
+    const script = joinedScript(words.slice(after.at));
     if (script === null) yield { kind: 'unwalked', reason: 'unknown-text', by };
     else
       yield* nested(
@@ -4653,7 +4903,7 @@ function* runs(
     // shell's arguments; a login (-, -l) starts in that user's home. su sets HOME, SHELL,
     // USER and LOGNAME, a login empties the rest, and login.defs may set more: an
     // environment the walk does not know.
-    const after = unwrap(SU, words, 1);
+    const after = programOptions(SU, words);
     if (after?.kind === 'unknown-option') {
       yield { kind: 'unwalked', reason: 'unknown-option', by };
       return;
@@ -4779,6 +5029,49 @@ function dockerArgv(
   return [nth(words, entrypoint.at + 1), ...command];
 }
 
+// The words a program gets for one word of its command: one for each field, and none where
+// the word makes none (`x=; xargs -n $x 1 git push`). A field after the first starts with
+// what an expansion gave, not as the word is written: in `A=1"$@"` only the first is an
+// assignment. The masked text of the first ends at the first expansion of the word, so it drops
+// a literal between that one and the `"$@"` (`"$(true)=$@"`), which only refuses more.
+function eachField(word: Lexeme): readonly Lexeme[] {
+  const { node, written, masked, fields } = word;
+  if (fields === null) return [word];
+  const first =
+    fields.length === 1 ? masked : masked.slice(0, masked.indexOf(MASK) + 1);
+  return fields.map((value, i) => ({
+    node,
+    value,
+    written: value ?? (i === 0 ? written : '$@'),
+    masked: value ?? (i === 0 ? first : MASK),
+    fields: [value],
+  }));
+}
+
+// Whether a `+` after `word` ends the command of a find action: only right after a `{}`
+// (POSIX find: "Other uses of the <plus-sign> shall not be treated as special"), which a
+// word whose fields the walk does not know may be or end in (`x='*.c {}'`, `{a,{}}`). A
+// `{} +` ends -ok and -okdir too in the find of FreeBSD and macOS, which read all four
+// actions alike (usr.bin/find/function.c c_exec: `**ap == '+' && ap != argv &&
+// strcmp(*(ap - 1), "{}") == 0`), and not in GNU find, whose -ok goes on up to `;`. Ended
+// here, no action after it is missed, and the words GNU find gives the command from the
+// `{}` on are those the walk does not know the number of (see withPaths).
+const mayBePaths = ({ node, fields }: Lexeme): boolean => {
+  const known = knownFields(node, fields);
+  return known === null || known.at(-1) === '{}';
+};
+
+// A word as find gives it to the command it starts: GNU find puts a path it finds in place
+// of each `{}`, anywhere in a word, which leaves one word the walk does not know. The word
+// before a `+` (`last`, see mayBePaths) is any number of words: as many paths as fit, or,
+// where the `+` does not end the command, the word itself and those after it.
+function withPaths(word: Lexeme, last: boolean): Lexeme {
+  if (last) return { ...word, value: null, fields: null };
+  return word.value?.includes('{}')
+    ? { ...word, value: null, fields: word.fields === null ? null : [null] }
+    : word;
+}
+
 // A command that find or xargs runs: a simple command of its own, in a child process,
 // past the wrappers in front of it.
 function* started(
@@ -4795,7 +5088,8 @@ function* started(
   yield* startedFrom(walker, stmt, found, child, filtered);
 }
 
-// The simple command that `found` names, started in a child process from `child`.
+// The simple command that `found` names, started in a child process from `child`. Its words
+// are fields (see eachField), so the shell splits none of them again.
 function* startedFrom(
   walker: Walker,
   stmt: Stmt,
@@ -4804,28 +5098,6 @@ function* startedFrom(
   filtered: boolean,
 ): Steps<void> {
   const { words } = found;
-  const split = splitCommand(walker, words, found, [], child);
-  if (split !== null) {
-    const unsplit = simpleCommand(
-      walker,
-      stmt,
-      words,
-      found,
-      [],
-      child,
-      filtered,
-      false,
-    );
-    yield* reread(
-      walker,
-      split,
-      { kind: 'split', in: walker.script },
-      child,
-      filtered,
-      unsplit,
-    );
-    return;
-  }
   const command = simpleCommand(
     walker,
     stmt,
@@ -4925,14 +5197,18 @@ function* literalOutput(
   if (stmt?.cmd?.type !== 'CallExpr' || stmt.cmd.args.length === 0) return null;
   const words = lexemes(walker.source, stmt.cmd.args, scope);
   const found = yield* program(walker, words, scope);
-  if (found.runs !== null) return null;
+  if (
+    found.runs !== null ||
+    splitCommand(walker, found.words, found, [], false) !== null
+  )
+    return null;
   const [name, ...operands] = found.words.slice(found.at);
   if (name?.written === 'cat') {
     const fed = stdinFed(walker.source, walker.script, stmt, scope);
     return operands.length === 0 && fed.kind === 'text' ? fed.text : null;
   }
-  const values = operands.map(({ value }) => value);
-  if (!values.every((value) => value !== null)) return null;
+  const values = positionalFrom(operands);
+  if (!values?.every((value) => value !== null)) return null;
   if (name?.written === 'echo')
     // An option such as -e or -n changes what echo writes.
     return values.some((value) => value.startsWith('-'))
@@ -4983,17 +5259,12 @@ function* nestedShell(
   if (flags.unknown) yield { kind: 'unwalked', reason: 'unknown-option', by };
   const at = flags.operand ?? words.length;
   const operand = words[at];
-  // The words after an operand: a `-c` script's name and positional parameters, or those
-  // of `-s`.
-  const after = (from: number): Positional =>
-    positionalFrom(
-      walker.source,
-      words.slice(from).map(({ node }) => node),
-      known,
-    );
+  // The fields from an operand on: a `-c` script, its name and its positional parameters,
+  // or the parameters of `-s`.
+  const given = positionalFrom(words.slice(at));
   if (runsString) {
     if (operand === undefined) return;
-    const fields = wordFields(walker.source, operand.node, known, 'word');
+    const fields = knownFields(operand.node, operand.fields);
     if (fields === null) {
       yield { kind: 'unwalked', reason: 'unknown-text', by };
       return;
@@ -5008,7 +5279,7 @@ function* nestedShell(
       filtered,
       by,
       {
-        positional: after(at + 2),
+        positional: given?.slice(2) ?? null,
         files: readsAtStart(start, flags, shell),
         options: flags.options,
         afterFiles: afterFiles(flags.starts),
@@ -5026,7 +5297,7 @@ function* nestedShell(
     yield { kind: 'unwalked', reason: 'unknown-text', by };
   else if (script.kind === 'text') {
     yield* nested(walker, script, variant, start, filtered, by, {
-      positional: after(at),
+      positional: given,
       files: readsAtStart(start, flags, shell),
       options: flags.options,
       afterFiles: afterFiles(flags.starts),
@@ -5045,10 +5316,12 @@ function givenName(by: ProgramCommand): string | null | undefined {
     wrapper.name === 'exec'
       ? { short: 'cla:', long: [], permute: false }
       : ENV_OPTIONS,
-    wrapper.words.map((word) => ({
-      written: word.text,
-      value: word.kind === 'known' ? word.value : null,
-    })),
+    wrapper.words.map((word) => {
+      const value = word.kind === 'known' ? word.value : null;
+      const text = value ?? word.text;
+      // The reading that took the wrapper off refused an attached value that may be empty.
+      return { written: text, masked: text, value };
+    }),
     0,
   );
   if (read.kind === 'unknown-option') return null;

@@ -115,6 +115,407 @@ const BASH_ROWS: readonly (readonly [string, OracleStart, RealPrograms?])[] = [
     { variables: ['FOO'] },
   ],
   ['ssh -F ./cfg host ls', {}],
+  // A continue or a break in the test of a loop (#10628).
+  ['x=a; while break; do x=git; break; done; $x push', {}],
+  [
+    'x=a; while { $x push; [ $x = git ] && break; x=git; continue; }; do break; done',
+    {},
+  ],
+  ['x=a; while { f && break; x=git; }; do break; done; $x push', {}],
+  [
+    'x=git; for i in 1 2; do until continue 2; do x=a; done; x=a; done; $x push',
+    {},
+  ],
+  ['until continue; do a; done; git push', {}],
+  ['while ! continue; do a; done; git push', {}],
+  ['while break; do a; done; git push', {}],
+  ['while ! break; do a; done; git push', {}],
+  ['for i in 1 2; do until continue; do a; done; b; done; git push', {}],
+  ['until until continue 2; do a; done; do b; done; git push', {}],
+  ['while while ! break 2; do a; done; do b; done; git push', {}],
+  ['for i in 1 2; do until continue 2; do a; done; b; done; git push', {}],
+  ['for i in 1 2; do while break 2; do a; done; b; done; git push', {}],
+  ['g() { continue; }; until g; do a; break; done; git push', {}],
+  ['x=a; while [ $x = a ]; do x=git; continue; b; done; git push', {}],
+  ['until false; do break; done; git push', {}],
+  ['until break; do a; done; git push', {}],
+  ['until ! break; do a; done; git push', {}],
+  ['for i in 1 2; do while ! continue 2; do a; done; b; done; git push', {}],
+  ['until continue; false; do a; done; git push', {}],
+  ['until eval continue; do a; done; git push', {}],
+  ['set -e; until continue; do a; done; git push', {}],
+];
+
+// A redirection that fails, by the command it stands on, by where that statement stands and
+// by how it fails, and one that opens. bash does not run the command of the ones that fail
+// (bash(1) REDIRECTION; #10158).
+const REDIRECTION_ROWS: readonly (readonly [string, OracleStart])[] = [
+  ["x=git; eval 'x=a' < nofile; $x push", {}],
+  ['x=git; export x=a < nofile; $x push', {}],
+  ['x=git; read x < nofile; $x push', {}],
+  ['x=git; f() { x=a; }; f < nofile; $x push', {}],
+  ['x=git; f() { x=a; } < nofile; f; $x push', {}],
+  ['x=git; x=a < nofile; $x push', {}],
+  ['x=git; { x=a; } < nofile; $x push', {}],
+  ['x=git; ( x=a; $x pull ) < nofile; $x push', {}],
+  ['x=git; if :; then x=a; fi < nofile; $x push', {}],
+  ['x=git; for i in 1; do x=a; done < nofile; $x push', {}],
+  ['x=git; case a in a) x=a;; esac < nofile; $x push', {}],
+  ['x=0; (( x = 5 )) < nofile; ls $x', {}],
+  ['x=0; let x=5 < nofile; ls $x', {}],
+  ['x=git; time export x=a < nofile; $x push', {}],
+  ['f() { git push; }; { f() { a; }; } < nofile; f', {}],
+  ['f() { git push; }; unset -f f < nofile; f', {}],
+  ['cd dir < nofile; git push', { folders: ['dir'] }],
+  ['exec < nofile; git push', {}],
+  ['exec ls < nofile; git push', {}],
+  ['exit < nofile; git push', {}],
+  ['f() { return < nofile; git push; }; f', {}],
+  ['for i in 1 2; do break < nofile; git push; done', {}],
+  ['for i in 1 2; do continue < nofile; git push; done', {}],
+  ["trap 'git push' EXIT; trap - EXIT < nofile", {}],
+  ['x=git; export x=a < nofile || $x push', {}],
+  ['x=git; export x=a < nofile && $x pull; $x push', {}],
+  ['x=git; ! export x=a < nofile && $x push', {}],
+  ['! { exit; } > nofolder/f || git push', {}],
+  ['! if exit; then :; fi > nofolder/f || git push', {}],
+  ['! while exit; do :; done > nofolder/f || git push', {}],
+  ['! for i in 1; do exit; done > nofolder/f || git push', {}],
+  ['f() { ! { return; } > nofolder/f || git push; }; f', {}],
+  ['for i in 1; do ! { break; } > nofolder/f || git push; done', {}],
+  ['for i in 1; do ! { continue; } > nofolder/f || git push; done', {}],
+  ['x=git; ! { exit; } > nofolder/f && x=a; $x push', {}],
+  ['x=a; if ! { exit; } > nofolder/f; then x=git; fi; $x push', {}],
+  ['x=a; ! { x=git; } > nofolder/f || $x push', {}],
+  ['{ exit; } > nofolder/f || git push', {}],
+  ['! { exit; } > nofolder/f; git push', {}],
+  ['g() { exit; }; ! g > nofolder/f && git push', {}],
+  ['! ( exit ) > nofolder/f || git push', {}],
+  ['! [[ -n "" ]] > nofolder/f || git push', {}],
+  ['if ! [[ -n "" ]] > nofolder/f; then :; else git push; fi', {}],
+  ['x=a; if ! [[ -n "" ]] > nofolder/f; then x=git; fi; $x push', {}],
+  ['x=git; [[ -n "" ]] > nofolder/f && x=a; $x push', {}],
+  ['x=a; until { continue; } > f; do x=git; break; done; $x push', {}],
+  ['x=git; until { continue; } > f; do x=a; break; done; $x push', {}],
+  ['until { continue; } > f; do a; done; git push', {}],
+  ['while { continue; } > nofolder/f; do a; done; git push', {}],
+  ['until { continue; } > nofolder/f; do a; break; done; git push', {}],
+  ['while ! { continue; } > nofolder/f; do a; break; done; git push', {}],
+  ['x=a; until { continue; } > nofolder/f; do x=git; break; done; $x push', {}],
+  ['x=a; until { break; } > nofolder/f; do x=git; break; done; $x push', {}],
+  ['x=git; if export x=a < nofile; then :; else $x push; fi', {}],
+  ['x=git; until export x=a < nofile; do $x push; break; done', {}],
+  ['x=git; for i in 1 2; do $x push; export x=a < nofile; done', {}],
+  ['x=git; ( export x=a < nofile; $x push )', {}],
+  ['x=git; { export x=a < nofile; $x push; }', {}],
+  ['x=git; : | export x=a < nofile; $x push', {}],
+  ['x=git; shopt -s lastpipe; : | export x=a < nofile; $x push', {}],
+  ["x=git; trap '$x push' EXIT; set -e; export x=a < nofile; x=a", {}],
+  ["x=a; trap '$x push' EXIT; set -e; x=git < nofile; x=a", {}],
+  ["x=git; trap '$x push' EXIT; set -o posix; eval x=a < nofile; x=a", {}],
+  ['sh -c \'x=git; trap "\\$x push" EXIT; eval x=a < nofile; x=a\'', {}],
+  ['x=; exit ${x:=git} < nofile; $x push', {}],
+  ['x=; exit ${x:=git} < nofile || $x push', {}],
+  ['x=git; export x=a > nofolder/f; $x push', {}],
+  ['x=git; export x=a > dir; $x push', { folders: ['dir'] }],
+  ['x=git; export x=a >&7; $x push', {}],
+  ['x=git; exec 1>&-; export x=a 2>&1; $x push', {}],
+  ['x=git; : > made; set -C; export x=a > made; $x push', {}],
+  ['x=git; export x=a < "$unset"; $x push', {}],
+  ['x=git; readonly fd; export x=a {fd}> /dev/null; $x push', {}],
+  ['exit 2>&/dev/null; git push', {}],
+  ['x=git; export x=a <&/dev/null; $x push', {}],
+  ['x=git; f=/dev/null; export x=a 2>&$f; $x push', {}],
+  ['if [ a = a ] 2>&/dev/null; then :; else git push; fi', {}],
+  ['x=git; export x=a >&/dev/null; $x push', {}],
+  ['x=git; export x=a 1>&/dev/null; $x push', {}],
+  ['x=git; export x=a &>/dev/null; $x push', {}],
+  ['x=git; export x=a 1048576> /dev/null; $x push', {}],
+  ['x=git; export x=a 2000000<<< y; $x push', {}],
+  ['f=/dev/null; x=git; export x=a y=$((f=3)) < $f; $x push', {}],
+  ["trap '$x push' EXIT; set -e; x=git; > nofolder/f; x=a", {}],
+  ["trap '$x push' EXIT; set -e; x=git; < nofile; x=a", {}],
+  ["trap '$x push' EXIT; set -e; x=git; ! < nofile; x=a", {}],
+  ["trap '$x push' EXIT; set -e; f=/dev/null; x=git f=nofile < $f; x=a", {}],
+  [
+    "trap '$x push' EXIT; set -e; f=/dev/null; e=; x=git f=nofile $e < $f; x=a",
+    {},
+  ],
+  ["trap '$x push' EXIT; x=git; set -e > log; cd nodir; x=a", {}],
+  ["trap '$x push' EXIT; x=git; set -e > log; [ a = b ]; x=a", {}],
+  ["trap '$x push' EXIT; x=git; set -e > log; : && [ a = b ]; x=a", {}],
+  ["trap '$x push' EXIT; x=git; set -euo pipefail 2>&1; cd nodir; x=a", {}],
+  ["trap '$x push' EXIT; x=git; { set -e; } 2>&1; cd nodir; x=a", {}],
+  ["trap '$x push' EXIT; x=git; f() { set -e; }; f > log; cd nodir; x=a", {}],
+  ["trap '$x push' EXIT; x=git; set -e > log; ! [ a = b ]; x=a", {}],
+  ['x=git; f=nofile; f=/dev/null export x=a < $f; $x push', {}],
+  ['x=git; : {x}> /dev/null; ls $x', {}],
+  ['x=git; exec {x}< /dev/null; ls $x', {}],
+  ['x=git; { :; } {x}> /dev/null; ls $x', {}],
+  ['x=git; export y=a {x}< /dev/null < nofile; ls $x', {}],
+  ['x=git; : {x[0]}> /dev/null; ls $x', {}],
+  ['declare -n r=x; x=git; : {r}> /dev/null; ls $x', {}],
+  ['declare -n r=$(printf x); x=git; : {r}> /dev/null; ls $x', {}],
+  ['export x; : {x}> nofolder/f; gx c', { variables: ['x'] }],
+  ['x=git; export x=a > /dev/null 2>&1; $x push', {}],
+  ['x=git; exec 1>&-; export x=a > /dev/null 2>&1; $x push', {}],
+  ['x=git; exec 1>&-; export x=a 2>&1 > /dev/null; $x push', {}],
+  ['x=git; exec 1>&-; export x=a 3> /dev/null 2>&1; $x push', {}],
+  ["x=0; trap 'ls $x' EXIT; set -e; : $((x=5)) < nofile; x=0", {}],
+  ["x=a; trap '$x push' EXIT; set -e; x=; : ${x:=git} < nofile; x=", {}],
+  ['f() { x=0; return 0 $((x=5)) < nofile; ls $x; }; f', {}],
+  ['x=git; export x=a << /dev/null\ny\n/dev/null\n$x push', {}],
+  ['x=git; f=/dev/null; IFS=/; export x=a < $f; $x push', {}],
+  ['x=git; n=1; IFS=1; export x=a > /dev/null 2>&$n; $x push', {}],
+  [`set -- a; set -u; trap '$x push' EXIT; x=git; export x=a <<< "$3"`, {}],
+  ["set -- a; set -u; trap '$x push' EXIT; x=git; export x=a <<E\n$3\nE", {}],
+  ["trap '$x push' EXIT; set -e; e=; x=a; x=git $e < nofile; x=a", {}],
+  [
+    "shopt -s expand_aliases\nalias e=''\ntrap '$x push' EXIT; set -e; f=/dev/null\nx=git f=nofile e < $f; x=a",
+    {},
+  ],
+  [
+    "shopt -s expand_aliases\nalias e='x=git'\ntrap '$x push' EXIT; set -e; x=a\ne < nofile; x=a",
+    {},
+  ],
+  ['read x <<E\ngit\nE\n$x push', {}],
+  ['x=git; export x=a > /dev/full; $x push', {}],
+  ['x=git; export x=a > /dev/null; $x push', {}],
+  ['x=git; export x=a 2>&1; $x push', {}],
+  ['x=git; export x=a <<< y; $x push', {}],
+  ['x=git; export x=a <<EOF\ny\nEOF\n$x push', {}],
+];
+
+// Words the shell makes none or several of, among the words a wrapper, a shell or xargs
+// reads before its command, and the same words quoted, one word each but "$@" and
+// "${a[@]}" (bash(1) Word Splitting; #10159).
+const FIELD_ROWS: readonly (readonly [string, OracleStart, RealPrograms?])[] = [
+  // The value of an option, which vanishes or splits.
+  ['x=$(true); env -u $x echo git push', {}],
+  ['x=$(true); env -u ${x} echo git push', {}],
+  ['env -u $(true) echo git push', {}],
+  ['env -u `true` echo git push', {}],
+  ['env -u $@ echo git push', {}],
+  ['env -u $* echo git push', {}],
+  ['env -u ${x:-} echo git push', {}],
+  ['env -u ${x:+y} echo git push', {}],
+  ['a=(); env -u ${a[@]} echo git push', {}],
+  ['a=(A rm); env -u ${a[@]} git push', {}],
+  ['set -- A rm; env -u $@ git push', {}],
+  ['x=$(printf B=2); env A=1 "$x" git push', {}],
+  ['x=$(printf B=2); env -- "$x" git push', {}],
+  ['x=$(printf B=2); env a$x git push', {}],
+  ['r() { env -u A "$@"; }; r git push', {}],
+  ['r() { env A=1 "$@"; }; r B=2 git push', {}],
+  ['r() { env -u A "$@"; }; r "$(printf git)" push', {}],
+  ['r() { env -u A "$@" <<< \'git push\'; }; r bash -x', {}],
+  ['r() { echo \'git push\' | env -u A "$@"; }; r bash -x', {}],
+  ['x=$(printf c=git); env A=1 "${x#*=}" push x', {}],
+  ['env A=1 "${x:=git}" push x', {}],
+  ['x=$(true); env "g${x#*=git}it" push x', {}],
+  ['n=$(true); env A=1 "$n=2" git push', {}],
+  [
+    'set -- "$(printf git)" push; find . -maxdepth 0 -exec env A=1 "$@"=2 git push ";"',
+    {},
+    { find: 'GNU findutils' },
+  ],
+  ['env -u $(printf "A rm") git push', {}],
+  ['x=$(printf A,rm); IFS=,; env -u $x git push', {}],
+  ['IFS=$(printf ,); x=A,rm; env -u $x git push', {}],
+  ['env --unset $(true) echo git push', {}],
+  ['env -C $(true) . git push', {}],
+  ['exec -a $(true) x git push', {}],
+  ['command time -o $(true) f git push', {}, { time: 'GNU Time' }],
+  ['nice -n $(true) 5 git push', {}, { nice: 'GNU coreutils' }],
+  ['stdbuf -o $(true) L git push', {}, { stdbuf: 'GNU coreutils' }],
+  ['timeout -s $(true) KILL 5 git push', {}, { timeout: 'GNU coreutils' }],
+  ['xargs -n $(true) 1 git push < /dev/null', {}, { xargs: 'GNU findutils' }],
+  ['watch -x -n $(true) 1 git push', {}, { watch: 'procps-ng' }],
+  ['npx --registry $(true) x git push', {}, { npx: 'npm 12' }],
+  ['bash -O $(true) extglob -c "git push"', {}],
+  ['bash --rcfile $(true) y -c "git push"', {}],
+  // The option itself, its value in the same word, and a wrapper's operand.
+  ['env $(true) git push', {}],
+  ['env $(printf -- "-u A") git push', {}],
+  ['bash $(true) -c "git push"', {}],
+  ['env -u$(true) echo git push', {}],
+  ['env --unset=$(printf "A rm") git push', {}],
+  [
+    'nice --adjustment=$(printf "5 rm") git push',
+    {},
+    { nice: 'GNU coreutils' },
+  ],
+  ['env A=$(printf "1 rm") git push', {}],
+  ['x=$(true); timeout $x 5 git push', {}, { timeout: 'GNU coreutils' }],
+  // The command's name.
+  ['$(true) git push', {}],
+  ['$(printf "git push") x', {}],
+  ['command $(true) git push', {}],
+  // A brace expansion, and a pattern that matches two files or none, also under nullglob
+  // and failglob.
+  ['env -u {A,rm} git push', {}],
+  ['bash {-x,-c} "git push"', {}],
+  ['env -u [Ar]* git push # rm', { folders: ['A', 'rm'] }],
+  ['env -u [Ar]* git push', {}],
+  ['shopt -s nullglob; env -u [Ar]* echo git push', {}],
+  ['shopt -s failglob; env -u [Ar]* echo git push', {}],
+  // A value the walk knows to be empty.
+  ['x=; env -u $x echo git push', {}],
+  ['x=; xargs -n $x 1 git push < /dev/null', {}, { xargs: 'GNU findutils' }],
+  ['x=; watch -n $x 1 git push', {}, { watch: 'procps-ng' }],
+  ['x=; bash -O $x extglob -c "git push"', {}],
+  ['x=; bash -c $x "git push"', {}],
+  // Quoted.
+  ['env -u "$(printf A)" git push', {}],
+  ['x=$(printf A); env -u "$x" git push', {}],
+  ['x=$(printf A); env -u "${x}" git push', {}],
+  ['env -u "${x:-A}" git push', {}],
+  ['set -- A; env -u "$*" git push', {}],
+  ['a=(A); env -u "${a[*]}" git push', {}],
+  ['env -u "{A,rm}" git push', {}],
+  ['env -u "[Ar]*" git push', { folders: ['A', 'rm'] }],
+  ['env A="$(printf "1 rm")" git push', {}],
+  ['"$(printf git)" push', {}],
+  ['env -u "$@" echo git push', {}],
+  ['a=(); env -u "${a[@]}" echo git push', {}],
+  // A known value of several words, or of one other word: the fields of a program that
+  // starts a command, and a wrapper before a script or a command.
+  ['OPTS="-p 2222"; ssh $OPTS host "git pull"', {}],
+  ['H="-p 22 host"; ssh $H git push', {}],
+  ['N="-n 1"; xargs $N git status < /dev/null', {}, { xargs: 'GNU findutils' }],
+  [
+    'N="-n 1 rm"; xargs $N git push < /dev/null',
+    {},
+    { xargs: 'GNU findutils' },
+  ],
+  ['I="-n 5"; watch -x $I git status', {}, { watch: 'procps-ng' }],
+  ['N="-n 1 rm"; watch -x $N git push', {}, { watch: 'procps-ng' }],
+  ['U="u -c"; su $U "git push"', {}],
+  ['X="-e -x"; bash $X -c "git status"', {}],
+  ['X="-O extglob"; bash $X -c "git push"', {}],
+  ['X=" -c"; bash $X "git push"', {}],
+  ['F="-f a.yml"; docker compose $F up -d', {}],
+  ['P="-p 80:80"; docker run $P img ls', {}],
+  // An unknown field after the first of its word, which does not start as the word does.
+  [
+    'p=$(printf rm); set -- 1 "$p" git push; find . -maxdepth 0 -exec env A="$@" ";"',
+    {},
+    { find: 'GNU findutils' },
+  ],
+  ['c=$(printf -- -c); set -- x "$c" "git push"; bash --rcfile a"$@"', {}],
+  ['x="f rm"; flock $x -c "git push"', {}],
+  ['x="git push"; flock f -c $x', {}],
+  ['x="a b"; pnpm -C $x exec -c "git push"', {}],
+  ['x="A git push"; env -u $x', {}],
+  ['x="A rm"; env -u $x echo git push | bash', {}],
+  ['x="A rm"; env -u $x git push', {}],
+  // The words before docker's, a package manager's and npm's subcommand.
+  ['docker $x run img git push', {}],
+  ['docker compose $x exec web git push', {}],
+  ['pnpm --dir=$x install', {}],
+  ['yarn --cwd=$x install', {}],
+  ['npm --prefix $x y exec git push', {}, { npm: 'npm 12' }],
+  ['npx -c "git push" $x', {}, { npx: 'npm 12' }],
+  // The words after a shell's script and a function's name, which its parameters count.
+  [`bash -c 'git "$1"' $x status push`, {}],
+  [`x="a push"; bash -c 'git "$1"' $x status`, {}],
+  [`IFS=,; x='git $1,y'; bash -c $x push z`, {}],
+  [`bash -c 'git "$2"' _ {a,push}`, {}],
+  ['f() { git "$1"; }; f {push,x}', {}],
+  ['f() { git "$1"; }; f [ps]*', { folders: ['push', 'status'] }],
+  ['set -- {a,push}; git "$2"', {}],
+  // An indirect expansion of an array, nested braces, and "$@" with no parameters beside
+  // an empty text.
+  ['a=(A rm); r=\'a[@]\'; env -u "${!r}" git push', {}],
+  ['a=(A rm); r=\'a[@]\'; env -u "${x:-${!r}}" git push', {}],
+  ['env -u {A{B},rm} git push', {}],
+  ['env -u {{A},rm} git push', {}],
+  ['env -u {A},rm} git push', {}],
+  ['env -u {{.A}},{{.B}} git push', {}],
+  ['x=; set --; env -u "$x$@" echo git push', {}],
+  ['set --; env -u "$@$@" echo git push', {}],
+  ['set --; env -u A"$@" git push', {}],
+  // An expansion that is one word whatever its value, but for an IFS that splits it.
+  ['env A=$? git push', {}],
+  ['env A=$$ git push', {}],
+  ['env A=$# git push', {}],
+  ['env A=${#x} git push', {}],
+  ['env A=$((x+1)) git push', {}],
+  ['env A=$UID git push', {}],
+  ["bash --rcfile <(echo) -c 'git push'", {}],
+  ['IFS=0; env A=$? git push', {}],
+  ['IFS=-; env A=$((x-1)) git push', {}],
+  // A process substitution that IFS splits, and one it does not.
+  ['IFS=/; f() { git "$5"; }; f $?<(:) push', {}],
+  ['env -u $?<(:) git push', {}],
+  // A pattern of a value with the text beside it, of an extglob, and one the word writes
+  // around a value.
+  ['x="[ar"; env -u $x]m git push # rm', { folders: ['am', 'rm'] }],
+  ['x="[ab"; f() { git "$2"; }; f $x] push', { folders: ['a', 'b'] }],
+  ['x=ar; env -u [$x]m git push # rm', { folders: ['am', 'rm'] }],
+  [
+    'shopt -s extglob; x="@(A|rm)"; env -u $x git push',
+    { folders: ['A', 'rm'] },
+  ],
+  [
+    'shopt -s extglob; x=@; y="(A|rm)"; env -u $x$y git push',
+    { folders: ['A', 'rm'] },
+  ],
+  // A nameref and an indirect expansion, of an array and of a plain variable.
+  ['declare -n r="a[@]"; a=(A rm); env -u "$r" git push', {}],
+  ['declare -n r="a[@]"; a=(A rm); env -u "${x:-$r}" git push', {}],
+  ['declare -n r=x; x=(A rm); env -u "$r" git push', {}],
+  ['set -- A rm; r=@; env -u "${!r}" git push', {}],
+  ['r=HOME; env A="${!r}" git push', {}],
+  // The words of printf before a pipe, and of eval.
+  [String.raw`x="# git"; printf "%s\n" $x" push" | bash`, {}],
+  [String.raw`printf "%s\n" {"# a","git push"} | bash`, {}],
+  ['IFS=,; x=git,push; eval $x', {}],
+  ['x="-- git push"; eval $x', {}],
+  // A quoted word that is an option.
+  ['x=$(printf -- -n5); nice "$x" git push', {}, { nice: 'GNU coreutils' }],
+  ['x=$(printf -- -uA); env "$x" git push', {}],
+  ['x=$(printf -- --); command "$x" git push', {}],
+  [
+    'x=$(printf -- -v); timeout "$x" 5 git push',
+    {},
+    { timeout: 'GNU coreutils' },
+  ],
+  [
+    'x=$(printf -- -t); xargs "$x" git push < /dev/null',
+    {},
+    { xargs: 'GNU findutils' },
+  ],
+  ['x=$(printf -- -x); watch "$x" git push', {}, { watch: 'procps-ng' }],
+  ['x=$(printf -- --yes); npx "$x" git push', {}, { npx: 'npm 12' }],
+  ['x=$(printf -- -c); bash "$x" "git push"', {}],
+  // A short option whose attached value is empty or not (getopt(3); #10414).
+  ['x=$(true); env -u"$x" echo git push', {}],
+  ['x=; env -u"$x" echo git push', {}],
+  [
+    'x=$(true); xargs -n"$x" 1 git push < /dev/null',
+    {},
+    { xargs: 'GNU findutils' },
+  ],
+  ['x=$(true); env -u"${x//\\}/b}" echo git push', {}],
+  ['x=$(true); env -u"${x%"}"}" echo git push', {}],
+  ['x=$(true); env -u"${x:+\'}\'a}" echo git push', {}],
+  [
+    'x=$(true); xargs -n"${x%\\}}" 1 git push < /dev/null',
+    {},
+    { xargs: 'GNU findutils' },
+  ],
+  [
+    'set -- "$(true)" A; find . -maxdepth 0 -exec env -u"$@"B rm git push ";"',
+    {},
+    { find: 'GNU findutils' },
+  ],
+  ['x=$(true); env -u"a$x" git push', {}],
+  ['x=$(printf A); env --unset="$x" git push', {}],
+  // A script on the stdin of a shell that a known value of several words starts.
+  ['X="bash -x"; $X <<< "git push"', {}],
+  ['X="-u A"; env $X bash <<< "git push"', {}],
+  ['X="-u A"; echo "git push" | env $X bash', {}],
 ];
 
 // A line through each wrapper that runs for real.
@@ -137,36 +538,156 @@ const WRAPPER_ROWS: readonly (readonly [string, OracleStart, RealPrograms])[] =
         nice: 'GNU coreutils',
       },
     ],
+    // find gives its command a path in place of each `{}`, up to `;` or `{} +` (#9235).
+    ['find . -maxdepth 0 -exec git push {} ";"', {}, { find: 'GNU findutils' }],
+    ['find . -maxdepth 0 -exec git push {} +', {}, { find: 'GNU findutils' }],
+    [
+      'find a b -maxdepth 0 -exec git push {} +',
+      { folders: ['a', 'b'] },
+      { find: 'GNU findutils' },
+    ],
+    [
+      'find . -maxdepth 0 -exec gx a{}b --x={} {}{} { } ";"',
+      {},
+      { find: 'GNU findutils' },
+    ],
+    [
+      String.raw`find . -maxdepth 0 -exec gx '{}' "{}" \{\} \;`,
+      {},
+      { find: 'GNU findutils' },
+    ],
+    [
+      'find . -maxdepth 0 -exec git push + --force {} ";"',
+      {},
+      { find: 'GNU findutils' },
+    ],
+    ['find . -maxdepth 0 -exec git push + {} +', {}, { find: 'GNU findutils' }],
+    [
+      'find a -maxdepth 0 -execdir git push {} ";"',
+      { folders: ['a'] },
+      { find: 'GNU findutils' },
+    ],
+    [
+      'echo y | find . -maxdepth 0 -ok git push {} ";"',
+      {},
+      { find: 'GNU findutils' },
+    ],
+    [
+      'echo y | find . -maxdepth 0 -ok git push {} + --force ";"',
+      {},
+      { find: 'GNU findutils' },
+    ],
+    [
+      'find . -maxdepth 0 -exec git push {} ";" -exec gx pull {} +',
+      {},
+      { find: 'GNU findutils' },
+    ],
+    [
+      'find . -maxdepth 0 "(" -name x -o -exec git push {} ";" ")" -exec gx {} ";"',
+      {},
+      { find: 'GNU findutils' },
+    ],
+    [
+      'x={}; find . -maxdepth 0 -exec git push $x "a$x" ";"',
+      {},
+      { find: 'GNU findutils' },
+    ],
+    [
+      'g="git push"; find . -maxdepth 0 -exec $g {} ";"',
+      {},
+      { find: 'GNU findutils' },
+    ],
+    [
+      'x="-exec git push ;"; find . -maxdepth 0 $x',
+      {},
+      { find: 'GNU findutils' },
+    ],
+    ['find ../bin -name gx -exec {} push ";"', {}, { find: 'GNU findutils' }],
+    [
+      'find . -maxdepth 0 -exec env G={} gx c ";"',
+      { variables: ['G'] },
+      { find: 'GNU findutils' },
+    ],
+    [
+      'find a -maxdepth 0 -exec env -C {} git push ";"',
+      { folders: ['a'] },
+      { find: 'GNU findutils' },
+    ],
+    [
+      `find . -maxdepth 0 -exec sh -c 'gx "$1" $2 $#' sh {} a ";"`,
+      {},
+      { find: 'GNU findutils' },
+    ],
+    [
+      `find a b -maxdepth 0 -exec sh -c 'gx $# "$@"' sh {} +`,
+      { folders: ['a', 'b'] },
+      { find: 'GNU findutils' },
+    ],
+    [
+      'find . -maxdepth 0 -exec sh -c \'git push {}\' ";"',
+      {},
+      { find: 'GNU findutils' },
+    ],
+    // A `+` after a word whose fields may end in a `{}` ends the command.
+    [
+      `x='*.c {}'; find . -maxdepth 0 -exec git add $x + -exec git push ";"`,
+      {},
+      { find: 'GNU findutils' },
+    ],
+    // A word the walk does not know before a `+` is one word of more, or the paths.
+    [
+      `x=$1; find . -maxdepth 0 -exec sh -c 'git push "$3"' sh "$x" + --force ";"`,
+      {},
+      { find: 'GNU findutils' },
+    ],
+    [
+      `x=$(echo {}); find a b -maxdepth 0 -exec sh -c 'gx $#' sh "$x" +`,
+      { folders: ['a', 'b'] },
+      { find: 'GNU findutils' },
+    ],
+    [
+      'echo y | find . -maxdepth 0 -ok gx {} + -exec git push ";"',
+      {},
+      { find: 'GNU findutils' },
+    ],
+    [
+      `x='-a sh'; find . -maxdepth 0 -exec env $x bash -c 'gx of=~/x' ";"`,
+      {},
+      { find: 'GNU findutils' },
+    ],
+    [`x=-a; env "$x" sh bash -c 'gx of=~/x'`, {}, {}],
     ["watch -n 1 'git push'", {}, { watch: 'procps-ng' }],
     ['x=-x; watch $x git push', {}, { watch: 'procps-ng' }],
     ['cd a && npx git push', { folders: ['a'] }, { npx: 'npm 12' }],
   ];
 
-void test.each([...BASH_ROWS, ...WRAPPER_ROWS], ([line, start, programs]) =>
-  test(`bash starts no program the walk misses in ${JSON.stringify(line)}${programs === undefined ? '' : `, with ${JSON.stringify(programs)} real`}`, async (t) => {
-    // Arrange
-    const shell = await findShell('bash', t.signal);
-    if (shell.kind === 'missing') {
-      skip(t, shell.reason);
-      return;
-    }
-    const real = await findPrograms(programs ?? {}, t.signal);
-    if (real.kind === 'missing') {
-      skip(t, real.reason);
-      return;
-    }
-    if (real.kind === 'elsewhere') {
-      t.skip(real.reason);
-      return;
-    }
+void test.each(
+  [...BASH_ROWS, ...REDIRECTION_ROWS, ...FIELD_ROWS, ...WRAPPER_ROWS],
+  ([line, start, programs]) =>
+    test(`bash starts no program the walk misses in ${JSON.stringify(line)}${programs === undefined ? '' : `, with ${JSON.stringify(programs)} real`}`, async (t) => {
+      // Arrange
+      const shell = await findShell('bash', t.signal);
+      if (shell.kind === 'missing') {
+        skip(t, shell.reason);
+        return;
+      }
+      const real = await findPrograms(programs ?? {}, t.signal);
+      if (real.kind === 'missing') {
+        skip(t, real.reason);
+        return;
+      }
+      if (real.kind === 'elsewhere') {
+        t.skip(real.reason);
+        return;
+      }
 
-    // Act
-    const ran = await runIn(shell, line, start, t.signal, real);
-    const reached = await walked(line, shell.name, start);
+      // Act
+      const ran = await runIn(shell, line, start, t.signal, real);
+      const reached = await walked(line, shell.name, start);
 
-    // Assert
-    assert.deepEqual(unexplained(ran, reached), []);
-  }),
+      // Assert
+      assert.deepEqual(unexplained(ran, reached), []);
+    }),
 );
 
 // Lines each of the three shells runs alike enough that one walk per variant explains them.
@@ -176,6 +697,10 @@ const PORTABLE_ROWS: readonly (readonly [string, OracleStart])[] = [
   ['export G=1; git c', { variables: ['G'] }],
   ['cd nowhere || git push', {}],
   ['G=1 gx c; gx d', { variables: ['G'] }],
+  ['x=git; { x=a; } < nofile; $x push', {}],
+  ["x=git; eval 'x=a' < nofile; $x push", {}],
+  ['exit < nofile; git push', {}],
+  ['! { exit; } > nofolder/f || git push', {}],
 ];
 
 void test.each(
@@ -251,6 +776,20 @@ void test.each(
       '$x push',
       {},
       [],
+    ],
+    [
+      'an unknown program whose word may make no word',
+      'git push',
+      '$x git push',
+      {},
+      [],
+    ],
+    [
+      'a known word after an unknown program',
+      'git push',
+      '$x pull',
+      {},
+      ['git'],
     ],
     [
       'an unknown folder, which may be any folder',

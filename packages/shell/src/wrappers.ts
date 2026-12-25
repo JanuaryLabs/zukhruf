@@ -4,7 +4,9 @@ import {
   type Grammar,
   type Option,
   type OptionName,
+  type Read,
   type Token,
+  mayBeOption,
   readOptions,
   unquote,
 } from './getopt.ts';
@@ -30,12 +32,32 @@ import {
 } from './grammars.generated.ts';
 import { type NpmParser, UNKNOWN, npmExec } from './npm-exec.ts';
 import { nth } from './nth.ts';
+import { holdsPattern } from './words.ts';
 
 // A word of a simple command as the wrapper table reads it: its value (null when the walk
 // does not know it), and `written`, the value when known, else the word as written.
+// `fields` are the fields it makes, as argumentFields gives them. The walk reads a word
+// here and not from its node again: a program such as find may start its command with other
+// words than its own.
 export interface Lexeme extends Token {
   readonly node: SyntaxWord;
+  readonly fields: readonly (string | null)[] | null;
 }
+
+// Whether the words after a word may stand elsewhere than they are written, or the word be
+// another than its value, since the shell may make none or several words of it. An unquoted
+// expansion with no value is removed, and "only brace expansion, word splitting, and
+// pathname expansion can increase the number of words", with `"$@"` and `"${name[@]}"`
+// (bash(1) EXPANSION, Word Splitting).
+export const mayShift = ({ node, value, fields }: Lexeme): boolean =>
+  holdsPattern(node) ||
+  fields?.length !== 1 ||
+  (value !== null && fields[0] !== value);
+
+// How often the walk reads the words a wrapper reads: `again` where splitCommand (walk.ts)
+// puts the fields of a word whose value the walk knows in its place and the command is read
+// from the start, or `once`, where nothing does.
+type Reading = 'again' | 'once';
 
 export const baseName = (path: string): string =>
   path.slice(path.lastIndexOf('/') + 1);
@@ -82,8 +104,9 @@ type Meanings<G extends Grammar> = { readonly [N in OptionName<G>]: Effect };
 // which reads its options again after each); timeout's duration;
 // chroot's new root, where the command starts; one operand that must be there (ssh's
 // host) or may be left out (su's user, script's file), after which `again` reads the
-// options once more (su USER -c, script FILE -q); or flock's file, after which `-c` or
-// `--command` gives a script for sh.
+// options once more (su USER -c, script FILE -q); flock's file, after which `-c` or
+// `--command` gives a script for sh; or `rest`, nothing too, where a word the walk does not
+// know is no option to refuse (see unreadOption).
 type Operands =
   | { readonly kind: 'none' }
   | { readonly kind: 'assignments'; readonly pattern: RegExp }
@@ -92,7 +115,8 @@ type Operands =
   | { readonly kind: 'root' }
   | { readonly kind: 'one'; readonly again: boolean }
   | { readonly kind: 'optional'; readonly again: boolean }
-  | { readonly kind: 'lock-file' };
+  | { readonly kind: 'lock-file' }
+  | { readonly kind: 'rest' };
 
 // A word that runs the command after its own options and operands. `path` is true for a
 // program, which a path such as /usr/bin/time also names. `legacy` matches an old option
@@ -166,6 +190,7 @@ export const onPath = (wrapper: Wrapper): boolean =>
   wrapper.kind !== 'command' || wrapper.path;
 
 const NONE: Operands = { kind: 'none' };
+const REST: Operands = { kind: 'rest' };
 
 function command<const G extends Grammar>(
   grammar: G,
@@ -316,10 +341,8 @@ export const SHELL_PRECOMMANDS: ReadonlyMap<string, Wrapper> = new Map([
   ...PRECOMMANDS,
   ['time', command(EMPTY, {}, NONE, { path: false })],
 ]);
-// The `time` keyword, and /usr/bin/time with its options (GNU time and the macOS one).
-// mvdan/sh leaves the options of the keyword in the words of the command it times:
-// `time -o f git …`.
-export const TIME = command(TIME_GRAMMAR, {
+// /usr/bin/time with its options (GNU time and the macOS one).
+const TIME = command(TIME_GRAMMAR, {
   ...GNU,
   '-V': 'alone',
   '-a': 'inert',
@@ -331,6 +354,10 @@ export const TIME = command(TIME_GRAMMAR, {
   '-h': 'inert',
   '-l': 'inert',
 });
+// The `time` keyword, whose options mvdan/sh leaves in the words of the command it times:
+// `time -o f git …`. The shell reads them before it expands a word, so no expansion is one
+// (probed in bash 5.3.9: `x=-p; time "$x" git push` runs a program `-p`).
+export const TIME_KEYWORD: CommandWrapper = { ...TIME, operands: REST };
 const timeout = command(
   TIMEOUT,
   {
@@ -1076,22 +1103,44 @@ export type Unwrapped =
     }
   | { readonly kind: 'unknown-option'; readonly option: string };
 
-// The words after a wrapper's options from `from` on, or null when they do not fit its
-// synopsis (no command follows, or an option says none does). `source` gives a word as
-// written. npm's runners are read with npm's parser, which the walk loads first
-// (`npmRunner`).
+type Refusal = Extract<Unwrapped, { kind: 'unknown-option' }>;
+
+// What runs after a wrapper's options from `from` on: `next` is null where an operand of its
+// synopsis is missing, an option says that no command follows, or a package manager is itself
+// the program. npm's runners are read with npm's parser, which the walk loads first
+// (`npmRunner`). The walk reads the words before a command again (see splitCommand in
+// walk.ts), and only there: with no command after them, or with a script in its place, they
+// are read as `once`.
 export function unwrap(
   wrapper: Exclude<Wrapper, NpmRunner>,
   words: readonly Lexeme[],
   from: number,
-): Unwrapped | null {
-  return wrapper.kind === 'subcommands'
-    ? unwrapSubcommand(wrapper, words, from).next
-    : commandOptions(wrapper, words, from);
+): Subcommand {
+  const read = (reading: Reading): Subcommand =>
+    wrapper.kind === 'subcommands'
+      ? unwrapSubcommand(wrapper, words, from, reading)
+      : {
+          subcommand: null,
+          script: false,
+          next: commandOptions(wrapper, words, from, reading),
+        };
+  const taken = read('again');
+  return taken.next?.kind === 'next' && taken.next.at < words.length
+    ? taken
+    : read('once');
 }
 
+// The words after the options of a program that starts a command (xargs, ssh, watch, su),
+// read from the fields of its words (see eachField in walk.ts).
+export const programOptions = (
+  program: CommandWrapper,
+  words: readonly Lexeme[],
+): Unwrapped | null => commandOptions(program, words, 1, 'once');
+
 // The words after npx's or `npm exec`'s options from `from` on, read with npm's parser, as
-// `unwrap` reads them for any other wrapper.
+// `unwrap` reads them for any other wrapper. The walk reads every word of it again (see
+// Found in walk.ts), and npm's options and subcommand decide what runs: a word after a
+// subcommand that is not exec changes nothing.
 export function npmRunner(
   npm: NpmParser,
   { runs }: NpmRunner,
@@ -1111,8 +1160,22 @@ export function npmRunner(
     } else return { kind: 'unknown-option', option: text };
   }
   const exec = npmExec(npm, runs, texts);
-  if (exec === null) return null;
+  if (exec.kind === 'none')
+    return shifting(given.slice(0, exec.reads), 'again');
   if (exec.kind === 'unknown-option') return exec;
+  const run = exec.kind === 'command' ? exec.words : [];
+  const command = new Set(run);
+  const own = given.filter((_, i) => !command.has(i));
+  const shifted = shifting(own, 'again');
+  if (shifted !== null) return shifted;
+  // The word npm reads as the command may be one of its options (see unreadOption).
+  const [first] = run;
+  if (first !== undefined) {
+    const word = nth(given, first);
+    const open = !given.slice(0, first).some(({ value }) => value === '--');
+    if (open && mayBeOption(word))
+      return { kind: 'unknown-option', option: word.written };
+  }
   // npm runs in the workspace that holds the folder it starts in, or in one that an
   // option, the environment or an .npmrc names: a folder the walk does not know.
   const folders = [null];
@@ -1123,8 +1186,6 @@ export function npmRunner(
       script: exec.script.includes(UNKNOWN) ? null : exec.script,
       folders,
     };
-  const command = new Set(exec.words);
-  const own = given.filter((_, i) => !command.has(i));
   return {
     kind: 'reordered',
     at: from + own.length,
@@ -1165,6 +1226,50 @@ type Meant =
 const ended = (words: readonly Token[], at: number): boolean =>
   at > 0 && unquote(nth(words, at - 1).written) === '--';
 
+// The refusal of words a wrapper read, each as one option, value or operand, where the shell
+// may make none or several of one: the words after it then stand elsewhere, so the walk
+// cannot tell an option's value from the command (`env -u $x echo git push` with an empty x
+// unsets echo and runs git push). Null where each is one word, or read `again` as the
+// fields of a value the walk knows.
+function shifting(read: readonly Lexeme[], reading: Reading): Refusal | null {
+  const word = read.find(
+    (word) =>
+      mayShift(word) &&
+      (reading === 'once' ||
+        word.value === null ||
+        word.fields === null ||
+        holdsPattern(word.node)),
+  );
+  return word === undefined
+    ? null
+    : { kind: 'unknown-option', option: word.written };
+}
+
+// The refusal of the word that the options of `read` stop at, where the walk does not know its
+// value and it may be an option too: the program then reads on past it, so the walk cannot
+// tell the command, the host, the image or another operand from an option's value (`ssh "$o" h
+// git push` with o=-v runs git push on h). No word after a `--` is an option.
+function unreadOption(
+  words: readonly Token[],
+  read: Extract<Read, { kind: 'options' }>,
+): Refusal | null {
+  const word = words[read.at];
+  const over = ended(words, read.at) && read.options.at(-1)?.next !== read.at;
+  return word === undefined || over || !mayBeOption(word)
+    ? null
+    : { kind: 'unknown-option', option: word.written };
+}
+
+// The refusal of the first word that is no assignment where a wrapper reads `NAME=value` words,
+// where the walk does not know its value: it may hold a `=` and be one more of them, whatever it
+// starts with (probed: `x=B=2; env A=1 "$x" git push` and `env -- ./a$x git push` run git push).
+// A `=` inside an expansion makes it none (probed: `x=c=git; env A=1 "${x#*=}" push` runs git
+// push), so each reader tests its masked text.
+const unreadAssignment = (word: Lexeme | undefined): Refusal | null =>
+  word?.value === null
+    ? { kind: 'unknown-option', option: word.written }
+    : null;
+
 // What one -E or --preserve-env option keeps: the names it lists, a value the walk could
 // not split off (it has an `=`) is names it does not know, and a bare one keeps all.
 function preservedBy(option: Option, words: readonly Token[]): Preserved {
@@ -1177,10 +1282,12 @@ function preservedBy(option: Option, words: readonly Token[]): Preserved {
 
 function meant(
   wrapper: CommandWrapper | SubcommandWrapper,
-  words: readonly Token[],
+  words: readonly Lexeme[],
   from: number,
+  reading: Reading,
 ): Meant {
   let at = from;
+  let unread: Refusal | null = null;
   if (wrapper.kind === 'command' && wrapper.legacy !== undefined)
     while (
       at < words.length &&
@@ -1194,21 +1301,26 @@ function meant(
     if (read.kind === 'unknown-option') return read;
     options.push(...read.options);
     at = read.at;
+    if (wrapper.kind !== 'command' || wrapper.operands.kind !== 'rest')
+      unread = unreadOption(words, read);
+    if (unread !== null) break;
     const among =
       wrapper.kind === 'command' &&
       wrapper.operands.kind === 'assignments-among-options'
         ? wrapper.operands.pattern
         : null;
-    if (
-      among === null ||
-      at >= words.length ||
-      ended(words, at) ||
-      !among.test(unquote(nth(words, at).written))
-    )
+    if (among === null || at >= words.length || ended(words, at)) break;
+    const word = nth(words, at);
+    if (!among.test(word.masked)) {
+      // A path is never an assignment for sudo.
+      if (!word.masked.startsWith('/')) unread = unreadAssignment(word);
       break;
+    }
     assigned.push({ kind: 'set', at });
     at += 1;
   }
+  const shifted = shifting(words.slice(from, at), reading);
+  if (shifted !== null) return shifted;
   const folders: (string | null)[] = [];
   const edits: EnvironmentEdit[] = [];
   let preserved = NOTHING_PRESERVED;
@@ -1269,6 +1381,7 @@ function meant(
   }
   if (lost) folders.push(null);
   if (alone) return { kind: 'alone' };
+  if (unread !== null) return unread;
   return {
     kind: 'options',
     at,
@@ -1287,7 +1400,8 @@ function meant(
 
 // What runs past a package manager's options: the subcommand that runs (`exec` of `pnpm -C
 // a exec tsc`), null for a name; `script` says a package.json script of the program's name
-// may run in its place (`pnpm nx`, `yarn run nx`).
+// may run in its place (`pnpm nx`, `yarn run nx`). Any other wrapper has a null `subcommand`
+// and no `script`.
 export interface Subcommand {
   readonly subcommand: string | null;
   readonly script: boolean;
@@ -1297,13 +1411,15 @@ export interface Subcommand {
 // A package manager's options, then its command with its own options, as `unwrap` reads
 // them: null where the manager is the program (a builtin, or its options end the words).
 // After an option the manager does not have, the walk cannot tell its value from the
-// command, which matters only where a word after it may run a program.
-export function unwrapSubcommand(
+// command, which matters only where a word after it may run a program: a name, or a word
+// that may hold one beside it (`pnpm --dir=$x install` with x='a exec rm').
+function unwrapSubcommand(
   wrapper: SubcommandWrapper,
   words: readonly Lexeme[],
   from: number,
+  reading: Reading,
 ): Subcommand {
-  const before = meant(wrapper, words, from);
+  const before = meant(wrapper, words, from, reading);
   const ends = (next: Unwrapped | null): Subcommand => ({
     subcommand: null,
     script: false,
@@ -1311,9 +1427,12 @@ export function unwrapSubcommand(
   });
   if (before.kind === 'unknown-option')
     return ends(
-      words.slice(from).some(({ written }) => {
-        const word = unquote(written);
-        return !word.startsWith('-') && !wrapper.builtins.has(word);
+      words.slice(from).some((word) => {
+        const name = unquote(word.written);
+        return (
+          mayShift(word) ||
+          (!name.startsWith('-') && !wrapper.builtins.has(name))
+        );
       })
         ? before
         : null,
@@ -1346,11 +1465,11 @@ export function unwrapSubcommand(
     return {
       subcommand: name,
       script: false,
-      next: joined(unwrap(then, words, before.at + 1)),
+      next: joined(commandOptions(then, words, before.at + 1, reading)),
     };
   const scripts = wrapper.scripts.get(name);
   if (scripts !== undefined) {
-    const after = unwrap(scripts, words, before.at + 1);
+    const after = commandOptions(scripts, words, before.at + 1, reading);
     return {
       subcommand: name,
       script: after?.kind === 'next',
@@ -1364,7 +1483,9 @@ export function unwrapSubcommand(
     /[\\/]/.test(name) &&
     !/^@[^/]+\/[^/]+$/.test(name)
   ) {
-    const again = unwrapSubcommand(wrapper, words, before.at + 1);
+    const shifted = shifting([word], reading);
+    if (shifted !== null) return ends(shifted);
+    const again = unwrapSubcommand(wrapper, words, before.at + 1, reading);
     const after = again.next;
     if (
       after === null ||
@@ -1413,8 +1534,9 @@ function commandOptions(
   wrapper: CommandWrapper,
   words: readonly Lexeme[],
   from: number,
+  reading: Reading,
 ): Unwrapped | null {
-  const options = meant(wrapper, words, from);
+  const options = meant(wrapper, words, from, reading);
   if (options.kind === 'alone') return null;
   if (options.kind !== 'options') return options;
   let j = options.at;
@@ -1422,13 +1544,20 @@ function commandOptions(
   const folders = [...options.folders];
   const edits = [...options.edits];
   const operands = wrapper.operands;
+  const shifted = () => shifting(words.slice(options.at, j), reading);
   switch (operands.kind) {
     case 'none':
+    case 'rest':
       break;
-    case 'assignments':
-      for (; j < words.length && operands.pattern.test(written(j)); j += 1)
+    case 'assignments': {
+      while (j < words.length && operands.pattern.test(nth(words, j).masked)) {
         edits.push({ kind: 'set', at: j });
+        j += 1;
+      }
+      const unread = unreadAssignment(words[j]);
+      if (unread !== null) return unread;
       break;
+    }
     case 'assignments-among-options':
       break;
     case 'duration':
@@ -1444,26 +1573,48 @@ function commandOptions(
       if (!options.stay) folders.push(nth(words, j).value);
       j += 1;
       break;
-    case 'lock-file':
+    case 'lock-file': {
       if (j >= words.length) return null;
       j += 1;
-      if (written(j) === '-c' || written(j) === '--command')
-        return { kind: 'call', script: words[j + 1]?.value ?? null, folders };
+      const command = words[j];
+      if (command !== undefined && mayBeOption(command))
+        return { kind: 'unknown-option', option: command.written };
+      if (written(j) === '-c' || written(j) === '--command') {
+        const script = words[j + 1];
+        return (
+          shifted() ?? {
+            kind: 'call',
+            script:
+              script === undefined || mayShift(script) ? null : script.value,
+            folders,
+          }
+        );
+      }
       break;
+    }
     case 'one':
     case 'optional': {
       if (operands.kind === 'one' && j >= words.length) return null;
       const at = Math.min(j + 1, words.length);
       // After a `--` before the operand, getopt reads no option again.
-      if (!operands.again || at === j || ended(words, j)) {
-        j = at;
-        break;
-      }
-      const after = commandOptions(
-        { ...wrapper, operands: NONE, edits: NO_EDITS },
-        words,
-        at,
-      );
+      const over = !operands.again || at === j || ended(words, j);
+      j = at;
+      if (over) break;
+      // The words after ssh's host are a script for the host, which the walk does not know
+      // where it does not know one of them; those after su's user or script's file may still
+      // be options.
+      const after =
+        shifted() ??
+        commandOptions(
+          {
+            ...wrapper,
+            operands: operands.kind === 'one' ? REST : NONE,
+            edits: NO_EDITS,
+          },
+          words,
+          at,
+          reading,
+        );
       if (after === null || after.kind === 'unknown-option') return after;
       if (after.kind === 'next' && options.call !== null)
         return {
@@ -1482,6 +1633,8 @@ function commandOptions(
       return { ...after, folders: [...folders, ...after.folders] };
     }
   }
+  const refused = shifted();
+  if (refused !== null) return refused;
   if (wrapper.grammar.permute === 'owners-differ' && !ended(words, j)) {
     const option = optionAfterOperand(words, j);
     if (option !== null) return { kind: 'unknown-option', option };
@@ -1621,8 +1774,8 @@ export const WATCH = command(WATCH_GRAMMAR, {
   '-t': 'inert',
   '-w': 'inert',
 });
-// The find actions that run a command up to `;` or `+`; -execdir and -okdir run it in the
-// folder of each file.
+// The find actions that run a command up to `;` or `{} +`; -execdir and -okdir run it in
+// the folder of each file.
 export const FIND_RUNS: ReadonlyMap<string, 'here' | 'file'> = new Map([
   ['-exec', 'here'],
   ['-ok', 'here'],
@@ -1900,8 +2053,10 @@ const COMPOSE_COMMANDS = new Map<string, Grammar>([
 // (docs.docker.com "Dockerfile reference", ENTRYPOINT and CMD), all of which the walk
 // cannot read; run --entrypoint runs the program it names with them, and its CMD with
 // no words (docs.docker.com docker container run --entrypoint: it "clears out any default
-// command"). Or an option docker's synopsis does not have, after which the walk cannot
-// tell the image from a value; or null when the words are no such call.
+// command"). Or an option docker's synopsis does not have, a word the shell may make none or
+// several of (see shifting), or one whose value the walk does not know where an option or a
+// subcommand may stand, after which the walk cannot tell the subcommand or the image from a
+// value; or null when the words are no such call.
 export type DockerStart =
   | { readonly kind: 'exec'; readonly at: number }
   | { readonly kind: 'image'; readonly at: number }
@@ -1912,11 +2067,11 @@ export type DockerStart =
     }
   | { readonly kind: 'unknown-option'; readonly option: string };
 
-export function dockerCommand(words: readonly Token[]): DockerStart | null {
+export function dockerCommand(words: readonly Lexeme[]): DockerStart | null {
   const compose = baseName(words[0]?.written ?? '') === 'docker-compose';
   let i = 1;
   if (!compose) {
-    const global = meant(DOCKER_GLOBAL, words, 1);
+    const global = meant(DOCKER_GLOBAL, words, 1, 'once');
     if (global.kind === 'unknown-option') return global;
     if (global.kind !== 'options') return null;
     i = global.at;
@@ -1932,10 +2087,19 @@ export function dockerCommand(words: readonly Token[]): DockerStart | null {
     const verb = words[i]?.written;
     if (verb !== 'run' && verb !== 'exec') grammar = undefined;
   }
-  if (grammar === undefined) return null;
+  if (grammar === undefined) {
+    const subcommand = words[i];
+    return subcommand?.value === null
+      ? { kind: 'unknown-option', option: subcommand.written }
+      : shifting(words.slice(1, i + 1), 'once');
+  }
   const end = readOptions(grammar, words, i + 1);
   if (end.kind === 'unknown-option') return end;
+  const unread = unreadOption(words, end);
+  if (unread !== null) return unread;
   const at = end.at + 1;
+  const shifted = shifting(words.slice(1, at), 'once');
+  if (shifted !== null) return shifted;
   if (words[i]?.written === 'exec')
     return at < words.length ? { kind: 'exec', at } : null;
   if (end.at >= words.length) return null;

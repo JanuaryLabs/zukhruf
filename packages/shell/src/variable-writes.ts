@@ -23,23 +23,9 @@ import {
 import type { Ends, Walker } from './walker.ts';
 import { DECIMAL, nodeText, wordValue } from './words.ts';
 
-// The variable that a write to `name` changes: the one a nameref names, past a nameref that
-// names another (`declare -n r=x` makes `r=git` write x). Null when the walk does not know
-// it: a nameref of unknown target, or a loop of namerefs.
-export function target(scope: Scope, name: string): string | null {
-  const seen = new Set<string>();
-  let at = name;
-  for (
-    let named = scope.variables.get(at).nameref;
-    named !== undefined;
-    named = scope.variables.get(at).nameref
-  ) {
-    if (named === null || seen.has(at)) return null;
-    seen.add(at);
-    at = named;
-  }
-  return at;
-}
+// The variable that a write to `name` changes (see Variables.target).
+export const target = (scope: Scope, name: string): string | null =>
+  scope.variables.target(name);
 
 // Writes the text `value` (null when the walk cannot know it) to the variable a write to
 // `name` changes, as bash stores it there (see `integerValue`), or forgets every variable

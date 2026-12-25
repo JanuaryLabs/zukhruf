@@ -4,12 +4,7 @@
 // flags a shell starts with (bash shell.c parse_shell_options, zsh Src/init.c
 // parseopts). Each takes the words of the command, its name first, each null where the
 // walk does not know it, and gives the options after it.
-import {
-  type Grammar,
-  type Option,
-  type Token,
-  readOptions,
-} from './getopt.ts';
+import { type Grammar, NO_OPTION, type Option, readOptions } from './getopt.ts';
 import { nth } from './nth.ts';
 import {
   type ShellOptions,
@@ -20,6 +15,7 @@ import {
   setNamed,
 } from './options.ts';
 import type { ShellVariant } from './shell-variant.ts';
+import { type Lexeme, mayShift } from './wrappers.ts';
 
 export type Words = readonly (string | null)[];
 
@@ -29,7 +25,11 @@ function read(
   grammar: Grammar,
   words: Words,
 ): ReturnType<typeof readOptions> | 'unknown' {
-  const tokens = words.map((value) => ({ written: value ?? '', value }));
+  const tokens = words.map((value) => ({
+    written: value ?? '',
+    masked: value ?? '',
+    value,
+  }));
   const options = readOptions(grammar, tokens, 1);
   if (options.kind !== 'options') return options;
   const ended = words[options.at - 1] === '--' && options.at - 1 >= 1;
@@ -299,7 +299,11 @@ export type Emulated =
 // /x'); emulate sh $x` runs rm), and each -c read from one takes the word after it.
 function laterCommands(options: ZshOptions, words: Words): Emulated {
   const forgotten = forgetOptions(options);
-  const tokens = words.map((value) => ({ written: value ?? '', value }));
+  const tokens = words.map((value) => ({
+    written: value ?? '',
+    masked: value ?? '',
+    value,
+  }));
   const texts = new Map<number, string | null>();
   for (let from = 1; from < words.length; from += 1) {
     const read = readOptions(EMULATE_OPTIONS, tokens, from);
@@ -429,13 +433,6 @@ const BASH_VALUE_OPTIONS: ReadonlySet<string> = new Set([
   '--init-file',
 ]);
 
-// The written start of a word whose value the walk does not know and whose first field
-// still starts with neither `-` nor `+`: a literal character, or a tilde-prefix, which
-// gives a home folder, a pathname (bash(1) Tilde Expansion: HOME's value or the passwd
-// entry's folder; sshd sets HOME to the passwd entry's on another machine). Not an
-// expansion, a quote, a pattern or a brace, whose field may start with `-`.
-const SCRIPT_FILE = /^[^-+$`"'\\*?[{]/;
-
 // The flags of a shell started by `words` (its name first). bash reads its long options
 // first, then `-` and `+` clusters, where each -o and -O takes the next word as a name, a
 // set -o name for -o and a shopt name for -O (shell.c; probed: `bash -oa physical` sets
@@ -446,14 +443,17 @@ const SCRIPT_FILE = /^[^-+$`"'\\*?[{]/;
 // next word (Src/init.c parseopts; probed: `zsh -ochaselinks`). A word the walk does not
 // know may be any option or none: the shell may still run the -c word or stdin after it,
 // so the walk reads on past it, unless its written text starts with a character that no
-// option word starts with (see SCRIPT_FILE): then it is the script file, as a known word
+// option word starts with (see NO_OPTION): then it is the script file, as a known word
 // that starts with no `-` or `+` is (#9051: `ssh h 'bash ~/x.sh'`). After -c it is the
-// script.
+// script. A word that may shift the ones after it (see mayShift), as the value of an option
+// too, is read as such a word.
 export function shellFlags(
   variant: ShellVariant,
-  tokens: readonly Token[],
+  tokens: readonly Lexeme[],
 ): ShellFlags {
-  const words: Words = tokens.map(({ value }) => value);
+  const words: Words = tokens.map((token) =>
+    mayShift(token) ? null : token.value,
+  );
   const changes: Change[] = [];
   let runsString = false;
   let readsStdin = false;
@@ -479,6 +479,20 @@ export function shellFlags(
     if (plain === 'login') login = true;
     if (plain === 'interactive') interactive = true;
   };
+  const anyOption = (): void => {
+    unknown = true;
+    // It may be -l or -i in each variant.
+    login = null;
+    interactive = null;
+    readsStdin = true;
+    emulation = null;
+    changes.push(forgetOptions);
+  };
+  // The `count` words after the one at `i` are values of its options.
+  const takeValues = (count: number): void => {
+    if (tokens.slice(i + 1, i + 1 + count).some(mayShift)) anyOption();
+    i += count;
+  };
   if (variant === 'zsh' && words[1] === '--emulate') {
     const mode = words[2];
     emulation = mode ?? null;
@@ -487,7 +501,8 @@ export function shellFlags(
         ? emulateCommand(options, ['emulate', mode ?? null]).options
         : options,
     );
-    i = 3;
+    takeValues(1);
+    i += 1;
   }
   for (; i < words.length; i += 1) {
     const word = words[i];
@@ -495,18 +510,13 @@ export function shellFlags(
       if (
         runsString ||
         word === undefined ||
-        SCRIPT_FILE.test(nth(tokens, i).written)
+        // The fields of a value that holds a pattern start past its leading blanks.
+        NO_OPTION.test(nth(tokens, i).written.trimStart())
       ) {
         operand = i;
         break;
       }
-      unknown = true;
-      // It may be -l or -i in each variant.
-      login = null;
-      interactive = null;
-      readsStdin = true;
-      emulation = null;
-      changes.push(forgetOptions);
+      anyOption();
       continue;
     }
     if (word === '--' || word === '-') {
@@ -515,7 +525,7 @@ export function shellFlags(
     }
     if (BASH_VALUE_OPTIONS.has(word)) {
       if (variant === 'bash') rcfile = words[i + 1] ?? null;
-      i += 1;
+      takeValues(1);
       continue;
     }
     if (/^(?:--|\+-)[a-z]/i.test(word)) {
@@ -566,7 +576,7 @@ export function shellFlags(
         changes.push((options) => setLetter(options, letter, on));
       }
     }
-    i += taken;
+    takeValues(taken);
   }
   return {
     runsString,

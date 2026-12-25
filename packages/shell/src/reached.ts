@@ -53,7 +53,9 @@ export interface KnownWord {
 }
 /**
  * A word that holds an expansion the walk cannot resolve: one field whose value it does not
- * know (`"$x"`), or, unquoted, any number of fields (`$x`).
+ * know (`"$x"`), or, unquoted, any number of fields (`$x`). Or a word with a `{}` in the
+ * command of `find -exec`, which find replaces with a path it finds (`{} ;`), or with as
+ * many as fit (`{} +`).
  */
 export interface UnknownWord {
   /** Tells an unknown word from a known word. */
@@ -112,7 +114,8 @@ export interface Script {
  *   ran the `alias` that defined it.
  * - `array`: a known array in the program's place (`"${a[@]}"`), spelled out.
  * - `split`: a command whose program word, or a word a wrapper reads, field splitting
- *   changes (`x="rm -rf"; $x /`), spelled out again.
+ *   changes (`x="rm -rf"; $x /`), or a `"$@"` that a wrapper reads (`env -u A "$@"`),
+ *   spelled out again.
  */
 export type ScriptSource =
   | { readonly kind: 'line' }
@@ -364,7 +367,7 @@ export interface ProgramCommand extends SimpleCommand {
    */
   readonly mayBeShadowed: boolean;
 }
-/** A simple command whose program word holds an expansion the walk cannot resolve. */
+/** A simple command whose program word is an unknown word. */
 export interface UnknownProgramCommand extends SimpleCommand {
   /** Tells a command with an unknown program word from the other items. */
   readonly kind: 'unknown-program';
@@ -382,7 +385,9 @@ export interface UnwalkedScript {
    * function the walk cannot read (one a shell exported to this one with `export -f`, or
    * one that two paths declare with two bodies).
    * `unknown-option`: a wrapper, xargs, ssh, watch, su or docker has an option its
-   * synopsis does not have, so the walk cannot tell the command after it.
+   * synopsis does not have, or a word of unknown value where an option may still stand,
+   * before its command or script is fixed (`watch "$x" git push`, `pnpm exec -c "$x"`),
+   * so the walk cannot tell the command after it.
    * `npm-environment`: npx or npm exec, whose environment on this machine (or the line on
    * another) may set a key of npm's config
    * that names a program or code it reaches besides its command (`npm_config_*` or

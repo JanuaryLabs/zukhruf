@@ -44,10 +44,15 @@ export type OptionName<G extends Grammar> =
   | `--${Exclude<G['long'][number], { readonly alias: string }>['name']}`
   | `-${Extract<G['long'][number], { readonly alias: string }>['alias']}`;
 
+// What stands for an expansion in the `masked` text of a word: no word holds a NUL.
+export const MASK = '\0';
+
 // A word as the reader sees it: as written with its quotes taken off, and its value, null
-// when the walk does not know it.
+// when the walk does not know it. `masked` is its value, or else the text that its own
+// literals give, with a MASK for each expansion that may be empty (see maskedText).
 export interface Token {
   readonly written: string;
+  readonly masked: string;
   readonly value: string | null;
 }
 
@@ -87,10 +92,29 @@ const arguments_ = (short: string, letter: string): Argument | undefined => {
   return short[at + 2] === ':' ? 'optional' : 'required';
 };
 
+// The written start of a word whose value the walk does not know and whose first field
+// still starts with neither `-` nor `+`: a literal character, or a tilde-prefix, which
+// gives a home folder, a pathname (bash(1) Tilde Expansion: HOME's value or the passwd
+// entry's folder; sshd sets HOME to the passwd entry's on another machine), or a `{}`,
+// which find replaces with a path that starts as its start point does. Not an expansion, a
+// quote, a pattern or a brace expansion, whose field may start with `-`.
+export const NO_OPTION = /^(?:\{\}|[^-+$`"'\\*?[{])/;
+
+// Whether a word whose value the walk does not know may be an option.
+export const mayBeOption = ({ value, written }: Token): boolean =>
+  value === null && !NO_OPTION.test(unquote(written));
+
+// Whether the value after an option's letter, by its masked text, may be empty.
+const mayBeEmpty = (attached: string): boolean =>
+  attached.replaceAll(MASK, '') === '';
+
 // The options of `words` from `from` on, as getopt_long reads them with `grammar`, up to
 // the first word that is no option (or past every such word when it permutes), or past
 // `--`. A long option is read only by its full name: the abbreviations getopt_long takes
-// are options the walk does not know.
+// are options the walk does not know. A short option takes the next word as its value where
+// nothing follows its letter, so one whose attached value may be empty is unknown too: the
+// walk cannot tell its value from the word after it (probed: `x=; env -u"$x" echo git push`
+// runs git push).
 export function readOptions(
   grammar: Grammar,
   words: readonly Token[],
@@ -169,6 +193,13 @@ export function readOptions(
         options.push({ ...option, value: null, next: start + 1 });
         continue;
       }
+      if (
+        arg !== 'optional' &&
+        k + 1 < word.length &&
+        token.value === null &&
+        mayBeEmpty(token.masked.slice(k + 1))
+      )
+        return { kind: 'unknown-option', option: `-${letter}` };
       const given =
         arg === 'unless-option' &&
         k + 1 === word.length &&

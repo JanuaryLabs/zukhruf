@@ -155,6 +155,24 @@ export class Variables {
     return this.#listed.get(name)?.set?.text;
   }
 
+  // The variable that a read of or a write to `name` reaches: the one a nameref names, past a
+  // nameref that names another (`declare -n r=x` makes `r=git` write x). Null when the walk
+  // does not know it: a nameref of unknown target, or a loop of namerefs.
+  target(name: string): string | null {
+    const seen = new Set<string>();
+    let at = name;
+    for (
+      let named = this.get(at).nameref;
+      named !== undefined;
+      named = this.get(at).nameref
+    ) {
+      if (named === null || seen.has(at)) return null;
+      seen.add(at);
+      at = named;
+    }
+    return at;
+  }
+
   // Whether some path may export `name`: by its name, or through the rest where a name
   // the walk does not know may have been exported.
   mayExport(name: string): boolean {

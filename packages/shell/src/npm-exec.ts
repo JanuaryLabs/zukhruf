@@ -151,8 +151,9 @@ export const UNKNOWN = '\0';
  * What `npm exec` runs, in a folder the walk does not know (the workspace that holds the
  * folder npm starts in, or one that --workspace, --workspaces or a config names): a command,
  * given as the indices of the words npm passes it, the command first; a script for its
- * shell (`--call`); its shell, which reads its script from stdin (no command); or, after
- * an option whose effect the walk cannot tell, nothing it can name.
+ * shell (`--call`); its shell, which reads its script from stdin (no command); after an
+ * option whose effect the walk cannot tell, nothing it can name; or nothing at all, which
+ * the first `reads` of the words say: up to npm's subcommand, or every word.
  */
 export type NpmExec =
   | {
@@ -162,25 +163,27 @@ export type NpmExec =
     }
   | { readonly kind: 'call'; readonly script: string }
   | { readonly kind: 'stdin' }
+  | { readonly kind: 'none'; readonly reads: number }
   | { readonly kind: 'unknown-option'; readonly option: string };
 
 /**
  * What npm runs for the words after `npx`, or after `npm` (npm runs a command only through
- * `exec`). Null when npm 11 and npm 12 both run nothing: another subcommand, --call with a
- * command (EUSAGE), --help, --usage, --version or --versions. Each word that starts with
+ * `exec`). `none` when npm 11 and npm 12 both run nothing: another subcommand, --call with
+ * a command (EUSAGE), --help, --usage, --version or --versions. Each word that starts with
  * {@link UNKNOWN} has a value the walk does not know.
  */
 export function npmExec(
   npm: NpmParser,
   runs: 'npm' | 'npx',
   words: readonly string[],
-): NpmExec | null {
+): NpmExec {
   const { args, origins } =
     runs === 'npx'
       ? npxArgv(npm, words)
       : { args: [...words], origins: words.map((_, i) => i) };
   const unknown = (option: string) =>
     ({ kind: 'unknown-option', option }) as const;
+  const none = { kind: 'none', reads: words.length } as const;
   // @npmcli/config's loadCLI: npm 12 refuses a shorthand of two or more letters after one
   // `-`, npm 11 warns and runs the command.
   const short = Object.keys(npm.shorthands).find(
@@ -200,11 +203,16 @@ export function npmExec(
   );
   if (key !== undefined) return unknown(`--${key}`);
   const [command, ...rest] = parsed.argv.remain;
-  if (
-    command === undefined ||
-    (!command.startsWith(UNKNOWN) && !EXEC.has(command))
-  )
-    return null;
+  if (command === undefined) return none;
+  // Only `npm` names another subcommand, so its words are the words given.
+  if (!command.startsWith(UNKNOWN) && !EXEC.has(command))
+    return {
+      kind: 'none',
+      reads:
+        args.findIndex(
+          (_, i) => parse(npm, args.slice(0, i + 1)).argv.remain.length > 0,
+        ) + 1,
+    };
   // Each word, as nopt reads it: positional, or an option or its value, before or after
   // the `--` that ends npm's options. nopt looks one word ahead, so a word's place is the
   // same in its prefix as in all the words; a word after the prefix's options end is
@@ -243,7 +251,7 @@ export function npmExec(
       return unknown(read.replace(UNKNOWN, ''));
   }
   if (['versions', 'version', 'usage'].some((name) => Boolean(parsed[name])))
-    return null;
+    return none;
   const program = PROGRAM_KEYS.find((name) => parsed[name] !== undefined);
   if (program !== undefined) return unknown(`--${program}`);
   // node-gyp names what run-script's node-gyp shim runs (see walk.ts npmShimmed): npm
@@ -256,7 +264,7 @@ export function npmExec(
     // A script the walk does not know may start with `-`: nopt then reads it as an
     // option, and the command after it may run.
     if (rest.length > 0)
-      return call.startsWith(UNKNOWN) ? unknown('--call') : null;
+      return call.startsWith(UNKNOWN) ? unknown('--call') : none;
     return nodeGyp ? unknown('--node-gyp') : { kind: 'call', script: call };
   }
   if (rest.length === 0)

@@ -26,7 +26,7 @@ export const VARIANT_OF: Readonly<Record<RealShellName, ShellVariant>> = {
 };
 
 /** A shell found on this machine, at the version the walk models. */
-interface FoundShell {
+export interface FoundShell {
   readonly kind: 'found';
   readonly name: RealShellName;
   readonly path: string;
@@ -378,6 +378,30 @@ export async function runIn(
     });
 }
 
+/**
+ * What `line` prints in `shell`, started in a new folder that holds an empty file of each name
+ * of `files`, with HOME `/home/me`, PATH `/bin` and `environment` exported, and nothing else.
+ * No stub is on PATH, so the line may name builtins and functions only.
+ */
+export async function printedIn(
+  shell: FoundShell,
+  line: string,
+  environment: Readonly<Record<string, string>>,
+  files: readonly string[],
+  signal: AbortSignal,
+): Promise<string> {
+  await using folder = await new TemporaryFiles().directory('shell-oracle-');
+  for (const name of files) await writeFile(join(folder.path, name), '');
+  const run = await output(
+    shell.path,
+    shell.name === 'zsh' ? ['-f', '-c', line] : ['-c', line],
+    { PATH: '/bin', HOME: '/home/me', ...environment },
+    signal,
+    folder.path,
+  );
+  return run.stdout;
+}
+
 // Runs a program to its end and gives its exit code and stdout.
 async function output(
   file: string,
@@ -568,13 +592,13 @@ function explains(command: SimpleCommand, program: Ran): boolean {
   // parser may reorder, so a wrapper the shell started is matched by its name alone.
   if (command.wrappers.some((wrapper) => wrapper.name === program.program))
     return true;
-  const args = command.args.map((word) => pattern(word));
-  if (
-    command.kind === 'program' &&
-    basename(command.program.value) !== program.program
-  )
-    return false;
-  if (!matches(args, program.args)) return false;
+  const words: Field[] = [
+    command.kind === 'program'
+      ? { kind: 'value', value: basename(command.program.value) }
+      : pattern(command.program),
+    ...command.args.map((word) => pattern(word)),
+  ];
+  if (!matches(words, [program.program, ...program.args])) return false;
   const place = command.place;
   if (place.cwd !== null && place.cwd !== program.cwd) return false;
   return [...program.variables].every(([name, value]) =>

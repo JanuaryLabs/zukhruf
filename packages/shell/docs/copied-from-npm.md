@@ -15,7 +15,7 @@ The copy has one place in this package, so the Rule of Three counts one place. A
 - `!/^-/.test(process.argv[i + 1])` reads `undefined` as the text `undefined` after the last word; the copy reads a missing word as one that does not start with `-`, which is the same.
 
 **npm `lib/commands/exec.js`, `if (call && args.length) throw this.usageError()` → `src/npm-exec.ts` (`npmExec`).**
-npm runs nothing when `--call` comes with a command. The copy returns null there, unless the script's value is unknown: it may start with `-`, and nopt then reads it as an option, so the command after it may run (`unknown-option`).
+npm runs nothing when `--call` comes with a command. The copy returns `none` there, unless the script's value is unknown: it may start with `-`, and nopt then reads it as an option, so the command after it may run (`unknown-option`).
 
 **@npmcli/config `lib/index.js`: `internalEnv`, the check of `loadCLI` that refuses a shorthand of two or more letters after one `-`, the `abbrevHandler` that throws, and `checkUnknown` → `src/npm-exec.ts` (`INTERNAL`, `npmExec`, `parse`, `unknownKey`).**
 npm 12's `BaseCommand.validateCli` throws `EUNKNOWNCONFIG` for each key `checkUnknown` collects from the command line; `exec` allows no key of its own. npm 11 warns for each and runs the command, and expands an abbreviation and runs past a shorthand of two letters (npm 11.21.3, probed 2026-12-16). The walk cannot know which npm runs, so the copy gives `unknown-option` for each of them, and looks a key up among the definitions' own keys.

@@ -519,11 +519,44 @@ suite('walk', () => {
         'unknown-text',
         'pnpx',
       ],
+      // pnpm's -c takes no value, and "pnpm reads its own options up to the command name, before
+      // or after the exec keyword" (pnpm.io/cli/exec): with x=--resume-from,
+      // `pnpm exec -c "$x" a 'git push'` runs git push.
       [
-        'pnpm exec in shell mode of words it does not know',
+        'pnpm exec in shell mode of a word that may be its option',
         'pnpm exec -c "$x"',
+        'unknown-option',
+        'pnpm',
+      ],
+      [
+        'pnpx in shell mode of a word that may be its option',
+        'pnpx -c "$x"',
+        'unknown-option',
+        'pnpx',
+      ],
+      [
+        'pnpm exec in shell mode of a script it does not know',
+        'pnpm exec -c "git $x"',
         'unknown-text',
         'pnpm',
+      ],
+      [
+        'pnpm exec in shell mode of a word after --',
+        'pnpm exec -c -- "$x"',
+        'unknown-text',
+        'pnpm',
+      ],
+      [
+        'flock -c of a script it does not know',
+        'flock f -c "$x"',
+        'unknown-text',
+        'flock',
+      ],
+      [
+        'script -c of a script it does not know',
+        'script -c "$x"',
+        'unknown-text',
+        'script',
       ],
       [
         "ssh's command with a value it does not know",
@@ -788,6 +821,401 @@ suite('walk', () => {
         'unknown-option',
         'docker',
       ],
+      [
+        "a quoted word after ssh's host, the script of the host",
+        'ssh h "$x"',
+        'unknown-text',
+        'ssh',
+      ],
+      [
+        'a printf of a brace expansion piped into bash',
+        String.raw`printf '%s\n' {git,push} | bash`,
+        'unknown-text',
+        'bash',
+      ],
+      [
+        'an echo of a pattern piped into bash',
+        'echo * | bash',
+        'unknown-text',
+        'bash',
+      ],
+      ['an eval with a pattern', 'eval git add *.ts', 'unknown-text', 'eval'],
+      [
+        'a here-string fed to a shell that a value of several words starts',
+        "X='bash -x'; $X <<< 'git push'",
+        'unknown-text',
+        'bash',
+      ],
+      [
+        'a here-string fed to a shell behind a wrapper with a value of several words',
+        "X='-u A'; env $X bash <<< 'git push'",
+        'unknown-text',
+        'bash',
+      ],
+      [
+        'a heredoc fed to a shell that a value of several words starts',
+        "X='bash -x'; $X <<EOF\ngit push\nEOF",
+        'unknown-text',
+        'bash',
+      ],
+      [
+        'a file fed to a shell that a value of several words starts',
+        "X='bash -x'; $X < s.sh",
+        'unknown-text',
+        'bash',
+      ],
+      [
+        'a pipe into a shell behind a wrapper with a value of several words',
+        "X='-u A'; echo 'git push' | env $X bash",
+        'unknown-text',
+        'bash',
+      ],
+      [
+        'a here-string fed to ssh that a value of several words starts',
+        "x='ssh h'; $x <<< 'git push'",
+        'unknown-text',
+        'ssh',
+      ],
+      [
+        'a here-string fed to the shell of npx with a value of several options',
+        "x='--yes -p a'; npx $x <<< 'git push'",
+        'unknown-text',
+        'npx',
+      ],
+      // An option may stand there, so the words after it may stand elsewhere (#10159), and a
+      // short option with an empty value takes the next word as its value (#10414).
+      [
+        'a quoted word where an option of nice may stand',
+        'nice "$x" git push',
+        'unknown-option',
+        'nice',
+      ],
+      [
+        'a quoted word after an option of env',
+        'env -u A "$x" git push',
+        'unknown-option',
+        'env',
+      ],
+      [
+        'a quoted word after the value -- of an option',
+        'env -u -- "$x" git push',
+        'unknown-option',
+        'env',
+      ],
+      [
+        'a quoted word among the options and operands of sudo',
+        'sudo A=1 "$x" git push',
+        'unknown-option',
+        'sudo',
+      ],
+      [
+        'a quoted word where an option of command may stand',
+        'command "$x" git push',
+        'unknown-option',
+        'command',
+      ],
+      [
+        'a quoted word after an assignment of env',
+        'env A=1 "$x" git push',
+        'unknown-option',
+        'env',
+      ],
+      [
+        "a quoted word after env's --, which may be an assignment",
+        'env -- "$x" git push',
+        'unknown-option',
+        'env',
+      ],
+      [
+        'a word of env with a literal start, which may be an assignment',
+        'env ./a$x git push',
+        'unknown-option',
+        'env',
+      ],
+      [
+        'a word of sudo with a literal start, which may be an assignment',
+        'sudo a$x git push',
+        'unknown-option',
+        'sudo',
+      ],
+      [
+        'a path that find gives env, which may be an assignment',
+        'find . -exec env {} git push ";"',
+        'unknown-option',
+        'env',
+      ],
+      [
+        '"$@" of a word it does not know after env',
+        'r() { env -u A "$@"; }; r "$y" x',
+        'unknown-option',
+        'env',
+      ],
+      [
+        '"$@" of known words that env starts with a stdin',
+        'r() { env -u A "$@" <<< \'git push\'; }; r docker exec -i c bash',
+        'unknown-option',
+        'env',
+      ],
+      [
+        '"$@" of known words that env starts with a stdout of its own',
+        'r() { env -u A "$@" > f; }; r git push',
+        'unknown-option',
+        'env',
+      ],
+      [
+        '"$@" of known words that env starts with an empty stdin',
+        'r() { env -u A "$@" < /dev/null; }; r bash -x',
+        'unknown-option',
+        'env',
+      ],
+      [
+        '"$@" of known words that env starts at the end of a pipe',
+        'r() { echo \'git push\' | env -u A "$@"; }; r bash -x',
+        'unknown-option',
+        'env',
+      ],
+      [
+        "a word of env whose only = is in its expansion's operator",
+        'env A=1 "${x#*=}" push x',
+        'unknown-option',
+        'env',
+      ],
+      [
+        'a word of env whose only = assigns a default',
+        'env A=1 "${x:=git}" push x',
+        'unknown-option',
+        'env',
+      ],
+      [
+        'a word of env with an = in an expansion after a literal start',
+        'env "g${x#*=git}it" push x',
+        'unknown-option',
+        'env',
+      ],
+      [
+        'a word of sudo with an = in an expansion after a literal start',
+        'sudo "g${x#*=git}it" push x',
+        'unknown-option',
+        'sudo',
+      ],
+      [
+        'a word of env in find whose = stands in a field after the first',
+        'set -- "$x" push; find . -exec env A=1 "$@"=2 git push ";"',
+        'unknown-option',
+        'env',
+      ],
+      [
+        'an unquoted word where an option of xargs may stand',
+        'xargs $x git push',
+        'unknown-option',
+        'xargs',
+      ],
+      [
+        "a quoted word before xargs' command",
+        'xargs "$x" git push',
+        'unknown-option',
+        'xargs',
+      ],
+      [
+        "a quoted word in the place of timeout's duration",
+        'timeout "$T" git push',
+        'unknown-option',
+        'timeout',
+      ],
+      [
+        "a quoted word in the place of chroot's root",
+        'chroot "$r" git push',
+        'unknown-option',
+        'chroot',
+      ],
+      [
+        "a quoted word in the place of flock's file",
+        'flock "$f" git push',
+        'unknown-option',
+        'flock',
+      ],
+      [
+        "a quoted word after flock's file, which may be -c",
+        `flock f "$c" 'git push'`,
+        'unknown-option',
+        'flock',
+      ],
+      [
+        "a quoted word after script's file",
+        'script f "$x" git push',
+        'unknown-option',
+        'script',
+      ],
+      [
+        "a quoted word in the place of ssh's host",
+        `ssh "$o" h 'git push'`,
+        'unknown-option',
+        'ssh',
+      ],
+      [
+        '"$@" of a word it does not know after ssh',
+        `s() { ssh "$@"; }; s "$o" h 'git push'`,
+        'unknown-option',
+        'ssh',
+      ],
+      [
+        "a quoted word in the place of watch's command",
+        'watch "$x" git push',
+        'unknown-option',
+        'watch',
+      ],
+      [
+        "a quoted word in the place of su's user",
+        `su "$u" -c 'git push'`,
+        'unknown-option',
+        'su',
+      ],
+      [
+        "a quoted word in the place of docker's subcommand",
+        'docker "$x" web git push',
+        'unknown-option',
+        'docker',
+      ],
+      [
+        '"$@" of a word it does not know after docker',
+        'd() { docker "$@"; }; d "$x" web git push',
+        'unknown-option',
+        'docker',
+      ],
+      [
+        "a word that starts with a letter in the place of docker's subcommand",
+        'docker "e$x" web git push',
+        'unknown-option',
+        'docker',
+      ],
+      [
+        "a quoted word in the place of docker container's subcommand",
+        'docker container "$x" web git push',
+        'unknown-option',
+        'docker',
+      ],
+      [
+        "a quoted word in the place of docker compose's subcommand",
+        'docker compose "$x" web git push',
+        'unknown-option',
+        'docker',
+      ],
+      [
+        "a quoted word in the place of docker compose exec's service",
+        'docker compose exec "$x" web git push',
+        'unknown-option',
+        'docker',
+      ],
+      [
+        "a quoted word in the place of docker run's image",
+        'docker run "$i" img git push',
+        'unknown-option',
+        'docker',
+      ],
+      [
+        '"$@" of a container it does not know',
+        'd() { docker exec "$@"; }; d "$c" git push',
+        'unknown-option',
+        'docker',
+      ],
+      [
+        'a quoted word after a wrapper in a container',
+        'docker exec c env "$x" git push',
+        'unknown-option',
+        'env',
+      ],
+      [
+        'a brace expansion of known words that holds docker run and its image',
+        'docker {run,img} git push',
+        'unknown-option',
+        'docker',
+      ],
+      // bash with x=-c runs git push.
+      [
+        "a quoted word after exec -a's value --, which may be another option",
+        'exec -a -- "$x" git push',
+        'unknown-option',
+        'exec',
+      ],
+      ['a quoted word after npx', 'npx "$x" git push', 'unknown-option', 'npx'],
+      [
+        'a quoted word after npm exec',
+        'npm exec "$x" git push',
+        'unknown-option',
+        'npm',
+      ],
+      [
+        "a quoted word in the place of npm's subcommand",
+        'npm "$x" git push',
+        'unknown-option',
+        'npm',
+      ],
+      [
+        "a quoted word in the place of pnpm's subcommand",
+        'pnpm "$x" git push',
+        'unknown-option',
+        'pnpm',
+      ],
+      [
+        'a quoted word after pnpm exec',
+        'pnpm exec "$x" git push',
+        'unknown-option',
+        'pnpm',
+      ],
+      [
+        'env -u with an attached value that may be empty',
+        'env -u"$x" echo git push',
+        'unknown-option',
+        'env',
+      ],
+      [
+        'env -u with an attached value of a command that may write nothing',
+        'env -u"$(true)" echo git push',
+        'unknown-option',
+        'env',
+      ],
+      [
+        'env -u with an attached expansion that holds an escaped }',
+        'env -u"${x//\\}/b}" echo git push',
+        'unknown-option',
+        'env',
+      ],
+      [
+        'env -u with an attached expansion that holds a quoted }',
+        'env -u"${x%"}"}" echo git push',
+        'unknown-option',
+        'env',
+      ],
+      [
+        'env -u with an attached expansion that holds a } beside a text',
+        'env -u"${x:+\'}\'a}" echo git push',
+        'unknown-option',
+        'env',
+      ],
+      [
+        'xargs -n with an attached expansion that holds an escaped }',
+        'xargs -n"${x%\\}}" 1 git push',
+        'unknown-option',
+        'xargs',
+      ],
+      [
+        'env -u in find with an attached value whose text stands in a field after the first',
+        'set -- "$x" A; find . -exec env -u"$@"B rm git push ";"',
+        'unknown-option',
+        'env',
+      ],
+      [
+        'xargs -n with an attached value that may be empty',
+        'xargs -n"$n" 1 git push',
+        'unknown-option',
+        'xargs',
+      ],
+      [
+        'docker run -u with an attached value that may be empty',
+        'docker run -u"$u" a img git push',
+        'unknown-option',
+        'docker',
+      ],
       ['csh -c', `csh -c 'git push'`, 'unread-shell', 'csh'],
       [
         'tcsh -c by its path',
@@ -839,6 +1267,588 @@ suite('walk', () => {
         assert.deepEqual(
           unwalked.map((item) => [item.reason, item.by.name]),
           [[reason, by]],
+        );
+      }),
+  );
+
+  // The shell may make none or several words of an unquoted expansion, a brace expansion or a
+  // pattern, so the words after it may stand elsewhere (#10159).
+  void test.each(
+    [
+      ['env -u', 'env -u $x echo git push', 'env'],
+      ['env -u with "$@"', 'env -u "$@" echo git push', 'env'],
+      ['env -u with a brace expansion', 'env -u {A,rm} git push', 'env'],
+      ['env -u with a pattern', 'env -u * git push', 'env'],
+      ['an env operand', 'env A=$x git push', 'env'],
+      ['env with no command after it', 'env -u $x', 'env'],
+      ['exec -a', 'exec -a $x y git push', 'exec'],
+      ['sudo -u', 'sudo -u $x root git push', 'sudo'],
+      ['a sudo operand', 'sudo A=$x git push', 'sudo'],
+      ['doas -u', 'doas -u $x root git push', 'doas'],
+      ["timeout's duration", 'timeout $x 5 git push', 'timeout'],
+      ["chroot's root", 'chroot $x / git push', 'chroot'],
+      ["flock's file", 'flock $x f git push', 'flock'],
+      ["flock's file before -c", "flock $x -c 'git push'", 'flock'],
+      ["script's file", 'script $x f git push', 'script'],
+      ["su's user", "su $x -c 'git push'", 'su'],
+      ["ssh's host", 'ssh $x host git push', 'ssh'],
+      ['ssh -p', 'ssh -p $x 22 host git push', 'ssh'],
+      ['xargs -n', 'xargs -n $x 1 git push', 'xargs'],
+      ['watch -n', 'watch -n $x 1 git push', 'watch'],
+      ["docker run's image", 'docker run $x img git push', 'docker'],
+      ['docker run -e', 'docker run -e $x A img git push', 'docker'],
+      ["docker exec's container", 'docker exec $x box git push', 'docker'],
+      ['docker --context', 'docker --context $x a run img b', 'docker'],
+      [
+        'docker compose -f',
+        'docker compose -f $x f exec web git push',
+        'docker',
+      ],
+      [
+        'docker compose -f before a subcommand the walk does not read',
+        'docker compose -f $x f up',
+        'docker',
+      ],
+      ['pnpm -C', 'pnpm -C $x a exec git push', 'pnpm'],
+      [
+        'pnpm exec --resume-from',
+        'pnpm exec --resume-from $x a git push',
+        'pnpm',
+      ],
+      ["yarn's folder", 'yarn ./$x nx test', 'yarn'],
+      ['npx -p with a brace expansion', 'npx -p {a,b} git push', 'npx'],
+      ['the time keyword', 'time -o $x f git push', '-o'],
+      ['bash with a brace expansion', "bash {-x,-c} 'git push'", 'bash'],
+      ['bash -O', "bash -O $x extglob -c 'git push'", 'bash'],
+      ['bash --rcfile', "bash --rcfile $x y -c 'git push'", 'bash'],
+      ['zsh --emulate', "zsh --emulate $x sh -c 'git push'", 'zsh'],
+      [
+        'ssh with a pattern in a value',
+        "H='-F *'; ssh $H host git push",
+        'ssh',
+      ],
+      [
+        'xargs with a pattern in a value',
+        "N='-I *'; xargs $N git push",
+        'xargs',
+      ],
+      [
+        'watch with a pattern in a value',
+        "I='-n *'; watch $I git push",
+        'watch',
+      ],
+      ['su with a pattern in a value', "U='- *'; su $U -c 'git push'", 'su'],
+      [
+        'docker compose with a pattern in a value',
+        "F='-f *.yml'; docker compose $F exec web git push",
+        'docker',
+      ],
+      [
+        'docker run with a pattern in a value',
+        "P='-v *'; docker run $P img git push",
+        'docker',
+      ],
+      [
+        'bash with a pattern in a value that starts with a blank',
+        "X=' -c *'; bash $X 'git push'",
+        'bash',
+      ],
+      [
+        'bash --rcfile with "$@" of an unknown second word',
+        `set -- "$x" "$y" 'git push'; bash --rcfile a"$@"`,
+        'bash',
+      ],
+      [
+        'flock -c with a known value of several',
+        "x='f rm'; flock $x -c 'git push'",
+        'flock',
+      ],
+      [
+        'pnpm exec -c with a known value of several',
+        "x='a b'; pnpm -C $x exec -c 'git push'",
+        'pnpm',
+      ],
+      [
+        'env with no command after a known value of several',
+        "x='A git push'; env -u $x",
+        'env',
+      ],
+      ["docker's subcommand", 'docker $x run img git push', 'docker'],
+      [
+        "docker compose's subcommand",
+        'docker compose $x exec web git push',
+        'docker',
+      ],
+      ['pnpm before a builtin', 'pnpm --dir=$x install', 'pnpm'],
+      [
+        'an option pnpm does not have before a builtin',
+        'pnpm --bogus=$x install',
+        'pnpm',
+      ],
+      ['yarn before a builtin', 'yarn --cwd=$x install', 'yarn'],
+      ['npm before y', 'npm --prefix $x y exec git push', 'npm'],
+      ['npm before run', 'npm --prefix $x run', 'npm'],
+      ['npx --call', "npx -c 'git push' $x", 'npx'],
+      [
+        'env -u with an indirect expansion',
+        'r=\'a[@]\'; env -u "${!r}" git push',
+        'env',
+      ],
+      [
+        'env -u with an indirect expansion in another',
+        'r=\'a[@]\'; env -u "${x:-${!r}}" git push',
+        'env',
+      ],
+      [
+        'env -u with braces in a brace expansion',
+        'env -u {A{B},rm} git push',
+        'env',
+      ],
+      [
+        'env -u with braces first in a brace expansion',
+        'env -u {{A},rm} git push',
+        'env',
+      ],
+      [
+        'env -u with a brace that closes nothing',
+        'env -u {A},rm} git push',
+        'env',
+      ],
+      [
+        'env -u with an empty text beside "$@" of no parameters',
+        'x=; set --; env -u "$x$@" echo git push',
+        'env',
+      ],
+      ['an env operand with $!', 'env A=$! git push', 'env'],
+      ['an env operand with $? under IFS=0', 'IFS=0; env A=$? git push', 'env'],
+      [
+        'an env operand with $((…)) under IFS=-',
+        'IFS=-; env A=$((x-1)) git push',
+        'env',
+      ],
+      [
+        'an env operand with $? under an IFS the walk does not know',
+        'IFS=$y; env A=$? git push',
+        'env',
+      ],
+      [
+        'env -u with $? between brackets of a value',
+        "x='['; env -u $x$?] git push",
+        'env',
+      ],
+      [
+        'env -u with a process substitution beside $? under IFS=/',
+        'IFS=/; env -u $?<(:) git push',
+        'env',
+      ],
+      [
+        'env -u with a process substitution beside $? under an IFS the walk does not know',
+        'IFS=$y; env -u $?<(:) git push',
+        'env',
+      ],
+      [
+        'env -u with a pattern of a value and the text beside it',
+        "x='[ab'; env -u $x] git push",
+        'env',
+      ],
+      [
+        'env -u with a pattern of two values',
+        "x='[a'; y='b]'; env -u $x$y git push",
+        'env',
+      ],
+      [
+        'env -u with a value between two brackets',
+        'x=ab; env -u [$x] git push',
+        'env',
+      ],
+      [
+        'env -u with an extglob in a value',
+        "shopt -s extglob; x='+(r)m'; env -u $x git push",
+        'env',
+      ],
+      [
+        'env -u with an extglob of two values',
+        "shopt -s extglob; x=+; y='(r)m'; env -u $x$y git push",
+        'env',
+      ],
+      [
+        'env -u with a nameref to an array',
+        `declare -n r='a[@]'; env -u "$r" git push`,
+        'env',
+      ],
+      [
+        'env -u with a nameref to an array in another expansion',
+        'declare -n r=\'a[@]\'; env -u "${x:-$r}" git push',
+        'env',
+      ],
+      [
+        'env -u with an indirect expansion of a nameref to an array',
+        'declare -n n=\'a[@]\'; r=n; env -u "${!r}" git push',
+        'env',
+      ],
+      [
+        'env -u with an indirect expansion of @',
+        'r=@; env -u "${!r}" git push',
+        'env',
+      ],
+    ] as const,
+    ([shape, text, by]) =>
+      test(`yields an unwalked script for a word of ${shape} that may make none or several`, async () => {
+        // Act
+        const items = await Array.fromAsync(
+          new ShellParser(SH_SYNTAX).parse(text, 'bash').walk(START),
+        );
+
+        // Assert
+        const unwalked = items.filter((item) => item.kind === 'unwalked');
+        assert.deepEqual(
+          [unwalked[0]?.reason, unwalked[0]?.by.name],
+          ['unknown-option', by],
+        );
+      }),
+  );
+
+  void test.each(
+    [
+      ['a quoted value of an option', 'env -u "$x" git push', ['git push']],
+      ['a quoted env operand', 'env A="$x" git push', ['git push']],
+      ['a known duration', 'T=5; timeout $T git push', ['git push']],
+      [
+        'the program, which no wrapper reads',
+        'env -u A git push $x *.ts',
+        ['git push $x *.ts'],
+      ],
+      [
+        'a known value of several words, read again',
+        "x='A rm'; env -u $x git push",
+        ['rm git push'],
+      ],
+      [
+        'a known value of several words after ssh',
+        "OPTS='-p 2222'; ssh $OPTS host 'git pull'",
+        ['ssh $OPTS $OPTS host git pull', 'git pull'],
+      ],
+      [
+        "a known value that holds ssh's host",
+        "H='-p 22 host'; ssh $H git push",
+        ['ssh $H $H $H git push', 'git push'],
+      ],
+      [
+        'a known value of several words after xargs',
+        "N='-n 1'; xargs $N git status",
+        ['xargs $N $N git status', 'git status'],
+      ],
+      [
+        "a known value that holds xargs' command",
+        "N='-n 1 rm'; xargs $N git push",
+        ['xargs $N $N $N git push', 'rm git push'],
+      ],
+      [
+        'a known value of several words after watch',
+        "I='-n 5'; watch $I git status",
+        ['watch $I $I git status', 'git status'],
+      ],
+      [
+        "a known value that holds the start of watch's script",
+        "N='-n 1 rm'; watch $N git push",
+        ['watch $N $N $N git push', 'rm git push'],
+      ],
+      [
+        "a known value of su's user and -c",
+        "U='u -c'; su $U 'git push'",
+        ['su $U $U git push', 'unwalked', 'git push'],
+      ],
+      [
+        'a known value of several words before a subcommand of docker compose the walk does not read',
+        "F='-f a.yml'; docker compose $F up -d",
+        ['docker compose $F $F up -d'],
+      ],
+      [
+        'a known value of several words before docker compose exec',
+        "F='-f a.yml'; docker compose $F exec web git push",
+        ['docker compose $F $F exec web git push', 'git push'],
+      ],
+      [
+        'a known value of several words after docker run',
+        "P='-p 80:80'; docker run $P img ls",
+        ['docker run $P $P img ls', 'ls'],
+      ],
+      [
+        'a known value that holds the program before a shell in a container',
+        "x='A rm'; docker exec c env -u $x bash -c 'git push'",
+        ['docker exec c env -u $x $x bash -c git push', 'rm bash -c git push'],
+      ],
+      [
+        'a known value of several options of bash',
+        "X='-e -x'; bash $X -c 'git status'",
+        ['bash $X $X -c git status', 'git status'],
+      ],
+      [
+        'a known value of an option of bash and its value',
+        "X='-O extglob'; bash $X -c 'git push'",
+        ['bash $X $X -c git push', 'git push'],
+      ],
+      [
+        'a known value that starts with a blank',
+        "X=' -c'; bash $X 'git push'",
+        ['bash $X git push', 'git push'],
+      ],
+      [
+        '"$@" of known words',
+        's() { ssh "$@"; }; s h git push',
+        ['s h git push', 'ssh $@ $@ $@', 'git push'],
+      ],
+      [
+        'flock -c, a script that is one word other than its value',
+        'IFS=,; x=git,; flock f -c $x',
+        ['flock f -c $x', 'unwalked'],
+      ],
+      [
+        'flock -c, a script of several words',
+        "x='git push'; flock f -c $x",
+        ['flock f -c $x $x', 'unwalked'],
+      ],
+      [
+        'a pipe, whose text a wrapper of echo may not write',
+        "x='A rm'; env -u $x echo git push | bash",
+        ['rm echo git push', 'bash', 'unwalked'],
+      ],
+      [
+        'the words of a printing option, which starts no command',
+        'sudo -l $x',
+        ['sudo -l $x'],
+      ],
+      ["docker's subcommand", 'docker ps $x', ['docker ps $x']],
+      ["pnpm's builtin", 'pnpm install $x', ['pnpm install $x']],
+      ["npm's subcommand", 'npm run build $x', ['npm run build $x']],
+      [
+        'a quoted value before npm run',
+        'npm --prefix "$x" run build',
+        ['npm --prefix $x run build'],
+      ],
+      [
+        'two pairs of braces with a comma between them',
+        'env -u {{.A}},{{.B}} git push',
+        ['git push'],
+      ],
+      [
+        "ssh's words with a comma between two pairs of braces",
+        'ssh h docker ps --format {{.A}},{{.B}}',
+        [
+          'ssh h docker ps --format {{.A}},{{.B}}',
+          'docker ps --format {{.A}},{{.B}}',
+        ],
+      ],
+      ['$?', 'env A=$? git push', ['git push']],
+      ['$$', 'env A=$$ git push', ['git push']],
+      ['$#', 'env A=$# git push', ['git push']],
+      ['${#x}', 'env A=${#x} git push', ['git push']],
+      ['$((…))', 'env A=$((x+1)) git push', ['git push']],
+      ['$? under IFS=-', 'IFS=-; env A=$? git push', ['git push']],
+      [
+        "bash's UID",
+        'docker exec -u $UID c ls',
+        ['docker exec -u $UID c ls', 'ls'],
+      ],
+      [
+        'a process substitution',
+        "bash --rcfile <(echo) -c 'git push'",
+        ['echo', 'bash --rcfile <(echo) -c git push', 'git push'],
+      ],
+      [
+        'a process substitution under an IFS the walk does not know',
+        "IFS=$y; bash --rcfile <(echo) -c 'git push'",
+        ['echo', 'bash --rcfile <(echo) -c git push', 'git push'],
+      ],
+      [
+        'an empty value of xargs',
+        'x=; xargs -n $x 1 git push',
+        ['xargs -n 1 git push', 'git push'],
+      ],
+      [
+        'an empty value of a shell option',
+        "x=; bash -O $x extglob -c 'git push'",
+        ['bash -O extglob -c git push', 'git push'],
+      ],
+      [
+        'an empty word after -c',
+        "x=; bash -c $x 'git push'",
+        ['bash -c git push', 'git push'],
+      ],
+      [
+        "an empty word before ssh's host",
+        'x=; ssh $x h git push',
+        ['ssh h git push', 'git push'],
+      ],
+      [
+        'a process substitution beside $? under the default IFS',
+        'env -u $?<(:) git push',
+        [':', 'git push'],
+      ],
+      [
+        'a value that is a [ of its own',
+        "x='[ a]'; git $x push",
+        ['git $x $x push'],
+      ],
+      [
+        'a nameref to a plain variable',
+        'declare -n r=x; x=A; env -u "$r" git push',
+        ['git push'],
+      ],
+      [
+        'the length of what a nameref names',
+        'declare -n r=\'a[@]\'; env -u "${#r}" git push',
+        ['git push'],
+      ],
+      [
+        'an indirect expansion of a plain variable',
+        'r=HOME; env A="${!r}" git push',
+        ['git push'],
+      ],
+      [
+        'the words of a printf before a pipe',
+        String.raw`x='# git'; printf '%s\n' $x" push" | bash`,
+        [String.raw`printf %s\n $x push $x push`, 'bash', 'git push'],
+      ],
+      [
+        'the fields of eval',
+        'IFS=,; x=git,push; eval $x',
+        ['eval $x $x', 'git push'],
+      ],
+      [
+        'a -- that a value of eval holds',
+        "x='-- git push'; eval $x",
+        ['eval $x $x $x', 'git push'],
+      ],
+      ['a quoted duration after --', 'timeout -- "$T" git push', ['git push']],
+      [
+        'a quoted program, which the duration fixes',
+        'timeout 5 "$x" git push',
+        ['unknown-program'],
+      ],
+      [
+        "a quoted word after sudo's --",
+        'sudo -- "$x" git push',
+        ['unknown-program'],
+      ],
+      [
+        'a path of sudo the walk does not know',
+        'sudo /opt/$x git push',
+        ['unknown-program'],
+      ],
+      [
+        '"$@" of known words after env',
+        'r() { env -u A "$@"; }; r node x',
+        ['r node x', 'node x'],
+      ],
+      [
+        '"$@" of an assignment and a command after env',
+        'r() { env A=1 "$@"; }; r B=2 git push',
+        ['r B=2 git push', 'git push'],
+      ],
+      [
+        '"$@" of a duration and a command',
+        'r() { timeout "$@"; }; r 5 git push',
+        ['r 5 git push', 'git push'],
+      ],
+      [
+        '"$@" of an option\'s value and a command',
+        'set -- A rm; env -u "$@" git push',
+        ['set -- A rm', 'rm git push'],
+      ],
+      [
+        '"$@" of no parameter',
+        'set --; env -u "$@" echo git push',
+        ['set --', 'git push'],
+      ],
+      ['a printing option of command', 'command -v "$x"', ['command -v $x']],
+      [
+        "a part of ssh's host the walk does not know",
+        `ssh "me@$h" 'git push'`,
+        ['ssh me@$h git push', 'git push'],
+      ],
+      [
+        'a quoted user and a part of an image of docker',
+        'docker run -u "$u" "r/$i" git push',
+        ['docker run -u $u r/$i git push', 'git push'],
+      ],
+      [
+        '"$@" of a word the walk does not know after a container',
+        'd() { docker exec "$@"; }; d c git "$x"',
+        ['d c git $x', 'docker exec $@ $@ $@', 'git $@'],
+      ],
+      [
+        'a program the walk does not know in a container',
+        'docker exec c "$x" git push',
+        ['docker exec c $x git push', 'unknown-program'],
+      ],
+      [
+        'an attached value that a known text starts',
+        'env -u"a$x" git push',
+        ['git push'],
+      ],
+      [
+        'an attached value that a known text ends',
+        'env -u"$x"a git push',
+        ['git push'],
+      ],
+      [
+        'an attached value with a literal after an escaped } in its expansion',
+        'env -u"${x//\\}/b}"a git push',
+        ['git push'],
+      ],
+      [
+        "an attached value that is bash's $UID",
+        'env -u"$UID" git push',
+        ['git push'],
+      ],
+      [
+        'an assignment of env whose name the walk does not know',
+        'env A=1 "$n=2" git push',
+        ['git push'],
+      ],
+      [
+        'an attached value of a long option',
+        'env --unset="$x" git push',
+        ['git push'],
+      ],
+      [
+        'an attached value that is a number',
+        'nice -n$((x+1)) git push',
+        ['git push'],
+      ],
+      [
+        'an attached value the walk knows to be empty',
+        'x=; env -u"$x" echo git push',
+        ['git push'],
+      ],
+      [
+        '/dev/null fed to a shell that a value of several words starts',
+        "x='bash -x'; $x < /dev/null",
+        ['bash -x'],
+      ],
+      [
+        'a here-string fed to a program that a value of several words starts',
+        "x='A git'; env -u $x push <<< x",
+        ['git push'],
+      ],
+    ] as const,
+    ([shape, text, seen]) =>
+      test(`places the words after ${shape}`, async () => {
+        // Act
+        const items = await Array.fromAsync(
+          new ShellParser(SH_SYNTAX).parse(text, 'bash').walk(START),
+        );
+
+        // Assert
+        assert.deepEqual(
+          items.flatMap((item) => {
+            if (item.kind === 'script') return [];
+            if (item.kind !== 'program') return [item.kind];
+            const args = item.args.map((word) => word.text);
+            return [[item.name, ...args].join(' ')];
+          }),
+          seen,
         );
       }),
   );
@@ -1293,6 +2303,445 @@ suite('walk', () => {
           ['unknown', '$x'],
         ],
       ],
+      // bash 5.3.9: each line whose redirection fails runs git push, and the others a push.
+      [
+        'a redirection that may fail',
+        'x=git; export x=a > f; $x push',
+        'bash',
+        [['unknown', '$x']],
+      ],
+      [
+        'a redirection that may fail, before &&',
+        'x=git; export x=a > f && $x push',
+        'bash',
+        [['a', 'push']],
+      ],
+      [
+        'a redirection that may fail, before ||',
+        'x=git; export x=a > f || $x push',
+        'bash',
+        [['unknown', '$x']],
+      ],
+      // bash 5.3.9: git push, where f opens and where it does not.
+      [
+        'a test that fails with a redirection that may fail too, before &&',
+        'x=git; [ a = b ] > f && x=a; $x push',
+        'bash',
+        [
+          ['[', 'a', '=', 'b', ']'],
+          ['git', 'push'],
+        ],
+      ],
+      [
+        'a [[ ]] that fails with a redirection that may fail too, before &&',
+        'x=git; [[ -n "" ]] > f && x=a; $x push',
+        'bash',
+        [['git', 'push']],
+      ],
+      // bash 5.3.9: git push, a push and a push. A ! of bash does not turn over the failed
+      // redirection of a compound command, and one of POSIX does, so the walk takes both sides.
+      [
+        'a brace group that exits, after a ! and with a redirection that may fail, before &&',
+        'x=git; ! { exit; } > nodir/f && x=a; $x push',
+        'bash',
+        [['exit'], ['unknown', '$x']],
+      ],
+      [
+        'an if of a brace group that exits, after a ! and with a redirection that may fail',
+        'x=a; if ! { exit; } > nodir/f; then x=git; fi; $x push',
+        'bash',
+        [['exit'], ['unknown', '$x']],
+      ],
+      [
+        'a brace group that writes it, after a ! and with a redirection that may fail, before ||',
+        'x=a; ! { x=git; } > nodir/f || $x push',
+        'bash',
+        [['unknown', '$x']],
+      ],
+      // bash 5.3.9: a push, and git push with the values swapped. Where the redirection fails,
+      // the body runs.
+      [
+        'an until whose test is a brace group that continues, with a redirection that may fail',
+        'x=a; until { continue; } > f; do x=git; break; done; $x push',
+        'bash',
+        [['continue'], ['break'], ['unknown', '$x']],
+      ],
+      [
+        'an until whose test is a brace group that continues, with a redirection that may fail, the values swapped',
+        'x=git; until { continue; } > f; do x=a; break; done; $x push',
+        'bash',
+        [['continue'], ['break'], ['unknown', '$x']],
+      ],
+      // bash 5.3.9 runs a push: a break in the test ends the loop, and so does a continue that
+      // ends the test of an until with status 0. Neither runs the body.
+      [
+        'a while whose test is a break',
+        'x=a; while break; do x=git; break; done; $x push',
+        'bash',
+        [['break'], ['a', 'push']],
+      ],
+      [
+        'an until whose test is a continue',
+        'x=a; until continue; do x=git; done; $x push',
+        'bash',
+        [['continue'], ['a', 'push']],
+      ],
+      // bash 5.3.9 runs a push and then git push in each: a break does not start the test
+      // again, and a continue does.
+      [
+        'a while whose test writes it and then breaks',
+        'x=a; while { $x push; x=git; break; }; do a; done; $x push',
+        'bash',
+        [['a', 'push'], ['break'], ['git', 'push']],
+      ],
+      [
+        'a while whose test writes it and then continues',
+        'x=a; while { $x push; [ $x = git ] && break; x=git; continue; }; do break; done',
+        'bash',
+        [
+          ['unknown', '$x'],
+          ['[', '$x', '=', 'git', ']'],
+          ['break'],
+          ['continue'],
+          ['break'],
+        ],
+      ],
+      [
+        'a while whose test writes it and then may continue',
+        'x=a; while { $x push; [ $x = git ] && break; x=git; f && continue; }; do break; done',
+        'bash',
+        [
+          ['unknown', '$x'],
+          ['[', '$x', '=', 'git', ']'],
+          ['break'],
+          ['f'],
+          ['continue'],
+          ['break'],
+        ],
+      ],
+      // bash 5.3.9 runs a push where f passes, and git push where it fails.
+      [
+        'a while whose test may break and then writes it',
+        'x=a; while { f && break; x=git; }; do break; done; $x push',
+        'bash',
+        [['f'], ['break'], ['break'], ['unknown', '$x']],
+      ],
+      // bash 5.3.9 runs git push.
+      [
+        'an until whose test continues the loop around it',
+        'x=git; for i in 1 2; do until continue 2; do x=a; done; x=a; done; $x push',
+        'bash',
+        [
+          ['continue', '2'],
+          ['continue', '2'],
+          ['git', 'push'],
+        ],
+      ],
+      [
+        'a redirection that may fail on a brace group',
+        'x=git; { x=a; } > f; $x push',
+        'bash',
+        [['unknown', '$x']],
+      ],
+      [
+        'a redirection to /dev/null',
+        'x=git; export x=a > /dev/null; $x push',
+        'bash',
+        [['a', 'push']],
+      ],
+      [
+        'a redirection to /dev/null on a file descriptor in a variable',
+        'x=git; export x=a {fd}> /dev/null; $x push',
+        'bash',
+        [['unknown', '$x']],
+      ],
+      [
+        'a copy of a file descriptor, which may be closed',
+        'x=git; export x=a 2>&1; $x push',
+        'bash',
+        [['unknown', '$x']],
+      ],
+      [
+        'a here-string, which bash feeds through a pipe',
+        'x=git; export x=a <<< y; $x push',
+        'bash',
+        [['a', 'push']],
+      ],
+      [
+        'a here-string past what a pipe takes, which bash writes to a file',
+        `x=git; export x=a <<< ${'y'.repeat(70_000)}; $x push`,
+        'bash',
+        [['unknown', '$x']],
+      ],
+      [
+        'a here-string of 511 bytes',
+        `x=git; export x=a <<< '${'y '.repeat(255)}y'; $x push`,
+        'bash',
+        [['a', 'push']],
+      ],
+      [
+        'a here-string of 512 bytes',
+        `x=git; export x=a <<< '${'y '.repeat(256)}'; $x push`,
+        'bash',
+        [['unknown', '$x']],
+      ],
+      [
+        'a here-string that starts with a ~',
+        'x=git; export x=a <<< ~/y; $x push',
+        'bash',
+        [['unknown', '$x']],
+      ],
+      [
+        'a here-string with a ~ after a :',
+        'x=git; export x=a <<< y:~; $x push',
+        'bash',
+        [['unknown', '$x']],
+      ],
+      [
+        'a here-string that the locale translates',
+        `x=git; export x=a <<< $"y"; $x push`,
+        'bash',
+        [['unknown', '$x']],
+      ],
+      [
+        'a short here-document, which bash feeds through a pipe',
+        'x=git; export x=a <<E\ny\nE\n$x push',
+        'bash',
+        [['a', 'push']],
+      ],
+      [
+        'an empty here-document, which bash reads from /dev/null',
+        'x=git; export x=a <<E\nE\n$x push',
+        'bash',
+        [['a', 'push']],
+      ],
+      [
+        'a here-document past what a pipe surely takes',
+        `x=git; export x=a <<E\n${'y '.repeat(256)}\nE\n$x push`,
+        'bash',
+        [['unknown', '$x']],
+      ],
+      [
+        'a here-document with an expansion',
+        'x=git; export x=a <<E\n$y\nE\n$x push',
+        'bash',
+        [['unknown', '$x']],
+      ],
+      [
+        'a here-document with a quoted delimiter',
+        "x=git; export x=a <<'E'\n$y\nE\n$x push",
+        'bash',
+        [['a', 'push']],
+      ],
+      [
+        'a copy onto a file name, an ambiguous redirect',
+        'x=git; export x=a 2>&/dev/null; $x push',
+        'bash',
+        [['unknown', '$x']],
+      ],
+      [
+        'an input copy of a file name, an ambiguous redirect',
+        'x=git; export x=a <&/dev/null; $x push',
+        'bash',
+        [['unknown', '$x']],
+      ],
+      [
+        'stdout and stderr to /dev/null by >&',
+        'x=git; export x=a >&/dev/null; $x push',
+        'bash',
+        [['a', 'push']],
+      ],
+      // bash --posix 5.3.9: a push; POSIX leaves `>&FILE` unspecified.
+      [
+        'stdout and stderr to /dev/null by >& in sh',
+        'x=git; export x=a >&/dev/null; $x push',
+        'posix',
+        [['unknown', '$x']],
+      ],
+      [
+        'a redirection to /dev/null past the limit of open files',
+        'x=git; export x=a 1048576> /dev/null; $x push',
+        'bash',
+        [['unknown', '$x']],
+      ],
+      [
+        'a redirection to a file that an expansion before it renamed',
+        'f=/dev/null; x=git; export x=a y=$((f=3)) < $f; $x push',
+        'bash',
+        [['unknown', '$x']],
+      ],
+      [
+        'a copy of a descriptor the statement opened before',
+        'x=git; export x=a > /dev/null 2>&1; $x push',
+        'bash',
+        [['a', 'push']],
+      ],
+      [
+        'a copy of a descriptor the statement opens after',
+        'x=git; export x=a 2>&1 > /dev/null; $x push',
+        'bash',
+        [['unknown', '$x']],
+      ],
+      [
+        'a copy of a descriptor the statement opened for input last',
+        'x=git; export x=a > /dev/null 1< /dev/null 2>&1; $x push',
+        'bash',
+        [['unknown', '$x']],
+      ],
+      [
+        'a here-document whose delimiter is /dev/null',
+        'x=git; export x=a << /dev/null\ny\n/dev/null\n$x push',
+        'bash',
+        [['a', 'push']],
+      ],
+      [
+        'a redirection alone that may fail under errexit',
+        "trap '$x push' EXIT; set -e; x=git; < nofile; x=a",
+        'bash',
+        [
+          ['trap', '$x push', 'EXIT'],
+          ['set', '-e'],
+          ['unknown', '$x'],
+        ],
+      ],
+      [
+        'a cd that fails after a set -e whose redirection may fail',
+        "trap '$x push' EXIT; x=git; set -e > log; cd nodir; x=a",
+        'bash',
+        [
+          ['trap', '$x push', 'EXIT'],
+          ['set', '-e'],
+          ['cd', 'nodir'],
+          ['unknown', '$x'],
+        ],
+      ],
+      [
+        'a test that fails after a set -e whose redirection may fail',
+        "trap '$x push' EXIT; x=git; set -e > log; [ a = b ]; x=a",
+        'bash',
+        [
+          ['trap', '$x push', 'EXIT'],
+          ['set', '-e'],
+          ['[', 'a', '=', 'b', ']'],
+          ['unknown', '$x'],
+        ],
+      ],
+      [
+        'a list whose last part fails after a set -e whose redirection may fail',
+        "trap '$x push' EXIT; x=git; set -e > log; : && [ a = b ]; x=a",
+        'bash',
+        [
+          ['trap', '$x push', 'EXIT'],
+          ['set', '-e'],
+          [':'],
+          ['[', 'a', '=', 'b', ']'],
+          ['unknown', '$x'],
+        ],
+      ],
+      [
+        'a test that fails after a ! and a set -e whose redirection may fail',
+        "trap '$x push' EXIT; x=git; set -e > log; ! [ a = b ]; x=a",
+        'bash',
+        [
+          ['trap', '$x push', 'EXIT'],
+          ['set', '-e'],
+          ['[', 'a', '=', 'b', ']'],
+          ['a', 'push'],
+        ],
+      ],
+      [
+        'a list whose last part passes after a ! and a set -e whose redirection may fail',
+        "trap '$x push' EXIT; x=git; set -e > log; : && ! [ a = a ]; x=a",
+        'bash',
+        [
+          ['trap', '$x push', 'EXIT'],
+          ['set', '-e'],
+          [':'],
+          ['[', 'a', '=', 'a', ']'],
+          ['a', 'push'],
+        ],
+      ],
+      [
+        'a condition that fails after a set -e whose redirection may fail',
+        "trap '$x push' EXIT; x=git; set -e > log; if { [ a = b ]; }; then x=b; fi; x=a",
+        'bash',
+        [
+          ['trap', '$x push', 'EXIT'],
+          ['set', '-e'],
+          ['[', 'a', '=', 'b', ']'],
+          ['a', 'push'],
+        ],
+      ],
+      [
+        'a redirection to a file that an assignment alone renamed',
+        "trap '$x push' EXIT; set -e; f=/dev/null; x=git f=nofile < $f; x=a",
+        'bash',
+        [
+          ['trap', '$x push', 'EXIT'],
+          ['set', '-e'],
+          ['unknown', '$x'],
+        ],
+      ],
+      [
+        'a redirection to the file a variable named before the prefix of a command',
+        'x=git; f=/dev/null; f=nofile export x=a < $f; $x push',
+        'bash',
+        [['unknown', '$x']],
+      ],
+      [
+        'a redirection to a file that only a variable names',
+        'x=git; f=/dev/null; export x=a > $f; $x push',
+        'bash',
+        [['unknown', '$x']],
+      ],
+      [
+        'a call whose redirection fails, of a function that writes and exits',
+        'x=git; f() { x=a; exit; }; f < nofile; $x push',
+        'bash',
+        [['f'], ['exit'], ['git', 'push']],
+      ],
+      [
+        'a brace group whose redirection fails, that writes and exits',
+        'x=git; { x=a; exit; } < nofile; $x push',
+        'bash',
+        [['exit'], ['git', 'push']],
+      ],
+      [
+        'an assignment alone whose redirection fails, which ends no shell in POSIX mode',
+        "x=a; trap '$x push' EXIT; set -o posix; x=git < nofile; x=b",
+        'bash',
+        [
+          ['trap', '$x push', 'EXIT'],
+          ['set', '-o', 'posix'],
+          ['b', 'push'],
+        ],
+      ],
+      // bash 5.3.9: 10 push.
+      [
+        'a file descriptor written to a variable',
+        'x=git; : {x}> /dev/null; $x push',
+        'bash',
+        [[':'], ['unknown', '$x']],
+      ],
+      // zsh 5.9 -f under TMPPREFIX=/nonexistent/z: git push.
+      [
+        'a here-document in zsh, which writes it to a file',
+        'x=git; export x=a <<E\ny\nE\n$x push',
+        'zsh',
+        [['unknown', '$x']],
+      ],
+      [
+        'a here-string in zsh, which writes it to a file',
+        'x=git; export x=a <<< y; $x push',
+        'zsh',
+        [['unknown', '$x']],
+      ],
+      [
+        'a redirection that may fail in zsh',
+        'x=git; export x=a > f; $x push',
+        'zsh',
+        [['unknown', '$x']],
+      ],
       [
         'printf -v',
         'x=ls; printf -v x %s git; $x push',
@@ -1346,6 +2795,12 @@ suite('walk', () => {
         'x=ls; declare -n r=x; r=git; $x push',
         'bash',
         [['git', 'push']],
+      ],
+      [
+        'a {name}> through a nameref to a name the walk does not know',
+        'declare -n r=$1; x=git; : {r}> /dev/null; ls $x',
+        'bash',
+        [[':'], ['ls', '$x']],
       ],
       [
         'a write of another element, as $a reads element 0',
@@ -1718,6 +3173,76 @@ suite('walk', () => {
       ],
       // bash: <0>
       ['sh -c with no operands', `sh -c 'printf "<%s>" $#'`, 'bash', [['0']]],
+      // bash: <push>, with an empty x
+      [
+        'a word of any number of fields as $0 of a nested shell',
+        `bash -c 'printf "<%s>" "$1"' $x status push`,
+        'bash',
+        [['<$1>']],
+      ],
+      // bash: <push>
+      [
+        'a known value of two fields as $0 and $1 of a nested shell',
+        `x='a push'; bash -c 'printf "<%s>" "$1"' $x status`,
+        'bash',
+        [['push']],
+      ],
+      // bash: <push>
+      [
+        "a brace expansion among a nested shell's operands",
+        `bash -c 'printf "<%s>" "$2"' _ {a,push}`,
+        'bash',
+        [['<$2>']],
+      ],
+      // bash: <push>
+      [
+        'a call with a brace expansion',
+        `f() { printf '<%s>' "$1"; }; f {push,x}`,
+        'bash',
+        [['<$1>']],
+      ],
+      // bash: <push>, with the files push and status
+      [
+        'a call with a pattern',
+        `f() { printf '<%s>' "$1"; }; f [ps]*`,
+        'bash',
+        [['<$1>']],
+      ],
+      // bash: <b>, with the files a and b
+      [
+        'a call with a pattern of a value and the text beside it',
+        `x='[ab'; f() { printf '<%s>' "$2"; }; f $x] push`,
+        'bash',
+        [['<$2>']],
+      ],
+      // bash: <push>
+      [
+        'a call with a process substitution that IFS splits',
+        `IFS=/; f() { printf '<%s>' "$5"; }; f $?<(:) push`,
+        'bash',
+        [['<$5>']],
+      ],
+      // bash: <push>
+      [
+        'set -- with a brace expansion',
+        `set -- {a,push}; printf '<%s>' "$2"`,
+        'bash',
+        [['<$2>']],
+      ],
+      // bash: <1>
+      [
+        'a call with $?, one field',
+        `f() { printf '<%s>' $#; }; f $?`,
+        'bash',
+        [['1']],
+      ],
+      // bash: <a>
+      [
+        'a text before "$@" with no parameters',
+        `set --; printf '<%s>' a"$@"`,
+        'bash',
+        [['a']],
+      ],
       // bash: <>
       [
         "the line's own start, whose parameters the walk does not know",
@@ -1925,6 +3450,104 @@ suite('walk', () => {
       ],
       // zsh: no matches found: *.ts
       ["zsh's ${~P}", `P='*.ts'; printf '<%s>' \${~P}`, 'zsh', [['<${~P}>']]],
+      // zsh: <a><b>, with the files a and b
+      [
+        "an alternative in zsh's ${~x}",
+        "x='(a|b)'; printf '<%s>' ${~x}",
+        'zsh',
+        [['<${~x}>']],
+      ],
+      // zsh: <a><b>, with the files a and b
+      [
+        "a | with no parentheses in zsh's ${~x}",
+        "x='a|b'; printf '<%s>' ${~x}",
+        'zsh',
+        [['<${~x}>']],
+      ],
+      // zsh: <ab>, with the file ab
+      [
+        "a group with no | in zsh's ${~x}",
+        "x='(a)b'; printf '<%s>' ${~x}",
+        'zsh',
+        [['<${~x}>']],
+      ],
+      // zsh: bad pattern: [ab
+      [
+        "an open [ in zsh's ${~x}",
+        "x='[ab'; printf '<%s>' ${~x}",
+        'zsh',
+        [['<${~x}>']],
+      ],
+      // zsh: <a><b>
+      [
+        'zsh\'s "${=x}", which splits inside quotes',
+        `x='a b'; printf '<%s>' "\${=x}"`,
+        'zsh',
+        [['<${=x}>']],
+      ],
+      // zsh: <b>
+      [
+        'a call with zsh\'s "${(f)x}", which makes a field of each line',
+        `x=$'a\\nb'; f() { printf '<%s>' "$2"; }; f "\${(f)x}" c`,
+        'zsh',
+        [['<$2>']],
+      ],
+      // zsh: <3>, with the file 3
+      [
+        "a range in zsh's ${~x}",
+        "x='<1-5>'; printf '<%s>' ${~x}",
+        'zsh',
+        [['<${~x}>']],
+      ],
+      // zsh: <^x>, and the other files under extended_glob
+      [
+        "a ^ in zsh's ${~x}",
+        "x='^x'; printf '<%s>' ${~x}",
+        'zsh',
+        [['<${~x}>']],
+      ],
+      // zsh: <x#>, and the files x and xx under extended_glob
+      [
+        "a # in zsh's ${~x}",
+        "x='x#'; printf '<%s>' ${~x}",
+        'zsh',
+        [['<${~x}>']],
+      ],
+      // zsh: </home/me/q>
+      [
+        "a ~ that starts zsh's ${~x}",
+        "x='~/q'; printf '<%s>' ${~x}",
+        'zsh',
+        [['<${~x}>']],
+      ],
+      // zsh: the path of ls
+      [
+        "a = that starts zsh's ${~x}",
+        "x='=ls'; printf '<%s>' ${~x}",
+        'zsh',
+        [['<${~x}>']],
+      ],
+      // zsh: <q:~/b>
+      [
+        'a ~ after a : of a value under glob_subst, which stays',
+        "setopt globsubst; x='q:~/b'; printf '<%s>' $x",
+        'zsh',
+        [['q:~/b']],
+      ],
+      // zsh: <x~y>
+      [
+        "a ~ inside zsh's ${~x}, which is no pattern alone",
+        "x='x~y'; printf '<%s>' ${~x}",
+        'zsh',
+        [['x~y']],
+      ],
+      // zsh: <(a|b)>
+      [
+        'an alternative in a value in zsh, which matches none without glob_subst',
+        "x='(a|b)'; printf '<%s>' $x",
+        'zsh',
+        [['(a|b)']],
+      ],
       // zsh: no matches found: *.ts
       [
         "zsh's glob_subst",
@@ -2448,7 +4071,7 @@ suite('wrappers', () => {
       ['npx -p pkg cmd', 'npx -p pkg cmd a --json', ['null cmd a --json']],
       [
         'npm exec with a command it does not know, which is the program',
-        'npm exec $x a',
+        'npm exec -- $x a',
         ['null $x a'],
       ],
       [
@@ -2630,7 +4253,7 @@ suite('wrappers', () => {
       ],
       [
         'npx after an env operand whose name the walk does not know',
-        'env "$n=x" npx tsc a',
+        'env -- "$n=x" npx tsc a',
         ['null tsc a', 'unwalked npm-environment'],
       ],
       // pnpm 12.29.0: `PNPM_CONFIG_NODE_OPTIONS=--require=hook.cjs pnpm exec node -e …`
@@ -5277,6 +6900,14 @@ suite('folder', () => {
         'set -e; ! cd /nope; pwd',
         START,
         '0:posix null inherited pwd',
+      ],
+      // bash with a folder d: /start/d
+      [
+        'a ! before the last part of &&',
+        'bash',
+        'set -e; : && ! cd d; git push',
+        START,
+        '0:bash null inherited git push',
       ],
       // bash: /start /start; zsh, dash and sh the same
       [
@@ -8282,6 +9913,171 @@ suite('environment', () => {
 });
 
 suite('words', () => {
+  // GNU find 4.10.0 gives its command a path in place of each `{}` (find(1) -exec), so each
+  // word of that command that holds one is unknown: `?` marks an unknown word.
+  void test.each(
+    [
+      [
+        '-exec up to ;',
+        String.raw`find . -exec git push {} \;`,
+        ['find . -exec git push {} ;', 'git push ?{}'],
+      ],
+      [
+        '-exec up to {} +',
+        'find . -exec git push {} + -name x',
+        ['find . -exec git push {} + -name x', 'git push ?{}'],
+      ],
+      [
+        '-execdir, -ok and -okdir',
+        String.raw`find . -execdir a {} + -ok b {} \; -okdir c {} \;`,
+        [
+          'find . -execdir a {} + -ok b {} ; -okdir c {} ;',
+          'a ?{}',
+          'b ?{}',
+          'c ?{}',
+        ],
+      ],
+      [
+        'a {} inside a word, and braces that are none',
+        String.raw`find . -exec a x{}y{} --b={} '{}' \{\} { } {c} \;`,
+        [
+          'find . -exec a x{}y{} --b={} {} {} { } {c} ;',
+          'a ?x{}y{} ?--b={} ?{} ?{} { } {c}',
+        ],
+      ],
+      [
+        'a + that no {} stands before',
+        String.raw`find . -exec git push + --force {} \;`,
+        ['find . -exec git push + --force {} ;', 'git push + --force ?{}'],
+      ],
+      [
+        'a + after a word the walk does not know, which may be a {}',
+        String.raw`find . -exec a $x + -exec b \;`,
+        ['find . -exec a ?$x + -exec b ;', 'a ?$x', 'b'],
+      ],
+      [
+        'a + after a variable that holds a pattern and ends in a {}',
+        String.raw`x='*.c {}'; find . -exec git add $x + -exec git push \;`,
+        [
+          'find . -exec git add ?$x + -exec git push ;',
+          'git add ?$x',
+          'git push',
+        ],
+      ],
+      [
+        'a + after a brace expansion that ends in a {}',
+        String.raw`find . -exec git add {a,{}} + -exec git push \;`,
+        [
+          'find . -exec git add {a,{}} + -exec git push ;',
+          'git add ?{a,{}}',
+          'git push',
+        ],
+      ],
+      [
+        'a + after a quoted word, which may be a {} or a word with others after it',
+        String.raw`x=$1; find . -exec sh -c 'git push "$3"' sh "$x" + --force \;`,
+        [
+          'find . -exec sh -c git push "$3" sh ?$x + --force ;',
+          'sh -c git push "$3" sh ?$x',
+          'git push ?$3',
+        ],
+      ],
+      [
+        'a quoted word in front of a {} +, which is one word',
+        'find . -exec env -u "$x" git push {} +',
+        ['find . -exec env -u ?$x git push {} +', 'git push ?{}'],
+      ],
+      // FreeBSD's find runs a and git push, GNU find a with + -exec git push.
+      [
+        '-ok up to {} +',
+        String.raw`find . -ok a {} + -exec git push \;`,
+        ['find . -ok a {} + -exec git push ;', 'a ?{}', 'git push'],
+      ],
+      [
+        "env's -a from a variable, which names the shell sh",
+        String.raw`x='-a sh'; find . -exec env $x bash -c 'a of=~/x' \;`,
+        [
+          'find . -exec env -a sh bash -c a of=~/x ;',
+          'bash -c a of=~/x',
+          'a of=~/x',
+        ],
+      ],
+      [
+        'a {} from a variable, and one of the fields of another',
+        String.raw`x={}; y='push {}'; find . -exec git $y "a$x" \;`,
+        ['find . -exec git push {} a{} ;', 'git push ?$y ?a$x'],
+      ],
+      [
+        'the words that the fields of a variable give find',
+        `x='-exec git push ;'; find . $x`,
+        ['find . -exec git push ;', 'git push'],
+      ],
+      [
+        'a {} in the place of the program',
+        String.raw`find . -exec {} push \;`,
+        ['find . -exec {} push ;', '?{} push'],
+      ],
+      [
+        'a {} among the positional parameters of a script',
+        String.raw`find . -exec sh -c 'a "$1" $2 $#' sh {} b \;`,
+        [
+          'find . -exec sh -c a "$1" $2 $# sh {} b ;',
+          'sh -c a "$1" $2 $# sh ?{} b',
+          'a ?$1 b 2',
+        ],
+      ],
+      [
+        'as many paths as fit among the positional parameters of a script',
+        `find . -exec sh -c 'a $#' sh {} +`,
+        ['find . -exec sh -c a $# sh {} +', 'sh -c a $# sh ?{}', 'a ?$#'],
+      ],
+      [
+        'a {} in a pattern, which may match any number of files',
+        String.raw`x='*{}'; find . -exec sh -c 'a $#' sh $x \;`,
+        ['find . -exec sh -c a $# sh ?$x ;', 'sh -c a $# sh ?$x', 'a ?$#'],
+      ],
+      [
+        'a {} in the text of a script, which the walk does not read',
+        String.raw`find . -exec sh -c 'git push {}' \;`,
+        [
+          'find . -exec sh -c git push {} ;',
+          'sh -c ?git push {}',
+          'unwalked unknown-text',
+        ],
+      ],
+      [
+        'a {} as the script file of a shell, which is no option',
+        String.raw`find . -exec bash -n {} \;`,
+        ['find . -exec bash -n {} ;', 'bash -n ?{}'],
+      ],
+    ] as const,
+    ([shape, text, expected]) =>
+      test(`the command of find has the words find gives it, with ${shape}`, async () => {
+        // Act
+        const items = await Array.fromAsync(
+          new ShellParser(SH_SYNTAX).parse(text, 'bash').walk(START),
+        );
+
+        // Assert
+        assert.deepEqual(
+          items.flatMap((item) =>
+            item.kind === 'script'
+              ? []
+              : item.kind === 'unwalked'
+                ? [`unwalked ${item.reason}`]
+                : [
+                    [item.program, ...item.args]
+                      .map((word) =>
+                        word.kind === 'known' ? word.value : `?${word.text}`,
+                      )
+                      .join(' '),
+                  ],
+          ),
+          expected,
+        );
+      }),
+  );
+
   void test.each(
     [
       ['an expansion in the program word', '$TOOL push', '$TOOL'],
@@ -9201,6 +10997,135 @@ suite('control flow', () => {
         ],
         {},
       ],
+      // bash 5.3.9 ends each loop whose test makes such a jump without its body, and runs what
+      // follows; dash starts the test again at a continue in it.
+      [
+        'an until whose test is a continue',
+        'until continue; do a; done; git push',
+        [
+          '0:bash /start inherited continue',
+          '0:bash /start inherited git push',
+        ],
+        {},
+      ],
+      [
+        'a while whose test is a continue after a !',
+        'while ! continue; do a; done; git push',
+        [
+          '0:bash /start inherited continue',
+          '0:bash /start inherited git push',
+        ],
+        {},
+      ],
+      // Where the redirection fails, the continue does not run and the body does.
+      [
+        'an until whose test is a brace group that continues, with a redirection that may fail',
+        'until { continue; } > f; do a; done; git push',
+        [
+          '0:bash /start redirected continue',
+          '0:bash /start inherited a',
+          '0:bash /start inherited git push',
+        ],
+        {},
+      ],
+      [
+        'a while whose test is a break',
+        'while break; do a; done; git push',
+        ['0:bash /start inherited break', '0:bash /start inherited git push'],
+        {},
+      ],
+      [
+        'a while whose test is a break after a !',
+        'while ! break; do a; done; git push',
+        ['0:bash /start inherited break', '0:bash /start inherited git push'],
+        {},
+      ],
+      // bash 5.3.9: "loop count out of range", and the loop ends.
+      [
+        'an until whose test is a continue with the count 0',
+        'until continue 0; do a; done; git push',
+        [
+          '0:bash /start inherited continue 0',
+          '0:bash /start inherited git push',
+        ],
+        {},
+      ],
+      [
+        'an until in a loop, whose test is a continue',
+        'for i in 1 2; do until continue; do a; done; b; done; git push',
+        [
+          '0:bash /start inherited continue',
+          '0:bash /start inherited b',
+          '0:bash /start inherited continue',
+          '0:bash /start inherited b',
+          '0:bash /start inherited git push',
+        ],
+        {},
+      ],
+      [
+        'an until in the test of an until, whose own test continues the outer one',
+        'until until continue 2; do a; done; do b; done; git push',
+        [
+          '0:bash /start inherited continue 2',
+          '0:bash /start inherited git push',
+        ],
+        {},
+      ],
+      [
+        'a while in the test of a while, whose own test breaks the outer one',
+        'while while ! break 2; do a; done; do b; done; git push',
+        ['0:bash /start inherited break 2', '0:bash /start inherited git push'],
+        {},
+      ],
+      // The loop around takes a jump that names it, as it takes one of its own body.
+      [
+        'an until whose test continues the loop around it',
+        'for i in 1 2; do until continue 2; do a; done; b; done; git push',
+        [
+          '0:bash /start inherited continue 2',
+          '0:bash /start inherited continue 2',
+          '0:bash /start inherited git push',
+        ],
+        {},
+      ],
+      [
+        'a while whose test breaks the loop around it',
+        'for i in 1 2; do while break 2; do a; done; b; done; git push',
+        ['0:bash /start inherited break 2', '0:bash /start inherited git push'],
+        {},
+      ],
+      [
+        'an until whose test calls a function that continues, which bash ignores there',
+        'g() { continue; }; until g; do a; break; done; git push',
+        [
+          '0:bash /start inherited g',
+          '0:bash /start inherited continue',
+          '0:bash /start inherited a',
+          '0:bash /start inherited break',
+          '0:bash /start inherited git push',
+        ],
+        {},
+      ],
+      [
+        'a while whose body continues',
+        'x=a; while [ $x = a ]; do x=git; continue; b; done; git push',
+        [
+          '0:bash /start inherited [ $x = a ]',
+          '0:bash /start inherited continue',
+          '0:bash /start inherited git push',
+        ],
+        {},
+      ],
+      [
+        'an until whose body breaks',
+        'until false; do break; done; git push',
+        [
+          '0:bash /start inherited false',
+          '0:bash /start inherited break',
+          '0:bash /start inherited git push',
+        ],
+        {},
+      ],
       [
         'a return outside a function, which bash ignores',
         'return; git push',
@@ -9403,6 +11328,84 @@ suite('control flow', () => {
         'pushd /nowhere || git push',
         [
           '0:bash /start inherited pushd /nowhere',
+          '0:bash /start inherited git push',
+        ],
+        {},
+      ],
+      // bash 5.3.9 runs git push in each line whose redirection to nodir/f fails.
+      [
+        'a brace group that exits, after a ! and with a redirection that may fail, before ||',
+        '! { exit; } > nodir/f || git push',
+        ['0:bash /start redirected exit', '0:bash /start inherited git push'],
+        {},
+      ],
+      [
+        'an if whose test exits, after a ! and with a redirection that may fail, before ||',
+        '! if exit; then :; fi > nodir/f || git push',
+        ['0:bash /start redirected exit', '0:bash /start inherited git push'],
+        {},
+      ],
+      [
+        'a while whose test exits, after a ! and with a redirection that may fail, before ||',
+        '! while exit; do :; done > nodir/f || git push',
+        ['0:bash /start redirected exit', '0:bash /start inherited git push'],
+        {},
+      ],
+      [
+        'a for that exits, after a ! and with a redirection that may fail, before ||',
+        '! for i in 1; do exit; done > nodir/f || git push',
+        ['0:bash /start redirected exit', '0:bash /start inherited git push'],
+        {},
+      ],
+      [
+        'a brace group that returns, after a ! and with a redirection that may fail, before ||',
+        'f() { ! { return; } > nodir/f || git push; }; f',
+        [
+          '0:bash /start inherited f',
+          '0:bash /start redirected return',
+          '0:bash /start inherited git push',
+        ],
+        {},
+      ],
+      [
+        'a brace group that breaks, after a ! and with a redirection that may fail, before ||',
+        'for i in 1; do ! { break; } > nodir/f || git push; done',
+        ['0:bash /start redirected break', '0:bash /start inherited git push'],
+        {},
+      ],
+      [
+        'a brace group that continues, after a ! and with a redirection that may fail, before ||',
+        'for i in 1; do ! { continue; } > nodir/f || git push; done',
+        [
+          '0:bash /start redirected continue',
+          '0:bash /start inherited git push',
+        ],
+        {},
+      ],
+      [
+        'a subshell that exits, after a ! and with a redirection that may fail, before ||',
+        '! ( exit ) > nodir/f || git push',
+        ['0:bash /start redirected exit', '0:bash /start inherited git push'],
+        {},
+      ],
+      [
+        'a brace group that exits, with a redirection that may fail, before ||',
+        '{ exit; } > nodir/f || git push',
+        ['0:bash /start redirected exit', '0:bash /start inherited git push'],
+        {},
+      ],
+      [
+        'a brace group that exits, after a ! and with a redirection that may fail',
+        '! { exit; } > nodir/f; git push',
+        ['0:bash /start redirected exit', '0:bash /start inherited git push'],
+        {},
+      ],
+      [
+        'a call of a function that exits, after a ! and with a redirection that may fail, before &&',
+        'g() { exit; }; ! g > nodir/f && git push',
+        [
+          '0:bash /start redirected g',
+          '0:bash /start redirected exit',
           '0:bash /start inherited git push',
         ],
         {},
@@ -10252,6 +12255,15 @@ suite('control flow', () => {
         ['0:bash /start f', 'unknown $x push'],
       ],
       [
+        'a word after command that the walk does not know, which may be an option or cd',
+        'command "$x" /tmp; git push',
+        [
+          '0:bash /start command $x /tmp',
+          'unwalked unknown-option by command',
+          '0:bash null git push',
+        ],
+      ],
+      [
         'an eval of a text the walk does not know, which may cd',
         'eval "$x"; git push',
         [
@@ -10550,10 +12562,31 @@ suite('control flow', () => {
       ],
       ['a redirection to /dev/null', 'bash', '[ -n x ] 2>/dev/null', ['A']],
       [
+        'a copy of an opened /dev/null',
+        'bash',
+        '[ -n x ] > /dev/null 2>&1',
+        ['A'],
+      ],
+      ['a copy onto a file name', 'bash', '[ -n x ] 2>&/dev/null', ['A', 'B']],
+      [
         '[[ ]] with a redirection that may fail',
         'bash',
         '[[ -n x ]] > /nonexistent/f',
         ['A', 'B'],
+      ],
+      // bash printed B: its ! does not turn over the failed redirection of a [[ ]].
+      [
+        'a ! before a [[ ]] that fails, with a redirection that may fail',
+        'bash',
+        '! [[ -n "" ]] > /nonexistent/f',
+        ['A', 'B'],
+      ],
+      // bash printed A.
+      [
+        'a ! before a [ ] that fails, with a redirection that may fail',
+        'bash',
+        '! [ -n "" ] > /nonexistent/f',
+        ['A'],
       ],
       [
         '[[ || of a test that passes and one that fails',
@@ -12457,6 +14490,13 @@ suite('files the host reads', () => {
           '1 /start echo pro=/home/me/y',
           '1 /start echo of=~/x',
         ],
+      ],
+      [
+        'a bash that env names sh with an -a from a variable, in POSIX mode',
+        'bash',
+        `x=-a; env "$x" sh bash -c 'echo of=~/x'`,
+        {},
+        ['0 /start bash -c echo of=~/x', '1 /start echo of=~/x'],
       ],
       // bash: script|privileged on (p2.sh P7)
       [
