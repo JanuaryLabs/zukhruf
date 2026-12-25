@@ -834,6 +834,19 @@ test('the default journal is a write-ahead log with a size limit, and leaves no 
   assert.deepEqual(readdirSync(dir.path), ['notes.sqlite']);
 });
 
+test('PersistentWriteAheadLog leaves an empty -wal file after the last close, also after a large commit', async () => {
+  await using dir = await scratchDirectory();
+  const path = join(dir.path, 'notes.sqlite');
+  {
+    using owner = open(path, { journal: new PersistentWriteAheadLog() });
+    owner.exec(`CREATE TABLE notes (body BLOB);
+      INSERT INTO notes VALUES (zeroblob(1048576))`);
+    assert.ok(statSync(`${path}-wal`).size > 1048576);
+  }
+
+  assert.equal(statSync(`${path}-wal`).size, 0);
+});
+
 test('an owner opens a database in a rollback journal that another program reads, and changes it to a write-ahead log', async () => {
   await using dir = await scratchDirectory();
   const path = join(dir.path, 'notes.sqlite');
