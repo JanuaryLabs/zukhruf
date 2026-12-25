@@ -1,7 +1,7 @@
 {
   "name": "@zukhruf/systemd",
   "version": "0.8.70",
-  "description": "Ask a service manager of systemd, the service manager of Linux, for facts of itself, with the systemctl of the machine.",
+  "description": "Write and install the unit files of systemd, the service manager of Linux, and drive its managers with typed errors.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -40,6 +40,8 @@
   },
   "dependencies": {
     "@zukhruf/async": "*",
+    "@zukhruf/errors": "*",
+    "@zukhruf/fs": "*",
     "@zukhruf/process": "*"
   },
   "devDependencies": {

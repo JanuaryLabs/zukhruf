@@ -6,10 +6,16 @@
     "tsBuildInfoFile": "dist/tsconfig.lib.tsbuildinfo"
   },
   "include": ["src/**/*.ts"],
-  "exclude": ["src/**/*.test.ts"],
+  "exclude": ["src/**/*.test.ts", "src/testing/**"],
   "references": [
     {
+      "path": "../../errors/tsconfig.lib.json"
+    },
+    {
       "path": "../../process/tsconfig.lib.json"
+    },
+    {
+      "path": "../../fs/tsconfig.lib.json"
     },
     {
       "path": "../../async/tsconfig.lib.json"

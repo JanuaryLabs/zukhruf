@@ -3,5 +3,27 @@
   "$schema": "../../../node_modules/nx/schemas/project-schema.json",
   "sourceRoot": "packages/linux/systemd/src",
   "projectType": "library",
-  "tags": ["layer:island", "std:base"]
+  "tags": ["layer:island", "std:base"],
+  "targets": {
+    "directives": {
+      "description": "Writes src/directives.generated.ts from the files of systemd that scripts/directives.ts pins, and from the systemd in the image of the tests; it needs Docker and the network.",
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "cwd": "{projectRoot}",
+        "command": "node scripts/directives.ts"
+      },
+      "dependsOn": ["^build"]
+    },
+    "test-network": {
+      "description": "Fails when src/directives.generated.ts differs from what those sources give, or when a newer stable systemd gives other keys; it needs Docker and the network.",
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "cwd": "{projectRoot}",
+        "command": "node scripts/directives.ts --check"
+      },
+      "dependsOn": ["^build"]
+    }
+  }
 }

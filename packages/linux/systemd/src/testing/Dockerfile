@@ -12,12 +12,19 @@ ARG ARCHIVE
 # snapshot.ubuntu.com answers only on HTTPS, and no base has a CA certificate, so
 # apt takes those of Node.js. A Debian snapshot is older than the time that its
 # Release is valid.
+# The server of ssh is for `--host=`. Its install makes host keys and starts it at
+# each boot. A test makes the keys and starts it, so no layer holds a key, and a
+# boot with no key does not fail. After a refused login, sshd drops the next
+# connections from that address for some seconds, unless the penalties are off.
 COPY --from=node /ca.pem /etc/apt/ca.pem
 RUN sed -i "s|^URIs: .*|URIs: ${ARCHIVE}|" /etc/apt/sources.list.d/*.sources \
  && echo 'Acquire::https::CAInfo "/etc/apt/ca.pem";' > /etc/apt/apt.conf.d/ca \
  && apt-get -o Acquire::Check-Valid-Until=false -o Acquire::Retries=5 update \
  && DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=5 install --yes --no-install-recommends \
       systemd systemd-sysv dbus dbus-user-session libpam-systemd libatomic1 libstdc++6 \
+      openssh-client openssh-server \
+ && rm -f /etc/ssh/ssh_host_* /etc/systemd/system/multi-user.target.wants/ssh.service /etc/systemd/system/sockets.target.wants/ssh.socket \
+ && echo 'PerSourcePenalties no' > /etc/ssh/sshd_config.d/no-penalties.conf \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 # These units set up a kernel or a console, and the container has the kernel of

@@ -11,7 +11,7 @@ The first package that works only on Linux is `@zukhruf/systemd`, which drives s
 A package that works only on Linux lives in `packages/linux/<name>`, as the mirror of `packages/macos`. Its npm name is `@zukhruf/<name>`, and its Nx project name is `<name>`, with no prefix for the platform.
 
 - `@zukhruf/systemd` is `packages/linux/systemd`, project `systemd`.
-- A package of this folder gets no tag for the platform when its tests run on each system. `platform:darwin` is for a project "that cannot run its tests anywhere but on macOS" ([ADR 0005](./0005-a-project-that-needs-macos-runs-its-targets-on-a-macos-runner.md)). The tests of `systemd` start a real systemd in a Docker container, so they need only Docker, and the project has its place in the normal Linux jobs of CI. The tests passed on one Linux machine. A run on a Mac with Docker Desktop and the first run in CI are not proved yet (2026-12-24).
+- A package of this folder gets no tag for the platform when its tests run on each system. `platform:darwin` is for a project "that cannot run its tests anywhere but on macOS" ([ADR 0005](./0005-a-project-that-needs-macos-runs-its-targets-on-a-macos-runner.md)). The tests of `systemd` start a real systemd in a Docker container, so they need only Docker, and the project has its place in the normal Linux jobs of CI. The tests passed on one Linux machine. The first run in CI passed, for commit c1f19e8aa, with `manager.test.ts` alone ([run 51668188669](https://github.com/JanuaryLabs/zukhruf/actions/runs/51668188669)). A run on a Mac with Docker Desktop is not proved yet (2026-12-25).
 
 A name takes a prefix only when the name alone is not clear, as in [ADR 0002](./0002-sqlite-packages-share-one-folder.md).
 
