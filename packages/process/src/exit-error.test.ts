@@ -63,7 +63,7 @@ test('an ExitError of a run that a signal ended names the signal', async () => {
 test('an ExitError keeps the last 16 KiB of the stderr, as a ProcessEndedError does', async () => {
   // Arrange
   const run = await node(
-    "process.stderr.write('a'.repeat(20 * 1024) + 'the end'); process.exit(1);",
+    "process.stderr.write('a'.repeat(20 * 1024) + 'the end'); process.exitCode = 1;",
   ).run();
 
   // Act

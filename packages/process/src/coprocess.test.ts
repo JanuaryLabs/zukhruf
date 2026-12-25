@@ -44,10 +44,9 @@ lines.on('line', (line) => {
   const value = JSON.parse(line);
   if (value.exit !== undefined) {
     exiting = true;
-    process.stderr.write(value.stderr ?? '');
-    return process.stdout.write(
-      value.last === undefined ? '' : JSON.stringify(value.last) + '\\n',
-      () => process.exit(value.exit),
+    const last = value.last === undefined ? '' : JSON.stringify(value.last) + '\\n';
+    return process.stderr.write(value.stderr ?? '', () =>
+      process.stdout.write(last, () => process.exit(value.exit)),
     );
   }
   if (value.garbage) return process.stdout.write('not json\\n');
