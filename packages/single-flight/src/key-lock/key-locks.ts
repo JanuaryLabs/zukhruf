@@ -48,8 +48,8 @@ export class KeyLocks {
 
   /**
    * Whether a process holds the lock of `key` now. The answer can be stale as
-   * soon as it returns, and the check briefly takes a shared lock, so a
-   * `tryLock` at that moment fails once. A file fault throws.
+   * soon as it returns. A `tryLock` during the check waits for it to end. A
+   * file fault throws.
    */
   isHeld(key: string): boolean {
     return FileLock.check(this.#pathOf(key)) === 'locked';
