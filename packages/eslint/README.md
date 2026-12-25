@@ -431,7 +431,7 @@ export default [...react, ...baseConfig, ...zukhruf.configs['shadcn']];
 
 The config also sets `settings.zukhruf.shadcn`, in a block with no `files`, so it is set in every file that the config covers. `zukhruf/require-shadcn-config` of `base` reports an import of `@zukhruf/shadcn` in a file without the setting, and the message names the config to add. Thus a project that spreads only `@zukhruf/eslint/react` cannot miss the kit rules. A repo does not set `settings.zukhruf.shadcn` itself: that silences the guard and turns on no kit rule.
 
-`react` is the old name of this config. `zukhruf.configs['react']` and `extends: ['zukhruf/react']` still give it, and each read prints a `DeprecationWarning` (`ZUKHRUF_ESLINT_REACT_CONFIG`). The name goes away in the next release. See [ADR 0011](./docs/adr/0011-the-kit-rules-are-the-shadcn-config-and-base-guards-them.md).
+[ADR 0011](./docs/adr/0011-the-kit-rules-are-the-shadcn-config-and-base-guards-them.md) gives the reason for the name `shadcn` and for the guard.
 
 ### Strict rules: shadcn-strict
 

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { relative } from 'node:path';
 
+import { defineConfig } from 'eslint/config';
+
 import { describe, test } from '@zukhruf/parameterized-test';
 
 import zukhruf from '../plugin.ts';
@@ -103,57 +105,19 @@ describe('require-shadcn-config', () => {
       }),
   );
 
-  void test.each(
-    [
-      {
-        name: 'by extends',
-        react: `{ plugins: { zukhruf }, extends: ['zukhruf/base', 'zukhruf/react'] }`,
-      },
-      {
-        name: 'by spread',
-        react: `...zukhruf.configs['base'], ...zukhruf.configs['react']`,
-      },
-    ],
-    ({ name, react }) =>
-      test(`the deprecated react name, ${name}, still runs the kit rules and satisfies the guard`, async () => {
-        // Arrange
-        await using workspace = await fixtureWorkspace({
-          'nx.json': '{}',
-          'tsconfig.json': tsconfig,
-          'eslint.config.mjs': fixtureConfig(react),
-          'src/open.tsx': dialog,
-        });
+  test('the plugin has no config under the old name react', () => {
+    // `in`, not Object.keys: a property that is not enumerable counts too.
+    assert.equal('react' in zukhruf.configs, false);
+  });
 
-        // Act
-        const findings = await lint(workspace.root, ['src']);
-
-        // Assert
-        assert.deepEqual(
-          kitFindings(workspace.root, findings),
-          ['src/open.tsx: zukhruf/no-as-child'],
-          react,
-        );
-      }),
-  );
-
-  test('reading the react config warns that it is deprecated and names shadcn', async () => {
+  test("a config that extends 'zukhruf/react' does not load", () => {
     // Arrange
-    const warned = Promise.withResolvers<Error>();
-    process.once('warning', warned.resolve);
+    const extending = (config: string) =>
+      defineConfig({ plugins: { zukhruf }, extends: [config] });
 
-    // Act
-    const react = zukhruf.configs['react'];
-
-    // Assert
-    const warning = await warned.promise;
-    assert.equal(react, zukhruf.configs['shadcn']);
-    assert.ok(Error.isError(warning));
-    assert.equal(warning.name, 'DeprecationWarning');
-    assert.match(warning.message, /zukhruf\/shadcn/);
-    assert.deepEqual(
-      Object.keys(zukhruf.configs).filter((name) => name === 'react'),
-      [],
-    );
+    // Act and assert: the same config with the name shadcn loads.
+    assert.notEqual(extending('zukhruf/shadcn').length, 0);
+    assert.throws(() => extending('zukhruf/react'), TypeError);
   });
 
   test('the shadcn config scoped to some folders leaves a kit import outside them reported', async () => {
