@@ -59,7 +59,7 @@ export class FoundFile implements Found {
   }
 }
 
-/** A link that leads to nothing: its target is gone, or it cannot be followed. */
+/** A link that leads to no file: its target is gone or is another kind, or it cannot be followed. */
 export class DanglingLink implements Found {
   readonly fingerprint: string | undefined;
   readonly #entry: string;
@@ -171,29 +171,35 @@ async function readFile(entry: string): Promise<FoundFile | undefined> {
   return new FoundFile({ entry, handle, identity, fingerprint });
 }
 
-/** What is at a real path, or undefined when it is no file and no dangling link. */
+/** What is at a real path, or undefined when it is no file and no link, or changes during the look. */
 export async function find(
   entry: string,
   deletedTarget: (entry: string) => Promise<string | undefined>,
 ): Promise<Found | undefined> {
+  // The kind comes before the open, as in `index_path` of Git: to open a pipe
+  // takes the message of a program that waits for a reader.
+  try {
+    const stats = await lstat(entry);
+    if (stats.isSymbolicLink()) {
+      if ((await kindAt(entry)) !== 'file') {
+        const { bytes: text } = await linkText(entry);
+        return new DanglingLink({
+          entry,
+          text,
+          fingerprint: await deletedTarget(entry),
+        });
+      }
+    } else if (!stats.isFile()) return undefined;
+  } catch (error) {
+    if (isMissingFileError(error)) return undefined;
+    throw error;
+  }
   try {
     return await readFile(entry);
   } catch (error) {
     // The kind decides, not the code: a mount can refuse a file with any code,
     // and `EACCES` can be that of the file or of a folder on the way to it.
-    const kind = await kindAt(entry);
-    if (kind === 'file') throw error;
-    if (kind === 'other') return undefined;
-  }
-  try {
-    const { bytes: text } = await linkText(entry);
-    return new DanglingLink({
-      entry,
-      text,
-      fingerprint: await deletedTarget(entry),
-    });
-  } catch (error) {
-    if (isMissingFileError(error)) return undefined;
-    throw error;
+    if ((await kindAt(entry)) === 'file') throw error;
+    return undefined;
   }
 }

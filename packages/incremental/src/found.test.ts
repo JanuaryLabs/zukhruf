@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import {
+  constants,
   mkdir,
+  open,
   readFile,
   readdir,
   readlink,
@@ -15,6 +17,7 @@ import { join } from 'node:path';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
+import { Command } from '@zukhruf/process';
 
 import { DanglingLink, find, removeIf } from './found.ts';
 
@@ -62,6 +65,66 @@ void test.each(
       assert.deepEqual((await readdir(folder)).sort(), left);
       assert.equal(await readFile(file, 'utf8'), 'y');
     }),
+);
+
+test('a folder that replaced a file before the look at it is not found, and ends nothing', async () => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('found-');
+  const folder = join(await realpath(root.path), 'x.txt');
+  await mkdir(folder);
+
+  // Act
+  const found = await find(folder, () => Promise.resolve(undefined));
+
+  // Assert
+  assert.equal(found, undefined);
+});
+
+void test.each(
+  [
+    { at: 'a named pipe', name: 'pipe', kind: undefined },
+    { at: 'a link to a named pipe', name: 'latest', kind: DanglingLink },
+  ],
+  ({ at, name, kind }) =>
+    test(
+      `a look at ${at} takes no message of a program that waits to write there`,
+      {
+        skip: process.platform === 'win32' ? 'Windows has no mkfifo' : false,
+      },
+      async () => {
+        // Arrange: the open of the writer waits for a reader.
+        await using root = await new TemporaryFiles().directory('found-');
+        const folder = await realpath(root.path);
+        const pipe = join(folder, 'pipe');
+        await new Command('mkfifo', [pipe], {
+          env: process.env,
+          clock: globalThis,
+        }).run();
+        await symlink('pipe', join(folder, 'latest'));
+        const written = Promise.allSettled([writeFile(pipe, 'message')]);
+        // To open both ends waits for no program, and lets the writer go on.
+        const openBothEnds = () =>
+          open(pipe, constants.O_RDWR | constants.O_NONBLOCK);
+        try {
+          // Act
+          await using found = await find(join(folder, name), () =>
+            Promise.resolve(undefined),
+          );
+
+          // Assert: the first reader that the writer meets is this one.
+          assert.equal(found?.constructor, kind);
+          await using reader = await openBothEnds();
+          assert.deepEqual(await written, [
+            { status: 'fulfilled', value: undefined },
+          ]);
+          const { buffer, bytesRead } = await reader.read();
+          assert.equal(buffer.toString('utf8', 0, bytesRead), 'message');
+        } finally {
+          await using _reader = await openBothEnds();
+          await written;
+        }
+      },
+    ),
 );
 
 test('a folder that becomes a link out of the root between the check and the deletion costs no outside file', async () => {

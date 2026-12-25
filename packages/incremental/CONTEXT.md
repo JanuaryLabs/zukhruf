@@ -77,7 +77,7 @@ A stage that has an entry in the lock and is not in the pipeline's list. A run k
 _Avoid_: Orphan, dead stage, removed stage (a stage that is out of the list only for now is undeclared too)
 
 **Former output**:
-A file that a stage wrote in an earlier run and that its last run no longer lists as an output. The lock records it while it is on the disk, also as a link that leads to nothing or cannot be followed. The term is this package's own: no leader names it.
+A file that a stage wrote in an earlier run and that its last run no longer lists as an output. The lock records it while it is on the disk, also as a link that leads to nothing, leads to a folder or cannot be followed. The term is this package's own: no leader names it.
 _Avoid_: Stale output (a stage is stale, a file is not), old output, leftover
 
 **Prune**:

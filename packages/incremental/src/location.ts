@@ -36,8 +36,8 @@ export type Location = {
   /** The entry in its real folder: what a deletion of the path removes. */
   readonly entry: string;
   /**
-   * The real folder of what the entry leads to: its own, unless the entry is a
-   * link to something.
+   * The real folder of what the entry leads to, or what it leads to when that is
+   * no file: its own folder, unless the entry is a link to something.
    */
   readonly targetFolder: string;
 };
@@ -55,16 +55,17 @@ export type Location = {
 export async function locate(
   path: string,
 ): Promise<Location | 'unreachable' | undefined> {
-  if ((await kindAt(path)) === 'other')
-    return isHeld(basename(path)) ? 'unreachable' : undefined;
   try {
+    const kind = await kindAt(path);
+    if (kind === 'other' && !(await lstat(path)).isSymbolicLink())
+      return isHeld(basename(path)) ? 'unreachable' : undefined;
     const folder = await realPath(dirname(path));
     if (folder.kind === 'not-utf8') {
       await lstat(path);
       return 'unreachable';
     }
     const entry = join(folder.text, basename(path));
-    const targetFolder = await realTargetFolder(entry, folder);
+    const targetFolder = await realTargetFolder(entry, folder, kind);
     return targetFolder?.kind === 'text'
       ? { entry, targetFolder: targetFolder.text }
       : 'unreachable';
@@ -80,9 +81,11 @@ export async function locate(
 async function realTargetFolder(
   entry: string,
   folder: DiskName,
+  kind: 'file' | 'other' | 'nothing',
 ): Promise<DiskName | undefined> {
   try {
-    return folderOfPath(await realPath(entry));
+    const target = await realPath(entry);
+    return kind === 'other' ? target : folderOfPath(target);
   } catch (error) {
     if (!isUnresolvable(error)) throw error;
     // A link that leads to nothing is there, and only this finds it.

@@ -1,5 +1,7 @@
 # A prune deletes the outputs of undeclared stages, only when the host asks
 
+Changed 2026-12-25 (#10673): a recorded link that leads to a folder, or to another thing that is no file, such as a device, is on the disk, and stays with its record. The rows of point 9 decide it: a `delete` stage leaves it as `outside` or `used` when that is so, such as when a declared stage has the link as an output, and else as `modified`, since there are no bytes to compare. A use that only goes through the link, such as the output `z/f` when `z` is the link, does not count as a use of the link. Before, the link counted as absent, so a prune that named the stage dropped the record while the link stayed. A folder at a recorded path, which is no link, still counts as absent (point 13): it is not the recorded file. A prune looks at the kind before it opens anything, as [`index_path`](https://github.com/git/git/blob/v2.51.0/object-file.c#L1272-L1304) of Git does, and opens only a file or a link that leads to one (point 13): to open a pipe takes the message of a program that waits for a reader.
+
 Changed 2026-12-25 (#10574): the prune follows a use as bytes, and what the lock records, an event names or the prune deletes stays a string (point 9). Two results changed:
 
 - **A use through a link whose text is not UTF-8 keeps its file as `used`,** and the prune deletes each other file. Before, it ended with `LinkTextError` and deleted nothing (#10207, below). Nothing throws that class now, and the package still exports it.
@@ -24,7 +26,7 @@ Changed 2026-12-25 (#10207): the next prune finds the file that a killed or fail
 - **The other files that a declared stage records stay while the prune deletes a dropped output of that stage** (point 9). Before, a pruned stage used none of its recorded files, so a file that it recorded through a link and that another stage recorded under its own name was deleted.
 - **A stage with a held file is prunable** (points 8 and 16).
 
-Changed 2026-12-25 (#10206): a named pipe or a unix socket at a recorded path counts as absent, and a prune opens a pipe without waiting for a writer (point 13). When the open is refused, the kind decides, not the error code: anything that is no regular file, such as a socket, a device or a folder that the process may not read, counts as absent, while a regular file ends the call with the error of the open and keeps its record. Before, `planPrune` and `prune` waited until a program wrote to the pipe, and `prune` held the file lock; at a socket, both failed. The rename before the deletion has a test in the suite. Consequences names two more cases of a held file that stays, and a file under a write lease.
+Changed 2026-12-25 (#10206): a named pipe or a unix socket at a recorded path counts as absent, and a prune opens a pipe without waiting for a writer (point 13; since #10673, above, only one that takes the place of a file between the look and the open). When the open is refused, the kind decides, not the error code: anything that is no regular file, such as a socket, a device or a folder that the process may not read, counts as absent, while a regular file ends the call with the error of the open and keeps its record. Before, `planPrune` and `prune` waited until a program wrote to the pipe, and `prune` held the file lock; at a socket, both failed. The rename before the deletion has a test in the suite. Consequences names two more cases of a held file that stays, and a file under a write lease.
 
 Changed 2026-12-24 (#10035, after a review of the build, before the first release):
 
@@ -101,7 +103,7 @@ Four words are new:
 
     A check of a path says nothing about what is there at the deletion, so the prune does not check and then delete by path. **It deletes only an entry that it has first renamed, inside the root, to a name that nothing else has, and only when that entry is the file whose bytes it has just read.** The steps (`src/found.ts`):
 
-    1. Open the file without waiting (`O_NONBLOCK`), hash it from the open handle, and decide its fate by point 9. What is no file, such as a folder, a named pipe or a unix socket, counts as absent.
+    1. Look at the kind of the entry. What is no file and no link, such as a folder, a named pipe or a unix socket, counts as absent, and a link that leads to no file is not opened. Open a file without waiting (`O_NONBLOCK`, for a pipe that takes its place after the look), hash it from the open handle, and decide its fate by point 9.
     2. When the fate is `delete`, rename the entry to `.prune-<uuid>-<hash>` in its own folder, where the hash is the sha256 of the name that the entry had (point 16). The rename does not follow a final link, and it stays on one file system.
     3. Look at what the prune now holds: its folder still has the real path that was checked, and the entry has the device, inode, size and modification time of the open file.
     4. If so, delete the new name. If not, give the entry its old name back, and decide once more from the disk. A path that changed a second time stays as `modified`.
@@ -319,7 +321,7 @@ Sources, read on 2026-12-24:
 - A probe on Linux 6.18 with Node 26.15.0, 2026-12-25, on a `tmpfs` that ignores letter case: it takes `X` and `x`, both Unicode forms of `é`, `ß` and `SS`, and a name with and without a zero-width joiner for one name each, and so does the comparison of point 9. macOS and Windows were not probed.
 - [CDK `RemovalPolicy`](https://docs.aws.amazon.com/cdk/api/v2/docs/aws-cdk-lib.RemovalPolicy.html), [CloudFormation `DeletionPolicy`](https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-attribute-deletionpolicy.html), [CloudFormation `UpdateReplacePolicy`](https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-attribute-updatereplacepolicy.html), [Kubernetes reclaim policies](https://kubernetes.io/docs/concepts/storage/persistent-volumes/#reclaiming), [Terraform, a resource removed from the configuration](https://developer.hashicorp.com/terraform/language/resources/destroy), [Terraform `prevent_destroy`](https://developer.hashicorp.com/terraform/language/block/resource) and its [`removed` block](https://developer.hashicorp.com/terraform/language/block/removed).
 
-The tests, through `Pipeline`, in `src/prune.test.ts`, and three of `src/found.ts` in `src/found.test.ts`:
+The tests, through `Pipeline`, in `src/prune.test.ts`, and five of `src/found.ts` in `src/found.test.ts`:
 
 - a run keeps the entry and the files of an undeclared stage, and the stage is up to date when it is declared again;
 - `planPrune` changes no byte of the lock or the files, and `prune` then does what it listed;
@@ -371,7 +373,10 @@ The tests, through `Pipeline`, in `src/prune.test.ts`, and three of `src/found.t
 - a recorded link to a held file goes with it;
 - a file that a declared stage still records stays while a dropped output of that stage is pruned;
 - a folder that refuses its listing ends a prune before it deletes anything, and a run in it is recorded;
-- a link that leads to nothing, is in a loop of links, goes through a file, has a name that is too long, or goes into a folder that the process may not enter keeps the entry of a `retain` stage that a prune names, is a former output when its stage drops it, and stays as `modified` for a `delete` stage while the files before and after it go;
+- a link that leads to nothing, leads to a folder, is in a loop of links, goes through a file, has a name that is too long, or goes into a folder that the process may not enter keeps the entry of a `retain` stage that a prune names, is a former output when its stage drops it, and stays as `modified` for a `delete` stage while the files before and after it go;
+- a recorded link stays with its record, under each policy, when a folder replaces the recorded file that it leads to;
+- a recorded link to a folder is `used` when a declared stage has it as an output, or has the folder that it is in as an output;
+- a recorded link to a device stays with its record, under each policy, and is `outside` for a `delete` stage;
 - a recorded file in a folder that lists its names and may not be entered stays with its record, under each policy;
 - on Linux only: a recorded link to an outside file whose real path is longer than the system gives stays as `modified`;
 - a file of a later stage that may not be read, and one on a disk with no inode numbers, end a prune before it deletes anything;
@@ -383,6 +388,8 @@ The tests, through `Pipeline`, in `src/prune.test.ts`, and three of `src/found.t
 - a recorded file that is a loop of links by now stays as `modified`, also under a held name, while the files before and after it go, and is `used` in an output folder of a declared stage;
 - a run whose dropped output is in a folder that is a loop of links, or that it may not enter, is recorded;
 - `find` and `remove`: a file that is replaced, edited in place, or replaced by a link to other bytes between its read and its deletion stays with its new bytes;
+- `find`: a folder at the path, which is no link, is not found;
+- `find`: a look at a named pipe, or at a link to one, takes no message of a program that waits to write there;
 - `removeIf`: a folder that becomes a link out of the root between the check and the deletion costs no outside file;
 - `DanglingLink`, on Linux only: a link that replaced the one that was read stays with its own bytes, also when both texts read alike as a string.
 
