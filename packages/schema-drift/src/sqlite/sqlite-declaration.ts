@@ -43,8 +43,8 @@ type Removed = {
     { readonly object: SchemaObject; readonly table: string } | undefined;
 };
 
-// A declared object and the stored object of the same name, whose tokens
-// differ.
+// A declared object and the stored object of the same name in its namespace,
+// whose tokens differ.
 type Stale = { readonly object: SchemaObject; readonly found: SchemaObject };
 
 // The tables, indexes, views and triggers a caller owns in a SQLite database,
@@ -88,7 +88,7 @@ export class SqliteDeclaration {
   // does not store as declared, in the order of the declaration (ADR 0008).
   drift(database: DatabaseSync): DriftReport {
     const objects = this.#objects.flatMap((object): DriftedObject[] => {
-      const found = stored(database, object.name);
+      const found = stored(database, object);
       if (found === undefined)
         return [{ name: object.name, kind: kind(object), drift: 'missing' }];
       if (same(object, found)) return [];
@@ -218,7 +218,7 @@ export class SqliteDeclaration {
                 !gone.has(found.table.toLowerCase())
               ) {
                 drop(database, found.object);
-                views.delete(found.object.name);
+                if (type === 'view') views.delete(found.object.name);
               }
           for (const object of this.#undeclared(database))
             drop(database, object);
@@ -230,7 +230,7 @@ export class SqliteDeclaration {
           } else {
             if (stale.length > 0)
               for (const object of this.#objects.toReversed()) {
-                const found = stored(database, object.name);
+                const found = stored(database, object);
                 if (found !== undefined) drop(database, found);
               }
             this.#create(database);
@@ -282,7 +282,8 @@ export class SqliteDeclaration {
   // trigger has a namespace of its own; tables, indexes and views share one,
   // so a table that becomes a view under its name is stale, not removed.
   #removed(database: DatabaseSync): Removed[] {
-    if (stored(database, LEDGER) === undefined) return [];
+    if (stored(database, { type: 'table', name: LEDGER }) === undefined)
+      return [];
     const named = (trigger: boolean) =>
       new Set(
         this.#objects
@@ -316,7 +317,8 @@ export class SqliteDeclaration {
   // in sqlite_schema predicts rather than tries: a read of a missing table
   // fails only with SQLite's generic error 1.
   #owners(database: DatabaseSync): unknown[] | undefined {
-    if (stored(database, LEDGER) === undefined) return undefined;
+    if (stored(database, { type: 'table', name: LEDGER }) === undefined)
+      return undefined;
     const row = database.prepare(
       `SELECT owner FROM ${qualified(LEDGER)} WHERE kind = ? AND name = ?`,
     );
@@ -331,7 +333,8 @@ export class SqliteDeclaration {
   // version before the ledger gets the row of the first declaration that
   // names it.
   #record(database: DatabaseSync): void {
-    if (stored(database, LEDGER) === undefined) create(database, LEDGER_TABLE);
+    if (stored(database, { type: 'table', name: LEDGER }) === undefined)
+      create(database, LEDGER_TABLE);
     const declared = new Set(
       this.#objects.map(
         (object) => `${kind(object)} ${object.name.toLowerCase()}`,
@@ -368,15 +371,19 @@ export class SqliteDeclaration {
 
   // The indexes and triggers on the declared tables that the declaration does
   // not name. An index that the CREATE TABLE makes for a PRIMARY KEY or a
-  // UNIQUE has no SQL in sqlite_schema, so it is never one of them.
+  // UNIQUE has no SQL in sqlite_schema, so it is never one of them. A trigger
+  // has a namespace of its own, so a declared table, view or index of its name
+  // does not name it, and a declared trigger does not name an index.
   #undeclared(database: DatabaseSync): SchemaObject[] {
     const tables = new Set(
       this.#objects
         .filter(({ type }) => type === 'table')
         .map(({ name }) => name.toLowerCase()),
     );
+    const key = (type: unknown, name: unknown) =>
+      `${String(type === 'trigger')} ${String(name).toLowerCase()}`;
     const declared = new Set(
-      this.#objects.map(({ name }) => name.toLowerCase()),
+      this.#objects.map(({ type, name }) => key(type, name)),
     );
     return database
       .prepare(
@@ -384,9 +391,9 @@ export class SqliteDeclaration {
       )
       .all()
       .filter(
-        ({ name, tbl_name }) =>
+        ({ type, name, tbl_name }) =>
           tables.has(String(tbl_name).toLowerCase()) &&
-          !declared.has(String(name).toLowerCase()),
+          !declared.has(key(type, name)),
       )
       .map(({ type, name, sql }) => ({
         type: String(type),
@@ -397,13 +404,12 @@ export class SqliteDeclaration {
 
   #create(database: DatabaseSync): void {
     for (const object of this.#objects)
-      if (stored(database, object.name) === undefined)
-        create(database, object.sql);
+      if (stored(database, object) === undefined) create(database, object.sql);
   }
 
   #stale(database: DatabaseSync): Stale[] {
     return this.#objects.flatMap((object) => {
-      const found = stored(database, object.name);
+      const found = stored(database, object);
       return found !== undefined && !same(object, found)
         ? [{ object, found }]
         : [];
@@ -419,8 +425,13 @@ export class SqliteDeclaration {
     const tables = stale.filter(
       ({ object, found }) => object.type === 'table' && found.type === 'table',
     );
-    for (const entry of stale)
-      if (!tables.includes(entry)) drop(database, entry.found);
+    // SQLite drops the triggers of a view, and the indexes and triggers of a
+    // table, with it, so a later entry can be gone.
+    for (const entry of stale) {
+      if (tables.includes(entry)) continue;
+      const found = stored(database, entry.found);
+      if (found !== undefined) drop(database, found);
+    }
     if (tables.length === 0) return [];
     // A rename parses the stored text of each index and trigger again, and
     // looks the name of its table up in temp first. Those on a stale table go
@@ -442,11 +453,6 @@ export class SqliteDeclaration {
     } finally {
       database.exec(`PRAGMA legacy_alter_table = ${legacy}`);
     }
-    const broken = database.prepare(`PRAGMA ${SCHEMA}.foreign_key_check`).get();
-    if (broken !== undefined)
-      throw new Error(
-        `The kept rows break a foreign key: row ${String(broken.rowid)} of ${String(broken.table)} refers to a row of ${String(broken.parent)} that does not exist.`,
-      );
     return tables.map(({ object }) => object.name);
   }
 
@@ -638,7 +644,10 @@ function rowid(database: DatabaseSync, table: string): string | undefined {
 
 // The largest id that an AUTOINCREMENT table gave, as sqlite_sequence keeps it.
 function sequence(database: DatabaseSync, table: string): number | undefined {
-  if (stored(database, 'sqlite_sequence') === undefined) return undefined;
+  if (
+    stored(database, { type: 'table', name: 'sqlite_sequence' }) === undefined
+  )
+    return undefined;
   const row = database
     .prepare(
       `SELECT "seq" FROM ${qualified('sqlite_sequence')} WHERE "name" = ?`,
@@ -647,16 +656,19 @@ function sequence(database: DatabaseSync, table: string): number | undefined {
   return row === undefined ? undefined : Number(row.seq);
 }
 
-// SQLite takes names that differ only in ASCII case for one object.
+// The object that the database stores under the name, in the namespace of the
+// type. A trigger can have the name of a table, a view or an index, which share
+// one namespace (https://sqlite.org/lang_createtable.html). SQLite takes names
+// that differ only in ASCII case for one object.
 function stored(
   database: DatabaseSync,
-  name: string,
+  { type, name }: Pick<SchemaObject, 'type' | 'name'>,
 ): SchemaObject | undefined {
   const row = database
     .prepare(
-      'SELECT "type", "name", "sql" FROM sqlite_schema WHERE lower("name") = lower(?)',
+      `SELECT "type", "name", "sql" FROM sqlite_schema WHERE lower("name") = lower(?) AND ("type" = 'trigger') = ?`,
     )
-    .get(name);
+    .get(name, type === 'trigger' ? 1 : 0);
   return row === undefined
     ? undefined
     : { type: String(row.type), name: String(row.name), sql: String(row.sql) };
@@ -757,6 +769,9 @@ function writable(database: DatabaseSync): Set<string> {
   );
 }
 
+// The kept rows must not break a foreign key. The key of a parent can be a
+// UNIQUE index of its own, so the check comes after apply makes the declared
+// indexes, as step 10 of https://sqlite.org/lang_altertable.html does.
 // Each rebuilt table must compile its writes. A view that compiled before the
 // rebuilds and does not compile now fails apply; a view that was already
 // broken does not.
@@ -765,6 +780,13 @@ function verify(
   tables: readonly string[],
   views: ReadonlySet<string>,
 ): void {
+  if (tables.length > 0) {
+    const broken = database.prepare(`PRAGMA ${SCHEMA}.foreign_key_check`).get();
+    if (broken !== undefined)
+      throw new Error(
+        `The kept rows break a foreign key: row ${String(broken.rowid)} of ${String(broken.table)} refers to a row of ${String(broken.parent)} that does not exist.`,
+      );
+  }
   for (const table of tables) write(database, table);
   for (const view of views)
     try {
