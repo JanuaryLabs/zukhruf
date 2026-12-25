@@ -87,9 +87,14 @@ describe('island/dependency-checks counts test support as manifest/dependency-ch
   void test.each(
     [
       [
-        'a testing folder that the manifest does not publish',
-        {},
+        'a testing folder that npm does not publish',
+        { files: ['src/index.ts'] },
         { 'src/testing/pad.ts': PAD },
+      ],
+      [
+        'a testing folder of which npm publishes only a data file',
+        { files: ['src/index.ts', 'src/**/*.json'] },
+        { 'src/testing/pad.ts': PAD, 'src/testing/data.json': '{}\n' },
       ],
       [
         'a testing folder that a private package exports as ./testing from its build',
@@ -141,13 +146,24 @@ describe('island/dependency-checks counts test support as manifest/dependency-ch
     [
       ['a source file outside test support', {}, { 'src/pad.ts': PAD }],
       [
+        'a testing folder that npm publishes, because no files field leaves it out,',
+        {},
+        { 'src/testing/pad.ts': PAD },
+      ],
+      [
         'a testing folder that a public package exports as ./testing',
         {
           exports: {
-            '.': './src/index.ts',
-            './testing': './src/testing/pad.ts',
+            '.': './dist/index.js',
+            './testing': './dist/testing/pad.js',
           },
+          files: ['dist'],
         },
+        { 'src/testing/pad.ts': PAD },
+      ],
+      [
+        'a testing folder whose build a files glob with braces names',
+        { exports: undefined, files: ['dist/testing/*.{js,mjs}'] },
         { 'src/testing/pad.ts': PAD },
       ],
     ] as const,
@@ -172,4 +188,54 @@ describe('island/dependency-checks counts test support as manifest/dependency-ch
         assert.match(findings[0]?.message ?? '', /left-pad/);
       }),
   );
+
+  test('an island declares what a testing folder imports that the build target of the rule options builds into a published folder', async () => {
+    // Arrange: the compile target names a tsconfig that is not at the island's root.
+    await using workspace = await fixtureWorkspace({
+      ...islandWorkspace(
+        { exports: undefined, files: ['dist'] },
+        {
+          'src/testing/pad.ts': PAD,
+          'project.json': JSON.stringify({
+            name: 'greet',
+            projectType: 'library',
+            tags: ['layer:island'],
+            targets: {
+              compile: {
+                executor: 'nx:run-commands',
+                options: {
+                  command: 'true',
+                  tsConfig: '{projectRoot}/config/tsconfig.build.json',
+                },
+              },
+            },
+          }),
+          'config/tsconfig.build.json': JSON.stringify({
+            compilerOptions: { rootDir: '../src', outDir: '../dist' },
+            include: ['../src'],
+          }),
+        },
+      ),
+      'eslint.config.mjs': fixtureConfig(`[
+        { plugins: { island }, extends: ['island/recommended'] },
+        {
+          files: ['**/package.json'],
+          rules: {
+            'island/dependency-checks': ['error', { buildTargets: ['compile'] }],
+          },
+        },
+      ]`),
+    });
+    await buildProjectGraph(workspace.root);
+
+    // Act
+    const findings = await lint(workspace.root, ['libs/greet/package.json']);
+
+    // Assert
+    assert.deepEqual(
+      findings.map(({ ruleId }) => ruleId),
+      ['island/dependency-checks'],
+    );
+    assert.match(findings[0]?.message ?? '', /left-pad/);
+  });
 });

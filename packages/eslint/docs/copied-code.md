@@ -62,6 +62,14 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 - Differs: how the call is known. `declarations.ts` goes by name: the root of the callee is named `test` or `it`, whatever declares it. `prefer-each.ts` goes by import: the call is one that `ReferenceTracker` followed from `node:test`, `vitest` or `@zukhruf/parameterized-test`. With `import { test as check } from 'node:test'`, the callback of `check(…)` is a test case for `prefer-each.ts` and not for `declarations.ts`; with `import { test } from './fixture.ts'`, the callback of `test(…)` is one for `declarations.ts` and not for `prefer-each.ts`. With `import { test } from 'node:test'`, the callback of `test.describe(…)` or `test.before(…)` is a test case for `declarations.ts` and not for `prefer-each.ts`. `tests/prefer-each` must know the module, because it tells the reader to use `test.each` of `@zukhruf/parameterized-test`, which cannot declare the tests of another module.
 - Extraction waits for a third place (backlog #10549, "a third consumer").
 
+**The names that npm always publishes, and always leaves out.**
+
+- Places: `defaults`, `strictDefaults` and `strict` in `lib/index.js` of npm-packlist 11.3.2, and `LEFT_OUT` and `DECIDED_BY_NPM` in `src/manifest/npm-publishes.ts`.
+- Same: the patterns and their order. `LEFT_OUT` is `defaults`; `DECIDED_BY_NPM` is `strictDefaults` and `strict`.
+- Differs: the copy writes a pattern with `{,.*[^~$]}` as two patterns, and `/.git`, which npm names twice, once. The owner of the lists is npm, but npm-packlist does not export them: its one entry exports the walk and its `Walker` class, and `strict` is a constant inside a method. The walk itself reads the disk, and the rule must not (ADR 0005).
+- `src/manifest/npm-publishes.test.ts` fails when npm drops or changes a name. It does not see a name that npm adds, so compare the lists when npm-packlist gets a new version (backlog #10445).
+- Extraction waits for a third place.
+
 ## Found when copy-check began to read shipped code (2026-12-16)
 
 | Copy                                                                      | Source                                                  | What changed                                                                                                                                                 |

@@ -1,7 +1,7 @@
 import { readdirSync } from 'node:fs';
-import { dirname, join, posix, relative, sep } from 'node:path';
+import { dirname, join, normalize, posix, relative, sep } from 'node:path';
 
-import { workspaceRoot } from '@nx/devkit';
+import { type ProjectGraphProjectNode, workspaceRoot } from '@nx/devkit';
 import * as ts from 'typescript';
 
 import { isRecord, stringsAt } from '../unknown-values.ts';
@@ -13,12 +13,18 @@ const SOURCES_OF: Record<string, readonly string[]> = {
   '.cjs': ['.cts', '.cjs'],
 };
 
+/** The extensions of the scripts that a build writes; tsc keeps JSX in a `.jsx` one. */
+export const BUILT_EXTENSIONS = ['.js', '.jsx', '.mjs', '.cjs'];
+
 /**
- * The compiler options of `tsconfig` as TypeScript reads them, `extends`
- * followed (a path with or without `.json`, or a package), with no file
- * list; none when the file cannot be read.
+ * The `tsconfig` as TypeScript reads it, `extends` followed (a path with or
+ * without `.json`, or a package), with the files that `readDirectory` finds
+ * for its `include`; none when the file cannot be read.
  */
-function compilerOptions(tsconfig: string): ts.CompilerOptions | undefined {
+function parsedTsconfig(
+  tsconfig: string,
+  readDirectory: ts.ParseConfigHost['readDirectory'],
+): ts.ParsedCommandLine | undefined {
   const read: { config?: unknown; error?: ts.Diagnostic } = ts.readConfigFile(
     tsconfig,
     (path) => ts.sys.readFile(path),
@@ -26,7 +32,7 @@ function compilerOptions(tsconfig: string): ts.CompilerOptions | undefined {
   if (read.error || !isRecord(read.config)) return undefined;
   const host: ts.ParseConfigHost = {
     useCaseSensitiveFileNames: ts.sys.useCaseSensitiveFileNames,
-    readDirectory: () => [],
+    readDirectory,
     fileExists: (path) => ts.sys.fileExists(path),
     readFile: (path) => ts.sys.readFile(path),
   };
@@ -36,25 +42,35 @@ function compilerOptions(tsconfig: string): ts.CompilerOptions | undefined {
     dirname(tsconfig),
     undefined,
     tsconfig,
-  ).options;
+  );
+}
+
+/** The compiler options of `tsconfig`, without a look for its files; none when the file cannot be read. */
+function compilerOptions(tsconfig: string): ts.CompilerOptions | undefined {
+  return parsedTsconfig(tsconfig, () => [])?.options;
 }
 
 /**
- * The compiler options of a project's tsconfigs: each `tsconfig*.json` at
- * the project root `root` (workspace-relative), and each of `more`
- * (workspace-relative paths, such as a build target's `tsConfig`).
+ * A project's tsconfigs, as absolute paths: each of `more` (workspace-relative
+ * paths, such as a build target's `tsConfig`), and each `tsconfig*.json` at
+ * the project root `root` (workspace-relative).
  */
-export function projectCompilerOptions(
-  root: string,
-  more: readonly string[] = [],
-): ts.CompilerOptions[] {
+function projectTsconfigs(root: string, more: readonly string[]): string[] {
   const folder = join(workspaceRoot, root);
   return [
     ...more.map((path) => join(workspaceRoot, path)),
     ...readdirSync(folder)
       .filter((name) => /^tsconfig.*\.json$/.test(name))
       .map((name) => join(folder, name)),
-  ].flatMap((tsconfig) => {
+  ];
+}
+
+/** The compiler options of the tsconfigs that `projectTsconfigs` names. */
+export function projectCompilerOptions(
+  root: string,
+  more: readonly string[] = [],
+): ts.CompilerOptions[] {
+  return projectTsconfigs(root, more).flatMap((tsconfig) => {
     const parsed = compilerOptions(tsconfig);
     return parsed ? [parsed] : [];
   });
@@ -69,6 +85,16 @@ export function rootCompilerOptions(): ts.CompilerOptions | undefined {
     compilerOptions(join(workspaceRoot, 'tsconfig.base.json')) ??
     compilerOptions(join(workspaceRoot, 'tsconfig.json'))
   );
+}
+
+/** The options of the first of `buildTargets` that `project` has. */
+export function buildOptions(
+  project: ProjectGraphProjectNode,
+  buildTargets: readonly string[],
+): unknown {
+  return buildTargets
+    .map((name) => project.data.targets?.[name])
+    .find((target) => target !== undefined)?.options;
 }
 
 /**
@@ -133,4 +159,33 @@ export function builtFrom(
     if (source !== undefined) return source;
   }
   return undefined;
+}
+
+/**
+ * The scripts that tsc writes from each source file of the project at `root`
+ * (workspace-relative), by the source's absolute path. The tsconfigs of
+ * `projectTsconfigs` decide, not the files of a build, so the answer is the
+ * same before and after one. A tsconfig that leaves a source out, or writes
+ * only declarations, writes no script from it.
+ */
+export function builtScripts(
+  root: string,
+  more: readonly string[],
+): Map<string, string[]> {
+  const scripts = new Map<string, string[]>();
+  for (const tsconfig of projectTsconfigs(root, more)) {
+    const parsed = parsedTsconfig(tsconfig, (...query) =>
+      ts.sys.readDirectory(...query),
+    );
+    if (parsed === undefined || parsed.options.noEmit === true) continue;
+    for (const file of parsed.fileNames) {
+      const written = ts
+        .getOutputFileNames(parsed, file, !ts.sys.useCaseSensitiveFileNames)
+        .filter((output) => BUILT_EXTENSIONS.includes(posix.extname(output)));
+      // TypeScript writes a path with `/` on Windows too.
+      const source = normalize(file);
+      scripts.set(source, [...(scripts.get(source) ?? []), ...written]);
+    }
+  }
+  return scripts;
 }

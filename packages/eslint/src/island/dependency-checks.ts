@@ -19,10 +19,11 @@ const nxDependencyChecks = withInstalledVersions(
 /**
  * Nx's `dependency-checks` with the config's options, and the project's test
  * support added to their `ignoredFiles` as `manifest/dependency-checks` adds
- * it: the `testing/` folders that the manifest does not publish and, in a
+ * it: the `testing/` folders that the package does not publish and, in a
  * private package, the files of its `./testing` export. Which files those are
- * depends on the linted manifest and the project's folders, which a config's
- * file globs cannot see, so the rule reads them per manifest.
+ * depends on the linted manifest and the project's folders, ignore files and
+ * tsconfigs, which a config's file globs cannot see, so the rule reads them
+ * per manifest.
  */
 const rule: Rule.RuleModule = {
   ...nxDependencyChecks,
@@ -37,6 +38,9 @@ const rule: Rule.RuleModule = {
       graph,
       node,
       isRecord(options) && options['includeTransitiveDependencies'] === true,
+      isRecord(options) && 'buildTargets' in options
+        ? stringsAt(options, 'buildTargets')
+        : undefined,
     );
     return nxDependencyChecks.create(
       contextWithOptions(context, [

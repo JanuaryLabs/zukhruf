@@ -1361,16 +1361,177 @@ describe('dependency checks', () => {
     },
   };
 
+  /** The tsconfig of greet's build, which no test runs: `dist` is never on the disk. */
+  const greetBuild = (options: object) => ({
+    'libs/greet/tsconfig.lib.json': JSON.stringify({
+      compilerOptions: { rootDir: 'src', outDir: 'dist' },
+      ...options,
+    }),
+  });
+
+  /** greet with the build target `target`, whose `tsConfig` is not at greet's root. */
+  const greetBuildTarget = (target: string) => ({
+    'libs/greet/project.json': JSON.stringify({
+      name: 'greet',
+      projectType: 'library',
+      targets: {
+        [target]: {
+          executor: 'nx:run-commands',
+          options: {
+            command: 'true',
+            tsConfig: '{projectRoot}/config/tsconfig.build.json',
+          },
+        },
+      },
+    }),
+    'libs/greet/config/tsconfig.build.json': JSON.stringify({
+      compilerOptions: { rootDir: '../src', outDir: '../dist' },
+      include: ['../src'],
+    }),
+  });
+
   void test.each(
     [
-      ['that the manifest does not export', {}],
-      ['outside the folder of every files entry', { files: ['dist'] }],
+      ['outside the folder of every files entry', { files: ['dist'] }, {}],
+      [
+        'that a negated files entry leaves out',
+        { files: ['src', '!src/testing'] },
+        {},
+      ],
+      [
+        'that an .npmignore leaves out',
+        {},
+        { 'libs/greet/.npmignore': 'src/testing\n' },
+      ],
+      [
+        'whose built scripts a negated files entry leaves out',
+        { files: ['dist', '!dist/testing'] },
+        greetBuild({}),
+      ],
+      [
+        'of which the build writes only declarations',
+        { files: ['dist'] },
+        {
+          ...greetBuild({ exclude: ['src/testing/**'] }),
+          'libs/greet/tsconfig.spec.json': JSON.stringify({
+            compilerOptions: {
+              rootDir: 'src',
+              outDir: 'dist/spec',
+              declaration: true,
+              emitDeclarationOnly: true,
+            },
+          }),
+        },
+      ],
+      [
+        'for which the tsconfig writes nothing',
+        { files: ['dist'] },
+        greetBuild({
+          compilerOptions: { rootDir: 'src', outDir: 'dist', noEmit: true },
+        }),
+      ],
+      [
+        'whose build goes out of the package',
+        { files: ['dist'] },
+        greetBuild({ compilerOptions: { outDir: '../../dist/out-tsc' } }),
+      ],
+      [
+        'that only the tests build, out of the package',
+        { files: ['dist'] },
+        {
+          ...greetBuild({ exclude: ['src/testing/**'] }),
+          'libs/greet/tsconfig.spec.json': JSON.stringify({
+            compilerOptions: { outDir: '../../dist/out-tsc' },
+          }),
+        },
+      ],
+      [
+        'that negated files entries leave out of a glob for every folder',
+        { files: ['*', '!src/testing', '!dist/testing'] },
+        {},
+      ],
+      [
+        'whose built folder one files entry names and a later one leaves out',
+        { files: ['dist/testing', '!dist/testing'] },
+        {},
+      ],
+      [
+        'that an exports target names and a negated files entry leaves out',
+        {
+          exports: {
+            '.': './dist/index.js',
+            './testing': './dist/testing/index.js',
+          },
+          files: ['dist', '!dist/testing'],
+        },
+        {},
+      ],
+      [
+        'that an exports pattern reaches and a negated files entry leaves out',
+        {
+          exports: { './*': './dist/*.js' },
+          files: ['dist', '!dist/testing'],
+        },
+        {},
+      ],
+      [
+        'of which npm publishes only a data file',
+        { files: ['src/index.ts', 'src/**/*.txt'] },
+        { 'libs/greet/src/testing/names.txt': 'greet\n' },
+      ],
+      [
+        'of which npm publishes only a declaration file',
+        { files: ['src/index.ts', 'src/**/*.d.ts'] },
+        { 'libs/greet/src/testing/types.d.ts': 'export {};\n' },
+      ],
+      [
+        'beside an exported command whose file is named testing',
+        {
+          bin: './bin/testing',
+          exports: { '.': './src/index.ts', './testing': './bin/testing' },
+          files: ['src/index.ts'],
+        },
+        { 'libs/greet/bin/testing': '#!/usr/bin/env node\n' },
+      ],
+      [
+        'beside a files entry that names a folder whose name only ends in testing',
+        { files: ['src/index.ts', 'dist/e2e-testing'] },
+        {},
+      ],
+      [
+        'whose built index a negated files entry leaves out, beside an exports pattern over the testing folder of each folder',
+        {
+          exports: {
+            '.': './dist/index.js',
+            './*/testing': './dist/*/testing/index.js',
+          },
+          files: ['dist', '!dist/testing/index.*'],
+        },
+        {},
+      ],
+      [
+        'that a negated files entry leaves out of a build whose name ends in the name of the folder that holds it',
+        {
+          exports: { './*': './mylib/*/index.js' },
+          files: ['mylib', '!mylib/lib'],
+        },
+        {
+          'libs/greet/src/lib/testing/index.ts': `import leftPad from 'left-pad';\nexport const padded = leftPad('hi', 5);\n`,
+          'libs/greet/src/testing/index.ts': 'export {};\n',
+        },
+      ],
+      [
+        'of which npm publishes only the data in a folder whose name ends in .js',
+        { files: ['src/index.ts', 'src/testing/chart.js'] },
+        { 'libs/greet/src/testing/chart.js/data.json': '{}\n' },
+      ],
+      ['of a private package', { private: true }, {}],
     ] as const,
-    ([unpublished, manifest]) =>
+    ([unpublished, manifest, files]) =>
       test(`the imports of a testing folder ${unpublished} are not dependencies of the package`, async () => {
         // Arrange
-        await using workspace = await fixtureWorkspace(
-          workspaceFiles({
+        await using workspace = await fixtureWorkspace({
+          ...workspaceFiles({
             apps: { web: { build: VITE_BUILD } },
             ...greetWithTestSupport,
             greetManifest: {
@@ -1378,7 +1539,8 @@ describe('dependency checks', () => {
               devDependencies: { 'left-pad': '1.3.0' },
             },
           }),
-        );
+          ...files,
+        });
         await buildProjectGraph(workspace.root);
 
         // Act
@@ -1394,23 +1556,277 @@ describe('dependency checks', () => {
   void test.each(
     [
       [
-        'an exports target in it',
+        'an exports target in its build',
         {
           exports: {
-            '.': './src/index.ts',
-            './testing': './src/testing/index.ts',
+            '.': './dist/index.js',
+            './testing': './dist/testing/index.js',
           },
+          files: ['dist'],
+        },
+        {},
+      ],
+      [
+        'an exports pattern over its build',
+        { exports: { './*': './dist/*.js' }, files: ['dist'] },
+        {},
+      ],
+      [
+        'an exports target that is a folder of its build',
+        { exports: { './testing/': './dist/testing/' }, files: ['dist'] },
+        {},
+      ],
+      [
+        'an exports pattern over the folders of its build',
+        { exports: { './*/': './dist/*/' }, files: ['dist'] },
+        {},
+      ],
+      [
+        'an exports pattern without an extension and a files glob over its built scripts',
+        { exports: { './*': './dist/*' }, files: ['dist/**/*.js'] },
+        {},
+      ],
+      [
+        'an exports pattern for the index of each built folder and a files glob over them',
+        { exports: { './*': './dist/*/index.js' }, files: ['dist/*/index.js'] },
+        {},
+      ],
+      [
+        'an exports pattern over its build in a folder that holds it',
+        { exports: { './*': './dist/*.js' }, files: ['dist/pad'] },
+        {
+          'libs/greet/src/pad/testing/index.ts': `import leftPad from 'left-pad';\nexport const padded = leftPad('hi', 5);\n`,
         },
       ],
-      ['an exports pattern', { exports: { './*': './src/*.ts' } }],
-      ['a files entry', { files: ['src/index.ts', 'src/testing'] }],
-      ['a files entry that names a folder holding it', { files: ['src'] }],
+      [
+        'an exports pattern over the folder that holds it and a files glob over the index of each folder there',
+        {
+          exports: { './pad/*': './dist/pad/*/index.js' },
+          files: ['dist/pad/*/index.js'],
+        },
+        {
+          'libs/greet/src/pad/testing/index.ts': `import leftPad from 'left-pad';\nexport const padded = leftPad('hi', 5);\n`,
+          'libs/greet/src/testing/index.ts': 'export {};\n',
+        },
+      ],
+      [
+        'an exports pattern over the folder that holds it, while a negated files entry leaves out one of the two places that the pattern can mean,',
+        {
+          exports: { './pad/*': './dist/pad/*.js' },
+          files: ['dist', '!dist/pad/testing'],
+        },
+        {
+          'libs/greet/src/pad/testing/index.ts': `import leftPad from 'left-pad';\nexport const padded = leftPad('hi', 5);\n`,
+          'libs/greet/src/testing/index.ts': 'export {};\n',
+        },
+      ],
+      [
+        'an exports pattern over the folder that holds it in a build at the root of the package',
+        {
+          exports: { './pad/*': './pad/*/index.js' },
+          files: ['pad/*/index.js'],
+        },
+        {
+          'libs/greet/src/pad/testing/index.ts': `import leftPad from 'left-pad';\nexport const padded = leftPad('hi', 5);\n`,
+          'libs/greet/src/testing/index.ts': 'export {};\n',
+        },
+      ],
+      [
+        'an exports pattern over its build, whose folder has the name of the source folder that holds it,',
+        {
+          exports: { './*': './lib/*/index.js' },
+          files: ['lib/lib/*/index.js'],
+        },
+        {
+          'libs/greet/src/lib/testing/index.ts': `import leftPad from 'left-pad';\nexport const padded = leftPad('hi', 5);\n`,
+          'libs/greet/src/testing/index.ts': 'export {};\n',
+        },
+      ],
+      [
+        'a files entry that names its built folder below another testing folder',
+        { exports: undefined, files: ['dist/testing/pad/testing'] },
+        {
+          'libs/greet/src/testing/pad/testing/index.ts': `import leftPad from 'left-pad';\nexport const padded = leftPad('hi', 5);\n`,
+          'libs/greet/src/testing/index.ts': 'export {};\n',
+        },
+      ],
+      [
+        'a files glob over its built scripts directly in another testing folder',
+        { exports: undefined, files: ['dist/testing/testing/*.js'] },
+        {
+          'libs/greet/src/testing/testing/index.ts': `import leftPad from 'left-pad';\nexport const padded = leftPad('hi', 5);\n`,
+          'libs/greet/src/testing/index.ts': 'export {};\n',
+        },
+      ],
+      ['a files entry', { files: ['src/index.ts', 'src/testing'] }, {}],
+      ['a files entry that names a folder holding it', { files: ['src'] }, {}],
+      ['a files glob over a folder holding it', { files: ['src/**'] }, {}],
+      ['a files glob over its files', { files: ['src/**/*.ts'] }, {}],
+      ['having no files field', {}, {}],
+      [
+        'a files entry that names its built folder',
+        { exports: undefined, files: ['dist/testing'] },
+        greetBuild({}),
+      ],
+      [
+        'a files entry that names the folder of its build',
+        { exports: undefined, files: ['dist'] },
+        greetBuild({}),
+      ],
+      [
+        'a files entry that names its built folder, which no tsconfig builds,',
+        { exports: undefined, files: ['/dist/testing'] },
+        {},
+      ],
+      [
+        'a files entry that names its built folder, for which the tsconfig writes only declarations,',
+        { exports: undefined, files: ['dist/testing'] },
+        greetBuild({
+          compilerOptions: {
+            rootDir: 'src',
+            outDir: 'dist',
+            declaration: true,
+            emitDeclarationOnly: true,
+          },
+        }),
+      ],
+      [
+        'a files entry that names its built folder, which a tsconfig in another folder builds,',
+        { exports: undefined, files: ['dist/testing'] },
+        {
+          'libs/greet/config/tsconfig.build.json': JSON.stringify({
+            compilerOptions: { rootDir: '../src', outDir: '../dist' },
+            include: ['../src'],
+          }),
+        },
+      ],
+      [
+        'a files entry that names a built file of it',
+        { exports: undefined, files: ['dist/testing/index.js'] },
+        {},
+      ],
+      [
+        'a files glob with braces in its built folder',
+        { exports: undefined, files: ['dist/testing/*.{js,mjs}'] },
+        {},
+      ],
+      [
+        'a files glob over the .mjs scripts of its build, beside one that leaves out the .js scripts,',
+        {
+          exports: undefined,
+          files: ['dist/testing/*.mjs', '!dist/**/*.js'],
+        },
+        {},
+      ],
+      [
+        'a files glob over the .jsx scripts of its build, which no tsconfig builds,',
+        { exports: undefined, files: ['dist/testing/*.jsx'] },
+        { 'libs/greet/src/testing/view.tsx': 'export {};\n' },
+      ],
+      [
+        'a files entry that names the folder of its JSX build',
+        { exports: undefined, files: ['dist'] },
+        {
+          ...greetBuild({
+            compilerOptions: {
+              rootDir: 'src',
+              outDir: 'dist',
+              jsx: 'preserve',
+            },
+            exclude: ['src/testing/index.ts'],
+          }),
+          'libs/greet/src/testing/view.tsx': 'export {};\n',
+        },
+      ],
+      [
+        'a files entry that names the folder to which the tsConfig of its build target builds',
+        { exports: undefined, files: ['dist'] },
+        greetBuildTarget('build'),
+      ],
+      [
+        'a files entry that names the folder to which the tsConfig of the build target of the rule options builds',
+        { exports: undefined, files: ['dist'] },
+        {
+          ...greetBuildTarget('compile'),
+          'eslint.config.mjs': fixtureConfig(`[
+            { plugins: { manifest }, extends: ['manifest/recommended'] },
+            {
+              files: ['**/package.json'],
+              rules: {
+                'manifest/dependency-checks': ['error', { buildTargets: ['compile'] }],
+              },
+            },
+          ]`),
+        },
+      ],
+      [
+        'a files entry that names the folder to which the first of the two build targets of the rule options builds',
+        { exports: undefined, files: ['dist'] },
+        {
+          ...greetBuildTarget('compile'),
+          'libs/greet/project.json': JSON.stringify({
+            name: 'greet',
+            projectType: 'library',
+            targets: {
+              compile: {
+                executor: 'nx:run-commands',
+                options: {
+                  command: 'true',
+                  tsConfig: '{projectRoot}/config/tsconfig.build.json',
+                },
+              },
+              build: {
+                executor: 'nx:run-commands',
+                options: { command: 'true' },
+              },
+            },
+          }),
+          'eslint.config.mjs': fixtureConfig(`[
+            { plugins: { manifest }, extends: ['manifest/recommended'] },
+            {
+              files: ['**/package.json'],
+              rules: {
+                'manifest/dependency-checks': ['error', { buildTargets: ['compile', 'build'] }],
+              },
+            },
+          ]`),
+        },
+      ],
+      [
+        'a files entry that names the folder of its build, while the tsconfig of its tests builds it out of the package,',
+        { exports: undefined, files: ['dist'] },
+        {
+          ...greetBuild({}),
+          'libs/greet/tsconfig.spec.json': JSON.stringify({
+            compilerOptions: { outDir: '../../dist/out-tsc' },
+          }),
+        },
+      ],
+      [
+        'a files glob over the .cjs scripts of its build',
+        { exports: undefined, files: ['dist/testing/*.cjs'] },
+        { 'libs/greet/src/testing/view.cts': 'export {};\n' },
+      ],
+      [
+        'a files entry that names a folder in it',
+        { files: ['src/index.ts', 'src/testing/deep'] },
+        { 'libs/greet/src/testing/deep/pad.ts': 'export {};\n' },
+      ],
+      [
+        'having no files field, while its own .npmignore leaves out src and the .gitignore of the workspace leaves out dist,',
+        { exports: undefined },
+        {
+          ...greetBuild({}),
+          'libs/greet/.npmignore': 'src\n',
+          '.gitignore': 'dist\n',
+        },
+      ],
     ] as const,
-    ([publishes, published]) =>
+    ([publishes, published, files]) =>
       test(`a package whose manifest publishes its testing folder through ${publishes} declares what that folder imports`, async () => {
         // Arrange
-        await using workspace = await fixtureWorkspace(
-          workspaceFiles({
+        await using workspace = await fixtureWorkspace({
+          ...workspaceFiles({
             apps: { web: { build: VITE_BUILD } },
             ...greetWithTestSupport,
             greetManifest: {
@@ -1418,7 +1834,8 @@ describe('dependency checks', () => {
               devDependencies: { 'left-pad': '1.3.0' },
             },
           }),
-        );
+          ...files,
+        });
         await buildProjectGraph(workspace.root);
 
         // Act
@@ -1517,33 +1934,42 @@ describe('dependency checks', () => {
     assert.deepEqual(findings, []);
   });
 
-  test('a private package declares what a testing folder that its other exports reach imports', async () => {
-    // Arrange: the ./* export can reach src/testing/pad.ts, which imports left-pad.
-    await using workspace = await fixtureWorkspace(
-      workspaceFiles({
-        apps: { web: { build: VITE_BUILD } },
-        greetDependencies: {},
-        greetManifest: {
-          private: true,
-          exports: { '.': './src/index.ts', './*': './src/*' },
-          devDependencies: { 'left-pad': '1.3.0' },
-        },
-        greetSource: {
-          'index.ts': `export const greet = () => 'hi';\n`,
-          'testing/pad.ts': `import leftPad from 'left-pad';\nexport const padded = leftPad('hi', 5);\n`,
-        },
+  void test.each(
+    [
+      ['a pattern', { './*': './src/*' }],
+      ['a target in it', { './pad': './src/testing/pad.ts' }],
+    ] as const,
+    ([reached, exports]) =>
+      test(`a private package declares what a testing folder that its other exports reach through ${reached} imports`, async () => {
+        // Arrange: the ./* export can reach src/testing/pad.ts, which imports left-pad.
+        await using workspace = await fixtureWorkspace(
+          workspaceFiles({
+            apps: { web: { build: VITE_BUILD } },
+            greetDependencies: {},
+            greetManifest: {
+              private: true,
+              exports: { '.': './src/index.ts', ...exports },
+              devDependencies: { 'left-pad': '1.3.0' },
+            },
+            greetSource: {
+              'index.ts': `export const greet = () => 'hi';\n`,
+              'testing/pad.ts': `import leftPad from 'left-pad';\nexport const padded = leftPad('hi', 5);\n`,
+            },
+          }),
+        );
+        await buildProjectGraph(workspace.root);
+
+        // Act
+        const findings = await lint(workspace.root, [
+          'libs/greet/package.json',
+        ]);
+
+        // Assert
+        assert.equal(findings.length, 1);
+        assert.equal(findings[0]?.ruleId, 'manifest/dependency-checks');
+        assert.match(findings[0].message, /left-pad/);
       }),
-    );
-    await buildProjectGraph(workspace.root);
-
-    // Act
-    const findings = await lint(workspace.root, ['libs/greet/package.json']);
-
-    // Assert
-    assert.equal(findings.length, 1);
-    assert.equal(findings[0]?.ruleId, 'manifest/dependency-checks');
-    assert.match(findings[0].message, /left-pad/);
-  });
+  );
 
   test('a bundled app does not declare what the unexported testing folder of a package it inlines imports', async () => {
     // Arrange
@@ -1551,6 +1977,7 @@ describe('dependency checks', () => {
       workspaceFiles({
         apps: { web: { build: VITE_BUILD } },
         ...greetWithTestSupport,
+        greetManifest: { files: ['src/index.ts'] },
       }),
     );
     await buildProjectGraph(workspace.root);
@@ -1726,6 +2153,26 @@ describe('dependency checks', () => {
         {
           'libs/greet/src/index.ts': `import leftPad from 'left-pad';\nexport const greet = () => leftPad('hi', 5);\n`,
           'libs/greet/vite.config.ts': `import { greet } from './src/index.ts';\nconsole.log(greet);\nexport default {};\n`,
+        },
+      ],
+      [
+        'a build config imports a module that the build names as an additional entry point',
+        {
+          'libs/greet/project.json': JSON.stringify({
+            name: 'greet',
+            projectType: 'library',
+            targets: {
+              build: {
+                executor: 'nx:run-commands',
+                options: {
+                  command: 'true',
+                  additionalEntryPoints: ['{projectRoot}/src/pad.ts'],
+                },
+              },
+            },
+          }),
+          'libs/greet/src/pad.ts': `import leftPad from 'left-pad';\nexport const pad = () => leftPad('hi', 5);\n`,
+          'libs/greet/vite.config.ts': `import { pad } from './src/pad.ts';\nconsole.log(pad);\nexport default {};\n`,
         },
       ],
       [

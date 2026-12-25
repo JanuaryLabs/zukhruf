@@ -14,6 +14,7 @@ import type { FileMapReader } from '../workspace/nx-file-map.ts';
 import { readJson } from '../workspace/project-manifest.ts';
 import {
   buildOptionPaths,
+  buildOptions,
   builtFrom,
   projectCompilerOptions,
 } from './built-sources.ts';
@@ -89,10 +90,7 @@ export class BuildTimeFiles {
     const own = fileMap[project.name] ?? [];
     this.files = new Set(own.map(({ file }) => file));
     this.manifest = readJson(join(workspaceRoot, root, 'package.json'));
-    const target = buildTargets
-      .map((name) => project.data.targets?.[name])
-      .find((found) => found !== undefined);
-    const options = isRecord(target?.options) ? target.options : {};
+    const options = buildOptions(project, buildTargets);
     this.tsconfigs = projectCompilerOptions(
       root,
       buildOptionPaths(options, 'tsConfig', root),
@@ -173,7 +171,7 @@ export class BuildTimeFiles {
    * The shipped entries that the build names, or none when a script that the
    * manifest names maps to no source file of the project.
    */
-  private entries(options: Record<string, unknown>): string[] | undefined {
+  private entries(options: unknown): string[] | undefined {
     const { root } = this.project.data;
     const built = [
       ...buildOptionPaths(options, 'main', root),

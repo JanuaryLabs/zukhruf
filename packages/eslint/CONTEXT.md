@@ -145,7 +145,7 @@ A file whose name ends in `.test.` or `.spec.` followed by a test extension, suc
 _Avoid_: Spec file, test module
 
 **Test support**:
-The code in a `testing/` folder that the project's manifest does not publish through `exports` or `files`, and, in a private package, the files that its `./testing` export maps to. Tests import it, and the project does not ship it. Its imports are not dependencies.
+The code in a `testing/` folder that the package does not publish, and, in a private package, the files that its `./testing` export maps to. Tests import it, and the project does not ship it. Its imports are not dependencies. A public package publishes the folder when npm would publish a module of it: at its source path, where a build writes it, or in a built `testing/` folder that `exports` or `files` names. A private package publishes it when an `exports` target other than `./testing` reaches it. The package's declaration decides that: its manifest, its ignore files and its tsconfigs, not the files that a build wrote.
 _Avoid_: Test helpers (when the folder is meant)
 
 **Build-time file**:

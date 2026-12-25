@@ -16,6 +16,7 @@ import { workspacePackageName } from '../workspace/cached-project-graph.ts';
 import { readJson } from '../workspace/project-manifest.ts';
 import {
   buildOptionPaths,
+  buildOptions,
   builtFrom,
   matchesPathsKey,
   projectCompilerOptions,
@@ -420,10 +421,7 @@ export class ModuleImports {
     const node = this.graph.nodes[project];
     const root = node?.data.root ?? '.';
     const manifest = readJson(join(workspaceRoot, root, 'package.json'));
-    const target = this.buildTargets
-      .map((name) => node?.data.targets?.[name])
-      .find((found) => found !== undefined);
-    const options: unknown = target?.options;
+    const options = node && buildOptions(node, this.buildTargets);
     const existing = (key: string) =>
       buildOptionPaths(options, key, root).filter((path) =>
         this.files.has(path),

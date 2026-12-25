@@ -31,7 +31,7 @@ export type ManifestPolicyOptions = Omit<
  * from its shipped files through each workspace package's `exports`; without
  * it, of every file of each workspace package it inlines. No project declares
  * the workspace packages its build inlines, what a project it only builds
- * after imports, or what a `testing/` folder that its manifest does not
+ * after imports, or what a `testing/` folder that its package does not
  * publish imports.
  */
 export function manifestPolicy(
@@ -50,7 +50,7 @@ export function manifestPolicy(
     ...shared,
     ignoredFiles: [
       ...shared.ignoredFiles,
-      ...testSupportFiles(graph, project, bundled),
+      ...testSupportFiles(graph, project, bundled, shared.buildTargets),
     ],
     ignoredDependencies: [
       ...build.inlined,
