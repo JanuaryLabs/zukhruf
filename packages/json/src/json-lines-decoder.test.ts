@@ -3,7 +3,6 @@ import { constants } from 'node:buffer';
 import { once } from 'node:events';
 import { PassThrough, Readable } from 'node:stream';
 import { setImmediate } from 'node:timers/promises';
-import { getHeapStatistics } from 'node:v8';
 import { Worker } from 'node:worker_threads';
 
 import { test } from '@zukhruf/parameterized-test';
@@ -108,21 +107,41 @@ void test.each(
     }),
 );
 
-// Measured for each character of this line: about 4 to 12 bytes on this code,
+// Measured for each character of this line: about 6 to 14 bytes on this code,
 // about 1,020 on a decoder that searches the pending text at each chunk.
+//
+// V8 counts the allocated bytes of a whole thread, and the tests of this file
+// run at the same time in one thread, so the line decodes in its own thread.
 void test('the memory that a long line in many chunks allocates grows with its length, not with its square', async () => {
-  const chunk = 'x'.repeat(1024);
-  const chunks = ['"', ...Array.from({ length: 2000 }, () => chunk), '"\n'];
-  const text = chunk.repeat(2000);
-  const before = getHeapStatistics().total_allocated_bytes;
+  const text = 'x'.repeat(1024 * 2000);
+  const script = `
+import { getHeapStatistics } from 'node:v8';
+import { parentPort } from 'node:worker_threads';
+import { JsonLinesDecoder } from ${JSON.stringify(import.meta.resolve('./index.ts'))};
+const chunk = 'x'.repeat(1024);
+const chunks = ['"', ...Array.from({ length: 2000 }, () => chunk), '"\\n'];
+const before = getHeapStatistics().total_allocated_bytes;
+const values = await Array.fromAsync(
+  ReadableStream.from(chunks).pipeThrough(new JsonLinesDecoder()),
+);
+const allocated = getHeapStatistics().total_allocated_bytes - before;
+parentPort.postMessage({ values, allocated });
+`;
 
-  const values = await decoded(chunks);
+  await using worker = new Worker(script, { eval: true });
+  const messages: { values: unknown[]; allocated: number }[] = [];
+  worker.on('message', (message: { values: unknown[]; allocated: number }) => {
+    messages.push(message);
+  });
+  const exit: unknown[] = await once(worker, 'exit');
 
-  const allocated = getHeapStatistics().total_allocated_bytes - before;
-  assert.deepEqual(values, [text]);
+  assert.deepEqual(exit, [0]);
+  const [message] = messages;
+  assert.ok(message, 'the thread ended with no message');
+  assert.deepEqual(message.values, [text]);
   assert.ok(
-    allocated < 100 * text.length,
-    `${allocated} bytes for a line of ${text.length} characters`,
+    message.allocated < 100 * text.length,
+    `${message.allocated} bytes for a line of ${text.length} characters`,
   );
 });
 
