@@ -6614,20 +6614,29 @@ class EchoWorker implements Worker<string, string> {
 
 /**
  * A program that answers each JSON line with itself and exits with code 3 at
- * "exit". Its child has its stdout for 60 s, so a wait that lasts until the
- * outputs close ends too, and fails its assertion.
+ * "exit". At "up" it starts a child outside its group and answers with the pid.
+ * The child has its stdout, so stdout stays open for the grace of a stop, 5 s,
+ * after the exit, also when `close()` runs that stop. With no stop the child ends
+ * after 60 s, so a wait that lasts until the outputs close ends too, and fails
+ * its assertion. The SIGTERM handler lets the answer with the pid go out before
+ * the program ends, so no child is left that the worker does not know.
  */
 const holdsOutput = `
-require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60_000)'], { stdio: ['ignore', 'inherit', 'ignore'] });
+const { spawn } = require('node:child_process');
+process.on('SIGTERM', () => process.exit());
 require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
   if (line === '"exit"') process.exit(3);
-  process.stdout.write(line + '\\n');
+  const answer = line === '"up"'
+    ? spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60_000)'], { detached: true, stdio: ['ignore', 'inherit', 'ignore'] }).pid
+    : line;
+  process.stdout.write(answer + '\\n');
 });
 `;
 
 /** A worker over a Coprocess whose stdout stays open after the exit of its program. */
 class HeldOutputWorker implements Worker<string, string> {
   readonly #helper = new Latch<Coprocess>();
+  readonly #killed = new Latch();
 
   /** Calls `onClose` once the program has exited and its outputs have closed. */
   constructor(onClose: () => void) {
@@ -6643,9 +6652,22 @@ class HeldOutputWorker implements Worker<string, string> {
       });
   }
 
-  /** Its answer says that the child has started too. */
+  /** Starts the child, which a `kill()` ends, also one that came before the answer. */
   async ready(): Promise<void> {
-    await this.run('up');
+    const child = Number(await this.run('up'));
+    void this.#killed.wait().then(() => {
+      try {
+        process.kill(child, 'SIGKILL');
+      } catch (error) {
+        // The child ended by itself, after its 60 s.
+        if (
+          !Error.isError(error) ||
+          !('code' in error) ||
+          error.code !== 'ESRCH'
+        )
+          throw error;
+      }
+    });
   }
 
   async run(text: string): Promise<string> {
@@ -6663,8 +6685,9 @@ class HeldOutputWorker implements Worker<string, string> {
     await helper.process.exited;
   }
 
-  /** Stops the child too: a `close()` waits for the outputs. */
+  /** Ends the child, which holds stdout, so that `close()` need not wait out the grace. */
   kill(): void {
+    this.#killed.open();
     void this.#helper.wait().then((helper) => helper.process.stop());
   }
 

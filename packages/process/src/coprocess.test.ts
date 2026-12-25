@@ -21,6 +21,7 @@ import {
   groupExists,
   groupOf,
   pidIn,
+  running,
 } from './testing/processes.ts';
 
 /** The stdio of a child that holds the stdout or the stderr of its program, or both. */
@@ -508,6 +509,174 @@ test('close() ends stdin and resolves with the end of the process, and ended() t
   const ended = await coprocess.ended();
   assert.ok(ended instanceof ProcessEndedError);
   assert.deepEqual(ended.end, { exitCode: 0 });
+});
+
+/**
+ * A command that answers nothing and exits with 3 at the end of stdin. Its
+ * first line is the pid of its child, which has `stdio` and runs `source`. A
+ * child that is detached is outside its group.
+ */
+const helperWithChild = (
+  stdio: readonly ('ignore' | 'inherit')[],
+  { detached, source = LIVES_ON }: { detached: boolean; source?: string },
+) =>
+  new Command(
+    process.execPath,
+    [
+      '-e',
+      `const child = require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(source)}], ${JSON.stringify({ detached, stdio })});
+       process.stdin.resume().on('end', () => process.exit(3));
+       process.stdout.write(child.pid + '\\n');`,
+    ],
+    { clock: globalThis, env: {}, grace: 500, name: 'Helper' },
+  );
+
+test('close() ends a child in the group that holds stdout, and does not wait for the end of that child by itself, and resolves with the end of the program', async () => {
+  // Arrange: the child writes to the file only when it ends by itself.
+  await using folder = await new TemporaryFiles().directory('process-', {
+    files: { ended: '' },
+  });
+  const file = join(folder.path, 'ended');
+  await using coprocess = new Coprocess(
+    await helperWithChild(HOLDS_STDOUT, {
+      detached: false,
+      source: `setTimeout(() => {
+        require('node:fs').writeFileSync(${JSON.stringify(file)}, 'by itself');
+        process.exit();
+      }, 60_000);`,
+    }).start(),
+  );
+  const child = Number(await coprocess.receive());
+
+  // Act
+  const end = await coprocess.close();
+
+  // Assert
+  assert.deepEqual(
+    { end, runs: running(child), wrote: statSync(file).size },
+    { end: { exitCode: 3 }, runs: false, wrote: 0 },
+  );
+});
+
+void test.each(
+  [
+    { output: 'stdout', stdio: HOLDS_STDOUT },
+    { output: 'stderr', stdio: HOLDS_STDERR },
+  ],
+  ({ output, stdio }) =>
+    test(`close() waits one grace for a child outside the group that holds ${output}, closes the outputs, and resolves with the end of the program while that child lives on`, async () => {
+      // Arrange
+      await using coprocess = new Coprocess(
+        await helperWithChild(stdio, { detached: true }).start(),
+      );
+      const child = Number(await coprocess.receive());
+      using _child = new Processes([child]);
+
+      // Act
+      const start = performance.now();
+      const end = await coprocess.close();
+      const waited = performance.now() - start;
+      const lines = await Array.fromAsync(coprocess.process.lines());
+      const ended = await coprocess.ended();
+
+      // Assert
+      assert.equal(running(child), true);
+      assert.deepEqual([end, ended.end], [{ exitCode: 3 }, { exitCode: 3 }]);
+      assert.deepEqual(lines, [String(child)]);
+      assert.ok(waited > 450, `close() took ${waited} ms`);
+    }),
+);
+
+test('a program that calls close() and has no more work ends by itself while a child outside the group of the coprocess, which held stdout, lives on', async () => {
+  // Arrange: a program of its own, because only its exit tells what kept it running.
+  const helper = helperWithChild(HOLDS_STDOUT, { detached: true });
+  await using caller = new Coprocess(
+    await new Command(
+      process.execPath,
+      [
+        // Else the program loads the dist of @zukhruf/async, which a build can
+        // replace while it runs.
+        '--conditions=@zukhruf/source',
+        '--input-type=module',
+        '-e',
+        `import { Command, Coprocess } from ${JSON.stringify(import.meta.resolve('./index.ts'))};
+         const helper = new Command(process.execPath, ${JSON.stringify(helper.args)}, { clock: globalThis, env: {}, grace: 500 });
+         const coprocess = new Coprocess(await helper.start());
+         console.log(JSON.stringify(await coprocess.receive()));
+         console.log(JSON.stringify(await coprocess.close()));`,
+      ],
+      {
+        clock: globalThis,
+        cwd: import.meta.dirname,
+        env: process.env,
+        name: 'the program',
+      },
+    ).start(),
+  );
+  const child = Number(await caller.receive());
+  using _child = new Processes([child]);
+
+  // Act
+  const end = await caller.receive();
+  const exit = await caller.process.exited;
+
+  // Assert
+  assert.equal(running(child), true);
+  assert.deepEqual([end, exit], [{ exitCode: 3 }, { exitCode: 0 }]);
+});
+
+test('a request that waits at close() rejects at the exit of the program, and not at the close of the outputs that a child outside the group holds', async () => {
+  // Arrange
+  await using coprocess = new Coprocess(
+    await helperWithChild(HOLDS_STDOUT, { detached: true }).start(),
+  );
+  using _child = new Processes([Number(await coprocess.receive())]);
+  let closed = false;
+  void coprocess.process.ended.then(() => {
+    closed = true;
+  });
+  const waiting = coprocess.request({ n: 1 }).catch((error: unknown) => error);
+
+  // Act
+  const closing = coprocess.close();
+  const lost = await waiting;
+  const closedAtTheError = closed;
+  await closing;
+
+  // Assert
+  assert.equal(closedAtTheError, false);
+  assert.ok(lost instanceof ProcessEndedError);
+  assert.deepEqual(lost.end, { exitCode: 3 });
+});
+
+test('close() of a program that ignores the end of stdin waits until a stop, and resolves with the end of the stop', async () => {
+  // Arrange
+  await using coprocess = new Coprocess(
+    await new Command(
+      process.execPath,
+      [
+        '-e',
+        `process.stdin.resume().on('end', () => process.stdout.write('"ignored"\\n'));
+         setInterval(() => {}, 1000);`,
+      ],
+      { clock: globalThis, env: {}, name: 'Helper' },
+    ).start(),
+  );
+  let settled = false;
+
+  // Act: the program runs on, so the wait has a bound, in turns of the event
+  // loop.
+  const closing = coprocess.close().finally(() => {
+    settled = true;
+  });
+  const value = await coprocess.receive();
+  for (let turn = 0; turn < 100; turn++) await setImmediate();
+  const settledBefore = settled;
+  await coprocess.process.stop();
+
+  // Assert
+  assert.deepEqual([value, settledBefore], ['ignored', false]);
+  assert.deepEqual(await closing, { signal: 'SIGTERM' });
 });
 
 test('the disposal stops the process group and resolves after its end', async () => {

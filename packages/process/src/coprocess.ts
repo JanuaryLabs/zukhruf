@@ -103,10 +103,23 @@ export class Coprocess implements AsyncDisposable {
     return this.receive();
   }
 
-  /** Ends stdin, which asks the process to finish, and resolves with its end. */
-  close(): Promise<End> {
+  /**
+   * Ends stdin, which asks the program to finish, and waits for its exit. Then
+   * it stops the process, so that nothing stays open here: what is left of the
+   * group ends, and an output that a process outside the group still holds
+   * closes at most one grace later. It resolves with the end of the program.
+   *
+   * The wait for the exit has no limit: a program that ignores the end of stdin
+   * runs on until the caller stops it.
+   *
+   * The stop runs on the clock of the command, so a host whose test holds that
+   * clock still must give the command the real one (`clock: globalThis`), or a
+   * `close()`, a stop or a disposal can stay pending.
+   */
+  async close(): Promise<End> {
     this.process.stdin.end();
-    return this.process.ended;
+    await this.process.exited;
+    return this.process.stop();
   }
 
   /** Stops the process group, as the disposal of `process` does. */

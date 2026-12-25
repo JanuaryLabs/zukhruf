@@ -177,7 +177,7 @@ A child that left the group can still hold an output then. The stop reads on for
 
 ## Talk to a coprocess in JSON lines
 
-`new Coprocess(process)` talks to a started process that reads one JSON value on each line of stdin and writes one on each line of stdout. `request(value)` sends a value and receives the next one. `send` and `receive` do each half. `close()` ends stdin and waits for the end ([ADR 0007](./docs/adr/0007-json-lines-and-messages-are-views-of-a-started-process-and-only-a-node-process-has-messages.md)). The process must have its stdin and stdout piped, the default of `start()`, and the type allows only such a process (a `PipedProcess`); its stderr can be any of the stderr options.
+`new Coprocess(process)` talks to a started process that reads one JSON value on each line of stdin and writes one on each line of stdout. `request(value)` sends a value and receives the next one. `send` and `receive` do each half. `close()` ends stdin, waits for the exit of the program, and then stops what the program left behind, as `stop()` does: a child in the group ends, and an output that a child outside the group holds closes after the grace. It resolves with the end of the program ([ADR 0007](./docs/adr/0007-json-lines-and-messages-are-views-of-a-started-process-and-only-a-node-process-has-messages.md)). A program that ignores the end of stdin runs on, and `close()` waits until the caller stops it. The stop runs on the clock of the command, so a host whose test holds that clock still must give the command the real one (`clock: globalThis`), or a `close()`, a stop or a disposal can stay pending. The process must have its stdin and stdout piped, the default of `start()`, and the type allows only such a process (a `PipedProcess`); its stderr can be any of the stderr options.
 
 ```ts
 const worker = new Command('/path/to/vision-worker', [], {
@@ -507,7 +507,7 @@ export class Coprocess implements AsyncDisposable {
   request(value: unknown): Promise<unknown>;
   /** Resolves once the program has exited and its outputs have closed, with the end and the whole stderr tail. */
   ended(): Promise<ProcessEndedError>;
-  /** Ends stdin and resolves with the end. */
+  /** Ends stdin, waits for the exit, stops what is left of the group, and resolves with the end of the program. */
   close(): Promise<End>;
   [Symbol.asyncDispose](): Promise<void>;
 }
