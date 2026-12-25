@@ -25,7 +25,13 @@ export interface StartedBase extends AsyncDisposable {
   readonly name: string;
   /** The pid of the program, which leads its process group. */
   readonly pid: number;
-  /** Settles once, with the end. */
+  /**
+   * Settles with the end when the program has exited, also while another
+   * process holds its output or the caller has left output unread (ADR 0020).
+   * Output can still come: `ended` waits for it.
+   */
+  readonly exited: Promise<End>;
+  /** Settles once, with the end, when the program has exited and its outputs have closed. */
   readonly ended: Promise<End>;
   /**
    * Sends `name` to the program alone (ADR 0012), or with `to: 'group'` to
@@ -35,6 +41,8 @@ export interface StartedBase extends AsyncDisposable {
   signal(name: NodeJS.Signals, options?: SignalOptions): boolean;
   /**
    * SIGTERM and SIGCONT to the group, SIGKILL to the group after the grace.
+   * Once the group is gone, it waits for the outputs at most the grace, and
+   * then closes those that a process outside the group still holds (ADR 0020).
    * It keeps this program running until the end, also after `unref()`.
    */
   stop(): Promise<End>;
@@ -219,6 +227,7 @@ export class StartedProcess<Stdin extends Writable | null = Writable | null>
   readonly stdin: Stdin;
   readonly stdout: Readable | null;
   readonly stderr: Readable | null;
+  readonly #exit: Latch<End>;
   readonly #end = new Latch<End>();
   readonly #stop: () => Promise<void>;
   readonly #output: Output;
@@ -227,7 +236,7 @@ export class StartedProcess<Stdin extends Writable | null = Writable | null>
 
   constructor(
     child: Child<Stdin>,
-    ended: Promise<End>,
+    { exit, ended }: { exit: Latch<End>; ended: Promise<End> },
     { name, stop }: { name: string; stop: () => Promise<void> },
   ) {
     this.name = name;
@@ -235,11 +244,16 @@ export class StartedProcess<Stdin extends Writable | null = Writable | null>
     this.stdin = child.stdin;
     this.stdout = child.stdout;
     this.stderr = child.stderr;
+    this.#exit = exit;
     this.#output = child.output;
     this.#signal = child.signal;
     this.#handles = child.handles;
     void ended.then((end) => this.#end.open(end));
     this.#stop = stop;
+  }
+
+  get exited(): Promise<End> {
+    return this.#exit.wait();
   }
 
   get ended(): Promise<End> {

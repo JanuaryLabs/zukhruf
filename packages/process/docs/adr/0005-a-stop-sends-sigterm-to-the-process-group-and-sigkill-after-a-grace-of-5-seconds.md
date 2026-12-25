@@ -1,5 +1,7 @@
 # A stop sends SIGTERM to the process group, and SIGKILL after a grace of 5 seconds
 
+Changed in part on 2026-12-25 (backlog #10846), by the session of #10846 from the leaders and the probes, with the owner away, for the end of a stop: once the group is gone, a stop waits for the outputs at most the grace once more, and then closes them. The Decision below says that the disposal also waits for the streams to close, with no limit. A child that left the group and held an output then held the stop for as long as it lived. Go's `WaitDelay`, the grace in the table below, is one duration for both waits. An aborted run closes its outputs when the group is gone ([ADR 0020](./0020-a-started-process-tells-its-exit-apart-from-the-end-of-its-output-and-a-stop-waits-for-the-outputs-at-most-its-grace.md)).
+
 Superseded in part on 2026-11-28 (#6155) for the signals of a stop. SIGCONT follows the SIGTERM, so a frozen member handles it in the grace ([ADR 0014](./0014-a-stop-sends-sigcont-after-its-sigterm-so-a-frozen-member-ends-in-the-grace.md)).
 
 Status: Accepted 2026-11-27 (backlog #6077).

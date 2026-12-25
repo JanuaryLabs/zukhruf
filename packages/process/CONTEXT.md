@@ -20,15 +20,19 @@ _Avoid_: Child, subprocess, worker (for the process itself)
 How a process ended: an exit code, or the signal that ended it. A process has one end, and it has it once.
 _Avoid_: Exit status, result (for the end alone)
 
+**Exit**:
+The moment that the program of a started process is gone, as the `'exit'` event of Node.js. Another process can still hold its outputs then. `exited` gives the end at the exit, and `ended` gives it when the outputs have closed too, as the `'close'` event of Node.js.
+_Avoid_: Close (for the exit alone)
+
 **Output**:
 What a run printed: its stdout, its stderr, and all of both in one text, which keeps the order of each stream and not the order between them (ADR 0019).
 
 **Stop**:
-SIGTERM and then SIGCONT to the process group of a started process, and SIGKILL to the group after the grace.
+SIGTERM and then SIGCONT to the process group of a started process, and SIGKILL to the group after the grace. Once the group is gone, a stop closes each output that is still open after the grace.
 _Avoid_: Kill (for the two steps together)
 
 **Grace**:
-The time from SIGTERM to SIGKILL in a stop. 5 seconds unless the caller gives one.
+The time from SIGTERM to SIGKILL in a stop, and the longest time that a stop then waits for the outputs. 5 seconds unless the caller gives one.
 
 **Signal** (of a started process):
 One signal sent to the program alone, not to its group. It reaches only a program that has not ended.

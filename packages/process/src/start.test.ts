@@ -3,6 +3,9 @@ import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import type { Readable } from 'node:stream';
+import { buffer } from 'node:stream/consumers';
+import { finished } from 'node:stream/promises';
 
 import { createClock } from '@sinonjs/fake-timers';
 
@@ -13,6 +16,7 @@ import { test } from '@zukhruf/parameterized-test';
 import {
   Command,
   type CommandOptions,
+  type Process,
   ProcessEndedError,
   StartError,
   type StartOptions,
@@ -70,6 +74,37 @@ if ($y == 0) { sleep 1000; exit 0 }
 setpgrp(0, 0) or die;
 open my $f, '>', $ARGV[0] or die; print $f "$$\n$y\n"; close $f;
 sleep 1000;`;
+
+/**
+ * Writes two lines to `name` and runs on. Its child leaves the group, holds
+ * `name`, writes to it at each SIGUSR2, and writes its pid to the file once it
+ * can. When a write fails, it writes the code to `<file>.failed` and ends.
+ */
+const leavesAWriter = (name: 'stdout' | 'stderr', pids: string) => {
+  const writer = `process.${name}.on('error', (error) => {
+      require('node:fs').writeFileSync(${JSON.stringify(`${pids}.failed`)}, error.code);
+      process.exit();
+    });
+    process.on('SIGUSR2', () => process.${name}.write('late\\nlast'));
+    require('node:fs').writeFileSync(${JSON.stringify(pids)}, process.pid + '\\n');
+    setTimeout(() => {}, 60_000);`;
+  const stdio =
+    name === 'stdout'
+      ? ['ignore', 'inherit', 'ignore']
+      : ['ignore', 'ignore', 'inherit'];
+  return `process.${name}.write('one\\ntwo\\n', () =>
+      require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(writer)}], { detached: true, stdio: ${JSON.stringify(stdio)} }));
+    setInterval(() => {}, 1000);`;
+};
+
+/** Reads the stream now: what it gave so far, and whether it ends with no error. */
+const readsAll = (stream: Readable) => {
+  let read = '';
+  stream.setEncoding('utf8').on('data', (chunk: string) => {
+    read += chunk;
+  });
+  return { lines: () => read.split('\n'), end: finished(stream) };
+};
 
 test('a start of a file that does not exist rejects with StartError, whose cause is ENOENT, naming the command', async () => {
   // Act
@@ -748,6 +783,143 @@ test('stop() resolves with the end at the grace when only a zombie is left in th
     killGroup(started.pid);
     process.kill(parent, 'SIGKILL');
   }
+});
+
+void test.each(
+  [
+    [
+      'a piped stdout, whose reader waits in lines(),',
+      'stdout',
+      async (command: Command) => {
+        const started = await command.start();
+        const lines: string[] = [];
+        const end = (async () => {
+          for await (const line of started.lines()) lines.push(line);
+        })();
+        return { started, lines: () => lines, end };
+      },
+    ],
+    [
+      "a 'stream' stdout",
+      'stdout',
+      async (command: Command) => {
+        const started = await command.start({ stdout: 'stream' });
+        return { started, ...readsAll(started.stdout) };
+      },
+    ],
+    [
+      'only a piped stderr',
+      'stderr',
+      async (command: Command) => {
+        const started = await command.start();
+        const lines = () => started.stderrTail().split('\n');
+        return { started, lines, end: Promise.resolve() };
+      },
+    ],
+    [
+      "only a 'stream' stderr",
+      'stderr',
+      async (command: Command) => {
+        const started = await command.start({ stderr: 'stream' });
+        return { started, ...readsAll(started.stderr) };
+      },
+    ],
+  ] as const,
+  ([held, name, start]) =>
+    test(`a stop while a child outside the group holds ${held} reads on until the grace has passed on the clock since the group was gone, and then gives the end; the reader gets every line and an ordinary end, and the next write of the child fails`, async (t) => {
+      // Arrange
+      await using folder = await new TemporaryFiles().directory('process-');
+      const pids = join(folder.path, 'pids');
+      const clock = createClock();
+      const { started, lines, end } = await start(
+        node(leavesAWriter(name, pids), { clock, grace: 3000 }),
+      );
+      const writer = await pidIn(pids, t.signal);
+      using processes = new Processes([writer]);
+      const once = (done: () => boolean) =>
+        poll(async () => (done() ? true : undefined), {
+          interval: 5,
+          clock: globalThis,
+          signal: t.signal,
+        });
+
+      // Act: the stop sees the empty group at once, or at its next poll, 10 ms
+      // later on the clock. So the grace ends at 3000 or at 3010.
+      const stopped = started.stop();
+      await started.exited;
+      await once(() => !groupExists(started.pid));
+      await clock.tickAsync(2999);
+      process.kill(writer, 'SIGUSR2');
+      await once(() => lines().includes('late'));
+      await clock.tickAsync(11);
+
+      // Assert
+      assert.deepEqual(await stopped, { signal: 'SIGTERM' });
+      await end;
+      assert.deepEqual(lines(), ['one', 'two', 'late', 'last']);
+      process.kill(writer, 'SIGUSR2');
+      await processes.gone(t.signal);
+      assert.match(
+        await writtenSoFar(`${pids}.failed`),
+        /^(EPIPE|ECONNRESET)$/,
+      );
+    }),
+);
+
+void test.each(
+  [
+    ['a piped', (command: Command): Promise<Process> => command.start()],
+    [
+      "a 'stream'",
+      (command: Command): Promise<Process> =>
+        command.start({ stdout: 'stream' }),
+    ],
+  ] as const,
+  ([name, start]) =>
+    test(`exited gives the end when the program has exited, while a child in its group still holds ${name} stdout; ended gives it once the child is gone`, async (t) => {
+      // Arrange
+      await using folder = await new TemporaryFiles().directory('process-');
+      const pids = join(folder.path, 'pids');
+
+      // Act
+      await using started = await start(
+        new Command(
+          '/bin/sh',
+          [
+            '-c',
+            `echo $$ > '${pids}'; ${sleep} 60 & echo $! >> '${pids}'; exit 3`,
+          ],
+          { clock: globalThis, env: {} },
+        ),
+      );
+      const [, child] = await pidsIn(pids, t.signal);
+      const exited = await started.exited;
+
+      // Assert
+      assert.deepEqual([exited, running(child)], [{ exitCode: 3 }, true]);
+      process.kill(child, 'SIGKILL');
+      assert.deepEqual(await started.ended, { exitCode: 3 });
+    }),
+);
+
+test("exited gives the end when the program has exited and the caller has left its 'stream' stdout unread; ended gives it once the caller has read it", async () => {
+  // Arrange: 150,000 bytes fit in the buffers, so the program ends with no reader.
+  await using started = await node(
+    "process.exitCode = 3; process.stdout.write('x'.repeat(150_000));",
+  ).start({ stdout: 'stream' });
+
+  // Act
+  const first = await Promise.race([
+    started.exited.then((end) => ({ exited: end })),
+    started.ended.then((end) => ({ ended: end })),
+  ]);
+  const read = await buffer(started.stdout);
+
+  // Assert
+  assert.deepEqual(
+    [first, read.length, await started.ended],
+    [{ exited: { exitCode: 3 } }, 150_000, { exitCode: 3 }],
+  );
 });
 
 test('ended settles once with the end when the process ends by itself, and a second read gives the same end', async () => {

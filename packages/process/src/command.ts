@@ -17,7 +17,10 @@ export interface CommandOptions {
   /** The clock of each wait, such as the grace (root ADR 0004). An app gives `globalThis`. */
   readonly clock: Clock;
   readonly cwd?: string;
-  /** Milliseconds from SIGTERM to SIGKILL. Default 5000. */
+  /**
+   * Milliseconds from SIGTERM to SIGKILL, and the most that a stop then waits
+   * for outputs that a process outside the group holds open. Default 5000.
+   */
   readonly grace?: number;
   /** Names the process in each error. Default: the file. */
   readonly name?: string;

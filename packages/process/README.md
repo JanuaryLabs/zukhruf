@@ -85,7 +85,7 @@ await using holding = await owner.start({
 - `readyLine` of the started process is the whole line that matched, so a caller takes the port or the URL out of it, with a regular expression or `JSON.parse`. The process has it only when the start was given a `ready.line`, and the type says so.
 - When the process ends before it is ready, the start rejects with `ProcessEndedError`, which holds the end and the stderr tail.
 - The wait has no time limit of its own. The `signal` is its limit; in a test, give `t.signal`.
-- `lines()` of the started process gives the lines of stdout from the first one, also those that came before the call. After the ready line, the package reads stdout only while a caller iterates `lines()`. A process that writes much to stdout that nobody reads waits at its write, as with a pipe in a shell; give `stdout: 'ignore'` for such a process.
+- `lines()` of the started process gives the lines of stdout from the first one, also those that came before the call. After the ready line, and until the program exits, the package reads stdout only while a caller iterates `lines()`. A process that writes much to stdout that nobody reads waits at its write, as with a pipe in a shell; give `stdout: 'ignore'` for such a process. Once the program has exited, Node.js resumes the pipe, so a process outside the group that floods it fills the memory of this program until the limit of a stop, and without a stop for as long as it writes (backlog #10902).
 - `stdin` and `stdout` can also be a `net.Socket` that the process gets as its own, as `sshd -i` needs for each connection. A ready line needs `stdout: 'pipe'`, the default, and the type allows `ready` only then.
 - The options type the started process, as Bun's `Subprocess<In, Out, Err>` ([ADR 0016](./docs/adr/0016-a-started-process-gives-stdout-and-stderr-as-a-byte-stream-when-the-caller-asks-and-its-type-follows-its-stdio-options.md)): it has `stdin`, a `Writable`, only with `stdin: 'pipe'`, `lines()` only with `stdout: 'pipe'`, and `stderrTail()` only with `stderr: 'pipe'`. So `start({ stdin: 'pipe', stdout: 'inherit' })` gives a `stdin` that is never null, and a read of a stream that the process does not pipe does not compile. `Process` alone is any started process; the default start gives a `Process<'pipe', 'pipe', 'pipe'>`.
 - `stdout` and `stderr` of a `Command` can be `'inherit'` (a `NodeCommand` keeps its stdout piped, so only its `stderr`): the process writes to those of this program, so a person at the terminal sees a compiler or an installer while it runs. Run it to its end with `await (await command.start({ stdin: 'ignore', stdout: 'inherit', stderr: 'inherit' })).ended`. stdin has no `'inherit'`: the process is in its own session, so it would read the terminal beside the shell. Ctrl-C reaches this program, not the process; send it on with `started.signal('SIGINT')` ([ADR 0011](./docs/adr/0011-a-started-process-can-write-to-the-stdout-and-stderr-of-this-program-and-never-reads-its-stdin.md)).
@@ -100,7 +100,7 @@ A stop needs no reader. When the group is gone, the package reads on and keeps w
 
 Only a child that left the group and still writes can come to that limit:
 
-- A caller that keeps up with the child gets every byte. `stop()` then waits until the child closes the output. It does not wait for an output that the caller has destroyed, also by leaving its loop: that pipe is closed.
+- A caller that keeps up with the child gets every byte that comes until the child closes the output, or until the grace has passed since the group was gone. Then the stop closes the output, and the stream ends as if the child had closed it: every byte of the group has come. The stop does not wait for an output that the caller has destroyed, also by leaving its loop: that pipe is closed.
 - A caller that does not read, or that reads more slowly than the child writes, is cut at that limit. It gets the bytes held, in order, and then the stream fails with an `OutputCutError`. To get every byte held, read with a `for await` loop or a `'data'` listener. Only a frame that the cut left unfinished is dropped: a caller that waits for it with `read(n)` gets the error. What a caller gives back with `unshift()` after the last read is dropped too. Call `read()` until it gives null: one call for each `'readable'` can wait for ever, as with each Node.js stream. A `for await` loop, `text()` and a `pipeline` reject with it; the `pipeline` also destroys its destination, with what that has not written yet, and `Readable.toWeb` drops what it has in its own queue. A `'data'` listener gets `'error'` and no `'end'`, and with no `'error'` listener that ends this program, as for each Node.js stream. A stream that nobody reads never gives the error. The next write of the child fails, with EPIPE or ECONNRESET.
 
 `stop()`, `ended` and the disposal give the end also when a stream was cut.
@@ -122,7 +122,12 @@ const writer = new StreamMessageWriter(server.stdin);
 
 ## The end of a started process
 
-`ended` settles once, with the end, when the process has ended and its output has closed. A pool or a supervisor awaits it; there is no property to read, because a read and an end can race ([coprocess ADR 0001](https://github.com/JanuaryLabs/zukhruf/blob/aeff1050/packages/coprocess/docs/adr/0001-the-exit-is-an-event-and-the-package-uses-execa.md), deleted with the package in #6155).
+A started process tells two moments, both with the same end ([ADR 0020](./docs/adr/0020-a-started-process-tells-its-exit-apart-from-the-end-of-its-output-and-a-stop-waits-for-the-outputs-at-most-its-grace.md)):
+
+- `exited` settles when the program has exited. A child that still holds its output, or output that the caller has left unread, does not delay it. A host that must know at once that its helper is gone awaits it.
+- `ended` settles when the program has exited and its outputs have closed. So the lines, the bytes and the stderr tail are complete: read them after it. A child that the program left behind can delay it for as long as the child lives, and only a stop sets a limit.
+
+A pool or a supervisor awaits one of them; there is no property to read, because a read and an end can race ([coprocess ADR 0001](https://github.com/JanuaryLabs/zukhruf/blob/aeff1050/packages/coprocess/docs/adr/0001-the-exit-is-an-event-and-the-package-uses-execa.md), deleted with the package in #6155).
 
 A started process ends when this program ends, also when this program is killed with SIGKILL ([ADR 0004](./docs/adr/0004-a-started-process-ends-with-its-parent-also-when-the-parent-is-killed.md)). On macOS and Linux, each process starts under a keeper in POSIX `sh`: the keeper starts a watcher, which stops the group when the pipe from this program closes, and then becomes the process, which leads the group. It costs about 5 ms at the start and 2 to 4 MB while the process runs. The keeper becomes the program, so `pid` is the pid of the program and `started.signal('SIGSTOP')` reaches it; `stop()` signals the whole group. After this program ends, the watcher waits the grace with the `sleep` that this program found on its own PATH, else the one on the process's PATH; with neither, it sends SIGKILL right after SIGTERM, and the start still goes ahead. A process that must outlive this program is not a started process of this package.
 
@@ -156,13 +161,15 @@ async function read(path: string) {
 - An unref'd process is not a daemon. It still ends when this program ends, in any way: SIGTERM to its group, and SIGKILL after the grace. The exit of this program does not wait for that.
 - `unref()` covers all that the process holds open here: the process, its pipes, the lifeline of the keeper and the IPC channel. A `Socket` that the caller gave as stdio stays the caller's.
 - `stop()`, the disposal and an abort of `signal` work as before. They keep this program running until the process has ended.
-- `ended`, `lines()`, `next()` and the `receive` of a coprocess do not keep this program running after `unref()`. A top-level `await helper.ended` then ends the program with exit code 13. To wait, hold the process or call `ref()`.
+- `exited`, `ended`, `lines()`, `next()` and the `receive` of a coprocess do not keep this program running after `unref()`. A top-level `await helper.ended` then ends the program with exit code 13. To wait, hold the process or call `ref()`.
 - A write to stdin, or a message of `send()`, that the process does not read keeps this program running until the process reads it.
 - A `NodeProcess` and a `Coprocess` have both methods on their `process`.
 
 ## Stop a started process
 
-`stop()` sends SIGTERM to the process group, and then SIGCONT, so a frozen member gets the SIGTERM ([ADR 0014](./docs/adr/0014-a-stop-sends-sigcont-after-its-sigterm-so-a-frozen-member-ends-in-the-grace.md)). When the group is still alive after the grace, 5 seconds unless the caller gives `grace`, it sends SIGKILL to the group. It resolves with the end when no member of the group is left ([ADR 0005](./docs/adr/0005-a-stop-sends-sigterm-to-the-process-group-and-sigkill-after-a-grace-of-5-seconds.md)). A member that has ended but that its parent has not reaped yet (a zombie) is still in the group, so a zombie that no parent reaps holds the stop until the grace. An abort of `signal` is a stop. The disposal (`await using`) is a stop that also waits until the streams have closed.
+`stop()` sends SIGTERM to the process group, and then SIGCONT, so a frozen member gets the SIGTERM ([ADR 0014](./docs/adr/0014-a-stop-sends-sigcont-after-its-sigterm-so-a-frozen-member-ends-in-the-grace.md)). When the group is still alive after the grace, 5 seconds unless the caller gives `grace`, it sends SIGKILL to the group. It resolves with the end when no member of the group is left ([ADR 0005](./docs/adr/0005-a-stop-sends-sigterm-to-the-process-group-and-sigkill-after-a-grace-of-5-seconds.md)). A member that has ended but that its parent has not reaped yet (a zombie) is still in the group, so a zombie that no parent reaps holds the stop until the grace. An abort of `signal` is a stop, and so is the disposal (`await using`).
+
+A child that left the group can still hold an output then. The stop reads on for at most the grace once more, and closes each output that is still open: `lines()` and a `'stream'` give all that the group wrote, and then an ordinary end. So stdout and stderr hold a stop for at most two graces. The limit does not cover the IPC channel of a `NodeCommand` yet: a process outside the group that holds the channel still holds a stop, and an aborted `run()`, until it closes the channel (backlog #10901). The child lives on, and its next write fails with EPIPE or ECONNRESET. An aborted `run()` gives no output, so it does not wait for one: it rejects when the group is gone ([ADR 0020](./docs/adr/0020-a-started-process-tells-its-exit-apart-from-the-end-of-its-output-and-a-stop-waits-for-the-outputs-at-most-its-grace.md)).
 
 `signal(name)` sends one signal to the program alone, not to its group, as SIGSTOP and SIGCONT need, or a SIGINT that a caller passes on. It gives `true` when it sent the signal, and `false` when the program has ended, so a pid that the system gave to another process gets nothing ([ADR 0012](./docs/adr/0012-signal-sends-a-signal-to-the-program-alone-and-gives-false-when-the-program-has-ended.md)). `signal(name, { to: 'group' })` sends it to each member of the group, as `systemctl kill --kill-whom=all` does, and gives `false` when no member is left ([ADR 0015](./docs/adr/0015-signal-can-reach-each-member-of-the-process-group.md)). Signal a group when its members run: a SIGSTOP that reaches a member still between its fork and its exec can be lost (probed on macOS).
 
@@ -182,7 +189,7 @@ const answer = await ocr.request({ path: '/tmp/receipt.png' });
 
 A value must have a JSON text. For a value that `JSON.stringify` refuses, `send` throws its error at the call, such as the `TypeError` for a `bigint` or a cycle. For `undefined`, a function, a symbol, or an object whose `toJSON` gives `undefined`, `JSON.stringify` gives no text, and `send` throws a `TypeError`. `request` rejects with the same error. The process gets nothing, and the next `request` works. JSON changes some values with no error: `NaN` and `Infinity` become `null`, and a field that is `undefined` or a function is left out.
 
-When the process ends, `exited()` resolves with a `ProcessEndedError` that holds the end and the stderr tail (empty when stderr is not piped), and each later `receive` rejects with that same error. A `send` that the end cuts does not throw and does not crash this program. Its write fails with `EPIPE`, `ECONNRESET` or `ECANCELED`, and which one is a race, so read `exited()` for what happened. Each line comes before the end, so a value that the process wrote just before its end still reaches `receive`. The coprocess reads `process.lines()`, so another reader of the lines gets every line too. To stop the process, call `coprocess.process.stop()` or dispose of the coprocess: a `receive` that waits then rejects with the end of the stop. `coprocess.process` is the started process.
+When the process ends, `exited()` resolves with a `ProcessEndedError` that holds the end and the stderr tail (empty when stderr is not piped), and each later `receive` rejects with that same error. `exited()` of a coprocess settles when the outputs have closed, as `ended` of the started process, not at the exit, as its `exited` (backlog #10900). A `send` that the end cuts does not throw and does not crash this program. Its write fails with `EPIPE`, `ECONNRESET` or `ECANCELED`, and which one is a race, so read `exited()` for what happened. Each line comes before the end, so a value that the process wrote just before its end still reaches `receive`. The coprocess reads `process.lines()`, so another reader of the lines gets every line too. To stop the process, call `coprocess.process.stop()` or dispose of the coprocess: a `receive` that waits then rejects with the end of the stop. `coprocess.process` is the started process.
 
 ## Run JavaScript source in its own Node.js
 
@@ -309,7 +316,7 @@ export interface CommandOptions {
   /** Runs the grace (root ADR 0004). An app gives globalThis. */
   readonly clock: Clock;
   readonly cwd?: string;
-  /** Milliseconds from SIGTERM to SIGKILL. Default 5000. */
+  /** Milliseconds from SIGTERM to SIGKILL, and from the end of the group to the close of the outputs. Default 5000. */
   readonly grace?: number;
   /** Names the process in each error. Default: the file. */
   readonly name?: string;
@@ -376,11 +383,16 @@ interface StartedBase extends AsyncDisposable {
   readonly name: string;
   /** The pid of the program, which leads its process group. */
   readonly pid: number;
-  /** Settles once, with the end. */
+  /** Settles with the end when the program has exited, whatever still holds its output. */
+  readonly exited: Promise<End>;
+  /** Settles once, with the end, when the program has exited and its outputs have closed. */
   readonly ended: Promise<End>;
   /** Sends name to the program, or with to: 'group' to each member. False when none is left. */
   signal(name: NodeJS.Signals, options?: SignalOptions): boolean;
-  /** SIGTERM and SIGCONT to the group, SIGKILL to the group after the grace. Keeps this program running until the end. */
+  /**
+   * SIGTERM and SIGCONT to the group, SIGKILL to the group after the grace. Closes the outputs at most a grace after the
+   * group is gone. Keeps this program running until the end.
+   */
   stop(): Promise<End>;
   /** Undoes unref(). A new process is ref'd. */
   ref(): void;

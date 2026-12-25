@@ -115,6 +115,33 @@ test('an abort during a run rejects with its reason only when no member of the p
   }
 });
 
+test('an abort of a run rejects with its reason once the group is gone, also while a child that left the group holds its stdout and stderr', async (t) => {
+  // Arrange: a run that waited for the outputs would end with the child, and
+  // one that waited out the grace would time out here.
+  await using folder = await new TemporaryFiles().directory('process-');
+  const pids = join(folder.path, 'pids');
+  const source = `const child = require('node:child_process').spawn(${JSON.stringify(sleep)}, ['60'], { detached: true, stdio: ['ignore', 'inherit', 'inherit'] });
+     require('node:fs').writeFileSync(${JSON.stringify(pids)}, process.pid + '\\n' + child.pid + '\\n');
+     setInterval(() => {}, 1000);`;
+  const command = new Command(process.execPath, ['-e', source], {
+    clock: globalThis,
+    env: {},
+    grace: 3_600_000,
+  });
+  const controller = new AbortController();
+  const reason = new Error('stop');
+  const run = command.run({ signal: controller.signal });
+  const [pid, child] = await pidsIn(pids, t.signal);
+  using _child = new Processes([child]);
+
+  // Act
+  controller.abort(reason);
+  await assert.rejects(run, (error) => error === reason);
+
+  // Assert
+  assert.deepEqual([groupExists(pid), running(child)], [false, true]);
+});
+
 test('an abort of a process that ignores SIGTERM sends SIGKILL to its group when the given grace has passed on the clock', async (t) => {
   // Arrange
   await using folder = await new TemporaryFiles().directory('process-');

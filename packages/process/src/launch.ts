@@ -25,7 +25,7 @@ import {
   refused,
 } from './file.ts';
 import { KEEPER, environmentFixes } from './keeper.ts';
-import { KeptOutput } from './kept-output.ts';
+import { KeptOutput, endOutput } from './kept-output.ts';
 import {
   ProgramNotExecutableError,
   ProgramNotFoundError,
@@ -49,7 +49,10 @@ export interface Target {
   readonly env: Environment;
   readonly clock: Clock;
   readonly cwd: string | undefined;
-  /** Milliseconds from SIGTERM to SIGKILL: of the keeper and of a stop. */
+  /**
+   * Milliseconds from SIGTERM to SIGKILL, of the keeper and of a stop, and from
+   * the end of the group to the close of the outputs, of a stop.
+   */
   readonly grace: number;
   /** Names the process in each error. */
   readonly name: string;
@@ -92,7 +95,7 @@ export async function runUnderKeeper(
   signal?.throwIfAborted();
   if (process.platform === 'win32')
     return runOnWindows(target, { input, signal, ipc });
-  const { subprocess, cwd } = await spawnUnderKeeper(target, signal, {
+  const { subprocess, exit, cwd } = await spawnUnderKeeper(target, signal, {
     stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe', 'pipe'],
     ...(input === undefined ? {} : { input }),
     ipc,
@@ -103,7 +106,13 @@ export async function runUnderKeeper(
   const stopped =
     signal === undefined || subprocess.pid === undefined
       ? undefined
-      : stopOnAbort(target, subprocess.pid, subprocess, signal);
+      : stopOnAbort(target, subprocess.pid, exit.wait(), signal);
+  // The run rejects and gives no output, and a process outside the group can
+  // hold the outputs for ever.
+  void stopped?.promise.then(() => {
+    subprocess.stdout.destroy();
+    subprocess.stderr.destroy();
+  });
   const result = await subprocess;
   if (signal?.aborted) {
     await stopped?.promise;
@@ -138,7 +147,7 @@ export async function startUnderKeeper<Found extends object>(
   { stdin, stdout, stderr, signal, ready, channel }: Launch<Found>,
 ): Promise<Launched<Found>> {
   signal?.throwIfAborted();
-  const { subprocess, cwd } = await spawnUnderKeeper(target, signal, {
+  const { subprocess, exit, cwd } = await spawnUnderKeeper(target, signal, {
     stdio: [
       stdin,
       stdout === 'stream' ? 'pipe' : stdout,
@@ -151,17 +160,22 @@ export async function startUnderKeeper<Found extends object>(
   const pid = subprocess.pid;
   if (pid === undefined)
     throw await startError(target, cwd, refused((await subprocess).cause));
-  const exited = new Latch();
-  subprocess.nodeChildProcess.once('exit', () => exited.open());
-  // execa ends the subprocess once its streams have closed, and a 'stream' that
-  // its reader does not read closes only after the readOn of the stop.
-  const ended: Promise<unknown> =
-    stdout === 'stream' || stderr === 'stream' ? exited.wait() : subprocess;
   const groupGone = new Latch();
   const stop = async () => {
-    await stopGroup(pid, ended, { grace: target.grace, clock: target.clock });
+    await stopGroup(pid, exit.wait(), {
+      grace: target.grace,
+      clock: target.clock,
+    });
     groupGone.open();
   };
+  void groupGone.wait().then(async () => {
+    const limit = target.clock.setTimeout(() => {
+      for (const output of [subprocess.stdout, subprocess.stderr])
+        if (output instanceof Socket) void endOutput(output);
+    }, target.grace);
+    await subprocess;
+    target.clock.clearTimeout(limit);
+  });
   const piped = (stream: unknown) =>
     stream instanceof Readable ? stream : null;
   const output = new Output(
@@ -201,7 +215,7 @@ export async function startUnderKeeper<Found extends object>(
           : subprocess.nodeChildProcess.kill(name),
       handles: () => loopHandles(subprocess.nodeChildProcess),
     },
-    subprocess.then(endFrom),
+    { exit, ended: subprocess.then(() => exit.wait()) },
     { name: target.name, stop },
   );
   if (signal !== undefined) {
@@ -271,6 +285,7 @@ async function graceSleep(
  * `options` give the stdio up to fd 3, the lifeline, and how execa keeps the
  * output. The parent closes its end of the lifeline when the program exits,
  * so the watcher of the keeper sees its end and exits.
+ * `exit` opens then with the end, whatever still holds the outputs.
  */
 async function spawnUnderKeeper<const O extends Options>(
   target: Target,
@@ -309,10 +324,14 @@ async function spawnUnderKeeper<const O extends Options>(
       reject: false,
     },
   );
-  subprocess.nodeChildProcess.once('exit', () => {
+  const exit = new Latch<End>();
+  subprocess.nodeChildProcess.once('exit', (exitCode, name) => {
     subprocess.stdio[3]?.destroy();
+    exit.open(
+      endFrom({ exitCode: exitCode ?? undefined, signal: name ?? undefined }),
+    );
   });
-  return { subprocess, cwd };
+  return { subprocess, exit, cwd };
 }
 
 /**

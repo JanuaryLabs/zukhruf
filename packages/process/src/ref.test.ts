@@ -16,6 +16,7 @@ import { Processes, pidsOf, programPath } from './testing/processes.ts';
 const index = import.meta.resolve('./index.ts');
 const sleep = await programPath('sleep');
 const yes = await programPath('yes');
+const perl = await programPath('perl');
 
 /**
  * A program of its own, because only its exit tells what kept it running.
@@ -841,6 +842,163 @@ test("a caller that keeps up with a 'stream' gets every byte that a child outsid
     },
   );
 });
+
+test("a program that left a readline loop over a 'stream', with no 'error' listener on it, runs on after a stop that closed it, and the stream gives an ordinary end", async (t) => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('process-');
+  const pids = join(folder.path, 'pids');
+  const source = `const child = require('node:child_process').spawn(${JSON.stringify(sleep)}, ['60'], { detached: true, stdio: ['ignore', 'inherit', 'inherit'] });
+     require('node:fs').writeFileSync(${JSON.stringify(pids)}, child.pid + '\\n');
+     ${RUNS_ON}`;
+  const parent = program(
+    `import { createInterface } from 'node:readline';
+     import { finished } from 'node:stream/promises';
+     const helper = await node(${JSON.stringify(source)}).start({ stdout: 'stream' });
+     for await (const line of createInterface({ input: helper.stdout })) if (line === 'up') break;
+     const end = await helper.stop();
+     await finished(helper.stdout.resume());
+     console.log(JSON.stringify({ end }), 'and the program runs on');`,
+  );
+
+  // Act
+  const run = await parent.run({ signal: t.signal });
+
+  // Assert
+  using _child = new Processes(await pidsOf(pids));
+  assert.deepEqual(
+    { exitCode: run.exitCode, output: run.output },
+    {
+      exitCode: 0,
+      output: '{"end":{"signal":"SIGTERM"}} and the program runs on\n',
+    },
+  );
+});
+
+void test.each(
+  [
+    [
+      'a piped stdout that nobody reads',
+      'and lines() then ends',
+      'const helper = await node(source).start();',
+      "for await (const line of helper.lines()) if (line.trimEnd() === 'late') late++;",
+    ],
+    [
+      "a 'stream' stdout whose caller works on each chunk",
+      'and the caller gets an ordinary end',
+      `const helper = await node(source).start({ stdout: 'stream' });
+       const cell = new Int32Array(new SharedArrayBuffer(4));
+       helper.stdout.on('data', () => {
+         late++;
+         Atomics.wait(cell, 0, 0, 2);
+       });`,
+      'await finished(helper.stdout);',
+    ],
+  ] as const,
+  ([held, ends, start, read]) =>
+    test(`a stop of a process with ${held} gives the end while a child outside the group writes to it without end, ${ends}`, async (t) => {
+      // Arrange: the child starts `yes` once no process of the group is left, so
+      // its lines come after the exit. It writes until its write fails. The
+      // work on a chunk gives it the time to fill the pipe again, so it is
+      // never empty.
+      const source = hasChildOutsideItsGroup(
+        `const group = process.ppid;
+         process.stderr.write('up');
+         const gone = setInterval(() => {
+           try {
+             process.kill(-group, 0);
+             return;
+           } catch {}
+           clearInterval(gone);
+           require('node:child_process').spawn(${JSON.stringify(yes)}, ['late'.padEnd(39)], { stdio: ['ignore', 'inherit', 'ignore'] });
+         }, 20);`,
+      );
+      const parent = program(
+        `import { finished } from 'node:stream/promises';
+         import { setTimeout } from 'node:timers/promises';
+         const source = ${JSON.stringify(source)};
+         let late = 0;
+         ${start}
+         while (helper.stderrTail() !== 'up') await setTimeout(5);
+         const end = await helper.stop();
+         ${read}
+         console.log(JSON.stringify({ end, some: late > 0 }));`,
+      );
+
+      // Act
+      const run = await parent.run({ signal: t.signal });
+
+      // Assert
+      assert.deepEqual(
+        { exitCode: run.exitCode, output: run.output },
+        { exitCode: 0, output: '{"end":{"signal":"SIGTERM"},"some":true}\n' },
+      );
+    }),
+);
+
+/**
+ * A Perl process that raises the buffer of its stdout to what the system allows
+ * and fills it with up to 4 MB, more than Node.js reads in one turn of its
+ * event loop. Its child leaves the group and holds stdout. It writes the number
+ * of bytes that the buffer took, and the pid of the child, to stderr.
+ */
+const FILLS_A_LARGE_BUFFER = String.raw`
+use Socket; use POSIX; use IO::Handle;
+my $child = fork // die;
+if ($child == 0) { POSIX::setsid(); exec $ARGV[0], '60' }
+setsockopt STDOUT, SOL_SOCKET, SO_SNDBUF, pack('l', 8 << 20);
+STDOUT->blocking(0);
+my $all = ('x' x 99 . "\n") x 40_000 . 'last'; my $n = 0;
+while (my $written = syswrite STDOUT, $all, length($all) - $n, $n) { $n += $written }
+syswrite STDERR, "$n $child\n";
+sleep 1000;`;
+
+void test.each(
+  [
+    [
+      'lines() gives',
+      'const helper = await command.start();',
+      "(await Array.fromAsync(helper.lines())).join('\\n')",
+    ],
+    [
+      "the 'stream' stdout gives",
+      "const helper = await command.start({ stdout: 'stream' });",
+      'await text(helper.stdout)',
+    ],
+  ] as const,
+  ([gives, start, read]) =>
+    test(`after a stop with a grace of 0 by a program that is busy, while a child outside the group holds stdout, ${gives} every byte that the group had handed over, also a last line with no newline`, async (t) => {
+      // Arrange: the program blocks its event loop, so the grace is over before
+      // it has read the buffer: in more than half of the rounds.
+      const rounds = 5;
+      const parent = program(
+        `import { text } from 'node:stream/consumers';
+         import { setTimeout } from 'node:timers/promises';
+         const command = new Command(${JSON.stringify(perl)}, ['-e', ${JSON.stringify(FILLS_A_LARGE_BUFFER)}, ${JSON.stringify(sleep)}], { ...options, grace: 0 });
+         const all = ('x'.repeat(99) + '\\n').repeat(40_000) + 'last';
+         const cell = new Int32Array(new SharedArrayBuffer(4));
+         for (let round = 0; round < ${rounds}; round++) {
+           ${start}
+           while (!helper.stderrTail().endsWith('\\n')) await setTimeout(5);
+           const [bytes, child] = helper.stderrTail().split(' ').map(Number);
+           const busy = setInterval(() => Atomics.wait(cell, 0, 0, 20), 1);
+           await helper.stop();
+           clearInterval(busy);
+           process.kill(child, 'SIGKILL');
+           const read = ${read};
+           console.log(JSON.stringify({ some: bytes > 0, all: read === all.slice(0, bytes) }));
+         }`,
+      );
+
+      // Act
+      const run = await parent.run({ signal: t.signal });
+
+      // Assert
+      assert.deepEqual(
+        { exitCode: run.exitCode, output: run.output },
+        { exitCode: 0, output: '{"some":true,"all":true}\n'.repeat(rounds) },
+      );
+    }),
+);
 
 void test.each(
   [

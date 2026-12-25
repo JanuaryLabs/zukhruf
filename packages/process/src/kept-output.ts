@@ -1,4 +1,6 @@
+import type { Socket } from 'node:net';
 import { PassThrough, type Readable } from 'node:stream';
+import { setImmediate } from 'node:timers/promises';
 
 import { OutputCutError } from './output-cut-error.ts';
 
@@ -10,6 +12,29 @@ import { OutputCutError } from './output-cut-error.ts';
  * a writer that left the group.
  */
 const UNREAD_LIMIT = 16 * 1024 * 1024;
+
+/**
+ * Ends an output of a stopped group that a process outside the group still
+ * holds, with the `push(null)` that Node.js itself does when the writers close
+ * a pipe. So the reader gets the bytes held, a last line with no newline too,
+ * and then an ordinary end. `destroy()` would drop both.
+ *
+ * It first reads what the group left in the pipe, which this program can have
+ * been too busy to read: a turn of the event loop that brings no byte says that
+ * the pipe is empty. A writer outside the group can fill each turn, and past
+ * the limit nothing that comes is from the group.
+ */
+export async function endOutput(output: Socket): Promise<void> {
+  const start = output.bytesRead;
+  let before: number;
+  do {
+    before = output.bytesRead;
+    // readline pauses it while its lines wait for a reader.
+    output.resume();
+    await setImmediate();
+  } while (output.bytesRead > before && before - start < UNREAD_LIMIT);
+  output.push(null);
+}
 
 /**
  * A 'stream' output as its caller reads it (ADR 0016): it keeps what the output
