@@ -1,9 +1,10 @@
 import type { ChildProcess } from 'node:child_process';
+import type { Writable } from 'node:stream';
 
 import { Cond, untilAborted } from '@zukhruf/async';
 
 import { ProcessEndedError } from './process-ended-error.ts';
-import type { Process, StartedBase, StderrTail } from './started-process.ts';
+import type { Process, StartedProcess } from './started-process.ts';
 
 /** A value that a Node process and its parent send each other over the IPC channel. */
 export interface Message {
@@ -25,8 +26,10 @@ export interface NodeProcess extends AsyncDisposable {
   /**
    * The first message that `match` selects, sent before or after the call. A
    * function sees each message once, in the order sent, so it can count.
-   * Rejects with ProcessEndedError when the process ends first, and with the
-   * reason of `signal` when it aborts.
+   * Rejects with ProcessEndedError once the program has exited and the channel
+   * has closed, also while another process holds stdout or stderr, and with the
+   * reason of `signal` when it aborts. A process that the program gave the
+   * channel to can still send, so the wait goes on while it holds the channel.
    */
   next(
     match: MessageMatch,
@@ -87,7 +90,7 @@ export class Channel {
   /** The first message that `match` selects, or ProcessEndedError (`before` says what was waited for). */
   async next(
     match: MessageMatch,
-    process: StartedBase & StderrTail,
+    process: StartedProcess,
     signal: AbortSignal | undefined,
     before: string,
   ): Promise<Message> {
@@ -104,14 +107,18 @@ export class Channel {
     }
     throw new ProcessEndedError(
       process.name,
-      // The channel can close before the process ends.
-      await untilAborted(process.ended, signal),
+      // The channel can close before the program exits.
+      await untilAborted(process.programEnd(), signal),
       process.stderrTail(),
       before,
     );
   }
 
-  /** The message at `index` once it arrives, or undefined when the channel closes first. */
+  /**
+   * The message at `index` once it arrives, or undefined when the channel closes
+   * first. Node.js closes it at the end of the socket, so after each message in
+   * it. The exit does not tell that: Node.js can find it before it has read them.
+   */
   async #arrival(
     index: number,
     signal: AbortSignal | undefined,
@@ -124,10 +131,10 @@ export class Channel {
 
 /** The process behind `NodeProcess`. */
 export class StartedNodeProcess implements NodeProcess {
-  readonly process: Process<'pipe', 'pipe', 'pipe'>;
+  readonly process: StartedProcess<Writable>;
   readonly #channel: Channel;
 
-  constructor(process: Process<'pipe', 'pipe', 'pipe'>, channel: Channel) {
+  constructor(process: StartedProcess<Writable>, channel: Channel) {
     this.process = process;
     this.#channel = channel;
   }

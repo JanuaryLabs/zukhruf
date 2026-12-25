@@ -1,3 +1,4 @@
+import { once } from 'node:events';
 import type { Socket } from 'node:net';
 import { type Interface, createInterface } from 'node:readline';
 import type { Readable, Writable } from 'node:stream';
@@ -318,27 +319,38 @@ export class StartedProcess<Stdin extends Writable | null = Writable | null>
     return this.#output.lines();
   }
 
-  /** `Output.programLines`, for `Coprocess`. */
+  /** `Output.programLines`, for `ready()` and `Coprocess`. */
   programLines(): AsyncGenerator<string> {
     return this.#output.programLines();
   }
 
-  /** The signal of `Output.programRead`, for `Coprocess`. */
+  /** The signal of `Output.programRead`, for `programEnd()` and `Coprocess`. */
   get programRead(): AbortSignal {
     return this.#output.programRead.signal;
   }
 
-  /** The first line that `line` names; rejects when the process ends first. */
+  /**
+   * The end, once the program is gone and this program has read what it left in
+   * stdout and stderr, also while another process holds one of them. Then
+   * `stderrTail()` has all that the program wrote.
+   */
+  async programEnd(): Promise<End> {
+    const { programRead } = this;
+    if (!programRead.aborted) await once(programRead, 'abort');
+    return await this.exited;
+  }
+
+  /** The first line that `line` names; rejects when the program exits first, after each whole line that it wrote. */
   async ready(line: string | RegExp): Promise<ReadyLine> {
     const matches =
       typeof line === 'string'
         ? (seen: string) => seen === line
         : (seen: string) => line.test(seen);
-    for await (const seen of this.lines())
+    for await (const seen of this.programLines())
       if (matches(seen)) return { readyLine: seen };
     throw new ProcessEndedError(
       this.name,
-      await this.ended,
+      await this.programEnd(),
       this.stderrTail(),
       'it was ready',
     );

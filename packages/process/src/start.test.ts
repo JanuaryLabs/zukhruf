@@ -203,6 +203,128 @@ test('a process that ends before its ready line rejects the start with ProcessEn
   });
 });
 
+void test.each(
+  [
+    { output: 'stdout', stdio: ['ignore', 'inherit', 'ignore'] },
+    { output: 'stderr', stdio: ['ignore', 'ignore', 'inherit'] },
+  ],
+  ({ output, stdio }) =>
+    test(`a program that exits before its ready line rejects the start while a child outside its group still holds ${output}`, async () => {
+      // Arrange: the child ends after 60 s, so a wait that lasts until the
+      // outputs close ends too, and fails its assertion.
+      const helper = node(
+        `const child = require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60_000)'], { detached: true, stdio: ${JSON.stringify(stdio)} });
+         process.stderr.write(String(child.pid), () => process.exit(3));`,
+        { grace: 0 },
+      );
+
+      // Act
+      const error = await helper
+        .start({ ready: { line: 'ready' } })
+        .catch((reason: unknown) => reason);
+
+      // Assert
+      assert.ok(error instanceof ProcessEndedError);
+      const child = Number(error.stderr);
+      using _child = new Processes([child]);
+      assert.equal(running(child), true);
+      assert.deepEqual(error.end, { exitCode: 3 });
+    }),
+);
+
+test('a ready line written just before the exit resolves the start, also when the exit is found before the line is read, while a child holds stdout', async (t) => {
+  // Arrange: this program blocks until the first one is gone. So one poll gives
+  // its line and its exit, in this order. At the line it blocks until the helper
+  // is gone too. Node.js then finds both exits, and that poll gave no output of
+  // the helper. Both are Perl, which has one thread: ps shows a Node.js program
+  // as a zombie before its last thread has ended, and its exit comes only then.
+  await using folder = await new TemporaryFiles().directory('process-');
+  const pids = join(folder.path, 'pids');
+  const options = { clock: globalThis, env: {} };
+  await using first = await new Command(
+    perl,
+    ['-e', String.raw`<STDIN>; syswrite STDOUT, "first\n";`],
+    options,
+  ).start();
+  const starting = new Command(
+    perl,
+    [
+      '-e',
+      String.raw`
+if (!(fork // die)) { sleep 60; exit 0 }
+$SIG{USR2} = sub { syswrite STDOUT, "ready\n"; exit 3 };
+open my $f, '>', $ARGV[0] or die; print $f "$$\n"; close $f;
+sleep 1 while 1;`,
+      pids,
+    ],
+    options,
+  ).start({ ready: { line: 'ready' }, signal: t.signal });
+  const pid = await pidIn(pids, t.signal);
+  setTimeout(() => {
+    first.stdin.write('go\n');
+    while (running(first.pid));
+  }, 1);
+  await first.lines()[Symbol.asyncIterator]().next();
+
+  // Act
+  process.kill(pid, 'SIGUSR2');
+  while (running(pid));
+  const readyLine = await starting.then(
+    (started) => started.readyLine,
+    (error: unknown) => error,
+  );
+
+  // Assert
+  assert.equal(readyLine, 'ready');
+  await using started = await starting;
+  assert.deepEqual(await started.exited, { exitCode: 3 });
+});
+
+test('a program that closed its stdout rejects the start with what it wrote to stderr just before its exit, also when the exit is found before that is read', async (t) => {
+  // Arrange: as in the test above, no poll before the exit of the helper is
+  // found gave its stderr. The helper closes stdout before it writes its pid, so
+  // the start has no line left to wait for.
+  await using folder = await new TemporaryFiles().directory('process-');
+  const pids = join(folder.path, 'pids');
+  const options = { clock: globalThis, env: {} };
+  await using first = await new Command(
+    perl,
+    ['-e', String.raw`<STDIN>; syswrite STDOUT, "first\n";`],
+    options,
+  ).start();
+  const rejection = new Command(
+    perl,
+    [
+      '-e',
+      String.raw`
+close STDOUT;
+$SIG{USR2} = sub { syswrite STDERR, "the cause"; exit 3 };
+open my $f, '>', $ARGV[0] or die; print $f "$$\n"; close $f;
+sleep 1 while 1;`,
+      pids,
+    ],
+    options,
+  )
+    .start({ ready: { line: 'ready' }, signal: t.signal })
+    .catch((reason: unknown) => reason);
+  const pid = await pidIn(pids, t.signal);
+  setTimeout(() => {
+    first.stdin.write('go\n');
+    while (running(first.pid));
+  }, 1);
+  await first.lines()[Symbol.asyncIterator]().next();
+
+  // Act
+  process.kill(pid, 'SIGUSR2');
+  while (running(pid));
+  const error = await rejection;
+
+  // Assert
+  assert.ok(error instanceof ProcessEndedError);
+  assert.deepEqual(error.end, { exitCode: 3 });
+  assert.equal(error.stderr, 'the cause');
+});
+
 test('an abort before the ready line rejects the start with its reason, and the group is empty when it settles', async (t) => {
   // Arrange
   await using folder = await new TemporaryFiles().directory('process-');

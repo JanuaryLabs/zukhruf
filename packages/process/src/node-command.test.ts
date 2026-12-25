@@ -40,6 +40,18 @@ const node = (source: string, options: Partial<NodeCommandOptions> = {}) =>
     ...options,
   });
 
+/**
+ * Whether the exit of `pid`, a child of this program that Node.js has not
+ * reaped, can be found. ps shows a zombie before the last thread of the program
+ * has ended, with an 'l' for the threads, and the exit comes only then.
+ */
+const exitWaits = (pid: number) =>
+  /^Z[^l]*$/.test(
+    execFileSync('ps', ['-o', 'stat=', '-p', String(pid)], {
+      encoding: 'utf8',
+    }).trim(),
+  );
+
 /** A type and a function that select the message 'held', and the wait that each names. */
 const HELD = [
   ["the type 'held'", 'held', "before it sent 'held'"],
@@ -139,6 +151,140 @@ test('every message that the process sent is in messages when ended settles', as
     started.messages.map((message) => message['i']),
     Array.from({ length: 200 }, (_, i) => i),
   );
+});
+
+void test.each(
+  [
+    { output: 'stdout', stdio: ['ignore', 'inherit', 'ignore'] },
+    { output: 'stderr', stdio: ['ignore', 'ignore', 'inherit'] },
+  ],
+  ({ output, stdio }) =>
+    test(`a next that waits sees every message and then rejects at the exit of the program, as does a later one, while a child still holds ${output}`, async (t) => {
+      // Arrange: the child ends after 60 s, so a wait that lasts until the
+      // outputs close ends too, and fails its assertion.
+      await using started = await node(
+        `import { spawn } from 'node:child_process';
+         spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60_000)'], { stdio: ${JSON.stringify(stdio)} });
+         process.once('message', () => {
+           process.stderr.write('the cause');
+           for (let n = 1; n < 200; n++) process.send({ type: 'tick', n });
+           process.send({ type: 'tick', n: 200 }, () => process.exit(3));
+         });`,
+      ).start();
+      let closed = false;
+      void started.process.ended.then(() => {
+        closed = true;
+      });
+      const seen: unknown[] = [];
+      const waiting = started
+        .next(
+          (message) => {
+            seen.push(message['n']);
+            return false;
+          },
+          { signal: t.signal },
+        )
+        .catch((error: unknown) => error);
+
+      // Act
+      started.send({ type: 'go' });
+      const errors = [
+        await waiting,
+        await started
+          .next('never', { signal: t.signal })
+          .catch((error: unknown) => error),
+      ];
+
+      // Assert
+      assert.equal(closed, false);
+      assert.deepEqual(
+        seen,
+        Array.from({ length: 200 }, (_, position) => position + 1),
+      );
+      for (const error of errors) {
+        assert.ok(error instanceof ProcessEndedError);
+        assert.deepEqual(error.end, { exitCode: 3 });
+        assert.equal(error.stderr, 'the cause');
+      }
+    }),
+);
+
+test('a program whose exit is found together with that of another one, while this program is busy, loses none of its messages, while a child holds stdout', async (t) => {
+  // Arrange: this program blocks until the first one is gone. So one poll gives
+  // its messages and its exit, in this order. At its last message it blocks
+  // until the second one is gone too. Node.js then finds both exits, and that
+  // poll gave no message of the second one.
+  const sends = node(
+    `import { spawn } from 'node:child_process';
+     spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60_000)'], { stdio: ['ignore', 'inherit', 'ignore'] });
+     process.once('message', () => {
+       process.send({ type: 'held' });
+       process.send({ type: 'last' }, () => process.exit(3));
+     });
+     process.send({ type: 'up' });`,
+  );
+  await using first = await sends.start({ ready: { message: 'up' } });
+  await using second = await sends.start({ ready: { message: 'up' } });
+  setTimeout(() => {
+    first.send({ type: 'go' });
+    while (!exitWaits(first.process.pid));
+  }, 1);
+  await first.next('last', { signal: t.signal });
+  second.send({ type: 'go' });
+  while (!exitWaits(second.process.pid));
+  const seen: string[] = [];
+
+  // Act
+  const error = await second
+    .next(
+      (message) => {
+        seen.push(message.type);
+        return false;
+      },
+      { signal: t.signal },
+    )
+    .catch((reason: unknown) => reason);
+
+  // Assert
+  assert.deepEqual(seen, ['up', 'held', 'last']);
+  assert.ok(error instanceof ProcessEndedError);
+  assert.deepEqual(error.end, { exitCode: 3 });
+});
+
+test('a next of a program that closed its channel rejects with what the program wrote to stderr just before its exit, also when the exit is found before that is read', async (t) => {
+  // Arrange: as in the test above, no poll before the exit of the second one is
+  // found gave its stderr.
+  await using first = await node(
+    "process.once('message', () => process.send({ type: 'last' }, () => process.exit()));",
+  ).start();
+  const disconnects: Promise<unknown>[] = [];
+  await using second = await node(
+    `process.stdin.once('data', () => process.stderr.write('the cause', () => process.exit(3)));
+     process.disconnect();`,
+  ).start({
+    admit: (child) => {
+      disconnects.push(once(child, 'disconnect'));
+    },
+  });
+  await Promise.all(disconnects);
+  const next = second
+    .next('held', { signal: t.signal })
+    .catch((reason: unknown) => reason);
+  setTimeout(() => {
+    first.send({ type: 'go' });
+    while (!exitWaits(first.process.pid));
+  }, 1);
+  await first.next('last', { signal: t.signal });
+
+  // Act
+  second.process.stdin.write('exit\n');
+  while (!exitWaits(second.process.pid));
+  const error = await next;
+
+  // Assert
+  assert.ok(error instanceof ProcessEndedError);
+  assert.deepEqual(error.end, { exitCode: 3 });
+  assert.equal(error.stderr, 'the cause');
 });
 
 test('next with a signal that is already aborted rejects with its reason at once, also when the message is there', async (t) => {
