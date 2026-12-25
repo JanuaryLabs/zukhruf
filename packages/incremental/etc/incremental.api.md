@@ -16,6 +16,14 @@ export type AutomaticStage = StageFields & {
 // @public (undocumented)
 export type Change = 'modified' | 'deleted' | 'new';
 
+// @public (undocumented)
+export class DiskNameError extends Error {
+    constructor(shown: string);
+    // (undocumented)
+    readonly name = "DiskNameError";
+    readonly shown: string;
+}
+
 // @public
 export interface EventStream<Event> extends Readable {
     // (undocumented)
@@ -24,6 +32,14 @@ export interface EventStream<Event> extends Readable {
 
 // @public
 export type FailurePolicy = 'stop' | 'keep-going';
+
+// @public (undocumented)
+export class FileIdentityError extends Error {
+    constructor(path: string);
+    // (undocumented)
+    readonly name = "FileIdentityError";
+    readonly path: string;
+}
 
 // @public
 export type Glob = {
@@ -75,6 +91,14 @@ export type KeepGoingEvent = RunEvent | {
     readonly stage: string;
     readonly failed: readonly [string, ...string[]];
 };
+
+// @public (undocumented)
+export class LinkTextError extends Error {
+    constructor(path: string);
+    // (undocumented)
+    readonly name = "LinkTextError";
+    readonly path: string;
+}
 
 // @public (undocumented)
 export class LockFileError extends Error {

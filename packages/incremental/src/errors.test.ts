@@ -4,7 +4,10 @@ import { report } from '@zukhruf/errors';
 import { test } from '@zukhruf/parameterized-test';
 
 import {
+  DiskNameError,
+  FileIdentityError,
   InvalidPipelineError,
+  LinkTextError,
   LockFileError,
   MissingOutputError,
   PipelineBusyError,
@@ -28,6 +31,9 @@ void test.each(
   [
     new LockFileError('pipeline.lock', 'is not JSON'),
     new PipelineBusyError('pipeline.lock.lock'),
+    new DiskNameError('/data/caf\ufffd'),
+    new LinkTextError('/data/best'),
+    new FileIdentityError('/data/runs'),
   ],
   (error) =>
     test(`report gives the message of a ${error.name}, as a person can fix it`, () => {

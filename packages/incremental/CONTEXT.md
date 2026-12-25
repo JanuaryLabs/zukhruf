@@ -84,8 +84,16 @@ _Avoid_: Stale output (a stage is stale, a file is not), old output, leftover
 To delete what the lock records and no stage declares, under each stage's removal policy, when the host asks. `npm prune` and `tar_prune` of targets use the word; Ninja says `cleandead`.
 _Avoid_: Clean (it would delete declared outputs too), garbage collection, purge
 
+**Held file**:
+A file that a prune renamed to `.prune-<uuid>-<hash>` in its own folder, to look at it once more before the deletion. A killed prune leaves it, and the next prune decides it as the recorded file that it was. No stage reads it as an input or an output.
+_Avoid_: Temporary file, trash, leftover
+
+**In use**:
+Said of a file that the way of a use meets, so a prune leaves it. A use is a path that a stage which stays needs: an output, an input path, a module, or a file that its entry records. The way is each name and each file that the disk meets when it follows that path, link by link, also through a held file.
+_Avoid_: Referenced, reachable, live
+
 **Prunable stage**:
-An undeclared stage, or a declared one whose entry records a file that it no longer declares. A target of a prune names one.
+An undeclared stage, or a declared one whose entry records a file that it no longer declares, or a held file. A target of a prune names one.
 _Avoid_: Prune candidate
 
 **Forget**:

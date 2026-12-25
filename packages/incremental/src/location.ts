@@ -1,46 +1,56 @@
-import { lstat, realpath } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { lstat } from 'node:fs/promises';
+import { basename, dirname, join } from 'node:path';
 
 import { isMissingFileError } from '@zukhruf/fs';
+
+import { type DiskName, folderOfPath, realPath } from './disk-names.ts';
 
 /** Where a path leads on the disk, with each symbolic link resolved. */
 export type Location = {
   /** The entry in its real folder: what a deletion of the path removes. */
   readonly entry: string;
-  /** What the entry leads to: itself, unless it is a link to something. */
-  readonly target: string;
+  /**
+   * The real folder of what the entry leads to: its own, unless the entry is a
+   * link to something.
+   */
+  readonly targetFolder: string;
 };
 
-/** The location of a path, or undefined when nothing is there. */
-export async function locate(path: string): Promise<Location | undefined> {
+/**
+ * The location of a path, or undefined when nothing is there. It is
+ * `not-utf8` when one of the two folders has such a name: no path of this
+ * package can name a file there.
+ */
+export async function locate(
+  path: string,
+): Promise<Location | 'not-utf8' | undefined> {
   try {
-    const entry = await entryAt(path);
-    return { entry, target: await resolveTarget(entry) };
+    const folder = await realPath(dirname(path));
+    if (folder.kind === 'not-utf8') {
+      await lstat(path);
+      return 'not-utf8';
+    }
+    const entry = join(folder.text, basename(path));
+    const targetFolder = await realTargetFolder(entry, folder);
+    return targetFolder.kind === 'not-utf8'
+      ? 'not-utf8'
+      : { entry, targetFolder: targetFolder.text };
   } catch (error) {
     if (isMissingFileError(error)) return undefined;
     throw error;
   }
 }
 
-/** The path in its real folder. Rejects with ENOENT when there is no folder. */
-export async function entryAt(path: string): Promise<string> {
-  return join(await realpath(dirname(path)), basename(path));
-}
-
-async function resolveTarget(entry: string): Promise<string> {
+async function realTargetFolder(
+  entry: string,
+  folder: DiskName,
+): Promise<DiskName> {
   try {
-    return await realpath(entry);
+    return folderOfPath(await realPath(entry));
   } catch (error) {
     if (!isMissingFileError(error)) throw error;
     // A link that leads to nothing is there, and only this finds it.
     await lstat(entry);
-    return entry;
+    return folder;
   }
-}
-
-/** Whether the real path is the real folder or inside it. */
-export function contains(folder: string, path: string): boolean {
-  const rest = relative(folder, path);
-  // Windows gives an absolute path when the two are on different drives.
-  return !isAbsolute(rest) && rest.split(sep)[0] !== '..';
 }

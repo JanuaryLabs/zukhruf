@@ -1,22 +1,21 @@
-import { randomUUID } from 'node:crypto';
 import {
   type FileHandle,
   constants,
   link,
   lstat,
   open,
-  readlink,
-  realpath,
   rename,
   stat,
   symlink,
   unlink,
 } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { dirname } from 'node:path';
 
 import { isMissingFileError } from '@zukhruf/fs';
 
+import { linkText, realPath } from './disk-names.ts';
 import { streamFingerprint } from './fingerprint.ts';
+import { heldPath } from './held-files.ts';
 
 /** What a prune read at a recorded path, and the deletion of exactly that. */
 export interface Found extends AsyncDisposable {
@@ -63,12 +62,13 @@ export class FoundFile implements Found {
 export class DanglingLink implements Found {
   readonly fingerprint: string | undefined;
   readonly #entry: string;
-  readonly #text: string;
+  readonly #text: Buffer;
 
   /** `fingerprint` is that of the target, when this prune deleted it. */
   constructor(options: {
     readonly entry: string;
-    readonly text: string;
+    // Its bytes: a string makes two texts that are not UTF-8 look the same.
+    readonly text: Buffer;
     readonly fingerprint: string | undefined;
   }) {
     this.fingerprint = options.fingerprint;
@@ -81,7 +81,7 @@ export class DanglingLink implements Found {
       this.#entry,
       async (held) =>
         (await lstat(held)).isSymbolicLink() &&
-        (await readlink(held)) === this.#text,
+        (await linkText(held)).bytes.equals(this.#text),
     );
   }
 
@@ -113,7 +113,7 @@ export async function removeIf(
   isDecided: (held: string) => Promise<boolean>,
 ): Promise<boolean> {
   const folder = dirname(entry);
-  const held = join(folder, `.prune-${randomUUID()}`);
+  const held = heldPath(entry);
   try {
     await rename(entry, held);
   } catch (error) {
@@ -124,7 +124,9 @@ export async function removeIf(
   try {
     // `entry` is a real path. When its folder has another one now, the rename
     // went through a link.
-    decided = (await realpath(folder)) === folder && (await isDecided(held));
+    const real = await realPath(folder);
+    decided =
+      real.kind === 'text' && real.text === folder && (await isDecided(held));
   } catch (error) {
     // Such as a link that leads to nothing by now.
     if (!isMissingFileError(error)) throw error;
@@ -145,7 +147,8 @@ async function putBack(held: string, entry: string): Promise<void> {
     return;
   }
   // link() of macOS follows a symbolic link, so that one is made again.
-  if (stats.isSymbolicLink()) await symlink(await readlink(held), entry);
+  if (stats.isSymbolicLink())
+    await symlink((await linkText(held)).bytes, entry);
   else await link(held, entry);
   await unlink(held);
 }
@@ -182,7 +185,7 @@ export async function find(
     }
   }
   try {
-    const text = await readlink(entry);
+    const { bytes: text } = await linkText(entry);
     return new DanglingLink({
       entry,
       text,

@@ -509,6 +509,68 @@ export default defineConfig(
       ],
     },
   },
+  // On Linux a name on the disk is bytes, and Node gives U+FFFD for each one
+  // that is not UTF-8. That string names another file, and a prune deleted it
+  // (#10207). disk-names.ts reads the bytes, and its callers must answer for
+  // such a name.
+  {
+    files: ['packages/incremental/src/**/*.ts'],
+    ignores: [
+      'packages/incremental/src/disk-names.ts',
+      'packages/incremental/src/**/*.test.ts',
+    ],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            ...['node:fs', 'node:fs/promises', 'fs', 'fs/promises'].map(
+              (name) => ({
+                name,
+                importNames: [
+                  'readlink',
+                  'realpath',
+                  'readdir',
+                  'opendir',
+                  'readlinkSync',
+                  'realpathSync',
+                  'readdirSync',
+                  'opendirSync',
+                  'glob',
+                  'globSync',
+                  // The whole module, which has each of them.
+                  'default',
+                  'promises',
+                ],
+                message:
+                  'Read a name from the disk with disk-names.ts: a name is bytes, and Node gives U+FFFD for those that are not UTF-8, which names another file (#10207).',
+              }),
+            ),
+            {
+              name: '@zukhruf/fs',
+              importNames: ['glob', 'DirFileSystem'],
+              message:
+                'Read a name from the disk with disk-names.ts: glob and DirFileSystem give each name as a string, with U+FFFD for bytes that are not UTF-8, which names another file (#10207).',
+            },
+          ],
+        },
+      ],
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector:
+            'ImportExpression[source.value=/^((node:)?fs(\\u002Fpromises)?|@zukhruf\\u002Ffs)$/]',
+          message:
+            'Import the function of node:fs or @zukhruf/fs by its name at the top of the module: the rule that keeps each read of a name in disk-names.ts does not see an import() (#10207).',
+        },
+        {
+          selector: "Identifier[name='getBuiltinModule']",
+          message:
+            'Import the function of node:fs by its name at the top of the module: the rule that keeps each read of a name in disk-names.ts does not see getBuiltinModule (#10207).',
+        },
+      ],
+    },
+  },
 );
 
 /**

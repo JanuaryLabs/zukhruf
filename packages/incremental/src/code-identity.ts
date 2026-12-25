@@ -1,7 +1,7 @@
 import { createHash, hash } from 'node:crypto';
-import { open, readFile, readdir, readlink, realpath } from 'node:fs/promises';
+import { open, readFile } from 'node:fs/promises';
 import { findPackageJSON, isBuiltin } from 'node:module';
-import { basename, dirname, extname, join, relative } from 'node:path';
+import { basename, dirname, extname, relative } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -10,6 +10,13 @@ import { ResolverFactory } from 'oxc-resolver';
 
 import { isErrno } from '@zukhruf/fs';
 
+import {
+  type DiskName,
+  entriesIn,
+  linkText,
+  realPath,
+  requireText,
+} from './disk-names.ts';
 import {
   canonicalFingerprint,
   fileFingerprint,
@@ -61,6 +68,9 @@ export class CodeReader {
   // The resolver resolves as Node's ESM loader does in this process: the
   // conditions of its imports, a relative specifier with its extension, and
   // the legacy main of a package without exports, which looks up index files.
+  // It gives a path with its links in it, and realPath resolves them: the
+  // resolver's own real path is a string, with U+FFFD for each byte that is not
+  // UTF-8, so it can name another file.
   constructor() {
     this.resolver = new ResolverFactory({
       conditionNames: [...processConditions()],
@@ -68,11 +78,12 @@ export class CodeReader {
       extensions: ['.js', '.json', '.node'],
       fullySpecified: true,
       builtinModules: true,
+      symlinks: false,
     });
   }
 
   async packageFingerprint(manifestPath: string): Promise<string> {
-    const real = await realpath(manifestPath);
+    const real = requireText(await realPath(manifestPath));
     const known = this.#packages.get(real);
     if (known !== undefined) return known;
     const fingerprint = await installedBytes(real);
@@ -110,7 +121,7 @@ export async function codeIdentity(
   for (const listed of queue) {
     let file: string;
     try {
-      file = await realpath(listed);
+      file = requireText(await realPath(listed));
     } catch (error) {
       if (!isErrno(error, 'ENOENT')) throw error;
       untracked.push(untrackedCode(listed, listed, 'unresolved'));
@@ -397,13 +408,13 @@ async function installedBytes(manifestPath: string): Promise<string> {
   const folder = dirname(manifestPath);
   const files: [RelativePath, string][] = [];
   const walk = async (directory: string): Promise<void> => {
-    for (const entry of await readdir(directory, { withFileTypes: true })) {
-      if (entry.name === 'node_modules') continue;
-      const path = join(directory, entry.name);
+    for (const { path: onDisk, entry } of await entriesIn(directory)) {
+      const path = requireText(onDisk);
+      if (basename(path) === 'node_modules') continue;
       const shown = posixPath(relative(folder, path));
       if (entry.isDirectory()) await walk(path);
       else if (entry.isSymbolicLink())
-        files.push([shown, `link:${await readlink(path)}`]);
+        files.push([shown, linkEntry(await linkText(path))]);
       else if (entry.isFile())
         files.push([
           shown,
@@ -416,6 +427,13 @@ async function installedBytes(manifestPath: string): Promise<string> {
   await walk(folder);
   files.sort(([a], [b]) => (a < b ? -1 : 1));
   return `sha256:${hash('sha256', JSON.stringify(files))}`;
+}
+
+// A text that is not UTF-8 is recorded by its bytes, so two such texts differ.
+function linkEntry(link: DiskName): string {
+  return link.kind === 'text'
+    ? `link:${link.text}`
+    : `link-bytes:${link.bytes.toHex()}`;
 }
 
 // The largest file of a package that is read whole: the files of a package

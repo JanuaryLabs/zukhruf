@@ -16,6 +16,7 @@ import {
 } from './fingerprint.ts';
 import type { Found } from './found.ts';
 import { isRemovalPolicy } from './guards.ts';
+import { HeldFiles } from './held-files.ts';
 import { InvalidPipelineError } from './invalid-pipeline-error.ts';
 import {
   type Fingerprints,
@@ -33,7 +34,7 @@ import {
   type PruneSelection,
   type PruneStep,
 } from './prune-plan.ts';
-import { type DeclaredStage, Pruning } from './pruning.ts';
+import { type DeclaredStage, Pruning, recordedFiles } from './pruning.ts';
 import { StageFailedError } from './stage-failed-error.ts';
 import { type GraphEdge, type GraphNode, StageGraph } from './stage-graph.ts';
 import type { Glob, RelativePath, Stage } from './stage.ts';
@@ -380,17 +381,31 @@ export class Pipeline {
   }
 
   // The files that earlier runs of the stage recorded, that this run does not
-  // list, and that are still on the disk, each as it was recorded.
+  // list, and that are still on the disk, each as it was recorded. One that a
+  // killed or failed prune holds is on the disk, and only its record leads
+  // there, so the record stays also when the folder refuses its listing.
   async #formerOutputs(
     entry: LockEntry | undefined,
     outputs: ReadonlyMap<RelativePath, string>,
   ): Promise<Fingerprints> {
+    const files = new HeldFiles(this.#root);
+    const mayBeHeld = async (path: RelativePath) => {
+      try {
+        return (await files.of(path)).length > 0;
+      } catch (error) {
+        if (isErrno(error, 'EACCES') || isErrno(error, 'EPERM')) return true;
+        throw error;
+      }
+    };
     const former: [RelativePath, string][] = [];
     for (const [path, fingerprint] of Object.entries({
       ...entry?.formerOutputs,
       ...entry?.outputs,
     }))
-      if (!outputs.has(path) && (await isFile(join(this.#root, path))))
+      if (
+        !outputs.has(path) &&
+        ((await isFile(join(this.#root, path))) || (await mayBeHeld(path)))
+      )
         former.push([path, fingerprint]);
     return Object.fromEntries(former);
   }
@@ -404,15 +419,11 @@ export class Pipeline {
         const files = await Array.fromAsync(
           pruning.files(stage, () => Promise.resolve(true)),
         );
-        const left = files.filter(({ action }) => action === 'leave');
-        const entry = pruning.settle(
-          stage,
-          new Set(left.map(({ path }) => path)),
-        );
+        const entry = pruning.settle(stage);
         steps.push({ stage: stage.name, entry, policy: 'delete', files });
       } else {
         const retained = await pruning.retained(stage);
-        const entry = pruning.settle(stage, new Set(retained));
+        const entry = pruning.settle(stage);
         steps.push({ stage: stage.name, entry, policy: 'retain', retained });
       }
     return new PrunePlan(steps);
@@ -447,23 +458,17 @@ export class Pipeline {
     };
     for (const stage of pruning.stages) {
       signal?.throwIfAborted();
-      const left = new Set<RelativePath>();
       if (stage.policy === 'delete')
         for await (const file of pruning.files(stage, remove)) {
           // A deleted file always gets its event, also when the signal aborts
           // during the deletion.
-          if (file.action === 'leave') {
-            signal?.throwIfAborted();
-            left.add(file.path);
-          }
+          if (file.action === 'leave') signal?.throwIfAborted();
           yield { type: 'file', stage: stage.name, file };
         }
-      else {
-        for (const path of await pruning.retained(stage)) left.add(path);
-        if (left.size > 0) yield { type: 'retain', stage: stage.name };
-      }
+      else if ((await pruning.retained(stage)).length > 0)
+        yield { type: 'retain', stage: stage.name };
       const before = pruning.entries.get(stage.name);
-      const entry = pruning.settle(stage, left);
+      const entry = pruning.settle(stage);
       if (pruning.entries.get(stage.name) !== before)
         await writeLock(lockPath, pruning.entries);
       if (entry === 'forget') yield { type: 'forget', stage: stage.name };
@@ -471,9 +476,13 @@ export class Pipeline {
   }
 
   async #pruning(targets: PruneSelection['targets']): Promise<Pruning> {
+    const lock = await readLock(join(this.#root, this.#lock), this.#lock);
     return new Pruning({
       root: this.#root,
-      lock: await readLock(join(this.#root, this.#lock), this.#lock),
+      lock,
+      held: await new HeldFiles(this.#root).ofEach(
+        lock.values().flatMap((entry) => Object.keys(recordedFiles(entry))),
+      ),
       declared: new Map(
         this.#ordered.map(
           ({ stage, reads, outputs }): [string, DeclaredStage] => [

@@ -4,6 +4,7 @@ import {
   mkdir,
   readFile,
   readdir,
+  rename,
   rm,
   symlink,
   writeFile,
@@ -822,6 +823,132 @@ test('a symbolic link inside a package is recorded by its text: a link to anothe
     },
   ]);
 });
+
+// 'café' in Latin-1: a name that is not UTF-8, and what Node decodes it to.
+const latin1 = Buffer.from('caf\xe9', 'latin1');
+const decoded = latin1.toString();
+const anyBytes = {
+  skip:
+    process.platform === 'linux'
+      ? false
+      : 'the disk of macOS and of Windows holds no name that is not UTF-8',
+};
+
+void test.each(
+  [
+    { found: 'a folder input', input: 'corpus' },
+    { found: 'a glob', input: { glob: 'corpus/*' } },
+  ],
+  ({ found, input }) =>
+    test(
+      `plan refuses a file of ${found} whose name is not UTF-8, also beside a file with the decoded name`,
+      anyBytes,
+      async () => {
+        // Arrange
+        await using root = await new TemporaryFiles().directory(
+          'incremental-',
+          { files: { ...files, [`corpus/${decoded}`]: 'another file' } },
+        );
+        await runOnce(root.path);
+        await writeFile(
+          Buffer.concat([Buffer.from(join(root.path, 'corpus/')), latin1]),
+          'raw',
+        );
+        const planned = pipeline(root.path, [
+          stage(root.path, 'rank', { inputs: [input] }),
+        ]);
+
+        // Act, Assert
+        await assert.rejects(planned.plan(), {
+          name: 'DiskNameError',
+          message: `The path "${join(root.path, 'corpus', decoded)}" on the disk is not UTF-8, so it cannot be recorded: give each file and folder on it a UTF-8 name, then run again`,
+        });
+      },
+    ),
+);
+
+test(
+  'plan and run refuse a module behind a link to a folder whose name is not UTF-8, also beside a folder with the decoded name',
+  anyBytes,
+  async () => {
+    // Arrange
+    await using root = await new TemporaryFiles().directory('incremental-', {
+      files: {
+        ...files,
+        'code/helper.ts': "export { deep as helper } from './lib/deep.ts';\n",
+        'code/lib/deep.ts': files['code/deep.ts'],
+      },
+    });
+    await runOnce(root.path);
+    const lib = join(root.path, 'code/lib');
+    await rename(
+      lib,
+      Buffer.concat([Buffer.from(join(root.path, 'code/')), latin1]),
+    );
+    await symlink(latin1, lib);
+    await write(root.path, {
+      [`code/${decoded}/deep.ts`]: files['code/deep.ts'],
+    });
+    const refused = {
+      name: 'DiskNameError',
+      shown: join(root.path, 'code', decoded, 'deep.ts'),
+    };
+
+    // Act, Assert
+    await assert.rejects(
+      pipeline(root.path, [stage(root.path, 'rank')]).plan(),
+      refused,
+    );
+    await assert.rejects(runOnce(root.path), refused);
+  },
+);
+
+test('a glob matches a file whose real name has U+FFFD', async () => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('incremental-', {
+    files,
+  });
+  await runOnce(root.path);
+  await write(root.path, { 'corpus/\ufffd.jsonl': '{}\n' });
+
+  // Act
+  const plan = await pipeline(root.path, [stage(root.path, 'rank')]).plan();
+
+  // Assert
+  assert.deepEqual(plan.steps, [
+    {
+      action: 'run',
+      stage: 'rank',
+      trigger: 'automatic',
+      reasons: [{ kind: 'input', path: 'corpus/\ufffd.jsonl', change: 'new' }],
+    },
+  ]);
+});
+
+test(
+  'a symbolic link inside a package whose text is not UTF-8 is recorded by its bytes: other bytes make the stage stale',
+  anyBytes,
+  async () => {
+    // Arrange
+    await using root = await new TemporaryFiles().directory('incremental-', {
+      files,
+    });
+    const model = join(root.path, 'node_modules/dep/model.bin');
+    await symlink(latin1, model);
+    await runOnce(root.path);
+    await rm(model);
+    await symlink(Buffer.from('caf\xe8', 'latin1'), model);
+
+    // Act
+    const plan = await pipeline(root.path, [stage(root.path, 'rank')]).plan();
+
+    // Assert
+    assert.deepEqual(
+      plan.steps.map(({ action }) => action),
+      ['run'],
+    );
+  },
+);
 
 test('a reason names the version installed now, and none for a package no longer reached', async () => {
   // Arrange

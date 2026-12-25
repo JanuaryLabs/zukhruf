@@ -5,13 +5,18 @@ export type PruneSelection = {
   readonly targets?: readonly [string, ...string[]];
 };
 
-/** One recorded file that is on the disk and that its stage no longer declares. */
+/**
+ * One recorded file that is on the disk and that its stage no longer declares.
+ * When an earlier prune was killed or failed while it held the file, `path` is
+ * the name that this prune gave it, `.prune-…` in the same folder. Such a file
+ * is decided as the one that it was, and is listed also when it is declared.
+ */
 export type PruneFile =
   | { readonly action: 'delete'; readonly path: RelativePath }
   | {
       readonly action: 'leave';
       readonly path: RelativePath;
-      /** The lock has no record of its bytes: an edit, a run that failed after it wrote, or a link that leads to nothing. */
+      /** The lock has no record of its bytes: an edit, a run that failed after it wrote, or a link that leads to nothing. Or its folder has a name that is not UTF-8. */
       readonly why: 'modified';
     }
   | {

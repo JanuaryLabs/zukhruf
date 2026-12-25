@@ -1,6 +1,6 @@
 import { createHash, hash } from 'node:crypto';
 import { type Stats, createReadStream } from 'node:fs';
-import { glob, readdir, stat } from 'node:fs/promises';
+import { stat } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
 import type { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -9,6 +9,8 @@ import canonicalize from 'canonicalize';
 
 import { isErrno } from '@zukhruf/fs';
 
+import { filesMatching, filesUnder, requireText } from './disk-names.ts';
+import { isHeld } from './held-files.ts';
 import type { Input, JsonValue, RelativePath } from './stage.ts';
 
 /** The sha256 of a value's canonical JSON (RFC 8785). */
@@ -50,15 +52,11 @@ export async function inputFingerprints(
       for (const file of await filesAt(root, input)) files.add(file);
       continue;
     }
-    for await (const entry of glob(input.glob, {
+    for await (const file of filesMatching(input.glob, {
       cwd: root,
       exclude: [...(input.exclude ?? [])],
-      withFileTypes: true,
     }))
-      if (entry.isFile())
-        files.add(
-          posixPath(relative(root, join(entry.parentPath, entry.name))),
-        );
+      files.add(posixPath(relative(root, requireText(file))));
   }
   return fingerprintsOf(root, files);
 }
@@ -89,23 +87,18 @@ async function filesAt(
   }
   if (stats.isFile()) return [posixPath(relative(root, absolute))];
   if (!stats.isDirectory()) return [];
-  const entries = await readdir(absolute, {
-    recursive: true,
-    withFileTypes: true,
-  });
-  return entries
-    .filter((entry) => entry.isFile())
-    .map((entry) =>
-      posixPath(relative(root, join(entry.parentPath, entry.name))),
-    );
+  return (await filesUnder(absolute)).map((file) =>
+    posixPath(relative(root, requireText(file))),
+  );
 }
 
+// A file that a prune holds is about to go, so it is no input and no output.
 async function fingerprintsOf(
   root: string,
   files: ReadonlySet<RelativePath>,
 ): Promise<Map<RelativePath, string>> {
   const fingerprints = new Map<RelativePath, string>();
-  for (const file of [...files].sort())
+  for (const file of [...files].filter((path) => !isHeld(path)).sort())
     fingerprints.set(file, await fileFingerprint(join(root, file)));
   return fingerprints;
 }
