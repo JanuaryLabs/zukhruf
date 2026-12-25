@@ -43,6 +43,7 @@
   "dependencies": {
     "@zukhruf/errors": "*",
     "@zukhruf/fs": "*",
+    "minimatch": "^11.0.23",
     "yaml": "^2.9.1"
   }
 }

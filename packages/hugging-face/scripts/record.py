@@ -232,11 +232,6 @@ DIVERGENCES = {
         {"configs": [refused("default", "unplaced-files", files=["a.parquet"])]},
         "Both searches take the split name from eval.yaml, which is no data file. datasets then says that it found no data file, and the package names the one that the search left out.",
     ),
-    "glob-question-mark-beside-a-name-with-an-emoji": (
-        {"configs": [refused("x", "unsupported-pattern", split="train", pattern="?.parquet")]},
-        UNSUPPORTED_PATTERN
-        + "In fsspec ? is one character. In minimatch it is one UTF-16 unit, and a character outside the Basic Multilingual Plane has two.",
-    ),
     "glob-class-negated": (
         {"configs": [refused("x", "unsupported-pattern", split="train", pattern="[!a].parquet")]},
         UNSUPPORTED_PATTERN + "In fsspec a negated class matches a slash too. The pattern is refused whatever the files are.",

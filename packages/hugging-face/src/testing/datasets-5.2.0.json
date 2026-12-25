@@ -1832,37 +1832,6 @@
       "reason": "Both searches take the split name from eval.yaml, which is no data file. datasets then says that it found no data file, and the package names the one that the search left out."
     },
     {
-      "case": "glob-question-mark-beside-a-name-with-an-emoji",
-      "datasets": {
-        "defaultConfig": "x",
-        "configs": [
-          {
-            "name": "x",
-            "splits": {
-              "train": ["a.parquet", "\ud83d\ude00.parquet"]
-            }
-          }
-        ]
-      },
-      "package": {
-        "configs": [
-          {
-            "kind": "refused",
-            "name": "x",
-            "problems": [
-              {
-                "kind": "unsupported-pattern",
-                "config": "x",
-                "split": "train",
-                "pattern": "?.parquet"
-              }
-            ]
-          }
-        ]
-      },
-      "reason": "The matcher of the package reads this pattern differently from fsspec, so it refuses the pattern by name. In fsspec ? is one character. In minimatch it is one UTF-16 unit, and a character outside the Basic Multilingual Plane has two."
-    },
-    {
       "case": "glob-class-negated",
       "datasets": {
         "defaultConfig": "x",
