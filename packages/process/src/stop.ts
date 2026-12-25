@@ -10,8 +10,8 @@ export interface Members {
   /** The pid of the program. */
   readonly pid: number;
   /**
-   * Ends them. Resolves when they are gone, on Windows when the program alone
-   * has exited, or when nothing more can be sent.
+   * Ends them. Resolves when the program has exited, and the others are gone or
+   * got a SIGKILL. On Windows nothing waits for the others.
    */
   stop(): Promise<void>;
   /** Sends `name` to all of them; false when none is left. */
@@ -40,16 +40,19 @@ export class ProcessGroup implements Members {
 
   /**
    * SIGTERM and then SIGCONT to the group, and SIGKILL to the group when it
-   * still runs after the grace. Resolves when the program has ended and no
-   * member of the group is left.
+   * still runs after the grace. Resolves when the program has exited and no
+   * member of the group is left, or, after the SIGKILL, when the program has
+   * exited.
    *
-   * After the program ends, a member that SIGTERM ended, or the watcher of the
+   * After the program exits, a member that SIGTERM ended, or the watcher of the
    * keeper, can still be in the group for a moment, until it exits and its new
    * parent reaps it, so the group is polled until it is empty. After the SIGKILL
-   * nothing in the group can run, so nothing is polled then.
+   * no member can run on, so nothing is polled then: a member that its parent
+   * has not reaped yet can still be in the group as a zombie.
    *
    * The grace is on `clock`. The poll is in real time: the system empties the
-   * group, whatever clock a test gives.
+   * group, whatever clock a test gives. The wait for the exit has no limit after
+   * the SIGKILL, because no program can refuse it.
    */
   async stop(): Promise<void> {
     const { exit, grace, clock } = this.#program;
@@ -64,11 +67,7 @@ export class ProcessGroup implements Members {
     }, grace);
     const settled = new AbortController();
     try {
-      const killedFirst = await Promise.race([
-        exit.wait().then(() => false),
-        killed.wait().then(() => true),
-      ]);
-      if (killedFirst) return;
+      await exit.wait();
       const emptied = poll(async () => (this.#isEmpty() ? true : undefined), {
         interval: 10,
         clock: globalThis,
@@ -141,19 +140,17 @@ export class ProcessTree implements Members {
   /**
    * Kills the tree at once. A taskkill that hangs or fails leaves the program
    * running, so the program alone is killed when the grace has passed.
-   * Resolves at the exit of the program, or at that kill. The taskkill ends what
-   * the program started, and nothing waits for that end.
+   * Resolves at the exit of the program, also after that kill. The taskkill ends
+   * what the program started, and nothing waits for that end.
    */
   async stop(): Promise<void> {
     const { exit, grace, clock } = this.#program;
     this.#killer.kill('SIGTERM');
-    const killed = new Latch();
     const timer = clock.setTimeout(() => {
       this.#killer.nodeChildProcess.kill('SIGKILL');
-      killed.open();
     }, grace);
     try {
-      await Promise.race([exit.wait(), killed.wait()]);
+      await exit.wait();
     } finally {
       clock.clearTimeout(timer);
     }

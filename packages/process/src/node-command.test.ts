@@ -1067,7 +1067,9 @@ test('an admit that throws rejects the start with its error, and the group is em
   const groups: number[] = [];
 
   // Act
-  const started = node('setInterval(() => {}, 1000);').start({
+  const started = node('setInterval(() => {}, 1000);', {
+    clock: createClock(),
+  }).start({
     admit: (child) => {
       if (child.pid !== undefined) groups.push(child.pid);
       throw refused;
