@@ -334,6 +334,11 @@ export function openCommandChannel(
   return channel;
 }
 
+/** The channel of the session's exec or shell request, before and after its reply. undefined when there is none, or the server refused it. */
+export function commandChannel(session: Session): ServerChannel | undefined {
+  return session._channel;
+}
+
 /** After a refused exec or shell, the session can take another. */
 export function dropCommandChannel(session: Session): void {
   session._channel = undefined;

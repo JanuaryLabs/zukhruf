@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { type Duplex, addAbortSignal } from 'node:stream';
+import { setImmediate as nextMacrotask } from 'node:timers/promises';
 
 import { createClock } from '@sinonjs/fake-timers';
 import ssh2 from 'ssh2';
@@ -125,16 +126,18 @@ void test.each(
       expected: { message: 'ssh: the connection was lost' },
     },
     {
-      name: 'the close of the channel by the server fails with the error of the closed channel',
+      name: 'the close of the channel by the server after its last data fails, once that data is read, with the error of the closed channel',
       end: (
         stream: Duplex,
         _connection: ssh2.Connection,
         channel: ssh2.ServerChannel,
       ) => {
+        channel.write('the last data');
         channel.close();
-        // The stream fails its writes only at the end of its data, which
-        // comes only to a reader.
-        stream.resume();
+        // The stream fails its writes only at the end of its data.
+        stream.once('readable', () => {
+          stream.resume();
+        });
       },
       expected: { message: 'ssh: the channel is closed' },
     },
@@ -219,4 +222,32 @@ void test('a write that the channel took in the tick of the destroy does not fai
   // Assert
   await closed.wait();
   assert.deepEqual(results, [null]);
+});
+
+void test('a write that waits for window at the close of the channel by the server fails for a caller that reads nothing', async () => {
+  // Arrange
+  const { server, accepted } = unreadingServer();
+  await using serving = await serveSsh2(server);
+  await using client = await Client.dial(`127.0.0.1:${serving.address.port}`, {
+    user: 'test',
+    auth: [{ type: 'password', password: 'test' }],
+    hostKey: () => undefined,
+    clock: createClock(),
+  });
+  const waiting = await client.dial('tcp', '127.0.0.1:1');
+  waiting.on('error', () => {});
+  const { channel } = await accepted;
+  const failed: unknown[] = [];
+  waiting.write(Buffer.alloc(10 * 1024 * 1024), (error) => {
+    failed.push(error?.message);
+  });
+
+  // Act
+  channel.close();
+  // This channel opens after the close of the first one came.
+  await client.dial('tcp', '127.0.0.1:1');
+  await nextMacrotask();
+
+  // Assert
+  assert.deepEqual(failed, ['ssh: the channel is closed']);
 });

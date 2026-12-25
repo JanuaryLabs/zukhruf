@@ -1,4 +1,9 @@
-import { type Duplex, PassThrough, type Readable, Writable } from 'node:stream';
+import {
+  type Duplex,
+  PassThrough,
+  type Readable,
+  type Writable,
+} from 'node:stream';
 import { finished } from 'node:stream/promises';
 
 import ssh2, {
@@ -16,10 +21,12 @@ import ssh2, {
 import { Future, Latch } from '@zukhruf/async';
 
 import { splitHostPort } from './address.ts';
+import { ServerChannelStream } from './channel-stream.ts';
 import { isErrno } from './errno.ts';
 import { type PrivateKey, protocolKeyOf } from './private-key.ts';
 import type { Prompt } from './prompt.ts';
 import { PublicKey } from './public-key.ts';
+import { SessionOutput } from './session-output.ts';
 import {
   type SignalName,
   type TerminalModes,
@@ -29,6 +36,7 @@ import {
 import { onAlgorithmMismatch } from './ssh2-algorithm-negotiation.ts';
 import {
   SessionReplies,
+  commandChannel,
   dropCommandChannel,
   exitCommandChannel,
   halfClosing,
@@ -240,7 +248,11 @@ export class ServerConn implements AsyncDisposable {
     const opened = Promise.withResolvers<Duplex>();
     const done = (error: Error | undefined, channel: ServerChannel): void => {
       if (error) opened.reject(error);
-      else opened.resolve(halfClosing(channel));
+      else {
+        opened.resolve(
+          streamChannel(channel, this.#connection, this.#transport),
+        );
+      }
     };
     if (network === 'unix') {
       this.#connection.openssh_forwardOutStreamLocal(address, done);
@@ -285,6 +297,39 @@ function joinHostPort(host: string, port: number): string {
   return host.includes(':') ? `[${host}]:${port}` : `${host}:${port}`;
 }
 
+/** The stream of a channel that is not a session. Its end sends EOF, and a write that the client did not take before it left fails. */
+function streamChannel(
+  channel: ServerChannel,
+  connection: Connection,
+  transport: Duplex,
+): Duplex {
+  const stream = new ServerChannelStream(halfClosing(channel));
+  // Node throws the error of a stream with no listener. A client that leaves
+  // must not end the server, and the write, a pipeline and finished() still
+  // get the error.
+  stream.on('error', () => {});
+  const channelClosed = (): void => stream.channelClosed();
+  // At CHANNEL_CLOSE, ssh2 1.17.0 ends the stderr of a server's channel at once
+  // (onCHANNEL_CLOSE in utils.js), but it emits the close of the channel only
+  // once all its data is read. The host cannot end this stderr: only a session
+  // gives it one.
+  channel.stderr.once('finish', channelClosed);
+  if (transport.closed) {
+    // ssh2 ends only the channels that were open when the connection closed.
+    channel.push(null);
+    channelClosed();
+  } else {
+    // The finish comes a tick later: too late for a write in the host's own close
+    // listener of the socket, which would report success.
+    connection.once('close', channelClosed);
+    // A connection can outlive any number of its channels.
+    stream.once('close', () => {
+      connection.off('close', channelClosed);
+    });
+  }
+  return stream;
+}
+
 /** Listens for the channels and the global requests from the start, so that none comes before a listener. */
 function attach(
   connection: Connection,
@@ -293,6 +338,8 @@ function attach(
 ): Attached {
   removeKeepalive(connection);
   parseTerminalModes(connection);
+  // Each open channel listens for the close, and the client sets their number.
+  connection.setMaxListeners(0);
   const channels = new Inbox<IncomingChannel>();
   const requests = new Inbox<GlobalRequest>();
   const closed = new Latch();
@@ -317,7 +364,7 @@ function attach(
         type: 'direct-tcpip',
         address: joinHostPort(request.destIP, request.destPort),
         origin: joinHostPort(request.srcIP, request.srcPort),
-        accept: () => halfClosing(accept()),
+        accept: () => streamChannel(accept(), connection, transport),
         reject,
       },
       reject,
@@ -328,7 +375,7 @@ function attach(
       {
         type: 'direct-streamlocal@openssh.com',
         path: request.socketPath,
-        accept: () => halfClosing(accept()),
+        accept: () => streamChannel(accept(), connection, transport),
         reject,
       },
       reject,
@@ -611,7 +658,7 @@ export class ServerSession {
   readonly #requests = new Inbox<SessionRequest>();
   /** The channel of the accepted exec or shell request. */
   readonly #command = new Future<ServerChannel>();
-  readonly #outputsEnded = new Latch();
+  readonly #outputsEnded: Future<void>;
   readonly #closed = new Latch();
 
   private constructor(
@@ -623,44 +670,56 @@ export class ServerSession {
     this.#session = session;
     const stdin = new PassThrough();
     this.stdin = stdin;
-    this.stdout = this.#output((channel) => channel);
-    this.stderr = this.#output((channel) => channel.stderr);
-    let closedWithoutCommand: Error | undefined;
+    const stdout = new SessionOutput(() => this.#command.wait());
+    const stderr = new SessionOutput(async () => {
+      const channel = await this.#command.wait();
+      return channel.stderr;
+    });
+    this.stdout = stdout;
+    this.stderr = stderr;
     // EOF follows the end of both stdout and stderr, as sshd sends it: no
     // extended data may follow EOF.
-    void Promise.all([
-      finished(this.stdout),
-      finished(this.stderr),
-      this.#command.wait(),
-    ]).then(
-      ([, , channel]) => {
-        channel.eof();
-        this.#outputsEnded.open();
-      },
-      (error: unknown) => {
-        // A session that closed before it accepted a command has no EOF to send.
-        if (error !== closedWithoutCommand) throw error;
-      },
+    this.#outputsEnded = Future.run(async () => {
+      const [channel] = await Promise.all([
+        this.#command.wait(),
+        finished(stdout),
+        finished(stderr),
+      ]);
+      channel.eof();
+    });
+    // The channel ends stdin after its last data, which can wait there when the
+    // session closes. A session that closes before a command has no data.
+    void this.#command.wait().then(
+      (channel) => channel.pipe(stdin),
+      () => stdin.end(),
     );
     const close = (): void => {
       this.#requests.end();
-      closedWithoutCommand ??= new Error(
-        'ssh: exit() needs an exec or shell request that the server accepted',
-      );
-      this.#command.reject(closedWithoutCommand);
-      stdin.end();
+      // The client left, so a command that the server did not answer yet needs
+      // no answer: its session ends as that of an accepted one does.
+      const channel = commandChannel(session);
+      if (channel) this.#command.resolve(channel);
+      else {
+        this.#command.reject(
+          new Error(
+            'ssh: exit() needs an exec or shell request that the server accepted',
+          ),
+        );
+      }
+      stdout.channelClosed();
+      stderr.channelClosed();
       this.#closed.open();
     };
     session.once('close', close);
     void connectionClosed.wait().then(close);
-    this.#listen(stdin);
+    this.#listen();
   }
 
   requests(): AsyncIterable<SessionRequest> {
     return this.#requests.values;
   }
 
-  /** Sends exit-status, or exit-signal, and closes the channel. */
+  /** Sends exit-status, or exit-signal, and closes the channel. When stdout or stderr failed, such as with `ssh: the channel is closed` for a client that left before it took the output, it closes the channel with no status and rejects with that error. */
   async exit(
     status:
       | number
@@ -673,7 +732,12 @@ export class ServerSession {
     const channel = await this.#command.wait();
     this.stdout.end();
     this.stderr.end();
-    await this.#outputsEnded.wait();
+    try {
+      await this.#outputsEnded.wait();
+    } catch (error) {
+      channel.close();
+      throw error;
+    }
     exitCommandChannel(
       this.#connection,
       this.#session,
@@ -689,7 +753,7 @@ export class ServerSession {
     await this.#closed.wait();
   }
 
-  #listen(stdin: PassThrough): void {
+  #listen(): void {
     const session = this.#session;
     const replies = new SessionReplies(this.#connection, session);
     const deliver = (
@@ -776,7 +840,6 @@ export class ServerSession {
         request({
           accept: () => {
             reply(true);
-            channel.pipe(stdin);
             this.#command.resolve(channel);
           },
           reject: refuse,
@@ -802,20 +865,5 @@ export class ServerSession {
           slot(reject)(false),
       );
     }
-  }
-
-  /** A stream that waits for the channel of the command, and writes to it. */
-  #output(stream: (channel: ServerChannel) => Writable): Writable {
-    return new Writable({
-      write: (chunk: Buffer, _encoding, callback) => {
-        this.#command
-          .wait()
-          .then((channel) => stream(channel).write(chunk, callback))
-          .catch(callback);
-      },
-      final: (callback) => {
-        callback();
-      },
-    });
   }
 }

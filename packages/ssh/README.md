@@ -441,21 +441,34 @@ async function accept(socket: Socket): Promise<void> {
       }
     },
   });
-  const sessions: Promise<void>[] = [];
   for await (const channel of conn.channels()) {
     if (channel.type !== 'session') {
       channel.reject();
       continue;
     }
-    sessions.push(serve(channel.accept()));
+    serve(channel.accept()).catch(report);
   }
-  await Promise.allSettled(sessions);
+}
+
+// A client that leaves rejects a promise here: it must not end the server.
+function report(error: unknown): void {
+  console.error(error);
 }
 
 createServer((socket) => {
-  void accept(socket);
+  accept(socket).catch(report);
 }).listen(2222);
 ```
+
+A client can leave while the server still writes: it closes the channel, or the connection ends. A write that the client did not take then fails with `ssh: the channel is closed`, as Go's `Channel.Write` returns `io.EOF` (`reserve` in `ssh/common.go:711-729` of `golang.org/x/crypto` v0.59.0). When no write waits, the next write fails with it. This is true for `stdout` and `stderr` of a session, for an accepted channel, and for a channel of `forward()`. The failure destroys the stream, so each write after it gets Node's `ERR_STREAM_DESTROYED`. A write to an accepted channel or a channel of `forward()` that the client closed gets it too once the server read the stream to its end.
+
+An accepted channel or a channel of `forward()` can still hold data that the server did not read when the client leaves. A write then fails at once and the stream drops that data; with no write, the data can still be read.
+
+A client that stays and does not read is no failure: the write waits until the client reads.
+
+`exit()` rejects with the error of a `stdout` or `stderr` that failed, because the client left or because the server destroyed the stream. It then sends no status, and closes the channel. When the client left and there was no output left to take, `exit()` resolves, also when the client left before the server accepted its command: no one is there to get the status, and sshd drops the status of a closed channel too (`session_close_by_pid` in OpenSSH's `session.c`, lines 2424-2436 of 10.5p1). `stdin` still gives all the data that the client sent before it left, and then ends.
+
+An `error` event of `stdout`, `stderr`, an accepted channel or a channel of `forward()` does not end the server process when nothing listens for it. A promise that the package returns is the host's to handle, and Node ends the process at a rejection that nothing handles. `ServerConn.handshake` rejects when a client leaves before its login, as a port scan does, and `exit()` rejects when a client leaves before it took the output. So the example above gives each promise its `catch` at once. A `Promise.allSettled` after the loop is too late: the loop goes on while the connection is open.
 
 ## Errors
 
@@ -911,7 +924,7 @@ export class ServerSession {
   readonly stdout: Writable;
   readonly stderr: Writable;
   requests(): AsyncIterable<SessionRequest>;
-  /** Sends exit-status, or exit-signal, and closes the channel. */
+  /** Sends exit-status, or exit-signal, and closes the channel. When stdout or stderr failed, such as with `ssh: the channel is closed` for a client that left before it took the output, it closes the channel with no status and rejects with that error. */
   exit(
     status:
       | number

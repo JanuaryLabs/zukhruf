@@ -190,7 +190,7 @@ A channel that the client asks the server to open: a session, a `direct-tcpip` s
 _Avoid_: Channel request (RFC 4254 uses "request" for messages on an open channel)
 
 **Server session**:
-A session channel that the server accepted: `accept()` of a `'session'` incoming channel gives a `ServerSession`. Its `stdin`, `stdout` and `stderr` are the data of the channel. `requests()` gives its session requests, and `exit()` sends the exit status, or `exit-signal`, and closes the channel. Go has no type for it: Go's `NewChannel.Accept` gives an `ssh.Channel` and its requests.
+A session channel that the server accepted: `accept()` of a `'session'` incoming channel gives a `ServerSession`. Its `stdin`, `stdout` and `stderr` are the data of the channel. `requests()` gives its session requests, and `exit()` sends the exit status, or `exit-signal`, and closes the channel. When the client left before it took the output, or an output failed, `exit()` rejects and sends no status; the host handles that rejection. Go has no type for it: Go's `NewChannel.Accept` gives an `ssh.Channel` and its requests.
 _Avoid_: Session (alone: the client's `Session`), shell, process
 
 **Global request**:

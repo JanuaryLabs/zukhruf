@@ -51,11 +51,18 @@ function openPhase(channel: Channel, waiting: Set<Callback>): ChannelPhase {
   };
 }
 
-// The server or the connection closed the channel: ssh2 sends nothing more on
-// it. A write waits in `waiting` for the destroy of the stream to fail it.
-function closedPhase(waiting: Set<Callback>): ChannelPhase {
+// The other side or the connection closed the channel: ssh2 sends nothing more
+// on it. A write waits in `waiting` for the destroy of the stream to fail it,
+// and `endWriting` brings that destroy.
+function closedPhase(
+  waiting: Set<Callback>,
+  endWriting: () => void,
+): ChannelPhase {
   return {
-    write: (_chunk, callback) => void waiting.add(callback),
+    write(_chunk, callback) {
+      waiting.add(callback);
+      endWriting();
+    },
     end() {},
     close() {},
   };
@@ -84,7 +91,7 @@ export class ChannelStream extends Duplex {
     const destroyIfLost = (): boolean => {
       const cause = lost();
       if (cause === undefined) return false;
-      this.#phase = closedPhase(this.#waiting);
+      this.#closePhase();
       this.destroy(new Error('ssh: the connection was lost', { cause }));
       return true;
     };
@@ -93,11 +100,8 @@ export class ChannelStream extends Duplex {
     });
     channel.once('close', () => {
       if (destroyIfLost()) return;
-      this.#phase = closedPhase(this.#waiting);
+      this.#closePhase();
       this.push(null);
-      // A write that fails destroys the stream, which drops what is left to
-      // read, so a write fails as a write to a closed socket does only at the
-      // end of the data.
       const close = (): void => {
         this.destroy(
           this.#waiting.size === 0
@@ -106,7 +110,33 @@ export class ChannelStream extends Duplex {
         );
       };
       if (this.readableEnded) close();
-      else this.once('end', close);
+      else {
+        this.once('end', close);
+        if (this.#waiting.size > 0) this.endWriting();
+      }
+    });
+  }
+
+  /**
+   * Brings the failure of a write that a closed channel cannot take. A failure
+   * destroys the stream, which drops what is left to read, so the write fails
+   * as a write to a closed socket does only at the end of the data. Node emits
+   * that end only to a reader. read(0) emits it too, when nothing is left to
+   * read, so that a caller that only writes gets the failure.
+   */
+  protected endWriting(): void {
+    this.read(0);
+  }
+
+  /** The channel takes no more writes: ends the one that waits, and each later one. */
+  protected closeWriting(): void {
+    this.#closePhase();
+    if (this.#waiting.size > 0) this.endWriting();
+  }
+
+  #closePhase(): void {
+    this.#phase = closedPhase(this.#waiting, () => {
+      this.endWriting();
     });
   }
 
@@ -144,5 +174,26 @@ export class ChannelStream extends Duplex {
     if (error === null) new Writable().destroy().write('', fail);
     else process.nextTick(fail, error);
     callback(error);
+  }
+}
+
+/**
+ * The stream of a channel that a server accepted or opened. A handler reads a
+ * request and waits for the write of its answer before it reads on, so a write
+ * that waited for the end of the unread data would wait for ever. It fails as
+ * soon as the stream knows that the channel closed, as Go's Channel.Write does.
+ */
+export class ServerChannelStream extends ChannelStream {
+  constructor(channel: Channel) {
+    super(channel, () => undefined);
+  }
+
+  /** The client closed the channel, or the connection ended. ssh2 emits the close of the channel only once its data is read. Without a write, that data can still be read. */
+  channelClosed(): void {
+    this.closeWriting();
+  }
+
+  protected override endWriting(): void {
+    this.destroy(new Error('ssh: the channel is closed'));
   }
 }
