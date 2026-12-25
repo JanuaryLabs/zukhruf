@@ -218,11 +218,12 @@ function fromSql(type: typeof HalfVector, text: string): HalfVector;
 
 ## Errors
 
-| Error                              | When                                                                   | The caller's next step                                   |
-| ---------------------------------- | ---------------------------------------------------------------------- | -------------------------------------------------------- |
-| `DimensionMismatchError`           | Two vectors of one call have other dimensions. `expected` and `actual` | Use one model for both vectors                           |
-| `ZeroVectorError` (a `RangeError`) | A vector with no length is normalized                                  | Skip the vector, or fail its record                      |
-| `SqliteVecLoadedError`             | `install` on a database that loaded sqlite-vec                         | Use the functions of sqlite-vec, which are already there |
+| Error                              | When                                                                                                                                                                   | The caller's next step                                                              |
+| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `DimensionMismatchError`           | Two vectors of one call have other dimensions. `expected` and `actual`                                                                                                 | Use one model for both vectors                                                      |
+| `ZeroVectorError` (a `RangeError`) | A vector with no length is normalized                                                                                                                                  | Skip the vector, or fail its record                                                 |
+| `SqliteVecLoadedError`             | `install` on a database that loaded sqlite-vec                                                                                                                         | Use the functions of sqlite-vec, which are already there                            |
+| `TypeError`                        | `fromSql` or `sqlType` gets a class that its engine does not take, or any function gets a vector of another copy of the package. Two installed versions are two copies | Pass a class that the function takes, and install one version of `@zukhruf/vectors` |
 
 ## SQL Server: what the probes found
 

@@ -148,7 +148,7 @@ export function toSql(vector: Vector | Int8Vector | BitVector): Uint8Array {
   ).slice();
 }
 
-/** Reads the bytes of `toSql` as a vector of the type. A BLOB whose length does not fit the type is a `RangeError`. */
+/** Reads the bytes of `toSql` as a vector of the type. A BLOB whose length does not fit the type is a `RangeError`. A class that is not of this copy of the package is a `TypeError`. */
 export function fromSql(type: typeof Vector, blob: Uint8Array): Vector;
 export function fromSql(type: typeof Int8Vector, blob: Uint8Array): Int8Vector;
 export function fromSql(type: typeof BitVector, blob: Uint8Array): BitVector;
@@ -164,6 +164,13 @@ export function fromSql(
   }
   if (type === BitVector) {
     return bitVectorOver(blob.slice());
+  }
+  // A second installed copy of the package has classes of its own, and the
+  // bytes do not say their element type, so another class is not read as float32.
+  if (type !== Vector && !(type.prototype instanceof Vector)) {
+    throw new TypeError(
+      `fromSql takes Vector, Int8Vector or BitVector of this copy of @zukhruf/vectors, not another class named ${type.name}`,
+    );
   }
   if (blob.length % 4 !== 0) {
     throw new RangeError(
