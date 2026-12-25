@@ -1,5 +1,7 @@
 # One status picks the shape and the color
 
+Corrected in part on 2026-12-25 (backlog #10122): the kit's `Spinner` no longer turns under `prefers-reduced-motion: reduce`. Since 1a10214e0 it fades in and out in place there. So one reason below against it for `in-progress`, that it does not stop for reduced motion, is no longer true. The option stays rejected for the other two: its `role="status"` and its English name "Loading".
+
 Status: Accepted 2026-12-24 (backlog #10089).
 
 Decision-makers: Ezz, on the API and on the change that a user sees ("Build as proposed", 2026-12-24); the context-compiler session that built it, on the drawing and the token values.
