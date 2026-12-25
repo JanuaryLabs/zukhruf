@@ -7,7 +7,9 @@ import { modelCallError } from '@zukhruf/model-middleware/calls';
 import { BatchSdkError } from './batch-sdk-error.ts';
 
 // The one exit of the package: what a thrown error is once it leaves in a
-// rejection, a refusal or an event (ADR 0015). The reason of an aborted signal
+// rejection, a refusal or an event (ADR 0015). A failed result of a LocalBatch
+// takes its message from here too, while its type and statusCode stay those of
+// the error that was thrown. The reason of an aborted signal
 // leaves as it is, also from inside an error of the AI SDK. A failed model call
 // leaves as a ModelCallError. Any other error of the AI SDK, and Node's for a
 // text that is no URL, leaves as a BatchSdkError. Neither has a request or an

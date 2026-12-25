@@ -53,7 +53,7 @@ A start with no batch in the reference and no proof that nothing started: the pr
 _Avoid_: Orphan, failed start, lost batch
 
 **Exit**:
-The one step that each error of a send and of a token count passes when it leaves the package, in a rejection, a refusal or a progress event. A failed model call leaves as a ModelCallError, any other error of the AI SDK and Node's error for a text that is no URL as a BatchSdkError with no request and no answer in it, and the signal's reason and a bug as they are ([ADR 0015](./docs/adr/0015-an-error-leaves-the-package-through-one-exit-and-an-ai-sdk-error-that-is-no-failed-model-call-leaves-as-a-batchsdkerror.md)).
+The one step that each error of a send and of a token count passes when it leaves the package, in a rejection, a refusal or a progress event. The message of a failed result of a local batch passes it too, while the type and statusCode of that result stay those of the error. A failed model call leaves as a ModelCallError, any other error of the AI SDK and Node's error for a text that is no URL as a BatchSdkError with no request and no answer in it, and the signal's reason and a bug as they are ([ADR 0015](./docs/adr/0015-an-error-leaves-the-package-through-one-exit-and-an-ai-sdk-error-that-is-no-failed-model-call-leaves-as-a-batchsdkerror.md)).
 _Avoid_: Error mapper, boundary, sanitizer
 
 **Local batch**:
