@@ -74,7 +74,9 @@ export class Journal<Entry> {
   async append(entry: Entry): Promise<void> {
     // Typed as a string, but it is `undefined` for a value with no JSON text,
     // such as a function, or an object whose `toJSON` gives `undefined`.
-    const json: unknown = JSON.stringify(entry);
+    // The null replacer changes no byte. It keeps V8 off a fast path that ends the process
+    // for a flat text of 256 MiB or more: https://github.com/nodejs/node/issues/66489
+    const json: unknown = JSON.stringify(entry, null);
     if (typeof json !== 'string')
       throw new TypeError(
         'The entry has no JSON text: JSON.stringify gives undefined for it',

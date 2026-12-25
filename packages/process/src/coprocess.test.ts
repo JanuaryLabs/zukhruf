@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { hash } from 'node:crypto';
 
 import { test } from '@zukhruf/parameterized-test';
 
@@ -293,6 +294,42 @@ test('a request of null is sent, because null has a JSON text', async () => {
 
   // Assert
   assert.deepEqual(answer, { got: 'null\n' });
+});
+
+// With no null replacer in `send`, Node 26.15 ends this whole test process here: https://github.com/nodejs/node/issues/66489
+test('a request of a flat text of 270 MB reaches the process, and its answer of the same size arrives (the test takes about 1.7 GB of memory)', async () => {
+  // Arrange: text from a Buffer is flat.
+  const mirror = new Command(
+    process.execPath,
+    ['-e', 'process.stdin.pipe(process.stdout);'],
+    { clock: globalThis, env: {}, name: 'Mirror' },
+  );
+  await using coprocess = new Coprocess(await mirror.start());
+  const text = Buffer.alloc(270_000_000, 'x').toString('latin1');
+
+  // Act
+  const answer = await coprocess.request(text);
+
+  // Assert: by hash, because the message of a failed `equal` would hold both texts.
+  assert.equal(hash('sha256', String(answer)), hash('sha256', text));
+});
+
+// With no null replacer in `send`, Node 26.15 ends this whole test process here: https://github.com/nodejs/node/issues/66489
+test('a request of a flat text of 540 MB as JSON rejects with a RangeError and writes nothing, and the next request gets its answer (the test takes about 1.1 GB of memory)', async () => {
+  // Arrange
+  await using coprocess = new Coprocess(await recorder().start());
+
+  // Act: text from a Buffer is flat, and nothing holds it once the request ended.
+  const refused = coprocess.request(
+    Buffer.alloc(270_000_000, '"').toString('latin1'),
+  );
+
+  // Assert
+  await assert.rejects(refused, {
+    name: 'RangeError',
+    message: 'Invalid string length',
+  });
+  assert.deepEqual(await coprocess.request({ n: 1 }), { got: '{"n":1}\n' });
 });
 
 const SENDS: readonly {

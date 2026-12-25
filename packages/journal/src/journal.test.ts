@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { hash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { mkdir, readFile, rmdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -562,6 +563,47 @@ describe('append', () => {
     );
     assert.equal(await readFile(path, 'utf8'), '0\n1\n2\n3\n4\n5\n');
     assert.deepEqual(await journal.read(), [0, 1, 2, 3, 4, 5]);
+  });
+
+  // With no null replacer in `append`, Node 26.15 ends this whole test process here: https://github.com/nodejs/node/issues/66489
+  test('writes a flat text of 270 MB, and read gives it back (the test takes about 2.2 GB of memory)', async () => {
+    // Arrange: text from a Buffer is flat.
+    await using scratch = await new TemporaryFiles().directory('journal-');
+    const journal = new Journal(join(scratch.path, 'run.jsonl'), String);
+    const text = Buffer.alloc(270_000_000, 'x').toString('latin1');
+
+    // Act
+    await journal.append(text);
+    const entries = await journal.read();
+
+    // Assert: by hash, because the message of a failed `equal` would hold both texts.
+    assert.deepEqual(
+      entries.map((entry) => hash('sha256', entry)),
+      [hash('sha256', text)],
+    );
+  });
+
+  // With no null replacer in `append`, Node 26.15 ends this whole test process here: https://github.com/nodejs/node/issues/66489
+  test('rejects a flat text of 540 MB as JSON with a RangeError and writes nothing for it, and the next append is written (the test takes about 1.1 GB of memory)', async () => {
+    // Arrange
+    await using scratch = await new TemporaryFiles().directory('journal-');
+    const path = join(scratch.path, 'run.jsonl');
+    const journal = new Journal(path, (value) => value);
+    await journal.append({ query: 'q1' });
+
+    // Act: text from a Buffer is flat, and nothing holds it once the append ended.
+    const refused = journal.append(
+      Buffer.alloc(270_000_000, '"').toString('latin1'),
+    );
+
+    // Assert
+    await assert.rejects(refused, {
+      name: 'RangeError',
+      message: 'Invalid string length',
+    });
+    assert.equal(await readFile(path, 'utf8'), '{"query":"q1"}\n');
+    await journal.append({ query: 'q2' });
+    assert.deepEqual(await journal.read(), [{ query: 'q1' }, { query: 'q2' }]);
   });
 });
 
