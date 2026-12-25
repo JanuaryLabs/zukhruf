@@ -260,16 +260,16 @@ Ezz ruled on each decision on 2026-12-16 ("Approve, build it"). Each decision na
 
 ## Who uses it
 
-| Consumer                                                                                                     | How                                                                                                                                                                                                                    | Record |
-| ------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
-| agent-plugin `apps/coding/hooks/shell-guard/shell-lex.ts`                                                    | moved here; deleted in agent-plugin a2fee76                                                                                                                                                                            | #6301  |
-| agent-plugin `apps/coding/hooks/shell-guard/shell-traps.ts`                                                  | moved in agent-plugin ba2b86a: `shellTrap` reads each command through `ShellParser` and `walk()` (^0.8.626); `programWords` stays; since a2fee76 it reaches the walk through agent-plugin's `shell-walk.ts` (^0.8.631) | #6301  |
-| agent-plugin `apps/coding/hooks/shell-guard/block-git-mutation.ts`                                           | moved in agent-plugin a2fee76: `walkGit` reads the walk through `shell-walk.ts`'s `walkLine` (async, the hook's own environment, ^0.8.631); `callWords` and `processEnvironment` are gone                              | #6301  |
-| agent-plugin `apps/coding/hooks/subagents/src/shell.ts`                                                      | `simpleCommands` on shell-quote and its `WRAPPERS` go; `gitSubcommand` stays (git grammar)                                                                                                                             | #6301  |
-| agent-plugin `apps/personal/skills/housekeeping/src/session.mjs`                                             | the hand lexer `simpleCommands` (`:150`), `LEADING`, `commandWords` go; `commandsIn` (`:303`) walks                                                                                                                    | #6301  |
-| agent-plugin `apps/personal/hooks/ezzs-way-of-coding/rules/failures.ts`, `rules/shell.ts`, `rules/memory.ts` | `programsOf` (`failures.ts`), `shellSegments` + `COMMAND_WRAPPERS` regex (`shell.ts:12`, `:39`) and `programAt` + `WRAPPERS`/`TIMEOUT` (`memory.ts`, agent-plugin c94ac09) go                                          | #6301  |
-| agent-backlog `apps/eval/dataset/src/sources/agent-searches/backlog-calls.ts`                                | moved in agent-backlog 795c81f (#8104): `backlogCommands` walks each line, and shell-quote is gone; moved to `backlog-calls.ts` in agent-backlog 495a6e1, which reads the two CLI grammars as `Grammar` strategies     | #8104  |
-| agent-backlog `apps/sqlite-bench/src/weights.ts`                                                             | moved in 795c81f (#8104); ledger `docs/copied-code.md` C8 is closed                                                                                                                                                    | #8104  |
+| Consumer                                                                                          | How                                                                                                                                                                                                                    | Record |
+| ------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
+| agent-plugin `apps/coding/hooks/shell-guard/shell-lex.ts`                                         | moved here; deleted in agent-plugin a2fee76                                                                                                                                                                            | #6301  |
+| agent-plugin `packages/shell-traps/src/shell-traps.ts`                                            | reads every command through the `ShellWalk` that the hook passes to `shellTrap(walk, command)`; moved onto the walk in ba2b86a, and out of the hook in 040c71e (`shell-walk.ts` is beside it); it keeps `programWords` | #6301  |
+| agent-plugin `apps/coding/hooks/shell-guard/block-git-mutation.ts`                                | moved in agent-plugin a2fee76: `walkGit` calls `walk.line()` of a `ShellWalk` from `@agent-plugin/shell-traps/walk`; `loadWalk()` makes its parser and environment; `callWords` and `processEnvironment` are gone      | #6301  |
+| agent-plugin `apps/coding/hooks/subagents/src/shell.ts`                                           | `simpleCommands` on shell-quote and its `WRAPPERS` go; `gitSubcommand` stays (git grammar)                                                                                                                             | #6301  |
+| agent-plugin `apps/personal/skills/housekeeping/src/session.mjs`                                  | the hand lexer `simpleCommands` (`:150`), `LEADING`, `commandWords` go; `commandsIn` (`:303`) walks                                                                                                                    | #6301  |
+| agent-plugin `packages/ezzs-way-rules/src/rules/failures.ts`, `rules/shell.ts`, `rules/memory.ts` | `programsOf` (`failures.ts`), `shellSegments` + `COMMAND_WRAPPERS` regex (`shell.ts:12`, `:39`) and `programAt` + `WRAPPERS`/`TIMEOUT` (`memory.ts`, agent-plugin c94ac09) go                                          | #6301  |
+| agent-backlog `apps/eval/dataset/src/sources/agent-searches/backlog-calls.ts`                     | moved in agent-backlog 795c81f (#8104): `backlogCommands` walks each line, and shell-quote is gone; moved to `backlog-calls.ts` in agent-backlog 495a6e1, which reads the two CLI grammars as `Grammar` strategies     | #8104  |
+| agent-backlog `apps/sqlite-bench/src/weights.ts`                                                  | moved in 795c81f (#8104); ledger `docs/copied-code.md` C8 is closed                                                                                                                                                    | #8104  |
 
 Before and after, agent-backlog `agent-searches.ts` (now `sources/agent-searches/backlog-calls.ts`):
 
@@ -344,10 +344,12 @@ if (walked.kind === 'stopped') return walked.value;
 for (const script of scripts) { const reason = trap(script); if (reason) return reason; }
 return null;
 
-// After; shell: the hook's one ShellParser, made from the main.wasm beside its bundle.
+// After; walk: the ShellWalk that shellTrap(walk, command) takes first. The hook's loadWalk() makes it from its one
+// ShellParser and its environment (each variable of the hook's process.env but PWD, plus HOME; rest 'unset'), and
+// line() is parser.parse(text, variant).walk({ cwd, environment, read: (path) => readFileSync(path, 'utf8') }).
 const scripts: Script[] = [];
 try {
-  for await (const item of shell.parse(command, dialect).walk({ cwd, environment: HOOK_ENVIRONMENT /* each variable of the hook's process.env but PWD, plus HOME; rest 'unset' */, read: (path) => readFileSync(path, 'utf8') })) {
+  for await (const item of walk.line(command, dialect, cwd)) {
     if (item.kind === 'script') { scripts.push(item); continue; }
     if (item.kind === 'unwalked') return unwalked(item);           // as shellTrap does today (shell-traps.ts:1796)
     const reason = sedInPlace(item) ?? closeCheckFiltered(item) ?? /* … */ undefined;
@@ -355,7 +357,7 @@ try {
   }
 } catch (error) {
   if (!(error instanceof ShellSyntaxError)) throw error;           // block-git-mutation fails closed on any throw
-  return unreadable(error, dialect);
+  return unreadable(walk, error, dialect);
 }
 for (const script of scripts) { const reason = trap(script); if (reason) return reason; }
 return null;
