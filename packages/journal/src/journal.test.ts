@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
+import { mkdir, readFile, rmdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
+import { setImmediate as nextTurn } from 'node:timers/promises';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 
@@ -126,6 +128,32 @@ describe('read', () => {
       assert.match(error.cause.message, /not a finished query/);
       return true;
     });
+  });
+
+  test('gives the entries of the calls before it, and none of an append after it', async () => {
+    // Arrange
+    await using scratch = await new TemporaryFiles().directory('journal-');
+    const journal = new Journal(join(scratch.path, 'run.jsonl'), done);
+
+    // Act
+    const appending = [
+      journal.append({ query: 'q1', score: 1 }),
+      journal.append({ query: 'q2', score: 2 }),
+    ];
+    const reading = journal.read();
+    appending.push(journal.append({ query: 'q3', score: 3 }));
+    await Promise.all(appending);
+
+    // Assert
+    assert.deepEqual(await reading, [
+      { query: 'q1', score: 1 },
+      { query: 'q2', score: 2 },
+    ]);
+    assert.deepEqual(await journal.read(), [
+      { query: 'q1', score: 1 },
+      { query: 'q2', score: 2 },
+      { query: 'q3', score: 3 },
+    ]);
   });
 });
 
@@ -275,6 +303,131 @@ describe('append', () => {
     );
   });
 
+  // The synchronous read runs before any later write can start, so the file
+  // holds only what was written when the first of the appends resolved.
+  test('writes the entries of all the appends called during a write in the one write after it', async () => {
+    // Arrange
+    await using scratch = await new TemporaryFiles().directory('journal-');
+    const path = join(scratch.path, 'run.jsonl');
+    const journal = new Journal(path, done);
+    const writing = journal.append({ query: 'q0', score: 0 });
+    await nextTurn();
+
+    // Act
+    const [first, ...others] = [1, 2, 3, 4, 5].map((score) =>
+      journal.append({ query: `q${score}`, score }),
+    );
+    await first;
+    const text = readFileSync(path, 'utf8');
+    await Promise.all([writing, ...others]);
+
+    // Assert
+    assert.equal(
+      text,
+      [0, 1, 2, 3, 4, 5]
+        .map((score) => `{"query":"q${score}","score":${score}}\n`)
+        .join(''),
+    );
+    assert.equal(await readFile(path, 'utf8'), text);
+  });
+
+  test('writes an entry together with an earlier one that still waits behind a read', async () => {
+    // Arrange
+    await using scratch = await new TemporaryFiles().directory('journal-');
+    const path = join(scratch.path, 'run.jsonl');
+    const journal = new Journal(path, done);
+    const writing = journal.append({ query: 'q1', score: 1 });
+    const reading = journal.read();
+    const waiting = journal.append({ query: 'q2', score: 2 });
+    await nextTurn();
+
+    // Act
+    const joining = journal.append({ query: 'q3', score: 3 });
+    await waiting;
+    const text = readFileSync(path, 'utf8');
+    await Promise.all([writing, reading, joining]);
+
+    // Assert
+    assert.equal(
+      text,
+      '{"query":"q1","score":1}\n{"query":"q2","score":2}\n{"query":"q3","score":3}\n',
+    );
+  });
+
+  test('cuts off a torn last line before the entries of appends that are written together', async () => {
+    // Arrange
+    await using scratch = await new TemporaryFiles().directory('journal-', {
+      files: { 'run.jsonl': '{"query":"q1","score":1}\n{"query":"q2","sc' },
+    });
+    const path = join(scratch.path, 'run.jsonl');
+    const journal = new Journal(path, done);
+
+    // Act
+    const [first, second] = [3, 4].map((score) =>
+      journal.append({ query: `q${score}`, score }),
+    );
+    await first;
+    const text = readFileSync(path, 'utf8');
+    await second;
+
+    // Assert
+    assert.equal(
+      text,
+      '{"query":"q1","score":1}\n{"query":"q3","score":3}\n{"query":"q4","score":4}\n',
+    );
+  });
+
+  test('rejects each append of a write that fails with the error of that write, and writes a later one', async () => {
+    // Arrange
+    await using scratch = await new TemporaryFiles().directory('journal-');
+    const path = join(scratch.path, 'run.jsonl');
+    await mkdir(path);
+    const journal = new Journal(path, done);
+
+    // Act
+    const [error, ...others] = await Promise.all(
+      [1, 2, 3].map((score) =>
+        journal.append({ query: `q${score}`, score }).then(
+          () => undefined,
+          (refusal: unknown) => refusal,
+        ),
+      ),
+    );
+    await rmdir(path);
+    await journal.append({ query: 'q4', score: 4 });
+
+    // Assert
+    assert.ok(Error.isError(error));
+    assert.ok('code' in error);
+    assert.equal(error.code, 'EISDIR');
+    assert.ok(others.every((other) => other === error));
+    assert.equal(await readFile(path, 'utf8'), '{"query":"q4","score":4}\n');
+  });
+
+  test('rejects only the entry that JSON cannot hold among appends that are written together', async () => {
+    // Arrange
+    await using scratch = await new TemporaryFiles().directory('journal-');
+    const path = join(scratch.path, 'run.jsonl');
+    const journal = new Journal(path, (value) => value);
+
+    // Act
+    const outcomes = await Promise.allSettled(
+      [{ query: 'q1' }, { query: 'q2', score: 2n }, { query: 'q3' }].map(
+        (entry) => journal.append(entry),
+      ),
+    );
+
+    // Assert
+    assert.deepEqual(
+      outcomes.map(({ status }) => status),
+      ['fulfilled', 'rejected', 'fulfilled'],
+    );
+    assert.equal(
+      await readFile(path, 'utf8'),
+      '{"query":"q1"}\n{"query":"q3"}\n',
+    );
+  });
+
   test('rejects an entry that JSON cannot hold and writes nothing for it', async () => {
     // Arrange
     await using scratch = await new TemporaryFiles().directory('journal-');
@@ -336,5 +489,21 @@ describe('remove', () => {
 
     // Assert
     await assert.rejects(readFile(path), { code: 'ENOENT' });
+  });
+
+  test('keeps the entry of an append that was called after it', async () => {
+    // Arrange
+    await using scratch = await new TemporaryFiles().directory('journal-');
+    const path = join(scratch.path, 'run.jsonl');
+    const journal = new Journal(path, done);
+
+    // Act
+    const appending = [journal.append({ query: 'q1', score: 1 })];
+    const removing = journal.remove();
+    appending.push(journal.append({ query: 'q2', score: 2 }));
+    await Promise.all([...appending, removing]);
+
+    // Assert
+    assert.equal(await readFile(path, 'utf8'), '{"query":"q2","score":2}\n');
   });
 });

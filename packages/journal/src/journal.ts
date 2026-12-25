@@ -1,11 +1,30 @@
 import { type FileHandle, mkdir, open, readFile, rm } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
-import { Lock } from '@zukhruf/async';
+import { Future, Lock } from '@zukhruf/async';
 
 import { CorruptJournalError } from './corrupt-journal-error.ts';
 
 const newline = 0x0a;
+
+/**
+ * The lines that one write will add, in the order of the calls (ADR 0004). An
+ * append can join the group until its write starts, or until a `read` or a
+ * `remove` is called.
+ */
+interface OpenGroup {
+  readonly state: 'open';
+  readonly lines: string[];
+  /** The outcome of the write, which each append of the group waits for. */
+  readonly written: Future<void>;
+}
+
+/** No append can join the last group, so the next append makes a new one. */
+interface ClosedGroup {
+  readonly state: 'closed';
+}
+
+const closed: ClosedGroup = { state: 'closed' };
 
 /**
  * An append-only JSON Lines file with one entry for each finished item of a
@@ -19,6 +38,8 @@ export class Journal<Entry> {
   readonly path: string;
   readonly #parse: (value: unknown) => Entry;
   readonly #lock = new Lock();
+  /** The last group. While it is open, its write is the last call in the line for the lock. */
+  #group: OpenGroup | ClosedGroup = closed;
 
   /**
    * `parse` gives the entry of the JSON value of one line, or throws, as the
@@ -36,21 +57,29 @@ export class Journal<Entry> {
    * `CorruptJournalError`.
    */
   read(): Promise<Entry[]> {
+    this.#group = closed;
     return this.#lock.run(() => this.#read(), { signal: undefined });
   }
 
   /**
-   * Adds the entry as one line, in one write with its newline, so a crash
-   * leaves at most a torn last line. Each append first cuts a torn last line
-   * off, and makes the folder of a missing file. No fsync (ADR 0003).
+   * Adds the entry as one line, and resolves when the line is in the file. The
+   * lines of the appends that wait for the file together go in one write, in
+   * the order of the calls (ADR 0004), so a crash leaves at most a torn last
+   * line. Each write first cuts a torn last line off, and makes the folder of
+   * a missing file. When a write fails, each append that waits for it rejects
+   * with its error, though the file can hold the first of their lines. No
+   * fsync (ADR 0003).
    */
   async append(entry: Entry): Promise<void> {
     const line = `${JSON.stringify(entry)}\n`;
-    await this.#lock.run(() => this.#append(line), { signal: undefined });
+    if (this.#group.state === 'open') this.#group.lines.push(line);
+    else this.#group = this.#newGroup(line);
+    await this.#group.written.wait();
   }
 
   /** Deletes the file when the work is done. A missing file is no error. */
   async remove(): Promise<void> {
+    this.#group = closed;
     await this.#lock.run(() => rm(this.path, { force: true }), {
       signal: undefined,
     });
@@ -78,10 +107,24 @@ export class Journal<Entry> {
     }
   }
 
-  async #append(line: string): Promise<void> {
+  /** A new group, whose write waits in the line for the lock. */
+  #newGroup(line: string): OpenGroup {
+    const group: OpenGroup = {
+      state: 'open',
+      lines: [line],
+      written: Future.run(() =>
+        this.#lock.run(() => this.#write(group), { signal: undefined }),
+      ),
+    };
+    return group;
+  }
+
+  async #write(group: OpenGroup): Promise<void> {
+    // A read or a remove can have closed this group, and a later one be open.
+    if (this.#group === group) this.#group = closed;
     await using file = await this.#openToAppend();
     await cutTornLine(file);
-    await file.writeFile(line);
+    await file.writeFile(group.lines.join(''));
   }
 
   async #openToAppend(): Promise<FileHandle> {

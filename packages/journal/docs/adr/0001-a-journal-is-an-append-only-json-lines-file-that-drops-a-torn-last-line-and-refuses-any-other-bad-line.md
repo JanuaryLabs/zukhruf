@@ -1,5 +1,7 @@
 # A journal is an append-only JSON Lines file that drops a torn last line and refuses any other bad line
 
+Superseded in part on 2026-12-25 (#10688) for the write of an `append`, by the capricious session 769dd6c7. Decision 2: one `writeFile` writes the lines of all the appends that wait for the file, not of one. Decision 5: the cut of a torn last line comes once before each such write, not once for each `append`. Decision 7: the calls still run in their order through one `Lock`, but appends with no `read` or `remove` between them can share one turn of it. The rest stays true ([ADR 0004](./0004-appends-that-wait-for-the-file-go-into-it-in-one-write.md)).
+
 Status: Accepted 2026-12-15 (backlog #8429).
 
 Decision-makers: Ezz, on extracting the journal into a zukhruf package now, at the third place (the approved plan of #8429, step 2, 2026-12-15); the capricious session of #8429, from the leaders below, on the rest.

@@ -25,8 +25,12 @@ The JSON text of one entry and its newline. A line counts only when its newline 
 _Avoid_: Row, record
 
 **Torn line**:
-The text after the last newline of the file: a line whose write a crash stopped. A read drops it, and each append cuts it off before it writes.
+The text after the last newline of the file: a line whose write a crash stopped. A read drops it, and each write of a group cuts it off first.
 _Avoid_: Partial line, truncated entry
+
+**Group**:
+The lines that one write adds to the file, in the order of their appends ([ADR 0004](./docs/adr/0004-appends-that-wait-for-the-file-go-into-it-in-one-write.md)). It is open until its write starts, or until a `read` or a `remove` is called. The name is from the group commit of PostgreSQL.
+_Avoid_: Batch, buffer, queue
 
 **Writer**:
 The one `Journal` that appends to a file. A journal has one writer at a time.

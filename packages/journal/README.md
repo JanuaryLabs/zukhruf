@@ -74,11 +74,13 @@ A crash can stop a write in the middle of a line. A line counts only when its ne
 
 ## Add a finished item
 
-`append(entry)` writes the entry as one line of JSON with its newline, in one write. Call it once the item is finished, with what a rerun needs to skip the item. Do not append a failed item: a rerun does it again.
+`append(entry)` writes the entry as one line of JSON with its newline, and resolves when the line is in the file. Call it once the item is finished, with what a rerun needs to skip the item. Do not append a failed item: a rerun does it again.
 
-- Each `append` first cuts a torn last line off the file, so the new line starts a line of its own. It reads the last byte of the file for that, and more only when that byte is not a newline. It makes the folder of a missing file.
+- The appends that are called while the file is busy go into it together, in one write, in the order of the calls ([ADR 0004](./docs/adr/0004-appends-that-wait-for-the-file-go-into-it-in-one-write.md)). So several workers that each wait for their `append` share writes. An `append` that is alone is written at once.
+- Each write first cuts a torn last line off the file, so the new line starts a line of its own. It reads the last byte of the file for that, and more only when that byte is not a newline. It makes the folder of a missing file.
+- When a write fails, each `append` in it rejects with the same error. The file can still hold the first lines of that write, each a whole entry, so a `read` can give an entry whose `append` rejected, and gives it twice when the host appended it again.
 - The calls of one `Journal` run in the order of the calls, also when the caller does not wait for each `append`. A `read` or `remove` waits for the calls before it.
-- An entry that JSON cannot hold, such as a `bigint`, rejects with the `TypeError` of `JSON.stringify` and writes nothing.
+- An entry that JSON cannot hold, such as a `bigint`, rejects with the `TypeError` of `JSON.stringify` and writes nothing. The other appends are not affected.
 - `append` does not call fsync. A crash of the process loses no line whose `append` resolved. A crash of the operating system or a power loss can lose the last lines, and their items run again ([ADR 0003](./docs/adr/0003-an-append-does-not-call-fsync.md)).
 
 ## Name the journal after the work
@@ -93,19 +95,19 @@ A host that keeps one journal for each piece of work deletes the journals of oth
 
 ## What a call does underneath
 
-| Call                       | Underneath                                                                                                                                                                                                                                                                                                                            |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `new Journal(path, parse)` | Nothing on the disk.                                                                                                                                                                                                                                                                                                                  |
-| `read()`                   | Waits for the calls before it. `readFile(path, 'utf8')`; `ENOENT` gives `[]`. Splits on `\n`, drops the text after the last newline, and gives `parse(JSON.parse(line))` for each line.                                                                                                                                               |
-| `append(entry)`            | `JSON.stringify(entry)` at the call. Waits for the calls before it. `open(path, 'a+')`, with `mkdir(dirname(path), { recursive: true })` first on `ENOENT`. Reads the last byte; when it is not `\n`, reads back in 64 KiB chunks to the last `\n` and truncates there. One `writeFile` of the line and its newline. Closes the file. |
-| `remove()`                 | Waits for the calls before it. `rm(path, { force: true })`.                                                                                                                                                                                                                                                                           |
+| Call                       | Underneath                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `new Journal(path, parse)` | Nothing on the disk.                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `read()`                   | Closes the open group, and waits for the calls before it. `readFile(path, 'utf8')`; `ENOENT` gives `[]`. Splits on `\n`, drops the text after the last newline, and gives `parse(JSON.parse(line))` for each line.                                                                                                                                                                                                                            |
+| `append(entry)`            | `JSON.stringify(entry)` at the call. Joins the open group, or opens one, whose write waits for the calls before it. The write closes the group. Then, once for the group: `open(path, 'a+')`, with `mkdir(dirname(path), { recursive: true })` first on `ENOENT`. Reads the last byte; when it is not `\n`, reads back in 64 KiB chunks to the last `\n` and truncates there. One `writeFile` of all the lines of the group. Closes the file. |
+| `remove()`                 | Closes the open group, and waits for the calls before it. `rm(path, { force: true })`.                                                                                                                                                                                                                                                                                                                                                        |
 
 ## Errors
 
-| Error                 | When                                                                                                             | What the caller does                                                                                               |
-| --------------------- | ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `CorruptJournalError` | `read()` found a line with its newline that is not JSON, or that `parse` refused. `cause` holds the first error. | `remove()` the journal and run the work from the start. When the entries changed their shape, change the path too. |
-| Node's `fs` errors    | The file cannot be read, written or deleted (`EACCES`, `ENOSPC`, `EISDIR`).                                      | Fix the file system. A failed `append` leaves at most a torn last line, which the next `append` cuts off.          |
+| Error                 | When                                                                                                             | What the caller does                                                                                                                |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `CorruptJournalError` | `read()` found a line with its newline that is not JSON, or that `parse` refused. `cause` holds the first error. | `remove()` the journal and run the work from the start. When the entries changed their shape, change the path too.                  |
+| Node's `fs` errors    | The file cannot be read, written or deleted (`EACCES`, `ENOSPC`, `EISDIR`).                                      | Fix the file system. A failed `append` can leave its line in the file, and at most a torn last line, which the next write cuts off. |
 
 ## What the package does not do
 
@@ -130,6 +132,7 @@ A host that keeps one journal for each piece of work deletes the journals of oth
 | Rerun only what failed or is missing            | inspect_ai `eval_retry`, Phoenix `incomplete-runs` (missing or failed). promptfoo 0.128.0 `--resume` counts an error as done, and `--retry-errors` runs it again (`src/evaluator/engine.ts:1804-1856`).                                                                                                                                                 |
 | A torn end is dropped, a bad middle is an error | Redis 8.0.0: `aof-load-truncated yes` loads an append-only file that ends part way and truncates it, but "if the AOF file will be found to be corrupted in the middle the server will still exit with an error" (`redis.conf:1508-1530`, `src/aof.c:1687-1691`).                                                                                        |
 | No fsync for progress                           | inspect_ai skips fsync for the snapshots of a running log and fsyncs only the final write (`src/inspect_ai/log/_recorders/file.py:47-52`), and runs its sample buffer with `PRAGMA synchronous=OFF` (`log/_recorders/buffer/database.py:1402-1405`).                                                                                                    |
+| One write for all who wait                      | PostgreSQL 18, group commit: a commit waits until its record is flushed, and the one that holds the lock flushes the records of the others too (`src/backend/access/transam/xlog.c:2858-2916`, `REL_18_STABLE`).                                                                                                                                        |
 | One JSON value per line                         | Go `encoding/json`: `Encoder.Encode` writes the value "followed by a newline character". .NET 9: `JsonSerializer.DeserializeAsyncEnumerable` with `topLevelValues: true` reads a stream of values.                                                                                                                                                      |
 | Identity in the key                             | `@zukhruf/checkpoint` [ADR 0003](../checkpoint/docs/adr/0003-a-checkpoint-belongs-to-a-consumer-group-a-stream-and-a-partition-and-an-input-with-a-new-identity-has-a-new-checkpoint.md): the identity of the input is in the key, with no binding check.                                                                                               |
 
@@ -143,7 +146,7 @@ Searched on 2026-12-15: `jsonl append`, `append-only log jsonl`, `write-ahead lo
 | `write-ahead-log`     | 0.1.4, 50                 | Five dependencies, `protobufjs` among them; last release 2024-03-08.                                                                                                                                                                   |
 | `process-wal`         | 1.5.1, 108                | Its description: "A zero-dependency write-ahead log for Node.js process-restart durability". Few users; its source was not read.                                                                                                       |
 
-Node's own `fs.promises` `open`, `readFile` and `rm` do each step. The package is the rules around them: the torn last line, the line number of a bad line, the order of the calls, and the cut before each append.
+Node's own `fs.promises` `open`, `readFile` and `rm` do each step. The package is the rules around them: the torn last line, the line number of a bad line, the order of the calls, the cut before each write, and the one write for all the appends that wait.
 
 ## API
 
@@ -167,6 +170,7 @@ export class CorruptJournalError extends Error {
 
 ## Documentation
 
-- [ADR 0001](./docs/adr/0001-a-journal-is-an-append-only-json-lines-file-that-drops-a-torn-last-line-and-refuses-any-other-bad-line.md): a journal is an append-only JSON Lines file that drops a torn last line and refuses any other bad line.
+- [ADR 0001](./docs/adr/0001-a-journal-is-an-append-only-json-lines-file-that-drops-a-torn-last-line-and-refuses-any-other-bad-line.md): a journal is an append-only JSON Lines file that drops a torn last line and refuses any other bad line (superseded in part by ADR 0004).
 - [ADR 0002](./docs/adr/0002-the-host-puts-the-identity-of-the-work-in-the-path-and-the-journal-checks-no-binding.md): the host puts the identity of the work in the path, and the journal checks no binding.
-- [ADR 0003](./docs/adr/0003-an-append-does-not-call-fsync.md): an append does not call fsync.
+- [ADR 0003](./docs/adr/0003-an-append-does-not-call-fsync.md): an append does not call fsync (superseded in part by ADR 0004).
+- [ADR 0004](./docs/adr/0004-appends-that-wait-for-the-file-go-into-it-in-one-write.md): appends that wait for the file go into it in one write.

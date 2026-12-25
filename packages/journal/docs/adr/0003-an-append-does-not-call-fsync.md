@@ -1,5 +1,7 @@
 # An append does not call fsync
 
+Superseded in part on 2026-12-25 (#10688) for the cost of an `append`. Appends that wait for the file together share one open, one write and one close; an `append` that is written alone still costs one of each. There is still no fsync ([ADR 0004](./0004-appends-that-wait-for-the-file-go-into-it-in-one-write.md)).
+
 Status: Accepted 2026-12-15 (backlog #8429).
 
 Decision-makers: the capricious session of #8429, from inspect_ai and Redis.
