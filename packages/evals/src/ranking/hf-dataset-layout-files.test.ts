@@ -40,6 +40,38 @@ class ListedFileSystem implements FileSystem {
   }
 }
 
+// A folder as a file system whose files give at most 7 bytes for one read, as
+// read(2) may give fewer bytes than it was asked for. Linux does so from 2 GiB
+// less 4 KiB, which no test here has the memory for.
+class ShortReadFileSystem implements FileSystem {
+  readonly #folder: DirFileSystem;
+
+  constructor(root: string) {
+    this.#folder = new DirFileSystem(root);
+  }
+
+  async open(name: string): Promise<FileHandle> {
+    const handle = await this.#folder.open(name);
+    const read = handle.read.bind(handle);
+    return Object.defineProperty(handle, 'read', {
+      value: (
+        buffer: Uint8Array,
+        offset: number,
+        length: number,
+        position: number,
+      ) => read(buffer, offset, Math.min(length, 7), position),
+    });
+  }
+
+  readDir(name: string): Promise<readonly DirEntry[]> {
+    return this.#folder.readDir(name);
+  }
+
+  snapshot(): Promise<string> {
+    return this.#folder.snapshot();
+  }
+}
+
 // A parquet file of the columns, as push_to_hub writes a shard, in row
 // groups of `rowGroupSize` rows.
 const parquet = (columns: ColumnSource[], rowGroupSize = 2) =>
@@ -226,6 +258,70 @@ void test.each(
       );
     }),
 );
+
+void test('readTopics of parquet shards from a file system whose reads give fewer bytes than asked gives every document and query, and get of a document in a later row group', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('short-', {
+    files: SHARDS,
+  });
+
+  // Act
+  const { corpus, queries } = await new HfDatasetLayout({
+    split: 'test',
+  }).readTopics(new ShortReadFileSystem(folder.path));
+
+  // Assert
+  assert.deepEqual(
+    {
+      documents: await Array.fromAsync(corpus),
+      get: await corpus.get('d3'),
+      queries,
+    },
+    {
+      documents: [
+        ['d1', { title: 'One', text: 'first' }],
+        ['d2', { title: undefined, text: 'second' }],
+        ['d3', { title: 'Three', text: 'third' }],
+        ['d4', { title: 'Four', text: 'fourth' }],
+        ['d5', { title: 'Five', text: 'fifth' }],
+      ],
+      get: { title: 'Three', text: 'third' },
+      queries: new Map([
+        ['q1', 'one'],
+        ['q2', 'two'],
+      ]),
+    },
+  );
+});
+
+void test('a pass over a parquet corpus whose shard is cut short while the pass has it open gives the row group it read and rejects with an Error that names the shard and the bytes it lacks', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('cut-', {
+    files: SHARDS,
+  });
+  const { corpus } = await new HfDatasetLayout({
+    split: 'test',
+  }).readTopics(new DirFileSystem(folder.path));
+  const ids: string[] = [];
+
+  // Act: the first row group is d1 and d2, and the second starts past byte 4.
+  const pass = async () => {
+    for await (const [id] of corpus) {
+      ids.push(id);
+      await truncate(
+        join(folder.path, 'corpus/test-00000-of-00002.parquet'),
+        4,
+      );
+    }
+  };
+
+  // Assert
+  await assert.rejects(
+    pass,
+    /^Error: corpus\/test-00000-of-00002\.parquet gave 0 of the \d+ bytes at \d+$/,
+  );
+  assert.deepEqual(ids, ['d1', 'd2']);
+});
 
 void test('write to a repository whose corpus split is a glob of parquet shards refuses with a RangeError, since write adds rows to one parquet file', async () => {
   // Arrange

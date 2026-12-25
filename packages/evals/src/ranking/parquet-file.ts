@@ -101,9 +101,14 @@ function read(
   });
 }
 
-// hyparquet reads a file through an AsyncBuffer: each slice is one positional
-// read of the open file, and a short read is refused. A copy of offers-evals'
-// recordsOf (apps/sob/src/tests.ts); see docs/copied-code.md.
+// The most bytes that one read asks for: Node cuts the length of a read to 32
+// bits, so it refuses 2 GiB, and Linux gives less than that.
+const READ_LENGTH = 2 ** 30;
+
+// hyparquet reads a file through an AsyncBuffer: each slice is positional reads
+// of the open file until it is full, since a read may give fewer bytes than it
+// was asked for, and a slice that the file cannot fill is refused. A copy; see
+// docs/copied-code.md.
 async function asyncBuffer(
   handle: FileHandle,
   name: string,
@@ -113,11 +118,20 @@ async function asyncBuffer(
     byteLength: size,
     async slice(start, end = size) {
       const bytes = new Uint8Array(end - start);
-      const { bytesRead } = await handle.read(bytes, 0, bytes.length, start);
-      if (bytesRead !== bytes.length)
-        throw new Error(
-          `${name} gave ${bytesRead} of the ${bytes.length} bytes at ${start}`,
+      let filled = 0;
+      while (filled < bytes.length) {
+        const { bytesRead } = await handle.read(
+          bytes,
+          filled,
+          Math.min(bytes.length - filled, READ_LENGTH),
+          start + filled,
         );
+        if (bytesRead === 0)
+          throw new Error(
+            `${name} gave ${filled} of the ${bytes.length} bytes at ${start}`,
+          );
+        filled += bytesRead;
+      }
       return bytes.buffer;
     },
   };
