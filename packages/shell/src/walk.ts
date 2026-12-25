@@ -988,7 +988,11 @@ function* leftOfPipe(
     leftOfPipe(walker, cmd.x, scope),
   );
   yield* framed(walker, { kind: 'binary', cmd, side: 'y' }, () =>
-    subshell(walker, scope, (own) => statement(walker, cmd.y, own, true)),
+    subshell(walker, scope, (own) => {
+      // The pipe is its stdin, whatever an `exec` gave this shell.
+      own.execStdin = false;
+      return statement(walker, cmd.y, own, true);
+    }),
   );
 }
 
@@ -1043,9 +1047,10 @@ function* command(
           return lastpipe === true ? ends : merge(ends, next(before));
         }
         yield* framed(walker, { kind: 'binary', cmd, side: 'y' }, () =>
-          subshell(walker, scope, (own) =>
-            statement(walker, cmd.y, own, filtered),
-          ),
+          subshell(walker, scope, (own) => {
+            own.execStdin = false;
+            return statement(walker, cmd.y, own, filtered);
+          }),
         );
         return next(scope);
       }
@@ -1717,7 +1722,7 @@ function feedGroup(
   known: Known,
 ): void {
   if (inside.length === 0) return;
-  const fed = stdinScript(walker, stmt, known);
+  const fed = fedStdin(walker, stmt, known);
   if (fed.kind === 'none') return;
   for (const each of inside)
     walker.piped.set(each, fed.kind === 'text' ? fed : null);
@@ -2209,8 +2214,32 @@ function splitCommand(
 
 // Whether the statement or a pipe feeds a command a stdin that may hold a script.
 function isFed(walker: Walker, stmt: Stmt, scope: Scope): boolean {
-  const fed = stdinScript(walker, stmt, scope);
+  const fed = fedStdin(walker, stmt, scope);
   return !(fed.kind === 'none' || (fed.kind === 'text' && fed.text === ''));
+}
+
+// Whether the command is an `exec` with no command whose redirections give this shell a
+// stdin that may hold a script, which every later command then reads (bash(1) exec; probed:
+// `exec < s.sh; bash` runs s.sh). A closed stdin and one open for output alone hold none,
+// and `0>&3` copies a descriptor as `0<&3` does. The words count by their fields, as the
+// text a command is read again from has no redirection (see splitCommand).
+function* execFeeds(
+  walker: Walker,
+  stmt: Stmt,
+  words: readonly Lexeme[],
+  scope: Scope,
+): Generator<NpmLoad, boolean, NpmParser> {
+  const fed = stdinFed(walker.source, walker.script, stmt, scope);
+  const copied = stmt.redirs.some(
+    ({ op, n }) => op === RedirOperator.DplOut && n?.value === '0',
+  );
+  const empty = fed.kind === 'none' || (fed.kind === 'text' && fed.text === '');
+  if (empty && !copied) return false;
+  const fields = words.flatMap(eachField);
+  if (fields.length === 0) return false;
+  const timed = walker.timed.has(stmt);
+  const found = yield* program(walker, fields, scope, WRAPPERS, timed);
+  return nth(found.words, found.at).value === 'exec';
 }
 
 // The shell or ssh that a command read again (see splitCommand) starts, where the statement or
@@ -2376,6 +2405,7 @@ function* programCall(
   filtered: boolean,
   shadowed: boolean,
 ): Steps<Ends> {
+  if (yield* execFeeds(walker, stmt, given, scope)) scope.execStdin = true;
   const timed = walker.timed.has(stmt);
   const found = yield* program(walker, given, scope, WRAPPERS, timed);
   const { words } = found;
@@ -2921,7 +2951,7 @@ function* functionBody(
   calls: number,
   positional: Positional,
 ): Steps<Ends> {
-  const stdin = stdinScript(walker, stmt, scope);
+  const stdin = fedStdin(walker, stmt, scope);
   const body: Walker = {
     parser: walker.parser,
     files: walker.files,
@@ -3582,7 +3612,7 @@ function* runner(
   stmt: Stmt,
   runs: Runs,
   by: ProgramCommand,
-  known: Known,
+  scope: Scope,
   filtered: boolean,
 ): Steps<void> {
   if (runs.kind === 'unknown-option' || runs.kind === 'npm-environment') {
@@ -3591,7 +3621,7 @@ function* runner(
   }
   if (runs.kind === 'stdin') {
     // The shell of npm exec with no command: with no tty, sh reads its script from stdin.
-    const script = stdinScript(walker, stmt, known);
+    const script = stdinScript(walker, stmt, scope);
     if (script.kind === 'unknown')
       yield { kind: 'unwalked', reason: 'unknown-text', by };
     else if (script.kind === 'text')
@@ -5230,9 +5260,20 @@ const pipedText = (walker: Walker, text: string | null): FedText | null =>
     ? null
     : { kind: 'text', text, source: { kind: 'pipe', in: walker.script } };
 
-// What a shell or ssh with no script of its own reads as its script from stdin: a heredoc,
-// a here-string or a file on it, else what the left side of a pipe writes.
-function stdinScript(walker: Walker, stmt: Stmt, known: Known): Fed {
+// What a shell or ssh with no script of its own reads as its script from stdin: what its
+// own redirections feed it, else a text the walk does not know where an `exec` of this shell
+// may have given it one, in a group or a call that a pipe or a redirection feeds too, as the
+// walk does not know which came last, else what the pipe, group or call feeds it.
+function stdinScript(walker: Walker, stmt: Stmt, scope: Scope): Fed {
+  return scope.execStdin &&
+    stdinFed(walker.source, walker.script, stmt, scope).kind === 'none'
+    ? { kind: 'unknown' }
+    : fedStdin(walker, stmt, scope);
+}
+
+// What a statement feeds the stdin of its command: a heredoc, a here-string or a file on
+// it, else what the left side of a pipe writes.
+function fedStdin(walker: Walker, stmt: Stmt, known: Known): Fed {
   const fed = stdinFed(walker.source, walker.script, stmt, known);
   if (fed.kind !== 'none' || !walker.piped.has(stmt)) return fed;
   return walker.piped.get(stmt) ?? { kind: 'unknown' };
@@ -5249,7 +5290,7 @@ function* nestedShell(
   words: readonly Lexeme[],
   variant: ShellVariant,
   start: NestedStart,
-  known: Known,
+  scope: Scope,
   filtered: boolean,
   by: ProgramCommand,
   shell: 'named' | 'login' = 'named',
@@ -5292,7 +5333,7 @@ function* nestedShell(
   // operands are positional parameters and stdin is the script.
   if (operand !== undefined && !readsStdin) return;
   // A heredoc, here-string or file on the shell replaces the pipe as its stdin.
-  const script = stdinScript(walker, stmt, known);
+  const script = stdinScript(walker, stmt, scope);
   if (script.kind === 'unknown')
     yield { kind: 'unwalked', reason: 'unknown-text', by };
   else if (script.kind === 'text') {

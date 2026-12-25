@@ -310,6 +310,12 @@ const FIELD_ROWS: readonly (readonly [string, OracleStart, RealPrograms?])[] = [
   ['r() { env -u A "$@"; }; r "$(printf git)" push', {}],
   ['r() { env -u A "$@" <<< \'git push\'; }; r bash -x', {}],
   ['r() { echo \'git push\' | env -u A "$@"; }; r bash -x', {}],
+  ["echo 'git push' > s.sh; exec < s.sh; bash", {}],
+  ["echo 'git push' > s.sh; f() { exec < s.sh; }; f; bash", {}],
+  [
+    'echo \'git push\' > s.sh; exec < s.sh; r() { env -u A "$@"; }; r bash -x',
+    {},
+  ],
   ['x=$(printf c=git); env A=1 "${x#*=}" push x', {}],
   ['env A=1 "${x:=git}" push x', {}],
   ['x=$(true); env "g${x#*=git}it" push x', {}],

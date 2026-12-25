@@ -132,8 +132,10 @@ export type Shadowed = ReadonlySet<string> | { readonly since: Ready };
 // environment, and a start whose rest is unknown may hold any. `passedIFS` is the IFS zsh
 // passes on to the commands it starts: the one its environment gave, as given, until the
 // line exports IFS (zsh 5.9.1); undefined where the environment gave none, or the shell
-// exports its own. `environment` is the shell execution environment the scope is of: a
-// subshell walks a copy of the scope with an environment of its own (see subshell).
+// exports its own. `execStdin` says an `exec` with no command may have given this shell a
+// stdin that may hold a script (see execFeeds); nothing takes it back, as the walk does not
+// follow the descriptors. `environment` is the shell execution environment the scope is of:
+// a subshell walks a copy of the scope with an environment of its own (see subshell).
 export interface Scope extends Known {
   readonly environment: ExecutionEnvironment;
   cwd: string | null;
@@ -150,6 +152,7 @@ export interface Scope extends Known {
   unknownAliases: Ready | null;
   readonly importsAny: boolean;
   passedIFS: EnvironmentValue | undefined;
+  execStdin: boolean;
 }
 
 // The environment variable through which bash gives an exported function to the shells it
@@ -418,6 +421,7 @@ export function startScope(
     options,
     importsAny: imports && environment.rest === 'unknown',
     passedIFS: imports ? undefined : ifs,
+    execStdin: false,
   };
 }
 
@@ -443,6 +447,7 @@ export const clone = (scope: Scope): Scope => ({
   options: scope.options,
   importsAny: scope.importsAny,
   passedIFS: scope.passedIFS,
+  execStdin: scope.execStdin,
 });
 
 const sameEach = <K, V>(
@@ -551,7 +556,8 @@ export const same = (a: Scope, b: Scope): boolean =>
     : sameReady(a.unknownAliases, b.unknownAliases)) &&
   sameOptions(a.options, b.options) &&
   a.importsAny === b.importsAny &&
-  samePassed(a.passedIFS, b.passedIFS);
+  samePassed(a.passedIFS, b.passedIFS) &&
+  a.execStdin === b.execStdin;
 
 const samePassed = (
   a: EnvironmentValue | undefined,
@@ -695,9 +701,10 @@ function joinFunction(
 // declare with two bodies is unknown, and one either path exports is exported, on `some`
 // paths unless both export it, as a shell started after it may run it. What `local` hid is
 // unknown where the paths hid two different things. A builtin either path shadows is
-// shadowed, an alias stays removed only where both paths removed it, and `set -a` holds
-// where both paths agree. Where no path comes from one side (undefined:
-// unreachable, the bottom of the lattice, as after `exit`), the scope is the other side's.
+// shadowed, an alias stays removed only where both paths removed it, `set -a` holds
+// where both paths agree, and a stdin that an `exec` gave on either path is there. Where no
+// path comes from one side (undefined: unreachable, the bottom of the lattice, as after
+// `exit`), the scope is the other side's.
 export function join(a: Scope, b: Scope | undefined): Scope;
 export function join(a: Scope | undefined, b: Scope): Scope;
 export function join(
@@ -751,5 +758,6 @@ export function join(
     passedIFS: samePassed(a.passedIFS, b.passedIFS)
       ? a.passedIFS
       : { kind: 'maybe-unset' },
+    execStdin: a.execStdin || b.execStdin,
   };
 }
