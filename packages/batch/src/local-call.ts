@@ -58,7 +58,8 @@ export class LocalCall {
     let model: LanguageModel;
     try {
       model = this.#provider.languageModel(this.#request.model);
-    } catch (error) {
+    } catch (thrown) {
+      const error = this.#lastError(thrown);
       // NoSuchModelError, of a provider that has no such model, is the
       // request's failed result (ADR 0003).
       if (!AISDKError.isInstance(error)) throw error;
@@ -71,7 +72,10 @@ export class LocalCall {
     try {
       return await this.#reply(model);
     } catch (thrown) {
-      const error = RetryError.isInstance(thrown) ? thrown.lastError : thrown;
+      const error = this.#lastError(thrown);
+      // The reason can be the error of another call, such as a
+      // NoObjectGeneratedError with that call's text, so it is no answer here.
+      if (this.#signal.aborted && error === this.#signal.reason) throw error;
       if (NoObjectGeneratedError.isInstance(error)) {
         const { text, usage, finishReason } = error;
         if (
@@ -88,8 +92,7 @@ export class LocalCall {
           });
       }
       // An answer or a refusal whose body the abort cut is an APICallError with
-      // the reason below it. A refusal that came whole has no reason below it,
-      // unless it is the reason itself.
+      // the reason below it. A refusal that came whole has no reason below it.
       if (
         this.#signal.aborted &&
         leaving(error, this.#signal) === this.#signal.reason
@@ -98,6 +101,14 @@ export class LocalCall {
       if (!AISDKError.isInstance(error)) throw error;
       return this.#failure(error);
     }
+  }
+
+  // A model with retries of its own gives a RetryError under the RetryError of
+  // this call. leaving takes the same last error, and stops at the reason too.
+  #lastError(error: unknown): unknown {
+    return RetryError.isInstance(error) && error !== this.#signal.reason
+      ? this.#lastError(error.lastError)
+      : error;
   }
 
   #cost(
@@ -171,6 +182,8 @@ export class LocalCall {
     };
   }
 
+  // The message is that of a rejection with the same error, because the error's
+  // own can hold a key, the request or the answer (ADR 0015).
   #failure(error: AISDKError): BatchResult {
     const { id, type } = this.#request;
     return {
@@ -178,7 +191,7 @@ export class LocalCall {
       id,
       status: 'failed',
       error: {
-        message: error.message,
+        message: leaving(error, undefined).message,
         type: error.name,
         ...(APICallError.isInstance(error) && error.statusCode !== undefined
           ? { statusCode: error.statusCode }

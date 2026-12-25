@@ -1,5 +1,9 @@
 # Both batches give the AI SDK's batch item
 
+Changed on 2026-12-25 (#10638): the `message` of a `failed` item is the message that a rejection with the same error has ([ADR 0015](./0015-an-error-leaves-the-package-through-one-exit-and-an-ai-sdk-error-that-is-no-failed-model-call-leaves-as-a-batchsdkerror.md)). A failed model call gives that of its `ModelCallError`, and no longer the error's own. The `type` and the `statusCode` are still those of the error, which is the last error of every `RetryError` in the chain, not of the first one only.
+
+Changed on 2026-12-25 (#10289): a call that a defect or an abort cut gives no result, also when the AI SDK throws an error of its own for it, such as an `APICallError` with the status 200 ([ADR 0017](./0017-a-local-batch-gives-every-answer-to-its-reader-before-its-error-and-the-readers-pace-holds-its-calls-back.md)).
+
 Changed on 2026-12-25 (#10167): after the AI SDK's retries, the table below reads the last error of the call, not the `RetryError` ([ADR 0014](./0014-a-refusal-leaves-the-package-as-a-modelcallerror-and-the-route-choice-reads-the-raw-error.md)).
 
 Status: accepted by Ezz on 2026-12-09 (#7713).

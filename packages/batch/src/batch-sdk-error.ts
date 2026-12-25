@@ -5,6 +5,7 @@ import {
   InvalidPromptError,
   NoSuchProviderReferenceError,
   UnsupportedFunctionalityError,
+  UnsupportedModelVersionError,
 } from 'ai';
 
 import { isErrno } from '@zukhruf/fs';
@@ -25,7 +26,9 @@ const told = [
 // Whether the message of error holds no value of a request or of an answer. Of
 // a 2xx that cannot be read it is the AI SDK's own; of a 3xx it is the
 // provider's words, with no limit. ERR_INVALID_URL has the text in a field, and
-// a fixed message.
+// a fixed message. An UnsupportedModelVersionError names the version, the
+// provider and the model. It has no isInstance of its own: the one it inherits
+// is true for every AISDKError, so it cannot be in told.
 function tells(error: Error): boolean {
   if (APICallError.isInstance(error))
     return (
@@ -35,6 +38,7 @@ function tells(error: Error): boolean {
     );
   return (
     told.some((kind) => kind.isInstance(error)) ||
+    error instanceof UnsupportedModelVersionError ||
     isErrno(error, 'ERR_INVALID_URL')
   );
 }

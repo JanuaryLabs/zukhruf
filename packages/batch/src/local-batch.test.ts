@@ -5,12 +5,32 @@ import { setImmediate } from 'node:timers/promises';
 import { inspect } from 'node:util';
 
 import { createAnthropic } from '@ai-sdk/anthropic';
+import { createOpenRouter } from '@openrouter/ai-sdk-provider';
 import { calcPrice } from '@pydantic/genai-prices';
 import {
   APICallError,
+  DownloadError,
+  EmptyResponseBodyError,
+  InvalidArgumentError,
+  InvalidDataContentError,
+  InvalidMessageRoleError,
   InvalidPromptError,
+  InvalidResponseDataError,
+  InvalidToolApprovalError,
+  JSONParseError,
+  LoadAPIKeyError,
+  LoadSettingError,
+  MissingToolResultsError,
   NoObjectGeneratedError,
+  NoSuchModelError,
+  NoSuchProviderReferenceError,
   Output,
+  RetryError,
+  ToolCallNotFoundForApprovalError,
+  TypeValidationError,
+  UnsupportedFunctionalityError,
+  UnsupportedModelVersionError,
+  generateText,
 } from 'ai';
 import { asLanguageModelUsage } from 'ai/internal';
 import { MockLanguageModelV4, MockProviderV4 } from 'ai/test';
@@ -150,6 +170,42 @@ describe('LocalBatch', () => {
     assert.equal(result.error.type, 'AI_NoSuchModelError');
   });
 
+  test('a model lookup whose own retries end in a NoSuchModelError is a failed result of that error', async () => {
+    // Arrange
+    const batch = new LocalBatch({
+      provider: {
+        languageModel: (modelId) => {
+          throw new RetryError({
+            message: 'the lookup failed',
+            reason: 'errorNotRetryable',
+            errors: [
+              rateLimited(),
+              new NoSuchModelError({ modelId, modelType: 'languageModel' }),
+            ],
+          });
+        },
+      },
+      model: 'missing',
+      concurrency: 1,
+    });
+
+    // Act
+    const [result] = await collect(
+      batch.send({
+        requests: [{ id: 'q1', type: 'text', prompt: 'p' }],
+        output: Output.text(),
+        signal: undefined,
+      }),
+    );
+
+    // Assert
+    assert.equal(result?.status, 'failed');
+    assert.deepEqual(result.error, {
+      type: 'AI_NoSuchModelError',
+      message: 'No such languageModel: missing',
+    });
+  });
+
   test('a reply that is not the output is succeeded with an outputError, and keeps its text and usage', async () => {
     // Arrange
     const batch = new LocalBatch({
@@ -281,7 +337,7 @@ describe('LocalBatch', () => {
     const refused = results.find(({ id }) => id === 'q1');
     assert.equal(refused?.status, 'failed');
     assert.deepEqual(refused.error, {
-      message: 'slow down',
+      message: 'The model call failed with HTTP 429: slow down',
       type: 'AI_APICallError',
       statusCode: 429,
     });
@@ -365,7 +421,7 @@ describe('LocalBatch', () => {
     assert.equal(lost.doGenerateCalls.length, 3);
     assert.equal(result?.status, 'failed');
     assert.deepEqual(result.error, {
-      message: 'Cannot connect to API: refused',
+      message: 'The model call got no answer: Cannot connect to API: refused',
       type: 'AI_APICallError',
     });
   });
@@ -412,6 +468,56 @@ describe('LocalBatch', () => {
 
     // Assert
     assert.equal(calls, 2);
+    assert.equal(result?.status, 'succeeded');
+    assert.equal(result.outputError?.type, 'AI_NoObjectGeneratedError');
+    assert.equal(result.text, '{"sco');
+    assert.equal(result.usage.inputTokens, 10);
+    assert.deepEqual(result.cost, standardCost());
+  });
+
+  test('an unfit reply that ends the own retries of a model after a 429 is succeeded with an outputError, and keeps its text, usage and cost', async () => {
+    // Arrange
+    let outerCalls = 0;
+    let innerCalls = 0;
+    const inner = haiku(async () => {
+      innerCalls++;
+      if (innerCalls === 1) throw rateLimited();
+      throw new NoObjectGeneratedError({
+        message: 'the reply was cut',
+        text: '{"sco',
+        response: {
+          id: 'r1',
+          timestamp: new Date(0),
+          modelId: 'claude-haiku-4-5',
+        },
+        usage: asLanguageModelUsage(reply('').usage),
+        finishReason: 'length',
+      });
+    });
+    const outer = haiku(async () => {
+      outerCalls++;
+      if (outerCalls === 1) throw rateLimited();
+      const { text } = await generateText({ model: inner, prompt: 'p' });
+      return reply(text);
+    });
+    const batch = new LocalBatch({
+      provider: new MockProviderV4({ languageModels: { m: outer } }),
+      model: 'm',
+      concurrency: 1,
+    });
+
+    // Act
+    const [result] = await collect(
+      batch.send({
+        requests: [{ id: 'q1', type: 'text', prompt: 'p' }],
+        output: Output.object({ schema: score }),
+        signal: undefined,
+      }),
+    );
+
+    // Assert
+    assert.equal(outerCalls, 2);
+    assert.equal(innerCalls, 2);
     assert.equal(result?.status, 'succeeded');
     assert.equal(result.outputError?.type, 'AI_NoObjectGeneratedError');
     assert.equal(result.text, '{"sco');
@@ -1365,6 +1471,139 @@ describe('A LocalBatch that stops', () => {
     assert.equal(refused.error.statusCode, 429);
   });
 
+  test("a call that an abort with another call's RetryError cut after a 429 gives no result", async () => {
+    // Arrange
+    const controller = new AbortController();
+    const reason = new RetryError({
+      message: 'another call failed',
+      reason: 'maxRetriesExceeded',
+      errors: [rateLimited()],
+    });
+    let calls = 0;
+    const batch = new LocalBatch({
+      provider: new MockProviderV4({
+        languageModels: {
+          m: haiku(async () => {
+            calls++;
+            if (calls === 1) throw rateLimited();
+            controller.abort(reason);
+            throw reason;
+          }),
+        },
+      }),
+      model: 'm',
+      concurrency: 1,
+    });
+
+    // Act
+    const sent = batch.send({
+      requests: textRequests(['q1']),
+      output: Output.text(),
+      signal: controller.signal,
+    });
+    const first = sent[Symbol.asyncIterator]().next();
+
+    // Assert
+    await assert.rejects(first, (error) => error === reason);
+  });
+
+  const unfit = new NoObjectGeneratedError({
+    message: 'the reply was cut',
+    text: 'the answer of another call',
+    response: {
+      id: 'r1',
+      timestamp: new Date(0),
+      modelId: 'claude-haiku-4-5',
+    },
+    usage: asLanguageModelUsage(reply('').usage),
+    finishReason: 'length',
+  });
+  void parameterized.each(
+    [
+      { name: "another call's NoObjectGeneratedError", reason: unfit },
+      {
+        name: 'a RetryError over one',
+        reason: new RetryError({
+          message: 'another call failed',
+          reason: 'errorNotRetryable',
+          errors: [rateLimited(), unfit],
+        }),
+      },
+    ],
+    ({ name, reason }) =>
+      test(`a call that an abort with ${name} cut after a 429 gives no result`, async () => {
+        // Arrange
+        const controller = new AbortController();
+        let calls = 0;
+        const batch = new LocalBatch({
+          provider: new MockProviderV4({
+            languageModels: {
+              m: haiku(async () => {
+                calls++;
+                if (calls === 1) throw rateLimited();
+                controller.abort(reason);
+                throw reason;
+              }),
+            },
+          }),
+          model: 'm',
+          concurrency: 1,
+        });
+
+        // Act
+        const sent = batch.send({
+          requests: textRequests(['q1']),
+          output: Output.text(),
+          signal: controller.signal,
+        });
+        const first = sent[Symbol.asyncIterator]().next();
+
+        // Assert
+        await assert.rejects(first, (error) => error === reason);
+      }),
+  );
+
+  void parameterized.each(
+    [
+      { name: 'a TypeError', last: new TypeError('a defect') },
+      { name: 'null', last: null },
+    ],
+    ({ name, last }: { readonly name: string; readonly last: unknown }) =>
+      test(`${name} that ends the own retries of a model stops the batch as the same value`, async () => {
+        // Arrange
+        let outerCalls = 0;
+        let innerCalls = 0;
+        const inner = haiku(async () => {
+          innerCalls++;
+          if (innerCalls === 1) throw rateLimited();
+          throw last;
+        });
+        const outer = haiku(async () => {
+          outerCalls++;
+          if (outerCalls === 1) throw rateLimited();
+          const { text } = await generateText({ model: inner, prompt: 'p' });
+          return reply(text);
+        });
+        const batch = new LocalBatch({
+          provider: new MockProviderV4({ languageModels: { m: outer } }),
+          model: 'm',
+          concurrency: 1,
+        });
+
+        // Act
+        const sent = collect(
+          batch.send({
+            requests: textRequests(['q1']),
+            output: Output.text(),
+            signal: undefined,
+          }),
+        );
+
+        // Assert
+        await assert.rejects(sent, (error) => error === last);
+      }),
+  );
+
   test('an error with an AI SDK error below it leaves as a BatchSdkError with no prompt in it', async () => {
     // Arrange
     const batch = new LocalBatch({
@@ -1687,5 +1926,477 @@ describe('A reader of a LocalBatch', () => {
 
     // Assert
     assert.equal(model.doGenerateCalls.length, 0);
+  });
+});
+
+// What a request or an answer holds, and no failed result may.
+const secret = 'the private text';
+
+// A key of a shape that the providers use.
+const key = 'sk-ant-api03-abcdefghijklmnop1234567890';
+
+// The error of a call, with the secret in each field that takes a value. A lost
+// connection has no status. An answer that cannot be read has no data.
+function callError(answer: {
+  readonly message: string;
+  readonly statusCode?: number;
+}): APICallError {
+  return new APICallError({
+    ...answer,
+    url: 'https://provider.test/v1',
+    requestBodyValues: { prompt: secret },
+    responseBody: secret,
+    isRetryable: false,
+  });
+}
+
+const leftOut = (type: string) => ({
+  type,
+  message: `${type} was thrown. Its message can hold a request or an answer, so it is left out.`,
+});
+
+// A LocalBatch through the real provider package, whose calls this fetch answers.
+function anthropicBatch(fetch: () => Promise<Response>): LocalBatch {
+  const anthropic = createAnthropic({ apiKey: 'test-key', fetch });
+  return new LocalBatch({
+    provider: { languageModel: (id) => anthropic(id) },
+    model: 'claude-haiku-4-5',
+    concurrency: 1,
+  });
+}
+
+function openRouterBatch(fetch: () => Promise<Response>): LocalBatch {
+  const openrouter = createOpenRouter({ apiKey: 'test-key', fetch });
+  return new LocalBatch({
+    provider: { languageModel: (id) => openrouter.languageModel(id) },
+    model: 'anthropic/claude-haiku-4.5',
+    concurrency: 1,
+  });
+}
+
+describe('A failed result of a LocalBatch', () => {
+  void parameterized.each(
+    [
+      {
+        name: 'a refusal',
+        error: callError({ message: 'the credit is used up', statusCode: 400 }),
+        expected: {
+          type: 'AI_APICallError',
+          message: 'The model call failed with HTTP 400: the credit is used up',
+          statusCode: 400,
+        },
+      },
+      {
+        name: 'a lost connection',
+        error: callError({ message: 'Cannot connect to API: refused' }),
+        expected: {
+          type: 'AI_APICallError',
+          message:
+            'The model call got no answer: Cannot connect to API: refused',
+        },
+      },
+      {
+        name: 'a 200 that cannot be read',
+        error: callError({ message: 'Invalid JSON response', statusCode: 200 }),
+        expected: {
+          type: 'AI_APICallError',
+          message: 'Invalid JSON response',
+          statusCode: 200,
+        },
+      },
+      {
+        name: 'a 302 with words of its own',
+        error: callError({ message: `moved: ${secret}`, statusCode: 302 }),
+        expected: { ...leftOut('AI_APICallError'), statusCode: 302 },
+      },
+      {
+        name: 'a missing key',
+        error: new LoadAPIKeyError({ message: 'the key is missing' }),
+        expected: { type: 'AI_LoadAPIKeyError', message: 'the key is missing' },
+      },
+      {
+        name: 'a missing setting',
+        error: new LoadSettingError({ message: 'the region is missing' }),
+        expected: {
+          type: 'AI_LoadSettingError',
+          message: 'the region is missing',
+        },
+      },
+      {
+        name: 'an unknown model',
+        error: new NoSuchModelError({
+          modelId: 'm9',
+          modelType: 'languageModel',
+        }),
+        expected: {
+          type: 'AI_NoSuchModelError',
+          message: 'No such languageModel: m9',
+        },
+      },
+      {
+        name: 'an InvalidArgumentError',
+        error: new InvalidArgumentError({
+          parameter: 'topK',
+          value: secret,
+          message: 'topK must be a number',
+        }),
+        expected: {
+          type: 'AI_InvalidArgumentError',
+          message: 'Invalid argument for parameter topK: topK must be a number',
+        },
+      },
+      {
+        name: 'an InvalidMessageRoleError',
+        error: new InvalidMessageRoleError({
+          role: 'robot',
+          message: 'no such role: robot',
+        }),
+        expected: {
+          type: 'AI_InvalidMessageRoleError',
+          message: 'no such role: robot',
+        },
+      },
+      {
+        name: 'an InvalidPromptError',
+        error: new InvalidPromptError({
+          prompt: secret,
+          message: 'messages must not be empty',
+        }),
+        expected: {
+          type: 'AI_InvalidPromptError',
+          message: 'Invalid prompt: messages must not be empty',
+        },
+      },
+      {
+        name: 'a NoSuchProviderReferenceError',
+        error: new NoSuchProviderReferenceError({
+          provider: 'anthropic',
+          reference: { openai: secret },
+        }),
+        expected: {
+          type: 'AI_NoSuchProviderReferenceError',
+          message:
+            "No provider reference found for provider 'anthropic'. Available providers: openai",
+        },
+      },
+      {
+        name: 'an UnsupportedFunctionalityError',
+        error: new UnsupportedFunctionalityError({
+          functionality: 'media type: x/y',
+        }),
+        expected: {
+          type: 'AI_UnsupportedFunctionalityError',
+          message: "'media type: x/y' functionality not supported.",
+        },
+      },
+      {
+        name: 'an UnsupportedModelVersionError',
+        error: new UnsupportedModelVersionError({
+          version: 'v1',
+          provider: 'p',
+          modelId: 'm9',
+        }),
+        expected: {
+          type: 'AI_UnsupportedModelVersionError',
+          message:
+            'Unsupported model version v1 for provider "p" and model "m9". AI SDK 5 only supports models that implement specification version "v2".',
+        },
+      },
+      {
+        name: 'a TypeValidationError',
+        error: new TypeValidationError({
+          value: { prompt: secret },
+          cause: new Error('not a list'),
+        }),
+        expected: leftOut('AI_TypeValidationError'),
+      },
+      {
+        name: 'a JSONParseError',
+        error: new JSONParseError({
+          text: secret,
+          cause: new SyntaxError('no JSON'),
+        }),
+        expected: leftOut('AI_JSONParseError'),
+      },
+      {
+        name: 'an InvalidResponseDataError',
+        error: new InvalidResponseDataError({ data: { body: secret } }),
+        expected: leftOut('AI_InvalidResponseDataError'),
+      },
+      {
+        name: 'an InvalidDataContentError',
+        error: new InvalidDataContentError({
+          content: secret,
+          message: `Invalid data URL format in content ${secret}`,
+        }),
+        expected: leftOut('AI_InvalidDataContentError'),
+      },
+      {
+        name: 'a DownloadError',
+        error: new DownloadError({
+          url: `https://files.test/${secret}`,
+          statusCode: 404,
+          statusText: 'Not Found',
+        }),
+        expected: leftOut('AI_DownloadError'),
+      },
+      {
+        name: 'a MissingToolResultsError',
+        error: new MissingToolResultsError({ toolCallIds: [secret] }),
+        expected: leftOut('AI_MissingToolResultsError'),
+      },
+      {
+        name: 'an InvalidToolApprovalError',
+        error: new InvalidToolApprovalError({ approvalId: secret }),
+        expected: leftOut('AI_InvalidToolApprovalError'),
+      },
+      {
+        name: 'a ToolCallNotFoundForApprovalError',
+        error: new ToolCallNotFoundForApprovalError({
+          toolCallId: secret,
+          approvalId: 'a1',
+        }),
+        expected: leftOut('AI_ToolCallNotFoundForApprovalError'),
+      },
+      {
+        name: 'an EmptyResponseBodyError',
+        error: new EmptyResponseBodyError(),
+        expected: leftOut('AI_EmptyResponseBodyError'),
+      },
+    ],
+    ({ name, error, expected }) =>
+      test(`of ${name} has its type, and a message with no text of the request or the answer`, async () => {
+        // Arrange
+        const batch = new LocalBatch({
+          provider: new MockProviderV4({
+            languageModels: {
+              m: haiku(async () => {
+                throw error;
+              }),
+            },
+          }),
+          model: 'm',
+          concurrency: 1,
+        });
+
+        // Act
+        const [result] = await collect(
+          batch.send({
+            requests: [{ id: 'q1', type: 'text', prompt: secret }],
+            output: Output.text(),
+            signal: undefined,
+          }),
+        );
+
+        // Assert
+        assert.equal(result?.status, 'failed');
+        assert.deepEqual(result.error, expected);
+        assert.ok(!inspect(result, { depth: null }).includes(secret));
+      }),
+  );
+
+  void parameterized.each(
+    ['web_search', 'web_fetch', 'code_execution'],
+    (toolName) =>
+      test(`of a ${toolName} result of another shape has no text of the request, and no call is made`, async () => {
+        // Arrange
+        let calls = 0;
+        const batch = anthropicBatch(async () => {
+          calls++;
+          return new Response('{}', { status: 400 });
+        });
+
+        // Act
+        const [result] = await collect(
+          batch.send({
+            requests: [
+              {
+                id: 'q1',
+                type: 'text',
+                messages: [
+                  { role: 'user', content: 'hi' },
+                  {
+                    role: 'assistant',
+                    content: [
+                      {
+                        type: 'tool-call',
+                        toolCallId: 't1',
+                        toolName,
+                        input: { type: 'code_execution' },
+                        providerExecuted: true,
+                      },
+                      {
+                        type: 'tool-result',
+                        toolCallId: 't1',
+                        toolName,
+                        output: {
+                          type: 'json',
+                          value: {
+                            note: secret,
+                            type: 'code_execution_result',
+                          },
+                        },
+                      },
+                    ],
+                  },
+                  { role: 'user', content: 'go on' },
+                ],
+              },
+            ],
+            output: Output.text(),
+            signal: undefined,
+          }),
+        );
+
+        // Assert
+        assert.equal(result?.status, 'failed');
+        assert.deepEqual(result.error, leftOut('AI_TypeValidationError'));
+        assert.equal(calls, 0);
+      }),
+  );
+
+  void parameterized.each(
+    [
+      {
+        name: "a refusal has the provider's words",
+        batchWith: anthropicBatch,
+        status: 400,
+        body: {
+          type: 'error',
+          error: { type: 'billing_error', message: 'the credit is used up' },
+        },
+        message: 'The model call failed with HTTP 400: the credit is used up',
+      },
+      {
+        name: 'a 401 that quotes a key has the key masked',
+        batchWith: anthropicBatch,
+        status: 401,
+        body: {
+          type: 'error',
+          error: {
+            type: 'authentication_error',
+            message: `Incorrect API key provided: ${key}`,
+          },
+        },
+        message:
+          'The model call failed with HTTP 401: Incorrect API key provided: [redacted]',
+      },
+      {
+        name: 'a refusal over 400 characters has at most 400',
+        batchWith: anthropicBatch,
+        status: 400,
+        body: {
+          type: 'error',
+          error: { type: 'invalid_request_error', message: 'x '.repeat(400) },
+        },
+        message: `The model call failed with HTTP 400: ${'x '.repeat(181)}…`,
+      },
+      {
+        name: "a refusal of OpenRouter has no page of the provider's own answer",
+        batchWith: openRouterBatch,
+        status: 400,
+        body: {
+          error: {
+            code: 400,
+            message: 'Provider returned error',
+            metadata: {
+              provider_name: 'X',
+              raw: `<html><body>${secret}</body></html>`,
+            },
+          },
+        },
+        message:
+          'The model call failed with HTTP 400: [X] Provider returned error',
+      },
+      {
+        name: 'a 200 of OpenRouter with an error that quotes a key has the key masked',
+        batchWith: openRouterBatch,
+        status: 200,
+        body: {
+          error: { code: 401, message: `Incorrect API key provided: ${key}` },
+        },
+        message:
+          'The provider refused the model call: Incorrect API key provided: [redacted]',
+      },
+      {
+        name: 'a 200 of another shape has no text of the answer',
+        batchWith: anthropicBatch,
+        status: 200,
+        body: { note: secret },
+        message: 'Invalid JSON response',
+      },
+      {
+        name: 'a 302 with words has none of them',
+        batchWith: anthropicBatch,
+        status: 302,
+        body: { type: 'error', error: { type: 'moved', message: secret } },
+        message: leftOut('AI_APICallError').message,
+      },
+    ],
+    ({ name, batchWith, status, body, message }) =>
+      test(`of ${name}`, async () => {
+        // Arrange
+        const batch = batchWith(async () => Response.json(body, { status }));
+
+        // Act
+        const [result] = await collect(
+          batch.send({
+            requests: [{ id: 'q1', type: 'text', prompt: secret }],
+            output: Output.text(),
+            signal: undefined,
+          }),
+        );
+
+        // Assert
+        assert.equal(result?.status, 'failed');
+        assert.deepEqual(result.error, {
+          type: 'AI_APICallError',
+          message,
+          statusCode: status,
+        });
+      }),
+  );
+
+  test('of a model whose own retries end in a 400 that quotes a key has the key masked', async () => {
+    // Arrange
+    let outerCalls = 0;
+    let innerCalls = 0;
+    const inner = haiku(async () => {
+      innerCalls++;
+      if (innerCalls === 1) throw rateLimited();
+      throw callError({
+        message: `Incorrect API key provided: ${key}`,
+        statusCode: 400,
+      });
+    });
+    const outer = haiku(async () => {
+      outerCalls++;
+      if (outerCalls === 1) throw rateLimited();
+      const { text } = await generateText({ model: inner, prompt: 'p' });
+      return reply(text);
+    });
+    const batch = new LocalBatch({
+      provider: new MockProviderV4({ languageModels: { m: outer } }),
+      model: 'm',
+      concurrency: 1,
+    });
+
+    // Act
+    const [result] = await collect(
+      batch.send({
+        requests: [{ id: 'q1', type: 'text', prompt: 'p' }],
+        output: Output.text(),
+        signal: undefined,
+      }),
+    );
+
+    // Assert
+    assert.equal(result?.status, 'failed');
+    assert.deepEqual(result.error, {
+      type: 'AI_APICallError',
+      message:
+        'The model call failed with HTTP 400: Incorrect API key provided: [redacted]',
+      statusCode: 400,
+    });
   });
 });
