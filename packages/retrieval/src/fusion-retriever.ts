@@ -1,5 +1,6 @@
 import { ErrGroup } from '@zukhruf/async';
 
+import type { PassageField } from './collapse.ts';
 import type { FilterFields } from './filter.ts';
 import { fusePassages } from './fuse-passages.ts';
 import { checkWeights } from './fuse.ts';
@@ -52,13 +53,47 @@ export type AnyHead = {
 };
 
 /**
- * What each retriever's item adds to the common item `I`: nothing when `I`
- * is a head, and no `collapse` cell when `I` is plain, so a head does not
- * hide among plain items, whose common item would be plain.
+ * What each retriever's item adds to the common item `I`: no `collapse` cell
+ * when `I` is plain, so a head does not hide among plain items, whose common
+ * item would be plain, and a single-valued field of its passages when `I` is
+ * a head of stored passages. TypeScript defers a condition on metadata that is
+ * a type parameter and asks the item for both of its branches. So the branch
+ * of a multi-valued field is not a refusal but a constraint that the item of
+ * a single-valued field satisfies. Its key is not optional, since TypeScript
+ * does not compare an index signature with an optional property (ADR 0033).
  */
-export type FusionItemKind<I> = [I] extends [AnyHead]
-  ? unknown
-  : { readonly collapse?: never };
+export type FusionItemKind<I> = [I] extends [
+  AnyHead & { readonly passage: infer P extends StoredPassage },
+]
+  ? {
+      readonly collapse: { readonly field: PassageField<P> };
+    } & (FilterFields<P>[I['collapse']['field'] &
+      keyof FilterFields<P>] extends readonly unknown[] | null | undefined
+      ? {
+          readonly passage: {
+            readonly metadata: {
+              readonly [
+                K in (I['collapse']['field'] extends `metadata.${infer Key}`
+                  ? Key
+                  : never) &
+                  keyof P['metadata']
+              ]:
+                | string
+                | number
+                | bigint
+                | boolean
+                | null
+                | undefined
+                | {
+                    readonly 'a multi-valued field has no one group to fuse on': never;
+                  };
+            };
+          };
+        }
+      : unknown)
+  : [I] extends [AnyHead]
+    ? unknown
+    : { readonly collapse?: never };
 
 /** Whether `T` is a union of more than one type. */
 export type IsUnion<T, U = T> = T extends unknown
@@ -72,29 +107,23 @@ export type IsUnion<T, U = T> = T extends unknown
  * of one field, so the heads of every retriever are grouped on the same
  * single-valued outermost field, whose passages without a value make one
  * group, and carry no members, which the fusion could not merge (ADR 0028,
- * amendment S7). A plain item fuses on its passage id.
+ * amendment S7). `FusionItemKind` checks that the field is a single-valued
+ * one of the passages. A plain item fuses on its passage id.
  */
 export type FusionRefusal<I> = [I] extends [
-  AnyHead & { readonly passage: infer P extends StoredPassage },
+  AnyHead & { readonly passage: StoredPassage },
 ]
   ? true extends IsUnion<I['collapse']['field']>
     ? { readonly 'the retrievers group on different fields': never }
-    : I['collapse']['field'] extends keyof FilterFields<P>
-      ? FilterFields<P>[I['collapse']['field']] extends
-          readonly unknown[] | null | undefined
+    : 'expand' extends I['collapse']['nullPolicy']
+      ? {
+          readonly 'passages without a value, each its own group, have no group to fuse on': never;
+        }
+      : I extends { readonly innerHits: unknown }
         ? {
-            readonly 'a multi-valued field has no one group to fuse on': never;
+            readonly 'the members of a group come from one retriever: fuse heads without InnerHits': never;
           }
-        : 'expand' extends I['collapse']['nullPolicy']
-          ? {
-              readonly 'passages without a value, each its own group, have no group to fuse on': never;
-            }
-          : I extends { readonly innerHits: unknown }
-            ? {
-                readonly 'the members of a group come from one retriever: fuse heads without InnerHits': never;
-              }
-            : unknown
-      : { readonly 'the retrievers group on different fields': never }
+        : unknown
   : unknown;
 
 /** A retriever of the fusion by its name, with its weight. */

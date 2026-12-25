@@ -1373,8 +1373,21 @@ export const plainBesideGrouped = new FusionRetriever({ retrievers: { words: { r
 export const groupedBesidePlain = new FusionRetriever({ retrievers: { words: { retriever: wordsBySource }, meaning: { retriever: plainMeaning } } }); // TS2322
 // prettier-ignore
 export const twoFields = new FusionRetriever({ retrievers: { words: { retriever: wordsBySource }, meaning: { retriever: new SqliteEmbeddingRetriever({ search: new SqliteExactSearch(taggedSqliteVectors), model: embeddings, grouping: new FieldCollapse({ field: 'metadata.lang' }) }) } } }); // TS2322
-// prettier-ignore
-export const multiValued = new FusionRetriever({ retrievers: { words: { retriever: new SqliteBM25Retriever({ matching: new OrMatch(taggedIndex), grouping: new FieldCollapse({ field: 'metadata.tags' }) }) }, meaning: { retriever: new SqliteEmbeddingRetriever({ search: new SqliteExactSearch(taggedSqliteVectors), model: embeddings, grouping: new FieldCollapse({ field: 'metadata.tags' }) }) } } }); // TS2322
+const wordsByTags = new SqliteBM25Retriever({
+  matching: new OrMatch(taggedIndex),
+  grouping: new FieldCollapse({ field: 'metadata.tags' }),
+});
+const meaningByTags = new SqliteEmbeddingRetriever({
+  search: new SqliteExactSearch(taggedSqliteVectors),
+  model: embeddings,
+  grouping: new FieldCollapse({ field: 'metadata.tags' }),
+});
+export const multiValued = new FusionRetriever({
+  retrievers: {
+    words: { retriever: wordsByTags }, // TS2322
+    meaning: { retriever: meaningByTags }, // TS2322
+  },
+});
 const expandLang = new FieldCollapse({
   field: 'metadata.lang',
   nullPolicy: 'expand',
@@ -1404,6 +1417,74 @@ export const collapsedNulls = new FusionRetriever({
 });
 // prettier-ignore
 export const fusedMembers = new FusionRetriever({ retrievers: { words: { retriever: membersOfSource }, meaning: { retriever: new SqliteEmbeddingRetriever({ search: new SqliteExactSearch(taggedSqliteVectors), model: embeddings, grouping: new InnerHits({ over: oneOfSource }) }) } } }); // TS2322
+// A composition generic over its metadata fuses heads on a field of its
+// constraint, by the same rules (ADR 0033).
+type CitedMetadata = {
+  readonly doi?: string;
+  readonly issue?: string | number | bigint | boolean | null;
+  readonly authors?: readonly string[];
+};
+export const citedGroups = <M extends CitedMetadata>(
+  matching: SqliteMatch<M>,
+) => {
+  const byDoi = new SqliteBM25Retriever({
+    matching,
+    grouping: new FieldCollapse({ field: 'metadata.doi' }),
+  });
+  const byIssue = new SqliteBM25Retriever({
+    matching,
+    grouping: new FieldCollapse({ field: 'metadata.issue', over: oneOfSource }),
+  });
+  const bySource = new SqliteBM25Retriever({ matching, grouping: oneOfSource });
+  return [
+    new FusionRetriever({
+      retrievers: { first: { retriever: byDoi }, second: { retriever: byDoi } },
+    }),
+    new FusionRetriever({
+      retrievers: {
+        first: { retriever: byIssue },
+        second: { retriever: byIssue },
+      },
+    }),
+    new FusionRetriever({
+      retrievers: {
+        first: { retriever: bySource },
+        second: { retriever: bySource },
+      },
+    }),
+  ];
+};
+// prettier-ignore
+export const citedTwoFields = <M extends CitedMetadata>(matching: SqliteMatch<M>) => new FusionRetriever({ retrievers: { first: { retriever: new SqliteBM25Retriever({ matching, grouping: new FieldCollapse({ field: 'metadata.doi' }) }) }, second: { retriever: new SqliteBM25Retriever({ matching, grouping: oneOfSource }) } } }); // TS2322
+// prettier-ignore
+export const citedMultiValued = <M extends CitedMetadata>(matching: SqliteMatch<M>) => new FusionRetriever({ retrievers: { first: { retriever: new SqliteBM25Retriever({ matching, grouping: new FieldCollapse({ field: 'metadata.authors' }) }) }, second: { retriever: new SqliteBM25Retriever({ matching, grouping: new FieldCollapse({ field: 'metadata.authors' }) }) } } }); // TS2322
+// The heads of a host on a field that its passages do not have.
+type AuthorHead = ScoredPassage<StoredPassage<Tagged>> & {
+  readonly collapse: {
+    readonly field: 'metadata.author';
+    readonly nullPolicy: 'collapse';
+    readonly values: readonly string[];
+  };
+};
+declare const byAuthor: Retriever<string, StoredPassage<Tagged>, AuthorHead>;
+export const fusedOnNoField = new FusionRetriever({
+  retrievers: {
+    first: { retriever: byAuthor }, // TS2322
+    second: { retriever: byAuthor }, // TS2322
+  },
+});
+// The heads of a live host fuse too: only stored passages have fields to check.
+type LiveHead = RankedPassage<Passage<Label>> & {
+  readonly collapse: {
+    readonly field: 'site';
+    readonly nullPolicy: 'collapse';
+    readonly values: readonly string[];
+  };
+};
+declare const bySite: Retriever<string, Passage<Label>, LiveHead>;
+export const fusedLiveHeads = new FusionRetriever({
+  retrievers: { first: { retriever: bySite }, second: { retriever: bySite } },
+});
 type SourceOrLangHead =
   | Head<
       ScoredPassage<StoredPassage<Tagged>>,
@@ -1512,3 +1593,253 @@ export const fusedWithoutPolicy = new FusionRetriever({
 });
 // prettier-ignore
 export const ungroupWithoutPolicy = new UngroupRetriever({ retriever: withoutPolicy }); // TS2322
+
+// Which heads fuse, row by row: for known metadata, for metadata with an index
+// signature and for metadata that is a type parameter (ADR 0033).
+type FieldHeads<
+  M extends Metadata,
+  F extends string,
+  N extends 'collapse' | 'expand' = 'collapse',
+> = Retriever<
+  string,
+  StoredPassage<M>,
+  ScoredPassage<StoredPassage<M>> & {
+    readonly collapse: {
+      readonly field: F;
+      readonly nullPolicy: N;
+      readonly values: readonly unknown[];
+    };
+  }
+>;
+type Columns = {
+  readonly doi?: string;
+  readonly maybe?: string | undefined;
+  readonly given: string | undefined;
+  readonly lang: string | null;
+  readonly word: 'a' | 'b';
+  readonly brand: string & { readonly brand: 'doi' };
+  readonly tags: readonly string[];
+  readonly tagsOrNull?: readonly string[] | null;
+  readonly tagsOrUnset?: readonly string[] | undefined;
+  readonly tuple: readonly [string];
+  readonly mixed: string | readonly string[];
+  readonly empty: null;
+  readonly absent: undefined;
+  readonly emptyOptional?: null;
+  readonly unset?: undefined;
+  readonly impossible: never;
+  readonly shape: { readonly a: 1 };
+  readonly date: Date;
+  readonly unknown: unknown;
+  readonly 'doi.parts'?: readonly string[];
+};
+type ColumnHeads<M extends Metadata> = {
+  readonly [K in keyof Columns]-?: FieldHeads<M, `metadata.${K}`>;
+} & {
+  readonly source: FieldHeads<M, 'source'>;
+  readonly seq: FieldHeads<M, 'seq'>;
+  readonly lacked: FieldHeads<M, 'metadata.author'>;
+  readonly anyField: FieldHeads<M, string>;
+  readonly expanded: FieldHeads<M, 'metadata.doi', 'expand'>;
+  readonly plain: Retriever<
+    string,
+    StoredPassage<M>,
+    ScoredPassage<StoredPassage<M>>
+  >;
+};
+declare const known: ColumnHeads<Columns>;
+// prettier-ignore
+export const fusedKnown = [
+  new FusionRetriever({ retrievers: { a: { retriever: known.doi }, b: { retriever: known.doi } } }),
+  new FusionRetriever({ retrievers: { a: { retriever: known.maybe } } }),
+  new FusionRetriever({ retrievers: { a: { retriever: known.given } } }),
+  new FusionRetriever({ retrievers: { a: { retriever: known.lang } } }),
+  new FusionRetriever({ retrievers: { a: { retriever: known.word } } }),
+  new FusionRetriever({ retrievers: { a: { retriever: known.brand } } }),
+  new FusionRetriever({ retrievers: { a: { retriever: known.source } } }),
+  new FusionRetriever({ retrievers: { a: { retriever: known.seq } } }),
+  new FusionRetriever({ retrievers: { a: { retriever: known.mixed } } }),
+  new FusionRetriever({ retrievers: { a: { retriever: known.shape } } }),
+  new FusionRetriever({ retrievers: { a: { retriever: known.date } } }),
+  new FusionRetriever({ retrievers: { a: { retriever: known.unknown } } }),
+  new FusionRetriever({ retrievers: { a: { retriever: known.empty } } }),
+  new FusionRetriever({ retrievers: { a: { retriever: known.absent } } }),
+  new FusionRetriever({ retrievers: { a: { retriever: known.impossible } } }),
+  new FusionRetriever({ retrievers: { a: { retriever: known.plain }, b: { retriever: known.plain } } }),
+  new FusionRetriever({ retrievers: { a: { retriever: known.tags } } }), // TS2322
+  new FusionRetriever({ retrievers: { a: { retriever: known.tagsOrNull } } }), // TS2322
+  new FusionRetriever({ retrievers: { a: { retriever: known.tagsOrUnset } } }), // TS2322
+  new FusionRetriever({ retrievers: { a: { retriever: known.tuple } } }), // TS2322
+  new FusionRetriever({ retrievers: { a: { retriever: known.emptyOptional } } }), // TS2322
+  new FusionRetriever({ retrievers: { a: { retriever: known.unset } } }), // TS2322
+  new FusionRetriever({ retrievers: { a: { retriever: known.lacked } } }), // TS2322
+  new FusionRetriever({ retrievers: { a: { retriever: known.anyField } } }), // TS2322
+  new FusionRetriever({ retrievers: { a: { retriever: known.expanded } } }), // TS2322
+  new FusionRetriever({ retrievers: { a: { retriever: known.doi }, b: { retriever: known.lang } } }), // TS2322
+  new FusionRetriever({ retrievers: { a: { retriever: known.doi }, b: { retriever: known.plain } } }), // TS2322
+  new FusionRetriever({ retrievers: { a: { retriever: known.plain }, b: { retriever: known.doi } } }), // TS2322
+];
+// prettier-ignore
+export const fusedGeneric = <M extends Columns>(generic: ColumnHeads<M>) => [
+  new FusionRetriever({ retrievers: { a: { retriever: generic.doi }, b: { retriever: generic.doi } } }),
+  new FusionRetriever({ retrievers: { a: { retriever: generic.maybe } } }),
+  new FusionRetriever({ retrievers: { a: { retriever: generic.given } } }),
+  new FusionRetriever({ retrievers: { a: { retriever: generic.lang } } }),
+  new FusionRetriever({ retrievers: { a: { retriever: generic.word } } }),
+  new FusionRetriever({ retrievers: { a: { retriever: generic.brand } } }),
+  new FusionRetriever({ retrievers: { a: { retriever: generic.source } } }),
+  new FusionRetriever({ retrievers: { a: { retriever: generic.seq } } }),
+  new FusionRetriever({ retrievers: { a: { retriever: generic.empty } } }),
+  new FusionRetriever({ retrievers: { a: { retriever: generic.impossible } } }),
+  new FusionRetriever({ retrievers: { a: { retriever: generic.plain }, b: { retriever: generic.plain } } }),
+  new FusionRetriever({ retrievers: { a: { retriever: new FusionRetriever({ retrievers: { a: { retriever: generic.doi }, b: { retriever: generic.doi } } }) }, b: { retriever: generic.doi } } }),
+  new FusionRetriever({ retrievers: { a: { retriever: generic.tags } } }), // TS2322
+  new FusionRetriever({ retrievers: { a: { retriever: generic.tagsOrNull } } }), // TS2322
+  new FusionRetriever({ retrievers: { a: { retriever: generic.tagsOrUnset } } }), // TS2322
+  new FusionRetriever({ retrievers: { a: { retriever: generic.tuple } } }), // TS2322
+  new FusionRetriever({ retrievers: { a: { retriever: generic.mixed } } }), // TS2322
+  new FusionRetriever({ retrievers: { a: { retriever: generic.shape } } }), // TS2322
+  new FusionRetriever({ retrievers: { a: { retriever: generic.date } } }), // TS2322
+  new FusionRetriever({ retrievers: { a: { retriever: generic.unknown } } }), // TS2322
+  new FusionRetriever({ retrievers: { a: { retriever: generic.lacked } } }), // TS2322
+  new FusionRetriever({ retrievers: { a: { retriever: generic.anyField } } }), // TS2322
+  new FusionRetriever({ retrievers: { a: { retriever: generic.expanded } } }), // TS2322
+  new FusionRetriever({ retrievers: { a: { retriever: generic.doi }, b: { retriever: generic.lang } } }), // TS2322
+  new FusionRetriever({ retrievers: { a: { retriever: generic.doi }, b: { retriever: generic.plain } } }), // TS2322
+  new FusionRetriever({ retrievers: { a: { retriever: generic.plain }, b: { retriever: generic.doi } } }), // TS2322
+];
+type Lists = Readonly<Record<string, readonly string[]>>;
+type TagLists = { readonly [K: `tag_${string}`]: readonly string[] };
+type OpenDoi = { readonly doi?: string; readonly [K: string]: unknown };
+type OpenTags = {
+  readonly tags?: readonly string[];
+  readonly [K: string]: unknown;
+};
+declare const indexed: {
+  readonly bag: FieldHeads<Metadata, 'metadata.doi'>;
+  readonly bagAnyKey: FieldHeads<Metadata, `metadata.${string}`>;
+  readonly words: FieldHeads<Readonly<Record<string, string>>, 'metadata.doi'>;
+  readonly wordsOrUnset: FieldHeads<
+    Readonly<Record<string, string | undefined>>,
+    'metadata.doi'
+  >;
+  readonly bagWithDoi: FieldHeads<
+    Metadata & { readonly doi?: string },
+    'metadata.doi'
+  >;
+  readonly openDoi: FieldHeads<OpenDoi, 'metadata.doi'>;
+  readonly openTags: FieldHeads<OpenTags, 'metadata.tags'>;
+  readonly lists: FieldHeads<Lists, 'metadata.tags'>;
+  readonly listsAnyKey: FieldHeads<Lists, `metadata.${string}`>;
+  readonly listsOrNull: FieldHeads<
+    Readonly<Record<string, readonly string[] | null>>,
+    'metadata.tags'
+  >;
+  readonly listsWithLanguage: FieldHeads<
+    Lists & { readonly lang?: readonly string[] },
+    'metadata.tags'
+  >;
+  readonly tagLists: FieldHeads<TagLists, 'metadata.tag_x'>;
+  readonly tagListsWithLanguage: FieldHeads<
+    TagLists & { readonly lang: string },
+    'metadata.tag_x'
+  >;
+  readonly empties: FieldHeads<Readonly<Record<string, null>>, 'metadata.n'>;
+};
+const listsBm25 = (matching: SqliteMatch<Lists>) =>
+  new SqliteBM25Retriever({
+    matching,
+    grouping: new FieldCollapse({ field: 'metadata.tags' }),
+  });
+declare const listsEngine: ReturnType<typeof listsBm25>;
+// prettier-ignore
+export const fusedIndexed = [
+  new FusionRetriever({ retrievers: { a: { retriever: indexed.bag } } }),
+  new FusionRetriever({ retrievers: { a: { retriever: indexed.bagAnyKey } } }),
+  new FusionRetriever({ retrievers: { a: { retriever: indexed.words } } }),
+  new FusionRetriever({ retrievers: { a: { retriever: indexed.wordsOrUnset } } }),
+  new FusionRetriever({ retrievers: { a: { retriever: indexed.bagWithDoi } } }),
+  new FusionRetriever({ retrievers: { a: { retriever: indexed.openDoi } } }),
+  new FusionRetriever({ retrievers: { a: { retriever: indexed.openTags } } }),
+  new FusionRetriever({ retrievers: { a: { retriever: indexed.lists } } }), // TS2322
+  new FusionRetriever({ retrievers: { a: { retriever: indexed.listsAnyKey } } }), // TS2322
+  new FusionRetriever({ retrievers: { a: { retriever: indexed.listsOrNull } } }), // TS2322
+  new FusionRetriever({ retrievers: { a: { retriever: indexed.listsWithLanguage } } }), // TS2322
+  new FusionRetriever({ retrievers: { a: { retriever: indexed.tagLists } } }), // TS2322
+  new FusionRetriever({ retrievers: { a: { retriever: indexed.tagListsWithLanguage } } }), // TS2322
+  new FusionRetriever({ retrievers: { a: { retriever: indexed.empties } } }), // TS2322
+  new FusionRetriever({ retrievers: { a: { retriever: listsEngine } } }), // TS2322
+];
+// prettier-ignore
+export const fusedGenericIndexed = <
+  B extends Metadata, W extends Readonly<Record<string, string>>, D extends Metadata & { readonly doi?: string },
+  O extends OpenDoi, T extends OpenTags, L extends Lists, G extends TagLists, N extends Lists & { readonly lang?: readonly string[] },
+>(generic: {
+  readonly words: FieldHeads<W, 'metadata.doi'>; readonly bagWithDoi: FieldHeads<D, 'metadata.doi'>; readonly openDoi: FieldHeads<O, 'metadata.doi'>;
+  readonly bag: FieldHeads<B, 'metadata.doi'>; readonly openTags: FieldHeads<T, 'metadata.tags'>; readonly lists: FieldHeads<L, 'metadata.tags'>;
+  readonly tagLists: FieldHeads<G, 'metadata.tag_x'>; readonly listsWithLanguage: FieldHeads<N, 'metadata.tags'>;
+}) => [
+  new FusionRetriever({ retrievers: { a: { retriever: generic.words } } }),
+  new FusionRetriever({ retrievers: { a: { retriever: generic.bagWithDoi } } }),
+  new FusionRetriever({ retrievers: { a: { retriever: generic.openDoi } } }),
+  new FusionRetriever({ retrievers: { a: { retriever: generic.bag } } }), // TS2322
+  new FusionRetriever({ retrievers: { a: { retriever: generic.openTags } } }), // TS2322
+  new FusionRetriever({ retrievers: { a: { retriever: generic.lists } } }), // TS2322
+  new FusionRetriever({ retrievers: { a: { retriever: generic.tagLists } } }), // TS2322
+  new FusionRetriever({ retrievers: { a: { retriever: generic.listsWithLanguage } } }), // TS2322
+];
+// Two metadata types with one group field fuse, unless the field holds a list.
+type WithLanguage = Pick<Columns, 'doi' | 'tags' | 'lang'>;
+declare const listed: ColumnHeads<Pick<Columns, 'doi' | 'tags'>>;
+declare const wider: ColumnHeads<WithLanguage>;
+// prettier-ignore
+export const fusedTwoTypes = [
+  new FusionRetriever({ retrievers: { a: { retriever: listed.doi }, b: { retriever: wider.doi } } }),
+  new FusionRetriever({ retrievers: { a: { retriever: listed.tags }, // TS2322
+    b: { retriever: wider.tags } } }), // TS2322
+];
+// The metadata of an interface, and members of a generic group.
+interface CitedInterface {
+  readonly doi?: string;
+  readonly tags: readonly string[];
+}
+type CitedKeys = Pick<CitedInterface, keyof CitedInterface>;
+declare const interfaced: {
+  readonly doi: FieldHeads<CitedKeys, 'metadata.doi'>;
+  readonly tags: FieldHeads<CitedKeys, 'metadata.tags'>;
+};
+export const fusedInterface = new FusionRetriever({
+  retrievers: { a: { retriever: interfaced.doi } },
+});
+// prettier-ignore
+export const fusedInterfaceLists = new FusionRetriever({ retrievers: { a: { retriever: interfaced.tags } } }); // TS2322
+// prettier-ignore
+export const citedInnerHits = <M extends CitedMetadata>(matching: SqliteMatch<M>) => new FusionRetriever({ retrievers: { a: { retriever: new SqliteBM25Retriever({ matching, grouping: new InnerHits({ over: oneOfSource }) }) } } }); // TS2322
+// prettier-ignore
+export const citedLists = <M extends Lists>(matching: SqliteMatch<M>) => new FusionRetriever({ retrievers: { a: { retriever: new SqliteBM25Retriever({ matching, grouping: new FieldCollapse({ field: 'metadata.tags' }) }) } } }); // TS2322
+// Heads whose metadata is any fuse, and a retriever whose item is any does not.
+declare const anyHeads: {
+  readonly metadata: FieldHeads<ReturnType<typeof JSON.parse>, 'metadata.doi'>;
+  readonly value: FieldHeads<
+    { readonly doi: ReturnType<typeof JSON.parse> },
+    'metadata.doi'
+  >;
+  readonly item: Retriever<
+    string,
+    StoredPassage,
+    ReturnType<typeof JSON.parse>
+  >;
+};
+// prettier-ignore
+export const fusedUntyped = [
+  new FusionRetriever({ retrievers: { a: { retriever: anyHeads.metadata } } }),
+  new FusionRetriever({ retrievers: { a: { retriever: anyHeads.value } } }),
+  new FusionRetriever({ retrievers: { a: { retriever: anyHeads.item } } }), // TS2322
+];
+// A fusion generic over its passages takes plain retrievers; one generic over
+// the item takes none, since the item could carry a collapse.
+export const fusedPassages = <P extends Passage>(
+  retriever: Retriever<string, P, RankedPassage<P>>,
+) => new FusionRetriever({ retrievers: { a: { retriever } } });
+// prettier-ignore
+export const fusedItems = <I extends ScoredPassage<StoredPassage<Columns>>>(retriever: Retriever<string, StoredPassage<Columns>, I>) => new FusionRetriever({ retrievers: { a: { retriever } } }); // TS2322

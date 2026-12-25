@@ -186,28 +186,40 @@ export type FusionInput<D extends RankedDoc> = {
 };
 
 // @public
-export type FusionItemKind<I> = [I] extends [AnyHead] ? unknown : {
+export type FusionItemKind<I> = [I] extends [
+AnyHead & {
+    readonly passage: infer P extends StoredPassage;
+}
+] ? {
+    readonly collapse: {
+        readonly field: PassageField<P>;
+    };
+} & (FilterFields<P>[I['collapse']['field'] & keyof FilterFields<P>] extends readonly unknown[] | null | undefined ? {
+    readonly passage: {
+        readonly metadata: {
+            readonly [K in (I['collapse']['field'] extends `metadata.${infer Key}` ? Key : never) & keyof P['metadata']]: string | number | bigint | boolean | null | undefined | {
+                readonly 'a multi-valued field has no one group to fuse on': never;
+            };
+        };
+    };
+} : unknown) : [I] extends [AnyHead] ? unknown : {
     readonly collapse?: never;
 };
 
 // @public
 export type FusionRefusal<I> = [I] extends [
 AnyHead & {
-    readonly passage: infer P extends StoredPassage;
+    readonly passage: StoredPassage;
 }
 ] ? true extends IsUnion<I['collapse']['field']> ? {
     readonly 'the retrievers group on different fields': never;
-} : I['collapse']['field'] extends keyof FilterFields<P> ? FilterFields<P>[I['collapse']['field']] extends readonly unknown[] | null | undefined ? {
-    readonly 'a multi-valued field has no one group to fuse on': never;
 } : 'expand' extends I['collapse']['nullPolicy'] ? {
     readonly 'passages without a value, each its own group, have no group to fuse on': never;
 } : I extends {
     readonly innerHits: unknown;
 } ? {
     readonly 'the members of a group come from one retriever: fuse heads without InnerHits': never;
-} : unknown : {
-    readonly 'the retrievers group on different fields': never;
-} : unknown;
+} : unknown : unknown;
 
 // @public
 export class FusionRetriever<in Q extends QueryType = QueryType, in out P extends Passage = Passage,
