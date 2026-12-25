@@ -245,6 +245,21 @@ void test.each(
       id: 'gemma',
       parts: ['models/gemma.litertlm'],
     },
+    {
+      name: 'the encoder, decoder and joiner of a transducer with no config.json as one model named after their folder',
+      files: {
+        'parakeet-tdt-0.6b-v3-int8/encoder.int8.onnx': 'x',
+        'parakeet-tdt-0.6b-v3-int8/decoder.int8.onnx': 'x',
+        'parakeet-tdt-0.6b-v3-int8/joiner.int8.onnx': 'x',
+        'parakeet-tdt-0.6b-v3-int8/tokens.txt': 'x',
+      },
+      id: 'parakeet-tdt-0.6b-v3-int8',
+      parts: [
+        'parakeet-tdt-0.6b-v3-int8/decoder.int8.onnx',
+        'parakeet-tdt-0.6b-v3-int8/encoder.int8.onnx',
+        'parakeet-tdt-0.6b-v3-int8/joiner.int8.onnx',
+      ],
+    },
   ],
   ({ name, files, id, parts }) =>
     test(`a walk groups ${name}`, async (t) => {

@@ -69,6 +69,17 @@ const onnxExternalDataSuffixes = ['.onnx_data', '.onnx.data'];
 
 const shardName = /^(?<prefix>.+)-\d{5}-of-\d{5}\.[^.]+$/;
 
+/**
+ * A graph of a transducer, a speech model that sherpa-onnx loads from three
+ * files: `encoder-epoch-99-avg-1.int8.onnx`. `training` is what the three
+ * names share. The precision is left out of it, because one model mixes them:
+ * its encoder in `int8` runs with its decoder in full.
+ */
+const transducerGraph =
+  /^(?<role>encoder|decoder|joiner)(?<training>.*?)(?:\.(?:int4|int8|fp16))?\.(?:onnx|ort)$/;
+
+const transducerRoles = 3;
+
 /** Whether the name ends in a model extension: the last one (`.gguf`) or the last two (`.onnx.data`). */
 function hasModelExtension(name: string): boolean {
   const last = extname(name);
@@ -331,8 +342,9 @@ function add<K, V>(map: Map<K, V[]>, key: K, value: V): void {
  * The models of a tree, as today's `layouts/model-folder.ts` and
  * `layouts/single-file.ts` group them: a folder with `config.json` is one
  * model of the files in it and in its direct subfolders; a set of shards
- * `*-00001-of-0000N.*` is one model; each other file is a model of its own,
- * and an ONNX external-data file joins its graph.
+ * `*-00001-of-0000N.*` is one model; the encoder, decoder and joiner of a
+ * transducer are one model; each other file is a model of its own, and an
+ * ONNX external-data file joins its graph.
  */
 export function groupTree(tree: FolderTree): Group[] {
   const byConfig = new Map<string, string[]>();
@@ -393,7 +405,38 @@ function folderId(
   return tree.onlyFolders.has(parent) ? `${basename(parent)}/${name}` : name;
 }
 
-/** Each file is a model named after it; an ONNX external-data file joins the graph of its stem, else the only graph of its folder. */
+/**
+ * The transducers among `graphs`, each with its graphs in every precision. A
+ * set that lacks one of the three roles is none: sherpa-onnx loads no
+ * transducer without all three. The only one of a folder has the folder's
+ * name, as a set of shards has; of several, each adds its training to it.
+ */
+function transducers(
+  graphs: readonly string[],
+): { readonly id: string; readonly graphs: ReadonlySet<string> }[] {
+  return [...Map.groupBy(graphs, (path) => dirname(path))].flatMap(
+    ([folder, inFolder]) => {
+      const matches = inFolder.flatMap((path) => {
+        const groups = transducerGraph.exec(basename(path))?.groups;
+        const training = groups?.['training'];
+        return training === undefined
+          ? []
+          : [{ path, role: groups?.['role'], training }];
+      });
+      const sets = [...Map.groupBy(matches, ({ training }) => training)].filter(
+        ([, set]) =>
+          new Set(set.map(({ role }) => role)).size === transducerRoles,
+      );
+      const name = repoId(basename(folder));
+      return sets.map(([training, set]) => ({
+        id: sets.length === 1 ? name : `${name}${training}`,
+        graphs: new Set(set.map(({ path }) => path)),
+      }));
+    },
+  );
+}
+
+/** The transducers, then each other file as a model named after it; an ONNX external-data file joins the graph of its stem, else the only graph of its folder. */
 function singleFiles(paths: readonly string[]): Group[] {
   const graphs = paths.filter((path) => !isOnnxExternalData(basename(path)));
   const joined = new Map<string, string[]>(graphs.map((path) => [path, []]));
@@ -410,11 +453,18 @@ function singleFiles(paths: readonly string[]): Group[] {
     if (graph === undefined) joined.set(data, []);
     else joined.get(graph)?.push(data);
   }
-  return [...joined].map(([path, data]) => {
+  const sets = transducers(graphs);
+  const groups = sets.map(({ id, graphs: inSet }) => ({
+    id,
+    parts: parts([...joined].filter(([path]) => inSet.has(path)).flat(2)),
+  }));
+  for (const [path, data] of joined) {
+    if (sets.some(({ graphs: inSet }) => inSet.has(path))) continue;
     const name = basename(path);
-    return {
+    groups.push({
       id: name.slice(0, name.length - extname(name).length),
       parts: parts([path, ...data]),
-    };
-  });
+    });
+  }
+  return groups;
 }

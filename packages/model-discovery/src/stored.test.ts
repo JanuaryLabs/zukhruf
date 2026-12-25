@@ -1044,6 +1044,203 @@ void test.each(
         { id: 'seg', parts: ['seg.onnx'] },
       ],
     },
+    {
+      name: 'a model beside a transducer is a model of its own',
+      files: {
+        'voice/encoder.int8.onnx': 'x',
+        'voice/decoder.int8.onnx': 'x',
+        'voice/joiner.int8.onnx': 'x',
+        'voice/silero_vad_v5.onnx': 'x',
+      },
+      links: {},
+      models: [
+        {
+          id: 'voice',
+          parts: [
+            'voice/decoder.int8.onnx',
+            'voice/encoder.int8.onnx',
+            'voice/joiner.int8.onnx',
+          ],
+        },
+        { id: 'silero_vad_v5', parts: ['voice/silero_vad_v5.onnx'] },
+      ],
+    },
+    {
+      name: 'a transducer in several precisions is one model, since its int8 encoder runs with its full decoder',
+      files: {
+        'zipformer/encoder-epoch-99-avg-1.onnx': 'x',
+        'zipformer/encoder-epoch-99-avg-1.int8.onnx': 'x',
+        'zipformer/encoder-epoch-99-avg-1.int4.onnx': 'x',
+        'zipformer/decoder-epoch-99-avg-1.onnx': 'x',
+        'zipformer/joiner-epoch-99-avg-1.fp16.onnx': 'x',
+      },
+      links: {},
+      models: [
+        {
+          id: 'zipformer',
+          parts: [
+            'zipformer/decoder-epoch-99-avg-1.onnx',
+            'zipformer/encoder-epoch-99-avg-1.int4.onnx',
+            'zipformer/encoder-epoch-99-avg-1.int8.onnx',
+            'zipformer/encoder-epoch-99-avg-1.onnx',
+            'zipformer/joiner-epoch-99-avg-1.fp16.onnx',
+          ],
+        },
+      ],
+    },
+    {
+      name: 'two transducers in one folder are two models, each named after the folder and what its three names share',
+      files: {
+        'zipformer/encoder-chunk-16.onnx': 'x',
+        'zipformer/decoder-chunk-16.onnx': 'x',
+        'zipformer/joiner-chunk-16.onnx': 'x',
+        'zipformer/encoder-chunk-64.onnx': 'x',
+        'zipformer/decoder-chunk-64.onnx': 'x',
+        'zipformer/joiner-chunk-64.onnx': 'x',
+      },
+      links: {},
+      models: [
+        {
+          id: 'zipformer-chunk-16',
+          parts: [
+            'zipformer/decoder-chunk-16.onnx',
+            'zipformer/encoder-chunk-16.onnx',
+            'zipformer/joiner-chunk-16.onnx',
+          ],
+        },
+        {
+          id: 'zipformer-chunk-64',
+          parts: [
+            'zipformer/decoder-chunk-64.onnx',
+            'zipformer/encoder-chunk-64.onnx',
+            'zipformer/joiner-chunk-64.onnx',
+          ],
+        },
+      ],
+    },
+    {
+      name: 'the external data of a transducer joins it, each file after its graph',
+      files: {
+        'parakeet/encoder.onnx': 'x',
+        'parakeet/encoder.onnx.data': 'x',
+        'parakeet/decoder.onnx': 'x',
+        'parakeet/joiner.onnx': 'x',
+      },
+      links: {},
+      models: [
+        {
+          id: 'parakeet',
+          parts: [
+            'parakeet/decoder.onnx',
+            'parakeet/encoder.onnx',
+            'parakeet/encoder.onnx.data',
+            'parakeet/joiner.onnx',
+          ],
+        },
+      ],
+    },
+    {
+      name: 'a transducer of .ort files is one model',
+      files: {
+        'gigaam/encoder.int8.ort': 'x',
+        'gigaam/decoder.ort': 'x',
+        'gigaam/joiner.ort': 'x',
+      },
+      links: {},
+      models: [
+        {
+          id: 'gigaam',
+          parts: [
+            'gigaam/decoder.ort',
+            'gigaam/encoder.int8.ort',
+            'gigaam/joiner.ort',
+          ],
+        },
+      ],
+    },
+    {
+      name: 'an encoder and a decoder with no joiner stay two models',
+      files: { 'voice/encoder.int8.onnx': 'x', 'voice/decoder.int8.onnx': 'x' },
+      links: {},
+      models: [
+        { id: 'decoder.int8', parts: ['voice/decoder.int8.onnx'] },
+        { id: 'encoder.int8', parts: ['voice/encoder.int8.onnx'] },
+      ],
+    },
+    {
+      name: 'an encoder, a decoder and a joiner of different trainings stay three models',
+      files: {
+        'voice/encoder-epoch-12-avg-4.onnx': 'x',
+        'voice/decoder-epoch-12-avg-4.onnx': 'x',
+        'voice/joiner-epoch-99-avg-1.onnx': 'x',
+      },
+      links: {},
+      models: [
+        {
+          id: 'decoder-epoch-12-avg-4',
+          parts: ['voice/decoder-epoch-12-avg-4.onnx'],
+        },
+        {
+          id: 'encoder-epoch-12-avg-4',
+          parts: ['voice/encoder-epoch-12-avg-4.onnx'],
+        },
+        {
+          id: 'joiner-epoch-99-avg-1',
+          parts: ['voice/joiner-epoch-99-avg-1.onnx'],
+        },
+      ],
+    },
+    {
+      name: 'an encoder, a decoder and a joiner in different folders stay three models',
+      files: {
+        'a/encoder.onnx': 'x',
+        'b/decoder.onnx': 'x',
+        'c/joiner.onnx': 'x',
+      },
+      links: {},
+      models: [
+        { id: 'encoder', parts: ['a/encoder.onnx'] },
+        { id: 'decoder', parts: ['b/decoder.onnx'] },
+        { id: 'joiner', parts: ['c/joiner.onnx'] },
+      ],
+    },
+    {
+      name: 'names that only hold the words encoder, decoder and joiner stay three models',
+      files: {
+        'voice/my-encoder.onnx': 'x',
+        'voice/my-decoder.onnx': 'x',
+        'voice/my-joiner.onnx': 'x',
+      },
+      links: {},
+      models: [
+        { id: 'my-decoder', parts: ['voice/my-decoder.onnx'] },
+        { id: 'my-encoder', parts: ['voice/my-encoder.onnx'] },
+        { id: 'my-joiner', parts: ['voice/my-joiner.onnx'] },
+      ],
+    },
+    {
+      name: 'the encoder and decoders of an Optimum export with no config.json stay a model each',
+      files: {
+        't5/encoder_model.onnx': 'x',
+        't5/decoder_model.onnx': 'x',
+        't5/decoder_with_past_model.onnx': 'x',
+      },
+      links: {},
+      models: [
+        { id: 'decoder_model', parts: ['t5/decoder_model.onnx'] },
+        {
+          id: 'decoder_with_past_model',
+          parts: ['t5/decoder_with_past_model.onnx'],
+        },
+        { id: 'encoder_model', parts: ['t5/encoder_model.onnx'] },
+      ],
+    },
+    {
+      name: 'a single model.onnx is named after the file',
+      files: { 'ctc/model.onnx': 'x' },
+      links: {},
+      models: [{ id: 'model', parts: ['ctc/model.onnx'] }],
+    },
   ],
   ({ name, files, links, models }) =>
     test(`app folders: ${name}`, async (t) => {

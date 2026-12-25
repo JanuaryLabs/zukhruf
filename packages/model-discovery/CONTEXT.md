@@ -39,7 +39,7 @@ One file or one Core ML folder of a stored model, with its role.
 _Avoid_: Layer (Ollama's word, which also covers templates and licenses), blob, shard (a shard is one kind of `model` part)
 
 **Role**:
-What a part is for. `model`, `projector` and `adapter` are Ollama's layer media types `application/vnd.ollama.image.model`, `.projector` and `.adapter`; a Hugging Face `mmproj-*` GGUF is a `projector`, as the llama.cpp router pairs it. `tokenizer` and `vocoder` are the `tokenizer-` and `vocoder-` GGUFs of the LFM2.5-Audio bundle (the Mac mini walk of 2026-12-17). Each shard and each ONNX external-data file is a `model` part.
+What a part is for. `model`, `projector` and `adapter` are Ollama's layer media types `application/vnd.ollama.image.model`, `.projector` and `.adapter`; a Hugging Face `mmproj-*` GGUF is a `projector`, as the llama.cpp router pairs it. `tokenizer` and `vocoder` are the `tokenizer-` and `vocoder-` GGUFs of the LFM2.5-Audio bundle (the Mac mini walk of 2026-12-17). Each shard, each ONNX external-data file and each graph of a transducer (its encoder, decoder and joiner) is a `model` part.
 _Avoid_: Kind, type
 
 **Served**:
