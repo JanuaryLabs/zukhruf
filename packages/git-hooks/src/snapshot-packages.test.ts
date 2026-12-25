@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { hash } from 'node:crypto';
 import { mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { test } from 'node:test';
 
 import { TemporaryFiles } from '@zukhruf/fs';
@@ -67,8 +67,8 @@ const installing =
 // scripted-dep, whose install script writes seen.json in its folder with what
 // it sees of the environment. The repo approves scripted-dep in
 // `allowScripts`, as `npm install-scripts approve` writes it.
-// `install(dependencies)` sets the dependencies and runs `npm install` with no
-// scripts, as a person does.
+// `install(dependencies, fields)` sets the dependencies and other fields of
+// package.json, and runs `npm install` with no scripts, as a person does.
 async function npmRepository(top: string) {
   const root = join(top, 'repo');
   await mkdir(root);
@@ -100,12 +100,16 @@ async function npmRepository(top: string) {
     }),
   };
   await repo.write('.gitignore', 'node_modules\n');
-  const install = async (dependencies: Record<string, string>) => {
+  const install = async (
+    dependencies: Record<string, string>,
+    fields: Readonly<{ workspaces?: readonly string[] }> = {},
+  ) => {
     await repo.write(
       'package.json',
       `${JSON.stringify({
         name: 'probe',
         private: true,
+        ...fields,
         dependencies,
         allowScripts: { [tarball.scripted]: true },
       })}\n`,
@@ -126,7 +130,7 @@ async function nestedProject(
   await repo.write(
     `${project}/package.json`,
     `${JSON.stringify({
-      name: project,
+      name: basename(project),
       private: true,
       dependencies: { 'probe-dep': repo.tarball.probe2 },
     })}\n`,
@@ -277,6 +281,77 @@ test('a workspace of the root with a lockfile of its own gets no install of that
   // Assert
   assert.equal(result.code, 0, result.stderr);
   assert.doesNotMatch(result.stderr, /installing/);
+  assert.deepEqual(shown(result.stderr).from, {
+    '.': '1.0.0',
+    'packages/w': '1.0.0',
+  });
+});
+
+test('a project with its own lockfile that the workspaces exclude with ! resolves the packages of its own install in the snapshot (#3434)', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await npmRepository(folder.path);
+  await mkdir(join(repo.root, 'packages'));
+  await nestedProject(repo, 'packages/w');
+  await repo.install(
+    { 'probe-dep': repo.tarball.probe1 },
+    { workspaces: ['packages/*', '!packages/w'] },
+  );
+  await repo.git(
+    'add',
+    '.gitignore',
+    'package.json',
+    'package-lock.json',
+    'packages/w/package.json',
+    'packages/w/package-lock.json',
+  );
+
+  // Act
+  const result = await repo.commit('packages/w');
+
+  // Assert
+  assert.equal(result.code, 0, result.stderr);
+  assert.deepEqual(shown(result.stderr).from, {
+    '.': '1.0.0',
+    'packages/w': '2.0.0',
+  });
+});
+
+test('a folder with its own lockfile that the workspaces exclude with ! and name again after that is a workspace, as npm reads it: it resolves the packages of the root install (#3434)', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await npmRepository(folder.path);
+  await mkdir(join(repo.root, 'packages'));
+  // The lockfile of packages/w names probe-dep 2.0.0, and its package.json
+  // names 1.0.0.
+  await nestedProject(repo, 'packages/w');
+  await rm(join(repo.root, 'packages/w/node_modules'), { recursive: true });
+  await repo.write(
+    'packages/w/package.json',
+    `${JSON.stringify({
+      name: 'w',
+      private: true,
+      dependencies: { 'probe-dep': repo.tarball.probe1 },
+    })}\n`,
+  );
+  await repo.install(
+    { 'probe-dep': repo.tarball.probe1 },
+    { workspaces: ['packages/*', '!packages/w', 'packages/w'] },
+  );
+  await repo.git(
+    'add',
+    '.gitignore',
+    'package.json',
+    'package-lock.json',
+    'packages/w/package.json',
+    'packages/w/package-lock.json',
+  );
+
+  // Act
+  const result = await repo.commit('packages/w');
+
+  // Assert
+  assert.equal(result.code, 0, result.stderr);
   assert.deepEqual(shown(result.stderr).from, {
     '.': '1.0.0',
     'packages/w': '1.0.0',

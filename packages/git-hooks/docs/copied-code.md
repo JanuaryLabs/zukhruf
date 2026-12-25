@@ -54,6 +54,13 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 - Differs: the source serves released tarballs and answers 404 for the rest; the copy answers 404 for every tarball.
 - A fix in one copy goes into the other, and the commit names both files; a third place extracts it (#8099).
 
+**The gate of a hook step under test (test helper).**
+
+- Places: the step `gatedInspect` (the source) and the step of `vendored` (the copy, #3434), both in `src/install-drift.test.ts`.
+- Same: the step writes `gate.started` beside the repo and waits for a change of `gate.release`.
+- Differs: the source makes `gate.release` itself and always waits; the copy waits only when the test made `gate.release`.
+- A fix in one copy goes into the other; a third step that waits extracts it.
+
 ### The stop after the steps as the last outcome
 
 - Places: `preCommit` (the source) and `prePush` (the copy, #9989) in `src/testing.ts`.

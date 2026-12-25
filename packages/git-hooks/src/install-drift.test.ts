@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import {
+  mkdir,
+  readFile,
+  readdir,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
@@ -331,6 +339,32 @@ test('a stray file in the installs folder, such as the .DS_Store of macOS, stays
   assert.ok(!existsSync(join(installs, 'unfinished')));
 });
 
+// Starts a push of main and waits until its hook writes `<repo>/../gate.started`.
+async function pushToGate(
+  repo: Awaited<ReturnType<typeof repository>>,
+  signal: AbortSignal,
+) {
+  await using resources = new AsyncDisposableStack();
+  const push = resources.use(
+    await new Command(
+      'git',
+      ['-c', 'core.hooksPath=.husky', 'push', '--quiet', 'origin', 'main'],
+      { env: repo.environment, clock: globalThis, cwd: repo.root },
+    ).start({ stdin: 'ignore', stdout: 'ignore', signal }),
+  );
+  await waitFor(
+    () => {
+      assert.ok(
+        existsSync(join(repo.top, 'gate.started')),
+        `The push did not reach its gate:\n${push.stderrTail()}`,
+      );
+    },
+    { signal, interval: 100 },
+  );
+  resources.move();
+  return push;
+}
+
 test('a push holds a lease on the install that it builds on while its hook runs, and leaves no lease after the hook ends', async (t) => {
   // Arrange: the push has drift, as no packages are installed.
   await using folder = await new TemporaryFiles().directory('git-hooks-');
@@ -340,20 +374,7 @@ test('a push holds a lease on the install that it builds on while its hook runs,
   await rm(join(repo.root, 'node_modules'), { recursive: true });
   const installs = join(repo.root, '.git/git-hooks/installs');
   const gate = join(repo.top, 'gate');
-  await using push = await new Command(
-    'git',
-    ['-c', 'core.hooksPath=.husky', 'push', '--quiet', 'origin', 'main'],
-    { env: repo.environment, clock: globalThis, cwd: repo.root },
-  ).start({ stdin: 'ignore', stdout: 'ignore', signal: t.signal });
-  await waitFor(
-    () => {
-      assert.ok(
-        existsSync(`${gate}.started`),
-        `The push did not reach its gate:\n${push.stderrTail()}`,
-      );
-    },
-    { signal: t.signal, interval: 100 },
-  );
+  await using push = await pushToGate(repo, t.signal);
   const [install, ...others] = await readdir(installs);
   assert.deepEqual(others, [], 'The push made one install');
   if (install === undefined) throw new Error('The push made no install');
@@ -438,20 +459,7 @@ test('while a push builds on an install, commits that install two other lockfile
   await repo.git('commit', '--quiet', '--no-verify', '-m', 'one');
   // The commits go to a branch of their own: a commit on main stops the push.
   await repo.git('switch', '--quiet', '--create', 'other');
-  await using push = await new Command(
-    'git',
-    ['-c', 'core.hooksPath=.husky', 'push', '--quiet', 'origin', 'main'],
-    { env: repo.environment, clock: globalThis, cwd: repo.root },
-  ).start({ stdin: 'ignore', stdout: 'ignore', signal: t.signal });
-  await waitFor(
-    () => {
-      assert.ok(
-        existsSync(`${gate}.started`),
-        `The push did not reach its gate:\n${push.stderrTail()}`,
-      );
-    },
-    { signal: t.signal, interval: 100 },
-  );
+  await using push = await pushToGate(repo, t.signal);
   const leased = await readdir(installs);
 
   // Act
@@ -522,17 +530,30 @@ test('an install that fails stops the push with the reason npm gave, and the nex
   });
 });
 
-// A repo whose root depends on shim-dep from the folder `shim`
-// (`file:`), which is not a workspace package, as a repo vendors a fixed copy
-// of a package. npm links node_modules/shim-dep to it.
+// A repo with shim-dep in the folder `shim`. By default the root depends on it
+// (`file:`) and it is not a workspace package, as a repo vendors a fixed copy
+// of a package; `links` replaces that with other fields of the root
+// package.json. npm links node_modules/shim-dep to the folder.
 // carrier-dep, a tarball in the temp folder, depends on shim-dep and reads it
-// from its own folder in node_modules. The step requires carrier-dep in
-// the snapshot of the pushed commit, and shows the value that it reads through
-// the link. `vendor(value)` writes the folder with that value.
-async function vendored(folder: string, shim: string) {
+// from its own folder in node_modules, and above-dep, another tarball, reads
+// it from carrier-dep. The step requires above-dep in the snapshot of the
+// pushed commit, and shows the value that it reads through the link. When a
+// test makes the file `<repo>/../gate.release`, the step first writes
+// `<repo>/../gate.started` and waits for a write to `gate.release`.
+// `vendor(value)` writes the folder with that value.
+async function vendored(
+  folder: string,
+  shim: string,
+  links: Readonly<{
+    dependencies?: Readonly<Record<string, string>>;
+    workspaces?: readonly string[];
+  }> = { dependencies: { 'shim-dep': `file:${shim}` } },
+) {
   const repo = await markingRepository(
     folder,
-    `import { createRequire } from 'node:module';
+    `import { once } from 'node:events';
+import { existsSync, watch, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { type Push, Step, prePush } from '@zukhruf/git-hooks';
 class Inspect extends Step<Push> {
@@ -540,9 +561,16 @@ class Inspect extends Step<Push> {
   async run(push: Push) {
     const [update] = push.updates;
     if (update === undefined || update.kind === 'delete') return this.fail('no head');
-    const seen = await push.snapshot(update.head, { packages: true }).then(async ({ folder }) =>
-      createRequire(join(folder, 'index.js'))('carrier-dep').value,
-    ).catch((error: Error) => error);
+    const seen = await push.snapshot(update.head, { packages: true }).then(async ({ folder }) => {
+      const gate = join(process.cwd(), '..', 'gate');
+      if (existsSync(\`\${gate}.release\`)) {
+        const release = watch(\`\${gate}.release\`);
+        writeFileSync(\`\${gate}.started\`, '');
+        await once(release, 'change');
+        release.close();
+      }
+      return createRequire(join(folder, 'index.js'))('above-dep').value;
+    }).catch((error: Error) => error);
     if (seen instanceof Error) return this.fail(seen.message.trimEnd());
     return this.pass(JSON.stringify({ value: seen }));
   }
@@ -569,6 +597,17 @@ await prePush([new Inspect()]);
         dependencies: { 'shim-dep': '^1.0.0' },
       },
       `exports.value = require('shim-dep').value;\n`,
+    ),
+    // Its name sorts before carrier-dep, so the lockfile names it first.
+    above: await probeTarball(
+      top,
+      environment,
+      {
+        name: 'above-dep',
+        version: '1.0.0',
+        dependencies: { 'carrier-dep': '^1.0.0' },
+      },
+      `exports.value = require('carrier-dep').value;\n`,
     ),
     leaf1: await probeTarball(top, environment, {
       name: 'leaf-dep',
@@ -603,15 +642,17 @@ await prePush([new Inspect()]);
     `${JSON.stringify({
       name: 'probe',
       private: true,
+      ...links,
       dependencies: {
+        'above-dep': tarball.above,
         'carrier-dep': tarball.carrier,
         'leaf-dep': tarball.leaf1,
-        'shim-dep': `file:${shim}`,
+        ...links.dependencies,
       },
     })}\n`,
   );
   await npm(repo.root, 'install', '--ignore-scripts');
-  return { ...repo, vendor };
+  return { ...repo, vendor, npm };
 }
 
 test('a package that the pushed lockfile links to a folder outside the workspaces reads that folder of the pushed commit from an install of the lockfile', async () => {
@@ -628,6 +669,227 @@ test('a package that the pushed lockfile links to a folder outside the workspace
   assert.equal(result.code, 0, result.stderr);
   assert.match(result.stderr, installing(head));
   assert.deepEqual(seen(result.stderr), { value: 'first 2.0.0' });
+});
+
+test('a push whose installed packages match the lockfile reads a linked folder outside the workspaces from the pushed commit, not from the working tree that a peer edits, and installs nothing (#3434)', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await vendored(folder.path, 'vendor/shim-dep');
+  await repo.commit('vendored shim-dep');
+  await repo.vendor('peer');
+
+  // Act
+  const result = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  assert.equal(result.code, 0, result.stderr);
+  assert.doesNotMatch(result.stderr, /installing/);
+  assert.deepEqual(seen(result.stderr), { value: 'first 2.0.0' });
+});
+
+test('a dependency from npm that requires a workspace package reads it from the pushed commit, not from the working tree that a peer edits (#3434)', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await vendored(folder.path, 'packages/shim-dep', {
+    workspaces: ['packages/*'],
+  });
+  await repo.commit('shim-dep is a workspace');
+  await repo.vendor('peer');
+
+  // Act
+  const result = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  assert.equal(result.code, 0, result.stderr);
+  assert.doesNotMatch(result.stderr, /installing/);
+  assert.deepEqual(seen(result.stderr), { value: 'first 2.0.0' });
+});
+
+test('a linked folder that the workspaces exclude with ! is read from the pushed commit, with the packages that npm installed in it (#3434)', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await vendored(folder.path, 'packages/shim-dep', {
+    workspaces: ['packages/*', '!packages/shim-dep'],
+    dependencies: { 'shim-dep': 'file:packages/shim-dep' },
+  });
+  await repo.commit('shim-dep is no workspace');
+  await repo.vendor('peer');
+
+  // Act
+  const result = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  assert.equal(result.code, 0, result.stderr);
+  assert.doesNotMatch(result.stderr, /installing/);
+  assert.deepEqual(seen(result.stderr), { value: 'first 2.0.0' });
+});
+
+test('a link inside a dependency that needs a linked folder stays in the snapshot, as the links that npm writes in a nested node_modules/.bin (#3434)', async () => {
+  // Arrange: the main file of the installed carrier-dep is a relative link.
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await vendored(folder.path, 'vendor/shim-dep');
+  await repo.commit('vendored shim-dep');
+  await repo.vendor('peer');
+  const carrier = join(repo.root, 'node_modules/carrier-dep');
+  await rename(join(carrier, 'index.js'), join(carrier, 'main.js'));
+  await symlink('main.js', join(carrier, 'index.js'));
+
+  // Act
+  const result = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  assert.equal(result.code, 0, result.stderr);
+  assert.doesNotMatch(result.stderr, /installing/);
+  assert.deepEqual(seen(result.stderr), { value: 'first 2.0.0' });
+});
+
+test('a dependency that needs a linked folder also reads the packages that a generator wrote into dot folders of node_modules, and the snapshot has no tool state of the install (#3434)', async () => {
+  // Arrange: .prisma/client as Prisma writes it, a dot folder that is a
+  // package itself, and the state of vite.
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await vendored(folder.path, 'vendor/shim-dep');
+  await repo.commit('vendored shim-dep');
+  await repo.vendor('peer');
+  const files = {
+    '.prisma/client/package.json': '{ "name": "prisma-client-1" }',
+    '.prisma/client/index.js': `exports.value = 'client';`,
+    '.generated/package.json': '{ "name": ".generated" }',
+    '.generated/index.js': `exports.value = 'generated';`,
+    '.vite/deps/package.json': '{ "type": "commonjs" }',
+    '.vite/deps/index.js': '',
+    '.cache/state/package.json': '',
+    'above-dep/index.js': `const { existsSync } = require('node:fs');
+exports.value = [
+  require('carrier-dep').value,
+  require('.prisma/client').value,
+  require('.generated').value,
+  existsSync(\`\${__dirname}/../.vite\`),
+  existsSync(\`\${__dirname}/../.cache\`),
+].join();`,
+  };
+  for (const [path, content] of Object.entries(files))
+    await repo.write(join('node_modules', path), content);
+
+  // Act
+  const result = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  assert.equal(result.code, 0, result.stderr);
+  assert.doesNotMatch(result.stderr, /installing/);
+  assert.deepEqual(seen(result.stderr), {
+    value: 'first 2.0.0,client,generated,false,false',
+  });
+});
+
+test('a push stops, and names the install strategies that work, when a dependency needs a linked folder and npm installed with install-strategy=linked (#3434)', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await vendored(folder.path, 'vendor/shim-dep');
+  await repo.write('.npmrc', 'install-strategy=linked\n');
+  await rm(join(repo.root, 'node_modules'), { recursive: true });
+  await repo.npm(repo.root, 'install', '--ignore-scripts');
+  await repo.commit('install-strategy=linked');
+
+  // Act
+  const result = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  assert.notEqual(result.code, 0, 'The push must stop');
+  assert.match(
+    result.stderr,
+    /^inspect\s+npm installed node_modules\/above-dep as a link to node_modules\S+ \(install-strategy=linked\); .* only with install-strategy=hoisted or nested$/m,
+  );
+});
+
+test('a linked folder with a lockfile of its own keeps the packages of that lockfile', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await vendored(folder.path, 'vendor/shim-dep');
+  await repo.npm(
+    join(repo.root, 'vendor/shim-dep'),
+    'install',
+    '--ignore-scripts',
+  );
+  await repo.commit('shim-dep has a lockfile');
+
+  // Act
+  const result = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  assert.equal(result.code, 0, result.stderr);
+  assert.doesNotMatch(result.stderr, /installing/);
+  assert.deepEqual(seen(result.stderr), { value: 'first 2.0.0' });
+});
+
+test('a push whose commit lacks a folder that its lockfile links stops, although the working tree has the folder (#3434)', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await vendored(folder.path, 'vendor/shim-dep');
+  await repo.write('.gitignore', 'node_modules\nvendor\n');
+  await repo.commit('the vendored folder is ignored');
+
+  // Act
+  const result = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  assert.notEqual(result.code, 0, 'The push must stop');
+  assert.match(result.stderr, /^inspect\s+Cannot find module 'shim-dep'$/m);
+});
+
+test('while a push builds on an install, a commit that changes a linked folder and uses the same install does not change what the build reads (#3434)', async (t) => {
+  // Arrange: no packages are installed, so both hooks use the install.
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await vendored(folder.path, 'vendor/shim-dep');
+  await installHook(repo.root, 'pre-commit', packagedCommit);
+  await repo.commit('first');
+  await rm(join(repo.root, 'node_modules'), { recursive: true });
+  const gate = join(repo.top, 'gate');
+  await writeFile(`${gate}.release`, '');
+  await using push = await pushToGate(repo, t.signal);
+
+  // Act
+  await repo.vendor('second');
+  await repo.git('switch', '--quiet', '--create', 'other');
+  await repo.git('add', '--all');
+  const commit = await hookedGit(
+    ['-c', 'core.hooksPath=.husky', 'commit', '--quiet', '-m', 'second'],
+    { cwd: repo.root, env: repo.environment },
+  );
+  await writeFile(`${gate}.release`, 'go');
+  const code = (await push.ended).exitCode;
+
+  // Assert
+  assert.equal(commit.code, 0, commit.stderr);
+  assert.match(commit.stderr, /^packaged\s+linked$/m);
+  assert.doesNotMatch(
+    commit.stderr,
+    /installing/,
+    'The commit uses the install of the push',
+  );
+  assert.equal(code, 0, push.stderrTail());
+  assert.deepEqual(seen(push.stderrTail()), { value: 'first 2.0.0' });
+});
+
+test('a dependency from npm that requires a workspace package reads the pushed commit through an install that an earlier commit made (#3434)', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await vendored(folder.path, 'packages/shim-dep', {
+    workspaces: ['packages/*'],
+  });
+  await repo.commit('shim-dep first');
+  await rm(join(repo.root, 'node_modules'), { recursive: true });
+  const first = await repo.push('--quiet', 'origin', 'main');
+  assert.equal(first.code, 0, first.stderr);
+  await repo.vendor('second');
+  await repo.commit('shim-dep second');
+
+  // Act
+  const result = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  assert.equal(result.code, 0, result.stderr);
+  assert.doesNotMatch(result.stderr, /installing/, 'The install is used again');
+  assert.deepEqual(seen(result.stderr), { value: 'second 2.0.0' });
 });
 
 test('a push that changes a linked folder outside the workspaces and keeps the lockfile reads the new folder through the install of the lockfile', async () => {

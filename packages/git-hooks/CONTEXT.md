@@ -77,7 +77,7 @@ The commit that a ref update sends: its local sha. A pre-push step judges the pu
 _Avoid_: HEAD (the branch that is checked out, which a push can leave out), local commit
 
 **Snapshot**:
-One commit checked out in a temporary folder outside the repo, where a step runs its tools. It is a clone of the repo that shares its object store (`git clone --shared`). The snapshot of the staged commit checks out a commit that the hook writes from the staged tree with `git commit-tree`, with a fixed author, committer and date, so one tree and one parent give one commit; no ref holds that commit. Git in a snapshot sees a clean checkout of the commit. A snapshot has a `node_modules` only when a step asks for packages: its workspace packages resolve to the snapshot, and the other packages come from the install of the commit's lockfile. The steps that ask for the same tree share one snapshot, and do not change its files. A later ask for packages adds a `node_modules` to the same snapshot. The hook deletes each snapshot after the last step.
+One commit checked out in a temporary folder outside the repo, where a step runs its tools. It is a clone of the repo that shares its object store (`git clone --shared`). The snapshot of the staged commit checks out a commit that the hook writes from the staged tree with `git commit-tree`, with a fixed author, committer and date, so one tree and one parent give one commit; no ref holds that commit. Git in a snapshot sees a clean checkout of the commit. A snapshot has a `node_modules` only when a step asks for packages: the folders of the repo that the lockfile links, such as its workspace packages, resolve to the snapshot, and the other packages come from the install of the commit's lockfile. A package of the install that depends on such a folder is a copy in the snapshot, and each other one is a link. The steps that ask for the same tree share one snapshot, and do not change its files. A later ask for packages adds a `node_modules` to the same snapshot. The hook deletes each snapshot after the last step.
 _Avoid_: Checkout, worktree (git's word for a working tree that git tracks), copy
 
 **Hook environment**:
@@ -89,7 +89,7 @@ The hook environment without each variable that `git rev-parse --local-env-vars`
 _Avoid_: Clean environment, isolated environment
 
 **Install**:
-A folder of the state folder that holds an `npm ci` of a commit: a copy of the full tree of the commit, without `.git` and `node_modules`, with the packages that its lockfile names. Its name is the sha256 of the lockfile and the `.npmrc` together, so two commits with the same lockfile and the same `.npmrc` use one install; the install of a project with its own lockfile has a short hash of the project path and a dash in front. The hook keeps the two installs that it used last for each lockfile.
+A folder of the state folder that holds an `npm ci` of a commit: a copy of the full tree of the commit, without `.git` and `node_modules`, with the packages that its lockfile names. Its name is the sha256 of the lockfile and the `.npmrc` together, so two commits with the same lockfile and the same `.npmrc` use one install, and the hook does not change it after `npm ci`; the install of a project with its own lockfile has a short hash of the project path and a dash in front. The hook keeps the two installs that it used last for each lockfile.
 _Avoid_: Cache, node_modules
 
 **Install drift**:

@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { mkdir, rm } from 'node:fs/promises';
+import { mkdir } from 'node:fs/promises';
 import { join, normalize, posix } from 'node:path';
 
 import { Future, type WallClock, poll } from '@zukhruf/async';
@@ -9,7 +9,7 @@ import { type RunGit, gitIn } from '../git.ts';
 import { hasInstallDrift } from './drift.ts';
 import { installFor, leaseInstall } from './installs.ts';
 import { copyLinkedManifests } from './linked-manifests.ts';
-import { linkPackages } from './packages.ts';
+import { linkPackages, unlinkPackages } from './packages.ts';
 import { workspaceFolders } from './workspaces.ts';
 
 export class MissingLockfileError extends Error {
@@ -152,7 +152,8 @@ export class Snapshots implements AsyncDisposable {
       return {
         ...clone,
         relink: async () => {
-          await unlinkPackages(clone);
+          for (const project of ['', ...(await nestedProjects(clone))])
+            await unlinkPackages(join(clone.folder, project));
           await this.#link(clone, name, resources);
         },
         [Symbol.asyncDispose]: () => resources.disposeAsync(),
@@ -261,19 +262,21 @@ export class Snapshots implements AsyncDisposable {
   ): Promise<void> {
     if (!existsSync(join(clone.folder, 'package-lock.json')))
       throw new MissingLockfileError(name);
-    await this.#linkProject(clone, '', name, resources);
-    for (const project of await nestedProjects(clone))
-      await this.#linkProject(clone, project, name, resources);
+    const nested = await nestedProjects(clone);
+    const apart = new Set(nested.map((project) => join(clone.folder, project)));
+    for (const project of ['', ...nested])
+      await this.#linkProject(clone, project, apart, name, resources);
   }
 
   // The packages of the project in `project`, a folder of the clone: the
   // ones that the repo installed in the same folder, or an install of its
   // lockfile. The install, its prune and the lease on it happen under one
   // lock, so a hook never deletes an install that a snapshot of another hook
-  // links to.
+  // links to. `apart` holds the folder in the clone of each nested project.
   async #linkProject(
     clone: SnapshotClone,
     project: string,
+    apart: ReadonlySet<string>,
     name: string,
     resources: AsyncDisposableStack,
   ): Promise<void> {
@@ -285,7 +288,7 @@ export class Snapshots implements AsyncDisposable {
         join(this.#root, project, 'node_modules/.package-lock.json'),
       ))
     )
-      return linkPackages(join(this.#root, project), snapshot);
+      return linkPackages(join(this.#root, project), snapshot, apart);
     const state = await stateFolder(this.#git);
     let installed: string;
     {
@@ -307,7 +310,7 @@ export class Snapshots implements AsyncDisposable {
       );
       resources.use(await leaseInstall(installed, this.#clock));
     }
-    await linkPackages(installed, snapshot);
+    await linkPackages(installed, snapshot, apart);
   }
 }
 
@@ -335,20 +338,6 @@ export async function nestedProjects(clone: SnapshotClone): Promise<string[]> {
         !workspaces.has(normalize(project)) &&
         existsSync(join(clone.folder, project, 'package.json')),
     );
-}
-
-// Deletes each node_modules folder that `#link` made in the clone: the one of
-// each project with a lockfile, and the one of each of its workspaces. The
-// links in them go, not what they point to.
-async function unlinkPackages(clone: SnapshotClone): Promise<void> {
-  for (const project of ['', ...(await nestedProjects(clone))]) {
-    const folder = join(clone.folder, project);
-    for (const workspace of ['', ...(await workspaceFolders(folder))])
-      await rm(join(folder, workspace, 'node_modules'), {
-        recursive: true,
-        force: true,
-      });
-  }
 }
 
 // Takes the lock on the file at `path`, and waits while another process

@@ -78,9 +78,7 @@ export class Lockfile {
   thirdParty(): Map<string, ThirdPartyPackage> {
     const packages = new Map<string, ThirdPartyPackage>();
     for (const [key, value] of this.#thirdParty()) {
-      const folder = key.slice(
-        key.lastIndexOf('node_modules/') + 'node_modules/'.length,
-      );
+      const folder = folderName(key);
       const name = field(value, 'name');
       const version = field(value, 'version');
       const resolved = field(value, 'resolved');
@@ -104,17 +102,35 @@ export class Lockfile {
     return packages;
   }
 
-  // The folders that the links of the lockfile point to, relative to the
-  // folder of the lockfile: the workspace packages, and each folder that a
-  // `file:` dependency names.
-  linkTargets(): string[] {
-    const targets = new Set<string>();
-    for (const [, value] of this.#packages) {
+  // The packages of node_modules that reach a folder of the repo through a
+  // link of the lockfile: each third-party package that depends on a linked
+  // package, itself or through other third-party packages. Each is given by
+  // the key of the outermost package that holds it. A dependency is compared
+  // by name and not resolved to one copy, so the set can hold a package too
+  // many and never one too few.
+  linkDependents(): Set<string> {
+    const names = new Set<string>();
+    for (const [key, value] of this.#packages) {
       const resolved = field(value, 'resolved');
-      if (field(value, 'link') === true && typeof resolved === 'string')
-        targets.add(resolved);
+      if (
+        field(value, 'link') === true &&
+        typeof resolved === 'string' &&
+        !isAbsolute(resolved) &&
+        !leavesRoot(posix.normalize(resolved))
+      )
+        names.add(folderName(key));
     }
-    return [...targets];
+    const dependents = new Set<string>();
+    let before: number;
+    do {
+      before = names.size;
+      for (const [key, value] of this.#thirdParty())
+        if (!names.isDisjointFrom(dependencyNames(value))) {
+          names.add(folderName(key));
+          dependents.add(outermostPackage(key));
+        }
+    } while (names.size > before);
+    return dependents;
   }
 
   // The links of the lockfile to a folder outside the repo, as `npm link
@@ -134,12 +150,7 @@ export class Lockfile {
         typeof resolved === 'string' &&
         (isAbsolute(resolved) || leavesRoot(posix.join(folder, resolved)))
       )
-        links.push({
-          name: key.slice(
-            key.lastIndexOf('node_modules/') + 'node_modules/'.length,
-          ),
-          target: resolved,
-        });
+        links.push({ name: folderName(key), target: resolved });
     }
     return links;
   }
@@ -150,10 +161,7 @@ export class Lockfile {
   withInstallScripts(): string[] {
     const names = new Set<string>();
     for (const [key, value] of this.#thirdParty())
-      if (field(value, 'hasInstallScript') === true)
-        names.add(
-          key.slice(key.lastIndexOf('node_modules/') + 'node_modules/'.length),
-        );
+      if (field(value, 'hasInstallScript') === true) names.add(folderName(key));
     return [...names];
   }
 
@@ -198,13 +206,41 @@ export function dependencySpecs(manifest: unknown): DependencySpecs {
   };
 }
 
+// The name of each package that a package says it can load. A package can name
+// an optional peer in `peerDependenciesMeta` only.
+function dependencyNames(manifest: unknown): Set<string> {
+  return new Set(
+    [...DEPENDENCY_SECTIONS, 'peerDependenciesMeta'].flatMap((section) => {
+      const names = field(manifest, section);
+      return typeof names === 'object' && names !== null
+        ? Object.keys(names)
+        : [];
+    }),
+  );
+}
+
 function inNodeModules(key: string): boolean {
   return key.split('/').includes('node_modules');
 }
 
+// The name that `import` resolves for a key in node_modules: `@s/b` for
+// `node_modules/a/node_modules/@s/b`.
+function folderName(key: string): string {
+  return key.slice(key.lastIndexOf('node_modules/') + 'node_modules/'.length);
+}
+
+// `packages/w/node_modules/@s/a` for
+// `packages/w/node_modules/@s/a/node_modules/b`.
+function outermostPackage(key: string): string {
+  const segments = key.split('/');
+  const name = segments.indexOf('node_modules') + 1;
+  const end = name + (segments[name]?.startsWith('@') ? 2 : 1);
+  return segments.slice(0, end).join('/');
+}
+
 // Whether a normalized POSIX path, relative to the repo root or to the folder
 // of a lockfile, leads out of that folder.
-export function leavesRoot(path: string): boolean {
+function leavesRoot(path: string): boolean {
   return path === '..' || path.startsWith('../');
 }
 

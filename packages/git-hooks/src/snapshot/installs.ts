@@ -2,7 +2,6 @@ import { hash, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import {
   cp,
-  mkdir,
   readFile,
   readdir,
   rm,
@@ -10,15 +9,14 @@ import {
   utimes,
   writeFile,
 } from 'node:fs/promises';
-import { basename, isAbsolute, join, normalize, posix, sep } from 'node:path';
+import { basename, join } from 'node:path';
 
 import type { Clock, WallClock } from '@zukhruf/async';
 import { Presence, PresenceGroup, isErrno } from '@zukhruf/fs';
 import { Command, ExitError } from '@zukhruf/process';
 
-import { Lockfile, leavesRoot } from '../npm/lockfile.ts';
+import { Lockfile } from '../npm/lockfile.ts';
 import { npmLatest } from '../npm/npm-latest.ts';
-import { workspaceFolders } from './workspaces.ts';
 
 // The installs that the hook keeps of each lockfile: the ones that it used
 // last.
@@ -45,9 +43,12 @@ export function leaseInstall(
 // its path and a `-`, so the prune keeps the newest installs of each lockfile:
 // a commit whose root and nested lockfiles all drift does not delete the
 // installs of the others. The root's install has no prefix. A second snapshot
-// with the same two files uses the same install, with the linked folders of
-// the snapshot. `installing` runs before a new install, because a full install
-// takes some time. npm gets `environment`: the tool environment.
+// with the same two files uses the same install, also at the same time, so no
+// hook writes a package of an install after its marker is there. The install
+// also holds the folders of the repo as the commit that made it had them:
+// `linkPackages` keeps a snapshot from reading those. `installing` runs before
+// a new install, because a full install takes some time. npm gets
+// `environment`: the tool environment.
 export async function installFor(
   state: string,
   project: string,
@@ -65,7 +66,6 @@ export async function installFor(
   if (existsSync(join(folder, marker))) {
     const now = new Date(clock.Date.now());
     await utimes(join(folder, marker), now, now);
-    await copyLinkedFolders(snapshot, folder);
   } else {
     installing();
     await rm(folder, { recursive: true, force: true });
@@ -123,51 +123,6 @@ async function install(
   ).withInstallScripts();
   if (names.length > 0) await npm(folder, environment, 'rebuild', ...names);
   await writeFile(join(folder, marker), '');
-}
-
-// Copies each folder of the snapshot that a `file:` dependency links to into
-// the install that the snapshot uses again. A package of the install that
-// depends on it resolves it from its real path in the install, so a link from
-// the snapshot does not reach it. The lockfile, which names the install, does
-// not change when the files of the folder change, so each snapshot copies the
-// folder again. The copy keeps the node_modules that npm installed in the
-// folder. A folder in node_modules is npm's, a folder outside the repo is not
-// in the snapshot, and a workspace package links to its folder in the
-// snapshot: none of them is copied. A folder that the lockfile names and the
-// commit does not have, such as a workspace that .gitignore names, is not
-// copied either (#4193).
-async function copyLinkedFolders(
-  snapshot: string,
-  folder: string,
-): Promise<void> {
-  const workspaces = new Set((await workspaceFolders(snapshot)).map(normalize));
-  const lockfile = Lockfile.parse(
-    await readFile(join(snapshot, 'package-lock.json'), 'utf8'),
-  );
-  for (const target of lockfile.linkTargets()) {
-    const path = normalize(target);
-    if (
-      workspaces.has(path) ||
-      isAbsolute(path) ||
-      // Asked of the name, not of its place in the clone: the clone's folder
-      // is named `tree`, so `../tree/lib` would come back into it.
-      leavesRoot(posix.normalize(target)) ||
-      path.split(sep).includes('node_modules')
-    )
-      continue;
-    // The copy first empties the folder of the install, so the source is
-    // checked before.
-    if (!existsSync(join(snapshot, path))) continue;
-    const destination = join(folder, path);
-    await mkdir(destination, { recursive: true });
-    for (const name of await readdir(destination))
-      if (name !== 'node_modules')
-        await rm(join(destination, name), { recursive: true, force: true });
-    await cp(join(snapshot, path), destination, {
-      recursive: true,
-      filter: (source) => basename(source) !== 'node_modules',
-    });
-  }
 }
 
 // Runs npm@latest, never the npm on PATH: npm 11 does not apply the patches
