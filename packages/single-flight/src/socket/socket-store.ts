@@ -3,7 +3,7 @@ import { mkdirSync, realpathSync } from 'node:fs';
 
 import type { Clock } from '@zukhruf/async';
 import { PipeEndpoint } from '@zukhruf/pipes';
-import { ConnectionSupervisor } from '@zukhruf/rpc';
+import { ConnectionSupervisor, ErrorCodec } from '@zukhruf/rpc';
 
 import { FlightClient, type Lead } from '../client/flight-client.ts';
 import type { Codec } from '../codec.ts';
@@ -30,6 +30,9 @@ const POLL_INTERVAL = 10;
 
 /** The low bits of a token count grants within a term; the high bits are the term's epoch (`EpochTokenSource`). */
 const SEQUENCE_BITS = 32n;
+
+/** Makes the leader's error again for a joiner: an instance of a native class, or an error with the name of any other class. */
+const errorCodec = new ErrorCodec([]);
 
 export interface SocketStoreOptions<T> {
   /** Turns the flight's value into text for the processes that joined it, and back. */
@@ -162,7 +165,19 @@ export class SocketStore<T> implements FlightStore<T>, AsyncDisposable {
   }
 
   #read(key: string, outcome: Outcome): T {
-    if ('failure' in outcome) throw new FlightFailedError(key, outcome.failure);
+    if ('failure' in outcome) {
+      const { name, message, code } = outcome.failure;
+      throw new FlightFailedError(
+        key,
+        errorCodec.decode({
+          name,
+          message,
+          // The leader's stack does not cross, and one made here would blame this file.
+          stack: undefined,
+          fields: code === undefined ? {} : { code },
+        }),
+      );
+    }
     return this.#codec.decode(outcome.value);
   }
 }

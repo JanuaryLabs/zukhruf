@@ -477,6 +477,8 @@ The last two of `@zukhruf/process` are leaves of its family `StartError` (`brand
 
 `@zukhruf/launchd` uses `quote` for the refused label in the message of the `RangeError` of `install()` and `service()` (#10925). It is the `RangeError` of JavaScript, so it has no brand.
 
+`@zukhruf/single-flight` uses `quote` for the key in the messages of `FlightFailedError` and `FlightInterruptedError` (#10914). The classes have no brand. The `cause` of a `FlightFailedError` is the error of the leader, so `report` prints it after `Caused by:` (#10937).
+
 Every other error class of zukhruf, about 150 classes in 31 packages, is backlog #6274, which Ezz parked on 2026-11-28. It is not part of this package's first release. Docker is the first tree among them: it throws `DockerError` and `DockerEngineError` themselves today (`container-process.ts`, `containers.ts` and `multiplexed-stream.ts` throw `DockerError`; `engine-client.ts`, `progress.ts` and `build-progress.ts` throw `DockerEngineError`). When docker moves, each becomes a family, and the cases it threw get a new leaf, such as `EngineRequestError`.
 
 ## Layer

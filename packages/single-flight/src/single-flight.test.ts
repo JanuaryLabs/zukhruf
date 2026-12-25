@@ -129,16 +129,17 @@ describe('A single flight when the work fails', () => {
     assert.equal(led.error, failure);
     const described = {
       key: 'sync',
-      failure: {
-        name: 'Error',
-        message: 'The disk is full',
-        code: 'ENOSPC',
-      },
+      message: 'The flight of "sync" failed',
+      cause: failure,
     };
     assert.deepEqual(
       joined.map((result) =>
         'error' in result && result.error instanceof FlightFailedError
-          ? { key: result.error.key, failure: result.error.failure }
+          ? {
+              key: result.error.key,
+              message: result.error.message,
+              cause: result.error.cause,
+            }
           : result,
       ),
       [described, described],
@@ -175,10 +176,7 @@ describe('A single flight when the work fails', () => {
     assert.deepEqual(led, { error: 'a plain text' });
     assert.ok('error' in join);
     assert.ok(join.error instanceof FlightFailedError);
-    assert.deepEqual(join.error.failure, {
-      name: 'Error',
-      message: 'a plain text',
-    });
+    assert.deepEqual(join.error.cause, new Error('a plain text'));
   });
 
   test('a value that the codec cannot encode fails the flight: the leader rejects with that error, and a joiner gets FlightFailedError', async () => {
@@ -218,7 +216,10 @@ describe('A single flight when the work fails', () => {
     assert.ok(led.error instanceof TypeError);
     assert.ok('error' in join);
     assert.ok(join.error instanceof FlightFailedError);
-    assert.equal(join.error.failure.name, 'TypeError');
+    assert.deepEqual(
+      join.error.cause,
+      new TypeError('This value cannot be encoded'),
+    );
   });
 
   test('a codec that cannot decode fails only the caller that uses it: the leader and the other joiners get the value', async () => {

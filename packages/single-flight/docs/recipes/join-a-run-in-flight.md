@@ -93,7 +93,7 @@ The value goes to the joiners as text. Each copy, also the leader, gets `decode`
 
 - **A copy that starts after the sync ended runs a new sync.** A flight is not a cache. To share a value after its flight ended, see the mutex recipe [Compute a value once and share it](../../../mutex/docs/recipes/compute-once-and-share-it.md).
 - **To limit the wait, give a signal**: `flights.run('sync', sync, { onJoin, signal: AbortSignal.timeout(30_000) })`. When the signal aborts, the call of that copy rejects with the reason of the signal. The sync continues for the other copies.
-- **When the sync fails**, the leader rejects with the original error. A joiner rejects with `FlightFailedError`, which has the `name`, the `message` and the `code` of the error.
+- **When the sync fails**, the leader rejects with the original error. A joiner rejects with `FlightFailedError`. Its message says only that the flight failed, and its `cause` is an error with the `name`, the `message` and the `code` of the original one. See [Errors](../../README.md#errors).
 - **When the process of the leader stops during the sync**, each joiner rejects with `FlightInterruptedError`, and no joiner runs the sync again. The next `sync` runs a new sync.
 - **When the coordinator stops during the sync**, the other copies elect a new coordinator. The leader reasserts its flight, and the joiners get the outcome of the sync. See [When a process stops](../../README.md#when-a-process-stops).
 - **Dispose the `SocketStore` before the process ends.** Disposing waits until the outcome of a sync that this process led reached the coordinator.

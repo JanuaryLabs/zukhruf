@@ -66,13 +66,16 @@ void describe('A socket store whose codec gives no string for the value', () => 
         ending.resolve(undefined);
 
         // Assert
-        const failure = {
-          name: 'TypeError',
-          message: `The codec's encode gave a value of type ${type}, not a string`,
-        };
+        const cause = new TypeError(
+          `The codec's encode gave a value of type ${type}, not a string`,
+        );
         await Promise.all([
-          assert.rejects(leader, failure),
-          assert.rejects(joiner, { name: 'FlightFailedError', failure }),
+          assert.rejects(leader, cause),
+          assert.rejects(joiner, {
+            name: 'FlightFailedError',
+            message: 'The flight of "sync" failed',
+            cause,
+          }),
         ]);
       }),
   );
@@ -87,27 +90,27 @@ void describe('A socket store whose work throws a value that cannot cross as it 
       {
         thrown: 'an error with the code NaN',
         value: withFields({ code: Number.NaN }),
-        failure: { name: 'TypeError', message: 'The disk is full' },
+        cause: new TypeError('The disk is full'),
       },
       {
         thrown: 'an error with an infinite code',
         value: withFields({ code: Number.POSITIVE_INFINITY }),
-        failure: { name: 'TypeError', message: 'The disk is full' },
+        cause: new TypeError('The disk is full'),
       },
       {
         thrown: 'an error with an undefined message',
         value: withFields({ message: undefined, code: 'ENOSPC' }),
-        failure: { name: 'TypeError', message: '', code: 'ENOSPC' },
+        cause: Object.assign(new TypeError(''), { code: 'ENOSPC' }),
       },
       {
         thrown: 'an error with an undefined name',
         value: withFields({ name: undefined, code: 28 }),
-        failure: { name: 'Error', message: 'The disk is full', code: 28 },
+        cause: Object.assign(new Error('The disk is full'), { code: 28 }),
       },
       {
         thrown: 'an error with a bigint as its message',
         value: withFields({ message: 5n }),
-        failure: { name: 'TypeError', message: '5' },
+        cause: new TypeError('5'),
       },
       {
         thrown: 'an error whose message getter throws',
@@ -116,20 +119,20 @@ void describe('A socket store whose work throws a value that cannot cross as it 
             throw new Error('The getter failed');
           },
         }),
-        failure: { name: 'Error', message: 'The thrown value cannot be read' },
+        cause: new Error('The thrown value cannot be read'),
       },
       {
         thrown: 'an object with no prototype',
         value: { __proto__: null },
-        failure: { name: 'Error', message: 'The thrown value cannot be read' },
+        cause: new Error('The thrown value cannot be read'),
       },
       {
         thrown: 'a plain object with a field',
         value: { body: 'The key is 1234' },
-        failure: { name: 'Error', message: '[object Object]' },
+        cause: new Error('[object Object]'),
       },
     ],
-    ({ thrown, value, failure }) =>
+    ({ thrown, value, cause }) =>
       test(`when the work throws ${thrown}, the leader rejects with that value, and a joiner in another store with FlightFailedError that describes it`, async (t) => {
         // Arrange
         await using directory = await new TemporaryFiles().directory(
@@ -172,9 +175,54 @@ void describe('A socket store whose work throws a value that cannot cross as it 
         // Assert
         assert.equal(ofLeader, value);
         assert.ok(ofJoiner instanceof FlightFailedError);
-        assert.deepEqual(ofJoiner.failure, failure);
+        assert.equal(ofJoiner.message, 'The flight of "sync" failed');
+        assert.deepEqual(ofJoiner.cause, cause);
       }),
   );
+
+  void test('when the work throws an error whose name is not native, a joiner in another store rejects with FlightFailedError whose cause is an Error with that name and message', async (t) => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('flights-');
+    await using leadingStore = new SocketStore(directory.path, {
+      clock: globalThis,
+      codec: json,
+    });
+    await using joiningStore = new SocketStore(directory.path, {
+      clock: globalThis,
+      codec: json,
+    });
+    const thrown = Object.assign(new Error('no quota'), { name: 'QuotaError' });
+    const started = new Latch();
+    const joined = new Latch();
+    const ending = Promise.withResolvers<undefined>();
+    const leader = new SingleFlight(leadingStore).run('sync', () => {
+      started.open();
+      return ending.promise;
+    });
+    await untilAborted(started.wait(), t.signal);
+    const joiner = new SingleFlight(joiningStore).run(
+      'sync',
+      async () => 'A joiner ran the work',
+      { onJoin: () => joined.open(), signal: t.signal },
+    );
+    await untilAborted(joined.wait(), t.signal);
+
+    // Act
+    ending.reject(thrown);
+
+    // Assert
+    await Promise.all([
+      assert.rejects(leader, thrown),
+      assert.rejects(joiner, (reason) => {
+        assert.ok(reason instanceof FlightFailedError);
+        const { cause } = reason;
+        assert.ok(Error.isError(cause));
+        assert.equal(cause.name, 'QuotaError');
+        assert.equal(cause.message, 'no quota');
+        return true;
+      }),
+    ]);
+  });
 });
 
 // JSON.stringify of such a text would throw in `encode`, before the store sends anything.
@@ -191,14 +239,14 @@ void describe('A socket store whose flight ends with a text that is longer as JS
         // Made here, so nothing holds the text once the flight ended. JSON writes this character in six.
         end: async () => '\u0001'.repeat(100_000_000),
         ofLeader: { name: 'RangeError', message: 'Invalid string length' },
-        failure: { name: 'RangeError', message: 'Invalid string length' },
+        cause: new RangeError('Invalid string length'),
       },
       {
         ends: 'returns a flat text of 540 MB as JSON (the test takes about 1.1 GB of memory)',
         // Text from a Buffer is flat, and V8's fast path of JSON.stringify ends the process for it.
         end: async () => Buffer.alloc(270_000_000, '"').toString('latin1'),
         ofLeader: { name: 'RangeError', message: 'Invalid string length' },
-        failure: { name: 'RangeError', message: 'Invalid string length' },
+        cause: new RangeError('Invalid string length'),
       },
       {
         ends: 'throws an error with a message of 600 MB as JSON (the test takes about 700 MB of memory)',
@@ -206,13 +254,10 @@ void describe('A socket store whose flight ends with a text that is longer as JS
           throw new TypeError('\u0001'.repeat(100_000_000));
         },
         ofLeader: { name: 'TypeError' },
-        failure: {
-          name: 'Error',
-          message: 'The thrown value is too long to send',
-        },
+        cause: new Error('The thrown value is too long to send'),
       },
     ],
-    ({ ends, end, ofLeader, failure }) =>
+    ({ ends, end, ofLeader, cause }) =>
       test(`when the work ${ends}, the leader rejects, a joiner in another store rejects with FlightFailedError, and both stores close`, async (t) => {
         // Arrange
         await using directory = await new TemporaryFiles().directory(
@@ -248,7 +293,11 @@ void describe('A socket store whose flight ends with a text that is longer as JS
         // Assert
         await Promise.all([
           assert.rejects(leader, ofLeader),
-          assert.rejects(joiner, { name: 'FlightFailedError', failure }),
+          assert.rejects(joiner, {
+            name: 'FlightFailedError',
+            message: 'The flight of "sync" failed',
+            cause,
+          }),
         ]);
       }),
   );
@@ -287,10 +336,14 @@ void describe('A socket store whose flight ends with a text that is longer as JS
     ending.open();
 
     // Assert
-    const refusal = { name: 'RangeError', message: 'Invalid string length' };
+    const refusal = new RangeError('Invalid string length');
     await Promise.all([
       assert.rejects(leader, refusal),
-      assert.rejects(joiner, { name: 'FlightFailedError', failure: refusal }),
+      assert.rejects(joiner, {
+        name: 'FlightFailedError',
+        message: 'The flight of "sync" failed',
+        cause: refusal,
+      }),
     ]);
   });
 

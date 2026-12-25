@@ -54,6 +54,7 @@
   "dependencies": {
     "@zukhruf/async": "^0.8.70",
     "@zukhruf/election": "^0.8.70",
+    "@zukhruf/errors": "^0.8.70",
     "@zukhruf/fencing": "^0.8.70",
     "@zukhruf/fs": "^0.8.70",
     "@zukhruf/json": "^0.8.70",

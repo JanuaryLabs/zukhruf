@@ -35,7 +35,7 @@ export function journalOf(directory: string) {
  * - `{ type: 'dispose' }` disposes the store and reports `disposed`.
  * Each call ends with `value` (with `joined`, the value's keys, and which of
  * them hold a Date) or `error` (with the error's class name, message,
- * `failure`, `subject`, and the message and code of its `cause`).
+ * `subject`, and the name, message and code of its `cause`).
  */
 export function callerSource(
   directory: string,
@@ -124,11 +124,10 @@ export function callerSource(
           call,
           name: error?.constructor?.name,
           message: error?.message,
-          failure: error?.failure,
           subject: error?.subject,
           cause: error?.cause === undefined
             ? undefined
-            : { message: error.cause?.message, code: error.cause?.code },
+            : { name: error.cause?.name, message: error.cause?.message, code: error.cause?.code },
         });
       }
     }

@@ -1,17 +1,16 @@
+import { quote } from '@zukhruf/errors';
+
 import type { Failure } from './protocol/flight-protocol.ts';
 
-/** The work of the flight that this caller joined failed. `failure` describes the error that its leader got. */
+/** The work of the flight that this caller joined failed. `cause` is the error that its leader got, made again from its name, its message and its `code`. */
 export class FlightFailedError extends Error {
   readonly key: string;
-  readonly failure: Failure;
+  declare readonly cause: Error;
 
-  constructor(key: string, failure: Failure) {
-    super(
-      `The flight of ${JSON.stringify(key)} failed: ${failure.name}: ${failure.message}`,
-    );
+  constructor(key: string, cause: Error) {
+    super(`The flight of ${quote(key)} failed`, { cause });
     this.name = 'FlightFailedError';
     this.key = key;
-    this.failure = failure;
   }
 }
 
@@ -25,7 +24,7 @@ export class FlightInterruptedError extends Error {
 
   constructor(key: string) {
     super(
-      `The flight of ${JSON.stringify(key)} that this caller joined stopped before it had an outcome.`,
+      `The flight of ${quote(key)} that this caller joined stopped before it had an outcome.`,
     );
     this.name = 'FlightInterruptedError';
     this.key = key;

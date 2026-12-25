@@ -192,12 +192,13 @@ A call that was on its way to a coordinator that stopped joined nothing. It goes
 
 `SingleFlight` takes a store instead of its options (backlog #8285):
 
-| 0.8.70                                                                   | This version                                                                                                                                                    |
-| ------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `await using flights = new SingleFlight<T>({ directory, codec, clock })` | `await using store = new SocketStore<T>(directory, { codec, clock });` `const flights = new SingleFlight(store);`                                               |
-| `flights[Symbol.asyncDispose]()`                                         | `store[Symbol.asyncDispose]()`: `SingleFlight` has no dispose                                                                                                   |
-| `import { FlightFailedError, … } from '@zukhruf/single-flight'`          | `FlightFailedError`, `FlightInterruptedError`, `ProtocolVersionError`, `NetworkDirectoryError`, `Codec` and `Failure` come from `@zukhruf/single-flight/socket` |
-| `SingleFlightOptions`                                                    | `SocketStoreOptions`, without the directory                                                                                                                     |
+| 0.8.70                                                                   | This version                                                                                                                                         |
+| ------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `await using flights = new SingleFlight<T>({ directory, codec, clock })` | `await using store = new SocketStore<T>(directory, { codec, clock });` `const flights = new SingleFlight(store);`                                    |
+| `flights[Symbol.asyncDispose]()`                                         | `store[Symbol.asyncDispose]()`: `SingleFlight` has no dispose                                                                                        |
+| `import { FlightFailedError, … } from '@zukhruf/single-flight'`          | `FlightFailedError`, `FlightInterruptedError`, `ProtocolVersionError`, `NetworkDirectoryError` and `Codec` come from `@zukhruf/single-flight/socket` |
+| `error.failure` of a `FlightFailedError`, and the type `Failure`         | `error.cause`, an `Error`. The message of the error no longer has the reason (#10937)                                                                |
+| `SingleFlightOptions`                                                    | `SocketStoreOptions`, without the directory                                                                                                          |
 
 `run` and its result are unchanged. A program in one process can use `new SingleFlight<T>(new MemoryStore())` instead, with no directory and no codec.
 
@@ -229,8 +230,22 @@ Version 0.3.13 to 0.3.15 had a pull design. These parts changed:
 | `NetworkDirectoryError`                  | `SocketStore`, each caller: the directory is on a network file system.                                                                                                                                                     |
 | `Error('This single flight is closed.')` | `SocketStore`, each caller: the store is disposed.                                                                                                                                                                         |
 
-In a `SocketStore`, a joiner in the leader's own process is a joiner too: it gets `FlightFailedError`, not the original error. `FlightFailedError` has the `key` and the `failure`: the `name`, the `message` and the `code` of the error. The leader gets the thrown value itself, or `LeaseLostError` with that value as its `cause` after a lost lease. The `failure` describes the thrown value as text:
+In a `SocketStore`, a joiner in the leader's own process is a joiner too: it gets `FlightFailedError`, not the original error. The leader gets the thrown value itself, or `LeaseLostError` with that value as its `cause` after a lost lease.
 
+The message of `FlightFailedError` says only which flight failed, and its `cause` is the error of the leader ([ADR 0014](./docs/adr/0014-the-error-of-a-joiner-has-its-own-words-and-the-failure-of-the-leader-is-its-cause.md)). To log the reason, print the error with `report` of [`@zukhruf/errors`](../errors/README.md) or with `console.error`, not only its `message`. `report` prints this for a work that threw `new TypeError('The disk is full')` (the lines of the stack are left out here):
+
+```
+FlightFailedError: The flight of "orders" failed
+Caused by: TypeError: The disk is full
+    (no readable stack)
+```
+
+A key can have any size, so read it from `key`, not from the message. The messages of `FlightFailedError` and `FlightInterruptedError` keep the first 128 characters of a longer key, and `...` after the closing quote says that it is cut.
+
+The error object of the leader cannot cross a process, so the `cause` is a new error with the `name`, the `message` and the `code` of the leader's error:
+
+- The `name` decides the class. `EvalError`, `RangeError`, `ReferenceError`, `SyntaxError`, `TypeError` and `URIError` each give an instance of that class. Any other name gives an `Error` that has that `name`, so test `error.cause.name`.
+- The `cause` has no stack and no other field: its `stack` is `undefined`.
 - The `code` is there only when it is a string or a finite number.
 - An `undefined` `name` reads `Error`, and an `undefined` `message` reads as empty text, as in `Error.prototype.toString`. Another `name` or `message` that is not a string reads as `String` gives it.
 - A thrown value that is not an error has the `name` `Error`, and its `message` is `String(value)`. A thrown string is the `message` as it is, and a plain object reads `[object Object]`, without its fields.
@@ -312,17 +327,10 @@ class SocketStore<T> implements FlightStore<T>, AsyncDisposable {
   [Symbol.asyncDispose](): Promise<void>;
 }
 
-// A leader's error as text, because an Error object cannot cross a process boundary.
-interface Failure {
-  readonly name: string;
-  readonly message: string;
-  readonly code?: string | number;
-}
-
 class FlightFailedError extends Error {
-  constructor(key: string, failure: Failure);
+  constructor(key: string, cause: Error);
   readonly key: string;
-  readonly failure: Failure;
+  readonly cause: Error; // the leader's error, made again from its name, message and code
 }
 
 class FlightInterruptedError extends Error {
@@ -358,6 +366,7 @@ export { NetworkDirectoryError } from '@zukhruf/fs';
 - [ADR 0011](./docs/adr/0011-a-follower-observes-the-coordinator-so-a-frozen-coordinator-is-ended.md): a follower observes the coordinator, so a frozen coordinator is ended.
 - [ADR 0012](./docs/adr/0012-the-socket-of-a-directory-is-a-plain-pipe-named-by-a-hash-of-the-folder.md): the socket of a directory is a plain pipe named by a hash of the folder.
 - [ADR 0013](./docs/adr/0013-a-single-flight-takes-a-flight-store.md): a single flight takes a flight store.
+- [ADR 0014](./docs/adr/0014-the-error-of-a-joiner-has-its-own-words-and-the-failure-of-the-leader-is-its-cause.md): the error of a joiner has its own words, and the failure of the leader is its cause.
 - Superseded: [ADR 0001](./docs/adr/0001-a-joiner-follows-its-flight-record-without-acquiring-the-key.md), [ADR 0002](./docs/adr/0002-a-flight-that-all-callers-left-is-abandoned.md) and [ADR 0009](./docs/adr/0009-the-next-coordinator-skips-the-grace-window-after-a-clean-shutdown.md).
 
 **Copied code**: [Code copied into this package](./docs/copied-code.md): a rule that the single flight shares with `@zukhruf/rpc`. [Code copied from the mutex](./docs/copied-from-mutex.md): each copied file, what changed, and why; the rules that the single flight shares with the mutex; and the code that is in two places inside the single flight.

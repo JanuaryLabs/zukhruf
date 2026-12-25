@@ -727,6 +727,7 @@ describe('A single flight across processes in the gaps of a failover', () => {
       assert.equal(led.name, 'LeaseLostError');
       assert.equal(led.subject, 'sync');
       assert.deepEqual(led.cause, {
+        name: 'Error',
         message: 'The disk is full',
         code: 'ENOSPC',
       });
@@ -799,6 +800,7 @@ describe('A single flight across processes in the gaps of a failover', () => {
       assert.equal(led.name, 'LeaseLostError');
       assert.equal(led.subject, 'sync');
       assert.deepEqual(led.cause, {
+        name: 'TypeError',
         message: 'This value cannot be encoded',
         code: undefined,
       });
@@ -1179,7 +1181,7 @@ describe('A single flight across processes when a leader is frozen past a failov
         `The joiner got ${JSON.stringify(joined.name ?? joined.type)} instead of FlightFailedError`,
       );
       assert.deepEqual(
-        joined.failure,
+        joined.cause,
         { name: 'Error', message: 'The disk is full', code: 'ENOSPC' },
         "The joiner did not get the failure of the leader's work",
       );

@@ -1,5 +1,7 @@
 # A single flight takes a flight store
 
+Superseded in part on 2026-12-25 (#10937) for the export of the type `Failure` from `/socket`. The export is gone: `FlightFailedError` has the failure of the leader as its `cause`, an `Error` ([ADR 0014](./0014-the-error-of-a-joiner-has-its-own-words-and-the-failure-of-the-leader-is-its-cause.md)).
+
 Superseded in part on 2026-12-14 (#8295) for the consequence that `/memory` loads `@zukhruf/fs` through the root of `@zukhruf/fencing`. `FileTokenSource` moved to `@zukhruf/fencing/file`, and the root keeps only the parts with no file system, so `/memory` loads no `@zukhruf/fs` and no `node:sqlite` ([fencing README](../../../fencing/README.md#token-sources)).
 
 Status: Accepted 2026-12-14 (backlog #8285).

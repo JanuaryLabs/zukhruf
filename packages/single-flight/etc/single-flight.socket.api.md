@@ -17,19 +17,10 @@ export interface Codec<T> {
 }
 
 // @public
-export interface Failure {
-    readonly code?: string | number;
-    // (undocumented)
-    readonly message: string;
-    // (undocumented)
-    readonly name: string;
-}
-
-// @public
 export class FlightFailedError extends Error {
-    constructor(key: string, failure: Failure);
+    constructor(key: string, cause: Error);
     // (undocumented)
-    readonly failure: Failure;
+    readonly cause: Error;
     // (undocumented)
     readonly key: string;
 }
