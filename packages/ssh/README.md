@@ -188,7 +188,7 @@ request({ path: '/_ping', createConnection: () => engine }, (response) =>
 const postgres = await client.dial('tcp', '127.0.0.1:5432');
 ```
 
-The end of the stream's write side sends channel EOF, as the end of input of a Unix socket. `destroy()` closes the channel. A write that the channel did not take before the remote side closed it fails with `ssh: the channel is closed` once the stream's data is read, as a socket's write fails with `EPIPE`.
+The end of the stream's write side sends channel EOF, as the end of input of a Unix socket. `destroy()` closes the channel, and a write that the channel did not take fails with the error of the destroy, or with Node's `ERR_STREAM_DESTROYED` when it has none. A write that the channel did not take before the remote side closed it fails with `ssh: the channel is closed` once the stream's data is read, as a socket's write fails with `EPIPE`.
 
 A server can refuse a dial. Tailscale SSH allows a `'unix'` dial only under the user's home, `/tmp` and `/run/user/<uid>` (`ssh/tailssh/fwdmonitor.go`, `fwdAllowedSocketPath`). OpenSSH's sshd allows it by default (`AllowStreamLocalForwarding yes`). The dial then rejects with `OpenChannelError`, Go's: `reason` is the RFC 4254 §5.1 name that the server sent (`administratively-prohibited`, `connect-failed`, `unknown-channel-type`, `resource-shortage`, or the number of another code), and `description` is its text. sshd sends `administratively-prohibited` only for a TCP target that its policy denies, and `connect-failed` for each other refusal, a streamlocal one included.
 

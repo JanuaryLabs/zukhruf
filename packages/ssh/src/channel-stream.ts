@@ -1,4 +1,4 @@
-import { Duplex } from 'node:stream';
+import { Duplex, Writable } from 'node:stream';
 
 // The channel of the protocol library, by the members that the stream uses,
 // so that no declaration file names a type of that library.
@@ -16,7 +16,7 @@ interface ChannelPhase {
 // ssh2 1.17.0 keeps the callback of a write that waits for window
 // (Channel.js:186-194) and calls it only at a window adjust
 // (client.js:625-637), so on the close of the channel nothing calls it: the
-// write stays in `waiting` until the stream fails it.
+// write stays in `waiting` until the destroy of the stream fails it.
 function openPhase(channel: Channel, waiting: Set<Callback>): ChannelPhase {
   return {
     write(chunk, callback) {
@@ -52,7 +52,7 @@ function openPhase(channel: Channel, waiting: Set<Callback>): ChannelPhase {
 }
 
 // The server or the connection closed the channel: ssh2 sends nothing more on
-// it. A write waits in `waiting` for the stream to fail it.
+// it. A write waits in `waiting` for the destroy of the stream to fail it.
 function closedPhase(waiting: Set<Callback>): ChannelPhase {
   return {
     write: (_chunk, callback) => void waiting.add(callback),
@@ -99,11 +99,11 @@ export class ChannelStream extends Duplex {
       // read, so a write fails as a write to a closed socket does only at the
       // end of the data.
       const close = (): void => {
-        for (const callback of this.#waiting) {
-          this.#waiting.delete(callback);
-          callback(new Error('ssh: the channel is closed'));
-        }
-        this.destroy();
+        this.destroy(
+          this.#waiting.size === 0
+            ? undefined
+            : new Error('ssh: the channel is closed'),
+        );
       };
       if (this.readableEnded) close();
       else this.once('end', close);
@@ -127,8 +127,22 @@ export class ChannelStream extends Duplex {
     callback();
   }
 
+  // Node fails the writes in its buffer at a destroy, but only after _write
+  // called back for the one before them (errorBuffer in Node 26.15's
+  // writable.js), so the stream fails that one itself. It does so on the next
+  // tick, because the callback of a write that ssh2 already sent is on this one.
   override _destroy(error: Error | null, callback: Callback): void {
     this.#phase.close();
+    const fail: Callback = (cause) => {
+      for (const waiting of this.#waiting) {
+        this.#waiting.delete(waiting);
+        waiting(cause);
+      }
+    };
+    // Node does not export its ERR_STREAM_DESTROYED: a write to a destroyed
+    // stream gives it, on the next tick.
+    if (error === null) new Writable().destroy().write('', fail);
+    else process.nextTick(fail, error);
     callback(error);
   }
 }
