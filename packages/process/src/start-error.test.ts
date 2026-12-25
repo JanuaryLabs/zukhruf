@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { chmod, mkdir, symlink, writeFile } from 'node:fs/promises';
-import { delimiter, dirname, join } from 'node:path';
+import { delimiter, dirname, join, relative } from 'node:path';
 import { inspect } from 'node:util';
 
 import { report } from '@zukhruf/errors';
@@ -320,6 +320,31 @@ void test.each(
     ),
 );
 
+test('a relative cwd that does not exist rejects with a WorkingDirectoryError that has the absolute folder', async () => {
+  // Arrange
+  await using folder = await programs();
+  const cwd = join(folder.path, 'gone');
+  const failing = command('/bin/sh', {
+    cwd: relative(process.cwd(), cwd),
+    name: 'the uploader',
+  });
+
+  // Act
+  const errors = await rejections(failing);
+
+  // Assert
+  const expected = {
+    name: 'WorkingDirectoryError',
+    cwd,
+    code: 'ENOENT',
+    message: `the uploader could not start: it cannot enter its folder ${cwd}`,
+    kind: 'unexpected',
+    printsMessage: true,
+    printsSecret: false,
+  };
+  assert.deepEqual(errors.map(seen), [expected, expected]);
+});
+
 test('a cwd that does not exist, with a null byte in an argument, rejects with the WorkingDirectoryError', async () => {
   // Arrange
   await using folder = await programs();
@@ -584,6 +609,63 @@ test('a program whose own folder is deleted starts a command that has a cwd', as
   assert.equal(run.exitCode, 0, run.stderr);
   assert.deepEqual(JSON.parse(run.stdout), ['ran\n', 'ran']);
 });
+
+void test.each(
+  [
+    ['this platform', process.platform],
+    ['Windows', 'win32'],
+  ] as const,
+  ([given, platform]) =>
+    test(`on ${given}, a program whose own folder is deleted gets a WorkingDirectoryError that says so, for a command with no cwd and for one with a relative cwd`, async () => {
+      // Arrange: a program of its own, because the folder and the platform belong to
+      // the process. The folder is looked up before a process starts, so no Windows
+      // is needed.
+      await using folder = await programs();
+      const own = join(folder.path, 'own');
+      await mkdir(own);
+      const source = `
+    import { rmdirSync } from 'node:fs';
+    Object.defineProperty(process, 'platform', { value: ${JSON.stringify(platform)} });
+    const { Command, StartError, WorkingDirectoryError } = await import(${JSON.stringify(index)});
+    process.chdir(${JSON.stringify(own)});
+    rmdirSync(${JSON.stringify(own)});
+    const options = { clock: globalThis, env: {}, name: 'the uploader' };
+    const commands = [
+      new Command('/bin/sh', ['-c', 'exit 0'], options),
+      new Command('/bin/sh', ['-c', 'exit 0'], { ...options, cwd: 'sub' }),
+    ];
+    const ends = await Promise.allSettled(commands.flatMap((command) => [command.run(), command.start()]));
+    console.log(JSON.stringify(ends.map(({ reason }) => ({
+      isLeaf: reason instanceof StartError && reason instanceof WorkingDirectoryError,
+      cwd: reason?.cwd,
+      code: reason?.cause?.code,
+      message: reason?.message,
+    }))));`;
+      const program = new Command(process.execPath, moduleArgs(source), {
+        clock: globalThis,
+        env: process.env,
+      });
+
+      // Act
+      const run = await program.run();
+
+      // Assert
+      assert.equal(run.exitCode, 0, run.stderr);
+      const expected = (cwd: string) => ({
+        isLeaf: true,
+        cwd,
+        code: 'ENOENT',
+        message:
+          'the uploader could not start: its folder is looked up from the folder of this program, which is gone or closed to this user',
+      });
+      assert.deepEqual(JSON.parse(run.stdout), [
+        expected('.'),
+        expected('.'),
+        expected('sub'),
+        expected('sub'),
+      ]);
+    }),
+);
 
 test('with no file descriptor left, a start rejects with a SpawnRefusedError whose cause keeps its code and prints no argument', async () => {
   // Arrange: a program with a limit of 128 files opens them all. Its first run

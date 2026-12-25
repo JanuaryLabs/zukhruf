@@ -246,10 +246,9 @@ export type StdoutOption = 'pipe' | 'stream' | 'ignore' | 'inherit' | Socket;
 
 // @public
 export class WorkingDirectoryError extends StartError {
-    constructor(process: string, cwd: string, options: {
+    constructor(process: string, cwd: string, why: string, options: {
         cause: unknown;
     });
-    // (undocumented)
     readonly cwd: string;
     // (undocumented)
     readonly name = "WorkingDirectoryError";

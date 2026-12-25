@@ -74,13 +74,21 @@ export class WorkingDirectoryError extends StartError {
   static {
     errors.brand(this, 'WorkingDirectoryError');
   }
+  /**
+   * The absolute folder. When `process.cwd()` throws, because the folder of the
+   * calling program is deleted and Node has not kept its path, no absolute one
+   * is known: the `cwd` as the caller gave it, `.` for none.
+   */
   readonly cwd: string;
 
-  constructor(process: string, cwd: string, options: { cause: unknown }) {
-    super(
-      `${process} could not start: it cannot enter its folder ${cwd}`,
-      options,
-    );
+  /** `why` says why the process cannot enter the folder. */
+  constructor(
+    process: string,
+    cwd: string,
+    why: string,
+    options: { cause: unknown },
+  ) {
+    super(`${process} could not start: ${why}`, options);
     this.cwd = cwd;
   }
 }

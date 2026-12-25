@@ -3,6 +3,7 @@ import { addAbortListener } from 'node:events';
 import { constants } from 'node:fs';
 import { access } from 'node:fs/promises';
 import { Socket } from 'node:net';
+import { isAbsolute, resolve } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 
 import { type Options, execa } from 'execa';
@@ -262,11 +263,11 @@ async function graceSleep(
 /**
  * Starts the file of the target under the keeper (ADR 0004): with the
  * environment of the target and nothing else (ADR 0003), detached, so the
- * keeper, and the program that it becomes, leads its own process group. A null
- * byte is refused first, and then the file is found, or the start rejects with
- * a `StartError` that names the target; then the `sleep` of the keeper's grace
- * (graceSleep), whose absence only drops the grace. An abort of `signal` during
- * that search starts nothing.
+ * keeper, and the program that it becomes, leads its own process group. The
+ * folder is resolved, a null byte is refused, and the file is found, in that
+ * order, or the start rejects with a `StartError` that names the target; then
+ * the `sleep` of the keeper's grace (graceSleep), whose absence only drops the
+ * grace. An abort of `signal` during that search starts nothing.
  * `options` give the stdio up to fd 3, the lifeline, and how execa keeps the
  * output. The parent closes its end of the lifeline when the program exits,
  * so the watcher of the keeper sees its end and exits.
@@ -277,7 +278,7 @@ async function spawnUnderKeeper<const O extends Options>(
   options: O,
 ) {
   const env = definedEnvironment(target.env);
-  const cwd = target.cwd ?? process.cwd();
+  const cwd = startFolder(target);
   const nullByte = nullByteIn(target, env);
   if (nullByte !== undefined) throw await startError(target, cwd, nullByte);
   const found = await findFile(target.file, env, cwd);
@@ -314,6 +315,26 @@ async function spawnUnderKeeper<const O extends Options>(
   return { subprocess, cwd };
 }
 
+/**
+ * The absolute folder that the target starts in. Only a target with no `cwd`,
+ * or a relative one, needs the folder of this program, which can be deleted.
+ */
+function startFolder({ name, cwd = '.' }: Target): string {
+  if (isAbsolute(cwd)) return cwd;
+  let own: string;
+  try {
+    own = process.cwd();
+  } catch (cause) {
+    throw new WorkingDirectoryError(
+      name,
+      cwd,
+      'its folder is looked up from the folder of this program, which is gone or closed to this user',
+      { cause },
+    );
+  }
+  return resolve(own, cwd);
+}
+
 /** The environment without the names whose value is undefined. */
 function definedEnvironment(env: Environment): Record<string, string> {
   return Object.fromEntries(
@@ -336,7 +357,7 @@ async function runOnWindows(
   { input, signal, ipc }: Run,
 ): Promise<Completed> {
   const env = definedEnvironment(target.env);
-  const cwd = target.cwd ?? process.cwd();
+  const cwd = startFolder(target);
   const nullByte = nullByteIn(target, env);
   if (nullByte !== undefined) throw await startError(target, cwd, nullByte);
   const result = await execa(target.file, target.args, {
@@ -437,7 +458,12 @@ async function startError(
     // The slash asks for a folder, so a file gives ENOTDIR.
     await access(`${cwd}/`, constants.X_OK);
   } catch (cause) {
-    return new WorkingDirectoryError(name, cwd, { cause });
+    return new WorkingDirectoryError(
+      name,
+      cwd,
+      `it cannot enter its folder ${cwd}`,
+      { cause },
+    );
   }
   const { cause } = failure;
   switch (failure.kind) {

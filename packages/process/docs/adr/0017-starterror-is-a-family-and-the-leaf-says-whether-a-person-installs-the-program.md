@@ -7,6 +7,8 @@ Amended on 2026-12-25 (#10367), in four rules:
 - **No leaf carries a value of `env`**, in the message or in the cause, except a folder of its `PATH`, which says where the search looked. Node and execa quote an argument or a value that holds a null byte, and on Windows a null byte in the file quotes all arguments, because execa joins them into one string. The package looks for that byte itself, after the folder and before the file, because the `PATH` that the search reads is a value of `env` too. It rejects with a `SpawnRefusedError` that names the place, such as `file`, `env["TOKEN"]` or `args[1]`, and whose cause has the `code` of Node's error, `ERR_INVALID_ARG_VALUE`.
 - **An empty file is a `TypeError` of the constructor of `Command`**, and no `StartError`: it is wrong on each machine.
 
+Amended on 2026-12-25 (#10844): **a command with no `cwd`, or a relative one, whose calling program has lost its own folder rejects with `WorkingDirectoryError`.** When `process.cwd()` throws, because that folder is deleted and Node has not kept its path, its error is the `cause`, and the message names the folder of the program, not `cwd`. No absolute folder is known then, so the field `cwd` has what the caller gave, or `.`; in each other case it is absolute. A command with an absolute `cwd` does not ask for that folder.
+
 Status: Accepted 2026-12-25 (backlog #10255).
 
 Decision-makers: Ezz, on 2026-12-25. To "make it a family with a marked program-is-missing leaf and move the 7 packages that split it by hand?" he said "Yes, in this batch". To a marked `ProgramNotExecutableError` and an unmarked `WorkingDirectoryError` beside it he said "Yes, both". The process session of 2026-12-25 decided the `spawnargs` rule below from the leaders.

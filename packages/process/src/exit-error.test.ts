@@ -183,7 +183,9 @@ void test.each(
 
 void test.each(
   [
-    new WorkingDirectoryError('vault', '/gone', { cause: new Error('ENOENT') }),
+    new WorkingDirectoryError('vault', '/gone', 'it is gone', {
+      cause: new Error('ENOENT'),
+    }),
     new SpawnRefusedError('vault', new Error('spawn E2BIG')),
     new ProcessEndedError(
       'vault',
@@ -239,7 +241,7 @@ void test.each(
     {
       leaf: WorkingDirectoryError,
       make: (copy: typeof ownStart) =>
-        new copy.WorkingDirectoryError('git', '/gone', {
+        new copy.WorkingDirectoryError('git', '/gone', 'it is gone', {
           cause: new Error('ENOENT'),
         }),
     },
