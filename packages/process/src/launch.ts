@@ -52,10 +52,10 @@ export interface Target {
   readonly clock: Clock;
   readonly cwd: string | undefined;
   /**
-   * Milliseconds from SIGTERM to SIGKILL, of the keeper and of a stop, and from
-   * the end of the group to the close of the outputs and the IPC channel, of a
-   * stop. On Windows, the first is from the kill of the tree to the kill of the
-   * program alone.
+   * Milliseconds from SIGTERM to SIGKILL, of the keeper and of a stop. Also the
+   * milliseconds until a stop closes the outputs and the IPC channel, once the
+   * program has exited and no member of the group can run on. On Windows, the
+   * first is from the kill of the tree to the kill of the program alone.
    */
   readonly grace: number;
   /** Names the process in each error. */
@@ -462,8 +462,9 @@ function withoutCurrentFolderSearch(
 }
 
 /**
- * Gives the function that ends the IPC channel of a child whose group is gone;
- * with no channel, it does nothing. Build it in the tick of the spawn, before a
+ * Gives the function that ends the IPC channel of a child, for a stop to call
+ * once the program has exited and no member of the group can run on; with no
+ * channel, it does nothing. Build it in the tick of the spawn, before a
  * 'disconnect' can come. It also runs by itself at the 'close' of the child,
  * when the other end of the channel has closed.
  *

@@ -31,6 +31,14 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 - Differs: the source writes numbered lines and runs until the stop. The copy writes `x` bytes and exits with 3 when its stdin ends.
 - A third place moves it into `src/testing/`.
 
+**The search of the process list for the processes whose command line holds a marker (tests) (#11072).**
+
+- Source: the test "the arguments of a started program are in one process of the process list, the program, so a search by command line finds it once" of `src/start.test.ts`.
+- Copy: `listed` and `holding` of `src/keeper.test.ts`.
+- Same: `ps -A` shows the pid and the command line of every process, and the search gives the pids of the lines that hold the marker.
+- Differs: `listed` also reads the parent, the group and the state of each process, which other tests of `src/keeper.test.ts` need. The source looks for the marker in the whole line, `holding` only in the command.
+- A third place moves it into `src/testing/`.
+
 **The text of an end in an error message.**
 
 - Places: the constructor of `ProcessEndedError` in `src/process-ended-error.ts` and that of `ExitError` in `src/exit-error.ts`.
@@ -48,7 +56,7 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 ## Extracted
 
 - **The start of a process under the keeper** (backlog #6166). Its third place was `NodeCommand`. `spawnTarget` of `src/launch.ts`, and `spawnUnderKeeper`, which it calls on macOS and Linux, hold what the copies shared: the environment without its `undefined` values, the folder, the file found before the start or a `StartError` that names the command, the `sleep` found on this process's `PATH` (passed by its absolute path, so a target env without `PATH` keeps its grace; else the one on the target's `PATH`, else none and no grace, never a `StartError`, #8033), and the arguments to the keeper of [ADR 0004](./adr/0004-a-started-process-ends-with-its-parent-also-when-the-parent-is-killed.md) with the fixes of the environment, started detached, and the close of the lifeline at the exit of the program. Since the keeper of 2026-11-27 (one `KEEPER` for a run and a start), the execa options are the only difference and its only parameter: the stdio up to fd 3, the buffer, `input`, `ipc`. `runTarget` and `startTarget` call `spawnTarget`, and `Command` and `NodeCommand` call them.
-- **The helpers that read processes and process groups (tests).** Their third place was `src/node-command.test.ts`. They are in `src/testing/processes.ts`, which `abort.test.ts`, `coprocess.test.ts`, `node-command.test.ts`, `ref.test.ts`, `run.test.ts`, `start.test.ts` and `streams.test.ts` import. Its `programPath` resolves a program on the test process's `PATH`, so no test names `/bin` or `/usr/bin` (NixOS has neither for `stat`, #8033).
+- **The helpers that read processes and process groups (tests).** Their third place was `src/node-command.test.ts`. They are in `src/testing/processes.ts`, which `abort.test.ts`, `coprocess.test.ts`, `keeper.test.ts`, `node-command.test.ts`, `ref.test.ts`, `run.test.ts`, `start.test.ts`, `stop-kill.test.ts`, `streams.test.ts` and `windows.test.ts` import. Its `programPath` resolves a program on the test process's `PATH`, so no test names `/bin` or `/usr/bin` (NixOS has neither for `stat`, #8033).
 - **The spawns of one act, heard on the `child_process` diagnostics channel (tests)** (#6308). Six tests held it: three in `src/abort.test.ts` and three in `src/start.test.ts`, each with a subscriber that recorded every spawn of the process, so with the tests of a file running at the same time (@zukhruf/nx ADR 0026) one test aborted on, asserted on and killed the spawns of another. `Spawns` of `src/testing/spawns.ts` holds the knowledge: a spawn is the act's when Node publishes it in the async context of `Spawns.run`, whose store is the `Spawns` object itself, so two tests never share a store; disposal unsubscribes and kills the group of each spawn.
 - **The wait until processes are gone, with a SIGKILL to those that are not (tests)** (#10344). Five tests held it: one in `src/abort.test.ts`, one in `src/node-command.test.ts`, two in `src/start.test.ts` and one in `src/ref.test.ts`. `Processes` of `src/testing/processes.ts` holds the knowledge: built from the pids that the processes wrote, `gone()` resolves when none of them runs, and its disposal kills those that still do, as `Spawns` does for the spawns of one act.
 
@@ -75,7 +83,7 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 
 - Places: `CountedClock` in `src/testing/counted-clock.ts`, and the `clock` with its `started` count in one test of `packages/async/src/sliding-window-rate-limiter.test.ts` and in one of `packages/async/src/token-bucket-rate-limiter.test.ts`, each "on a chain of a few timers".
 - Same: `setTimeout` adds one to a count and passes the wait on to the clock of `createClock()`.
-- Differs: the two of `@zukhruf/async` are object literals inside their test. `CountedClock` is a class, because tests of two files use it, and it moves the time too.
+- Differs: the two of `@zukhruf/async` are object literals inside their test. `CountedClock` is a class, because tests of three files use it, and it moves the time too.
 - `TestClock` of `@zukhruf/testing` counts only the armed timers, and `@zukhruf/testing` depends on this package.
 - Three places hold it, so its extraction is due.
 

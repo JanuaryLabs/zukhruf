@@ -28,14 +28,14 @@ _Avoid_: Close (for the exit alone)
 What a run printed: its stdout, its stderr, and all of both in one text, which keeps the order of each stream and not the order between them (ADR 0019).
 
 **Stop**:
-SIGTERM and then SIGCONT to the process group of a started process, and SIGKILL to the group after the grace. Once the group is gone, a stop closes each output that is still open after the grace, and disconnects the IPC channel of a `NodeCommand` that is still connected then. On Windows, which has no process groups, a stop kills the program and what it started at once, and the rest is the same.
+SIGTERM and then SIGCONT to the process group of a started process, and SIGKILL to the group after the grace. Once the program has exited and no member of the group can run on, a stop closes each output that is still open after the grace, and disconnects the IPC channel of a `NodeCommand` that is still connected then. On Windows, which has no process groups, a stop kills the program and what it started at once, and the rest is the same.
 _Avoid_: Kill (for the two steps together)
 
 **Grace**:
 The time from SIGTERM to SIGKILL in a stop, and the longest time that a stop then waits for the outputs and for the IPC channel of a `NodeCommand`. On Windows a stop has no SIGTERM, so the grace is only that longest time. 5 seconds unless the caller gives one.
 
 **Signal** (of a started process):
-One signal sent to the program alone, not to its group. It reaches only a program that has not ended. On Windows, each signal that does not throw ends the program.
+One signal sent to the program alone, or, when the caller asks for it, to each member of its process group (ADR 0015). It reaches only a program, or a member, that has not ended. On Windows, each signal that does not throw ends the program, or the program and what it started.
 _Avoid_: Kill (for a signal that does not end the program)
 
 **Inherited stream**:
