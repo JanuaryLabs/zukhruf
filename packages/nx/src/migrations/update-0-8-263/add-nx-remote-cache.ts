@@ -1,12 +1,22 @@
-import { type Tree, formatFiles } from '@nx/devkit';
+import { isDeepStrictEqual } from 'node:util';
+
+import {
+  ChangeType,
+  type StringChange,
+  type Tree,
+  applyChangesToString,
+} from '@nx/devkit';
 import {
   type Document,
+  type Pair,
+  type ParsedNode,
   type YAMLMap,
   isAlias,
   isMap,
   isScalar,
   isSeq,
   parseDocument,
+  stringify,
 } from 'yaml';
 
 import {
@@ -17,40 +27,62 @@ import {
 
 const ciYml = '.github/workflows/ci.yml';
 
-const setupWorkspace =
-  /^JanuaryLabs\/zukhruf\/\.github\/actions\/setup-workspace@/;
+const setupWorkspace = 'JanuaryLabs/zukhruf/.github/actions/setup-workspace@';
 
-const environmentComment = nxCacheEnvironmentComment
-  .map((line) => ` ${line}`)
-  .join('\n');
+const byHand = `give each job that calls setup-workspace and runs Nx tasks the environment ${JSON.stringify(environment)}, and its setup-workspace step the inputs ${JSON.stringify(inputs)}`;
+
+type Node = ParsedNode | null;
+type ParsedMap = YAMLMap<ParsedNode, Node>;
+type ParsedPair = Pair<ParsedNode, Node>;
+
+interface CiFile {
+  text: string;
+  /** What the text means, with each edit made so far. */
+  document: Document;
+  /** How many spaces the file indents a level by. */
+  indent: number;
+}
 
 /**
  * #6678: each job of ci.yml that sets up the workspace with zukhruf's
  * setup-workspace and runs Nx tasks reads and writes the shared Nx cache: the
  * job names the nx-cache environment on a push, and setup-workspace gets the
  * cache's URL and token. A job that names another environment, or whose
- * setup-workspace inputs are an alias of a map that lacks the cache inputs,
- * stays as it is, and a next step gives the fix.
+ * setup-workspace inputs are an alias of a map that lacks the cache inputs or
+ * are no map, stays as it is, and a next step gives the fix. The lines go into
+ * the text, so the file keeps its comments and its format: the writer of yaml
+ * moves a comment under an empty value, such as wait-all:, one level in
+ * (#6858). The file is written only when its new text parses to what the edits
+ * mean.
  */
-export default async function addNxRemoteCache(
-  tree: Tree,
-): Promise<{ nextSteps: string[] }> {
+export default function addNxRemoteCache(tree: Tree): {
+  nextSteps: string[];
+} {
   const text = tree.read(ciYml, 'utf-8');
-  if (text === null) return { nextSteps: [] };
+  if (!text?.includes(setupWorkspace)) return { nextSteps: [] };
   const document = parseDocument(text);
+  if (document.errors.length > 0) {
+    return {
+      nextSteps: [
+        nextStep(
+          `the file is not valid YAML, so nothing changed. Make it valid, then ${byHand}`,
+        ),
+      ],
+    };
+  }
   const jobs = document.get('jobs');
-  if (!isMap(jobs)) return { nextSteps: [] };
+  if (!isMap<ParsedNode, Node>(jobs)) return { nextSteps: [] };
   const nextSteps: string[] = [];
+  const changes: (StringChange | undefined)[] = [];
 
-  let changed = false;
   for (const { key, value: job } of jobs.items) {
-    if (!isMap(job)) continue;
+    if (!isMap<ParsedNode, Node>(job)) continue;
     const name = String(isScalar(key) ? key.value : key);
-    const steps = job.get('steps');
+    const steps: unknown = job.get('steps');
     if (!isSeq(steps)) continue;
     const setup = steps.items.find(
-      (step): step is YAMLMap =>
-        isMap(step) && setupWorkspace.test(stepText(step, 'uses')),
+      (step): step is ParsedMap =>
+        isMap(step) && stepText(step, 'uses').startsWith(setupWorkspace),
     );
     if (
       setup === undefined ||
@@ -60,26 +92,53 @@ export default async function addNxRemoteCache(
     ) {
       continue;
     }
-    changed = wire(document, name, job, setup, nextSteps) || changed;
+    const file = { text, document, indent: columnAt(text, key.range[0]) };
+    changes.push(...wire(file, name, job, setup, nextSteps));
   }
+  if (changes.length === 0) return { nextSteps };
 
-  if (!changed) return { nextSteps };
-  tree.write(ciYml, document.toString({ lineWidth: 0 }));
-  await formatFiles(tree);
+  const edited = changes.every((change) => change !== undefined)
+    ? applyChangesToString(text, changes)
+    : undefined;
+  if (edited !== undefined && means(edited, document)) {
+    tree.write(ciYml, edited);
+  } else {
+    nextSteps.push(
+      nextStep(
+        `the lines of the Nx cache do not fit into the text of the file, so nothing changed. By hand, ${byHand}`,
+      ),
+    );
+  }
   return { nextSteps };
 }
 
+/** Whether the text is valid YAML with the values of the document. */
+function means(text: string, document: Document): boolean {
+  const written = parseDocument(text);
+  if (written.errors.length > 0) return false;
+  // The limit guards a server against a stranger's file, and this file is the repo's own.
+  const options = { maxAliasCount: -1 };
+  try {
+    return isDeepStrictEqual(written.toJS(options), document.toJS(options));
+  } catch (error) {
+    // An alias with no anchor is no parse error, and yaml throws when it reads it.
+    if (error instanceof ReferenceError) return false;
+    throw error;
+  }
+}
+
 /**
- * Adds the environment and the inputs the job lacks, or a next step when it
- * cannot. Returns whether it changed the job.
+ * The changes that add the environment and the inputs the job lacks, undefined
+ * for one that does not fit, or none and a next step when it cannot get them.
  */
 function wire(
-  document: Document,
+  file: CiFile,
   name: string,
-  job: YAMLMap,
-  setup: YAMLMap,
+  job: ParsedMap,
+  setup: ParsedMap,
   nextSteps: string[],
-): boolean {
+): (StringChange | undefined)[] {
+  const { document } = file;
   const named = job.get('environment', true);
   if (named !== undefined && !sameValue(document, named, environment)) {
     nextSteps.push(
@@ -87,47 +146,125 @@ function wire(
         `job ${name} names another environment, so it gets no Nx cache. Make it name environment ${JSON.stringify(environment)} when only main may write the cache, and give setup-workspace the inputs ${JSON.stringify(inputs)}`,
       ),
     );
-    return false;
+    return [];
   }
   const given = setup.get('with', true);
-  if (isAlias(given)) {
-    if (hasInputs(given.resolve(document))) {
-      return addEnvironment(document, job, named);
-    }
+  if (isAlias(given) && !hasInputs(given.resolve(document))) {
     nextSteps.push(
       nextStep(
-        `the setup-workspace inputs of job ${name} are an alias, so it gets no Nx cache. Add ${JSON.stringify(inputs)} to the anchored map`,
+        `the setup-workspace inputs of job ${name} are an alias, so it gets no Nx cache. Add ${JSON.stringify(inputs)} to the anchored map, and give the job the environment ${JSON.stringify(environment)}`,
       ),
     );
-    return false;
+    return [];
   }
-  let changed = addEnvironment(document, job, named);
+  if (
+    given !== undefined &&
+    !isAlias(given) &&
+    !isMap<ParsedNode, Node>(given)
+  ) {
+    nextSteps.push(
+      nextStep(
+        `the with of the setup-workspace step of job ${name} holds no inputs, so the job gets no Nx cache. Give that with the inputs ${JSON.stringify(inputs)}, and the job the environment ${JSON.stringify(environment)}`,
+      ),
+    );
+    return [];
+  }
+
+  const changes = named === undefined ? [addEnvironment(file, job)] : [];
   if (given === undefined) {
-    setup.set('with', document.createNode(inputs));
-    return true;
+    changes.push(addKeys(file, setup, { with: inputs }));
+  } else if (!isAlias(given)) {
+    const lacking = Object.entries(inputs).filter(
+      ([input]) => !given.has(input),
+    );
+    if (lacking.length > 0) {
+      changes.push(addKeys(file, given, Object.fromEntries(lacking)));
+    }
   }
-  if (!isMap(given)) return changed;
-  for (const [input, value] of Object.entries(inputs)) {
-    if (given.has(input)) continue;
-    given.set(input, value);
-    changed = true;
-  }
-  return changed;
+  return changes;
 }
 
 function addEnvironment(
-  document: Document,
-  job: YAMLMap,
-  named: unknown,
-): boolean {
-  if (named !== undefined) return false;
-  const pair = document.createPair('environment', environment);
-  if (isScalar(pair.key)) pair.key.commentBefore = environmentComment;
-  const runsOn = job.items.findIndex(
-    ({ key }) => isScalar(key) && key.value === 'runs-on',
+  file: CiFile,
+  job: ParsedMap,
+): StringChange | undefined {
+  return addKeys(
+    file,
+    job,
+    { environment },
+    {
+      comment: nxCacheEnvironmentComment,
+      below: job.items.find(
+        ({ key }) => isScalar(key) && key.value === 'runs-on',
+      ),
+    },
   );
-  job.items.splice(runsOn + 1, 0, pair);
-  return true;
+}
+
+/**
+ * Adds keys to a map of the document, and returns the change that adds them to
+ * the text: on their own lines below one of the map's pairs. A map in braces
+ * gets them behind its opening brace, with no comment. Returns undefined when
+ * the text does not tell which side of the lines a comment belongs on.
+ */
+function addKeys(
+  { text, indent }: CiFile,
+  map: ParsedMap,
+  keys: Record<string, unknown>,
+  {
+    comment = [],
+    below = map.items.at(-1),
+  }: { comment?: string[]; below?: ParsedPair | undefined } = {},
+): StringChange | undefined {
+  for (const [key, value] of Object.entries(keys)) map.setIn([key], value);
+  if (map.flow || below === undefined) {
+    const pairs = Object.entries(keys)
+      .map(([key, value]) => ` ${key}: ${JSON.stringify(value)},`)
+      .join('');
+    return {
+      type: ChangeType.Insert,
+      index: (map.range?.[0] ?? 0) + 1,
+      text: pairs,
+    };
+  }
+  const lines = [
+    ...comment.map((line) => `# ${line}`),
+    ...stringify(keys, { indent, lineWidth: 0 }).trimEnd().split('\n'),
+  ];
+  // The range of a map or a block scalar also holds the line breaks below it.
+  const end = text.slice(0, (below.value ?? below.key).range[1]).trimEnd();
+  const column = columnAt(text, below.key.range[0]);
+  // A comment that is indented deeper than the key belongs to the pair.
+  const lastLineEnd = new RegExp(
+    String.raw`\n(?!(?:[ \t]*\r?\n)* {${column + 1},}#)`,
+    'g',
+  );
+  lastLineEnd.lastIndex = end.length;
+  const lineEnd = lastLineEnd.exec(text)?.index ?? -1;
+  // Below a list at the column of its key, a comment at that column can end the
+  // list or belong to the next key.
+  if (
+    lineEnd !== -1 &&
+    isSeq<ParsedNode>(below.value) &&
+    columnAt(text, below.value.range[0]) === column &&
+    text.startsWith(`${' '.repeat(column)}#`, lineEnd + 1)
+  ) {
+    return undefined;
+  }
+  // The last line can end with no line break, so the one above it gives the kind.
+  const lineFeed = lineEnd === -1 ? text.lastIndexOf('\n') : lineEnd;
+  const lineBreak = text[lineFeed - 1] === '\r' ? '\r\n' : '\n';
+  const margin = ' '.repeat(column);
+  return {
+    type: ChangeType.Insert,
+    index: lineEnd === -1 ? text.length : lineEnd + 1 - lineBreak.length,
+    text: lines.map((line) => `${lineBreak}${margin}${line}`).join(''),
+  };
+}
+
+/** How many characters stand before the offset on its line. */
+function columnAt(text: string, offset: number): number {
+  return offset - (text.lastIndexOf('\n', offset - 1) + 1);
 }
 
 function hasInputs(node: unknown): boolean {
