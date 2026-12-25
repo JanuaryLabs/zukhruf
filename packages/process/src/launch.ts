@@ -25,7 +25,7 @@ import {
   refused,
 } from './file.ts';
 import { KEEPER, environmentFixes } from './keeper.ts';
-import { KeptOutput, endOutput } from './kept-output.ts';
+import { KeptOutput, endOutput, readRest } from './kept-output.ts';
 import {
   ProgramNotExecutableError,
   ProgramNotFoundError,
@@ -193,12 +193,20 @@ export async function startUnderKeeper<Found extends object>(
   const lined = stdout === 'pipe' ? kept('stdout') : null;
   const tailed: unknown = stderr === 'pipe' ? subprocess.stderr : null;
   const output = new Output(
-    lined ?? Readable.from([]),
+    lined ?? new KeptOutput(Readable.from([])),
     tailed instanceof Readable ? tailed : null,
   );
   // A caller can wait for `ended` before it reads the lines, so what the program
   // left in the pipe must not hold the pipe open.
-  void exit.wait().then(() => lined?.readAhead(output.readline));
+  void exit.wait().then(async () => {
+    lined?.readAhead(output.readline);
+    await Promise.all(
+      [subprocess.stdout, subprocess.stderr]
+        .filter((pipe) => pipe instanceof Socket)
+        .map((pipe) => readRest(pipe)),
+    );
+    output.programRead.abort();
+  });
   const streams = {
     stdout: stdout === 'stream' ? kept('stdout') : null,
     stderr: stderr === 'stream' ? kept('stderr') : null,
@@ -509,13 +517,13 @@ async function startError(
 function stopOnAbort(
   target: Target,
   pgid: number,
-  programEnded: Promise<unknown>,
+  programExited: Promise<unknown>,
   signal: AbortSignal,
 ): { promise: Promise<void> } & Disposable {
   const stop: PromiseWithResolvers<void> = Promise.withResolvers();
   // Also calls the listener when the signal aborted during the spawn.
   const listening = addAbortListener(signal, () => {
-    stopGroup(pgid, programEnded, {
+    stopGroup(pgid, programExited, {
       grace: target.grace,
       clock: target.clock,
     }).then(stop.resolve, stop.reject);

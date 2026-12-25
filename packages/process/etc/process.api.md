@@ -45,7 +45,7 @@ export class Coprocess implements AsyncDisposable {
     [Symbol.asyncDispose](): Promise<void>;
     constructor(process: PipedProcess);
     close(): Promise<End>;
-    exited(): Promise<ProcessEndedError>;
+    ended(): Promise<ProcessEndedError>;
     // (undocumented)
     readonly process: PipedProcess;
     receive(): Promise<unknown>;

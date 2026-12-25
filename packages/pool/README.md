@@ -130,7 +130,7 @@ const { text } = await ocr.run({ path: '/tmp/receipt.png' }, { signal });
 
 Each host on the computer that builds a `PoolWorkers` of the kind offers its workers, and the election picks one of them as the owner. The others are standbys: they start no workers until they own. A host that cannot run the worker program builds only the `Pool`.
 
-A worker gives `run(input)`, `exited()`, `kill()`, `close()`, and optionally `ready()`. `run` does one job and resolves with its output ([ADR 0012](./docs/adr/0012-a-job-is-data-and-the-worker-kind-runs-it.md)). A `Coprocess` of `@zukhruf/process` (`new Coprocess(await command.start())`) has `exited()` and `close()`, and its `process` has `signal('SIGKILL')` for `kill()`. Its start is async and `create` is not, so a worker class keeps the promise of its `Coprocess`, gives it as `ready()`, and gives its `request` as `run`.
+A worker gives `run(input)`, `exited()`, `kill()`, `close()`, and optionally `ready()`. `run` does one job and resolves with its output ([ADR 0012](./docs/adr/0012-a-job-is-data-and-the-worker-kind-runs-it.md)). A `Coprocess` of `@zukhruf/process` (`new Coprocess(await command.start())`) has `close()`. Its `process.exited` is the `exited()` of a worker, and its `process` has `signal('SIGKILL')` for `kill()`. Its `request` rejects when the program exits, so the job of a lost worker fails then. Its start is async and `create` is not, so a worker class keeps the promise of its `Coprocess`, gives it as `ready()`, and gives its `request` as `run`.
 
 A test gives a store of its own, so it never joins the user's pool:
 

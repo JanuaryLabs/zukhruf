@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { statSync } from 'node:fs';
 import { rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Readable } from 'node:stream';
@@ -919,6 +920,57 @@ void test.each(
       );
     }),
 );
+
+test('a stop ends once the grace has passed again, also while a child outside the group writes a line to stdout in each turn of the event loop of this program, and lines() gives an ordinary end', async (t) => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('process-', {
+    files: { writes: '' },
+  });
+  const pids = join(folder.path, 'pids');
+  const writes = join(folder.path, 'writes');
+  const writer = `const { appendFileSync, writeFileSync } = require('node:fs');
+    process.stdout.on('error', () => process.exit());
+    writeFileSync(${JSON.stringify(pids)}, process.pid + '\\n');
+    setInterval(() => {
+      process.stdout.write('late\\n');
+      appendFileSync(${JSON.stringify(writes)}, '.');
+    }, 1);
+    setTimeout(() => process.exit(), 60_000);`;
+  const clock = createClock();
+  const started = await node(
+    `process.stdout.write('one\\ntwo\\n', () =>
+       require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(writer)}], { detached: true, stdio: ['ignore', 'inherit', 'ignore'] }));
+     setInterval(() => {}, 1000);`,
+    { clock, grace: 3000 },
+  ).start();
+  const child = await pidIn(pids, t.signal);
+  using _processes = new Processes([child]);
+  const lines = Array.fromAsync(started.lines());
+
+  // Act: the child writes for 60 s, so the wait has a bound, in turns of the
+  // event loop. Each turn lasts until the child has written: its second count
+  // from now comes after a write from now.
+  let end: End | undefined;
+  void started.stop().then((stopped) => {
+    end = stopped;
+  });
+  await started.exited;
+  await poll(async () => !groupExists(started.pid) || undefined, {
+    interval: 5,
+    clock: globalThis,
+    signal: t.signal,
+  });
+  await clock.tickAsync(3010);
+  for (let turn = 0; turn < 100 && end === undefined; turn++) {
+    const before = statSync(writes).size;
+    while (statSync(writes).size < before + 2 && running(child));
+    await setImmediate();
+  }
+
+  // Assert
+  assert.deepEqual(end, { signal: 'SIGTERM' });
+  assert.deepEqual([...new Set(await lines)], ['one', 'two', 'late']);
+});
 
 // Of the lines, 1,000 bytes each, 16 MiB hold 16,777. A line with no end is
 // not whole at the cut, so no reader gets it. A running process waits at its

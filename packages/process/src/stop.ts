@@ -15,7 +15,7 @@ import { errorCode } from './error-code.ts';
  */
 export async function stopGroup(
   pgid: number,
-  programEnded: Promise<unknown>,
+  programExited: Promise<unknown>,
   { grace, clock }: { grace: number; clock: Clock },
 ): Promise<void> {
   signalGroup(pgid, 'SIGTERM');
@@ -30,7 +30,7 @@ export async function stopGroup(
   const settled = new AbortController();
   try {
     const killedFirst = await Promise.race([
-      programEnded.then(() => false),
+      programExited.then(() => false),
       killed.wait().then(() => true),
     ]);
     if (killedFirst) return;

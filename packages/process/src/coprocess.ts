@@ -1,8 +1,10 @@
+import { addAbortListener } from 'node:events';
+
 import { Latch } from '@zukhruf/async';
 
 import type { End } from './end.ts';
 import { ProcessEndedError } from './process-ended-error.ts';
-import type { PipedProcess } from './started-process.ts';
+import { type PipedProcess, StartedProcess } from './started-process.ts';
 
 /**
  * The JSON-lines view of a started process (ADR 0007): one JSON value on each
@@ -12,30 +14,42 @@ import type { PipedProcess } from './started-process.ts';
 export class Coprocess implements AsyncDisposable {
   readonly process: PipedProcess;
   readonly #lines: AsyncIterator<string>;
+  /** The error of the receives, made at the exit. */
+  readonly #lost = new Latch<ProcessEndedError>();
+  /** The error of `ended()`, made when the outputs have closed: its tail can hold more. */
   readonly #ended = new Latch<ProcessEndedError>();
 
+  /** Takes only a process that `start()` of a command gave (ADR 0010); for another object, it throws a `TypeError`. */
   constructor(process: PipedProcess) {
+    if (!(process instanceof StartedProcess))
+      throw new TypeError(
+        'A Coprocess takes a process that start() of a command gave',
+      );
     this.process = process;
-    this.#lines = process.lines()[Symbol.asyncIterator]();
-    void process.ended.then((end) =>
-      this.#ended.open(
+    this.#lines = process.programLines();
+    const openWith = (latch: Latch<ProcessEndedError>) => (end: End) => {
+      latch.open(
         new ProcessEndedError(
           process.name,
           end,
-          // A process whose stderr is not piped keeps no tail (ADR 0016).
-          'stderrTail' in process ? process.stderrTail() : '',
+          process.stderrTail(),
           'it sent a line',
         ),
-      ),
-    );
+      );
+    };
+    // Also calls the listener when the program was gone before this view.
+    addAbortListener(process.programRead, () => {
+      void process.exited.then(openWith(this.#lost));
+    });
+    void process.ended.then(openWith(this.#ended));
   }
 
   /**
-   * Resolves once, when the process has ended, with the error that each receive
-   * after the last value rejects with. After a cut, one receive rejects with the
-   * `OutputCutError` before those.
+   * Resolves once, when the program has exited and its outputs have closed, with
+   * the end and the whole stderr tail in an error. Another process that holds an
+   * output delays it. `process.exited` gives the end at the exit.
    */
-  exited(): Promise<ProcessEndedError> {
+  ended(): Promise<ProcessEndedError> {
     return this.#ended.wait();
   }
 
@@ -57,15 +71,20 @@ export class Coprocess implements AsyncDisposable {
   }
 
   /**
-   * The next value of stdout. Each line comes before the end, also a line
-   * written just before it; after the last line, it rejects with the error
-   * that exited() resolves with. When a stop cut stdout, one receive after the
-   * last whole line held rejects with the `OutputCutError` first. A line that
-   * is not JSON fails only its own receive.
+   * The next value of stdout. Each whole line that the program wrote comes
+   * first, also one written just before its exit. Once the program has exited
+   * and no line is left, this and each later receive reject with one
+   * `ProcessEndedError`, also while another process holds stdout or stderr. Its
+   * `stderr` is the tail read until the exit. A line that such a process writes
+   * after the exit comes only when it is held before a receive asks for it.
+   *
+   * When a stop cut stdout, one receive after the last whole line held rejects
+   * with the `OutputCutError` first, unless a receive has already rejected at
+   * the exit. A line that is not JSON fails only its own receive.
    */
   async receive(): Promise<unknown> {
     const next = await this.#lines.next();
-    if (next.done === true) throw await this.#ended.wait();
+    if (next.done === true) throw await this.#lost.wait();
     try {
       return JSON.parse(next.value);
     } catch (error) {

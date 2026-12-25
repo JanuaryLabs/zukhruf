@@ -111,7 +111,7 @@ export class PowerMonitor
     }
     // A line the package cannot read: the helper is not the one it knows.
     await this.#helper[Symbol.asyncDispose]();
-    const { end, stderr } = await this.#helper.exited();
+    const { end, stderr } = await this.#helper.ended();
     this.emit('error', new HelperExitError(end, stderr, { cause: error }));
   }
 

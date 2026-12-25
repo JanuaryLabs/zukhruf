@@ -93,7 +93,7 @@ if (role === 'helper') {
     }
 
     async exited(): Promise<unknown> {
-      return (await this.#helper).exited();
+      return (await this.#helper).process.exited;
     }
 
     kill(): void {

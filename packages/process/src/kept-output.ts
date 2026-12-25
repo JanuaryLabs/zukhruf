@@ -21,20 +21,42 @@ const UNREAD_LIMIT = 16 * 1024 * 1024;
  * holds, with the `push(null)` that Node.js itself does when the writers close
  * a pipe. So the reader gets the bytes held, a last line with no newline too,
  * and then an ordinary end. `destroy()` would drop both.
- *
- * It first reads what the group left in the pipe, which this program can have
- * been too busy to read: a turn of the event loop that brings no byte says that
- * the pipe is empty. A writer outside the group can fill each turn, and past
- * the limit nothing that comes is from the group.
  */
 export async function endOutput(output: Socket): Promise<void> {
+  await readRest(output);
+  output.push(null);
+}
+
+/**
+ * The bytes that libuv asks for in each read of a pipe (`uv__read`). No API
+ * gives this number: the high-water mark of a stream only has the same default.
+ */
+const FULL_READ = 64 * 1024;
+
+/**
+ * Waits until this program has read what a writer that is gone left in the
+ * pipe, which it can have been too busy to read. libuv reads on after a full
+ * read, so a turn of the event loop that brings less than one has emptied the
+ * pipe. A turn that brings no byte may never come: a writer that lives on can
+ * add some in each. One that fills each turn ends the wait at the limit, past
+ * which nothing that comes is from the writer that is gone.
+ */
+export async function readRest(output: Socket): Promise<void> {
   const start = output.bytesRead;
+  // Node.js finds the exit of each child at one SIGCHLD, so this turn can have
+  // polled the pipes before the writer wrote its last bytes and exited.
+  await setImmediate();
   let before: number;
   do {
     before = output.bytesRead;
     await setImmediate();
-  } while (output.bytesRead > before && before - start < UNREAD_LIMIT);
-  output.push(null);
+  } while (
+    output.bytesRead - before >= FULL_READ &&
+    before - start < UNREAD_LIMIT
+  );
+  // The poll that gives the last bytes does not give the end of the pipe, and
+  // only the end gives a last line with no line end.
+  await setImmediate();
 }
 
 /**
@@ -53,6 +75,23 @@ export class KeptOutput extends PassThrough {
     super();
     this.#output = output;
     output.pipe(this);
+  }
+
+  /** Whether more bytes can come: no writer closed the output, and no stop cut or ended it. */
+  get open(): boolean {
+    return !this.#output.destroyed && !this.writableEnded;
+  }
+
+  /**
+   * Whether the bytes held can still bring a whole line. Bytes of an unfinished
+   * line that readline has taken bring none by themselves, and at the limit the
+   * output stands still, so the line end of such a line never comes.
+   */
+  get holdsMore(): boolean {
+    return (
+      this.readableLength + this.writableLength > 0 &&
+      this.#unfinishedLine < UNREAD_LIMIT
+    );
   }
 
   /**

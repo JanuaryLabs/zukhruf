@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import { hash } from 'node:crypto';
+import { statSync } from 'node:fs';
+import { join } from 'node:path';
+import { setImmediate } from 'node:timers/promises';
 
+import { poll } from '@zukhruf/async';
+import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 
 import {
@@ -9,7 +14,21 @@ import {
   OutputCutError,
   ProcessEndedError,
 } from './index.ts';
-import { Processes, groupExists, groupOf } from './testing/processes.ts';
+import {
+  Processes,
+  groupExists,
+  groupOf,
+  pidIn,
+  running,
+} from './testing/processes.ts';
+
+/** The stdio of a child that holds the stdout or the stderr of its program, or both. */
+const HOLDS_STDOUT = ['ignore', 'inherit', 'ignore'] as const;
+const HOLDS_STDERR = ['ignore', 'ignore', 'inherit'] as const;
+const HOLDS_BOTH = ['ignore', 'inherit', 'inherit'] as const;
+
+/** Lives for 60 s, and ends sooner with its group. So a wait that lasts until the outputs close ends too, and fails its assertion. */
+const LIVES_ON = 'setTimeout(() => process.exit(), 60_000);';
 
 /**
  * A Node.js process that answers each JSON line with the value it got, or with
@@ -46,6 +65,21 @@ const echo = () =>
     name: 'Echo',
   });
 
+/** The process of `echo()`, with a child in its group that has `stdio` and runs `source`. */
+const echoWithChild = (
+  stdio: readonly ('ignore' | 'inherit')[],
+  source = LIVES_ON,
+) =>
+  new Command(
+    process.execPath,
+    [
+      '-e',
+      `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(source)}], { stdio: ${JSON.stringify(stdio)} });
+       ${ECHO}`,
+    ],
+    { clock: globalThis, env: {}, name: 'Echo' },
+  );
+
 test('a request gets the value that answers it, in order, from one process', async () => {
   // Arrange
   await using coprocess = new Coprocess(await echo().start());
@@ -74,7 +108,7 @@ test('a caller can receive many values for one it sent', async () => {
   assert.deepEqual(steps, [{ step: 1 }, { step: 2 }, { step: 3 }]);
 });
 
-test('an end fails the receive that waits and each later receive with the ProcessEndedError that exited() resolves with, holding the end and the stderr tail', async () => {
+test('an end fails the receive that waits and each later receive with one ProcessEndedError that holds the end and the stderr tail, as that of ended() does', async () => {
   // Arrange
   await using coprocess = new Coprocess(await echo().start());
   const stderr = `${'x'.repeat(40_000)}the cause`;
@@ -85,18 +119,353 @@ test('an end fails the receive that waits and each later receive with the Proces
     .request({ exit: 3, stderr })
     .catch((error: unknown) => error);
   const later = await coprocess.receive().catch((error: unknown) => error);
-  const exited = await coprocess.exited();
+  const ended = await coprocess.ended();
 
   // Assert
-  assert.ok(exited instanceof ProcessEndedError);
-  assert.equal(
-    exited.message,
-    `Echo ended (exit code 3) before it sent a line: ${tail}`,
+  assert.ok(waiting instanceof ProcessEndedError);
+  for (const error of [waiting, ended]) {
+    assert.equal(
+      error.message,
+      `Echo ended (exit code 3) before it sent a line: ${tail}`,
+    );
+    assert.deepEqual(error.end, { exitCode: 3 });
+    assert.equal(error.stderr, tail);
+  }
+  assert.equal(later, waiting);
+});
+
+void test.each(
+  [
+    { output: 'stdout', stdio: HOLDS_STDOUT },
+    { output: 'stderr', stdio: HOLDS_STDERR },
+  ],
+  ({ output, stdio }) =>
+    test(`a request that waits rejects at the exit of the program, while a child still holds ${output}, and ended() resolves only once the child is gone`, async () => {
+      // Arrange
+      await using coprocess = new Coprocess(await echoWithChild(stdio).start());
+      let closed = false;
+      const ended = coprocess.ended().then((error) => {
+        closed = true;
+        return error;
+      });
+
+      // Act
+      const error = await coprocess
+        .request({ exit: 3, stderr: 'the cause' })
+        .catch((reason: unknown) => reason);
+      const closedAtTheError = closed;
+      await coprocess.process.stop();
+
+      // Assert
+      assert.equal(closedAtTheError, false);
+      for (const lost of [error, await ended]) {
+        assert.ok(lost instanceof ProcessEndedError);
+        assert.deepEqual(lost.end, { exitCode: 3 });
+        assert.equal(lost.stderr, 'the cause');
+      }
+    }),
+);
+
+test('each answer that the program wrote before its exit comes first, and then the error with the end of its stderr, while a child holds stdout and stderr', async () => {
+  // Arrange
+  await using coprocess = new Coprocess(
+    await echoWithChild(HOLDS_BOTH).start(),
   );
-  assert.deepEqual(exited.end, { exitCode: 3 });
-  assert.equal(exited.stderr, tail);
-  assert.equal(waiting, exited);
-  assert.equal(later, exited);
+  let closed = false;
+  void coprocess.process.ended.then(() => {
+    closed = true;
+  });
+  const values = [1, 2, 3].map((n) => String(n).padStart(60_000, '.'));
+  const stderr = `${'x'.repeat(40_000)}the cause`;
+
+  // Act
+  for (const value of values) coprocess.send(value);
+  coprocess.send({ exit: 3, stderr });
+  const received = await Promise.all(values.map(() => coprocess.receive()));
+  const error = await coprocess.receive().catch((reason: unknown) => reason);
+
+  // Assert
+  assert.equal(closed, false);
+  assert.deepEqual(
+    received,
+    values.map((echo) => ({ echo })),
+  );
+  assert.ok(error instanceof ProcessEndedError);
+  assert.equal(error.stderr, stderr.slice(-16_384));
+});
+
+test('a program whose exit is found together with that of another one, while this program is busy, loses neither its last value nor its stderr tail, while a child holds stdout and stderr', async () => {
+  // Arrange: this program blocks until the first one is gone. So one poll gives
+  // its value and its exit, in this order. At the value it blocks until the
+  // second one is gone too. Node.js then finds both exits, and that poll gave
+  // no output of the second one.
+  await using first = new Coprocess(await echoWithChild(HOLDS_BOTH).start());
+  await using second = new Coprocess(await echoWithChild(HOLDS_BOTH).start());
+  setTimeout(() => {
+    first.send({ exit: 3, last: 'first' });
+    while (running(first.process.pid));
+  }, 1);
+  assert.equal(await first.receive(), 'first');
+  second.send({ exit: 3, last: 'second', stderr: 'the cause' });
+  while (running(second.process.pid));
+
+  // Act
+  const value = await second.receive().catch((error: unknown) => error);
+  const error = await second.receive().catch((reason: unknown) => reason);
+
+  // Assert
+  assert.equal(value, 'second');
+  assert.ok(error instanceof ProcessEndedError);
+  assert.equal(error.stderr, 'the cause');
+});
+
+void test.each(
+  [
+    { output: 'stderr', stdio: HOLDS_STDERR },
+    { output: 'stdout', stdio: HOLDS_STDOUT },
+  ],
+  ({ output, stdio }) =>
+    test(`a request, or a receive after it, rejects at the exit of the program while a child writes a line to ${output} in each turn of the event loop of this program`, async (t) => {
+      // Arrange
+      await using folder = await new TemporaryFiles().directory('process-', {
+        files: { writes: '' },
+      });
+      const pids = join(folder.path, 'pids');
+      const writes = join(folder.path, 'writes');
+      await using coprocess = new Coprocess(
+        await echoWithChild(
+          stdio,
+          `const { appendFileSync, writeFileSync } = require('node:fs');
+           writeFileSync(${JSON.stringify(pids)}, process.pid + '\\n');
+           setInterval(() => {
+             process.${output}.write('"log"\\n');
+             appendFileSync(${JSON.stringify(writes)}, '.');
+           }, 1);
+           ${LIVES_ON}`,
+        ).start(),
+      );
+      const child = await pidIn(pids, t.signal);
+      // Blocks until the child has written: its second count from now comes
+      // after a write from now.
+      const writesOn = () => {
+        const before = statSync(writes).size;
+        while (statSync(writes).size < before + 2)
+          if (!running(child)) return false;
+        return true;
+      };
+
+      // Act: the child writes for 60 s, so the wait has a bound, in turns of the
+      // event loop.
+      let error: unknown = 'still waits';
+      const untilLost = async () => {
+        await coprocess.request({ exit: 3 });
+        for (;;) await coprocess.receive();
+      };
+      void untilLost().catch((reason: unknown) => {
+        error = reason;
+      });
+      await coprocess.process.exited;
+      for (let turn = 0; turn < 100 && error === 'still waits'; turn++) {
+        writesOn();
+        await setImmediate();
+      }
+
+      // Assert
+      assert.ok(error instanceof ProcessEndedError);
+      assert.deepEqual(error.end, { exitCode: 3 });
+      assert.ok(writesOn());
+    }),
+);
+
+test('a program whose exit is found together with that of another one, while this program is busy, does not lose a last value with no line end', async () => {
+  // Arrange: as in the test above, no poll before the exit of the second one
+  // gave its value. The next poll gives the value, but not the end of stdout.
+  await using first = new Coprocess(await echoWithChild(HOLDS_BOTH).start());
+  await using second = new Coprocess(
+    await new Command(
+      process.execPath,
+      [
+        '-e',
+        `process.stdin.once('data', () => process.stdout.write('"second"', () => process.exit(3)));
+         process.stdout.write('"up"\\n');`,
+      ],
+      { clock: globalThis, env: {}, name: 'Last' },
+    ).start(),
+  );
+  assert.equal(await second.receive(), 'up');
+  setTimeout(() => {
+    first.send({ exit: 3, last: 'first' });
+    while (running(first.process.pid));
+  }, 1);
+  assert.equal(await first.receive(), 'first');
+  second.send('exit');
+  while (running(second.process.pid));
+
+  // Act
+  const value = await second.receive().catch((error: unknown) => error);
+  const error = await second.receive().catch((reason: unknown) => reason);
+
+  // Assert
+  assert.equal(value, 'second');
+  assert.ok(error instanceof ProcessEndedError);
+  assert.deepEqual(error.end, { exitCode: 3 });
+});
+
+test('receives that start after the exit get the values held, and then each rejects with the same error, while a child holds stdout', async () => {
+  // Arrange
+  await using coprocess = new Coprocess(
+    await echoWithChild(HOLDS_STDOUT).start(),
+  );
+  let closed = false;
+  void coprocess.process.ended.then(() => {
+    closed = true;
+  });
+  coprocess.send({ many: true });
+  coprocess.send({ exit: 3, last: { n: 'last' } });
+  await coprocess.process.exited;
+
+  // Act
+  const values = [
+    await coprocess.receive(),
+    await coprocess.receive(),
+    await coprocess.receive(),
+    await coprocess.receive(),
+  ];
+  const first = await coprocess.receive().catch((error: unknown) => error);
+  const second = await coprocess
+    .request({ n: 1 })
+    .catch((error: unknown) => error);
+
+  // Assert
+  assert.equal(closed, false);
+  assert.deepEqual(values, [
+    { step: 1 },
+    { step: 2 },
+    { step: 3 },
+    { n: 'last' },
+  ]);
+  assert.ok(first instanceof ProcessEndedError);
+  assert.deepEqual(first.end, { exitCode: 3 });
+  assert.equal(second, first);
+});
+
+test('a caller that reads only after the exit gets every value, also those past the 1,024 lines that wait in the package, while a child holds stdout', async () => {
+  // Arrange: 3 writes of 1,100 numbers, apart, so each is a chunk of its own.
+  await using coprocess = new Coprocess(
+    await new Command(
+      process.execPath,
+      [
+        '-e',
+        `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(LIVES_ON)}], { stdio: ${JSON.stringify(HOLDS_STDOUT)} });
+         let n = 0;
+         const write = () => {
+           if (n === 3300) process.exit(3);
+           const lines = Array.from({ length: 1100 }, () => n++ + '\\n');
+           process.stdout.write(lines.join(''), () => setTimeout(write, 50));
+         };
+         write();`,
+      ],
+      { clock: globalThis, env: {}, name: 'Counter' },
+    ).start(),
+  );
+  let closed = false;
+  void coprocess.process.ended.then(() => {
+    closed = true;
+  });
+  await coprocess.process.exited;
+  // By then the package has read what the program left in its pipes.
+  for (let turn = 0; turn < 10; turn++) await setImmediate();
+
+  // Act
+  const values: unknown[] = [];
+  let error: unknown;
+  while (error === undefined)
+    try {
+      values.push(await coprocess.receive());
+    } catch (reason) {
+      error = reason;
+    }
+
+  // Assert
+  assert.equal(closed, false);
+  assert.ok(error instanceof ProcessEndedError);
+  assert.deepEqual(
+    values,
+    Array.from({ length: 3300 }, (_, n) => n),
+  );
+});
+
+test('a line that a child writes after a receive rejected at the exit reaches lines() of the process and no receive', async () => {
+  // Arrange: the child says that it listens to the signal.
+  await using coprocess = new Coprocess(
+    await echoWithChild(
+      HOLDS_STDOUT,
+      `process.on('SIGUSR2', () => process.stdout.write('"late"\\n'));
+       process.stdout.write('"up"\\n');
+       ${LIVES_ON}`,
+    ).start(),
+  );
+  assert.equal(await coprocess.receive(), 'up');
+  const lost = await coprocess
+    .request({ exit: 3 })
+    .catch((error: unknown) => error);
+  assert.ok(lost instanceof ProcessEndedError);
+
+  // Act
+  coprocess.process.signal('SIGUSR2', { to: 'group' });
+  const lines: string[] = [];
+  for await (const line of coprocess.process.lines()) {
+    lines.push(line);
+    if (line === '"late"') break;
+  }
+  const later = await coprocess.receive().catch((error: unknown) => error);
+
+  // Assert
+  assert.deepEqual(lines, ['"up"', '"late"']);
+  assert.equal(later, lost);
+});
+
+test('a receive rejects after the exit while a child has filled the 16 MiB that the package holds with a line that has no end', async (t) => {
+  // Arrange: once the program is gone, the child writes 17 MiB. It says when
+  // 16 MiB are out, because the last one stays in its pipe.
+  const started = await echoWithChild(
+    HOLDS_BOTH,
+    `${LIVES_ON}
+     const program = process.ppid;
+     process.stdout.write('"up"\\n');
+     const text = 'x'.repeat(1024 * 1024);
+     let i = 0;
+     const write = () => {
+       if (i === 16) process.stderr.write('full');
+       if (i++ < 17) process.stdout.write(text, write);
+     };
+     const gone = setInterval(() => {
+       if (process.ppid === program) return;
+       clearInterval(gone);
+       write();
+     }, 5);`,
+  ).start();
+  await using coprocess = new Coprocess(started);
+  assert.equal(await coprocess.receive(), 'up');
+  coprocess.send({ exit: 3 });
+  await poll(async () => started.stderrTail() === 'full' || undefined, {
+    interval: 20,
+    clock: globalThis,
+    signal: t.signal,
+  });
+
+  // Act: the child blocks in its write and never ends by itself, so the wait
+  // has a bound, in turns of the event loop.
+  let error: unknown = 'still waits';
+  void coprocess.receive().catch((reason: unknown) => {
+    error = reason;
+  });
+  for (let turn = 0; turn < 10_000 && error === 'still waits'; turn++)
+    await setImmediate();
+
+  // Assert
+  assert.ok(error instanceof ProcessEndedError);
+  assert.deepEqual(error.end, { exitCode: 3 });
 });
 
 test('a line that is not JSON fails only its receive, and the next line still arrives', async () => {
@@ -117,7 +486,7 @@ test('a line that is not JSON fails only its receive, and the next line still ar
   assert.deepEqual(await coprocess.request({ n: 1 }), { echo: { n: 1 } });
 });
 
-test('close() ends stdin and resolves with the end of the process, and exited() then resolves with that end', async () => {
+test('close() ends stdin and resolves with the end of the process, and ended() then resolves with that end', async () => {
   // Arrange
   await using coprocess = new Coprocess(await echo().start());
   assert.deepEqual(await coprocess.request({ n: 1 }), { echo: { n: 1 } });
@@ -128,9 +497,9 @@ test('close() ends stdin and resolves with the end of the process, and exited() 
   // Assert
   assert.deepEqual(end, { exitCode: 0 });
   assert.ok(coprocess.process.stdin.writableEnded);
-  const exited = await coprocess.exited();
-  assert.ok(exited instanceof ProcessEndedError);
-  assert.deepEqual(exited.end, { exitCode: 0 });
+  const ended = await coprocess.ended();
+  assert.ok(ended instanceof ProcessEndedError);
+  assert.deepEqual(ended.end, { exitCode: 0 });
 });
 
 test('the disposal stops the process group and resolves after its end', async () => {
@@ -160,7 +529,7 @@ test('the lines come before the end: a value written before receive() was called
   await using coprocess = new Coprocess(await echo().start());
   coprocess.send({ many: true });
   coprocess.send({ exit: 0, last: { n: 'last' } });
-  const exited = await coprocess.exited();
+  await coprocess.ended();
 
   // Act
   const values = [
@@ -178,10 +547,11 @@ test('the lines come before the end: a value written before receive() was called
     { step: 3 },
     { n: 'last' },
   ]);
-  assert.equal(after, exited);
+  assert.ok(after instanceof ProcessEndedError);
+  assert.deepEqual(after.end, { exitCode: 0 });
 });
 
-test('when a stop cuts stdout, the receives give the values held, then one fails with the OutputCutError, and each later receive or request with the ProcessEndedError that exited() resolves with', async () => {
+test('when a stop cuts stdout, the receives give the values held, then one fails with the OutputCutError, and each later receive or request with one ProcessEndedError', async () => {
   // Arrange: the child leaves the group. It writes its pid, and 24 numbers of
   // 1 MiB once the program is gone.
   const flood = `const program = process.ppid;
@@ -220,11 +590,11 @@ test('when a stop cuts stdout, the receives give the values held, then one fails
     } catch (error) {
       cut = error;
     }
-  const later = await Promise.allSettled([
-    coprocess.receive(),
-    coprocess.receive(),
-    coprocess.request({ n: 1 }),
-  ]);
+  const later = await Promise.all(
+    [coprocess.receive(), coprocess.receive(), coprocess.request({ n: 1 })].map(
+      (wait) => wait.catch((error: unknown) => error),
+    ),
+  );
 
   // Assert
   assert.ok(cut instanceof OutputCutError);
@@ -233,12 +603,10 @@ test('when a stop cuts stdout, the receives give the values held, then one fails
     values,
     values.map((_, i) => i),
   );
-  const ended = await coprocess.exited();
-  assert.ok(ended instanceof ProcessEndedError);
-  assert.deepEqual(
-    later,
-    later.map(() => ({ status: 'rejected', reason: ended })),
-  );
+  const [first] = later;
+  assert.ok(first instanceof ProcessEndedError);
+  assert.deepEqual(first.end, (await coprocess.ended()).end);
+  for (const error of later) assert.equal(error, first);
 });
 
 test('a coprocess and another reader of lines() each get every line', async () => {
@@ -443,7 +811,7 @@ void test.each(SENDS, ({ when, codes, act }) =>
       // Act
       act(coprocess);
       await closed;
-      const exited = await coprocess.exited();
+      const ended = await coprocess.ended();
 
       // Assert
       assert.equal(stdin.destroyed, true);
@@ -453,11 +821,10 @@ void test.each(SENDS, ({ when, codes, act }) =>
         `the write failed with ${String(code)}`,
       );
       assert.deepEqual(uncaught, []);
-      assert.deepEqual(exited.end, { exitCode: 0 });
-      assert.equal(
-        await coprocess.receive().catch((error: unknown) => error),
-        exited,
-      );
+      assert.deepEqual(ended.end, { exitCode: 0 });
+      const lost = await coprocess.receive().catch((error: unknown) => error);
+      assert.ok(lost instanceof ProcessEndedError);
+      assert.deepEqual(lost.end, ended.end);
     } finally {
       process.off('uncaughtException', record);
     }
@@ -496,6 +863,13 @@ void test.each(
       await coprocess[Symbol.asyncDispose]();
     }),
 );
+
+test('new Coprocess() of an object that no start() gave throws a TypeError', () => {
+  assert.throws(() => Reflect.construct(Coprocess, [{ name: 'Echo' }]), {
+    name: 'TypeError',
+    message: 'A Coprocess takes a process that start() of a command gave',
+  });
+});
 
 test('new Coprocess(process) takes only a process with stdin and stdout piped, whatever its stderr', async () => {
   // Arrange

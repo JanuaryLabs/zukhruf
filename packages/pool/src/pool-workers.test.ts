@@ -24,7 +24,7 @@ import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { describe, test } from '@zukhruf/parameterized-test';
 import { NoServerError, PipeAddress } from '@zukhruf/pipes';
-import { Command, type Process } from '@zukhruf/process';
+import { Command, Coprocess, type Process } from '@zukhruf/process';
 import { NotificationsThread } from '@zukhruf/sqlite-notify/thread';
 import { WriteAheadLog, open } from '@zukhruf/sqlite-open';
 import {
@@ -1521,6 +1521,69 @@ describe('PoolWorkers backs off on a fake clock', { concurrency: true }, () => {
       assert.equal(await pool.run('up'), 'up');
     }
     assert.equal(created.length, 8);
+  });
+
+  test('a job fails at the exit of the program of its Coprocess worker, on a clock that stands still, while a child of the program holds stdout', async (t) => {
+    // Arrange
+    await using folder = await new TemporaryFiles().directory('pool-');
+    const store = join(folder.path, 'store.sqlite');
+    await using clock = new TestClock(t, start);
+    let closed = false;
+    const worker = new HeldOutputWorker(() => {
+      closed = true;
+    });
+    await using owner = lendingOn(clock, store, {
+      size: new Fixed(1),
+      startup: new Parallel(),
+      eviction: new NoEviction(),
+      create: () => worker,
+    });
+    await using pool = new Pool({ kind: echo(), store, clock });
+    await owner.ready();
+
+    // Act
+    const error = await pool.run('exit').catch((reason: unknown) => reason);
+
+    // Assert
+    assert.equal(closed, false);
+    assert.ok(error instanceof JobFailedError);
+    assert.match(
+      error.message,
+      /Helper ended \(exit code 3\) before it sent a line/,
+    );
+  });
+
+  test('an eager owner replaces an idle Coprocess worker after the back-off from the exit of its program, while a child of the program holds stdout', async (t) => {
+    // Arrange
+    await using folder = await new TemporaryFiles().directory('pool-');
+    const store = join(folder.path, 'store.sqlite');
+    await using clock = new TestClock(t, start);
+    const created: HeldOutputWorker[] = [];
+    const closed: HeldOutputWorker[] = [];
+    await using owner = lendingOn(clock, store, {
+      size: new Fixed(1),
+      startup: new Parallel(),
+      eviction: new NoEviction(),
+      create: () => {
+        const worker = new HeldOutputWorker(() => {
+          closed.push(worker);
+        });
+        created.push(worker);
+        return worker;
+      },
+    });
+    await owner.ready();
+
+    // Act
+    await present(created[0]).endProgram();
+    await clock.tick(999);
+    const before = created.length;
+    await clock.tick(1);
+    const after = created.length;
+
+    // Assert
+    assert.deepEqual(closed, []);
+    assert.deepEqual({ before, after }, { before: 1, after: 2 });
   });
 
   test('an eager owner starts a worker again after its warm-up fails: 1 s, doubled for each failure in a row, up to 60 s, so a warm worker waits before any job', async (t) => {
@@ -6546,6 +6609,67 @@ class EchoWorker implements Worker<string, string> {
     const echo = await this.#process.wait();
     echo.stdin.end();
     await echo.ended;
+  }
+}
+
+/**
+ * A program that answers each JSON line with itself and exits with code 3 at
+ * "exit". Its child has its stdout for 60 s, so a wait that lasts until the
+ * outputs close ends too, and fails its assertion.
+ */
+const holdsOutput = `
+require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60_000)'], { stdio: ['ignore', 'inherit', 'ignore'] });
+require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
+  if (line === '"exit"') process.exit(3);
+  process.stdout.write(line + '\\n');
+});
+`;
+
+/** A worker over a Coprocess whose stdout stays open after the exit of its program. */
+class HeldOutputWorker implements Worker<string, string> {
+  readonly #helper = new Latch<Coprocess>();
+
+  /** Calls `onClose` once the program has exited and its outputs have closed. */
+  constructor(onClose: () => void) {
+    void new Command(process.execPath, ['-e', holdsOutput], {
+      name: 'Helper',
+      env: {},
+      clock: globalThis,
+    })
+      .start()
+      .then((started) => {
+        void started.ended.then(onClose);
+        this.#helper.open(new Coprocess(started));
+      });
+  }
+
+  /** Its answer says that the child has started too. */
+  async ready(): Promise<void> {
+    await this.run('up');
+  }
+
+  async run(text: string): Promise<string> {
+    return String(await (await this.#helper.wait()).request(text));
+  }
+
+  async exited(): Promise<unknown> {
+    return (await this.#helper.wait()).process.exited;
+  }
+
+  /** Ends the program alone, and not its child. */
+  async endProgram(): Promise<void> {
+    const helper = await this.#helper.wait();
+    helper.process.signal('SIGKILL');
+    await helper.process.exited;
+  }
+
+  /** Stops the child too: a `close()` waits for the outputs. */
+  kill(): void {
+    void this.#helper.wait().then((helper) => helper.process.stop());
+  }
+
+  async close(): Promise<void> {
+    await (await this.#helper.wait()).close();
   }
 }
 

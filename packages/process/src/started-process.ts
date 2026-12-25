@@ -1,6 +1,7 @@
 import type { Socket } from 'node:net';
 import { type Interface, createInterface } from 'node:readline';
 import type { Readable, Writable } from 'node:stream';
+import { setImmediate } from 'node:timers/promises';
 
 import {
   IdleHandle,
@@ -8,9 +9,11 @@ import {
   Lock,
   RefCount,
   type Referable,
+  untilAborted,
 } from '@zukhruf/async';
 
 import type { End } from './end.ts';
+import type { KeptOutput } from './kept-output.ts';
 import { ProcessEndedError } from './process-ended-error.ts';
 
 /** Where stdin of a started process comes from. A started process never reads the stdin of this program (ADR 0011). */
@@ -51,8 +54,8 @@ export interface StartedBase extends AsyncDisposable {
   ref(): void;
   /**
    * Lets this program end while the process runs. The process then ends with
-   * it (ADR 0018). A wait for `ended` or for a line no longer keeps this
-   * program running.
+   * it (ADR 0018). A wait for `exited`, for `ended` or for a line no longer
+   * keeps this program running.
    */
   unref(): void;
 }
@@ -151,7 +154,9 @@ export const TAIL = 16 * 1024;
  */
 export class Output {
   readonly readline: Interface;
-  readonly #stdout: Readable;
+  /** Aborts once the program is gone and this program has read what it left in stdout and stderr. */
+  readonly programRead = new AbortController();
+  readonly #stdout: KeptOutput;
   readonly #lines: AsyncIterator<string>;
   /** The lines that readline gave and no reader took. */
   #waiting = 0;
@@ -159,9 +164,11 @@ export class Output {
   readonly #reading = new Lock();
   #stderr = '';
 
-  constructor(stdout: Readable, stderr: Readable | null) {
+  constructor(stdout: KeptOutput, stderr: Readable | null) {
     this.#stdout = stdout;
-    this.readline = createInterface({ input: stdout, crlfDelay: Infinity });
+    // Widened: `read()` of a KeptOutput gives unknown, which readline's type refuses.
+    const input: Readable = stdout;
+    this.readline = createInterface({ input, crlfDelay: Infinity });
     this.#lines = this.readline[Symbol.asyncIterator]();
     this.readline.on('line', () => {
       this.#waiting++;
@@ -178,6 +185,36 @@ export class Output {
       if (line === undefined) return;
       yield line;
     }
+  }
+
+  /**
+   * The lines as `lines()` gives them, but they end once the program is gone
+   * and no whole line is held, also while another process holds stdout. A line
+   * that such a process wrote comes only when it is held before the end.
+   */
+  async *programLines(): AsyncGenerator<string> {
+    for (let next = 0; ; next++) {
+      const line = this.#seen[next] ?? (await this.#programLine(next));
+      if (line === undefined) return;
+      yield line;
+    }
+  }
+
+  async #programLine(index: number): Promise<string | undefined> {
+    const { signal } = this.programRead;
+    const line = this.#readTo(index);
+    try {
+      return await untilAborted(line, signal);
+    } catch (error) {
+      if (error !== signal.reason) throw error;
+    }
+    const stdout = this.#stdout;
+    while (this.#seen.length <= index && stdout.open) {
+      if (this.#waiting === 0 && !stdout.holdsMore) return undefined;
+      await setImmediate();
+    }
+    // A closed stdout also gives a last line with no line end, or its error.
+    return line;
   }
 
   stderrTail(): string {
@@ -279,6 +316,16 @@ export class StartedProcess<Stdin extends Writable | null = Writable | null>
 
   lines(): AsyncGenerator<string> {
     return this.#output.lines();
+  }
+
+  /** `Output.programLines`, for `Coprocess`. */
+  programLines(): AsyncGenerator<string> {
+    return this.#output.programLines();
+  }
+
+  /** The signal of `Output.programRead`, for `Coprocess`. */
+  get programRead(): AbortSignal {
+    return this.#output.programRead.signal;
   }
 
   /** The first line that `line` names; rejects when the process ends first. */

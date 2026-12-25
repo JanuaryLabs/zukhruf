@@ -113,7 +113,7 @@ class HelperWorker implements Worker<null, null> {
   }
 
   async exited(): Promise<unknown> {
-    return (await this.#helper).exited();
+    return (await this.#helper).process.exited;
   }
 
   kill(): void {
