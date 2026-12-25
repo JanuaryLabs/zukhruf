@@ -13,3 +13,11 @@ This package keeps code that another place also has. Each copy is listed here wi
 - Differs: the copy is a set that `ofFileSystemCode` asks about a code, beside the set of the denied codes. The source takes the error.
 - Why it stays: `@zukhruf/fs` depends on this package, so an import of it is a cycle.
 - A change to the codes of the source goes into the copy, and the commit names both files.
+
+## The codes of a permission error
+
+- Places: `isPermissionError` in `packages/fs/src/errno.ts`, the source; copied into `deniedCodes` in `src/unavailable-error.ts`.
+- Same: `EACCES` and `EPERM` say that the system keeps this process from the file ([its ADR 0023](../../../fs/docs/adr/0023-a-permission-error-is-eacces-or-eperm-and-not-a-read-only-file-system.md)).
+- Differs: the copy is a set that `ofFileSystemCode` asks about a code. The source takes the error.
+- Why it stays: `@zukhruf/fs` depends on this package, so an import of it is a cycle.
+- A change to the codes in one of the two places goes into the other, and the commit names both files.

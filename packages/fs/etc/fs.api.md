@@ -129,6 +129,9 @@ export function isErrno(error: unknown, code: string): boolean;
 export function isMissingFileError(error: unknown): boolean;
 
 // @public
+export function isPermissionError(error: unknown): boolean;
+
+// @public
 export class NetworkDirectoryError extends Error {
     constructor(directory: string, fileSystem: string);
     // (undocumented)

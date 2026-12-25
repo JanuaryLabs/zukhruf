@@ -11,3 +11,13 @@ export function isErrno(error: unknown, code: string): boolean {
 export function isMissingFileError(error: unknown): boolean {
   return isErrno(error, 'ENOENT') || isErrno(error, 'ENOTDIR');
 }
+
+/**
+ * Whether `error` says that the system keeps this process from the file or
+ * folder: `EACCES` or `EPERM`, the set of Go's `fs.ErrPermission` and of
+ * Python's `PermissionError`. A read-only file system (`EROFS`) is not one: it
+ * refuses the write of every process.
+ */
+export function isPermissionError(error: unknown): boolean {
+  return isErrno(error, 'EACCES') || isErrno(error, 'EPERM');
+}

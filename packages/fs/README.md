@@ -518,6 +518,31 @@ try {
 
 A listing of a path that is a file gives `ENOTDIR` too. There `isMissingFileError` says that no folder is at the path. `stat` needs neither function: with `throwIfNoEntry: false` it gives `undefined` for a missing file.
 
+`isPermissionError(error)` tells if `error` says that the system keeps this process from the file or folder: `EACCES` or `EPERM`, the set of Go's `fs.ErrPermission` and of Python's `PermissionError`. A read-only file system (`EROFS`) is not one: it refuses the write of every process.
+
+```ts title="denied.ts"
+import { chmod, readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+
+import { TemporaryFiles, isPermissionError } from '@zukhruf/fs';
+
+await using directory = await new TemporaryFiles().directory('denied-', {
+  files: { 'settings.json': '{}' },
+});
+const path = join(directory.path, 'settings.json');
+await chmod(path, 0o000);
+
+try {
+  await readFile(path, 'utf8');
+} catch (error) {
+  if (!isPermissionError(error)) throw error;
+  console.log('Give this process access to settings.json');
+}
+// Give this process access to settings.json
+```
+
+Root may read every file, and Windows has no file modes, so there the example prints nothing. On Windows, the same codes can also mean that a file is refused for a moment, and `patiently` retries them.
+
 ## Errors
 
 An **operational** error is one that a person can fix without a change of the program. `report` of [@zukhruf/errors](../errors/README.md) gives a host its message, and the stack text of any other error. Of the classes of this package, `FileNotFoundError` and `NetworkDirectoryError` are operational.
@@ -568,6 +593,7 @@ function patiently<T>(
 function containsPath(folder: string, path: string): boolean;
 function isErrno(error: unknown, code: string): boolean;
 function isMissingFileError(error: unknown): boolean;
+function isPermissionError(error: unknown): boolean;
 function assertLocalDirectory(directory: string): Promise<void>;
 
 class NetworkDirectoryError extends Error {
@@ -730,3 +756,4 @@ class FileNotFoundError extends Error {
 - [ADR 0020](./docs/adr/0020-one-predicate-says-that-no-file-is-at-a-path.md): one predicate says that no file is at a path (accepted).
 - [ADR 0021](./docs/adr/0021-a-folder-contains-a-path-by-its-names-one-at-a-time-and-the-folder-counts.md): a folder contains a path by its names, one at a time, and the folder counts (accepted).
 - [ADR 0022](./docs/adr/0022-the-reserved-lock-elects-one-of-the-handles-that-try-a-file-lock-at-one-instant.md): the reserved lock of SQLite elects one of the handles that try a file lock at one instant (accepted).
+- [ADR 0023](./docs/adr/0023-a-permission-error-is-eacces-or-eperm-and-not-a-read-only-file-system.md): a permission error is `EACCES` or `EPERM`, and not a read-only file system (accepted).
