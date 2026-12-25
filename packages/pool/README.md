@@ -252,7 +252,7 @@ Each count is zero while the host does not own. A worker that exited is in no co
 
 A job that needs the slot of an exited worker starts a new worker. An eager startup also replaces an idle worker that exits. After an early exit (a worker that ran less than 10 minutes), the pool waits first: 1 s, then 2 s, 4 s, and so on up to 60 s for each early exit in a row. A worker that runs 10 minutes ends this back-off. A job does not wait for a back-off: its worker starts now. Kubernetes restarts a container in CrashLoopBackOff with the same rule. The pool does not count an evicted worker as an exit: it does not replace the worker and does not start a back-off. An evicted worker that ran 10 minutes ends the back-off too. See [ADR 0005](./docs/adr/0005-an-eager-pool-backs-off-before-it-replaces-a-worker-that-exited-early.md).
 
-The owner kills a worker for two reasons. A run that reaches the kind's `expireInSeconds` hangs, so its kill is an early exit and starts the back-off. A run that nobody needs any more (its job was cancelled, its caller left, or the run threw) leaves a worker that is well, so its kill is no early exit: an eager startup starts the next worker at once, as Erlang's supervisor and systemd do not count a stop of their own. See [ADR 0030](./docs/adr/0030-a-worker-that-the-pool-stops-on-purpose-is-no-early-exit-and-an-eager-pool-replaces-it-at-once.md).
+The owner kills a worker for two reasons. A run that reaches the kind's `expireInSeconds` hangs, so its kill is an early exit and starts the back-off. A run that nobody needs any more (its job was cancelled, its caller left, or the owner itself had an error while the worker ran) leaves a worker that is well, so its kill is no early exit: an eager startup starts the next worker at once, as Erlang's supervisor and systemd do not count a stop of their own. See [ADR 0030](./docs/adr/0030-a-worker-that-the-pool-stops-on-purpose-is-no-early-exit-and-an-eager-pool-replaces-it-at-once.md).
 
 A worker whose warm-up fails is an early exit too. An eager startup starts that slot again after the back-off, also when a job started the worker, so the pool has warm workers again before the next job. See [ADR 0010](./docs/adr/0010-an-eager-pool-starts-a-worker-again-after-its-warm-up-fails.md).
 
@@ -491,6 +491,11 @@ interface Computer {
   availableMemory(): number;
 }
 
+interface CapacityOptions {
+  readonly memoryPerWorker: number;
+  readonly computer: Computer;
+}
+
 interface PoolStats {
   readonly starting: number;
   readonly idle: number;
@@ -502,14 +507,29 @@ class Fixed implements Sizing {
   constructor(workers: number);
 }
 class Resources implements Sizing {
-  constructor(options: { memoryPerWorker: number; computer: Computer });
+  constructor(options: CapacityOptions);
 }
-class HillClimbing implements Sizing {
-  constructor(options: { memoryPerWorker: number; computer: Computer });
+
+// What a window of jobs at one size did.
+interface JobWindow {
+  readonly jobs: number;
+  readonly span: number; // milliseconds from the first job's end to the last job's end
+  readonly busy: number; // milliseconds the jobs took, summed
 }
-class Gradient implements Sizing {
-  constructor(options: { memoryPerWorker: number; computer: Computer });
+
+// The base of HillClimbing and Gradient. Exported as a type only.
+abstract class Climbing implements Sizing {
+  constructor(options: CapacityOptions);
+  protected abstract measure(window: JobWindow): number;
+  protected abstract pays(
+    ratio: number,
+    larger: number,
+    smaller: number,
+  ): boolean;
+  protected fewer(size: number): number;
 }
+class HillClimbing extends Climbing {}
+class Gradient extends Climbing {}
 
 class OnDemand implements Startup {}
 class Parallel implements Startup {}
@@ -521,8 +541,6 @@ class IdleTimeout implements Eviction {
   constructor(options: { after: number }); // RangeError: unless 0 < after <= 2147483647
 }
 ```
-
-`HillClimbing` and `Gradient` extend a class that the package does not export ([src/climbing.ts](./src/climbing.ts)).
 
 ## Recipes
 

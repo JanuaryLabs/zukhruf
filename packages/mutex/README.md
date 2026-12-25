@@ -53,7 +53,10 @@ The full program is in the recipe [Stop two requests from selling the last item]
 
 ## Select a lock store
 
-First find who writes to the resource. Then select the lock store with that [reach](./docs/concepts/reach.md). Each family of lock stores has its own import path. The root `@zukhruf/mutex` gives only the core: `Mutex`, `Key`, `Semaphore` and its `Permit`, the acquire modes, `LockStore`, `FifoLockStore`, `AcquireOptions`, `LockHandle`, `leaseFor` and `LeaseLostError` ([ADR 0020](./docs/adr/0020-each-store-family-has-its-own-import-path.md)).
+First find who writes to the resource. Then select the lock store with that [reach](./docs/concepts/reach.md). Each family of lock stores has its own import path. The root `@zukhruf/mutex` gives only the core ([ADR 0020](./docs/adr/0020-each-store-family-has-its-own-import-path.md)):
+
+- **Values:** `Mutex`, `Key`, `MutexElection`, `Semaphore`, the acquire modes `Modes`, `WaitMode` and `SkipIfBusyMode`, `leaseFor`, `MutexWarning` and `LeaseLostError`.
+- **Types only:** `LockStore`, `FifoLockStore`, `AcquireOptions`, `LockHandle`, `KeyAttempt`, `MutexElectionOptions`, `Permit`, `SemaphoreOptions`, `SemaphoreAcquireOptions`, `SemaphoreTryAcquireOptions`, `AcquireMode`, `SkipIfBusyOptions`, `Acquired`, `NotAcquired`, `Outcome`, `ModeResult` and `OutcomeResults`.
 
 | Lock store                                                       | Import                       | Reach                                        | Order                                   | A holder stops                                | Needs                                                                                                                                                                                          |
 | ---------------------------------------------------------------- | ---------------------------- | -------------------------------------------- | --------------------------------------- | --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -376,6 +379,7 @@ interface MutexElectionOptions {
   key: Key<Outcome>; // its holder leads; the election picks the acquire mode of each step
   clock: Clock; // times the deadline of a campaign
 }
+// KeyAttempt: one attempt of a candidate over the key; exported as a type only
 class MutexElection extends LeaderElection<KeyAttempt> {
   constructor(options: MutexElectionOptions); // name: key.name; epoch: the fencing token of the grant
 }
@@ -429,6 +433,18 @@ class MutexWarning extends Error {
   readonly detail: string; // key: <key>
   constructor(failure: unknown, subject: { key: string });
 }
+
+// Each lock store entry also exports, as types only, every type of
+// @zukhruf/mutex that its own declarations use, so a host that imports one
+// entry can name each type it gets: AcquireOptions, LockHandle and LockStore
+// from every entry, and FifoLockStore from the entries of the first-come
+// stores (/memory, /thread, /ipc, /file-system and /socket). These entries
+// also export the base class of their store and its types:
+//   /thread, /ipc      DelegatingLockStore, FifoOperations
+//   /sqlite            FileLockStore; import the class from /file-system
+//   /mysql, /mariadb   SessionLockStore, SessionLockStoreOptions,
+//                      SessionLockStoreDialect, SessionLockDialect,
+//                      SessionLock, GetLockSession
 
 // @zukhruf/mutex/docker
 class DockerEngineStoreWarning extends Error {

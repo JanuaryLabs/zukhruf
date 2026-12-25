@@ -66,6 +66,13 @@ export default defineConfig(
         'error',
         { controlComponents: KIT_CONTROLS, assert: 'either', depth: 4 },
       ],
+      // The conflict config turns these three off, but `recommended-type-checked`
+      // has no copy of them on: @eslint-react marks its copies experimental and
+      // leaves them out of its recommended and strict configs. The React team's
+      // `recommended` has all three.
+      'react-hooks/globals': 'error',
+      'react-hooks/immutability': 'error',
+      'react-hooks/refs': 'error',
     },
   },
 );

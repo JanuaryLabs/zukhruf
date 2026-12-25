@@ -39,15 +39,24 @@ import type { TranscriptionModelV4CallOptions } from '@ai-sdk/provider';
 import type { TranscriptionModelV4Result } from '@ai-sdk/provider';
 
 // @public
+export type AttemptTimeoutOptions = {
+    readonly milliseconds: number;
+    readonly clock: Clock;
+};
+
+// @public
 export class BudgetExceededError extends Error {
     constructor(message: string, budget: UsageBudget);
     readonly budget: UsageBudget;
 }
 
-// Warning: (ae-forgotten-export) The symbol "BudgetOptions" needs to be exported by the entry point index.d.ts
-//
 // @public
 export function budgetMiddleware(input: BudgetOptions): LanguageModelV4Middleware;
+
+// @public
+export type BudgetOptions = {
+    readonly budget: UsageBudget;
+};
 
 // @public
 export function cacheMiddleware(input: {
@@ -81,8 +90,6 @@ export function decisionCacheMiddleware(input: {
     readonly store: ModelCacheStore;
 }): DecisionModelMiddleware;
 
-// Warning: (ae-forgotten-export) The symbol "FallbackOptions" needs to be exported by the entry point index.d.ts
-//
 // @public
 export function decisionFallbackMiddleware(options: FallbackOptions<Experimental_DecisionModelV4>): DecisionModelMiddleware;
 
@@ -106,13 +113,9 @@ export type DecisionModelMiddleware = {
     }) => PromiseLike<Experimental_DecisionModelV4Result>;
 };
 
-// Warning: (ae-forgotten-export) The symbol "RateLimitOptions" needs to be exported by the entry point index.d.ts
-//
 // @public
 export function decisionRateLimitMiddleware(options: RateLimitOptions): DecisionModelMiddleware;
 
-// Warning: (ae-forgotten-export) The symbol "AttemptTimeoutOptions" needs to be exported by the entry point index.d.ts
-//
 // @public
 export function decisionTimeoutMiddleware(options: AttemptTimeoutOptions): DecisionModelMiddleware;
 
@@ -187,10 +190,13 @@ export function embeddingValidationMiddleware(): EmbeddingModelV4Middleware;
 // @public
 export function emptyResponseMiddleware(): LanguageModelV4Middleware;
 
-// Warning: (ae-forgotten-export) The symbol "ErrorTranslationOptions" needs to be exported by the entry point index.d.ts
-//
 // @public
 export function errorTranslationMiddleware(input: ErrorTranslationOptions): LanguageModelV4Middleware;
+
+// @public
+export type ErrorTranslationOptions = {
+    translate(error: unknown): unknown;
+};
 
 // @public
 export type ExtractionModelMiddleware = {
@@ -213,7 +219,20 @@ export type ExtractionModelMiddleware = {
 };
 
 // @public
+export type FallbackCooldown = {
+    readonly failures: number;
+    readonly milliseconds: number;
+    readonly clock: Pick<Clock, 'performance'>;
+};
+
+// @public
 export function fallbackMiddleware(options: FallbackOptions<LanguageModelV4>): LanguageModelV4Middleware;
+
+// @public
+export type FallbackOptions<Model> = {
+    readonly models: readonly [Model, ...Model[]];
+    readonly cooldown?: FallbackCooldown;
+};
 
 // @public
 export function generateFromStreamMiddleware(): LanguageModelV4Middleware;
@@ -238,8 +257,6 @@ export type ImageMetadata = {
     readonly mediaType: string;
 };
 
-// Warning: (ae-forgotten-export) The symbol "ImageModelCallEventBase" needs to be exported by the entry point index.d.ts
-//
 // @public
 export type ImageModelCallEndEvent = ImageModelCallEventBase & {
     readonly images: readonly ImageMetadata[];
@@ -247,6 +264,17 @@ export type ImageModelCallEndEvent = ImageModelCallEventBase & {
     readonly warnings: ImageModelV4Result['warnings'];
     readonly providerMetadata: ImageModelV4Result['providerMetadata'];
     readonly response: ImageModelV4Result['response'];
+};
+
+// @public
+export type ImageModelCallEventBase = {
+    readonly callId: string;
+    readonly operationId: 'ai.generateImage.doGenerate';
+    readonly provider: string;
+    readonly modelId: string;
+    readonly functionId: string | undefined;
+    readonly recordInputs: boolean;
+    readonly recordOutputs: boolean;
 };
 
 // @public
@@ -323,46 +351,65 @@ export class ModelCacheStore {
 
 // @public
 export function overrideDecisionSettingsMiddleware(input: {
-    readonly settings: AtLeastOne<Pick<Experimental_DecisionModelV4CallOptions, 'maxOutputTokens' | 'reasoning' | 'headers' | 'providerOptions'>>;
+    readonly settings: OverrideSettings<Pick<Experimental_DecisionModelV4CallOptions, 'maxOutputTokens' | 'reasoning' | 'headers' | 'providerOptions'>>;
 }): DecisionModelMiddleware;
 
 // @public
 export function overrideEmbeddingSettingsMiddleware(input: {
-    readonly settings: AtLeastOne<Pick<EmbeddingModelV4CallOptions, 'headers' | 'providerOptions'>>;
+    readonly settings: OverrideSettings<Pick<EmbeddingModelV4CallOptions, 'headers' | 'providerOptions'>>;
 }): EmbeddingModelV4Middleware;
 
 // @public
 export function overrideExtractionSettingsMiddleware(input: {
-    readonly settings: AtLeastOne<Pick<Experimental_ExtractionModelV4CallOptions, 'referenceDate' | 'maxOutputTokens' | 'reasoning' | 'headers' | 'providerOptions'>>;
+    readonly settings: OverrideSettings<Pick<Experimental_ExtractionModelV4CallOptions, 'referenceDate' | 'maxOutputTokens' | 'reasoning' | 'headers' | 'providerOptions'>>;
 }): ExtractionModelMiddleware;
 
 // @public
 export function overrideImageSettingsMiddleware(input: {
-    readonly settings: AtLeastOne<Pick<ImageModelV4CallOptions, 'size' | 'aspectRatio' | 'seed' | 'headers' | 'providerOptions'>>;
+    readonly settings: OverrideSettings<Pick<ImageModelV4CallOptions, 'size' | 'aspectRatio' | 'seed' | 'headers' | 'providerOptions'>>;
 }): ImageModelV4Middleware;
 
 // @public
 export function overrideRerankingSettingsMiddleware(input: {
-    readonly settings: AtLeastOne<Pick<RerankingModelV4CallOptions, 'topN' | 'headers' | 'providerOptions'>>;
+    readonly settings: OverrideSettings<Pick<RerankingModelV4CallOptions, 'topN' | 'headers' | 'providerOptions'>>;
 }): RerankingModelMiddleware;
 
 // @public
+export type OverrideSettings<Settings> = {
+    [Key in keyof Settings]-?: Required<Pick<Settings, Key>> & Partial<Settings>;
+}[keyof Settings];
+
+// @public
 export function overrideSettingsMiddleware(input: {
-    readonly settings: AtLeastOne<Pick<LanguageModelV4CallOptions, 'maxOutputTokens' | 'temperature' | 'stopSequences' | 'topP' | 'topK' | 'presencePenalty' | 'frequencyPenalty' | 'responseFormat' | 'seed' | 'tools' | 'toolChoice' | 'headers' | 'providerOptions'>>;
+    readonly settings: OverrideSettings<Pick<LanguageModelV4CallOptions, 'maxOutputTokens' | 'temperature' | 'stopSequences' | 'topP' | 'topK' | 'presencePenalty' | 'frequencyPenalty' | 'responseFormat' | 'seed' | 'tools' | 'toolChoice' | 'headers' | 'providerOptions'>>;
 }): LanguageModelV4Middleware;
 
 // @public
 export function overrideSpeechSettingsMiddleware(input: {
-    readonly settings: AtLeastOne<Pick<SpeechModelV4CallOptions, 'voice' | 'outputFormat' | 'instructions' | 'speed' | 'language' | 'headers' | 'providerOptions'>>;
+    readonly settings: OverrideSettings<Pick<SpeechModelV4CallOptions, 'voice' | 'outputFormat' | 'instructions' | 'speed' | 'language' | 'headers' | 'providerOptions'>>;
 }): SpeechModelMiddleware;
 
 // @public
 export function overrideTranscriptionSettingsMiddleware(input: {
-    readonly settings: AtLeastOne<Pick<TranscriptionModelV4CallOptions, 'timestampGranularities' | 'headers' | 'providerOptions'>>;
+    readonly settings: OverrideSettings<Pick<TranscriptionModelV4CallOptions, 'timestampGranularities' | 'headers' | 'providerOptions'>>;
 }): TranscriptionModelMiddleware;
 
 // @public
 export function rateLimitMiddleware(options: RateLimitOptions): LanguageModelV4Middleware;
+
+// @public
+export type RateLimitOptions = {
+    readonly limiter: RateLimiter;
+};
+
+// @public
+export type RequestSplitLimits = {
+    readonly maxInputBytesPerCall: number;
+    readonly maxDocumentsPerCall?: number;
+} | {
+    readonly maxDocumentsPerCall: number;
+    readonly maxInputBytesPerCall?: number;
+};
 
 // @public
 export function rerankingBatchingMiddleware(): RerankingModelMiddleware;
@@ -403,10 +450,8 @@ export type RerankingModelMiddleware = {
 // @public
 export function rerankingRateLimitMiddleware(options: RateLimitOptions): RerankingModelMiddleware;
 
-// Warning: (ae-forgotten-export) The symbol "Limits" needs to be exported by the entry point index.d.ts
-//
 // @public
-export function rerankingRequestSplitMiddleware(limits: Limits): RerankingModelMiddleware;
+export function rerankingRequestSplitMiddleware(limits: RequestSplitLimits): RerankingModelMiddleware;
 
 // @public
 export function rerankingTimeoutMiddleware(options: AttemptTimeoutOptions): RerankingModelMiddleware;
@@ -460,6 +505,11 @@ export function speechRateLimitMiddleware(options: RateLimitOptions): SpeechMode
 export function speechTimeoutMiddleware(options: AttemptTimeoutOptions): SpeechModelMiddleware;
 
 // @public
+export type SystemMessage = Extract<LanguageModelV4Message, {
+    role: 'system';
+}>;
+
+// @public
 export function timeoutMiddleware(options: AttemptTimeoutOptions): LanguageModelV4Middleware;
 
 // @public
@@ -502,8 +552,6 @@ export function transcriptionRateLimitMiddleware(options: RateLimitOptions): Tra
 // @public
 export function transcriptionTimeoutMiddleware(options: AttemptTimeoutOptions): TranscriptionModelMiddleware;
 
-// Warning: (ae-forgotten-export) The symbol "UnavailableModelOptions" needs to be exported by the entry point index.d.ts
-//
 // @public
 export function unavailableDecisionModel(options: UnavailableModelOptions): Experimental_DecisionModelV4;
 
@@ -517,6 +565,13 @@ export function unavailableImageModel(options: UnavailableModelOptions): ImageMo
 export function unavailableLanguageModel(options: UnavailableModelOptions): LanguageModelV4;
 
 // @public
+export type UnavailableModelOptions = {
+    readonly provider: string;
+    readonly modelId: string;
+    error(): Error;
+};
+
+// @public
 export function unavailableRerankingModel(options: UnavailableModelOptions): RerankingModelV4;
 
 // @public
@@ -527,7 +582,6 @@ export function unavailableTranscriptionModel(options: UnavailableModelOptions):
 
 // @public
 export class UsageBudget {
-    // Warning: (ae-forgotten-export) The symbol "UsageLimits" needs to be exported by the entry point index.d.ts
     constructor(limits: UsageLimits);
     get calls(): number;
     get remainingCalls(): number;
@@ -535,13 +589,29 @@ export class UsageBudget {
     get tokens(): number;
 }
 
-// Warning: (ae-forgotten-export) The symbol "WrapOptions" needs to be exported by the entry point index.d.ts
-//
+// @public
+export type UsageLimits = {
+    readonly maxCalls: number;
+} | {
+    readonly maxTokens: number;
+} | {
+    readonly maxCalls: number;
+    readonly maxTokens: number;
+};
+
 // @public
 export function wrapDecisionModel(options: WrapOptions<Experimental_DecisionModelV4, DecisionModelMiddleware>): Experimental_DecisionModelV4;
 
 // @public
 export function wrapExtractionModel(options: WrapOptions<Experimental_ExtractionModelV4, ExtractionModelMiddleware>): Experimental_ExtractionModelV4;
+
+// @public
+export type WrapOptions<Model, Middleware> = {
+    readonly model: Model;
+    readonly middleware: Middleware | readonly Middleware[];
+    readonly modelId?: string;
+    readonly providerId?: string;
+};
 
 // @public
 export function wrapRerankingModel(options: WrapOptions<RerankingModelV4, RerankingModelMiddleware>): RerankingModelV4;
@@ -551,11 +621,6 @@ export function wrapSpeechModel(options: WrapOptions<SpeechModelV4, SpeechModelM
 
 // @public
 export function wrapTranscriptionModel(options: WrapOptions<TranscriptionModelV4, TranscriptionModelMiddleware>): TranscriptionModelV4;
-
-// Warnings were encountered during analysis:
-//
-// src/decision.ts:90:3 - (ae-forgotten-export) The symbol "AtLeastOne" needs to be exported by the entry point index.d.ts
-// src/instruction.ts:20:3 - (ae-forgotten-export) The symbol "SystemMessage" needs to be exported by the entry point index.d.ts
 
 // (No @packageDocumentation comment for this package)
 

@@ -22,7 +22,6 @@ import {
   type HostMethods,
   type ThreadMethods,
   errors,
-  hostAnswers,
   tag,
   threadParams,
 } from './protocol.ts';
@@ -37,7 +36,7 @@ type Engine =
     };
 
 /** The methods the host calls, on the notifications of this thread. */
-class NotifyThread implements ThreadMethods {
+class NotifyThread {
   readonly #host: Client<HostMethods>;
   readonly #clock: HostClock;
   readonly #link: ConnectionSupervisor<RpcMessage>;
@@ -53,7 +52,7 @@ class NotifyThread implements ThreadMethods {
   }
 
   /** Opens the file with synchronous FULL, and builds the notifications over a database of this thread (ADR 0016). */
-  open(options: EngineOptions, kind: ClockKind) {
+  async open(options: EngineOptions, kind: ClockKind) {
     const host = this.#host;
     const { path, ...limits } = options;
     const connection = open(path, {
@@ -75,10 +74,10 @@ class NotifyThread implements ThreadMethods {
     // Every error goes to the host, which emits it as the main thread does,
     // also when nobody listens there.
     notifications.on('error', (error) =>
-      host.notify('error', [errors.encode(error)]),
+      host.notify('error', [errors.encode(error, structuredClone)]),
     );
     notifications.on('warning', (warning) =>
-      host.notify('warning', [errors.encode(warning)]),
+      host.notify('warning', [errors.encode(warning, structuredClone)]),
     );
     this.#engine = { kind: 'open', notifications, connection };
   }
@@ -91,7 +90,7 @@ class NotifyThread implements ThreadMethods {
     return this.#open().notifications.unlisten(channel);
   }
 
-  notify(channel: string, payload: string) {
+  async notify(channel: string, payload: string) {
     this.#open().notifications.notify(channel, payload);
   }
 
@@ -141,9 +140,9 @@ if (!parentPort) {
 const link = new ConnectionSupervisor(
   new ParentPortConnection<RpcMessage>(parentPort, { tag }),
 );
-const host = new Client<HostMethods>(link, { errors, answers: hostAnswers });
+const host = new Client<HostMethods>(link, { errors, answers: {} });
 
-new Server(new NotifyThread(host, link), {
+new Server<ThreadMethods>(new NotifyThread(host, link), {
   methods: threadParams,
   errors,
 }).serve(link);

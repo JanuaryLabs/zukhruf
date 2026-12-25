@@ -31,7 +31,7 @@ export function imageMetadata(
 }
 
 /** The fields that the start and the end event of one image model call share. */
-type ImageModelCallEventBase = {
+export type ImageModelCallEventBase = {
   /** A new id for each model call: each attempt and each `maxImagesPerCall` chunk of `generateImage` has its own. */
   readonly callId: string;
   /** The inner model call, as `ai.embed.doEmbed` is the inner call of `embed`. */

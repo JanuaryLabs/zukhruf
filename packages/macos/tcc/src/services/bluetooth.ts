@@ -3,13 +3,13 @@ import { ObjectiveCClass } from '../native/objective-c-class.ts';
 import { PromptedService } from '../prompted-service.ts';
 
 // CBManagerAuthorization (CoreBluetooth/CBManager.h:62-67).
-const values = [
+export const bluetoothStatuses = [
   'notDetermined',
   'restricted',
   'denied',
   'allowedAlways',
 ] as const;
-type BluetoothStatus = (typeof values)[number];
+export type BluetoothStatus = (typeof bluetoothStatuses)[number];
 
 export class Bluetooth extends PromptedService<BluetoothStatus> {
   readonly name = 'kTCCServiceBluetoothAlways';
@@ -25,7 +25,7 @@ export class Bluetooth extends PromptedService<BluetoothStatus> {
   status(): BluetoothStatus {
     // The class property CBManager.authorization (CoreBluetooth/CBManager.h:86)
     return this.named(
-      values,
+      bluetoothStatuses,
       new ObjectiveCClass(
         '/System/Library/Frameworks/CoreBluetooth.framework/CoreBluetooth',
         'CBManager',

@@ -160,7 +160,7 @@ export class PgvectorExactSearch<
     const model = bind(parameters, describe(identity));
     const row = passageJson(parameters, passages);
     const filter = where(dialect, options.filter, parameters);
-    const sql = postgresGroupingSql<M, 'similarity'>(passages);
+    const sql = postgresGroupingSql(passages, 'similarity');
     const [hits, ranked] = [sql.alias(), sql.alias()];
     const vectorOf = (
       cell: unknown,

@@ -5,7 +5,7 @@ import type {
   LanguageModelV4Middleware,
 } from '@ai-sdk/provider';
 
-import { type AtLeastOne, overrideObjects } from './merge-objects.ts';
+import { type OverrideSettings, overrideObjects } from './merge-objects.ts';
 
 /**
  * Gives each call the settings over its own: a setting of the middleware wins,
@@ -16,7 +16,7 @@ import { type AtLeastOne, overrideObjects } from './merge-objects.ts';
 export function overrideSettingsMiddleware({
   settings,
 }: {
-  readonly settings: AtLeastOne<
+  readonly settings: OverrideSettings<
     Pick<
       LanguageModelV4CallOptions,
       | 'maxOutputTokens'
@@ -49,7 +49,7 @@ export function overrideSettingsMiddleware({
 export function overrideEmbeddingSettingsMiddleware({
   settings,
 }: {
-  readonly settings: AtLeastOne<
+  readonly settings: OverrideSettings<
     Pick<EmbeddingModelV4CallOptions, 'headers' | 'providerOptions'>
   >;
 }): EmbeddingModelV4Middleware {

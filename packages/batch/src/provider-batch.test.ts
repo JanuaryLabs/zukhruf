@@ -24,6 +24,7 @@ import { Running } from './attempt.ts';
 import { BatchMismatchError } from './batch-mismatch-error.ts';
 import type { BatchRequest, BatchResult } from './batch.ts';
 import { LocalBatch } from './local-batch.ts';
+import { NoRouteStartedError } from './no-route-started-error.ts';
 import { type BatchProgress, ProviderBatch } from './provider-batch.ts';
 import { Route } from './route.ts';
 import { Failover, NoNewCompletedFor, WaitForEnd } from './sending.ts';
@@ -568,7 +569,10 @@ describe('ProviderBatch', () => {
     );
 
     // Assert
-    await assert.rejects(sent, { statusCode: 403 });
+    await assert.rejects(sent, {
+      name: 'ModelCallError',
+      failure: { kind: 'refused', statusCode: 403 },
+    });
     await assert.rejects(access(reference), { code: 'ENOENT' });
   });
   test('a reference file that is not a saved batch rejects the send, and starts no batch', async () => {
@@ -2524,11 +2528,15 @@ describe('ProviderBatch failover', () => {
         .filter(({ kind }) => kind === 'refused' || kind === 'started')
         .map((event) =>
           event.kind === 'refused'
-            ? [event.kind, event.route === refused, event.error]
+            ? [event.kind, event.route === refused, event.message]
             : [event.kind, event.route === next],
         ),
       [
-        ['refused', true, first.errors[0]],
+        [
+          'refused',
+          true,
+          'The model call failed with HTTP 404: first has no eligible :batch endpoint',
+        ],
         ['started', true],
       ],
     );
@@ -2542,7 +2550,7 @@ describe('ProviderBatch failover', () => {
     await assert.rejects(access(reference), { code: 'ENOENT' });
   });
 
-  test("when every route refuses to start a batch, the send rejects with an AggregateError of each route's error in route order, naming each route's model and provider, and writes no file", async () => {
+  test("when every route refuses to start a batch, the send rejects with a NoRouteStartedError of each route's reason in route order, naming each route's model and provider, and writes no file", async () => {
     // Arrange
     await using directory = await new TemporaryFiles().directory('batch-');
     const reference = join(directory.path, 'job.batch.json');
@@ -2573,11 +2581,10 @@ describe('ProviderBatch failover', () => {
 
     // Assert
     await assert.rejects(sent, (error) => {
-      assert.ok(error instanceof AggregateError);
-      assert.deepEqual(error.errors, [first.errors[0], second.errors[0]]);
+      assert.ok(error instanceof NoRouteStartedError);
       assert.match(
         error.message,
-        /claude-haiku-5-5 on anthropic\.batch: first has no eligible :batch endpoint.*claude-sonnet-5 on anthropic\.batch: second has no eligible :batch endpoint/,
+        /claude-haiku-5-5 on anthropic\.batch: .*first has no eligible :batch endpoint.*claude-sonnet-5 on anthropic\.batch: .*second has no eligible :batch endpoint/,
       );
       return true;
     });
@@ -2748,7 +2755,7 @@ describe('ProviderBatch failover', () => {
     );
   });
 
-  test("WaitForEnd whose route refuses to start a batch rejects with that route's own error, and says nothing", async () => {
+  test("WaitForEnd whose route refuses to start a batch rejects with that route's refusal, and says nothing", async () => {
     // Arrange
     await using directory = await new TemporaryFiles().directory('batch-');
     const only = refusingApi('only');
@@ -2773,7 +2780,11 @@ describe('ProviderBatch failover', () => {
     );
 
     // Assert
-    await assert.rejects(sent, (error) => error === only.errors[0]);
+    await assert.rejects(sent, {
+      name: 'ModelCallError',
+      message:
+        'The model call failed with HTTP 404: only has no eligible :batch endpoint',
+    });
     assert.deepEqual(seen.events, []);
   });
 

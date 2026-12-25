@@ -123,7 +123,8 @@ describe('A server', () => {
   });
 
   test("warns with ServerWarning when a notification's method throws, and answers the next call", async (t) => {
-    // Arrange: the thread notifies a method that throws, then calls `ping`.
+    // Arrange: the thread notifies a method that throws, then calls `ping`. `warnings` also gets those of the tests that run at the same time, and the cause tells them apart.
+    const thrown = new Error('the disk is full');
     const warnings: unknown[] = [];
     const onWarning = (warning: unknown) => {
       warnings.push(warning);
@@ -134,7 +135,7 @@ describe('A server', () => {
 				const port = new rpc.ParentPortConnection(parentPort, { tag: ${JSON.stringify(tag)} });
 				const client = new rpc.Client(new rpc.ConnectionSupervisor(port), {
 					errors: new rpc.ErrorCodec([]),
-					answers: { fail: (answer) => answer === undefined, ping: (answer) => answer === 'pong' },
+					answers: { ping: (answer) => answer === 'pong' },
 				});
 				client.notify('fail', []);
 				parentPort.postMessage({ answer: await client.call('ping', []) });
@@ -142,7 +143,7 @@ describe('A server', () => {
       new Server(
         {
           fail: (): void => {
-            throw new Error('the disk is full');
+            throw thrown;
           },
           ping: () => 'pong',
         },
@@ -157,12 +158,15 @@ describe('A server', () => {
 
       // Assert
       assert.deepEqual(reported, { answer: 'pong' });
-      const [warning] = warnings;
-      assert.ok(warning instanceof ServerWarning, String(warning));
+      const warning = warnings.find(
+        (w) => w instanceof ServerWarning && w.cause === thrown,
+      );
+      assert.ok(
+        warning instanceof ServerWarning,
+        warnings.map(String).join('\n'),
+      );
       assert.equal(warning.code, 'ZUKHRUF_RPC_NOTIFICATION_FAILED');
       assert.equal(warning.detail, 'method: fail');
-      assert.ok(Error.isError(warning.cause));
-      assert.equal(warning.cause.message, 'the disk is full');
     } finally {
       process.off('warning', onWarning);
     }
@@ -201,6 +205,74 @@ describe('A server', () => {
     // Assert
     assert.deepEqual(reported, { pings: 1 });
   });
+});
+
+describe('A notification whose method throws a value that a template cannot print', () => {
+  void test.each(
+    servingPeers.flatMap((peer) => [
+      {
+        ...peer,
+        thrown: 'an error whose message is a symbol',
+        source: `Object.assign(new Error('m'), { message: Symbol('s') })`,
+        message:
+          "A notification's method failed, and the server goes on: Symbol(s)",
+      },
+      {
+        ...peer,
+        thrown: 'an error whose message has a toString that throws',
+        source: `Object.assign(new Error('m'), { message: { toString() { throw new Error('no text'); } } })`,
+        message:
+          "A notification's method threw a value that has no readable message, and the server goes on.",
+      },
+      {
+        ...peer,
+        thrown: 'an object with no prototype',
+        source: 'Object.create(null)',
+        message:
+          "A notification's method threw a value that has no readable message, and the server goes on.",
+      },
+    ]),
+    ({ channel, start, thrown, source, message }) =>
+      test(`gives the serving process a ServerWarning, and the next calls are answered, when it throws ${thrown}, over ${channel}`, async (t) => {
+        // Arrange: the peer keeps the warnings that its own process gets, and `warnings` answers them.
+        await using peer = await start(
+          `(() => {
+					const warnings = [];
+					process.on('warning', ({ name, message, detail }) => warnings.push({ name, message, detail }));
+					return { fail() { throw ${source}; }, ping: () => 'pong', warnings: () => warnings };
+				})()`,
+          `{ fail: (p) => p.length === 0, ping: (p) => p.length === 0, warnings: (p) => p.length === 0 }`,
+          t.signal,
+        );
+        await using client = new Client<{
+          fail(): void;
+          ping(): string;
+          warnings(): unknown[];
+        }>(new ConnectionSupervisor(peer.connection), {
+          errors: new ErrorCodec([]),
+          answers: { ping: isString, warnings: Array.isArray },
+        });
+
+        // Act
+        client.notify('fail', []);
+
+        // Assert: a child process that ends can still answer the first call, so the second one tells that it goes on.
+        assert.equal(
+          await untilAborted(client.call('ping', []), t.signal),
+          'pong',
+        );
+        assert.deepEqual(
+          await untilAborted(client.call('warnings', []), t.signal),
+          [
+            {
+              name: 'ServerWarning',
+              message,
+              detail: 'method: fail',
+            },
+          ],
+        );
+      }),
+  );
 });
 
 describe('A thread that serves', () => {
@@ -261,7 +333,7 @@ describe('A thread that serves', () => {
 			).serve(link);
 		`);
     const exited = once(thread, 'exit');
-    await using client = new Client<{ ping(): string; close(): void }>(
+    await using client = new Client<{ ping(): string; close(): Promise<void> }>(
       new ConnectionSupervisor(new WorkerConnection(thread, { tag })),
       {
         errors: new ErrorCodec([]),
@@ -352,7 +424,7 @@ describe('A process that serves over its IPC channel', () => {
 			`,
       { name: 'peer', env: process.env, clock: globalThis },
     ).start({ admit: admitted.resolve, signal: t.signal });
-    await using client = new Client<{ ping(): string; close(): void }>(
+    await using client = new Client<{ ping(): string; close(): Promise<void> }>(
       new ConnectionSupervisor(
         new ChildProcessConnection(await admitted.promise, { tag }),
       ),

@@ -3,7 +3,7 @@ import { access, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { basename, delimiter, join } from 'node:path';
 
 import { TemporaryFiles, isErrno } from '@zukhruf/fs';
-import { Command, StartError } from '@zukhruf/process';
+import { Command, ProgramNotFoundError } from '@zukhruf/process';
 
 import type {
   EnvironmentValue,
@@ -250,7 +250,7 @@ export async function findShell(
       };
     return { kind: 'found', name, path };
   } catch (error) {
-    if (error instanceof StartError && isErrno(error.cause, 'ENOENT'))
+    if (error instanceof ProgramNotFoundError)
       return { kind: 'missing', name, reason: `${name} is not installed` };
     throw error;
   }

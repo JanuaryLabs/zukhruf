@@ -1,4 +1,5 @@
 import type { Running } from './attempt.ts';
+import { NoRouteStartedError } from './no-route-started-error.ts';
 import type { Route } from './route.ts';
 
 // Whether a running attempt stalled (Strategy): its successor then starts on
@@ -23,7 +24,8 @@ export class NoNewCompletedFor implements StallRule {
 }
 
 // A route whose batch start failed with an error that proves that no batch
-// exists on it, so nothing was paid (#9138, ADR 0013).
+// exists on it, so nothing was paid (#9138, ADR 0013). error is what leaves
+// the package, such as a ModelCallError for a failed model call (ADR 0015).
 export type Refusal = {
   readonly route: Route;
   readonly error: Error;
@@ -80,15 +82,6 @@ export class Failover implements Sending {
   }
 
   refused(last: Refusal, earlier: readonly Refusal[]): Error {
-    const refusals = [...earlier, last];
-    return new AggregateError(
-      refusals.map(({ error }) => error),
-      `No route left started a batch: ${refusals
-        .map(
-          ({ route, error }) =>
-            `${route.model} on ${route.api.provider}: ${error.message}`,
-        )
-        .join('; ')}`,
-    );
+    return new NoRouteStartedError([...earlier, last]);
   }
 }

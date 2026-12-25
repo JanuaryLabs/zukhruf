@@ -1,3 +1,4 @@
+import type { StageFailedError } from './stage-failed-error.ts';
 import type { RelativePath, Stage } from './stage.ts';
 
 export type Change = 'modified' | 'deleted' | 'new';
@@ -98,6 +99,15 @@ export type Selection = {
   readonly targets?: readonly [string, ...string[]];
 };
 
+/** What a run takes under each failure policy. */
+export type RunOptions = Selection & { readonly signal?: AbortSignal };
+
+/**
+ * What a run does after a stage failed. `stop` starts no other stage.
+ * `keep-going` runs each stage that has no failed stage upstream (ADR 0014).
+ */
+export type FailurePolicy = 'stop' | 'keep-going';
+
 /** One item of the stream that a run gives. */
 export type RunEvent =
   | { readonly type: 'skip'; readonly stage: string }
@@ -108,3 +118,18 @@ export type RunEvent =
     }
   | { readonly type: 'done'; readonly stage: string }
   | { readonly type: 'cutoff'; readonly stage: string };
+
+/** One item of the stream that a `keep-going` run gives. */
+export type KeepGoingEvent =
+  | RunEvent
+  | {
+      readonly type: 'failed';
+      readonly stage: string;
+      readonly error: StageFailedError;
+    }
+  /** The stage did not start: `failed` names each failed stage upstream of it, in run order. */
+  | {
+      readonly type: 'upstream-failed';
+      readonly stage: string;
+      readonly failed: readonly [string, ...string[]];
+    };

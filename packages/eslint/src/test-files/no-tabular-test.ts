@@ -462,31 +462,7 @@ class CaseLoop {
   readonly #kinds = new Map<string, Kind>();
   readonly #facts = new Map<string, Facts>();
 
-  static of(
-    loop: TSESTree.ForOfStatement,
-    tree: Tree,
-    names: FileNames,
-    values: ValueFacts,
-  ): CaseLoop | undefined {
-    const test = enclosingTestCase(loop);
-    if (test === undefined || enclosingFunction(loop) !== test) {
-      return undefined;
-    }
-    let table = unwrap(loop.right);
-    if (table?.type === AST_NODE_TYPES.Identifier)
-      table = names.constant(table.name);
-    if (
-      table?.type !== AST_NODE_TYPES.ArrayExpression ||
-      table.elements.length < 2
-    ) {
-      return undefined;
-    }
-    const calls = tree.calls(loop.body);
-    if (!calls.some(isAssertion) || calls.some(declares)) return undefined;
-    return new CaseLoop(loop, test, table, tree, names, values);
-  }
-
-  private constructor(
+  constructor(
     loop: TSESTree.ForOfStatement,
     test: FunctionNode,
     table: TSESTree.ArrayExpression,
@@ -890,6 +866,30 @@ class CaseLoop {
   }
 }
 
+function caseLoop(
+  loop: TSESTree.ForOfStatement,
+  tree: Tree,
+  names: FileNames,
+  values: ValueFacts,
+): CaseLoop | undefined {
+  const test = enclosingTestCase(loop);
+  if (test === undefined || enclosingFunction(loop) !== test) {
+    return undefined;
+  }
+  let table = unwrap(loop.right);
+  if (table?.type === AST_NODE_TYPES.Identifier)
+    table = names.constant(table.name);
+  if (
+    table?.type !== AST_NODE_TYPES.ArrayExpression ||
+    table.elements.length < 2
+  ) {
+    return undefined;
+  }
+  const calls = tree.calls(loop.body);
+  if (!calls.some(isAssertion) || calls.some(declares)) return undefined;
+  return new CaseLoop(loop, test, table, tree, names, values);
+}
+
 function enclosingTestCase(node: Node): FunctionNode | undefined {
   for (let current = node.parent; current; current = current.parent) {
     if (isTestCase(current) && isFunction(current)) return current;
@@ -960,7 +960,7 @@ const rule = ESLintUtils.RuleCreator.withoutDocs({
         const values = new ValueFacts(context);
         const reported = new Set<Node>();
         for (const loop of loops) {
-          if (CaseLoop.of(loop, tree, names, values)?.runsCases()) {
+          if (caseLoop(loop, tree, names, values)?.runsCases()) {
             reported.add(loop);
           }
         }

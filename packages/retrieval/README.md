@@ -854,19 +854,19 @@ Output:
 
 ```
 [ 'a1', 'a2', 'a3' ]
-a1 0.581 {"field":"source","values":["A"]}
-b1 0.369 {"field":"source","values":["B"]}
-c1 0.333 {"field":"source","values":["C"]}
+a1 0.581 {"field":"source","nullPolicy":"collapse","values":["A"]}
+b1 0.369 {"field":"source","nullPolicy":"collapse","values":["B"]}
+c1 0.333 {"field":"source","nullPolicy":"collapse","values":["C"]}
 ```
 
-Each item of a grouped retriever is a head: the passage, the score of its group, and `collapse`, the field and the values the head stands for. A plain retriever's item has no `collapse`, and the types say so.
+Each item of a grouped retriever is a head: the passage, the score of its group, and `collapse`: the field, its null policy and the values the head stands for. A plain retriever's item has no `collapse`, and the types say so.
 
 - **The group score.** `MaxScore`, the default, is the score of the best passage. `SumScore` adds the scores of the group's passages (Dai and Callan's SumP), so a document with many good passages outranks one with a single better passage. A keyword score adds up and a similarity does not, so an embedding retriever does not take `SumScore`: it does not compile.
 - **A multi-valued field.** A field whose type is an array (`readonly string[]`, a JSON array in SQLite, an array or a `jsonb` array in Postgres, a `json` array in SQL Server) puts a passage in the group of each of its values, as Vespa, Qdrant and Weaviate do. A passage that heads several groups is one head, and its `collapse.values` holds each value, best group first.
-- **Passages without a value** (absent, null, or an empty array) are one group, or each its own with `nullPolicy: 'expand'`, as for `Collapse` ([ADR 0025](./docs/adr/0025-a-collapse-puts-the-passages-without-a-value-in-one-group-or-each-in-its-own-group.md)).
-- **A collapse over a collapse.** `over` collapses the heads of another grouping, as Solr chains collapse filters: `new FieldCollapse({ field: 'metadata.product', over: new FieldCollapse({ field: 'source', groupScore: new SumScore() }) })` ranks each source by its sum, then keeps the best source of each product. Only the first level takes a group score. Each head's `collapse` has an `over` with the values of the level below.
+- **Passages without a value** (absent, null, or an empty array) are one group, or each its own with `nullPolicy: 'expand'`, as for `Collapse` ([ADR 0025](./docs/adr/0025-a-collapse-puts-the-passages-without-a-value-in-one-group-or-each-in-its-own-group.md)). `collapse.nullPolicy` says which: a head whose `values` hold `null` stands for all of them under `'collapse'`, and for itself alone under `'expand'`.
+- **A collapse over a collapse.** `over` collapses the heads of another grouping, as Solr chains collapse filters: `new FieldCollapse({ field: 'metadata.product', over: new FieldCollapse({ field: 'source', groupScore: new SumScore() }) })` ranks each source by its sum, then keeps the best source of each product. Only the first level takes a group score. Each head's `collapse` has an `over` with the field, the null policy and the values of the level below.
 - **A filter** selects passages before they are grouped. Under a grouping `CommonTermsMatch` and `DropMostFrequent` count groups, not passages: a term in more groups than `cutoffFrequency` is common, and `DropMostFrequent` drops a term while fewer groups than `dropTokensThreshold` match. That count reads every passage that holds the terms.
-- **A grouping of your own.** `Grouping` is a port: a host writes its `heads`, and its `members`, the hits under each head that `InnerHits` reads, through `GroupingSql`, whose holes take fragments only, so a value is always a parameter.
+- **A grouping of your own.** `Grouping` is a port: a host writes its `heads`, and its `members`, the hits under each head that `InnerHits` reads, through `GroupingSql`, whose holes take fragments only, so a value is always a parameter. It must also state its `keys`, what its heads carry: `{ field: 'source', nullPolicy: 'collapse' }`, with the keys of a level below under `over`. The type of a head reads the `keys`, so each cell that `heads` writes with `sql.collapse({ field, nullPolicy, values })` states the same field and null policy. A cell without a null policy is a `TypeError`. `sql.scale` is the scale of the scores, `'additive'` or `'similarity'`; a `GroupScore` of your own can read it.
 
 `InnerHits` adds the members of each head, as Elasticsearch's `inner_hits` and Solr's expand do: the other passages of every group the head stands for, through every level of a chain, best first, at most `size` of them (3 when absent), and `total`, their count. A proposal search shows each proposal once, with its best chunk, 3 more chunks, and how many chunks matched:
 
@@ -1674,8 +1674,9 @@ type RetrievalResult<
 };
 
 // The stored fields of P and metadata.<key> of its metadata, with their types.
+type StoredField = 'source' | 'seq' | 'start' | 'end';
 type FilterFields<P extends Passage> = {
-  readonly [F in keyof P & ('source' | 'seq' | 'start' | 'end')]: P[F];
+  readonly [F in keyof P & StoredField]: P[F];
 } & {
   readonly [
     K in keyof P['metadata'] & string as `metadata.${K}`
@@ -1686,6 +1687,8 @@ type Filter<P extends Passage = Passage> =
       readonly operator: 'AND' | 'OR' | 'NOT';
       readonly conditions: readonly Filter<P>[];
     }
+  | FilterComparison<P>;
+type FilterComparison<P extends Passage> = // a condition on one field
   | {
       // for each field F of FilterFields<P>:
       readonly field: F;
@@ -1804,7 +1807,11 @@ class FusionRetriever<
   out I extends RankedPassage<P> = RankedPassage<P>, // the common item of the retrievers; items that differ in fields of their own take a type argument that names their union
 > implements Retriever<Q, P, Rescored<I>> {
   // The options are the exported type FusionRetrieverOptions<Q, P, F, K, I>; a
-  // host names its lanes with FusionRetrieverOptions<…>['retrievers'].
+  // host names its lanes with FusionRetrieverOptions<…>['retrievers']. The
+  // types that check them have names too: WeightedRetriever, an entry of the
+  // record; RetrieverNames, the check of its names; RetrieverGiving, where P
+  // and I are inferred; AnyHead, FusionItemKind, IsUnion and FusionRefusal,
+  // why heads do not fuse.
   constructor(options: {
     readonly retrievers: Readonly<
       Record<
@@ -1902,7 +1909,7 @@ class PostprocessingRetriever<
 }
 // Each built-in keeps the kind it gets: postprocess<I extends RankedPassage>(…):
 // Promise<I[]>, ContextWindow<M> postprocess<I extends RankedPassage<StoredPassage<M>>>(…),
-// and Collapse<P, F> postprocess<I extends RankedPassage<Holding<P, F>>>(…) of passages that have F.
+// and Collapse<P, F> postprocess<I extends RankedPassage<PassageWithField<P, F>>>(…) of passages that have F.
 class MaximalMarginalRelevance implements Postprocessor {
   constructor(options: {
     readonly model: EmbeddingModel; // the model of the passage vectors; it embeds the query
@@ -1912,14 +1919,17 @@ class MaximalMarginalRelevance implements Postprocessor {
 }
 type ScoreScale = 'additive' | 'similarity'; // keyword scores add up; similarities do not
 interface GroupScore<in S extends ScoreScale> {
-  readonly aggregate: (score: ScoreColumn<S>, sql: GroupingSqlOf<never>) => Fragment; // an SQL aggregate
+  readonly aggregate: (score: Fragment, sql: GroupingSqlOf<never, S>) => Fragment; // an SQL aggregate of the score column
 }
 class MaxScore implements GroupScore<ScoreScale> {} // the best passage; the default, and the one score of an approximate search
 class SumScore implements GroupScore<'additive'> {} // the sum; keyword retrievers only
+type NullPolicy = 'collapse' | 'expand'; // the passages without a value: one group, or each its own
 type MembersShape = 'hits' | 'total'; // what a head carries of its members
-type GroupKeys = { readonly field: string; readonly over?: GroupKeys; readonly innerHits?: MembersShape }; // what a head carries, outermost first
+type MembersShapeOf<Z extends number> = MembersShape; // 'total' for an InnerHits of size 0, 'hits' for another
+type GroupKeys = { readonly field: string; readonly nullPolicy: NullPolicy; readonly over?: GroupKeys; readonly innerHits?: MembersShape }; // what a head carries, outermost first
 type LevelKeys = GroupKeys & { readonly innerHits?: never }; // a grouping without members: what over takes
 interface Grouping<P extends StoredPassage, in S extends ScoreScale, out K extends GroupKeys> {
+  readonly keys: K; // what its heads carry; a host grouping states it, and its cells state the same
   // From a hits relation ("query", "id", "score") to a heads relation
   // ("query", "id", "score", "collapse"): one row per head, unique by id.
   readonly heads: (hits: Fragment, sql: GroupingSql<P, S>) => Fragment;
@@ -1930,41 +1940,51 @@ interface Grouping<P extends StoredPassage, in S extends ScoreScale, out K exten
   // a row for each member they give; the retriever runs it when it is set.
   readonly innerHits?: (hits: Fragment, heads: Fragment, sql: GroupingSql<P, S>) => Fragment;
 }
+type GroupingBelow<F extends string, S extends ScoreScale, K extends GroupKeys> = // what over takes: a grouping that reads the fields F of any passage
+  { readonly keys: K; readonly heads: …; readonly members: … };
 type GroupingSql<P extends StoredPassage, S extends ScoreScale = ScoreScale> = GroupingSqlOf<FieldOf<P>, S>;
+type SqlValue = string | number | null; // a value that bind takes
 interface GroupingSqlOf<in F extends string, out S extends ScoreScale = ScoreScale> { // the fields it reads, the scale of its scores
+  readonly scale: S; // the scale of the scores of the search
   sql(text: TemplateStringsArray, ...holes: readonly Fragment[]): Fragment; // a string in a hole does not compile
-  bind(value: string | number | null): Fragment; // a parameter
+  bind(value: SqlValue): Fragment; // a parameter
   alias(): Fragment; // a fresh name
   with(relations: readonly (readonly [name: Fragment, relation: Fragment])[], body: Fragment): Fragment; // a WITH; SQL Server puts it at the head of the statement
   query(row: Fragment): Fragment;
   id(row: Fragment): Fragment;
-  score(row: Fragment): ScoreColumn<S>;
+  score(row: Fragment): Fragment;
   collapseOf(row: Fragment): Fragment; // the "collapse" of a heads row
   head(row: Fragment): Fragment; // the "head" of a members row
   field(row: Fragment, field: F): Fragment; // a field of the row's passage
   values(row: Fragment, field: F): { readonly join: Fragment; readonly value: Fragment }; // one row per value; an array gives each element
   collect(value: Fragment, order: Fragment): Fragment; // the values of a group, as one cell
-  collapse(options: { readonly field: F; readonly values: Fragment; readonly over?: Fragment }): Fragment; // the "collapse" cell
+  collapse(options: { readonly field: F; readonly nullPolicy: NullPolicy; readonly values: Fragment; readonly over?: Fragment }): Fragment; // the "collapse" cell
   innerHits(options: { readonly total: Fragment; readonly hits?: Fragment }): Fragment; // the "innerHits" cell; no hits for size 0
 }
+type CollapseLevel<F extends string, N extends NullPolicy = NullPolicy> = {
+  readonly field: F; // a field of the passages, checked by the retriever; an array-typed field is multi-valued
+  readonly nullPolicy?: N; // 'collapse'
+};
+type FieldCollapseKeys<F, Over, N> = { readonly field: F; readonly nullPolicy: N; readonly over?: Over }; // over only for a chain
 class FieldCollapse<
   const F extends string, // its field
   S extends ScoreScale = ScoreScale, // the scale it takes
   Over extends LevelKeys | undefined = undefined, // the fields the heads below carry
   B extends string = never, // the fields the grouping below reads
   Score extends GroupScore<S> = MaxScore, // its group score, which an approximate search reads
+  const N extends NullPolicy = 'collapse', // its null policy, which a fusion reads
 > {
+  // The options are the exported type FieldCollapseOptions.
   constructor(
-    options: {
-      readonly field: F; // a field of the passages, checked by the retriever; an array-typed field is multi-valued
-      readonly nullPolicy?: 'collapse' | 'expand'; // 'collapse'
-    } & (
+    options: CollapseLevel<F, N> & (
       | { readonly groupScore?: Score & GroupScore<S> } // MaxScore when absent
-      | { readonly over: Grouping } // collapses the heads of another grouping; no group score
+      | { readonly over: GroupingBelow } // collapses the heads of another grouping; no group score
     ),
   );
   readonly field: F;
-  readonly nullPolicy: 'collapse' | 'expand';
+  readonly nullPolicy: NullPolicy;
+  readonly keys: FieldCollapseKeys<F, Over, N>; // what its heads carry
+  readonly groupScore: Score;
   readonly heads: (hits: Fragment, sql: GroupingSqlOf<F | B, S>) => Fragment; // reads its field and those below
   readonly members: (hits: Fragment, sql: GroupingSqlOf<F | B, S>) => Fragment;
 }
@@ -1976,36 +1996,46 @@ class InnerHits<
   const Z extends number = 3, // the size
 > {
   constructor(options: {
-    readonly over: Grouping; // a grouping without members; its heads stay
+    readonly over: GroupingBelow; // a grouping without members; its heads stay
     readonly size?: Z; // 3; 0 gives the total only
-    readonly collapse?: { readonly field: F; readonly nullPolicy?: 'collapse' | 'expand' }; // one member per value, none of the head's
-  });
+    readonly collapse?: CollapseLevel<F>; // one member per value, none of the head's
+  }); // the exported type InnerHitsOptions
+  readonly keys: K & { readonly innerHits: MembersShapeOf<Z> }; // the keys of over, and its members
   readonly heads: (hits: Fragment, sql: GroupingSqlOf<B, S>) => Fragment; // those of over
   readonly members: (hits: Fragment, sql: GroupingSqlOf<B, S>) => Fragment; // those of over
   readonly innerHits: (hits: Fragment, heads: Fragment, sql: GroupingSqlOf<B | F, S>) => Fragment;
 }
 type Head<I extends ScoredPassage, K extends GroupKeys> = Rescored<I> & {
-  readonly collapse: { readonly field: K['field']; readonly values: readonly GroupValue[]; readonly over?: ... }; // over only for a chain
+  readonly collapse: Collapsed<I['passage'], K>;
 } & InnerHitsOf<I['passage'], K>;
-type InnerHitsOf<P, K> = // only under an InnerHits
+type Collapsed<P, K> = {
+  readonly field: K['field'];
+  readonly nullPolicy: K['nullPolicy']; // what a null in values stands for
+  readonly values: readonly GroupValue<P, K['field']>[];
+  readonly over?: Collapsed; // the level below, only for a chain
+};
+type InnerHitsOf<P, K> = HeadMembers<P, K['innerHits']>; // only under an InnerHits
+type HeadMembers<P, M extends MembersShape> =
   | { readonly innerHits: { readonly hits: readonly ScoredPassage<P>[]; readonly total: number } } // a size other than 0
   | { readonly innerHits: { readonly total: number } }; // size 0
 type ItemOf<P, G> = G extends Grouping ? Head<ScoredPassage<P>, keys of G> : ScoredPassage<P>;
-type Holding<P, F> = Omit<P, 'metadata'> & { readonly metadata: { readonly [key of F's 'metadata.<key>']?: unknown } }; // the passages that hold F (ADR 0033)
+type PassageField<P> = keyof P & StoredField | `metadata.${keyof P['metadata']}`; // a field that a Collapse names
+type PassageWithField<P, F> = Omit<P, 'metadata'> & { readonly metadata: { readonly [key of F's 'metadata.<key>']?: unknown } }; // the passages that hold F (ADR 0033)
+type CollapseOptions<F> = {
+  readonly field?: F; // a field of P, as in a filter; 'source' when absent, for every passage type (ADR 0031)
+  readonly size?: number; // 1
+  readonly nullPolicy?: 'collapse' | 'expand'; // 'collapse': the passages without a value are one group; 'expand': each is its own
+};
 class Collapse<
   P extends Passage = StoredPassage,
-  F extends FieldOf<P> = FieldOf<P>, // the field as written: a stored field of P, or 'metadata.<key>' of its metadata
+  F extends PassageField<P> = PassageField<P>, // the field as written: a stored field of P, or 'metadata.<key>' of its metadata
 > implements Postprocessor<P> {
   // Keeps the first size passages of each value, in the order of the list;
   // reads no score.
-  constructor(options?: {
-    readonly field?: F; // a field of P, as in a filter; 'source' when absent, for every passage type (ADR 0031)
-    readonly size?: number; // 1
-    readonly nullPolicy?: 'collapse' | 'expand'; // 'collapse': the passages without a value are one group; 'expand': each is its own
-  });
+  constructor(options?: CollapseOptions<F>);
   // Only passages that have F, of either kind: a constraint, so a composition
   // generic over its passage type holds a Collapse (ADR 0033).
-  postprocess<I extends RankedPassage<Holding<P, F>>>(
+  postprocess<I extends RankedPassage<PassageWithField<P, F>>>(
     passages: readonly I[],
   ): Promise<I[]>;
 }
@@ -2032,10 +2062,11 @@ interface PassageStore<M extends Metadata = Metadata> {
   }): Promise<StoredPassage<M>[]>;
 }
 
+type ModelName = Pick<ModelIdentity, 'provider' | 'modelId'>;
 class ModelMismatchError extends Error {
   readonly name: 'ModelMismatchError';
-  readonly stored: { readonly provider: string; readonly modelId: string };
-  readonly query: { readonly provider: string; readonly modelId: string };
+  readonly stored: ModelName;
+  readonly query: ModelName;
 }
 class VectorMissingError extends Error {
   readonly name: 'VectorMissingError';
@@ -2061,6 +2092,11 @@ class NoRetrieverAnsweredError extends RetrieverUnavailableError {
   readonly failures: ReadonlyMap<string, RetrieverUnavailableError>; // cause: an AggregateError of them
   constructor(failures: ReadonlyMap<string, RetrieverUnavailableError>);
 }
+
+// Each engine entry also exports, as types only, every type of
+// @zukhruf/retrieval that its own declarations use, so a host that imports one
+// entry can name each type it gets. Import the classes, such as FieldCollapse,
+// from @zukhruf/retrieval.
 
 // @zukhruf/retrieval/sqlite
 class SqlitePassageStore<
@@ -2099,12 +2135,13 @@ interface SqliteVectorSearch<M extends Metadata, in G = never> {
     grouping: G | undefined,
   ): Promise<(ScoredPassage<StoredPassage<M>> | Head<ScoredPassage<StoredPassage<M>>, GroupKeys>)[][]>;
 }
+type SimilarityGrouping<M extends Metadata> = Grouping<StoredPassage<M>, 'similarity', GroupKeys>; // what an exact search groups
 class SqliteExactSearch<M extends Metadata = Metadata>
-  implements SqliteVectorSearch<M, Grouping<StoredPassage<M>, 'similarity', GroupKeys>> {
+  implements SqliteVectorSearch<M, SimilarityGrouping<M>> {
   constructor(vectors: SqlitePassageVectors<M>); // vec_distance_cosine in SQL: install() or sqlite-vec
 }
 class MemoryExactSearch<M extends Metadata = Metadata>
-  implements SqliteVectorSearch<M, Grouping<StoredPassage<M>, 'similarity', GroupKeys>> {
+  implements SqliteVectorSearch<M, SimilarityGrouping<M>> {
   constructor(vectors: SqlitePassageVectors<M>); // the vectors of an identity in one Float32Array, read again after a change
 }
 class SqliteKeywordIndex<M extends Metadata = Metadata> {
@@ -2194,14 +2231,16 @@ interface PostgresVectorSearch<M extends Metadata, in G = never> { // G: the gro
     grouping: G | undefined,
   ): Promise<(ScoredPassage<StoredPassage<M>> | Head<ScoredPassage<StoredPassage<M>>, GroupKeys>)[][]>; // one list per query vector, best first; heads under a grouping
 }
+type SimilarityGrouping<M extends Metadata> = Grouping<StoredPassage<M>, 'similarity', GroupKeys>; // what an exact search groups
+type ApproximateGrouping<M extends Metadata> = FieldCollapse<FieldOf<StoredPassage<M>>, 'similarity', undefined, never, MaxScore, NullPolicy>; // what an approximate search groups
 class PgvectorExactSearch<
   M extends Metadata = Metadata,
-> implements PostgresVectorSearch<M, Grouping<StoredPassage<M>, 'similarity', GroupKeys>> {
+> implements PostgresVectorSearch<M, SimilarityGrouping<M>> {
   constructor(vectors: PostgresPassageVectors<M>); // <=> over every vector, also beside an HNSW index; groups every hit
 }
 class HnswSearch<
   M extends Metadata = Metadata,
-> implements PostgresVectorSearch<M, FieldCollapse<FieldOf<StoredPassage<M>>, 'similarity', undefined, never, MaxScore>> {
+> implements PostgresVectorSearch<M, ApproximateGrouping<M>> {
   constructor(vectors: PostgresPassageVectors<M>); // ORDER BY <=> LIMIT, which an HNSW index serves; iterative scan in strict order; groups by the exclude-seen walk, best effort
 }
 class PostgresKeywordIndex<M extends Metadata = Metadata> {
@@ -2287,14 +2326,16 @@ interface SqlServerVectorSearch<M extends Metadata, in G = never> { // G: the gr
     grouping: G | undefined,
   ): Promise<(ScoredPassage<StoredPassage<M>> | Head<ScoredPassage<StoredPassage<M>>, GroupKeys>)[][]>; // one list per query vector, best first; heads under a grouping
 }
+type SimilarityGrouping<M extends Metadata> = Grouping<StoredPassage<M>, 'similarity', GroupKeys>; // what an exact search groups
+type ApproximateGrouping<M extends Metadata> = FieldCollapse<FieldOf<StoredPassage<M>>, 'similarity', undefined, never, MaxScore, NullPolicy>; // what an approximate search groups
 class ExactSearch<
   M extends Metadata = Metadata,
-> implements SqlServerVectorSearch<M, Grouping<StoredPassage<M>, 'similarity', GroupKeys>> {
+> implements SqlServerVectorSearch<M, SimilarityGrouping<M>> {
   constructor(vectors: SqlServerPassageVectors<M>); // VECTOR_DISTANCE over every vector; groups every hit
 }
 class ApproximateSearch<
   M extends Metadata = Metadata,
-> implements SqlServerVectorSearch<M, FieldCollapse<FieldOf<StoredPassage<M>>, 'similarity', undefined, never, MaxScore>> {
+> implements SqlServerVectorSearch<M, ApproximateGrouping<M>> {
   constructor(vectors: SqlServerPassageVectors<M>); // VECTOR_SEARCH over a DiskANN index of version 3; groups by the exclude-seen walk, best effort
 }
 class SqlServerKeywordIndex<M extends Metadata = Metadata> {

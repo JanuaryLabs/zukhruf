@@ -207,7 +207,7 @@ export class ApproximateSearch<
     const topK = bind(parameters, options.topK);
     // A CAST target cannot be a parameter; sqlType checks the dimensions.
     const type = sqlType(Vector, identity.dimensions);
-    const sql = sqlServerGroupingSql<M, 'similarity'>(passages);
+    const sql = sqlServerGroupingSql(passages, 'similarity');
     const known = sql.sql`
         SELECT 0 AS [query], p.[id] AS [id], f.[score] AS [score]
         FROM OPENJSON(${native(seen)}) WITH ([id] NVARCHAR(MAX), [score] FLOAT) f
@@ -280,7 +280,7 @@ export class ApproximateSearch<
       ),
     );
     const model = bind(parameters, describe(identity));
-    const sql = sqlServerGroupingSql<M, 'similarity'>(passages);
+    const sql = sqlServerGroupingSql(passages, 'similarity');
     const walked = sql.alias();
     const text = render(
       sql.with(

@@ -3,7 +3,7 @@ import { runTasks } from './nx-tasks.ts';
 import { MissingLockfileError } from './snapshot/snapshots.ts';
 import { type Outcome, Step } from './step.ts';
 
-interface AffectedTestsOptions {
+export interface AffectedTestsOptions {
   // The nx targets to run on each project that the staged changes affect.
   readonly targets?: readonly string[];
 }

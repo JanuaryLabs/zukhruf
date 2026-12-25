@@ -3,7 +3,7 @@ import { type FileHandle, open, readdir } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
 
 import { hashDirectory } from './directory-hash.ts';
-import { isErrno } from './errno.ts';
+import { isMissingFileError } from './errno.ts';
 import { FileNotFoundError } from './file-not-found-error.ts';
 import {
   type DirEntry,
@@ -11,13 +11,23 @@ import {
   assertValidFolderName,
   byName,
 } from './file-system.ts';
+import { invalidArgument } from './invalid-argument.ts';
 import { assertValidName } from './valid-name.ts';
 
 /** A folder on the disk as a file system, as Go's `os.DirFS`. */
 export class DirFileSystem implements FileSystem {
   readonly root: string;
 
+  /**
+   * Throws a `TypeError` with the code `ERR_INVALID_ARG_VALUE` for an empty
+   * `root`, which Go's `os.DirFS` refuses too: `join` would read it as the
+   * working directory. The name of the working directory is `.`.
+   */
   constructor(root: string) {
+    if (root === '')
+      throw invalidArgument(
+        'The root of a DirFileSystem is "", which names no folder: give the path of a folder, or "." for the working directory',
+      );
     this.root = root;
   }
 
@@ -44,7 +54,11 @@ export class DirFileSystem implements FileSystem {
       .sort(byName);
   }
 
-  /** `h1:` and the base64 of Go's `dirhash.Hash1` over every file under the root. */
+  /**
+   * `h1:` and the base64 of Go's `dirhash.Hash1` over every file under the
+   * root. Rejects with a `DOMException` named `NotReadableError`, with the
+   * `path` of the file, when a file changes while the snapshot reads it.
+   */
   async snapshot(): Promise<string> {
     try {
       return await hashDirectory(this.root);
@@ -64,7 +78,7 @@ export class DirFileSystem implements FileSystem {
   }
 
   #missing(kind: 'file' | 'folder', name: string, error: unknown): unknown {
-    return isErrno(error, 'ENOENT') || isErrno(error, 'ENOTDIR')
+    return isMissingFileError(error)
       ? new FileNotFoundError(kind, name, this.root, { cause: error })
       : error;
   }

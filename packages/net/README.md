@@ -236,7 +236,8 @@ export interface Serving<A> extends AsyncDisposable {
 ```
 
 ```ts
-// @zukhruf/net/http
+// @zukhruf/net/http, which also exports the types Endpoint, Handler, Listener,
+// ListenOptions and Serving
 /** A request listener of node:http. A rejection stays unhandled and fails the process. */
 export type HttpHandler = (
   request: IncomingMessage,

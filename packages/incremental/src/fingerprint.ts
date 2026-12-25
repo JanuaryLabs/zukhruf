@@ -39,11 +39,6 @@ export async function isFile(path: string): Promise<boolean> {
   return (await stat(path, { throwIfNoEntry: false }))?.isFile() === true;
 }
 
-/** Whether nothing is at the path: it is missing, or a folder of it is a file now. */
-export function isAbsent(error: unknown): boolean {
-  return isErrno(error, 'ENOENT') || isErrno(error, 'ENOTDIR');
-}
-
 /** Each file of the inputs, by its path under the root, with its sha256. */
 export async function inputFingerprints(
   root: string,

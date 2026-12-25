@@ -7,6 +7,8 @@ import { ssh2HostKeyAlgorithms } from './host-key-algorithms.ts';
 import { matchPattern } from './match-pattern.ts';
 import { PublicKey } from './public-key.ts';
 
+export type { PublicKey } from './public-key.ts';
+
 /** Go's knownhosts.KnownKey. */
 export interface KnownKey {
   readonly key: PublicKey;

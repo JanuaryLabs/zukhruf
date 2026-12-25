@@ -9,7 +9,12 @@ import { Latch } from '@zukhruf/async';
 
 import type { PowerState } from './power-state.ts';
 
-export type { PowerState } from './power-state.ts';
+export type {
+  PowerSource,
+  PowerState,
+  SystemPowerState,
+  ThermalState,
+} from './power-state.ts';
 
 const report = z.union([
   z.object({ written: z.literal(true) }),

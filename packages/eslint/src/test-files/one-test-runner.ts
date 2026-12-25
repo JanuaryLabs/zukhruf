@@ -1,24 +1,16 @@
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 import type { Rule } from 'eslint';
 import * as ts from 'typescript';
 
 import { isAstNode } from '../authoring/ast.ts';
+import { parsedFile } from '../workspace/parsed-file.ts';
 import { projectOf } from '../workspace/project-manifest.ts';
 
 const VITEST_CONFIG = /^vitest\.config\.(?:js|ts|mjs|mts|cjs|cts)$/;
 const VITE_CONFIG = /^vite\.config\.(?:js|ts|mjs|mts|cjs|cts)$/;
 const NODE_TEST = new Set(['node:test', 'test']);
-
-interface Parsed {
-  readonly mtimeMs: number;
-  readonly hasTest: boolean;
-}
-
-// Keyed by absolute path. A changed mtime re-parses, so a long-lived ESLint
-// process (an editor) sees an edit.
-const parsedByFile = new Map<string, Parsed>();
 
 function isTestKey(node: ts.Node): boolean {
   return (
@@ -35,21 +27,7 @@ function hasTestKey(node: ts.Node): boolean {
 }
 
 /** Whether the vite config at `file` sets `test`, the key Vitest reads, other than a plugin's `test: /regex/` filter. */
-function viteConfigHasTest(file: string): boolean {
-  const { mtimeMs } = statSync(file);
-  const cached = parsedByFile.get(file);
-  if (cached?.mtimeMs === mtimeMs) return cached.hasTest;
-  const source = ts.createSourceFile(
-    file,
-    readFileSync(file, 'utf8'),
-    ts.ScriptTarget.Latest,
-    false,
-    ts.ScriptKind.TS,
-  );
-  const hasTest = hasTestKey(source);
-  parsedByFile.set(file, { mtimeMs, hasTest });
-  return hasTest;
-}
+const viteConfigHasTest = parsedFile(hasTestKey);
 
 /**
  * Whether the project at `root` is a Vitest project, by the rule of

@@ -1,7 +1,7 @@
 import type { Commit } from './commit.ts';
 import { type Outcome, Step } from './step.ts';
 
-interface CodegenOptions {
+export interface CodegenOptions {
   // The nx projects whose change can change the generated files. Without it,
   // the step builds on every commit.
   readonly when?: readonly string[];

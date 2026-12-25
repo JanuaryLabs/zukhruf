@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import type { PropsWithChildren, ReactNode } from 'react';
 
 import type {
   DiagramEdge,
@@ -19,8 +19,6 @@ import type {
   DiagramStylePreset,
 } from './chrome/index.ts';
 
-type ChildrenProp = { children?: ReactNode };
-
 export type DiagramProps = {
   title: string | string[];
   children: ReactNode;
@@ -36,73 +34,81 @@ export type DiagramProps = {
 };
 
 /** The grid area every node primitive takes: whole cells, with spans of at least 1. */
-type CellProps = Pick<DiagramNode, 'id' | 'rowSpan' | 'colSpan'> & {
+export type DiagramCellProps = Pick<
+  DiagramNode,
+  'id' | 'rowSpan' | 'colSpan'
+> & {
   row: number;
   col: number;
 };
 
-type CaptionProps = Pick<
+export type DiagramCaptionProps = Pick<
   DiagramNode,
   'caption' | 'captionSide' | 'captionFrame' | 'captionColor'
 >;
 
-export type DiagramNodeProps = ChildrenProp &
-  CellProps &
-  CaptionProps &
-  Pick<
-    DiagramNode,
-    | 'frame'
-    | 'textColor'
-    | 'tone'
-    | 'texture'
-    | 'accent'
-    | 'description'
-    | 'items'
-    | 'icon'
-    | 'ports'
-    | 'hidden'
-    | 'stack'
-    | 'stackDirection'
-  >;
+export type DiagramNodeProps = PropsWithChildren<
+  DiagramCellProps &
+    DiagramCaptionProps &
+    Pick<
+      DiagramNode,
+      | 'frame'
+      | 'textColor'
+      | 'tone'
+      | 'texture'
+      | 'accent'
+      | 'description'
+      | 'items'
+      | 'icon'
+      | 'ports'
+      | 'hidden'
+      | 'stack'
+      | 'stackDirection'
+    >
+>;
 
-export type DiagramJunctionProps = ChildrenProp &
-  CellProps &
-  CaptionProps &
-  Pick<DiagramNode, 'textColor' | 'accent' | 'tone' | 'hidden'>;
+export type DiagramJunctionProps = PropsWithChildren<
+  DiagramCellProps &
+    DiagramCaptionProps &
+    Pick<DiagramNode, 'textColor' | 'accent' | 'tone' | 'hidden'>
+>;
 
-export type DiagramConnectorProps = ChildrenProp &
-  CellProps &
-  CaptionProps &
-  Pick<
-    DiagramNode,
-    'textColor' | 'accent' | 'tone' | 'texture' | 'icon' | 'ports'
-  >;
+export type DiagramConnectorProps = PropsWithChildren<
+  DiagramCellProps &
+    DiagramCaptionProps &
+    Pick<
+      DiagramNode,
+      'textColor' | 'accent' | 'tone' | 'texture' | 'icon' | 'ports'
+    >
+>;
 
-export type DiagramApplianceProps = ChildrenProp &
-  CellProps &
-  CaptionProps &
-  Pick<
-    DiagramNode,
-    | 'textColor'
-    | 'accent'
-    | 'tone'
-    | 'texture'
-    | 'ports'
-    | 'appliancePorts'
-    | 'antenna'
-  >;
+export type DiagramApplianceProps = PropsWithChildren<
+  DiagramCellProps &
+    DiagramCaptionProps &
+    Pick<
+      DiagramNode,
+      | 'textColor'
+      | 'accent'
+      | 'tone'
+      | 'texture'
+      | 'ports'
+      | 'appliancePorts'
+      | 'antenna'
+    >
+>;
 
 /** A frameless text in a cell; with a target, a leader runs from it to that node or group. */
-export type DiagramNoteProps = ChildrenProp &
-  CellProps &
-  Pick<DiagramNode, 'target'>;
+export type DiagramNoteProps = PropsWithChildren<
+  DiagramCellProps & Pick<DiagramNode, 'target'>
+>;
 
-export type DiagramEdgeProps = ChildrenProp &
+export type DiagramEdgeProps = PropsWithChildren<
   Omit<DiagramEdge, 'label' | 'badgeLabel'> & {
     badgeLabel?: string | string[];
-  };
+  }
+>;
 
-export type DiagramGroupProps = ChildrenProp &
+export type DiagramGroupProps = PropsWithChildren<
   Pick<
     DiagramGroup,
     | 'id'
@@ -122,7 +128,8 @@ export type DiagramGroupProps = ChildrenProp &
     | 'dividers'
   > & {
     label?: string | string[];
-  };
+  }
+>;
 
 /** The engine cannot measure React content, so the author gives the size of the box it reserves. */
 export type DiagramContentProps = {
@@ -130,22 +137,24 @@ export type DiagramContentProps = {
   children: ReactNode;
 };
 
-export type DiagramLineProps = ChildrenProp & {
+export type DiagramLineProps = PropsWithChildren<{
   textColor?: DiagramTextColor;
   fontWeight?: number;
-};
+}>;
 
-export type DiagramLaneProps = ChildrenProp &
-  Pick<DiagramLane, 'id' | 'accent'>;
+export type DiagramLaneProps = PropsWithChildren<
+  Pick<DiagramLane, 'id' | 'accent'>
+>;
 
-export type DiagramSignalProps = ChildrenProp &
+export type DiagramSignalProps = PropsWithChildren<
   Omit<DiagramSignal, 'label' | 'boxed'> & {
     boxed?: boolean | DiagramSignalBox;
-  };
+  }
+>;
 
-export type DiagramFrameProps = ChildrenProp & {
+export type DiagramFrameProps = PropsWithChildren<{
   label: string;
-};
+}>;
 
 export type DiagramMarkerProps = DiagramNodeProps & {
   icon: DiagramNodeIconName;

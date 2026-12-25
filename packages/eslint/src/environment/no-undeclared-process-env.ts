@@ -1,4 +1,3 @@
-import { readFileSync, statSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 
 import type { Rule } from 'eslint';
@@ -11,21 +10,16 @@ import {
   isType,
 } from '../authoring/ast.ts';
 import { isRecord } from '../unknown-values.ts';
+import { parsedFile } from '../workspace/parsed-file.ts';
 import { projectOf } from '../workspace/project-manifest.ts';
 import {
   relativeToWorkspace,
   workspaceRootOf,
 } from '../workspace/workspace-root.ts';
 
-interface DeclaredEnv {
-  readonly mtimeMs: number;
-  readonly keys: ReadonlySet<string>;
-  readonly error?: string;
-}
-
-// Keyed by absolute path. A changed mtime re-parses, so a long-lived ESLint
-// process (an editor) picks up an edit to the schema.
-const declaredByStartupPath = new Map<string, DeclaredEnv>();
+/** The keys that the startup file declares, or why they cannot be read. */
+type DeclaredEnv =
+  { readonly keys: ReadonlySet<string> } | { readonly error: string };
 
 /** The key and its property node, when `node` reads `process.env.<key>`. */
 function processEnvRead(
@@ -135,15 +129,8 @@ function zodObjectLiteral(
   return undefined;
 }
 
-function parseDeclaredEnvKeys(startupPath: string): Set<string> {
-  const source = readFileSync(startupPath, 'utf8');
-  const sourceFile = ts.createSourceFile(
-    startupPath,
-    source,
-    ts.ScriptTarget.Latest,
-    true,
-    ts.ScriptKind.TS,
-  );
+/** The keys of `const env = z.object({...})`; undefined when `source` has none. */
+function envSchemaKeys(source: ts.SourceFile): ReadonlySet<string> | undefined {
   const schemas: ts.ObjectLiteralExpression[] = [];
 
   function visit(node: ts.Node): void {
@@ -160,13 +147,9 @@ function parseDeclaredEnvKeys(startupPath: string): Set<string> {
     ts.forEachChild(node, visit);
   }
 
-  visit(sourceFile);
+  visit(source);
 
-  if (schemas.length === 0) {
-    throw new Error(
-      `Could not find "const env = z.object(...)" in ${startupPath}`,
-    );
-  }
+  if (schemas.length === 0) return undefined;
 
   const keys = new Set<string>();
   for (const property of schemas.flatMap((schema) => [...schema.properties])) {
@@ -182,28 +165,18 @@ function parseDeclaredEnvKeys(startupPath: string): Set<string> {
   return keys;
 }
 
-function declaredEnvOf(startupPath: string): DeclaredEnv {
-  try {
-    const { mtimeMs } = statSync(startupPath);
-    const cached = declaredByStartupPath.get(startupPath);
-    if (cached?.mtimeMs === mtimeMs) {
-      return cached;
-    }
+const declaredKeys = parsedFile(envSchemaKeys);
 
-    const entry: DeclaredEnv = {
-      mtimeMs,
-      keys: parseDeclaredEnvKeys(startupPath),
-    };
-    declaredByStartupPath.set(startupPath, entry);
-    return entry;
+function declaredEnv(startupPath: string): DeclaredEnv {
+  try {
+    const keys = declaredKeys(startupPath);
+    return keys === undefined
+      ? {
+          error: `Could not find "const env = z.object(...)" in ${startupPath}`,
+        }
+      : { keys };
   } catch (error) {
-    const entry: DeclaredEnv = {
-      mtimeMs: -1,
-      keys: new Set(),
-      error: Error.isError(error) ? error.message : String(error),
-    };
-    declaredByStartupPath.set(startupPath, entry);
-    return entry;
+    return { error: Error.isError(error) ? error.message : String(error) };
   }
 }
 
@@ -234,10 +207,10 @@ const rule: Rule.RuleModule = {
       context,
       startupFileSetting(context),
     );
-    const declared = declaredEnvOf(startupPath);
-    const { error } = declared;
+    const declared = declaredEnv(startupPath);
 
-    if (error !== undefined) {
+    if ('error' in declared) {
+      const { error } = declared;
       // One report per file, on its first read of process.env.
       const reads: AstNode[] = [];
       return {

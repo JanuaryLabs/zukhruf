@@ -9,17 +9,6 @@
  * reaches the next check, such as the `TypeError` of a `ScoreFusion`.
  */
 export abstract class ScoreThreshold {
-  /** The threshold of a `scoreThreshold` option: the list unchanged when absent. */
-  static of(least: number | undefined): ScoreThreshold {
-    if (least === undefined) return new NoThreshold();
-    if (!Number.isFinite(least)) {
-      throw new RangeError(
-        `The scoreThreshold is a finite number, not ${least}`,
-      );
-    }
-    return new LeastScore(least);
-  }
-
   /** The passages that the threshold keeps, in their order. */
   abstract keep<I extends { readonly score: number }>(passages: I[]): I[];
 }
@@ -43,4 +32,13 @@ class NoThreshold extends ScoreThreshold {
   keep<I extends { readonly score: number }>(passages: I[]): I[] {
     return passages;
   }
+}
+
+/** The threshold of a `scoreThreshold` option: the list unchanged when absent. */
+export function scoreThreshold(least: number | undefined): ScoreThreshold {
+  if (least === undefined) return new NoThreshold();
+  if (!Number.isFinite(least)) {
+    throw new RangeError(`The scoreThreshold is a finite number, not ${least}`);
+  }
+  return new LeastScore(least);
 }

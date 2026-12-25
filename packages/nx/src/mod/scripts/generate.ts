@@ -8,7 +8,7 @@ import { readFile, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { Command, ExitError, StartError } from '@zukhruf/process';
+import { Command, ExitError, ProgramNotFoundError } from '@zukhruf/process';
 
 const {
   positionals: [plugin, ...rest],
@@ -46,12 +46,7 @@ async function claude(args: [string, ...string[]]) {
       name,
     }).run();
   } catch (error) {
-    if (
-      error instanceof StartError &&
-      Error.isError(error.cause) &&
-      'code' in error.cause &&
-      error.cause.code === 'ENOENT'
-    ) {
+    if (error instanceof ProgramNotFoundError) {
       throw new Error(
         `The generate target of the mod ${named} needs the claude CLI on the PATH: Claude Code writes the types of a mod.`,
         { cause: error },

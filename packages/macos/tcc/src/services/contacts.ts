@@ -1,9 +1,18 @@
-import { type Authorized, authorized } from '../authorization-statuses.ts';
 import { JxaRequest } from '../native/jxa-request.ts';
 import { ObjectiveCClass } from '../native/objective-c-class.ts';
 import { PromptedService } from '../prompted-service.ts';
 
-export class Contacts extends PromptedService<Authorized> {
+// CNAuthorizationStatus (Contacts/CNContactStore.h:35-47) without the iOS-only
+// Limited.
+export const contactsStatuses = [
+  'notDetermined',
+  'restricted',
+  'denied',
+  'authorized',
+] as const;
+export type ContactsStatus = (typeof contactsStatuses)[number];
+
+export class Contacts extends PromptedService<ContactsStatus> {
   readonly name = 'kTCCServiceAddressBook';
   protected readonly paneKey = 'CONTACTS';
   protected readonly anchor = 'Privacy_Contacts';
@@ -14,10 +23,10 @@ export class Contacts extends PromptedService<Authorized> {
     "Number(C('CNContactStore').authorizationStatusForEntityType(0)) === 0",
   ).source;
 
-  status(): Authorized {
+  status(): ContactsStatus {
     // CNEntityTypeContacts (Contacts/CNContactStore.h:74)
     return this.named(
-      authorized,
+      contactsStatuses,
       new ObjectiveCClass(
         '/System/Library/Frameworks/Contacts.framework/Contacts',
         'CNContactStore',

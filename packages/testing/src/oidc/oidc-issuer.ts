@@ -10,6 +10,12 @@ import { type DedicatedServer, urlHost } from '../docker/service-container.ts';
 import { DockerTestbed, type DockerTestbedOptions } from '../docker/testbed.ts';
 import { forLogMessage } from '../docker/wait-strategy.ts';
 
+export type {
+  DedicatedServer,
+  ServiceContainer,
+} from '../docker/service-container.ts';
+export type { DockerTestbedOptions } from '../docker/testbed.ts';
+
 /** An account claim that a resource can copy into its access tokens; each takes the email that signed in. */
 export type IdentityClaim = 'email' | 'email_verified' | 'name';
 

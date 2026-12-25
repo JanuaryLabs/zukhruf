@@ -71,7 +71,6 @@ export interface SqlServerDataSource extends SqlServerQueryable {
 
 // @public
 export class SqlServerError extends Error {
-    // Warning: (ae-forgotten-export) The symbol "SqlServerMessage" needs to be exported by the entry point index.d.ts
     constructor(message: SqlServerMessage, cause: unknown);
     // (undocumented)
     readonly cause: unknown;
@@ -109,6 +108,22 @@ export class SqlServerLengthMismatchError extends SqlServerError {
 
 // @public
 export class SqlServerLockTimeoutError extends SqlServerError {
+}
+
+// @public
+export interface SqlServerMessage {
+    // (undocumented)
+    readonly class: number;
+    // (undocumented)
+    readonly lineNumber: number;
+    // (undocumented)
+    readonly message: string;
+    // (undocumented)
+    readonly number: number;
+    // (undocumented)
+    readonly procName: string;
+    // (undocumented)
+    readonly state: number;
 }
 
 // @public

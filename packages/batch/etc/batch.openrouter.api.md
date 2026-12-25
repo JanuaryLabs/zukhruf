@@ -5,30 +5,36 @@
 ```ts
 
 import type { Experimental_BatchProvider } from 'ai';
+import type { Experimental_BatchV4OperationOptions } from '@ai-sdk/provider';
+import type { Experimental_BatchV4StartOptions } from '@ai-sdk/provider';
+import type { Experimental_BatchV4StartResult } from '@ai-sdk/provider';
+import type { Experimental_BatchV4Status } from '@ai-sdk/provider';
+import type { Experimental_TextBatchV4ItemResult } from '@ai-sdk/provider';
 
-// Warning: (ae-forgotten-export) The symbol "BatchApi" needs to be exported by the entry point index.d.ts
-//
+// @public (undocumented)
+export type BatchApi = Extract<Experimental_BatchProvider, {
+    doStartBatch: unknown;
+}>;
+
+// @public (undocumented)
+export type BatchRouting = {
+    readonly only?: readonly string[];
+    readonly allow_fallbacks?: boolean;
+};
+
 // @public (undocumented)
 export class OpenRouterBatch implements BatchApi {
     constructor(input?: {
         readonly apiKey?: string;
         readonly baseURL?: string;
-        readonly provider?: Routing;
+        readonly provider?: BatchRouting;
     });
-    // Warning: (ae-forgotten-export) The symbol "ItemResult" needs to be exported by the entry point index.d.ts
-    //
     // (undocumented)
-    doGetBatchResults(options: OperationOptions): Promise<ReadableStream<ItemResult>>;
-    // Warning: (ae-forgotten-export) The symbol "OperationOptions" needs to be exported by the entry point index.d.ts
-    // Warning: (ae-forgotten-export) The symbol "Status" needs to be exported by the entry point index.d.ts
-    //
+    doGetBatchResults(options: Experimental_BatchV4OperationOptions): Promise<ReadableStream<Experimental_TextBatchV4ItemResult>>;
     // (undocumented)
-    doGetBatchStatus(options: OperationOptions): Promise<Status>;
-    // Warning: (ae-forgotten-export) The symbol "StartOptions" needs to be exported by the entry point index.d.ts
-    // Warning: (ae-forgotten-export) The symbol "StartResult" needs to be exported by the entry point index.d.ts
-    //
+    doGetBatchStatus(options: Experimental_BatchV4OperationOptions): Promise<Experimental_BatchV4Status>;
     // (undocumented)
-    doStartBatch(input: StartOptions): Promise<StartResult>;
+    doStartBatch(input: Experimental_BatchV4StartOptions): Promise<Experimental_BatchV4StartResult>;
     // (undocumented)
     readonly provider = "openrouter.batch";
     // (undocumented)
@@ -36,10 +42,6 @@ export class OpenRouterBatch implements BatchApi {
     // (undocumented)
     readonly supportedUrls: Record<string, RegExp[]>;
 }
-
-// Warnings were encountered during analysis:
-//
-// src/openrouter/openrouter-batch.ts:42:5 - (ae-forgotten-export) The symbol "Routing" needs to be exported by the entry point index.d.ts
 
 // (No @packageDocumentation comment for this package)
 

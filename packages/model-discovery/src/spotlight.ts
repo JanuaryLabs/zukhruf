@@ -153,26 +153,18 @@ function insideCoreml(path: string): boolean {
 
 /** Whether the Core ML path that Spotlight gave is a folder, as a folder read takes it; a refusal propagates. */
 async function isFolder(path: string): Promise<boolean> {
-  try {
-    return (await stat(path)).isDirectory();
-  } catch (error) {
-    if (['ENOENT', 'ENOTDIR'].some((code) => isErrno(error, code)))
-      return false;
-    throw error;
-  }
+  return (await stat(path, { throwIfNoEntry: false }))?.isDirectory() === true;
 }
 
 /** Whether `folder` holds a `config.json` file. */
 async function holdsConfig(folder: string): Promise<boolean> {
   try {
-    return (await stat(join(folder, 'config.json'))).isFile();
+    const stats = await stat(join(folder, 'config.json'), {
+      throwIfNoEntry: false,
+    });
+    return stats?.isFile() === true;
   } catch (error) {
-    if (
-      ['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM'].some((code) =>
-        isErrno(error, code),
-      )
-    )
-      return false;
+    if (isErrno(error, 'EACCES') || isErrno(error, 'EPERM')) return false;
     throw error;
   }
 }

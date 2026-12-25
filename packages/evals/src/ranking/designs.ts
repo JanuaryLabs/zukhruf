@@ -44,12 +44,12 @@ export interface ComparisonDesign<System, Measure extends string, Verdicts> {
 
 // The part of a result that a design gives: the declared design and its
 // verdicts. compareRuns adds the declaration and the coverage.
-type ManyToOneOwned<System, Measure extends string> = {
+export type ManyToOneResultPart<System, Measure extends string> = {
   readonly design: ManyToOneDesign<System, Measure>;
   readonly verdicts: ManyToOneResult['verdicts'];
 };
 
-type AllPairsOwned<System, Measure extends string> = {
+export type AllPairsResultPart<System, Measure extends string> = {
   readonly design: AllPairsDesign<System, Measure>;
   readonly families: AllPairsResult['families'];
 };
@@ -59,7 +59,7 @@ type AllPairsOwned<System, Measure extends string> = {
 class ManyToOne<System, Measure extends string> implements ComparisonDesign<
   System,
   Measure,
-  ManyToOneOwned<System, Measure>
+  ManyToOneResultPart<System, Measure>
 > {
   readonly systems: readonly [System, ...System[]];
   readonly measures: readonly [Measure, ...Measure[]];
@@ -74,7 +74,7 @@ class ManyToOne<System, Measure extends string> implements ComparisonDesign<
   verdicts(
     comparison: PairedComparison,
     { experiment, score }: Experiments<System, Measure>,
-  ): ManyToOneOwned<System, Measure> {
+  ): ManyToOneResultPart<System, Measure> {
     const { baseline, changes, primary, secondaries } = this.#design;
     const [change, ...more] = changes;
     return {
@@ -95,7 +95,7 @@ class ManyToOne<System, Measure extends string> implements ComparisonDesign<
 class AllPairs<System, Measure extends string> implements ComparisonDesign<
   System,
   Measure,
-  AllPairsOwned<System, Measure>
+  AllPairsResultPart<System, Measure>
 > {
   readonly systems: readonly [System, ...System[]];
   readonly measures: readonly [Measure, ...Measure[]];
@@ -110,7 +110,7 @@ class AllPairs<System, Measure extends string> implements ComparisonDesign<
   verdicts(
     comparison: PairedComparison,
     { experiment, score }: Experiments<System, Measure>,
-  ): AllPairsOwned<System, Measure> {
+  ): AllPairsResultPart<System, Measure> {
     const [one, two, ...more] = this.#design.systems;
     const experiments: readonly [
       IdentifiedExperiment,
@@ -138,8 +138,8 @@ export const ComparisonDesign = {
   from<System, Measure extends string>(
     design: ManyToOneDesign<System, Measure> | AllPairsDesign<System, Measure>,
   ):
-    | ComparisonDesign<System, Measure, ManyToOneOwned<System, Measure>>
-    | ComparisonDesign<System, Measure, AllPairsOwned<System, Measure>> {
+    | ComparisonDesign<System, Measure, ManyToOneResultPart<System, Measure>>
+    | ComparisonDesign<System, Measure, AllPairsResultPart<System, Measure>> {
     switch (design.kind) {
       case 'many-to-one':
         return new ManyToOne(design);

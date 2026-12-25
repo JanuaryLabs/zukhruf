@@ -2,9 +2,14 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { untilAborted } from '@zukhruf/async';
-import { TemporaryFiles, isErrno } from '@zukhruf/fs';
+import { TemporaryFiles } from '@zukhruf/fs';
 import { Server, TcpEndpoint } from '@zukhruf/net';
-import { Command, ExitError, type Process, StartError } from '@zukhruf/process';
+import {
+  Command,
+  ExitError,
+  type Process,
+  ProgramNotFoundError,
+} from '@zukhruf/process';
 
 export interface Sshd extends AsyncDisposable {
   /** The port on 127.0.0.1 where each connection gets its own `sshd -i`. */
@@ -146,7 +151,7 @@ async function testConfig(config: string): Promise<void> {
   })
     .run()
     .catch((error: unknown) => {
-      if (error instanceof StartError && isErrno(error.cause, 'ENOENT')) {
+      if (error instanceof ProgramNotFoundError) {
         throw new Error(
           "The OpenSSH server sshd is missing from the PATH; install OpenSSH's sshd (openssh-server) to run these tests.",
           { cause: error },

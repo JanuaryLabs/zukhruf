@@ -22,7 +22,7 @@ import { type Numbers, barSlice, measure } from './part.ts';
 
 // A bar names a slice and one of its keys when it holds on those samples
 // only, such as values_precision on the pages with offers.
-type SliceKey = readonly [slice: string, key: string];
+export type SliceKey = readonly [slice: string, key: string];
 
 // A score of the run, read in its direction: a score that is better higher
 // has a bar it must reach, and one that is better lower a bar it must stay

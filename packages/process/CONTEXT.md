@@ -62,3 +62,11 @@ _Avoid_: Raw output, pipe (for the stream itself)
 
 **Accepted end**:
 An end that the caller of a run accepts, such as exit code 0. For any other end, the caller throws an `ExitError`.
+
+**Missing program**:
+A program with no file at its path, or whose name is not on the `PATH` of the environment of the command. A person installs it.
+_Avoid_: Command not found (a shell says it with exit code 127, which is an end)
+
+**Refused start**:
+A start that the system did not make, although the folder and the program are there, such as one whose arguments pass its limit.
+_Avoid_: Failed run (a run that ended with an exit code did start)

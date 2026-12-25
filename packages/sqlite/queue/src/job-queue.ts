@@ -27,9 +27,9 @@ import type {
 // ignores since 12.30.0 and removes in its next major (node_modules/pg-boss/
 // dist/types.d.ts:1067-1076): jobs are always fetched in priority, then
 // creation order (ADR 0011).
-type SortOptions = 'priority' | 'orderByCreatedOn';
-export type FetchOptions = Omit<PgBossFetchOptions, SortOptions>;
-export type WorkOptions = Omit<PgBossWorkOptions, SortOptions>;
+export type IgnoredSortOption = 'priority' | 'orderByCreatedOn';
+export type FetchOptions = Omit<PgBossFetchOptions, IgnoredSortOption>;
+export type WorkOptions = Omit<PgBossWorkOptions, IgnoredSortOption>;
 
 // pg-boss's JobWithMetadata with the fields its declaration marks non-null
 // but its runtime returns as null: the schema stores them in nullable columns

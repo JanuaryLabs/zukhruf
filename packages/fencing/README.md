@@ -188,11 +188,6 @@ class MonotonicClockTokenSource implements TokenSource {
   constructor({ clock }: { clock: MonotonicClock }); // clock: process in production
 }
 
-// from '@zukhruf/fencing/file'
-class FileTokenSource implements TokenSource {
-  constructor(directory: string, { clock }: { clock: Clock }); // clock: globalThis in production
-}
-
 class EpochTokenSource implements TokenSource {
   constructor(epoch: bigint); // RangeError: unless 0 <= epoch < 2^31
 }
@@ -201,9 +196,16 @@ class EpochExhaustedError extends RangeError {
   constructor(epoch: bigint);
   readonly epoch: bigint;
 }
+
+// from '@zukhruf/fencing/file'
+class FileTokenSource implements TokenSource {
+  constructor(directory: string, { clock }: { clock: Clock }); // clock: globalThis in production
+}
 ```
 
 `Lease` is the type of `@zukhruf/lease`, and `Clock` is the type of `@zukhruf/async`.
+
+`@zukhruf/fencing/file` also exports `TokenSource` and `FencingToken`, as types only, because `FileTokenSource` uses them. Import the class `FencingToken` from `@zukhruf/fencing`.
 
 ## Documentation
 

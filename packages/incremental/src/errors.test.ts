@@ -9,6 +9,7 @@ import {
   MissingOutputError,
   PipelineBusyError,
   StageFailedError,
+  StagesFailedError,
   UnknownTargetError,
 } from './index.ts';
 import * as own from './pipeline-busy-error.ts';
@@ -78,4 +79,47 @@ void test('report reads the mark of a PipelineBusyError that a second copy of th
   assert.notEqual(copy.PipelineBusyError, PipelineBusyError);
   assert.ok(error instanceof PipelineBusyError);
   assert.deepEqual(reported, { kind: 'operational', message: error.message });
+});
+
+void test('report finds a StagesFailedError operational when the cause of each stage is: the count, then a line for each stage', () => {
+  const cause = new PipelineBusyError('inner.lock.lock');
+
+  const one = report(
+    new StagesFailedError([new StageFailedError('rank', { cause })]),
+  );
+  const two = report(
+    new StagesFailedError([
+      new StageFailedError('rank', { cause }),
+      new StageFailedError('score', { cause }),
+    ]),
+  );
+
+  assert.deepEqual(one, {
+    kind: 'operational',
+    message: `1 stage failed\nThe stage "rank" failed: ${cause.message}`,
+  });
+  assert.deepEqual(two, {
+    kind: 'operational',
+    message: `2 stages failed\nThe stage "rank" failed: ${cause.message}\nThe stage "score" failed: ${cause.message}`,
+  });
+});
+
+void test('report finds a StagesFailedError unexpected when one stage failed for a bug, and prints the stack of each error', () => {
+  const fixable = new PipelineBusyError('inner.lock.lock');
+  const bug = new TypeError('x is undefined');
+  const ranked = new StageFailedError('rank', { cause: fixable });
+  const scored = new StageFailedError('score', { cause: bug });
+  const one = new StagesFailedError([scored]);
+  const two = new StagesFailedError([ranked, scored]);
+
+  assert.deepEqual(report(one), {
+    kind: 'unexpected',
+    stack: [one.stack, scored.stack, bug.stack].join('\nCaused by: '),
+  });
+  assert.deepEqual(report(two), {
+    kind: 'unexpected',
+    stack: [two, ranked, fixable, scored, bug]
+      .map(({ stack }) => stack)
+      .join('\nCaused by: '),
+  });
 });

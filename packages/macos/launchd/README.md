@@ -2,7 +2,7 @@
 
 launchd starts and stops the daemons and agents of macOS. A program that must run with no terminal, at login, on a schedule, or again after a crash, gives launchd a job: a property list file in the format of launchd.plist(5). `launchctl` loads the job into a domain, and launchd runs it as a service. Each program that does this must answer the same questions. Which domain is right? Which subcommands of `launchctl` are right, now that Apple calls `load` and `unload` legacy? How does a changed job replace the service that runs? When has launchd let go of the old service? What does each exit code of `launchctl` mean? This package answers them once.
 
-It runs `/bin/launchctl` with the current subcommands of launchctl(1): `bootstrap`, `bootout`, `enable`, `disable`, `kickstart`, `kill` and `print` ([ADR 0001](./docs/adr/0001-launchctl-is-the-interface-and-only-its-current-subcommands.md)). A job is a TypeScript type with the keys of launchd.plist(5), in Apple's names ([ADR 0002](./docs/adr/0002-a-job-is-the-typed-launchd-plist-with-apples-key-names.md)). The package depends on `@zukhruf/async`, `@zukhruf/fs` and `plist`. It works only on macOS.
+It runs `/bin/launchctl` with the current subcommands of launchctl(1): `bootstrap`, `bootout`, `enable`, `disable`, `kickstart`, `kill` and `print` ([ADR 0001](./docs/adr/0001-launchctl-is-the-interface-and-only-its-current-subcommands.md)). A job is a TypeScript type with the keys of launchd.plist(5), in Apple's names ([ADR 0002](./docs/adr/0002-a-job-is-the-typed-launchd-plist-with-apples-key-names.md)). The package depends on `@zukhruf/async`, `@zukhruf/errors`, `@zukhruf/fs`, `@zukhruf/process` and `plist`. It works only on macOS.
 
 The words in these documents have one meaning each. See the glossary in [CONTEXT.md](./CONTEXT.md). The decisions are in the [ADRs](./docs/adr/). The man pages are on each Mac: `man 5 launchd.plist`, `man 1 launchctl` and `man 3 xpc_events`. A line number in these documents is a line of `man -P cat <section> <page> | col -b | cat -n` on macOS 27.2.
 
@@ -324,11 +324,13 @@ An error has its own class when a caller does something different after it ([ADR
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
 | `ServiceNotFoundError`    | `kickstart()` or `kill()`, and launchctl exits 113 (Could not find specified service): the domain has no service with the label             | Install the job, or bootstrap its job file |
 | `PermissionDeniedError`   | The write or the removal of the job file fails with `EACCES` or `EPERM`, or launchctl exits 1 (Operation not permitted). Daemons need root. | Run as root, or install an agent           |
-| `LaunchdUnavailableError` | `/bin/launchctl` does not start (`ENOENT`): this system is not macOS                                                                        | Skip the work for launchd on this system   |
+| `LaunchdUnavailableError` | There is no `/bin/launchctl`: this system is not macOS                                                                                      | Skip the work for launchd on this system   |
 
 Each class extends a base class, so a broad catch still works. `LaunchdError` is the base of every error of the package. `LaunchctlError` is the base of every answer of launchctl that is an error: it has `args`, `exitCode` and `stderr`. An exit code with no class of its own is a `LaunchctlError`. For example, a bootstrap that launchd refuses often exits 5 (Input/output error) with no reason, and stderr says "Try re-running the command as root for richer errors." A bootstrap of a disabled service exits 5 too, not 119 (Service is disabled), so a disabled service has no class of its own. `launchctl error <code>` decodes each code.
 
 `PermissionDeniedError` comes from the file or from launchctl, so it extends `LaunchdError`. Its `cause` is the error of Node.js or the `LaunchctlError`. Another error of the file system, such as `ENOSPC`, stays the error of Node.js. A cancel rejects with the reason of the signal, as each cancel does ([the async glossary](../../async/CONTEXT.md)).
+
+`LaunchdUnavailableError` is operational: `report` of [@zukhruf/errors](../../errors/README.md) gives a host its message with no stack.
 
 Some answers of launchctl are not errors here:
 
@@ -442,7 +444,7 @@ export interface CancelOptions {
 /** A domain-target of launchctl(1). */
 export type Domain = `gui/${number}` | `user/${number}` | 'system';
 
-/** One label in one domain. A handle: it holds no state, and it exists also when launchd has no such service. */
+/** One label in one domain. A handle: it holds no state, and it exists also when launchd has no such service. `Launchd` makes it; the types `JobFile` and `Launchctl` of its constructor are exported as types only. */
 export class Service {
   readonly label: string;
   /** The job file: <folder>/<label>.plist. */
@@ -615,35 +617,47 @@ export interface MachService {
   HideUntilCheckIn?: boolean;
 }
 
-/** One socket: a Unix domain socket at a path, a secure Unix domain socket, or a network socket. A form never takes the keys of another form (they are `?: never` in the code). */
+/** The keys that only a Unix domain socket takes. */
+export interface UnixDomainSocketKeys {
+  SockPathOwner?: number;
+  SockPathGroup?: number;
+  /** Decimal: property lists have no octal. */
+  SockPathMode?: number;
+}
+
+/** The keys that only a network socket takes. */
+export interface NetworkSocketKeys {
+  SockNodeName?: string;
+  /** A port number, or a service name such as 'ssh'. */
+  SockServiceName?: string | number;
+  SockFamily?: 'IPv4' | 'IPv6' | 'IPv4v6';
+  SockProtocol?: 'TCP' | 'UDP';
+  Bonjour?: boolean | string | readonly string[];
+  MulticastGroup?: string;
+}
+
+/** The keys of another form, which a socket never takes. */
+export type AbsentKeys<Keys> = { [Key in keyof Keys]?: never };
+
+/** One socket: a Unix domain socket at a path, a secure Unix domain socket, or a network socket. A form never takes the keys of another form. */
 export type Socket = {
   SockType?: 'stream' | 'dgram' | 'seqpacket';
   /** true (the default) listens; false connects. */
   SockPassive?: boolean;
 } & (
-  | {
+  | ({
       SockPathName: AbsolutePath;
-      SockPathOwner?: number;
-      SockPathGroup?: number;
-      /** Decimal: property lists have no octal. */
-      SockPathMode?: number;
-    }
-  | {
+      SecureSocketWithKey?: never;
+    } & UnixDomainSocketKeys &
+      AbsentKeys<NetworkSocketKeys>)
+  | ({
+      SockPathName?: never;
       /** The name of the environment variable that gets the path. */
       SecureSocketWithKey: string;
-      SockPathOwner?: number;
-      SockPathGroup?: number;
-      SockPathMode?: number;
-    }
-  | {
-      SockNodeName?: string;
-      /** A port number, or a service name such as 'ssh'. */
-      SockServiceName?: string | number;
-      SockFamily?: 'IPv4' | 'IPv6' | 'IPv4v6';
-      SockProtocol?: 'TCP' | 'UDP';
-      Bonjour?: boolean | string | readonly string[];
-      MulticastGroup?: string;
-    }
+    } & UnixDomainSocketKeys &
+      AbsentKeys<NetworkSocketKeys>)
+  | ({ SockPathName?: never; SecureSocketWithKey?: never } & NetworkSocketKeys &
+      AbsentKeys<UnixDomainSocketKeys>)
 );
 
 /** The two event streams of xpc_events(3). The keys of a stream are event names of your own. */
@@ -690,8 +704,10 @@ export class ServiceNotFoundError extends LaunchctlError {
 /** EACCES or EPERM on the job file, or launchctl exit code 1. `cause` is the error of Node.js or the LaunchctlError. */
 export class PermissionDeniedError extends LaunchdError {}
 
-/** /bin/launchctl did not start (ENOENT): this system is not macOS. `cause` is the StartError of @zukhruf/process, whose own cause is the error of Node.js. */
-export class LaunchdUnavailableError extends LaunchdError {}
+/** There is no /bin/launchctl: this system is not macOS. `cause` is the ProgramNotFoundError of @zukhruf/process, whose own cause is the error of Node.js. */
+export class LaunchdUnavailableError extends LaunchdError {
+  override readonly name = 'LaunchdUnavailableError';
+}
 ```
 
 ### Each call and what it runs

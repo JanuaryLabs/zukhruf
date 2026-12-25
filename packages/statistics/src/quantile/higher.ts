@@ -5,6 +5,6 @@ export class Higher extends QuantileMethod {
   readonly name = 'higher';
 
   protected valueAt(sorted: readonly number[], q: number): number {
-    return QuantileMethod.value(sorted, Math.ceil((sorted.length - 1) * q));
+    return this.value(sorted, Math.ceil((sorted.length - 1) * q));
   }
 }

@@ -8,8 +8,22 @@ import { Clock } from '@zukhruf/async';
 import type { FencedLease } from '@zukhruf/fencing';
 import type { SqlServerDatabase } from '@zukhruf/database/sqlserver';
 
-// Warning: (ae-forgotten-export) The symbol "LockStore" needs to be exported by the entry point index.d.ts
-//
+// @public (undocumented)
+export interface AcquireOptions {
+    signal?: AbortSignal | undefined;
+}
+
+// @public
+export interface LockHandle extends FencedLease, AsyncDisposable {
+}
+
+// @public
+export interface LockStore {
+    acquire(key: string, options?: AcquireOptions): Promise<LockHandle>;
+    isHeld(key: string): Promise<boolean>;
+    tryAcquire(key: string): Promise<LockHandle | undefined>;
+}
+
 // @public
 export class SqlServerStore implements LockStore {
     constructor(database: SqlServerDatabase, options: {
@@ -17,8 +31,6 @@ export class SqlServerStore implements LockStore {
         readonly leaseDuration?: number;
         readonly clock: Clock;
     });
-    // Warning: (ae-forgotten-export) The symbol "AcquireOptions" needs to be exported by the entry point index.d.ts
-    // Warning: (ae-forgotten-export) The symbol "LockHandle" needs to be exported by the entry point index.d.ts
     acquire(key: string, options?: AcquireOptions): Promise<LockHandle>;
     isHeld(key: string): Promise<boolean>;
     tryAcquire(key: string): Promise<LockHandle | undefined>;

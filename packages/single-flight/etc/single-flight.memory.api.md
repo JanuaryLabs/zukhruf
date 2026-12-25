@@ -6,15 +6,34 @@
 
 import type { FencedLease } from '@zukhruf/fencing';
 
-// Warning: (ae-forgotten-export) The symbol "FlightStore" needs to be exported by the entry point index.d.ts
-//
+// @public
+export interface FlightLead<T> extends FencedLease, Disposable {
+    fail(error: unknown): void;
+    land(value: T): T;
+}
+
+// @public
+export interface FlightStore<T> {
+    join(key: string, options: RunOptions): Promise<Joined<T>>;
+}
+
+// @public
+export type Joined<T> = {
+    readonly led: FlightLead<T>;
+} | {
+    readonly value: T;
+};
+
 // @public
 export class MemoryStore<T> implements FlightStore<T> {
-    // Warning: (ae-forgotten-export) The symbol "RunOptions" needs to be exported by the entry point index.d.ts
-    // Warning: (ae-forgotten-export) The symbol "Joined" needs to be exported by the entry point index.d.ts
-    //
     // (undocumented)
     join(key: string, input: RunOptions): Promise<Joined<T>>;
+}
+
+// @public (undocumented)
+export interface RunOptions {
+    onJoin?: (() => void) | undefined;
+    signal?: AbortSignal | undefined;
 }
 
 // (No @packageDocumentation comment for this package)

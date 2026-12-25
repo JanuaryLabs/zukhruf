@@ -6,10 +6,63 @@
 
 import { WallClock } from '@zukhruf/async';
 
-// Warning: (ae-forgotten-export) The symbol "Step" needs to be exported by the entry point testing.d.ts
-// Warning: (ae-forgotten-export) The symbol "CommitMsg" needs to be exported by the entry point testing.d.ts
-// Warning: (ae-forgotten-export) The symbol "Outcome" needs to be exported by the entry point testing.d.ts
-//
+// @public (undocumented)
+export interface Branch {
+    // (undocumented)
+    readonly ref: string;
+    // (undocumented)
+    readonly sha: string;
+}
+
+// @public (undocumented)
+export type BranchCommit = {
+    readonly kind: 'uncommitted';
+    readonly paths: readonly string[];
+} | {
+    readonly kind: 'unchanged';
+} | {
+    readonly kind: 'refused';
+    readonly output: string;
+} | {
+    readonly kind: 'moved';
+    readonly reason: string;
+} | {
+    readonly kind: 'busy';
+} | {
+    readonly kind: 'committed';
+    readonly sha: string;
+    readonly paths: readonly string[];
+    readonly placed: readonly string[];
+    readonly notices: readonly string[];
+};
+
+// @public (undocumented)
+export class Commit extends StagedCommit {
+    constructor(input: CommitOptions);
+    // (undocumented)
+    generate(globs: readonly string[], work: (snapshot: PackagedSnapshot) => Promise<void>): Promise<Generated>;
+}
+
+// @public (undocumented)
+export class CommitMessage {
+    // (undocumented)
+    static read(root: string, environment: NodeJS.ProcessEnv, file: string): Promise<CommitMessage>;
+    // (undocumented)
+    readonly subject: string;
+    // (undocumented)
+    readonly text: string;
+    // (undocumented)
+    readonly trailers: readonly Trailer[];
+}
+
+// @public (undocumented)
+export interface CommitMsg {
+    // (undocumented)
+    readonly commit: StagedCommit;
+    // (undocumented)
+    readonly message: CommitMessage;
+}
+
 // @public (undocumented)
 export function commitMsg(input: {
     root: string;
@@ -17,16 +70,60 @@ export function commitMsg(input: {
     file: string;
 }, steps: readonly Step<CommitMsg>[]): Promise<readonly Outcome[]>;
 
-// Warning: (ae-forgotten-export) The symbol "Commit" needs to be exported by the entry point testing.d.ts
-//
+// @public (undocumented)
+export interface CommitOptions extends StagedCommitOptions {
+    // (undocumented)
+    readonly generated: (tree: string) => void;
+    // (undocumented)
+    readonly notice: (message: string) => void;
+}
+
+// @public (undocumented)
+export type DiffEntry = {
+    readonly change: 'added' | 'modified' | 'type-changed';
+    readonly path: string;
+    readonly kind: TreeEntry['kind'];
+} | {
+    readonly change: 'deleted';
+    readonly path: string;
+};
+
+// @public (undocumented)
+export type Generated = {
+    readonly kind: 'staged';
+    readonly entries: readonly DiffEntry[];
+} | {
+    readonly kind: 'not-staged';
+    readonly entries: readonly DiffEntry[];
+    readonly reason: string;
+};
+
+// @public (undocumented)
+export type HookKind = 'pre-commit' | 'commit-msg' | 'pre-push';
+
+// @public (undocumented)
+export interface Outcome {
+    // (undocumented)
+    readonly kind: 'pass' | 'skip' | 'fail';
+    // (undocumented)
+    readonly message: string;
+}
+
+// @public (undocumented)
+export class PackagedSnapshot extends Snapshot {
+    constructor(clone: SnapshotClone);
+    // (undocumented)
+    bin(name: string, args: readonly string[], options?: RunOptions): Promise<ProcessResult>;
+    // (undocumented)
+    readonly nxCacheDirectory: string;
+}
+
 // @public (undocumented)
 export function preCommit(input: {
     root: string;
     environment: NodeJS.ProcessEnv;
 }, steps: readonly Step<Commit>[]): Promise<readonly Outcome[]>;
 
-// Warning: (ae-forgotten-export) The symbol "Push" needs to be exported by the entry point testing.d.ts
-//
 // @public (undocumented)
 export function prePush(input: {
     root: string;
@@ -37,6 +134,306 @@ export function prePush(input: {
     };
     input: string;
 }, steps: readonly Step<Push>[]): Promise<readonly Outcome[]>;
+
+// @public (undocumented)
+export class PrivateSnapshot extends PackagedSnapshot {
+    constructor(clone: PrivateSnapshotClone);
+    // (undocumented)
+    relinkPackages(): Promise<void>;
+}
+
+// @public (undocumented)
+export interface PrivateSnapshotClone extends SnapshotClone, AsyncDisposable {
+    // (undocumented)
+    readonly relink: () => Promise<void>;
+}
+
+// @public (undocumented)
+export interface ProcessResult {
+    // (undocumented)
+    readonly status: number | null;
+    // (undocumented)
+    readonly stderr: string;
+    // (undocumented)
+    readonly stdout: string;
+}
+
+// @public (undocumented)
+export class Push {
+    // (undocumented)
+    changes(update: Extract<RefUpdate, {
+        kind: 'create' | 'update';
+    }>): Promise<readonly DiffEntry[]>;
+    // (undocumented)
+    checkedOut(): Promise<Branch | undefined>;
+    // (undocumented)
+    commitToBranch(branch: Branch, options: {
+        readonly paths: readonly string[];
+        readonly message: string;
+        readonly work: (snapshot: PrivateSnapshot) => Promise<void>;
+    }): Promise<BranchCommit>;
+    // (undocumented)
+    distanceFromUpstream(branch: Branch): Promise<{
+        readonly ahead: number;
+        readonly behind: number;
+    } | undefined>;
+    // (undocumented)
+    forced(update: RefUpdate): Promise<boolean>;
+    // (undocumented)
+    installWorkingTree(folders: readonly string[]): Promise<readonly string[]>;
+    // (undocumented)
+    lockfileFolders(sha: string): Promise<readonly string[]>;
+    // (undocumented)
+    mergeUpstream(branch: Branch): Promise<UpstreamMerge>;
+    // (undocumented)
+    static read(options: PushOptions): Promise<Push>;
+    // (undocumented)
+    readonly remote: {
+        readonly name: string;
+        readonly url: string;
+    };
+    // (undocumented)
+    snapshot(sha: string, options?: {
+        readonly packages?: false;
+    }): Promise<Snapshot>;
+    // (undocumented)
+    snapshot(sha: string, options: {
+        readonly packages: true;
+    }): Promise<PackagedSnapshot>;
+    // (undocumented)
+    tree(sha: string): Promise<Tree>;
+    // (undocumented)
+    readonly updates: readonly RefUpdate[];
+}
+
+// @public (undocumented)
+export interface PushOptions {
+    // (undocumented)
+    readonly environment: NodeJS.ProcessEnv;
+    // (undocumented)
+    readonly input: string;
+    // (undocumented)
+    readonly remote: {
+        readonly name: string;
+        readonly url: string;
+    };
+    // (undocumented)
+    readonly root: string;
+    // (undocumented)
+    readonly snapshots: Snapshots;
+}
+
+// @public (undocumented)
+export interface RefLine {
+    // (undocumented)
+    readonly localRef: string;
+    // (undocumented)
+    readonly localSha: string;
+    // (undocumented)
+    readonly remoteRef: string;
+    // (undocumented)
+    readonly remoteSha: string;
+}
+
+// @public (undocumented)
+export type RefUpdate = (RefLine & {
+    readonly kind: 'create' | 'update';
+    readonly head: string;
+    readonly base: string | undefined;
+}) | (RefLine & {
+    readonly kind: 'delete';
+});
+
+// @public (undocumented)
+export type RunGit = (...args: string[]) => Promise<string>;
+
+// @public (undocumented)
+export interface RunOptions {
+    // (undocumented)
+    readonly env?: Readonly<Record<string, string>>;
+    // (undocumented)
+    readonly project?: string;
+}
+
+// @public (undocumented)
+export class Snapshot {
+    constructor(clone: SnapshotClone);
+    // (undocumented)
+    readonly folder: string;
+    // (undocumented)
+    run(command: string, args: readonly string[], options?: RunOptions): Promise<ProcessResult>;
+}
+
+// @public (undocumented)
+export interface SnapshotClone {
+    // (undocumented)
+    readonly environment: NodeJS.ProcessEnv;
+    // (undocumented)
+    readonly folder: string;
+    // (undocumented)
+    readonly nxCacheDirectory: string;
+}
+
+// @public (undocumented)
+export class Snapshots implements AsyncDisposable {
+    // (undocumented)
+    [Symbol.asyncDispose](): Promise<void>;
+    constructor(input: SnapshotsOptions);
+    // (undocumented)
+    open(commit: string, name: string, packages: boolean): Promise<SnapshotClone>;
+    // (undocumented)
+    openPrivate(commit: string, name: string): Promise<PrivateSnapshotClone>;
+    // (undocumented)
+    readonly toolEnvironment: NodeJS.ProcessEnv;
+}
+
+// @public (undocumented)
+export interface SnapshotsOptions {
+    // (undocumented)
+    readonly clock: WallClock;
+    // (undocumented)
+    readonly git: RunGit;
+    // (undocumented)
+    readonly hook: HookKind;
+    // (undocumented)
+    readonly notice: (message: string) => void;
+    // (undocumented)
+    readonly root: string;
+    // (undocumented)
+    readonly toolEnvironment: NodeJS.ProcessEnv;
+}
+
+// @public (undocumented)
+export class StagedCommit {
+    constructor(input: StagedCommitOptions);
+    // (undocumented)
+    changes(): Promise<readonly DiffEntry[]>;
+    // (undocumented)
+    protected readonly environment: NodeJS.ProcessEnv;
+    // (undocumented)
+    protected readonly git: RunGit;
+    // (undocumented)
+    gitCommonDirectory(): Promise<string>;
+    // (undocumented)
+    get installRoot(): string;
+    // (undocumented)
+    ownPaths(): Promise<readonly string[]>;
+    // (undocumented)
+    protected readonly root: string;
+    // (undocumented)
+    snapshot(options?: {
+        readonly packages?: false;
+    }): Promise<Snapshot>;
+    // (undocumented)
+    snapshot(options: {
+        readonly packages: true;
+    }): Promise<PackagedSnapshot>;
+    // (undocumented)
+    protected readonly snapshots: Snapshots;
+    // (undocumented)
+    protected stagedCommit(): Promise<string>;
+    // (undocumented)
+    protected stagedTree(): Promise<string>;
+    // (undocumented)
+    touches(globs: readonly string[]): Promise<boolean>;
+    // (undocumented)
+    tree(): Promise<Tree>;
+}
+
+// @public (undocumented)
+export interface StagedCommitOptions {
+    // (undocumented)
+    readonly environment: NodeJS.ProcessEnv;
+    // (undocumented)
+    readonly root: string;
+    // (undocumented)
+    readonly snapshots: Snapshots;
+}
+
+// @public (undocumented)
+export abstract class Step<Subject> {
+    // (undocumented)
+    protected fail(message: string): Outcome;
+    // (undocumented)
+    abstract readonly name: string;
+    // (undocumented)
+    protected pass(message?: string): Outcome;
+    // (undocumented)
+    abstract run(subject: Subject): Promise<Outcome>;
+    // (undocumented)
+    protected skip(message: string): Outcome;
+}
+
+// @public (undocumented)
+export interface Trailer {
+    // (undocumented)
+    readonly key: string;
+    // (undocumented)
+    readonly value: string;
+}
+
+// @public (undocumented)
+export class Tree {
+    // (undocumented)
+    entries(globs?: readonly string[]): readonly TreeEntry[];
+    // (undocumented)
+    readonly id: string;
+    // (undocumented)
+    static list(id: string, git: RunGit): Promise<Tree>;
+    // (undocumented)
+    read(path: string): Promise<string | undefined>;
+}
+
+// @public (undocumented)
+export interface TreeEntry {
+    // (undocumented)
+    readonly kind: 'file' | 'link' | 'submodule';
+    // (undocumented)
+    readonly path: string;
+}
+
+// @public (undocumented)
+export interface UpstreamAdvance {
+    // (undocumented)
+    readonly count: number;
+    // (undocumented)
+    readonly notices: readonly string[];
+    // (undocumented)
+    readonly paths: readonly string[];
+    // (undocumented)
+    readonly placed: readonly string[];
+    // (undocumented)
+    readonly sha: string;
+}
+
+// @public (undocumented)
+export type UpstreamMerge = {
+    readonly kind: 'fetchFailed';
+    readonly reason: string;
+} | {
+    readonly kind: 'current';
+} | {
+    readonly kind: 'conflict';
+    readonly paths: readonly string[];
+    readonly count: number;
+} | {
+    readonly kind: 'uncommitted';
+    readonly paths: readonly string[];
+} | {
+    readonly kind: 'moved';
+    readonly reason: string;
+} | {
+    readonly kind: 'busy';
+} | {
+    readonly kind: 'unrelated';
+} | {
+    readonly kind: 'rewritten';
+    readonly count: number;
+} | ({
+    readonly kind: 'merged';
+} & UpstreamAdvance) | ({
+    readonly kind: 'fastForwarded';
+} & UpstreamAdvance);
 
 // (No @packageDocumentation comment for this package)
 

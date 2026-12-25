@@ -17,6 +17,9 @@ export function atomicWrite(path: string, content: string | Uint8Array, input: {
 }): Promise<void>;
 
 // @public
+export function containsPath(folder: string, path: string): boolean;
+
+// @public
 export function createExclusive(path: string, content: string, input: {
     clock: Clock;
 }): Promise<boolean>;
@@ -121,6 +124,9 @@ export function glob(fileSystem: FileSystem, pattern: string): Promise<string[]>
 
 // @public (undocumented)
 export function isErrno(error: unknown, code: string): boolean;
+
+// @public
+export function isMissingFileError(error: unknown): boolean;
 
 // @public
 export class NetworkDirectoryError extends Error {

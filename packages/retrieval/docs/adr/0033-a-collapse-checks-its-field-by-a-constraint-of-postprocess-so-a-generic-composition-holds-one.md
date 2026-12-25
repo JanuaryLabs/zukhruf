@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-12-14 (backlog #8228).
 
+Amended on 2026-12-25 (#10138): `Holding` is now the exported `PassageWithField`, and the `FieldOf` of this ADR is now the exported `PassageField` (cce7da45c).
+
 Decision-makers: Ezz (go on #8228, 2026-12-14, after checking it is a missing capability and not a misuse), from the probes below.
 
 [ADR 0015](./0015-a-passage-is-typed-by-its-metadata-and-only-a-stored-passage-has-source-seq-start-and-end.md) checks the field of a `Collapse` twice: the class takes `F extends FieldOf<P>`, and `postprocess` takes only passages that have `F`, as `readonly I[] & (F extends FieldOf<I['passage']> ? unknown : never)`. The second check is the one that matters for a `Collapse` without a type argument: its `P` is `StoredPassage`, whose bag metadata takes any key, so only the passages of the retriever reject `new Collapse({ field: 'metadata.prodcut' })`.

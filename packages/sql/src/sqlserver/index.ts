@@ -23,13 +23,5 @@ export {
   SqlServerValueOutOfRangeError,
   mapDriverError,
 } from './sqlserver-error.ts';
-export type {
-  SqlServerConnection,
-  SqlServerDataSource,
-  SqlServerIsolationLevel,
-  SqlServerParameter,
-  SqlServerParameters,
-  SqlServerQueryable,
-  SqlServerRow,
-  SqlServerTransaction,
-} from './sqlserver-queryable.ts';
+export type { SqlServerMessage } from './sqlserver-error.ts';
+export type * from './sqlserver-queryable.ts';

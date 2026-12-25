@@ -8,6 +8,11 @@ import type { FencedLease } from '@zukhruf/fencing';
 import { TokenSource } from '@zukhruf/fencing';
 import type { Worker } from 'node:worker_threads';
 
+// @public (undocumented)
+export interface AcquireOptions {
+    signal?: AbortSignal | undefined;
+}
+
 // @public
 export class CoordinatorUnavailableError extends Error {
     constructor(key: string);
@@ -16,15 +21,46 @@ export class CoordinatorUnavailableError extends Error {
 }
 
 // @public
+export abstract class DelegatingLockStore implements FifoOperations {
+    protected constructor(inner: FifoOperations);
+    // (undocumented)
+    acquire(key: string, options?: AcquireOptions): Promise<LockHandle>;
+    // (undocumented)
+    isHeld(key: string): Promise<boolean>;
+    // (undocumented)
+    tryAcquire(key: string): Promise<LockHandle | undefined>;
+    // (undocumented)
+    waiting(key: string): Promise<number>;
+}
+
+// @public
+export interface FifoLockStore extends LockStore {
+    // (undocumented)
+    readonly order: 'first-come';
+    waiting(key: string): Promise<number>;
+}
+
+// @public
+export type FifoOperations = Omit<FifoLockStore, 'order'>;
+
+// @public
 export class GrantFailedError extends Error {
     constructor(key: string, reason: string);
     // (undocumented)
     readonly key: string;
 }
 
-// Warning: (ae-forgotten-export) The symbol "DelegatingLockStore" needs to be exported by the entry point index.d.ts
-// Warning: (ae-forgotten-export) The symbol "FifoLockStore" needs to be exported by the entry point index.d.ts
-//
+// @public
+export interface LockHandle extends FencedLease, AsyncDisposable {
+}
+
+// @public
+export interface LockStore {
+    acquire(key: string, options?: AcquireOptions): Promise<LockHandle>;
+    isHeld(key: string): Promise<boolean>;
+    tryAcquire(key: string): Promise<LockHandle | undefined>;
+}
+
 // @public
 export class ThreadLockCoordinator extends DelegatingLockStore implements FifoLockStore {
     constructor(input?: ThreadLockCoordinatorOptions);

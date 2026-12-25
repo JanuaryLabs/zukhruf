@@ -6,6 +6,43 @@
 
 import type { DatabaseSync } from 'node:sqlite';
 
+// @public
+export type Drift = 'missing' | 'stale' | 'fits';
+
+// @public
+export type DriftedObject = {
+    readonly name: string;
+    readonly kind: ObjectKind;
+    readonly drift: 'missing' | 'stale';
+};
+
+// @public (undocumented)
+export type DriftReport = {
+    readonly drift: Drift;
+    readonly objects: readonly DriftedObject[];
+    readonly leftovers: readonly Leftover[];
+};
+
+// @public
+export type Leftover = {
+    readonly name: string;
+    readonly kind: ObjectKind;
+};
+
+// @public (undocumented)
+export type ObjectKind = 'table' | 'virtual table' | 'trigger' | 'index' | 'view' | 'sequence' | 'function' | 'procedure' | 'schema' | 'comment' | 'fulltext catalog' | 'fulltext index';
+
+// @public
+export type RemovedTable = {
+    readonly name: string;
+    readonly kind: 'table';
+    readonly drift: 'removed';
+    readonly rows: number;
+};
+
+// @public
+export type Rows = 'replace' | 'keep';
+
 // @public (undocumented)
 export class SqliteDeclaration {
     constructor(statements: readonly string[], options: {
@@ -18,17 +55,11 @@ export class SqliteDeclaration {
     }): void;
     // (undocumented)
     check(database: DatabaseSync): void;
-    // Warning: (ae-forgotten-export) The symbol "DriftReport" needs to be exported by the entry point sqlite.d.ts
-    //
     // (undocumented)
     drift(database: DatabaseSync): DriftReport;
     // (undocumented)
     readonly statements: readonly string[];
 }
-
-// Warnings were encountered during analysis:
-//
-// src/sqlite/sqlite-declaration.ts:126:44 - (ae-forgotten-export) The symbol "Rows" needs to be exported by the entry point sqlite.d.ts
 
 // (No @packageDocumentation comment for this package)
 

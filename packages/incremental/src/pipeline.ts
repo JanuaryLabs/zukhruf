@@ -37,13 +37,22 @@ import { type DeclaredStage, Pruning } from './pruning.ts';
 import { StageFailedError } from './stage-failed-error.ts';
 import { type GraphEdge, type GraphNode, StageGraph } from './stage-graph.ts';
 import type { Glob, RelativePath, Stage } from './stage.ts';
+import { StagesFailedError } from './stages-failed-error.ts';
 import {
   type Current,
   entryOf,
   reasonsAgainst,
   stageIdentity,
 } from './staleness.ts';
-import type { PlanStep, Reason, RunEvent, Selection } from './status.ts';
+import type {
+  FailurePolicy,
+  KeepGoingEvent,
+  PlanStep,
+  Reason,
+  RunEvent,
+  RunOptions,
+  Selection,
+} from './status.ts';
 import { UnknownTargetError } from './unknown-target-error.ts';
 
 // An input as the order reads it: a path, or a glob with the folder that
@@ -68,6 +77,17 @@ type Linked = Checked & {
 
 // What a selection does with a stage: run it when it is stale, or show it.
 type Role = 'select' | 'hold';
+
+// What the stages of one run share, under each failure policy.
+type Run = {
+  readonly selected: readonly Linked[];
+  readonly signal: AbortSignal;
+  readonly lockPath: string;
+  /** The entries of the lock. A stage that ran puts its new one in. */
+  readonly entries: Map<string, LockEntry>;
+  readonly reader: CodeReader;
+  readonly ran: Set<Linked>;
+};
 
 export class Pipeline {
   readonly #graph: StageGraph;
@@ -200,74 +220,137 @@ export class Pipeline {
   /**
    * Takes the file lock, then runs the plan one stage at a time, and gives
    * its events. The status of each stage is computed again just before it,
-   * so an upstream that wrote the same bytes cuts the run off there.
+   * so an upstream that wrote the same bytes cuts the run off there. Without
+   * `failurePolicy`, the run stops at the first failed stage (ADR 0014).
    */
   run(
-    selection: Selection & { readonly signal?: AbortSignal } = {},
-  ): EventStream<RunEvent> {
+    options?: RunOptions & { readonly failurePolicy?: 'stop' },
+  ): EventStream<RunEvent>;
+  /**
+   * With `keep-going`, the run goes past a failed stage, and ends with one
+   * `StagesFailedError` when a stage failed (ADR 0014).
+   */
+  run(
+    options: RunOptions & { readonly failurePolicy: FailurePolicy },
+  ): EventStream<KeepGoingEvent>;
+  run(
+    options: RunOptions & { readonly failurePolicy?: FailurePolicy } = {},
+  ): EventStream<KeepGoingEvent> {
     // Reads one event ahead, so a stage runs while the host handles its start.
-    return Readable.from(this.#events(selection));
+    return Readable.from(
+      options.failurePolicy === 'keep-going'
+        ? this.#events(options, (run) => this.#keepGoing(run))
+        : this.#events(options, (run) => this.#stopAtFailure(run)),
+    );
   }
 
-  async *#events({
-    targets,
-    signal = new AbortController().signal,
-  }: Selection & { readonly signal?: AbortSignal }): AsyncGenerator<RunEvent> {
+  async *#events<Event>(
+    { targets, signal = new AbortController().signal }: RunOptions,
+    eventsOf: (run: Run) => AsyncGenerator<Event>,
+  ): AsyncGenerator<Event> {
     const roles = this.#roles(targets);
     const lockPath = join(this.#root, this.#lock);
     using fileLock = FileLock.open(`${lockPath}.lock`);
     if (!fileLock.tryLock()) throw new PipelineBusyError(`${this.#lock}.lock`);
     const entries = await readLock(lockPath, this.#lock);
     if (this.#recordPolicies(entries)) await writeLock(lockPath, entries);
-    const reader = new CodeReader();
-    const ran = new Set<Linked>();
-    for (const ordered of this.#ordered) {
-      if (roles.get(ordered) !== 'select') continue;
-      signal.throwIfAborted();
-      const { stage } = ordered;
-      const current = await this.#current(ordered, reader);
-      const entry = entries.get(stage.name);
-      const [first, ...rest]: Reason[] =
-        entry === undefined
-          ? [{ kind: 'never-run' }]
-          : await reasonsAgainst(entry, current);
-      if (first === undefined) {
-        const cutoff = ordered.upstream.some((upstream) => ran.has(upstream));
-        yield { type: cutoff ? 'cutoff' : 'skip', stage: stage.name };
+    yield* eventsOf({
+      selected: this.#ordered.filter((each) => roles.get(each) === 'select'),
+      signal,
+      lockPath,
+      entries,
+      reader: new CodeReader(),
+      ran: new Set(),
+    });
+  }
+
+  async *#stopAtFailure(run: Run): AsyncGenerator<RunEvent> {
+    for (const ordered of run.selected) {
+      run.signal.throwIfAborted();
+      const failure = yield* this.#stage(ordered, run);
+      if (failure !== undefined) throw failure;
+    }
+  }
+
+  async *#keepGoing(run: Run): AsyncGenerator<KeepGoingEvent> {
+    // Each failure in run order, with the failed stage and each stage that did
+    // not start because of it.
+    const failures = new Map<StageFailedError, Set<Linked>>();
+    for (const ordered of run.selected) {
+      run.signal.throwIfAborted();
+      const [first, ...rest] = [...failures].filter(([, stopped]) =>
+        ordered.upstream.some((upstream) => stopped.has(upstream)),
+      );
+      if (first !== undefined) {
+        for (const [, stopped] of [first, ...rest]) stopped.add(ordered);
+        yield {
+          type: 'upstream-failed',
+          stage: ordered.stage.name,
+          failed: [first[0].stage, ...rest.map(([{ stage }]) => stage)],
+        };
         continue;
       }
-      yield { type: 'start', stage: stage.name, reasons: [first, ...rest] };
-      try {
-        await stage.run({
-          signal,
-          inputs: [...current.inputs.keys()].map((path) =>
-            join(this.#root, path),
-          ),
-          identity: stageIdentity(current),
-        });
-        await this.#checkOutputs(ordered.outputs);
-      } catch (error) {
-        // An abort ends the run with the signal's reason, during a stage as
-        // between two stages, as Node's functions that take a signal do.
-        signal.throwIfAborted();
-        throw new StageFailedError(stage.name, { cause: error });
-      }
-      const outputs = await outputFingerprints(this.#root, ordered.outputs);
-      entries.set(
-        stage.name,
-        await entryOf(
-          entry,
-          { ...current, outputs },
-          {
-            removalPolicy: stage.removalPolicy,
-            formerOutputs: await this.#formerOutputs(entry, outputs),
-          },
-        ),
-      );
-      await writeLock(lockPath, entries);
-      ran.add(ordered);
-      yield { type: 'done', stage: stage.name };
+      const failure = yield* this.#stage(ordered, run);
+      if (failure === undefined) continue;
+      failures.set(failure, new Set([ordered]));
+      yield { type: 'failed', stage: ordered.stage.name, error: failure };
     }
+    const [first, ...rest] = failures.keys();
+    if (first === undefined) return;
+    run.signal.throwIfAborted();
+    throw new StagesFailedError([first, ...rest]);
+  }
+
+  // Runs one stage when it is stale. Gives its events and returns its failure:
+  // the failure policy says what the run does next.
+  async *#stage(
+    ordered: Linked,
+    { signal, lockPath, entries, reader, ran }: Run,
+  ): AsyncGenerator<RunEvent, StageFailedError | undefined> {
+    const { stage } = ordered;
+    const current = await this.#current(ordered, reader);
+    const entry = entries.get(stage.name);
+    const [first, ...rest]: Reason[] =
+      entry === undefined
+        ? [{ kind: 'never-run' }]
+        : await reasonsAgainst(entry, current);
+    if (first === undefined) {
+      const cutoff = ordered.upstream.some((upstream) => ran.has(upstream));
+      yield { type: cutoff ? 'cutoff' : 'skip', stage: stage.name };
+      return undefined;
+    }
+    yield { type: 'start', stage: stage.name, reasons: [first, ...rest] };
+    try {
+      await stage.run({
+        signal,
+        inputs: [...current.inputs.keys()].map((path) =>
+          join(this.#root, path),
+        ),
+        identity: stageIdentity(current),
+      });
+      await this.#checkOutputs(ordered.outputs);
+    } catch (error) {
+      // An abort ends the run with the signal's reason, during a stage as
+      // between two stages, as Node's functions that take a signal do.
+      signal.throwIfAborted();
+      return new StageFailedError(stage.name, { cause: error });
+    }
+    const outputs = await outputFingerprints(this.#root, ordered.outputs);
+    entries.set(
+      stage.name,
+      await entryOf(
+        entry,
+        { ...current, outputs },
+        {
+          removalPolicy: stage.removalPolicy,
+          formerOutputs: await this.#formerOutputs(entry, outputs),
+        },
+      ),
+    );
+    await writeLock(lockPath, entries);
+    ran.add(ordered);
+    yield { type: 'done', stage: stage.name };
+    return undefined;
   }
 
   // Each declared output is there after the run: a file, or a folder.

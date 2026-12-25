@@ -33,8 +33,88 @@ import { UpdateQueueOptions } from 'pg-boss';
 import { WorkHandler } from 'pg-boss';
 import type { WorkOptions as WorkOptions_2 } from 'pg-boss';
 
-// Warning: (ae-forgotten-export) The symbol "JobQueue" needs to be exported by the entry point index.d.ts
-//
+// @public (undocumented)
+export type FetchOptions = Omit<FetchOptions_2, IgnoredSortOption>;
+
+// @public (undocumented)
+export type FoundJob<T> = Omit<JobWithMetadata<T>, 'startedOn' | 'deadLetter' | 'retryDelayMax' | 'output' | 'sourceOutput' | 'policy' | 'signal'> & {
+    policy: QueuePolicy | null;
+    startedOn: Date | null;
+    deadLetter: string | null;
+    retryDelayMax?: number | null;
+    output: unknown;
+    sourceOutput: unknown;
+};
+
+// @public (undocumented)
+export type IgnoredSortOption = 'priority' | 'orderByCreatedOn';
+
+// @public (undocumented)
+export interface JobQueue {
+    // (undocumented)
+    cancel(name: string, id: string | string[] | JobAttempt | JobAttempt[]): Promise<CommandResponse>;
+    // (undocumented)
+    complete(name: string, id: string | string[] | JobAttempt | JobAttempt[], data?: object | null, options?: CompleteOptions): Promise<CommandResponse>;
+    // (undocumented)
+    createQueue(name: string, options?: Omit<Queue, 'name'>): Promise<void>;
+    // (undocumented)
+    deleteQueue(name: string): Promise<void>;
+    // (undocumented)
+    fail(name: string, id: string | string[] | JobAttempt | JobAttempt[], data?: unknown): Promise<CommandResponse>;
+    // (undocumented)
+    fetch(name: string, options: FetchOptions & {
+        includeMetadata: true;
+    }): Promise<JobWithMetadata<unknown>[]>;
+    // (undocumented)
+    fetch(name: string, options?: FetchOptions): Promise<Job<unknown>[]>;
+    // (undocumented)
+    findJobs(name: string, options?: FindJobsOptions): Promise<FoundJob<unknown>[]>;
+    // (undocumented)
+    getQueues(names?: string[], options?: ListOptions): Promise<ListedQueue[]>;
+    // (undocumented)
+    getQueueStats(name: string, options?: QueueStatsOptions): Promise<QueueStats[]>;
+    // (undocumented)
+    offWork(name: string, options?: OffWorkOptions): Promise<void>;
+    // (undocumented)
+    on(event: 'error', listener: (error: Error) => void): this;
+    // (undocumented)
+    schedule(name: string, cron: string, data?: object | null, options?: ScheduleOptions): Promise<void>;
+    // (undocumented)
+    send(request: Request_2): Promise<string | null>;
+    // (undocumented)
+    send(name: string, data?: object | null, options?: SendOptions): Promise<string | null>;
+    // (undocumented)
+    start(options?: StartOptions): Promise<this>;
+    // (undocumented)
+    stop(options?: StopOptions): Promise<void>;
+    // (undocumented)
+    touch(name: string, id: string | string[] | JobAttempt | JobAttempt[]): Promise<CommandResponse>;
+    // (undocumented)
+    unschedule(name: string, key?: string): Promise<void>;
+    // (undocumented)
+    updateQueue(name: string, options?: UpdateQueueOptions): Promise<void>;
+    // (undocumented)
+    work(name: string, handler: WorkHandler<unknown>): Promise<string>;
+    // (undocumented)
+    work(name: string, options: WorkOptions, handler: WorkHandler<unknown>): Promise<string>;
+}
+
+// @public (undocumented)
+export type ListedQueue = Omit<QueueResult, 'deadLetter' | 'retryDelayMax' | 'heartbeatSeconds' | 'singletonsActive'> & {
+    deadLetter?: string | null;
+    retryDelayMax?: number | null;
+    heartbeatSeconds?: number | null;
+    singletonsActive: (string | null)[] | null;
+};
+
+// @public (undocumented)
+export interface SqliteJobQueueOptions extends Pick<MaintenanceOptions, 'supervise' | 'superviseIntervalSeconds' | 'monitorIntervalSeconds' | 'maintenanceIntervalSeconds' | 'queueCacheIntervalSeconds' | 'warningQueueSize'>, Pick<SchedulingOptions, 'schedule' | 'cronMonitorIntervalSeconds' | 'cronWorkerIntervalSeconds' | 'clockMonitorIntervalSeconds'> {
+    // (undocumented)
+    clock?: Clock;
+    // (undocumented)
+    useListenNotify?: boolean;
+}
+
 // @public
 export class SqliteJobQueueThread extends EventEmitter<Pick<PgBossEventMap, 'error' | 'warning' | 'wip' | 'stopped'>> implements JobQueue, AsyncDisposable {
     [Symbol.asyncDispose](): Promise<void>;
@@ -49,20 +129,14 @@ export class SqliteJobQueueThread extends EventEmitter<Pick<PgBossEventMap, 'err
     deleteQueue(name: string): Promise<void>;
     // (undocumented)
     fail(name: string, id: string | string[] | JobAttempt | JobAttempt[], data?: unknown): Promise<CommandResponse>;
-    // Warning: (ae-forgotten-export) The symbol "FetchOptions" needs to be exported by the entry point index.d.ts
-    //
     // (undocumented)
     fetch(name: string, options: FetchOptions & {
         includeMetadata: true;
     }): Promise<JobWithMetadata<unknown>[]>;
     // (undocumented)
     fetch(name: string, options?: FetchOptions): Promise<Job<unknown>[]>;
-    // Warning: (ae-forgotten-export) The symbol "FoundJob" needs to be exported by the entry point index.d.ts
-    //
     // (undocumented)
     findJobs(name: string, options?: FindJobsOptions): Promise<FoundJob<unknown>[]>;
-    // Warning: (ae-forgotten-export) The symbol "ListedQueue" needs to be exported by the entry point index.d.ts
-    //
     // (undocumented)
     getQueues(names?: string[], options?: ListOptions): Promise<ListedQueue[]>;
     // (undocumented)
@@ -75,7 +149,6 @@ export class SqliteJobQueueThread extends EventEmitter<Pick<PgBossEventMap, 'err
     send(request: Request_2): Promise<string | null>;
     // (undocumented)
     send(name: string, data?: object | null, options?: SendOptions): Promise<string | null>;
-    // Warning: (ae-forgotten-export) The symbol "StartOptions" needs to be exported by the entry point index.d.ts
     start(options?: StartOptions): Promise<this>;
     stop(options?: StopOptions): Promise<void>;
     // (undocumented)
@@ -86,19 +159,21 @@ export class SqliteJobQueueThread extends EventEmitter<Pick<PgBossEventMap, 'err
     updateQueue(name: string, options?: UpdateQueueOptions): Promise<void>;
     // (undocumented)
     work(name: string, handler: WorkHandler<unknown>): Promise<string>;
-    // Warning: (ae-forgotten-export) The symbol "WorkOptions" needs to be exported by the entry point index.d.ts
-    //
     // (undocumented)
     work(name: string, options: WorkOptions, handler: WorkHandler<unknown>): Promise<string>;
 }
 
-// Warning: (ae-forgotten-export) The symbol "SqliteJobQueueOptions" needs to be exported by the entry point index.d.ts
-//
 // @public (undocumented)
 export interface SqliteJobQueueThreadOptions extends SqliteJobQueueOptions {
     path: string;
     resourceLimits?: ResourceLimits;
 }
+
+// @public (undocumented)
+export type StartOptions = NonNullable<Parameters<PgBoss['start']>[0]>;
+
+// @public (undocumented)
+export type WorkOptions = Omit<WorkOptions_2, IgnoredSortOption>;
 
 // (No @packageDocumentation comment for this package)
 

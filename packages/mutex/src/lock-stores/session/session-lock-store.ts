@@ -43,14 +43,14 @@ export interface SessionLockDialect<Session> {
 }
 
 /** The dialect of a store that asks the holder of a key on a session of its own. */
-export interface HeldOnASessionDialect<
+export interface SessionLockStoreDialect<
   Session,
 > extends SessionLockDialect<Session> {
   /** Whether any session holds the lock now. It never acquires the lock. */
   isHeld(session: Session, lock: SessionLock): Promise<boolean>;
 }
 
-export interface SessionLocksOptions<Session> {
+export interface SessionLockStoreOptions<Session> {
   /**
    * Gives a new session; a cancel of `signal` may reject it. The store owns
    * each session that it gets.
@@ -81,11 +81,11 @@ export class SessionLocks<Session> implements Pick<
   'acquire' | 'tryAcquire'
 > {
   readonly #turns = new InProcessTurns();
-  readonly #options: SessionLocksOptions<Session>;
+  readonly #options: SessionLockStoreOptions<Session>;
   readonly #dialect: SessionLockDialect<Session>;
 
   constructor(
-    options: SessionLocksOptions<Session>,
+    options: SessionLockStoreOptions<Session>,
     dialect: SessionLockDialect<Session>,
   ) {
     this.#options = options;
@@ -143,11 +143,11 @@ export class SessionLocks<Session> implements Pick<
 export class SessionLockStore<Session> implements LockStore {
   readonly #locks: SessionLocks<Session>;
   readonly #connect: () => Promise<Session>;
-  readonly #dialect: HeldOnASessionDialect<Session>;
+  readonly #dialect: SessionLockStoreDialect<Session>;
 
   constructor(
-    options: SessionLocksOptions<Session>,
-    dialect: HeldOnASessionDialect<Session>,
+    options: SessionLockStoreOptions<Session>,
+    dialect: SessionLockStoreDialect<Session>,
   ) {
     this.#locks = new SessionLocks(options, dialect);
     this.#connect = () => options.connect(undefined);

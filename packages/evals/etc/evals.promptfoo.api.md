@@ -13,17 +13,58 @@ export class AssertionModule<Name extends string> {
     readonly functions: Readonly<Record<Name, (output: unknown, context: VarsContext) => GradingResult>>;
 }
 
-// Warning: (ae-forgotten-export) The symbol "Weighted" needs to be exported by the entry point index.d.ts
-//
 // @public (undocumented)
 export class BreakdownAssertion<Case extends Weighted, Input> {
-    // Warning: (ae-forgotten-export) The symbol "Grouped" needs to be exported by the entry point index.d.ts
     constructor(grouped: Grouped<Input, unknown>, input: {
         readonly comparer: Comparer<Case, Input>;
         readonly cases: CaseReader<Case>;
     });
     // (undocumented)
     grade(label: string): (output: unknown, context: VarsContext) => GradingResult;
+}
+
+// @public (undocumented)
+export type Call = {
+    readonly replayed: false;
+    readonly latencyMs: number;
+} | {
+    readonly replayed: true;
+    readonly latencyMs?: never;
+};
+
+// @public (undocumented)
+export type Calls<K extends Call> = {
+    readonly call: Extract<K, {
+        readonly replayed: true;
+    }>;
+    readonly calls: readonly Extract<ModelCall, {
+        readonly replayed: true;
+    }>[];
+} | {
+    readonly call: Extract<K, {
+        readonly replayed: false;
+    }>;
+    readonly calls: readonly ModelCall[];
+};
+
+// @public (undocumented)
+export interface CaseReader<Case extends Weighted> {
+    // (undocumented)
+    from(config: Readonly<Record<string, unknown>>): Case;
+}
+
+// @public (undocumented)
+export type Check = {
+    readonly name: string;
+    readonly passed: boolean;
+    readonly score: number;
+    readonly reason: string;
+};
+
+// @public (undocumented)
+export interface Comparer<Case extends Weighted, Input> {
+    // (undocumented)
+    compare(actual: unknown, testCase: Case): Input;
 }
 
 // @public (undocumented)
@@ -67,6 +108,22 @@ export type GradingResult = {
 };
 
 // @public (undocumented)
+export abstract class Grouped<Input, Group = Input> {
+    constructor(scorer: Scorer<Group>);
+    // (undocumented)
+    protected abstract groups(input: Input): Iterable<[string, Group]>;
+    // (undocumented)
+    ratios(input: Input, label: string): [string, Ratio][];
+}
+
+// @public (undocumented)
+export type ModelCall = Call & {
+    readonly requestModel: string;
+    readonly responseModel: string | undefined;
+    readonly usage: Usage | undefined;
+};
+
+// @public (undocumented)
 export type ModuleAssertion = ScorerAssertion<Weighted, unknown> | BreakdownAssertion<Weighted, unknown>;
 
 // @public (undocumented)
@@ -83,9 +140,6 @@ export class PromptfooModelCall {
         readonly requestModel: (result: PromptfooResult) => string;
         readonly responseModel: (result: PromptfooResult) => string | undefined;
     });
-    // Warning: (ae-forgotten-export) The symbol "Calls" needs to be exported by the entry point index.d.ts
-    // Warning: (ae-forgotten-export) The symbol "ModelCall" needs to be exported by the entry point index.d.ts
-    //
     // (undocumented)
     from(result: PromptfooResult): Calls<ModelCall>;
 }
@@ -139,8 +193,6 @@ export type PromptfooResult = {
     };
 };
 
-// Warning: (ae-forgotten-export) The symbol "Sample" needs to be exported by the entry point index.d.ts
-//
 // @public (undocumented)
 export class PromptfooSamples<Answer, C extends Weighted, P extends {
     readonly call: Call;
@@ -151,8 +203,58 @@ export class PromptfooSamples<Answer, C extends Weighted, P extends {
 }
 
 // @public (undocumented)
+export class Ratio {
+    constructor(part: number, whole: number);
+    // (undocumented)
+    readonly part: number;
+    // (undocumented)
+    get quotient(): number | undefined;
+    // (undocumented)
+    times(weight: number): Ratio;
+    // (undocumented)
+    get value(): number;
+    // (undocumented)
+    readonly whole: number;
+}
+
+// @public (undocumented)
+export type Sample<Answer, C extends Weighted> = (SampleFacts<C> & {
+    readonly outcome: 'answered';
+    readonly answer: Answer;
+}) | (SampleFacts<C> & {
+    readonly outcome: 'failed';
+    readonly answer: null;
+    readonly error: string;
+});
+
+// @public (undocumented)
+export type SampleFacts<C extends Weighted> = {
+    readonly test: string;
+    readonly epoch: number;
+    readonly case: C;
+    readonly scorecard: Pick<Scorecard, 'ratios'>;
+    readonly metadata: Readonly<Record<string, string | number | boolean>>;
+};
+
+// @public (undocumented)
+export type Scorecard = {
+    readonly passed: boolean;
+    readonly score: number;
+    readonly reason: string;
+    readonly ratios: ReadonlyMap<string, Ratio>;
+    readonly checks: readonly Check[];
+};
+
+// @public (undocumented)
+export interface Scorer<Input> {
+    // (undocumented)
+    readonly higherIsBetter: boolean;
+    // (undocumented)
+    score(input: Input): Ratio;
+}
+
+// @public (undocumented)
 export class ScorerAssertion<Case extends Weighted, Input> {
-    // Warning: (ae-forgotten-export) The symbol "Scorer" needs to be exported by the entry point index.d.ts
     constructor(scorer: Scorer<Input>, input: {
         readonly weight: number;
         readonly threshold: number;
@@ -184,15 +286,22 @@ export class UnscoredAnswerError extends Error {
 }
 
 // @public (undocumented)
+export type Usage = {
+    readonly input: number;
+    readonly output: number;
+    readonly cachedInput: number;
+    readonly cost: number | undefined;
+};
+
+// @public (undocumented)
 export type VarsContext = {
     readonly vars: Readonly<Record<string, unknown>>;
 };
 
-// Warnings were encountered during analysis:
-//
-// src/promptfoo/breakdown-assertion.ts:27:7 - (ae-forgotten-export) The symbol "Comparer" needs to be exported by the entry point index.d.ts
-// src/promptfoo/breakdown-assertion.ts:28:7 - (ae-forgotten-export) The symbol "CaseReader" needs to be exported by the entry point index.d.ts
-// src/promptfoo/promptfoo-call.ts:7:36 - (ae-forgotten-export) The symbol "Call" needs to be exported by the entry point index.d.ts
+// @public (undocumented)
+export type Weighted = {
+    readonly weight: number;
+};
 
 // (No @packageDocumentation comment for this package)
 

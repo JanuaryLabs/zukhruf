@@ -1,7 +1,10 @@
 import { sum } from '../sum/sum.ts';
 import { ndtr } from './ndtr.ts';
 
-type KendallTauB = { readonly statistic: number; readonly p: number };
+export type KendallTauBResult = {
+  readonly statistic: number;
+  readonly p: number;
+};
 
 // Kendall's tau-b of two lists paired by index, such as the grades of a
 // judge and of a person for the same items, and its two-sided p-value:
@@ -19,7 +22,7 @@ type KendallTauB = { readonly statistic: number; readonly p: number };
 export function kendallTauB(
   x: readonly number[],
   y: readonly number[],
-): KendallTauB | undefined {
+): KendallTauBResult | undefined {
   if (x.length !== y.length)
     throw new RangeError(
       `x and y are paired, so they have the same length, not ${x.length} and ${y.length}`,

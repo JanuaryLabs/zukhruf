@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
-import { describe, test } from 'node:test';
 
+import eslintReact from '@eslint-react/eslint-plugin';
+
+import { describe, test } from '@zukhruf/parameterized-test';
+
+import react from './react.ts';
 import { fixtureWorkspace } from './testing/fixture-workspace.ts';
 import { fixtureConfig, lint } from './testing/run-eslint.ts';
 
@@ -105,6 +109,125 @@ describe('react', () => {
       .map(({ ruleId }) => ruleId)
       .filter((ruleId) => ruleId?.endsWith('rules-of-hooks'));
     assert.deepEqual(hookRules, ['@eslint-react/rules-of-hooks']);
+  });
+
+  void test.each(
+    [
+      {
+        problem: 'a ref read in render',
+        rule: 'react-hooks/refs',
+        line: 4,
+        code: [
+          `import { useRef } from 'react';`,
+          `export function Count() {`,
+          `  const countRef = useRef(0);`,
+          `  return <p>{countRef.current}</p>;`,
+          `}`,
+          ``,
+        ],
+      },
+      {
+        problem: 'a ref written in render',
+        rule: 'react-hooks/refs',
+        line: 4,
+        code: [
+          `import { useRef } from 'react';`,
+          `export function Latest({ value }: { value: string }) {`,
+          `  const latestRef = useRef('');`,
+          `  latestRef.current = value;`,
+          `  return <p>{value}</p>;`,
+          `}`,
+          ``,
+        ],
+      },
+      {
+        problem: 'a module variable assigned in render',
+        rule: 'react-hooks/globals',
+        line: 3,
+        code: [
+          `let renders = 0;`,
+          `export function Counter() {`,
+          `  renders += 1;`,
+          `  return <p>{renders}</p>;`,
+          `}`,
+          ``,
+        ],
+      },
+      {
+        problem: 'a prop mutated in render',
+        rule: 'react-hooks/immutability',
+        line: 2,
+        code: [
+          `export function Name({ user }: { user: { name: string } }) {`,
+          `  user.name = 'Ada';`,
+          `  return <p>{user.name}</p>;`,
+          `}`,
+          ``,
+        ],
+      },
+      {
+        problem: 'a state value mutated in render',
+        rule: 'react-hooks/immutability',
+        line: 4,
+        code: [
+          `import { useState } from 'react';`,
+          `export function Name() {`,
+          `  const [user] = useState({ name: '' });`,
+          `  user.name = 'Ada';`,
+          `  return <p>{user.name}</p>;`,
+          `}`,
+          ``,
+        ],
+      },
+    ],
+    ({ problem, rule, line, code }) =>
+      test(`./react reports ${problem} one time, from eslint-plugin-react-hooks`, async () => {
+        // Arrange
+        await using workspace = await fixtureWorkspace({
+          'nx.json': '{}',
+          'tsconfig.json': tsconfig,
+          'eslint.config.mjs': reactProjectConfig,
+          'src/component.tsx': code.join('\n'),
+        });
+
+        // Act
+        const findings = await lint(workspace.root, ['src']);
+
+        // Assert
+        assert.deepEqual(
+          findings
+            .filter(({ ruleId }) => ruleId?.includes('react'))
+            .map((finding) => ({ rule: finding.ruleId, line: finding.line })),
+          [{ rule, line }],
+        );
+      }),
+  );
+
+  test('./react has each check that @eslint-react and eslint-plugin-react-hooks both have on in one of them', () => {
+    // Arrange: a later config overrides an earlier one, as in ESLint.
+    const entries = new Map(
+      react.flatMap(({ rules }) => Object.entries(rules ?? {})),
+    );
+    const conflicts =
+      eslintReact.configs['disable-conflict-eslint-plugin-react-hooks'];
+    const checks = Object.keys(conflicts.rules ?? {}).map((rule) =>
+      rule.replace('react-hooks/', ''),
+    );
+
+    // Act
+    const owners = checks.map((check) => ({
+      check,
+      on: [`react-hooks/${check}`, `@eslint-react/${check}`].filter(
+        (rule) => (entries.get(rule) ?? 'off') !== 'off',
+      ),
+    }));
+
+    // Assert
+    assert.notEqual(owners.length, 0);
+    assert.deepEqual(
+      owners.filter(({ on }) => on.length !== 1),
+      [],
+    );
   });
 
   test('./react reports a React Compiler finding from eslint-plugin-react-hooks', async () => {

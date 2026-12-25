@@ -9,13 +9,16 @@ import {
 } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
-import { type Git, gitIn } from './git.ts';
+import { type RunGit, gitIn } from './git.ts';
 import type { DiffEntry } from './tree.ts';
 
 // The paths that a work wrote in a private clone, as diff entries against
 // the commit that the clone checked out: new, modified and deleted files and
 // links. A path that .gitignore names is not one.
-export async function written(git: Git, folder: string): Promise<DiffEntry[]> {
+export async function written(
+  git: RunGit,
+  folder: string,
+): Promise<DiffEntry[]> {
   const status = await git(
     'status',
     '--porcelain=v1',

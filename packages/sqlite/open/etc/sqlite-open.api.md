@@ -8,6 +8,12 @@ import { DatabaseSync } from 'node:sqlite';
 import { DatabaseSyncOptions } from 'node:sqlite';
 
 // @public
+export type ConnectionOptions = Omit<DatabaseSyncOptions, 'open' | 'readOnly'>;
+
+// @public
+export type DatabasePath = ConstructorParameters<typeof DatabaseSync>[0];
+
+// @public
 export class DeniedError extends UnavailableError {
     constructor(path: string, cause: unknown);
 }
@@ -23,15 +29,11 @@ export class MissingError extends UnavailableError {
     constructor(path: string, cause: unknown);
 }
 
-// Warning: (ae-forgotten-export) The symbol "Path" needs to be exported by the entry point index.d.ts
-//
 // @public
-export function open(path: Path, options?: ReaderOptions | OwnerOptions): DatabaseSync;
+export function open(path: DatabasePath, options?: ReaderOptions | OwnerOptions): DatabaseSync;
 
-// Warning: (ae-forgotten-export) The symbol "Settings" needs to be exported by the entry point index.d.ts
-//
 // @public
-export type OwnerOptions = Settings & {
+export type OwnerOptions = ConnectionOptions & {
     readonly readOnly?: false;
     readonly journal?: Journal;
 };
@@ -41,14 +43,13 @@ export type PageSize = 512 | 1024 | 2048 | 4096 | 8192 | 16384 | 32768 | 65536;
 
 // @public
 export class PersistentWriteAheadLog implements Journal {
-    // Warning: (ae-forgotten-export) The symbol "WriteAheadLogOptions" needs to be exported by the entry point index.d.ts
     constructor(options?: WriteAheadLogOptions);
     // (undocumented)
     apply(database: DatabaseSync): void;
 }
 
 // @public
-export type ReaderOptions = Settings & {
+export type ReaderOptions = ConnectionOptions & {
     readonly readOnly: true;
     readonly journal?: never;
 };
@@ -113,6 +114,9 @@ export interface SqliteResultCode {
 export function sqliteResultCode(error: unknown): SqliteResultCode | undefined;
 
 // @public
+export type Synchronous = 'normal' | 'full';
+
+// @public
 export class UnavailableError extends Error {
     constructor(path: string, cause: unknown);
     static from(path: string, error: unknown): UnavailableError | undefined;
@@ -131,6 +135,14 @@ export class WriteAheadLog implements Journal {
     constructor(options?: WriteAheadLogOptions);
     // (undocumented)
     apply(database: DatabaseSync): void;
+}
+
+// @public
+export interface WriteAheadLogOptions {
+    // (undocumented)
+    readonly pageSize?: PageSize;
+    // (undocumented)
+    readonly synchronous?: Synchronous;
 }
 
 // (No @packageDocumentation comment for this package)

@@ -18,14 +18,40 @@ export interface Alignment {
     pairs(actual: readonly JsonData[], expected: readonly JsonData[], agreement: Agreement): Pairs;
 }
 
-// Warning: (ae-forgotten-export) The symbol "Gate" needs to be exported by the entry point index.d.ts
-//
 // @public (undocumented)
 export class AllMatched extends Gate<Comparison> {
     // (undocumented)
     explain(comparison: Comparison): string;
     // (undocumented)
     holds(comparison: Comparison): boolean;
+}
+
+// @public (undocumented)
+export class Bars {
+    constructor(input: {
+        readonly bars: Bars['bars'];
+        readonly scale: Ends;
+        readonly marks: Bars['marks'];
+        readonly table: Table;
+    });
+    // (undocumented)
+    accept<R>(visitor: PrimitiveVisitor<R>): R;
+    // (undocumented)
+    readonly bars: readonly {
+        readonly label: string;
+        readonly value: number;
+        readonly ends: Ends | undefined;
+        readonly tone: Tone;
+    }[];
+    // (undocumented)
+    readonly marks: readonly {
+        readonly label: string;
+        readonly at: number;
+    }[];
+    // (undocumented)
+    readonly scale: Ends;
+    // (undocumented)
+    readonly table: Table;
 }
 
 // @public (undocumented)
@@ -41,8 +67,6 @@ export class ByPosition implements Alignment {
     pairs(actual: readonly JsonData[], expected: readonly JsonData[]): Pairs;
 }
 
-// Warning: (ae-forgotten-export) The symbol "Weighted" needs to be exported by the entry point index.d.ts
-//
 // @public (undocumented)
 export class Case implements Weighted {
     constructor(input: {
@@ -59,9 +83,35 @@ export class Case implements Weighted {
 }
 
 // @public (undocumented)
+export interface CaseReader<Case extends Weighted> {
+    // (undocumented)
+    from(config: Readonly<Record<string, unknown>>): Case;
+}
+
+// @public (undocumented)
+export type Cell = {
+    readonly text: string;
+    readonly tone: Tone;
+};
+
+// @public (undocumented)
+export type Check = {
+    readonly name: string;
+    readonly passed: boolean;
+    readonly score: number;
+    readonly reason: string;
+};
+
+// @public (undocumented)
 export interface Comparator {
     // (undocumented)
     agrees(actual: LeafValue, expected: LeafValue): boolean;
+}
+
+// @public (undocumented)
+export interface Comparer<Case extends Weighted, Input> {
+    // (undocumented)
+    compare(actual: unknown, testCase: Case): Input;
 }
 
 // @public (undocumented)
@@ -118,7 +168,28 @@ export type ComparisonSpecOptions = {
 };
 
 // @public (undocumented)
+export class Counts {
+    constructor(input: {
+        readonly hits: number;
+        readonly actual: number;
+        readonly expected: number;
+    });
+    // (undocumented)
+    readonly actual: number;
+    // (undocumented)
+    readonly expected: number;
+    // (undocumented)
+    readonly hits: number;
+}
+
+// @public (undocumented)
 export type Draft = '7' | '2020-12';
+
+// @public (undocumented)
+export type Ends = {
+    readonly low: number;
+    readonly high: number;
+};
 
 // @public (undocumented)
 export class ExactMatch extends Gate<Comparison> {
@@ -126,6 +197,14 @@ export class ExactMatch extends Gate<Comparison> {
     explain(): string;
     // (undocumented)
     holds(input: Comparison): boolean;
+}
+
+// @public (undocumented)
+export class Experiment {
+    // (undocumented)
+    add(testId: string, scorecard: Pick<Scorecard, 'ratios'>, weight: number): void;
+    // (undocumented)
+    total(name: string): RatioOfSums;
 }
 
 // @public (undocumented)
@@ -143,23 +222,22 @@ export class Field {
     toString(): string;
 }
 
-// Warning: (ae-forgotten-export) The symbol "Section" needs to be exported by the entry point index.d.ts
-//
 // @public (undocumented)
 export class FieldDiff<C extends Case> implements Section {
-    // Warning: (ae-forgotten-export) The symbol "RunLog" needs to be exported by the entry point index.d.ts
-    // Warning: (ae-forgotten-export) The symbol "RunPair" needs to be exported by the entry point index.d.ts
-    // Warning: (ae-forgotten-export) The symbol "Options" needs to be exported by the entry point index.d.ts
-    constructor(input: RunLog<unknown, C> | RunPair<unknown, C>, input2: Options<C>);
+    constructor(input: RunLog<unknown, C> | RunPair<unknown, C>, input2: FieldDiffOptions<C>);
     // (undocumented)
     readonly claim: string;
     // (undocumented)
     readonly id = "field-diff";
-    // Warning: (ae-forgotten-export) The symbol "Primitive" needs to be exported by the entry point index.d.ts
-    //
     // (undocumented)
     readonly primitives: readonly Primitive[];
 }
+
+// @public (undocumented)
+export type FieldDiffOptions<C extends Case> = {
+    readonly comparer: Comparer<C, Comparison>;
+    readonly worst: number;
+};
 
 // @public (undocumented)
 export class FieldErrors<C extends Case> implements Section {
@@ -178,17 +256,58 @@ export class FieldErrors<C extends Case> implements Section {
 export type FieldStep = string | typeof Field.item;
 
 // @public (undocumented)
+export interface FMeasureForm {
+    // (undocumented)
+    of(counts: Counts, beta: number): number;
+}
+
+// @public (undocumented)
+export abstract class Gate<Input> extends Penalty<Input> {
+    // (undocumented)
+    abstract explain(input: Input): string;
+    // (undocumented)
+    factor(input: Input): number;
+    // (undocumented)
+    abstract holds(input: Input): boolean;
+}
+
+// @public (undocumented)
+export abstract class Grouped<Input, Group = Input> {
+    constructor(scorer: Scorer<Group>);
+    // (undocumented)
+    protected abstract groups(input: Input): Iterable<[string, Group]>;
+    // (undocumented)
+    ratios(input: Input, label: string): [string, Ratio][];
+}
+
+// @public (undocumented)
+export class Heatmap {
+    constructor(input: {
+        readonly rows: readonly string[];
+        readonly columns: readonly string[];
+        readonly values: readonly (readonly number[])[];
+        readonly table: Table;
+    });
+    // (undocumented)
+    accept<R>(visitor: PrimitiveVisitor<R>): R;
+    // (undocumented)
+    readonly columns: readonly string[];
+    // (undocumented)
+    readonly rows: readonly string[];
+    // (undocumented)
+    readonly table: Table;
+    // (undocumented)
+    readonly values: readonly (readonly number[])[];
+}
+
+// @public (undocumented)
 export type Item = {
     readonly path: Path;
     readonly value: JsonData;
 };
 
-// Warning: (ae-forgotten-export) The symbol "Matches" needs to be exported by the entry point index.d.ts
-//
 // @public (undocumented)
 export class ItemMatches implements Matches<Comparison> {
-    // Warning: (ae-forgotten-export) The symbol "Counts" needs to be exported by the entry point index.d.ts
-    //
     // (undocumented)
     counts(comparison: Comparison): Counts;
 }
@@ -253,6 +372,14 @@ export type Leaf = {
 };
 
 // @public (undocumented)
+export abstract class LeafMatches implements Matches<Comparison> {
+    // (undocumented)
+    counts(comparison: Comparison): Counts;
+    // (undocumented)
+    protected abstract credit(pair: PairedLeaves): number;
+}
+
+// @public (undocumented)
 export type LeafPair = {
     readonly category: PairedCategory;
     readonly expected: Leaf;
@@ -271,19 +398,58 @@ export type LeafPair = {
 export type LeafValue = Exclude<JsonData, JsonData[] | Map<string, JsonData>>;
 
 // @public (undocumented)
+export class Line {
+    constructor(input: {
+        readonly steps: readonly string[];
+        readonly series: Line['series'];
+        readonly table: Table;
+    });
+    // (undocumented)
+    accept<R>(visitor: PrimitiveVisitor<R>): R;
+    // (undocumented)
+    readonly series: readonly {
+        readonly label: string;
+        readonly values: readonly {
+            readonly value: number;
+            readonly ends: Ends | undefined;
+        }[];
+    }[];
+    // (undocumented)
+    readonly steps: readonly string[];
+    // (undocumented)
+    readonly table: Table;
+}
+
+// @public (undocumented)
+export type Mark = 'agree' | 'near' | 'disagree' | 'only-expected' | 'only-actual';
+
+// @public (undocumented)
 export interface Match {
     // (undocumented)
     canPair(actual: JsonData, expected: JsonData): boolean;
 }
 
-// Warning: (ae-forgotten-export) The symbol "TypedComparator" needs to be exported by the entry point index.d.ts
-//
+// @public (undocumented)
+export interface Matches<Input> {
+    // (undocumented)
+    counts(input: Input): Counts;
+}
+
 // @public (undocumented)
 export class NormalizedText extends TypedComparator<string> {
     // (undocumented)
     protected accepts(value: LeafValue): value is string;
     // (undocumented)
     protected compare(actual: string, expected: string): boolean;
+}
+
+// @public (undocumented)
+export class Note {
+    constructor(text: string);
+    // (undocumented)
+    accept<R>(visitor: PrimitiveVisitor<R>): R;
+    // (undocumented)
+    readonly text: string;
 }
 
 // @public (undocumented)
@@ -305,6 +471,11 @@ export type Pair = {
 export type PairedCategory = Extract<ScoringCategory, 'correct' | 'partial' | 'incorrect'>;
 
 // @public (undocumented)
+export type PairedLeaves = Extract<LeafPair, {
+    readonly category: PairedCategory;
+}>;
+
+// @public (undocumented)
 export type Pairs = readonly (readonly [actual: number, expected: number])[];
 
 // @public (undocumented)
@@ -315,14 +486,10 @@ export class ParseSuccess extends Gate<Comparison> {
     holds(input: Comparison): boolean;
 }
 
-// Warning: (ae-forgotten-export) The symbol "LeafMatches" needs to be exported by the entry point index.d.ts
-//
 // @public (undocumented)
 export class PartialCreditMatches extends LeafMatches {
-    // Warning: (ae-forgotten-export) The symbol "BothSides" needs to be exported by the entry point index.d.ts
-    //
     // (undocumented)
-    protected credit(pair: BothSides): number;
+    protected credit(pair: PairedLeaves): number;
 }
 
 // @public (undocumented)
@@ -344,12 +511,41 @@ export class PathMatches extends LeafMatches {
     protected credit(): number;
 }
 
-// Warning: (ae-forgotten-export) The symbol "Grouped" needs to be exported by the entry point index.d.ts
-//
+// @public (undocumented)
+export abstract class Penalty<Input> implements Scorer<Input> {
+    // (undocumented)
+    abstract factor(input: Input): number;
+    // (undocumented)
+    readonly higherIsBetter = true;
+    // (undocumented)
+    score(input: Input): Ratio;
+}
+
 // @public (undocumented)
 export class PerField extends Grouped<Comparison> {
     // (undocumented)
     protected groups(comparison: Comparison): Iterable<[string, Comparison]>;
+}
+
+// @public (undocumented)
+export type Primitive = Table | Bars | Scatter | Line | Heatmap | ValuePairs | Note;
+
+// @public (undocumented)
+export interface PrimitiveVisitor<R> {
+    // (undocumented)
+    bars(bars: Bars): R;
+    // (undocumented)
+    heatmap(heatmap: Heatmap): R;
+    // (undocumented)
+    line(line: Line): R;
+    // (undocumented)
+    note(note: Note): R;
+    // (undocumented)
+    scatter(scatter: Scatter): R;
+    // (undocumented)
+    table(table: Table): R;
+    // (undocumented)
+    valuePairs(pairs: ValuePairs): R;
 }
 
 // @public (undocumented)
@@ -358,8 +554,33 @@ export class PythonEquality implements Comparator {
     agrees(actual: LeafValue, expected: LeafValue): boolean;
 }
 
-// Warning: (ae-forgotten-export) The symbol "Scorer" needs to be exported by the entry point index.d.ts
-//
+// @public (undocumented)
+export class Ratio {
+    constructor(part: number, whole: number);
+    // (undocumented)
+    readonly part: number;
+    // (undocumented)
+    get quotient(): number | undefined;
+    // (undocumented)
+    times(weight: number): Ratio;
+    // (undocumented)
+    get value(): number;
+    // (undocumented)
+    readonly whole: number;
+}
+
+// @public (undocumented)
+export class RatioOfSums {
+    // (undocumented)
+    add(ratio: Ratio): void;
+    // (undocumented)
+    static of(ratios: Iterable<Ratio>): RatioOfSums;
+    // (undocumented)
+    get ratio(): Ratio;
+    // (undocumented)
+    get value(): number;
+}
+
 // @public (undocumented)
 export class RequiredKeyRecall implements Scorer<Comparison> {
     constructor(input?: {
@@ -367,10 +588,78 @@ export class RequiredKeyRecall implements Scorer<Comparison> {
     });
     // (undocumented)
     readonly higherIsBetter = true;
-    // Warning: (ae-forgotten-export) The symbol "Ratio" needs to be exported by the entry point index.d.ts
-    //
     // (undocumented)
     score(comparison: Comparison): Ratio;
+}
+
+// @public (undocumented)
+export type RunInfo = {
+    readonly id: string;
+    readonly label: string;
+    readonly createdAt: Date;
+};
+
+// @public (undocumented)
+export class RunLog<out Answer, out C extends Weighted, out Part = unknown, out Info = unknown> {
+    constructor(info: RunInfo & Info, samples: Iterable<Sample<Answer, C> & NoInfer<Part>> & Iterable<Part>);
+    // (undocumented)
+    experiment(): Experiment;
+    // (undocumented)
+    readonly info: RunInfo & Info;
+    // (undocumented)
+    readonly samples: readonly (Sample<Answer, C> & Part)[];
+}
+
+// @public (undocumented)
+export class RunPair<out Answer, out C extends Weighted, out Part = unknown, out Info = unknown> {
+    constructor(baseline: RunLog<Answer, C, Part, Info>, change: RunLog<Answer, C, Part, Info>);
+    // (undocumented)
+    readonly baseline: RunLog<Answer, C, Part, Info>;
+    // (undocumented)
+    readonly change: RunLog<Answer, C, Part, Info>;
+}
+
+// @public (undocumented)
+export type Sample<Answer, C extends Weighted> = (SampleFacts<C> & {
+    readonly outcome: 'answered';
+    readonly answer: Answer;
+}) | (SampleFacts<C> & {
+    readonly outcome: 'failed';
+    readonly answer: null;
+    readonly error: string;
+});
+
+// @public (undocumented)
+export type SampleFacts<C extends Weighted> = {
+    readonly test: string;
+    readonly epoch: number;
+    readonly case: C;
+    readonly scorecard: Pick<Scorecard, 'ratios'>;
+    readonly metadata: Readonly<Record<string, string | number | boolean>>;
+};
+
+// @public (undocumented)
+export class Scatter {
+    constructor(input: {
+        readonly x: string;
+        readonly y: string;
+        readonly points: Scatter['points'];
+        readonly table: Table;
+    });
+    // (undocumented)
+    accept<R>(visitor: PrimitiveVisitor<R>): R;
+    // (undocumented)
+    readonly points: readonly {
+        readonly label: string;
+        readonly x: number;
+        readonly y: number;
+    }[];
+    // (undocumented)
+    readonly table: Table;
+    // (undocumented)
+    readonly x: string;
+    // (undocumented)
+    readonly y: string;
 }
 
 // @public (undocumented)
@@ -382,15 +671,44 @@ export class SchemaCompliance extends Gate<Comparison> {
 }
 
 // @public (undocumented)
+export type SchemaObject = Readonly<Record<string, unknown>>;
+
+// @public (undocumented)
 export class SchemaTypeWalk {
-    // Warning: (ae-forgotten-export) The symbol "SchemaObject" needs to be exported by the entry point index.d.ts
     constructor(root: unknown, referenced: (schema: SchemaObject) => unknown, draft: Draft);
     // (undocumented)
     allows(path: Path, value: JsonData): boolean;
 }
 
 // @public (undocumented)
+export type Scorecard = {
+    readonly passed: boolean;
+    readonly score: number;
+    readonly reason: string;
+    readonly ratios: ReadonlyMap<string, Ratio>;
+    readonly checks: readonly Check[];
+};
+
+// @public (undocumented)
+export interface Scorer<Input> {
+    // (undocumented)
+    readonly higherIsBetter: boolean;
+    // (undocumented)
+    score(input: Input): Ratio;
+}
+
+// @public (undocumented)
 export type ScoringCategory = 'correct' | 'partial' | 'incorrect' | 'missed' | 'spurious';
+
+// @public (undocumented)
+export interface Section {
+    // (undocumented)
+    readonly claim: string;
+    // (undocumented)
+    readonly id: string;
+    // (undocumented)
+    readonly primitives: readonly Primitive[];
+}
 
 // @public (undocumented)
 export class SharesAWord implements Comparator {
@@ -401,8 +719,17 @@ export class SharesAWord implements Comparator {
 // @public (undocumented)
 export type Step = string | number;
 
-// Warning: (ae-forgotten-export) The symbol "CaseReader" needs to be exported by the entry point index.d.ts
-//
+// @public (undocumented)
+export class Table {
+    constructor(columns: readonly string[], rows: readonly (readonly Cell[])[]);
+    // (undocumented)
+    accept<R>(visitor: PrimitiveVisitor<R>): R;
+    // (undocumented)
+    readonly columns: readonly string[];
+    // (undocumented)
+    readonly rows: readonly (readonly Cell[])[];
+}
+
 // @public (undocumented)
 export class TextVarsCase implements CaseReader<Case> {
     constructor(input?: {
@@ -437,10 +764,23 @@ export class TokenOverlapAtLeast extends TypedComparator<string> {
 }
 
 // @public (undocumented)
+export type Tone = 'good' | 'bad' | 'neutral';
+
+// @public (undocumented)
 export class TreeWalk implements Comparer<Case, Comparison> {
     constructor(spec?: ComparisonSpec);
     // (undocumented)
     compare(actual: unknown, testCase: Case): Comparison;
+}
+
+// @public (undocumented)
+export abstract class TypedComparator<T extends LeafValue> implements Comparator {
+    // (undocumented)
+    protected abstract accepts(value: LeafValue): value is T;
+    // (undocumented)
+    agrees(actual: LeafValue, expected: LeafValue): boolean;
+    // (undocumented)
+    protected abstract compare(actual: T, expected: T): boolean;
 }
 
 // @public (undocumented)
@@ -468,7 +808,34 @@ export class ValidSchema extends Gate<Comparison> {
 // @public (undocumented)
 export class ValueMatches extends LeafMatches {
     // (undocumented)
-    protected credit(pair: BothSides): number;
+    protected credit(pair: PairedLeaves): number;
+}
+
+// @public (undocumented)
+export type ValuePair = {
+    readonly path: string;
+    readonly mark: 'agree' | 'near' | 'disagree';
+    readonly expected: string;
+    readonly actual: string;
+} | {
+    readonly path: string;
+    readonly mark: 'only-expected';
+    readonly expected: string;
+} | {
+    readonly path: string;
+    readonly mark: 'only-actual';
+    readonly actual: string;
+};
+
+// @public (undocumented)
+export class ValuePairs {
+    constructor(title: string, pairs: readonly ValuePair[]);
+    // (undocumented)
+    accept<R>(visitor: PrimitiveVisitor<R>): R;
+    // (undocumented)
+    readonly pairs: readonly ValuePair[];
+    // (undocumented)
+    readonly title: string;
 }
 
 // @public (undocumented)
@@ -480,10 +847,10 @@ export class ValueVarsCase implements CaseReader<Case> {
     from(vars: Readonly<Record<string, unknown>>): Case;
 }
 
-// Warnings were encountered during analysis:
-//
-// src/structured/report/field-errors.ts:56:21 - (ae-forgotten-export) The symbol "Comparer" needs to be exported by the entry point index.d.ts
-// src/structured/scorers/token-f1.ts:33:5 - (ae-forgotten-export) The symbol "FMeasureForm" needs to be exported by the entry point index.d.ts
+// @public (undocumented)
+export type Weighted = {
+    readonly weight: number;
+};
 
 // (No @packageDocumentation comment for this package)
 

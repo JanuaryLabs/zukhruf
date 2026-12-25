@@ -24,6 +24,7 @@ export {
   type RunInfo,
   RunPair,
   type Sample,
+  type SampleFacts,
   type Usage,
 } from './scoring/run-log.ts';
 export {
@@ -32,6 +33,7 @@ export {
   type EffectSize,
   type IdentifiedExperiment,
   PairedComparison,
+  type TestCounts,
   type TestedVerdict,
   type UntestedVerdict,
   type Verdict,
@@ -41,10 +43,12 @@ export {
   type AdjustedVerdict,
   type ChangeVerdicts,
   type ClosedGate,
+  type FamilyChange,
   ManyToOneVerdicts,
   type OpenGate,
   type Score,
   type SecondaryVerdict,
+  type TestedResult,
   type UntestedScore,
 } from './scoring/many-to-one-verdicts.ts';
 export { byName } from './scoring/by-name.ts';
@@ -54,15 +58,18 @@ export {
 } from './scoring/all-pairs-verdicts.ts';
 export {
   type Decision,
+  type DecisionMeasure,
   type DecisionRule,
   type Guardrail,
   type GuardrailOutcome,
   type Margin,
   type MeasureOutcome,
   type OneSidedBound,
+  type OutcomeMeans,
   RiskAwareDecision,
   type SecondaryOutcome,
   type SuccessOutcome,
+  type UntestedOutcome,
 } from './scoring/risk-aware-decision.ts';
 export type {
   HalfLineInterval,
@@ -77,13 +84,13 @@ export {
   Line,
   type Mark,
   Note,
-  type Pair,
   type Primitive,
   type PrimitiveVisitor,
   Scatter,
   type Section,
   Table,
   type Tone,
+  type ValuePair,
   ValuePairs,
 } from './presentation/primitives.ts';
 export { count } from './presentation/count.ts';

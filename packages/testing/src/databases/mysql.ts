@@ -13,7 +13,7 @@ import {
 } from './mysql-family-server.ts';
 import { type OwnedPool, disposablePool } from './owned-pools.ts';
 
-export type { Database, DatabaseOptions } from './database.ts';
+export type * from './mysql-family-types.ts';
 
 export type MysqlOptions = DatabaseOptions;
 

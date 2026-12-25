@@ -11,6 +11,14 @@ import { FileSystem } from '@zukhruf/fs';
 import type { QuantileMethodName } from '@zukhruf/statistics';
 import type { SchemaElement } from 'hyparquet';
 
+// @public (undocumented)
+export type AdjustedVerdict<R extends TestedResult = TestedResult> = R extends TestedResult ? {
+    readonly verdict: TestedVerdict;
+    readonly adjusted: number;
+    readonly result: R;
+    readonly simultaneous: R extends 'inconclusive' ? TwoSidedInterval : HalfLineInterval;
+} : never;
+
 // @public
 export type AllPairsDesign<System = string, Measure extends string = string> = {
     readonly kind: 'all-pairs';
@@ -29,18 +37,19 @@ export type AllPairsResult = Omit<Declared, 'test'> & {
     }[];
 };
 
-// Warning: (ae-forgotten-export) The symbol "EveryOption" needs to be exported by the entry point index.d.ts
-//
+// @public (undocumented)
+export type AllPairsResultPart<System, Measure extends string> = {
+    readonly design: AllPairsDesign<System, Measure>;
+    readonly families: AllPairsResult['families'];
+};
+
 // @public (undocumented)
 export class AveragePrecision<const O extends AveragePrecisionOptions = NoOptions<AveragePrecisionOptions>> implements Measure<MeasureName<'AP', O, EveryOption>> {
-    // Warning: (ae-forgotten-export) The symbol "OnlyOptions" needs to be exported by the entry point index.d.ts
     constructor(given?: OnlyOptions<O, AveragePrecisionOptions>);
     // (undocumented)
     readonly higherIsBetter = true;
     // (undocumented)
     readonly name: MeasureName<'AP', O, EveryOption>;
-    // Warning: (ae-forgotten-export) The symbol "Ratio" needs to be exported by the entry point index.d.ts
-    //
     // (undocumented)
     score(ranking: Ranking): Ratio;
 }
@@ -54,11 +63,9 @@ export type AveragePrecisionOptions = {
 
 // @public
 export class BeirLayout<Q = string> implements Layout<Q> {
-    // Warning: (ae-forgotten-export) The symbol "Options_2" needs to be exported by the entry point index.d.ts
-    // Warning: (ae-forgotten-export) The symbol "WhenText" needs to be exported by the entry point index.d.ts
-    constructor(options: (Options_2 & {
+    constructor(options: (BeirSplitOptions & {
         readonly queries: QueryFormat<Q>;
-    }) | WhenText<Q, Options_2 & {
+    }) | WhenText<Q, BeirSplitOptions & {
         readonly queries?: never;
     }>);
     // (undocumented)
@@ -82,6 +89,11 @@ export class BeirQrels implements QrelsFormat {
 }
 
 // @public (undocumented)
+export type BeirSplitOptions = {
+    readonly split: string;
+};
+
+// @public (undocumented)
 export class BinaryPreference<const O extends BinaryPreferenceOptions = NoOptions<BinaryPreferenceOptions>> implements Measure<MeasureName<'Bpref', O, 'relevanceLevel'>> {
     constructor(given?: OnlyOptions<O, BinaryPreferenceOptions>);
     // (undocumented)
@@ -97,8 +109,43 @@ export type BinaryPreferenceOptions = {
     readonly relevanceLevel?: number;
 };
 
-// Warning: (ae-forgotten-export) The symbol "Score" needs to be exported by the entry point index.d.ts
-//
+// @public (undocumented)
+export interface CaseReader<Case extends Weighted> {
+    // (undocumented)
+    from(config: Readonly<Record<string, unknown>>): Case;
+}
+
+// @public (undocumented)
+export type ChangeVerdicts = OpenGate | ClosedGate;
+
+// @public (undocumented)
+export type Check = {
+    readonly name: string;
+    readonly passed: boolean;
+    readonly score: number;
+    readonly reason: string;
+};
+
+// @public (undocumented)
+export type ClosedGate = FamilyChange & {
+    readonly gate: 'closed';
+    readonly primary: AdjustedVerdict<'worse' | 'inconclusive'> | UntestedScore;
+    readonly secondaries: readonly (AdjustedVerdict<'inconclusive'> | UntestedScore)[];
+};
+
+// @public (undocumented)
+export type Compared = {
+    readonly baseline: string;
+    readonly change: string;
+    readonly name: string;
+};
+
+// @public (undocumented)
+export interface Comparer<Case extends Weighted, Input> {
+    // (undocumented)
+    compare(actual: unknown, testCase: Case): Input;
+}
+
 // @public
 export function compareRuns(declared: Declared & {
     readonly design: ManyToOneDesign | AllPairsDesign;
@@ -110,15 +157,13 @@ export interface ComparisonDesign<System, Measure extends string, Verdicts> {
     readonly measures: readonly [Measure, ...Measure[]];
     // (undocumented)
     readonly systems: readonly [System, ...System[]];
-    // Warning: (ae-forgotten-export) The symbol "PairedComparison" needs to be exported by the entry point index.d.ts
-    //
     // (undocumented)
     verdicts(comparison: PairedComparison, experiments: Experiments<System, Measure>): Verdicts;
 }
 
 // @public (undocumented)
 export const ComparisonDesign: {
-    from<System, Measure extends string>(design: ManyToOneDesign<System, Measure> | AllPairsDesign<System, Measure>): ComparisonDesign<System, Measure, ManyToOneOwned<System, Measure>> | ComparisonDesign<System, Measure, AllPairsOwned<System, Measure>>;
+    from<System, Measure extends string>(design: ManyToOneDesign<System, Measure> | AllPairsDesign<System, Measure>): ComparisonDesign<System, Measure, ManyToOneResultPart<System, Measure>> | ComparisonDesign<System, Measure, AllPairsResultPart<System, Measure>>;
 };
 
 // @public
@@ -146,21 +191,68 @@ export interface Corpus {
     readonly size: number;
 }
 
+// @public (undocumented)
+export class Counts {
+    constructor(input: {
+        readonly hits: number;
+        readonly actual: number;
+        readonly expected: number;
+    });
+    // (undocumented)
+    readonly actual: number;
+    // (undocumented)
+    readonly expected: number;
+    // (undocumented)
+    readonly hits: number;
+}
+
 // @public
 export type Coverage = {
     readonly k: number;
     readonly unjudged: Readonly<Record<string, number>>;
 };
 
+// @public (undocumented)
+export type CutoffSuffix<K> = K extends number ? `@${K}` : '';
+
 // @public
 export function decideRuns(declared: DeclaredDecision, scores: readonly RunScores[], measures: readonly Score[]): DecisionResult;
 
-// Warning: (ae-forgotten-export) The symbol "Decision" needs to be exported by the entry point index.d.ts
-//
+// @public
+export type Decision = {
+    readonly baseline: string;
+    readonly change: string;
+    readonly rule: DecisionRule;
+    readonly decision: 'ship' | 'dont-ship';
+    readonly measures: readonly MeasureOutcome[];
+};
+
+// @public (undocumented)
+export type DecisionMeasure = {
+    readonly measure: string;
+    readonly higherIsBetter: boolean;
+    readonly paired: number;
+    readonly ties: number;
+};
+
 // @public
 export type DecisionResult = Omit<DeclaredDecision, 'rule' | 'test'> & {
     readonly test: ComparisonTest;
 } & Decision;
+
+// @public
+export type DecisionRule<Measure extends string = string> = {
+    readonly success: readonly [Measure, ...Measure[]];
+    readonly guardrails: readonly Guardrail<Measure>[];
+    readonly secondaries: readonly Measure[];
+} | {
+    readonly success: readonly Measure[];
+    readonly guardrails: readonly [
+    Guardrail<Measure>,
+    ...Guardrail<Measure>[]
+    ];
+    readonly secondaries: readonly Measure[];
+};
 
 // @public
 export type Declared = {
@@ -197,18 +289,77 @@ type Document_2 = {
 };
 export { Document_2 as Document }
 
+// @public (undocumented)
+export type Drawn = {
+    readonly verdict: TestedVerdict;
+    readonly cut: (alpha: number) => ConfidenceInterval;
+} | {
+    readonly verdict: UntestedVerdict;
+};
+
+// @public (undocumented)
+export type EffectSize = {
+    readonly kind: 'standardized';
+    readonly value: number;
+} | {
+    readonly kind: 'constant';
+    readonly difference: number;
+};
+
+// @public (undocumented)
+export type EveryOption = keyof MeasureOptions;
+
+// @public (undocumented)
+export class Experiment {
+    // (undocumented)
+    add(testId: string, scorecard: Pick<Scorecard, 'ratios'>, weight: number): void;
+    // (undocumented)
+    total(name: string): RatioOfSums;
+}
+
 // @public
 export type Experiments<System, Measure extends string> = {
     readonly experiment: (system: System) => IdentifiedExperiment;
     readonly score: (measure: Measure) => Score;
 };
 
+// @public (undocumented)
+export type FamilyChange = {
+    readonly baseline: string;
+    readonly change: string;
+    readonly family: number;
+};
+
+// @public
+export type Guardrail<Measure extends string = string> = {
+    readonly measure: Measure;
+    readonly margin: Margin;
+};
+
+// @public
+export type GuardrailOutcome = DecisionMeasure & {
+    readonly role: 'guardrail';
+    readonly margin: Margin;
+} & ((OutcomeMeans & {
+    readonly status: 'safe' | 'lost' | 'neutral';
+    readonly nonInferiority: OneSidedBound;
+    readonly deterioration: OneSidedBound;
+}) | UntestedOutcome);
+
+// @public (undocumented)
+export type HalfLineInterval = {
+    readonly bounds: 'low';
+    readonly low: 0;
+} | {
+    readonly bounds: 'high';
+    readonly high: 0;
+};
+
 // @public
 export class HfDatasetLayout<Q = string> implements Layout<Q> {
-    // Warning: (ae-forgotten-export) The symbol "Options_3" needs to be exported by the entry point index.d.ts
-    constructor(options: (Options_3 & {
+    constructor(options: (HfDatasetSplitOptions & {
         readonly queries: QueryFormat<Q>;
-    }) | WhenText<Q, Options_3 & {
+    }) | WhenText<Q, HfDatasetSplitOptions & {
         readonly queries?: never;
     }>);
     // (undocumented)
@@ -222,6 +373,12 @@ export class HfDatasetLayout<Q = string> implements Layout<Q> {
     };
     write(topics: Topics<Q>, directory: string): Promise<void>;
 }
+
+// @public (undocumented)
+export type HfDatasetSplitOptions = {
+    readonly subset?: string;
+    readonly split: string;
+};
 
 // @public (undocumented)
 export class HitRate<const O extends HitRateOptions = HitRateOptions> implements Measure<MeasureName<'Success', O, EveryOption>> {
@@ -242,6 +399,12 @@ export type HitRateOptions = {
 };
 
 // @public (undocumented)
+export type IdentifiedExperiment = {
+    readonly id: string;
+    readonly experiment: Experiment;
+};
+
+// @public (undocumented)
 export class InferredAveragePrecision<const O extends InferredAveragePrecisionOptions = NoOptions<InferredAveragePrecisionOptions>> implements Measure<MeasureName<'infAP', O, 'relevanceLevel'>> {
     constructor(given?: OnlyOptions<O, InferredAveragePrecisionOptions>);
     // (undocumented)
@@ -256,6 +419,12 @@ export class InferredAveragePrecision<const O extends InferredAveragePrecisionOp
 export type InferredAveragePrecisionOptions = {
     readonly relevanceLevel?: number;
 };
+
+// @public (undocumented)
+export type JoinedParams<Params extends readonly string[]> = Params extends readonly [
+infer Head extends string,
+...infer Tail extends readonly string[]
+] ? Tail extends readonly [] ? Head : `${Head},${JoinedParams<Tail>}` : '';
 
 // @public
 export class JsonDecision {
@@ -325,6 +494,9 @@ export class JsonVerdicts {
     stringify(result: ComparisonResult): string;
 }
 
+// @public (undocumented)
+export type JudgedOnlyParam<J> = J extends true ? ['judged_only=True'] : [];
+
 // @public
 export interface Layout<Q = string> {
     // (undocumented)
@@ -355,6 +527,21 @@ export type ManyToOneResult = Omit<Declared, 'test'> & {
     readonly verdicts: readonly [ChangeVerdicts, ...ChangeVerdicts[]];
 };
 
+// @public (undocumented)
+export type ManyToOneResultPart<System, Measure extends string> = {
+    readonly design: ManyToOneDesign<System, Measure>;
+    readonly verdicts: ManyToOneResult['verdicts'];
+};
+
+// @public
+export type Margin = {
+    readonly absolute: number;
+    readonly relative?: never;
+} | {
+    readonly relative: number;
+    readonly absolute?: never;
+};
+
 // @public
 export type MarginalInterval = {
     readonly method: 'bca';
@@ -362,26 +549,33 @@ export type MarginalInterval = {
     readonly quantile: QuantileMethodName;
 };
 
-// Warning: (ae-forgotten-export) The symbol "Scorer" needs to be exported by the entry point index.d.ts
-//
+// @public (undocumented)
+export interface Matches<Input> {
+    // (undocumented)
+    counts(input: Input): Counts;
+}
+
 // @public
 export interface Measure<N extends string = string> extends Scorer<Ranking> {
     // (undocumented)
     readonly name: N;
 }
 
-// Warning: (ae-forgotten-export) The symbol "Options" needs to be exported by the entry point index.d.ts
-// Warning: (ae-forgotten-export) The symbol "Printed" needs to be exported by the entry point index.d.ts
-// Warning: (ae-forgotten-export) The symbol "RelParam" needs to be exported by the entry point index.d.ts
-// Warning: (ae-forgotten-export) The symbol "Field" needs to be exported by the entry point index.d.ts
-// Warning: (ae-forgotten-export) The symbol "Read" needs to be exported by the entry point index.d.ts
-// Warning: (ae-forgotten-export) The symbol "JudgedOnlyParam" needs to be exported by the entry point index.d.ts
-//
 // @public
-export type MeasureName<Base extends string, O, Reads extends keyof Options> = Printed<Base, [
-...RelParam<Field<Read<O, Reads>, 'relevanceLevel'>>,
-...JudgedOnlyParam<Field<Read<O, Reads>, 'judgedOnly'>>
-], Field<Read<O, Reads>, 'k'>>;
+export type MeasureName<Base extends string, O, Reads extends keyof MeasureOptions> = PrintedName<Base, [
+...RelParam<OptionValue<ReadValues<O, Reads>, 'relevanceLevel'>>,
+...JudgedOnlyParam<OptionValue<ReadValues<O, Reads>, 'judgedOnly'>>
+], OptionValue<ReadValues<O, Reads>, 'k'>>;
+
+// @public (undocumented)
+export type MeasureOptions = {
+    readonly k?: number;
+    readonly relevanceLevel?: number;
+    readonly judgedOnly?: boolean;
+};
+
+// @public (undocumented)
+export type MeasureOutcome = SuccessOutcome | GuardrailOutcome | SecondaryOutcome;
 
 // @public
 export class MemoryCorpus implements Corpus {
@@ -422,10 +616,68 @@ export type NormalizedDcgOptions = {
 };
 
 // @public
+export type OneSidedBound = {
+    readonly level: number;
+    readonly threshold: number;
+    readonly low: number;
+    readonly high?: never;
+} | {
+    readonly level: number;
+    readonly threshold: number;
+    readonly high: number;
+    readonly low?: never;
+};
+
+// @public
+export type OnlyOptions<O, Allowed> = O & {
+    readonly [Key in Exclude<keyof O, keyof Allowed>]: never;
+};
+
+// @public (undocumented)
+export type OpenGate = FamilyChange & {
+    readonly gate: 'open';
+    readonly primary: AdjustedVerdict<'better'>;
+    readonly secondaries: readonly SecondaryVerdict[];
+};
+
+// @public (undocumented)
+export type OptionValue<F, Key extends keyof MeasureOptions> = Key extends keyof F ? F[Key] : undefined;
+
+// @public (undocumented)
+export type OutcomeMeans = {
+    readonly baseline: number;
+    readonly change: number;
+    readonly difference: number;
+};
+
+// @public
 export type Pair = {
     readonly query: string;
     readonly document: string;
 };
+
+// @public (undocumented)
+export class PairedComparison {
+    constructor(input: {
+        readonly nResamples: number;
+        readonly stream: (compared: Compared) => (n: number) => number;
+        readonly interval: BcaInterval;
+    });
+    // (undocumented)
+    draw(baseline: IdentifiedExperiment, change: IdentifiedExperiment, name: string, input: {
+        readonly higherIsBetter: boolean;
+    }): Drawn;
+    // (undocumented)
+    verdict(baseline: IdentifiedExperiment, change: IdentifiedExperiment, name: string, direction: {
+        readonly higherIsBetter: boolean;
+    }): Verdict;
+}
+
+// @public (undocumented)
+export type PairVerdict = {
+    readonly first: string;
+    readonly second: string;
+} & (AdjustedVerdict | UntestedScore);
 
 // @public
 export function parseMeasure(name: string): Measure;
@@ -444,6 +696,9 @@ export class Pool {
     get toGrade(): number;
 }
 
+// @public (undocumented)
+export type PrintedName<Base extends string, Params extends readonly string[], K> = `${Base}${Params extends readonly [] ? '' : `(${JoinedParams<Params>})`}${CutoffSuffix<K>}`;
+
 // @public
 export class Qrels {
     constructor(grades: ReadonlyMap<string, ReadonlyMap<string, number>>);
@@ -452,8 +707,6 @@ export class Qrels {
     readonly queries: ReadonlySet<string>;
 }
 
-// Warning: (ae-forgotten-export) The symbol "Weighted" needs to be exported by the entry point index.d.ts
-//
 // @public (undocumented)
 export class QrelsCase implements Weighted {
     constructor(input: {
@@ -474,8 +727,6 @@ export interface QrelsFormat {
     stringify(qrels: Qrels): string;
 }
 
-// Warning: (ae-forgotten-export) The symbol "CaseReader" needs to be exported by the entry point index.d.ts
-//
 // @public (undocumented)
 export class QrelsVarsCase implements CaseReader<QrelsCase> {
     // (undocumented)
@@ -489,8 +740,6 @@ export interface QueryFormat<Q> {
     stringify(query: Q): Readonly<Record<string, unknown>>;
 }
 
-// Warning: (ae-forgotten-export) The symbol "Matches" needs to be exported by the entry point index.d.ts
-//
 // @public (undocumented)
 export class RankedMatches implements Matches<Ranking> {
     constructor(input: {
@@ -498,10 +747,8 @@ export class RankedMatches implements Matches<Ranking> {
         readonly judgedOnly?: boolean;
         readonly relevanceLevel?: number;
     });
-    // Warning: (ae-forgotten-export) The symbol "Counts_2" needs to be exported by the entry point index.d.ts
-    //
     // (undocumented)
-    counts(ranking: Ranking): Counts_2;
+    counts(ranking: Ranking): Counts;
 }
 
 // @public (undocumented)
@@ -559,13 +806,43 @@ export class Ranking {
     relevant(level: number): number;
 }
 
-// Warning: (ae-forgotten-export) The symbol "Comparer" needs to be exported by the entry point index.d.ts
-//
 // @public (undocumented)
 export class RankingComparer implements Comparer<QrelsCase, Ranking> {
     // (undocumented)
     compare(actual: unknown, testCase: QrelsCase): Ranking;
 }
+
+// @public (undocumented)
+export class Ratio {
+    constructor(part: number, whole: number);
+    // (undocumented)
+    readonly part: number;
+    // (undocumented)
+    get quotient(): number | undefined;
+    // (undocumented)
+    times(weight: number): Ratio;
+    // (undocumented)
+    get value(): number;
+    // (undocumented)
+    readonly whole: number;
+}
+
+// @public (undocumented)
+export class RatioOfSums {
+    // (undocumented)
+    add(ratio: Ratio): void;
+    // (undocumented)
+    static of(ratios: Iterable<Ratio>): RatioOfSums;
+    // (undocumented)
+    get ratio(): Ratio;
+    // (undocumented)
+    get value(): number;
+}
+
+// @public (undocumented)
+export type ReadValues<O, Reads extends keyof MeasureOptions> = {
+    readonly [Key in Reads]: Key extends keyof O ? O[Key] : undefined;
+};
 
 // @public (undocumented)
 export class ReciprocalRank<const O extends ReciprocalRankOptions = NoOptions<ReciprocalRankOptions>> implements Measure<MeasureName<'RR', O, EveryOption>> {
@@ -590,6 +867,9 @@ export class RelevanceEvaluator {
     constructor(judged: Qrels | TestCollection<unknown>, measures: readonly Measure[]);
     evaluate(run: Run): RunEvaluation;
 }
+
+// @public (undocumented)
+export type RelParam<L> = L extends number ? number extends L ? [] | [`rel=${number}`] : L extends 1 ? [] : [`rel=${L}`] : [];
 
 // @public
 export class Run {
@@ -618,8 +898,6 @@ export interface RunFormat {
     stringify(run: Run): string;
 }
 
-// Warning: (ae-forgotten-export) The symbol "Sample" needs to be exported by the entry point index.d.ts
-//
 // @public
 export class RunSamples implements Iterable<Sample<readonly ScoredDocument[], QrelsCase>> {
     // (undocumented)
@@ -634,7 +912,6 @@ export class RunSamples implements Iterable<Sample<readonly ScoredDocument[], Qr
 // @public
 export class RunScorecards {
     constructor(input: RunScores);
-    // Warning: (ae-forgotten-export) The symbol "Experiment" needs to be exported by the entry point index.d.ts
     experiment(): Experiment;
     samples(run: Run): Sample<readonly ScoredDocument[], Weighted>[];
 }
@@ -645,11 +922,74 @@ export type RunScores = {
     readonly scores: ReadonlyMap<string, ReadonlyMap<string, number>>;
 };
 
+// @public (undocumented)
+export type Sample<Answer, C extends Weighted> = (SampleFacts<C> & {
+    readonly outcome: 'answered';
+    readonly answer: Answer;
+}) | (SampleFacts<C> & {
+    readonly outcome: 'failed';
+    readonly answer: null;
+    readonly error: string;
+});
+
+// @public (undocumented)
+export type SampleFacts<C extends Weighted> = {
+    readonly test: string;
+    readonly epoch: number;
+    readonly case: C;
+    readonly scorecard: Pick<Scorecard, 'ratios'>;
+    readonly metadata: Readonly<Record<string, string | number | boolean>>;
+};
+
+// @public (undocumented)
+export type Score = {
+    readonly name: string;
+    readonly higherIsBetter: boolean;
+};
+
+// @public (undocumented)
+export type Scorecard = {
+    readonly passed: boolean;
+    readonly score: number;
+    readonly reason: string;
+    readonly ratios: ReadonlyMap<string, Ratio>;
+    readonly checks: readonly Check[];
+};
+
+// @public (undocumented)
+export interface ScorecardScorer<Case extends Weighted> {
+    // (undocumented)
+    score(actual: unknown, testCase: Case): Scorecard;
+}
+
 // @public
 export type ScoredDocument = {
     readonly id: string;
     readonly score: number;
 };
+
+// @public (undocumented)
+export interface Scorer<Input> {
+    // (undocumented)
+    readonly higherIsBetter: boolean;
+    // (undocumented)
+    score(input: Input): Ratio;
+}
+
+// @public
+export type SecondaryOutcome = DecisionMeasure & {
+    readonly role: 'secondary';
+} & ((OutcomeMeans & {
+    readonly status: 'reported';
+    readonly interval: {
+        readonly level: number;
+        readonly low: number;
+        readonly high: number;
+    };
+}) | UntestedOutcome);
+
+// @public (undocumented)
+export type SecondaryVerdict = AdjustedVerdict | UntestedScore;
 
 // @public
 export type SplitData<Q = string> = TopicsData<Q> & {
@@ -657,11 +997,47 @@ export type SplitData<Q = string> = TopicsData<Q> & {
 };
 
 // @public
+export type SuccessOutcome = DecisionMeasure & {
+    readonly role: 'success';
+} & ((OutcomeMeans & {
+    readonly status: 'won' | 'lost' | 'neutral';
+    readonly superiority: OneSidedBound;
+    readonly deterioration: OneSidedBound;
+}) | UntestedOutcome);
+
+// @public
 export class TestCollection<Q = string> extends TopicsWithQrels<Q> {
     constructor(input: SplitData<Q> & {
         readonly ignoreIdenticalIds: boolean;
     });
 }
+
+// @public (undocumented)
+export type TestCounts = {
+    readonly name: string;
+    readonly improvements: number;
+    readonly regressions: number;
+    readonly ties: number;
+    readonly tests: number;
+};
+
+// @public (undocumented)
+export type TestedResult = TestedVerdict['result'];
+
+// @public (undocumented)
+export type TestedVerdict = TestCounts & {
+    readonly result: 'better' | 'worse' | 'inconclusive';
+    readonly difference: DifferenceInterval;
+    readonly p: number;
+    readonly smallestP: number;
+    readonly resamples: number;
+    readonly nResamples: number;
+    readonly means: {
+        readonly baseline: number;
+        readonly change: number;
+    };
+    readonly effectSize: EffectSize;
+};
 
 // @public
 export class TextQuery implements QueryFormat<string> {
@@ -721,6 +1097,16 @@ export class TrecRun implements RunFormat {
 }
 
 // @public (undocumented)
+export type TwoSidedInterval = {
+    readonly bounds: 'both';
+    readonly alpha: number;
+    readonly low: number;
+    readonly high: number;
+} | {
+    readonly bounds: 'none';
+};
+
+// @public (undocumented)
 export class Unjudged<const O extends UnjudgedOptions = UnjudgedOptions> implements Measure<MeasureName<'Unjudged', O, 'k'>> {
     constructor(given: OnlyOptions<O, UnjudgedOptions>);
     // (undocumented)
@@ -736,15 +1122,32 @@ export type UnjudgedOptions = {
     readonly k: number;
 };
 
-// Warnings were encountered during analysis:
-//
-// src/ranking/comparison-result.ts:75:3 - (ae-forgotten-export) The symbol "ChangeVerdicts" needs to be exported by the entry point index.d.ts
-// src/ranking/comparison-result.ts:84:5 - (ae-forgotten-export) The symbol "PairVerdict" needs to be exported by the entry point index.d.ts
-// src/ranking/decision-result.ts:15:3 - (ae-forgotten-export) The symbol "DecisionRule" needs to be exported by the entry point index.d.ts
-// src/ranking/designs.ts:23:3 - (ae-forgotten-export) The symbol "IdentifiedExperiment" needs to be exported by the entry point index.d.ts
-// src/ranking/designs.ts:138:3 - (ae-forgotten-export) The symbol "ManyToOneOwned" needs to be exported by the entry point index.d.ts
-// src/ranking/designs.ts:138:3 - (ae-forgotten-export) The symbol "AllPairsOwned" needs to be exported by the entry point index.d.ts
-// src/ranking/run-samples.ts:28:7 - (ae-forgotten-export) The symbol "ScorecardScorer" needs to be exported by the entry point index.d.ts
+// @public (undocumented)
+export type UntestedOutcome = {
+    readonly status: 'untested';
+};
+
+// @public (undocumented)
+export type UntestedScore = {
+    readonly verdict: UntestedVerdict;
+    readonly result: 'untested';
+};
+
+// @public (undocumented)
+export type UntestedVerdict = TestCounts & {
+    readonly result: 'untested';
+};
+
+// @public (undocumented)
+export type Verdict = TestedVerdict | UntestedVerdict;
+
+// @public (undocumented)
+export type Weighted = {
+    readonly weight: number;
+};
+
+// @public
+export type WhenText<Q, T> = [Q] extends [string] ? [string] extends [Q] ? T : never : never;
 
 // (No @packageDocumentation comment for this package)
 

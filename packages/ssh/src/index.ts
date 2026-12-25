@@ -32,6 +32,7 @@ export {
   ExitMissingError,
   Session,
   type SignalName,
+  type signalNames,
   type TerminalModes,
   type WindowSize,
 } from './session.ts';

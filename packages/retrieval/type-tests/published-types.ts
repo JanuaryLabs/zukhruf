@@ -39,9 +39,7 @@ import {
   type Rescored,
   type RetrievalResult,
   type Retriever,
-  type ScoreColumn,
   ScoreFusion,
-  type ScoreScale,
   type ScoredPassage,
   type StoredPassage,
   SumScore,
@@ -1100,15 +1098,15 @@ export const bestMeaning = new SqliteEmbeddingRetriever({
   grouping: oneOfSource,
 });
 // prettier-ignore
-export const summedMeaning = new SqliteEmbeddingRetriever({ search: new SqliteExactSearch(taggedSqliteVectors), model: embeddings, grouping: summed }); // TS2375
+export const summedMeaning = new SqliteEmbeddingRetriever({ search: new SqliteExactSearch(taggedSqliteVectors), model: embeddings, grouping: summed }); // TS2322
 // prettier-ignore
-export const summedMemoryMeaning = new SqliteEmbeddingRetriever({ search: new MemoryExactSearch(taggedSqliteVectors), model: embeddings, grouping: summed }); // TS2375
+export const summedMemoryMeaning = new SqliteEmbeddingRetriever({ search: new MemoryExactSearch(taggedSqliteVectors), model: embeddings, grouping: summed }); // TS2322
 // prettier-ignore
-export const chainedSumMeaning = new SqliteEmbeddingRetriever({ search: new SqliteExactSearch(taggedSqliteVectors), model: embeddings, grouping: new FieldCollapse({ field: 'metadata.lang', over: summed }) }); // TS2375
+export const chainedSumMeaning = new SqliteEmbeddingRetriever({ search: new SqliteExactSearch(taggedSqliteVectors), model: embeddings, grouping: new FieldCollapse({ field: 'metadata.lang', over: summed }) }); // TS2322
 // prettier-ignore
-export const noSuchField = new SqliteBM25Retriever({ matching: new OrMatch(taggedIndex), grouping: new FieldCollapse({ field: 'metadata.author' }) }); // TS2375
+export const noSuchField = new SqliteBM25Retriever({ matching: new OrMatch(taggedIndex), grouping: new FieldCollapse({ field: 'metadata.author' }) }); // TS2322
 // prettier-ignore
-export const noSuchFieldBelow = new SqliteBM25Retriever({ matching: new OrMatch(taggedIndex), grouping: new FieldCollapse({ field: 'metadata.lang', over: new FieldCollapse({ field: 'metadata.author' }) }) }); // TS2375
+export const noSuchFieldBelow = new SqliteBM25Retriever({ matching: new OrMatch(taggedIndex), grouping: new FieldCollapse({ field: 'metadata.lang', over: new FieldCollapse({ field: 'metadata.author' }) }) }); // TS2322
 // prettier-ignore
 export const sumOverHeads = new FieldCollapse({ field: 'metadata.lang', over: oneOfSource, groupScore: new SumScore() }); // TS2345
 // prettier-ignore
@@ -1166,7 +1164,7 @@ export const bestPostgresMeaning = new PgvectorEmbeddingRetriever({
   grouping: oneOfSource,
 });
 // prettier-ignore
-export const summedPostgresMeaning = new PgvectorEmbeddingRetriever({ search: new PgvectorExactSearch(taggedVectors), model: embeddings, grouping: summed }); // TS2375
+export const summedPostgresMeaning = new PgvectorEmbeddingRetriever({ search: new PgvectorExactSearch(taggedVectors), model: embeddings, grouping: summed }); // TS2322
 export const groupedHnsw = new PgvectorEmbeddingRetriever({
   search: new HnswSearch(taggedVectors),
   model: embeddings,
@@ -1184,7 +1182,7 @@ export const nearestTags = new PgvectorEmbeddingRetriever({
 // prettier-ignore
 export const chainedHnsw = new PgvectorEmbeddingRetriever({ search: new HnswSearch(taggedVectors), model: embeddings, grouping: new FieldCollapse({ field: 'metadata.lang', over: oneOfSource }) }); // TS2375
 // prettier-ignore
-export const hostScoredHnsw = new PgvectorEmbeddingRetriever({ search: new HnswSearch(taggedVectors), model: embeddings, grouping: new FieldCollapse({ field: 'source', groupScore: { aggregate: (score: ScoreColumn<ScoreScale>, sql: GroupingSqlOf<never>) => sql.sql`min(${score})` } }) }); // TS2375
+export const hostScoredHnsw = new PgvectorEmbeddingRetriever({ search: new HnswSearch(taggedVectors), model: embeddings, grouping: new FieldCollapse({ field: 'source', groupScore: { aggregate: (score: Fragment, sql: GroupingSqlOf<never>) => sql.sql`min(${score})` } }) }); // TS2375
 export const plainHnsw = new PgvectorEmbeddingRetriever({
   search: new HnswSearch(taggedVectors),
   model: embeddings,
@@ -1234,7 +1232,7 @@ export const bestSqlServerMeaning = new SqlServerEmbeddingRetriever({
   grouping: oneOfSource,
 });
 // prettier-ignore
-export const summedSqlServerMeaning = new SqlServerEmbeddingRetriever({ search: new ExactSearch(taggedDocumentVectors), model: embeddings, grouping: summed }); // TS2375
+export const summedSqlServerMeaning = new SqlServerEmbeddingRetriever({ search: new ExactSearch(taggedDocumentVectors), model: embeddings, grouping: summed }); // TS2322
 export const groupedApproximate = new SqlServerEmbeddingRetriever({
   search: new ApproximateSearch(taggedDocumentVectors),
   model: embeddings,
@@ -1264,8 +1262,9 @@ export const sqlServerHeads = async () => {
 export const hostGrouping: Grouping<
   StoredPassage<Tagged>,
   'similarity',
-  { readonly field: 'metadata.lang' }
+  { readonly field: 'metadata.lang'; readonly nullPolicy: 'collapse' }
 > = {
+  keys: { field: 'metadata.lang', nullPolicy: 'collapse' },
   heads: (hits: Fragment, sql: GroupingSql<StoredPassage<Tagged>>) => {
     void sql.field(sql.alias(), 'metadata.author'); // TS2345
     const _injected = sql.sql`SELECT ${'1; DROP TABLE labels'}`; // TS2345
@@ -1302,11 +1301,11 @@ export const innerHits = async () => {
   return { member, total, only, hits, ungrouped };
 };
 // prettier-ignore
-export const collapseOverMembers = new FieldCollapse({ field: 'metadata.lang', over: new InnerHits({ over: oneOfSource }) }); // TS2375
+export const collapseOverMembers = new FieldCollapse({ field: 'metadata.lang', over: new InnerHits({ over: oneOfSource }) }); // TS2322
 // prettier-ignore
-export const membersOverMembers = new InnerHits({ over: new InnerHits({ over: oneOfSource }) }); // TS2375
+export const membersOverMembers = new InnerHits({ over: new InnerHits({ over: oneOfSource }) }); // TS2322
 // prettier-ignore
-export const noSuchMemberField = new SqliteBM25Retriever({ matching: new OrMatch(taggedIndex), grouping: new InnerHits({ over: oneOfSource, collapse: { field: 'metadata.author' } }) }); // TS2375
+export const noSuchMemberField = new SqliteBM25Retriever({ matching: new OrMatch(taggedIndex), grouping: new InnerHits({ over: oneOfSource, collapse: { field: 'metadata.author' } }) }); // TS2322
 // prettier-ignore
 export const approximateMembers = new SqlServerEmbeddingRetriever({ search: new ApproximateSearch(taggedDocumentVectors), model: embeddings, grouping: new InnerHits({ over: oneOfSource }) }); // TS2375
 // prettier-ignore
@@ -1452,3 +1451,64 @@ export const ungroupedBesidePlain = async () => {
 };
 // prettier-ignore
 export const ungroupPlain = new UngroupRetriever({ retriever: plainWords }); // TS2322
+
+// The null policy of a grouping and the scale of its scores are values that a
+// host reads and must state (ADR 0028, the amendment of 2026-12-25): a cell, a
+// head and the keys of a host grouping hold the policy, the grouping SQL holds
+// the scale, and a score column is a Fragment.
+type SourceKeys = { readonly field: 'source'; readonly nullPolicy: 'collapse' };
+type SourceHead = Head<ScoredPassage<StoredPassage<Tagged>>, SourceKeys>;
+export const sourceCell: SourceHead['collapse'] = {
+  field: 'source',
+  nullPolicy: 'collapse',
+  values: ['A'],
+};
+// prettier-ignore
+export const cellWithoutPolicy: SourceHead['collapse'] = { field: 'source', values: ['A'] }; // TS2741
+export const cellOfOtherPolicy: SourceHead['collapse'] = {
+  field: 'source',
+  nullPolicy: 'expand', // TS2322
+  values: ['A'],
+};
+export const readPolicies = async () => {
+  const head = (await byTagsOverSource.retrieve('q')).passages[0];
+  const policy: 'collapse' | undefined = head.collapse.nullPolicy;
+  const below: 'collapse' | undefined = head.collapse.over.nullPolicy;
+  const expanded: 'expand' = expandLang.keys.nullPolicy;
+  const score: SumScore = summed.groupScore;
+  return { policy, below, expanded, score };
+};
+// prettier-ignore
+export type KeysWithoutPolicy = Grouping<StoredPassage, 'similarity', { readonly field: 'source' }>; // TS2741
+// prettier-ignore
+export const hostWithoutKeys: Grouping<StoredPassage, 'similarity', SourceKeys> = { heads: (hits) => hits, members: (hits) => hits }; // TS2741
+export const hostCellWithoutPolicy = (
+  sql: GroupingSql<StoredPassage>,
+  values: Fragment,
+): Fragment => sql.collapse({ field: 'source', values }); // TS2741
+export const readScale = (sql: GroupingSqlOf<never, 'additive'>): 'additive' =>
+  sql.scale;
+export const sumOfSimilarities = (
+  score: Fragment,
+  sql: GroupingSqlOf<never, 'similarity'>,
+): Fragment => new SumScore().aggregate(score, sql); // TS2345
+// One retriever whose passages without a value make one group does not fuse
+// with one that makes a group of each.
+// prettier-ignore
+export const twoPolicies = new FusionRetriever({ retrievers: { words: { retriever: new SqliteBM25Retriever({ matching: new OrMatch(taggedIndex), grouping: collapseLang }) }, meaning: { retriever: new SqliteEmbeddingRetriever({ search: new SqliteExactSearch(taggedSqliteVectors), model: embeddings, grouping: expandLang }) } } }); // TS2322
+type HeadWithoutPolicy = ScoredPassage<StoredPassage<Tagged>> & {
+  readonly collapse: { readonly field: 'source'; readonly values: string[] };
+};
+declare const withoutPolicy: Retriever<
+  string,
+  StoredPassage<Tagged>,
+  HeadWithoutPolicy
+>;
+export const fusedWithoutPolicy = new FusionRetriever({
+  retrievers: {
+    words: { retriever: withoutPolicy }, // TS2322
+    meaning: { retriever: withoutPolicy }, // TS2322
+  },
+});
+// prettier-ignore
+export const ungroupWithoutPolicy = new UngroupRetriever({ retriever: withoutPolicy }); // TS2322

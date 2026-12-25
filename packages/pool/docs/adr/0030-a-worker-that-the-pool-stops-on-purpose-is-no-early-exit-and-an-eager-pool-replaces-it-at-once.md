@@ -1,5 +1,7 @@
 # A worker that the pool stops on purpose is no early exit, and an eager pool replaces it at once
 
+Amended 2026-12-25 (#8249): an error that the worker's `run` throws kills no worker. The owner fails the job, or tries it again after a `WorkerUnavailableError` ([ADR 0029](./0029-a-job-whose-worker-cannot-serve-now-waits-a-back-off-and-tries-again-until-the-kinds-time-limit.md)). The worker stays in its slot, and the next job, or a retry of the same job, can run on it. "The run threw" below is true only for an error of the owner itself while the worker still runs, such as a check of the caller's presence that throws. piscina 5.4.0 (`dist/index.js` 183-195) and tinypool 2.2.0 (`dist/index.js` 516-527, without its options that recycle a worker) also keep the worker of a task that threw.
+
 Status: Accepted 2026-12-06 (backlog #7327).
 
 Decision-makers: Ezz chose on 2026-12-06 in the zukhruf session mutex-2d, from the research for #7327 (`~/.claude/scratch/research/7327-deliberate-kill-backoff.md`): "Yes, as Erlang/systemd". The research decided the rest: the kill at the kind's time limit stays an early exit.

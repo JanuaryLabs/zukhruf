@@ -4,15 +4,19 @@
 
 ```ts
 
-// Warning: (ae-forgotten-export) The symbol "Vector" needs to be exported by the entry point sqlserver.d.ts
-//
 // @public
 export function fromSql(type: typeof Vector, text: string): Vector;
 
-// Warning: (ae-forgotten-export) The symbol "HalfVector" needs to be exported by the entry point sqlserver.d.ts
-//
 // @public (undocumented)
 export function fromSql(type: typeof HalfVector, text: string): HalfVector;
+
+// @public
+export class HalfVector {
+    // (undocumented)
+    get dimensions(): number;
+    static from(values: ArrayLike<number>): HalfVector;
+    get values(): Float16Array;
+}
 
 // @public
 export function sqlType(vector: Vector | HalfVector): string;
@@ -22,6 +26,15 @@ export function sqlType(type: typeof Vector | typeof HalfVector, dimensions: num
 
 // @public
 export function toSql(vector: Vector | HalfVector): string;
+
+// @public
+export class Vector {
+    protected constructor(values: Float32Array);
+    // (undocumented)
+    get dimensions(): number;
+    static from(values: ArrayLike<number>): Vector;
+    get values(): Float32Array;
+}
 
 // (No @packageDocumentation comment for this package)
 

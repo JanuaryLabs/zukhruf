@@ -178,7 +178,7 @@ export class SqliteBM25Retriever<
     );
     if (hits === 'none') return { passages: [], failures: new Map() };
     const { database, passages, metadata } = this.#index;
-    const sql = sqliteGroupingSql<M, 'additive'>(passages);
+    const sql = sqliteGroupingSql(passages, 'additive');
     const filterParameters: SQLInputValue[] = [];
     const filter = where(dialect, options.filter, filterParameters);
     const filtered = sql.alias();
@@ -300,7 +300,7 @@ export class SqliteBM25Retriever<
   ): SqliteCounts {
     const { database, index, passages } = this.#index;
     const count = (hits: Fragment, atMost: Fragment | undefined): number => {
-      const sql = sqliteGroupingSql<M, 'additive'>(passages);
+      const sql = sqliteGroupingSql(passages, 'additive');
       const all = sql.alias();
       const { text, parameters } = render(sql.sql`
         WITH ${all} AS MATERIALIZED (${hits})

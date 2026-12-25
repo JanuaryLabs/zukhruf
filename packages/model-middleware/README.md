@@ -1188,9 +1188,11 @@ An error of the model, of `store.get` or of `store.set` reaches the caller as it
 | ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- |
 | `@zukhruf/embeddings`                                                              | `Collection` wraps its model with `embeddingCacheMiddleware` over a `ModelCacheStore` of the table `model_cache` in its `SqliteDatabase`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | #3134, #8012, #9063 |
 | `@zukhruf/vector-decisions`                                                        | The reader wraps its model with the `Classification` prompt, the embedding cache and Venn's unit vectors.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | #4375, #8012        |
+| `@zukhruf/batch`                                                                   | `leaving`, the one exit of its errors (`src/leaving.ts`), turns a failed model call into a `ModelCallError` with `modelCallError` of `/calls`, so no request or answer leaves in the fields of the error (zukhruf f165ff193).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | #10151              |
 | agent-backlog `packages/search`                                                    | `embedding-model.ts` stands in for the missing embedding server with `unavailableEmbeddingModel`; `search-retrievers.ts` puts the query instruction with `embeddingInstructionMiddleware`, and `backlog-search.ts` cuts each passage with `embeddingTruncationMiddleware` (agent-backlog 99bd5ee)                                                                                                                                                                                                                                                                                                                                                                                                                      | #8317, #8242        |
 | agent-backlog `apps/eval/search` (retrieval-eval `apps/agent-backlog` until #8172) | `collection-index.ts` keeps vectors and rerank scores in one `model_cache` table of a `ModelCacheStore`, wraps the embedding model with `embeddingCacheMiddleware`, and gives a search by words `unavailableEmbeddingModel`, since it embeds nothing (agent-backlog b178312); `similar-reranked*.ts` wrap OpenRouter's `cohere/rerank-5-fast` (host pinned to Cohere, zero data retention required) with `wrapRerankingModel` and `rerankingCacheMiddleware`, so a re-run reads the first scores; `similar-reranked-backlog.ts` puts its rerank query's instruction with `rerankingInstructionMiddleware`; `search-index.ts` cuts each whole-item passage with `embeddingTruncationMiddleware` (agent-backlog 99bd5ee) | #8124               |
 | context-compiler `apps/what-is-going-on`                                           | `src/decisions.ts` wraps d1 with `wrapDecisionModel` and `decisionCoalescingMiddleware`, the name before #8256, so the questions about one article in one turn of the event loop go to d1 as one call (context-compiler db0c424); it moves to `decisionBatchingMiddleware` after the release.                                                                                                                                                                                                                                                                                                                                                                                                                          | #8140               |
+| capricious `packages/stages`                                                       | `estimateJudging` (`src/judge-stage.ts`) tests for the `ModelCallError` of `/calls`, so a judge whose token count fails with one shows its pairs as `not counted` with the error's message, and `plan` goes on (capricious ab41ed4).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | capricious #10267   |
 
 ## The same concepts in other systems
 
@@ -1250,13 +1252,16 @@ type RerankingModelMiddleware = {
     model: RerankingModelV4;
   }) => PromiseLike<RerankingModelV4Result>;
 };
-function wrapRerankingModel(options: {
-  readonly model: RerankingModelV4;
-  readonly middleware:
-    RerankingModelMiddleware | readonly RerankingModelMiddleware[];
+// The options of each wrap function, over its model and middleware types.
+type WrapOptions<Model, Middleware> = {
+  readonly model: Model;
+  readonly middleware: Middleware | readonly Middleware[];
   readonly modelId?: string;
   readonly providerId?: string;
-}): RerankingModelV4;
+};
+function wrapRerankingModel(
+  options: WrapOptions<RerankingModelV4, RerankingModelMiddleware>,
+): RerankingModelV4;
 // For pointwise rerankers only.
 function rerankingCacheMiddleware(options: {
   readonly store: ModelCacheStore;
@@ -1303,15 +1308,11 @@ type DecisionModelMiddleware = {
     model: Experimental_DecisionModelV4;
   }) => PromiseLike<Experimental_DecisionModelV4Result>;
 };
-// The same options for wrapExtractionModel, wrapSpeechModel and
-// wrapTranscriptionModel, over their model and middleware types.
-function wrapDecisionModel(options: {
-  readonly model: Experimental_DecisionModelV4;
-  readonly middleware:
-    DecisionModelMiddleware | readonly DecisionModelMiddleware[];
-  readonly modelId?: string;
-  readonly providerId?: string;
-}): Experimental_DecisionModelV4;
+// wrapExtractionModel, wrapSpeechModel and wrapTranscriptionModel take
+// WrapOptions over their model and middleware types.
+function wrapDecisionModel(
+  options: WrapOptions<Experimental_DecisionModelV4, DecisionModelMiddleware>,
+): Experimental_DecisionModelV4;
 
 // Request batching (the wrap of the call).
 function decisionBatchingMiddleware(): DecisionModelMiddleware;
@@ -1334,7 +1335,8 @@ type ImageTelemetry = Pick<Telemetry, 'onError'> & {
   ): PromiseLike<void> | void;
   onImageModelCallEnd?(event: ImageModelCallEndEvent): PromiseLike<void> | void;
 };
-type ImageModelCallStartEvent = {
+// The fields that both events have.
+type ImageModelCallEventBase = {
   readonly callId: string; // new for each model call
   readonly operationId: 'ai.generateImage.doGenerate';
   readonly provider: string;
@@ -1342,6 +1344,8 @@ type ImageModelCallStartEvent = {
   readonly functionId: string | undefined;
   readonly recordInputs: boolean;
   readonly recordOutputs: boolean;
+};
+type ImageModelCallStartEvent = ImageModelCallEventBase & {
   readonly prompt: string | undefined; // undefined without recordInputs
   readonly n: number;
   readonly size: `${number}x${number}` | undefined;
@@ -1355,8 +1359,7 @@ type ImageModelCallStartEvent = {
 type ImageModelCallFile =
   | { readonly type: 'file'; readonly mediaType: string }
   | { readonly type: 'url'; readonly url: string };
-type ImageModelCallEndEvent = {
-  // callId to recordOutputs as in the start event
+type ImageModelCallEndEvent = ImageModelCallEventBase & {
   readonly images: readonly ImageMetadata[];
   readonly usage: ImageModelV4Usage | undefined;
   readonly warnings: SharedV4Warning[];
@@ -1372,11 +1375,14 @@ type ImageMetadata = {
   readonly byteLength: number;
   readonly mediaType: string;
 };
+type ImageTelemetryOptions = Pick<
+  TelemetryOptions,
+  'isEnabled' | 'recordInputs' | 'recordOutputs' | 'functionId'
+> & {
+  readonly integrations: ImageTelemetry | readonly ImageTelemetry[];
+};
 function imageTelemetryMiddleware(
-  options: Pick<
-    TelemetryOptions,
-    'isEnabled' | 'recordInputs' | 'recordOutputs' | 'functionId'
-  > & { readonly integrations: ImageTelemetry | readonly ImageTelemetry[] },
+  options: ImageTelemetryOptions,
 ): ImageModelV4Middleware;
 
 // One key for each call; a byte input is keyed by its sha256.
@@ -1412,8 +1418,11 @@ function defaultTranscriptionSettingsMiddleware(
 ): TranscriptionModelMiddleware;
 
 // Each takes the settings of the default middleware of its model type, at least one.
+type OverrideSettings<Settings> = {
+  [Key in keyof Settings]-?: Required<Pick<Settings, Key>> & Partial<Settings>;
+}[keyof Settings];
 function overrideSettingsMiddleware(options: {
-  readonly settings: AtLeastOne<
+  readonly settings: OverrideSettings<
     Pick<
       LanguageModelV4CallOptions,
       | 'maxOutputTokens'
@@ -1462,19 +1471,21 @@ function rerankingTruncationMiddleware(options: {
 function decisionTruncationMiddleware(options: {
   readonly maxGraphemes: number;
 }): DecisionModelMiddleware;
+type RequestSplitLimits =
+  | {
+      readonly maxInputBytesPerCall: number;
+      readonly maxDocumentsPerCall?: number;
+    }
+  | {
+      readonly maxDocumentsPerCall: number;
+      readonly maxInputBytesPerCall?: number;
+    };
 // For pointwise rerankers only.
 function rerankingRequestSplitMiddleware(
-  options:
-    | {
-        readonly maxInputBytesPerCall: number;
-        readonly maxDocumentsPerCall?: number;
-      }
-    | {
-        readonly maxDocumentsPerCall: number;
-        readonly maxInputBytesPerCall?: number;
-      },
+  limits: RequestSplitLimits,
 ): RerankingModelMiddleware;
 function jsonInstructionMiddleware(): LanguageModelV4Middleware;
+type SystemMessage = Extract<LanguageModelV4Message, { role: 'system' }>;
 function instructionMiddleware(options: {
   readonly instructions:
     string | SystemMessage | readonly [SystemMessage, ...SystemMessage[]];
@@ -1514,9 +1525,12 @@ function transcriptionTimeoutMiddleware(
 ): TranscriptionModelMiddleware;
 
 // Error translation (the wrap of a language call).
-function errorTranslationMiddleware(options: {
+type ErrorTranslationOptions = {
   translate(error: unknown): unknown; // the error the caller gets instead
-}): LanguageModelV4Middleware;
+};
+function errorTranslationMiddleware(
+  input: ErrorTranslationOptions,
+): LanguageModelV4Middleware;
 
 // Empty responses (the wrap of a language call): no content and the finish
 // reason error or other give a retryable APICallError.
@@ -1549,14 +1563,14 @@ function transcriptionRateLimitMiddleware(
 ): TranscriptionModelMiddleware;
 
 // Fallbacks (the wrap of the call). Each takes the options over its model type.
-type Cooldown = {
+type FallbackCooldown = {
   readonly failures: number; // failures in a row before a model is skipped
   readonly milliseconds: number; // the time it is skipped for
   readonly clock: Pick<Clock, 'performance'>; // @zukhruf/async: globalThis, or a fake clock
 };
 type FallbackOptions<Model> = {
   readonly models: readonly [Model, ...Model[]]; // tried after the wrapped one, in order
-  readonly cooldown?: Cooldown;
+  readonly cooldown?: FallbackCooldown;
 };
 function fallbackMiddleware(
   options: FallbackOptions<LanguageModelV4>,
@@ -1575,14 +1589,13 @@ function transcriptionFallbackMiddleware(
 ): TranscriptionModelMiddleware;
 
 // Usage budgets (the wrap of the call). One budget serves every model of a run.
+// Each limit is an integer of 0 or more.
+type UsageLimits =
+  | { readonly maxCalls: number }
+  | { readonly maxTokens: number }
+  | { readonly maxCalls: number; readonly maxTokens: number };
 class UsageBudget {
-  constructor(
-    limits:
-      // integers of 0 or more
-      | { readonly maxCalls: number }
-      | { readonly maxTokens: number }
-      | { readonly maxCalls: number; readonly maxTokens: number },
-  );
+  constructor(limits: UsageLimits);
   get calls(): number; // the calls that started, each retry too
   get tokens(): number; // the tokens that the answered calls reported
   get remainingCalls(): number; // Infinity with no maxCalls
@@ -1637,11 +1650,14 @@ function unavailableTranscriptionModel(
 
 // @zukhruf/model-middleware/opentelemetry (needs @opentelemetry/api ^1.9.0)
 // One 'generate_content {model}' CLIENT span for each image model call.
-function imageOpenTelemetryMiddleware(options?: {
+type ImageOpenTelemetryOptions = {
   readonly tracer?: Tracer; // default trace.getTracer('@zukhruf/model-middleware')
   readonly recordInputs?: boolean; // default false
   readonly recordOutputs?: boolean; // default false
-}): ImageModelV4Middleware;
+};
+function imageOpenTelemetryMiddleware(
+  options?: ImageOpenTelemetryOptions,
+): ImageModelV4Middleware;
 
 // @zukhruf/model-middleware/calls
 type EmbedEachResult =

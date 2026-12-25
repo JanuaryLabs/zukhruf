@@ -3,7 +3,7 @@ import type { UndoStep } from '@zukhruf/docker-reaper';
 
 import { pullingMissingImages } from '../docker/pull-missing-images.ts';
 import { type DockerTestbed, processOwner } from '../docker/testbed.ts';
-import { type Collector, databaseName } from './collector.ts';
+import { type DatabaseCollector, databaseName } from './collector.ts';
 import { dropLogin, sqlserver } from './sqlserver-collector.ts';
 
 /** A database that `database()` created in a shared server. */
@@ -34,7 +34,7 @@ export interface SharedDatabase {
  */
 export async function createSharedDatabase(
   testbed: DockerTestbed,
-  collector: Collector,
+  collector: DatabaseCollector,
   server: Container,
   drop: (name: string) => Promise<void>,
   create: (name: string) => Promise<unknown>,

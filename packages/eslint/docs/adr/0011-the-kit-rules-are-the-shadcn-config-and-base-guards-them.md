@@ -1,5 +1,7 @@
 # The kit rules are the shadcn config, and base guards them
 
+Amended on 2026-12-25 (#5295) for the alias: the config has only the name `shadcn`. The getter `react` and its warning `ZUKHRUF_ESLINT_REACT_CONFIG` are gone, so `zukhruf.configs['react']` is `undefined`, and ESLint does not load a config with `extends: ['zukhruf/react']`. The migration `rename-eslint-react-config` of `@zukhruf/nx` (0.8.66) writes the new name in a host.
+
 Amended on 2026-12-07 (#3530): `zukhruf/base` turns inline config off (`linterOptions.noInlineConfig`), so ESLint ignores a disable comment on a flagged line, reports the rule again and warns that the comment has no effect. The rule of 2026-11-22 below is now a check.
 
 Amended on 2026-11-22 (#5085) for the disable: a host fixes each flagged line in code. It does not disable the rule on the line, also with a reason, and it adds no exception in its config. This is the owner's rule of 2026-11-01 (#3519, #3530): no `eslint-disable` directive, even one with a `-- reason`. See [The strict rules are opt-in](#the-strict-rules-are-opt-in).

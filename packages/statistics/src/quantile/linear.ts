@@ -10,11 +10,8 @@ export class Linear extends QuantileMethod {
   protected valueAt(sorted: readonly number[], q: number): number {
     const position = (sorted.length - 1) * q;
     const below = Math.floor(position);
-    const a = QuantileMethod.value(sorted, below);
-    const b = QuantileMethod.value(
-      sorted,
-      Math.min(below + 1, sorted.length - 1),
-    );
+    const a = this.value(sorted, below);
+    const b = this.value(sorted, Math.min(below + 1, sorted.length - 1));
     const t = position - below;
     const difference = b - a;
     return t >= 0.5 ? b - difference * (1 - t) : a + difference * t;

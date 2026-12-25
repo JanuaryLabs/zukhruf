@@ -23,6 +23,9 @@ export interface EventStream<Event> extends Readable {
 }
 
 // @public
+export type FailurePolicy = 'stop' | 'keep-going';
+
+// @public
 export type Glob = {
     readonly glob: string;
     readonly exclude?: readonly string[];
@@ -58,6 +61,19 @@ export class InvalidPipelineError extends Error {
 // @public
 export type JsonValue = null | boolean | number | string | readonly JsonValue[] | {
     readonly [key: string]: JsonValue;
+};
+
+// @public
+export type KeepGoingEvent = RunEvent | {
+    readonly type: 'failed';
+    readonly stage: string;
+    readonly error: StageFailedError;
+}
+/** The stage did not start: `failed` names each failed stage upstream of it, in run order. */
+| {
+    readonly type: 'upstream-failed';
+    readonly stage: string;
+    readonly failed: readonly [string, ...string[]];
 };
 
 // @public (undocumented)
@@ -97,9 +113,12 @@ export class Pipeline {
     prune(selection?: PruneSelection & {
         readonly signal?: AbortSignal;
     }): EventStream<PruneEvent>;
-    run(selection?: Selection & {
-        readonly signal?: AbortSignal;
+    run(options?: RunOptions & {
+        readonly failurePolicy?: 'stop';
     }): EventStream<RunEvent>;
+    run(options: RunOptions & {
+        readonly failurePolicy: FailurePolicy;
+    }): EventStream<KeepGoingEvent>;
 }
 
 // @public (undocumented)
@@ -298,6 +317,11 @@ export type RunEvent = {
 };
 
 // @public
+export type RunOptions = Selection & {
+    readonly signal?: AbortSignal;
+};
+
+// @public
 export type Selection = {
     readonly targets?: readonly [string, ...string[]];
 };
@@ -339,6 +363,12 @@ export type StageIdentity = {
 } | {
     readonly kind: 'untracked';
 };
+
+// @public (undocumented)
+export class StagesFailedError extends AggregateError {
+    constructor(errors: readonly [StageFailedError, ...StageFailedError[]]);
+    errors: [StageFailedError, ...StageFailedError[]];
+}
 
 // @public (undocumented)
 export type Status = {

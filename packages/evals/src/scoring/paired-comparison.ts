@@ -23,7 +23,7 @@ import {
 // regresses and ties.
 export type Verdict = TestedVerdict | UntestedVerdict;
 
-type Counts = {
+export type TestCounts = {
   readonly name: string;
   readonly improvements: number;
   readonly regressions: number;
@@ -31,7 +31,7 @@ type Counts = {
   readonly tests: number;
 };
 
-export type TestedVerdict = Counts & {
+export type TestedVerdict = TestCounts & {
   readonly result: 'better' | 'worse' | 'inconclusive';
   // change − baseline: its observed value and its marginal BCa bootstrap
   // interval, at the level of the comparison's interval (95% in compareRuns),
@@ -69,7 +69,7 @@ export type EffectSize =
   | { readonly kind: 'standardized'; readonly value: number }
   | { readonly kind: 'constant'; readonly difference: number };
 
-export type UntestedVerdict = Counts & { readonly result: 'untested' };
+export type UntestedVerdict = TestCounts & { readonly result: 'untested' };
 
 // A verdict as PairedComparison.draw gives it to a family (ManyToOneVerdicts,
 // AllPairsVerdicts). A tested one can cut its bootstrap distribution again at
@@ -336,7 +336,7 @@ export class PairedComparison {
       (test) => test.change.mean(name).value - test.baseline.mean(name).value,
     );
     const signs = differences.map((each) => Math.sign(each * direction));
-    const counts: Counts = {
+    const counts: TestCounts = {
       name,
       improvements: signs.filter((sign) => sign > 0).length,
       regressions: signs.filter((sign) => sign < 0).length,

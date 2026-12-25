@@ -38,7 +38,7 @@ type Engine =
   | { kind: 'open'; queue: SqliteJobQueue; connection: DatabaseSync };
 
 /** The methods the host calls, on the engine of this thread. */
-class QueueThread implements ThreadMethods {
+class QueueThread {
   readonly #host: Client<HostMethods>;
   readonly #clock: HostClock;
   readonly #link: ConnectionSupervisor<RpcMessage>;
@@ -46,7 +46,7 @@ class QueueThread implements ThreadMethods {
   #nextBatch = 0;
 
   readonly #forwardError = (error: Error) =>
-    this.#host.notify('error', [errors.encode(error)]);
+    this.#host.notify('error', [errors.encode(error, structuredClone)]);
 
   constructor(
     host: Client<HostMethods>,
@@ -57,7 +57,7 @@ class QueueThread implements ThreadMethods {
     this.#clock = new HostClock(host);
   }
 
-  open(
+  async open(
     options: EngineOptions,
     kind: ClockKind,
     errorListeners: number,
@@ -85,7 +85,9 @@ class QueueThread implements ThreadMethods {
         workers.map((worker) => ({
           ...worker,
           lastError:
-            worker.lastError === null ? null : errors.encode(worker.lastError),
+            worker.lastError === null
+              ? null
+              : errors.encode(worker.lastError, structuredClone),
         })),
       ]),
     );
@@ -200,7 +202,7 @@ class QueueThread implements ThreadMethods {
             this.#host.notify('abort', [
               batch,
               id,
-              errors.encode(signal.reason),
+              errors.encode(signal.reason, structuredClone),
             ]),
           { once: true },
         );
@@ -230,10 +232,10 @@ for (const printer of process.listeners('warning')) {
   process.off('warning', printer);
 }
 process.on('warning', (warning) => {
-  host.notify('processWarning', [errors.encode(warning)]);
+  host.notify('processWarning', [errors.encode(warning, structuredClone)]);
 });
 
-new Server(new QueueThread(host, link), {
+new Server<ThreadMethods>(new QueueThread(host, link), {
   methods: threadParams,
   errors,
 }).serve(link);

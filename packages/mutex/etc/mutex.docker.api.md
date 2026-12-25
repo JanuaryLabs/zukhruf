@@ -8,14 +8,14 @@ import { Clock } from '@zukhruf/async';
 import { Docker } from '@zukhruf/docker';
 import type { FencedLease } from '@zukhruf/fencing';
 
-// Warning: (ae-forgotten-export) The symbol "LockStore" needs to be exported by the entry point index.d.ts
-//
+// @public (undocumented)
+export interface AcquireOptions {
+    signal?: AbortSignal | undefined;
+}
+
 // @public
 export class DockerEngineStore implements LockStore {
     constructor(options: DockerEngineStoreOptions);
-    // Warning: (ae-forgotten-export) The symbol "AcquireOptions" needs to be exported by the entry point index.d.ts
-    // Warning: (ae-forgotten-export) The symbol "LockHandle" needs to be exported by the entry point index.d.ts
-    //
     // (undocumented)
     acquire(key: string, options?: AcquireOptions): Promise<LockHandle>;
     isHeld(key: string): Promise<boolean>;
@@ -43,6 +43,17 @@ export class DockerEngineStoreWarning extends Error {
     readonly code = "ZUKHRUF_MUTEX_DOCKER_CLAIM_REMOVE_FAILED";
     // (undocumented)
     readonly detail: string;
+}
+
+// @public
+export interface LockHandle extends FencedLease, AsyncDisposable {
+}
+
+// @public
+export interface LockStore {
+    acquire(key: string, options?: AcquireOptions): Promise<LockHandle>;
+    isHeld(key: string): Promise<boolean>;
+    tryAcquire(key: string): Promise<LockHandle | undefined>;
 }
 
 // (No @packageDocumentation comment for this package)

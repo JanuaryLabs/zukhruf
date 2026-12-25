@@ -1,8 +1,8 @@
-import type { Git } from './git.ts';
+import type { RunGit } from './git.ts';
 
 // One line that git gives the pre-push hook on its standard input
 // (githooks(5)): `<local ref> SP <local sha> SP <remote ref> SP <remote sha>`.
-interface RefLine {
+export interface RefLine {
   readonly localRef: string;
   readonly localSha: string;
   readonly remoteRef: string;
@@ -23,7 +23,7 @@ export type RefUpdate =
 const absent = /^0+$/;
 
 export async function readRefUpdates(
-  git: Git,
+  git: RunGit,
   remote: string,
   input: string,
 ): Promise<RefUpdate[]> {
@@ -48,7 +48,7 @@ export async function readRefUpdates(
   return updates;
 }
 
-async function isLocal(git: Git, sha: string): Promise<boolean> {
+async function isLocal(git: RunGit, sha: string): Promise<boolean> {
   try {
     await git('cat-file', '-e', `${sha}^{commit}`);
     return true;
@@ -60,7 +60,7 @@ async function isLocal(git: Git, sha: string): Promise<boolean> {
 // The parent of the first commit that no ref of the remote has, as the
 // pre-commit framework finds the "from" ref of its pre-push stage.
 async function firstUnseenParent(
-  git: Git,
+  git: RunGit,
   remote: string,
   head: string,
 ): Promise<string | undefined> {

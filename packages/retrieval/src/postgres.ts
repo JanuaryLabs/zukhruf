@@ -1,3 +1,15 @@
+export type * from './engine-types.ts';
+export type {
+  ApproximateGrouping,
+  CollapseLevel,
+  FieldCollapse,
+  FieldCollapseKeys,
+  FieldCollapseOptions,
+  GroupScore,
+  GroupingBelow,
+  LevelKeys,
+  MaxScore,
+} from './grouping.ts';
 export { HnswSearch } from './postgres/hnsw-search.ts';
 export { PgvectorEmbeddingRetriever } from './postgres/pgvector-embedding-retriever.ts';
 export { PgvectorExactSearch } from './postgres/pgvector-exact-search.ts';

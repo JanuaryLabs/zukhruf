@@ -1,7 +1,9 @@
 import { readlink, realpath } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 
-import { isAbsent, isFile } from './fingerprint.ts';
+import { isMissingFileError } from '@zukhruf/fs';
+
+import { isFile } from './fingerprint.ts';
 import { type Found, find } from './found.ts';
 import { type Location, contains, entryAt, locate } from './location.ts';
 import type { Fingerprints, LockEntry } from './lock.ts';
@@ -157,7 +159,7 @@ export class Pruning {
         if (fingerprint !== undefined) return fingerprint;
       }
     } catch (error) {
-      if (isAbsent(error)) return undefined;
+      if (isMissingFileError(error)) return undefined;
       throw error;
     }
   }

@@ -1,5 +1,7 @@
 # A package warning is an instance of its own class, which the package exports
 
+Superseded in part on 2026-12-25 (#5295) for the two sites that the bullet "A deprecation stays a string" names. Both are gone: `packages/sqlite/queue/src/index.ts` since #8448, and `packages/eslint/src/plugin.ts` since #5295. No package of zukhruf emits a `DeprecationWarning` now, so the bullet has no live site ([root ADR 0010](./0010-a-package-warning-names-its-type-code-and-subject-and-keeps-the-failure-as-its-cause.md)).
+
 Status: Accepted 2026-11-24 (backlog #5474). The owner saw the sketch of a shared helper, pool's `warn` with a type parameter, and said: "I don't like the warning abstraction. instead of we should have own class that each place does like process.emitWarning(new class)". For the shape below, he chose "Build it".
 
 [Root ADR 0010](./0010-a-package-warning-names-its-type-code-and-subject-and-keeps-the-failure-as-its-cause.md) gives each process warning of a zukhruf package a type, a code, a subject and a cause. Its "Inline" bullet made each site build the warning in place: `Object.assign(new Error(message, { cause }), { name, code, detail })`. That is 13 copies of one expression in 7 packages, plus pool's `warn` for its 10 callers. Backlog #5474 held the question of a shared helper.

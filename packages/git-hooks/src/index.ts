@@ -1,17 +1,16 @@
-export { AffectedTests } from './affected-tests.ts';
-export { Build } from './build.ts';
-export { Codegen } from './codegen.ts';
-export type { Commit, Generated, StagedCommit } from './commit.ts';
-export type { CommitMessage, CommitMsg, Trailer } from './commit-message.ts';
+export { AffectedTests, type AffectedTestsOptions } from './affected-tests.ts';
+export { Build, type BuildOptions } from './build.ts';
+export { Codegen, type CodegenOptions } from './codegen.ts';
 export { ConsumerItems } from './consumer-items.ts';
 export { DependencyChecks } from './dependency-checks.ts';
 export { DockerfileInstallsFromLockfile } from './dockerfile-installs.ts';
 export { FixTest } from './fix-test-step.ts';
 export { Format } from './format.ts';
+export type * from './hook-types.ts';
 export { InstallScriptsReviewed } from './install-scripts-reviewed.ts';
 export { LockfileSync } from './lockfile-sync.ts';
 export { MergeUpstream } from './merge-upstream.ts';
-export { NewestRelease } from './newest-release.ts';
+export { NewestRelease, type NewestReleaseOptions } from './newest-release.ts';
 export { NoAttributionTrailer } from './no-attribution-trailer.ts';
 export { NoBreakingChange } from './no-breaking-change.ts';
 export { NoNumericPins } from './no-numeric-pins.ts';
@@ -26,19 +25,8 @@ export {
   type OneRuntimeCopyOptions,
 } from './one-runtime-copy.ts';
 export { ReleaseType } from './release-type.ts';
-export type { Branch, BranchCommit, UpstreamMerge } from './branch-commit.ts';
-export type { Push } from './push.ts';
-export type { RefUpdate } from './ref-update.ts';
 export { commitMsg } from './scripts/commit-msg.ts';
 export { preCommit } from './scripts/pre-commit.ts';
 export { prePush } from './scripts/pre-push.ts';
-export type {
-  PackagedSnapshot,
-  PrivateSnapshot,
-  ProcessResult,
-  RunOptions,
-  Snapshot,
-} from './snapshot/snapshot.ts';
-export { type Outcome, Step } from './step.ts';
+export { Step } from './step.ts';
 export { Sync } from './sync.ts';
-export type { DiffEntry, Tree, TreeEntry } from './tree.ts';

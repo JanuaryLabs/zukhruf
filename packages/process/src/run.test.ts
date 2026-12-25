@@ -339,7 +339,7 @@ test('a run that exits with 3 resolves with exit code 3 and no signal, and keeps
   );
 });
 
-test('a StartError names the name of the command, or its file, and never its arguments', async () => {
+test('a StartError names the name of the command and its file, and never its arguments', async () => {
   // Arrange
   const named = new Command('/nonexistent/zukhruf-tool', ['--token=secret'], {
     clock: globalThis,
@@ -372,7 +372,7 @@ test('a StartError names the name of the command, or its file, and never its arg
       message.includes('secret'),
     ]),
     [
-      [true, false, false],
+      [true, true, false],
       [false, true, false],
     ],
   );

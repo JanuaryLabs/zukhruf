@@ -280,12 +280,14 @@ interface FlightLead<T> extends FencedLease, Disposable {
 
 export { LeaseLostError } from '@zukhruf/lease';
 
-// @zukhruf/single-flight/memory
+// @zukhruf/single-flight/memory, which also exports the types FlightLead,
+// FlightStore, Joined and RunOptions
 class MemoryStore<T> implements FlightStore<T> {
   constructor();
 }
 
-// @zukhruf/single-flight/socket
+// @zukhruf/single-flight/socket, which also exports the types FlightLead,
+// FlightStore, Joined and RunOptions
 interface Codec<T> {
   encode(value: T): string;
   decode(text: string): T;

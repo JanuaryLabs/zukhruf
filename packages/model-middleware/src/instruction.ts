@@ -6,7 +6,8 @@ import type {
 
 import type { RerankingModelMiddleware } from './reranking.ts';
 
-type SystemMessage = Extract<LanguageModelV4Message, { role: 'system' }>;
+/** A system message of a language model call. */
+export type SystemMessage = Extract<LanguageModelV4Message, { role: 'system' }>;
 
 /**
  * Puts the instructions, as system messages, before every message of each

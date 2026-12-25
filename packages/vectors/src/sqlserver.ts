@@ -1,5 +1,6 @@
-import { elements } from './elements.ts';
-import { HalfVector, Vector } from './vector.ts';
+import { HalfVector, Vector, elementArray } from './vector.ts';
+
+export type { HalfVector, Vector } from './vector.ts';
 
 /**
  * The JSON text that SQL Server casts to a vector: each value with 9
@@ -9,7 +10,9 @@ import { HalfVector, Vector } from './vector.ts';
 export function toSql(vector: Vector | HalfVector): string {
   const digits = vector instanceof HalfVector ? 5 : 9;
   return JSON.stringify(
-    Array.from(vector[elements], (value) => Number(value.toPrecision(digits))),
+    Array.from(elementArray(vector), (value) =>
+      Number(value.toPrecision(digits)),
+    ),
   );
 }
 

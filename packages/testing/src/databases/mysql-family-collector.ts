@@ -1,16 +1,20 @@
-import { type Collector, type Kind, inServer } from './collector.ts';
+import {
+  type DatabaseCollector,
+  type DatabaseServerKind,
+  inServer,
+} from './collector.ts';
 
 /** The image creates only root, from the root password in its environment. */
 export const user = 'root';
 
-export interface MysqlFamilyCollector extends Collector {
+export interface MysqlFamilyCollector extends DatabaseCollector {
   /** The client in the image. */
   readonly client: string;
 }
 
 /** Runs the image's client in the server's container. */
 function mysqlFamily(
-  kind: Kind,
+  kind: DatabaseServerKind,
   client: string,
   passwordVariable: string,
 ): MysqlFamilyCollector {

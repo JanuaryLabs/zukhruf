@@ -272,7 +272,7 @@ export interface WindowSize {
 /** The terminal modes of RFC 4254 §8 by name, such as { ECHO: 0, ISIG: 1 }. */
 export type TerminalModes = Readonly<Record<string, number>>;
 
-const signalNames = [
+export const signalNames = [
   'ABRT',
   'ALRM',
   'FPE',

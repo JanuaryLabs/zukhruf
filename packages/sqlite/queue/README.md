@@ -108,7 +108,7 @@ send to { to: 'ada@example.com' }
 - `start()` starts the thread, opens the file with `synchronous` FULL and `busy_timeout` 0, and starts the engine, whose first call makes the tables. The host makes no connection for them. When it fails, it rejects and leaves no thread. `stop({ close: true })`, the default, and the dispose end the thread, which closes its connection, and wait for its exit.
 - The `work()` handlers run on the host. The engine in the thread gives each batch to the handler, and a job's `signal` aborts on the host when the engine aborts it.
 - With `systemClock`, or no clock, the engine uses the timers of its thread. Any other clock is the host's: the engine arms each timer on it, and reads its time. A `TestClock` waits in `tick()` for the statements of the engine, as for the statements of pg-boss, from the start of `start()` to the stop, and for a thread that opens, at the first start or a restart: a tick past the 1 s backoff of a restart returns once the new thread runs and the calls that waited for it have answered.
-- The errors keep their class and their fields. An error of `node:sqlite` keeps `code`, `errcode` and `errstr`, so `sqliteResultCode` reads it as on the main thread.
+- The errors keep their class and their fields. An error of `node:sqlite` keeps `code`, `errcode` and `errstr`, so `sqliteResultCode` reads it as on the main thread. A field that the structured clone refuses, such as a function on an error that the `toJSON` of a job's data throws, is left out, and `omittedFields(error)` of `@zukhruf/rpc` names it.
 - With no `error` listener on the host, the engine behaves as with no listener: for example, a stop that fails to fail a worker's jobs warns the process with `ZUKHRUF_SQLITE_QUEUE_STOP_FAIL_UNHEARD`. Each process warning of the thread is emitted again on the host, under the host's flags.
 - A thread that ends outside a stop, for example out of memory, is started again after 1 s, then 2 s, doubling up to 30 s, on the queue's clock, as pg-boss reconnects (`db.js:129-178`). Each attempt that fails emits `error`. A call that was in flight rejects with `ConnectionLostError` of `@zukhruf/rpc` and is not sent again: a `send` may have committed, as a lost Postgres commit may. A call made during the restart waits for the attempt, and gets its error when it fails. The new thread starts with the last options of `start()` and registers each `work()` again, under the ids that `work()` gave, so `offWork(name, { id })` still finds it. The registered workers fetch at once, as pg-boss fetches when its listener comes back.
 - A value that the structured clone refuses, such as a `WeakMap`, cannot cross. The call rejects with the port's `DataCloneError`, and the same thread answers the next call.
@@ -210,6 +210,9 @@ A failure that no caller waits for is a process warning, in the shape of [root A
 The types that come from `pg-boss` (`Queue`, `SendOptions`, `Job`, `PgBossEventMap` and the others) are the types of pg-boss 12.39.0, as `src/job-queue.ts` and `src/index.ts` import them. pg-boss leaves `StartOptions` out of its exported types, so this package exports it, read off `PgBoss.start`. The package exports `FetchOptions` and `WorkOptions`: pg-boss's types without `priority` and `orderByCreatedOn`, which pg-boss ignores since 12.30.0 and removes in its next major: jobs are always fetched in priority, then creation order. A call that names either option does not compile, and this package does not read them ([ADR 0011](./docs/adr/0011-fetch-and-work-take-no-sort-options.md)).
 
 ```ts
+// The two sort options that pg-boss ignores.
+type IgnoredSortOption = 'priority' | 'orderByCreatedOn';
+
 // The subset of PgBoss, in the types of pg-boss. A PgBoss satisfies it as is.
 // FetchOptions and WorkOptions omit priority and orderByCreatedOn.
 interface JobQueue {
@@ -367,35 +370,39 @@ class UnsupportedStartAfterError extends Error {
   constructor(startAfter: string);
 }
 
+type SqliteJobQueueWarningCode =
+  | 'ZUKHRUF_SQLITE_QUEUE_STOP_FAIL_UNHEARD'
+  | 'ZUKHRUF_SQLITE_QUEUE_ERROR_LISTENER_THREW';
+
 class SqliteJobQueueWarning extends Error {
-  readonly code:
-    | 'ZUKHRUF_SQLITE_QUEUE_STOP_FAIL_UNHEARD'
-    | 'ZUKHRUF_SQLITE_QUEUE_ERROR_LISTENER_THREW';
+  readonly code: SqliteJobQueueWarningCode;
   readonly detail: string; // queue: <name>, then worker: <id>
   constructor(
     failure: unknown,
     subject: {
-      code: SqliteJobQueueWarning['code'];
+      code: SqliteJobQueueWarningCode;
       queue: string;
       worker: string;
     },
   );
 }
 
+type TimekeeperWarningSubject =
+  | { readonly schedule: string; readonly key: string }
+  | { readonly job: string };
+
 class TimekeeperWarning extends Error {
   readonly code: 'ZUKHRUF_SQLITE_QUEUE_SEND_IT_UNREPORTED';
   readonly detail: string; // schedule: <name>, then key: <key>; or job: <id>
-  constructor(
-    failure: unknown,
-    subject:
-      | { readonly schedule: string; readonly key: string }
-      | { readonly job: string },
-  );
+  constructor(failure: unknown, subject: TimekeeperWarningSubject);
 }
 ```
 
 ```ts
 // @zukhruf/sqlite-queue/thread
+// Also exports, as types, each type of the main entry that its declarations
+// use: JobQueue, FetchOptions, WorkOptions, IgnoredSortOption, FoundJob,
+// ListedQueue, StartOptions and SqliteJobQueueOptions.
 interface SqliteJobQueueThreadOptions extends SqliteJobQueueOptions {
   path: string;
   resourceLimits?: ResourceLimits; // node:worker_threads

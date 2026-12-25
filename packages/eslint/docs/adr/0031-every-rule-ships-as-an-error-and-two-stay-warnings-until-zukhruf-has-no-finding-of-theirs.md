@@ -1,5 +1,7 @@
 # Every rule ships as an error, and two stay warnings until zukhruf has no finding of theirs
 
+Amended on 2026-12-25 (#9828) for "A rule that a later config turns off stays off": `react-hooks/refs`, `react-hooks/globals` and `react-hooks/immutability` are on, as errors. `disable-conflict-eslint-plugin-react-hooks` of `@eslint-react/eslint-plugin` turns them off, because that plugin has a copy of each. But it marks its copies experimental, and its recommended and strict configs do not turn them on, so no rule reported a ref read in render, a global assigned in render or a changed prop. The `recommended` config of `eslint-plugin-react-hooks` has the three as errors. Each other rule of the conflict config stays off, because its copy is on. `src/react.test.ts` proves that each check that both plugins have is on in exactly one of them. On 2026-12-25 the three rules had 8 findings in the nine repos below: 4 in deepagents, 3 in text2sql and 1 in meddit.
+
 Status: Accepted 2026-12-23.
 
 Decision-makers: Ezz, on the severity ("make zukhruf eslint should be all errors") and on the order ("do the low hanging fruits"), both on 2026-12-23.

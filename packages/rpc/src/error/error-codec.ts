@@ -252,11 +252,9 @@ class ErrorEncoder {
     return isFilledText(name) ? name : 'Error';
   }
 
-  /** A message that is no string crosses as its text, as the structured clone gives it (HTML, "StructuredSerializeInternal"). */
   #message(): string {
-    const message = read(this.#error, 'message');
-    const text = message === unread ? unread : toText(message);
-    if (text !== unread) return text;
+    const text = readText(this.#error);
+    if (text !== undefined) return text;
     this.#omitted.push('message');
     return '';
   }
@@ -325,12 +323,19 @@ function read(target: object, field: string): unknown {
   }
 }
 
-/** `value` as text, or `unread` when it has none: a `toString` can throw anything. */
-function toText(value: unknown): string | typeof unread {
+/**
+ * The text of a thrown value: the message of an error, or the value itself. A
+ * message that is no string gives its text, as the structured clone gives it
+ * (HTML, "StructuredSerializeInternal"). `undefined` when it has no text: a
+ * getter or a `toString` can throw anything, and an object with no prototype
+ * has no `toString`.
+ */
+export function readText(thrown: unknown): string | undefined {
   try {
+    const value: unknown = Error.isError(thrown) ? thrown.message : thrown;
     return String(value);
   } catch {
-    return unread;
+    return undefined;
   }
 }
 

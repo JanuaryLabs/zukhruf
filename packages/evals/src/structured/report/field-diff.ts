@@ -2,12 +2,12 @@ import {
   type Comparer,
   type Mark,
   Note,
-  type Pair,
   type Primitive,
   RunLog,
   RunPair,
   type Sample,
   type Section,
+  type ValuePair,
   ValuePairs,
   type Weighted,
   count,
@@ -34,7 +34,7 @@ const marks = {
 type Compared = {
   readonly errors: number;
   readonly leaves: number;
-  readonly pairs: readonly Pair[];
+  readonly pairs: readonly ValuePair[];
 };
 
 type Shown = Compared & { readonly title: string };
@@ -47,7 +47,7 @@ type Changed = {
   readonly gained: number;
 };
 
-type Options<C extends Case> = {
+export type FieldDiffOptions<C extends Case> = {
   readonly comparer: Comparer<C, Comparison>;
   readonly worst: number;
 };
@@ -74,7 +74,7 @@ export class FieldDiff<C extends Case> implements Section {
     input: RunLog<unknown, C> | RunPair<unknown, C>,
     // The comparer of the eval's scorers, so that a leaf is classed as the
     // scores count it (structured ADR 0014, point 1).
-    { comparer, worst }: Options<C>,
+    { comparer, worst }: FieldDiffOptions<C>,
   ) {
     if (input instanceof RunLog && input.samples.length === 0)
       throw new RangeError('A FieldDiff section needs a sample to compare');
@@ -201,7 +201,7 @@ export class FieldDiff<C extends Case> implements Section {
 
   // Two answers have the same marks when their leaves, in the order of the
   // walk, have the same paths and marks.
-  static #sameMarks(a: readonly Pair[], b: readonly Pair[]): boolean {
+  static #sameMarks(a: readonly ValuePair[], b: readonly ValuePair[]): boolean {
     return (
       a.length === b.length &&
       a.every(
@@ -214,7 +214,7 @@ export class FieldDiff<C extends Case> implements Section {
   // The pair of a leaf at the path of its expected side, or of its actual
   // side when only the answer has it: missed when only the expected side has
   // it, spurious when only the answer has it, else marked by its class.
-  static #pair(pair: LeafPair): Pair {
+  static #pair(pair: LeafPair): ValuePair {
     if (pair.expected === undefined)
       return {
         path: pair.actual.path.toString(),

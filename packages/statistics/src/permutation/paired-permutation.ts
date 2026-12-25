@@ -1,4 +1,4 @@
-type PairedPermutationResult = {
+export type PairedPermutationResult = {
   readonly statistic: number;
   readonly p: number;
   // The smallest p this test could give for these pairs, whatever their

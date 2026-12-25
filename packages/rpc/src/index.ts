@@ -6,7 +6,10 @@ export { WorkerConnection } from './channel/worker-connection.ts';
 export { type CallOptions, Client, type ClientOptions } from './call/client.ts';
 export {
   type AnswerChecks,
+  type CallChecks,
+  type CalledMethod,
   type Methods,
+  type NotifiedMethod,
   type ParamChecks,
 } from './call/methods.ts';
 export {

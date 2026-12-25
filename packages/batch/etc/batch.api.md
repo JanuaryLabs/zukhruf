@@ -55,6 +55,8 @@ export type BatchEstimate = {
 export class BatchMismatchError extends Error {
     constructor(path: string);
     // (undocumented)
+    readonly name = "BatchMismatchError";
+    // (undocumented)
     readonly path: string;
 }
 
@@ -108,6 +110,15 @@ export type BatchResult = Experimental_TextBatchItemResult<ToolSet, Output.Outpu
 } ? Item & {
     readonly cost: ModelPriceCalculationResult;
 } : Item : never;
+
+// @public (undocumented)
+export class BatchSdkError extends Error {
+    constructor(error: Error);
+    // (undocumented)
+    readonly name = "BatchSdkError";
+    // (undocumented)
+    readonly type: string;
+}
 
 // @public (undocumented)
 export class Failover implements Sending {
@@ -164,6 +175,19 @@ export class NoNewCompletedFor implements StallRule {
 }
 
 // @public (undocumented)
+export class NoRouteStartedError extends Error {
+    constructor(refusals: readonly Refusal[]);
+    // (undocumented)
+    readonly name = "NoRouteStartedError";
+    // (undocumented)
+    readonly refusals: readonly {
+        readonly provider: string;
+        readonly model: string;
+        readonly message: string;
+    }[];
+}
+
+// @public (undocumented)
 export class ProviderBatch implements Batch {
     constructor(input: {
         readonly sending: Sending;
@@ -175,7 +199,7 @@ export class ProviderBatch implements Batch {
     // (undocumented)
     estimate(input: BatchOptions): Promise<BatchEstimate>;
     // (undocumented)
-    send(input: BatchOptions): AsyncIterable<RoutedResult>;
+    send(options: BatchOptions): AsyncIterable<RoutedResult>;
 }
 
 // @public (undocumented)
@@ -303,6 +327,8 @@ export class UnknownPriceError extends Error {
     // (undocumented)
     readonly model: string;
     // (undocumented)
+    readonly name = "UnknownPriceError";
+    // (undocumented)
     readonly provider: string;
 }
 
@@ -317,6 +343,8 @@ export class UnknownStartError extends Error {
     });
     // (undocumented)
     readonly model: string;
+    // (undocumented)
+    readonly name = "UnknownStartError";
     // (undocumented)
     readonly path: string;
     // (undocumented)

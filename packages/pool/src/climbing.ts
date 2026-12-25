@@ -23,7 +23,7 @@ const pause = new Backoff({
 });
 
 // What a window of jobs at one size did.
-export interface Window {
+export interface JobWindow {
   readonly jobs: number;
   // Milliseconds from the first job's end to the last job's end.
   readonly span: number;
@@ -167,7 +167,7 @@ export abstract class Climbing implements Sizing {
   }
 
   // The number a window yields, such as jobs a second.
-  protected abstract measure(window: Window): number;
+  protected abstract measure(window: JobWindow): number;
 
   // Whether the last of `larger` workers pays, given what a window at
   // `larger` measured divided by what a window at `smaller` measured.

@@ -1,4 +1,5 @@
 export { atomicWrite } from './atomic-write.ts';
+export { containsPath } from './contains-path.ts';
 export { createExclusive } from './create-exclusive.ts';
 export { CreateExclusiveWarning } from './create-exclusive-warning.ts';
 export { DirFileSystem } from './dir-file-system.ts';
@@ -7,7 +8,7 @@ export { durableWrite } from './durable-write.ts';
 export { FileNotFoundError } from './file-not-found-error.ts';
 export { FileStamp } from './file-stamp.ts';
 export { FileStamps } from './file-stamps.ts';
-export { isErrno } from './errno.ts';
+export { isErrno, isMissingFileError } from './errno.ts';
 export { FileLock } from './file-lock.ts';
 export type { DirEntry, FileSystem } from './file-system.ts';
 export { glob } from './glob.ts';

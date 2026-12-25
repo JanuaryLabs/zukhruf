@@ -20,12 +20,10 @@ export function defaultRng(seed?: number | bigint): Generator_2;
 // @public (undocumented)
 class Generator_2 {
     constructor(bitGenerator: BitGenerator);
-    // Warning: (ae-forgotten-export) The symbol "ChoiceOptions" needs to be exported by the entry point index.d.ts
-    //
     // (undocumented)
-    choice(a: number, size: number, options?: ChoiceOptions): number[];
+    choice(a: number, size: number, options?: GeneratorChoiceOptions): number[];
     // (undocumented)
-    choice<T>(a: readonly T[], size: number, options?: ChoiceOptions): T[];
+    choice<T>(a: readonly T[], size: number, options?: GeneratorChoiceOptions): T[];
     // (undocumented)
     integers(low: number, high: number, size: number): number[];
     // (undocumented)
@@ -38,6 +36,11 @@ class Generator_2 {
     shuffle(values: unknown[]): void;
 }
 export { Generator_2 as Generator }
+
+// @public (undocumented)
+export type GeneratorChoiceOptions = {
+    readonly replace?: boolean;
+};
 
 // @public (undocumented)
 export class MT19937 implements BitGenerator {
@@ -65,12 +68,10 @@ export class PCG64 implements BitGenerator {
 // @public (undocumented)
 export class RandomState {
     constructor(seed: number | bigint | MT19937);
-    // Warning: (ae-forgotten-export) The symbol "ChoiceOptions_2" needs to be exported by the entry point index.d.ts
-    //
     // (undocumented)
-    choice(a: number, size: number, options?: ChoiceOptions_2): number[];
+    choice(a: number, size: number, options?: RandomStateChoiceOptions): number[];
     // (undocumented)
-    choice<T>(a: readonly T[], size: number, options?: ChoiceOptions_2): T[];
+    choice<T>(a: readonly T[], size: number, options?: RandomStateChoiceOptions): T[];
     // (undocumented)
     permutation(n: number): number[];
     // (undocumented)
@@ -82,6 +83,15 @@ export class RandomState {
     // (undocumented)
     uniform(size: number): number[];
 }
+
+// @public (undocumented)
+export type RandomStateChoiceOptions = {
+    readonly p: ArrayLike<number>;
+    readonly replace?: never;
+} | {
+    readonly replace: false;
+    readonly p?: never;
+};
 
 // @public (undocumented)
 export class SeedSequence {

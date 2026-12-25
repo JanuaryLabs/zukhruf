@@ -156,7 +156,7 @@ export class PgvectorKeywordRetriever<
     const parameters = [...hits.parameters];
     const row = passageJson(parameters, passages);
     const filter = where(dialect, options.filter, parameters);
-    const sql = postgresGroupingSql<M, 'additive'>(passages);
+    const sql = postgresGroupingSql(passages, 'additive');
     const filtered = sql.alias();
     const hitsOf = sql.sql`
         SELECT 0 AS "query", p."id" AS "id", h."score" AS "score"
@@ -270,7 +270,7 @@ export class PgvectorKeywordRetriever<
         const parameters: PostgresParameter[] = [];
         const tsquery = bind(parameters, query);
         const filter = where(dialect, options.filter, parameters);
-        const sql = postgresGroupingSql<M, 'additive'>(passages);
+        const sql = postgresGroupingSql(passages, 'additive');
         const matched = sql.alias();
         const hits = sql.sql`SELECT * FROM ${matched}`;
         const text = render(

@@ -7,13 +7,32 @@
 import type { FencedLease } from '@zukhruf/fencing';
 import { TokenSource } from '@zukhruf/fencing';
 
-// Warning: (ae-forgotten-export) The symbol "FifoLockStore" needs to be exported by the entry point index.d.ts
-//
+// @public (undocumented)
+export interface AcquireOptions {
+    signal?: AbortSignal | undefined;
+}
+
+// @public
+export interface FifoLockStore extends LockStore {
+    // (undocumented)
+    readonly order: 'first-come';
+    waiting(key: string): Promise<number>;
+}
+
+// @public
+export interface LockHandle extends FencedLease, AsyncDisposable {
+}
+
+// @public
+export interface LockStore {
+    acquire(key: string, options?: AcquireOptions): Promise<LockHandle>;
+    isHeld(key: string): Promise<boolean>;
+    tryAcquire(key: string): Promise<LockHandle | undefined>;
+}
+
 // @public
 export class MemoryStore implements FifoLockStore {
     constructor(input?: MemoryStoreOptions);
-    // Warning: (ae-forgotten-export) The symbol "AcquireOptions" needs to be exported by the entry point index.d.ts
-    // Warning: (ae-forgotten-export) The symbol "LockHandle" needs to be exported by the entry point index.d.ts
     acquire(key: string, input?: AcquireOptions): Promise<LockHandle>;
     get holdsAnyKey(): boolean;
     isHeld(key: string): Promise<boolean>;

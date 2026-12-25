@@ -35,6 +35,7 @@ import {
   sqlserver,
 } from './sqlserver-collector.ts';
 
+export type { DockerTestbedOptions } from '../docker/testbed.ts';
 export type { Database, DatabaseOptions } from './database.ts';
 
 /** The options of the fixture: the image is its own (ADR 0051), so a test names none. */

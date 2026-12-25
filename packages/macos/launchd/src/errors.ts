@@ -1,3 +1,7 @@
+import { ErrorScope } from '@zukhruf/errors';
+
+const errors = new ErrorScope('@zukhruf/launchd');
+
 /** The base of every error of the package. */
 export class LaunchdError extends Error {
   constructor(message: string, options?: ErrorOptions) {
@@ -47,10 +51,14 @@ export class PermissionDeniedError extends LaunchdError {
   }
 }
 
-/** /bin/launchctl did not start (ENOENT): this system is not macOS. `cause` is the StartError of @zukhruf/process, whose own cause is the error of Node.js. */
+/** There is no /bin/launchctl: this system is not macOS. `cause` is the ProgramNotFoundError of @zukhruf/process, whose own cause is the error of Node.js. */
 export class LaunchdUnavailableError extends LaunchdError {
+  override readonly name = 'LaunchdUnavailableError';
+  static {
+    errors.brandOperational(this, 'LaunchdUnavailableError');
+  }
+
   constructor(cause: Error) {
-    super(`/bin/launchctl did not start: ${cause.message}`, { cause });
-    this.name = 'LaunchdUnavailableError';
+    super('launchd is not available: this system is not macOS', { cause });
   }
 }

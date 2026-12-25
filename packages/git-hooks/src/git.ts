@@ -1,7 +1,7 @@
 import { Command, ExitError } from '@zukhruf/process';
 
 // Runs one git command, and gives its standard output.
-export type Git = (...args: string[]) => Promise<string>;
+export type RunGit = (...args: string[]) => Promise<string>;
 
 // git in `cwd` with `environment`. `input` goes to the standard input of git,
 // and then it ends. Without `input` it ends at once, so a command that reads
@@ -11,7 +11,7 @@ export function gitIn(
   cwd: string,
   environment: NodeJS.ProcessEnv,
   input?: string,
-): Git {
+): RunGit {
   return async (...args) => {
     const run = await new Command('git', args, {
       env: environment,

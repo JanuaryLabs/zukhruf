@@ -1,5 +1,9 @@
 # A stalled batch fails over to the next route and races the stalled one
 
+Changed on 2026-12-25 (#10265) by [ADR 0015](./0015-an-error-leaves-the-package-through-one-exit-and-an-ai-sdk-error-that-is-no-failed-model-call-leaves-as-a-batchsdkerror.md): an OpenRouter batch that is `completed` with no rows rejects with a plain `Error` that names the batch, in place of `InvalidResponseDataError`.
+
+Superseded in part on 2026-12-24 (#10151) for what a send rejects with. When every route refused and no batch runs, `Failover` gives a `NoRouteStartedError`, not an `AggregateError` ([ADR 0014](./0014-a-refusal-leaves-the-package-as-a-modelcallerror-and-the-route-choice-reads-the-raw-error.md)).
+
 Superseded in part on 2026-12-24 (#10038) for which errors are a refusal and when the file is written. An `APICallError` alone is no proof that nothing started: a socket dropped after the body and an unreadable 200 are `APICallError`s too. A named list of errors is the proof, which also has AI SDK errors about the request; any other error of a start keeps its entry, rejects the send and starts no other route. The entry is saved before the provider is asked, with `startedAt`, so the file holds a refused start until its error is read. The `refused` event also carries `outcome`, `statusCode` and `message` ([ADR 0013](./0013-a-start-is-saved-before-its-provider-is-asked-and-an-unknown-start-is-never-sent-again.md)).
 
 Status: accepted by Ezz on 2026-12-17 (#9062).

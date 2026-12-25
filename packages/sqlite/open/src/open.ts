@@ -4,24 +4,27 @@ import type { Journal } from './journal.ts';
 import { UnavailableError } from './unavailable-error.ts';
 import { WriteAheadLog } from './write-ahead-log.ts';
 
-type Path = ConstructorParameters<typeof DatabaseSync>[0];
-type Settings = Omit<DatabaseSyncOptions, 'open' | 'readOnly'>;
+/** The path of a database, as `new DatabaseSync` of `node:sqlite` takes it. */
+export type DatabasePath = ConstructorParameters<typeof DatabaseSync>[0];
+
+/** The options of `new DatabaseSync` of `node:sqlite`, without `open` and `readOnly`. */
+export type ConnectionOptions = Omit<DatabaseSyncOptions, 'open' | 'readOnly'>;
 
 /** A reader: a read-only connection that never changes the database. */
-export type ReaderOptions = Settings & {
+export type ReaderOptions = ConnectionOptions & {
   readonly readOnly: true;
   readonly journal?: never;
 };
 
 /** The connection of the owner, which writes the database and sets its journal. */
-export type OwnerOptions = Settings & {
+export type OwnerOptions = ConnectionOptions & {
   readonly readOnly?: false;
   readonly journal?: Journal;
 };
 
 /** Opens a connection: a reader with `readOnly: true`, else an owner (ADR 0002). */
 export function open(
-  path: Path,
+  path: DatabasePath,
   options: ReaderOptions | OwnerOptions = {},
 ): DatabaseSync {
   if (options.readOnly) return connect(path, options);
@@ -52,7 +55,7 @@ const busyTimeout = 5000;
 // The names SQLite gives a database in memory: ':memory:', the empty name of
 // a temporary database, and a URI whose path is :memory: or whose mode is
 // memory (https://sqlite.org/inmemorydb.html).
-function inMemory(path: Path): boolean {
+function inMemory(path: DatabasePath): boolean {
   const name = path instanceof URL ? path.href : String(path);
   if (name === ':memory:' || name === '') return true;
   if (!name.startsWith('file:')) return false;
@@ -61,7 +64,10 @@ function inMemory(path: Path): boolean {
   );
 }
 
-function connect(path: Path, options: DatabaseSyncOptions): DatabaseSync {
+function connect(
+  path: DatabasePath,
+  options: DatabaseSyncOptions,
+): DatabaseSync {
   try {
     return new DatabaseSync(path, {
       ...options,

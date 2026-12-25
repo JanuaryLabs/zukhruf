@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import {
   mkdirSync,
   renameSync,
@@ -7,6 +8,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import {
+  chmod,
   link,
   mkdir,
   readFile,
@@ -18,12 +20,14 @@ import {
   symlink,
   writeFile,
 } from 'node:fs/promises';
+import { createServer } from 'node:net';
 import { dirname, join, relative } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
+import { Command, NodeCommand } from '@zukhruf/process';
 
 import {
   type Input,
@@ -1018,6 +1022,95 @@ test('a recorded file whose path is a folder now, or is under a file now, counts
   assert.deepEqual(events, [{ type: 'forget', stage: 'a' }]);
   assert.deepEqual(await written(root.path), ['x/mine.txt', 'y']);
 });
+
+// Plans and runs a prune of every stage in a process of its own. An open that
+// waits for the writer of a pipe holds a thread, and a process with such a
+// thread cannot exit, so only a process that the test can kill may do it.
+function pruneIn(root: string): NodeCommand {
+  return new NodeCommand(
+    `
+    import { Pipeline } from ${JSON.stringify(new URL('./index.ts', import.meta.url).href)};
+    const pipeline = new Pipeline({
+      root: ${JSON.stringify(root)},
+      lock: ${JSON.stringify(lockName)},
+      stages: [],
+    });
+    const { steps } = await pipeline.planPrune();
+    const events = await Array.fromAsync(pipeline.prune());
+    process.stdout.write(JSON.stringify({ steps, events }));
+  `,
+    { name: 'prune', env: process.env, clock: globalThis },
+  );
+}
+
+test('a recorded file whose path is a named pipe now counts as absent, and no call waits for a writer', async (t) => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('prune-', { files });
+  await run(root.path, [writer(root.path, 'a', 'delete', { 'x.txt': 'x' })]);
+  const pipe = join(root.path, 'x.txt');
+  await rm(pipe);
+  await new Command('mkfifo', [pipe], {
+    env: process.env,
+    clock: globalThis,
+  }).run();
+
+  // Act
+  const completed = await pruneIn(root.path).run({ signal: t.signal });
+
+  // Assert
+  assert.equal(completed.exitCode, 0, completed.output);
+  assert.deepEqual(JSON.parse(completed.stdout), {
+    steps: [{ stage: 'a', entry: 'forget', policy: 'delete', files: [] }],
+    events: [{ type: 'forget', stage: 'a' }],
+  });
+  assert.ok((await stat(pipe)).isFIFO());
+});
+
+test('a recorded file whose path is a unix socket now counts as absent', async () => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('prune-', { files });
+  await run(root.path, [writer(root.path, 'a', 'delete', { 'x.txt': 'x' })]);
+  const socket = join(root.path, 'x.txt');
+  await rm(socket);
+  await using server = createServer();
+  await once(server.listen(socket), 'listening');
+
+  // Act
+  const planned = await steps(root.path, []);
+  const events = await prune(root.path, []);
+
+  // Assert
+  assert.deepEqual(planned, [
+    { stage: 'a', entry: 'forget', policy: 'delete', files: [] },
+  ]);
+  assert.deepEqual(events, [{ type: 'forget', stage: 'a' }]);
+  assert.ok((await stat(socket)).isSocket());
+});
+
+test(
+  'a recorded file whose open is refused ends both calls with that error, and keeps its record',
+  {
+    skip:
+      process.platform === 'win32' || process.getuid?.() === 0
+        ? 'chmod does not refuse a read on Windows or for root'
+        : false,
+  },
+  async () => {
+    // Arrange
+    await using root = await new TemporaryFiles().directory('prune-', {
+      files,
+    });
+    await run(root.path, [writer(root.path, 'a', 'delete', { 'x.txt': 'x' })]);
+    const before = await text(root.path, lockName);
+    await chmod(join(root.path, 'x.txt'), 0o000);
+
+    // Act, Assert
+    await assert.rejects(steps(root.path, []), { code: 'EACCES' });
+    await assert.rejects(prune(root.path, []), { code: 'EACCES' });
+    assert.equal(await text(root.path, lockName), before);
+    assert.deepEqual(await written(root.path), ['x.txt']);
+  },
+);
 
 test('a retained file or a former output whose path is a folder now, or is under a file now, counts as absent', async () => {
   // Arrange

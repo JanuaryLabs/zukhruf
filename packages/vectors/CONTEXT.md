@@ -24,6 +24,10 @@ _Avoid_: Quantized vector, byte vector
 A vector of bits, packed eight to a byte. sqlite-vec packs the least significant bit first.
 _Avoid_: Binary vector
 
+**Numeric vector**:
+A vector whose elements are numbers: a vector, a half vector or an int8 vector, and not a bit vector. The dot product, the norm and the distances take it, except the Hamming distance, which takes bit vectors. `NumericVector` is the type. Ours, not an industry term.
+_Avoid_: Dense vector (a bit vector is dense too)
+
 **Dimensions**:
 The number of elements of a vector. Two vectors of one call have the same dimensions.
 _Avoid_: Size, length (length is the norm)

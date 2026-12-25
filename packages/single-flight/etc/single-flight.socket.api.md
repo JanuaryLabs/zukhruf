@@ -41,6 +41,24 @@ export class FlightInterruptedError extends Error {
     readonly key: string;
 }
 
+// @public
+export interface FlightLead<T> extends FencedLease, Disposable {
+    fail(error: unknown): void;
+    land(value: T): T;
+}
+
+// @public
+export interface FlightStore<T> {
+    join(key: string, options: RunOptions): Promise<Joined<T>>;
+}
+
+// @public
+export type Joined<T> = {
+    readonly led: FlightLead<T>;
+} | {
+    readonly value: T;
+};
+
 export { NetworkDirectoryError }
 
 // @public
@@ -50,14 +68,16 @@ export class ProtocolVersionError extends Error {
     readonly theirs: number;
 }
 
-// Warning: (ae-forgotten-export) The symbol "FlightStore" needs to be exported by the entry point index.d.ts
-//
+// @public (undocumented)
+export interface RunOptions {
+    onJoin?: (() => void) | undefined;
+    signal?: AbortSignal | undefined;
+}
+
 // @public
 export class SocketStore<T> implements FlightStore<T>, AsyncDisposable {
     [Symbol.asyncDispose](): Promise<void>;
     constructor(directory: string, input: SocketStoreOptions<T>);
-    // Warning: (ae-forgotten-export) The symbol "RunOptions" needs to be exported by the entry point index.d.ts
-    // Warning: (ae-forgotten-export) The symbol "Joined" needs to be exported by the entry point index.d.ts
     join(key: string, input: RunOptions): Promise<Joined<T>>;
 }
 

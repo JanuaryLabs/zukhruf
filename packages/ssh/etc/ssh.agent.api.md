@@ -9,7 +9,6 @@ import type { Duplex } from 'node:stream';
 // @public
 export class AgentClient {
     constructor(socket: Duplex);
-    // Warning: (ae-forgotten-export) The symbol "PrivateKey" needs to be exported by the entry point agent.d.ts
     add(key: PrivateKey, options?: {
         readonly comment?: string;
         readonly lifetime?: number;
@@ -19,11 +18,9 @@ export class AgentClient {
     lock(passphrase: string): Promise<void>;
     remove(key: PublicKey): Promise<void>;
     removeAll(): Promise<void>;
-    // Warning: (ae-forgotten-export) The symbol "PublicKey" needs to be exported by the entry point agent.d.ts
     sign(key: PublicKey, data: Uint8Array, options?: {
         readonly algorithm?: 'rsa-sha2-256' | 'rsa-sha2-512';
     }): Promise<Uint8Array>;
-    // Warning: (ae-forgotten-export) The symbol "Signer" needs to be exported by the entry point agent.d.ts
     signers(): Promise<Signer[]>;
     unlock(passphrase: string): Promise<void>;
 }
@@ -34,6 +31,38 @@ export interface AgentKey {
     readonly comment: string;
     // (undocumented)
     readonly key: PublicKey;
+}
+
+// @public
+export class PrivateKey implements Signer {
+    static parse(data: Uint8Array, passphrase?: string): PrivateKey;
+    // (undocumented)
+    readonly publicKey: PublicKey;
+    // (undocumented)
+    sign(data: Uint8Array, algorithm?: string): Promise<Uint8Array>;
+}
+
+// @public
+export class PublicKey {
+    // (undocumented)
+    equals(other: PublicKey): boolean;
+    fingerprint(): string;
+    static parse(wire: Uint8Array): PublicKey;
+    static parseAuthorizedKey(line: string): {
+        readonly key: PublicKey;
+        readonly comment: string;
+        readonly options: readonly string[];
+    };
+    toString(): string;
+    readonly type: string;
+    readonly wire: Uint8Array;
+}
+
+// @public
+export interface Signer {
+    // (undocumented)
+    readonly publicKey: PublicKey;
+    sign(data: Uint8Array, algorithm?: string): Promise<Uint8Array>;
 }
 
 // (No @packageDocumentation comment for this package)

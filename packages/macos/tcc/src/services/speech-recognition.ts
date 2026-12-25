@@ -4,10 +4,16 @@ import { PromptedService } from '../prompted-service.ts';
 
 // SFSpeechRecognizerAuthorizationStatus (Speech/SFSpeechRecognizer.h:25-39):
 // Denied is 1 and Restricted is 2, unlike the other frameworks.
-const values = ['notDetermined', 'denied', 'restricted', 'authorized'] as const;
-type SpeechStatus = (typeof values)[number];
+export const speechRecognitionStatuses = [
+  'notDetermined',
+  'denied',
+  'restricted',
+  'authorized',
+] as const;
+export type SpeechRecognitionStatus =
+  (typeof speechRecognitionStatuses)[number];
 
-export class SpeechRecognition extends PromptedService<SpeechStatus> {
+export class SpeechRecognition extends PromptedService<SpeechRecognitionStatus> {
   readonly name = 'kTCCServiceSpeechRecognition';
   protected readonly paneKey = 'SPEECH_RECOGNITION';
   protected readonly anchor = 'Privacy_SpeechRecognition';
@@ -18,9 +24,9 @@ export class SpeechRecognition extends PromptedService<SpeechStatus> {
     "Number(C('SFSpeechRecognizer').authorizationStatus) === 0",
   ).source;
 
-  status(): SpeechStatus {
+  status(): SpeechRecognitionStatus {
     return this.named(
-      values,
+      speechRecognitionStatuses,
       new ObjectiveCClass(
         '/System/Library/Frameworks/Speech.framework/Speech',
         'SFSpeechRecognizer',

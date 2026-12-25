@@ -13,7 +13,6 @@ import { UnavailableError } from '@zukhruf/sqlite-open';
 export class DataVersion extends Gauge<number> implements Disposable {
     // (undocumented)
     [Symbol.dispose](): void;
-    // Warning: (ae-forgotten-export) The symbol "ObservedDatabase" needs to be exported by the entry point index.d.ts
     constructor(path: string, database?: ObservedDatabase);
     // (undocumented)
     get current(): number;
@@ -29,6 +28,11 @@ export { DeniedError }
 export function lastWrite(path: string): Date;
 
 export { MissingError }
+
+// @public (undocumented)
+export type ObservedDatabase = Disposable & {
+    observe(): string;
+};
 
 export { UnavailableError }
 

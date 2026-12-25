@@ -7,6 +7,11 @@
 import { Clock } from '@zukhruf/async';
 
 // @public
+export type AbsentKeys<Keys> = {
+    [Key in keyof Keys]?: never;
+};
+
+// @public
 export type AbsolutePath = `/${string}`;
 
 // @public
@@ -98,6 +103,20 @@ export type Job = {
 });
 
 // @public
+export class JobFile {
+    constructor(folder: string, label: string);
+    holds(content: string): Promise<boolean>;
+    // (undocumented)
+    readonly label: string;
+    static labels(folder: string): Promise<string[]>;
+    // (undocumented)
+    readonly path: string;
+    remove(): Promise<void>;
+    static render(job: Job): string;
+    write(content: string, clock: Clock): Promise<void>;
+}
+
+// @public
 export interface KeepAliveConditions {
     AfterInitialDemand?: boolean;
     Crashed?: boolean;
@@ -133,6 +152,21 @@ export type LastExit =
 };
 
 // @public
+export class Launchctl {
+    bootout(target: string, signal?: AbortSignal): Promise<boolean>;
+    // (undocumented)
+    bootstrap(domain: Domain, file: string, signal?: AbortSignal): Promise<void>;
+    // (undocumented)
+    disable(target: string, signal?: AbortSignal): Promise<void>;
+    // (undocumented)
+    enable(target: string, signal?: AbortSignal): Promise<void>;
+    kickstart(target: string, kill: boolean, signal?: AbortSignal): Promise<number>;
+    // (undocumented)
+    kill(target: string, processSignal: NodeJS.Signals | number, signal?: AbortSignal): Promise<void>;
+    print(target: string, signal?: AbortSignal): Promise<ServiceState>;
+}
+
+// @public
 export class LaunchctlError extends LaunchdError {
     constructor(args: readonly string[], exitCode: number, stderr: string);
     readonly args: readonly string[];
@@ -165,6 +199,8 @@ export interface LaunchdOptions {
 // @public
 export class LaunchdUnavailableError extends LaunchdError {
     constructor(cause: Error);
+    // (undocumented)
+    readonly name = "LaunchdUnavailableError";
 }
 
 // @public
@@ -192,6 +228,21 @@ export type MatchingDictionary = {
 } & {
     readonly [key: string]: PropertyListValue;
 };
+
+// @public
+export interface NetworkSocketKeys {
+    // (undocumented)
+    Bonjour?: boolean | string | readonly string[];
+    // (undocumented)
+    MulticastGroup?: string;
+    // (undocumented)
+    SockFamily?: 'IPv4' | 'IPv6' | 'IPv4v6';
+    // (undocumented)
+    SockNodeName?: string;
+    // (undocumented)
+    SockProtocol?: 'TCP' | 'UDP';
+    SockServiceName?: string | number;
+}
 
 // @public
 export class PermissionDeniedError extends LaunchdError {
@@ -227,8 +278,6 @@ export interface ResourceLimits {
 
 // @public
 export class Service {
-    // Warning: (ae-forgotten-export) The symbol "JobFile" needs to be exported by the entry point index.d.ts
-    // Warning: (ae-forgotten-export) The symbol "Launchctl" needs to be exported by the entry point index.d.ts
     constructor(jobFile: JobFile, domain: Domain, launchctl: Launchctl, clock: Clock);
     bootout(input?: CancelOptions): Promise<void>;
     bootstrap(input?: CancelOptions): Promise<void>;
@@ -268,10 +317,6 @@ export type ServiceState = {
 // @public
 export type SessionType = 'Aqua' | 'Background' | 'LoginWindow';
 
-// Warning: (ae-forgotten-export) The symbol "UnixDomainSocketKeys" needs to be exported by the entry point index.d.ts
-// Warning: (ae-forgotten-export) The symbol "Absent" needs to be exported by the entry point index.d.ts
-// Warning: (ae-forgotten-export) The symbol "NetworkSocketKeys" needs to be exported by the entry point index.d.ts
-//
 // @public
 export type Socket = {
     SockType?: 'stream' | 'dgram' | 'seqpacket';
@@ -279,13 +324,22 @@ export type Socket = {
 } & (({
     SockPathName: AbsolutePath;
     SecureSocketWithKey?: never;
-} & UnixDomainSocketKeys & Absent<NetworkSocketKeys>) | ({
+} & UnixDomainSocketKeys & AbsentKeys<NetworkSocketKeys>) | ({
     SockPathName?: never;
     SecureSocketWithKey: string;
-} & UnixDomainSocketKeys & Absent<NetworkSocketKeys>) | ({
+} & UnixDomainSocketKeys & AbsentKeys<NetworkSocketKeys>) | ({
     SockPathName?: never;
     SecureSocketWithKey?: never;
-} & NetworkSocketKeys & Absent<UnixDomainSocketKeys>));
+} & NetworkSocketKeys & AbsentKeys<UnixDomainSocketKeys>));
+
+// @public
+export interface UnixDomainSocketKeys {
+    // (undocumented)
+    SockPathGroup?: number;
+    SockPathMode?: number;
+    // (undocumented)
+    SockPathOwner?: number;
+}
 
 // (No @packageDocumentation comment for this package)
 

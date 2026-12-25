@@ -4,7 +4,7 @@ import { PromptedService } from '../prompted-service.ts';
 
 // CGPreflightScreenCaptureAccess() returns a bool (CoreGraphics/CGWindow.h:300);
 // the two names are the package's own.
-type ScreenRecordingStatus = 'granted' | 'notGranted';
+export type ScreenRecordingStatus = 'granted' | 'notGranted';
 
 export class ScreenRecording extends PromptedService<ScreenRecordingStatus> {
   readonly name = 'kTCCServiceScreenCapture';

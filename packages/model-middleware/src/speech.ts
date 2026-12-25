@@ -5,7 +5,7 @@ import type {
 } from '@ai-sdk/provider';
 
 import {
-  type AtLeastOne,
+  type OverrideSettings,
   mergeObjects,
   overrideObjects,
 } from './merge-objects.ts';
@@ -98,7 +98,7 @@ export function defaultSpeechSettingsMiddleware({
 export function overrideSpeechSettingsMiddleware({
   settings,
 }: {
-  readonly settings: AtLeastOne<
+  readonly settings: OverrideSettings<
     Pick<
       SpeechModelV4CallOptions,
       | 'voice'

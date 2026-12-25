@@ -43,13 +43,13 @@ The paths are in `packages/mutex/src/lock-stores`. The code that the single flig
 **The read of one JSON line: no longer in two places.**
 Since backlog #9490, `SocketConnection` (`socket/socket-connection.ts`) reads the socket with `JsonLinesDecoder` of `@zukhruf/json`, so `parse` in `socket/handshake.ts` is the one `JSON.parse` of a socket line left in this package. They differ in kind anyway: a line that is not JSON closes the connection, because the framing is broken ([ADR 0017](./adr/0017-a-connection-closes-only-when-its-framing-breaks.md)), but `parse` gives `undefined`, and the handshake reads that as no `hello` or no answer. The write side is in one place: `jsonLine` (`socket/json-line.ts`).
 
-**The listeners that come off a session that goes back to its pool.**
+**The listeners for the end of a session from a pool.**
 
-- Places: `detach` of the Postgres dialect (`postgres/postgres-store.ts`), and of the `GET_LOCK` dialect of MySQL and MariaDB (`mysql/get-lock-dialect.ts`).
-- Same: `off('error', …)` and `off('end', …)` with the two listeners of the session core (`session/session-lock-store.ts`).
-- Differs: nothing but the type of the session.
+- Places: `watch` of the `GET_LOCK` dialect of MySQL and MariaDB (`mysql/get-lock-dialect.ts`), and `onEnd` of the borrowed pg client of `@zukhruf/sql` (`packages/sql/src/pg/node-postgres-queryable.ts`).
+- Same: each makes the listeners `failed` and `closed`, puts them on `'error'` and `'end'`, and gives a `Disposable` that takes both off. `failed` calls `ended` with the error of the session.
+- Differs: `closed` calls `ended` with an `Error` that names the server in `watch`, and with `undefined` in `onEnd`. `watch` listens on a `GetLockSession`, and `onEnd` listens on the client of `pg`.
 
-Backlog #2899 is about this code. A third dialect with a pool is the time to move it into the session core.
+Backlog #2899 extracts this code at a third place.
 
 **Not counted: the lifecycle of a Docker engine claim.** `Claim` of `DockerEngineStore` (`docker/docker-engine-store.ts`) has a heartbeat, a lost lease, and a release, as the key session of the session core has. But a claim is a container, not a session: it is a lease of `@zukhruf/docker-lease`, and it climbs a ladder for its token. Thus it differs in kind, and it stays in its store. It uses only the in-process turn (`shared/in-process-turns.ts`) and the key digest (`shared/key-digest.ts`).
 
@@ -157,7 +157,7 @@ The Rule of Three asks to extract the code below. It is not extracted yet. Until
 
 - Places: `TermWarning` (`packages/election/src/term-warning.ts`), `CreateExclusiveWarning` (`packages/fs/src/create-exclusive-warning.ts`), `LeaderSelectorWarning` (`packages/election/src/leader-selector-warning.ts`), `MutexWarning` (`packages/mutex/src/mutex/mutex-warning.ts`), `DockerEngineStoreWarning` (`docker/docker-engine-store-warning.ts`), `LockServerWarning` (`socket/lock-server-warning.ts`), `PoolWarning` (`packages/pool/src/pool-warning.ts`), `SqliteJobQueueWarning` (`packages/sqlite/queue/src/sqlite-job-queue-warning.ts`), `TimekeeperWarning` (`packages/sqlite/queue/src/timekeeper-warning.ts`) `SharedConnectionWarning` (`packages/ssh/src/control/shared-connection-warning.ts`) and `ServerWarning` (`packages/rpc/src/error/server-warning.ts`).
 - Same: a class that `extends Error`, with a literal `code`, a `detail` from its subject, and ``super(`<what failed>, and <what next>: ${Error.isError(failure) ? failure.message : String(failure)}`, { cause: failure })``: the failure goes to the process, which keeps running, as the `cause` of a warning with its own type, code and subject. Each site emits `process.emitWarning(new <Type>Warning(error, subject))`. `zukhruf/require-warning-code` of `@zukhruf/eslint` holds each `emitWarning` place to a code, and refuses the `Object.assign(…)` form.
-- Differs: the message, the name, the code and the subject of each class; `PoolWarning` and `SqliteJobQueueWarning` take the code in their subject, and the code sets the message.
+- Differs: the message, the name, the code and the subject of each class; `PoolWarning` and `SqliteJobQueueWarning` take the code in their subject, and the code sets the message. `ServerWarning` takes the text of the failure from `readText` (`packages/rpc/src/error/error-codec.ts`), not from the template of "Same", and has its own sentence for a value that has no readable message (23fd1e74b).
 - Moved out: `PeriodicSchedulerWarning` and `LockWarning` left with `@zukhruf/mteb` for its own repository, [ezzabuzaid/mteb](https://github.com/ezzabuzaid/mteb), in `packages/mteb/src/dependencies/` there (#6832). Its exit handler of the CO₂ tracker emits its `LockWarning` with `process.emit('warning', …)`, because the next tick of `emitWarning` never runs at exit.
 
 The maintainer chose the copies over a shared helper on 2026-11-20, and again on 2026-11-24 ("Inline now, file the helper"). On 2026-11-24 he chose a class for each type over a helper: "I don't like the warning abstraction. instead of we should have own class that each place does like process.emitWarning(new class)". A fix to the shape goes into each class.

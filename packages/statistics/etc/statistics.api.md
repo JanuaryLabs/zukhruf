@@ -155,10 +155,14 @@ export interface KappaWeights {
     weight(row: number, column: number): number;
 }
 
-// Warning: (ae-forgotten-export) The symbol "KendallTauB" needs to be exported by the entry point index.d.ts
-//
 // @public (undocumented)
-export function kendallTauB(x: readonly number[], y: readonly number[]): KendallTauB | undefined;
+export function kendallTauB(x: readonly number[], y: readonly number[]): KendallTauBResult | undefined;
+
+// @public (undocumented)
+export type KendallTauBResult = {
+    readonly statistic: number;
+    readonly p: number;
+};
 
 // @public (undocumented)
 export class KrippendorffAlpha<T> {
@@ -241,13 +245,19 @@ export class PairedPermutation {
         readonly nResamples: number;
         readonly randomIndex: (n: number) => number;
     });
-    // Warning: (ae-forgotten-export) The symbol "PairedPermutationResult" needs to be exported by the entry point index.d.ts
-    //
     // (undocumented)
     test<T>(x: readonly T[], y: readonly T[], statistic: (x: readonly T[], y: readonly T[]) => number): PairedPermutationResult;
     // (undocumented)
     test<T>(x: readonly T[], y: readonly T[], statistic: (x: readonly T[], y: readonly T[]) => number | undefined): PairedPermutationResult | undefined;
 }
+
+// @public (undocumented)
+export type PairedPermutationResult = {
+    readonly statistic: number;
+    readonly p: number;
+    readonly smallestP: number;
+    readonly nullDistribution: readonly number[];
+};
 
 // @public (undocumented)
 export class PercentileInterval implements ConfidenceIntervalMethod {
@@ -277,7 +287,7 @@ export abstract class QuantileMethod {
     // (undocumented)
     of(sorted: readonly number[], q: number): number;
     // (undocumented)
-    protected static value(sorted: readonly number[], index: number): number;
+    protected value(sorted: readonly number[], index: number): number;
     // (undocumented)
     protected abstract valueAt(sorted: readonly number[], q: number): number;
 }

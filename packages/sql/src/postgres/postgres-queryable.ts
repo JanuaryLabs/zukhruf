@@ -6,7 +6,7 @@
  * a type error: stringify JSON first.
  */
 export type PostgresParameter = PostgresScalar | readonly PostgresScalar[];
-type PostgresScalar =
+export type PostgresScalar =
   string | number | bigint | boolean | Date | Uint8Array | null;
 export type PostgresRow = Readonly<Record<string, unknown>>;
 

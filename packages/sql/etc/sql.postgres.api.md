@@ -78,8 +78,6 @@ export class PostgresLengthMismatchError extends PostgresError {
 export class PostgresNullConstraintViolationError extends PostgresError {
 }
 
-// Warning: (ae-forgotten-export) The symbol "PostgresScalar" needs to be exported by the entry point index.d.ts
-//
 // @public
 export type PostgresParameter = PostgresScalar | readonly PostgresScalar[];
 
@@ -102,6 +100,9 @@ export class PostgresRestrictViolationError extends PostgresError {
 
 // @public (undocumented)
 export type PostgresRow = Readonly<Record<string, unknown>>;
+
+// @public (undocumented)
+export type PostgresScalar = string | number | bigint | boolean | Date | Uint8Array | null;
 
 // @public
 export class PostgresTableDoesNotExistError extends PostgresError {

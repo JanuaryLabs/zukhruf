@@ -395,6 +395,7 @@ const Diagram: {
   Signal: PrimitiveComponent<DiagramSignalProps>;
   Frame: PrimitiveComponent<DiagramFrameProps>;
 };
+type PrimitiveComponent<P> = (props: P) => null;
 
 type DiagramProps = {
   title: string | string[];
@@ -416,7 +417,8 @@ type DiagramStylePreset = 'default' | 'sketch';
 type DiagramViewport = { fit?: DiagramViewportFit; zoom?: number };
 type DiagramViewportFit = 'width' | 'contain' | 'natural';
 type DiagramPaper =
-  boolean | { fill?: 'background' | 'surface'; stroke?: boolean; rx?: number };
+  boolean | { fill?: DiagramPaperFill; stroke?: boolean; rx?: number };
+type DiagramPaperFill = 'background' | 'surface';
 type DiagramEffects = 'flow' | { flow: MotionValue<number> };
 
 // The renderers.
@@ -442,7 +444,7 @@ type GraphLayout = {
 };
 ```
 
-The package also exports the type of a primitive (`PrimitiveComponent`), the types of the props of each primitive, of the IR (`DiagramGraphIR`, `DiagramTimelineSpec`, `DiagramNode`, `DiagramEdge`, `DiagramGroup` and their parts, such as `DiagramEdgeLayer`, `DiagramLabelAlign` and `DiagramSignalBox`), of the layout (`NodeLayout`, `GroupLayout`, `EdgeLayout`, `EdgeLabelLayout`, `LeaderLayout`, `PortLayout`, `TextRun`, `TextAnchor`) and of the fonts (`Font`, `FontFace`, `FontWeight`). See `src/index.ts`.
+The package also exports the types of the props of each primitive and of the parts that they share (`DiagramCellProps`, `DiagramCaptionProps`), of the IR (`DiagramGraphIR`, `DiagramTimelineSpec`, `DiagramNode`, `DiagramEdge`, `DiagramGroup` and their parts, such as `DiagramEdgeLayer`, `DiagramLabelAlign` and `DiagramSignalBox`), of the layout (`NodeLayout`, `GroupLayout`, `EdgeLayout`, `EdgeLabelLayout`, `LeaderLayout`, `PortLayout`, `TextRun`, `TextAnchor`) and of the fonts (`Font`, `FontFace`, `FontWeight`). See `src/index.ts`.
 
 ## Documentation
 

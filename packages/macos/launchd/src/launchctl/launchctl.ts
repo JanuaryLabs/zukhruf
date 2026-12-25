@@ -1,6 +1,5 @@
 import { untilAborted } from '@zukhruf/async';
-import { isErrno } from '@zukhruf/fs';
-import { Command, ExitError, StartError } from '@zukhruf/process';
+import { Command, ExitError, ProgramNotFoundError } from '@zukhruf/process';
 
 import {
   LaunchctlError,
@@ -146,7 +145,7 @@ export class Launchctl {
       clock: globalThis,
     });
     const run = await launchctl.run().catch((error: unknown) => {
-      if (error instanceof StartError && isErrno(error.cause, 'ENOENT'))
+      if (error instanceof ProgramNotFoundError)
         throw new LaunchdUnavailableError(error);
       throw error;
     });

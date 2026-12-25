@@ -8,6 +8,9 @@ import { suite as suite_2 } from 'node:test';
 import { test as test_2 } from 'node:test';
 
 // @public
+export function each<Row>(rows: readonly Row[], register: (row: Row, index: number) => Promise<void>): Promise<void>;
+
+// @public
 const suite: typeof suite_2 & {
     each: typeof each;
 };
@@ -20,10 +23,6 @@ const test: typeof test_2 & {
 };
 export { test as it }
 export { test }
-
-// Warnings were encountered during analysis:
-//
-// src/index.ts:43:42 - (ae-forgotten-export) The symbol "each" needs to be exported by the entry point index.d.ts
 
 // (No @packageDocumentation comment for this package)
 

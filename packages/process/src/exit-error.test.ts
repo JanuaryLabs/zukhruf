@@ -4,7 +4,16 @@ import { report } from '@zukhruf/errors';
 import { test } from '@zukhruf/parameterized-test';
 
 import * as own from './exit-error.ts';
-import { ExitError, ProcessEndedError, StartError } from './index.ts';
+import {
+  ExitError,
+  ProcessEndedError,
+  ProgramNotExecutableError,
+  ProgramNotFoundError,
+  SpawnRefusedError,
+  StartError,
+  WorkingDirectoryError,
+} from './index.ts';
+import * as ownStart from './start-error.ts';
 import { node } from './testing/node.ts';
 
 /** `module` is a second evaluation of `original`, so it exports the same names. */
@@ -107,7 +116,28 @@ test('report gives the message of an ExitError, with the stderr of the command, 
 
 void test.each(
   [
-    new StartError('vault could not start', { cause: new Error('ENOENT') }),
+    new ProgramNotFoundError('vault', 'vault', 'install it', {
+      cause: new Error('ENOENT'),
+    }),
+    new ProgramNotExecutableError('vault', '/bin/vault', 'open it', {
+      cause: new Error('EACCES'),
+    }),
+  ],
+  (error) =>
+    test(`report gives the message of a ${error.name}, as a person can fix it`, () => {
+      const reported = report(error);
+
+      assert.deepEqual(reported, {
+        kind: 'operational',
+        message: error.message,
+      });
+    }),
+);
+
+void test.each(
+  [
+    new WorkingDirectoryError('vault', '/gone', { cause: new Error('ENOENT') }),
+    new SpawnRefusedError('vault', new Error('spawn E2BIG')),
     new ProcessEndedError(
       'vault',
       { exitCode: 3 },
@@ -142,3 +172,63 @@ test('report reads the mark of an ExitError that a second copy of the package th
     message: 'vault ended (exit code 3)',
   });
 });
+
+void test.each(
+  [
+    {
+      leaf: ProgramNotFoundError,
+      make: (copy: typeof ownStart) =>
+        new copy.ProgramNotFoundError('git', 'git', 'git is gone', {
+          cause: new Error('ENOENT'),
+        }),
+    },
+    {
+      leaf: ProgramNotExecutableError,
+      make: (copy: typeof ownStart) =>
+        new copy.ProgramNotExecutableError('git', '/bin/git', 'it is closed', {
+          cause: new Error('EACCES'),
+        }),
+    },
+    {
+      leaf: WorkingDirectoryError,
+      make: (copy: typeof ownStart) =>
+        new copy.WorkingDirectoryError('git', '/gone', {
+          cause: new Error('ENOENT'),
+        }),
+    },
+    {
+      leaf: SpawnRefusedError,
+      make: (copy: typeof ownStart) =>
+        new copy.SpawnRefusedError('git', new Error('spawn E2BIG')),
+    },
+  ],
+  ({ leaf, make }) =>
+    test(`a ${leaf.name} of this module and of a second copy is a StartError and a ${leaf.name}, and no other leaf`, async () => {
+      // Arrange: a module that Node loads again under another URL has classes of its own.
+      const copy: unknown = await import(
+        new URL('./start-error.ts?copy', import.meta.url).href
+      );
+      assertCopy(copy, ownStart);
+
+      // Act
+      const errors = [make(ownStart), make(copy)];
+
+      // Assert
+      assert.notEqual(copy.StartError, StartError);
+      assert.deepEqual(
+        errors.map((error) => [
+          error instanceof StartError,
+          [
+            ProgramNotFoundError,
+            ProgramNotExecutableError,
+            WorkingDirectoryError,
+            SpawnRefusedError,
+          ].filter((one) => error instanceof one),
+        ]),
+        [
+          [true, [leaf]],
+          [true, [leaf]],
+        ],
+      );
+    }),
+);

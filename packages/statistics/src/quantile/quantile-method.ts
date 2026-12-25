@@ -37,7 +37,7 @@ export abstract class QuantileMethod {
   protected abstract valueAt(sorted: readonly number[], q: number): number;
 
   // The value at an index that the rule computed, which is always in range.
-  protected static value(sorted: readonly number[], index: number): number {
+  protected value(sorted: readonly number[], index: number): number {
     const value = sorted[index];
     if (value === undefined)
       throw new RangeError(`No value at the index ${index}`);

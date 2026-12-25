@@ -1,3 +1,4 @@
+export type * from './engine-types.ts';
 export { MemoryExactSearch } from './sqlite/memory-exact-search.ts';
 export { SqliteBM25Retriever } from './sqlite/sqlite-bm25-retriever.ts';
 export { SqliteEmbeddingRetriever } from './sqlite/sqlite-embedding-retriever.ts';

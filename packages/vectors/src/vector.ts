@@ -1,9 +1,64 @@
-import { elements, fromElements } from './elements.ts';
 import { ZeroVectorError } from './zero-vector-error.ts';
+
+const notLoaded = (): never => {
+  throw new Error('vectors: the vector classes have not loaded');
+};
+
+// The functions below reach the private fields and constructors through the
+// bridge, which each class fills in its static block. The entries do not
+// export them, so a caller reads `values`, a copy, and cannot change a vector,
+// a unit vector included.
+const bridge: {
+  float32Elements: (vector: Vector) => Float32Array;
+  float16Elements: (vector: HalfVector) => Float16Array;
+  int8Elements: (vector: Int8Vector) => Int8Array;
+  packedBits: (vector: BitVector) => Uint8Array;
+  vector: (values: Float32Array) => Vector;
+  int8Vector: (values: Int8Array) => Int8Vector;
+  bitVector: (bytes: Uint8Array) => BitVector;
+} = {
+  float32Elements: notLoaded,
+  float16Elements: notLoaded,
+  int8Elements: notLoaded,
+  packedBits: notLoaded,
+  vector: notLoaded,
+  int8Vector: notLoaded,
+  bitVector: notLoaded,
+};
+
+/** The typed array of a vector itself, not a copy; a bit vector gives its packed bytes. Not exported from the package. */
+export function elementArray(
+  vector: Vector | HalfVector | Int8Vector | BitVector,
+): Float32Array | Float16Array | Int8Array | Uint8Array {
+  if (vector instanceof Vector) return bridge.float32Elements(vector);
+  if (vector instanceof HalfVector) return bridge.float16Elements(vector);
+  if (vector instanceof Int8Vector) return bridge.int8Elements(vector);
+  return bridge.packedBits(vector);
+}
+
+/** Makes a vector of the array itself, with no copy. A value that is not finite is a `RangeError`. Not exported from the package. */
+export function vectorOver(values: Float32Array): Vector {
+  return bridge.vector(values);
+}
+
+/** Makes an int8 vector of the array itself, with no copy. Not exported from the package. */
+export function int8VectorOver(values: Int8Array): Int8Vector {
+  return bridge.int8Vector(values);
+}
+
+/** Makes a bit vector of the packed bytes themselves, with no copy. Not exported from the package. */
+export function bitVectorOver(bytes: Uint8Array): BitVector {
+  return bridge.bitVector(bytes);
+}
 
 /** A vector of float32 numbers. */
 export class Vector {
   readonly #values: Float32Array;
+
+  static {
+    bridge.float32Elements = (vector) => vector.#values;
+    bridge.vector = (values) => new Vector(finite(values, 'float32'));
+  }
 
   protected constructor(values: Float32Array) {
     this.#values = values;
@@ -14,10 +69,6 @@ export class Vector {
     return new Vector(finite(Float32Array.from(values), 'float32'));
   }
 
-  static [fromElements](values: Float32Array): Vector {
-    return new Vector(finite(values, 'float32'));
-  }
-
   get dimensions(): number {
     return this.#values.length;
   }
@@ -26,17 +77,13 @@ export class Vector {
   get values(): Float32Array {
     return this.#values.slice();
   }
-
-  get [elements](): Float32Array {
-    return this.#values;
-  }
 }
 
 /** A float32 vector of length 1. The cosine similarity of two unit vectors is their dot product. */
 export class UnitVector extends Vector {
   /** Divides each value by the length, in float64. A length of 0 is a `ZeroVectorError`. */
   static normalize(vector: Vector | HalfVector): UnitVector {
-    const values = vector[elements];
+    const values = elementArray(vector);
     let squares = 0;
     for (const value of values) squares += value * value;
     const length = Math.sqrt(squares);
@@ -48,6 +95,10 @@ export class UnitVector extends Vector {
 /** A vector of float16 numbers, which SQL Server keeps as `VECTOR(n, float16)`. */
 export class HalfVector {
   readonly #values: Float16Array;
+
+  static {
+    bridge.float16Elements = (vector) => vector.#values;
+  }
 
   private constructor(values: Float16Array) {
     this.#values = values;
@@ -66,15 +117,16 @@ export class HalfVector {
   get values(): Float16Array {
     return this.#values.slice();
   }
-
-  get [elements](): Float16Array {
-    return this.#values;
-  }
 }
 
 /** A vector of int8 numbers, which sqlite-vec keeps as `INT8[n]`. */
 export class Int8Vector {
   readonly #values: Int8Array;
+
+  static {
+    bridge.int8Elements = (vector) => vector.#values;
+    bridge.int8Vector = (values) => new Int8Vector(values);
+  }
 
   private constructor(values: Int8Array) {
     this.#values = values;
@@ -94,10 +146,6 @@ export class Int8Vector {
     return new Int8Vector(Int8Array.from(source));
   }
 
-  static [fromElements](values: Int8Array): Int8Vector {
-    return new Int8Vector(values);
-  }
-
   get dimensions(): number {
     return this.#values.length;
   }
@@ -105,10 +153,6 @@ export class Int8Vector {
   /** A copy of the values. */
   get values(): Int8Array {
     return this.#values.slice();
-  }
-
-  get [elements](): Int8Array {
-    return this.#values;
   }
 }
 
@@ -118,6 +162,11 @@ export class Int8Vector {
  */
 export class BitVector {
   readonly #bytes: Uint8Array;
+
+  static {
+    bridge.packedBits = (vector) => vector.#bytes;
+    bridge.bitVector = (bytes) => new BitVector(bytes);
+  }
 
   private constructor(bytes: Uint8Array) {
     this.#bytes = bytes;
@@ -141,10 +190,6 @@ export class BitVector {
     );
   }
 
-  static [fromElements](bytes: Uint8Array): BitVector {
-    return new BitVector(bytes);
-  }
-
   get dimensions(): number {
     return this.#bytes.length * 8;
   }
@@ -154,10 +199,6 @@ export class BitVector {
     return Array.from(this.#bytes).flatMap((byte) =>
       Array.from({ length: 8 }, (_, bit) => (byte & (1 << bit)) !== 0),
     );
-  }
-
-  get [elements](): Uint8Array {
-    return this.#bytes;
   }
 }
 

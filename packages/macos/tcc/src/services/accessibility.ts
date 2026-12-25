@@ -4,7 +4,7 @@ import { PromptedService } from '../prompted-service.ts';
 
 // AXIsProcessTrusted() returns a Boolean; the two names are the package's own,
 // after Apple's word "trusted" (HIServices/AXUIElement.h:74).
-type AccessibilityStatus = 'trusted' | 'notTrusted';
+export type AccessibilityStatus = 'trusted' | 'notTrusted';
 
 export class Accessibility extends PromptedService<AccessibilityStatus> {
   readonly name = 'kTCCServiceAccessibility';

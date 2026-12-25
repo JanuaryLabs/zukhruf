@@ -12,7 +12,13 @@
       "path": "../async/tsconfig.lib.json"
     },
     {
+      "path": "../errors/tsconfig.lib.json"
+    },
+    {
       "path": "../fs/tsconfig.lib.json"
+    },
+    {
+      "path": "../model-middleware/tsconfig.lib.json"
     },
     {
       "path": "../net/tsconfig.lib.json"

@@ -4,7 +4,13 @@ import type { ConnectionSupervisor } from '../connection/connection-supervisor.t
 import { ClientWarning } from '../error/client-warning.ts';
 import { ConnectionLostError } from '../error/connection-lost-error.ts';
 import { type ErrorCodec, isEncodedReason } from '../error/error-codec.ts';
-import type { AnswerChecks, Methods } from './methods.ts';
+import type {
+  AnswerChecks,
+  CallChecks,
+  CalledMethod,
+  Methods,
+  NotifiedMethod,
+} from './methods.ts';
 import { type LostCallPolicy, PendingCalls } from './pending-calls.ts';
 import {
   type ReceivedResponse,
@@ -48,7 +54,7 @@ const rejectLost: LostCallPolicy<unknown> = {
 export class Client<Remote extends Methods<Remote>> implements AsyncDisposable {
   readonly #link: ConnectionSupervisor<RpcMessage>;
   readonly #errors: ErrorCodec;
-  readonly #answers: AnswerChecks<Remote>;
+  readonly #answers: CallChecks<Remote>;
   readonly #calls: PendingCalls<RpcRequest, unknown>;
   /** The notifications made while no connection was open, each with the hold that keeps the process alive until it goes. */
   #outbox: { notification: RpcNotification; held: Disposable }[] = [];
@@ -74,7 +80,12 @@ export class Client<Remote extends Methods<Remote>> implements AsyncDisposable {
     link.on('failed', (error) => this.#fail(error));
   }
 
-  async call<M extends keyof Remote & string>(
+  /**
+   * Runs `method` on the peer and gives its answer, or rejects with what it
+   * threw. It takes the methods that the peer answers: a method that returns
+   * `void` is notified (rpc ADR 0009).
+   */
+  async call<M extends CalledMethod<Remote>>(
     method: M,
     params: Parameters<Remote[M]>,
     { signal }: CallOptions = {},
@@ -100,14 +111,15 @@ export class Client<Remote extends Methods<Remote>> implements AsyncDisposable {
   }
 
   /**
-   * Runs `method` on the peer and waits for no answer. It goes on the open
-   * connection, or on the next one. A notification that went out is never
-   * sent again, and what its method throws stays with the peer. On the open
-   * connection, a value that the channel refuses throws its error here. A
-   * notification that waited for the connection and is refused then is
-   * dropped with a `ClientWarning`.
+   * Runs `method` on the peer and waits for no answer. It takes the methods
+   * that return `void` (rpc ADR 0009). It goes on the open connection, or on
+   * the next one. A notification that went out is never sent again, and what
+   * its method throws stays with the peer. On the open connection, a value
+   * that the channel refuses throws its error here. A notification that
+   * waited for the connection and is refused then is dropped with a
+   * `ClientWarning`.
    */
-  notify<M extends keyof Remote & string>(
+  notify<M extends NotifiedMethod<Remote>>(
     method: M,
     params: Parameters<Remote[M]>,
   ) {

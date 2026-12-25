@@ -19,7 +19,7 @@ class ScipyLinear extends QuantileMethod {
     const next = Math.floor(jg);
     const fraction = next - 1 < 0 ? 0 : jg % 1;
     const at = (index: number) =>
-      QuantileMethod.value(sorted, Math.min(Math.max(index, 0), n - 1));
+      this.value(sorted, Math.min(Math.max(index, 0), n - 1));
     return (1 - fraction) * at(next - 1) + fraction * at(next);
   }
 }

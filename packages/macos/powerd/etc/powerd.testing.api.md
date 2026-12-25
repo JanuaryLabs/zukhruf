@@ -17,21 +17,24 @@ export class FakePowerHelper implements AsyncDisposable {
     sleep(): Promise<void>;
 }
 
+// @public
+export type PowerSource = 'ac' | 'battery' | 'ups';
+
 // @public (undocumented)
 export interface PowerState {
-    // Warning: (ae-forgotten-export) The symbol "PowerSource" needs to be exported by the entry point testing.d.ts
-    //
     // (undocumented)
     readonly source: PowerSource;
-    // Warning: (ae-forgotten-export) The symbol "SystemPowerState" needs to be exported by the entry point testing.d.ts
-    //
     // (undocumented)
     readonly system: SystemPowerState;
-    // Warning: (ae-forgotten-export) The symbol "ThermalState" needs to be exported by the entry point testing.d.ts
-    //
     // (undocumented)
     readonly thermal: ThermalState;
 }
+
+// @public
+export type SystemPowerState = 'fullWake' | 'darkWake' | 'sleep';
+
+// @public
+export type ThermalState = 'nominal' | 'fair' | 'serious' | 'critical';
 
 // (No @packageDocumentation comment for this package)
 

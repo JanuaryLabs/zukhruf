@@ -4,7 +4,7 @@ import { FollowedDatabase } from './followed-database.ts';
 import { StampedDatabase } from './stamped-database.ts';
 
 // What tells one moment of the database from the next.
-type ObservedDatabase = Disposable & { observe(): string };
+export type ObservedDatabase = Disposable & { observe(): string };
 
 // The owner commits through a WAL it keeps open, and file-change events
 // report a write only when the file closes. SQLite's data_version changes on

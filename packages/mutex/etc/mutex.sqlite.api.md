@@ -10,21 +10,50 @@ import { NetworkDirectoryError } from '@zukhruf/fs';
 import type { TokenSource } from '@zukhruf/fencing';
 
 // @public (undocumented)
+export interface AcquireOptions {
+    signal?: AbortSignal | undefined;
+}
+
+// @public
+export abstract class FileLockStore implements LockStore {
+    constructor(directory: string, input: FileLockStoreOptions);
+    // (undocumented)
+    acquire(key: string, input?: AcquireOptions): Promise<LockHandle>;
+    protected readonly clock: Clock;
+    isHeld(key: string): Promise<boolean>;
+    protected abstract isHeldAt(path: string): Promise<boolean>;
+    protected abstract lock(path: string, signal: AbortSignal | undefined): Promise<AsyncDisposable>;
+    protected abstract readonly longestSuffix: number;
+    protected lookAt(key: string): Promise<string>;
+    protected poll<T>(attempt: () => Promise<T | undefined>, signal: AbortSignal | undefined): Promise<T>;
+    // (undocumented)
+    tryAcquire(key: string): Promise<LockHandle | undefined>;
+    protected abstract tryLock(path: string): Promise<AsyncDisposable | undefined>;
+    protected withReclaimLock(path: string, task: () => Promise<void>): Promise<void>;
+}
+
+// @public (undocumented)
 export interface FileLockStoreOptions {
     clock: Clock;
     pollInterval?: number;
     tokens?: TokenSource;
 }
 
+// @public
+export interface LockHandle extends FencedLease, AsyncDisposable {
+}
+
+// @public
+export interface LockStore {
+    acquire(key: string, options?: AcquireOptions): Promise<LockHandle>;
+    isHeld(key: string): Promise<boolean>;
+    tryAcquire(key: string): Promise<LockHandle | undefined>;
+}
+
 export { NetworkDirectoryError }
 
-// Warning: (ae-forgotten-export) The symbol "FileLockStore" needs to be exported by the entry point index.d.ts
-//
 // @public
 export class SqliteStore extends FileLockStore {
-    // Warning: (ae-forgotten-export) The symbol "AcquireOptions" needs to be exported by the entry point index.d.ts
-    // Warning: (ae-forgotten-export) The symbol "LockHandle" needs to be exported by the entry point index.d.ts
-    //
     // (undocumented)
     acquire(key: string, options?: AcquireOptions): Promise<LockHandle>;
     // (undocumented)

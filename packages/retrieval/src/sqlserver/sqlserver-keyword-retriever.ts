@@ -155,7 +155,7 @@ export class SqlServerKeywordRetriever<
     const { queryable, passages, metadata } = this.#index;
     const parameters = { ...hits.parameters };
     const filter = where(dialect, options.filter, parameters);
-    const sql = sqlServerGroupingSql<M, 'additive'>(passages);
+    const sql = sqlServerGroupingSql(passages, 'additive');
     const filtered = sql.sql`
       SELECT 0 AS "query", p.[id] AS "id", h.[score] AS "score"
       FROM (${native(hits.sql)}) h

@@ -278,20 +278,17 @@ An error that a worker thread does not catch reaches the parent in the `error` e
 ## API
 
 ```ts
-type AnyErrorClass = abstract new (...args: never[]) => Error;
-type NameOf<C extends AnyErrorClass> = InstanceType<C>['name'];
-type IsUnion<T, U = T> = T extends unknown
-  ? [U] extends [T]
-    ? false
-    : true
-  : never;
+export type AnyErrorClass = abstract new (...args: never[]) => Error;
+export type ErrorNameOf<C extends AnyErrorClass> = InstanceType<C>['name'];
 /** One literal name: not string, not a union. */
-type OneLiteral<N extends string> = string extends N
+export type IsOneLiteral<N extends string, U = N> = string extends N
   ? false
-  : true extends IsUnion<N>
-    ? false
-    : true;
-type Concrete = new (...args: never[]) => unknown;
+  : N extends unknown
+    ? [U] extends [N]
+      ? true
+      : false
+    : never;
+export type ConcreteClass = new (...args: never[]) => unknown;
 
 /** The errors of one package. Keys are '<package>/<name>'. */
 export class ErrorScope<const P extends `@${string}/${string}`> {
@@ -303,9 +300,9 @@ export class ErrorScope<const P extends `@${string}/${string}`> {
    */
   brand<const C extends AnyErrorClass>(
     errorClass: C &
-      (C extends Concrete ? unknown : never) &
-      (OneLiteral<NameOf<C>> extends true ? unknown : never),
-    name: NoInfer<NameOf<C>>,
+      (C extends ConcreteClass ? unknown : never) &
+      (IsOneLiteral<ErrorNameOf<C>> extends true ? unknown : never),
+    name: NoInfer<ErrorNameOf<C>>,
   ): void;
   /**
    * Brands a leaf as `brand` does, and marks it as operational: the program is
@@ -315,9 +312,9 @@ export class ErrorScope<const P extends `@${string}/${string}`> {
    */
   brandOperational<const C extends AnyErrorClass>(
     errorClass: C &
-      (C extends Concrete ? unknown : never) &
-      (OneLiteral<NameOf<C>> extends true ? unknown : never),
-    name: NoInfer<NameOf<C>>,
+      (C extends ConcreteClass ? unknown : never) &
+      (IsOneLiteral<ErrorNameOf<C>> extends true ? unknown : never),
+    name: NoInfer<ErrorNameOf<C>>,
   ): void;
   /**
    * Brands a family: an abstract class whose `name` is the union of its
@@ -325,9 +322,9 @@ export class ErrorScope<const P extends `@${string}/${string}`> {
    */
   brandFamily<const C extends AnyErrorClass, const K extends string>(
     familyClass: C &
-      (C extends Concrete ? never : unknown) &
-      (string extends NameOf<C> ? never : unknown),
-    name: K & (K extends NameOf<C> ? never : unknown),
+      (C extends ConcreteClass ? never : unknown) &
+      (string extends ErrorNameOf<C> ? never : unknown),
+    name: K & (K extends ErrorNameOf<C> ? never : unknown),
   ): void;
 }
 
@@ -411,7 +408,15 @@ The three have only leaves: no branded class of theirs has a subclass, so the fa
 
 semantic-layer uses it too (f3b94d0, #9941), with five leaves: `new ErrorScope('@workspace/mcp')` in `src/error-scope.ts`, which the package does not export, brands four classes in three modules, and `new ErrorScope('@workspace/warehouse')` in `src/warehouse.ts` brands `WarehouseNotReadyError`.
 
-`@zukhruf/model-middleware` uses it for `ModelCallError` (8feb9784e). Three packages use it for the classes that a person can fix (#10165), each operational: `LockFileError` and `PipelineBusyError` of `@zukhruf/incremental`, `ExitError` of `@zukhruf/process`, and `FileNotFoundError` and `NetworkDirectoryError` of `@zukhruf/fs`.
+`@zukhruf/model-middleware` uses it for `ModelCallError` (8feb9784e). Five more packages use it for the classes that a person can fix (#10165), each operational:
+
+- `@zukhruf/incremental`: `LockFileError` and `PipelineBusyError`.
+- `@zukhruf/process`: `ExitError`, `ProgramNotFoundError` and `ProgramNotExecutableError`.
+- `@zukhruf/fs`: `FileNotFoundError` and `NetworkDirectoryError`.
+- `@zukhruf/launchd`: `LaunchdUnavailableError` (010b7290f, #10419).
+- `@zukhruf/batch`: `BatchMismatchError`, `UnknownStartError`, `UnknownPriceError` and `NoRouteStartedError` (f165ff193, #10151).
+
+The last two of `@zukhruf/process` are leaves of its family `StartError` (`brandFamily`), whose other leaves, `WorkingDirectoryError` and `SpawnRefusedError`, are branded and not operational (c7d9507b5).
 
 Every other error class of zukhruf, about 150 classes in 31 packages, is backlog #6274, which Ezz parked on 2026-11-28. It is not part of this package's first release. Docker is the first tree among them: it throws `DockerError` and `DockerEngineError` themselves today (`container-process.ts`, `containers.ts` and `multiplexed-stream.ts` throw `DockerError`; `engine-client.ts`, `progress.ts` and `build-progress.ts` throw `DockerEngineError`). When docker moves, each becomes a family, and the cases it threw get a new leaf, such as `EngineRequestError`.
 

@@ -1,6 +1,6 @@
 import { posix } from 'node:path';
 
-import type { Git } from './git.ts';
+import type { RunGit } from './git.ts';
 
 // One path of a tree, with its kind. An executable file is a file too. A tree
 // lists no folders. The term is libgit2's (`git_tree_entry`).
@@ -30,12 +30,12 @@ interface Listed extends TreeEntry {
 // the index changes while the hook runs.
 export class Tree {
   readonly id: string;
-  readonly #git: Git;
+  readonly #git: RunGit;
   readonly #entries: ReadonlyMap<string, Listed>;
 
   private constructor(
     id: string,
-    git: Git,
+    git: RunGit,
     entries: ReadonlyMap<string, Listed>,
   ) {
     this.id = id;
@@ -44,7 +44,7 @@ export class Tree {
   }
 
   // The tree `id` of the repo that `git` reads.
-  static async list(id: string, git: Git): Promise<Tree> {
+  static async list(id: string, git: RunGit): Promise<Tree> {
     const output = await git('ls-tree', '-r', '-z', '--full-tree', id);
     const entries = new Map<string, Listed>();
     for (const record of output.split('\0')) {
@@ -89,7 +89,7 @@ export function matches(path: string, globs: readonly string[]): boolean {
 // diff starts from the empty tree, so each entry of `to` is added. A rename is
 // a deleted entry and an added entry.
 export async function changesBetween(
-  git: Git,
+  git: RunGit,
   from: string | undefined,
   to: string,
 ): Promise<DiffEntry[]> {

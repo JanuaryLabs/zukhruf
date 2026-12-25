@@ -25,3 +25,11 @@ The `X-Registry-Auth` header is in two places of one package. This project count
 ## The guard of a JSON object
 
 `isRecord` in `src/engine-answers.ts` is the same as in `packages/nx/src/e2e/generated-workspace.ts`, `packages/incremental/src/guards.ts` and `packages/model-middleware/src/through-cache.ts`. It stays a copy: one home would give this package a dependency that it does not have (root ADR 0001, rule 4).
+
+## The codes of a missing file
+
+- Places: `isMissingFileError` in `packages/fs/src/errno.ts`, the source; copied into `isMissingFile` in `src/context-store.ts`.
+- Same: `ENOENT` and `ENOTDIR` say that no file is at the path ([its ADR 0020](../../fs/docs/adr/0020-one-predicate-says-that-no-file-is-at-a-path.md)).
+- Differs: the copy reads the code of the error itself. The source reads it with `isErrno`.
+- Why it stays: `@zukhruf/docker` has `@zukhruf/fs` only as a dev dependency, which its published code cannot import. A dependency would also bring `@zukhruf/sqlite-open`, for one test of two codes.
+- A change to the codes of the source goes into the copy, and the commit names both files.

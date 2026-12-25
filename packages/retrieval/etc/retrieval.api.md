@@ -9,6 +9,15 @@ import { LanguageModel } from 'ai';
 import { RerankingModel } from 'ai';
 
 // @public
+export type AnyHead = {
+    readonly collapse: {
+        readonly field: string;
+        readonly nullPolicy: NullPolicy;
+        readonly values: readonly unknown[];
+    };
+};
+
+// @public
 export class ApproximateSearchUnavailableError extends Error {
     constructor(options: {
         readonly cause: unknown;
@@ -30,16 +39,11 @@ export type CheckedRetrieveOptions<P extends Passage> = RetrieveOptions<P> & {
     readonly topK: number;
 };
 
-// Warning: (ae-forgotten-export) The symbol "FieldOf_2" needs to be exported by the entry point index.d.ts
-//
 // @public
-export class Collapse<P extends Passage = StoredPassage, F extends FieldOf_2<P> = FieldOf_2<P>> implements Postprocessor<P> {
-    // Warning: (ae-forgotten-export) The symbol "Options" needs to be exported by the entry point index.d.ts
-    constructor(options?: Options<F>);
-    // Warning: (ae-forgotten-export) The symbol "Holding" needs to be exported by the entry point index.d.ts
-    //
+export class Collapse<P extends Passage = StoredPassage, F extends PassageField<P> = PassageField<P>> implements Postprocessor<P> {
+    constructor(options?: CollapseOptions<F>);
     // (undocumented)
-    postprocess<I extends RankedPassage<Holding<P, F>>>(passages: readonly I[], _query?: string, options?: {
+    postprocess<I extends RankedPassage<PassageWithField<P, F>>>(passages: readonly I[], _query?: string, options?: {
         readonly signal?: AbortSignal;
     }): Promise<I[]>;
 }
@@ -47,13 +51,26 @@ export class Collapse<P extends Passage = StoredPassage, F extends FieldOf_2<P> 
 // @public
 export type Collapsed<P extends StoredPassage, K extends GroupKeys> = {
     readonly field: K['field'];
+    readonly nullPolicy: K['nullPolicy'];
     readonly values: readonly GroupValue<P, K['field']>[];
-    readonly [nulls]?: K['nullPolicy'];
 } & (K extends {
     readonly over: infer O extends GroupKeys;
 } ? {
     readonly over: Collapsed<P, O>;
 } : unknown);
+
+// @public
+export type CollapseLevel<F extends string, N extends NullPolicy = NullPolicy> = {
+    readonly field: F;
+    readonly nullPolicy?: N;
+};
+
+// @public
+export type CollapseOptions<F extends string> = {
+    readonly field?: F;
+    readonly size?: number;
+    readonly nullPolicy?: 'collapse' | 'expand';
+};
 
 // @public
 export interface Combination {
@@ -97,38 +114,54 @@ out I extends RankedPassage<P> = RankedPassage<P>> implements Retriever<Q, P, Re
 export class FieldCollapse<const F extends string, S extends ScoreScale = ScoreScale, Over extends LevelKeys | undefined = undefined, B extends string = never, Score extends GroupScore<S> = MaxScore, const N extends NullPolicy = 'collapse'> {
     constructor(options: FieldCollapseOptions<F, S, Over, B, Score, N>);
     readonly field: F;
-    readonly groupScore?: Score;
+    readonly groupScore: Score;
     readonly heads: (hits: Fragment, sql: GroupingSqlOf<F | B, S>) => Fragment;
-    // Warning: (ae-forgotten-export) The symbol "KeysOf" needs to be exported by the entry point index.d.ts
-    readonly keys?: (scale: S) => KeysOf<F, Over, N>;
+    readonly keys: FieldCollapseKeys<F, Over, N>;
     readonly members: (hits: Fragment, sql: GroupingSqlOf<F | B, S>) => Fragment;
     readonly nullPolicy: NullPolicy;
 }
 
-// Warning: (ae-forgotten-export) The symbol "Level" needs to be exported by the entry point index.d.ts
-//
 // @public
-export type FieldCollapseOptions<F extends string, S extends ScoreScale, Over extends LevelKeys | undefined, B extends string, Score extends GroupScore<S> = GroupScore<S>, N extends NullPolicy = NullPolicy> = Level<F, N> & ({
+export type FieldCollapseKeys<F extends string, Over extends LevelKeys | undefined, N extends NullPolicy> = Over extends LevelKeys ? {
+    readonly field: F;
+    readonly nullPolicy: N;
+    readonly over: Over;
+} : {
+    readonly field: F;
+    readonly nullPolicy: N;
+};
+
+// @public
+export type FieldCollapseOptions<F extends string, S extends ScoreScale, Over extends LevelKeys | undefined, B extends string, Score extends GroupScore<S> = GroupScore<S>, N extends NullPolicy = NullPolicy> = CollapseLevel<F, N> & ({
     readonly groupScore?: Score & GroupScore<S>;
     readonly over?: never;
 } | {
-    readonly over: Below<B, S, NonNullable<Over>>;
+    readonly over: GroupingBelow<B, S, NonNullable<Over>>;
     readonly groupScore?: never;
 });
 
 // @public
 export type FieldOf<P extends StoredPassage> = keyof FilterFields<P> & string;
 
-// Warning: (ae-forgotten-export) The symbol "Comparison" needs to be exported by the entry point index.d.ts
-//
 // @public
 export type Filter<P extends Passage = Passage> = {
     readonly operator: 'AND' | 'OR' | 'NOT';
     readonly conditions: readonly Filter<P>[];
-} | Comparison<P>;
+} | FilterComparison<P>;
 
-// Warning: (ae-forgotten-export) The symbol "StoredField" needs to be exported by the entry point index.d.ts
-//
+// @public
+export type FilterComparison<P extends Passage> = {
+    [F in keyof FilterFields<P>]: {
+        readonly field: F;
+        readonly operator: '==' | '!=' | '>' | '>=' | '<' | '<=';
+        readonly value: FilterFields<P>[F] | null;
+    } | {
+        readonly field: F;
+        readonly operator: 'in' | 'not in';
+        readonly value: readonly FilterFields<P>[F][];
+    };
+}[keyof FilterFields<P>];
+
 // @public
 export type FilterFields<P extends Passage> = {
     readonly [F in keyof P & StoredField]: P[F];
@@ -153,6 +186,30 @@ export type FusionInput<D extends RankedDoc> = {
 };
 
 // @public
+export type FusionItemKind<I> = [I] extends [AnyHead] ? unknown : {
+    readonly collapse?: never;
+};
+
+// @public
+export type FusionRefusal<I> = [I] extends [
+AnyHead & {
+    readonly passage: infer P extends StoredPassage;
+}
+] ? true extends IsUnion<I['collapse']['field']> ? {
+    readonly 'the retrievers group on different fields': never;
+} : I['collapse']['field'] extends keyof FilterFields<P> ? FilterFields<P>[I['collapse']['field']] extends readonly unknown[] | null | undefined ? {
+    readonly 'a multi-valued field has no one group to fuse on': never;
+} : 'expand' extends I['collapse']['nullPolicy'] ? {
+    readonly 'passages without a value, each its own group, have no group to fuse on': never;
+} : I extends {
+    readonly innerHits: unknown;
+} ? {
+    readonly 'the members of a group come from one retriever: fuse heads without InnerHits': never;
+} : unknown : {
+    readonly 'the retrievers group on different fields': never;
+} : unknown;
+
+// @public
 export class FusionRetriever<in Q extends QueryType = QueryType, in out P extends Passage = Passage,
 /** The fields a doc of the fusion has besides its id: unknown for a rank fusion, `{ score: number }` for a score fusion. */
 F = unknown, K extends string = string,
@@ -172,10 +229,20 @@ out I extends RankedPassage<P> = RankedPassage<P>> implements Retriever<Q, P, Re
 // @public
 export type FusionRetrieverOptions<Q extends QueryType, P extends Passage, F, K extends string, I extends RankedPassage<P>> = {
     readonly retrievers: Readonly<Record<K, {
-        readonly retriever: Gives<P, I>;
-    }>> & Readonly<Record<K, Weighted<Q, NoInfer<P>, NoInfer<I>, NoInfer<F>>>> & Names<K> & Fuses<NoInfer<I>>;
+        readonly retriever: RetrieverGiving<P, I>;
+    }>> & Readonly<Record<K, WeightedRetriever<Q, NoInfer<P>, NoInfer<I>, NoInfer<F>>>> & RetrieverNames<K> & FusionRefusal<NoInfer<I>>;
     readonly fusion?: Fusion<RankedDoc & F>;
     readonly rankWindowSize?: number;
+};
+
+// @public
+export type GroupedPassage<P extends StoredPassage> = RankedPassage<P> & {
+    readonly collapse: {
+        readonly field: string;
+        readonly nullPolicy: NullPolicy;
+        readonly values: readonly unknown[];
+    };
+    readonly innerHits?: unknown;
 };
 
 // @public
@@ -183,9 +250,16 @@ export interface Grouping<P extends StoredPassage, in S extends ScoreScale, out 
     // (undocumented)
     readonly heads: (hits: Fragment, sql: GroupingSql<P, S>) => Fragment;
     readonly innerHits?: (hits: Fragment, heads: Fragment, sql: GroupingSql<P, S>) => Fragment;
-    readonly keys?: (scale: S) => K;
+    readonly keys: K;
     readonly members: (hits: Fragment, sql: GroupingSql<P, S>) => Fragment;
 }
+
+// @public
+export type GroupingBelow<F extends string, S extends ScoreScale, K extends GroupKeys> = {
+    readonly heads: (hits: Fragment, sql: GroupingSqlOf<F, S>) => Fragment;
+    readonly members: (hits: Fragment, sql: GroupingSqlOf<F, S>) => Fragment;
+    readonly keys: K;
+};
 
 // @public
 export type GroupingSql<P extends StoredPassage, S extends ScoreScale = ScoreScale> = GroupingSqlOf<FieldOf<P>, S>;
@@ -193,10 +267,10 @@ export type GroupingSql<P extends StoredPassage, S extends ScoreScale = ScoreSca
 // @public
 export interface GroupingSqlOf<in F extends string, out S extends ScoreScale = ScoreScale> {
     alias(): Fragment;
-    // Warning: (ae-forgotten-export) The symbol "SqlValue" needs to be exported by the entry point index.d.ts
     bind(value: SqlValue): Fragment;
     collapse(options: {
         readonly field: F;
+        readonly nullPolicy: NullPolicy;
         readonly values: Fragment;
         readonly over?: Fragment;
     }): Fragment;
@@ -210,7 +284,8 @@ export interface GroupingSqlOf<in F extends string, out S extends ScoreScale = S
         readonly hits?: Fragment;
     }): Fragment;
     query(row: Fragment): Fragment;
-    score(row: Fragment): ScoreColumn<S>;
+    readonly scale: S;
+    score(row: Fragment): Fragment;
     sql(text: TemplateStringsArray, ...holes: readonly Fragment[]): Fragment;
     values(row: Fragment, field: F): {
         readonly join: Fragment;
@@ -222,7 +297,7 @@ export interface GroupingSqlOf<in F extends string, out S extends ScoreScale = S
 // @public
 export type GroupKeys = {
     readonly field: string;
-    readonly nullPolicy?: NullPolicy;
+    readonly nullPolicy: NullPolicy;
     readonly over?: GroupKeys;
     readonly innerHits?: MembersShape;
 };
@@ -230,7 +305,7 @@ export type GroupKeys = {
 // @public
 export interface GroupScore<in S extends ScoreScale> {
     // (undocumented)
-    readonly aggregate: (score: ScoreColumn<S>, sql: GroupingSqlOf<never>) => Fragment;
+    readonly aggregate: (score: Fragment, sql: GroupingSqlOf<never, S>) => Fragment;
 }
 
 // @public
@@ -240,6 +315,18 @@ export type GroupValue<P extends StoredPassage, F extends string> = F extends ke
 export type Head<I extends ScoredPassage<StoredPassage>, K extends GroupKeys> = Rescored<I> & {
     readonly collapse: Collapsed<I['passage'], K>;
 } & InnerHitsOf<I['passage'], K>;
+
+// @public
+export type HeadMembers<P extends StoredPassage, M extends MembersShape> = M extends 'hits' ? {
+    readonly innerHits: {
+        readonly hits: readonly ScoredPassage<P>[];
+        readonly total: number;
+    };
+} : {
+    readonly innerHits: {
+        readonly total: number;
+    };
+};
 
 // @public
 export class HydeRetriever<in out P extends Passage = Passage, out I extends RankedPassage<P> = RankedPassage<P>> implements Retriever<QueryType, P, I> {
@@ -256,29 +343,30 @@ export class InnerHits<const F extends string = never, S extends ScoreScale = Sc
     constructor(options: InnerHitsOptions<F, S, K, B, Z>);
     readonly heads: (hits: Fragment, sql: GroupingSqlOf<B, S>) => Fragment;
     readonly innerHits: (hits: Fragment, heads: Fragment, sql: GroupingSqlOf<B | F, S>) => Fragment;
-    readonly keys?: (scale: S) => K & {
-        readonly innerHits: MembersOf<Z>;
+    readonly keys: K & {
+        readonly innerHits: MembersShapeOf<Z>;
     };
     readonly members: (hits: Fragment, sql: GroupingSqlOf<B, S>) => Fragment;
 }
 
-// Warning: (ae-forgotten-export) The symbol "MembersCell" needs to be exported by the entry point index.d.ts
-//
 // @public
 export type InnerHitsOf<P extends StoredPassage, K extends GroupKeys> = K extends {
     readonly innerHits: infer M extends MembersShape;
-} ? MembersCell<P, M> : unknown;
+} ? HeadMembers<P, M> : unknown;
 
 // @public
 export type InnerHitsOptions<F extends string, S extends ScoreScale, K extends LevelKeys, B extends string, Z extends number> = {
-    readonly over: Below<B, S, K>;
+    readonly over: GroupingBelow<B, S, K>;
     readonly size?: Z;
-    readonly collapse?: Level<F>;
+    readonly collapse?: CollapseLevel<F>;
 };
 
 // @public
+export type IsUnion<T, U = T> = T extends unknown ? [U] extends [T] ? false : true : never;
+
+// @public
 export type ItemOf<P extends StoredPassage, G extends Grouping<P, never, GroupKeys> | undefined> = G extends {
-    readonly keys?: (scale: never) => infer K extends GroupKeys;
+    readonly keys: infer K extends GroupKeys;
 } ? Head<ScoredPassage<P>, K> : ScoredPassage<P>;
 
 // @public
@@ -333,11 +421,14 @@ export class MaximalMarginalRelevance implements Postprocessor {
 // @public
 export class MaxScore implements GroupScore<ScoreScale> {
     // (undocumented)
-    readonly aggregate: (score: ScoreColumn<ScoreScale>, sql: GroupingSqlOf<never>) => Fragment;
+    readonly aggregate: (score: Fragment, sql: GroupingSqlOf<never>) => Fragment;
 }
 
 // @public
 export type MembersShape = 'hits' | 'total';
+
+// @public
+export type MembersShapeOf<Z extends number> = Z extends 0 ? 'total' : number extends Z ? MembersShape : 'hits';
 
 // @public
 export type Metadata = Readonly<Record<string, unknown>>;
@@ -359,11 +450,12 @@ export class ModelMismatchError extends Error {
     readonly name = "ModelMismatchError";
     // (undocumented)
     readonly query: ModelName;
-    // Warning: (ae-forgotten-export) The symbol "ModelName" needs to be exported by the entry point index.d.ts
-    //
     // (undocumented)
     readonly stored: ModelName;
 }
+
+// @public
+export type ModelName = Pick<ModelIdentity, 'provider' | 'modelId'>;
 
 // @public
 export class MultiQueryRetriever<in out P extends Passage = Passage,
@@ -403,6 +495,9 @@ export type Passage<M extends Metadata = Metadata> = {
 };
 
 // @public
+export type PassageField<P extends Passage> = (keyof P & ('source' | 'seq' | 'start' | 'end')) | `metadata.${keyof P['metadata'] & string}`;
+
+// @public
 export class PassageGapError extends Error {
     constructor(source: string, start: number, end: number);
     readonly end: number;
@@ -426,6 +521,13 @@ export interface PassageStore<M extends Metadata = Metadata> {
         readonly signal?: AbortSignal;
     }): Promise<StoredPassage<M>[]>;
 }
+
+// @public
+export type PassageWithField<P extends Passage, F extends string> = Omit<P, 'metadata'> & {
+    readonly metadata: {
+        readonly [K in F extends `metadata.${infer Key}` ? Key : never]?: unknown;
+    };
+};
 
 // @public
 export class PostprocessingRetriever<in Q extends QueryType = QueryType, in out P extends Passage = Passage, in out I extends RankedPassage<P> = RankedPassage<P>> implements Retriever<Q, P, I> {
@@ -538,15 +640,20 @@ export interface Retriever<in Q extends QueryType = QueryType, P extends Passage
 }
 
 // @public
+export type RetrieverGiving<P extends Passage, I> = {
+    readonly retrieve: (query: never, options?: never) => Promise<RetrievalResult<P, RankedPassage<P> & I>>;
+};
+
+// @public
+export type RetrieverNames<K extends string> = ([K] extends [never] ? {
+    readonly 'a FusionRetriever takes at least one retriever': never;
+} : unknown) & Readonly<Record<Extract<K, `${string}:${string}`>, never>>;
+
+// @public
 export class RetrieverUnavailableError extends Error {
     // (undocumented)
     readonly name: string;
 }
-
-// @public
-export type ScoreColumn<S extends ScoreScale> = Fragment & {
-    readonly [scale]?: S;
-};
 
 // @public
 export type ScoreDoc = RankedDoc & {
@@ -578,6 +685,12 @@ export interface ScoreNormalizer {
 export type ScoreScale = 'additive' | 'similarity';
 
 // @public
+export type SqlValue = string | number | null;
+
+// @public
+export type StoredField = 'source' | 'seq' | 'start' | 'end';
+
+// @public
 export type StoredPassage<M extends Metadata = Metadata> = Passage<M> & {
     readonly seq: number;
     readonly start: number;
@@ -590,7 +703,7 @@ export function sum(): Combination;
 // @public
 export class SumScore implements GroupScore<'additive'> {
     // (undocumented)
-    readonly aggregate: (score: ScoreColumn<'additive'>, sql: GroupingSqlOf<never>) => Fragment;
+    readonly aggregate: (score: Fragment, sql: GroupingSqlOf<never, 'additive'>) => Fragment;
 }
 
 // @public
@@ -598,10 +711,8 @@ export type Ungrouped<I extends RankedPassage> = Omit<I, 'collapse' | 'innerHits
     readonly vector?: readonly number[];
 };
 
-// Warning: (ae-forgotten-export) The symbol "Grouped" needs to be exported by the entry point index.d.ts
-//
 // @public
-export class UngroupRetriever<in Q extends QueryType, in out P extends StoredPassage, out I extends Grouped<P>> implements Retriever<Q, P, Ungrouped<I>> {
+export class UngroupRetriever<in Q extends QueryType, in out P extends StoredPassage, out I extends GroupedPassage<P>> implements Retriever<Q, P, Ungrouped<I>> {
     constructor(options: {
         readonly retriever: Retriever<Q, P, I>;
     });
@@ -618,14 +729,11 @@ export class VectorMissingError extends Error {
     readonly passageId: string;
 }
 
-// Warnings were encountered during analysis:
-//
-// src/fusion-retriever.ts:145:3 - (ae-forgotten-export) The symbol "Weighted" needs to be exported by the entry point index.d.ts
-// src/fusion-retriever.ts:145:3 - (ae-forgotten-export) The symbol "Names" needs to be exported by the entry point index.d.ts
-// src/fusion-retriever.ts:145:3 - (ae-forgotten-export) The symbol "Fuses" needs to be exported by the entry point index.d.ts
-// src/fusion-retriever.ts:146:17 - (ae-forgotten-export) The symbol "Gives" needs to be exported by the entry point index.d.ts
-// src/grouping.ts:383:9 - (ae-forgotten-export) The symbol "Below" needs to be exported by the entry point index.d.ts
-// src/grouping.ts:634:14 - (ae-forgotten-export) The symbol "MembersOf" needs to be exported by the entry point index.d.ts
+// @public
+export type WeightedRetriever<Q extends QueryType, P extends Passage, I extends RankedPassage<P>, F> = {
+    readonly retriever: Retriever<Q, P, I & F & FusionItemKind<I>>;
+    readonly weight?: number;
+};
 
 // (No @packageDocumentation comment for this package)
 

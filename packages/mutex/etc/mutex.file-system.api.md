@@ -9,14 +9,21 @@ import type { FencedLease } from '@zukhruf/fencing';
 import { NetworkDirectoryError } from '@zukhruf/fs';
 import type { TokenSource } from '@zukhruf/fencing';
 
-// Warning: (ae-forgotten-export) The symbol "LockStore" needs to be exported by the entry point index.d.ts
-//
+// @public (undocumented)
+export interface AcquireOptions {
+    signal?: AbortSignal | undefined;
+}
+
+// @public
+export interface FifoLockStore extends LockStore {
+    // (undocumented)
+    readonly order: 'first-come';
+    waiting(key: string): Promise<number>;
+}
+
 // @public
 export abstract class FileLockStore implements LockStore {
     constructor(directory: string, input: FileLockStoreOptions);
-    // Warning: (ae-forgotten-export) The symbol "AcquireOptions" needs to be exported by the entry point index.d.ts
-    // Warning: (ae-forgotten-export) The symbol "LockHandle" needs to be exported by the entry point index.d.ts
-    //
     // (undocumented)
     acquire(key: string, input?: AcquireOptions): Promise<LockHandle>;
     protected readonly clock: Clock;
@@ -49,10 +56,19 @@ export class LockFileStore extends FileLockStore {
     protected tryLock(path: string): Promise<AsyncDisposable | undefined>;
 }
 
+// @public
+export interface LockHandle extends FencedLease, AsyncDisposable {
+}
+
+// @public
+export interface LockStore {
+    acquire(key: string, options?: AcquireOptions): Promise<LockHandle>;
+    isHeld(key: string): Promise<boolean>;
+    tryAcquire(key: string): Promise<LockHandle | undefined>;
+}
+
 export { NetworkDirectoryError }
 
-// Warning: (ae-forgotten-export) The symbol "FifoLockStore" needs to be exported by the entry point index.d.ts
-//
 // @public
 export class TicketQueueFileStore extends FileLockStore implements FifoLockStore {
     protected isHeldAt(path: string): Promise<boolean>;

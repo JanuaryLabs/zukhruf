@@ -168,7 +168,7 @@ test('a warning with a code passes: the instance of a warning class alone, a str
         code: `${warningClass} declare const failure: unknown; const warning = ${typed}; process.emitWarning(warning);`,
       },
       {
-        // The deprecation of @zukhruf/eslint's plugin.ts.
+        // A deprecation that gives the type and the code in the options.
         filename,
         code: `process.emitWarning('The config zukhruf/react is now zukhruf/shadcn.', { type: 'DeprecationWarning', code: 'ZUKHRUF_ESLINT_REACT_CONFIG' });`,
       },

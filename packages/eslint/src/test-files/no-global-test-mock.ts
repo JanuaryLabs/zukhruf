@@ -1,14 +1,31 @@
-import type { Rule } from 'eslint';
-
 import {
-  identifierName,
-  importOf,
-  isAstNode,
-  isType,
-} from '../authoring/ast.ts';
+  ASTUtils,
+  AST_NODE_TYPES,
+  ESLintUtils,
+  type TSESTree,
+} from '@typescript-eslint/utils';
 
-const NODE_TEST = /^(?:node:)?test$/;
-const TEST_FUNCTION = /^(?:test|it)$/;
+import { eslintRule } from '../authoring/rule-module.ts';
+
+const { ESM, READ } = ASTUtils.ReferenceTracker;
+
+/** `mock` as an export of the module, or as a member of its `test` and `it`. */
+type Mock = 'export' | 'member';
+
+const TEST = { mock: { [READ]: 'member' satisfies Mock } };
+const TEST_EXPORTS = { [ESM]: true, test: TEST, it: TEST };
+const NODE_TEST = {
+  ...TEST_EXPORTS,
+  mock: { [READ]: 'export' satisfies Mock },
+  default: { ...TEST, test: TEST, it: TEST },
+};
+
+const RUNNERS = {
+  'node:test': NODE_TEST,
+  test: NODE_TEST,
+  // Its `test` and `it` carry the `mock` of node:test.
+  '@zukhruf/parameterized-test': TEST_EXPORTS,
+};
 
 /**
  * `mock.module(...)` as a statement of the program itself, outside every
@@ -18,48 +35,37 @@ const TEST_FUNCTION = /^(?:test|it)$/;
  * made inside one test cannot reach later tests, because the ESM cache keeps
  * the first link.
  */
-function isFileModuleMock(reference: unknown): boolean {
-  const access = isAstNode(reference) ? reference['parent'] : undefined;
-  const call = isAstNode(access) ? access['parent'] : undefined;
+function isFileModuleMock(reference: TSESTree.Node): boolean {
+  const access = reference.parent;
+  const call = access?.parent;
   return (
-    isType(access, 'MemberExpression') &&
-    access['object'] === reference &&
-    access['computed'] === false &&
-    identifierName(access['property']) === 'module' &&
-    isType(call, 'CallExpression') &&
-    call['callee'] === access &&
-    isType(call['parent'], 'ExpressionStatement') &&
-    isType(call['parent']['parent'], 'Program')
+    access?.type === AST_NODE_TYPES.MemberExpression &&
+    access.object === reference &&
+    !access.computed &&
+    access.property.type === AST_NODE_TYPES.Identifier &&
+    access.property.name === 'module' &&
+    call?.type === AST_NODE_TYPES.CallExpression &&
+    call.callee === access &&
+    call.parent.type === AST_NODE_TYPES.ExpressionStatement &&
+    call.parent.parent.type === AST_NODE_TYPES.Program
   );
 }
 
-/** Whether `node` reads the import `imported` of node:test (`*` for the namespace). */
-function isNodeTestImport(
-  context: Rule.RuleContext,
-  node: unknown,
-  imported: string,
-): boolean {
-  if (!isType(node, 'Identifier')) return false;
-  const binding = importOf(context, node);
+/** `export … from 'node:test'`: it reads no mock in this file. */
+function isReExport(node: TSESTree.Node): boolean {
   return (
-    binding !== undefined &&
-    NODE_TEST.test(binding.source) &&
-    binding.imported === imported
+    node.type === AST_NODE_TYPES.ExportAllDeclaration ||
+    node.type === AST_NODE_TYPES.ExportSpecifier
   );
 }
 
-/** `test` or `it`, also as `ns.test` or as the default import, which is `test`. */
-function isTestFunction(context: Rule.RuleContext, node: unknown): boolean {
-  if (isType(node, 'MemberExpression')) {
-    return (
-      TEST_FUNCTION.test(identifierName(node['property']) ?? '') &&
-      isNodeTestImport(context, node['object'], '*')
-    );
-  }
-  return (
-    TEST_FUNCTION.test(identifierName(node) ?? '') ||
-    isNodeTestImport(context, node, 'default')
-  );
+/** The name that `import { mock }` or `const { mock } = nt` gives the mock in this file. */
+function localName(node: TSESTree.Node): TSESTree.Identifier | undefined {
+  if (node.type === AST_NODE_TYPES.ImportSpecifier) return node.local;
+  return node.type === AST_NODE_TYPES.Property &&
+    node.value.type === AST_NODE_TYPES.Identifier
+    ? node.value
+    : undefined;
 }
 
 /**
@@ -68,11 +74,11 @@ function isTestFunction(context: Rule.RuleContext, node: unknown): boolean {
  * the mocks of every other test that runs at the same time. `t.mock` belongs to
  * the test, but only for an object the test made itself: tests/no-monkey-patch
  * refuses it on a shared object, which the tests beside it read. The export,
- * imported by name or read from the namespace, is allowed only when every use
- * of it is a `mock.module(...)` statement of the program (see
- * `isFileModuleMock`).
+ * imported by name, read from the namespace or destructured from it, is allowed
+ * only when every use of it is a `mock.module(...)` statement of the program
+ * (see `isFileModuleMock`).
  */
-const rule: Rule.RuleModule = {
+const rule = ESLintUtils.RuleCreator.withoutDocs({
   meta: {
     type: 'problem',
     docs: {
@@ -85,33 +91,40 @@ const rule: Rule.RuleModule = {
     },
   },
   create(context) {
-    const report = (node: Rule.Node) =>
-      context.report({ node, messageId: 'matched' });
+    /** Whether every use of the `mock` that `node` imports or reads is a file-level `mock.module(...)`. */
+    const isFileMock = (node: TSESTree.Node): boolean => {
+      const name = localName(node);
+      if (name === undefined) return isFileModuleMock(node);
+      const variable = ASTUtils.findVariable(
+        context.sourceCode.getScope(name),
+        name,
+      );
+      const reads =
+        variable?.references.filter((reference) => reference.isRead()) ?? [];
+      return (
+        reads.length > 0 &&
+        reads.every(({ identifier }) => isFileModuleMock(identifier))
+      );
+    };
     return {
-      [`ImportDeclaration[source.value=/${NODE_TEST.source}/] > ImportSpecifier[imported.name="mock"]`](
-        specifier: Rule.Node,
-      ) {
-        const references = context.sourceCode
-          .getDeclaredVariables(specifier)
-          .flatMap((variable) => variable.references);
-        if (
-          references.length === 0 ||
-          !references.every(({ identifier }) => isFileModuleMock(identifier))
-        ) {
-          report(specifier);
+      Program(program) {
+        const tracker = new ASTUtils.ReferenceTracker(
+          context.sourceCode.getScope(program),
+        );
+        // The tracker gives a read once for each path that leads to it.
+        const shared = new Set<TSESTree.Node>();
+        for (const { info, node } of tracker.iterateEsmReferences<Mock>(
+          RUNNERS,
+        )) {
+          if (isReExport(node)) continue;
+          if (info === 'member' || !isFileMock(node)) shared.add(node);
         }
-      },
-      [`Program:has(ImportDeclaration[source.value=/${NODE_TEST.source}/]) MemberExpression[property.name="mock"]`](
-        member: Rule.Node,
-      ) {
-        const object = isAstNode(member) ? member['object'] : undefined;
-        const isShared = isNodeTestImport(context, object, '*')
-          ? !isFileModuleMock(member)
-          : isTestFunction(context, object);
-        if (isShared) report(member);
+        for (const node of shared) {
+          context.report({ node, messageId: 'matched' });
+        }
       },
     };
   },
-};
+});
 
-export default rule;
+export default eslintRule(rule);

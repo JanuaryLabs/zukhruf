@@ -4,7 +4,7 @@ import type {
 } from '@ai-sdk/provider';
 
 /** The options of `errorTranslationMiddleware`. */
-type ErrorTranslationOptions = {
+export type ErrorTranslationOptions = {
   /** Gives the error that the caller gets in place of an error of the model. */
   translate(error: unknown): unknown;
 };

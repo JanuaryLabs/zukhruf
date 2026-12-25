@@ -6,32 +6,61 @@
 
 import type pg from 'pg';
 
-// Warning: (ae-forgotten-export) The symbol "PostgresDataSource" needs to be exported by the entry point index.d.ts
-//
 // @public
 export class NodePostgresQueryable implements PostgresDataSource {
     constructor(pool: pg.Pool);
-    // Warning: (ae-forgotten-export) The symbol "PostgresParameter" needs to be exported by the entry point index.d.ts
-    // Warning: (ae-forgotten-export) The symbol "PostgresRow" needs to be exported by the entry point index.d.ts
-    //
     // (undocumented)
     query(sql: string, parameters: readonly PostgresParameter[], options?: {
         readonly signal?: AbortSignal;
     }): Promise<readonly PostgresRow[]>;
-    // Warning: (ae-forgotten-export) The symbol "PostgresConnection" needs to be exported by the entry point index.d.ts
     reserve(options?: {
         readonly signal?: AbortSignal;
     }): Promise<PostgresConnection>;
-    // Warning: (ae-forgotten-export) The symbol "PostgresQueryable" needs to be exported by the entry point index.d.ts
     transaction<T>(work: (transaction: PostgresQueryable) => Promise<T>, options?: {
         readonly signal?: AbortSignal;
         readonly isolationLevel?: PostgresIsolationLevel;
     }): Promise<T>;
 }
 
-// Warnings were encountered during analysis:
-//
-// src/pg/node-postgres-queryable.ts:53:7 - (ae-forgotten-export) The symbol "PostgresIsolationLevel" needs to be exported by the entry point index.d.ts
+// @public
+export interface PostgresConnection extends PostgresQueryable, AsyncDisposable {
+    [Symbol.asyncDispose](): Promise<void>;
+    destroy(): void;
+    readonly ended: AbortSignal;
+    release(): void;
+}
+
+// @public
+export interface PostgresDataSource extends PostgresQueryable {
+    reserve(options?: {
+        readonly signal?: AbortSignal;
+    }): Promise<PostgresConnection>;
+}
+
+// @public (undocumented)
+export type PostgresIsolationLevel = 'read committed' | 'repeatable read' | 'serializable';
+
+// @public
+export type PostgresParameter = PostgresScalar | readonly PostgresScalar[];
+
+// @public
+export interface PostgresQueryable {
+    // (undocumented)
+    query(sql: string, parameters: readonly PostgresParameter[], options?: {
+        readonly signal?: AbortSignal;
+    }): Promise<readonly PostgresRow[]>;
+    // (undocumented)
+    transaction<T>(work: (transaction: PostgresQueryable) => Promise<T>, options?: {
+        readonly signal?: AbortSignal;
+        readonly isolationLevel?: PostgresIsolationLevel;
+    }): Promise<T>;
+}
+
+// @public (undocumented)
+export type PostgresRow = Readonly<Record<string, unknown>>;
+
+// @public (undocumented)
+export type PostgresScalar = string | number | bigint | boolean | Date | Uint8Array | null;
 
 // (No @packageDocumentation comment for this package)
 

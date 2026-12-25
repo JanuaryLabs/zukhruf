@@ -6,21 +6,15 @@
 
 import type mssql from 'mssql';
 
-// Warning: (ae-forgotten-export) The symbol "SqlServerDataSource" needs to be exported by the entry point index.d.ts
-//
 // @public
 export class MssqlDataSource implements SqlServerDataSource, AsyncDisposable {
     // (undocumented)
     [Symbol.asyncDispose](): Promise<void>;
     constructor(connection: SqlServerDataSourceOptions | SqlServerConnectionStringOptions);
-    // Warning: (ae-forgotten-export) The symbol "SqlServerParameters" needs to be exported by the entry point index.d.ts
-    // Warning: (ae-forgotten-export) The symbol "SqlServerRow" needs to be exported by the entry point index.d.ts
-    //
     // (undocumented)
     query(sql: string, parameters: SqlServerParameters, options?: {
         readonly signal?: AbortSignal;
     }): Promise<readonly SqlServerRow[]>;
-    // Warning: (ae-forgotten-export) The symbol "SqlServerConnection" needs to be exported by the entry point index.d.ts
     reserve(options?: {
         readonly signal?: AbortSignal;
     }): Promise<SqlServerConnection>;
@@ -33,11 +27,11 @@ export class MssqlDataSource implements SqlServerDataSource, AsyncDisposable {
     }): Promise<T>;
 }
 
-// Warning: (ae-forgotten-export) The symbol "SqlServerTransaction" needs to be exported by the entry point index.d.ts
-//
+// @public
+export type MssqlModule = typeof mssql;
+
 // @public
 export class MssqlTransaction implements SqlServerTransaction {
-    // Warning: (ae-forgotten-export) The symbol "OpenTransaction" needs to be exported by the entry point index.d.ts
     constructor(open: OpenTransaction, signal: AbortSignal | undefined);
     // (undocumented)
     query(sql: string, parameters: SqlServerParameters, options?: {
@@ -53,13 +47,47 @@ export class MssqlTransaction implements SqlServerTransaction {
 }
 
 // @public
+export class OpenTransaction {
+    constructor(driver: MssqlModule, pool: mssql.ConnectionPool);
+    begin(level: SqlServerIsolationLevel | undefined, signal: AbortSignal | undefined): Promise<void>;
+    commit(): Promise<void>;
+    // (undocumented)
+    query(sql: string, parameters: SqlServerParameters, signal: AbortSignal | undefined): Promise<readonly SqlServerRow[]>;
+    rollback(): Promise<void>;
+    stream(sql: string, parameters: SqlServerParameters, signal: AbortSignal | undefined): AsyncGenerator<SqlServerRow, void, undefined>;
+}
+
+// @public
+export interface SqlServerConnection extends SqlServerQueryable, AsyncDisposable {
+    [Symbol.asyncDispose](): Promise<void>;
+    batch(sql: string, options?: {
+        readonly signal?: AbortSignal;
+    }): Promise<readonly (readonly SqlServerRow[])[]>;
+    destroy(): void;
+    readonly ended: AbortSignal;
+    release(): Promise<void>;
+    stream(sql: string, parameters: SqlServerParameters, options?: {
+        readonly signal?: AbortSignal;
+    }): AsyncGenerator<SqlServerRow, void, undefined>;
+    transaction<T>(work: (transaction: SqlServerTransaction) => Promise<T>, options?: {
+        readonly signal?: AbortSignal;
+        readonly isolationLevel?: SqlServerIsolationLevel;
+    }): Promise<T>;
+}
+
+// @public
 export interface SqlServerConnectionStringOptions {
     // (undocumented)
     readonly connectionString: string;
-    // Warning: (ae-forgotten-export) The symbol "SqlServerPoolOptions" needs to be exported by the entry point index.d.ts
-    //
     // (undocumented)
     readonly pool?: SqlServerPoolOptions;
+}
+
+// @public
+export interface SqlServerDataSource extends SqlServerQueryable {
+    reserve(options?: {
+        readonly signal?: AbortSignal;
+    }): Promise<SqlServerConnection>;
 }
 
 // @public
@@ -68,9 +96,44 @@ export type SqlServerDataSourceOptions = Omit<mssql.config, 'requestTimeout' | '
     readonly pool?: SqlServerPoolOptions;
 };
 
-// Warnings were encountered during analysis:
-//
-// src/mssql/sqlserver-data-source.ts:141:7 - (ae-forgotten-export) The symbol "SqlServerIsolationLevel" needs to be exported by the entry point index.d.ts
+// @public (undocumented)
+export type SqlServerIsolationLevel = 'read uncommitted' | 'read committed' | 'repeatable read' | 'snapshot' | 'serializable';
+
+// @public
+export type SqlServerParameter = string | number | bigint | boolean | Date | Buffer | null;
+
+// @public (undocumented)
+export type SqlServerParameters = Readonly<Record<string, SqlServerParameter>>;
+
+// @public
+export type SqlServerPoolOptions = Omit<mssql.PoolOpts<mssql.Connection>, 'acquireTimeoutMillis'>;
+
+// @public
+export interface SqlServerQueryable {
+    // (undocumented)
+    query(sql: string, parameters: SqlServerParameters, options?: {
+        readonly signal?: AbortSignal;
+    }): Promise<readonly SqlServerRow[]>;
+    // (undocumented)
+    transaction<T>(work: (transaction: SqlServerQueryable) => Promise<T>, options?: {
+        readonly signal?: AbortSignal;
+        readonly isolationLevel?: SqlServerIsolationLevel;
+    }): Promise<T>;
+}
+
+// @public (undocumented)
+export type SqlServerRow = Readonly<Record<string, unknown>>;
+
+// @public
+export interface SqlServerTransaction extends SqlServerQueryable {
+    stream(sql: string, parameters: SqlServerParameters, options?: {
+        readonly signal?: AbortSignal;
+    }): AsyncGenerator<SqlServerRow, void, undefined>;
+    transaction<T>(work: (transaction: SqlServerTransaction) => Promise<T>, options?: {
+        readonly signal?: AbortSignal;
+        readonly isolationLevel?: SqlServerIsolationLevel;
+    }): Promise<T>;
+}
 
 // (No @packageDocumentation comment for this package)
 

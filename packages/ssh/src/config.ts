@@ -15,8 +15,20 @@ import { matchPattern } from './match-pattern.ts';
 import { type Hop, jumpHostFlags, parseProxyJump } from './proxy-jump.ts';
 import { type Environment, Settings } from './ssh-g.ts';
 
-export type { Environment } from './ssh-g.ts';
+export type {
+  AuthMethod,
+  Client,
+  ClientConfig,
+  HostKeyCallback,
+} from './client.ts';
+export type { ChannelOpener } from './control/control-master.ts';
 export type { SharedConnection } from './control/shared-connection.ts';
+export type { Signer } from './private-key.ts';
+export type { Prompt } from './prompt.ts';
+export type { PublicKey } from './public-key.ts';
+export type { RemoteListener } from './remote-listener.ts';
+export type * from './session-types.ts';
+export type { Environment } from './ssh-g.ts';
 export { SharedConnectionWarning } from './control/shared-connection-warning.ts';
 
 /** How dial reaches the host. OpenSSH uses one of the three: ProxyJump and ProxyCommand exclude each other. */
@@ -41,7 +53,8 @@ export interface FirstJumpHost extends JumpHost {
   readonly route: Route;
 }
 
-type ForwardAgent =
+/** Whose agent the remote host may use: none, the agent at SSH_AUTH_SOCK, or the agent at a socket path. */
+export type ForwardAgent =
   | { readonly kind: 'off' }
   | { readonly kind: 'agent' }
   | { readonly kind: 'socket'; readonly path: string };

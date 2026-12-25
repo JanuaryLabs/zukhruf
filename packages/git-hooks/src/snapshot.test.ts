@@ -395,7 +395,7 @@ await preCommit([new Show()]);
   assert.deepEqual(printed(result.stderr, 'process'), {
     failed: { status: 3, stdout: 'out', stderr: 'err' },
     killed: null,
-    missing: ['StartError', 'ENOENT'],
+    missing: ['ProgramNotFoundError', 'ENOENT'],
   });
 });
 

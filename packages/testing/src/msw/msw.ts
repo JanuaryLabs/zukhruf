@@ -20,7 +20,8 @@ import { Latch } from '@zukhruf/async';
 import { engineEndpoints, publishedPorts } from '../docker/published-ports.ts';
 import { ChannelSource } from './channel.ts';
 
-type MswNetwork = NetworkApi<[InterceptorSource]>;
+/** The msw network that every interception of a process shares. */
+export type MswNetwork = NetworkApi<[InterceptorSource]>;
 
 /** The handlers and the events of one interception. */
 export type MswServer = Pick<

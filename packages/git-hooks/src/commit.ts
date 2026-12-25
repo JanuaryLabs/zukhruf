@@ -5,7 +5,7 @@ import { TemporaryFiles, isErrno } from '@zukhruf/fs';
 import { ExitError } from '@zukhruf/process';
 
 import { store, written } from './clone-changes.ts';
-import { type Git, gitIn } from './git.ts';
+import { type RunGit, gitIn } from './git.ts';
 import { type Placement, WorkingCopies, indexEntries } from './old-copy.ts';
 import { PackagedSnapshot, Snapshot } from './snapshot/snapshot.ts';
 import type { Snapshots } from './snapshot/snapshots.ts';
@@ -33,7 +33,7 @@ export type Generated =
       readonly reason: string;
     };
 
-interface StagedCommitOptions {
+export interface StagedCommitOptions {
   // The top of the working tree: the folder where git runs the hook.
   readonly root: string;
   // The hook environment, for the git commands on the repo.
@@ -42,7 +42,7 @@ interface StagedCommitOptions {
   readonly snapshots: Snapshots;
 }
 
-interface CommitOptions extends StagedCommitOptions {
+export interface CommitOptions extends StagedCommitOptions {
   // Prints a line under the current step, such as a working-tree copy that
   // generate left alone.
   readonly notice: (message: string) => void;
@@ -60,7 +60,7 @@ export class StagedCommit {
   protected readonly root: string;
   protected readonly environment: NodeJS.ProcessEnv;
   protected readonly snapshots: Snapshots;
-  protected readonly git: Git;
+  protected readonly git: RunGit;
 
   constructor({ root, environment, snapshots }: StagedCommitOptions) {
     this.root = root;

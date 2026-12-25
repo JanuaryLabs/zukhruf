@@ -38,7 +38,7 @@ export function overrideObjects<Params extends object>(
  * The settings of an override: at least one of them, as an override with none
  * has no effect (docs/adr/0029).
  */
-export type AtLeastOne<Settings> = {
+export type OverrideSettings<Settings> = {
   [Key in keyof Settings]-?: Required<Pick<Settings, Key>> & Partial<Settings>;
 }[keyof Settings];
 

@@ -13,7 +13,7 @@ import type { SpeechModelMiddleware } from './speech.ts';
 import type { TranscriptionModelMiddleware } from './transcription.ts';
 
 /** The options of each rate-limit middleware. */
-type RateLimitOptions = {
+export type RateLimitOptions = {
   /** The limiter of the server; models that one server serves share one. */
   readonly limiter: RateLimiter;
 };

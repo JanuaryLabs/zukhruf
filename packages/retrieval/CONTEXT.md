@@ -27,8 +27,12 @@ The root of the composition of an engine: it holds the connection, the passages 
 _Avoid_: Document store, repository
 
 **Model identity**:
-The provider, the model id and the dimensions of the AI SDK embedding model that made a vector, as elt's Embedding rule stores it: `openai/text-embedding-3-small (1536 dimensions)` (elt `packages/embedding/README.md`). The passage vectors keep it, and an embedding retriever compares it with its query model: the provider and the model id before the model call (`ModelMismatchError`), the dimensions after it (`DimensionMismatchError` of `@zukhruf/vectors`) ([ADR 0010](./docs/adr/0010-an-embedding-retriever-refuses-a-query-model-whose-identity-differs-from-the-stored-vectors.md)).
-_Avoid_: Model name, dimension (alone: two models can have the same dimension)
+The provider, the model id and the dimensions of the AI SDK embedding model that made a vector, as elt's Embedding rule stores it: `openai/text-embedding-3-small (1536 dimensions)` (elt `packages/embedding/README.md`). The passage vectors keep it, and an embedding retriever compares it with its query model: the provider and the model id (`ModelName`, a part of the identity) before the model call (`ModelMismatchError`), the dimensions after it (`DimensionMismatchError` of `@zukhruf/vectors`) ([ADR 0010](./docs/adr/0010-an-embedding-retriever-refuses-a-query-model-whose-identity-differs-from-the-stored-vectors.md)).
+_Avoid_: Dimension (alone: two models can have the same dimension)
+
+**Model name**:
+The provider and the model id of an embedding model, `ModelName`: the part of a model identity that is known before the model call, so `ModelMismatchError` compares and gives it. It is not the whole identity, since a model can give vectors of more than one length.
+_Avoid_: Model id (alone: two providers can give one id)
 
 ### Searches
 
@@ -195,15 +199,23 @@ The passages of one value of the key of a collapse, among the hits of one query.
 _Avoid_: Bucket, cluster, family
 
 **Head**:
-The item that stands for a group: its best passage, with the group score as its `score` and `collapse`, the field and the values it stands for, and the same of the level below under `over`. A passage that heads several groups is one head that carries each value, because a list is unique by id. Under an `InnerHits` a head also carries `innerHits`, its members. `ItemOf` types the item of an engine retriever: a scored passage without a grouping, a head with one ([ADR 0028](./docs/adr/0028-field-collapsing-runs-in-the-sql-of-the-engine-and-topk-counts-groups.md)).
+The item that stands for a group: its best passage, with the group score as its `score` and `collapse`, the field, its null policy and the values it stands for, and the same of the level below under `over`. A passage that heads several groups is one head that carries each value, because a list is unique by id. Under an `InnerHits` a head also carries `innerHits`, its members. `ItemOf` types the item of an engine retriever: a scored passage without a grouping, a head with one ([ADR 0028](./docs/adr/0028-field-collapsing-runs-in-the-sql-of-the-engine-and-topk-counts-groups.md)).
 _Avoid_: Top hit, representative, leader
 
+**Null policy**:
+What the passages without a value of a field make: `'collapse'` puts them in one group, `'expand'` makes each its own, as Solr's `nullPolicy` ([ADR 0025](./docs/adr/0025-a-collapse-puts-the-passages-without-a-value-in-one-group-or-each-in-its-own-group.md)). The keys of a grouping and the `collapse` of each head hold it, so a `null` in `values` says whether it stands for all of them or for the head alone.
+_Avoid_: Missing value, null handling
+
+**Group keys**:
+What the heads of a grouping carry, as a value of the grouping: `keys`, its field and null policy, the same of the level below under `over`, and the shape of its members under an `InnerHits`. The type of a head reads it. A host grouping must state it.
+_Avoid_: Fields (alone), metadata
+
 **Group score**:
-How the score of a group comes from the scores of its passages, as an SQL aggregate: `GroupScore<S>`. `MaxScore`, the default, is the best passage's score (MaxP); `SumScore` adds them (SumP, Dai and Callan; Elasticsearch `score_mode: sum`). `S` is the scale it takes: keyword scores add up and similarities do not, so `SumScore` compiles only on a keyword retriever.
+How the score of a group comes from the scores of its passages, as an SQL aggregate: `GroupScore<S>`. `MaxScore`, the default, is the best passage's score (MaxP); `SumScore` adds them (SumP, Dai and Callan; Elasticsearch `score_mode: sum`). `S` is the scale it takes, the `scale` of the grouping SQL: keyword scores add up (`'additive'`) and similarities do not (`'similarity'`), so `SumScore` compiles only on a keyword retriever.
 _Avoid_: Score mode, ranking function
 
 **Grouping**:
-The port that turns the hits of a search into heads, as Lucene's Collector keeps the top groups that its Query scored: `Grouping<P, S, K>`, whose `heads` and `members` write SQL only through `GroupingSql`, the typed SQL of one engine, so a value is always a parameter. `members` gives each hit with the heads whose groups it falls in, which `InnerHits` reads. The package ships `FieldCollapse` and `InnerHits`; a host writes another. Under a grouping `CommonTermsMatch` and `DropMostFrequent` count groups, not passages ([ADR 0028](./docs/adr/0028-field-collapsing-runs-in-the-sql-of-the-engine-and-topk-counts-groups.md)).
+The port that turns the hits of a search into heads, as Lucene's Collector keeps the top groups that its Query scored: `Grouping<P, S, K>`, whose `heads` and `members` write SQL only through `GroupingSql`, the typed SQL of one engine, so a value is always a parameter. `members` gives each hit with the heads whose groups it falls in, which `InnerHits` reads. The package ships `FieldCollapse` and `InnerHits`; a host writes another. An exact vector search takes any grouping of similarities (`SimilarityGrouping`). Under a grouping `CommonTermsMatch` and `DropMostFrequent` count groups, not passages ([ADR 0028](./docs/adr/0028-field-collapsing-runs-in-the-sql-of-the-engine-and-topk-counts-groups.md)).
 _Avoid_: Collector (Lucene's class), group selector, aggregation
 
 **Exclude-seen walk**:

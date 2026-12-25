@@ -8,7 +8,7 @@ import type { Draft } from './json-schema.ts';
 type JsonType =
   'string' | 'integer' | 'number' | 'boolean' | 'object' | 'array' | 'null';
 
-type SchemaObject = Readonly<Record<string, unknown>>;
+export type SchemaObject = Readonly<Record<string, unknown>>;
 
 // The types that a JSON Schema allows for the value at a path of an actual
 // value, such as offers, 0, value, amount, by the rules of the draft that

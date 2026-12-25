@@ -42,7 +42,7 @@ export type LeafPair =
     };
 
 // A leaf pair with both sides.
-export type BothSides = Extract<
+export type PairedLeaves = Extract<
   LeafPair,
   { readonly category: PairedCategory }
 >;

@@ -52,7 +52,7 @@ export interface SqlServerConnectionStringOptions {
  * The settings of mssql's pool without the one that the package forces: the
  * caller's signal ends a wait for a connection (ADR 0008).
  */
-type SqlServerPoolOptions = Omit<
+export type SqlServerPoolOptions = Omit<
   mssql.PoolOpts<mssql.Connection>,
   'acquireTimeoutMillis'
 >;

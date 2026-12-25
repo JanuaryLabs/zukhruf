@@ -31,7 +31,10 @@ import type { IdFields, Row, RowFile } from './row.ts';
 import { type SplitData, TopicsWithQrels } from './topics-with-qrels.ts';
 import type { Topics, TopicsData } from './topics.ts';
 
-type Options = { readonly subset?: string; readonly split: string };
+export type HfDatasetSplitOptions = {
+  readonly subset?: string;
+  readonly split: string;
+};
 
 // The parquet schema of one column: its element, then its children.
 type Column = readonly [SchemaElement, ...SchemaElement[]];
@@ -106,14 +109,14 @@ export class HfDatasetLayout<Q = string> implements Layout<Q> {
    */
   constructor(
     options:
-      | (Options & { readonly queries: QueryFormat<Q> })
-      | WhenText<Q, Options & { readonly queries?: never }>,
+      | (HfDatasetSplitOptions & { readonly queries: QueryFormat<Q> })
+      | WhenText<Q, HfDatasetSplitOptions & { readonly queries?: never }>,
   );
   constructor({
     subset,
     split,
     queries,
-  }: Options & { readonly queries?: QueryFormat<Q> }) {
+  }: HfDatasetSplitOptions & { readonly queries?: QueryFormat<Q> }) {
     if (!SPLIT.test(split))
       throw new RangeError(
         `The split "${split}" is not a split name of Hugging Face datasets (^\\w+(\\.\\w+)*$, so no dash)`,

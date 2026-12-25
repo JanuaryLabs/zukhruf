@@ -47,6 +47,21 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 - Not a third place: `rootVitestConfig` in `packages/nx/src/generators/react-app/root-vitest-config.ts`. It matches the root files that `@nx/vitest` writes or leaves in place, in the extensions that `tsc` reads: also `vitest.workspace` and `vitest.projects`, which Vitest 4 does not load, and no JavaScript file. Its owner is the `configuration` generator of `@nx/vitest`, so it changes when that generator does, not when Vite or Vitest loads one more file name.
 - Extraction waits for a third place (backlog #8520, "a third consumer").
 
+**The stat data that says a file is unchanged.**
+
+- Places: `FileStamp` in `packages/fs/src/file-stamp.ts`, the source; copied into `fileStamp` of `src/workspace/parsed-file.ts`.
+- Same: the device, the inode, the size, and the write and change times in nanoseconds, from one bigint stat, joined into one string.
+- Differs: a missing file has a stamp of its own in the source; the copy lets the error of `statSync` reach the caller. The copy has no path, no `modifiedAt` and no asynchronous read.
+- `@zukhruf/fs` is already the shared home, but the copy cannot import it: the root ESLint config runs `packages/eslint/src` before any `dist` exists ([ADR 0003](adr/0003-the-workspace-lints-with-source.md)).
+- Mirror the fields in both: a change to the source changes the copy in the same commit, and the commit names both files.
+
+**Which callback is the body of a test case (`isTestCase`).**
+
+- Places: `isTestCase` in `src/test-files/declarations.ts` (used by `tests/no-tabular-test`) and `isTestCase` in `src/test-files/prefer-each.ts`.
+- Same: each takes a function expression or an arrow function whose parent is a call, and says whether that call declares a test: `test(…)`, `it(…)`, a modifier such as `test.skip(…)`, or the call that `test.each(rows)` returns.
+- Differs: how the call is known. `declarations.ts` goes by name: the root of the callee is named `test` or `it`, whatever declares it. `prefer-each.ts` goes by import: the call is one that `ReferenceTracker` followed from `node:test`, `vitest` or `@zukhruf/parameterized-test`. With `import { test as check } from 'node:test'`, the callback of `check(…)` is a test case for `prefer-each.ts` and not for `declarations.ts`; with `import { test } from './fixture.ts'`, the callback of `test(…)` is one for `declarations.ts` and not for `prefer-each.ts`. With `import { test } from 'node:test'`, the callback of `test.describe(…)` or `test.before(…)` is a test case for `declarations.ts` and not for `prefer-each.ts`. `tests/prefer-each` must know the module, because it tells the reader to use `test.each` of `@zukhruf/parameterized-test`, which cannot declare the tests of another module.
+- Extraction waits for a third place (backlog #10549, "a third consumer").
+
 ## Found when copy-check began to read shipped code (2026-12-16)
 
 | Copy                                                                      | Source                                                  | What changed                                                                                                                                                 |

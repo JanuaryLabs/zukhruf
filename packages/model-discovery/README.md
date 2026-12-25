@@ -14,6 +14,8 @@ The words in these documents have one meaning each. See the glossary in [CONTEXT
 npm install @zukhruf/model-discovery
 ```
 
+The package calls the `stat` of `node:fs/promises` with `throwIfNoEntry: false`, an option it has from Node.js 24.15 and 25.7. An older version ignores it and throws, so `Spotlight` needs one of these versions: on an older one its `discover` rejects with `ENOENT` when the folder of a model, or the folder above it, has no `config.json`.
+
 ```ts
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -475,7 +477,7 @@ export type Format =
   | 'keras'
   | 'coreml';
 
-interface FileBase {
+export interface ModelFileBase {
   /** As the first name names it: owners first, then by source and id. */
   readonly path: string;
   /** For display; the identity is (dev, ino). */
@@ -484,7 +486,7 @@ interface FileBase {
   /** A Core ML folder: the bytes of everything in it. */
   readonly bytes: number;
 }
-export interface GgufFile extends FileBase {
+export interface GgufFile extends ModelFileBase {
   readonly format: 'gguf';
   /** general.architecture */
   readonly architecture: string;
@@ -493,7 +495,7 @@ export interface GgufFile extends FileBase {
   /** general.name: 'Parakeet Arabic'; absent when the file does not say. */
   readonly name?: string;
 }
-export interface OtherFile extends FileBase {
+export interface OtherFile extends ModelFileBase {
   readonly format: Exclude<Format, 'gguf'>;
 }
 export type ModelFile = GgufFile | OtherFile;
@@ -570,6 +572,6 @@ hosts              agent-plugin models CLI (fleet, SSH, table) · elt SpeechMode
                    ─────────────────────────────── depends on ↓
 @zukhruf/model-discovery   discoverers ─ ModelInventory: merge by (dev, ino) · owner beats loose · classify · join served
                    ─────────────────────────────── depends on ↓
-base               @zukhruf/async (Clock, ErrGroup) · @zukhruf/fs (isErrno) · @zukhruf/process (Command) · @zukhruf/tcc
+base               @zukhruf/async (Clock, ErrGroup) · @zukhruf/fs (isErrno, isMissingFileError) · @zukhruf/process (Command) · @zukhruf/tcc
 npm                @huggingface/gguf · zod
 ```

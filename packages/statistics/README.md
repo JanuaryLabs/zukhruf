@@ -321,7 +321,7 @@ abstract class QuantileMethod {
   abstract readonly name: QuantileMethodName;
   of(sorted: readonly number[], q: number): number;
   protected abstract valueAt(sorted: readonly number[], q: number): number;
-  protected static value(sorted: readonly number[], index: number): number;
+  protected value(sorted: readonly number[], index: number): number;
 }
 class Lower extends QuantileMethod {}
 class Higher extends QuantileMethod {}
@@ -435,6 +435,15 @@ class IidBootstrap {
   ): BootstrapInterval | undefined;
 }
 
+type PairedPermutationResult = {
+  readonly statistic: number;
+  readonly p: number;
+  // The smallest p the test could give for these pairs: exact, the p of
+  // the most extreme null value; drawn, 2 / (kept + 1), capped at 1.
+  readonly smallestP: number;
+  readonly nullDistribution: readonly number[];
+};
+
 // scipy.stats.permutation_test with permutation_type='samples' and
 // alternative='two-sided'. Throws RangeError for nResamples that is not a
 // positive whole number or Infinity.
@@ -447,25 +456,12 @@ class PairedPermutation {
     x: readonly T[],
     y: readonly T[],
     statistic: (x: readonly T[], y: readonly T[]) => number,
-  ): {
-    readonly statistic: number;
-    readonly p: number;
-    // The smallest p the test could give for these pairs: exact, the p of
-    // the most extreme null value; drawn, 2 / (kept + 1), capped at 1.
-    readonly smallestP: number;
-    readonly nullDistribution: readonly number[];
-  };
+  ): PairedPermutationResult;
   test<T>(
     x: readonly T[],
     y: readonly T[],
     statistic: (x: readonly T[], y: readonly T[]) => number | undefined,
-  ):
-    | {
-        readonly statistic: number;
-        readonly p: number;
-        readonly nullDistribution: readonly number[];
-      }
-    | undefined;
+  ): PairedPermutationResult | undefined;
 }
 
 // cohen_kappa_score of scikit-learn 1.10.0. undefined when both raters give
@@ -507,6 +503,8 @@ class NominalMetric implements DistanceMetric<unknown> {}
 class OrdinalMetric implements DistanceMetric<unknown> {}
 class IntervalMetric implements DistanceMetric<number> {}
 
+type KendallTauBResult = { readonly statistic: number; readonly p: number };
+
 // scipy.stats.kendalltau(x, y) of SciPy 1.18.0 with its defaults: the
 // statistic and the exact p to the last bit, the asymptotic p within 4 ULP.
 // undefined when x or y has one value only, or with fewer than two pairs.
@@ -514,7 +512,7 @@ class IntervalMetric implements DistanceMetric<number> {}
 function kendallTauB(
   x: readonly number[],
   y: readonly number[],
-): { readonly statistic: number; readonly p: number } | undefined;
+): KendallTauBResult | undefined;
 
 class BootstrapInterval extends ConfidenceInterval {
   readonly resamples: number;

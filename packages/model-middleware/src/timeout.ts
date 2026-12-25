@@ -13,7 +13,7 @@ import type { SpeechModelMiddleware } from './speech.ts';
 import type { TranscriptionModelMiddleware } from './transcription.ts';
 
 /** The options of each timeout middleware. */
-type AttemptTimeoutOptions = {
+export type AttemptTimeoutOptions = {
   /** The time that one attempt, one call of the model, may take. */
   readonly milliseconds: number;
   /** The clock that the time runs on: `globalThis` in production, a fake clock in a test. */

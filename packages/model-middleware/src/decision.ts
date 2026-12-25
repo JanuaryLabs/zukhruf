@@ -5,7 +5,7 @@ import type {
 } from '@ai-sdk/provider';
 
 import {
-  type AtLeastOne,
+  type OverrideSettings,
   mergeObjects,
   overrideObjects,
 } from './merge-objects.ts';
@@ -87,7 +87,7 @@ export function defaultDecisionSettingsMiddleware({
 export function overrideDecisionSettingsMiddleware({
   settings,
 }: {
-  readonly settings: AtLeastOne<
+  readonly settings: OverrideSettings<
     Pick<
       DecisionModelCallOptions,
       'maxOutputTokens' | 'reasoning' | 'headers' | 'providerOptions'

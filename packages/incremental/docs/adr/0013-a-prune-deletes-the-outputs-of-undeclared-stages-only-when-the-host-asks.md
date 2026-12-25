@@ -1,5 +1,7 @@
 # A prune deletes the outputs of undeclared stages, only when the host asks
 
+Changed 2026-12-25 (#10206): a named pipe or a unix socket at a recorded path counts as absent, and a prune opens a pipe without waiting for a writer (point 13). When the open is refused, the kind decides, not the error code: anything that is no regular file, such as a socket, a device or a folder that the process may not read, counts as absent, while a regular file ends the call with the error of the open and keeps its record. Before, `planPrune` and `prune` waited until a program wrote to the pipe, and `prune` held the file lock; at a socket, both failed. The rename before the deletion has a test in the suite. Consequences names two more cases of a held file that stays, and a file under a write lease.
+
 Changed 2026-12-24 (#10035, after a review of the build, before the first release):
 
 - **Paths are compared as the disk resolves them** (points 9 and 13). A file that a symbolic link puts outside the root stays, with `why: 'outside'`, and a file that a staying stage uses is found under any name. Before, a prune compared the recorded text, and deleted through a link a file outside the root, and a declared, retained output.
@@ -69,7 +71,7 @@ Four words are new:
 
     A check of a path says nothing about what is there at the deletion, so the prune does not check and then delete by path. **It deletes only an entry that it has first renamed, inside the root, to a name that nothing else has, and only when that entry is the file whose bytes it has just read.** The steps (`src/found.ts`):
 
-    1. Open the file, hash it from the open handle, and decide its fate by point 9.
+    1. Open the file without waiting (`O_NONBLOCK`), hash it from the open handle, and decide its fate by point 9. What is no file, such as a folder, a named pipe or a unix socket, counts as absent.
     2. When the fate is `delete`, rename the entry to `.prune-<uuid>` in its own folder. The rename does not follow a final link, and it stays on one file system.
     3. Look at what the prune now holds: its folder still has the real path that was checked, and the entry has the device, inode, size and modification time of the open file.
     4. If so, delete the new name. If not, give the entry its old name back, and decide once more from the disk. A path that changed a second time stays as `modified`.
@@ -217,7 +219,8 @@ A modified file can be a person's edit, or the bytes of a run that failed after 
   - The rename, the look at the folder and the look at the entry are three calls. A program that makes the folder a link before the first, a folder again for the second, and a link again for the third could still make the prune take an outside file, when that is also the file that the prune opened and it has the recorded bytes. That needs intent, and write access inside the root.
   - A hard link is a name. A prune deletes the name in the root, and a name outside it keeps the data.
 - **A prune that is killed between the rename and the deletion leaves a file `.prune-<uuid>`** that no record names. A person deletes it. The `signal` never stops a prune there.
-- **A prune ends with the error of the file system when it cannot give a name back or finish a deletion,** because the path changed again. The held file keeps the name `.prune-<uuid>`, which the message has, and the lock keeps the record. A file system without hard links gives this error for every file that changed after the prune read it.
+- **A prune ends with the error of the file system when it cannot give a name back or finish a deletion,** because the path changed again. The held file keeps the name `.prune-<uuid>`, which the message has, and the lock keeps the record. When the folder was a link out of the root at the rename and is a folder again before the name is given back, the held file is an outside file: it stays as `.prune-<uuid>` in the folder that the link led to, with its bytes, and the message has a path in the root where nothing is. For a file that changed after the prune read it, two systems always give this error: a file system without hard links, and Linux with `fs.protected_hardlinks=1` when the file is of another user and the prune may not write it (`link` fails with `EPERM`).
+- **A prune ends with `EAGAIN` when another program holds a write lease on a recorded output,** because it opens the file without waiting: the record stays, and a later prune reads the file.
 - **Each host adds a policy to each stage, and its lock of format 1 or 2 is refused.** The refusal runs no stage, so it pays for nothing. The other fields are those of format 2, so a host can convert its committed lock once, by an edit that adds the policy and an empty `formerOutputs` to each entry and sets the version, when each package in it has a `sha256:` value. A lock of format 1 records packages by version, so the host first lets 0.8.754, which reads format 1 and writes format 2, convert it; the README has the steps, and says when they save nothing. A host that deletes the lock instead runs its stages again.
 - **An operator can read files ahead of the host.** `filter()` of Node asks for the next event before the host takes the last one, and a prune deletes a file to give its event, so it can delete every remaining file. A host that decides at each file whether to go on uses `for await`, or the `signal`.
 - **A `retain` stage that is renamed to a `delete` stage keeps its old entry** until a person deletes the file and names the old stage.
@@ -241,7 +244,7 @@ Sources, read on 2026-12-24:
 - Git 2.51.0: [`git rm`](https://git-scm.com/docs/git-rm), "The files being removed have to be identical to the tip of the branch", with `-f` and `--dry-run`.
 - [CDK `RemovalPolicy`](https://docs.aws.amazon.com/cdk/api/v2/docs/aws-cdk-lib.RemovalPolicy.html), [CloudFormation `DeletionPolicy`](https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-attribute-deletionpolicy.html), [CloudFormation `UpdateReplacePolicy`](https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-attribute-updatereplacepolicy.html), [Kubernetes reclaim policies](https://kubernetes.io/docs/concepts/storage/persistent-volumes/#reclaiming), [Terraform, a resource removed from the configuration](https://developer.hashicorp.com/terraform/language/resources/destroy), [Terraform `prevent_destroy`](https://developer.hashicorp.com/terraform/language/block/resource) and its [`removed` block](https://developer.hashicorp.com/terraform/language/block/removed).
 
-The tests, through `Pipeline`, in `src/prune.test.ts`:
+The tests, through `Pipeline`, in `src/prune.test.ts`, and one of `removeIf` in `src/found.test.ts`:
 
 - a run keeps the entry and the files of an undeclared stage, and the stage is up to date when it is declared again;
 - `planPrune` changes no byte of the lock or the files, and `prune` then does what it listed;
@@ -266,6 +269,10 @@ The tests, through `Pipeline`, in `src/prune.test.ts`:
 - a file that a staying stage runs as code is used by it;
 - a folder that becomes a link out of the root after its file is decided costs no outside file: one with the same bytes, one with other bytes, and a hard link to the file;
 - a file that is replaced, edited, made a link or a folder, or deleted after it is decided keeps what is there now;
-- a recorded link and the recorded file that it leads to both go, in any order, and a link that leads to nothing stays with its record.
+- a recorded link and the recorded file that it leads to both go, in any order, and a link that leads to nothing stays with its record;
+- a named pipe at a recorded path counts as absent, and neither call waits for a writer;
+- a unix socket at a recorded path counts as absent;
+- a recorded file whose open is refused ends both calls with that error, and keeps its record;
+- `removeIf`: a folder that becomes a link out of the root between the check and the deletion costs no outside file.
 
-The tests change the path from the `signal`, which the prune asks after the decision and before the rename, so no test is a race. Each rule of the change of 2026-12-24 has a mutant that at least one of these tests kills. Two have none here. A prune that checks the path and then deletes by path, with no rename, fails only when the folder is swapped inside the call of `unlink`: a test with a replaced `unlink` showed it once, outside the suite, because a replaced function of Node is shared by the whole process. And giving a symbolic link its name back with `link` differs only on macOS.
+The tests of `Pipeline` change the path from the `signal`, which the prune asks after the decision and before the rename, so no test is a race. Each rule of the change of 2026-12-24 has a mutant that at least one of these tests kills. A prune that checks the path and then deletes by path, with no rename, fails only when the folder is swapped after the check, where a prune asks its host nothing. `removeIf` takes the check as a function, so its test swaps the folder there and replaces no function of Node; `src/found.ts` exports it for that test, and the package does not. One mutant has no test here: giving a symbolic link its name back with `link` differs only on macOS.

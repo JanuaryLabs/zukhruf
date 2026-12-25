@@ -453,12 +453,12 @@ type Level = {
   readonly source: string;
   readonly factors?: Factors;
 };
-type Bounds = {
+type RangeBounds = {
   readonly low: number;
   readonly high: number;
   readonly source: string;
 };
-type Range = Bounds &
+type Range = RangeBounds &
   (
     | {
         // int: every integer; float: continuous
@@ -477,8 +477,9 @@ type Range = Bounds &
         readonly step?: never;
       }
   );
+type Factor = readonly [Level, ...Level[]] | Range;
 type Factors = {
-  readonly [name: string]: readonly [Level, ...Level[]] | Range;
+  readonly [name: string]: Factor;
 };
 
 type Bound = {
@@ -492,7 +493,11 @@ type Ban<F extends Factors> = {
   // Each factor name in the tree of F, conditional ones included, with the clause of its
   // declaration: a list of its levels' values; a list of numbers or a Bound for a range with a
   // step or an int range; a Bound for a continuous range.
-  readonly when: { readonly [factor in FactorName<F>]?: ClauseFor<factor> };
+  readonly when: {
+    readonly [N in DeclaredFactor<F>['name']]?: ClauseFor<
+      Extract<DeclaredFactor<F>, { readonly name: N }>['factor']
+    >;
+  };
   readonly source: string;
 };
 
@@ -637,6 +642,21 @@ type Run<F extends Factors> = {
 
 class SearchSpaceError extends Error {}
 ```
+
+`Values<F>` and `Ban<F>` are computed from the declaration `F`. Both entries also export the types that compute them, because TypeScript can write their names in the declarations that it emits for your code. In your own code, write `Values<F>` and `Ban<F>`.
+
+| Type                   | What it is                                                                  |
+| ---------------------- | --------------------------------------------------------------------------- |
+| `FactorValues<N, D>`   | The values that the factor `N` with the domain `D` gives to a configuration |
+| `LevelValues<N, L>`    | The same, for a domain that is a list of the levels `L`                     |
+| `PlainLevel<L>`        | The levels of `L` that own no factors                                       |
+| `ParentLevel<L>`       | The levels of `L` that own factors                                          |
+| `BoxedIntersection<F>` | The values of all the factors of `F` together, in a tuple of one item       |
+| `DeclaredFactor<F>`    | The name and the domain of each factor in the tree of `F`                   |
+| `ClauseFor<D>`         | The clause that a ban can use for a factor with the domain `D`              |
+| `ContinuousRange`      | A `Range` of the type `'float'` with no step                                |
+
+`@zukhruf/search-space/analysis` exports, as types only, each type of the main entry that its signatures use, `SearchSpace` and `Configuration` included. So a file that imports only that entry can name them. Import the class `SearchSpace` from `@zukhruf/search-space`.
 
 ## What each call does underneath
 

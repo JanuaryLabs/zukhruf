@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { readdir } from 'node:fs/promises';
-import { join, sep } from 'node:path';
+import { join } from 'node:path';
 import { describe } from 'node:test';
 
 import { test } from '@zukhruf/parameterized-test';
 
+import { containsPath } from './contains-path.ts';
 import { assertLocalDirectory } from './local-directory.ts';
 import { NetworkDirectoryError } from './network-directory-error.ts';
 import { TemporaryFiles } from './temporary-files.ts';
@@ -34,10 +35,6 @@ const {
 
 type Statfs = Fake<'statfs'>;
 
-/** Whether `path` is `directory` itself or lies inside it. */
-const within = (directory: string, path: string) =>
-  path === directory || path.startsWith(directory + sep);
-
 /**
  * A statfs that reports `type` for `directory` and everything inside it, as a
  * mount of that file system would. Every other path gets the real answer.
@@ -48,7 +45,7 @@ const mountAs =
   (directory: string, type: bigint): Statfs =>
   async (...args) => {
     const stats = await realStatfs(...args);
-    return within(directory, String(args[0]))
+    return containsPath(directory, String(args[0]))
       ? Object.assign(stats, { type })
       : stats;
   };
@@ -57,7 +54,7 @@ const mountAs =
 const failStatfs =
   (directory: string, code: string): Statfs =>
   async (...args) => {
-    if (within(directory, String(args[0]))) {
+    if (containsPath(directory, String(args[0]))) {
       throw Object.assign(new Error(`${code}: statfs failed`), {
         code,
         syscall: 'statfs',

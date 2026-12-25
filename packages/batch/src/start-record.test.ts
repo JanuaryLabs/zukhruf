@@ -6,6 +6,7 @@ import { access, chmod, readFile, writeFile } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
+import { inspect } from 'node:util';
 
 import { createAnthropic } from '@ai-sdk/anthropic';
 import type {
@@ -14,40 +15,56 @@ import type {
 } from '@ai-sdk/provider';
 import { createClock } from '@sinonjs/fake-timers';
 import {
+  AISDKError,
   APICallError,
+  DownloadError,
   EmptyResponseBodyError,
   InvalidArgumentError,
+  InvalidMessageRoleError,
   InvalidPromptError,
   InvalidResponseDataError,
   JSONParseError,
   LoadAPIKeyError,
   LoadSettingError,
   NoSuchModelError,
+  NoSuchProviderReferenceError,
   Output,
+  RetryError,
   TypeValidationError,
   UnsupportedFunctionalityError,
+  experimental_startBatch as startBatch,
 } from 'ai';
+import { MockLanguageModelV4 } from 'ai/test';
 import { z } from 'zod';
 
+import { report } from '@zukhruf/errors';
 import { TemporaryFiles, isErrno } from '@zukhruf/fs';
+import { ModelCallError } from '@zukhruf/model-middleware/calls';
 import { TcpEndpoint } from '@zukhruf/net';
 import { HttpServer } from '@zukhruf/net/http';
 import { test as parameterized } from '@zukhruf/parameterized-test';
 
+import { AnthropicTokenCounter } from './anthropic/index.ts';
 import {
   BatchMismatchError,
   type BatchProgress,
   type BatchRequest,
+  BatchSdkError,
   Failover,
+  LocalBatch,
   NoNewCompletedFor,
+  NoRouteStartedError,
   ProviderBatch,
   Route,
+  type TokenCounter,
+  UnknownPriceError,
   UnknownStartError,
   WaitForEnd,
 } from './index.ts';
 import { OpenRouterBatch } from './openrouter/index.ts';
 
 const model = 'claude-haiku-5-5';
+const openRouterModel = 'deepseek/deepseek-v4.1-flash-1017:batch';
 const requests: readonly BatchRequest[] = [
   { id: 'q1', type: 'text', prompt: 'grade 😀 "q1"' },
   { id: 'q2', type: 'text', prompt: 'grade \ud800 q2', maxOutputTokens: 20 },
@@ -128,27 +145,79 @@ function fakeApi({
 const warningsLogger = new AsyncLocalStorage<() => void>();
 globalThis.AI_SDK_LOG_WARNINGS = () => warningsLogger.getStore()?.();
 
-// Anthropic's batch API over a local server that reads each create to its end
-// and then answers it with respond.
-async function anthropicApi(
-  respond: (request: IncomingMessage, response: ServerResponse) => void,
-) {
-  let creates = 0;
+// The two provider clients call the global fetch, so a test's own fetch is
+// found the same way. Every other test gets Node's.
+const scopedFetch = new AsyncLocalStorage<typeof fetch>();
+const nodeFetch = globalThis.fetch;
+globalThis.fetch = (input, init) =>
+  (scopedFetch.getStore() ?? nodeFetch)(input, init);
+
+type Respond = (request: IncomingMessage, response: ServerResponse) => void;
+
+// A provider's server that reads each request to its end and then answers it
+// with respond.
+async function providerServer(respond: Respond) {
+  let calls = 0;
   const server = new HttpServer(async (request, response) => {
     for await (const _ of request);
-    creates++;
+    calls++;
     respond(request, response);
   });
   const site = await server.serve(new TcpEndpoint());
   return {
-    api: createAnthropic({
-      apiKey: 'test-key',
-      baseURL: `${site.origin}/v1`,
-    }).experimental_batch(),
-    creates: () => creates,
+    origin: site.origin,
+    calls: () => calls,
     [Symbol.asyncDispose]: () => site[Symbol.asyncDispose](),
   };
 }
+
+// Anthropic's batch API over a local server that answers each create with
+// respond.
+async function anthropicApi(respond: Respond) {
+  const server = await providerServer(respond);
+  return {
+    api: createAnthropic({
+      apiKey: 'test-key',
+      baseURL: `${server.origin}/v1`,
+    }).experimental_batch(),
+    creates: server.calls,
+    [Symbol.asyncDispose]: () => server[Symbol.asyncDispose](),
+  };
+}
+
+// Loses the connection inside the body of an answer with this status.
+function cut(status: number): Respond {
+  return (request, response) => {
+    response.writeHead(status, { 'content-type': 'application/json' });
+    response.write('{', () => {
+      request.socket.destroy();
+    });
+  };
+}
+
+const losses: readonly {
+  readonly lost: string;
+  readonly respond: Respond;
+  readonly statusCode: number | undefined;
+  readonly message: string;
+}[] = [
+  {
+    lost: 'before the answer',
+    respond: (request) => {
+      request.socket.destroy();
+    },
+    statusCode: undefined,
+    message:
+      'The model call got no answer: Cannot connect to API: other side closed',
+  },
+  {
+    lost: 'in the answer',
+    respond: cut(200),
+    statusCode: 200,
+    message:
+      'The model call got no answer: Failed to process successful response',
+  },
+];
 
 function answer(status: number, message: string) {
   return (_: IncomingMessage, response: ServerResponse) => {
@@ -921,7 +990,7 @@ describe('A start that proves that nothing started', () => {
           model,
           outcome: 'nothing-started',
           statusCode: status,
-          message: 'the provider said why',
+          message: `The model call failed with HTTP ${status}: the provider said why`,
         },
       ]);
     }),
@@ -965,8 +1034,8 @@ describe('A start that proves that nothing started', () => {
         );
         const errors: unknown[] = error.errors;
         const [refusal, unsaved] = errors;
-        assert.ok(APICallError.isInstance(refusal));
-        assert.equal(refusal.statusCode, 401);
+        assert.ok(refusal instanceof ModelCallError);
+        assert.deepEqual(refusal.failure, { kind: 'refused', statusCode: 401 });
         assert.ok(isErrno(unsaved, 'EACCES'));
         return true;
       });
@@ -975,7 +1044,7 @@ describe('A start that proves that nothing started', () => {
           model,
           outcome: 'nothing-started',
           statusCode: 401,
-          message: 'the key is not valid',
+          message: 'The model call failed with HTTP 401: the key is not valid',
         },
       ]);
       assert.equal(second.starts(), 0);
@@ -1177,3 +1246,1748 @@ describe('The error of a start', () => {
     },
   );
 });
+
+const privateOptions = {
+  ...options,
+  requests: [{ id: 'q1', type: 'text', prompt: 'the private prompt' }],
+} as const;
+
+// The AI SDK's error of a call that the provider refused, with the request in
+// it, as a real one has.
+function refusedCall(statusCode: number) {
+  return new APICallError({
+    message: 'the provider said why',
+    url: 'https://provider.test/batches',
+    requestBodyValues: { prompt: 'the private prompt' },
+    statusCode,
+  });
+}
+
+// Every own property of an error, hidden ones too, and of all it leads to.
+function whole(error: unknown) {
+  return inspect(error, {
+    depth: Infinity,
+    showHidden: true,
+    maxArrayLength: Infinity,
+    maxStringLength: Infinity,
+  });
+}
+
+describe('A failed model call, as it leaves the package', () => {
+  void parameterized.each(
+    [
+      {
+        name: 'a 401',
+        respond: answer(401, 'the key is not valid'),
+        failure: { kind: 'refused', statusCode: 401 },
+        message: 'The model call failed with HTTP 401: the key is not valid',
+      },
+      {
+        name: 'a 500, whose outcome is unknown',
+        respond: answer(500, 'the answer was lost'),
+        failure: { kind: 'refused', statusCode: 500 },
+        message: 'The model call failed with HTTP 500: the answer was lost',
+      },
+      {
+        name: 'a dropped socket, whose outcome is unknown',
+        respond: (request: IncomingMessage) => {
+          request.socket.destroy();
+        },
+        failure: { kind: 'no-answer' },
+        message:
+          'The model call got no answer: Cannot connect to API: other side closed',
+      },
+    ],
+    ({ name, respond, failure, message }) =>
+      test(`the start of a send that gets ${name} rejects with a ModelCallError that a person can read, with no request in it`, async () => {
+        // Arrange
+        await using directory = await new TemporaryFiles().directory('batch-');
+        await using only = await anthropicApi(respond);
+        const batch = new ProviderBatch({
+          sending: new WaitForEnd(new Route({ api: only.api, model })),
+          reference: join(directory.path, 'job.batch.json'),
+          interval: 1_000,
+          clock: createClock(),
+          progress: () => {},
+        });
+
+        // Act
+        const sent = Array.fromAsync(batch.send(privateOptions));
+
+        // Assert
+        await assert.rejects(sent, (error) => {
+          assert.ok(error instanceof ModelCallError);
+          assert.deepEqual(error.failure, failure);
+          assert.deepEqual(report(error), { kind: 'operational', message });
+          assert.doesNotMatch(whole(error), /the private prompt/);
+          return true;
+        });
+      }),
+  );
+
+  test('a start with no API key rejects with a ModelCallError that names the key', async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('batch-');
+    const only = fakeApi({
+      name: 'only',
+      start: async () => {
+        throw new LoadAPIKeyError({ message: 'Set ANTHROPIC_API_KEY.' });
+      },
+    });
+    const batch = new ProviderBatch({
+      sending: new WaitForEnd(new Route({ api: only.api, model })),
+      reference: join(directory.path, 'job.batch.json'),
+      interval: 1_000,
+      clock: createClock(),
+      progress: () => {},
+    });
+
+    // Act
+    const sent = Array.fromAsync(batch.send(privateOptions));
+
+    // Assert
+    await assert.rejects(sent, {
+      name: 'ModelCallError',
+      message: 'Set ANTHROPIC_API_KEY.',
+      failure: { kind: 'not-configured' },
+    });
+  });
+
+  test('a refused connection of OpenRouterBatch rejects with a ModelCallError that names the reason', async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('batch-');
+    const closed = await new HttpServer(() => {}).serve(new TcpEndpoint());
+    await closed[Symbol.asyncDispose]();
+    const batch = new ProviderBatch({
+      sending: new WaitForEnd(
+        new Route({
+          api: new OpenRouterBatch({
+            apiKey: 'test-key',
+            baseURL: `${closed.origin}/api/v1`,
+          }),
+          model: 'deepseek/deepseek-v4.1-flash-1017:batch',
+        }),
+      ),
+      reference: join(directory.path, 'job.batch.json'),
+      interval: 1_000,
+      clock: createClock(),
+      progress: () => {},
+    });
+
+    // Act
+    const sent = Array.fromAsync(batch.send(privateOptions));
+
+    // Assert
+    await assert.rejects(sent, (error) => {
+      assert.ok(error instanceof ModelCallError);
+      assert.deepEqual(error.failure, { kind: 'no-answer' });
+      assert.equal(
+        error.message,
+        `The model call got no answer: Cannot connect to API: connect ECONNREFUSED ${new URL(closed.origin).host}`,
+      );
+      assert.doesNotMatch(whole(error), /the private prompt/);
+      return true;
+    });
+    await assert.rejects(access(join(directory.path, 'job.batch.json')), {
+      code: 'ENOENT',
+    });
+  });
+
+  test('when both addresses of a host refuse OpenRouterBatch, its own error keeps the code that proves that nothing started, the next route starts, and the refusal is no-answer', async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('batch-');
+    // What Node's fetch rejects with for such a host: the reason has a code
+    // and no message.
+    const refused = Object.assign(
+      new AggregateError([
+        new Error('connect ECONNREFUSED ::1:4000'),
+        new Error('connect ECONNREFUSED 127.0.0.1:4000'),
+      ]),
+      { code: 'ECONNREFUSED' },
+    );
+    const unreachable = async () => {
+      throw new TypeError('fetch failed', { cause: refused });
+    };
+    const api = new OpenRouterBatch({ apiKey: 'test-key' });
+    const second = fakeApi({ name: 'second', ids: ['q1'] });
+    const events: BatchProgress[] = [];
+    const batch = new ProviderBatch({
+      sending: new Failover(
+        [
+          new Route({ api, model: openRouterModel }),
+          new Route({ api: second.api, model }),
+        ],
+        new NoNewCompletedFor(3_000),
+      ),
+      reference: join(directory.path, 'job.batch.json'),
+      interval: 1_000,
+      clock: createClock(),
+      progress: (event) => {
+        events.push(event);
+      },
+    });
+
+    // Act
+    const { raw, results } = await scopedFetch.run(unreachable, async () => {
+      const [started] = await Promise.allSettled([
+        startBatch({
+          provider: api,
+          requests: privateOptions.requests.map((request) => ({
+            ...request,
+            model: openRouterModel,
+          })),
+          output: privateOptions.output,
+        }),
+      ]);
+      return {
+        raw: started,
+        results: await Array.fromAsync(batch.send(privateOptions)),
+      };
+    });
+
+    // Assert
+    assert.equal(raw.status, 'rejected');
+    assert.ok(APICallError.isInstance(raw.reason));
+    assert.ok(isErrno(raw.reason.cause, 'ECONNREFUSED'));
+    assert.equal(results.length, 1);
+    assert.deepEqual(
+      events.flatMap((event) =>
+        event.kind === 'refused'
+          ? [
+              {
+                outcome: event.outcome,
+                failure:
+                  event.error instanceof ModelCallError && event.error.failure,
+              },
+            ]
+          : [],
+      ),
+      [{ outcome: 'nothing-started', failure: { kind: 'no-answer' } }],
+    );
+  });
+
+  void parameterized.each(losses, ({ lost, respond, statusCode, message }) =>
+    test(`a connection of OpenRouterBatch that breaks ${lost} of a start leaves its outcome unknown: one start, no next route, and a ModelCallError`, async () => {
+      // Arrange
+      await using directory = await new TemporaryFiles().directory('batch-');
+      await using server = await providerServer(respond);
+      const reference = join(directory.path, 'job.batch.json');
+      const second = fakeApi({ name: 'second', ids: ['q1'] });
+      const events: BatchProgress[] = [];
+      const batch = new ProviderBatch({
+        sending: new Failover(
+          [
+            new Route({
+              api: new OpenRouterBatch({
+                apiKey: 'test-key',
+                baseURL: `${server.origin}/api/v1`,
+              }),
+              model: openRouterModel,
+            }),
+            new Route({ api: second.api, model }),
+          ],
+          new NoNewCompletedFor(3_000),
+        ),
+        reference,
+        interval: 1_000,
+        clock: createClock(),
+        progress: (event) => {
+          events.push(event);
+        },
+      });
+
+      // Act
+      const sent = Array.fromAsync(batch.send(privateOptions));
+
+      // Assert
+      await assert.rejects(sent, (error) => {
+        assert.deepEqual(report(error), { kind: 'operational', message });
+        assert.ok(error instanceof ModelCallError);
+        assert.deepEqual(error.failure, { kind: 'no-answer' });
+        assert.doesNotMatch(whole(error), /the private prompt/);
+        return true;
+      });
+      assert.deepEqual(refusals(events), [
+        {
+          model: openRouterModel,
+          outcome: 'unknown',
+          statusCode,
+          message,
+        },
+      ]);
+      assert.deepEqual(
+        { first: server.calls(), second: second.starts() },
+        { first: 1, second: 0 },
+      );
+      const [saved] = await entries(reference);
+      assert.ok(saved);
+      assert.ok(!('batch' in saved));
+    }),
+  );
+
+  void parameterized.each(
+    [
+      ...[401, 404, 429, 503, 529].map((status) => ({
+        name: `a ${status}`,
+        respond: answer(status, 'the provider said why'),
+        outcome: 'nothing-started',
+        message: `The model call failed with HTTP ${status}: the provider said why`,
+      })),
+      ...[408, 409, 500].map((status) => ({
+        name: `a ${status}`,
+        respond: answer(status, 'the provider said why'),
+        outcome: 'unknown',
+        message: `The model call failed with HTTP ${status}: the provider said why`,
+      })),
+      {
+        name: 'a 202 that cannot be read',
+        respond: (_: IncomingMessage, response: ServerResponse) => {
+          response.writeHead(202).end('{"nope":1}');
+        },
+        outcome: 'unknown',
+        message: 'Invalid JSON response',
+      },
+      {
+        name: 'a 202 whose body breaks',
+        respond: cut(202),
+        outcome: 'unknown',
+        message:
+          'The model call got no answer: Failed to process successful response',
+      },
+      // The provider refused with its status, whatever became of the reason.
+      {
+        name: 'a 404 whose body breaks',
+        respond: cut(404),
+        outcome: 'nothing-started',
+        message:
+          'The model call failed with HTTP 404: Failed to process error response',
+      },
+    ],
+    ({ name, respond, outcome, message }) =>
+      test(`${name} for a start of OpenRouterBatch is ${outcome}: it is asked once, the next route starts only when nothing started, and no error holds the request or the key`, async () => {
+        // Arrange
+        await using directory = await new TemporaryFiles().directory('batch-');
+        await using server = await providerServer(respond);
+        const second = fakeApi({ name: 'second', ids: ['q1'] });
+        const events: BatchProgress[] = [];
+        const batch = new ProviderBatch({
+          sending: new Failover(
+            [
+              new Route({
+                api: new OpenRouterBatch({
+                  apiKey: 'test-key',
+                  baseURL: `${server.origin}/api/v1`,
+                }),
+                model: openRouterModel,
+              }),
+              new Route({ api: second.api, model }),
+            ],
+            new NoNewCompletedFor(3_000),
+          ),
+          reference: join(directory.path, 'job.batch.json'),
+          interval: 1_000,
+          clock: createClock(),
+          progress: (event) => {
+            events.push(event);
+          },
+        });
+
+        // Act
+        const [sent] = await Promise.allSettled([
+          Array.fromAsync(batch.send(privateOptions)),
+        ]);
+
+        // Assert
+        const next = outcome === 'nothing-started';
+        assert.deepEqual(
+          refusals(events).map((refusal) => ({
+            outcome: refusal.outcome,
+            message: refusal.message,
+          })),
+          [{ outcome, message }],
+        );
+        assert.deepEqual(
+          {
+            status: sent.status,
+            first: server.calls(),
+            second: second.starts(),
+          },
+          {
+            status: next ? 'fulfilled' : 'rejected',
+            first: 1,
+            second: next ? 1 : 0,
+          },
+        );
+        const left = events.flatMap((event) =>
+          event.kind === 'refused' ? [event.error] : [],
+        );
+        assert.doesNotMatch(whole([left, sent]), /the private prompt|test-key/);
+      }),
+  );
+
+  void parameterized.each(
+    [
+      {
+        call: 'send',
+        route: {
+          api: new OpenRouterBatch({ apiKey: 'test-key' }),
+          model: openRouterModel,
+        },
+      },
+      {
+        call: 'estimate',
+        route: {
+          api: fakeApi({ name: 'only' }).api,
+          model,
+          counter: new AnthropicTokenCounter({ apiKey: 'test-key' }),
+        },
+      },
+    ] as const,
+    ({ call, route }) =>
+      test(`a TypeError of another message from the fetch of ${call} is a bug, and rejects as it is`, async () => {
+        // Arrange
+        await using directory = await new TemporaryFiles().directory('batch-');
+        const bug = new TypeError('x is not a function', {
+          cause: new Error('a reason'),
+        });
+        const batch = new ProviderBatch({
+          sending: new WaitForEnd(new Route(route)),
+          reference: join(directory.path, 'job.batch.json'),
+          interval: 1_000,
+          clock: createClock(),
+          progress: () => {},
+        });
+        const broken = async () => {
+          throw bug;
+        };
+
+        // Act
+        const [called] = await Promise.allSettled([
+          scopedFetch.run<Promise<unknown>>(broken, () =>
+            call === 'send'
+              ? Array.fromAsync(batch.send(privateOptions))
+              : batch.estimate(privateOptions),
+          ),
+        ]);
+
+        // Assert
+        assert.equal(called.status, 'rejected');
+        assert.equal(called.reason, bug);
+      }),
+  );
+
+  test('a TypeError inside a start is a bug: the send rejects with that TypeError, and progress gives it', async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('batch-');
+    const bug = new TypeError('x is not a function');
+    const only = fakeApi({
+      name: 'only',
+      start: async () => {
+        throw bug;
+      },
+    });
+    const events: BatchProgress[] = [];
+    const batch = new ProviderBatch({
+      sending: new WaitForEnd(new Route({ api: only.api, model })),
+      reference: join(directory.path, 'job.batch.json'),
+      interval: 1_000,
+      clock: createClock(),
+      progress: (event) => {
+        events.push(event);
+      },
+    });
+
+    // Act
+    const [sent] = await Promise.allSettled([
+      Array.fromAsync(batch.send(privateOptions)),
+    ]);
+
+    // Assert
+    assert.equal(sent.status, 'rejected');
+    assert.equal(sent.reason, bug);
+    assert.equal(report(sent.reason).kind, 'unexpected');
+    assert.deepEqual(
+      events.map((event) => event.kind === 'refused' && event.error === bug),
+      [true],
+    );
+  });
+
+  test('the refused event gives the status, and a ModelCallError with its message and no request', async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('batch-');
+    const first = fakeApi({
+      name: 'first',
+      start: async () => {
+        throw refusedCall(503);
+      },
+    });
+    const second = fakeApi({ name: 'second', ids: ['q1'] });
+    const events: BatchProgress[] = [];
+    const batch = new ProviderBatch({
+      sending: new Failover(
+        [
+          new Route({ api: first.api, model }),
+          new Route({ api: second.api, model }),
+        ],
+        new NoNewCompletedFor(3_000),
+      ),
+      reference: join(directory.path, 'job.batch.json'),
+      interval: 1_000,
+      clock: createClock(),
+      progress: (event) => {
+        events.push(event);
+      },
+    });
+
+    // Act
+    const results = await Array.fromAsync(batch.send(privateOptions));
+
+    // Assert
+    assert.equal(results.length, 1);
+    const message =
+      'The model call failed with HTTP 503: the provider said why';
+    assert.deepEqual(refusals(events), [
+      { model, outcome: 'nothing-started', statusCode: 503, message },
+    ]);
+    const [error] = events.flatMap((event) =>
+      event.kind === 'refused' ? [event.error] : [],
+    );
+    assert.ok(error instanceof ModelCallError);
+    assert.equal(error.message, message);
+    assert.deepEqual(error.failure, { kind: 'refused', statusCode: 503 });
+    assert.doesNotMatch(whole(error), /the private prompt/);
+  });
+
+  test('when no route starts, the send rejects with a NoRouteStartedError that says why for each route, with no request in it', async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('batch-');
+    const first = fakeApi({
+      name: 'first',
+      start: async () => {
+        throw refusedCall(404);
+      },
+    });
+    const second = fakeApi({
+      name: 'second',
+      start: async () => {
+        throw new InvalidPromptError({
+          prompt: 'the private prompt',
+          message: 'no system message',
+        });
+      },
+    });
+    const batch = new ProviderBatch({
+      sending: new Failover(
+        [
+          new Route({ api: first.api, model }),
+          new Route({ api: second.api, model: 'claude-sonnet-5' }),
+        ],
+        new NoNewCompletedFor(3_000),
+      ),
+      reference: join(directory.path, 'job.batch.json'),
+      interval: 1_000,
+      clock: createClock(),
+      progress: () => {},
+    });
+
+    // Act
+    const sent = Array.fromAsync(batch.send(privateOptions));
+
+    // Assert
+    await assert.rejects(sent, (error) => {
+      const message =
+        'No route left started a batch: claude-haiku-5-5 on anthropic.batch: The model call failed with HTTP 404: the provider said why; claude-sonnet-5 on anthropic.batch: Invalid prompt: no system message';
+      assert.deepEqual(report(error), { kind: 'operational', message });
+      assert.ok(error instanceof NoRouteStartedError);
+      assert.deepEqual(error.refusals, [
+        {
+          provider: 'anthropic.batch',
+          model,
+          message: 'The model call failed with HTTP 404: the provider said why',
+        },
+        {
+          provider: 'anthropic.batch',
+          model: 'claude-sonnet-5',
+          message: 'Invalid prompt: no system message',
+        },
+      ]);
+      assert.doesNotMatch(whole(error), /the private prompt/);
+      return true;
+    });
+  });
+
+  void parameterized.each(
+    ['doGetBatchStatus', 'doGetBatchResults'] as const,
+    (call) =>
+      test(`a refused ${call} rejects the send with a ModelCallError, and the file keeps the batch`, async () => {
+        // Arrange
+        await using directory = await new TemporaryFiles().directory('batch-');
+        const reference = join(directory.path, 'job.batch.json');
+        const only = fakeApi({ name: 'only' });
+        const api: Experimental_BatchV4 = {
+          ...only.api,
+          [call]: async () => {
+            throw refusedCall(403);
+          },
+        };
+        const batch = new ProviderBatch({
+          sending: new WaitForEnd(new Route({ api, model })),
+          reference,
+          interval: 1_000,
+          clock: createClock(),
+          progress: () => {},
+        });
+
+        // Act
+        const sent = Array.fromAsync(batch.send(privateOptions));
+
+        // Assert
+        await assert.rejects(sent, (error) => {
+          assert.ok(error instanceof ModelCallError);
+          assert.deepEqual(error.failure, { kind: 'refused', statusCode: 403 });
+          assert.doesNotMatch(whole(error), /the private prompt/);
+          return true;
+        });
+        const [saved] = await entries(reference);
+        assert.deepEqual(saved?.['batch'], {
+          version: 2,
+          id: 'only-1',
+          provider: 'anthropic.batch',
+        });
+      }),
+  );
+
+  void parameterized.each(['ProviderBatch', 'LocalBatch'] as const, (kind) =>
+    test(`a refused token count rejects the estimate of a ${kind} with a ModelCallError`, async () => {
+      // Arrange
+      await using directory = await new TemporaryFiles().directory('batch-');
+      const counter: TokenCounter = {
+        count: async () => {
+          throw refusedCall(401);
+        },
+      };
+      const batch =
+        kind === 'ProviderBatch'
+          ? new ProviderBatch({
+              sending: new WaitForEnd(
+                new Route({
+                  api: fakeApi({ name: 'only' }).api,
+                  model,
+                  counter,
+                }),
+              ),
+              reference: join(directory.path, 'job.batch.json'),
+              interval: 1_000,
+              clock: createClock(),
+              progress: () => {},
+            })
+          : new LocalBatch({
+              provider: createAnthropic({ apiKey: 'test-key' }),
+              model,
+              counter,
+              concurrency: 1,
+            });
+
+      // Act
+      const estimate = batch.estimate(privateOptions);
+
+      // Assert
+      await assert.rejects(estimate, (error) => {
+        assert.ok(error instanceof ModelCallError);
+        assert.deepEqual(error.failure, { kind: 'refused', statusCode: 401 });
+        assert.doesNotMatch(whole(error), /the private prompt/);
+        return true;
+      });
+    }),
+  );
+
+  void parameterized.each(losses, ({ lost, respond, message }) =>
+    test(`a connection of AnthropicTokenCounter that breaks ${lost} rejects the estimate with a ModelCallError`, async () => {
+      // Arrange
+      await using directory = await new TemporaryFiles().directory('batch-');
+      await using server = await providerServer(respond);
+      const batch = new ProviderBatch({
+        sending: new WaitForEnd(
+          new Route({
+            api: fakeApi({ name: 'only' }).api,
+            model,
+            counter: new AnthropicTokenCounter({
+              apiKey: 'test-key',
+              baseURL: `${server.origin}/v1`,
+            }),
+          }),
+        ),
+        reference: join(directory.path, 'job.batch.json'),
+        interval: 1_000,
+        clock: createClock(),
+        progress: () => {},
+      });
+
+      // Act
+      const estimate = batch.estimate(privateOptions);
+
+      // Assert
+      await assert.rejects(estimate, (error) => {
+        assert.ok(error instanceof ModelCallError);
+        assert.deepEqual(error.failure, { kind: 'no-answer' });
+        assert.equal(error.message, message);
+        assert.doesNotMatch(whole(error), /the private prompt/);
+        return true;
+      });
+    }),
+  );
+
+  test("the signal's abort during a start of OpenRouterBatch stops the call: the send rejects with its reason, and the entry has no batch", async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('batch-');
+    const reference = join(directory.path, 'job.batch.json');
+    const controller = new AbortController();
+    const reason = new Error('the caller stopped');
+    await using server = await providerServer((_, response) => {
+      controller.abort(reason);
+      response.writeHead(202).end('{"id":"batch-1","status":"validating"}');
+    });
+    const batch = new ProviderBatch({
+      sending: new WaitForEnd(
+        new Route({
+          api: new OpenRouterBatch({
+            apiKey: 'test-key',
+            baseURL: `${server.origin}/api/v1`,
+          }),
+          model: openRouterModel,
+        }),
+      ),
+      reference,
+      interval: 1_000,
+      clock: createClock(),
+      progress: () => {},
+    });
+
+    // Act
+    const [sent] = await Promise.allSettled([
+      Array.fromAsync(
+        batch.send({ ...privateOptions, signal: controller.signal }),
+      ),
+    ]);
+
+    // Assert
+    assert.equal(sent.status, 'rejected');
+    assert.equal(sent.reason, reason);
+    const [saved] = await entries(reference);
+    assert.ok(saved);
+    assert.ok(!('batch' in saved));
+  });
+
+  test('a count that AnthropicTokenCounter cannot read rejects the estimate with an error that holds neither the request nor the key', async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('batch-');
+    await using server = await providerServer((_, response) => {
+      response.end('{"nope":1}');
+    });
+    const batch = new ProviderBatch({
+      sending: new WaitForEnd(
+        new Route({
+          api: fakeApi({ name: 'only' }).api,
+          model,
+          counter: new AnthropicTokenCounter({
+            apiKey: 'test-key',
+            baseURL: `${server.origin}/v1`,
+          }),
+        }),
+      ),
+      reference: join(directory.path, 'job.batch.json'),
+      interval: 1_000,
+      clock: createClock(),
+      progress: () => {},
+    });
+
+    // Act
+    const estimate = batch.estimate(privateOptions);
+
+    // Assert
+    await assert.rejects(estimate, (error) => {
+      assert.doesNotMatch(whole(error), /the private prompt|test-key/);
+      return true;
+    });
+  });
+
+  void parameterized.each(
+    [
+      new BatchMismatchError('job.batch.json'),
+      new UnknownPriceError({ provider: 'anthropic', model: 'none' }),
+      new UnknownStartError({
+        path: 'job.batch.json',
+        provider: 'anthropic.batch',
+        model,
+        startedAt: '2026-12-24T10:00:00.000Z',
+        requests: 2,
+      }),
+    ],
+    (error) =>
+      test(`report gives a person the message of ${error.name}`, () => {
+        // Act
+        const printed = report(error);
+
+        // Assert
+        assert.deepEqual(printed, {
+          kind: 'operational',
+          message: error.message,
+        });
+      }),
+  );
+});
+
+const prompt = 'the private prompt';
+const reply = 'the private reply';
+
+// What leaves holds no private text: not on the error, its cause or a member,
+// and not in what report prints.
+function assertNothingPrivate(left: readonly unknown[]) {
+  assert.ok(left.length > 0);
+  for (const error of left) {
+    const printed = report(error);
+    assert.doesNotMatch(whole(error), /the private|test-key/);
+    assert.doesNotMatch(
+      printed.kind === 'operational' ? printed.message : printed.stack,
+      /the private|test-key/,
+    );
+  }
+}
+
+// A provider batch of these routes, with what leaves it: the reason of its
+// rejection, and the error and message of each refused event.
+function observed({
+  routes: [head, ...tail],
+  reference,
+  signal,
+}: {
+  readonly routes: readonly [Route, ...Route[]];
+  readonly reference: string;
+  readonly signal?: AbortSignal;
+}) {
+  const events: BatchProgress[] = [];
+  const [next, ...others] = tail;
+  const batch = new ProviderBatch({
+    sending:
+      next === undefined
+        ? new WaitForEnd(head)
+        : new Failover([head, next, ...others], new NoNewCompletedFor(3_000)),
+    reference,
+    interval: 1_000,
+    clock: createClock(),
+    progress: (event) => {
+      events.push(event);
+    },
+  });
+  const rejection = async (called: Promise<unknown>) => {
+    const [outcome] = await Promise.allSettled([called]);
+    assert.equal(outcome.status, 'rejected');
+    const reason: unknown = outcome.reason;
+    return {
+      reason,
+      left: [
+        reason,
+        ...events.flatMap((event) =>
+          event.kind === 'refused' ? [event.error, event.message] : [],
+        ),
+      ],
+    };
+  };
+  return {
+    events,
+    send: (sent: readonly BatchRequest[] = privateOptions.requests) =>
+      rejection(
+        Array.fromAsync(batch.send({ ...options, requests: sent, signal })),
+      ),
+    estimate: (sent: readonly BatchRequest[] = privateOptions.requests) =>
+      rejection(batch.estimate({ ...options, requests: sent, signal })),
+  };
+}
+
+// An answer that the AI SDK cannot read, as a real one: the request and the
+// answer are on it, and the message of its cause has the answer.
+function unreadable() {
+  return new APICallError({
+    message: 'Invalid JSON response',
+    url: 'https://provider.test/batches',
+    requestBodyValues: { prompt },
+    statusCode: 200,
+    responseBody: reply,
+    cause: new TypeValidationError({ value: reply, cause: undefined }),
+  });
+}
+
+// Node's error for a text that is no URL, with the text in its input.
+function noUrl(text: string) {
+  try {
+    new URL(text);
+  } catch (error) {
+    if (Error.isError(error)) return error;
+  }
+  throw new TypeError(`${text} is a URL`);
+}
+
+class LaterSdkError extends AISDKError {
+  readonly value = prompt;
+
+  constructor() {
+    super({ name: 'AI_LaterSdkError', message: `cannot send ${prompt}` });
+  }
+}
+
+function leftOut(type: string) {
+  return `${type} was thrown. Its message can hold a request or an answer, so it is left out.`;
+}
+
+const sdkErrors: readonly {
+  readonly error: Error;
+  readonly type: string;
+  readonly message: string;
+}[] = [
+  {
+    error: new InvalidArgumentError({
+      parameter: 'requests',
+      value: [{ id: 'q1', prompt }],
+      message: 'request IDs must be unique; duplicate ID "q1"',
+    }),
+    type: 'AI_InvalidArgumentError',
+    message:
+      'Invalid argument for parameter requests: request IDs must be unique; duplicate ID "q1"',
+  },
+  {
+    error: new InvalidPromptError({ prompt, message: 'no system message' }),
+    type: 'AI_InvalidPromptError',
+    message: 'Invalid prompt: no system message',
+  },
+  {
+    error: new InvalidMessageRoleError({ role: 'nobody' }),
+    type: 'AI_InvalidMessageRoleError',
+    message:
+      'Invalid message role: \'nobody\'. Must be one of: "system", "user", "assistant", "tool".',
+  },
+  {
+    error: new NoSuchProviderReferenceError({
+      provider: 'anthropic',
+      reference: { openai: prompt },
+    }),
+    type: 'AI_NoSuchProviderReferenceError',
+    message:
+      "No provider reference found for provider 'anthropic'. Available providers: openai",
+  },
+  {
+    error: new UnsupportedFunctionalityError({ functionality: 'tools' }),
+    type: 'AI_UnsupportedFunctionalityError',
+    message: "'tools' functionality not supported.",
+  },
+  {
+    error: unreadable(),
+    type: 'AI_APICallError',
+    message: 'Invalid JSON response',
+  },
+  // The message of a 3xx is the provider's own words.
+  {
+    error: new APICallError({
+      message: `cannot read ${reply}`,
+      url: 'https://provider.test/batches',
+      requestBodyValues: { prompt },
+      statusCode: 300,
+    }),
+    type: 'AI_APICallError',
+    message: leftOut('AI_APICallError'),
+  },
+  {
+    error: noUrl(prompt),
+    type: 'TypeError',
+    message: 'Invalid URL',
+  },
+  {
+    error: new RetryError({
+      message: 'Failed after 2 attempts',
+      reason: 'errorNotRetryable',
+      errors: [refusedCall(500), unreadable()],
+    }),
+    type: 'AI_APICallError',
+    message: 'Invalid JSON response',
+  },
+  {
+    error: new DownloadError({ url: `https://files.test/x?sig=${prompt}` }),
+    type: 'AI_DownloadError',
+    message: leftOut('AI_DownloadError'),
+  },
+  {
+    error: new InvalidResponseDataError({ data: { reply } }),
+    type: 'AI_InvalidResponseDataError',
+    message: leftOut('AI_InvalidResponseDataError'),
+  },
+  {
+    error: new JSONParseError({ text: reply, cause: undefined }),
+    type: 'AI_JSONParseError',
+    message: leftOut('AI_JSONParseError'),
+  },
+  {
+    error: new TypeValidationError({ value: reply, cause: undefined }),
+    type: 'AI_TypeValidationError',
+    message: leftOut('AI_TypeValidationError'),
+  },
+  // A class that no list of this package has.
+  {
+    error: new LaterSdkError(),
+    type: 'AI_LaterSdkError',
+    message: leftOut('AI_LaterSdkError'),
+  },
+  // The errors of the AI Gateway are no AISDKError, and have one as the cause.
+  {
+    error: new Error(`the gateway got ${reply}`, { cause: unreadable() }),
+    type: 'Error',
+    message: leftOut('Error'),
+  },
+];
+
+const failingCalls = [
+  'doStartBatch',
+  'doGetBatchStatus',
+  'doGetBatchResults',
+  'count',
+] as const;
+
+describe('An error of the AI SDK that is no failed model call, as it leaves the package', () => {
+  void parameterized.each(
+    failingCalls.flatMap((call) =>
+      sdkErrors.map((expected) => ({ call, ...expected })),
+    ),
+    ({ call, error, type, message }) =>
+      test(`${error.name} of ${call} (${error.message}) is a BatchSdkError with no request and no answer`, async () => {
+        // Arrange
+        await using directory = await new TemporaryFiles().directory('batch-');
+        const fail = async () => {
+          throw error;
+        };
+        const { api } = fakeApi({ name: 'only' });
+        const batch = observed({
+          routes: [
+            new Route({
+              api: call === 'count' ? api : { ...api, [call]: fail },
+              model,
+              counter: { count: fail },
+            }),
+          ],
+          reference: join(directory.path, 'job.batch.json'),
+        });
+
+        // Act
+        const { reason, left } = await (call === 'count'
+          ? batch.estimate()
+          : batch.send());
+
+        // Assert
+        assert.ok(reason instanceof BatchSdkError);
+        assert.deepEqual(
+          { type: reason.type, message: reason.message, cause: reason.cause },
+          { type, message, cause: undefined },
+        );
+        assert.equal(report(reason).kind, 'unexpected');
+        assertNothingPrivate(left);
+      }),
+  );
+
+  void parameterized.each(
+    [
+      {
+        what: 'two requests with one id',
+        sent: [
+          { id: 'q1', type: 'text', prompt },
+          { id: 'q1', type: 'text', prompt },
+        ],
+        type: 'AI_InvalidArgumentError',
+      },
+      {
+        what: 'a blank id',
+        sent: [{ id: ' ', type: 'text', prompt }],
+        type: 'AI_InvalidArgumentError',
+      },
+      {
+        what: 'a system message in the prompt',
+        sent: [
+          {
+            id: 'q1',
+            type: 'text',
+            prompt: [
+              { role: 'system', content: prompt },
+              { role: 'user', content: prompt },
+            ],
+          },
+        ],
+        type: 'AI_InvalidPromptError',
+      },
+      {
+        what: 'a wrong provider option',
+        sent: [
+          {
+            id: 'q1',
+            type: 'text',
+            prompt,
+            providerOptions: { anthropic: { thinking: prompt } },
+          },
+        ],
+        type: 'AI_InvalidArgumentError',
+      },
+      {
+        what: 'a file of another provider',
+        sent: [
+          {
+            id: 'q1',
+            type: 'text',
+            messages: [
+              {
+                role: 'user',
+                content: [
+                  {
+                    type: 'file',
+                    mediaType: 'text/plain',
+                    data: { openai: prompt },
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+        type: 'AI_NoSuchProviderReferenceError',
+      },
+      ...(
+        [
+          { type: 'image-url', url: prompt },
+          { type: 'file-url', url: prompt, mediaType: 'image/png' },
+        ] as const
+      ).map((part) => ({
+        what: `a tool result with an ${part.type} that is no URL`,
+        sent: [
+          {
+            id: 'q1',
+            type: 'text' as const,
+            messages: [
+              { role: 'user' as const, content: 'x' },
+              {
+                role: 'assistant' as const,
+                content: [
+                  {
+                    type: 'tool-call' as const,
+                    toolCallId: 'call-1',
+                    toolName: 'look',
+                    input: {},
+                  },
+                ],
+              },
+              {
+                role: 'tool' as const,
+                content: [
+                  {
+                    type: 'tool-result' as const,
+                    toolCallId: 'call-1',
+                    toolName: 'look',
+                    output: { type: 'content' as const, value: [part] },
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+        type: 'TypeError',
+      })),
+    ] satisfies readonly {
+      readonly what: string;
+      readonly sent: readonly BatchRequest[];
+      readonly type: string;
+    }[],
+    ({ what, sent, type }) =>
+      test(`${what} rejects a send and an estimate with no request on the error or on a refused event, and calls no provider`, async () => {
+        // Arrange
+        await using directory = await new TemporaryFiles().directory('batch-');
+        await using server = await providerServer(answer(500, 'not expected'));
+        const settings = {
+          apiKey: 'test-key',
+          baseURL: `${server.origin}/v1`,
+        };
+        const route = new Route({
+          api: createAnthropic(settings).experimental_batch(),
+          model,
+          counter: new AnthropicTokenCounter(settings),
+        });
+        const alone = observed({
+          routes: [route],
+          reference: join(directory.path, 'alone.batch.json'),
+        });
+        const failover = observed({
+          routes: [route, route],
+          reference: join(directory.path, 'failover.batch.json'),
+        });
+
+        // Act
+        const estimated = await alone.estimate(sent);
+        const rejected = await alone.send(sent);
+        const everyRoute = await failover.send(sent);
+
+        // Assert
+        assert.deepEqual(
+          [estimated, rejected].map(
+            ({ reason }) => reason instanceof BatchSdkError && reason.type,
+          ),
+          [type, type],
+        );
+        assertNothingPrivate([
+          ...estimated.left,
+          ...rejected.left,
+          ...everyRoute.left,
+        ]);
+        assert.equal(server.calls(), 0);
+      }),
+  );
+
+  void parameterized.each(
+    (['anthropic', 'openrouter'] as const).flatMap((provider) =>
+      failingCalls
+        .filter((call) => call !== 'count' || provider === 'anthropic')
+        .flatMap((call) =>
+          [`{"nope":"${reply}"}`, `{"broken":"${reply}"`].map((body) => ({
+            provider,
+            call,
+            body,
+          })),
+        ),
+    ),
+    ({ provider, call, body }) =>
+      test(`a 200 with ${body} for ${call} of ${provider} rejects with a BatchSdkError that holds neither the request nor the answer`, async () => {
+        // Arrange
+        await using directory = await new TemporaryFiles().directory('batch-');
+        await using server = await providerServer((request, response) => {
+          response.end(
+            call === 'doGetBatchResults' &&
+              provider === 'anthropic' &&
+              !request.url?.endsWith('/results')
+              ? endedBatch(String(request.headers.host))
+              : body,
+          );
+        });
+        const batch = observed({
+          routes: [providerRoute(provider, call, server.origin)],
+          reference: join(directory.path, 'job.batch.json'),
+        });
+
+        // Act
+        const { reason, left } = await (call === 'count'
+          ? batch.estimate()
+          : batch.send());
+
+        // Assert
+        assert.ok(reason instanceof BatchSdkError);
+        assertNothingPrivate(left);
+      }),
+  );
+
+  test('an error of a LocalBatch call that has an error of the AI SDK as its cause rejects the send with no request on it', async () => {
+    // Arrange
+    const batch = new LocalBatch({
+      provider: {
+        languageModel: (modelId) =>
+          new MockLanguageModelV4({
+            provider: 'anthropic.messages',
+            modelId,
+            doGenerate: async () => {
+              throw new Error('the gateway failed', { cause: unreadable() });
+            },
+          }),
+      },
+      model,
+      concurrency: 1,
+    });
+
+    // Act
+    const [sent] = await Promise.allSettled([
+      Array.fromAsync(batch.send(privateOptions)),
+    ]);
+
+    // Assert
+    assert.equal(sent.status, 'rejected');
+    assert.ok(sent.reason instanceof BatchSdkError);
+    assertNothingPrivate([sent.reason]);
+  });
+
+  test('the error for an entry that could not be removed holds no request in a member', async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('batch-');
+    const { api } = fakeApi({
+      name: 'only',
+      start: async () => {
+        await chmod(directory.path, 0o555);
+        throw new InvalidPromptError({ prompt, message: 'no system message' });
+      },
+    });
+    const batch = observed({
+      routes: [new Route({ api, model })],
+      reference: join(directory.path, 'job.batch.json'),
+    });
+
+    try {
+      // Act
+      const { reason, left } = await batch.send();
+
+      // Assert
+      assert.ok(reason instanceof AggregateError);
+      const errors: unknown[] = reason.errors;
+      const [refusal] = errors;
+      assert.ok(refusal instanceof BatchSdkError);
+      assertNothingPrivate(left);
+    } finally {
+      await chmod(directory.path, 0o755);
+    }
+  });
+
+  test('its stack names the function that called send', async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('batch-');
+    const batch = new ProviderBatch({
+      sending: new WaitForEnd(
+        new Route({ api: fakeApi({ name: 'only' }).api, model }),
+      ),
+      reference: join(directory.path, 'job.batch.json'),
+      interval: 1_000,
+      clock: createClock(),
+      progress: () => {},
+    });
+    const [request] = privateOptions.requests;
+    async function theCaller() {
+      for await (const _ of batch.send({
+        ...options,
+        requests: [request, request],
+      }));
+    }
+
+    // Act
+    const [called] = await Promise.allSettled([theCaller()]);
+
+    // Assert
+    assert.equal(called.status, 'rejected');
+    assert.ok(called.reason instanceof BatchSdkError);
+    assert.match(whole(called.reason), /at async theCaller/);
+  });
+
+  test('a completed OpenRouter batch with no results rejects with an error that names the batch', async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('batch-');
+    await using server = await providerServer((request, response) => {
+      response.end(
+        request.url?.endsWith('/results')
+          ? '{"data":[],"has_more":false,"next_cursor":null}'
+          : '{"id":"only-1","status":"completed"}',
+      );
+    });
+    const batch = observed({
+      routes: [providerRoute('openrouter', 'doGetBatchResults', server.origin)],
+      reference: join(directory.path, 'job.batch.json'),
+    });
+
+    // Act
+    const { reason } = await batch.send();
+
+    // Assert
+    assert.ok(Error.isError(reason));
+    assert.equal(
+      reason.message,
+      'OpenRouter batch "only-1" completed without results.',
+    );
+  });
+});
+
+describe("The provider's words, as they leave the package", () => {
+  test('a 400 that repeats the prompt gives at most 400 characters of the message', async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('batch-');
+    await using server = await providerServer(
+      answer(400, `cannot read ${prompt} ${'x'.repeat(1_000)}`),
+    );
+    const batch = observed({
+      routes: [providerRoute('anthropic', 'doStartBatch', server.origin)],
+      reference: join(directory.path, 'job.batch.json'),
+    });
+
+    // Act
+    const { reason } = await batch.send();
+
+    // Assert
+    assert.ok(reason instanceof ModelCallError);
+    assert.equal(reason.message.length, 400);
+    assert.match(
+      reason.message,
+      /^The model call failed with HTTP 400: cannot read the private prompt x/,
+    );
+  });
+
+  void parameterized.each(
+    [
+      {
+        name: "Anthropic's reason",
+        respond: answer(400, 'the model is not known'),
+        message:
+          'The model call failed with HTTP 400: count_tokens: the model is not known',
+      },
+      {
+        name: 'no JSON',
+        respond: (_: IncomingMessage, response: ServerResponse) => {
+          response.writeHead(400).end('<p>no</p>');
+        },
+        message: 'The model call failed with HTTP 400: Bad Request',
+      },
+    ],
+    ({ name, respond, message }) =>
+      test(`a token count that is refused with ${name} rejects the estimate with "${message}"`, async () => {
+        // Arrange
+        await using directory = await new TemporaryFiles().directory('batch-');
+        await using server = await providerServer(respond);
+        const batch = observed({
+          routes: [providerRoute('anthropic', 'count', server.origin)],
+          reference: join(directory.path, 'job.batch.json'),
+        });
+
+        // Act
+        const { reason, left } = await batch.estimate();
+
+        // Assert
+        assert.deepEqual(report(reason), { kind: 'operational', message });
+        assertNothingPrivate(left);
+      }),
+  );
+});
+
+describe('An abort, as it leaves the package', () => {
+  void parameterized.each(
+    (['anthropic', 'openrouter'] as const).flatMap((provider) =>
+      failingCalls
+        .filter((call) => call !== 'count' || provider === 'anthropic')
+        .flatMap((call) =>
+          [200, 401].map((status) => ({ provider, call, status })),
+        ),
+    ),
+    ({ provider, call, status }) =>
+      test(`an abort in the body of a ${status} for ${call} of ${provider} rejects with the signal's own reason`, async () => {
+        // Arrange
+        await using directory = await new TemporaryFiles().directory('batch-');
+        const controller = new AbortController();
+        const stopped = new Error('the caller stopped');
+        await using server = await providerServer((request, response) => {
+          if (
+            call === 'doGetBatchResults' &&
+            provider === 'anthropic' &&
+            !request.url?.endsWith('/results')
+          ) {
+            response.end(endedBatch(String(request.headers.host)));
+            return;
+          }
+          response.writeHead(status, {
+            'content-type': 'application/json',
+            'x-body': 'never ends',
+          });
+          response.write('{');
+        });
+        // The client has the head of the answer, and not its body.
+        const stopping: typeof fetch = async (input, init) => {
+          const response = await nodeFetch(input, init);
+          if (response.headers.has('x-body')) controller.abort(stopped);
+          return response;
+        };
+        const batch = observed({
+          routes: [providerRoute(provider, call, server.origin)],
+          reference: join(directory.path, 'job.batch.json'),
+          signal: controller.signal,
+        });
+
+        // Act
+        const { reason } = await scopedFetch.run(stopping, () =>
+          call === 'count' ? batch.estimate() : batch.send(),
+        );
+
+        // Assert
+        assert.equal(reason, stopped);
+        assert.equal(
+          server.calls(),
+          call === 'doGetBatchResults' && provider === 'anthropic' ? 2 : 1,
+        );
+      }),
+  );
+
+  test('an abort in the refusal of the last route of a Failover rejects with the reason, not with a NoRouteStartedError', async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('batch-');
+    const controller = new AbortController();
+    const stopped = new Error('the caller stopped');
+    const refusing = (abort: () => void) =>
+      new Route({
+        api: fakeApi({
+          name: 'refusing',
+          start: async () => {
+            abort();
+            throw refusedCall(401);
+          },
+        }).api,
+        model,
+      });
+    const batch = observed({
+      routes: [
+        refusing(() => {}),
+        refusing(() => {
+          controller.abort(stopped);
+        }),
+      ],
+      reference: join(directory.path, 'job.batch.json'),
+      signal: controller.signal,
+    });
+
+    // Act
+    const { reason } = await batch.send();
+
+    // Assert
+    assert.equal(reason, stopped);
+  });
+
+  void parameterized.each(
+    (['anthropic', 'openrouter'] as const).flatMap((provider) =>
+      [
+        { of: 'a 401 of another call', stopped: refusedCall(401) },
+        {
+          of: 'the last retry of another call',
+          stopped: new RetryError({
+            message: 'Failed after 2 attempts',
+            reason: 'maxRetriesExceeded',
+            errors: [refusedCall(500), refusedCall(500)],
+          }),
+        },
+        // The AI SDK throws a copy of this one, and an error around the next two.
+        {
+          of: 'a refused connection of another call',
+          stopped: new APICallError({
+            message: 'Cannot connect to API: refused',
+            url: 'https://provider.test/other',
+            requestBodyValues: {},
+            cause: unreached('ECONNREFUSED').cause,
+          }),
+        },
+        {
+          of: 'a fetch that failed elsewhere',
+          stopped: unreached('ECONNREFUSED'),
+        },
+        {
+          of: 'a refused connection of a database',
+          stopped: Object.assign(new Error('refused'), {
+            code: 'ECONNREFUSED',
+          }),
+        },
+      ].map((reason) => ({ provider, ...reason })),
+    ),
+    ({ provider, of, stopped }) =>
+      test(`an abort with ${of} as its reason, while ${provider} is asked, keeps the entry, and no later send starts a batch`, async () => {
+        // Arrange
+        await using directory = await new TemporaryFiles().directory('batch-');
+        const reference = join(directory.path, 'job.batch.json');
+        const controller = new AbortController();
+        // The provider has the whole start, and never answers it.
+        await using server = await providerServer(() => {
+          controller.abort(stopped);
+        });
+        const next = fakeApi({ name: 'next' });
+        const routes = [
+          providerRoute(provider, 'doStartBatch', server.origin),
+          new Route({ api: next.api, model }),
+        ] as const;
+        const batch = observed({
+          routes,
+          reference,
+          signal: controller.signal,
+        });
+
+        // Act
+        const { reason } = await batch.send();
+        const later = await observed({ routes, reference }).send();
+
+        // Assert
+        assert.equal(reason, stopped);
+        assert.deepEqual(
+          batch.events.map((event) =>
+            event.kind === 'refused'
+              ? {
+                  outcome: event.outcome,
+                  statusCode: event.statusCode,
+                  error: event.error,
+                }
+              : event.kind,
+          ),
+          [{ outcome: 'unknown', statusCode: undefined, error: stopped }],
+        );
+        assert.ok(later.reason instanceof UnknownStartError);
+        assert.deepEqual([server.calls(), next.starts()], [1, 0]);
+      }),
+  );
+
+  test('an abort with a 401 of another call as its reason, while the start is only saved, leaves no file and starts nothing', async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('batch-');
+    const reference = join(directory.path, 'job.batch.json');
+    const controller = new AbortController();
+    const stopped = refusedCall(401);
+    const { api, starts } = fakeApi({ name: 'only' });
+    const route = new Route({ api, model });
+    const events: BatchProgress[] = [];
+    const batch = new ProviderBatch({
+      sending: new Failover([route, route], new NoNewCompletedFor(3_000)),
+      reference,
+      interval: 1_000,
+      // The time of the start is read for its entry, so the abort comes while
+      // the start is saved.
+      clock: {
+        ...createClock(),
+        Date: {
+          now: () => {
+            controller.abort(stopped);
+            return 0;
+          },
+        },
+      },
+      progress: (event) => {
+        events.push(event);
+      },
+    });
+
+    // Act
+    const [sent] = await Promise.allSettled([
+      Array.fromAsync(batch.send({ ...options, signal: controller.signal })),
+    ]);
+
+    // Assert
+    assert.equal(sent.status, 'rejected');
+    assert.equal(sent.reason, stopped);
+    assert.equal(starts(), 0);
+    assert.deepEqual(events, []);
+    await assert.rejects(access(reference), { code: 'ENOENT' });
+  });
+
+  void parameterized.each(['anthropic', 'openrouter'] as const, (provider) =>
+    test(`an abort in the body of a 401 of ${provider} is still a refusal: its entry leaves the file`, async () => {
+      // Arrange
+      await using directory = await new TemporaryFiles().directory('batch-');
+      const reference = join(directory.path, 'job.batch.json');
+      const controller = new AbortController();
+      const stopped = new Error('the caller stopped');
+      await using server = await providerServer((_, response) => {
+        response.writeHead(401, { 'content-type': 'application/json' });
+        response.write('{');
+      });
+      // The client has the head of the answer, and not its body.
+      const stopping: typeof fetch = async (input, init) => {
+        const response = await nodeFetch(input, init);
+        controller.abort(stopped);
+        return response;
+      };
+      const batch = observed({
+        routes: [providerRoute(provider, 'doStartBatch', server.origin)],
+        reference,
+        signal: controller.signal,
+      });
+
+      // Act
+      const { reason } = await scopedFetch.run(stopping, () => batch.send());
+
+      // Assert
+      assert.equal(reason, stopped);
+      await assert.rejects(access(reference), { code: 'ENOENT' });
+    }),
+  );
+
+  test('a batch that started and could not be saved is named, also when the signal aborted', async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('batch-');
+    const controller = new AbortController();
+    const { api } = fakeApi({
+      name: 'only',
+      start: async () => {
+        await chmod(directory.path, 0o555);
+        controller.abort(new Error('the caller stopped'));
+      },
+    });
+    const batch = observed({
+      routes: [new Route({ api, model })],
+      reference: join(directory.path, 'job.batch.json'),
+      signal: controller.signal,
+    });
+
+    try {
+      // Act
+      const { reason } = await batch.send();
+
+      // Assert
+      assert.ok(Error.isError(reason));
+      assert.match(reason.message, /^Batch only-1 started/);
+    } finally {
+      await chmod(directory.path, 0o755);
+    }
+  });
+});
+
+// A route whose call goes to a real client of provider at origin, and whose
+// other calls run on a fake: the batch starts, and is completed at once.
+function providerRoute(
+  provider: 'anthropic' | 'openrouter',
+  call: (typeof failingCalls)[number],
+  origin: string,
+) {
+  const real =
+    provider === 'anthropic'
+      ? createAnthropic({
+          apiKey: 'test-key',
+          baseURL: `${origin}/v1`,
+        }).experimental_batch()
+      : new OpenRouterBatch({
+          apiKey: 'test-key',
+          baseURL: `${origin}/api/v1`,
+        });
+  const fake = fakeApi({ name: 'only' }).api;
+  const called: Pick<
+    Experimental_BatchV4,
+    'doStartBatch' | 'doGetBatchStatus' | 'doGetBatchResults'
+  > = {
+    doStartBatch: (startOptions) =>
+      (call === 'doStartBatch' ? real : fake).doStartBatch(startOptions),
+    doGetBatchStatus: (statusOptions) =>
+      (call === 'doGetBatchStatus' ? real : fake).doGetBatchStatus(
+        statusOptions,
+      ),
+    doGetBatchResults: (resultsOptions) =>
+      (call === 'doGetBatchResults' ? real : fake).doGetBatchResults(
+        resultsOptions,
+      ),
+  };
+  return new Route({
+    api: { ...fake, provider: real.provider, ...called },
+    model: provider === 'anthropic' ? model : openRouterModel,
+    counter: new AnthropicTokenCounter({
+      apiKey: 'test-key',
+      baseURL: `${origin}/v1`,
+    }),
+  });
+}
+
+// Anthropic's answer for a batch that ended, with its results at host.
+function endedBatch(host: string) {
+  return JSON.stringify({
+    id: 'only-1',
+    type: 'message_batch',
+    processing_status: 'ended',
+    request_counts: {
+      processing: 0,
+      succeeded: 1,
+      errored: 0,
+      canceled: 0,
+      expired: 0,
+    },
+    created_at: '2026-12-24T00:00:00Z',
+    ended_at: '2026-12-24T01:00:00Z',
+    expires_at: '2026-12-25T00:00:00Z',
+    results_url: `http://${host}/v1/messages/batches/only-1/results`,
+  });
+}

@@ -6,7 +6,7 @@ A package keeps tables, indexes, views and other objects in a database. A later 
 
 A store gives its declaration to `@zukhruf/database`, which applies it (or, with `migrate: false`, only checks it) once, at the store's first operation, and throws `SchemaDriftError` when an object is missing or stale ([root ADR 0016](../../docs/adr/0016-a-store-is-one-class-for-each-concept-over-a-database-that-the-host-builds-once.md); it supersedes [ADR 0007](./docs/adr/0007-the-package-declares-its-objects-the-host-applies-them-and-the-package-only-checks-when-it-opens.md) for the stores). A host applies a declaration itself only for data that it owns, such as elt's warehouse, as below.
 
-The package has four entry points. `@zukhruf/schema-drift` has the error and the shared types. `@zukhruf/schema-drift/sqlite`, `@zukhruf/schema-drift/postgres` and `@zukhruf/schema-drift/sqlserver` each have the declaration of one engine ([ADR 0006](./docs/adr/0006-the-package-is-zukhruf-schema-drift-with-one-import-path-for-each-engine-and-sqlite-drift-moves-into-it.md)). `@zukhruf/sqlite-drift` moves into `./sqlite` with no change of behaviour, and goes away with no alias.
+The package has four entry points. `@zukhruf/schema-drift` has the shared types, and it alone has the error. `@zukhruf/schema-drift/sqlite`, `@zukhruf/schema-drift/postgres` and `@zukhruf/schema-drift/sqlserver` each have the declaration of one engine and the same shared types ([ADR 0006](./docs/adr/0006-the-package-is-zukhruf-schema-drift-with-one-import-path-for-each-engine-and-sqlite-drift-moves-into-it.md)). `@zukhruf/sqlite-drift` moves into `./sqlite` with no change of behaviour, and goes away with no alias.
 
 The words in these documents have one meaning each. See the glossary in [CONTEXT.md](./CONTEXT.md).
 
@@ -846,6 +846,16 @@ export class SchemaDriftError extends Error {
 // @zukhruf/schema-drift/sqlite
 import type { DatabaseSync } from 'node:sqlite';
 
+export type {
+  Drift,
+  DriftedObject,
+  DriftReport,
+  Leftover,
+  ObjectKind,
+  RemovedTable,
+  Rows,
+} from '@zukhruf/schema-drift';
+
 export class SqliteDeclaration {
   /** The statements as the caller gave them, in order, frozen. */
   readonly statements: readonly string[];
@@ -869,6 +879,16 @@ export class SqliteDeclaration {
 // @zukhruf/schema-drift/postgres
 
 // PostgresQueryable is the port of @zukhruf/sql/postgres.
+
+export type {
+  Drift,
+  DriftedObject,
+  DriftReport,
+  Leftover,
+  ObjectKind,
+  RemovedTable,
+  Rows,
+} from '@zukhruf/schema-drift';
 
 /** Each element is a CREATE statement, or a COMMENT ON statement that describes an object of an earlier element. */
 export class PostgresDeclaration {
@@ -901,6 +921,16 @@ export class PostgresDeclaration {
 // @zukhruf/schema-drift/sqlserver
 
 // SqlServerQueryable is the port of @zukhruf/sql/sqlserver.
+
+export type {
+  Drift,
+  DriftedObject,
+  DriftReport,
+  Leftover,
+  ObjectKind,
+  RemovedTable,
+  Rows,
+} from '@zukhruf/schema-drift';
 
 export class SqlServerDeclaration {
   /** The statements as the caller gave them, in order, frozen. */

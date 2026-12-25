@@ -4,6 +4,7 @@ import {
   chmod,
   mkdir,
   realpath,
+  rm,
   symlink,
   writeFile,
 } from 'node:fs/promises';
@@ -11,9 +12,11 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 
 import { TemporaryFiles } from '@zukhruf/fs';
-import { Command } from '@zukhruf/process';
+import { Command, WorkingDirectoryError } from '@zukhruf/process';
 
+import type { CommitMsg } from './commit-message.ts';
 import { ConsumerItems } from './consumer-items.ts';
+import { commitMsg } from './testing.ts';
 import { hookedGit, isolatedEnvironment } from './testing/hooked-repository.ts';
 import { releaseWorkspace } from './testing/release-workspace.ts';
 
@@ -310,6 +313,63 @@ test('with no agent-backlog on the PATH, a trailer entry that is not <repo>#<id>
       message: `${asked} The trailer names "elt 8124", which is not <repo>#<id>. ${ask}`,
     },
   ]);
+});
+
+test('a snapshot whose folder is gone before agent-backlog starts is an error that names the folder, and does not pass as a machine with no agent-backlog', async () => {
+  // Arrange
+  await using top = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await workspace(top.path);
+  await repo.backlog([meddit, elt]);
+  const report = 'packages/fs/etc/fs.api.md';
+  await appendFile(join(repo.root, report), '\n');
+  const staged = await hookedGit(['add', report], {
+    cwd: repo.root,
+    env: isolatedEnvironment(top.path),
+  });
+  assert.equal(staged.code, 0, staged.stderr);
+  const file = join(top.path, 'message');
+  await writeFile(
+    file,
+    'feat(fs): files can be moved\n\nConsumers: meddit#8123, elt#8124\n',
+  );
+  // nx reads the snapshot with packages first; the folder goes when the step
+  // then asks for the snapshot where it runs agent-backlog.
+  let folder: string | undefined;
+  class FolderGone extends ConsumerItems {
+    override async run({ message, commit }: CommitMsg) {
+      const packaged = await commit.snapshot({ packages: true });
+      const plain = await commit.snapshot();
+      folder = plain.folder;
+      Object.assign(commit, {
+        snapshot: async (options?: { readonly packages?: boolean }) => {
+          if (options?.packages === true) return packaged;
+          await rm(plain.folder, { recursive: true });
+          return plain;
+        },
+      });
+      return super.run({ message, commit });
+    }
+  }
+
+  // Act
+  const outcomes = commitMsg(
+    {
+      root: repo.root,
+      environment: {
+        ...isolatedEnvironment(top.path),
+        PATH: `${join(top.path, 'bin')}:/usr/bin:/bin`,
+      },
+      file,
+    },
+    [new FolderGone()],
+  );
+
+  // Assert
+  await assert.rejects(outcomes, (error) => {
+    assert.ok(error instanceof WorkingDirectoryError);
+    assert.equal(error.cwd, folder);
+    return true;
+  });
 });
 
 test('a commit that changes no API report passes with no trailer', async () => {

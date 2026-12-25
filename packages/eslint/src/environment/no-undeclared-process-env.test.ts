@@ -9,7 +9,7 @@ const ruleTester = typescriptRuleTester();
 /**
  * The rule parses a real startup file off disk, so each case writes its own
  * fixture. A fresh temp directory per test also sidesteps the module-level
- * startup cache, which is keyed by absolute path and mtime.
+ * startup cache.
  */
 test('no-undeclared-process-env accepts keys declared in the startup schema', async () => {
   await using workspace = await fixtureWorkspace({

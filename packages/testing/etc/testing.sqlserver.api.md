@@ -28,8 +28,6 @@ export interface Database extends AsyncDisposable {
     user: string;
 }
 
-// Warning: (ae-forgotten-export) The symbol "DockerTestbedOptions" needs to be exported by the entry point sqlserver.d.ts
-//
 // @public (undocumented)
 export interface DatabaseOptions extends DockerTestbedOptions {
     database?: string;
@@ -39,6 +37,11 @@ export interface DatabaseOptions extends DockerTestbedOptions {
     labels?: Record<string, string>;
     // (undocumented)
     password?: string;
+}
+
+// @public (undocumented)
+export interface DockerTestbedOptions {
+    environment: Environment;
 }
 
 // @public

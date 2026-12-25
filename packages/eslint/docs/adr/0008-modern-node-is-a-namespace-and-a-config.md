@@ -37,6 +37,7 @@ These rules are also off:
 - `unicorn/prefer-iterator-concat` found no good code, but TypeScript 6 has no type for `Iterator.concat`.
 - `unicorn/no-array-sort` and `unicorn/no-array-reverse` found no good code. But in all 12 hits of `no-array-sort` that a reviewer read, the array was already a new copy, so the change fixed nothing. `e18e/prefer-array-to-sorted` and `e18e/prefer-array-to-reversed` report the `[...x].sort()` form, and they have fixers.
 - `unicorn/prefer-abort-signal-timeout` found no hits, but code cannot obey it. It asks for `AbortSignal.timeout`, and `island/no-ambient-time` reports `AbortSignal.timeout` in each library file. A probe through the root config shows this report.
+- `unicorn/prefer-error-is-error` is replaced by `modern-node/prefer-error-is-error` (#10223, 2026-12-25), which wraps it. The unicorn rule also rewrote the pair `Error.isError(x) || x instanceof Error`, but the uncaught error of a worker thread passes only the `instanceof` half. The rule of this package passes the pair, and it gives the rewrite as a suggestion, never as an autofix.
 - e18e's performance rules are not about new APIs. `e18e/prefer-static-regex` found good code in 10 of 10 hits.
 
 ### `unicorn/prefer-dispose`

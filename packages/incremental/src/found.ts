@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   type FileHandle,
+  constants,
   link,
   lstat,
   open,
@@ -13,9 +14,9 @@ import {
 } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
-import { isErrno } from '@zukhruf/fs';
+import { isMissingFileError } from '@zukhruf/fs';
 
-import { isAbsent, streamFingerprint } from './fingerprint.ts';
+import { streamFingerprint } from './fingerprint.ts';
 
 /** What a prune read at a recorded path, and the deletion of exactly that. */
 export interface Found extends AsyncDisposable {
@@ -107,7 +108,7 @@ function statIdentity(stats: {
  * in, so the check and the deletion can only reach that entry: when a folder of
  * the path leads elsewhere by then, nothing there has the name.
  */
-async function removeIf(
+export async function removeIf(
   entry: string,
   isDecided: (held: string) => Promise<boolean>,
 ): Promise<boolean> {
@@ -116,7 +117,7 @@ async function removeIf(
   try {
     await rename(entry, held);
   } catch (error) {
-    if (isAbsent(error)) return false;
+    if (isMissingFileError(error)) return false;
     throw error;
   }
   let decided = false;
@@ -126,7 +127,7 @@ async function removeIf(
     decided = (await realpath(folder)) === folder && (await isDecided(held));
   } catch (error) {
     // Such as a link that leads to nothing by now.
-    if (!isAbsent(error)) throw error;
+    if (!isMissingFileError(error)) throw error;
   } finally {
     if (!decided) await putBack(held, entry);
   }
@@ -151,7 +152,10 @@ async function putBack(held: string, entry: string): Promise<void> {
 
 async function readFile(entry: string): Promise<FoundFile | undefined> {
   await using stack = new AsyncDisposableStack();
-  const handle = stack.use(await open(entry));
+  // Without O_NONBLOCK, the open of a named pipe waits for a writer.
+  const handle = stack.use(
+    await open(entry, constants.O_RDONLY | constants.O_NONBLOCK),
+  );
   const stats = await handle.stat({ bigint: true });
   if (!stats.isFile()) return undefined;
   const fingerprint = await streamFingerprint(
@@ -171,8 +175,11 @@ export async function find(
   try {
     return await readFile(entry);
   } catch (error) {
-    if (isErrno(error, 'EISDIR')) return undefined;
-    if (!isAbsent(error)) throw error;
+    if (!isMissingFileError(error)) {
+      // The kind decides, not the code: a mount can refuse a file with any code.
+      if (!(await stat(entry)).isFile()) return undefined;
+      throw error;
+    }
   }
   try {
     const text = await readlink(entry);
@@ -182,7 +189,7 @@ export async function find(
       fingerprint: await deletedTarget(entry),
     });
   } catch (error) {
-    if (isAbsent(error)) return undefined;
+    if (isMissingFileError(error)) return undefined;
     throw error;
   }
 }

@@ -136,7 +136,7 @@ const processEngine = pMemoize(connect, {
 });
 
 /** The labels of the owner of this process, in the shape of a body. */
-interface Defaults {
+export interface OwnerLabels {
   Labels: Record<string, string>;
 }
 
@@ -228,7 +228,7 @@ export class DockerTestbed {
    * with them goes when this process ends. A list by these labels also returns
    * the leases of the process.
    */
-  async defaults({ signal }: CancelOptions = {}): Promise<Defaults> {
+  async defaults({ signal }: CancelOptions = {}): Promise<OwnerLabels> {
     const cancel: CancelOptions = signal === undefined ? {} : { signal };
     const engine = await untilAborted(this.#engine(), signal);
     const labels = await pullingMissingImages(

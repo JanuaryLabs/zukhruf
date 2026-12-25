@@ -28,6 +28,7 @@ import type {
   ModelRequest,
   TokenCounter,
 } from './batch.ts';
+import { isReason, leaving } from './leaving.ts';
 import { ModelPrices, noUsage } from './model-prices.ts';
 import { nothingStarted } from './nothing-started.ts';
 import { Reference, type SavedEntry } from './reference.ts';
@@ -49,8 +50,9 @@ export type RoutedResult = BatchResult & {
 // the status of a running or stalled attempt at each poll, with the time
 // since its completed count last rose, an attempt that stalled and the batch
 // of its successor, an attempt that ended, and a start that gave no batch:
-// the provider's status code and message, and whether they prove that nothing
-// started or leave it unknown (ADR 0013).
+// the provider's status code, whether its answer proves that nothing started
+// or leaves it unknown (ADR 0013), and the error as it leaves the package
+// (ADR 0015), with its message.
 export type BatchProgress =
   | {
       readonly kind: 'started';
@@ -126,7 +128,17 @@ export class ProviderBatch implements Batch {
     this.#progress = progress;
   }
 
-  async *send({
+  // The one place where a send rejects, so no error of the AI SDK leaves it with
+  // a request or an answer (ADR 0015).
+  async *send(options: BatchOptions): AsyncIterable<RoutedResult> {
+    try {
+      yield* this.#results(options);
+    } catch (error) {
+      throw leaving(error, options.signal);
+    }
+  }
+
+  async *#results({
     requests,
     output,
     signal,
@@ -142,7 +154,7 @@ export class ProviderBatch implements Batch {
     const now = () => this.#clock.performance.now();
     // The refusals of this send, in route order: a route is started at most
     // once, and only after the routes before it.
-    const refusals: Refusal[] = [];
+    const refusals: Refused[] = [];
     // Whether every route after the newest attempt's refused its start, so
     // no route follows the live attempts: they are waited for to their end.
     let exhausted = false;
@@ -156,7 +168,7 @@ export class ProviderBatch implements Batch {
       lane: Lane,
       ids: ReadonlySet<string>,
       join: (running: Running) => void,
-    ): Promise<Running | Refusal> => {
+    ): Promise<Running | Refused> => {
       const { route, index } = lane;
       const sent = lane.requests.filter(({ id }) => ids.has(id));
       const call: { state: 'idle' | 'saved' | 'asked' | Running } = {
@@ -213,27 +225,45 @@ export class ProviderBatch implements Batch {
         });
       } catch (error) {
         if (call.state instanceof Running) throw error;
-        const isRefused = nothingStarted(error);
-        if (call.state === 'asked' && !isRefused) {
-          this.#unstarted(route, error, 'unknown');
-          throw error;
+        // An aborted call rejects with the signal's reason, which can be the
+        // 401 of another call: it is no answer to this start (ADR 0013).
+        const stopped = isReason(error, signal);
+        const statusCode =
+          !stopped && APICallError.isInstance(error)
+            ? error.statusCode
+            : undefined;
+        // The raw error is asked, never the kind of its ModelCallError: a
+        // refused connection and a socket that dropped after the body share
+        // one, and only the first proves that no batch exists (ADR 0014).
+        const refused =
+          !stopped && nothingStarted(error)
+            ? { route, statusCode, error: leaving(error, undefined) }
+            : undefined;
+        const failed: Unstarted = refused ?? {
+          route,
+          statusCode,
+          error: stopped ? signal?.reason : leaving(error, signal),
+        };
+        if (call.state === 'asked' && refused === undefined) {
+          this.#unstarted(failed, 'unknown');
+          throw failed.error;
         }
         try {
           if (call.state !== 'idle') await this.#reference.save(attempts);
         } catch (unsaved) {
-          if (isRefused) this.#unstarted(route, error, 'nothing-started');
+          if (refused !== undefined)
+            this.#unstarted(refused, 'nothing-started');
           throw new AggregateError(
-            [error, unsaved],
-            `Nothing started on ${route.model} on ${route.api.provider}: ${String(error)}. But the entry of that start could not be removed from ${this.#reference.path}: ${String(unsaved)}. Delete the entry with no batch: until then, each send throws UnknownStartError for it.`,
+            [failed.error, unsaved],
+            `Nothing started on ${route.model} on ${route.api.provider}: ${String(failed.error)}. But the entry of that start could not be removed from ${this.#reference.path}: ${String(unsaved)}. Delete the entry with no batch: until then, each send throws UnknownStartError for it.`,
             { cause: unsaved },
           );
         }
-        if (!isRefused) throw error;
-        const refusal = { route, error };
+        if (refused === undefined) throw failed.error;
         const next = lanes[index + 1];
-        if (next === undefined) return refusal;
-        refusals.push(refusal);
-        this.#unstarted(route, error, 'nothing-started');
+        if (next === undefined) return refused;
+        refusals.push(refused);
+        this.#unstarted(refused, 'nothing-started');
         return start(next, ids, join);
       }
       if (!(call.state instanceof Running))
@@ -243,11 +273,14 @@ export class ProviderBatch implements Batch {
     // The last route refused: a send with no live attempt rejects with the
     // error that the sending gives for its refusals; one with a live attempt
     // says so and waits for its live attempts, as on the last route.
-    const gone = (last: Refusal): void => {
-      if (!attempts.some(({ state }) => state !== 'ended'))
+    const gone = (last: Refused): void => {
+      if (!attempts.some(({ state }) => state !== 'ended')) {
+        // An abort in the answer of the last route's refusal ends the send.
+        signal?.throwIfAborted();
         throw this.#sending.refused(last, refusals);
+      }
       refusals.push(last);
-      this.#unstarted(last.route, last.error, 'nothing-started');
+      this.#unstarted(last, 'nothing-started');
       exhausted = true;
     };
     const read = (sent: Sent) =>
@@ -273,8 +306,10 @@ export class ProviderBatch implements Batch {
       const running = await start(lanes[0], all, (first) => {
         attempts.push(first);
       });
-      if (!(running instanceof Running))
+      if (!(running instanceof Running)) {
+        signal?.throwIfAborted();
         throw this.#sending.refused(running, refusals);
+      }
       this.#started(running);
     }
     // The lane after the newest attempt's: attempts start in route order,
@@ -577,15 +612,14 @@ export class ProviderBatch implements Batch {
 
   // Says what a person needs to diagnose a start that gave no batch.
   #unstarted(
-    route: Route,
-    error: unknown,
+    { route, statusCode, error }: Unstarted,
     outcome: 'nothing-started' | 'unknown',
   ): void {
     this.#progress({
       kind: 'refused',
       route,
       outcome,
-      statusCode: APICallError.isInstance(error) ? error.statusCode : undefined,
+      statusCode,
       message: Error.isError(error) ? error.message : String(error),
       error,
     });
@@ -614,6 +648,15 @@ export class ProviderBatch implements Batch {
     };
   }
 }
+
+// A start that gave no batch, with the error that leaves the package and the
+// status of the provider's raw one.
+type Unstarted = {
+  readonly route: Route;
+  readonly statusCode: number | undefined;
+  readonly error: unknown;
+};
+type Refused = Unstarted & Refusal;
 
 // The requests as one route fills them, and the model of each.
 type Lane = {

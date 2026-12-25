@@ -1,17 +1,14 @@
-type AnyErrorClass = abstract new (...args: never[]) => Error;
-type NameOf<C extends AnyErrorClass> = InstanceType<C>['name'];
-type IsUnion<T, U = T> = T extends unknown
-  ? [U] extends [T]
-    ? false
-    : true
-  : never;
+export type AnyErrorClass = abstract new (...args: never[]) => Error;
+export type ErrorNameOf<C extends AnyErrorClass> = InstanceType<C>['name'];
 /** One literal name: not string, not a union. */
-type OneLiteral<N extends string> = string extends N
+export type IsOneLiteral<N extends string, U = N> = string extends N
   ? false
-  : true extends IsUnion<N>
-    ? false
-    : true;
-type Concrete = new (...args: never[]) => unknown;
+  : N extends unknown
+    ? [U] extends [N]
+      ? true
+      : false
+    : never;
+export type ConcreteClass = new (...args: never[]) => unknown;
 
 /** The mark of an operational error, on the prototype of its class (ADR 0006). */
 const operational = Symbol.for('@zukhruf/errors/operational');
@@ -34,9 +31,9 @@ export class ErrorScope<const P extends `@${string}/${string}`> {
    */
   brand<const C extends AnyErrorClass>(
     errorClass: C &
-      (C extends Concrete ? unknown : never) &
-      (OneLiteral<NameOf<C>> extends true ? unknown : never),
-    name: NoInfer<NameOf<C>>,
+      (C extends ConcreteClass ? unknown : never) &
+      (IsOneLiteral<ErrorNameOf<C>> extends true ? unknown : never),
+    name: NoInfer<ErrorNameOf<C>>,
   ): void {
     this.#brand(errorClass, name);
   }
@@ -49,9 +46,9 @@ export class ErrorScope<const P extends `@${string}/${string}`> {
    */
   brandOperational<const C extends AnyErrorClass>(
     errorClass: C &
-      (C extends Concrete ? unknown : never) &
-      (OneLiteral<NameOf<C>> extends true ? unknown : never),
-    name: NoInfer<NameOf<C>>,
+      (C extends ConcreteClass ? unknown : never) &
+      (IsOneLiteral<ErrorNameOf<C>> extends true ? unknown : never),
+    name: NoInfer<ErrorNameOf<C>>,
   ): void {
     this.#brand(errorClass, name);
     Object.defineProperty(errorClass.prototype, operational, { value: true });
@@ -63,9 +60,9 @@ export class ErrorScope<const P extends `@${string}/${string}`> {
    */
   brandFamily<const C extends AnyErrorClass, const K extends string>(
     familyClass: C &
-      (C extends Concrete ? never : unknown) &
-      (string extends NameOf<C> ? never : unknown),
-    name: K & (K extends NameOf<C> ? never : unknown),
+      (C extends ConcreteClass ? never : unknown) &
+      (string extends ErrorNameOf<C> ? never : unknown),
+    name: K & (K extends ErrorNameOf<C> ? never : unknown),
   ): void {
     this.#brand(familyClass, name);
   }

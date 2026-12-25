@@ -11,7 +11,7 @@ export type Format =
   | 'keras'
   | 'coreml';
 
-interface FileBase {
+export interface ModelFileBase {
   /** As the first name names it: owners first, then by source and id. */
   readonly path: string;
   /** For display; the identity is (dev, ino). */
@@ -20,7 +20,7 @@ interface FileBase {
   /** A Core ML folder: the bytes of everything in it. */
   readonly bytes: number;
 }
-export interface GgufFile extends FileBase {
+export interface GgufFile extends ModelFileBase {
   readonly format: 'gguf';
   /** general.architecture */
   readonly architecture: string;
@@ -29,7 +29,7 @@ export interface GgufFile extends FileBase {
   /** general.name: 'Parakeet Arabic'; absent when the file does not say. */
   readonly name?: string;
 }
-export interface OtherFile extends FileBase {
+export interface OtherFile extends ModelFileBase {
   readonly format: Exclude<Format, 'gguf'>;
 }
 export type ModelFile = GgufFile | OtherFile;

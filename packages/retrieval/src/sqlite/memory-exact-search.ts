@@ -253,7 +253,7 @@ export class MemoryExactSearch<
     grouping: SimilarityGrouping<M>,
   ): Head<ScoredPassage<StoredPassage<M>>, GroupKeys>[][] {
     const { database, metadata } = this.#relation;
-    const sql = sqliteGroupingSql<M, 'similarity'>(this.#relation.passages);
+    const sql = sqliteGroupingSql(this.#relation.passages, 'similarity');
     const scored = JSON.stringify(
       distances.flatMap((distance, query) =>
         Array.from(candidates, (row, index) => [

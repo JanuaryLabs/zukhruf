@@ -10,6 +10,6 @@ export class InvertedCdf extends QuantileMethod {
     const index = sorted.length * q - 1;
     const previous = Math.floor(index);
     const picked = index - previous === 0 ? previous : previous + 1;
-    return QuantileMethod.value(sorted, Math.max(picked, 0));
+    return this.value(sorted, Math.max(picked, 0));
   }
 }

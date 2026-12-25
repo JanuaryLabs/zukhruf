@@ -9,6 +9,11 @@ import { EventEmitter } from 'node:events';
 import type { FencedLease } from '@zukhruf/fencing';
 import { NetworkDirectoryError } from '@zukhruf/fs';
 
+// @public (undocumented)
+export interface AcquireOptions {
+    signal?: AbortSignal | undefined;
+}
+
 // @public
 export class CoordinatorUnavailableError extends Error {
     constructor(key: string);
@@ -17,10 +22,21 @@ export class CoordinatorUnavailableError extends Error {
 }
 
 // @public
+export interface FifoLockStore extends LockStore {
+    // (undocumented)
+    readonly order: 'first-come';
+    waiting(key: string): Promise<number>;
+}
+
+// @public
 export class GrantFailedError extends Error {
     constructor(key: string, reason: string);
     // (undocumented)
     readonly key: string;
+}
+
+// @public
+export interface LockHandle extends FencedLease, AsyncDisposable {
 }
 
 // @public
@@ -32,6 +48,13 @@ export class LockServerWarning extends Error {
     readonly code = "ZUKHRUF_MUTEX_LOCK_SERVER_RECOVERY_CHECK_FAILED";
     // (undocumented)
     readonly detail: string;
+}
+
+// @public
+export interface LockStore {
+    acquire(key: string, options?: AcquireOptions): Promise<LockHandle>;
+    isHeld(key: string): Promise<boolean>;
+    tryAcquire(key: string): Promise<LockHandle | undefined>;
 }
 
 export { NetworkDirectoryError }
@@ -46,17 +69,12 @@ export class ProtocolVersionError extends Error {
 // @public (undocumented)
 export type SocketRole = 'leader' | 'follower';
 
-// Warning: (ae-forgotten-export) The symbol "FifoLockStore" needs to be exported by the entry point index.d.ts
-//
 // @public
 export class SocketStore extends EventEmitter<{
     role: [SocketRole];
 }> implements FifoLockStore, AsyncDisposable {
     [Symbol.asyncDispose](): Promise<void>;
     constructor(directory: string, input: SocketStoreOptions);
-    // Warning: (ae-forgotten-export) The symbol "AcquireOptions" needs to be exported by the entry point index.d.ts
-    // Warning: (ae-forgotten-export) The symbol "LockHandle" needs to be exported by the entry point index.d.ts
-    //
     // (undocumented)
     acquire(key: string, options?: AcquireOptions): Promise<LockHandle>;
     // (undocumented)

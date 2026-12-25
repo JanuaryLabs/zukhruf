@@ -7,6 +7,32 @@
 import { PostgresQueryable } from '@zukhruf/sql/postgres';
 
 // @public
+export type Drift = 'missing' | 'stale' | 'fits';
+
+// @public
+export type DriftedObject = {
+    readonly name: string;
+    readonly kind: ObjectKind;
+    readonly drift: 'missing' | 'stale';
+};
+
+// @public (undocumented)
+export type DriftReport = {
+    readonly drift: Drift;
+    readonly objects: readonly DriftedObject[];
+    readonly leftovers: readonly Leftover[];
+};
+
+// @public
+export type Leftover = {
+    readonly name: string;
+    readonly kind: ObjectKind;
+};
+
+// @public (undocumented)
+export type ObjectKind = 'table' | 'virtual table' | 'trigger' | 'index' | 'view' | 'sequence' | 'function' | 'procedure' | 'schema' | 'comment' | 'fulltext catalog' | 'fulltext index';
+
+// @public
 export class PostgresDeclaration {
     constructor(statements: readonly string[], options: {
         readonly name: string;
@@ -19,16 +45,22 @@ export class PostgresDeclaration {
     check(queryable: Pick<PostgresQueryable, 'query'>, options?: {
         readonly signal?: AbortSignal;
     }): Promise<void>;
-    // Warning: (ae-forgotten-export) The symbol "DriftReport" needs to be exported by the entry point postgres.d.ts
     drift(queryable: Pick<PostgresQueryable, 'query'>, options?: {
         readonly signal?: AbortSignal;
     }): Promise<DriftReport>;
     readonly statements: readonly string[];
 }
 
-// Warnings were encountered during analysis:
-//
-// src/postgres/postgres-declaration.ts:245:16 - (ae-forgotten-export) The symbol "Rows" needs to be exported by the entry point postgres.d.ts
+// @public
+export type RemovedTable = {
+    readonly name: string;
+    readonly kind: 'table';
+    readonly drift: 'removed';
+    readonly rows: number;
+};
+
+// @public
+export type Rows = 'replace' | 'keep';
 
 // (No @packageDocumentation comment for this package)
 

@@ -4,7 +4,7 @@ import { randomInterval } from './random-interval.ts';
 
 // The options of Generator.choice. Without replace, it chooses with
 // replacement, as NumPy does.
-type ChoiceOptions = { readonly replace?: boolean };
+export type GeneratorChoiceOptions = { readonly replace?: boolean };
 
 // numpy.random.Generator: the draws of _generator.pyx over the bits of one
 // bit generator (Bridge). Each call takes the next bits of the stream.
@@ -72,12 +72,16 @@ export class Generator {
   // choice(a, size): size items of a 1-D array a, or of arange(a) when a is a
   // number, without p. With replacement, NumPy's default, the indices are
   // integers(0, pop_size, size) of int64.
-  choice(a: number, size: number, options?: ChoiceOptions): number[];
-  choice<T>(a: readonly T[], size: number, options?: ChoiceOptions): T[];
+  choice(a: number, size: number, options?: GeneratorChoiceOptions): number[];
+  choice<T>(
+    a: readonly T[],
+    size: number,
+    options?: GeneratorChoiceOptions,
+  ): T[];
   choice<T>(
     a: number | readonly T[],
     size: number,
-    { replace = true }: ChoiceOptions = {},
+    { replace = true }: GeneratorChoiceOptions = {},
   ): (number | T)[] {
     const popSize = typeof a === 'number' ? a : a.length;
     if (popSize <= 0 && size !== 0)

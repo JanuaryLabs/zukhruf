@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-12-15.
 
+Amended on 2026-12-25 (#10138): the type `Bounds` of the Decision is exported as `RangeBounds`, because `Bound` is already the clause of a ban (ADR 0008).
+
 Decision-makers: Ezz.
 
 This record builds on ADR 0006 (the space says what is legal; a design chooses what to run).

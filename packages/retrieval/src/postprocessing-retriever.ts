@@ -81,7 +81,7 @@ export class PostprocessingRetriever<
   ) {
     this.#retriever = options.retriever;
     this.#postprocessors = options.postprocessors;
-    this.#window = RankWindow.of(options.rankWindowSize);
+    this.#window = new RankWindow(options.rankWindowSize);
   }
 
   async retrieve(

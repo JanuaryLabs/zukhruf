@@ -13,7 +13,8 @@ export type Level = {
   readonly factors?: Factors;
 };
 
-type Bounds = {
+/** The ends of a range, both included, and the reason it is in the space (ADR 0003). */
+export type RangeBounds = {
   readonly low: number;
   readonly high: number;
   readonly source: string;
@@ -25,41 +26,42 @@ type Bounds = {
  */
 export type Range =
   /** Every integer. */
-  | (Bounds & {
+  | (RangeBounds & {
       readonly type: 'int';
       readonly step?: never;
       readonly log?: never;
     })
-  | (Bounds & {
+  | (RangeBounds & {
       readonly type: 'int';
       readonly step: number;
       readonly log?: never;
     })
-  | (Bounds & {
+  | (RangeBounds & {
       readonly type: 'int';
       readonly log: true;
       readonly step?: never;
     })
   /** Continuous. */
-  | (Bounds & {
+  | (RangeBounds & {
       readonly type: 'float';
       readonly step?: never;
       readonly log?: never;
     })
-  | (Bounds & {
+  | (RangeBounds & {
       readonly type: 'float';
       readonly step: number;
       readonly log?: never;
     })
   /** Continuous, drawn on a log scale. */
-  | (Bounds & {
+  | (RangeBounds & {
       readonly type: 'float';
       readonly log: true;
       readonly step?: never;
     });
 
 type SteppedRange = Extract<Range, { readonly step: number }>;
-type ContinuousRange = Extract<
+/** A float range with no step: it holds no list of values. */
+export type ContinuousRange = Extract<
   Range,
   { readonly type: 'float'; readonly step?: never }
 >;
@@ -72,14 +74,20 @@ export type Factors = {
   readonly [name: string]: Factor;
 };
 
-// The levels of a factor that own no factors, and those that do.
-type PlainLevel<L> = L extends { readonly factors: Factors } ? never : L;
-type ParentLevel<L> = L extends { readonly factors: Factors } ? L : never;
+/** The levels of a factor that own no factors. */
+export type PlainLevel<L> = L extends { readonly factors: Factors } ? never : L;
 
-// The values a list of levels contributes. Its plain levels share one member, whose value is the
-// union of theirs, so a space of many independent factors stays a small union; each level that owns
-// factors is a member of its own, with the values of those factors (ADR 0002).
-type LevelValues<N extends PropertyKey, L> =
+/** The levels of a factor that own factors (ADR 0002). */
+export type ParentLevel<L> = L extends { readonly factors: Factors }
+  ? L
+  : never;
+
+/**
+ * The values a list of levels contributes. Its plain levels share one member, whose value is the
+ * union of theirs, so a space of many independent factors stays a small union; each level that owns
+ * factors is a member of its own, with the values of those factors (ADR 0002).
+ */
+export type LevelValues<N extends PropertyKey, L> =
   | ([PlainLevel<L>] extends [never]
       ? never
       : { readonly [K in N]: Extract<PlainLevel<L>, Level>['value'] })
@@ -92,36 +100,40 @@ type LevelValues<N extends PropertyKey, L> =
         : never
       : never);
 
-type FactorValues<N extends PropertyKey, D> = D extends Range
+/** The values the factor `N` of the domain `D` contributes. */
+export type FactorValues<N extends PropertyKey, D> = D extends Range
   ? { readonly [K in N]: number }
   : D extends readonly (infer L)[]
     ? LevelValues<N, L>
     : never;
 
-// The intersection over the factors of each factor's union. Each union is boxed in a tuple so that the
-// intersection is taken between factors, not between the members of one factor's union.
-type BoxedIntersection<F extends Factors> = {
+/**
+ * The intersection over the factors of each factor's union. Each union is boxed in a tuple so that the
+ * intersection is taken between factors, not between the members of one factor's union.
+ */
+export type BoxedIntersection<F extends Factors> = {
   [K in keyof F]: (box: [FactorValues<K, F[K]>]) => void;
 }[keyof F] extends (box: infer I) => void
   ? I
   : never;
 
-type Flatten<T> = T extends unknown ? { [K in keyof T]: T[K] } : never;
-
 /** The values of one configuration of the space `F`: a union with one member per branch (ADR 0002). */
-export type Values<F extends Factors> = Flatten<
-  BoxedIntersection<F> extends readonly [unknown]
-    ? BoxedIntersection<F>[0]
-    : never
->;
+export type Values<F extends Factors> =
+  BoxedIntersection<F> extends infer B extends readonly [unknown]
+    ? B[0] extends infer V
+      ? V extends unknown
+        ? { [K in keyof V]: V[K] }
+        : never
+      : never
+    : never;
 
-// Each place a factor is declared in the tree of `F`, conditional ones included: its name and its domain.
-type Declared<F extends Factors> = {
+/** Each place a factor is declared in the tree of `F`, conditional ones included: its name and its domain. */
+export type DeclaredFactor<F extends Factors> = {
   [N in keyof F & string]:
     | { readonly name: N; readonly factor: F[N] }
     | (F[N] extends readonly (infer L)[]
         ? L extends { readonly factors: infer C extends Factors }
-          ? Declared<C>
+          ? DeclaredFactor<C>
           : never
         : never);
 }[keyof F & string];
@@ -137,9 +149,11 @@ export type Bound = {
 /** What a ban asks of one factor's value: one of a list of values, or within bounds (ADR 0008). */
 export type Clause = readonly [Scalar, ...Scalar[]] | Bound;
 
-// The clause a domain accepts: a list of its own levels' values, a list of numbers or a bound for a
-// finite range, and a bound for a continuous range, which holds no list of values (ADR 0008).
-type ClauseFor<D> = D extends Range
+/**
+ * The clause a domain accepts: a list of its own levels' values, a list of numbers or a bound for a
+ * finite range, and a bound for a continuous range, which holds no list of values (ADR 0008).
+ */
+export type ClauseFor<D> = D extends Range
   ? D extends ContinuousRange
     ? Bound
     : readonly [number, ...number[]] | Bound
@@ -153,8 +167,8 @@ type ClauseFor<D> = D extends Range
  */
 export type Ban<F extends Factors> = {
   readonly when: {
-    readonly [N in Declared<F>['name']]?: ClauseFor<
-      Extract<Declared<F>, { readonly name: N }>['factor']
+    readonly [N in DeclaredFactor<F>['name']]?: ClauseFor<
+      Extract<DeclaredFactor<F>, { readonly name: N }>['factor']
     >;
   };
   readonly source: string;

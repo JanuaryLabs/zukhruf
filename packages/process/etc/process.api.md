@@ -169,6 +169,26 @@ export class ProcessEndedError extends Error {
     readonly stderr: string;
 }
 
+// @public
+export class ProgramNotExecutableError extends StartError {
+    constructor(process: string, path: string, why: string, options: {
+        cause: unknown;
+    });
+    // (undocumented)
+    readonly name = "ProgramNotExecutableError";
+    readonly path: string;
+}
+
+// @public
+export class ProgramNotFoundError extends StartError {
+    constructor(process: string, file: string, why: string, options: {
+        cause: unknown;
+    });
+    readonly file: string;
+    // (undocumented)
+    readonly name = "ProgramNotFoundError";
+}
+
 // @public (undocumented)
 export interface RunOptions {
     readonly input?: string | Uint8Array;
@@ -181,9 +201,16 @@ export interface SignalOptions {
 }
 
 // @public
-export class StartError extends Error {
+export class SpawnRefusedError extends StartError {
+    constructor(process: string, cause: Error);
     // (undocumented)
-    readonly name = "StartError";
+    readonly name = "SpawnRefusedError";
+}
+
+// @public
+export abstract class StartError extends Error {
+    // (undocumented)
+    abstract readonly name: 'ProgramNotFoundError' | 'ProgramNotExecutableError' | 'WorkingDirectoryError' | 'SpawnRefusedError';
 }
 
 // @public
@@ -207,6 +234,17 @@ export type StdinOption = 'pipe' | 'ignore' | Socket;
 
 // @public
 export type StdoutOption = 'pipe' | 'stream' | 'ignore' | 'inherit' | Socket;
+
+// @public
+export class WorkingDirectoryError extends StartError {
+    constructor(process: string, cwd: string, options: {
+        cause: unknown;
+    });
+    // (undocumented)
+    readonly cwd: string;
+    // (undocumented)
+    readonly name = "WorkingDirectoryError";
+}
 
 // (No @packageDocumentation comment for this package)
 

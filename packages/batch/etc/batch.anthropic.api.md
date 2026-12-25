@@ -7,18 +7,33 @@
 import type { Experimental_TextBatchRequest } from 'ai';
 import type { Output } from 'ai';
 
-// Warning: (ae-forgotten-export) The symbol "TokenCounter" needs to be exported by the entry point index.d.ts
-//
 // @public (undocumented)
 export class AnthropicTokenCounter implements TokenCounter {
     constructor(input?: {
         readonly apiKey?: string;
         readonly baseURL?: string;
     });
-    // Warning: (ae-forgotten-export) The symbol "TokenCount" needs to be exported by the entry point index.d.ts
-    //
     // (undocumented)
     count(input: Parameters<TokenCounter['count']>[0]): Promise<ReadonlyMap<string, TokenCount>>;
+}
+
+// @public (undocumented)
+export type ModelRequest = Experimental_TextBatchRequest extends infer Request ? Request extends unknown ? Omit<Request, 'tools' | 'toolChoice' | 'toolOrder' | 'toolsContext'> : never : never;
+
+// @public (undocumented)
+export type TokenCount = {
+    readonly inputTokens: number;
+    readonly maxOutputTokens: number;
+};
+
+// @public (undocumented)
+export interface TokenCounter {
+    // (undocumented)
+    count(options: {
+        readonly requests: readonly ModelRequest[];
+        readonly output: Output.Output<unknown>;
+        readonly signal: AbortSignal | undefined;
+    }): Promise<ReadonlyMap<string, TokenCount>>;
 }
 
 // (No @packageDocumentation comment for this package)

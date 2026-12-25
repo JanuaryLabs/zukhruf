@@ -165,13 +165,14 @@ class UnitVector extends Vector {
   static normalize(vector: Vector | HalfVector): UnitVector;
 }
 
-function dot(a: Vector, b: Vector): number;
-function norm(a: Vector): number;
-function cosineSimilarity(a: Vector, b: Vector): number;
-function cosineDistance(a: Vector, b: Vector): number; // 1 − cosineSimilarity
-function euclideanDistance(a: Vector, b: Vector): number; // L2
+type NumericVector = Vector | HalfVector | Int8Vector;
+// Both sides of a call have one type.
+function dot<T extends NumericVector>(a: T, b: T): number;
+function norm(a: NumericVector): number;
+function cosineSimilarity<T extends NumericVector>(a: T, b: T): number;
+function cosineDistance<T extends NumericVector>(a: T, b: T): number; // 1 − cosineSimilarity
+function euclideanDistance<T extends NumericVector>(a: T, b: T): number; // L2
 function hammingDistance(a: BitVector, b: BitVector): number;
-// Each function also takes HalfVector and Int8Vector where the engines do; both sides have one type.
 
 class DimensionMismatchError extends Error {
   constructor(expected: number, actual: number);
@@ -181,24 +182,24 @@ class DimensionMismatchError extends Error {
 class ZeroVectorError extends RangeError {}
 
 // @zukhruf/vectors/sqlite  (plain SQLite and sqlite-vec read the same bytes)
+export type { BitVector, Int8Vector, Vector }; // the types; the classes come from @zukhruf/vectors
 function install(database: DatabaseSync): void; // vec_distance_cosine, vec_distance_L2
 class SqliteVecLoadedError extends Error {}
 function toSql(vector: Vector | Int8Vector | BitVector): Uint8Array;
-function fromSql<
-  T extends typeof Vector | typeof Int8Vector | typeof BitVector,
->(type: T, blob: Uint8Array): InstanceType<T>;
+function fromSql(type: typeof Vector, blob: Uint8Array): Vector;
+function fromSql(type: typeof Int8Vector, blob: Uint8Array): Int8Vector;
+function fromSql(type: typeof BitVector, blob: Uint8Array): BitVector;
 
 // @zukhruf/vectors/sqlserver
+export type { HalfVector, Vector }; // the types; the classes come from @zukhruf/vectors
 function toSql(vector: Vector | HalfVector): string; // JSON text with 9 or 5 significant digits
 function sqlType(vector: Vector | HalfVector): string; // 'VECTOR(384)' or 'VECTOR(384, float16)'
 function sqlType(
   type: typeof Vector | typeof HalfVector,
   dimensions: number,
 ): string; // the column type before the first row
-function fromSql<T extends typeof Vector | typeof HalfVector>(
-  type: T,
-  text: string,
-): InstanceType<T>;
+function fromSql(type: typeof Vector, text: string): Vector;
+function fromSql(type: typeof HalfVector, text: string): HalfVector;
 ```
 
 `toSql` and `fromSql` take their names from [pgvector-node](https://github.com/pgvector/pgvector-node), the Postgres client with about one million downloads a week ([ADR 0006](./docs/adr/0006-each-engine-has-tosql-and-fromsql-after-pgvector.md)).

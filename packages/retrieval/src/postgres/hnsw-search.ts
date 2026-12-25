@@ -181,7 +181,7 @@ export class HnswSearch<
       found.map(({ score }) => score),
     );
     const topK = bind(parameters, options.topK);
-    const sql = postgresGroupingSql<M, 'similarity'>(passages);
+    const sql = postgresGroupingSql(passages, 'similarity');
     const [asked, known, walked] = [sql.alias(), sql.alias(), sql.alias()];
     const text = render(
       sql.sql`
@@ -252,7 +252,7 @@ export class HnswSearch<
     );
     const model = bind(parameters, describe(identity));
     const row = passageJson(parameters, passages);
-    const sql = postgresGroupingSql<M, 'similarity'>(passages);
+    const sql = postgresGroupingSql(passages, 'similarity');
     const [walked, ranked] = [sql.alias(), sql.alias()];
     const text = render(
       sql.sql`

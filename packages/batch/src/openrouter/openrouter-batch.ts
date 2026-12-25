@@ -1,8 +1,20 @@
+import type {
+  Experimental_BatchV4OperationOptions,
+  Experimental_BatchV4StartOptions,
+  Experimental_BatchV4StartResult,
+  Experimental_BatchV4Status,
+  Experimental_TextBatchV4ItemResult,
+} from '@ai-sdk/provider';
+import {
+  createJsonErrorResponseHandler,
+  createJsonResponseHandler,
+  getFromApi,
+  postToApi,
+} from '@ai-sdk/provider-utils';
 import { createOpenRouter } from '@openrouter/ai-sdk-provider';
 import {
   APICallError,
   InvalidArgumentError,
-  InvalidResponseDataError,
   NoContentGeneratedError,
   UnsupportedFunctionalityError,
 } from 'ai';
@@ -30,7 +42,7 @@ export class OpenRouterBatch implements BatchApi {
   readonly supportedUrls: Record<string, RegExp[]>;
   readonly #apiKey: string | undefined;
   readonly #baseURL: string | undefined;
-  readonly #routing: Routing | undefined;
+  readonly #routing: BatchRouting | undefined;
 
   constructor({
     apiKey,
@@ -39,7 +51,7 @@ export class OpenRouterBatch implements BatchApi {
   }: {
     readonly apiKey?: string;
     readonly baseURL?: string;
-    readonly provider?: Routing;
+    readonly provider?: BatchRouting;
   } = {}) {
     this.#apiKey = apiKey;
     this.#baseURL = baseURL;
@@ -52,7 +64,7 @@ export class OpenRouterBatch implements BatchApi {
     headers,
     abortSignal,
     webhookUrl,
-  }: StartOptions): Promise<StartResult> {
+  }: Experimental_BatchV4StartOptions): Promise<Experimental_BatchV4StartResult> {
     const model = requests[0]?.modelId;
     if (model === undefined)
       throw new InvalidArgumentError({
@@ -96,19 +108,24 @@ export class OpenRouterBatch implements BatchApi {
       bodies.push({ custom_id: request.id, body });
     }
     if (sent === undefined) throw new TypeError('No request was built');
-    const created = await this.#call(sent, {
-      method: 'POST',
-      path: 'batches',
+    const { value: batch } = await postToApi({
+      ...endpoint(sent, 'batches', abortSignal),
       body: {
-        endpoint: '/v1/chat/completions',
-        model,
-        ...(this.#routing === undefined ? {} : { provider: this.#routing }),
-        ...(webhookUrl === undefined ? {} : { callback_url: webhookUrl }),
-        requests: bodies,
+        content: json({
+          endpoint: '/v1/chat/completions',
+          model,
+          ...(this.#routing === undefined ? {} : { provider: this.#routing }),
+          ...(webhookUrl === undefined ? {} : { callback_url: webhookUrl }),
+          requests: bodies,
+        }),
+        // What the AI SDK puts on its errors as the request. A host that gives
+        // this batch API to startBatch itself gets those errors as they are, so
+        // they get none (ADR 0014).
+        values: undefined,
       },
-      abortSignal,
+      successfulResponseHandler: createJsonResponseHandler(batchSchema),
+      failedResponseHandler,
     });
-    const batch = batchSchema.parse(created);
     return { batchId: batch.id, ...status(batch), warnings: [] };
   }
 
@@ -117,7 +134,9 @@ export class OpenRouterBatch implements BatchApi {
   // quickstart's "Read results"; probed 2026-12-12 with Retry-After: 1 for
   // more than 3 retries of the AI SDK). That batch runs, so its status is
   // pending, and the caller's next poll reads it again.
-  async doGetBatchStatus(options: OperationOptions): Promise<Status> {
+  async doGetBatchStatus(
+    options: Experimental_BatchV4OperationOptions,
+  ): Promise<Experimental_BatchV4Status> {
     const sent = await this.#reach(options);
     try {
       return status(
@@ -141,31 +160,33 @@ export class OpenRouterBatch implements BatchApi {
   // and ProviderBatch passes its requests to the next route, or gives each a
   // failed result with the batch's status and error (ADR 0012).
   async doGetBatchResults(
-    options: OperationOptions,
-  ): Promise<ReadableStream<ItemResult>> {
+    options: Experimental_BatchV4OperationOptions,
+  ): Promise<ReadableStream<Experimental_TextBatchV4ItemResult>> {
     const { batchId, abortSignal } = options;
     const sent = await this.#reach(options);
     const path = `batches/${encodeURIComponent(batchId)}/results`;
-    const read = async (cursor: string | undefined) =>
-      resultsPage.parse(
-        await this.#call(sent, {
-          method: 'GET',
-          path:
-            cursor === undefined
-              ? path
-              : `${path}?${new URLSearchParams({ cursor }).toString()}`,
+    const read = async (cursor: string | undefined) => {
+      const { value } = await getFromApi({
+        ...endpoint(
+          sent,
+          cursor === undefined
+            ? path
+            : `${path}?${new URLSearchParams({ cursor }).toString()}`,
           abortSignal,
-        }),
-      );
+        ),
+        successfulResponseHandler: createJsonResponseHandler(resultsPage),
+        failedResponseHandler,
+      });
+      return value;
+    };
     const first = await read(undefined);
     if (first.data.length === 0 && !first.has_more) {
       const batch = await this.#batch(sent, batchId, abortSignal);
       if (batch.status === 'completed')
-        throw new InvalidResponseDataError({
-          data: batch,
-          message: `OpenRouter batch "${batchId}" completed without results.`,
-        });
-      return ReadableStream.from<ItemResult>([]);
+        throw new Error(
+          `OpenRouter batch "${batchId}" completed without results.`,
+        );
+      return ReadableStream.from<Experimental_TextBatchV4ItemResult>([]);
     }
     return ReadableStream.from(this.#items(first, read, abortSignal));
   }
@@ -175,7 +196,7 @@ export class OpenRouterBatch implements BatchApi {
     first: Page,
     read: (cursor: string) => Promise<Page>,
     abortSignal: AbortSignal | undefined,
-  ): AsyncGenerator<ItemResult> {
+  ): AsyncGenerator<Experimental_TextBatchV4ItemResult> {
     let page = first;
     for (;;) {
       for (const row of page.data) yield await this.#item(row, abortSignal);
@@ -189,7 +210,7 @@ export class OpenRouterBatch implements BatchApi {
   async #item(
     row: Page['data'][number],
     abortSignal: AbortSignal | undefined,
-  ): Promise<ItemResult> {
+  ): Promise<Experimental_TextBatchV4ItemResult> {
     const id = row.custom_id;
     const parsed = resultRow.safeParse(row);
     if (!parsed.success)
@@ -263,57 +284,20 @@ export class OpenRouterBatch implements BatchApi {
     batchId: string,
     abortSignal: AbortSignal | undefined,
   ): Promise<z.infer<typeof batchSchema>> {
-    return batchSchema.parse(
-      await this.#call(sent, {
-        method: 'GET',
-        path: `batches/${encodeURIComponent(batchId)}`,
-        abortSignal,
-      }),
-    );
-  }
-
-  // A call to the batch API beside the chat completions endpoint that sent
-  // names, with its headers, which carry the API key.
-  async #call(
-    sent: Sent,
-    {
-      method,
-      path,
-      body,
-      abortSignal,
-    }: {
-      readonly method: 'GET' | 'POST';
-      readonly path: string;
-      readonly body?: Create;
-      readonly abortSignal: AbortSignal | undefined;
-    },
-  ): Promise<unknown> {
-    // …/api/v1/chat/completions resolves ../batches to …/api/v1/batches.
-    const url = new URL(`../${path}`, sent.url);
-    const response = await fetch(url, {
-      method,
-      headers: sent.headers,
-      ...(body === undefined ? {} : { body: json(body) }),
-      ...(abortSignal === undefined ? {} : { signal: abortSignal }),
+    const { value } = await getFromApi({
+      ...endpoint(sent, `batches/${encodeURIComponent(batchId)}`, abortSignal),
+      successfulResponseHandler: createJsonResponseHandler(batchSchema),
+      failedResponseHandler,
     });
-    const text = await response.text();
-    if (!response.ok) {
-      const reason = refusal.safeParse(safeJson(text));
-      throw new APICallError({
-        message: `OpenRouter's batch API answered ${response.status} ${response.statusText}${reason.success ? `: ${reason.data.error.message}` : ''}`,
-        url: url.href,
-        requestBodyValues: body,
-        statusCode: response.status,
-        responseHeaders: Object.fromEntries(response.headers),
-        responseBody: text,
-      });
-    }
-    return JSON.parse(text);
+    return value;
   }
 
   // A request of no prompt, for the URL and headers of a batch call that
   // sends no chat request.
-  #reach({ headers, abortSignal }: OperationOptions): Promise<Sent> {
+  #reach({
+    headers,
+    abortSignal,
+  }: Experimental_BatchV4OperationOptions): Promise<Sent> {
     return this.#sent('', {
       prompt: [],
       ...(headers === undefined ? {} : { headers }),
@@ -355,30 +339,35 @@ export class OpenRouterBatch implements BatchApi {
 // object (`order`, `sort`, `zdr` and `data_collection` among them). ZDR comes
 // from the account's privacy settings or the API key's guardrail, not from
 // routing (Batch API quickstart, "Choose a provider", read 2026-12-15).
-type Routing = {
+export type BatchRouting = {
   readonly only?: readonly string[];
   readonly allow_fallbacks?: boolean;
 };
 
-type StartOptions = Parameters<BatchApi['doStartBatch']>[0];
-type StartResult = Awaited<ReturnType<BatchApi['doStartBatch']>>;
-type OperationOptions = Parameters<BatchApi['doGetBatchStatus']>[0];
-type Status = Awaited<ReturnType<BatchApi['doGetBatchStatus']>>;
-type ItemResult =
-  Awaited<ReturnType<BatchApi['doGetBatchResults']>> extends ReadableStream<
-    infer Item
-  >
-    ? Extract<Item, { readonly type: 'text' }>
-    : never;
 type CallOptions = Parameters<
   ReturnType<ReturnType<typeof createOpenRouter>['chat']>['doGenerate']
 >[0];
+
+// Where the batch API answers path, beside the chat completions endpoint that
+// sent names, with sent's headers, which carry the API key.
+function endpoint(
+  sent: Sent,
+  path: string,
+  abortSignal: AbortSignal | undefined,
+) {
+  return {
+    // …/api/v1/chat/completions resolves ../batches to …/api/v1/batches.
+    url: new URL(`../${path}`, sent.url).href,
+    headers: Object.fromEntries(sent.headers),
+    ...(abortSignal === undefined ? {} : { abortSignal }),
+  };
+}
 
 // The body of a batch create.
 type Create = {
   readonly endpoint: string;
   readonly model: string;
-  readonly provider?: Routing;
+  readonly provider?: BatchRouting;
   readonly callback_url?: string;
   readonly requests: readonly {
     readonly custom_id: string;
@@ -424,7 +413,10 @@ async function refuse(input: string | URL | Request): Promise<Response> {
   throw new TypeError(`OpenRouterBatch does not send ${target}`);
 }
 
-function invalid(id: string, message: string): ItemResult {
+function invalid(
+  id: string,
+  message: string,
+): Experimental_TextBatchV4ItemResult {
   return {
     type: 'text',
     id,
@@ -433,19 +425,12 @@ function invalid(id: string, message: string): ItemResult {
   };
 }
 
-function safeJson(text: string): unknown {
-  try {
-    return JSON.parse(text);
-  } catch (error) {
-    if (error instanceof SyntaxError) return undefined;
-    throw error;
-  }
-}
-
 // OpenRouter's batch statuses: validating, in_progress and finalizing run;
 // completed ended, though some of its requests can have failed; failed,
 // expired and cancelled ended without each result.
-function status(batch: z.infer<typeof batchSchema>): Status {
+function status(
+  batch: z.infer<typeof batchSchema>,
+): Experimental_BatchV4Status {
   const counts = batch.request_counts;
   const pending =
     counts == null
@@ -472,7 +457,7 @@ function status(batch: z.infer<typeof batchSchema>): Status {
 
 const ended: ReadonlySet<string> = new Set(['failed', 'expired', 'cancelled']);
 
-function batchState(rawStatus: string): Status['status'] {
+function batchState(rawStatus: string): Experimental_BatchV4Status['status'] {
   if (rawStatus === 'completed') return 'completed';
   if (ended.has(rawStatus)) return 'failed';
   return 'pending';
@@ -530,4 +515,7 @@ const answered = z
     ...(model === undefined ? {} : { modelId: model }),
   }));
 
-const refusal = z.object({ error: z.object({ message: z.string() }) });
+const failedResponseHandler = createJsonErrorResponseHandler({
+  errorSchema: z.object({ error: z.object({ message: z.string() }) }),
+  errorToMessage: ({ error }) => error.message,
+});

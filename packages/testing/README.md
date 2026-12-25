@@ -6,7 +6,7 @@ The words in these documents have one meaning each. See the glossary in [CONTEXT
 
 ## Areas
 
-Each area has its own import path, so a test loads only the drivers it uses. The four drivers are optional peer dependencies: install the one an area names.
+Each area has its own import path, so a test loads only the drivers it uses. The drivers are optional peer dependencies: install the one an area names.
 
 | Import                        | Gives                                                                 | Needs                      |
 | ----------------------------- | --------------------------------------------------------------------- | -------------------------- |
@@ -26,6 +26,7 @@ Each area has its own import path, so a test loads only the drivers it uses. The
 | `@zukhruf/testing/promptfoo`  | `PromptfooFolder`                                                     | `promptfoo`                |
 | `@zukhruf/testing/preload`    | `notInstalled`                                                        |                            |
 | `@zukhruf/testing/oidc`       | `OidcIssuer`, `authorize`                                             | a Docker engine            |
+| `@zukhruf/testing/typescript` | `TypeScriptConsumer`                                                  | `@typescript/native`       |
 
 ## Docker
 
@@ -857,6 +858,38 @@ test('a retry runs the error rows again', async (t) => {
 
 [src/promptfoo/promptfoo-folder.test.ts](./src/promptfoo/promptfoo-folder.test.ts) proves each item.
 
+## Type-check a consumer of a built package
+
+A test of the types of a package checks a small project that uses the package as a consumer does. `project({ modules, notInstalled, files })` opens the project in memory, beside the `node_modules` of the workspace, and `diagnostics()` gives each error of TypeScript as data.
+
+```ts
+import assert from 'node:assert/strict';
+import { join } from 'node:path';
+
+import { TypeScriptConsumer } from '@zukhruf/testing/typescript';
+
+test('the Postgres entry type-checks in a host that installs no mssql', async () => {
+  await using consumer = await new TypeScriptConsumer().project({
+    modules: join(import.meta.dirname, '../../../node_modules'),
+    notInstalled: ['mssql', '@types/mssql'],
+    files: { 'host.ts': "export * from '@zukhruf/sql/postgres';\n" },
+  });
+
+  assert.deepEqual(await consumer.diagnostics(), []);
+});
+```
+
+- The compiler is TypeScript 7.1, which the project installs as `@typescript/native` (`npm:typescript@7.1.2`), an optional peer dependency.
+- `modules` is the absolute path of a `node_modules`. The consumer has each package of it but those of `notInstalled`: the declarations of another package cannot find these either. A name that `modules` does not have rejects with `ENOENT`, because a misspelled name would hide nothing. A copy of a package in the `node_modules` of a workspace package's own folder stays.
+- The consumer reads the built declarations, as the `types` of a package's manifest say. Build the package before the test.
+- There is one configuration, and no option changes it: the defaults of TypeScript 7, which are `strict` and no `skipLibCheck`, with `declaration: true`, `exactOptionalPropertyTypes: true`, `preserveSymlinks: true`, `module: NodeNext`, `target` and `lib` `ESNext`, and the types of Node.js, so `modules` has `@types/node` ([ADR 0061](./docs/adr/0061-a-typescript-consumer-is-a-project-in-memory-that-the-api-of-typescript-7-checks-with-one-strict-configuration.md)).
+- A diagnostic is `{ file, line, code, message }`, such as `{ file: 'host.ts', line: 1, code: 2307, message: "Cannot find module …" }`. An error in the declarations of a workspace package has a path such as `node_modules/@zukhruf/sql/dist/index.d.ts`.
+- The errors in third-party declarations are left out. A package of the workspace is a link in `modules` to a folder of the repository that is in no `node_modules`; each other package is third-party. A path of `files` is never third-party. So a repository that installs a package from the registry gets the errors in `files`, and none in the declarations of that package.
+- `diagnostics()` rejects for an error at no place, such as `TS2688` for types of Node.js that are not installed: TypeScript then did not check the files as asked.
+- The disposal ends the process of the compiler. Nothing is written to disk.
+
+[src/typescript/typescript-consumer.test.ts](./src/typescript/typescript-consumer.test.ts) proves the behavior of `notInstalled` and of the diagnostics.
+
 ## API
 
 ```ts
@@ -937,11 +970,12 @@ function forLogMessage(
 ): WaitStrategy<{ container: Container }>;
 /** The process's client of an engine, which every testbed of the process shares (ADR 0050). */
 type SharedDocker = Omit<Docker, typeof Symbol.asyncDispose>;
+interface OwnerLabels {
+  Labels: Record<string, string>;
+}
 class DockerTestbed {
   constructor({ environment }: DockerTestbedOptions);
-  defaults(options?: CancelOptions): Promise<{
-    Labels: Record<string, string>;
-  }>;
+  defaults(options?: CancelOptions): Promise<OwnerLabels>;
   client(options?: CancelOptions): Promise<SharedDocker>;
   directory(): Promise<DockerDirectory>;
   volume(): Promise<OwnedVolume>;
@@ -985,14 +1019,26 @@ class SharedServer implements ServiceContainer {
 }
 class DockerDirectory implements AsyncDisposable {
   readonly path: string;
+  readonly host: DockerHost;
   mkdir(name: string): Promise<void>;
   writeFile(name: string, content: string, mode?: number): Promise<void>; // mode 0o644 by default
   readFile(name: string): Promise<string>;
   chmod(name: string, mode: number): Promise<void>;
   symlink(target: string, name: string): Promise<void>;
 }
+// The host of the engine: exported as a type only, a directory gives it.
+class DockerHost {
+  readonly endpoint: string;
+  get remote(): boolean; // true for an ssh:// engine
+  shell(script: string, input?: string): Promise<ShellResult>; // an ssh:// engine only
+}
+interface ShellResult {
+  stdout: string;
+  stderr: string;
+}
 
 // @zukhruf/testing/postgres, mysql, mariadb, sqlserver: the shared types.
+// Each of the four also exports DockerTestbedOptions.
 interface Database extends AsyncDisposable {
   connectionString: string;
   image: string;
@@ -1041,10 +1087,41 @@ function postgresPool(
 ): AsyncDisposable & { readonly pool: pg.Pool };
 
 // @zukhruf/testing/mysql and @zukhruf/testing/mariadb
-// MysqlFamilyDatabase is not an export: MysqlDatabase and MariadbDatabase name it.
 interface MysqlFamilyDatabase<Pool, PoolOptions> extends Database {
   query: (sql: string) => Promise<Record<string, string | null>[]>;
   pool(options?: PoolOptions): Pool;
+}
+// The base of Mysql and Mariadb, and the types of its protected members:
+// exported as types only, so a test cannot extend it.
+abstract class MysqlFamilyServer<Pool, PoolOptions> {
+  database(
+    options?: CancelOptions,
+  ): Promise<MysqlFamilyDatabase<Pool, PoolOptions>>;
+  start(
+    options?: CancelOptions,
+  ): Promise<MysqlFamilyDatabase<Pool, PoolOptions>>;
+}
+type DatabaseServerKind = 'postgres' | 'mysql' | 'mariadb' | 'sqlserver';
+interface DatabaseCollector {
+  readonly kind: DatabaseServerKind;
+  execute(sql: string): string[]; // the command in the server's container that runs the SQL
+  drop(name: string): string; // the SQL that drops the database if it exists
+}
+interface MysqlFamilyCollector extends DatabaseCollector {
+  readonly client: string; // the client in the image
+}
+interface PoolServer {
+  host: string;
+  port: number;
+}
+interface PoolAccount {
+  database: string;
+  user: string;
+  password: string;
+}
+interface OwnedPool<Pool> {
+  readonly pool: Pool;
+  end(): Promise<number>; // the number of connections that were still checked out
 }
 type MysqlOptions = DatabaseOptions;
 type MysqlPoolOptions = Omit<
@@ -1104,6 +1181,8 @@ class SqlServer {
 }
 
 // @zukhruf/testing/clickhouse
+// It also exports, as types, DockerTestbedOptions, DedicatedServer and
+// ServiceContainer of @zukhruf/testing/docker.
 class ClickHouse {
   constructor({ environment, image }: DockerTestbedOptions & { image: string });
   start(options?: CancelOptions): Promise<DedicatedServer>;
@@ -1160,8 +1239,9 @@ class StreamHarness {
 }
 
 // @zukhruf/testing/msw
+type MswNetwork = NetworkApi<[InterceptorSource]>; // of msw/experimental
 type MswServer = Pick<
-  NetworkApi<[InterceptorSource]>,
+  MswNetwork,
   'events' | 'use' | 'resetHandlers' | 'restoreHandlers' | 'listHandlers'
 >;
 interface MswInterception extends AsyncDisposable {
@@ -1203,6 +1283,8 @@ class PromptfooFolder implements AsyncDisposable {
 // @zukhruf/testing/preload
 function notInstalled(...packages: [string, ...string[]]): string;
 // @zukhruf/testing/oidc
+// It also exports, as types, DockerTestbedOptions, DedicatedServer and
+// ServiceContainer of @zukhruf/testing/docker.
 type IdentityClaim = 'email' | 'email_verified' | 'name';
 interface ResourceServer {
   readonly resource: string; // the aud of its access tokens
@@ -1274,6 +1356,28 @@ function authorize(
   authorizationUrl: URL,
   options: AuthorizeOptions,
 ): Promise<URL>;
+
+// @zukhruf/testing/typescript
+interface ConsumerProjectOptions {
+  readonly modules: string;
+  readonly notInstalled?: readonly string[]; // none when absent
+  readonly files: Readonly<Record<string, string>> & {
+    readonly 'package.json'?: never;
+    readonly 'tsconfig.json'?: never;
+  };
+}
+interface Diagnostic {
+  readonly file: string;
+  readonly line: number; // the first line is 1
+  readonly code: number; // 2307 for TS2307
+  readonly message: string;
+}
+interface ConsumerProject extends AsyncDisposable {
+  diagnostics(): Promise<Diagnostic[]>;
+}
+class TypeScriptConsumer {
+  project(options: ConsumerProjectOptions): Promise<ConsumerProject>;
+}
 ```
 
 ## Documentation
@@ -1337,6 +1441,7 @@ function authorize(
 - [ADR 0058](./docs/adr/0058-an-interception-gives-a-child-process-a-preload-that-sends-each-request-of-the-child-to-the-interception.md): an interception gives a child process a preload that sends each request of the child to the interception.
 - [ADR 0059](./docs/adr/0059-a-test-oidc-issuer-is-oidc-provider-in-an-image-of-the-package-and-each-origin-that-a-request-reaches-is-an-issuer.md): a test OIDC issuer is oidc-provider in an image of the package, and each origin that a request reaches is an issuer.
 - [ADR 0060](./docs/adr/0060-what-a-test-process-creates-on-an-engine-belongs-to-its-docker-owner.md): what a test process creates on an engine belongs to its DockerOwner.
+- [ADR 0061](./docs/adr/0061-a-typescript-consumer-is-a-project-in-memory-that-the-api-of-typescript-7-checks-with-one-strict-configuration.md): a TypeScript consumer is a project in memory that the API of TypeScript 7 checks with one strict configuration.
 
 **Copied code**: [Code copied into this package](./docs/copied-code.md) records each copy of code in this package, as the Rule of Three asks.
 

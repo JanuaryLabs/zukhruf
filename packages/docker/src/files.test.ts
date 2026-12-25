@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { pipeline } from 'node:stream';
 import { describe, test } from 'node:test';
 
 import { packTar } from 'modern-tar';
 
+import { Latch } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { Command } from '@zukhruf/process';
 
@@ -535,6 +537,174 @@ describe('the files of a container', () => {
     assert.deepEqual(readings, refused);
   });
 
+  test('readFile() of a file whose name is only white space rejects with the DockerError that the archive has no entry', async () => {
+    // Arrange
+    await using scratch = await new TemporaryFiles().directory('docker-test-');
+    const archive = await packTar([
+      { header: { name: ' ', type: 'file', size: 5 }, body: 'hello' },
+    ]);
+    await using engine = await fakeEngine({
+      directory: scratch.path,
+      apiVersion: '1.51',
+      answer: (request, response) => {
+        if (request.url === '/v1.51/containers/c1/json') {
+          response.writeHead(200, { 'Content-Type': 'application/json' });
+          response.end(JSON.stringify({ Id: 'c1' }));
+          return;
+        }
+        response.writeHead(200, { 'Content-Type': 'application/x-tar' });
+        response.end(archive);
+      },
+    });
+    await using docker = await Docker.connect({
+      clock: globalThis,
+      host: engine.host,
+    });
+    const container = await docker.containers.find('c1');
+    assert.ok(container);
+
+    // Act
+    const reading = container.readFile('/tmp/ ');
+
+    // Assert
+    await assert.rejects(
+      reading,
+      new DockerError(
+        'The archive of /tmp/  in the container c1 has no entry.',
+      ),
+    );
+  });
+
+  test('readFile() of an archive that holds a directory after the file gives the bytes of the file', async () => {
+    // Arrange
+    await using scratch = await new TemporaryFiles().directory('docker-test-');
+    const archive = await packTar([
+      {
+        header: { name: 'run.sh', type: 'file', size: 10 },
+        body: '#!/bin/sh\n',
+      },
+      { header: { name: 'etc/', type: 'directory', size: 0 } },
+    ]);
+    await using engine = await fakeEngine({
+      directory: scratch.path,
+      apiVersion: '1.51',
+      answer: (request, response) => {
+        if (request.url === '/v1.51/containers/c1/json') {
+          response.writeHead(200, { 'Content-Type': 'application/json' });
+          response.end(JSON.stringify({ Id: 'c1' }));
+          return;
+        }
+        response.writeHead(200, { 'Content-Type': 'application/x-tar' });
+        response.end(archive);
+      },
+    });
+    await using docker = await Docker.connect({
+      clock: globalThis,
+      host: engine.host,
+    });
+    const container = await docker.containers.find('c1');
+    assert.ok(container);
+
+    // Act
+    const data = await container.readFile('/run.sh');
+
+    // Assert
+    assert.equal(new TextDecoder().decode(data), '#!/bin/sh\n');
+  });
+
+  test('readFile() of a directory rejects with a NotAFileError before the engine has sent the tree', async () => {
+    // Arrange: the engine sends the next part only when the connection takes it, and counts what it sent.
+    await using scratch = await new TemporaryFiles().directory('docker-test-');
+    const archive = await packTar([
+      { header: { name: 'etc/', type: 'directory', size: 0 } },
+      {
+        header: { name: 'etc/big', type: 'file', size: 8_000_000 },
+        body: new Uint8Array(8_000_000),
+      },
+    ]);
+    let sent = 0;
+    function* parts() {
+      while (sent < archive.length) {
+        const part = archive.subarray(sent, sent + 16_384);
+        sent += part.length;
+        yield part;
+      }
+    }
+    const answered = new Latch();
+    await using engine = await fakeEngine({
+      directory: scratch.path,
+      apiVersion: '1.51',
+      answer: (request, response) => {
+        if (request.url === '/v1.51/containers/c1/json') {
+          response.writeHead(200, { 'Content-Type': 'application/json' });
+          response.end(JSON.stringify({ Id: 'c1' }));
+          return;
+        }
+        response.writeHead(200, { 'Content-Type': 'application/x-tar' });
+        // It ends with an error when the client closes the connection, which is the case under test.
+        pipeline(parts(), response, () => answered.open());
+      },
+    });
+    await using docker = await Docker.connect({
+      clock: globalThis,
+      host: engine.host,
+    });
+    const container = await docker.containers.find('c1');
+    assert.ok(container);
+
+    // Act
+    const reading = container.readFile('/etc');
+
+    // Assert
+    await assert.rejects(
+      reading,
+      (error) => error instanceof NotAFileError && error.kind === 'directory',
+    );
+    await answered.wait();
+    assert.ok(
+      sent < archive.length,
+      `the engine sent all ${archive.length} bytes of the tree`,
+    );
+  });
+
+  test('readFile() of a directory whose archive is damaged right after its header rejects with a NotAFileError', async () => {
+    // Arrange: the header after the one of the directory has a bad checksum.
+    await using scratch = await new TemporaryFiles().directory('docker-test-');
+    const archive = await packTar([
+      { header: { name: 'etc/', type: 'directory', size: 0 } },
+      { header: { name: 'etc/hosts', type: 'file', size: 5 }, body: 'hosts' },
+    ]);
+    archive[512] = 'x'.charCodeAt(0);
+    await using engine = await fakeEngine({
+      directory: scratch.path,
+      apiVersion: '1.51',
+      answer: (request, response) => {
+        if (request.url === '/v1.51/containers/c1/json') {
+          response.writeHead(200, { 'Content-Type': 'application/json' });
+          response.end(JSON.stringify({ Id: 'c1' }));
+          return;
+        }
+        response.writeHead(200, { 'Content-Type': 'application/x-tar' });
+        response.end(archive);
+      },
+    });
+    await using docker = await Docker.connect({
+      clock: globalThis,
+      host: engine.host,
+    });
+    const container = await docker.containers.find('c1');
+    assert.ok(container);
+
+    // Act
+    const reading = container.readFile('/etc');
+
+    // Assert
+    await assert.rejects(
+      reading,
+      (error) => error instanceof NotAFileError && error.kind === 'directory',
+    );
+  });
+
   test('the request right after readFile() goes over the connection of readFile()', async () => {
     // Arrange
     await using scratch = await new TemporaryFiles().directory('docker-test-');
@@ -621,6 +791,54 @@ process.stdout.write(await container.readFile('/run.sh'));`,
     // Assert
     assert.equal(result.exitCode, 0, result.stderr);
     assert.equal(result.stdout, '#!/bin/sh\n');
+  });
+
+  test('readFile() rejects with the DockerError of an invalid archive in a process that replaced the global ReadableStream with a subclass', async (t) => {
+    // Arrange: modern-tar tests its input against the global ReadableStream of the process.
+    await using scratch = await new TemporaryFiles().directory('docker-test-');
+    const archive = await packTar([
+      {
+        header: { name: 'run.sh', type: 'file', size: 10 },
+        body: '#!/bin/sh\n',
+      },
+    ]);
+    await using engine = await fakeEngine({
+      directory: scratch.path,
+      apiVersion: '1.51',
+      answer: (request, response) => {
+        if (request.url === '/v1.51/containers/c1/json') {
+          response.writeHead(200, { 'Content-Type': 'application/json' });
+          response.end(JSON.stringify({ Id: 'c1' }));
+          return;
+        }
+        response.writeHead(200, { 'Content-Type': 'application/x-tar' });
+        response.end(archive);
+      },
+    });
+
+    // Act
+    const result = await runScenario(
+      `import { Docker, DockerError } from ${JSON.stringify(ENTRY)};
+globalThis.ReadableStream = class extends ReadableStream {};
+await using docker = await Docker.connect({ clock: globalThis, host: ${JSON.stringify(engine.host)} });
+const container = await docker.containers.find('c1');
+try {
+  await container.readFile('/run.sh');
+  process.stdout.write('read');
+} catch (error) {
+  if (!(error instanceof DockerError)) throw error;
+  process.stdout.write(error.message);
+}`,
+      { HOME: scratch.path },
+      t.signal,
+    );
+
+    // Assert
+    assert.equal(result.exitCode, 0, result.stderr);
+    assert.equal(
+      result.stdout,
+      'The archive of /run.sh in the container c1 is not a valid tar archive.',
+    );
   });
 
   test('with a read-only root filesystem, writeFiles() into a writable volume at /data works, and into /etc is a ReadOnlyPathError', async (t) => {

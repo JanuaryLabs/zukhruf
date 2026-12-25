@@ -6,23 +6,33 @@
 
 import type { DatabaseSync } from 'node:sqlite';
 
-// Warning: (ae-forgotten-export) The symbol "Vector" needs to be exported by the entry point sqlite.d.ts
-//
+// @public
+export class BitVector {
+    get bits(): boolean[];
+    // (undocumented)
+    get dimensions(): number;
+    static from(bits: ArrayLike<boolean>): BitVector;
+}
+
 // @public
 export function fromSql(type: typeof Vector, blob: Uint8Array): Vector;
 
-// Warning: (ae-forgotten-export) The symbol "Int8Vector" needs to be exported by the entry point sqlite.d.ts
-//
 // @public (undocumented)
 export function fromSql(type: typeof Int8Vector, blob: Uint8Array): Int8Vector;
 
-// Warning: (ae-forgotten-export) The symbol "BitVector" needs to be exported by the entry point sqlite.d.ts
-//
 // @public (undocumented)
 export function fromSql(type: typeof BitVector, blob: Uint8Array): BitVector;
 
 // @public
 export function install(database: DatabaseSync): void;
+
+// @public
+export class Int8Vector {
+    // (undocumented)
+    get dimensions(): number;
+    static from(values: ArrayLike<number>): Int8Vector;
+    get values(): Int8Array;
+}
 
 // @public
 export class SqliteVecLoadedError extends Error {
@@ -33,6 +43,15 @@ export class SqliteVecLoadedError extends Error {
 
 // @public
 export function toSql(vector: Vector | Int8Vector | BitVector): Uint8Array;
+
+// @public
+export class Vector {
+    protected constructor(values: Float32Array);
+    // (undocumented)
+    get dimensions(): number;
+    static from(values: ArrayLike<number>): Vector;
+    get values(): Float32Array;
+}
 
 // (No @packageDocumentation comment for this package)
 

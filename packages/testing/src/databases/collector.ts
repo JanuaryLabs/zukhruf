@@ -11,7 +11,7 @@ import { succeeded } from './succeeded.ts';
 /** The kind of database server that a fixture's container runs. */
 export const KIND_LABEL = 'dev.zukhruf.testing.kind';
 
-export type Kind = 'postgres' | 'mysql' | 'mariadb' | 'sqlserver';
+export type DatabaseServerKind = 'postgres' | 'mysql' | 'mariadb' | 'sqlserver';
 
 /** The name of a database that `database()` creates. */
 export const databaseName = (): string =>
@@ -26,8 +26,8 @@ export const inServer =
  * The databases of one server kind, through the client in the server's
  * image.
  */
-export interface Collector {
-  readonly kind: Kind;
+export interface DatabaseCollector {
+  readonly kind: DatabaseServerKind;
   /**
    * The command in the server's container that runs `sql`, and fails when the
    * SQL does. It reads the credential from the environment of the container,
@@ -52,7 +52,7 @@ export const ENDED: ReadonlySet<string> = new Set([
  * that drop resolves. A paused server still holds them: that drop rejects.
  */
 export async function dropDatabase(
-  collector: Collector,
+  collector: DatabaseCollector,
   container: Container,
   name: string,
 ): Promise<void> {

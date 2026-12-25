@@ -5,6 +5,12 @@ import type { DedicatedServer } from '../docker/service-container.ts';
 import { DockerTestbed, type DockerTestbedOptions } from '../docker/testbed.ts';
 import { succeeded } from './succeeded.ts';
 
+export type {
+  DedicatedServer,
+  ServiceContainer,
+} from '../docker/service-container.ts';
+export type { DockerTestbedOptions } from '../docker/testbed.ts';
+
 /** Each start owns a dedicated ClickHouse server and its disposable container. */
 export class ClickHouse {
   readonly #docker: DockerTestbed;

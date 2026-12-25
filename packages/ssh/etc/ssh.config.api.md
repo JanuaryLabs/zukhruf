@@ -10,6 +10,74 @@ import { Environment } from '@zukhruf/process';
 import { Readable } from 'node:stream';
 import { Writable } from 'node:stream';
 
+// @public
+export type AuthMethod = {
+    readonly type: 'publickey';
+    readonly signers: () => Promise<readonly Signer[]>;
+} | {
+    readonly type: 'password';
+    readonly password: string;
+} | {
+    readonly type: 'keyboard-interactive';
+    readonly respond: (prompts: readonly Prompt[]) => Promise<readonly string[]>;
+};
+
+// @public
+export interface ChannelOpener {
+    // (undocumented)
+    dial(network: 'tcp' | 'unix', address: string): Promise<Duplex>;
+    // (undocumented)
+    newSession(): Session;
+}
+
+// @public
+export class Client implements AsyncDisposable {
+    // (undocumented)
+    [Symbol.asyncDispose](): Promise<void>;
+    close(): Promise<void>;
+    static dial(address: string, config: ClientConfig, options?: {
+        readonly family?: 4 | 6;
+        readonly signal?: AbortSignal;
+    }): Promise<Client>;
+    dial(network: 'tcp' | 'unix', address: string, options?: {
+        readonly signal?: AbortSignal;
+    }): Promise<Duplex>;
+    static handshake(transport: Duplex, address: string, config: ClientConfig, options?: {
+        readonly signal?: AbortSignal;
+    }): Promise<Client>;
+    listen(network: 'tcp', address: string, connectionListener: (stream: Duplex, origin: string) => void, options?: {
+        readonly signal?: AbortSignal;
+    }): Promise<RemoteListener>;
+    listen(network: 'unix', path: string, connectionListener: (stream: Duplex) => void, options?: {
+        readonly signal?: AbortSignal;
+    }): Promise<RemoteListener>;
+    newSession(): Session;
+    ref(): void;
+    readonly serverVersion: string;
+    unref(): void;
+    // (undocumented)
+    readonly user: string;
+    wait(): Promise<void>;
+}
+
+// @public
+export interface ClientConfig {
+    readonly agentForwarding?: () => Promise<Duplex>;
+    readonly auth: readonly AuthMethod[];
+    // (undocumented)
+    readonly clock: Clock;
+    readonly connectTimeout?: number;
+    readonly hostKey: HostKeyCallback;
+    readonly hostKeyAlgorithms?: readonly string[];
+    readonly keepalive?: {
+        readonly interval: number;
+        readonly countMax: number;
+    };
+    readonly sessionEnv?: Readonly<Record<string, string>>;
+    // (undocumented)
+    readonly user: string;
+}
+
 export { Environment }
 
 // @public
@@ -17,6 +85,19 @@ export interface FirstJumpHost extends JumpHost {
     // (undocumented)
     readonly route: Route;
 }
+
+// @public
+export type ForwardAgent = {
+    readonly kind: 'off';
+} | {
+    readonly kind: 'agent';
+} | {
+    readonly kind: 'socket';
+    readonly path: string;
+};
+
+// @public (undocumented)
+export type HostKeyCallback = (hostname: string, port: number, key: PublicKey) => void | Promise<void>;
 
 // @public
 export type JumpHost = Omit<OpenSshConfig, 'route' | 'setEnv' | 'sendEnv' | 'forwardAgent' | 'dial' | 'share'>;
@@ -27,12 +108,10 @@ export class OpenSshConfig {
     readonly connectTimeout: number | undefined;
     // (undocumented)
     readonly destination: string;
-    // Warning: (ae-forgotten-export) The symbol "Client" needs to be exported by the entry point config.d.ts
     dial(options: {
         readonly clock: Clock;
         readonly signal?: AbortSignal;
     }): Promise<Client>;
-    // Warning: (ae-forgotten-export) The symbol "ForwardAgent" needs to be exported by the entry point config.d.ts
     readonly forwardAgent: ForwardAgent;
     // (undocumented)
     readonly hashKnownHosts: boolean;
@@ -77,6 +156,40 @@ export class OpenSshConfig {
 }
 
 // @public
+export interface Prompt {
+    // (undocumented)
+    readonly echo: boolean;
+    // (undocumented)
+    readonly prompt: string;
+}
+
+// @public
+export class PublicKey {
+    // (undocumented)
+    equals(other: PublicKey): boolean;
+    fingerprint(): string;
+    static parse(wire: Uint8Array): PublicKey;
+    static parseAuthorizedKey(line: string): {
+        readonly key: PublicKey;
+        readonly comment: string;
+        readonly options: readonly string[];
+    };
+    toString(): string;
+    readonly type: string;
+    readonly wire: Uint8Array;
+}
+
+// @public
+export class RemoteListener implements AsyncDisposable {
+    // (undocumented)
+    [Symbol.asyncDispose](): Promise<void>;
+    readonly address: string;
+    close(): Promise<void>;
+    // (undocumented)
+    readonly network: 'tcp' | 'unix';
+}
+
+// @public
 export type Route = {
     readonly kind: 'direct';
 }
@@ -91,8 +204,27 @@ export type Route = {
     readonly jumpHosts: readonly [FirstJumpHost, ...JumpHost[]];
 };
 
-// Warning: (ae-forgotten-export) The symbol "ChannelOpener" needs to be exported by the entry point config.d.ts
-//
+// @public
+export class Session implements AsyncDisposable {
+    // (undocumented)
+    [Symbol.asyncDispose](): Promise<void>;
+    close(): Promise<void>;
+    combinedOutput(command: string): Promise<Buffer>;
+    output(command: string): Promise<Buffer>;
+    requestPty(term: string, size: WindowSize, modes?: TerminalModes): void;
+    run(command: string): Promise<void>;
+    setenv(name: string, value: string): void;
+    shell(): Promise<void>;
+    signal(name: SignalName): Promise<void>;
+    start(command: string): Promise<void>;
+    readonly stderr: Readable;
+    readonly stdin: Writable;
+    // (undocumented)
+    readonly stdout: Readable;
+    wait(): Promise<void>;
+    windowChange(size: WindowSize): Promise<void>;
+}
+
 // @public
 export interface SharedConnection extends ChannelOpener, AsyncDisposable {
     // (undocumented)
@@ -112,6 +244,34 @@ export class SharedConnectionWarning extends Error {
     readonly code = "ZUKHRUF_SSH_SHARED_CONNECTION_ELECTION_FAILED";
     // (undocumented)
     readonly detail: string;
+}
+
+// @public
+export type SignalName = (typeof signalNames)[number];
+
+// @public (undocumented)
+export const signalNames: readonly ['ABRT', 'ALRM', 'FPE', 'HUP', 'ILL', 'INT', 'KILL', 'PIPE', 'QUIT', 'SEGV', 'TERM', 'USR1', 'USR2'];
+
+// @public
+export interface Signer {
+    // (undocumented)
+    readonly publicKey: PublicKey;
+    sign(data: Uint8Array, algorithm?: string): Promise<Uint8Array>;
+}
+
+// @public
+export type TerminalModes = Readonly<Record<string, number>>;
+
+// @public (undocumented)
+export interface WindowSize {
+    // (undocumented)
+    readonly columns: number;
+    // (undocumented)
+    readonly height?: number;
+    // (undocumented)
+    readonly rows: number;
+    // (undocumented)
+    readonly width?: number;
 }
 
 // (No @packageDocumentation comment for this package)

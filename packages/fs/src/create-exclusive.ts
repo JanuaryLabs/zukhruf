@@ -4,7 +4,7 @@ import type { Clock } from '@zukhruf/async';
 
 import { CreateExclusiveWarning } from './create-exclusive-warning.ts';
 import { draftOf } from './draft.ts';
-import { isErrno } from './errno.ts';
+import { isErrno, isMissingFileError } from './errno.ts';
 import { patiently } from './patiently.ts';
 
 /**
@@ -51,10 +51,9 @@ async function removeDraft(draft: string, clock: Clock) {
     await patiently(() => unlink(draft), { clock });
   } catch (error) {
     // No draft is there to remove: a write that failed before it opened the
-    // draft left none (ENOENT), and a path that cannot name a file (a name too
-    // long, a parent that is a file) never held one.
-    if (!NO_DRAFT.some((code) => isErrno(error, code))) throw error;
+    // draft left none, and a path that cannot name a file (a name too long, a
+    // parent that is a file) never held one.
+    if (!isMissingFileError(error) && !isErrno(error, 'ENAMETOOLONG'))
+      throw error;
   }
 }
-
-const NO_DRAFT = ['ENOENT', 'ENAMETOOLONG', 'ENOTDIR'];

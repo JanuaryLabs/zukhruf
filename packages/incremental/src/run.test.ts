@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { hash } from 'node:crypto';
 import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { scheduler } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 
 import canonicalize from 'canonicalize';
@@ -11,7 +12,10 @@ import { test } from '@zukhruf/parameterized-test';
 import { NodeCommand } from '@zukhruf/process';
 
 import {
+  type EventStream,
+  type FailurePolicy,
   type JsonValue,
+  type KeepGoingEvent,
   MissingOutputError,
   Pipeline,
   PipelineBusyError,
@@ -20,6 +24,7 @@ import {
   type Stage,
   StageFailedError,
   type StageIdentity,
+  StagesFailedError,
 } from './index.ts';
 
 // rank reads the corpus and writes a run; score reads the run and writes a
@@ -96,7 +101,7 @@ function pipelineOf(root: string, stages: readonly Stage[]): Pipeline {
 
 // The events a run gave before it ended, and the error it ended with.
 async function drain(
-  stream: AsyncIterable<RunEvent>,
+  stream: AsyncIterable<KeepGoingEvent>,
 ): Promise<{ events: unknown[]; error: unknown }> {
   const events: unknown[] = [];
   try {
@@ -1143,5 +1148,700 @@ void test.each(
 
       // Assert
       assert.deepEqual(events, [{ type: 'skip', stage: 'rank' }]);
+    }),
+);
+
+// A stage that reads what the stages in `reads` wrote, and writes made/<name>.
+function making(
+  root: string,
+  name: string,
+  reads: readonly string[],
+  run: Work,
+): Stage {
+  return {
+    name,
+    trigger: 'automatic',
+    removalPolicy: 'delete',
+    inputs: reads.map((read) => `made/${read}`),
+    outputs: [`made/${name}`],
+    definition: null,
+    code: [pathToFileURL(join(root, 'code/rank.ts'))],
+    run,
+  };
+}
+
+function breaks(message: string): Work {
+  return () => Promise.reject(new Error(message));
+}
+
+// Resolves when the run behind a stream that a host left has ended.
+async function closed(stream: EventStream<KeepGoingEvent>): Promise<void> {
+  if (stream.closed) return;
+  await new Promise<void>((resolve) => {
+    stream.once('close', () => {
+      resolve();
+    });
+  });
+}
+
+test('a keep-going run runs each stage that reads nothing from a failed one; each stage below it, at any depth and also when it was up to date, gives upstream-failed and does not run', async () => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('incremental-', {
+    files,
+  });
+  const called: string[] = [];
+  const working = (name: string, reads: readonly string[]) =>
+    making(root.path, name, reads, async () => {
+      called.push(name);
+      await put(root.path, `made/${name}`, name);
+    });
+  const below = [
+    working('left', ['top']),
+    working('right', ['top']),
+    working('bottom', ['left', 'right']),
+  ];
+  await Array.fromAsync(
+    pipelineOf(root.path, [working('top', []), ...below]).run(),
+  );
+  called.length = 0;
+
+  // Act
+  const { events, error } = await drain(
+    pipelineOf(root.path, [
+      {
+        ...making(root.path, 'top', [], breaks('no key')),
+        definition: 'edited',
+      },
+      ...below,
+      working('other', []),
+      working('last', ['other']),
+    ]).run({ failurePolicy: 'keep-going' }),
+  );
+
+  // Assert
+  assert.ok(error instanceof StagesFailedError);
+  assert.deepEqual(events, [
+    { type: 'start', stage: 'top', reasons: [{ kind: 'definition' }] },
+    { type: 'failed', stage: 'top', error: error.errors[0] },
+    { type: 'upstream-failed', stage: 'left', failed: ['top'] },
+    { type: 'upstream-failed', stage: 'right', failed: ['top'] },
+    { type: 'upstream-failed', stage: 'bottom', failed: ['top'] },
+    { type: 'start', stage: 'other', reasons: [{ kind: 'never-run' }] },
+    { type: 'done', stage: 'other' },
+    { type: 'start', stage: 'last', reasons: [{ kind: 'never-run' }] },
+    { type: 'done', stage: 'last' },
+  ]);
+  assert.deepEqual(called, ['other', 'last']);
+});
+
+test('a stage below two failed stages names both, in run order and not in the order of the list', async () => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('incremental-', {
+    files,
+  });
+  const pipeline = pipelineOf(root.path, [
+    making(root.path, 'late', ['first'], breaks('late broke')),
+    making(root.path, 'early', [], breaks('early broke')),
+    making(root.path, 'first', [], writes(root.path, 'made/first', 'first')),
+    making(root.path, 'below', ['late', 'early'], breaks('never runs')),
+  ]);
+
+  // Act
+  const { events } = await drain(pipeline.run({ failurePolicy: 'keep-going' }));
+
+  // Assert
+  assert.deepEqual(events.at(-1), {
+    type: 'upstream-failed',
+    stage: 'below',
+    failed: ['early', 'late'],
+  });
+});
+
+void test.each(
+  [
+    { failing: ['a'], message: '1 stage failed' },
+    { failing: ['a', 'c'], message: '2 stages failed' },
+  ],
+  ({ failing, message }) =>
+    test(`a keep-going run ends with one StagesFailedError that holds the error of each failed event: ${message}`, async () => {
+      // Arrange
+      await using root = await new TemporaryFiles().directory('incremental-', {
+        files,
+      });
+      const pipeline = pipelineOf(
+        root.path,
+        ['a', 'b', 'c'].map((name) =>
+          making(
+            root.path,
+            name,
+            [],
+            failing.includes(name)
+              ? breaks(`${name} broke`)
+              : writes(root.path, `made/${name}`, name),
+          ),
+        ),
+      );
+
+      // Act
+      const given: StageFailedError[] = [];
+      const error = await (async () => {
+        try {
+          for await (const event of pipeline.run({
+            failurePolicy: 'keep-going',
+          }))
+            if (event.type === 'failed') given.push(event.error);
+        } catch (error) {
+          return error;
+        }
+        return undefined;
+      })();
+
+      // Assert
+      assert.ok(error instanceof StagesFailedError);
+      assert.equal(error.message, message);
+      assert.deepEqual(
+        error.errors.map(({ stage, cause }) => [
+          stage,
+          Error.isError(cause) ? cause.message : cause,
+        ]),
+        failing.map((name) => [name, `${name} broke`]),
+      );
+      assert.equal(given.length, failing.length);
+      for (const [index, each] of given.entries())
+        assert.equal(error.errors[index], each);
+    }),
+);
+
+test('a keep-going run in which no stage failed ends with no error', async () => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('incremental-', {
+    files,
+  });
+  const pipeline = pipelineOf(root.path, [
+    making(root.path, 'a', [], writes(root.path, 'made/a', 'a')),
+  ]);
+
+  // Act
+  const events = await Array.fromAsync(
+    pipeline.run({ failurePolicy: 'keep-going' }),
+  );
+
+  // Assert
+  assert.deepEqual(events, [
+    { type: 'start', stage: 'a', reasons: [{ kind: 'never-run' }] },
+    { type: 'done', stage: 'a' },
+  ]);
+});
+
+void test.each(
+  [
+    { policy: 'without a failure policy', options: {} },
+    { policy: 'under stop', options: { failurePolicy: 'stop' } },
+  ] satisfies readonly {
+    policy: string;
+    options: { failurePolicy?: 'stop' };
+  }[],
+  ({ policy, options }) =>
+    test(`${policy}, a run ends at the first failed stage with its StageFailedError, and gives no failed event and no event of a later stage`, async () => {
+      // Arrange
+      await using root = await new TemporaryFiles().directory('incremental-', {
+        files,
+      });
+      const pipeline = pipelineOf(root.path, [
+        making(root.path, 'a', [], breaks('a broke')),
+        making(root.path, 'below', ['a'], breaks('never runs')),
+        making(root.path, 'other', [], writes(root.path, 'made/other', '1')),
+      ]);
+
+      // Act
+      const { events, error } = await drain(pipeline.run(options));
+
+      // Assert
+      assert.deepEqual(events, [
+        { type: 'start', stage: 'a', reasons: [{ kind: 'never-run' }] },
+      ]);
+      assert.ok(error instanceof StageFailedError);
+      assert.equal(error.stage, 'a');
+      await assert.rejects(lockText(root.path), { code: 'ENOENT' });
+    }),
+);
+
+test('a host cannot ask a stop run for a failed or an upstream-failed event, and a policy in a variable gives both', async () => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('incremental-', {
+    files,
+  });
+  const pipeline = pipelineOf(root.path, [
+    making(root.path, 'a', [], breaks('a broke')),
+    making(root.path, 'below', ['a'], breaks('never runs')),
+  ]);
+  const seen: string[] = [];
+  const read = async (failurePolicy: FailurePolicy) => {
+    for await (const event of pipeline.run({ failurePolicy }))
+      if (event.type === 'failed') seen.push(`${event.error.stage} failed`);
+      else if (event.type === 'upstream-failed') seen.push(...event.failed);
+  };
+
+  // Act
+  await assert.rejects(async () => {
+    for await (const event of pipeline.run({ failurePolicy: 'stop' })) {
+      // @ts-expect-error a stop run gives no event of this type
+      if (event.type === 'failed') seen.push('failed');
+      // @ts-expect-error a stop run gives no event of this type
+      if (event.type === 'upstream-failed') seen.push('upstream-failed');
+    }
+  }, StageFailedError);
+  await assert.rejects(read('stop'), StageFailedError);
+  await assert.rejects(read('keep-going'), StagesFailedError);
+
+  // Assert
+  assert.deepEqual(seen, ['a failed', 'a']);
+});
+
+test('after a keep-going run the lock has the new entry of each stage that ran and the old entry of each other one; the next run starts the repaired stage and the stale ones below it, and no other', async () => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('incremental-', {
+    files,
+  });
+  const top = (run: Work) => making(root.path, 'top', [], run);
+  const writing = (name: string, reads: readonly string[], content = name) =>
+    making(root.path, name, reads, writes(root.path, `made/${name}`, content));
+  await Array.fromAsync(
+    pipelineOf(root.path, [
+      top(writes(root.path, 'made/top', 'top')),
+      writing('below', ['top']),
+      writing('other', []),
+    ]).run(),
+  );
+  const before = await lockStages(root.path);
+  const edited = [
+    writing('below', ['top']),
+    writing('new', ['top']),
+    { ...writing('other', [], 'other, again'), definition: 'edited' },
+  ];
+
+  // Act
+  await drain(
+    pipelineOf(root.path, [
+      { ...top(breaks('no key')), definition: 'edited' },
+      ...edited,
+    ]).run({ failurePolicy: 'keep-going' }),
+  );
+  const after = await lockStages(root.path);
+  const events = await Array.fromAsync(
+    pipelineOf(root.path, [
+      {
+        ...top(writes(root.path, 'made/top', 'top, again')),
+        definition: 'edited',
+      },
+      ...edited,
+    ]).run({ failurePolicy: 'keep-going' }),
+  );
+
+  // Assert
+  assert.deepEqual(Object.keys(after), ['below', 'other', 'top']);
+  assert.deepEqual(after['top'], before['top']);
+  assert.deepEqual(after['below'], before['below']);
+  assert.equal(record(after['other'])['definition'], digest('"edited"'));
+  assert.deepEqual(events, [
+    { type: 'start', stage: 'top', reasons: [{ kind: 'definition' }] },
+    { type: 'done', stage: 'top' },
+    {
+      type: 'start',
+      stage: 'below',
+      reasons: [{ kind: 'input', path: 'made/top', change: 'modified' }],
+    },
+    { type: 'done', stage: 'below' },
+    { type: 'start', stage: 'new', reasons: [{ kind: 'never-run' }] },
+    { type: 'done', stage: 'new' },
+    { type: 'skip', stage: 'other' },
+  ]);
+});
+
+test('a stage below a failed one is cut off in the next run when the repaired stage writes the bytes that the lock has', async () => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('incremental-', {
+    files,
+  });
+  const over = (run: Work, definition: JsonValue) =>
+    pipelineOf(root.path, [
+      { ...making(root.path, 'top', [], run), definition },
+      making(root.path, 'below', ['top'], writes(root.path, 'made/below', '1')),
+    ]);
+  const work = writes(root.path, 'made/top', 'top');
+  await Array.fromAsync(over(work, 1).run());
+  await drain(over(breaks('no key'), 2).run({ failurePolicy: 'keep-going' }));
+
+  // Act
+  const events = await Array.fromAsync(over(work, 2).run());
+
+  // Assert
+  assert.deepEqual(events, [
+    { type: 'start', stage: 'top', reasons: [{ kind: 'definition' }] },
+    { type: 'done', stage: 'top' },
+    { type: 'cutoff', stage: 'below' },
+  ]);
+});
+
+void test.each(
+  [
+    {
+      wrote: 'its recorded bytes again is skipped by the next run',
+      content: 'recorded',
+      expected: [{ type: 'skip', stage: 'a' }],
+    },
+    {
+      wrote: 'other bytes runs again',
+      content: 'half of it',
+      expected: [
+        {
+          type: 'start',
+          stage: 'a',
+          reasons: [{ kind: 'output', path: 'made/a', change: 'modified' }],
+        },
+        { type: 'done', stage: 'a' },
+      ],
+    },
+  ] satisfies readonly {
+    wrote: string;
+    content: string;
+    expected: readonly RunEvent[];
+  }[],
+  ({ wrote, content, expected }) =>
+    test(`a stage that failed after it wrote ${wrote}`, async () => {
+      // Arrange
+      await using root = await new TemporaryFiles().directory('incremental-', {
+        files,
+      });
+      const over = (run: Work) =>
+        pipelineOf(root.path, [making(root.path, 'a', [], run)]);
+      const work = writes(root.path, 'made/a', 'recorded');
+      await Array.fromAsync(over(work).run());
+      await rm(join(root.path, 'made/a'));
+      const failed = await drain(
+        over(async () => {
+          await put(root.path, 'made/a', content);
+          throw new Error('broke after it wrote');
+        }).run({ failurePolicy: 'keep-going' }),
+      );
+
+      // Act
+      const events = await Array.fromAsync(over(work).run());
+
+      // Assert
+      assert.ok(failed.error instanceof StagesFailedError);
+      assert.deepEqual(events, expected);
+    }),
+);
+
+test('a keep-going run goes past a declared output that is missing after the run', async () => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('incremental-', {
+    files,
+  });
+  const pipeline = pipelineOf(root.path, [
+    making(root.path, 'a', [], async () => {}),
+    making(root.path, 'b', [], writes(root.path, 'made/b', 'b')),
+  ]);
+
+  // Act
+  const { events, error } = await drain(
+    pipeline.run({ failurePolicy: 'keep-going' }),
+  );
+
+  // Assert
+  assert.deepEqual(events.at(-1), { type: 'done', stage: 'b' });
+  assert.ok(error instanceof StagesFailedError);
+  assert.ok(error.errors[0].cause instanceof MissingOutputError);
+});
+
+test('a code module that does not parse ends a keep-going run at once, with its own error and not with a StagesFailedError', async () => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('incremental-', {
+    files: { ...files, 'code/broken.ts': 'export const = 1;\n' },
+  });
+  const called: string[] = [];
+  const pipeline = pipelineOf(root.path, [
+    making(root.path, 'a', [], breaks('a broke')),
+    {
+      ...making(root.path, 'broken', [], breaks('never runs')),
+      code: [pathToFileURL(join(root.path, 'code/broken.ts'))],
+    },
+    making(root.path, 'c', [], async () => {
+      called.push('c');
+    }),
+  ]);
+
+  // Act
+  const { events, error } = await drain(
+    pipeline.run({ failurePolicy: 'keep-going' }),
+  );
+
+  // Assert
+  assert.equal(events.length, 2);
+  assert.partialDeepStrictEqual(events[1], { type: 'failed', stage: 'a' });
+  assert.ok(error instanceof SyntaxError);
+  assert.deepEqual(called, []);
+});
+
+void test.each(
+  [
+    {
+      manual: 'is a target passes the failure on',
+      targets: ['judge', 'reader'],
+      expected: [
+        ['start', 'top'],
+        ['failed', 'top'],
+        ['upstream-failed', 'judge'],
+        ['upstream-failed', 'reader'],
+      ],
+    },
+    {
+      manual: 'is held passes no failure on: the stage that reads it runs',
+      targets: ['top', 'reader'],
+      expected: [
+        ['start', 'top'],
+        ['failed', 'top'],
+        ['start', 'reader'],
+        ['done', 'reader'],
+      ],
+    },
+  ] satisfies readonly {
+    manual: string;
+    targets: readonly [string, ...string[]];
+    expected: readonly (readonly [KeepGoingEvent['type'], string])[];
+  }[],
+  ({ manual, targets, expected }) =>
+    test(`under keep-going, a manual stage that ${manual}`, async () => {
+      // Arrange
+      await using root = await new TemporaryFiles().directory('incremental-', {
+        files: { ...files, 'made/judge': 'graded before' },
+      });
+      const pipeline = pipelineOf(root.path, [
+        making(root.path, 'top', [], breaks('no key')),
+        {
+          ...making(root.path, 'judge', ['top'], breaks('never runs')),
+          trigger: 'manual',
+        },
+        making(
+          root.path,
+          'reader',
+          ['judge'],
+          writes(root.path, 'made/reader', '1'),
+        ),
+      ]);
+
+      // Act
+      const given: (readonly [string, string])[] = [];
+      await (async () => {
+        for await (const event of pipeline.run({
+          targets,
+          failurePolicy: 'keep-going',
+        }))
+          given.push([event.type, event.stage]);
+      })().catch((error: unknown) => {
+        assert.ok(error instanceof StagesFailedError);
+      });
+
+      // Assert
+      assert.deepEqual(given, expected);
+    }),
+);
+
+void test.each(
+  [
+    {
+      stage: 'then ends as usual',
+      end: async () => {},
+      last: [{ type: 'done', stage: 'b' }],
+    },
+    {
+      stage: 'then throws',
+      end: () => Promise.reject(new Error('stopped')),
+      last: [],
+    },
+  ] satisfies readonly {
+    stage: string;
+    end: () => Promise<void>;
+    last: readonly RunEvent[];
+  }[],
+  ({ stage, end, last }) =>
+    test(`a keep-going run that had a failure and is aborted during a stage that ${stage} ends with the abort reason, and no later stage gives an event`, async () => {
+      // Arrange
+      await using root = await new TemporaryFiles().directory('incremental-', {
+        files,
+      });
+      const controller = new AbortController();
+      const pipeline = pipelineOf(root.path, [
+        making(root.path, 'a', [], breaks('a broke')),
+        making(root.path, 'b', [], async () => {
+          await put(root.path, 'made/b', 'b');
+          controller.abort();
+          await end();
+        }),
+        making(root.path, 'below', ['a'], breaks('never runs')),
+        making(root.path, 'c', [], breaks('never runs')),
+      ]);
+
+      // Act
+      const { events, error } = await drain(
+        pipeline.run({
+          signal: controller.signal,
+          failurePolicy: 'keep-going',
+        }),
+      );
+
+      // Assert
+      assert.equal(error, controller.signal.reason);
+      assert.partialDeepStrictEqual(events[1], { type: 'failed', stage: 'a' });
+      assert.deepEqual(events.slice(2), [
+        { type: 'start', stage: 'b', reasons: [{ kind: 'never-run' }] },
+        ...last,
+      ]);
+    }),
+);
+
+test('an abort while the last failed event still waits in the stream ends a keep-going run with the abort reason', async () => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('incremental-', {
+    files,
+  });
+  const controller = new AbortController();
+  const stream = pipelineOf(root.path, [
+    making(root.path, 'a', [], breaks('a broke')),
+  ]).run({ signal: controller.signal, failurePolicy: 'keep-going' });
+
+  // Act: the host holds the start event until the failed event waits behind it.
+  const types: string[] = [];
+  const error = await (async () => {
+    try {
+      for await (const event of stream) {
+        types.push(event.type);
+        if (event.type !== 'start') continue;
+        while (stream.readableLength === 0 && !stream.destroyed)
+          await scheduler.yield();
+        controller.abort();
+      }
+    } catch (error) {
+      return error;
+    }
+    return undefined;
+  })();
+
+  // Assert
+  assert.deepEqual(types, ['start', 'failed']);
+  assert.equal(error, controller.signal.reason);
+});
+
+test('a host that breaks at a failed event starts no later stage, and the next run gets the file lock', async () => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('incremental-', {
+    files,
+  });
+  const called: string[] = [];
+  const pipeline = pipelineOf(root.path, [
+    making(root.path, 'a', [], breaks('a broke')),
+    making(root.path, 'b', [], async () => {
+      called.push('b');
+      await put(root.path, 'made/b', 'b');
+    }),
+  ]);
+  const stream = pipeline.run({ failurePolicy: 'keep-going' });
+
+  // Act
+  for await (const event of stream) if (event.type === 'failed') break;
+  await closed(stream);
+  const before = [...called];
+  const next = await drain(pipeline.run({ failurePolicy: 'keep-going' }));
+
+  // Assert
+  assert.deepEqual(before, []);
+  assert.deepEqual(called, ['b']);
+  assert.ok(next.error instanceof StagesFailedError);
+});
+
+void test.each(
+  (
+    [
+      { at: 'done', failurePolicy: 'stop' },
+      { at: 'failed', failurePolicy: 'keep-going' },
+    ] as const
+  ).flatMap(({ at, failurePolicy }) => [
+    {
+      host: 'break',
+      at,
+      failurePolicy,
+      starts: 1,
+      later: 'end at once',
+      stop: async (stream: EventStream<KeepGoingEvent>) => {
+        for await (const event of stream) if (event.type === at) break;
+      },
+    },
+    {
+      host: 'take(2)',
+      at,
+      failurePolicy,
+      starts: 1,
+      later: 'end at once',
+      stop: async (stream: EventStream<KeepGoingEvent>) => {
+        await stream.take(2).toArray();
+      },
+    },
+    {
+      host: 'find()',
+      at,
+      failurePolicy,
+      starts: 2,
+      later: 'end once the host left',
+      stop: async (stream: EventStream<KeepGoingEvent>) => {
+        await stream.find((event: KeepGoingEvent) => event.type === at);
+      },
+    },
+    {
+      host: 'filter() for that one event, then take(1),',
+      at,
+      failurePolicy,
+      starts: 8,
+      later: 'end at once',
+      stop: async (stream: EventStream<KeepGoingEvent>) => {
+        await stream
+          .filter(
+            (event: KeepGoingEvent) =>
+              event.type === at && event.stage === 'stage 1',
+          )
+          .take(1)
+          .toArray();
+      },
+    },
+  ]),
+  ({ host, at, failurePolicy, starts, later, stop }) =>
+    test(`a host that stops a run of eight stages with ${host} at the ${at} event of the first one starts ${starts}`, async () => {
+      // Arrange
+      await using root = await new TemporaryFiles().directory('incremental-', {
+        files,
+      });
+      const started: string[] = [];
+      const stream = pipelineOf(
+        root.path,
+        [1, 2, 3, 4, 5, 6, 7, 8].map((place) => {
+          const name = `stage ${place}`;
+          return making(root.path, name, [], async () => {
+            started.push(name);
+            // find() leaves while the second stage runs. A stage that ended
+            // before it left would let one more start.
+            if (later === 'end once the host left' && place > 1)
+              while (!stream.destroyed) await scheduler.yield();
+            if (at === 'failed' && place === 1) throw new Error('no key');
+            await put(root.path, `made/${name}`, name);
+          });
+        }),
+      ).run({ failurePolicy });
+
+      // Act
+      await stop(stream);
+      await closed(stream);
+
+      // Assert
+      assert.equal(started.length, starts);
     }),
 );

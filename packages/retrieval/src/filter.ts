@@ -1,6 +1,7 @@
 import type { Passage } from './passage.ts';
 
-type StoredField = 'source' | 'seq' | 'start' | 'end';
+/** The fields of a stored passage that a filter or a collapse can name. */
+export type StoredField = 'source' | 'seq' | 'start' | 'end';
 
 /**
  * The fields that a filter can name on a passage type, with their value
@@ -16,7 +17,8 @@ export type FilterFields<P extends Passage> = {
   ]: P['metadata'][K];
 };
 
-type Comparison<P extends Passage> = {
+/** A condition of a `Filter` on one field, with the value types of that field. */
+export type FilterComparison<P extends Passage> = {
   [F in keyof FilterFields<P>]:
     | {
         readonly field: F;
@@ -40,4 +42,4 @@ export type Filter<P extends Passage = Passage> =
       readonly operator: 'AND' | 'OR' | 'NOT';
       readonly conditions: readonly Filter<P>[];
     }
-  | Comparison<P>;
+  | FilterComparison<P>;

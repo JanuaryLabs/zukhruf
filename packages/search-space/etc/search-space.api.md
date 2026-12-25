@@ -7,7 +7,7 @@
 // @public
 export type Ban<F extends Factors> = {
     readonly when: {
-        readonly [N in Declared<F>['name']]?: ClauseFor<Extract<Declared<F>, {
+        readonly [N in DeclaredFactor<F>['name']]?: ClauseFor<Extract<DeclaredFactor<F>, {
             readonly name: N;
         }>['factor']>;
     };
@@ -23,7 +23,15 @@ export type Bound = {
 };
 
 // @public
+export type BoxedIntersection<F extends Factors> = {
+    [K in keyof F]: (box: [FactorValues<K, F[K]>]) => void;
+}[keyof F] extends (box: infer I) => void ? I : never;
+
+// @public
 export type Clause = readonly [Scalar, ...Scalar[]] | Bound;
+
+// @public
+export type ClauseFor<D> = D extends Range ? D extends ContinuousRange ? Bound : readonly [number, ...number[]] | Bound : D extends readonly (infer L extends Level)[] ? readonly [L['value'], ...L['value'][]] : never;
 
 // @public
 export class Configuration<F extends Factors> {
@@ -34,6 +42,12 @@ export class Configuration<F extends Factors> {
 }
 
 // @public
+export type ContinuousRange = Extract<Range, {
+    readonly type: 'float';
+    readonly step?: never;
+}>;
+
+// @public
 export function coveringArray<const F extends Factors>(space: SearchSpace<F>, options: CoveringArrayOptions): Configuration<F>[];
 
 // @public
@@ -41,10 +55,28 @@ export type CoveringArrayOptions = {
     readonly strength: number;
 };
 
+// @public
+export type DeclaredFactor<F extends Factors> = {
+    [N in keyof F & string]: {
+        readonly name: N;
+        readonly factor: F[N];
+    } | (F[N] extends readonly (infer L)[] ? L extends {
+        readonly factors: infer C extends Factors;
+    } ? DeclaredFactor<C> : never : never);
+}[keyof F & string];
+
+// @public
+export type Factor = readonly [Level, ...Level[]] | Range;
+
 // @public (undocumented)
 export type Factors = {
     readonly [name: string]: Factor;
 };
+
+// @public
+export type FactorValues<N extends PropertyKey, D> = D extends Range ? {
+    readonly [K in N]: number;
+} : D extends readonly (infer L)[] ? LevelValues<N, L> : never;
 
 // @public
 export function fractional<const F extends Factors>(space: SearchSpace<F>, options: FractionalOptions): Configuration<F>[];
@@ -75,7 +107,27 @@ export type Level = {
 };
 
 // @public
+export type LevelValues<N extends PropertyKey, L> = ([PlainLevel<L>] extends [never] ? never : {
+    readonly [K in N]: Extract<PlainLevel<L>, Level>['value'];
+}) | (ParentLevel<L> extends infer P ? P extends {
+    readonly value: Scalar;
+    readonly factors: infer C extends Factors;
+} ? {
+    readonly [K in N]: P['value'];
+} & Values<C> : never : never);
+
+// @public
 export function neighbourhood<const F extends Factors>(space: SearchSpace<F>, configuration: Configuration<F>): Configuration<F>[];
+
+// @public
+export type ParentLevel<L> = L extends {
+    readonly factors: Factors;
+} ? L : never;
+
+// @public
+export type PlainLevel<L> = L extends {
+    readonly factors: Factors;
+} ? never : L;
 
 // @public
 export interface Random {
@@ -84,40 +136,45 @@ export interface Random {
     random(size: number): number[];
 }
 
-// Warning: (ae-forgotten-export) The symbol "Bounds" needs to be exported by the entry point index.d.ts
-//
 // @public
 export type Range =
 /** Every integer. */
-(Bounds & {
+(RangeBounds & {
     readonly type: 'int';
     readonly step?: never;
     readonly log?: never;
-}) | (Bounds & {
+}) | (RangeBounds & {
     readonly type: 'int';
     readonly step: number;
     readonly log?: never;
-}) | (Bounds & {
+}) | (RangeBounds & {
     readonly type: 'int';
     readonly log: true;
     readonly step?: never;
 })
 /** Continuous. */
-| (Bounds & {
+| (RangeBounds & {
     readonly type: 'float';
     readonly step?: never;
     readonly log?: never;
-}) | (Bounds & {
+}) | (RangeBounds & {
     readonly type: 'float';
     readonly step: number;
     readonly log?: never;
 })
 /** Continuous, drawn on a log scale. */
-| (Bounds & {
+| (RangeBounds & {
     readonly type: 'float';
     readonly log: true;
     readonly step?: never;
 });
+
+// @public
+export type RangeBounds = {
+    readonly low: number;
+    readonly high: number;
+    readonly source: string;
+};
 
 // @public
 export function responseSurface<const F extends Factors>(space: SearchSpace<F>, options: ResponseSurfaceOptions): Configuration<F>[];
@@ -196,17 +253,10 @@ export type Size = {
     readonly kind: 'infinite';
 };
 
-// Warning: (ae-forgotten-export) The symbol "Flatten" needs to be exported by the entry point index.d.ts
-// Warning: (ae-forgotten-export) The symbol "BoxedIntersection" needs to be exported by the entry point index.d.ts
-//
 // @public
-export type Values<F extends Factors> = Flatten<BoxedIntersection<F> extends readonly [unknown] ? BoxedIntersection<F>[0] : never>;
-
-// Warnings were encountered during analysis:
-//
-// src/space.ts:72:3 - (ae-forgotten-export) The symbol "Factor" needs to be exported by the entry point index.d.ts
-// src/space.ts:155:3 - (ae-forgotten-export) The symbol "Declared" needs to be exported by the entry point index.d.ts
-// src/space.ts:155:3 - (ae-forgotten-export) The symbol "ClauseFor" needs to be exported by the entry point index.d.ts
+export type Values<F extends Factors> = BoxedIntersection<F> extends infer B extends readonly [unknown] ? B[0] extends infer V ? V extends unknown ? {
+    [K in keyof V]: V[K];
+} : never : never : never;
 
 // (No @packageDocumentation comment for this package)
 

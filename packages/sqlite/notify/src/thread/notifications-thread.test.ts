@@ -11,6 +11,7 @@ import {
   getTestContext,
 } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
+import { pathToFileURL } from 'node:url';
 import { Worker } from 'node:worker_threads';
 
 import { createClock } from '@sinonjs/fake-timers';
@@ -219,8 +220,9 @@ function settledFlag(promise: Promise<unknown>): { readonly settled: boolean } {
  * Runs `scenario` in a host process of its own, from a file: a host started
  * with --eval cannot start a thread of a file, since the thread inherits its
  * --input-type. The scenario writes its report as a JSON line of stdout.
+ * `flags` are Node.js flags of the host, which its threads inherit.
  */
-async function startHost(dir: string, scenario: string) {
+async function startHost(dir: string, scenario: string, ...flags: string[]) {
   const file = join(dir, 'host.mjs');
   await writeFile(
     file,
@@ -242,7 +244,7 @@ async function startHost(dir: string, scenario: string) {
   // As fork() does, the host gets the Node.js flags of this process.
   const host = await new Command(
     process.execPath,
-    [...process.execArgv, file],
+    [...process.execArgv, ...flags, file],
     {
       name: 'host',
       env: process.env,
@@ -786,6 +788,96 @@ describe('NotificationsThread', () => {
       assert.equal(sqliteResultCode(onThread)?.code, 1, 'SQLITE_ERROR');
       assert.deepEqual(seen(onThread), seen(onMain));
     });
+
+    void it.each<{ event: 'error' | 'warning'; sql: string; message: string }>(
+      [
+        {
+          event: 'error',
+          // The wake cannot read the queue.
+          sql: 'DROP TABLE zukhruf_notify_queue',
+          message: 'no such table: zukhruf_notify_queue',
+        },
+        {
+          event: 'warning',
+          // The wake reads the row, and then cannot write its position. The
+          // dispose needs the same table, so it rejects after the report.
+          sql: `
+            INSERT INTO zukhruf_notify_queue (channel, payload, process_id) VALUES ('jobs', 'provisions', 1);
+            DROP TABLE zukhruf_notify_listener;
+          `,
+          message: 'no such table: zukhruf_notify_listener',
+        },
+      ],
+      ({ event, sql, message }) =>
+        it(`gives an error with a function field to '${event}' with its class and message, and names the field as omitted`, async (t) => {
+          // Arrange: a host whose thread gets a function field on each error of
+          // node:sqlite, as an instrumentation of the driver can add one.
+          await using folder = await new TemporaryFiles().directory('notify-');
+          const preload = join(folder.path, 'preload.mjs');
+          await writeFile(
+            preload,
+            `
+              import { DatabaseSync, StatementSync } from 'node:sqlite';
+              import { isMainThread } from 'node:worker_threads';
+              const addField = (prototype, method) => {
+                const original = prototype[method];
+                prototype[method] = function (...args) {
+                  try {
+                    return original.apply(this, args);
+                  } catch (error) {
+                    throw Object.assign(error, { retry() {} });
+                  }
+                };
+              };
+              if (!isMainThread) {
+                for (const method of ['prepare', 'exec']) addField(DatabaseSync.prototype, method);
+                for (const method of ['all', 'get', 'run']) addField(StatementSync.prototype, method);
+              }
+            `,
+          );
+
+          // Act: the table goes under the listener, and a byte on a connection to
+          // its address, as a sender writes, wakes it.
+          await using child = await startHost(
+            folder.path,
+            `
+              import { PipeAddress } from ${JSON.stringify(import.meta.resolve('@zukhruf/pipes'))};
+              import { omittedFields } from ${JSON.stringify(import.meta.resolve('@zukhruf/rpc'))};
+              const path = join(dir, 'app.sqlite');
+              await using notifications = new NotificationsThread({ path, clock: globalThis });
+              const failed = Promise.withResolvers();
+              for (const event of ['error', 'warning'])
+                notifications.on(event, (error) => failed.resolve({ event, error }));
+              await notifications.listen('jobs');
+              using own = new DatabaseSync(path, { timeout: 5000 });
+              const { address } = own.prepare('SELECT address FROM zukhruf_notify_listener').get();
+              own.exec(${JSON.stringify(sql)});
+              await using sender = await new PipeAddress(address).connect();
+              sender.write('\\0');
+              const { event, error } = await failed.promise;
+              report({
+                event,
+                class: error.constructor.name,
+                message: error.message,
+                code: error.code,
+                omitted: omittedFields(error),
+              });
+            `,
+            '--import',
+            pathToFileURL(preload).href,
+          );
+          const report = await child.report(t.signal);
+
+          // Assert
+          assert.deepEqual(report, {
+            event,
+            class: 'Error',
+            message,
+            code: 'ERR_SQLITE_ERROR',
+            omitted: ['retry'],
+          });
+        }),
+    );
 
     it("gives a DOMException of the thread to 'error' as a DOMException with its name", async (t) => {
       // Arrange: a real 'error' message of the thread, captured on its port.

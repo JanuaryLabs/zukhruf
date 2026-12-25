@@ -6,7 +6,7 @@ import { type QueryFormat, type WhenText, orText } from './query-format.ts';
 import type { SplitData } from './topics-with-qrels.ts';
 import type { Topics, TopicsData } from './topics.ts';
 
-type Options = { readonly split: string };
+export type BeirSplitOptions = { readonly split: string };
 
 /** `corpus.jsonl`, `queries.jsonl` and `qrels/<split>.tsv`, as BEIR's GenericDataLoader loads one split of a folder. */
 export class BeirLayout<Q = string> implements Layout<Q> {
@@ -19,13 +19,13 @@ export class BeirLayout<Q = string> implements Layout<Q> {
    */
   constructor(
     options:
-      | (Options & { readonly queries: QueryFormat<Q> })
-      | WhenText<Q, Options & { readonly queries?: never }>,
+      | (BeirSplitOptions & { readonly queries: QueryFormat<Q> })
+      | WhenText<Q, BeirSplitOptions & { readonly queries?: never }>,
   );
   constructor({
     split,
     queries,
-  }: Options & { readonly queries?: QueryFormat<Q> }) {
+  }: BeirSplitOptions & { readonly queries?: QueryFormat<Q> }) {
     this.#split = split;
     this.#files = new CollectionFiles(
       `qrels/${split}.tsv`,

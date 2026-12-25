@@ -5,9 +5,11 @@ import type { Clock, ClockTimer, Job } from 'pg-boss';
 
 import { Latch } from '@zukhruf/async';
 import {
+  type CalledMethod,
   Client,
   ConnectionLostError,
   ConnectionSupervisor,
+  type NotifiedMethod,
   type RpcMessage,
   Server,
   WorkerConnection,
@@ -101,7 +103,7 @@ export class EngineThread {
     });
   }
 
-  call<M extends keyof ThreadMethods>(
+  call<M extends CalledMethod<ThreadMethods>>(
     method: M,
     params: Parameters<ThreadMethods[M]>,
   ): Promise<Awaited<ReturnType<ThreadMethods[M]>>> {
@@ -115,7 +117,7 @@ export class EngineThread {
   }
 
   /** Nothing goes to a thread that is ending: a timer or a clock may still move meanwhile. */
-  notify<M extends keyof ThreadMethods>(
+  notify<M extends NotifiedMethod<ThreadMethods>>(
     method: M,
     params: Parameters<ThreadMethods[M]>,
   ) {

@@ -203,6 +203,18 @@ test('fromSql refuses a BLOB whose length does not fit its type', () => {
   assert.throws(() => fromSql(Vector, new Uint8Array(0)), RangeError);
 });
 
+test('fromSql refuses a BLOB with a float32 value that is not finite', () => {
+  // Arrange
+  const blob = new Uint8Array(8);
+  new DataView(blob.buffer).setFloat32(4, Number.NaN, true);
+
+  // Act and Assert
+  assert.throws(() => fromSql(Vector, blob), {
+    name: 'RangeError',
+    message: 'Element 1 of the vector is not a finite float32 number',
+  });
+});
+
 function withInstall(): DatabaseSync {
   const database = open(':memory:');
   install(database);

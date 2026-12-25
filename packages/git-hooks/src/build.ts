@@ -3,7 +3,7 @@ import type { Push } from './push.ts';
 import { MissingLockfileError } from './snapshot/snapshots.ts';
 import { type Outcome, Step } from './step.ts';
 
-interface BuildOptions {
+export interface BuildOptions {
   // The nx targets to run on all projects.
   readonly targets?: readonly string[];
   // The number of tasks that nx runs at the same time.

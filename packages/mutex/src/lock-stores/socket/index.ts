@@ -8,3 +8,4 @@ export { ProtocolVersionError } from './protocol-version-error.ts';
 export { CoordinatorUnavailableError } from '../remote/coordinator-unavailable-error.ts';
 export { GrantFailedError } from '../remote/grant-failed-error.ts';
 export { NetworkDirectoryError } from '@zukhruf/fs';
+export type * from '../fifo-store-types.ts';

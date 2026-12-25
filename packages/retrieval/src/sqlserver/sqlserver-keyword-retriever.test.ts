@@ -5,7 +5,13 @@ import { MssqlDataSource } from '@zukhruf/sql/mssql';
 import { waitFor } from '@zukhruf/testing/async';
 import { SqlServer } from '@zukhruf/testing/sqlserver';
 
-import { FieldCollapse, InnerHits, SumScore } from '../index.ts';
+import {
+  FieldCollapse,
+  type GroupScore,
+  InnerHits,
+  type ScoreScale,
+  SumScore,
+} from '../index.ts';
 import {
   ContainsAll,
   ContainsAny,
@@ -1796,9 +1802,21 @@ test(
         collapse,
       ]),
       [
-        ['a1', ranks.get('a1'), { field: 'source', values: ['A'] }],
-        ['b1', ranks.get('b1'), { field: 'source', values: ['B'] }],
-        ['c1', ranks.get('c1'), { field: 'source', values: ['C'] }],
+        [
+          'a1',
+          ranks.get('a1'),
+          { field: 'source', nullPolicy: 'collapse', values: ['A'] },
+        ],
+        [
+          'b1',
+          ranks.get('b1'),
+          { field: 'source', nullPolicy: 'collapse', values: ['B'] },
+        ],
+        [
+          'c1',
+          ranks.get('c1'),
+          { field: 'source', nullPolicy: 'collapse', values: ['C'] },
+        ],
       ],
     );
     assert.deepEqual(heads[0]?.passage, {
@@ -1934,8 +1952,9 @@ test(
           rank('s1a') + rank('s1b'),
           {
             field: 'metadata.product',
+            nullPolicy: 'collapse',
             values: ['p'],
-            over: { field: 'source', values: ['S1'] },
+            over: { field: 'source', nullPolicy: 'collapse', values: ['S1'] },
           },
         ],
         [
@@ -1943,8 +1962,9 @@ test(
           rank('s3a'),
           {
             field: 'metadata.product',
+            nullPolicy: 'collapse',
             values: ['q'],
-            over: { field: 'source', values: ['S3'] },
+            over: { field: 'source', nullPolicy: 'collapse', values: ['S3'] },
           },
         ],
       ],
@@ -2050,7 +2070,11 @@ test(
         [
           'h1',
           (ranks.get('h1') ?? 0) + (ranks.get('z2') ?? 0),
-          { field: 'metadata.tags', values: ['z', 'a'] },
+          {
+            field: 'metadata.tags',
+            nullPolicy: 'collapse',
+            values: ['z', 'a'],
+          },
         ],
       ],
     );
@@ -2155,5 +2179,41 @@ test(
         ['b1', [], 0],
       ],
     );
+  },
+);
+
+test(
+  'the grouping SQL of a keyword search states its scale, additive, which a group score of the host reads',
+  { skip: emulation },
+  async (t) => {
+    // Arrange
+    await using database = await server().database();
+    await using source = new MssqlDataSource(database.config);
+    await contract(
+      source,
+      [{ id: 'a1', source: 'A', text: 'rotate the key' }],
+      t.signal,
+    );
+    const scales: string[] = [];
+    const recordsScale: GroupScore<ScoreScale> = {
+      aggregate: (score, sql) => {
+        scales.push(sql.scale);
+        return sql.sql`max(${score})`;
+      },
+    };
+    const retriever = new SqlServerKeywordRetriever({
+      matching: new ContainsAll(indexOver(source)),
+      grouping: new FieldCollapse({
+        field: 'source',
+        groupScore: recordsScale,
+      }),
+    });
+
+    // Act
+    const heads = (await retriever.retrieve('rotate')).passages;
+
+    // Assert
+    assert.deepEqual(ids(heads), ['a1']);
+    assert.deepEqual(scales, ['additive']);
   },
 );
