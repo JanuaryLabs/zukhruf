@@ -221,3 +221,18 @@
     font-size: var(--field-label-font-size, var(--text-sm));
   }
 }
+
+/*
+ * the description of a destructive Alert takes the full --destructive. nova's
+ * 90% of it is 4.496:1 on the light card by axe-core, under the 4.5:1 of WCAG
+ * 2.2 SC 1.4.3; the full colour is 4.77:1, and 6.2:1 in dark. nova's class is
+ * on the Alert and its selector is (0,2,0), so (0,3,0) wins without relying on
+ * source order. The Alert is matched by group/alert, which every alertVariants()
+ * carries, so an element with the classes of an Alert takes the colour too.
+ */
+@layer utilities {
+  .group\/alert.\*\:data-\[slot\=alert-description\]\:text-destructive\/90
+    > [data-slot='alert-description'] {
+    color: var(--destructive);
+  }
+}

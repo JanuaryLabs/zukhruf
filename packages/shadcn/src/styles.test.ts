@@ -409,7 +409,22 @@ describe('the stylesheet of @zukhruf/shadcn', () => {
     );
   });
 
-  test('each control still has the nova class that its token patch is keyed on, so a sync that drops one fails here', async () => {
+  test('the description of a destructive Alert takes the full --destructive, in the layer of the utility it beats', async () => {
+    // Act
+    const css = await buildAppStylesheet();
+
+    // Assert
+    assert.equal(
+      layerOf(
+        css,
+        /\.group\\\/alert\.\\\*\\:data-\\\[slot\\=alert-description\\\]\\:text-destructive\\\/90\s*>\s*\[data-slot=['"]?alert-description['"]?\]\s*\{\s*color:\s*var\(--destructive\);?\s*\}/,
+      ),
+      'utilities',
+      'In an earlier layer the patch loses to the text-destructive/90 of the Alert, whose contrast on the light card is under 4.5:1',
+    );
+  });
+
+  test('each component still has the nova class that its patch is keyed on, so a sync that drops one fails here', async () => {
     // Arrange
     const { createElement: h } = await import('react');
     const { renderToStaticMarkup } = await import('react-dom/server');
@@ -459,6 +474,11 @@ describe('the stylesheet of @zukhruf/shadcn', () => {
       ],
       [h(kit.FieldLabel), 'field-label', ['text-sm']],
       [h(kit.FieldTitle), 'field-label', ['text-sm']],
+      [
+        h(kit.Alert, { variant: 'destructive' }),
+        'alert',
+        ['group/alert', '*:data-[slot=alert-description]:text-destructive/90'],
+      ],
     ] as const;
 
     // Act
