@@ -94,7 +94,8 @@ export async function namesIn(folder: string): Promise<DiskName[]> {
 function pathOnDisk({ parentPath, name }: Dirent<Buffer>): DiskName {
   return diskName(
     Buffer.concat([
-      // Typed as a string, and a Buffer in a folder below the one listed.
+      // Typed as a string, and a Buffer in a folder below the one listed, or
+      // when the folder was given as one.
       Buffer.from(parentPath),
       Buffer.from(sep),
       name,
@@ -104,7 +105,7 @@ function pathOnDisk({ parentPath, name }: Dirent<Buffer>): DiskName {
 
 /** The entries of a folder, each with its path and what it is. */
 export async function entriesIn(
-  folder: string,
+  folder: string | Buffer,
 ): Promise<{ readonly path: DiskName; readonly entry: Dirent<Buffer> }[]> {
   const entries = await readdir(folder, {
     withFileTypes: true,

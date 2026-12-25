@@ -89,7 +89,7 @@ A file that a prune renamed to `.prune-<uuid>-<hash>` in its own folder, to look
 _Avoid_: Temporary file, trash, leftover
 
 **In use**:
-Said of a file that the way of a use meets, so a prune leaves it. A use is a path that a stage which stays needs: an output, an input path, a module, or a file that its entry records. The way is each name and each file that the disk meets when it follows that path, link by link, also through a held file.
+Said of a file that the way of a use meets, so a prune leaves it. A use is a path that a stage which stays needs: an output, an input path, a module, or a file that its entry records. The way is each name, each link and each file that the disk meets when it follows that path, also through a held file, and for an output folder when it follows any path in it.
 _Avoid_: Referenced, reachable, live
 
 **Prunable stage**:
