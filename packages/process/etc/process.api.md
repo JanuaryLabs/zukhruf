@@ -147,6 +147,16 @@ export interface Output {
 }
 
 // @public
+export class OutputCutError extends Error {
+    constructor(process: string, stream: 'stdout' | 'stderr', limit: number);
+    readonly limit: number;
+    // (undocumented)
+    readonly name = "OutputCutError";
+    // (undocumented)
+    readonly stream: 'stdout' | 'stderr';
+}
+
+// @public
 export type PipedProcess = Process<'pipe', 'pipe', 'pipe'> | Process<'pipe', 'pipe', 'stream' | 'ignore' | 'inherit'>;
 
 // Warning: (ae-forgotten-export) The symbol "StartedBase" needs to be exported by the entry point index.d.ts

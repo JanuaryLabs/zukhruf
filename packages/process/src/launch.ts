@@ -2,11 +2,17 @@ import type { ChildProcess } from 'node:child_process';
 import { addAbortListener } from 'node:events';
 import { constants } from 'node:fs';
 import { access } from 'node:fs/promises';
-import { PassThrough, Readable, Writable } from 'node:stream';
+import { Socket } from 'node:net';
+import { Readable, Writable } from 'node:stream';
 
 import { type Options, execa } from 'execa';
 
-import { type Clock, untilAborted } from '@zukhruf/async';
+import {
+  type Clock,
+  Latch,
+  type Referable,
+  untilAborted,
+} from '@zukhruf/async';
 
 import type { Completed, End, Environment } from './end.ts';
 import { errorCode } from './error-code.ts';
@@ -17,6 +23,7 @@ import {
   findFile,
 } from './file.ts';
 import { KEEPER, environmentFixes } from './keeper.ts';
+import { KeptOutput } from './kept-output.ts';
 import {
   ProgramNotExecutableError,
   ProgramNotFoundError,
@@ -142,21 +149,35 @@ export async function startUnderKeeper<Found extends object>(
   const pid = subprocess.pid;
   if (pid === undefined)
     throw await startError(target, cwd, refused((await subprocess).cause));
-  const stop = () =>
-    stopGroup(pid, subprocess, { grace: target.grace, clock: target.clock });
+  const exited = new Latch();
+  subprocess.nodeChildProcess.once('exit', () => exited.open());
+  // execa ends the subprocess once its streams have closed, and a 'stream' that
+  // its reader does not read closes only after the readOn of the stop.
+  const ended: Promise<unknown> =
+    stdout === 'stream' || stderr === 'stream' ? exited.wait() : subprocess;
+  const groupGone = new Latch();
+  const stop = async () => {
+    await stopGroup(pid, ended, { grace: target.grace, clock: target.clock });
+    groupGone.open();
+  };
   const piped = (stream: unknown) =>
     stream instanceof Readable ? stream : null;
   const output = new Output(
     stdout === 'pipe' ? piped(subprocess.stdout) : null,
     stderr === 'pipe' ? piped(subprocess.stderr) : null,
   );
-  // In the tick of the spawn, as Output: Node.js drops what a stream with no
-  // reader holds when the child exits, so a pipe keeps it for the caller.
-  const kept = (stream: unknown) =>
-    stream instanceof Readable ? stream.pipe(new PassThrough()) : null;
+  const kept = (name: 'stdout' | 'stderr') => {
+    const source: unknown = subprocess[name];
+    if (!(source instanceof Readable)) return null;
+    const stream = new KeptOutput(source);
+    void groupGone.wait().then(() => {
+      stream.readOn(target.name, name);
+    });
+    return stream;
+  };
   const streams = {
-    stdout: stdout === 'stream' ? kept(subprocess.stdout) : null,
-    stderr: stderr === 'stream' ? kept(subprocess.stderr) : null,
+    stdout: stdout === 'stream' ? kept('stdout') : null,
+    stderr: stderr === 'stream' ? kept('stderr') : null,
   };
   try {
     channel?.(subprocess.nodeChildProcess);
@@ -176,6 +197,7 @@ export async function startUnderKeeper<Found extends object>(
         to === 'group'
           ? signalGroup(pid, name)
           : subprocess.nodeChildProcess.kill(name),
+      handles: () => loopHandles(subprocess.nodeChildProcess),
     },
     subprocess.then(endFrom),
     { name: target.name, stop },
@@ -199,6 +221,18 @@ export async function startUnderKeeper<Found extends object>(
     await started.stop();
     throw signal?.aborted === true ? signal.reason : error;
   }
+}
+
+/**
+ * What of the child keeps this program running: the child, its open pipes, of
+ * which the lifeline is one, and its IPC channel. `ref()` of a destroyed
+ * socket holds nothing and adds a listener that never fires, so it is left out.
+ */
+function loopHandles(child: ChildProcess): Referable[] {
+  const pipes = child.stdio
+    .filter((stream) => stream instanceof Socket)
+    .filter((socket) => !socket.destroyed);
+  return child.channel ? [child, ...pipes, child.channel] : [child, ...pipes];
 }
 
 /**

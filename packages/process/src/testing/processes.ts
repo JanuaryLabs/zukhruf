@@ -56,6 +56,36 @@ export function killGroup(pgid: number): void {
   }
 }
 
+/**
+ * The processes with these pids, which a test expects to end by themselves.
+ * Disposal sends SIGKILL to those that still run, so a test that fails leaves
+ * none.
+ */
+export class Processes implements Disposable {
+  readonly #pids: readonly number[];
+
+  constructor(pids: readonly number[]) {
+    this.#pids = pids;
+  }
+
+  /** Resolves with true once none of them runs. */
+  gone(signal: AbortSignal): Promise<true> {
+    return poll(async () => (this.#running().length === 0 ? true : undefined), {
+      interval: 20,
+      clock: globalThis,
+      signal,
+    });
+  }
+
+  [Symbol.dispose](): void {
+    for (const pid of this.#running()) process.kill(pid, 'SIGKILL');
+  }
+
+  #running(): number[] {
+    return this.#pids.filter(running);
+  }
+}
+
 export function groupOf(pid: number): number {
   return Number(
     execFileSync('ps', ['-o', 'pgid=', '-p', String(pid)], {

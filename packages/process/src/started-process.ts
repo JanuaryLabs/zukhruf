@@ -2,7 +2,13 @@ import type { Socket } from 'node:net';
 import { createInterface } from 'node:readline';
 import type { Readable, Writable } from 'node:stream';
 
-import { Latch, Lock } from '@zukhruf/async';
+import {
+  IdleHandle,
+  Latch,
+  Lock,
+  RefCount,
+  type Referable,
+} from '@zukhruf/async';
 
 import type { End } from './end.ts';
 import { ProcessEndedError } from './process-ended-error.ts';
@@ -27,8 +33,19 @@ export interface StartedBase extends AsyncDisposable {
    * when the program had ended, or the group had no member left.
    */
   signal(name: NodeJS.Signals, options?: SignalOptions): boolean;
-  /** SIGTERM and SIGCONT to the group, SIGKILL to the group after the grace. */
+  /**
+   * SIGTERM and SIGCONT to the group, SIGKILL to the group after the grace.
+   * It keeps this program running until the end, also after `unref()`.
+   */
   stop(): Promise<End>;
+  /** Undoes `unref()`: this program runs until the process ends, as for a new process. */
+  ref(): void;
+  /**
+   * Lets this program end while the process runs. The process then ends with
+   * it (ADR 0018). A wait for `ended` or for a line no longer keeps this
+   * program running.
+   */
+  unref(): void;
 }
 
 /** The stdin of a start with stdin 'pipe'. */
@@ -50,7 +67,10 @@ export interface ReadyLine {
 
 /** The stdout of a start with stdout 'stream'. */
 export interface StdoutStream {
-  /** The bytes of stdout from the first one, also those before the read. */
+  /**
+   * The bytes of stdout from the first one, also those before the read. It
+   * fails with an `OutputCutError` when a stop cut it.
+   */
   readonly stdout: Readable;
 }
 
@@ -62,7 +82,10 @@ export interface StderrTail {
 
 /** The stderr of a start with stderr 'stream'. */
 export interface StderrStream {
-  /** The bytes of stderr from the first one, also those before the read. */
+  /**
+   * The bytes of stderr from the first one, also those before the read. It
+   * fails with an `OutputCutError` when a stop cut it.
+   */
   readonly stderr: Readable;
 }
 
@@ -169,7 +192,15 @@ interface Child<Stdin> {
   /** stderr with stderr 'stream', else null. */
   readonly stderr: Readable | null;
   readonly signal: (name: NodeJS.Signals, to: 'program' | 'group') => boolean;
+  /** What of it keeps this program running now. */
+  readonly handles: () => readonly Referable[];
 }
+
+/**
+ * Keeps this program running while a stop waits. The process itself cannot: a
+ * caller can unref it during the stop.
+ */
+const stops = new RefCount(new IdleHandle());
 
 /**
  * The process behind each `Process`. It has every member, and `start()` gives
@@ -188,6 +219,7 @@ export class StartedProcess<Stdin extends Writable | null = Writable | null>
   readonly #stop: () => Promise<void>;
   readonly #output: Output;
   readonly #signal: (name: NodeJS.Signals, to: 'program' | 'group') => boolean;
+  readonly #handles: () => readonly Referable[];
 
   constructor(
     child: Child<Stdin>,
@@ -201,6 +233,7 @@ export class StartedProcess<Stdin extends Writable | null = Writable | null>
     this.stderr = child.stderr;
     this.#output = child.output;
     this.#signal = child.signal;
+    this.#handles = child.handles;
     void ended.then((end) => this.#end.open(end));
     this.#stop = stop;
   }
@@ -241,8 +274,17 @@ export class StartedProcess<Stdin extends Writable | null = Writable | null>
   }
 
   async stop(): Promise<End> {
+    using _stop = stops.hold();
     await this.#stop();
-    return this.ended;
+    return await this.ended;
+  }
+
+  ref(): void {
+    for (const handle of this.#handles()) handle.ref();
+  }
+
+  unref(): void {
+    for (const handle of this.#handles()) handle.unref();
   }
 
   async [Symbol.asyncDispose](): Promise<void> {

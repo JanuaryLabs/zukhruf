@@ -40,6 +40,10 @@ A stdout or stderr of a started process that is the stdout or stderr of this pro
 **Parent**:
 The program that started the process. A started process ends when its parent ends, also when the parent is killed.
 
+**Unref'd process**:
+A started process that does not keep its parent running: the parent ends when its other work ends. The process still ends with its parent. A new started process is ref'd.
+_Avoid_: Daemon, background process (both live on after the parent)
+
 **Ready**:
 The moment that a started process says it can work: a line on its stdout, or a message on its IPC channel. `start()` of a command resolves at that moment.
 _Avoid_: Healthy, up, listening (for the moment itself)

@@ -11,6 +11,7 @@ import { test } from '@zukhruf/parameterized-test';
 
 import { Command } from './index.ts';
 import {
+  Processes,
   groupExists,
   groupOf,
   killGroup,
@@ -185,25 +186,14 @@ test('a run whose parent is killed with SIGKILL ends, and so does its child', as
     { stdio: 'ignore' },
   );
   const exited = once(parent, 'exit');
-  const [target, child] = await pidsIn(pids, t.signal);
-  try {
-    // Act
-    parent.kill('SIGKILL');
-    await exited;
+  using processes = new Processes(await pidsIn(pids, t.signal));
 
-    // Assert
-    const gone = await poll(
-      async () =>
-        !running(target) && !running(child)
-          ? ([false, false] as const)
-          : undefined,
-      { interval: 20, clock: globalThis, signal: t.signal },
-    );
-    assert.deepEqual(gone, [false, false]);
-  } finally {
-    for (const pid of [target, child])
-      if (running(pid)) process.kill(pid, 'SIGKILL');
-  }
+  // Act
+  parent.kill('SIGKILL');
+  await exited;
+
+  // Assert
+  assert.equal(await processes.gone(t.signal), true);
 });
 
 test('a process whose own PATH holds no sleep still starts a program, which then waits no grace (#8033)', async () => {

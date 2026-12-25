@@ -18,6 +18,7 @@ import {
   type StartOptions,
 } from './index.ts';
 import {
+  Processes,
   groupExists,
   groupOf,
   killGroup,
@@ -435,22 +436,14 @@ test('a started process whose parent is killed with SIGKILL ends, and so does it
     { stdio: 'ignore' },
   );
   const exited = once(parent, 'exit');
-  const [target, child] = await pidsIn(pids, t.signal);
-  try {
-    // Act
-    parent.kill('SIGKILL');
-    await exited;
+  using processes = new Processes(await pidsIn(pids, t.signal));
 
-    // Assert
-    const gone = await poll(
-      async () => (!running(target) && !running(child) ? true : undefined),
-      { interval: 20, clock: globalThis, signal: t.signal },
-    );
-    assert.equal(gone, true);
-  } finally {
-    for (const pid of [target, child])
-      if (running(pid)) process.kill(pid, 'SIGKILL');
-  }
+  // Act
+  parent.kill('SIGKILL');
+  await exited;
+
+  // Assert
+  assert.equal(await processes.gone(t.signal), true);
 });
 
 test('a process that ignores SIGTERM ends at the grace when its parent is killed with SIGKILL during a stop', async (t) => {
@@ -675,24 +668,16 @@ void test.each(
         ...options,
         clock,
       }).start();
-      const [pid, child] = await pidsIn(pids, t.signal);
-      try {
-        // Act
-        const stopped = started.stop();
-        const killedAt = await clock.nextAsync();
+      using processes = new Processes(await pidsIn(pids, t.signal));
 
-        // Assert
-        assert.equal(killedAt, killedAtGrace);
-        assert.deepEqual(await stopped, { signal: 'SIGKILL' });
-        const gone = await poll(
-          async () => (!running(pid) && !running(child) ? true : undefined),
-          { interval: 20, clock: globalThis, signal: t.signal },
-        );
-        assert.equal(gone, true);
-      } finally {
-        for (const one of [pid, child])
-          if (running(one)) process.kill(one, 'SIGKILL');
-      }
+      // Act
+      const stopped = started.stop();
+      const killedAt = await clock.nextAsync();
+
+      // Assert
+      assert.equal(killedAt, killedAtGrace);
+      assert.deepEqual(await stopped, { signal: 'SIGKILL' });
+      assert.equal(await processes.gone(t.signal), true);
     }),
 );
 

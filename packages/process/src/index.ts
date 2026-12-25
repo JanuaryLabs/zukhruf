@@ -13,6 +13,7 @@ export {
 } from './node-command.ts';
 export type { Message, MessageMatch, NodeProcess } from './node-process.ts';
 export { ExitError } from './exit-error.ts';
+export { OutputCutError } from './output-cut-error.ts';
 export { ProcessEndedError } from './process-ended-error.ts';
 export {
   ProgramNotExecutableError,

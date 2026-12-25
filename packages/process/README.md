@@ -94,6 +94,17 @@ await using holding = await owner.start({
 
 `stdout: 'stream'` gives `stdout`, a `Readable` of the bytes of stdout, for a protocol that is not lines, such as the `Content-Length` frames of LSP. `stderr: 'stream'` gives `stderr`, a `Readable` of every byte of stderr. The stream holds the bytes that came before the first read. The caller reads such a stream, so the package does not: a `'stream'` stdout has no `lines()` and takes no ready line, and a `'stream'` stderr has no `stderrTail()`, so the errors of its process hold no stderr. A stream that nobody reads makes the process wait at its write, as a pipe in a shell does.
 
+A stop needs no reader. When the group is gone, the package reads on and keeps what it reads, so `stop()` gives the end, and the stream then gives every byte that the group wrote. It holds about 16 MiB of each stream that the caller has not read, which is more than a pipe holds, and, for a caller that used `read(n)`, up to the next power of two above its largest `n` on top.
+
+Only a child that left the group and still writes can come to that limit:
+
+- A caller that keeps up with the child gets every byte. `stop()` then waits until the child closes the output, and it waits too when the caller has left its loop.
+- A caller that does not read, or that reads more slowly than the child writes, is cut at that limit. It gets the bytes held, in order, and then the stream fails with an `OutputCutError`. To get every byte held, read with a `for await` loop or a `'data'` listener. Only a frame that the cut left unfinished is dropped: a caller that waits for it with `read(n)` gets the error. What a caller gives back with `unshift()` after the last read is dropped too. Call `read()` until it gives null: one call for each `'readable'` can wait for ever, as with each Node.js stream. A `for await` loop, `text()` and a `pipeline` reject with it; the `pipeline` also destroys its destination, with what that has not written yet, and `Readable.toWeb` drops what it has in its own queue. A `'data'` listener gets `'error'` and no `'end'`, and with no `'error'` listener that ends this program, as for each Node.js stream. A stream that nobody reads never gives the error. The next write of the child fails, with EPIPE or ECONNRESET.
+
+`stop()`, `ended` and the disposal give the end also when a stream was cut.
+
+A process that ends by itself is not stopped: its `ended` settles when its output has closed, and a `'stream'` with more bytes than its buffers hold (about 100 KB on Linux) closes only when the caller reads it or calls `stop()`.
+
 ```ts
 await using server = await new Command(
   'typescript-language-server',
@@ -109,14 +120,43 @@ const writer = new StreamMessageWriter(server.stdin);
 
 ## The end of a started process
 
-`ended` settles once, with the end, when the process has ended. A pool or a supervisor awaits it; there is no property to read, because a read and an end can race ([coprocess ADR 0001](https://github.com/JanuaryLabs/zukhruf/blob/aeff1050/packages/coprocess/docs/adr/0001-the-exit-is-an-event-and-the-package-uses-execa.md), deleted with the package in #6155).
+`ended` settles once, with the end, when the process has ended and its output has closed. A pool or a supervisor awaits it; there is no property to read, because a read and an end can race ([coprocess ADR 0001](https://github.com/JanuaryLabs/zukhruf/blob/aeff1050/packages/coprocess/docs/adr/0001-the-exit-is-an-event-and-the-package-uses-execa.md), deleted with the package in #6155).
 
 A started process ends when this program ends, also when this program is killed with SIGKILL ([ADR 0004](./docs/adr/0004-a-started-process-ends-with-its-parent-also-when-the-parent-is-killed.md)). On macOS and Linux, each process starts under a keeper in POSIX `sh`: the keeper starts a watcher, which stops the group when the pipe from this program closes, and then becomes the process, which leads the group. It costs about 5 ms at the start and 2 to 4 MB while the process runs. The keeper becomes the program, so `pid` is the pid of the program and `started.signal('SIGSTOP')` reaches it; `stop()` signals the whole group. After this program ends, the watcher waits the grace with the `sleep` that this program found on its own PATH, else the one on the process's PATH; with neither, it sends SIGKILL right after SIGTERM, and the start still goes ahead. A process that must outlive this program is not a started process of this package.
 
-- On Windows there is no keeper: execa starts the file, and a process does not end yet with a parent that is killed. A job object, as .NET 11 uses, is on the map as later, with the proof of the Windows path (backlog #6161).
+- On Windows there is no keeper. A run starts its file with execa, and its process does not end yet with a parent that is killed. `start()` has no Windows path yet: it runs the keeper in `/bin/sh`, so it starts nothing there. A job object, as .NET 11 uses, is on the map as later, with the proof of the Windows path (backlog #6161).
 - A child of the process that leaves the group (`setsid`, `detached: true`) does not end with it.
 - The watcher is in the group of the process but is not its child, so a process that waits for all its children does not wait for it. A process that sends SIGKILL to its own group kills the watcher too, and then does not end with this program.
 - While the group is frozen (SIGSTOP to the group), its watcher is frozen too, so when this program dies, or when the process alone is killed without `stop()`, the rest of the group stays frozen until something continues it. `stop()` and the disposal wake the group first and leave nothing.
+
+## Let this program end while a process runs
+
+A started process keeps this program running, as a child process of Node.js does. For a helper that is idle between requests, call `unref()`: this program then ends when its other work ends. `ref()` undoes it ([ADR 0018](./docs/adr/0018-unref-lets-this-program-end-while-a-started-process-runs-and-the-process-still-ends-with-it.md)). A `RefCount` of [@zukhruf/async](../async/README.md) keeps the program running only while a request is in flight:
+
+```ts
+import { RefCount } from '@zukhruf/async';
+
+const helper = await new Command('/path/to/vision-worker', [], {
+  env: process.env,
+  clock: globalThis,
+}).start();
+const ocr = new Coprocess(helper);
+
+helper.unref();
+const work = new RefCount(helper);
+
+async function read(path: string) {
+  using _request = work.hold();
+  return await ocr.request({ path });
+}
+```
+
+- An unref'd process is not a daemon. It still ends when this program ends, in any way: SIGTERM to its group, and SIGKILL after the grace. The exit of this program does not wait for that.
+- `unref()` covers all that the process holds open here: the process, its pipes, the lifeline of the keeper and the IPC channel. A `Socket` that the caller gave as stdio stays the caller's.
+- `stop()`, the disposal and an abort of `signal` work as before. They keep this program running until the process has ended.
+- `ended`, `lines()`, `next()` and the `receive` of a coprocess do not keep this program running after `unref()`. A top-level `await helper.ended` then ends the program with exit code 13. To wait, hold the process or call `ref()`.
+- A write to stdin, or a message of `send()`, that the process does not read keeps this program running until the process reads it.
+- A `NodeProcess` and a `Coprocess` have both methods on their `process`.
 
 ## Stop a started process
 
@@ -172,6 +212,7 @@ Only a `NodeProcess` has messages, because only a Node.js child can use the chan
 | `SpawnRefusedError`                   | The system refused the start, such as `E2BIG` for arguments past its limit, `EAGAIN`, `ENOMEM` or `EMFILE`.                                                                                                                                                                                                                                                                                                                                                                  |
 | `ProcessEndedError`                   | A started process ended before what its caller waited for: the ready line or message of a start (`before it was ready`), the message that `next()` waits for (`before it sent 'held'`), or the next line of a coprocess (`before it sent a line`), which `exited()` of the coprocess resolves with. It has `end` and `stderr` (the stderr tail). Its message names the process, the end and the wait, never the command line, because arguments can hold prompts or secrets. |
 | `ExitError`                           | A run ended with an end that its caller does not accept. The caller makes it: `throw new ExitError(name, run)`. It has `end` and `stderr` (the stderr tail), and its message names the process and the end and holds the stderr tail, never the arguments. Operational: a host that prints the message prints the output of the command (see "Throw at an end that you do not accept").                                                                                      |
+| `OutputCutError`                      | A stop cut a `'stream'` output: a process outside the group wrote on, and the caller had left about 16 MiB of it unread (see "Read stdout or stderr as bytes"). The stream gives it after the bytes held, less an unfinished frame; no method rejects with it. It has `stream`, `'stdout'` or `'stderr'`, and `limit`, in bytes. Its message names the process and the stream, never the output. Operational: a person ends the process outside the group, or reads faster.  |
 | the reason of `signal`                | The signal aborted. The process is stopped first.                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `<name> gave a line that is not JSON` | A coprocess wrote a line that `JSON.parse` refuses. Only the `receive` of that line fails, and its `cause` is the error of `JSON.parse`.                                                                                                                                                                                                                                                                                                                                     |
 
@@ -182,7 +223,7 @@ A script whose interpreter is missing starts and ends with 127, and a broken bin
 ## What the package does not do
 
 - **A shell.** It starts a file with arguments, never a command line through a shell, so no argument is read by a shell. zx's `$` is a shell language; this is not.
-- **A process that outlives this program.** Start it detached with `node:child_process` and unref it.
+- **A process that outlives this program.** Start it detached with `node:child_process` and unref it there. `unref()` of a started process does not make one: that process ends with this program.
 - **A pool of processes.** That is `@zukhruf/pool`, which keeps started processes.
 - **Retries.** A caller that retries a run calls `run()` of its command again.
 - **Later, on the map:** a ready wait for a listening port and for HTTP; the end with the parent through job objects on Windows; a pseudo-terminal; the resource usage of a run; a first stop signal other than SIGTERM.
@@ -203,7 +244,7 @@ A script whose interpreter is missing starts and ends with 127, and a broken bin
 | capricious `@capricious/stages`, `@capricious/cli` and `apps/scifact`                                                            | `Command#run` of `git rev-parse` and `git cat-file` to read a run file at a past commit, and `ExitError` (`packages/stages/src/git.ts`, `operands.ts` of `@capricious/stages`, moved from the cli's `stages.ts` in capricious 3191bc0); the bin's `ExitError` line (`packages/cli/src/cli.ts`); `Command#run` of `hf download`, and `ExitError` when its exit code is not 0 (`apps/scifact/src/collections/scifact.ts`, aea8b64) | #7685, #10121                          |
 | semantic-layer server tests, the elt pipeline test and the plugin pack                                                           | `Command#start` with `stdout` and `stderr` `'stream'` for the server child process (until semantic-layer f65f83d, 2026-12-23: its server tests now run the server's image on a compose stack), `Command#run` of `git describe` in `plugins/datahub/pack.ts`, `NodeCommand#run` in `packages/mcp/src/sdk-log.test.ts`                                                                                                             | datahub #8758 (semantic-layer 873d5ad) |
 | the npm package `tokenshare` (theagentlabdev/tokenshare) and its CLI's tests                                                     | `Coprocess` over `Command#start` to run the tunnel sidecar for `tokenshare lend` (`packages/cli/src/lend-tunnel.ts`, cf8d299); `Command#run` and `Command#start` with `ready: { line }` in the tests, to run the CLI as a member's machine would (`packages/cli/src/tokenshare.test.ts`, 4b60742)                                                                                                                                | none                                   |
-| agent-backlog `apps/cli`'s tests                                                                                                 | `Command#start` with `ready: { line }`, whose `readyLine` is the server's URL (`src/testing/started-server.ts`, agent-backlog 9b3eb25); `stop()`, whose `End.signal` proves the SIGTERM stop, and `stderrTail()` (`src/testing/remote-cli.ts`, 99bd5ee); `Command#run` of four CLIs at once that wait on one write lock (`src/cli/schema-migration.test.ts`, 29052b7)                                                            | #10090                                 |
+| agent-backlog `apps/cli`'s tests                                                                                                 | `Command#start` with `ready: { line }`, whose `readyLine` is the server's URL (`src/testing/started-server.ts`, agent-backlog 9b3eb25); `stop()`, whose `End.signal` proves the SIGTERM stop, and `stderrTail()` (`src/testing/remote-cli.ts`, 99bd5ee); for all eleven test files `Command#run` of the CLI and `git` with the test's `signal`, and `ExitError` (`src/testing/tested-cli.ts`, 987fc29)                           | #10090                                 |
 | agent-backlog `packages/readiness`                                                                                               | `Command#run` of `git status` (`src/git-working-tree.ts`), and of `npm view` with `AbortSignal.timeout` as its `signal` (`src/npm-registry.ts`); `ExitError` when the exit code is not 0, for `npm view` only when npm prints no summary of its error (agent-backlog 4f8c775)                                                                                                                                                    | #10090                                 |
 | agent-backlog `packages/datasets` and `apps/eval/search`                                                                         | `Command#run` of `hf download`, and `ExitError` when its exit code is not 0 (`src/release/hf-download.ts`, `src/hf-download.ts`, agent-backlog 4f8c775)                                                                                                                                                                                                                                                                          | #10090                                 |
 | the tests of agent-backlog `packages/datasets` and `apps/eval/dataset-builder`                                                   | `Command#run` of a dataset build (`src/frozen-releases.test.ts`), and of `refresh.ts` and `draft.ts` (`test/`), each in a Node.js process of its own (agent-backlog 4f8c775)                                                                                                                                                                                                                                                     | #10090                                 |
@@ -213,15 +254,16 @@ A script whose interpreter is missing starts and ends with 127, and a broken bin
 
 ## The same concepts in other systems
 
-| Concept                          | Other systems                                                                                                                                                                      |
-| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A run and its end as a value     | .NET 11 `Process.RunAndCaptureTextAsync` and `ProcessExitStatus`, Python `subprocess.run` and `CompletedProcess`, Go `Cmd.Output`, Deno `Command.output()`, Rust `Command::output` |
-| A started process                | .NET `Process.Start`, Python `Popen`, Go `Cmd.Start`, Deno `Command.spawn()`, Rust `Command::spawn`                                                                                |
-| The step from SIGTERM to SIGKILL | Go `Cmd.Cancel` and `WaitDelay`, CliWrap's graceful and forceful tokens, execa `forceKillAfterDelay`, Kubernetes `terminationGracePeriodSeconds`, systemd `TimeoutStopSec`         |
-| The end with the parent          | .NET 11 `ProcessStartInfo.KillOnParentExit` (Windows, Linux), Go `SysProcAttr.Pdeathsig` (Linux)                                                                                   |
-| Ready                            | Testcontainers `waitingFor` (log message, listening port, HTTP, health check)                                                                                                      |
-| A disposal that stops            | Deno `ChildProcess[Symbol.asyncDispose]`, tokio `kill_on_drop`                                                                                                                     |
-| A coprocess                      | bash `coproc`, ksh `\|&`                                                                                                                                                           |
+| Concept                                 | Other systems                                                                                                                                                                      |
+| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A run and its end as a value            | .NET 11 `Process.RunAndCaptureTextAsync` and `ProcessExitStatus`, Python `subprocess.run` and `CompletedProcess`, Go `Cmd.Output`, Deno `Command.output()`, Rust `Command::output` |
+| A started process                       | .NET `Process.Start`, Python `Popen`, Go `Cmd.Start`, Deno `Command.spawn()`, Rust `Command::spawn`                                                                                |
+| The step from SIGTERM to SIGKILL        | Go `Cmd.Cancel` and `WaitDelay`, CliWrap's graceful and forceful tokens, execa `forceKillAfterDelay`, Kubernetes `terminationGracePeriodSeconds`, systemd `TimeoutStopSec`         |
+| The end with the parent                 | .NET 11 `ProcessStartInfo.KillOnParentExit` (Windows, Linux), Go `SysProcAttr.Pdeathsig` (Linux)                                                                                   |
+| A process that does not hold its parent | Node.js, Deno and Bun: `ref()` and `unref()` of the child process                                                                                                                  |
+| Ready                                   | Testcontainers `waitingFor` (log message, listening port, HTTP, health check)                                                                                                      |
+| A disposal that stops                   | Deno `ChildProcess[Symbol.asyncDispose]`, tokio `kill_on_drop`                                                                                                                     |
+| A coprocess                             | bash `coproc`, ksh `\|&`                                                                                                                                                           |
 
 ## Why not a package of npm
 
@@ -333,8 +375,12 @@ interface StartedBase extends AsyncDisposable {
   readonly ended: Promise<End>;
   /** Sends name to the program, or with to: 'group' to each member. False when none is left. */
   signal(name: NodeJS.Signals, options?: SignalOptions): boolean;
-  /** SIGTERM and SIGCONT to the group, SIGKILL to the group after the grace. */
+  /** SIGTERM and SIGCONT to the group, SIGKILL to the group after the grace. Keeps this program running until the end. */
   stop(): Promise<End>;
+  /** Undoes unref(). A new process is ref'd. */
+  ref(): void;
+  /** Lets this program end while the process runs. The process then ends with it. */
+  unref(): void;
 }
 
 /**
@@ -480,6 +526,15 @@ export class ExitError extends Error {
   readonly end: End;
   /** The stderr tail. */
   readonly stderr: string;
+}
+
+/** A stop cut a 'stream' output. The stream gives it when its reader has taken the bytes held. Operational. */
+export class OutputCutError extends Error {
+  readonly name: 'OutputCutError';
+  constructor(process: string, stream: 'stdout' | 'stderr', limit: number);
+  readonly stream: 'stdout' | 'stderr';
+  /** The bytes that a stop holds for the reader of one stream. */
+  readonly limit: number;
 }
 ```
 

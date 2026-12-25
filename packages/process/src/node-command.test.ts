@@ -19,6 +19,7 @@ import {
   ProcessEndedError,
 } from './index.ts';
 import {
+  Processes,
   groupExists,
   groupOf,
   killGroup,
@@ -712,22 +713,14 @@ test('a NodeProcess whose parent is killed with SIGKILL ends, and so does its ch
     { stdio: 'ignore' },
   );
   const exited = once(parent, 'exit');
-  const [target, child] = await pidsIn(pids, t.signal);
-  try {
-    // Act
-    parent.kill('SIGKILL');
-    await exited;
+  using processes = new Processes(await pidsIn(pids, t.signal));
 
-    // Assert
-    const gone = await poll(
-      async () => (!running(target) && !running(child) ? true : undefined),
-      { interval: 20, clock: globalThis, signal: t.signal },
-    );
-    assert.equal(gone, true);
-  } finally {
-    for (const pid of [target, child])
-      if (running(pid)) process.kill(pid, 'SIGKILL');
-  }
+  // Act
+  parent.kill('SIGKILL');
+  await exited;
+
+  // Assert
+  assert.equal(await processes.gone(t.signal), true);
 });
 
 /** macOS adds this to the environment of each process that it starts (probed 2026-11-27). */
