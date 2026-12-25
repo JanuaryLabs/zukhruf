@@ -97,9 +97,10 @@ export class Proxy implements AsyncDisposable {
       this.#disposal.signal,
     );
     this.#connections.add(connection);
-    void Promise.all([closed(client), closed(server)]).then(() =>
-      this.#connections.delete(connection),
-    );
+    void Promise.all([closed(client), closed(server)]).then(() => {
+      this.#connections.delete(connection);
+      connection.end();
+    });
     for (const added of this.#added) connection.add(added);
     connection.run();
   }
@@ -146,6 +147,12 @@ class Connection {
   run(): void {
     this.#upstream.run(this.#client, this.#server);
     this.#downstream.run(this.#server, this.#client);
+  }
+
+  /** Both sockets have closed, so a stage has nothing left to forward. */
+  end(): void {
+    this.#upstream.end();
+    this.#downstream.end();
   }
 
   #link({ stream }: Toxic): ToxicLink {

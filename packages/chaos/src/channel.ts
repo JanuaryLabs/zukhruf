@@ -52,6 +52,15 @@ export class Channel {
     if (!this.#ended) this.#put({ kind: 'error', error });
   }
 
+  /** Ends the stream and lets go of each chunk that waits, so its send resolves and a later one rejects. */
+  discard(): void {
+    this.end();
+    for (const item of this.#items.splice(0)) {
+      if (item.kind === 'chunk') item.taken();
+      else this.#items.push(item);
+    }
+  }
+
   /** The stream ended with a close. */
   get closed(): boolean {
     return this.#items.some((item) => item.kind === 'close');

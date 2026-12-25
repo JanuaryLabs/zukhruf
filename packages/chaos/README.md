@@ -96,11 +96,11 @@ class FirstChunkOnly implements Toxic {
 ```
 
 - The end of `chunks` goes to the other side when `pipe` returns, after the last chunk that it wrote, and so does the close when a close ended `chunks`. A `pipe` that never returns holds the end and the close.
-- `stub.write(chunk)` resolves when the next toxic, or the socket that receives, takes the chunk, as Toxiproxy's `stub.WriteOutput`: a `pipe` that awaits it gets the back pressure of the stream.
+- `stub.write(chunk)` resolves when the next toxic, or the socket that receives, takes the chunk, as Toxiproxy's `stub.WriteOutput`: a `pipe` that awaits it gets the back pressure of the stream. Await each write, or catch it, and stop at the first that rejects: after `stub.close()`, and once both sockets have closed, each write rejects at once, and a rejection that nothing handles ends a Node.js process.
 - An error of the sending socket is a throw of `chunks`. A `pipe` that does not catch it ends the connection.
 - `stub.clock` is the clock of the proxy. `stub.reset()` ends both sockets with a TCP reset, at once.
 - `stub.close()` closes the connection behind the chunks written, as Toxiproxy's `stub.Close()`. The close passes each later toxic as an end does, so a toxic that holds the end holds the close. Once it reaches the socket that receives and that socket has flushed its chunks, both sockets are destroyed. A `stub.write` after it rejects ([ADR 0004](./docs/adr/0004-a-toxic-is-a-strategy-for-one-stream-of-each-connection-and-add-gives-a-disposable.md)) ([ADR 0006](./docs/adr/0006-stub-close-closes-the-connection-behind-the-chunks-written-as-toxiproxy-closes-a-stub.md)).
-- `stub.signal` aborts at the removal of the toxic, and at the disposal of the proxy, as Toxiproxy's `stub.Interrupt`. `chunks` then ends, and `pipe` writes what it holds at once and returns. Each chunk that `pipe` did not take goes on. A `pipe` that ignores the signal holds its stream after the removal ([ADR 0004](./docs/adr/0004-a-toxic-is-a-strategy-for-one-stream-of-each-connection-and-add-gives-a-disposable.md)).
+- `stub.signal` aborts at the removal of the toxic, as Toxiproxy's `stub.Interrupt`, at the disposal of the proxy, and when both sockets of the connection have closed. `chunks` then ends, and `pipe` writes what it holds at once and returns. Each chunk that `pipe` did not take goes on. Once both sockets have closed, nothing reaches a peer, and a later `stub.write` rejects, as after `stub.close()`. A toxic behind one that held a chunk or the end (a `Latency`, a `SlowClose`) then gets the end with `signal.aborted` true, and not the held chunk. Thus an aborted signal does not tell that the toxic was removed: a toxic behind such a one also sees it when the peer gave up. A `pipe` that ignores the signal holds its stream after the removal ([ADR 0004](./docs/adr/0004-a-toxic-is-a-strategy-for-one-stream-of-each-connection-and-add-gives-a-disposable.md)).
 
 ## Errors
 
@@ -157,12 +157,16 @@ export type Stream = 'upstream' | 'downstream';
 export interface ToxicStub {
   readonly clock: Clock;
   /**
-   * Aborts at the removal of the toxic, and at the disposal of the proxy
-   * (Toxiproxy's `stub.Interrupt`): `chunks` then ends, `pipe` writes what it
-   * holds at once and returns, and each chunk that it did not take goes on.
+   * Aborts at the removal of the toxic (Toxiproxy's `stub.Interrupt`), at the
+   * disposal of the proxy, and when both sockets of the connection have closed:
+   * `chunks` then ends, `pipe` writes what it holds at once and returns, and
+   * each chunk that it did not take goes on. Once both sockets have closed,
+   * nothing reaches a peer, and a later `write` rejects. A toxic behind one
+   * that held a chunk or the end then gets the end with `aborted` true, and
+   * not the held chunk.
    */
   readonly signal: AbortSignal;
-  /** Sends the chunk to the other side; resolves when the next stage takes it, rejects after close. */
+  /** Sends the chunk to the other side; resolves when the next stage takes it, rejects after close, and once both sockets have closed, so await or catch each write, and stop at the first that rejects. */
   write(chunk: Buffer): Promise<void>;
   /** Ends both sockets with a TCP reset, at once. */
   reset(): void;
@@ -266,6 +270,6 @@ Each item is a detail that a caller sees. Ezz approved each proposal on 2026-11-
 - [ADR 0001](./docs/adr/0001-a-tool-package-on-net-holds-the-faults-that-a-proxy-injects-between-a-client-and-a-real-server.md): a tool package on net holds the faults that a proxy injects between a client and a real server.
 - [ADR 0002](./docs/adr/0002-the-name-is-chaos.md): the name is chaos.
 - [ADR 0003](./docs/adr/0003-a-proxy-is-a-handler-that-a-server-serves-and-it-forwards-each-connection-to-its-upstream.md): a proxy is a handler that a server serves, and it forwards each connection to its upstream.
-- [ADR 0004](./docs/adr/0004-a-toxic-is-a-strategy-for-one-stream-of-each-connection-and-add-gives-a-disposable.md): a toxic is a strategy for one stream of each connection, and add gives a disposable. (superseded in part by ADR 0006)
+- [ADR 0004](./docs/adr/0004-a-toxic-is-a-strategy-for-one-stream-of-each-connection-and-add-gives-a-disposable.md): a toxic is a strategy for one stream of each connection, and add gives a disposable. (superseded in part by ADR 0006; amended: the signal aborts at the end of the connection too)
 - [ADR 0005](./docs/adr/0005-the-toxics-are-latency-timeout-reset-peer-and-slicer-after-toxiproxy-and-stall-after-and-vanish-are-our-own.md): the toxics are Latency, Timeout, ResetPeer and Slicer after Toxiproxy, and StallAfter and Vanish are our own (amended: SlowClose and LimitData too).
 - [ADR 0006](./docs/adr/0006-stub-close-closes-the-connection-behind-the-chunks-written-as-toxiproxy-closes-a-stub.md): stub.close() closes the connection behind the chunks written, as Toxiproxy closes a stub.

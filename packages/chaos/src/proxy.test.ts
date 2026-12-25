@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
+import { getEventListeners, once } from 'node:events';
 import { type Socket, connect } from 'node:net';
 import { setImmediate } from 'node:timers/promises';
 
@@ -8,7 +8,19 @@ import { createClock } from '@sinonjs/fake-timers';
 import { Server, TcpEndpoint } from '@zukhruf/net';
 import { test } from '@zukhruf/parameterized-test';
 
-import { Latency, Proxy, type Toxic, type ToxicStub } from './index.ts';
+import {
+  Latency,
+  LimitData,
+  Proxy,
+  ResetPeer,
+  Slicer,
+  SlowClose,
+  StallAfter,
+  type Stream,
+  type Toxic,
+  type ToxicStub,
+  Vanish,
+} from './index.ts';
 import { Received, Recorder, eventually, proxied } from './testing/proxied.ts';
 
 /** Appends `mark` to each chunk of its stream. */
@@ -21,6 +33,24 @@ class Mark implements Toxic {
   async pipe(chunks: AsyncIterable<Buffer>, stub: ToxicStub) {
     for await (const chunk of chunks)
       await stub.write(Buffer.concat([chunk, Buffer.from(this.#mark)]));
+  }
+}
+
+/** Runs `pipe` of the toxic it wraps, and keeps the signal of each `pipe` that has settled. */
+class Watched implements Toxic {
+  readonly stream: Stream;
+  readonly #toxic: Toxic;
+  readonly settled: AbortSignal[] = [];
+  constructor(toxic: Toxic) {
+    this.stream = toxic.stream;
+    this.#toxic = toxic;
+  }
+  async pipe(chunks: AsyncIterable<Buffer>, stub: ToxicStub) {
+    try {
+      await this.#toxic.pipe(chunks, stub);
+    } finally {
+      this.settled.push(stub.signal);
+    }
   }
 }
 
@@ -139,6 +169,200 @@ test('the disposal of the proxy aborts the signal of each toxic, so no timer of 
 
   await eventually(() => clock.countTimers() === 0, 'the timer stops');
 });
+
+void test.each(
+  (['upstream', 'downstream'] as const).flatMap(
+    (stream): { readonly toxic: Toxic }[] => [
+      { toxic: new Vanish({ stream }) },
+      { toxic: new StallAfter({ stream, bytes: 1 }) },
+      { toxic: new Latency({ stream, latency: 60_000 }) },
+      { toxic: new SlowClose({ stream, delay: 60_000 }) },
+      { toxic: new ResetPeer({ stream, timeout: 60_000 }) },
+      {
+        toxic: new Slicer({
+          stream,
+          averageSize: 1,
+          sizeVariation: 0,
+          delay: 60_000_000,
+        }),
+      },
+    ],
+  ),
+  ({ toxic }) =>
+    test(`when both sockets of a connection have closed, a ${toxic.constructor.name} that holds its ${toxic.stream} returns, and leaves no abort listener and no timer`, async () => {
+      const clock = createClock();
+      await using hop = await proxied(clock);
+      const { client, server } = await hop.connect();
+      const [sender, receiver] =
+        toxic.stream === 'upstream' ? [client, server] : [server, client];
+      for (const socket of [sender, receiver])
+        socket.on('error', () => {}).resume();
+      const reached = new Recorder(toxic.stream);
+      hop.proxy.add(reached);
+      // A Latency reads ahead, so it holds three chunks then.
+      const bytewise = { averageSize: 1, sizeVariation: 0, delay: 0 };
+      hop.proxy.add(new Slicer({ stream: toxic.stream, ...bytewise }));
+      const watched = new Watched(toxic);
+      hop.proxy.add(watched);
+      sender.end('abc');
+      await eventually(
+        () => reached.ended,
+        'the three chunks and the end arrive',
+      );
+      await setImmediate();
+      assert.deepEqual(watched.settled, [], 'the toxic holds the stream');
+
+      receiver.resetAndDestroy();
+
+      await eventually(() => watched.settled.length > 0, 'pipe returns');
+      assert.deepEqual(
+        watched.settled.map((signal) => getEventListeners(signal, 'abort')),
+        [[]],
+      );
+      assert.equal(clock.countTimers(), 0);
+    }),
+);
+
+test('when both sockets of a connection have closed, a toxic behind a Latency gets the end with its signal aborted, and not the chunk that the Latency held', async () => {
+  const seen: string[] = [];
+  class Watch implements Toxic {
+    readonly stream = 'downstream';
+    async pipe(chunks: AsyncIterable<Buffer>, stub: ToxicStub) {
+      for await (const chunk of chunks) {
+        seen.push(chunk.toString());
+        await stub.write(chunk);
+      }
+      seen.push(`end, aborted:${String(stub.signal.aborted)}`);
+    }
+  }
+  const clock = createClock();
+  await using hop = await proxied(clock);
+  const { client, server } = await hop.connect();
+  for (const socket of [client, server]) socket.on('error', () => {}).resume();
+  hop.proxy.add(new Latency({ stream: 'downstream', latency: 60_000 }));
+  hop.proxy.add(new Watch());
+  server.end('held');
+  await eventually(() => clock.countTimers() === 1, 'the chunk waits');
+
+  client.resetAndDestroy();
+
+  await eventually(() => seen.length > 0, 'the end reaches the toxic');
+  assert.deepEqual(seen, ['end, aborted:true']);
+});
+
+void test.each(
+  [
+    { before: 'the socket that receives', behind: [] },
+    {
+      before: 'a LimitData that has returned',
+      behind: [new LimitData({ stream: 'downstream', bytes: 1 })],
+    },
+  ],
+  ({ before, behind }) =>
+    test(`when both sockets of a connection have closed, a write to ${before} rejects, so a toxic that writes in a loop and does not read its signal stops`, async () => {
+      const outcomes: string[] = [];
+      let writes = 0;
+      class WriteOn implements Toxic {
+        readonly stream = 'downstream';
+        async pipe(_chunks: AsyncIterable<Buffer>, stub: ToxicStub) {
+          const chunk = Buffer.alloc(1024 * 1024);
+          try {
+            // The peer does not read, so a write waits long before the last one. A loop with no end would stop the process if each write resolved.
+            for (; writes < 1_000; writes++) await stub.write(chunk);
+            outcomes.push('each write resolved');
+          } catch (error) {
+            outcomes.push(String(error));
+            throw error;
+          }
+        }
+      }
+      await using hop = await proxied();
+      const { client, server } = await hop.connect();
+      server.on('error', () => {});
+      hop.proxy.add(new WriteOn());
+      for (const toxic of behind) hop.proxy.add(toxic);
+      await eventually(() => writes > 0, 'the toxic writes');
+
+      client.resetAndDestroy();
+      server.resetAndDestroy();
+
+      await eventually(() => outcomes.length > 0, 'pipe settles');
+      assert.deepEqual(outcomes, ['Error: the stream has ended or closed']);
+    }),
+);
+
+test('when both sockets of a connection have closed, a write that waits behind the close of a removed toxic settles', async () => {
+  /** Closes at its first chunk, and takes no more until its removal. */
+  class CloseAtFirst implements Toxic {
+    readonly stream = 'downstream';
+    async pipe(chunks: AsyncIterable<Buffer>, stub: ToxicStub) {
+      for await (const _chunk of chunks) {
+        stub.close();
+        await once(stub.signal, 'abort');
+      }
+    }
+  }
+  await using hop = await proxied();
+  const { client, server } = await hop.connect();
+  for (const socket of [client, server]) socket.on('error', () => {});
+  const writer = new Recorder('downstream');
+  hop.proxy.add(writer);
+  const closer = hop.proxy.add(new CloseAtFirst());
+  // It holds the close, so the connection stays open.
+  hop.proxy.add(new Vanish({ stream: 'downstream' }));
+  server.write('a');
+  await eventually(() => writer.text === 'a', 'a reaches the writer');
+  server.write('b');
+  await eventually(() => writer.text === 'ab', 'the writer writes b');
+  closer[Symbol.dispose]();
+  await setImmediate();
+  assert.equal(writer.ended, false, 'the write of b waits');
+
+  client.resetAndDestroy();
+  server.resetAndDestroy();
+
+  await eventually(() => writer.ended, 'the write of b settles');
+});
+
+void test.each([{ change: 'added' }, { change: 'removed' }], ({ change }) =>
+  test(`a Vanish ${change} in the turn in which the last socket of its connection closes returns`, async () => {
+    await using upstream = await new Server((socket) => {
+      // A byte came through the proxy, so the proxy has the connection.
+      socket.once('data', () => {
+        socket.resetAndDestroy();
+      });
+    }).serve(new TcpEndpoint());
+    await using proxy = new Proxy(
+      { host: upstream.address.address, port: upstream.address.port },
+      { clock: globalThis },
+    );
+    const reset = new Recorder('downstream');
+    proxy.add(reset);
+    const holds = new Watched(new Vanish({ stream: 'downstream' }));
+    const held = proxy.add(holds);
+    const late = new Watched(new Vanish({ stream: 'downstream' }));
+    await using serving = await new Server((socket) => {
+      // Before the proxy listens, so this runs while the proxy still has the connection.
+      socket.once('close', () => {
+        if (change === 'added') proxy.add(late);
+        else held[Symbol.dispose]();
+      });
+      proxy.forward(socket);
+    }).serve(new TcpEndpoint());
+    const client = connect(serving.address.port, serving.address.address);
+    client.on('error', () => {});
+    client.write('x');
+    await eventually(() => reset.ended, 'the socket to the upstream closes');
+
+    client.resetAndDestroy();
+
+    const watched = change === 'added' ? [holds, late] : [holds];
+    await eventually(
+      () => watched.every(({ settled }) => settled.length === 1),
+      'each pipe returns',
+    );
+  }),
+);
 
 test('add acts on a connection that is open and on a later one', async () => {
   await using hop = await proxied();

@@ -122,6 +122,15 @@ export class ToxicLink {
     for (const stage of this.#stages) if (stage.key === key) stage.remove();
   }
 
+  /** The connection has ended: each stage stops as at a removal, and a later write of a toxic rejects, as after a close. */
+  end(): void {
+    for (const stage of this.#stages) {
+      stage.remove();
+      stage.input.discard();
+    }
+    this.#tail.discard();
+  }
+
   /** Toxiproxy's `RemoveToxic`: the chunks that the stage did not take go on, and the stage before sends past it. */
   #unlink(stage: Stage): void {
     const index = this.#stages.indexOf(stage);
