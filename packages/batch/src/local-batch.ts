@@ -33,12 +33,13 @@ type Arrival =
 // ends, in the shape a provider batch gives it, with its cost at the standard
 // price, so either batch replaces the other. A request with no model or
 // providerOptions takes the batch's, as in a provider batch. An AI SDK error
-// of one call is that request's failed result; any other error, such as an
-// UnknownPriceError for a model that genai-prices has no price for, stops the
-// batch, and leaves as every error of the package does (ADR 0015). Every
-// answer that waits is read before that error, and the reader's pace holds the
-// calls back (ADR 0017). counter, when given, counts the requests for an
-// estimate before a send (ADR 0010).
+// of one call is that request's failed result. A missing or refused key, which
+// would fail every request in turn, stops the batch, and so does any other
+// error, such as an UnknownPriceError for a model that genai-prices has no price
+// for. It leaves as every error of the package does (ADR 0015). Every answer
+// that waits is read before that error, and the reader's pace holds the calls
+// back (ADR 0017). counter, when given, counts the requests for an estimate
+// before a send (ADR 0010).
 export class LocalBatch implements Batch {
   readonly #provider: LanguageModelProvider;
   readonly #counter: TokenCounter | undefined;

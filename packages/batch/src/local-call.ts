@@ -15,6 +15,7 @@ import type {
   LanguageModelProvider,
   ModelRequest,
 } from './batch.ts';
+import { keyRefused } from './key-refused.ts';
 import { leaving } from './leaving.ts';
 import { type ModelPrices, noUsage } from './model-prices.ts';
 
@@ -31,9 +32,10 @@ type OutputResult =
 // batch item that a provider batch gives for the same reply, with its cost
 // at the standard price. An AI SDK error of the call is the request's failed
 // result; any other error, such as an UnknownPriceError, goes to the caller.
-// After the AI SDK's retries, the last error is the error of the call. A call
-// that the abort of signal cut has no result of its own, so its error goes to
-// the caller too (ADR 0017).
+// After the AI SDK's retries, the last error is the error of the call. The
+// error of a missing or refused key is no fault of the request, and a call that
+// the abort of signal cut has no result of its own, so these errors go to the
+// caller too (ADR 0017).
 export class LocalCall {
   readonly #provider: LanguageModelProvider;
   readonly #prices: ModelPrices;
@@ -69,7 +71,7 @@ export class LocalCall {
       const error = this.#lastError(thrown);
       // NoSuchModelError, of a provider that has no such model, is the
       // request's failed result (ADR 0003).
-      if (!AISDKError.isInstance(error)) throw error;
+      if (keyRefused(error) || !AISDKError.isInstance(error)) throw error;
       return this.#failure(error);
     }
     // The lookup of the model's price at zero usage is the real lookup and
@@ -106,7 +108,7 @@ export class LocalCall {
         leaving(error, this.#signal) === this.#signal.reason
       )
         throw error;
-      if (!AISDKError.isInstance(error)) throw error;
+      if (keyRefused(error) || !AISDKError.isInstance(error)) throw error;
       return this.#failure(error);
     }
   }

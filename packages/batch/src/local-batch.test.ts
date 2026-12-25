@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import { describe, test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import { inspect } from 'node:util';
+import { Worker } from 'node:worker_threads';
 
 import { createAnthropic } from '@ai-sdk/anthropic';
 import { createOpenRouter } from '@openrouter/ai-sdk-provider';
@@ -43,6 +44,123 @@ import { BatchSdkError } from './batch-sdk-error.ts';
 import type { BatchResult } from './batch.ts';
 import { LocalBatch } from './local-batch.ts';
 import { UnknownPriceError } from './unknown-price-error.ts';
+
+// Sends five requests one by one in a worker thread with env, its own copy of
+// process.env, so this thread never writes its own. languageModel is the code of
+// the provider's lookup. Its fetch answers the first call with firstStatus and
+// every later one with 401. The worker posts the calls that reached fetch, the
+// results that the reader got, and the failure that the send rejected with.
+async function sendInWorker({
+  languageModel,
+  firstStatus,
+  env,
+}: {
+  readonly languageModel: string;
+  readonly firstStatus: number;
+  readonly env: NodeJS.ProcessEnv;
+}): Promise<unknown> {
+  const source = `(async () => {
+    const { parentPort } = await import('node:worker_threads');
+    const { createAnthropic } = await import(${JSON.stringify(import.meta.resolve('@ai-sdk/anthropic'))});
+    const { createGateway, Output, wrapLanguageModel } = await import(${JSON.stringify(import.meta.resolve('ai'))});
+    const { LocalBatch } = await import(${JSON.stringify(import.meta.resolve('./local-batch.ts'))});
+    let calls = 0;
+    const fetch = async () => {
+      calls++;
+      return Response.json(
+        { error: { message: 'refused', type: calls === 1 && ${firstStatus} === 429 ? 'rate_limit_exceeded' : 'authentication_error' } },
+        { status: calls === 1 ? ${firstStatus} : 401, headers: { 'retry-after-ms': '0' } },
+      );
+    };
+    const batch = new LocalBatch({
+      provider: { languageModel: ${languageModel} },
+      model: 'claude-haiku-4-5',
+      concurrency: 1,
+    });
+    const read = [];
+    try {
+      for await (const { id, status } of batch.send({
+        requests: ['q1', 'q2', 'q3', 'q4', 'q5'].map((id) => ({ id, type: 'text', prompt: 'p' })),
+        output: Output.text(),
+        signal: undefined,
+      })) read.push([id, status]);
+      parentPort.postMessage({ calls, read, failure: 'none' });
+    } catch (error) {
+      parentPort.postMessage({ calls, read, failure: error.failure });
+    }
+  })();`;
+  const worker = new Worker(source, { eval: true, env });
+  try {
+    const message: unknown[] = await once(worker, 'message');
+    return message[0];
+  } finally {
+    await worker.terminate();
+  }
+}
+
+describe('A provider package with no valid key', () => {
+  test('and no key at all rejects the send of a LocalBatch, and no request leaves', async () => {
+    // Arrange
+    const env = Object.fromEntries(
+      Object.entries(process.env).filter(
+        ([name]) => name !== 'ANTHROPIC_API_KEY',
+      ),
+    );
+
+    // Act
+    const sent = await sendInWorker({
+      languageModel: '(id) => createAnthropic({ fetch })(id)',
+      firstStatus: 401,
+      env,
+    });
+
+    // Assert
+    assert.deepEqual(sent, {
+      calls: 0,
+      read: [],
+      failure: { kind: 'not-configured' },
+    });
+  });
+
+  // In production the AI SDK replaces a bare 401 of the AI Gateway by an error
+  // of its own with no status, and leaves the one after a 429 as it is. The
+  // provider name is one that genai-prices has a price for.
+  void parameterized.each(
+    [
+      {
+        name: 'on the first try',
+        firstStatus: 401,
+        calls: 1,
+        failure: { kind: 'not-configured' },
+      },
+      {
+        name: 'after a 429',
+        firstStatus: 429,
+        calls: 2,
+        failure: { kind: 'refused', statusCode: 401 },
+      },
+    ],
+    ({ name, firstStatus, calls, failure }) =>
+      test(`and a 401 of the AI Gateway ${name} rejects the send of a LocalBatch in production`, async () => {
+        // Arrange
+        const env = { ...process.env, NODE_ENV: 'production' };
+
+        // Act
+        const sent = await sendInWorker({
+          languageModel: `(id) => wrapLanguageModel({
+            model: createGateway({ apiKey: 'test-key', fetch })(id),
+            middleware: {},
+            providerId: 'anthropic.messages',
+          })`,
+          firstStatus,
+          env,
+        });
+
+        // Assert
+        assert.deepEqual(sent, { calls, read: [], failure });
+      }),
+  );
+});
 
 const score = z.object({ score: z.literal([0, 1, 2, 3]) });
 
@@ -345,7 +463,7 @@ describe('LocalBatch', () => {
     assert.equal(graded?.status, 'succeeded');
   });
 
-  test('a 401 after a 429 is a failed result with the status code of the 401', async () => {
+  test('a 401 after a 429 stops the batch with the status code of the 401, after 2 calls', async () => {
     // Arrange
     let calls = 0;
     const batch = new LocalBatch({
@@ -373,7 +491,7 @@ describe('LocalBatch', () => {
     });
 
     // Act
-    const [result] = await collect(
+    const sent = collect(
       batch.send({
         requests: [{ id: 'q1', type: 'text', prompt: 'p' }],
         output: Output.object({ schema: score }),
@@ -382,9 +500,12 @@ describe('LocalBatch', () => {
     );
 
     // Assert
+    await assert.rejects(sent, {
+      name: 'ModelCallError',
+      message: 'The model call failed with HTTP 401: bad key',
+      failure: { kind: 'refused', statusCode: 401 },
+    });
     assert.equal(calls, 2);
-    assert.equal(result?.status, 'failed');
-    assert.equal(result.error.statusCode, 401);
   });
 
   test("a lost connection that outlives the AI SDK's retries is a failed result with no status code", async () => {
@@ -2010,19 +2131,6 @@ describe('A failed result of a LocalBatch', () => {
         expected: { ...leftOut('AI_APICallError'), statusCode: 302 },
       },
       {
-        name: 'a missing key',
-        error: new LoadAPIKeyError({ message: 'the key is missing' }),
-        expected: { type: 'AI_LoadAPIKeyError', message: 'the key is missing' },
-      },
-      {
-        name: 'a missing setting',
-        error: new LoadSettingError({ message: 'the region is missing' }),
-        expected: {
-          type: 'AI_LoadSettingError',
-          message: 'the region is missing',
-        },
-      },
-      {
         name: 'an unknown model',
         error: new NoSuchModelError({
           modelId: 'm9',
@@ -2268,20 +2376,6 @@ describe('A failed result of a LocalBatch', () => {
         message: 'The model call failed with HTTP 400: the credit is used up',
       },
       {
-        name: 'a 401 that quotes a key has the key masked',
-        batchWith: anthropicBatch,
-        status: 401,
-        body: {
-          type: 'error',
-          error: {
-            type: 'authentication_error',
-            message: `Incorrect API key provided: ${key}`,
-          },
-        },
-        message:
-          'The model call failed with HTTP 401: Incorrect API key provided: [redacted]',
-      },
-      {
         name: 'a refusal over 400 characters has at most 400',
         batchWith: anthropicBatch,
         status: 400,
@@ -2399,6 +2493,272 @@ describe('A failed result of a LocalBatch', () => {
       statusCode: 400,
     });
   });
+});
+
+describe('A missing or refused key of a LocalBatch', () => {
+  void parameterized.each(
+    [
+      {
+        name: 'a missing key',
+        error: new LoadAPIKeyError({ message: 'the key is missing' }),
+        message: 'the key is missing',
+      },
+      {
+        name: 'a missing setting',
+        error: new LoadSettingError({ message: 'the region is missing' }),
+        message: 'the region is missing',
+      },
+    ].flatMap((row) => [
+      { ...row, concurrency: 1 },
+      { ...row, concurrency: 4 },
+    ]),
+    ({ name, error, message, concurrency }) =>
+      test(`${name} stops the batch at a concurrency of ${concurrency}, after at most that many tries`, async () => {
+        // Arrange
+        const keyless = haiku(async () => {
+          throw error;
+        });
+        const batch = new LocalBatch({
+          provider: new MockProviderV4({ languageModels: { m: keyless } }),
+          model: 'm',
+          concurrency,
+        });
+
+        // Act
+        const sent = collect(
+          batch.send({
+            requests: textRequests(['q1', 'q2', 'q3', 'q4', 'q5', 'q6']),
+            output: Output.text(),
+            signal: undefined,
+          }),
+        );
+
+        // Assert
+        await assert.rejects(sent, {
+          name: 'ModelCallError',
+          message,
+          failure: { kind: 'not-configured' },
+        });
+        assert.ok(keyless.doGenerateCalls.length <= concurrency);
+      }),
+  );
+
+  test('a provider that throws for its missing key at the lookup of the model stops the batch at the first lookup', async () => {
+    // Arrange
+    let lookups = 0;
+    const batch = new LocalBatch({
+      provider: {
+        languageModel: () => {
+          lookups++;
+          throw new LoadAPIKeyError({ message: 'the key is missing' });
+        },
+      },
+      model: 'm',
+      concurrency: 1,
+    });
+
+    // Act
+    const sent = collect(
+      batch.send({
+        requests: textRequests(['q1', 'q2', 'q3']),
+        output: Output.text(),
+        signal: undefined,
+      }),
+    );
+
+    // Assert
+    await assert.rejects(sent, {
+      name: 'ModelCallError',
+      message: 'the key is missing',
+      failure: { kind: 'not-configured' },
+    });
+    assert.equal(lookups, 1);
+  });
+
+  void parameterized.each([1, 4], (concurrency) =>
+    test(`a 401 on every call stops the batch at a concurrency of ${concurrency}, after at most that many calls, with the key masked`, async () => {
+      // Arrange
+      let calls = 0;
+      const anthropic = createAnthropic({
+        apiKey: 'test-key',
+        fetch: async () => {
+          calls++;
+          return Response.json(
+            {
+              type: 'error',
+              error: {
+                type: 'authentication_error',
+                message: `Incorrect API key provided: ${key}`,
+              },
+            },
+            { status: 401 },
+          );
+        },
+      });
+      const batch = new LocalBatch({
+        provider: { languageModel: (id) => anthropic(id) },
+        model: 'claude-haiku-4-5',
+        concurrency,
+      });
+
+      // Act
+      const [sent] = await Promise.allSettled([
+        collect(
+          batch.send({
+            requests: textRequests(['q1', 'q2', 'q3', 'q4', 'q5', 'q6']),
+            output: Output.text(),
+            signal: undefined,
+          }),
+        ),
+      ]);
+
+      // Assert
+      assert.equal(sent.status, 'rejected');
+      const error: unknown = sent.reason;
+      assert.ok(Error.isError(error));
+      assert.equal(error.name, 'ModelCallError');
+      assert.equal(
+        error.message,
+        'The model call failed with HTTP 401: Incorrect API key provided: [redacted]',
+      );
+      assert.ok(!inspect(error, { depth: null }).includes(key));
+      assert.notEqual(calls, 0);
+      assert.ok(calls <= concurrency);
+    }),
+  );
+
+  test('a 401 reaches the reader after every answer that waited, in their order, and no new call starts', async () => {
+    // Arrange
+    const readerIsBusy = new Latch();
+    const ok = haiku(async () => reply('{"score":2}'));
+    const batch = new LocalBatch({
+      provider: new MockProviderV4({
+        languageModels: {
+          ok,
+          refusing: haiku(async () => {
+            await readerIsBusy.wait();
+            throw callError({ message: 'bad key', statusCode: 401 });
+          }),
+        },
+      }),
+      model: 'ok',
+      concurrency: 4,
+    });
+    const read: (readonly [id: string, status: string])[] = [];
+
+    // Act
+    const reading = (async () => {
+      for await (const { id, status } of batch.send({
+        requests: [
+          ...textRequests(['q1', 'q2', 'q3']),
+          { id: 'q4', type: 'text', model: 'refusing', prompt: 'p' },
+          ...textRequests(['q5', 'q6']),
+        ],
+        output: Output.object({ schema: score }),
+        signal: undefined,
+      })) {
+        read.push([id, status]);
+        readerIsBusy.open();
+        await idle();
+      }
+    })();
+
+    // Assert
+    await assert.rejects(reading, {
+      name: 'ModelCallError',
+      failure: { kind: 'refused', statusCode: 401 },
+    });
+    assert.deepEqual(read, [
+      ['q1', 'succeeded'],
+      ['q2', 'succeeded'],
+      ['q3', 'succeeded'],
+    ]);
+    assert.equal(ok.doGenerateCalls.length, 3);
+  });
+
+  test("a 401 that arrives after the caller's abort gives no result, and the signal's reason comes last", async () => {
+    // Arrange
+    const controller = new AbortController();
+    const reason = new Error('the caller stopped');
+    const refusing = haiku(async ({ abortSignal }) => {
+      assert.ok(abortSignal);
+      await once(abortSignal, 'abort');
+      throw callError({ message: 'bad key', statusCode: 401 });
+    });
+    const batch = new LocalBatch({
+      provider: new MockProviderV4({
+        languageModels: {
+          ok: haiku(async () => reply('{"score":2}')),
+          refusing,
+        },
+      }),
+      model: 'ok',
+      concurrency: 2,
+    });
+    const read: string[] = [];
+
+    // Act
+    const reading = (async () => {
+      for await (const { id } of batch.send({
+        requests: [
+          { id: 'q1', type: 'text', model: 'refusing', prompt: 'p' },
+          ...textRequests(['q2']),
+        ],
+        output: Output.object({ schema: score }),
+        signal: controller.signal,
+      })) {
+        read.push(id);
+        controller.abort(reason);
+      }
+    })();
+
+    // Assert
+    await assert.rejects(reading, (error) => error === reason);
+    assert.deepEqual(read, ['q2']);
+  });
+
+  void parameterized.each([402, 403, 404, 500], (statusCode) =>
+    test(`is not what a ${statusCode} says: that request alone fails, and the next one is sent`, async () => {
+      // Arrange
+      const batch = new LocalBatch({
+        provider: new MockProviderV4({
+          languageModels: {
+            ok: haiku(async () => reply('{"score":2}')),
+            refusing: haiku(async () => {
+              throw callError({ message: 'refused', statusCode });
+            }),
+          },
+        }),
+        model: 'ok',
+        concurrency: 1,
+      });
+
+      // Act
+      const results = await collect(
+        batch.send({
+          requests: [
+            { id: 'q1', type: 'text', model: 'refusing', prompt: 'p' },
+            ...textRequests(['q2']),
+          ],
+          output: Output.object({ schema: score }),
+          signal: undefined,
+        }),
+      );
+
+      // Assert
+      assert.deepEqual(
+        results.map((result) => [
+          result.id,
+          result.status,
+          result.status === 'failed' && result.error.statusCode,
+        ]),
+        [
+          ['q1', 'failed', statusCode],
+          ['q2', 'succeeded', false],
+        ],
+      );
+    }),
+  );
 });
 
 describe('A paid reply of a LocalBatch', () => {
