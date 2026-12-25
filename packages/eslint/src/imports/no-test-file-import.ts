@@ -32,7 +32,7 @@ function specifierText(source: unknown): string | undefined {
  * Only the path is read, and no query is an exception: `?raw` gives the text
  * of the file in Vite, but Node runs the file.
  */
-export default {
+const rule: Rule.RuleModule = {
   meta: {
     type: 'problem',
     docs: { description: 'Disallow an import of a .test. or .spec. file' },
@@ -59,4 +59,6 @@ export default {
       },
     };
   },
-} satisfies Rule.RuleModule;
+};
+
+export default rule;
