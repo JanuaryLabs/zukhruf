@@ -16,6 +16,7 @@ import { isMissingFileError } from '@zukhruf/fs';
 import { linkText, realPath } from './disk-names.ts';
 import { streamFingerprint } from './fingerprint.ts';
 import { heldPath } from './held-files.ts';
+import { isUnresolvable, kindAt } from './location.ts';
 
 /** What a prune read at a recorded path, and the deletion of exactly that. */
 export interface Found extends AsyncDisposable {
@@ -58,7 +59,7 @@ export class FoundFile implements Found {
   }
 }
 
-/** A link whose target is gone. */
+/** A link that leads to nothing: its target is gone, or it cannot be followed. */
 export class DanglingLink implements Found {
   readonly fingerprint: string | undefined;
   readonly #entry: string;
@@ -129,7 +130,7 @@ export async function removeIf(
       real.kind === 'text' && real.text === folder && (await isDecided(held));
   } catch (error) {
     // Such as a link that leads to nothing by now.
-    if (!isMissingFileError(error)) throw error;
+    if (!isUnresolvable(error)) throw error;
   } finally {
     if (!decided) await putBack(held, entry);
   }
@@ -178,11 +179,11 @@ export async function find(
   try {
     return await readFile(entry);
   } catch (error) {
-    if (!isMissingFileError(error)) {
-      // The kind decides, not the code: a mount can refuse a file with any code.
-      if (!(await stat(entry)).isFile()) return undefined;
-      throw error;
-    }
+    // The kind decides, not the code: a mount can refuse a file with any code,
+    // and `EACCES` can be that of the file or of a folder on the way to it.
+    const kind = await kindAt(entry);
+    if (kind === 'file') throw error;
+    if (kind === 'other') return undefined;
   }
   try {
     const { bytes: text } = await linkText(entry);

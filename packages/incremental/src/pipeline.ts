@@ -11,13 +11,13 @@ import type { EventStream } from './event-stream.ts';
 import {
   definitionFingerprint,
   inputFingerprints,
-  isFile,
   outputFingerprints,
 } from './fingerprint.ts';
 import type { Found } from './found.ts';
 import { isRemovalPolicy } from './guards.ts';
 import { HeldFiles } from './held-files.ts';
 import { InvalidPipelineError } from './invalid-pipeline-error.ts';
+import { locate } from './location.ts';
 import {
   type Fingerprints,
   type LockEntry,
@@ -30,6 +30,7 @@ import { PipelineBusyError } from './pipeline-busy-error.ts';
 import { Plan } from './plan.ts';
 import {
   type PruneEvent,
+  type PruneFile,
   PrunePlan,
   type PruneSelection,
   type PruneStep,
@@ -383,16 +384,22 @@ export class Pipeline {
   // The files that earlier runs of the stage recorded, that this run does not
   // list, and that are still on the disk, each as it was recorded. One that a
   // killed or failed prune holds is on the disk, and only its record leads
-  // there, so the record stays also when the folder refuses its listing.
+  // there. The stage has run, so a folder that cannot be read ends nothing: the
+  // record stays.
   async #formerOutputs(
     entry: LockEntry | undefined,
     outputs: ReadonlyMap<RelativePath, string>,
   ): Promise<Fingerprints> {
     const files = new HeldFiles(this.#root);
-    const mayBeHeld = async (path: RelativePath) => {
+    const mayBeThere = async (path: RelativePath) => {
       try {
-        return (await files.of(path)).length > 0;
+        return (
+          (await locate(join(this.#root, path))) !== undefined ||
+          (await files.of(path)).length > 0
+        );
       } catch (error) {
+        // `locate` answers for a path that it cannot follow, so this is a
+        // folder that refuses its listing.
         if (isErrno(error, 'EACCES') || isErrno(error, 'EPERM')) return true;
         throw error;
       }
@@ -402,23 +409,35 @@ export class Pipeline {
       ...entry?.formerOutputs,
       ...entry?.outputs,
     }))
-      if (
-        !outputs.has(path) &&
-        ((await isFile(join(this.#root, path))) || (await mayBeHeld(path)))
-      )
+      if (!outputs.has(path) && (await mayBeThere(path)))
         former.push([path, fingerprint]);
     return Object.fromEntries(former);
   }
 
   /** Lists what a prune would do. Reads the lock and the files, writes nothing. */
   async planPrune(selection: PruneSelection = {}): Promise<PrunePlan> {
-    const pruning = await this.#pruning(selection.targets);
+    return new PrunePlan(await this.#steps(selection.targets, undefined));
+  }
+
+  // Decides every file of a prune, and deletes none. A signal that aborts ends
+  // it before the next file, and before the uses are read for the first one. The
+  // caller throws the reason.
+  async #steps(
+    targets: PruneSelection['targets'],
+    signal: AbortSignal | undefined,
+  ): Promise<PruneStep[]> {
+    const pruning = await this.#pruning(targets);
     const steps: PruneStep[] = [];
-    for (const stage of pruning.stages)
+    for (const stage of pruning.stages) {
+      if (signal?.aborted) return steps;
       if (stage.policy === 'delete') {
-        const files = await Array.fromAsync(
-          pruning.files(stage, () => Promise.resolve(true)),
-        );
+        const files: PruneFile[] = [];
+        for await (const file of pruning.files(stage, () =>
+          Promise.resolve(true),
+        )) {
+          if (signal?.aborted) return steps;
+          files.push(file);
+        }
         const entry = pruning.settle(stage);
         steps.push({ stage: stage.name, entry, policy: 'delete', files });
       } else {
@@ -426,14 +445,18 @@ export class Pipeline {
         const entry = pruning.settle(stage);
         steps.push({ stage: stage.name, entry, policy: 'retain', retained });
       }
-    return new PrunePlan(steps);
+    }
+    return steps;
   }
 
   /**
-   * Takes the file lock, decides again from the disk, deletes the files that
-   * no stage declares any more under each stage's removal policy, and gives
-   * the events. The lock is written after each stage, so a prune that stops
-   * leaves the records of the stage it was at, and the next one completes it.
+   * Takes the file lock and decides every file from the disk, so an error that
+   * leaves one undecided ends the prune before it deletes any. Then it decides
+   * each file again, deletes those that no stage declares any more under each
+   * stage's removal policy, and gives the events. An error that first appears
+   * at this second look ends the prune after the files before it are gone. The
+   * lock is written after each stage, so a prune that stops leaves the records
+   * of the stage it was at, and the next one completes it.
    */
   prune(
     selection: PruneSelection & { readonly signal?: AbortSignal } = {},
@@ -451,6 +474,9 @@ export class Pipeline {
     const lockPath = join(this.#root, this.#lock);
     using fileLock = FileLock.open(`${lockPath}.lock`);
     if (!fileLock.tryLock()) throw new PipelineBusyError(`${this.#lock}.lock`);
+    // An error that leaves a file undecided comes here, with each file still
+    // there.
+    await this.#steps(targets, signal);
     const pruning = await this.#pruning(targets);
     const remove = (found: Found) => {
       signal?.throwIfAborted();

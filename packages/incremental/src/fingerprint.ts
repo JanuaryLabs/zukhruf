@@ -36,11 +36,6 @@ export async function streamFingerprint(bytes: Readable): Promise<string> {
   return `sha256:${sha256.digest('hex')}`;
 }
 
-/** Whether a file is at the path. */
-export async function isFile(path: string): Promise<boolean> {
-  return (await stat(path, { throwIfNoEntry: false }))?.isFile() === true;
-}
-
 /** Each file of the inputs, by its path under the root, with its sha256. */
 export async function inputFingerprints(
   root: string,

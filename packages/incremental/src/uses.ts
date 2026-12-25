@@ -8,7 +8,7 @@ import { linkText } from './disk-names.ts';
 import { FileIdentityError } from './file-identity-error.ts';
 import type { HeldPaths } from './held-files.ts';
 import { LinkTextError } from './link-text-error.ts';
-import type { Location } from './location.ts';
+import { type Location, isUnresolvable } from './location.ts';
 
 // ADR 0013, point 9: a file is in use when the way of a use meets it. The disk
 // resolves each folder, and nothing here compares or shortens a path as text.
@@ -69,8 +69,11 @@ export class Uses {
       nameMark(folder, recordedName),
       identityOf(itself, entry),
     ];
-    const leadsTo = await identityAt(entry);
-    if (leadsTo !== undefined) any.push(leadsTo);
+    try {
+      any.push(identityOf(await stat(entry, { bigint: true }), entry));
+    } catch (error) {
+      if (!isUnresolvable(error)) throw error;
+    }
     for (const above of [
       ...withFoldersAbove(dirname(entry)),
       ...withFoldersAbove(targetFolder),

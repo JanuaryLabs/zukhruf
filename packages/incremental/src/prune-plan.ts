@@ -16,7 +16,7 @@ export type PruneFile =
   | {
       readonly action: 'leave';
       readonly path: RelativePath;
-      /** The lock has no record of its bytes: an edit, a run that failed after it wrote, or a link that leads to nothing. Or its folder has a name that is not UTF-8. */
+      /** The lock has no record of its bytes: an edit, a run that failed after it wrote, or a link that leads to nothing or cannot be followed. Or its folder may not be entered, or has a name that is not UTF-8. */
       readonly why: 'modified';
     }
   | {

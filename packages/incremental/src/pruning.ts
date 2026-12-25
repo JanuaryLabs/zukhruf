@@ -3,11 +3,11 @@ import { basename, join, resolve } from 'node:path';
 import { containsPath } from '@zukhruf/fs';
 
 import { realPath } from './disk-names.ts';
-import { isFile } from './fingerprint.ts';
+import { FileIdentityError } from './file-identity-error.ts';
 import { type Found, find } from './found.ts';
 import type { HeldPaths } from './held-files.ts';
 import { LinkTextError } from './link-text-error.ts';
-import { locate } from './location.ts';
+import { isUnresolvable, locate } from './location.ts';
 import type { Fingerprints, LockEntry } from './lock.ts';
 import { inside } from './paths.ts';
 import type { PruneFile, PruneSelection, PruneStep } from './prune-plan.ts';
@@ -137,13 +137,11 @@ export class Pruning {
     const modified: PruneFile = { action: 'leave', path, why: 'modified' };
     const location = await locate(join(this.#root, path));
     if (location === undefined) return undefined;
-    // No use and no record can be compared with a file there, so it stays.
-    if (location === 'not-utf8') return modified;
+    if (location === 'unreachable') return modified;
     const { entry, targetFolder } = location;
     if (this.#deleted.has(entry)) return undefined;
     await using found = await find(entry, (link) => this.#deletedTarget(link));
-    // Only a person can say what a held folder is: no record has its bytes.
-    if (found === undefined) return path === recorded ? undefined : modified;
+    if (found === undefined) return 'changed';
     const root = await realPath(this.#root);
     // Both folders are UTF-8, so a root that is not holds neither.
     if (
@@ -176,7 +174,7 @@ export class Pruning {
   async retained(stage: PrunableStage): Promise<RelativePath[]> {
     const paths: RelativePath[] = [];
     for (const { recorded, path } of stage.places)
-      if (await isFile(join(this.#root, path))) {
+      if ((await locate(join(this.#root, path))) !== undefined) {
         stage.left.add(recorded);
         paths.push(path);
       }
@@ -237,8 +235,14 @@ export class Pruning {
       names = await uses.emptyNamesFrom(link);
     } catch (error) {
       // No use goes there, so the link stays, as each link whose bytes cannot
-      // be read.
-      if (error instanceof LinkTextError) return undefined;
+      // be read. While the target was there, no look at the link followed it
+      // one step at a time, so such an error comes only now.
+      if (
+        error instanceof LinkTextError ||
+        error instanceof FileIdentityError ||
+        isUnresolvable(error)
+      )
+        return undefined;
       throw error;
     }
     return names

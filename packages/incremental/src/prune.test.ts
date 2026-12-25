@@ -1532,32 +1532,49 @@ test('an input whose way comes back to itself only through a held link uses that
   assert.equal(await readlink(join(root.path, path)), 'in');
 });
 
-void test.each([{ use: 'input' }, { use: 'output' }] as const, ({ use }) =>
-  test(`a declared ${use} that is a loop of links ends a prune before it deletes anything`, async () => {
-    // Arrange
-    await using root = await new TemporaryFiles().directory('prune-', {
-      files,
-    });
-    await run(root.path, [writer(root.path, 'a', 'delete', recorded)]);
-    const before = await text(root.path, lockName);
-    await symlink('there', join(root.path, 'here'));
-    await symlink('here', join(root.path, 'there'));
-    const declared = [
-      writer(
-        root.path,
-        'b',
-        'delete',
-        { b: 'b' },
-        use === 'input' ? { inputs: ['here'] } : { outputs: ['here'] },
-      ),
-    ];
+void test.each(
+  [
+    { use: 'input', what: 'a loop of links', leadsTo: 'there', code: 'ELOOP' },
+    { use: 'output', what: 'a loop of links', leadsTo: 'there', code: 'ELOOP' },
+    {
+      use: 'input',
+      what: 'a link to a name too long for the disk',
+      leadsTo: 'n'.repeat(300),
+      code: 'ENAMETOOLONG',
+    },
+    {
+      use: 'output',
+      what: 'a link to a name too long for the disk',
+      leadsTo: 'n'.repeat(300),
+      code: 'ENAMETOOLONG',
+    },
+  ],
+  ({ use, what, leadsTo, code }) =>
+    test(`a declared ${use} that is ${what} ends a prune before it deletes anything`, async () => {
+      // Arrange
+      await using root = await new TemporaryFiles().directory('prune-', {
+        files,
+      });
+      await run(root.path, [writer(root.path, 'a', 'delete', recorded)]);
+      const before = await text(root.path, lockName);
+      await symlink(leadsTo, join(root.path, 'here'));
+      await symlink('here', join(root.path, 'there'));
+      const declared = [
+        writer(
+          root.path,
+          'b',
+          'delete',
+          { b: 'b' },
+          use === 'input' ? { inputs: ['here'] } : { outputs: ['here'] },
+        ),
+      ];
 
-    // Act, Assert
-    await assert.rejects(steps(root.path, declared), { code: 'ELOOP' });
-    await assert.rejects(prune(root.path, declared), { code: 'ELOOP' });
-    assert.equal(await text(root.path, 'out/x.txt'), 'x');
-    assert.equal(await text(root.path, lockName), before);
-  }),
+      // Act, Assert
+      await assert.rejects(steps(root.path, declared), { code });
+      await assert.rejects(prune(root.path, declared), { code });
+      assert.equal(await text(root.path, 'out/x.txt'), 'x');
+      assert.equal(await text(root.path, lockName), before);
+    }),
 );
 
 test(
@@ -2174,6 +2191,724 @@ test('a retained file or a former output whose path is a folder now, or is under
   assert.deepEqual(planned, [
     { stage: 'paid', entry: 'forget', policy: 'retain', retained: [] },
   ]);
+});
+
+const linksToNothing = [
+  { link: 'leads to nothing', leadsTo: 'a.txt' },
+  { link: 'is in a loop of links', leadsTo: 'latest' },
+  { link: 'goes through a file', leadsTo: 'code.ts/x' },
+  { link: 'has a name too long for the disk', leadsTo: 'n'.repeat(300) },
+];
+
+// Runs a stage, and then makes its output `latest` a link and deletes `a.txt`.
+async function runThenLink(
+  root: string,
+  removalPolicy: RemovalPolicy,
+  leadsTo: string,
+): Promise<void> {
+  const contents = { 'a.txt': 'a', 'b.txt': 'b', latest: 'l' };
+  await run(root, [writer(root, 's', removalPolicy, contents)]);
+  await rm(join(root, 'a.txt'));
+  await rm(join(root, 'latest'));
+  await symlink(leadsTo, join(root, 'latest'));
+}
+
+void test.each(linksToNothing, ({ link, leadsTo }) =>
+  test(`a retained link that ${link} keeps the entry, also as a target, until a person deletes it`, async () => {
+    // Arrange
+    await using root = await new TemporaryFiles().directory('prune-', {
+      files,
+    });
+    await runThenLink(root.path, 'retain', leadsTo);
+    await rm(join(root.path, 'b.txt'));
+    const before = await saved(root.path);
+    const selection: PruneSelection = { targets: ['s'] };
+
+    // Act
+    const planned = await steps(root.path, [], selection);
+    const events = await prune(root.path, [], selection);
+    const after = await saved(root.path);
+    await rm(join(root.path, 'latest'));
+    const last = await prune(root.path, [], selection);
+
+    // Assert
+    assert.deepEqual(planned, [
+      { stage: 's', entry: 'keep', policy: 'retain', retained: ['latest'] },
+    ]);
+    assert.deepEqual(events, [{ type: 'retain', stage: 's' }]);
+    assert.deepEqual(after, before);
+    assert.deepEqual(last, [{ type: 'forget', stage: 's' }]);
+  }),
+);
+
+void test.each(linksToNothing, ({ link, leadsTo }) =>
+  test(`a dropped output that is a link and ${link} is a former output, and a prune leaves it as modified with its record`, async () => {
+    // Arrange
+    await using root = await new TemporaryFiles().directory('prune-', {
+      files,
+    });
+    await runThenLink(root.path, 'delete', leadsTo);
+    const recordedAs = (await saved(root.path))['s']?.outputs['latest'];
+    const fewer = [writer(root.path, 's', 'delete', { 'b.txt': 'new' })];
+
+    // Act
+    const ran = await run(root.path, fewer);
+    const former = (await saved(root.path))['s']?.formerOutputs;
+    const events = await prune(root.path, fewer);
+    const left = (await saved(root.path))['s']?.formerOutputs;
+
+    // Assert
+    const file = { action: 'leave', path: 'latest', why: 'modified' };
+    assert.equal(ran.at(-1)?.type, 'done');
+    assert.deepEqual(former, { latest: recordedAs });
+    assert.deepEqual(events, [{ type: 'file', stage: 's', file }]);
+    assert.deepEqual(left, former);
+    assert.equal(await readlink(join(root.path, 'latest')), leadsTo);
+  }),
+);
+
+test('a recorded file that is a loop of links by now stays as modified, and each file before and after it is deleted', async () => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('prune-', { files });
+  await run(root.path, [
+    writer(root.path, 'a', 'delete', {
+      'out/1.txt': '1',
+      'out/2.txt': '2',
+      'out/3.txt': '3',
+    }),
+  ]);
+  await rm(join(root.path, 'out/2.txt'));
+  await symlink('there', join(root.path, 'out/2.txt'));
+  await symlink('2.txt', join(root.path, 'out/there'));
+
+  // Act
+  const planned = await steps(root.path, []);
+  const events = await prune(root.path, []);
+  const second = await prune(root.path, []);
+
+  // Assert
+  const loop = { action: 'leave', path: 'out/2.txt', why: 'modified' };
+  const decided = [
+    { action: 'delete', path: 'out/1.txt' },
+    loop,
+    { action: 'delete', path: 'out/3.txt' },
+  ];
+  assert.deepEqual(planned, [
+    { stage: 'a', entry: 'keep', policy: 'delete', files: decided },
+  ]);
+  assert.deepEqual(
+    events,
+    decided.map((file) => ({ type: 'file', stage: 'a', file })),
+  );
+  assert.deepEqual(second, [{ type: 'file', stage: 'a', file: loop }]);
+  assert.equal(await readlink(join(root.path, 'out/2.txt')), 'there');
+  assert.deepEqual(Object.keys(await saved(root.path)), ['a']);
+});
+
+test('a recorded loop of links inside the output folder of a declared stage is used by it', async () => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('prune-', { files });
+  await run(root.path, [writer(root.path, 'a', 'delete', recorded)]);
+  await rm(join(root.path, 'out/x.txt'));
+  await symlink('x.txt', join(root.path, 'out/x.txt'));
+
+  // Act
+  const planned = await over(root.path, [
+    writer(root.path, 'b', 'delete', {}, { outputs: ['out'] }),
+  ]).planPrune();
+
+  // Assert
+  assert.equal(planned.toString(), 'a: leave "out/x.txt": used by "b"');
+});
+
+test('a held file that is a loop of links by now stays as modified, and so does a recorded link to its old name', async () => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('prune-', { files });
+  await run(root.path, [writer(root.path, 'a', 'delete', recorded)]);
+  const held = await heldByKilledPrune(root.path);
+  await run(root.path, [
+    {
+      ...writer(root.path, 'b', 'delete', {}, { outputs: ['z'] }),
+      run: async () => {
+        await save(root.path, recorded);
+        await symlink('out/x.txt', join(root.path, 'z'));
+      },
+    },
+  ]);
+  await rm(join(root.path, 'out/x.txt'));
+  await rm(join(root.path, held));
+  await symlink(basename(held), join(root.path, held));
+
+  // Act
+  const planned = await over(root.path, []).planPrune();
+  const events = await prune(root.path, []);
+
+  // Assert
+  assert.equal(
+    planned.toString(),
+    [`a: leave "${held}": modified`, 'b: leave "z": modified'].join('\n'),
+  );
+  assert.deepEqual(events, [
+    {
+      type: 'file',
+      stage: 'a',
+      file: { action: 'leave', path: held, why: 'modified' },
+    },
+    {
+      type: 'file',
+      stage: 'b',
+      file: { action: 'leave', path: 'z', why: 'modified' },
+    },
+  ]);
+  assert.deepEqual(Object.keys(await saved(root.path)), ['a', 'b']);
+});
+
+test('a run whose dropped output is in a folder that is a loop of links by now is recorded, and a prune ends with ELOOP and deletes nothing', async () => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('prune-', { files });
+  await run(root.path, [
+    writer(root.path, 's', 'delete', { ...recorded, a: 'a', b: 'b' }),
+  ]);
+  const outputs = (await saved(root.path))['s']?.outputs;
+  await rm(join(root.path, 'out'), { recursive: true });
+  await symlink('out', join(root.path, 'out'));
+  const fewer = [writer(root.path, 's', 'delete', { b: 'new' })];
+
+  // Act
+  const first = await run(root.path, fewer);
+  const second = await run(root.path, fewer);
+
+  // Assert
+  assert.equal(first.at(-1)?.type, 'done');
+  assert.deepEqual(second, [{ type: 'skip', stage: 's' }]);
+  assert.deepEqual((await saved(root.path))['s']?.formerOutputs, {
+    a: outputs?.['a'],
+    'out/x.txt': outputs?.['out/x.txt'],
+  });
+  await assert.rejects(steps(root.path, fewer), { code: 'ELOOP' });
+  await assert.rejects(prune(root.path, fewer), { code: 'ELOOP' });
+  assert.equal(await text(root.path, 'a'), 'a');
+});
+
+test(
+  'a run whose dropped output is in a folder that it may not enter is recorded, with that output as a former one',
+  {
+    skip:
+      process.platform === 'win32' || process.getuid?.() === 0
+        ? 'chmod does not close a folder on Windows or for root'
+        : false,
+  },
+  async () => {
+    // Arrange
+    await using root = await new TemporaryFiles().directory('prune-', {
+      files,
+    });
+    await run(root.path, [
+      writer(root.path, 's', 'delete', { ...recorded, b: 'b' }),
+    ]);
+    const outputs = (await saved(root.path))['s']?.outputs;
+    await chmod(join(root.path, 'out'), 0o000);
+    try {
+      // Act
+      const events = await run(root.path, [
+        writer(root.path, 's', 'delete', { b: 'new' }),
+      ]);
+
+      // Assert
+      assert.equal(events.at(-1)?.type, 'done');
+      assert.deepEqual((await saved(root.path))['s']?.formerOutputs, {
+        'out/x.txt': outputs?.['out/x.txt'],
+      });
+    } finally {
+      await chmod(join(root.path, 'out'), 0o755);
+    }
+  },
+);
+
+void test.each(linksToNothing, ({ link, leadsTo }) =>
+  test(`a recorded link that ${link} stays as modified, and each file before and after it is deleted`, async () => {
+    // Arrange
+    await using root = await new TemporaryFiles().directory('prune-', {
+      files,
+    });
+    const contents = { b: 'b', latest: 'l', z: 'z' };
+    await run(root.path, [writer(root.path, 'a', 'delete', contents)]);
+    await rm(join(root.path, 'latest'));
+    await symlink(leadsTo, join(root.path, 'latest'));
+
+    // Act
+    const planned = await over(root.path, []).planPrune();
+    const events = await prune(root.path, []);
+    const second = await prune(root.path, []);
+
+    // Assert
+    const left = {
+      type: 'file',
+      stage: 'a',
+      file: { action: 'leave', path: 'latest', why: 'modified' },
+    };
+    assert.equal(
+      planned.toString(),
+      ['a: delete "b"', 'a: leave "latest": modified', 'a: delete "z"'].join(
+        '\n',
+      ),
+    );
+    assert.deepEqual(events, [
+      { type: 'file', stage: 'a', file: { action: 'delete', path: 'b' } },
+      left,
+      { type: 'file', stage: 'a', file: { action: 'delete', path: 'z' } },
+    ]);
+    assert.deepEqual(second, [left]);
+    assert.equal(await readlink(join(root.path, 'latest')), leadsTo);
+    assert.deepEqual(Object.keys(await saved(root.path)), ['a']);
+  }),
+);
+
+const closedFolder = {
+  skip:
+    process.platform === 'win32' || process.getuid?.() === 0
+      ? 'chmod does not close a folder or a file on Windows or for root'
+      : false,
+};
+
+void test.each(
+  [
+    { policy: 'delete', plan: ['delete "b"', 'leave "latest": modified'] },
+    { policy: 'retain', plan: ['retain "b"', 'retain "latest"'] },
+  ] as const,
+  ({ policy, plan }) =>
+    test(
+      `a recorded link of a ${policy} stage into a folder that the process may not enter stays with its record, and is a former output when the stage drops it`,
+      closedFolder,
+      async () => {
+        // Arrange
+        await using root = await new TemporaryFiles().directory('prune-', {
+          files,
+        });
+        const contents = { b: 'b', latest: 'l' };
+        await run(root.path, [writer(root.path, 's', policy, contents)]);
+        const shut = join(root.path, 'shut');
+        await mkdir(shut);
+        await rm(join(root.path, 'latest'));
+        await symlink('shut/x', join(root.path, 'latest'));
+        const selection: PruneSelection = { targets: ['s'] };
+        await chmod(shut, 0o000);
+        try {
+          // Act
+          const planned = await over(root.path, []).planPrune(selection);
+          await prune(root.path, [], selection);
+          const entries = Object.keys(await saved(root.path));
+          await run(root.path, [writer(root.path, 's', policy, { c: 'c' })]);
+          const former = (await saved(root.path))['s']?.formerOutputs;
+
+          // Assert
+          assert.equal(
+            planned.toString(),
+            plan.map((line) => `s: ${line}`).join('\n'),
+          );
+          assert.deepEqual(entries, ['s']);
+          assert.equal(typeof former?.['latest'], 'string');
+          assert.equal(await readlink(join(root.path, 'latest')), 'shut/x');
+        } finally {
+          await chmod(shut, 0o755);
+        }
+      },
+    ),
+);
+
+void test.each(
+  [
+    {
+      policy: 'delete',
+      plan: ['delete "a.txt"', 'leave "out/x.txt": modified'],
+    },
+    { policy: 'retain', plan: ['retain "a.txt"', 'retain "out/x.txt"'] },
+  ] as const,
+  ({ policy, plan }) =>
+    test(
+      `a recorded file of a ${policy} stage in a folder that lists its names and lets no process enter stays with its record`,
+      closedFolder,
+      async () => {
+        // Arrange
+        await using root = await new TemporaryFiles().directory('prune-', {
+          files,
+        });
+        const contents = { 'a.txt': 'a', ...recorded };
+        await run(root.path, [writer(root.path, 's', policy, contents)]);
+        const selection: PruneSelection = { targets: ['s'] };
+        await chmod(join(root.path, 'out'), 0o444);
+        try {
+          // Act
+          const planned = await over(root.path, []).planPrune(selection);
+          await prune(root.path, [], selection);
+
+          // Assert
+          assert.equal(
+            planned.toString(),
+            plan.map((line) => `s: ${line}`).join('\n'),
+          );
+          assert.deepEqual(Object.keys(await saved(root.path)), ['s']);
+        } finally {
+          await chmod(join(root.path, 'out'), 0o755);
+        }
+        assert.equal(await text(root.path, 'out/x.txt'), 'x');
+      },
+    ),
+);
+
+test('a held link that has a name too long for the disk by now stays as modified, and each other file is deleted', async () => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('prune-', { files });
+  await run(root.path, [
+    writer(root.path, 'a', 'delete', { ...recorded, z: 'z' }),
+  ]);
+  const held = await heldByKilledPrune(root.path);
+  await rm(join(root.path, held));
+  await symlink('n'.repeat(300), join(root.path, held));
+
+  // Act
+  const planned = await over(root.path, []).planPrune();
+  await prune(root.path, []);
+
+  // Assert
+  assert.equal(
+    planned.toString(),
+    [`a: leave "${held}": modified`, 'a: delete "z"'].join('\n'),
+  );
+  assert.deepEqual(await heldFiles(root.path), [held]);
+  assert.deepEqual(await written(root.path), []);
+  assert.deepEqual(Object.keys(await saved(root.path)), ['a']);
+});
+
+test(
+  'a recorded link to a file outside the root whose real path is longer than the system allows stays',
+  {
+    skip:
+      process.platform === 'linux'
+        ? false
+        : 'the length limit of a path differs on another system',
+  },
+  async () => {
+    // Arrange: each folder has a short link to the one in it, so a path that the
+    // system takes leads to a file whose real path has more than 4096 bytes.
+    await using root = await new TemporaryFiles().directory('prune-', {
+      files,
+    });
+    await using outside = await new TemporaryFiles().directory('outside-');
+    await run(root.path, [
+      writer(root.path, 'a', 'delete', { b: 'b', latest: 'l' }),
+    ]);
+    const name = 'd'.repeat(200);
+    const depth = 24;
+    const folderAt = (level: number) =>
+      join(outside.path, ...Array.from({ length: level }, () => 's'));
+    try {
+      for (let level = 0; level < depth; level++) {
+        await mkdir(join(folderAt(level), name));
+        await symlink(name, join(folderAt(level), 's'));
+      }
+      const file = join(folderAt(depth), 'x');
+      await writeFile(file, 'l');
+      await rm(join(root.path, 'latest'));
+      await symlink(file, join(root.path, 'latest'));
+
+      // Act
+      const planned = await over(root.path, []).planPrune();
+      await prune(root.path, []);
+
+      // Assert
+      assert.equal(
+        planned.toString(),
+        ['a: delete "b"', 'a: leave "latest": modified'].join('\n'),
+      );
+      assert.equal(await text(root.path, 'latest'), 'l');
+      assert.deepEqual(Object.keys(await saved(root.path)), ['a']);
+    } finally {
+      // From the deepest folder up: no call can take the whole real path.
+      for (let level = depth - 1; level >= 0; level--)
+        await rm(join(folderAt(level), name), { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  'a recorded file that may not be read ends a prune before it deletes anything, also when it is in a later stage',
+  closedFolder,
+  async () => {
+    // Arrange
+    await using root = await new TemporaryFiles().directory('prune-', {
+      files,
+    });
+    await run(root.path, [
+      writer(root.path, 'a', 'delete', { 'a.txt': 'a' }),
+      writer(root.path, 'b', 'delete', { 'b/1.txt': '1', 'b/2.txt': '2' }),
+    ]);
+    const before = await text(root.path, lockName);
+    await chmod(join(root.path, 'b/2.txt'), 0o000);
+
+    // Act
+    const pruned = prune(root.path, []);
+
+    // Assert
+    await assert.rejects(pruned, { code: 'EACCES', syscall: 'open' });
+    assert.deepEqual(await written(root.path), ['a.txt', 'b/1.txt', 'b/2.txt']);
+    assert.equal(await text(root.path, lockName), before);
+  },
+);
+
+test(
+  'a signal that is aborted before the start ends a prune before it reads the first file, also one that may not be read',
+  closedFolder,
+  async () => {
+    // Arrange
+    await using root = await new TemporaryFiles().directory('prune-', {
+      files,
+    });
+    await run(root.path, [writer(root.path, 'a', 'delete', { 'a.txt': 'a' })]);
+    const before = await text(root.path, lockName);
+    const signal = AbortSignal.abort();
+    await chmod(join(root.path, 'a.txt'), 0o000);
+    try {
+      // Act
+      const aborted = Array.fromAsync(over(root.path, []).prune({ signal }));
+
+      // Assert
+      await assert.rejects(aborted, (error) => error === signal.reason);
+      assert.deepEqual(await written(root.path), ['a.txt']);
+      assert.equal(await text(root.path, lockName), before);
+    } finally {
+      await chmod(join(root.path, 'a.txt'), 0o644);
+    }
+  },
+);
+
+test(
+  'a signal that aborts while a prune decides its files ends it at the next file, before one that may not be read',
+  closedFolder,
+  async () => {
+    // Arrange
+    await using root = await new TemporaryFiles().directory('prune-', {
+      files,
+    });
+    await run(root.path, [
+      writer(root.path, 'a', 'delete', { '1.txt': '1', '2.txt': '2' }),
+    ]);
+    await chmod(join(root.path, '2.txt'), 0o000);
+    const controller = new AbortController();
+    const { signal } = controller;
+    // It aborts just after the prune has asked it before the first file.
+    let asked = false;
+    Object.defineProperty(signal, 'aborted', {
+      get: () => {
+        const answer = asked;
+        asked = true;
+        controller.abort();
+        return answer;
+      },
+    });
+
+    // Act
+    const aborted = Array.fromAsync(over(root.path, []).prune({ signal }));
+
+    // Assert
+    await assert.rejects(aborted, (error) => error === signal.reason);
+    assert.deepEqual(await written(root.path), ['1.txt', '2.txt']);
+  },
+);
+
+test('a plan that is asked with an object that also holds an aborted signal lists every file, as a plan without it does', async () => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('prune-', { files });
+  await run(root.path, [
+    writer(root.path, 'a', 'delete', { '1.txt': '1', '2.txt': '2' }),
+  ]);
+  const selection: PruneSelection = { targets: ['a'] };
+  const withSignal = { ...selection, signal: AbortSignal.abort() };
+
+  // Act
+  const plan = await over(root.path, []).planPrune(withSignal);
+  const planWithout = await over(root.path, []).planPrune(selection);
+
+  // Assert
+  const expected: readonly PruneStep[] = [
+    {
+      stage: 'a',
+      entry: 'forget',
+      policy: 'delete',
+      files: [
+        { action: 'delete', path: '1.txt' },
+        { action: 'delete', path: '2.txt' },
+      ],
+    },
+  ];
+  assert.deepEqual(plan.steps, expected);
+  assert.deepEqual(planWithout.steps, expected);
+});
+
+// Prunes every stage in a process where a folder has no inode number: no such
+// disk is at hand, so the process replaces its own stat and lstat. Gives the
+// name of the error, or the path of each file with what happened to it.
+async function pruneWithNoInodeAt(
+  root: string,
+  folder: string,
+): Promise<string[]> {
+  const { stdout } = await new NodeCommand(
+    `
+    import fs from 'node:fs';
+    import { syncBuiltinESMExports } from 'node:module';
+    for (const name of ['stat', 'lstat']) {
+      const read = fs.promises[name];
+      fs.promises[name] = async (path, options) => {
+        const stats = await read(path, options);
+        if (typeof stats?.ino === 'bigint' && path.endsWith(${JSON.stringify(`/${folder}`)}))
+          stats.ino = 0n;
+        return stats;
+      };
+    }
+    syncBuiltinESMExports();
+    const { Pipeline } = await import(${JSON.stringify(new URL('./index.ts', import.meta.url).href)});
+    const pipeline = new Pipeline({
+      root: ${JSON.stringify(root)},
+      lock: ${JSON.stringify(lockName)},
+      stages: [],
+    });
+    try {
+      for await (const { type, file } of pipeline.prune())
+        if (type === 'file') console.log(file.path, file.why ?? file.action);
+    } catch ({ name }) {
+      console.log(name);
+    }
+  `,
+    { name: 'prune with no inode', env: process.env, clock: globalThis },
+  ).run();
+  return stdout.trim().split('\n');
+}
+
+test('a disk with no inode numbers that holds only a later recorded file ends a prune before it deletes anything', async () => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('prune-', { files });
+  await run(root.path, [
+    writer(root.path, 'a', 'delete', { 'a.txt': 'a', ...recorded }),
+  ]);
+
+  // Act
+  const reported = await pruneWithNoInodeAt(root.path, 'out');
+
+  // Assert
+  assert.deepEqual(reported, ['FileIdentityError']);
+  assert.deepEqual(await written(root.path), ['a.txt', 'out/x.txt']);
+  assert.deepEqual(Object.keys(await saved(root.path)), ['a']);
+});
+
+test('a recorded link whose way to its deleted target crosses a disk with no inode numbers stays as modified, and ends no prune', async () => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('prune-', { files });
+  await run(root.path, [
+    {
+      ...writer(root.path, 'a', 'delete', {}, { outputs: ['a.txt', 'latest'] }),
+      run: async () => {
+        await save(root.path, { 'a.txt': 'a' });
+        await mkdir(join(root.path, 'odd'));
+        await symlink('../a.txt', join(root.path, 'odd/middle'));
+        await symlink('odd/middle', join(root.path, 'latest'));
+      },
+    },
+  ]);
+
+  // Act
+  const reported = await pruneWithNoInodeAt(root.path, 'odd');
+
+  // Assert
+  assert.deepEqual(reported, ['a.txt delete', 'latest modified']);
+  assert.equal(await readlink(join(root.path, 'latest')), 'odd/middle');
+  assert.deepEqual(Object.keys(await saved(root.path)), ['a']);
+});
+
+void test.each(
+  [
+    { policy: 'delete', word: 'leave', why: ': modified' },
+    { policy: 'retain', word: 'retain', why: '' },
+  ] as const,
+  ({ policy, word, why }) =>
+    test(`a folder at the held name of a file of a ${policy} stage keeps the entry, also as a target, until a person deletes it`, async () => {
+      // Arrange
+      await using root = await new TemporaryFiles().directory('prune-', {
+        files,
+      });
+      await run(root.path, [writer(root.path, 's', 'delete', recorded)]);
+      const held = await heldByKilledPrune(root.path);
+      await rm(join(root.path, held));
+      await mkdir(join(root.path, held));
+      // A run of the declared stage puts the policy in the entry.
+      await run(root.path, [writer(root.path, 's', policy, recorded)]);
+      await rm(join(root.path, 'out/x.txt'));
+      const selection: PruneSelection = { targets: ['s'] };
+
+      // Act
+      const planned = await over(root.path, []).planPrune(selection);
+      await prune(root.path, [], selection);
+      const entries = Object.keys(await saved(root.path));
+      await rm(join(root.path, held), { recursive: true });
+      const last = await prune(root.path, [], selection);
+
+      // Assert
+      assert.equal(planned.toString(), `s: ${word} "${held}"${why}`);
+      assert.deepEqual(entries, ['s']);
+      assert.deepEqual(last, [{ type: 'forget', stage: 's' }]);
+    }),
+);
+
+void test.each(
+  [{ policy: 'delete' }, { policy: 'retain' }] as const,
+  ({ policy }) =>
+    test(
+      `a folder at the recorded path of a ${policy} stage counts as absent, also in a folder whose name is not UTF-8`,
+      anyBytes,
+      async () => {
+        // Arrange
+        await using root = await new TemporaryFiles().directory('prune-', {
+          files,
+        });
+        await mkdir(Buffer.concat([Buffer.from(join(root.path, '/')), latin1]));
+        await symlink(latin1, join(root.path, 'out'));
+        await run(root.path, [writer(root.path, 's', policy, recorded)]);
+        await rm(join(root.path, 'out/x.txt'));
+        await mkdir(join(root.path, 'out/x.txt'));
+
+        // Act
+        const events = await prune(root.path, [], { targets: ['s'] });
+
+        // Assert
+        assert.deepEqual(events, [{ type: 'forget', stage: 's' }]);
+        assert.ok((await stat(join(root.path, 'out/x.txt'))).isDirectory());
+      },
+    ),
+);
+
+test('a file that a link to a loop of links replaces once it is decided stays as modified, and ends no prune', async () => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('prune-', { files });
+  await run(root.path, [writer(root.path, 'old', 'delete', recorded)]);
+  const file = join(root.path, 'out/x.txt');
+  const signal = signalThatActsBeforeTheDelete(() => {
+    rmSync(file);
+    symlinkSync('loop', join(root.path, 'out/loop'));
+    symlinkSync('loop', file);
+  });
+
+  // Act
+  const events = await Array.fromAsync(over(root.path, []).prune({ signal }));
+
+  // Assert
+  assert.deepEqual(events, [
+    {
+      type: 'file',
+      stage: 'old',
+      file: { action: 'leave', path: 'out/x.txt', why: 'modified' },
+    },
+  ]);
+  assert.equal(await readlink(file), 'loop');
+  assert.deepEqual(Object.keys(await saved(root.path)), ['old']);
 });
 
 test('a delete stage that was pruned runs once more when it is declared again', async () => {
