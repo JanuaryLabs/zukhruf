@@ -1,5 +1,7 @@
 # The pool evicts an idle worker that its eviction lets go, and lends an idle worker first
 
+Changed 2026-12-25 (#10829): `IdleTimeout` has no upper bound. It throws a `RangeError` only when `after` is not finite or is 0 or less, so the bound of 2,147,483,647 in the Decision below is no longer true. Its reason is over: `delay` of `@zukhruf/async`, which `IdleTimeout` waits on, runs a longer wait as a chain of timers since release 0.8.5 (e41f06ec8, [its ADR 0009](../../../async/docs/adr/0009-a-wait-longer-than-one-timer-runs-on-a-chain-of-timers.md)). An idle timeout of 30 days evicts at 30 days.
+
 The pool kept each idle worker until the owner disposed it (#3516). On 2026-10-31, about 17 Vision helpers of old Codex plugin servers stayed alive with no jobs, each with a memory budget of 2 GiB. A host cannot see when its workers are idle, and the pool can. Thus this is a shortcoming of the pool, not of the host.
 
 A job also took the lowest slot that no job had, whatever its state (#3495). A job then started a new worker in an empty, lost or back-off slot while a higher slot had an idle worker. A probe of `Fixed(2)` showed `idle: 1`, and the next job waited 302 ms for a new worker. Evicted workers make empty slots common, so both changes come together.

@@ -2,9 +2,6 @@ import { type Clock, delay } from '@zukhruf/async';
 
 import type { Eviction } from './eviction.ts';
 
-// The longest delay a Node timer keeps: a longer one runs after 1 ms.
-const longest = 2_147_483_647;
-
 // Evicts a worker that stays idle for after milliseconds, as the .NET thread
 // pool retires a thread after 20 s and HikariCP closes a connection after its
 // idleTimeout. A job that takes the worker first starts a new wait when it
@@ -13,13 +10,9 @@ export class IdleTimeout implements Eviction {
   readonly #after: number;
 
   constructor(options: { after: number }) {
-    if (
-      !Number.isFinite(options.after) ||
-      options.after <= 0 ||
-      options.after > longest
-    )
+    if (!Number.isFinite(options.after) || options.after <= 0)
       throw new RangeError(
-        `An idle timeout is above 0 and at most ${longest} ms, not ${options.after}`,
+        `An idle timeout is a finite number of ms above 0, not ${options.after}`,
       );
     this.#after = options.after;
   }

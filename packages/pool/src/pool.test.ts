@@ -170,15 +170,35 @@ test('gradient keeps one more worker while a job takes at most half again the ti
   assert.deepEqual([sizing.current, sizing.kept], [3, 3]);
 });
 
-void test.each([0, Infinity, 2 ** 31], (after) =>
-  test(`an idle timeout throws a RangeError for ${after} ms, a time that a timer cannot keep`, () => {
+void test.each([-1, 0, Infinity, NaN], (after) =>
+  test(`an idle timeout throws a RangeError for ${after} ms, which is not a finite time above 0`, () => {
     assert.throws(() => new IdleTimeout({ after }), RangeError, String(after));
   }),
 );
 
-void test.each([1, 2_147_483_647], (after) =>
-  test(`an idle timeout takes ${after} ms, a time that a timer can keep`, () => {
-    assert.ok(new IdleTimeout({ after }) instanceof IdleTimeout);
+// 1 ms is one timer. 30 days is longer than one Node timer can hold.
+void test.each([1, 30 * 86_400_000], (after) =>
+  test(`an idle timeout of ${after} ms evicts an idle worker after ${after} ms, and not 1 ms sooner`, async () => {
+    // Arrange
+    const clock = createClock();
+    let evicted = 0;
+    new IdleTimeout({ after }).idle(
+      new AbortController().signal,
+      () => {
+        evicted++;
+      },
+      clock,
+    );
+
+    // Act
+    await clock.tickAsync(after - 1);
+    const sooner = evicted;
+    await clock.tickAsync(1);
+
+    // Assert
+    assert.equal(sooner, 0);
+    assert.equal(evicted, 1);
+    assert.equal(clock.countTimers(), 0);
   }),
 );
 
