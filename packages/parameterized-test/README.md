@@ -190,17 +190,23 @@ Probed on 2026-11-26.
 ```ts
 import type { suite as nodeSuite, test as nodeTest } from 'node:test';
 
-/** Calls register synchronously for each row and waits for every native declaration. */
-type Each = <Row>(
+/**
+ * Calls `register` at once for each row, in the order of the table, and
+ * waits for every native declaration. The caller calls `test()` or
+ * `suite()` itself, so node:test records the caller's file and line (ADR
+ * 0003).
+ */
+declare function each<Row>(
   rows: readonly Row[],
   register: (row: Row, index: number) => Promise<void>,
-) => Promise<void>;
+): Promise<void>;
 
-/** A copy of test of node:test, with each. node:test stays unchanged. */
-export declare const test: typeof nodeTest & { each: Each };
-/** A copy of suite of node:test, with each. */
-export declare const suite: typeof nodeSuite & { each: Each };
+/** node:test's `suite` with `each`. */
+export declare const suite: typeof nodeSuite & { each: typeof each };
+/** node:test's `test` with `each`. */
+export declare const test: typeof nodeTest & { each: typeof each };
 export { suite as describe, test as it };
+export type { each };
 ```
 
 ## Documentation
