@@ -179,20 +179,20 @@ Later, each with its trigger:
 
 - **A download at a commit through `hf`** (#9363): at its third place. Two places exist today.
 - **Writers of card metadata**, such as `license` and `pretty_name` (#9389, waiting).
-- **The layout of the Hub cache.** Two places will know it, `@zukhruf/model-discovery` and elt, and they share three facts only. At a third place, `@huggingface/hub` is the first candidate home.
+- **The layout of the Hub cache.** Two places know it, `@zukhruf/model-discovery` and elt, and they share three facts only. At a third place, `@huggingface/hub` is the first candidate home.
 - **The media and archive builders**, such as `imagefolder` and `webdataset`. They add rules of their own, such as labels from folder names. Until then a pattern that matches only media files, or only a `.zip`, gives `unmatched-pattern`.
 - **The files of `conll`, `xml`, `hdf5`, `lance`, `tsfile` and `vortex`**: when a consumer reads one. Until then they are no data files.
 - **Model cards.**
 
 ## Who uses it
 
-`@zukhruf/evals`, `@zukhruf/nx`, capricious and mteb use the package. elt is a planned consumer, and it moves in its own item:
+`@zukhruf/evals`, `@zukhruf/nx`, elt, capricious and mteb use the package:
 
 | Consumer                                         | How                                                                                                                | Record                                                                                                                          |
 | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
 | `HfDatasetLayout` of `@zukhruf/evals`            | `DatasetRepository#resolve`, then the files of a split; `withSplit` and `toString` for a write                     | [ADR 0001](./docs/adr/0001-the-dataset-card-and-its-data-files-are-a-package-since-elt-needs-them-without-evals.md)             |
 | The dataset check and generator of `@zukhruf/nx` | `problems` and `undeclared` beside its own rule; `withSplit` for a new card                                        | #9426, [ADR 0003](./docs/adr/0003-the-resolver-takes-paths-and-reads-no-disk.md)                                                |
-| elt, `@eltjs/sdk-hugging-face-dataset`           | `parse`, `replacedBy` and `resolve` with the paths of a commit                                                     | elt #10078, [ADR 0001](./docs/adr/0001-the-dataset-card-and-its-data-files-are-a-package-since-elt-needs-them-without-evals.md) |
+| elt, `@eltjs/sdk-hugging-face-dataset`           | `parse`, `replacedBy`, `resolve` with the paths of a commit or a folder; `patterns` to know which configs search   | elt #10078, [ADR 0001](./docs/adr/0001-the-dataset-card-and-its-data-files-are-a-package-since-elt-needs-them-without-evals.md) |
 | capricious, `packages/datasets`                  | `withSplit` to write a release, `DatasetRepository#resolve` to check it, `patterns` to list the splits of a config | capricious #10995                                                                                                               |
 | mteb, `RetrievalDatasetLoader`                   | `parse` and `patterns` only, since its repository gives no listing                                                 | mteb #10996                                                                                                                     |
 
