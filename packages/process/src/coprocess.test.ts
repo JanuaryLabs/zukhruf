@@ -3,8 +3,13 @@ import { hash } from 'node:crypto';
 
 import { test } from '@zukhruf/parameterized-test';
 
-import { Command, Coprocess, ProcessEndedError } from './index.ts';
-import { groupExists, groupOf } from './testing/processes.ts';
+import {
+  Command,
+  Coprocess,
+  OutputCutError,
+  ProcessEndedError,
+} from './index.ts';
+import { Processes, groupExists, groupOf } from './testing/processes.ts';
 
 /**
  * A Node.js process that answers each JSON line with the value it got, or with
@@ -174,6 +179,66 @@ test('the lines come before the end: a value written before receive() was called
     { n: 'last' },
   ]);
   assert.equal(after, exited);
+});
+
+test('when a stop cuts stdout, the receives give the values held, then one fails with the OutputCutError, and each later receive or request with the ProcessEndedError that exited() resolves with', async () => {
+  // Arrange: the child leaves the group. It writes its pid, and 24 numbers of
+  // 1 MiB once the program is gone.
+  const flood = `const program = process.ppid;
+    process.stdout.on('error', () => process.exit());
+    process.stdout.write(process.pid + '\\n');
+    let i = 0;
+    const write = () => {
+      if (i === 24) process.exit();
+      process.stdout.write(JSON.stringify(String(i++).padStart(1024 * 1024)) + '\\n', write);
+    };
+    const gone = setInterval(() => {
+      if (process.ppid === program) return;
+      clearInterval(gone);
+      write();
+    }, 5);`;
+  await using coprocess = new Coprocess(
+    await new Command(
+      process.execPath,
+      [
+        '-e',
+        `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(flood)}], { detached: true, stdio: ['ignore', 'inherit', 'ignore'] });
+         setInterval(() => {}, 1000);`,
+      ],
+      { clock: globalThis, env: {}, grace: 60_000, name: 'Flooded' },
+    ).start(),
+  );
+  using _child = new Processes([Number(await coprocess.receive())]);
+
+  // Act
+  await coprocess.process.stop();
+  const values: number[] = [];
+  let cut: unknown;
+  while (cut === undefined)
+    try {
+      values.push(Number(await coprocess.receive()));
+    } catch (error) {
+      cut = error;
+    }
+  const later = await Promise.allSettled([
+    coprocess.receive(),
+    coprocess.receive(),
+    coprocess.request({ n: 1 }),
+  ]);
+
+  // Assert
+  assert.ok(cut instanceof OutputCutError);
+  assert.ok(values.length >= 15);
+  assert.deepEqual(
+    values,
+    values.map((_, i) => i),
+  );
+  const ended = await coprocess.exited();
+  assert.ok(ended instanceof ProcessEndedError);
+  assert.deepEqual(
+    later,
+    later.map(() => ({ status: 'rejected', reason: ended })),
+  );
 });
 
 test('a coprocess and another reader of lines() each get every line', async () => {

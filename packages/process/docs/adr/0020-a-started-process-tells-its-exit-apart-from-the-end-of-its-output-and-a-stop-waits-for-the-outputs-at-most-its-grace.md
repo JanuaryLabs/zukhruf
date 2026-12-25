@@ -38,7 +38,7 @@ Six of them name the exit apart. Go alone has a limit made for this case. It is 
 
 The close is a `push(null)` on the pipe, which is what Node.js itself does when the writers close it (`onStreamRead` in `lib/internal/stream_base_commons.js`). So `readline` gives a last line that has no newline, and then its iteration ends, and a `'stream'` gives `'end'`.
 
-Before the close, the package reads what the group left in the pipe. A program that is busy gets its timer before it reads its pipes, so without that read a stop with a grace of 0 dropped bytes of the group. A turn of the event loop that brings no byte says that the pipe is empty. A child that writes without end can fill each turn, so the read stops at 16 MiB, which is more than a pipe holds (ADR 0016).
+Before the close, the package reads what the group left in the pipe. A program that is busy gets its timer before it reads its pipes, so without that read a stop with a grace of 0 dropped bytes of the group. A turn of the event loop that brings no byte says that the pipe is empty. A child that writes without end can fill each turn, so the read stops at 16 MiB, which is more than a pipe holds (ADR 0016). A stdout, piped or a `'stream'`, whose reader has left that much unread is cut before the grace has passed, with an `OutputCutError` (backlog #10902).
 
 ## Considered Options
 

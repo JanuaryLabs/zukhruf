@@ -181,12 +181,6 @@ export async function startUnderKeeper<Found extends object>(
     await subprocess;
     target.clock.clearTimeout(limit);
   });
-  const piped = (stream: unknown) =>
-    stream instanceof Readable ? stream : null;
-  const output = new Output(
-    stdout === 'pipe' ? piped(subprocess.stdout) : null,
-    stderr === 'pipe' ? piped(subprocess.stderr) : null,
-  );
   const kept = (name: 'stdout' | 'stderr') => {
     const source: unknown = subprocess[name];
     if (!(source instanceof Readable)) return null;
@@ -196,6 +190,15 @@ export async function startUnderKeeper<Found extends object>(
     });
     return stream;
   };
+  const lined = stdout === 'pipe' ? kept('stdout') : null;
+  const tailed: unknown = stderr === 'pipe' ? subprocess.stderr : null;
+  const output = new Output(
+    lined ?? Readable.from([]),
+    tailed instanceof Readable ? tailed : null,
+  );
+  // A caller can wait for `ended` before it reads the lines, so what the program
+  // left in the pipe must not hold the pipe open.
+  void exit.wait().then(() => lined?.readAhead(output.readline));
   const streams = {
     stdout: stdout === 'stream' ? kept('stdout') : null,
     stderr: stderr === 'stream' ? kept('stderr') : null,

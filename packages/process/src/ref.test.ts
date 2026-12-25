@@ -445,7 +445,7 @@ test("a stop of a process whose child left the group and writes on gives the end
 
   // Assert
   const message =
-    'The stdout of the helper was cut after a stop: a process outside its group wrote on, and its reader had left 16 MiB unread';
+    'The stdout of the helper was cut after a stop: this program held 16 MiB of it that its reader had not taken';
   assert.deepEqual(
     { exitCode: run.exitCode, output: run.output },
     {
@@ -874,54 +874,94 @@ test("a program that left a readline loop over a 'stream', with no 'error' liste
   );
 });
 
+test("a stop of a process with a 'stream' stdout whose caller works on each chunk gives the end while a child outside the group writes to it without end, and the caller gets an ordinary end", async (t) => {
+  // Arrange: the child starts `yes` once no process of the group is left, so
+  // its lines come after the exit. It writes until its write fails. The
+  // work on a chunk gives it the time to fill the pipe again, so it is
+  // never empty.
+  const source = hasChildOutsideItsGroup(
+    `const group = process.ppid;
+     process.stderr.write('up');
+     const gone = setInterval(() => {
+       try {
+         process.kill(-group, 0);
+         return;
+       } catch {}
+       clearInterval(gone);
+       require('node:child_process').spawn(${JSON.stringify(yes)}, ['late'.padEnd(39)], { stdio: ['ignore', 'inherit', 'ignore'] });
+     }, 20);`,
+  );
+  const parent = program(
+    `import { finished } from 'node:stream/promises';
+     import { setTimeout } from 'node:timers/promises';
+     let late = 0;
+     const helper = await node(${JSON.stringify(source)}).start({ stdout: 'stream' });
+     const cell = new Int32Array(new SharedArrayBuffer(4));
+     helper.stdout.on('data', () => {
+       late++;
+       Atomics.wait(cell, 0, 0, 2);
+     });
+     while (helper.stderrTail() !== 'up') await setTimeout(5);
+     const end = await helper.stop();
+     await finished(helper.stdout);
+     console.log(JSON.stringify({ end, some: late > 0 }));`,
+  );
+
+  // Act
+  const run = await parent.run({ signal: t.signal });
+
+  // Assert
+  assert.deepEqual(
+    { exitCode: run.exitCode, output: run.output },
+    { exitCode: 0, output: '{"end":{"signal":"SIGTERM"},"some":true}\n' },
+  );
+});
+
 void test.each(
   [
+    ['after a stop', 'const end = await helper.stop();'],
     [
-      'a piped stdout that nobody reads',
-      'and lines() then ends',
-      'const helper = await node(source).start();',
-      "for await (const line of helper.lines()) if (line.trimEnd() === 'late') late++;",
-    ],
-    [
-      "a 'stream' stdout whose caller works on each chunk",
-      'and the caller gets an ordinary end',
-      `const helper = await node(source).start({ stdout: 'stream' });
-       const cell = new Int32Array(new SharedArrayBuffer(4));
-       helper.stdout.on('data', () => {
-         late++;
-         Atomics.wait(cell, 0, 0, 2);
-       });`,
-      'await finished(helper.stdout);',
+      'between the exit and a stop',
+      `helper.signal('SIGTERM');
+       while (!helper.stderrTail().includes('full')) await setTimeout(5);
+       const end = await helper.stop();`,
     ],
   ] as const,
-  ([held, ends, start, read]) =>
-    test(`a stop of a process with ${held} gives the end while a child outside the group writes to it without end, ${ends}`, async (t) => {
-      // Arrange: the child starts `yes` once no process of the group is left, so
-      // its lines come after the exit. It writes until its write fails. The
-      // work on a chunk gives it the time to fill the pipe again, so it is
-      // never empty.
+  ([when, stop]) =>
+    test(`a lines() that waits for a line fails with an OutputCutError at 16 MiB when a child outside the group writes a line with no end ${when}`, async (t) => {
+      // Arrange: once no process of the group is left, the child writes 24 MB,
+      // and `full` to stderr when stdout took the 16 MiB. A lines() that waited
+      // on would end the program with exit code 13.
       const source = hasChildOutsideItsGroup(
         `const group = process.ppid;
          process.stderr.write('up');
+         let i = 0;
+         const write = () => {
+           if (i === 168) process.stderr.write('full');
+           if (i++ === 240) process.exit();
+           process.stdout.write('x'.repeat(100_000), write);
+         };
          const gone = setInterval(() => {
            try {
              process.kill(-group, 0);
              return;
            } catch {}
            clearInterval(gone);
-           require('node:child_process').spawn(${JSON.stringify(yes)}, ['late'.padEnd(39)], { stdio: ['ignore', 'inherit', 'ignore'] });
+           process.stdout.on('error', () => process.exit());
+           write();
          }, 20);`,
       );
       const parent = program(
-        `import { finished } from 'node:stream/promises';
-         import { setTimeout } from 'node:timers/promises';
-         const source = ${JSON.stringify(source)};
-         let late = 0;
-         ${start}
+        `import { setTimeout } from 'node:timers/promises';
+         options.grace = 3_600_000;
+         const helper = await node(${JSON.stringify(source)}).start();
+         const lengths = [];
+         const reading = (async () => {
+           for await (const line of helper.lines()) lengths.push(line.length);
+         })().catch((error) => error.name);
          while (helper.stderrTail() !== 'up') await setTimeout(5);
-         const end = await helper.stop();
-         ${read}
-         console.log(JSON.stringify({ end, some: late > 0 }));`,
+         ${stop}
+         console.log(JSON.stringify({ end, failed: await reading, lengths }));`,
       );
 
       // Act
@@ -930,10 +970,53 @@ void test.each(
       // Assert
       assert.deepEqual(
         { exitCode: run.exitCode, output: run.output },
-        { exitCode: 0, output: '{"end":{"signal":"SIGTERM"},"some":true}\n' },
+        {
+          exitCode: 0,
+          output:
+            '{"end":{"signal":"SIGTERM"},"failed":"OutputCutError","lengths":[]}\n',
+        },
       );
     }),
 );
+
+test('a lines() that waits for a last line with no end gets it when a child outside the group closes a piped stdout just past 16 MiB, with no stop', async (t) => {
+  // Arrange: the 4 KiB past the limit fit in the buffers, so the child ends. A
+  // lines() that waited on would end the program with exit code 13.
+  const source = hasChildOutsideItsGroup(
+    `const group = process.ppid;
+     process.stderr.write('up');
+     const gone = setInterval(() => {
+       try {
+         process.kill(-group, 0);
+         return;
+       } catch {}
+       clearInterval(gone);
+       process.stdout.write('x'.repeat(16 * 1024 * 1024 + 4096), () => process.exit());
+     }, 20);`,
+  );
+  const parent = program(
+    `import { setTimeout } from 'node:timers/promises';
+     const helper = await node(${JSON.stringify(source)}).start();
+     const reading = Array.fromAsync(helper.lines());
+     while (helper.stderrTail() !== 'up') await setTimeout(5);
+     helper.signal('SIGTERM');
+     const end = await helper.ended;
+     const lines = await reading;
+     console.log(JSON.stringify({ end, lengths: lines.map((line) => line.length) }));`,
+  );
+
+  // Act
+  const run = await parent.run({ signal: t.signal });
+
+  // Assert
+  assert.deepEqual(
+    { exitCode: run.exitCode, output: run.output },
+    {
+      exitCode: 0,
+      output: '{"end":{"signal":"SIGTERM"},"lengths":[16781312]}\n',
+    },
+  );
+});
 
 /**
  * A Perl process that raises the buffer of its stdout to what the system allows

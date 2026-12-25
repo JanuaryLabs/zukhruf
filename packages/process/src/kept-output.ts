@@ -1,15 +1,18 @@
 import type { Socket } from 'node:net';
+import type { Interface } from 'node:readline';
 import { PassThrough, type Readable } from 'node:stream';
 import { setImmediate } from 'node:timers/promises';
 
 import { OutputCutError } from './output-cut-error.ts';
 
 /**
- * The bytes of one 'stream' output that a stop holds for its reader, give or
- * take one chunk on each side of the stream. It is more than a socket buffer
- * holds: at most 8 MiB by the defaults of Linux (twice net.core.wmem_max) and
- * of macOS (kern.ipc.maxsockbuf). So it cuts nothing that the group wrote, only
- * a writer that left the group.
+ * The bytes of one output that this program holds and that its reader has not
+ * taken, give or take one chunk on each side of the stream. It is more than a
+ * socket buffer holds: at most 8 MiB by the defaults of Linux (twice
+ * net.core.wmem_max) and of macOS (kern.ipc.maxsockbuf). So a 'stream', read on
+ * from the end of the group, loses nothing that the group wrote. A piped stdout
+ * is read on from the exit, so a member of the group that outlives the program
+ * can come to the limit too.
  */
 const UNREAD_LIMIT = 16 * 1024 * 1024;
 
@@ -29,22 +32,22 @@ export async function endOutput(output: Socket): Promise<void> {
   let before: number;
   do {
     before = output.bytesRead;
-    // readline pauses it while its lines wait for a reader.
-    output.resume();
     await setImmediate();
   } while (output.bytesRead > before && before - start < UNREAD_LIMIT);
   output.push(null);
 }
 
 /**
- * A 'stream' output as its caller reads it (ADR 0016): it keeps what the output
- * gave until the caller takes it. Build it in the tick of the spawn: Node.js
- * drops what a stream with no reader holds when the child exits.
+ * A 'stream' output, or a piped stdout, as its reader takes it (ADR 0016): it
+ * keeps what the output gave until then. Build it in the tick of the spawn:
+ * Node.js drops what a stream with no reader holds when the child exits.
  */
 export class KeptOutput extends PassThrough {
   readonly #output: Readable;
   /** Runs when nothing is left to read. Before a cut it does nothing: more bytes, or the end, still come. */
   #nothingLeft: () => void = () => {};
+  /** The bytes that readline took since its last line end. No reader has them before the next one. */
+  #unfinishedLine = 0;
 
   constructor(output: Readable) {
     super();
@@ -53,21 +56,42 @@ export class KeptOutput extends PassThrough {
   }
 
   /**
+   * Reads the output on, whatever the reader of `lines` takes, until it has
+   * left the limit unread. The writers then wait until the reader has taken
+   * enough lines to be below it again. `lines` gets one chunk at a time: alone
+   * it reads on until 1,024 lines wait, however long they are, and never stops
+   * in a line that has no end. A `resume()` asks for the next line.
+   */
+  readAhead(lines: Interface): void {
+    // Before readline, so a line end in the chunk comes after the count.
+    this.prependListener('data', (chunk: Buffer) => {
+      this.#unfinishedLine += chunk.length;
+      if (this.#unfinishedLine >= UNREAD_LIMIT && !this.#output.destroyed)
+        this.pause();
+    });
+    lines.on('line', () => {
+      this.#unfinishedLine = 0;
+      this.pause();
+      // Only a line end lowers the count: a chunk that leaves the writable side
+      // is in the unfinished line until then.
+      if (this.#hasRoom()) this.#output.resume();
+    });
+    // What is held is then the rest, which a reader at the limit waits for.
+    this.#output.once('close', () => {
+      this.resume();
+    });
+    this.#readToLimit(() => {});
+  }
+
+  /**
    * Reads the output on, whatever the caller takes. When the caller has left
    * the limit unread, it closes the output, and the caller gets the bytes held
    * and then an error that names `process` and `stream`. A caller that keeps up
-   * never comes to the limit.
+   * comes to the limit only in a line of a piped stdout that is that long.
    */
   readOn(process: string, stream: 'stdout' | 'stderr'): void {
-    const output = this.#output;
-    output.on('data', () => {
-      // All that the caller has not asked for. A read(n) of more than the limit
-      // moves its bytes to the readable side, and the caller gets them.
-      if (this.writableLength < UNREAD_LIMIT) {
-        output.resume();
-        return;
-      }
-      output.destroy();
+    this.#readToLimit(() => {
+      this.#output.destroy();
       // Not now: an error drops the bytes held, also after end(), and it ends a
       // program that never reads them.
       this.#nothingLeft = () => {
@@ -80,7 +104,23 @@ export class KeptOutput extends PassThrough {
         if (this.readableLength === 0) this.#nothingLeft();
       });
     });
+  }
+
+  #readToLimit(atLimit: () => void): void {
+    const output = this.#output;
+    output.on('data', () => {
+      if (this.#hasRoom()) output.resume();
+      else atLimit();
+    });
     output.resume();
+  }
+
+  /**
+   * Counts all that the caller has not asked for. A read(n) of more than the
+   * limit moves its bytes to the readable side, and the caller gets them.
+   */
+  #hasRoom(): boolean {
+    return this.writableLength + this.#unfinishedLine < UNREAD_LIMIT;
   }
 
   /**

@@ -1,5 +1,5 @@
 import type { Socket } from 'node:net';
-import { createInterface } from 'node:readline';
+import { type Interface, createInterface } from 'node:readline';
 import type { Readable, Writable } from 'node:stream';
 
 import {
@@ -64,7 +64,11 @@ export interface PipedStdin {
 
 /** The stdout of a start with stdout 'pipe'. */
 export interface StdoutLines {
-  /** The lines of stdout from the first one, also those before the call. */
+  /**
+   * The lines of stdout from the first one, also those before the call. It
+   * fails with an `OutputCutError` when a stop cut stdout, after the last whole
+   * line held.
+   */
   lines(): AsyncIterable<string>;
 }
 
@@ -142,22 +146,26 @@ export const TAIL = 16 * 1024;
 /**
  * The stdout lines and the stderr tail of a child. Build it in the tick of the
  * spawn: when the child exits, Node.js resumes each stdio stream that has no
- * reader yet and drops its data (probed 2026-11-27). It reads stdout only
- * while someone waits for a line, and keeps each line it read, so a later
- * reader gets them too.
+ * reader yet and drops its data (probed 2026-11-27). It keeps each line that a
+ * reader took, so a later reader gets them too.
  */
 export class Output {
-  readonly #lines: AsyncIterator<string> | undefined;
+  readonly readline: Interface;
+  readonly #stdout: Readable;
+  readonly #lines: AsyncIterator<string>;
+  /** The lines that readline gave and no reader took. */
+  #waiting = 0;
   readonly #seen: string[] = [];
   readonly #reading = new Lock();
   #stderr = '';
 
-  constructor(stdout: Readable | null, stderr: Readable | null) {
-    this.#lines = stdout
-      ? createInterface({ input: stdout, crlfDelay: Infinity })[
-          Symbol.asyncIterator
-        ]()
-      : undefined;
+  constructor(stdout: Readable, stderr: Readable | null) {
+    this.#stdout = stdout;
+    this.readline = createInterface({ input: stdout, crlfDelay: Infinity });
+    this.#lines = this.readline[Symbol.asyncIterator]();
+    this.readline.on('line', () => {
+      this.#waiting++;
+    });
     stderr?.setEncoding('utf8');
     stderr?.on('data', (chunk: string) => {
       this.#stderr = (this.#stderr + chunk).slice(-TAIL);
@@ -185,8 +193,16 @@ export class Output {
     return this.#reading.run(
       async () => {
         while (this.#seen.length <= index) {
-          const next = await this.#lines?.next();
-          if (next === undefined || next.done === true) return undefined;
+          // Not while a line waits: a reader slower than the writer would then
+          // move all that is held into readline.
+          if (this.#waiting === 0) this.#stdout.resume();
+          const next = await this.#lines.next();
+          if (next.done === true) {
+            // readline gives the error of stdout once, and then an end.
+            if (this.#stdout.errored) throw this.#stdout.errored;
+            return undefined;
+          }
+          this.#waiting--;
           this.#seen.push(next.value);
         }
         return this.#seen[index];

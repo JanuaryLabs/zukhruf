@@ -30,7 +30,11 @@ export class Coprocess implements AsyncDisposable {
     );
   }
 
-  /** Resolves once, when the process has ended, with the error that each later receive rejects with. */
+  /**
+   * Resolves once, when the process has ended, with the error that each receive
+   * after the last value rejects with. After a cut, one receive rejects with the
+   * `OutputCutError` before those.
+   */
   exited(): Promise<ProcessEndedError> {
     return this.#ended.wait();
   }
@@ -55,8 +59,9 @@ export class Coprocess implements AsyncDisposable {
   /**
    * The next value of stdout. Each line comes before the end, also a line
    * written just before it; after the last line, it rejects with the error
-   * that exited() resolves with. A line that is not JSON fails only its own
-   * receive.
+   * that exited() resolves with. When a stop cut stdout, one receive after the
+   * last whole line held rejects with the `OutputCutError` first. A line that
+   * is not JSON fails only its own receive.
    */
   async receive(): Promise<unknown> {
     const next = await this.#lines.next();

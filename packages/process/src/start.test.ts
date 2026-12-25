@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import type { Readable } from 'node:stream';
 import { buffer } from 'node:stream/consumers';
 import { finished } from 'node:stream/promises';
+import { setImmediate } from 'node:timers/promises';
 
 import { createClock } from '@sinonjs/fake-timers';
 
@@ -16,6 +17,8 @@ import { test } from '@zukhruf/parameterized-test';
 import {
   Command,
   type CommandOptions,
+  type End,
+  OutputCutError,
   type Process,
   ProcessEndedError,
   StartError,
@@ -95,6 +98,57 @@ const leavesAWriter = (name: 'stdout' | 'stderr', pids: string) => {
   return `process.${name}.write('one\\ntwo\\n', () =>
       require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(writer)}], { detached: true, stdio: ${JSON.stringify(stdio)} }));
     setInterval(() => {}, 1000);`;
+};
+
+/**
+ * Writes two lines to stdout and runs on. Its child leaves the group, holds
+ * stdout, and writes its pid to the file once it can take a signal. At SIGUSR2
+ * it writes `count` numbers of 999 digits, each with `end` after it, and ends.
+ * It keeps the count that stdout took in `<file>.taken`; when a write fails, it
+ * writes the code to `<file>.failed` and ends. When stdout takes nothing for
+ * 5 seconds, it writes STALLED there and ends. It opens stdout only at the
+ * signal: the exit of the program makes the shared stdout blocking again, and a
+ * write that blocks would hold the timer too.
+ */
+const leavesAFlood = (pids: string, count: number, end: '\n' | '') => {
+  const flood = `const { writeFileSync } = require('node:fs');
+    let i = 0;
+    const write = () => {
+      writeFileSync(${JSON.stringify(`${pids}.taken`)}, String(i));
+      if (i === ${count}) process.exit();
+      const numbers = Array.from({ length: 100 }, () => String(i++).padStart(999, '0') + ${JSON.stringify(end)});
+      const stalled = setTimeout(() => {
+        writeFileSync(${JSON.stringify(`${pids}.failed`)}, 'STALLED');
+        process.exit();
+      }, 5000);
+      process.stdout.write(numbers.join(''), (error) => {
+        clearTimeout(stalled);
+        if (!error) setTimeout(write, 1);
+      });
+    };
+    process.once('SIGUSR2', () => {
+      process.stdout.on('error', (error) => {
+        writeFileSync(${JSON.stringify(`${pids}.failed`)}, error.code);
+        process.exit();
+      });
+      write();
+    });
+    writeFileSync(${JSON.stringify(pids)}, process.pid + '\\n');
+    setTimeout(() => {}, 60_000);`;
+  return `process.stdout.write('one\\ntwo\\n', () =>
+      require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(flood)}], { detached: true, stdio: ['ignore', 'inherit', 'ignore'] }));
+    setInterval(() => {}, 1000);`;
+};
+
+/** Every line that lines() gives, and what it fails with. */
+const readsLines = async (started: Process<'pipe', 'pipe', 'pipe'>) => {
+  const lines: string[] = [];
+  try {
+    for await (const line of started.lines()) lines.push(line);
+    return { lines, error: undefined };
+  } catch (error) {
+    return { lines, error };
+  }
 };
 
 /** Reads the stream now: what it gave so far, and whether it ends with no error. */
@@ -865,6 +919,241 @@ void test.each(
       );
     }),
 );
+
+// Of the lines, 1,000 bytes each, 16 MiB hold 16,777. A line with no end is
+// not whole at the cut, so no reader gets it. A running process waits at its
+// write when about 1,024 lines wait for a reader.
+void test.each(
+  [
+    ['lines', 'from before the stop', '\n', 16_777],
+    ['one line with no end', 'after the stop', '', 0],
+    ['lines', 'between the exit and the stop', '\n', 16_777],
+  ] as const,
+  ([what, when, end, held]) =>
+    test(`when a child outside the group floods a piped stdout with ${what} ${when} and nobody reads, lines() then gives each reader every line of the group and the whole lines of about 16 MiB, in order, and fails with an OutputCutError`, async (t) => {
+      // Arrange: the grace never passes on this clock, so only the cut ends the stop.
+      await using folder = await new TemporaryFiles().directory('process-');
+      const pids = join(folder.path, 'pids');
+      const clock = createClock();
+      const started = await node(leavesAFlood(pids, 24_000, end), {
+        clock,
+      }).start();
+      const writer = await pidIn(pids, t.signal);
+      using processes = new Processes([writer]);
+      const once = (done: () => Promise<boolean>) =>
+        poll(async () => ((await done()) ? true : undefined), {
+          interval: 5,
+          clock: globalThis,
+          signal: t.signal,
+        });
+
+      const taken = async () => Number(await writtenSoFar(`${pids}.taken`));
+      const failed = () => writtenSoFar(`${pids}.failed`);
+
+      // Act
+      if (when === 'from before the stop') {
+        process.kill(writer, 'SIGUSR2');
+        await once(async () => (await taken()) > 1000);
+      }
+      let stopped: Promise<End> | undefined;
+      if (when === 'between the exit and the stop') started.signal('SIGTERM');
+      else stopped = started.stop();
+      await started.exited;
+      await once(async () => !groupExists(started.pid));
+      // The stop sees the empty group at its next poll, 10 ms later at most.
+      await clock.tickAsync(10);
+      if (when !== 'from before the stop') process.kill(writer, 'SIGUSR2');
+      if (stopped === undefined) {
+        await once(
+          async () => (await taken()) > 16_800 || (await failed()) !== '',
+        );
+        assert.equal(await failed(), '');
+      }
+      const ended = await (stopped ?? started.stop());
+      const reads = [await readsLines(started), await readsLines(started)];
+
+      // Assert: above the limit come the lines that readline read before the
+      // exit, and the two buffers of the stream and one chunk, of 64 KiB each.
+      assert.deepEqual(ended, { signal: 'SIGTERM' });
+      for (const { lines, error } of reads) {
+        const [one, two, ...numbers] = lines;
+        assert.ok(error instanceof OutputCutError);
+        assert.deepEqual(
+          {
+            group: [one, two],
+            inOrder: numbers.every((line, i) => Number(line) === i),
+            bounded: numbers.length >= held && numbers.length <= held + 1400,
+            stream: error.stream,
+          },
+          {
+            group: ['one', 'two'],
+            inOrder: true,
+            bounded: true,
+            stream: 'stdout',
+          },
+        );
+      }
+      await processes.gone(t.signal);
+      assert.match(await failed(), /^(EPIPE|ECONNRESET)$/);
+    }),
+);
+
+test('a reader that takes 2,000 lines of a piped stdout held at 16 MiB, one in each turn of the event loop, makes room for about those lines only, and a stop still cuts a child outside the group', async (t) => {
+  // Arrange: the grace never passes on this clock, so only the cut, or the end
+  // of the child, ends the stop.
+  await using folder = await new TemporaryFiles().directory('process-');
+  const pids = join(folder.path, 'pids');
+  const clock = createClock();
+  const started = await node(leavesAFlood(pids, 24_000, '\n'), {
+    clock,
+  }).start();
+  const writer = await pidIn(pids, t.signal);
+  using _processes = new Processes([writer]);
+  started.signal('SIGTERM');
+  await started.exited;
+  await poll(async () => (groupExists(started.pid) ? undefined : true), {
+    interval: 5,
+    clock: globalThis,
+    signal: t.signal,
+  });
+  process.kill(writer, 'SIGUSR2');
+  const failed = await poll(
+    async () => {
+      const code = await writtenSoFar(`${pids}.failed`);
+      const taken = Number(await writtenSoFar(`${pids}.taken`));
+      return taken > 16_800 || code !== '' ? code : undefined;
+    },
+    { interval: 5, clock: globalThis, signal: t.signal },
+  );
+  assert.equal(failed, '');
+
+  // Act
+  const slow = started.lines()[Symbol.asyncIterator]();
+  for (let line = 0; line < 2000; line++) {
+    await slow.next();
+    await setImmediate();
+  }
+  // With no room made, the child stays below 18,000: the 16,777 lines, the
+  // buffers of the stream and those of the pipe.
+  const stalled = await poll(
+    async () => {
+      const code = await writtenSoFar(`${pids}.failed`);
+      const taken = Number(await writtenSoFar(`${pids}.taken`));
+      return taken > 18_400 || code !== '' ? code : undefined;
+    },
+    { interval: 5, clock: globalThis, signal: t.signal },
+  );
+  const end = await started.stop();
+  const { lines, error } = await readsLines(started);
+
+  // Assert
+  assert.equal(stalled, '');
+  assert.deepEqual(end, { signal: 'SIGTERM' });
+  assert.ok(error instanceof OutputCutError);
+  assert.ok(lines.length <= 16_777 + 2000 + 1400);
+});
+
+test('ended settles when a child outside the group writes 20 MB to a piped stdout after the exit, and a reader takes 5,000 lines of 1,000 bytes and leaves its loop; lines() then gives every line', async (t) => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('process-');
+  const pids = join(folder.path, 'pids');
+  await using started = await node(leavesAFlood(pids, 20_000, '\n')).start();
+  const writer = await pidIn(pids, t.signal);
+  using _processes = new Processes([writer]);
+  let end: End | undefined;
+  void started.ended.then((settled) => {
+    end = settled;
+  });
+  const failedOr = (done: (taken: number) => boolean) =>
+    poll(
+      async () => {
+        const code = await writtenSoFar(`${pids}.failed`);
+        const taken = Number(await writtenSoFar(`${pids}.taken`));
+        return done(taken) || code !== '' ? code : undefined;
+      },
+      { interval: 5, clock: globalThis, signal: t.signal },
+    );
+  started.signal('SIGTERM');
+  await started.exited;
+  process.kill(writer, 'SIGUSR2');
+  assert.equal(await failedOr((taken) => taken > 16_800), '');
+
+  // Act
+  let took = 0;
+  for await (const _ of started.lines()) if (++took === 5000) break;
+  const failed = await failedOr(() => end !== undefined);
+
+  // Assert
+  assert.equal(failed, '');
+  assert.deepEqual(end, { signal: 'SIGTERM' });
+  assert.equal(await writtenSoFar(`${pids}.taken`), '20000');
+  const { lines, error } = await readsLines(started);
+  assert.deepEqual([lines.length, error], [20_002, undefined]);
+});
+
+test('a reader that keeps up with a child outside the group that floods a piped stdout after a stop gets every line, past 16 MiB, and an ordinary end', async (t) => {
+  // Arrange: the grace never passes on this clock, so the child ends the stop.
+  await using folder = await new TemporaryFiles().directory('process-');
+  const pids = join(folder.path, 'pids');
+  const clock = createClock();
+  const started = await node(leavesAFlood(pids, 24_000, '\n'), {
+    clock,
+  }).start();
+  const writer = await pidIn(pids, t.signal);
+  using _processes = new Processes([writer]);
+  const reading = readsLines(started);
+
+  // Act
+  const stopped = started.stop();
+  await started.exited;
+  await poll(async () => (groupExists(started.pid) ? undefined : true), {
+    interval: 5,
+    clock: globalThis,
+    signal: t.signal,
+  });
+  await clock.tickAsync(10);
+  process.kill(writer, 'SIGUSR2');
+  const { lines, error } = await reading;
+
+  // Assert
+  assert.deepEqual(
+    [await stopped, lines.length, lines.at(-1), error],
+    [{ signal: 'SIGTERM' }, 24_002, '23999'.padStart(999, '0'), undefined],
+  );
+});
+
+test('ended settles with no reader when a child outside the group wrote 2 MB to a piped stdout after the exit and closed it; lines() then gives every line', async (t) => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('process-');
+  const pids = join(folder.path, 'pids');
+  await using started = await node(leavesAFlood(pids, 2000, '\n')).start();
+  const writer = await pidIn(pids, t.signal);
+  using _processes = new Processes([writer]);
+
+  // Act
+  started.signal('SIGTERM');
+  await started.exited;
+  process.kill(writer, 'SIGUSR2');
+  let end: End | undefined;
+  void started.ended.then((settled) => {
+    end = settled;
+  });
+  const failed = await poll(
+    async () => {
+      const code = await writtenSoFar(`${pids}.failed`);
+      return end !== undefined || code !== '' ? code : undefined;
+    },
+    { interval: 5, clock: globalThis, signal: t.signal },
+  );
+  assert.equal(failed, '');
+  const { lines, error } = await readsLines(started);
+
+  // Assert
+  assert.deepEqual(
+    [end, lines.length, lines.at(-1), error],
+    [{ signal: 'SIGTERM' }, 2002, '1999'.padStart(999, '0'), undefined],
+  );
+});
 
 void test.each(
   [
