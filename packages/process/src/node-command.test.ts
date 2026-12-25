@@ -577,6 +577,7 @@ test('an abort before the ready message rejects the start with its reason, and t
   const reason = new Error('gave up');
   const started = node(
     `(await import('node:fs')).writeFileSync(${JSON.stringify(pids)}, process.pid + '\\n'); setInterval(() => {}, 1000);`,
+    { clock: createClock() },
   ).start({ ready: { message: 'held' }, signal: controller.signal });
   const pgid = groupOf(await pidIn(pids, t.signal));
   try {
@@ -599,6 +600,7 @@ test('a ready function that throws rejects the start with its error, and the gro
   // Act
   const started = node(
     "process.send({ type: 'held' }); setInterval(() => {}, 1000);",
+    { clock: createClock() },
   ).start({
     admit: (child) => {
       if (child.pid !== undefined) groups.push(child.pid);
@@ -1137,6 +1139,7 @@ test('an abort of run() rejects with its reason once the group is empty', async 
   const reason = new Error('gave up');
   const run = node(
     `(await import('node:fs')).writeFileSync(${JSON.stringify(pids)}, process.pid + '\\n'); setInterval(() => {}, 1000);`,
+    { clock: createClock() },
   ).run({ signal: controller.signal });
   const pgid = groupOf(await pidIn(pids, t.signal));
   try {
@@ -1382,6 +1385,7 @@ test('the disposal stops the group: ended gives SIGTERM, a child of the source e
      const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
      (await import('node:fs')).writeFileSync(${JSON.stringify(pids)}, process.pid + '\\n' + child.pid + '\\n');
      console.log('up'); setInterval(() => {}, 1000);`,
+    { clock: createClock() },
   ).start({ ready: { line: 'up' } });
   const [pid, child] = await pidsIn(pids, t.signal);
   const pgid = groupOf(pid);

@@ -335,6 +335,7 @@ test('an abort before the ready line rejects the start with its reason, and the 
   const reason = new Error('gave up');
   const started = node(
     `require('node:fs').writeFileSync(${JSON.stringify(pids)}, process.pid + '\\n'); setInterval(() => {}, 1000);`,
+    { clock: createClock() },
   ).start({ ready: { line: 'ready' }, signal: controller.signal });
   const pid = await pidIn(pids, t.signal);
   const pgid = groupOf(pid);
@@ -392,7 +393,9 @@ test('an abort that comes while the start is under way rejects it with its reaso
   // Act: the abort comes in the spawn, after the start found its file.
   using spawns = new Spawns(() => controller.abort(reason));
   const started = spawns.run(() =>
-    node('setInterval(() => {}, 1000);').start({ signal: controller.signal }),
+    node('setInterval(() => {}, 1000);', { clock: createClock() }).start({
+      signal: controller.signal,
+    }),
   );
 
   // Assert
@@ -924,7 +927,7 @@ test('the disposal stops the process and resolves when the group is empty, also 
       '-c',
       `echo $$ > '${pids}'; /bin/sh -c "${lingering}" >/dev/null 2>&1 & wait`,
     ],
-    { clock: globalThis, env: {} },
+    { clock: createClock(), env: {} },
   ).start();
   const pgid = groupOf(await pidIn(pids, t.signal));
   try {
@@ -1412,7 +1415,7 @@ test("exited gives the end when the program has exited and the caller has left i
   void started.exited.then((end) => settled.push({ exited: end }));
   void started.ended.then((end) => settled.push({ ended: end }));
   started.stdin.end();
-  // The group is gone once Node.js has found the exit.
+  // The group is empty only after Node.js has found the exit.
   await poll(async () => !groupExists(started.pid) || undefined, {
     interval: 5,
     clock: globalThis,
