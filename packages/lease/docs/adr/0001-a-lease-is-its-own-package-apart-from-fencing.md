@@ -1,5 +1,7 @@
 # A lease is its own package, apart from fencing
 
+Superseded in part on 2026-12-25 (#10914) for the dependencies of the package. It depends on `@zukhruf/errors`, for `quote`, which puts the subject in the message of `LeaseLostError` ([ADR 0007 of `@zukhruf/errors`](../../../errors/docs/adr/0007-an-error-names-a-callers-text-by-quote-which-keeps-its-first-128-characters.md)).
+
 Three issuers give a holder a right and tell the holder when it lost that right. Each one has its own copy of the same code, with its own names:
 
 - `RemoteLockClient` of `@zukhruf/mutex` keeps `{ key, token, lost: AbortController }` for each held key. Its `#lose` aborts the signal with `LockLostError`. A loss after the release does nothing, because the release removed the held key. `leaseFor` of the mutex gives a signal that never aborts.

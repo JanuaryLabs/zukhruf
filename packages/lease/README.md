@@ -80,6 +80,8 @@ try {
 }
 ```
 
+A subject can have any size, so read it from `subject`, not from the message. The message quotes a subject of at most 128 characters whole. It keeps the first 128 characters of a longer subject, and `...` after the closing quote says that it is cut ([ADR 0007 of `@zukhruf/errors`](../errors/docs/adr/0007-an-error-names-a-callers-text-by-quote-which-keeps-its-first-128-characters.md)).
+
 A catch with `instanceof LeaseLostError` works for the leases of each package that uses this package, because they all give the same class.
 
 ## Give out a lease
