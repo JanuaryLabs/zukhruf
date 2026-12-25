@@ -463,7 +463,7 @@ export class OpenApi extends Step<Commit> {
 
 ### Test a step
 
-`@zukhruf/git-hooks/testing` runs steps as each hook runs them, with the folder and the environment that the test gives. It gives the outcome of each step that ran, in order, and stops after the first fail, as the hook does. The index guard, `generate` and the snapshots work as in the hook:
+`@zukhruf/git-hooks/testing` runs steps as each hook runs them, with the folder and the environment that the test gives. It gives the outcome of each step that ran, in order, and stops after the first fail, as the hook does. When a guard of the hook stops the commit or the push after the steps, the last outcome is that fail. The index guard, the guard against [a ref that moves while the hook runs](#a-ref-that-moves-while-the-hook-runs), `generate` and the snapshots work as in the hook:
 
 - `preCommit({ root, environment }, steps)` runs pre-commit steps against the index of the repo at `root`.
 - `prePush({ root, environment, remote, input }, steps)` runs pre-push steps. `remote` has the `name` and the `url`, and `input` holds the lines that git gives the hook on its standard input.
@@ -1392,7 +1392,7 @@ function prePush(
     input: string; // the lines that git gives the hook on its standard input
   },
   steps: readonly Step<Push>[],
-): Promise<readonly Outcome[]>;
+): Promise<readonly Outcome[]>; // a stopped push adds a last fail
 function commitMsg(
   options: { root: string; environment: NodeJS.ProcessEnv; file: string },
   steps: readonly Step<CommitMsg>[],
