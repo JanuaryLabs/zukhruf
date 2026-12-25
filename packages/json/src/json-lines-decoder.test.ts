@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { PassThrough, Readable } from 'node:stream';
 import { setImmediate } from 'node:timers/promises';
+import { getHeapStatistics } from 'node:v8';
 
 import { test } from '@zukhruf/parameterized-test';
 
@@ -58,6 +59,24 @@ void test.each(
       chunks: Array.from(utf8, (byte) => Uint8Array.of(byte)),
       values: [{ s: 'é😀' }],
     },
+    {
+      name: 'a UTF-8 character cut in the chunk that ends the line before it',
+      chunks: [
+        Buffer.concat([Buffer.from('1\n'), utf8.subarray(0, 7)]),
+        utf8.subarray(7),
+      ],
+      values: [1, { s: 'é😀' }],
+    },
+    {
+      name: 'a \\r\\n cut between its two characters',
+      chunks: ['{"a":1}\r', '\n{"b":2}\r', '\n'],
+      values: [{ a: 1 }, { b: 2 }],
+    },
+    {
+      name: 'a line of a thousand chunks between two short lines',
+      chunks: ['1\n"', ...Array.from({ length: 1000 }, () => 'x'), '"\n2\n'],
+      values: [1, 'x'.repeat(1000), 2],
+    },
   ],
   ({ name, chunks, values }) =>
     test(`${name}: the part waits for the next chunk`, async () => {
@@ -80,6 +99,24 @@ void test.each(
       assert.deepEqual(values, [1, 2]);
     }),
 );
+
+// Measured for each character of this line: about 4 to 12 bytes on this code,
+// about 1,020 on a decoder that searches the pending text at each chunk.
+void test('the memory that a long line in many chunks allocates grows with its length, not with its square', async () => {
+  const chunk = 'x'.repeat(1024);
+  const chunks = ['"', ...Array.from({ length: 2000 }, () => chunk), '"\n'];
+  const text = chunk.repeat(2000);
+  const before = getHeapStatistics().total_allocated_bytes;
+
+  const values = await decoded(chunks);
+
+  const allocated = getHeapStatistics().total_allocated_bytes - before;
+  assert.deepEqual(values, [text]);
+  assert.ok(
+    allocated < 100 * text.length,
+    `${allocated} bytes for a line of ${text.length} characters`,
+  );
+});
 
 void test('a null line between two values gives all three values', async () => {
   const values = await decoded(['{"a":1}\nnull\n{"b":2}\n']);

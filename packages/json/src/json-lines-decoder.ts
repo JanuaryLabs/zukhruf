@@ -13,24 +13,30 @@ export class JsonLinesDecoder extends TransformStream<
     const decoder = new TextDecoder();
     let pending = '';
     const enqueueValues = (
-      lines: string[],
+      text: string,
       controller: TransformStreamDefaultController<unknown>,
     ): void => {
-      for (const line of lines) {
+      for (const line of text.split('\n')) {
         if (line.trim()) controller.enqueue(JSON.parse(line));
       }
     };
     super({
       transform(chunk, controller) {
         const bytes = typeof chunk === 'string' ? encoder.encode(chunk) : chunk;
-        const lines = (pending + decoder.decode(bytes, { stream: true })).split(
-          '\n',
-        );
-        pending = lines.pop() ?? '';
+        const text = decoder.decode(bytes, { stream: true });
+        // Only the new text is searched: a search of the pending part at each
+        // chunk makes a long line cost time by the square of its length.
+        const end = text.lastIndexOf('\n');
+        if (end === -1) {
+          pending += text;
+          return;
+        }
+        const lines = pending + text.slice(0, end);
+        pending = text.slice(end + 1);
         enqueueValues(lines, controller);
       },
       flush(controller) {
-        enqueueValues([pending + decoder.decode()], controller);
+        enqueueValues(pending + decoder.decode(), controller);
       },
     });
   }
