@@ -2086,7 +2086,7 @@ void test.each(
         await stream.find(() => true);
         await stream[Symbol.asyncDispose]();
       },
-      codes: ['EACCES', 'ABORT_ERR'],
+      codes: ['EACCES'],
     },
     {
       host: 'breaks out of a loop over filter() and disposes of the stream',
@@ -2095,7 +2095,7 @@ void test.each(
           if (type === 'start') break;
         await stream[Symbol.asyncDispose]();
       },
-      codes: ['EACCES', 'ABORT_ERR'],
+      codes: ['EACCES'],
     },
     {
       host: 'reads the first event and disposes of the stream',
@@ -2103,7 +2103,7 @@ void test.each(
         await stream[Symbol.asyncIterator]().next();
         await stream[Symbol.asyncDispose]();
       },
-      codes: ['EACCES', 'ABORT_ERR'],
+      codes: ['EACCES'],
     },
     {
       host: 'destroys the stream and listens for its error',
@@ -2251,6 +2251,241 @@ void test.each(
       // Assert
       const locked = (await readdir(root.path)).includes(lockName);
       assert.equal(locked, recorded);
+    }),
+);
+
+void test.each(
+  [
+    {
+      host: 'breaks out of its loop',
+      leave: async (
+        stream: EventStream<RunEvent>,
+        moment: () => Promise<void>,
+      ) => {
+        for await (const { type } of stream) {
+          if (type !== 'start') continue;
+          await moment();
+          break;
+        }
+      },
+    },
+    {
+      host: 'reads the first event and disposes of the stream',
+      leave: async (
+        stream: EventStream<RunEvent>,
+        moment: () => Promise<void>,
+      ) => {
+        await stream[Symbol.asyncIterator]().next();
+        await moment();
+        await stream[Symbol.asyncDispose]();
+      },
+    },
+    {
+      host: 'finds the first event and disposes of the stream',
+      leave: async (
+        stream: EventStream<RunEvent>,
+        moment: () => Promise<void>,
+      ) => {
+        await stream.find(() => true);
+        await moment();
+        await stream[Symbol.asyncDispose]();
+      },
+    },
+    {
+      host: 'breaks out of its loop over a stream that it holds with await using',
+      leave: async (
+        stream: EventStream<RunEvent>,
+        moment: () => Promise<void>,
+      ) => {
+        await using held = stream;
+        for await (const { type } of held) {
+          if (type !== 'start') continue;
+          await moment();
+          break;
+        }
+      },
+    },
+  ].flatMap(({ host, leave }) =>
+    [
+      {
+        stage: 'fails by itself',
+        end: () => Promise.reject(new Error('no key')),
+      },
+      {
+        stage: 'stops at an abort of the host',
+        end: async (controller: AbortController) => {
+          controller.abort();
+          controller.signal.throwIfAborted();
+        },
+      },
+    ].flatMap(({ stage, end }) => [
+      { host, leave, stage, end, order: 'before', leavesFirst: true },
+      { host, leave, stage, end, order: 'after', leavesFirst: false },
+    ]),
+  ),
+  ({ host, leave, stage, end, order, leavesFirst }) =>
+    test(`a host that ${host} ${order} the stage ${stage} gets no error, and no later stage starts`, async () => {
+      // Arrange: one of the host and the stage waits for the other.
+      await using root = await new TemporaryFiles().directory('incremental-', {
+        files,
+      });
+      const controller = new AbortController();
+      const called: string[] = [];
+      const stream = pipelineOf(root.path, [
+        making(root.path, 'a', [], async () => {
+          called.push('a');
+          while (leavesFirst && !stream.destroyed) await scheduler.yield();
+          await end(controller);
+        }),
+        making(root.path, 'b', [], async () => {
+          called.push('b');
+          await put(root.path, 'made/b', 'b');
+        }),
+      ]).run({ signal: controller.signal });
+
+      // Act: an error of the leave fails the test.
+      await leave(stream, async () => {
+        while (!leavesFirst && !stream.destroyed) await scheduler.yield();
+      });
+
+      // Assert
+      assert.deepEqual(called, ['a']);
+    }),
+);
+
+test(
+  'a dispose of a run that has already ended with a lock that cannot be written rejects with that error itself',
+  { skip: unwritable },
+  async () => {
+    // Arrange
+    await using root = await new TemporaryFiles().directory('incremental-', {
+      files,
+    });
+    const stream = pipelineOf(root.path, [
+      making(root.path, 'a', [], async () => {
+        await put(root.path, 'made/a', 'a');
+        await chmod(root.path, 0o555);
+      }),
+    ]).run();
+
+    // Act, Assert
+    try {
+      await stream[Symbol.asyncIterator]().next();
+      while (!stream.destroyed) await scheduler.yield();
+      await assert.rejects(stream[Symbol.asyncDispose](), { code: 'EACCES' });
+    } finally {
+      await chmod(root.path, 0o755);
+    }
+  },
+);
+
+test('a host that holds a run with await using and reads it to its end gets the StageFailedError itself', async () => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('incremental-', {
+    files,
+  });
+  const stream = pipelineOf(root.path, [
+    making(root.path, 'a', [], breaks('no key')),
+  ]).run();
+
+  // Act
+  const readToEnd = async () => {
+    await using held = stream;
+    await Array.fromAsync(held);
+  };
+
+  // Assert
+  await assert.rejects(readToEnd, StageFailedError);
+});
+
+test('a host that holds a run with await using and throws in its loop gets its own error', async () => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('incremental-', {
+    files,
+  });
+  const stream = pipelineOf(root.path, [
+    making(root.path, 'a', [], writes(root.path, 'made/a', 'a')),
+  ]).run();
+  const mine = new Error('mine');
+
+  // Act
+  const throwInLoop = async () => {
+    await using held = stream;
+    for await (const { type } of held) if (type === 'start') throw mine;
+  };
+
+  // Assert
+  await assert.rejects(throwInLoop, (error) => error === mine);
+});
+
+test(
+  'a host that holds a run with await using and throws in its loop gets a SuppressedError of both when the lock cannot be written after the stage',
+  { skip: unwritable },
+  async () => {
+    // Arrange
+    await using root = await new TemporaryFiles().directory('incremental-', {
+      files,
+    });
+    const stream = pipelineOf(root.path, [
+      making(root.path, 'a', [], async () => {
+        await put(root.path, 'made/a', 'a');
+        while (!stream.destroyed) await scheduler.yield();
+        await chmod(root.path, 0o555);
+      }),
+    ]).run();
+    const mine = new Error('mine');
+
+    // Act
+    const throwInLoop = async () => {
+      await using held = stream;
+      for await (const { type } of held) if (type === 'start') throw mine;
+    };
+
+    // Assert
+    try {
+      await assert.rejects(
+        throwInLoop,
+        (error) =>
+          error instanceof SuppressedError &&
+          record(error.error)['code'] === 'EACCES' &&
+          error.suppressed === mine,
+      );
+    } finally {
+      await chmod(root.path, 0o755);
+    }
+  },
+);
+
+void test.each(
+  [
+    { order: 'before', leavesFirst: true, hears: 'AbortError' },
+    { order: 'after', leavesFirst: false, hears: 'StageFailedError' },
+  ],
+  ({ order, leavesFirst, hears }) =>
+    test(`a dispose ${order} the stage fails, while a loop elsewhere reads the run, gives no error, and the loop ends with ${hears}`, async () => {
+      // Arrange: one of the dispose and the stage waits for the other.
+      await using root = await new TemporaryFiles().directory('incremental-', {
+        files,
+      });
+      const begun: PromiseWithResolvers<void> = Promise.withResolvers();
+      const stream = pipelineOf(root.path, [
+        making(root.path, 'a', [], async () => {
+          begun.resolve();
+          while (leavesFirst && !stream.destroyed) await scheduler.yield();
+          throw new Error('no key');
+        }),
+      ]).run();
+      const reading = drain(stream);
+      await begun.promise;
+      while (!leavesFirst && !stream.destroyed) await scheduler.yield();
+
+      // Act: an error of the dispose fails the test.
+      await stream[Symbol.asyncDispose]();
+      const { error } = await reading;
+
+      // Assert
+      assert.ok(Error.isError(error));
+      assert.equal(error.name, hears);
     }),
 );
 

@@ -22,7 +22,8 @@ export interface EventStream<Event> extends Readable {
  * stream. It throws the reason of `signal`, or an error of this package. An
  * error of this package comes out of every way to leave: it is the error of
  * the stream's close, and a `break` throws it, as the iterator of `fs.Dir`
- * throws the error of its close (ADR 0006).
+ * throws the error of its close (ADR 0006). `Symbol.asyncDispose` tells what a
+ * `break` tells, whether the run ended before the call or after it.
  */
 export function eventStream<Event>(
   events: AsyncGenerator<Event, Error | undefined>,
@@ -78,6 +79,13 @@ export function eventStream<Event>(
     throwOwn();
   };
   return Object.assign(stream, {
+    // Node's own dispose rejects with the end of the run, when that came first.
+    async [Symbol.asyncDispose](): Promise<void> {
+      await Promise.allSettled([
+        Readable.prototype[Symbol.asyncDispose].call(stream),
+      ]);
+      throwOwn();
+    },
     async *[Symbol.asyncIterator](): AsyncGenerator<Event, undefined> {
       try {
         yield* stream.iterator();
