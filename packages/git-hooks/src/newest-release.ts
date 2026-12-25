@@ -665,8 +665,9 @@ type PeerPins =
 // the new releases exclude: `releases` maps each folder to the packages of
 // the scopes that move there and their new versions. npm reads the peer
 // ranges and the versions in each range, in the snapshot, from the registry
-// that the repo's .npmrc names. A peer of a scope moves with its scope, and
-// a peer that the repo does not pin is npm's to install.
+// that the repo's .npmrc names. A peer of a scope moves with its scope, a
+// peer that the repo does not pin is npm's to install, and a peer at any
+// version excludes no pin.
 async function peerPins(
   snapshot: Snapshot,
   scopes: readonly string[],
@@ -716,7 +717,14 @@ async function peerPins(
     for (const [name, version] of released) {
       const release = `${name}@${version}`;
       for (const [peer, range] of peersOf.get(release) ?? [])
-        if (!scopes.some((scope) => peer.startsWith(`${scope}/`)))
+        if (
+          // npm accepts every version for `*`, and reads an empty range as
+          // `*` (`dep-valid.js` of @npmcli/arborist), but `npm view` lists
+          // only the latest version for it, so each older pin would move.
+          range !== '*' &&
+          range !== '' &&
+          !scopes.some((scope) => peer.startsWith(`${scope}/`))
+        )
           asks.set(peer, [...(asks.get(peer) ?? []), { release, range }]);
     }
     if (asks.size === 0) continue;

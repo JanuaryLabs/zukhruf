@@ -1096,6 +1096,73 @@ test('a release that raises a peer minimum above the version that the repo pins 
   assert.equal(again.code, 0, again.stderr);
 });
 
+// Pushes a repo that pins `peer` 1.0.0, below the registry's latest 2.0.0,
+// when a release asks for `peer` at a range that every version satisfies.
+async function keepsThePeerPin(range: string) {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await releasedRepository(folder.path, {
+    nextPeers: { peer: range },
+    peerPin: '1.0.0',
+  });
+  await using _ = repo.registry;
+  repo.registry.release('@zukhruf/x@1.1.0');
+
+  // Act
+  const result = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  const bump = bumpedAs(result.stderr);
+  assert.doesNotMatch(result.stderr, /moved peer/);
+  const manifest = parseManifest(
+    await repo.git('show', `${bump}:package.json`),
+  );
+  assert.equal(manifest.devDependencies?.['peer'], '1.0.0');
+  assert.equal(await repo.locked(bump, 'package-lock.json', 'peer'), '1.0.0');
+  assert.equal(await repo.locked(bump, 'package-lock.json'), '1.1.0');
+}
+
+test('a release that asks for a peer at * moves the pins of the scope alone and keeps an older pin of the peer', () =>
+  keepsThePeerPin('*'));
+
+test('a release that asks for a peer at an empty range moves the pins of the scope alone and keeps an older pin of the peer', () =>
+  keepsThePeerPin(''));
+
+test('a release that asks for a peer at x moves the pins of the scope alone and keeps an older pin of the peer', () =>
+  keepsThePeerPin('x'));
+
+test('a release that asks for a peer at >=0 moves the pins of the scope alone and keeps an older pin of the peer', () =>
+  keepsThePeerPin('>=0'));
+
+test('a release that asks for a peer at >=0.0.0 moves the pins of the scope alone and keeps an older pin of the peer', () =>
+  keepsThePeerPin('>=0.0.0'));
+
+test('a peer that one release asks for at * and another at a range above the pin moves to the newest version in that range, and the message names only the release with the range', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await releasedRepository(folder.path, {
+    nextPeers: { peer: '*' },
+    peerPin: '1.0.0',
+    eltjs: true,
+    eltjsPeers: { peer: '^1.1.0' },
+    prePush: bothScopesHook,
+  });
+  await using _ = repo.registry;
+  repo.registry.release('@zukhruf/x@1.1.0');
+  repo.registry.release('@eltjs/z@0.2.0');
+
+  // Act
+  const result = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  assert.match(
+    result.stderr,
+    /^\s*moved peer in package\.json from 1\.0\.0 to 1\.2\.0: @eltjs\/z@0\.2\.0 asks for \^1\.1\.0$/m,
+  );
+  const manifest = parseManifest(await repo.git('show', 'main:package.json'));
+  assert.equal(manifest.devDependencies?.['peer'], '1.2.0');
+});
+
 test('a release whose peer the repo does not pin moves the pins of the scope alone and leaves the peer to npm', async () => {
   // Arrange
   await using folder = await new TemporaryFiles().directory('git-hooks-');
