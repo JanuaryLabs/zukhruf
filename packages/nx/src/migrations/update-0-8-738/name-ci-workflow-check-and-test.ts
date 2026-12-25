@@ -1,4 +1,7 @@
-import type { Tree } from '@nx/devkit';
+import { realpathSync } from 'node:fs';
+import { join } from 'node:path';
+
+import { type Tree, visitNotIgnoredFiles } from '@nx/devkit';
 import {
   type Scalar,
   type YAMLMap,
@@ -29,6 +32,24 @@ const ciFileName =
   /(?<=\.github\/workflows\/|(?<![\w./-]))ci\.yml(?!\.?[\w-])/g;
 
 /**
+ * `ci.yml` as the name of a workflow anywhere, also in a link beside it
+ * (`./ci.yml`) and in a URL such as that of a status badge
+ * (`actions/workflows/ci.yml/badge.svg`), which can be the URL of another repo.
+ */
+const ciWorkflowName =
+  /(?<=\bworkflows\/|(?<![\w./-])(?:\.\/)?)ci\.yml(?!\.?[\w-])/;
+
+/**
+ * Lists the lines that `ciWorkflowName` matches. `git grep -E` takes a POSIX
+ * pattern, which has no lookbehind and no `\w`.
+ */
+const listOldNames =
+  "git grep -nIE --untracked '(^|[^0-9A-Za-z_./-]|(^|[^0-9A-Za-z_./-])[.]/|(^|[^0-9A-Za-z_])workflows/)ci[.]yml($|[^0-9A-Za-z_.-]|[.]($|[^0-9A-Za-z_-]))'";
+
+/** The files, and the lines of one file, that the next steps list, so a data file does not bury the rest. */
+const shown = 20;
+
+/**
  * #9902: the CI workflow says what it does. A ci.yml whose name is CI becomes
  * check-and-test.yml with the name Check and test, and each workflow_run
  * trigger and each `ci.yml` in the workflows and in .github/zizmor.yml
@@ -36,6 +57,10 @@ const ciFileName =
  * error. setup-workspace@main installs the devDependencies and sets
  * NX_PARALLEL itself, so the workflows that call it drop both variables. The
  * edits are on the text, so each file keeps its comments and its format.
+ *
+ * #10036: another file can name the ci.yml of another repo, or tell what was
+ * true on a day, as an ADR does. So each line that still names ci.yml stays,
+ * and a next step for its file lists it.
  */
 export default function nameCiWorkflowCheckAndTest(tree: Tree): {
   nextSteps: string[];
@@ -66,7 +91,56 @@ export default function nameCiWorkflowCheckAndTest(tree: Tree): {
     edit(tree, path, dropRedundantEnv);
   }
   edit(tree, '.gitignore', ignoreCpuReport);
-  return { nextSteps: [] };
+  return { nextSteps: renames ? oldNameSteps(tree) : [] };
+}
+
+/** A next step for each file that names ci.yml after the edits, and one that gives the command for the rest. */
+function oldNameSteps(tree: Tree): string[] {
+  const files: { path: string; lines: number[] }[] = [];
+  visitNotIgnoredFiles(tree, '', (path) => {
+    const text = tree.read(path, 'utf-8');
+    if (!text?.includes('ci.yml')) return;
+    // Git reads a file with a NUL byte as binary, and follows no symbolic link.
+    if (text.includes('\0') || isLinked(tree, path)) return;
+    const lines = text
+      .split('\n')
+      .flatMap((line, index) => (ciWorkflowName.test(line) ? [index + 1] : []));
+    if (lines.length > 0) files.push({ path, lines });
+  });
+  const listed = files
+    .slice(0, shown)
+    .map(({ path, lines }) => ({ path, lines: lines.slice(0, shown) }));
+  const nextSteps = listed.map(
+    ({ path, lines }) =>
+      `name-ci-workflow-check-and-test: ${path} still names ci.yml, which is check-and-test.yml now, at line ${lines.join(', ')}. A line can mean the workflow of another repo, or tell what was true before, so each stays; where it means the workflow of this repo, write the new name by hand (#10036).`,
+  );
+  const total = lineCount(files);
+  if (lineCount(listed) < total) {
+    nextSteps.push(
+      `name-ci-workflow-check-and-test: the steps above list ${lineCount(listed)} of the ${total} lines, and ${listed.length} of the ${files.length} files, that still name ci.yml (#10036). This command, at the root of the repo, lists them all: ${listOldNames}`,
+    );
+  }
+  return nextSteps;
+}
+
+function lineCount(files: { lines: number[] }[]): number {
+  return files.reduce((count, { lines }) => count + lines.length, 0);
+}
+
+/** Whether `path` goes through a symbolic link on disk. */
+function isLinked(tree: Tree, path: string): boolean {
+  try {
+    return (
+      realpathSync(join(tree.root, path)) !==
+      join(realpathSync(tree.root), path)
+    );
+  } catch (error) {
+    // Only the Tree holds the file: this run writes it.
+    if (Error.isError(error) && 'code' in error && error.code === 'ENOENT') {
+      return false;
+    }
+    throw error;
+  }
 }
 
 function edit(tree: Tree, path: string, change: (text: string) => string) {

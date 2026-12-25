@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict';
+import { symlink } from 'node:fs/promises';
+import { join } from 'node:path';
 
 import { type Tree } from '@nx/devkit';
+import { FsTree } from 'nx/src/generators/tree';
 
+import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
+import { Command } from '@zukhruf/process';
 
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
 import nameCiWorkflowCheckAndTest from './name-ci-workflow-check-and-test.ts';
@@ -165,6 +170,14 @@ ${env}jobs:
       - uses: JanuaryLabs/zukhruf/.github/actions/setup-workspace@${ref}
 `;
 
+/** The next step for the file at `path` with `lines` that still name ci.yml. */
+const oldNameStep = (path: string, lines: number[]) =>
+  `name-ci-workflow-check-and-test: ${path} still names ci.yml, which is check-and-test.yml now, at line ${lines.join(', ')}. A line can mean the workflow of another repo, or tell what was true before, so each stays; where it means the workflow of this repo, write the new name by hand (#10036).`;
+
+/** The numbers from 1 to `count`. */
+const upTo = (count: number) =>
+  Array.from({ length: count }, (_, index) => index + 1);
+
 void test.each(
   [
     { form: 'a flow list', before: '[CI]', after: '[Check and test]' },
@@ -276,6 +289,230 @@ jobs:
     tree.read('.github/zizmor.yml', 'utf-8'),
     zizmor('check-and-test.yml'),
   );
+});
+
+void test.each(
+  [
+    {
+      place: 'a badge and a link of the README',
+      path: 'README.md',
+      before:
+        '# Acme\n\n[![CI](https://github.com/acme/acme/actions/workflows/ci.yml/badge.svg)](.github/workflows/ci.yml)\n',
+      lines: [3],
+    },
+    {
+      place: 'a link to the file beside it',
+      path: '.github/workflows/README.md',
+      before: '# Workflows\n\nSee [the checks](./ci.yml).\n',
+      lines: [3],
+    },
+    {
+      place: 'two lines of an ADR',
+      path: 'docs/adr/0010-plan-check.md',
+      before:
+        '# Plan check\n\nThe step is in `ci.yml`.\n\nSee ci.yml:12, and ci.yml.\n',
+      lines: [3, 5],
+    },
+    {
+      place: 'a script',
+      path: 'tools/last-run.ts',
+      before: "export const workflow = 'ci.yml';\n",
+      lines: [1],
+    },
+    {
+      place: 'a workflow that asks the API for the runs of ci.yml',
+      path: '.github/workflows/nightly.yml',
+      before:
+        'name: Nightly\n\non: push\n\njobs:\n  start:\n    steps:\n      - run: gh api repos/acme/acme/actions/workflows/ci.yml/runs\n',
+      lines: [8],
+    },
+  ],
+  ({ place, path, before, lines }) =>
+    test(`${place} stays, and a next step lists each line that names ci.yml`, () => {
+      const tree = workspace({ [oldPath]: ci, [path]: before });
+
+      const { nextSteps } = nameCiWorkflowCheckAndTest(tree);
+
+      assert.equal(tree.read(path, 'utf-8'), before);
+      assert.deepEqual(nextSteps, [oldNameStep(path, lines)]);
+    }),
+);
+
+test('20 files with 20 lines each that name ci.yml give 20 next steps with every line', () => {
+  const paths = upTo(20).map((index) => `runs/${index + 100}.json`);
+  const tree = workspace({
+    [oldPath]: ci,
+    ...Object.fromEntries(paths.map((path) => [path, 'ci.yml\n'.repeat(20)])),
+  });
+
+  const { nextSteps } = nameCiWorkflowCheckAndTest(tree);
+
+  assert.deepEqual(
+    nextSteps,
+    paths.map((path) => oldNameStep(path, upTo(20))),
+  );
+});
+
+void test.each(
+  [
+    {
+      kind: 'a file with 5000 lines',
+      files: { 'data/runs.jsonl': '{"file":"ci.yml"}\n'.repeat(5000) },
+      listed: [{ path: 'data/runs.jsonl', lines: upTo(20) }],
+      rest: '20 of the 5000 lines, and 1 of the 1 files',
+    },
+    {
+      kind: '3000 files with a line',
+      files: Object.fromEntries(
+        upTo(3000).map((index) => [`runs/${index + 1000}.json`, 'ci.yml\n']),
+      ),
+      listed: upTo(20).map((index) => ({
+        path: `runs/${index + 1000}.json`,
+        lines: [1],
+      })),
+      rest: '20 of the 3000 lines, and 20 of the 3000 files',
+    },
+  ],
+  ({ kind, files, listed, rest }) =>
+    test(`${kind} that names ci.yml: the next steps stop at 20, and the last one counts the rest`, () => {
+      const tree = workspace({ [oldPath]: ci, ...files });
+
+      const { nextSteps } = nameCiWorkflowCheckAndTest(tree);
+
+      assert.deepEqual(
+        nextSteps.slice(0, -1),
+        listed.map(({ path, lines }) => oldNameStep(path, lines)),
+      );
+      assert.ok(
+        nextSteps
+          .at(-1)
+          ?.startsWith(
+            `name-ci-workflow-check-and-test: the steps above list ${rest}, that still name ci.yml (#10036). `,
+          ),
+        nextSteps.at(-1),
+      );
+    }),
+);
+
+test('the command of the last next step lists the lines that the migration finds, and no other', async () => {
+  const names = [
+    'ci.yml',
+    '(./ci.yml)',
+    '.github/workflows/ci.yml',
+    'actions/workflows/ci.yml/badge.svg',
+    'It is ci.yml.',
+    'ci.yml:12',
+    "workflow: 'ci.yml'",
+  ];
+  const others = [
+    'compose.ci.yml',
+    'infra/ci.yml',
+    'infra/./ci.yml',
+    '../ci.yml',
+    'ci.yml.bak',
+    'ci.yml-old',
+    'workflows%2Fci.yml',
+  ];
+  const text = `${[...others, ...names].join('\n')}\n`;
+  await using folder = await new TemporaryFiles().directory('zukhruf-nx-', {
+    files: {
+      [oldPath]: ci,
+      'a.txt': text,
+      'b.txt': 'ci.yml\n'.repeat(21),
+      '.gitignore': 'ignored.txt\n',
+      'ignored.txt': text,
+      'logo.png': '\0 ci.yml \0\n',
+    },
+  });
+  await symlink('a.txt', join(folder.path, 'link.txt'));
+  const run = async (script: string) =>
+    new Command('sh', ['-c', script], {
+      cwd: folder.path,
+      env: process.env,
+      clock: globalThis,
+    }).run();
+  await run('git init --quiet');
+
+  const { nextSteps } = nameCiWorkflowCheckAndTest(
+    new FsTree(folder.path, false),
+  );
+
+  const [command = ''] = /git grep .*$/.exec(nextSteps.at(-1) ?? '') ?? [];
+  assert.deepEqual(nextSteps.slice(0, -1), [
+    oldNameStep(
+      'a.txt',
+      names.map((_, index) => others.length + index + 1),
+    ),
+    oldNameStep('b.txt', upTo(20)),
+  ]);
+  const { stdout } = await run(command);
+  assert.deepEqual(stdout.trimEnd().split('\n'), [
+    ...names.map((name, index) => `a.txt:${others.length + index + 1}:${name}`),
+    ...upTo(21).map((line) => `b.txt:${line}:ci.yml`),
+  ]);
+});
+
+test('a line that symbolic links reach too is listed once, at its own path', async () => {
+  await using folder = await new TemporaryFiles().directory('zukhruf-nx-', {
+    files: { [oldPath]: ci, 'docs/adr/0001.md': 'ci.yml\n' },
+  });
+  await symlink('adr/0001.md', join(folder.path, 'docs/first.md'));
+  await symlink('..', join(folder.path, 'docs/root'));
+
+  const { nextSteps } = nameCiWorkflowCheckAndTest(
+    new FsTree(folder.path, false),
+  );
+
+  assert.deepEqual(nextSteps, [oldNameStep('docs/adr/0001.md', [1])]);
+});
+
+void test.each(
+  [
+    {
+      kind: 'names another file that ends in ci.yml',
+      files: {
+        [oldPath]: ci,
+        'README.md':
+          'compose.ci.yml, infra/ci.yml, infra/./ci.yml, ../ci.yml, ci.yml.bak and ci.yml-old\n',
+      },
+    },
+    {
+      kind: 'names ci.yml in a file that Git ignores',
+      files: {
+        [oldPath]: ci,
+        '.gitignore': 'dist/\n',
+        'dist/notes.md': 'ci.yml\n',
+      },
+    },
+    {
+      kind: 'has the bytes of ci.yml in a binary file',
+      files: { [oldPath]: ci, 'logo.png': '\u0089PNG\n\0 ci.yml \0' },
+    },
+    {
+      kind: 'names a ci.yml that keeps its name',
+      files: {
+        [oldPath]: ci.replace('name: CI', 'name: Checks'),
+        'README.md': 'ci.yml\n',
+      },
+    },
+  ],
+  ({ kind, files }) =>
+    test(`a repo that ${kind} gets no next step`, () => {
+      const tree = workspace(files);
+
+      const { nextSteps } = nameCiWorkflowCheckAndTest(tree);
+
+      assert.deepEqual(nextSteps, []);
+    }),
+);
+
+test('a second run after a rename gives no next step for a document that still names ci.yml', () => {
+  const tree = workspace({ [oldPath]: ci, 'README.md': 'ci.yml\n' });
+  nameCiWorkflowCheckAndTest(tree);
+
+  const { nextSteps } = nameCiWorkflowCheckAndTest(tree);
+
+  assert.deepEqual(nextSteps, []);
 });
 
 test('a workflow that sets up the workspace loses npm_config_include and its comment, and keeps the rest of its env', () => {
