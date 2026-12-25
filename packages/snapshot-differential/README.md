@@ -670,5 +670,6 @@ src/
   fingerprint.ts             fingerprints over canonical JSON, with bytes
   timestamp.ts               the timestamp check
   index.ts                   the public exports
+  testing/                   inSmallHeap, which the tests use to run a scene in a small heap; not shipped
   snapshot-differential.test.ts   the tests
 ```
