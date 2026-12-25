@@ -1,6 +1,6 @@
 # One ingress proxy passes only the ports that the Compose files publish
 
-Changed on 2026-12-25 (#10010) for the version of squid in the Confirmation: the pinned image `ubuntu/squid:7.2-26.04` holds squid 7.7, not 7.2. Its error page says `squid/7.7`. Ubuntu 26.04 came out with squid 7.2 and updated its package to 7.7 in October 2026 ([Launchpad](https://launchpad.net/ubuntu/+source/squid)), and the tag of the image kept the first version.
+Changed on 2026-12-25 (#10010) for the version of squid in the Confirmation: the pinned image `ubuntu/squid:7.2-26.04` holds squid 7.7, not 7.2. Its error page says `squid/7.7`. The image's own package list (`/var/lib/chisel/manifest.wall`) names squid 7.7-0ubuntu0.26.04.2. Ubuntu 26.04 came out with squid 7.2, and its updates got 7.7-0ubuntu0.26.04.1 on 2026-10-22 ([publishing history](https://launchpad.net/ubuntu/+source/squid/+publishinghistory)). The tag of the image kept the first version.
 
 Status: Accepted 2026-12-24 (backlog #6585).
 
