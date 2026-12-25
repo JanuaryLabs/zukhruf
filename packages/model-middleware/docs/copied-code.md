@@ -92,8 +92,8 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 
 - Source: `foreign` in `packages/cli/src/render.ts` of the capricious repository.
 - Copy: `printable`, with its patterns `CONTROLS` and `KEYS`, in `src/calls/model-call-error.ts`, which the constructor of `ModelCallError` uses (docs/adr/0030).
-- Same: `stripVTControlCharacters` of `node:util` removes the sequences, then a pattern takes out the other control characters. The result is one line, and an `…` ends a text that is cut.
-- Differs: `printable` also removes the explicit direction controls, and `foreign` leaves them in, such as U+202E. `printable` reads only the first 10,000 characters, and `foreign` strips a text of any length, which takes quadratic time on `ESC ]` with no end. These two are gaps of `foreign`. The rest is by design: `printable` removes a control character, because a space inside a key hides the key from its mask, and `foreign` puts a space; `printable` masks keys; `printable` folds the lines into one and cuts at 400 characters, and `foreign` ends at the first line break and cuts at 200.
+- Same: only the first 10,000 characters are read, `stripVTControlCharacters` of `node:util` removes the sequences, then a pattern removes the explicit direction controls (U+202A to U+202E, U+2066 to U+2069). No other control character stays. The result is one line, and an `…` ends a text that is cut, but not always one that only the bound cuts. `foreign` has the bound and the direction controls since capricious #10790.
+- Differs, by design: `printable` makes one space of each run of white space, and removes every other control character, because a space inside a key hides the key from its mask; `foreign` puts a space for a run of control characters and leaves other white space as it is. `printable` masks keys. `printable` folds the lines into one and cuts at 400 characters, and `foreign` ends at the first line break and cuts at 200.
 - Rule: mirror every fix in both copies and name both files in the commit.
 
 ## Found when copy-check began to read shipped code (2026-12-16)
