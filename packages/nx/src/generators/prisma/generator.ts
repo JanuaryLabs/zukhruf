@@ -26,7 +26,7 @@ import { scriptsTsconfig } from '../init/files.ts';
 import initGenerator from '../init/generator.ts';
 import {
   type TargetOptions,
-  pluginName,
+  placePlugin,
   unique,
   updateTargetDefault,
 } from '../init/nx-json.ts';
@@ -635,10 +635,7 @@ function addWorkspace(tree: Tree, projectRoot: string): void {
  */
 function mergePrismaNxJson(tree: Tree): void {
   updateJson(tree, 'nx.json', (nxJson: NxJsonConfiguration) => {
-    const plugins = nxJson.plugins ?? [];
-    if (!plugins.some((entry) => pluginName(entry) === '@zukhruf/nx/prisma')) {
-      nxJson.plugins = [...plugins, '@zukhruf/nx/prisma'];
-    }
+    nxJson.plugins = placePlugin(nxJson.plugins ?? [], '@zukhruf/nx/prisma');
     addMigrateCheck(nxJson);
     return nxJson;
   });

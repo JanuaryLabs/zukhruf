@@ -82,7 +82,17 @@ Both copy the generated `infra/` to a temp root beside the checkout's `dokploy-s
 ## The runtime stage of the image of a node-app
 
 **`src/generators/node-app/server-build/esbuild/dockerfile.ts` → `src/generators/node-app/server-build/none/dockerfile.ts`.**
-Both write `BUILD_SHA`, the `ENV` lines with `UI_ROOT`, `EXPOSE` and the health check. What differs: the image of the stage (`RUNTIME` in `none`), what is copied from the build, the user, and the command. The stages before it are one text, `server-build/build-stages.ts`. Mirror a fix in both, and name both files in the commit. A third server build takes these lines out (ADR 0039, #10194).
+Both write `BUILD_SHA`, the `ENV` line with `UI_ROOT`, `EXPOSE` and the health check. What differs: the image of the stage (`RUNTIME` in `none`), what is copied from the build, the user, and the command. The stages before it are one text, `server-build/build-stages.ts`, which also holds the lines that set `NODE_NO_WARNINGS` (`silencedWarnings`), as the migration `move-backends-to-zukhruf-evlog` writes them too. Mirror a fix in both, and name both files in the commit. A third server build takes these lines out (ADR 0039, #10194).
+
+## The leaves of a JSON value, without the commands (test helper)
+
+**`src/e2e/upgrade.ts` (`leaves`, `commandKeys`) → `src/testing/baseline.ts` (`leaves`, `commandKeys`).**
+Both list each leaf of a JSON value at its path (`plugins[8]`, `targets.serve.cache`) and leave out `command` and `commands`, because a repo owns a command after the generator wrote it (ADR 0017 decision 4). The upgrade check compares two installed workspaces with it, and `differences` two virtual trees. `src/e2e/upgrade.ts` runs the whole check when it is imported, so no other file can import it. What differs: the copy takes the keys to leave out as a parameter, since it also reads JSON files that hold no targets, and it gives an object or a list with nothing left to compare a leaf of its own (`{}`, `[]`), so a target that holds only a command and is missing on one side is a difference; the source gives it none. Mirror every fix in both copies and name both files in the commit; a third place that lists the leaves extracts them (backlog #10379).
+
+## The source of a migration that migrations.json names (test)
+
+**`src/migrations/migrations.test.ts` (the test 'each migration points at a module that exports a generator') → `src/testing/baseline.ts` (`migrated`, `exportsGenerator`).**
+Both turn the `implementation` of an entry (`./dist/….js`) into its source (`./src/….ts`), import it, and check that its default export is a function. What differs: the test collects each broken entry, and `migrated` throws at the first one and runs the function. Mirror every fix in both copies and name both files in the commit; a third place that loads a migration by its entry extracts it (backlog #10380).
 
 ## Found when copy-check began to read shipped code (2026-12-16)
 

@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 
-import { readJsonFile, updateJson, writeJson } from '@nx/devkit';
+import {
+  type NxJsonConfiguration,
+  readJsonFile,
+  updateJson,
+  writeJson,
+} from '@nx/devkit';
 import { parse } from 'yaml';
 
 import { TemporaryFiles } from '@zukhruf/fs';
@@ -22,6 +27,7 @@ import {
 } from '../../testing/generator-tree.ts';
 import { lintManifests } from '../../testing/lint-manifests.ts';
 import { captureLogs } from '../../testing/logger.ts';
+import { pluginName } from '../init/nx-json.ts';
 import nodeAppGenerator from '../node-app/generator.ts';
 import { appPackageVersions, zukhrufVersion } from '../versions.ts';
 import prismaGenerator from './generator.ts';
@@ -61,6 +67,23 @@ test('writes a db package whose client is generated into src/prisma and not comm
   assert.match(eslint, /ignores: \['src\/prisma\/\*\*'\]/);
   assert.doesNotMatch(eslint, /allowDefaultProject/);
   assert.ok(!tree.exists('packages/db/project.json'));
+});
+
+test('@zukhruf/nx/prisma goes before an @nx/js/tsx that an old node-app left last, since the order does not list it (#10171)', async () => {
+  const tree = generatorTree();
+  updateJson(tree, 'nx.json', (nxJson: NxJsonConfiguration) => ({
+    ...nxJson,
+    plugins: ['@zukhruf/nx/dataset', '@nx/js/tsx'],
+  }));
+
+  await prismaGenerator(tree, { directory: 'packages/db' });
+
+  const names = readNxJson(tree).plugins.map(pluginName);
+  assert.deepEqual(names.slice(-3), [
+    '@zukhruf/nx/dataset',
+    '@zukhruf/nx/prisma',
+    '@nx/js/tsx',
+  ]);
 });
 
 test('prisma.config.ts is type-checked by tsconfig.scripts.json, not by the default project of typed lint', async () => {

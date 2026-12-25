@@ -1,14 +1,68 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 
-import { type NxJsonConfiguration, readJson, writeJson } from '@nx/devkit';
+import {
+  type NxJsonConfiguration,
+  type Tree,
+  readJson,
+  writeJson,
+} from '@nx/devkit';
+
+import { test } from '@zukhruf/parameterized-test';
 
 import { readManifest, readNxJson } from '../../../testing/generated-json.ts';
 import {
   generatorTree,
   rootPackageNames,
 } from '../../../testing/generator-tree.ts';
+import { pluginName } from '../../init/nx-json.ts';
+import prismaGenerator from '../../prisma/generator.ts';
+import reactAppGenerator from '../../react-app/generator.ts';
 import nodeAppGenerator from '../generator.ts';
+
+const addWebApp = (tree: Tree) =>
+  reactAppGenerator(tree, { directory: 'apps/web' });
+const addDbPackage = (tree: Tree) =>
+  prismaGenerator(tree, { directory: 'packages/db' });
+
+void test.each(
+  [
+    {
+      earlier: 'a web app',
+      generators: [addWebApp],
+      plugins: ['@nx/vite/plugin', '@nx/vitest'],
+    },
+    {
+      earlier: 'a db package',
+      generators: [addDbPackage],
+      plugins: ['@zukhruf/nx/prisma'],
+    },
+    {
+      earlier: 'a web app and a db package',
+      generators: [addWebApp, addDbPackage],
+      plugins: ['@nx/vite/plugin', '@nx/vitest', '@zukhruf/nx/prisma'],
+    },
+  ],
+  ({ earlier, generators, plugins }) =>
+    test(`node-app after ${earlier} puts @nx/js/node before their plugins (#10171)`, async () => {
+      const tree = generatorTree();
+      for (const generate of generators) await generate(tree);
+
+      await nodeAppGenerator(tree, { directory: 'apps/backend' });
+
+      const nxJson = readJson<NxJsonConfiguration>(tree, 'nx.json');
+      assert.deepEqual(nxJson.plugins?.map(pluginName), [
+        '@nx/js/typescript',
+        '@nx/eslint/plugin',
+        '@zukhruf/nx/lint',
+        '@zukhruf/nx/format',
+        '@zukhruf/nx/test',
+        '@zukhruf/nx/api-report',
+        '@zukhruf/nx/dataset',
+        '@nx/js/node',
+        ...plugins,
+      ]);
+    }),
+);
 
 test('the portless target starts the proxy unprivileged on HTTPS, with no TLD', async () => {
   const tree = generatorTree();

@@ -1,4 +1,4 @@
-import { buildStages, header } from '../build-stages.ts';
+import { buildStages, header, silencedWarnings } from '../build-stages.ts';
 import type { Image } from '../contract.ts';
 
 export function dockerfile(image: Image): string {
@@ -15,8 +15,8 @@ FROM node:lts-alpine AS runtime
 # passes it, and an image built without it does not start (env.ts).
 ARG BUILD_SHA
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=${port} BUILD_SHA=$BUILD_SHA${uiRoot}
-# logging.ts logs each warning as JSON; Node prints no line of its own.
-ENV NODE_NO_WARNINGS=1
+${silencedWarnings.comment}
+${silencedWarnings.instruction}
 WORKDIR /app
 COPY --from=dependencies /workspace ./
 COPY --from=build /workspace/${projectRoot}/dist ./${projectRoot}/dist

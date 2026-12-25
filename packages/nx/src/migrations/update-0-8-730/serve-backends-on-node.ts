@@ -11,10 +11,7 @@ import {
 } from '@nx/devkit';
 
 import { pluginName } from '../../generators/init/nx-json.ts';
-import {
-  registerNodeScripts,
-  tsxPlugin,
-} from '../../generators/node-app/project/nx-json.ts';
+import { tsxPlugin } from '../../generators/node-app/project/nx-json.ts';
 import {
   nodeAppRoots,
   sourceFiles,
@@ -148,21 +145,19 @@ export default async function serveBackendsOnNode(
 }
 
 /**
- * The plugin entries with @nx/js/node where node-app registers it: after the
- * entries that were there when it ran, which end at the @nx/js/tsx that @nx/node
- * added in that run. Of two plugins that infer one target, Nx takes the later one.
+ * The plugin entries with @nx/js/node right after @nx/js/tsx, or last when no
+ * entry registers @nx/js/tsx. A released migration keeps its output, so this is
+ * not `placePlugin`: node-app also puts @nx/js/node before the web and db
+ * plugins of generators that ran before it (#10171).
  */
 function withNodeScripts(
   entries: PluginConfiguration[],
 ): PluginConfiguration[] {
   const names = entries.map(pluginName);
+  if (names.includes('@nx/js/node')) return entries;
   const tsx = names.indexOf(tsxPlugin);
-  if (tsx === -1 || names.includes('@nx/js/node'))
-    return registerNodeScripts(entries);
-  return [
-    ...registerNodeScripts(entries.slice(0, tsx + 1)),
-    ...entries.slice(tsx + 1),
-  ];
+  const place = tsx === -1 ? entries.length : tsx + 1;
+  return entries.toSpliced(place, 0, '@nx/js/node');
 }
 
 /** Each place of the workspace that runs tsx, as `path` or `path:line`. */

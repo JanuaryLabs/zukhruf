@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 
-import { type Tree, readJson, updateJson } from '@nx/devkit';
+import { type Tree, readJson, updateJson, writeJson } from '@nx/devkit';
+
+import { test } from '@zukhruf/parameterized-test';
 
 import authGenerator from '../../generators/auth/generator.ts';
 import nodeAppGenerator from '../../generators/node-app/generator.ts';
@@ -14,6 +15,7 @@ import { changes, generatorTree } from '../../testing/generator-tree.ts';
 import exit1AfterACrash from '../update-0-8-680/exit-1-after-a-crash.ts';
 import serveBackendsOnNode from '../update-0-8-730/serve-backends-on-node.ts';
 import correctStrictLintFindings from '../update-0-8-759/correct-strict-lint-findings.ts';
+import type { ProjectManifest } from '../workspace.ts';
 import {
   answeringRouteImport,
   answeringRouteStep,
@@ -35,6 +37,7 @@ const sources = [
   'apps/backend/src/server.ts',
 ];
 const uiRoutePath = 'apps/backend/src/routes/ui.route.ts';
+const alreadyNamedStep = `${name}: apps/backend/Dockerfile already names NODE_NO_WARNINGS, so it stays; check by hand that its last stage sets it as ENV NODE_NO_WARNINGS=1 does: the new logging.ts logs each Node warning as an event, and without the variable Node prints each one a second time`;
 
 interface Manifest {
   dependencies?: Record<string, string>;
@@ -81,9 +84,468 @@ async function beforeEvlog(stack: Stack): Promise<Tree> {
   return tree;
 }
 
+/** The Dockerfile that node-app 0.8.638 wrote, the last one before this migration. */
+const dockerfileOf638 = `# syntax=docker/dockerfile:1
+# @zukhruf/nx:node-app writes this file, and @zukhruf/nx:pair writes it again.
+# Build from the workspace root: \`nx run @acme/backend:docker:build\`.
+
+FROM node:lts-alpine AS build
+ENV NX_DAEMON=false
+# The lockfile is the latest npm's; the image's bundled npm can be older and
+# resolve peer ranges differently, so it must not decide the tree.
+RUN npm install -g npm@latest
+WORKDIR /workspace
+# npm ci reads only the lockfile, the root manifest, its .npmrc and the
+# manifest of each workspace, so a change to any other file reuses the
+# installed layer. The manifests are the \`workspaces\` of package.json when
+# the generator ran: a new workspace needs its manifest here.
+COPY package-lock.json package.json .npmrc ./
+COPY --parents apps/*/package.json packages/*/package.json tools/*/package.json apps/backend/.sdk-it/package.json ./
+RUN npm ci --ignore-scripts
+# .dockerignore keeps node_modules, dist, .nx, .git, .env* and generated
+# sdk-it output out of the context.
+COPY . .
+RUN NODE_ENV=production npx nx run-many --targets build --configuration production --projects @acme/backend \\
+ && npx nx run @acme/backend:prune-lockfile
+
+FROM node:lts-alpine AS runtime
+# The commit this image is built from; /api/healthz reports it. docker:build
+# passes it, and an image built without it does not start (env.ts).
+ARG BUILD_SHA
+ENV NODE_ENV=production HOST=0.0.0.0 PORT=3000 BUILD_SHA=$BUILD_SHA
+RUN npm install -g npm@latest
+WORKDIR /app
+# prune-lockfile writes the runtime manifest (type: module, runtime deps only)
+# and a lockfile reduced to that closure.
+COPY --from=build /workspace/apps/backend/dist/package.json /workspace/apps/backend/dist/package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts
+COPY --from=build /workspace/apps/backend/dist ./apps/backend/dist
+USER node
+EXPOSE 3000
+# No \`\${}\` so /bin/sh never sees a substitution; terminus answers /healthz.
+HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \\
+  CMD node -e "fetch('http://127.0.0.1:' + process.env.PORT + '/healthz').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+CMD ["node", "--enable-source-maps", "apps/backend/dist/server.js"]
+`;
+
+/**
+ * The backend of node-app 0.8.638, as literals: its sources, its Dockerfile,
+ * and of its package.json the parts that this migration reads.
+ */
+function backendOf638(files: { dockerfile: string; logging: string }): Tree {
+  const tree = generatorTree();
+  updateJson(tree, 'package.json', (manifest: Manifest) => ({
+    ...manifest,
+    workspaces: ['apps/*'],
+  }));
+  tree.write('apps/backend/src/app.ts', appTsBefore);
+  tree.write('apps/backend/src/env.ts', envTsBefore(3000));
+  tree.write('apps/backend/src/logging.ts', files.logging);
+  tree.write('apps/backend/src/server.ts', serverTsBefore);
+  tree.write('apps/backend/Dockerfile', files.dockerfile);
+  writeJson(tree, 'apps/backend/package.json', {
+    name: '@acme/backend',
+    nx: {
+      targets: {
+        serve: {
+          dependsOn: ['^build'],
+          options: { env: { NODE_ENV: 'production' } },
+        },
+      },
+    },
+    dependencies: {
+      '@sdk-it/hono': '0.53.14',
+      evlog: '2.40.1',
+      hono: '5.0.3',
+    },
+  });
+  return tree;
+}
+
+function serveOf(tree: Tree): unknown {
+  return readJson<ProjectManifest>(tree, 'apps/backend/package.json').nx
+    ?.targets?.serve;
+}
+
 function read(tree: Tree, path: string): string | null {
   return tree.read(path, 'utf-8');
 }
+
+test('a backend that gets the listener for process warnings also gets NODE_NO_WARNINGS in serve and in the image, as node-app writes them now, and a second run changes nothing', async () => {
+  const expected = await backendToday(backendAlone);
+  const tree = backendOf638({
+    dockerfile: dockerfileOf638,
+    logging: loggingTsBefore('backend'),
+  });
+
+  await moveBackendsToZukhrufEvlog(tree);
+  const afterOneRun = changes(tree);
+  await moveBackendsToZukhrufEvlog(tree);
+
+  assert.match(
+    read(tree, 'apps/backend/src/logging.ts') ?? '',
+    /^process\.on\('warning'/m,
+  );
+  assert.deepEqual(serveOf(tree), {
+    dependsOn: ['^build'],
+    options: { env: { NODE_ENV: 'production', NODE_NO_WARNINGS: '1' } },
+  });
+  assert.deepEqual(serveOf(tree), serveOf(expected));
+  assert.equal(
+    read(tree, 'apps/backend/Dockerfile'),
+    dockerfileOf638.replace(
+      ' BUILD_SHA=$BUILD_SHA\n',
+      () => ` BUILD_SHA=$BUILD_SHA
+# logging.ts logs each warning as JSON; Node prints no line of its own.
+ENV NODE_NO_WARNINGS=1
+`,
+    ),
+  );
+  assert.deepEqual(changes(tree), afterOneRun);
+});
+
+test('a backend whose logging.ts a person changed gets no NODE_NO_WARNINGS, which would lose the warnings that nothing logs', async () => {
+  const tree = backendOf638({
+    dockerfile: dockerfileOf638,
+    logging: `${loggingTsBefore('backend')}\nexport const mine = 1;\n`,
+  });
+  const before = changes(tree);
+
+  const { nextSteps } = await moveBackendsToZukhrufEvlog(tree);
+
+  assert.deepEqual(changes(tree), before);
+  assert.deepEqual(nextSteps, [
+    `${name}: apps/backend/src/logging.ts is not the logging.ts node-app wrote`,
+    `${name}: apps/backend stays on its own evlog setup; move it to @zukhruf/evlog by hand, as node-app writes it now`,
+  ]);
+});
+
+test('a Dockerfile that a person changed gets NODE_NO_WARNINGS when it still has the ENV line of node-app, with more variables on it', async () => {
+  const dockerfile = dockerfileOf638.replace(
+    ' BUILD_SHA=$BUILD_SHA\n',
+    () => ' BUILD_SHA=$BUILD_SHA CACHE_DIR=/tmp/cache\n',
+  );
+  const tree = backendOf638({
+    dockerfile,
+    logging: loggingTsBefore('backend'),
+  });
+
+  await moveBackendsToZukhrufEvlog(tree);
+
+  assert.match(
+    read(tree, 'apps/backend/Dockerfile') ?? '',
+    / CACHE_DIR=\/tmp\/cache\n#.*\nENV NODE_NO_WARNINGS=1\nRUN npm install/,
+  );
+});
+
+test('a backend whose Dockerfile lost the ENV line of node-app moves with NODE_NO_WARNINGS in serve, and a next step names the line that its Dockerfile needs', async () => {
+  const expected = await backendToday(backendAlone);
+  const dockerfile = dockerfileOf638.replace(
+    'ENV NODE_ENV=production HOST=0.0.0.0 PORT=3000 ',
+    'ENV PORT=8080 ',
+  );
+  const tree = backendOf638({
+    dockerfile,
+    logging: loggingTsBefore('backend'),
+  });
+
+  const { nextSteps } = await moveBackendsToZukhrufEvlog(tree);
+
+  assert.equal(
+    read(tree, 'apps/backend/src/logging.ts'),
+    read(expected, 'apps/backend/src/logging.ts'),
+  );
+  assert.deepEqual(serveOf(tree), {
+    dependsOn: ['^build'],
+    options: { env: { NODE_ENV: 'production', NODE_NO_WARNINGS: '1' } },
+  });
+  assert.equal(read(tree, 'apps/backend/Dockerfile'), dockerfile);
+  assert.deepEqual(nextSteps, [
+    `${name}: apps/backend imports @zukhruf/evlog`,
+    `${name}: apps/backend/Dockerfile has not one whole ENV line of node-app in its last stage, so it stays; add ENV NODE_NO_WARNINGS=1 to that stage by hand: the new logging.ts logs each Node warning as an event, and without the variable Node prints each one a second time`,
+  ]);
+});
+
+void test.each(
+  [
+    { blank: 'a space', lineEnd: ' \n' },
+    { blank: 'a CR', lineEnd: '\r\n' },
+  ],
+  ({ blank, lineEnd }) =>
+    test(`a Dockerfile whose ENV line of node-app goes on after a backslash and ${blank} stays, with a next step`, async () => {
+      const dockerfile = dockerfileOf638.replace(
+        ' BUILD_SHA=$BUILD_SHA\n',
+        () =>
+          ` BUILD_SHA=$BUILD_SHA \\${lineEnd}    CACHE_DIR=/tmp/cache${lineEnd}`,
+      );
+      const tree = backendOf638({
+        dockerfile,
+        logging: loggingTsBefore('backend'),
+      });
+
+      const { nextSteps } = await moveBackendsToZukhrufEvlog(tree);
+
+      assert.equal(read(tree, 'apps/backend/Dockerfile'), dockerfile);
+      assert.match(
+        nextSteps[1] ?? '',
+        /Dockerfile has not one whole ENV line of node-app in its last stage/,
+      );
+    }),
+);
+
+test('a Dockerfile with CRLF line ends gets NODE_NO_WARNINGS on lines that end in CRLF', async () => {
+  const tree = backendOf638({
+    dockerfile: dockerfileOf638.replaceAll('\n', '\r\n'),
+    logging: loggingTsBefore('backend'),
+  });
+
+  await moveBackendsToZukhrufEvlog(tree);
+
+  const migrated = read(tree, 'apps/backend/Dockerfile') ?? '';
+  assert.match(
+    migrated,
+    / BUILD_SHA=\$BUILD_SHA\r\n#.*\r\nENV NODE_NO_WARNINGS=1\r\nRUN npm install/,
+  );
+  assert.doesNotMatch(migrated, /[^\r]\n/);
+});
+
+test('a NODE_NO_WARNINGS that serve and the Dockerfile set already keeps its value, and a next step names the Dockerfile', async () => {
+  const dockerfile = dockerfileOf638.replace(
+    ' BUILD_SHA=$BUILD_SHA\n',
+    () => ' BUILD_SHA=$BUILD_SHA\nENV NODE_NO_WARNINGS=0\n',
+  );
+  const tree = backendOf638({
+    dockerfile,
+    logging: loggingTsBefore('backend'),
+  });
+  const serve = {
+    options: { env: { NODE_ENV: 'production', NODE_NO_WARNINGS: '0' } },
+  };
+  updateJson(
+    tree,
+    'apps/backend/package.json',
+    (manifest: ProjectManifest) => ({
+      ...manifest,
+      nx: { targets: { serve } },
+    }),
+  );
+
+  const { nextSteps } = await moveBackendsToZukhrufEvlog(tree);
+
+  assert.deepEqual(serveOf(tree), serve);
+  assert.equal(read(tree, 'apps/backend/Dockerfile'), dockerfile);
+  assert.deepEqual(nextSteps, [
+    `${name}: apps/backend imports @zukhruf/evlog`,
+    alreadyNamedStep,
+  ]);
+});
+
+void test.each(
+  [
+    {
+      form: 'on a continued line of a later ENV',
+      above: '',
+      below: 'ENV CACHE_DIR=/tmp/cache \\ \n    NODE_NO_WARNINGS=0\n',
+    },
+    {
+      form: 'below a comment in a continued ENV above that of node-app',
+      above: 'ENV A=1 \\\n# my note\n  NODE_NO_WARNINGS=0\n',
+      below: '',
+    },
+    {
+      form: 'only in a comment in a continued ENV',
+      above: '',
+      below: 'ENV A=1 \\\n# NODE_NO_WARNINGS=1 hides too much\n  B=2\n',
+    },
+    {
+      form: 'in the instruction of node-app without its comment',
+      above: '',
+      below: 'ENV NODE_NO_WARNINGS=1\n',
+    },
+    {
+      form: 'again below the lines of node-app, with a value that wins',
+      above: '',
+      below: `# logging.ts logs each warning as JSON; Node prints no line of its own.
+ENV NODE_NO_WARNINGS=1
+ENV NODE_NO_WARNINGS=0
+`,
+    },
+  ],
+  ({ form, above, below }) =>
+    test(`a Dockerfile that names NODE_NO_WARNINGS ${form} stays, and a next step names it`, async () => {
+      const dockerfile = dockerfileOf638.replace(
+        /^ENV NODE_ENV=.*\n/m,
+        (envLine) => `${above}${envLine}${below}`,
+      );
+      const tree = backendOf638({
+        dockerfile,
+        logging: loggingTsBefore('backend'),
+      });
+
+      const { nextSteps } = await moveBackendsToZukhrufEvlog(tree);
+
+      assert.equal(read(tree, 'apps/backend/Dockerfile'), dockerfile);
+      assert.deepEqual(nextSteps, [
+        `${name}: apps/backend imports @zukhruf/evlog`,
+        alreadyNamedStep,
+      ]);
+    }),
+);
+
+void test.each(
+  [
+    { lineEnds: 'LF', lineEnd: '\n' },
+    { lineEnds: 'CRLF', lineEnd: '\r\n' },
+  ],
+  ({ lineEnds, lineEnd }) =>
+    test(`a Dockerfile that has the lines of node-app for NODE_NO_WARNINGS stays, with no next step, with ${lineEnds} line ends`, async () => {
+      const dockerfile = dockerfileOf638
+        .replace(
+          ' BUILD_SHA=$BUILD_SHA\n',
+          () => ` BUILD_SHA=$BUILD_SHA
+# logging.ts logs each warning as JSON; Node prints no line of its own.
+ENV NODE_NO_WARNINGS=1
+`,
+        )
+        .replaceAll('\n', lineEnd);
+      const tree = backendOf638({
+        dockerfile,
+        logging: loggingTsBefore('backend'),
+      });
+
+      const { nextSteps } = await moveBackendsToZukhrufEvlog(tree);
+
+      assert.equal(read(tree, 'apps/backend/Dockerfile'), dockerfile);
+      assert.deepEqual(nextSteps, [
+        `${name}: apps/backend imports @zukhruf/evlog`,
+      ]);
+    }),
+);
+
+void test.each(
+  [
+    {
+      form: 'sets the variable to 0',
+      baseLines: 'ENV NODE_NO_WARNINGS=0\n',
+    },
+    {
+      form: 'has the lines of node-app',
+      baseLines: `# logging.ts logs each warning as JSON; Node prints no line of its own.
+ENV NODE_NO_WARNINGS=1
+`,
+    },
+  ],
+  ({ form, baseLines }) =>
+    test(`a Dockerfile whose last stage starts from an earlier one that ${form} stays, and a next step names it`, async () => {
+      const dockerfile = dockerfileOf638.replace(
+        'FROM node:lts-alpine AS runtime\n',
+        `FROM node:lts-alpine AS base\n${baseLines}\nFROM base AS runtime\n`,
+      );
+      const tree = backendOf638({
+        dockerfile,
+        logging: loggingTsBefore('backend'),
+      });
+
+      const { nextSteps } = await moveBackendsToZukhrufEvlog(tree);
+
+      assert.equal(read(tree, 'apps/backend/Dockerfile'), dockerfile);
+      assert.deepEqual(nextSteps, [
+        `${name}: apps/backend imports @zukhruf/evlog`,
+        alreadyNamedStep,
+      ]);
+    }),
+);
+
+test('a Dockerfile whose earlier stages only build and never name NODE_NO_WARNINGS gets the lines in its last stage', async () => {
+  const tree = backendOf638({
+    dockerfile: dockerfileOf638.replace(
+      'FROM node:lts-alpine AS runtime\n',
+      'FROM build AS assets\nRUN npx nx run @acme/web:build\n\nFROM node:lts-alpine AS runtime\n',
+    ),
+    logging: loggingTsBefore('backend'),
+  });
+
+  const { nextSteps } = await moveBackendsToZukhrufEvlog(tree);
+
+  assert.match(
+    read(tree, 'apps/backend/Dockerfile') ?? '',
+    /AS runtime\n[\s\S]* BUILD_SHA=\$BUILD_SHA\n#.*\nENV NODE_NO_WARNINGS=1\nRUN npm install/,
+  );
+  assert.deepEqual(nextSteps, [`${name}: apps/backend imports @zukhruf/evlog`]);
+});
+
+void test.each(['MY_NODE_NO_WARNINGS', 'NODE_NO_WARNINGS_X'], (variable) =>
+  test(`a Dockerfile that sets another variable, ${variable}, gets the lines`, async () => {
+    const tree = backendOf638({
+      dockerfile: dockerfileOf638.replace(
+        ' BUILD_SHA=$BUILD_SHA\n',
+        () => ` BUILD_SHA=$BUILD_SHA\nENV ${variable}=0\n`,
+      ),
+      logging: loggingTsBefore('backend'),
+    });
+
+    const { nextSteps } = await moveBackendsToZukhrufEvlog(tree);
+
+    const migrated = read(tree, 'apps/backend/Dockerfile') ?? '';
+    assert.match(
+      migrated,
+      / BUILD_SHA=\$BUILD_SHA\n#.*\nENV NODE_NO_WARNINGS=1\nENV /,
+    );
+    assert.ok(migrated.includes(`\nENV ${variable}=0\n`));
+    assert.deepEqual(nextSteps, [
+      `${name}: apps/backend imports @zukhruf/evlog`,
+    ]);
+  }),
+);
+
+test('a Dockerfile that has the ENV line of node-app only in an earlier stage stays, with a next step', async () => {
+  const envLine =
+    'ENV NODE_ENV=production HOST=0.0.0.0 PORT=3000 BUILD_SHA=$BUILD_SHA\n';
+  const dockerfile = dockerfileOf638
+    .replace(envLine, '')
+    .replace('ENV NX_DAEMON=false\n', () => `ENV NX_DAEMON=false\n${envLine}`);
+  const tree = backendOf638({
+    dockerfile,
+    logging: loggingTsBefore('backend'),
+  });
+
+  const { nextSteps } = await moveBackendsToZukhrufEvlog(tree);
+
+  assert.equal(read(tree, 'apps/backend/Dockerfile'), dockerfile);
+  assert.match(
+    nextSteps[1] ?? '',
+    /Dockerfile has not one whole ENV line of node-app in its last stage/,
+  );
+});
+
+test('a backend with no serve target moves with NODE_NO_WARNINGS in its Dockerfile, and a next step names the variable that its package.json needs', async () => {
+  const expected = await backendToday(backendAlone);
+  const tree = backendOf638({
+    dockerfile: dockerfileOf638,
+    logging: loggingTsBefore('backend'),
+  });
+  updateJson(
+    tree,
+    'apps/backend/package.json',
+    (manifest: ProjectManifest) => ({ ...manifest, nx: { targets: {} } }),
+  );
+
+  const { nextSteps } = await moveBackendsToZukhrufEvlog(tree);
+
+  assert.equal(
+    read(tree, 'apps/backend/src/logging.ts'),
+    read(expected, 'apps/backend/src/logging.ts'),
+  );
+  assert.equal(serveOf(tree), undefined);
+  assert.match(
+    read(tree, 'apps/backend/Dockerfile') ?? '',
+    / BUILD_SHA=\$BUILD_SHA\n#.*\nENV NODE_NO_WARNINGS=1\nRUN npm install/,
+  );
+  assert.deepEqual(nextSteps, [
+    `${name}: apps/backend imports @zukhruf/evlog`,
+    `${name}: apps/backend/package.json has no serve target; add "NODE_NO_WARNINGS": "1" to options.env of the target that runs src/server.ts by hand: the new logging.ts logs each Node warning as an event, and without the variable Node prints each one a second time`,
+  ]);
+});
 
 test('a backend that node-app wrote before @zukhruf/evlog gets the files, the dependency and the env entry that node-app writes now', async () => {
   const expected = await backendToday(backendAlone);

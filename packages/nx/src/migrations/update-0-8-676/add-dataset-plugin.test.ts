@@ -8,6 +8,7 @@ import {
   readJson,
   readJsonFile,
   updateJson,
+  writeJson,
 } from '@nx/devkit';
 
 import {
@@ -66,6 +67,27 @@ test('a repo that registers the dataset plugin already keeps its nx.json', async
   await addDatasetPlugin(tree);
 
   assert.equal(tree.read('nx.json', 'utf8'), before);
+});
+
+test('nx.json gets the plugin right after the plugins of init when an older dokploy left @zukhruf/nx/opentofu last', async () => {
+  const init = [
+    '@nx/js/typescript',
+    '@nx/eslint/plugin',
+    '@zukhruf/nx/lint',
+    '@zukhruf/nx/format',
+    '@zukhruf/nx/test',
+  ];
+  const others = ['@nx/vite/plugin', '@nx/vitest', '@zukhruf/nx/opentofu'];
+  const tree = await olderTree();
+  writeJson(tree, 'nx.json', { plugins: [...init, ...others] });
+
+  await addDatasetPlugin(tree);
+
+  assert.deepEqual(readJson<NxJsonConfiguration>(tree, 'nx.json').plugins, [
+    ...init,
+    '@zukhruf/nx/dataset',
+    ...others,
+  ]);
 });
 
 test('a second run changes nothing', async () => {

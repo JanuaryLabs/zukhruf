@@ -37,14 +37,16 @@ function imageTagFor(projectName: string): string {
     .replace(/^-|-$/g, '');
 }
 
+/** Stops Node's own line for a warning of the process, which logging.ts logs. */
+export const silencedWarningsEnv = { NODE_NO_WARNINGS: '1' };
+
 /**
  * The serve of a backend. @nx/js/node infers its command, `node --watch
  * src/server.ts` in the project root, from the header of src/server.ts; Nx
  * loads the project's .env into it. @nx/node writes serve as continuous,
  * which a project value overrides over the discrete target default. NODE_ENV
- * is production, as in every setup (ADR 0016), and NODE_NO_WARNINGS is 1, as
- * logging.ts logs each warning. The serve that an app has keeps what other
- * generators added to it, such as the `^up` of prisma (#4868).
+ * is production, as in every setup (ADR 0016). The serve that an app has keeps
+ * what other generators added to it, such as the `^up` of prisma (#4868).
  */
 function serveTarget(own: ProjectTargets['serve']) {
   return {
@@ -54,7 +56,7 @@ function serveTarget(own: ProjectTargets['serve']) {
       ...own?.options,
       env: addMissingKeys(own?.options?.env, {
         NODE_ENV: 'production',
-        NODE_NO_WARNINGS: '1',
+        ...silencedWarningsEnv,
       }),
     },
   };

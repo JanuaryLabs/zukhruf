@@ -1,4 +1,14 @@
+import { silencedWarningsEnv } from '../project/package-json.ts';
 import type { Image } from './contract.ts';
+
+/** The lines of the stage `runtime` that stop Node's own line for a warning, which logging.ts logs. */
+export const silencedWarnings = {
+  comment:
+    '# logging.ts logs each warning as JSON; Node prints no line of its own.',
+  instruction: `ENV ${Object.entries(silencedWarningsEnv)
+    .map(([variable, value]) => `${variable}=${value}`)
+    .join(' ')}`,
+};
 
 /** The first lines of the Dockerfile. A build argument for a `FROM` goes after them, before the first stage. */
 export function header(projectName: Image['projectName']): string {

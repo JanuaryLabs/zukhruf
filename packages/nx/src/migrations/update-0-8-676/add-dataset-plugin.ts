@@ -5,7 +5,7 @@ import {
   updateJson,
 } from '@nx/devkit';
 
-import { placeStandardPlugin } from '../../generators/init/nx-json.ts';
+import { placePlugin } from '../../generators/init/nx-json.ts';
 import { hasPlugin, ranInit } from '../workspace.ts';
 
 const PLUGIN = '@zukhruf/nx/dataset';
@@ -19,7 +19,7 @@ const PLUGIN = '@zukhruf/nx/dataset';
 export default async function addDatasetPlugin(tree: Tree): Promise<void> {
   if (!ranInit(tree) || hasPlugin(tree, PLUGIN)) return;
   updateJson<NxJsonConfiguration>(tree, 'nx.json', (nxJson) => {
-    nxJson.plugins = placeStandardPlugin(nxJson.plugins ?? [], PLUGIN);
+    nxJson.plugins = placePlugin(nxJson.plugins ?? [], PLUGIN);
     return nxJson;
   });
   await formatFiles(tree);

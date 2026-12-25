@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 
 import { type PluginConfiguration, type Tree, writeJson } from '@nx/devkit';
+
+import { test } from '@zukhruf/parameterized-test';
 
 import prismaGenerator from '../../generators/prisma/generator.ts';
 import reactAppGenerator from '../../generators/react-app/generator.ts';
@@ -88,6 +89,30 @@ test('a backend that tsx served gets the server.ts, nx.json and root package.jso
   ]);
 });
 
+const webPlugins: PluginConfiguration[] = [
+  {
+    plugin: '@nx/vite/plugin',
+    options: {
+      buildTargetName: 'build',
+      serveTargetName: 'serve',
+      devTargetName: 'dev',
+      previewTargetName: 'preview',
+      serveStaticTargetName: 'serve-static',
+      typecheckTargetName: 'typecheck',
+      buildDepsTargetName: 'build-deps',
+      watchDepsTargetName: 'watch-deps',
+    },
+  },
+  {
+    plugin: '@nx/vitest',
+    options: {
+      testTargetName: 'test',
+      ciTargetName: 'test-ci',
+      testMode: 'run',
+    },
+  },
+];
+
 test('nx.json gets @nx/js/node where @nx/js/tsx was, before the plugins of the generators that ran after node-app, as a fresh workspace has it (#10170)', async () => {
   const webAndDb: LaterGenerators = {
     stack: async (tree) => {
@@ -97,30 +122,7 @@ test('nx.json gets @nx/js/node where @nx/js/tsx was, before the plugins of the g
         backend: 'apps/backend',
       });
     },
-    plugins: [
-      {
-        plugin: '@nx/vite/plugin',
-        options: {
-          buildTargetName: 'build',
-          serveTargetName: 'serve',
-          devTargetName: 'dev',
-          previewTargetName: 'preview',
-          serveStaticTargetName: 'serve-static',
-          typecheckTargetName: 'typecheck',
-          buildDepsTargetName: 'build-deps',
-          watchDepsTargetName: 'watch-deps',
-        },
-      },
-      {
-        plugin: '@nx/vitest',
-        options: {
-          testTargetName: 'test',
-          ciTargetName: 'test-ci',
-          testMode: 'run',
-        },
-      },
-      '@zukhruf/nx/prisma',
-    ],
+    plugins: [...webPlugins, '@zukhruf/nx/prisma'],
   };
   const fresh = await backendToday(webAndDb.stack);
   const tree = await servedByTsx(webAndDb);
@@ -135,6 +137,65 @@ test('nx.json gets @nx/js/node where @nx/js/tsx was, before the plugins of the g
   ]);
   assert.deepEqual(plugins, readNxJson(fresh).plugins);
 });
+
+void test.each(
+  [
+    {
+      list: 'the list of Meddit, where an older 0.8.561 put api-report last',
+      before: [
+        ...pluginsOfOldNodeApp.slice(0, 4),
+        '@zukhruf/nx/opentofu',
+        '@zukhruf/nx/test',
+        '@nx/js/tsx',
+        ...webPlugins,
+        '@zukhruf/nx/prisma',
+        '@zukhruf/nx/api-report',
+      ],
+      after: [
+        ...pluginsOfOldNodeApp.slice(0, 4),
+        '@zukhruf/nx/opentofu',
+        '@zukhruf/nx/test',
+        '@nx/js/node',
+        ...webPlugins,
+        '@zukhruf/nx/prisma',
+        '@zukhruf/nx/api-report',
+      ],
+    },
+    {
+      list: 'the list of init, prisma, react-app and node-app',
+      before: [
+        ...pluginsOfOldNodeApp.slice(0, -1),
+        '@zukhruf/nx/prisma',
+        ...webPlugins,
+        '@nx/js/tsx',
+      ],
+      after: [
+        ...pluginsOfOldNodeApp.slice(0, -1),
+        '@zukhruf/nx/prisma',
+        ...webPlugins,
+        '@nx/js/node',
+      ],
+    },
+    {
+      list: 'a list with no @nx/js/tsx',
+      before: [...pluginsOfOldNodeApp.slice(0, -1), ...webPlugins],
+      after: [
+        ...pluginsOfOldNodeApp.slice(0, -1),
+        ...webPlugins,
+        '@nx/js/node',
+      ],
+    },
+  ],
+  ({ list, before, after }) =>
+    test(`${list} gets @nx/js/node where @nx/js/tsx was, or last, and keeps its order (#10171)`, async () => {
+      const tree = await servedByTsx();
+      writeJson(tree, 'nx.json', { ...readNxJson(tree), plugins: before });
+
+      await serveBackendsOnNode(tree);
+
+      assert.deepEqual(readNxJson(tree).plugins, after);
+    }),
+);
 
 test('a backend with src/instrumentation.ts imports it before the server', async () => {
   const tree = await servedByTsx();

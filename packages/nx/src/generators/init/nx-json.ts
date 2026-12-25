@@ -1,4 +1,5 @@
 import {
+  type ExpandedPluginConfiguration,
   type NxJsonConfiguration,
   type PluginConfiguration,
   type TargetConfiguration,
@@ -34,8 +35,7 @@ const namedInputs: Record<string, InputDefinition[]> = {
   ],
 };
 
-// @zukhruf/nx/lint must come after @nx/eslint/plugin: it stops with an error
-// when no @nx/eslint/plugin entry is before it.
+/** The plugins that init registers. */
 const plugins = [
   {
     plugin: '@nx/js/typescript',
@@ -55,33 +55,73 @@ const plugins = [
   '@zukhruf/nx/test',
   '@zukhruf/nx/api-report',
   '@zukhruf/nx/dataset',
-] as const satisfies readonly PluginConfiguration[];
-
-/** A plugin entry of the standard, in the order that nx.json lists them. */
-export type StandardPlugin = (typeof plugins)[number];
+] as const satisfies readonly OrderedPlugin[];
 
 export const pluginName = (entry: PluginConfiguration) =>
   typeof entry === 'string' ? entry : entry.plugin;
 
 /**
- * The plugin entries with `plugin` of the standard right after the last
- * standard plugin before it that they register, or first when they register
- * none, so the plugins that a generator added later stay after it. Entries
- * that register it already come back as they are. init places each standard
- * plugin with it, and a migration that adds one places it where init would.
+ * Where a plugin stands in nx.json. Of two plugins that infer one target, Nx
+ * takes the later one, so `@zukhruf/nx/opentofu` is after `@zukhruf/nx/format`,
+ * whose targets it replaces. `@zukhruf/nx/lint` stops with an error when no
+ * `@nx/eslint/plugin` entry is before it.
+ *
+ * `@nx/js/tsx` is not listed on purpose: it is a leftover that the 0.8.730
+ * migration removes, so it has no place of its own (#10171).
  */
-export function placeStandardPlugin(
+const pluginOrder = [
+  '@nx/js/typescript',
+  '@nx/eslint/plugin',
+  '@zukhruf/nx/lint',
+  '@zukhruf/nx/format',
+  '@zukhruf/nx/opentofu',
+  '@zukhruf/nx/test',
+  '@zukhruf/nx/api-report',
+  '@zukhruf/nx/dataset',
+  '@nx/js/node',
+  '@nx/vite/plugin',
+  '@nx/vitest',
+  '@zukhruf/nx/prisma',
+] as const;
+
+type OrderedPluginName = (typeof pluginOrder)[number];
+
+/** An entry of a plugin whose place in nx.json `pluginOrder` sets. */
+type OrderedPlugin =
+  | OrderedPluginName
+  | (ExpandedPluginConfiguration & { plugin: OrderedPluginName });
+
+/**
+ * The plugin entries with `plugin` right after the last plugin that
+ * `pluginOrder` lists before it, or first when they register none. The other
+ * entries keep their order, and entries that register `plugin` already come
+ * back as they are. A plugin with several entries counts at its first one.
+ *
+ * A plugin that init registers takes its place from the other plugins of init
+ * only; any other plugin takes it from every plugin listed before it. The
+ * plugins of init are the base order, which existed before the other
+ * generators. In an existing workspace, a plugin of another generator may
+ * stand anywhere among them, and init and the shipped migrations must keep
+ * placing their own plugins where they always did. For example, a repo has
+ * `typescript, eslint, vite, vitest`, an older dokploy adds opentofu as the
+ * last one, and then init runs: test goes right after format, not after
+ * opentofu, behind the web plugins.
+ */
+export function placePlugin(
   entries: PluginConfiguration[],
-  plugin: StandardPlugin,
+  plugin: OrderedPlugin,
 ): PluginConfiguration[] {
-  const indexOf = (name: string) =>
-    entries.findIndex((entry) => pluginName(entry) === name);
-  if (indexOf(pluginName(plugin)) !== -1) return entries;
+  const names = entries.map(pluginName);
+  const name = typeof plugin === 'string' ? plugin : plugin.plugin;
+  if (names.includes(name)) return entries;
+  const before = pluginOrder.slice(0, pluginOrder.indexOf(name));
+  const initNames = new Set(plugins.map(pluginName));
+  const anchors = initNames.has(name)
+    ? before.filter((earlier) => initNames.has(earlier))
+    : before;
   const previous = Math.max(
     -1,
-    ...plugins
-      .slice(0, plugins.indexOf(plugin))
-      .map((standard) => indexOf(pluginName(standard))),
+    ...anchors.map((earlier) => names.indexOf(earlier)),
   );
   return entries.toSpliced(previous + 1, 0, plugin);
 }
@@ -157,7 +197,7 @@ export function mergeNxJson(tree: Tree): void {
     }
 
     nxJson.plugins = plugins.reduce<PluginConfiguration[]>(
-      placeStandardPlugin,
+      placePlugin,
       nxJson.plugins ?? [],
     );
 

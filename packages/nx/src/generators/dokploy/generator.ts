@@ -8,7 +8,7 @@ import {
 
 import { addLines } from '../add-lines.ts';
 import { appDirectory, projectNameOf } from '../app-directory.ts';
-import { pluginName } from '../init/nx-json.ts';
+import { placePlugin } from '../init/nx-json.ts';
 import { builtProjects } from '../node-app/image/image.ts';
 import { portOf } from '../node-app/node-app.ts';
 import { workspaceScope } from '../workspace-scope.ts';
@@ -196,22 +196,14 @@ function stackOf(tree: Tree, options: DokployOptions): Stack {
   };
 }
 
-/** @zukhruf/nx/opentofu gives the infra project its targets; it comes after @zukhruf/nx/format, whose targets it replaces. */
+/**
+ * @zukhruf/nx/opentofu gives the infra project its targets. It goes after the
+ * furthest plugin listed before it in the one order, so also after an eslint
+ * or lint entry that stands behind a format entry added by hand.
+ */
 function addOpentofuPlugin(tree: Tree): void {
   updateJson(tree, 'nx.json', (nxJson: NxJsonConfiguration) => {
-    const plugins = [...(nxJson.plugins ?? [])];
-    if (plugins.some((entry) => pluginName(entry) === '@zukhruf/nx/opentofu')) {
-      return nxJson;
-    }
-    const format = plugins.findIndex(
-      (entry) => pluginName(entry) === '@zukhruf/nx/format',
-    );
-    plugins.splice(
-      format === -1 ? plugins.length : format + 1,
-      0,
-      '@zukhruf/nx/opentofu',
-    );
-    nxJson.plugins = plugins;
+    nxJson.plugins = placePlugin(nxJson.plugins ?? [], '@zukhruf/nx/opentofu');
     return nxJson;
   });
 }

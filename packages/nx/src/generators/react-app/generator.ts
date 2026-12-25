@@ -1,6 +1,8 @@
 import {
+  type ExpandedPluginConfiguration,
   type GeneratorCallback,
   type NxJsonConfiguration,
+  type PluginConfiguration,
   type Tree,
   formatFiles,
   installPackagesTask,
@@ -14,6 +16,7 @@ import { appDirectory, projectNameOf } from '../app-directory.ts';
 import initGenerator from '../init/generator.ts';
 import {
   mergeGeneratorDefaults,
+  placePlugin,
   pluginName,
   unique,
   updateTargetDefault,
@@ -66,6 +69,35 @@ interface Tsconfig {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null;
 
+type WebPlugin = ExpandedPluginConfiguration & {
+  plugin: '@nx/vite/plugin' | '@nx/vitest';
+};
+
+const isWebPlugin = (entry: PluginConfiguration): entry is WebPlugin =>
+  typeof entry === 'object' &&
+  (entry.plugin === '@nx/vite/plugin' || entry.plugin === '@nx/vitest');
+
+/**
+ * The generators of Nx append their plugins, so without this a react-app after
+ * prisma gives another list than one before it (#10171). A plugin of `earlier`,
+ * the entries from before those generators ran, keeps its place.
+ */
+function placeWebPlugins(tree: Tree, earlier: PluginConfiguration[]): void {
+  const registered = new Set(earlier.map(pluginName));
+  updateJson(tree, 'nx.json', (nxJson: NxJsonConfiguration) => {
+    const entries = nxJson.plugins ?? [];
+    const appended = entries
+      .filter(isWebPlugin)
+      .filter(({ plugin }) => !registered.has(plugin));
+    const moved = new Set<PluginConfiguration>(appended);
+    nxJson.plugins = appended.reduce<PluginConfiguration[]>(
+      placePlugin,
+      entries.filter((entry) => !moved.has(entry)),
+    );
+    return nxJson;
+  });
+}
+
 const tailwindSyncGenerator = '@juristr/nx-tailwind-sync:source-directives';
 
 /**
@@ -81,6 +113,7 @@ export default async function reactAppGenerator(
   const scope = workspaceScope(tree);
   const { projectRoot, name, rootOffset } = appDirectory(options.directory);
   const before = rootDependencyNames(tree);
+  const plugins = readJson<NxJsonConfiguration>(tree, 'nx.json').plugins ?? [];
 
   const { applicationGenerator } = nxPlugin('@nx/react');
   const appTask = await applicationGenerator(tree, {
@@ -131,6 +164,7 @@ export default async function reactAppGenerator(
   writeProjectPackageJson(tree, { projectRoot, name, projectName, scope });
 
   const testTask = await addComponentTests(tree, projectRoot, projectName);
+  placeWebPlugins(tree, plugins);
   mergeReactNxJson(tree);
 
   settleRootDependencies(tree, before, {

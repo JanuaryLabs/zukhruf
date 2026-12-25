@@ -8,7 +8,7 @@ import {
 import {
   addGeneratedSourceDefaults,
   mergeGeneratorDefaults,
-  pluginName,
+  placePlugin,
   unique,
 } from '../../init/nx-json.ts';
 import { addPortlessProxyEnv } from '../../portless-env.ts';
@@ -16,18 +16,6 @@ import type { ServerBuild } from '../server-build/contract.ts';
 
 /** The plugin that @nx/node registers to infer serve from a tsx header. */
 export const tsxPlugin = '@nx/js/tsx';
-
-/** The plugin that infers serve from the `#!/usr/bin/env node` header of src/server.ts. */
-const nodeScriptsPlugin = '@nx/js/node';
-
-/** The plugin entries with @nx/js/node at the end, as @nx/node registers it, unless an entry registers it already. */
-export function registerNodeScripts(
-  entries: PluginConfiguration[],
-): PluginConfiguration[] {
-  return entries.some((entry) => pluginName(entry) === nodeScriptsPlugin)
-    ? entries
-    : [...entries, nodeScriptsPlugin];
-}
 
 /**
  * `plugins` are from before @nx/node ran: it adds @nx/js/tsx for esbuild, and
@@ -39,7 +27,10 @@ export function mergeNodeNxJson(
   bundler: ServerBuild['nxBundler'],
 ): void {
   updateJson(tree, 'nx.json', (nxJson: NxJsonConfiguration) => {
-    nxJson.plugins = registerNodeScripts(plugins);
+    // @nx/js/node infers serve from the `#!/usr/bin/env node` header of
+    // src/server.ts. Where a dokploy before #10171 left @zukhruf/nx/opentofu
+    // last in a repo without init, it goes after that, behind the web plugins.
+    nxJson.plugins = placePlugin(plugins, '@nx/js/node');
     addGeneratedSourceDefaults(nxJson);
     addPortlessProxyEnv(nxJson);
     // sdk-it.config.ts imports the root CLI, and openapi.ts the root

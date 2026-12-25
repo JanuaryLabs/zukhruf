@@ -5,11 +5,15 @@ import {
   readJson,
 } from '@nx/devkit';
 
+import { addMissingKeys } from '../../generators/add-keys.ts';
+import { silencedWarningsEnv } from '../../generators/node-app/project/package-json.ts';
+import { silencedWarnings } from '../../generators/node-app/server-build/build-stages.ts';
 import { deploymentEnvironmentEntry } from '../../generators/node-app/source/env-example.ts';
 import { loggingTs } from '../../generators/node-app/source/logging.ts';
 import { uiRouteTs } from '../../generators/pair/files.ts';
 import { zukhrufVersion } from '../../generators/versions.ts';
 import {
+  type ProjectManifest,
   nodeAppRoots,
   sourceFiles,
   updateJsonIfChanged,
@@ -132,7 +136,18 @@ const serverEdits: Edits = [
  * @zukhruf/evlog, and .env.example and .env get DEPLOYMENT_ENVIRONMENT, which
  * env.ts now requires. A file that lost the shape a generator wrote, or another
  * module that imports an export that logging.ts loses, leaves the whole backend
- * as it is, each file a next step (ADR 0017 decision 5).
+ * as it is, each file a next step (ADR 0017 decision 5). The new logging.ts
+ * logs each warning of the process, so a backend that moves also gets the
+ * variable that stops Node's own line (#10171).
+ *
+ * From 0.8.731 until the release that ships #10171, this migration wrote the
+ * listener without the variable. A workspace that jumped to one of those
+ * releases from below 0.8.639, with an untouched logging.ts, never runs it
+ * again: it prints each Node warning twice and loses none. No migration is
+ * added for it, because no known workspace is in that state (meddit, factory
+ * and semantic-layer were checked on 2026-12-25). The fix by hand is two
+ * lines: "NODE_NO_WARNINGS": "1" in options.env of the serve target, and
+ * ENV NODE_NO_WARNINGS=1 in the last stage of the Dockerfile.
  */
 export default async function moveBackendsToZukhrufEvlog(
   tree: Tree,
@@ -218,7 +233,11 @@ function moveBackend(tree: Tree, root: string): string[] {
   for (const file of ['.env.example', '.env']) {
     addDeploymentEnvironment(tree, path(file));
   }
-  return [`${name}: ${root} imports @zukhruf/evlog`];
+  return [
+    `${name}: ${root} imports @zukhruf/evlog`,
+    ...silenceWarningsInServe(tree, path('package.json')),
+    ...silenceWarningsInImage(tree, path('Dockerfile')),
+  ];
 }
 
 /**
@@ -234,6 +253,81 @@ function loggingVariants(service: string): string[] {
       .replace(answeringRouteImport, hono4Import)
       .replace(answeringRouteStep, hono4Step),
   ];
+}
+
+const printedTwice =
+  'the new logging.ts logs each Node warning as an event, and without the variable Node prints each one a second time';
+
+/** Adds the variable to serve, or returns the next step of a manifest with no serve target. */
+function silenceWarningsInServe(tree: Tree, path: string): string[] {
+  const manifest = readJson<ProjectManifest>(tree, path);
+  if (manifest.nx?.targets?.serve === undefined) {
+    const entries = Object.entries(silencedWarningsEnv)
+      .map(([variable, value]) => `"${variable}": "${value}"`)
+      .join(', ');
+    return [
+      `${name}: ${path} has no serve target; add ${entries} to options.env of the target that runs src/server.ts by hand: ${printedTwice}`,
+    ];
+  }
+  updateJsonIfChanged(tree, path, manifest, (own) => {
+    const serve = own.nx?.targets?.serve;
+    if (serve === undefined) return;
+    serve.options = {
+      ...serve.options,
+      env: addMissingKeys(serve.options?.env, silencedWarningsEnv),
+    };
+  });
+  return [];
+}
+
+const silencedWarningsVariable = new RegExp(
+  String.raw`\b(?:${Object.keys(silencedWarningsEnv).join('|')})\b`,
+);
+
+/**
+ * The ENV line of node-app that ends on its own line. Docker continues a line
+ * whose backslash has blanks after it too.
+ */
+const wholeEnvLine =
+  /^ENV NODE_ENV=production HOST=0\.0\.0\.0 PORT=.*\r?\n(?<!\\[ \t]*\r?\n)/gm;
+
+/**
+ * Adds the lines that set the variable after the ENV line of the last stage,
+ * where node-app writes them, or returns the next step of a Dockerfile whose
+ * last stage has not one whole ENV line of node-app. A Dockerfile that names the
+ * variable anywhere but in the lines of node-app in its last stage stays, also
+ * with a next step: a stage can start from an earlier one and inherit its value,
+ * and which value it ends with, only a parser of Dockerfiles could tell.
+ */
+function silenceWarningsInImage(tree: Tree, path: string): string[] {
+  const dockerfile = tree.read(path, 'utf-8');
+  if (dockerfile === null) return [];
+  const lastStage = dockerfile.lastIndexOf('\nFROM ') + 1;
+  const runtime = dockerfile.slice(lastStage);
+  const { comment, instruction } = silencedWarnings;
+  const lines = `${runtime.replaceAll('\r\n', '\n')}\n`;
+  const otherLines = lines.replace(`\n${comment}\n${instruction}\n`, '\n');
+  const named = silencedWarningsVariable.exec(
+    dockerfile.slice(0, lastStage) + otherLines,
+  )?.[0];
+  if (named !== undefined)
+    return [
+      `${name}: ${path} already names ${named}, so it stays; check by hand that its last stage sets it as ${instruction} does: ${printedTwice}`,
+    ];
+  if (otherLines !== lines) return [];
+  if (runtime.match(wholeEnvLine)?.length !== 1)
+    return [
+      `${name}: ${path} has not one whole ENV line of node-app in its last stage, so it stays; add ${instruction} to that stage by hand: ${printedTwice}`,
+    ];
+  tree.write(
+    path,
+    dockerfile.slice(0, lastStage) +
+      runtime.replace(wholeEnvLine, (envLine) => {
+        const lineEnd = envLine.endsWith('\r\n') ? '\r\n' : '\n';
+        return `${envLine}${comment}${lineEnd}${instruction}${lineEnd}`;
+      }),
+  );
+  return [];
 }
 
 /** The source with each edit made, or undefined when one of its texts is missing. */

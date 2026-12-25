@@ -177,6 +177,27 @@ test('nx.json comes out as a fresh init writes it when the hooks have every step
   assert.equal(tree.read('nx.json', 'utf8'), fresh);
 });
 
+test('nx.json gets the plugin right after the plugins of init when an older dokploy left @zukhruf/nx/opentofu last', async () => {
+  const init = [
+    '@nx/js/typescript',
+    '@nx/eslint/plugin',
+    '@zukhruf/nx/lint',
+    '@zukhruf/nx/format',
+    '@zukhruf/nx/test',
+  ];
+  const others = ['@nx/vite/plugin', '@nx/vitest', '@zukhruf/nx/opentofu'];
+  const tree = await olderTree();
+  writeJson(tree, 'nx.json', { plugins: [...init, ...others] });
+
+  await addApiReportChecks(tree);
+
+  assert.deepEqual(readJson<NxJsonConfiguration>(tree, 'nx.json').plugins, [
+    ...init,
+    '@zukhruf/nx/api-report',
+    ...others,
+  ]);
+});
+
 test('a second run changes nothing and gives no next step', async () => {
   const tree = await olderTree();
   await addApiReportChecks(tree);
