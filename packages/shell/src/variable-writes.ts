@@ -515,9 +515,12 @@ export function unexportVariable(scope: Scope, name: string): void {
 // bash's POSIX mode and the variable POSIXLY_CORRECT are one fact, which bash keeps in
 // both directions at the place each changes: `set -o posix` sets the variable to y and
 // `set +o posix` unsets it (setShellOptions; bash 5.3 general.c posix_initialize), and
-// each write or unset of the variable, and each return that gives a `local` one back,
-// turns the mode on where it is set and off where it is not (posixFollows; variables.c
-// sv_strict_posix; probed: `f() { local POSIXLY_CORRECT=1; }; f` leaves the mode off).
+// an assignment, a declaration or an unset of the variable, and each return that gives a
+// `local` one back, turns the mode on where it is set and off where it is not
+// (posixFollows; variables.c sv_strict_posix; probed: `f() { local POSIXLY_CORRECT=1; }; f`
+// leaves the mode off). A write of a builtin such as mapfile or read, of arithmetic or of
+// an expansion may leave the mode as it was, so after one the walk does not know the mode,
+// unless the variable was surely set before (writeBesideMode in walk.ts).
 // In sh, dash is in POSIX mode whatever the variable holds.
 
 // Sets the shell's options (see options.ts), and POSIXLY_CORRECT with POSIX mode.
