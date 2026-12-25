@@ -101,7 +101,7 @@ const elt = {
 const asked =
   'this commit changes the public API of @probe/fs (packages/fs/etc/fs.api.md).';
 const ask =
-  'File an item in each repo that uses it and name them in a trailer: Consumers: meddit#8123, elt#8124';
+  'File an item in each repo that uses it and name them in a trailer: Consumers: meddit#8123, elt#8124. A package that no repo uses yet, or a change that no consumer reads (a new export), needs no item: say so in the trailer: Consumers: none';
 
 test('a commit that changes the API report of a published package and has no Consumers trailer is stopped, and the hook names the package and its report', async () => {
   // Arrange

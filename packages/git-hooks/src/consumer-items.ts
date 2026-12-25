@@ -47,7 +47,7 @@ export class ConsumerItems extends Step<CommitMsg> {
       return this.pass('no API report of a published package changes');
     const changes = `this commit changes the public API of ${new Intl.ListFormat('en-GB').format(reports.map(({ packageName, paths }) => `${packageName} (${paths.join(', ')})`))}.`;
     const ask =
-      'File an item in each repo that uses it and name them in a trailer: Consumers: meddit#8123, elt#8124';
+      'File an item in each repo that uses it and name them in a trailer: Consumers: meddit#8123, elt#8124. A package that no repo uses yet, or a change that no consumer reads (a new export), needs no item: say so in the trailer: Consumers: none';
     const entries = message.trailers
       .filter(({ key }) => key.toLowerCase() === TRAILER)
       .flatMap(({ value }) => value.split(','))
