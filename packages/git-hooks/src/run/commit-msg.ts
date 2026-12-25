@@ -1,6 +1,7 @@
-import { CommitMessage, type CommitMsg } from '../commit-message.ts';
+import type { CommitMsg } from '../commit-message.ts';
 import { StagedCommit } from '../commit.ts';
 import { gitIn } from '../git.ts';
+import { Repository } from '../repository.ts';
 import { Snapshots } from '../snapshot/snapshots.ts';
 import type { Step } from '../step.ts';
 import { type HookRun, StepRunner, type StepsResult } from './step-runner.ts';
@@ -29,7 +30,9 @@ export async function runCommitMsg(
     notice: runner.notice,
     clock: globalThis,
   });
-  const message = await CommitMessage.read(root, hookEnvironment, file);
+  const message = await new Repository(root, hookEnvironment).commitMessage(
+    file,
+  );
   const commit = new StagedCommit({
     root,
     environment: hookEnvironment,

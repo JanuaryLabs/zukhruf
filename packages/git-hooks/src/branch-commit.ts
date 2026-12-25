@@ -10,7 +10,8 @@ import { type RunGit, gitIn } from './git.ts';
 import {
   type Entry,
   type Placement,
-  WorkingCopies,
+  type WorkingCopies,
+  WorkingTree,
   indexEntries,
   treeEntries,
 } from './old-copy.ts';
@@ -679,7 +680,7 @@ async function advance(
     readonly placements: readonly Placement[];
   },
 ): Promise<Advance> {
-  await using lock = await IndexLock.take(root, environment);
+  await using lock = await new GitIndex(root, environment).lock();
   if (lock === undefined) return { kind: 'busy' };
   const staged = await stage(root, lock.environment, changed);
   try {
@@ -719,11 +720,51 @@ interface Changed {
   readonly line: string;
 }
 
-// The lock of the index, taken as git takes it: `index.lock` beside the index
-// (`git rev-parse --git-path index`), created only when no other git command
-// holds it, with a copy of the index in it. Git commands write into the copy
-// through GIT_INDEX_FILE, and `commit` renames it over the index, as git
-// commits a lock. A lock that is not committed is deleted when it is disposed.
+// The index that git uses in the repo at `root` with `environment`, which can
+// name another one in GIT_INDEX_FILE.
+class GitIndex {
+  readonly #root: string;
+  readonly #environment: NodeJS.ProcessEnv;
+
+  constructor(root: string, environment: NodeJS.ProcessEnv) {
+    this.#root = root;
+    this.#environment = environment;
+  }
+
+  // Takes the lock of the index as git takes it: `index.lock` beside the index
+  // (`git rev-parse --git-path index`), created only when no other git command
+  // holds it. Another git command holds the lock for the time of its command,
+  // as the `git status` of an editor does, so the lock is tried 20 times,
+  // 50 ms apart. Undefined when it is still held.
+  async lock(): Promise<IndexLock | undefined> {
+    const git = gitIn(this.#root, this.#environment);
+    const index = resolve(
+      this.#root,
+      (await git('rev-parse', '--git-path', 'index')).trim(),
+    );
+    const path = `${index}.lock`;
+    for (
+      let attempt = 1;
+      !(await createExclusive(path, '', { clock: globalThis }));
+      attempt++
+    ) {
+      if (attempt === 20) return undefined;
+      await delay(50, { clock: globalThis, signal: undefined });
+    }
+    await using taken = new AsyncDisposableStack();
+    const lock = taken.use(
+      new IndexLock({ index, path, environment: this.#environment }),
+    );
+    await lock.copyIndex(this.#root);
+    taken.move();
+    return lock;
+  }
+}
+
+// The lock of the index, held, with a copy of the index in it. Git commands
+// write into the copy through GIT_INDEX_FILE, and `commit` renames it over the
+// index, as git commits a lock. A lock that is not committed is deleted when
+// it is disposed.
 class IndexLock implements AsyncDisposable {
   // The path of the lock, in GIT_INDEX_FILE.
   readonly environment: NodeJS.ProcessEnv;
@@ -733,43 +774,23 @@ class IndexLock implements AsyncDisposable {
   // command can hold a lock at the path.
   readonly #release = new AsyncDisposableStack();
 
-  private constructor(index: string, environment: NodeJS.ProcessEnv) {
+  constructor({
+    index,
+    path,
+    environment,
+  }: {
+    readonly index: string;
+    readonly path: string;
+    readonly environment: NodeJS.ProcessEnv;
+  }) {
     this.#index = index;
-    this.#path = `${index}.lock`;
-    this.environment = { ...environment, GIT_INDEX_FILE: this.#path };
+    this.#path = path;
+    this.environment = { ...environment, GIT_INDEX_FILE: path };
     this.#release.defer(() => rm(this.#path, { force: true }));
   }
 
-  // Another git command holds the lock for the time of its command, as the
-  // `git status` of an editor does, so the lock is tried 20 times, 50 ms
-  // apart. Undefined when it is still held.
-  static async take(
-    root: string,
-    environment: NodeJS.ProcessEnv,
-  ): Promise<IndexLock | undefined> {
-    const index = resolve(
-      root,
-      (
-        await gitIn(root, environment)('rev-parse', '--git-path', 'index')
-      ).trim(),
-    );
-    const lock = new IndexLock(index, environment);
-    for (
-      let attempt = 1;
-      !(await createExclusive(lock.#path, '', { clock: globalThis }));
-      attempt++
-    ) {
-      if (attempt === 20) return undefined;
-      await delay(50, { clock: globalThis, signal: undefined });
-    }
-    await using taken = new AsyncDisposableStack();
-    taken.use(lock);
-    await lock.#copy(root);
-    taken.move();
-    return lock;
-  }
-
-  async #copy(root: string): Promise<void> {
+  // Writes the index into the lock.
+  async copyIndex(root: string): Promise<void> {
     await using index = await open(this.#index, 'r').catch((error: unknown) => {
       if (isErrno(error, 'ENOENT')) return undefined;
       throw error;
@@ -834,9 +855,7 @@ async function changedFrom(
   gitlinks: ReadonlySet<string> = new Set(),
 ): Promise<{ readonly uncommitted: string[]; readonly copies: WorkingCopies }> {
   const indexed = await indexEntries(git);
-  const copies = await WorkingCopies.read(
-    root,
-    environment,
+  const copies = await new WorkingTree(root, environment).copies(
     paths.filter((path) => !gitlinks.has(path)),
     old,
   );

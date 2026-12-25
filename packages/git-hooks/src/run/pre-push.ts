@@ -1,6 +1,7 @@
 import { gitIn } from '../git.ts';
 import { movedRefs } from '../moved-refs.ts';
 import { Push } from '../push.ts';
+import { readRefUpdates } from '../ref-update.ts';
 import { Snapshots } from '../snapshot/snapshots.ts';
 import type { Step } from '../step.ts';
 import {
@@ -30,22 +31,23 @@ export async function runPrePush(
   steps: readonly Step<Push>[],
 ): Promise<HookResult> {
   const runner = new StepRunner(print);
+  const git = gitIn(root, hookEnvironment);
   let result: StepsResult;
   {
     await using snapshots = new Snapshots({
       hook: 'pre-push',
       root,
-      git: gitIn(root, hookEnvironment),
+      git,
       toolEnvironment,
       notice: runner.notice,
       clock: globalThis,
     });
-    const push = await Push.read({
+    const push = new Push({
       root,
       environment: hookEnvironment,
       snapshots,
       remote,
-      input: input.toString(),
+      updates: await readRefUpdates(git, remote.name, input.toString()),
     });
     result = await runner.run(push, steps);
   }

@@ -6,10 +6,11 @@ import { ExitError } from '@zukhruf/process';
 
 import { store, written } from './clone-changes.ts';
 import { type RunGit, gitIn } from './git.ts';
-import { type Placement, WorkingCopies, indexEntries } from './old-copy.ts';
+import { type Placement, WorkingTree, indexEntries } from './old-copy.ts';
+import { Repository } from './repository.ts';
 import { PackagedSnapshot, Snapshot } from './snapshot/snapshot.ts';
 import type { Snapshots } from './snapshot/snapshots.ts';
-import { type DiffEntry, Tree, changesBetween, matches } from './tree.ts';
+import { type DiffEntry, type Tree, changesBetween, matches } from './tree.ts';
 
 // The author and the committer of the commit that the hook writes from the
 // staged tree. They do not change, so one tree and one parent give one commit.
@@ -61,12 +62,14 @@ export class StagedCommit {
   protected readonly environment: NodeJS.ProcessEnv;
   protected readonly snapshots: Snapshots;
   protected readonly git: RunGit;
+  readonly #repository: Repository;
 
   constructor({ root, environment, snapshots }: StagedCommitOptions) {
     this.root = root;
     this.environment = environment;
     this.snapshots = snapshots;
     this.git = gitIn(root, environment);
+    this.#repository = new Repository(root, environment);
   }
 
   // The folder where the repo installed its packages: the top of the working
@@ -94,7 +97,7 @@ export class StagedCommit {
   // The staged tree: the tree that `git write-tree` writes from the index of
   // the hook. Each call writes the tree of the index as it is then.
   async tree(): Promise<Tree> {
-    return Tree.list(await this.stagedTree(), this.git);
+    return this.#repository.tree(await this.stagedTree());
   }
 
   // The diff entries from the tree of HEAD to the staged tree. A first commit
@@ -259,9 +262,7 @@ export class Commit extends StagedCommit {
     ).filter(({ path }) => matches(path, globs));
     if (entries.length === 0) return { kind: 'staged', entries };
     const staged = await indexEntries(this.git);
-    const copies = await WorkingCopies.read(
-      this.root,
-      this.environment,
+    const copies = await new WorkingTree(this.root, this.environment).copies(
       entries.map(({ path }) => path),
       staged,
     );

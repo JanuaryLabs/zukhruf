@@ -1,7 +1,4 @@
-import { readFile } from 'node:fs/promises';
-
 import type { StagedCommit } from './commit.ts';
-import { gitIn } from './git.ts';
 
 export interface Trailer {
   readonly key: string;
@@ -20,43 +17,21 @@ export class CommitMessage {
   // written: a folded value is on one line.
   readonly trailers: readonly Trailer[];
 
-  private constructor(text: string, trailers: readonly Trailer[]) {
+  // `trailers` is what `git interpret-trailers --parse` prints for `text`:
+  // each trailer as a line `key: value`.
+  constructor(text: string, trailers: string) {
     this.text = text;
     this.subject = (text.split('\n\n')[0] ?? '').split('\n').join(' ');
-    this.trailers = trailers;
-  }
-
-  static async read(
-    root: string,
-    environment: NodeJS.ProcessEnv,
-    file: string,
-  ): Promise<CommitMessage> {
-    const text = await gitIn(
-      root,
-      environment,
-      await readFile(file, 'utf8'),
-    )('stripspace', '--strip-comments');
-    // `--parse` prints each trailer as `key: value`. The input is a commit
-    // message, not a patch, so `--no-divider`: a "---" line of the body does
-    // not end the message.
-    const trailers = await gitIn(root, environment, text)(
-      'interpret-trailers',
-      '--parse',
-      '--no-divider',
-    );
-    return new CommitMessage(
-      text,
-      trailers
-        .split('\n')
-        .filter((line) => line !== '')
-        .map((line) => {
-          const separator = line.indexOf(': ');
-          return {
-            key: line.slice(0, separator),
-            value: line.slice(separator + 2),
-          };
-        }),
-    );
+    this.trailers = trailers
+      .split('\n')
+      .filter((line) => line !== '')
+      .map((line) => {
+        const separator = line.indexOf(': ');
+        return {
+          key: line.slice(0, separator),
+          value: line.slice(separator + 2),
+        };
+      });
   }
 }
 

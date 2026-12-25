@@ -73,41 +73,30 @@ export async function indexEntries(git: RunGit): Promise<Map<string, Entry>> {
   return entries;
 }
 
-// The working-tree copies of some paths, read once, and the old entries that
-// a copy must equal to be the old copy. A hook writes a copy only while it is
-// still the old copy, because another session may be editing the file:
-// `generate` over the staged tree, `commitToBranch` and `mergeUpstream` after
-// their commit moved the branch.
-export class WorkingCopies {
+// The working tree of the repo at `root`, whose files git hashes with
+// `environment`.
+export class WorkingTree {
   readonly #root: string;
-  readonly #old: ReadonlyMap<string, Entry>;
-  readonly #copies: ReadonlyMap<string, Copy>;
+  readonly #environment: NodeJS.ProcessEnv;
 
-  private constructor(
-    root: string,
-    old: ReadonlyMap<string, Entry>,
-    copies: ReadonlyMap<string, Copy>,
-  ) {
+  constructor(root: string, environment: NodeJS.ProcessEnv) {
     this.#root = root;
-    this.#old = old;
-    this.#copies = copies;
+    this.#environment = environment;
   }
 
-  // Reads the working-tree copy of each path in the repo at `root`. `old`
+  // Reads the working-tree copy of each path. `old`
   // holds every old entry, not only those of `paths`, so a folder can be
   // told apart from the old files under it. Each file is hashed in one run
   // of `git hash-object --stdin-paths`, with the filters of its path; a link
   // is hashed from its target, as git stores it.
-  static async read(
-    root: string,
-    environment: NodeJS.ProcessEnv,
+  async copies(
     paths: readonly string[],
     old: ReadonlyMap<string, Entry>,
   ): Promise<WorkingCopies> {
     const copies = new Map<string, Copy>();
     const files: { path: string; stats: BigIntStats }[] = [];
     for (const path of paths) {
-      const file = join(root, path);
+      const file = join(this.#root, path);
       let stats: BigIntStats;
       try {
         stats = await lstat(file, { bigint: true });
@@ -122,14 +111,14 @@ export class WorkingCopies {
         }
         throw error;
       }
-      if (stats.isDirectory()) copies.set(path, await folder(root, path));
+      if (stats.isDirectory()) copies.set(path, await folder(this.#root, path));
       else if (stats.isSymbolicLink())
         copies.set(path, {
           kind: 'object',
           object: (
             await gitIn(
-              root,
-              environment,
+              this.#root,
+              this.#environment,
               await readlink(file),
             )('hash-object', '--stdin')
           ).trim(),
@@ -139,8 +128,8 @@ export class WorkingCopies {
       else copies.set(path, { kind: 'unreadable' });
     }
     const objects = await hashFiles(
-      root,
-      environment,
+      this.#root,
+      this.#environment,
       files.map(({ path }) => path),
     );
     for (const [index, { path, stats }] of files.entries()) {
@@ -152,7 +141,28 @@ export class WorkingCopies {
           : { kind: 'object', object, stats },
       );
     }
-    return new WorkingCopies(root, old, copies);
+    return new WorkingCopies(this.#root, old, copies);
+  }
+}
+
+// The working-tree copies of some paths, read once, and the old entries that
+// a copy must equal to be the old copy. A hook writes a copy only while it is
+// still the old copy, because another session may be editing the file:
+// `generate` over the staged tree, `commitToBranch` and `mergeUpstream` after
+// their commit moved the branch.
+export class WorkingCopies {
+  readonly #root: string;
+  readonly #old: ReadonlyMap<string, Entry>;
+  readonly #copies: ReadonlyMap<string, Copy>;
+
+  constructor(
+    root: string,
+    old: ReadonlyMap<string, Entry>,
+    copies: ReadonlyMap<string, Copy>,
+  ) {
+    this.#root = root;
+    this.#old = old;
+    this.#copies = copies;
   }
 
   // Whether the copy of `path` was the old copy when it was read: the old

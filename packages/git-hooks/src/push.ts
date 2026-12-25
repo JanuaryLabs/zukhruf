@@ -12,14 +12,15 @@ import {
 } from './branch-commit.ts';
 import { type RunGit, gitIn } from './git.ts';
 import { npmLatest } from './npm/npm-latest.ts';
-import { type RefUpdate, readRefUpdates } from './ref-update.ts';
+import type { RefUpdate } from './ref-update.ts';
+import { Repository } from './repository.ts';
 import {
   PackagedSnapshot,
   type PrivateSnapshot,
   Snapshot,
 } from './snapshot/snapshot.ts';
 import { type Snapshots, nestedProjects } from './snapshot/snapshots.ts';
-import { type DiffEntry, Tree, changesBetween } from './tree.ts';
+import { type DiffEntry, type Tree, changesBetween } from './tree.ts';
 
 export interface PushOptions {
   // The top of the working tree: the folder where git runs the hook.
@@ -30,8 +31,8 @@ export interface PushOptions {
   readonly snapshots: Snapshots;
   // The name and the URL of the remote: the arguments of the hook.
   readonly remote: { readonly name: string; readonly url: string };
-  // The standard input of the hook: one line for each ref update.
-  readonly input: string;
+  // The ref updates that git gives the hook on its standard input.
+  readonly updates: readonly RefUpdate[];
 }
 
 // What `git push` is about to send: the remote and the ref updates. A step
@@ -43,35 +44,23 @@ export class Push {
   readonly #root: string;
   readonly #environment: NodeJS.ProcessEnv;
   readonly #git: RunGit;
+  readonly #repository: Repository;
   readonly #snapshots: Snapshots;
 
-  private constructor(
-    { root, environment, snapshots, remote }: PushOptions,
-    git: RunGit,
-    updates: readonly RefUpdate[],
-  ) {
+  constructor({ root, environment, snapshots, remote, updates }: PushOptions) {
     this.remote = remote;
     this.updates = updates;
     this.#root = root;
     this.#environment = environment;
-    this.#git = git;
+    this.#git = gitIn(root, environment);
+    this.#repository = new Repository(root, environment);
     this.#snapshots = snapshots;
-  }
-
-  static async read(options: PushOptions): Promise<Push> {
-    const git = gitIn(options.root, options.environment);
-    return new Push(
-      options,
-      git,
-      await readRefUpdates(git, options.remote.name, options.input),
-    );
   }
 
   // The tree of one commit.
   async tree(sha: string): Promise<Tree> {
-    return Tree.list(
+    return this.#repository.tree(
       (await this.#git('rev-parse', '--verify', `${sha}^{tree}`)).trim(),
-      this.#git,
     );
   }
 

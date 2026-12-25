@@ -1376,7 +1376,7 @@ interface PushOptions {
   readonly environment: NodeJS.ProcessEnv; // the hook environment
   readonly snapshots: Snapshots;
   readonly remote: { readonly name: string; readonly url: string };
-  readonly input: string; // the standard input of the hook
+  readonly updates: readonly RefUpdate[];
 }
 
 interface Snapshots extends AsyncDisposable {

@@ -45,8 +45,7 @@ export class Commit extends StagedCommit {
 
 // @public (undocumented)
 export class CommitMessage {
-    // (undocumented)
-    static read(root: string, environment: NodeJS.ProcessEnv, file: string): Promise<CommitMessage>;
+    constructor(text: string, trailers: string);
     // (undocumented)
     readonly subject: string;
     // (undocumented)
@@ -160,6 +159,7 @@ export interface ProcessResult {
 
 // @public (undocumented)
 export class Push {
+    constructor(input: PushOptions);
     // (undocumented)
     changes(update: Extract<RefUpdate, {
         kind: 'create' | 'update';
@@ -186,8 +186,6 @@ export class Push {
     // (undocumented)
     mergeUpstream(branch: Branch): Promise<UpstreamMerge>;
     // (undocumented)
-    static read(options: PushOptions): Promise<Push>;
-    // (undocumented)
     readonly remote: {
         readonly name: string;
         readonly url: string;
@@ -211,8 +209,6 @@ export interface PushOptions {
     // (undocumented)
     readonly environment: NodeJS.ProcessEnv;
     // (undocumented)
-    readonly input: string;
-    // (undocumented)
     readonly remote: {
         readonly name: string;
         readonly url: string;
@@ -221,6 +217,8 @@ export interface PushOptions {
     readonly root: string;
     // (undocumented)
     readonly snapshots: Snapshots;
+    // (undocumented)
+    readonly updates: readonly RefUpdate[];
 }
 
 // @public (undocumented)
@@ -374,12 +372,11 @@ export interface Trailer {
 
 // @public (undocumented)
 export class Tree {
+    constructor(id: string, git: RunGit, listing: string);
     // (undocumented)
     entries(globs?: readonly string[]): readonly TreeEntry[];
     // (undocumented)
     readonly id: string;
-    // (undocumented)
-    static list(id: string, git: RunGit): Promise<Tree>;
     // (undocumented)
     read(path: string): Promise<string | undefined>;
 }

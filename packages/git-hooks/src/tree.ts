@@ -33,21 +33,10 @@ export class Tree {
   readonly #git: RunGit;
   readonly #entries: ReadonlyMap<string, Listed>;
 
-  private constructor(
-    id: string,
-    git: RunGit,
-    entries: ReadonlyMap<string, Listed>,
-  ) {
-    this.id = id;
-    this.#git = git;
-    this.#entries = entries;
-  }
-
-  // The tree `id` of the repo that `git` reads.
-  static async list(id: string, git: RunGit): Promise<Tree> {
-    const output = await git('ls-tree', '-r', '-z', '--full-tree', id);
+  // `listing` is what `git ls-tree -r -z --full-tree <id>` prints.
+  constructor(id: string, git: RunGit, listing: string) {
     const entries = new Map<string, Listed>();
-    for (const record of output.split('\0')) {
+    for (const record of listing.split('\0')) {
       if (record === '') continue;
       // `<mode> SP <type> SP <object> TAB <path>`
       const tab = record.indexOf('\t');
@@ -55,7 +44,9 @@ export class Tree {
       const path = record.slice(tab + 1);
       entries.set(path, { path, kind: kindOf(mode), object });
     }
-    return new Tree(id, git, entries);
+    this.id = id;
+    this.#git = git;
+    this.#entries = entries;
   }
 
   // The entries whose path matches one of the globs, or each entry.
