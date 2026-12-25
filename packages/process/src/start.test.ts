@@ -25,6 +25,7 @@ import {
   StartError,
   type StartOptions,
 } from './index.ts';
+import { CountedClock } from './testing/counted-clock.ts';
 import {
   Processes,
   blockUntil,
@@ -1008,7 +1009,7 @@ void test.each(
       // Arrange
       await using folder = await new TemporaryFiles().directory('process-');
       const pids = join(folder.path, 'pids');
-      const clock = createClock();
+      const clock = new CountedClock();
       const { started, lines, end } = await start(
         node(leavesAWriter(name, pids), { clock, grace: 3000 }),
       );
@@ -1021,15 +1022,14 @@ void test.each(
           signal: t.signal,
         });
 
-      // Act: the stop sees the empty group at once, or at its next poll, 10 ms
-      // later on the clock. So the grace ends at 3000 or at 3010.
+      // Act: the clock stands still until the stop has seen the empty group and
+      // its second wait has begun, so the grace ends at 3000.
       const stopped = started.stop();
-      await started.exited;
-      await once(() => !groupExists(started.pid));
+      await once(() => clock.waits === 2);
       await clock.tickAsync(2999);
       process.kill(writer, 'SIGUSR2');
       await once(() => lines().includes('late'));
-      await clock.tickAsync(11);
+      await clock.tickAsync(1);
 
       // Assert
       assert.deepEqual(await stopped, { signal: 'SIGTERM' });
@@ -1061,7 +1061,7 @@ test('a stop ends once the grace has passed again, also while a child outside th
       appendFileSync(${JSON.stringify(writes)}, '.');
     }, 1);
     setTimeout(() => process.exit(), 60_000);`;
-  const clock = createClock();
+  const clock = new CountedClock();
   const started = await node(
     `process.stdout.write('one\\ntwo\\n', () =>
        require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(writer)}], { detached: true, stdio: ['ignore', 'inherit', 'ignore'] }));
@@ -1086,18 +1086,18 @@ test('a stop ends once the grace has passed again, also while a child outside th
   };
 
   // Act: from before the end of the grace on, each turn of the event loop has a
-  // line, so the wait has a bound, in turns.
+  // line, so the wait has a bound, in turns. The clock stands still until the
+  // stop has seen the empty group and its second wait has begun.
   let end: End | undefined;
   void started.stop().then((stopped) => {
     end = stopped;
   });
-  await started.exited;
-  await poll(async () => !groupExists(started.pid) || undefined, {
+  await poll(async () => clock.waits === 2 || undefined, {
     interval: 5,
     clock: globalThis,
     signal: t.signal,
   });
-  const ticked = clock.tickAsync(3010);
+  const ticked = clock.tickAsync(3000);
   for (let turn = 0; turn < 100 && end === undefined; turn++) {
     writeOnce();
     await setImmediate();
@@ -1149,8 +1149,6 @@ void test.each(
       else stopped = started.stop();
       await started.exited;
       await once(async () => !groupExists(started.pid));
-      // The stop sees the empty group at its next poll, 10 ms later at most.
-      await clock.tickAsync(10);
       if (when !== 'from before the stop') process.kill(writer, 'SIGUSR2');
       if (stopped === undefined) {
         await once(
@@ -1300,7 +1298,6 @@ test('a reader that keeps up with a child outside the group that floods a piped 
     clock: globalThis,
     signal: t.signal,
   });
-  await clock.tickAsync(10);
   process.kill(writer, 'SIGUSR2');
   const { lines, error } = await reading;
 

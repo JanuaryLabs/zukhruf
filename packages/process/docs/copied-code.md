@@ -71,6 +71,14 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 - Differs: the message says "The value" here and "The entry" there. `send` throws at the call, and `append` is async, so it rejects.
 - A fix in one goes into each, and the commit names the files; the extraction is zukhruf #10751. `jsonLine` in `packages/mutex/src/lock-stores/socket/json-line.ts` of `@zukhruf/mutex` and in `packages/single-flight/src/connection/json-line.ts` of `@zukhruf/single-flight` makes the same line without the check.
 
+**A clock of `@sinonjs/fake-timers` that counts the waits that begin on it (tests) (#11069).**
+
+- Places: `CountedClock` in `src/testing/counted-clock.ts`, and the `clock` with its `started` count in one test of `packages/async/src/sliding-window-rate-limiter.test.ts` and in one of `packages/async/src/token-bucket-rate-limiter.test.ts`, each "on a chain of a few timers".
+- Same: `setTimeout` adds one to a count and passes the wait on to the clock of `createClock()`.
+- Differs: the two of `@zukhruf/async` are object literals inside their test. `CountedClock` is a class, because tests of two files use it, and it moves the time too.
+- `TestClock` of `@zukhruf/testing` counts only the armed timers, and `@zukhruf/testing` depends on this package.
+- Three places hold it, so its extraction is due.
+
 ## Found when copy-check began to read shipped code (2026-12-16)
 
 | Copy                                                                                                                                                                                                                    | Source                          | What changed                                               |

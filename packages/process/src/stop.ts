@@ -47,6 +47,9 @@ export class ProcessGroup implements Members {
    * keeper, can still be in the group for a moment, until it exits and its new
    * parent reaps it, so the group is polled until it is empty. After the SIGKILL
    * nothing in the group can run, so nothing is polled then.
+   *
+   * The grace is on `clock`. The poll is in real time: the system empties the
+   * group, whatever clock a test gives.
    */
   async stop(): Promise<void> {
     const { exit, grace, clock } = this.#program;
@@ -68,7 +71,7 @@ export class ProcessGroup implements Members {
       if (killedFirst) return;
       const emptied = poll(async () => (this.#isEmpty() ? true : undefined), {
         interval: 10,
-        clock,
+        clock: globalThis,
         signal: settled.signal,
       }).catch((error: unknown) => {
         if (!settled.signal.aborted) throw error;

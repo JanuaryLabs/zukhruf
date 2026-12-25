@@ -18,6 +18,7 @@ import {
   type NodeCommandOptions,
   ProcessEndedError,
 } from './index.ts';
+import { CountedClock } from './testing/counted-clock.ts';
 import {
   Processes,
   blockUntilExitWaits,
@@ -635,7 +636,7 @@ test('an abort after the ready message stops the process, and its end is SIGTERM
 
 test('a stop while a child outside the group holds the IPC channel gives its messages until the grace has passed on the clock since the group was gone, and then the end; a next that waits rejects with that end, and the child lives on', async (t) => {
   // Arrange: the child opens the channel that the program hands to it.
-  const clock = createClock();
+  const clock = new CountedClock();
   const holder = `process.on('SIGUSR2', () => process.send({ type: 'late' }));
     process.send({ type: 'up', pid: process.pid });
     setInterval(() => {}, 1000);`;
@@ -657,21 +658,21 @@ test('a stop while a child outside the group holds the IPC channel gives its mes
   let settled = false;
 
   try {
-    // Act: the stop sees the empty group at once, or at its next poll, 10 ms
-    // later on the clock. So the grace ends at 3000 or at 3010.
+    // Act: the clock stands still until the stop has seen the empty group and
+    // its second wait has begun, so the grace ends at 3000.
     const stopped = started.process.stop().finally(() => {
       settled = true;
     });
-    await started.process.exited;
-    await poll(
-      async () => (groupExists(started.process.pid) ? undefined : true),
-      { interval: 5, clock: globalThis, signal: t.signal },
-    );
+    await poll(async () => (clock.waits === 2 ? true : undefined), {
+      interval: 5,
+      clock: globalThis,
+      signal: t.signal,
+    });
     await clock.tickAsync(2999);
     process.kill(child, 'SIGUSR2');
     await started.next('late', { signal: t.signal });
     const settledBefore = settled;
-    await clock.tickAsync(11);
+    await clock.tickAsync(1);
     const end = await untilAborted(stopped, t.signal);
 
     // Assert

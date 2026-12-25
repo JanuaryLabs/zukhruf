@@ -14,7 +14,11 @@ import type {
 export interface CommandOptions {
   /** The whole environment of the process (ADR 0003). */
   readonly env: Environment;
-  /** The clock of each wait, such as the grace (root ADR 0004). An app gives `globalThis`. */
+  /**
+   * The clock of the waits that `grace` limits (root ADR 0004). An app gives
+   * `globalThis`, and a test gives a clock that it moves. Whether a process is
+   * gone is read in real time, whatever the clock.
+   */
   readonly clock: Clock;
   readonly cwd?: string;
   /**

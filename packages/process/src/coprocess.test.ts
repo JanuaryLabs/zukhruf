@@ -4,12 +4,15 @@ import { appendFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
 
-import { poll } from '@zukhruf/async';
+import { createClock } from '@sinonjs/fake-timers';
+
+import { poll, untilAborted } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 
 import {
   Command,
+  type CommandOptions,
   Coprocess,
   OutputCutError,
   ProcessEndedError,
@@ -20,6 +23,7 @@ import {
   blockUntilExitWaits,
   groupExists,
   groupOf,
+  killGroup,
   pidIn,
   running,
 } from './testing/processes.ts';
@@ -517,7 +521,15 @@ test('close() ends stdin and resolves with the end of the process, and ended() t
  */
 const helperWithChild = (
   stdio: readonly ('ignore' | 'inherit')[],
-  { detached, source = LIVES_ON }: { detached: boolean; source?: string },
+  {
+    detached,
+    source = LIVES_ON,
+    clock = globalThis,
+  }: {
+    detached: boolean;
+    source?: string;
+    clock?: CommandOptions['clock'];
+  },
 ) =>
   new Command(
     process.execPath,
@@ -527,8 +539,52 @@ const helperWithChild = (
        process.stdin.resume().on('end', () => process.exit(3));
        process.stdout.write(child.pid + '\\n');`,
     ],
-    { clock: globalThis, env: {}, grace: 500, name: 'Helper' },
+    { clock, env: {}, grace: 500, name: 'Helper' },
   );
+
+void test.each(
+  [
+    {
+      name: 'close()',
+      act: (coprocess: Coprocess) => coprocess.close(),
+      expected: { exitCode: 3 },
+    },
+    {
+      name: 'stop() of its process',
+      act: (coprocess: Coprocess) => coprocess.process.stop(),
+      expected: { signal: 'SIGTERM' },
+    },
+  ],
+  ({ name, act, expected }) =>
+    test(`${name} resolves with the end of the program once the group is empty, on a clock that stands still, also when a child ends after the program`, async (t) => {
+      // Arrange: the child ends 300 ms after its SIGTERM. It says when it handles
+      // one, and then closes its stdout, so only the group tells of it.
+      const coprocess = new Coprocess(
+        await helperWithChild(HOLDS_STDOUT, {
+          detached: false,
+          clock: createClock(),
+          source: `const { closeSync, writeSync } = require('node:fs');
+            process.on('SIGTERM', () => setTimeout(() => process.exit(), 300));
+            setInterval(() => {}, 1000);
+            writeSync(1, '"lingers"\\n');
+            closeSync(1);`,
+        }).start(),
+      );
+      const { pid } = coprocess.process;
+      try {
+        const values = [await coprocess.receive(), await coprocess.receive()];
+        assert.ok(values.includes('lingers'));
+
+        // Act
+        const end = await untilAborted(act(coprocess), t.signal);
+
+        // Assert
+        assert.deepEqual([end, groupExists(pid)], [expected, false]);
+      } finally {
+        killGroup(pid);
+      }
+    }),
+);
 
 test('close() ends a child in the group that holds stdout, and does not wait for the end of that child by itself, and resolves with the end of the program', async () => {
   // Arrange: the child writes to the file only when it ends by itself.
