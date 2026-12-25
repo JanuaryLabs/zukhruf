@@ -1,7 +1,7 @@
 import { realpath, stat } from 'node:fs/promises';
-import { isAbsolute, relative, sep } from 'node:path';
 
 import { ErrGroup, untilAborted } from '@zukhruf/async';
+import { containsPath } from '@zukhruf/fs';
 
 import { type Classified, classify, unreached } from './classify.ts';
 import type {
@@ -253,7 +253,8 @@ async function locate(path: string): Promise<Location> {
 
 /**
  * The first model one of whose files lies in `folder`, by real paths and a
- * whole segment at a time, so `/a/b` holds `/a/b/c` and not `/a/bc`.
+ * whole segment at a time, so `/a/b` holds `/a/b/c` and not `/a/bc`. A model
+ * whose own path is `folder` does not lie in it.
  */
 async function holding(
   folder: string,
@@ -267,18 +268,9 @@ async function holding(
     return undefined;
   }
   return drafts.find((draft) =>
-    draft.files.some(({ realPath }) => isInside(real, realPath)),
-  );
-}
-
-/** Whether `path` lies below `folder`: its relative path stays down and is not `..`-led by a segment. */
-function isInside(folder: string, path: string): boolean {
-  const inside = relative(folder, path);
-  return (
-    inside !== '' &&
-    inside !== '..' &&
-    !inside.startsWith(`..${sep}`) &&
-    !isAbsolute(inside)
+    draft.files.some(
+      ({ realPath }) => realPath !== real && containsPath(real, realPath),
+    ),
   );
 }
 
