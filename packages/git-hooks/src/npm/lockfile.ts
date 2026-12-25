@@ -58,11 +58,14 @@ export class Lockfile {
   // The folders of the packages of the repo: the root, each workspace, and
   // each folder of the repo that a `file:` dependency links to. A key in a
   // node_modules folder is a dependency, and a key that leaves the root is a
-  // folder outside the repo.
+  // folder outside the repo. The root is always there: npm writes no entry
+  // for it when its package.json has no field that npm records, such as a name
+  // or a dependency (@npmcli/arborist 10.0.5, lib/shrinkwrap.js:959).
   projects(): string[] {
-    return this.#packages
+    const recorded = this.#packages
       .map(([key]) => key)
       .filter((key) => !inNodeModules(key) && !leavesRoot(key));
+    return [...new Set(['', ...recorded])];
   }
 
   // The dependencies that npm recorded for one project, `""` for the root,

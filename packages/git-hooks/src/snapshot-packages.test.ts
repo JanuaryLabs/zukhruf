@@ -138,6 +138,29 @@ async function nestedProject(
   await repo.npm(join(repo.root, project), 'install', '--ignore-scripts');
 }
 
+test('a repo whose lockfile has no entry for the root, as npm writes it for a package.json with no name and no dependency, resolves the packages of its node_modules in the snapshot (#3434)', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await npmRepository(folder.path);
+  await repo.npm(repo.root, 'install');
+  const lockfile = await readFile(join(repo.root, 'package-lock.json'), 'utf8');
+  assert.doesNotMatch(lockfile, /"":/);
+  await mkdir(join(repo.root, 'node_modules/probe-dep'), { recursive: true });
+  await repo.write('node_modules/.package-lock.json', lockfile);
+  await repo.write(
+    'node_modules/probe-dep/package.json',
+    '{ "name": "probe-dep", "version": "1.0.0" }\n',
+  );
+  await repo.git('add', '.gitignore', 'package.json', 'package-lock.json');
+
+  // Act
+  const result = await repo.commit('no root entry');
+
+  // Assert
+  assert.equal(result.code, 0, result.stderr);
+  assert.deepEqual(shown(result.stderr).from, { '.': '1.0.0' });
+});
+
 test('a project with its own lockfile outside the workspaces, whose installed packages match it, resolves the packages of its own install in the snapshot, and the root resolves its own', async () => {
   // Arrange
   await using folder = await new TemporaryFiles().directory('git-hooks-');
