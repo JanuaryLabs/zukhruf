@@ -3,13 +3,16 @@ import { EventEmitter } from 'node:events';
 import { mkdirSync, realpathSync } from 'node:fs';
 
 import type { Clock } from '@zukhruf/async';
+import { FencingToken } from '@zukhruf/fencing';
 import { PipeEndpoint } from '@zukhruf/pipes';
 import { ConnectionSupervisor } from '@zukhruf/rpc';
 
 import type { LockHandle } from '../../mutex/lease.ts';
 import type { AcquireOptions, FifoLockStore } from '../../mutex/lock-store.ts';
+import type { LockRequest } from '../remote/protocol.ts';
 import { RemoteLockClient } from '../remote/remote-lock-client.ts';
 import { ElectingConnector } from './electing-connector.ts';
+import { jsonLine } from './json-line.ts';
 import { LocalDirectoryConnector } from './local-directory-connector.ts';
 import { LockServer } from './lock-server.ts';
 import { RecordingConnector } from './recording-connector.ts';
@@ -30,6 +33,22 @@ export interface SocketStoreOptions {
   leaseDuration?: number;
   /** The clock of every wait of the store: `globalThis` in production, a fake clock in a test. */
   clock: Clock;
+}
+
+/**
+ * Throws the `RangeError` of the encode for a key too long to reassert. A
+ * reassert with the longest token (EpochTokenSource mints up to 63 bits) is
+ * the longest line that carries a key. Once it can be made, no later send of
+ * the key throws.
+ */
+function assertReassertable(key: string) {
+  const reassert: LockRequest = {
+    op: 'reassert',
+    id: randomUUID(),
+    key,
+    token: new FencingToken((1n << 63n) - 1n).toString(),
+  };
+  jsonLine(reassert);
 }
 
 /**
@@ -109,11 +128,13 @@ export class SocketStore
     );
   }
 
-  acquire(key: string, options?: AcquireOptions): Promise<LockHandle> {
+  async acquire(key: string, options?: AcquireOptions): Promise<LockHandle> {
+    assertReassertable(key);
     return this.#client.acquire(key, options);
   }
 
-  tryAcquire(key: string): Promise<LockHandle | undefined> {
+  async tryAcquire(key: string): Promise<LockHandle | undefined> {
+    assertReassertable(key);
     return this.#client.tryAcquire(key);
   }
 

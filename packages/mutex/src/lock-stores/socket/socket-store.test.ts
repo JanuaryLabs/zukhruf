@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { constants } from 'node:buffer';
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, readdir, rm, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -675,6 +676,31 @@ describe('Socket store with a key too long to send', () => {
     const entered = await mutex.acquire('product:42', async () => 'entered', {
       signal: t.signal,
     });
+    assert.equal(entered, 'entered');
+  });
+
+  // A key that is granted and cannot be reasserted ends the process of its holder at the next reconnect.
+  test('an acquire and a try of a key whose own line would fit, and whose reassert after a reconnect could be one character too long, reject with a RangeError, and the store still grants another key (the test takes about 1.2 GB of memory)', async (t) => {
+    // Arrange
+    const longestToken = (1n << 63n) - 1n;
+    const line = `{"op":"reassert","id":"${randomUUID()}","key":"","token":"${longestToken}"}\n`;
+    const room = constants.MAX_STRING_LENGTH - line.length + 1;
+    // JSON writes the first character in six, so the key itself is small.
+    const key = '\u0001'.repeat(Math.floor(room / 6)) + 'x'.repeat(room % 6);
+    const tooLong = { name: 'RangeError', message: 'Invalid string length' };
+    await using directory = await new TemporaryFiles().directory('mutex-test-');
+    await using store = new SocketStore(directory.path, {
+      clock: globalThis,
+    });
+
+    // Act and assert
+    await assert.rejects(store.acquire(key, { signal: t.signal }), tooLong);
+    await assert.rejects(store.tryAcquire(key), tooLong);
+    const entered = await new Mutex(store).acquire(
+      'product:42',
+      async () => 'entered',
+      { signal: t.signal },
+    );
     assert.equal(entered, 'entered');
   });
 });

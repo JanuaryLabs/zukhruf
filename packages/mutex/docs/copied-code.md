@@ -25,7 +25,7 @@ The paths are in `packages/mutex/src/lock-stores`. The code that the single flig
 
 - Places: `DelegatingLockStore` (`remote/delegating-lock-store.ts`), and `SocketStore` (`socket/socket-store.ts`).
 - Same: `acquire`, `tryAcquire` and `isHeld` give each call to the lock store that does the work.
-- Differs: `SocketStore` gives each call to its own `RemoteLockClient`. It extends `EventEmitter` for its role events, and a class has only one base class, so it cannot extend `DelegatingLockStore`. A new operation of `LockStore` goes into both places, as `isHeld` did in fb6456b.
+- Differs: `SocketStore` gives each call to its own `RemoteLockClient`. Its `acquire` and `tryAcquire` first refuse a key that is too long to reassert (backlog #10913, after the single flight's `7e78ffb73`); [the single flight's note](../../single-flight/docs/copied-from-mutex.md#knowledge-shared-with-the-mutex) records that rule. `SocketStore` extends `EventEmitter` for its role events, and a class has only one base class, so it cannot extend `DelegatingLockStore`. A new operation of `LockStore` goes into both places, as `isHeld` did in fb6456b.
 
 **The second check under the reclaim lock.**
 
