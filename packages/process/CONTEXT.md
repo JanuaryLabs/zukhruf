@@ -72,9 +72,12 @@ _Avoid_: Raw output, pipe (for the stream itself)
 An end that the caller of a run accepts, such as exit code 0. For any other end, the caller throws an `ExitError`.
 
 **Missing program**:
-A program with no file at its path, or whose name is not on the `PATH` of the environment of the command. A person installs it.
+A program with no file at its path, or whose name is not on the `PATH` of the environment of the command. On Windows, the interpreter that a script names can be the missing program too. A person installs it.
 _Avoid_: Command not found (a shell says it with exit code 127, which is an end)
 
+**Not executable program**:
+A program that this user may not run: it has no execute permission, it is not a file, or a folder above it is closed. On Windows, also a script whose interpreter is a script too, or whose first line the package does not read. A person corrects it.
+
 **Refused start**:
-A start that was not made for a reason other than a missing or closed folder or program: the system refuses it, such as one whose arguments pass its limit; the package refuses a null byte in the file, an argument or a value of `env` before the system is asked, and on Windows a line break that `cmd.exe` would get; or the program's own file on the `PATH` cannot be resolved, such as a link to itself.
+A start that was not made for a reason other than a missing program, a not executable program, or a missing or closed folder: the system refuses it, such as one whose arguments pass its limit; the package refuses a null byte in the file, an argument or a value of `env` before the system is asked, and on Windows a line break that `cmd.exe` would get; or the program's own file on the `PATH` cannot be resolved, such as a link to itself.
 _Avoid_: Failed run (a run that ended with an exit code did start)
