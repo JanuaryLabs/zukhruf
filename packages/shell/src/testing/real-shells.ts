@@ -334,8 +334,8 @@ export async function runIn(
     );
   else await symlink(shell.path, join(root, 'bin', shell.name));
   await symlink('/bin/sh', join(root, 'bin', 'sh'));
-  // env is the real one: @zukhruf/process starts each program through /usr/bin/env, which
-  // NixOS's envfs resolves on the program's PATH, so a stub env would stand in for it.
+  // env is the real one, as a nested shell is: a stub env would not start the program of
+  // `env A=1 git push`, so the row would not show it.
   await symlink('/usr/bin/env', join(root, 'bin', 'env'));
   await output(
     shell.path,

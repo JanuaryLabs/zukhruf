@@ -5,6 +5,7 @@
 - Item: #9189
 - Amended 2026-12-25 (#9235): the walk no longer yields the second of the two unsound facts under Measurement, `git push {}` for `find . -exec git push {} \;`. A word with a `{}` in the command of a find action is unknown, and a `+` ends the command only after a `{}`, or after a word the walk does not know.
 - Amended 2026-12-25 (#10159): beside the hand-written rows, `word-fields-oracle.test.ts` compares the fields the walk gives a word with those bash 5.3 makes of it, for the 2,500 words that `src/testing/word-fields.ts` generates from the seed `field-oracle` and for each word that an earlier run found; it does not cover zsh and dash, a pathname expansion beyond the six files of its folder, or a locale other than C.
+- Amended 2026-12-25 (zukhruf #11093): a stub named env no longer stands in for the `/usr/bin/env` of @zukhruf/process, as Measurement says, because the shell that opens it no longer has the program's PATH. The tree's env stays the real one for the rows that name env: a stub env records its own start and does not start the program behind it.
 
 ## Context
 
