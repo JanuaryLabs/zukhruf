@@ -57,6 +57,57 @@ describe('Launchd', { concurrency: true }, () => {
     assert.throws(() => launchd.service('dev.zukhruf\0x'), RangeError);
   });
 
+  test('the message of a refused label of 128 characters quotes it whole, with no mark', () => {
+    // Arrange
+    const launchd = Launchd.daemons({ clock: globalThis });
+    const label = `${'k'.repeat(127)}/`;
+
+    // Act
+    const service = () => launchd.service(label);
+
+    // Assert
+    assert.throws(service, {
+      name: 'RangeError',
+      message: `A label names its job file, so it must be one file name: "${label}"`,
+    });
+  });
+
+  test('the message of a refused label of 129 characters keeps the first 128 and marks the cut', () => {
+    // Arrange
+    const launchd = Launchd.daemons({ clock: globalThis });
+    const label = `${'k'.repeat(128)}/`;
+
+    // Act
+    const service = () => launchd.service(label);
+
+    // Assert
+    assert.throws(service, {
+      name: 'RangeError',
+      message: `A label names its job file, so it must be one file name: "${'k'.repeat(128)}"...`,
+    });
+  });
+
+  test('a refused flat label of 256 MiB (the test takes 512 MiB of memory) gives the error, and the process goes on', () => {
+    // Arrange: '/'.repeat(n) is not flat, and does not meet the V8 abort
+    // (#10889). The byte is 47, a slash, as a label of letters only is not refused.
+    const launchd = Launchd.daemons({ clock: globalThis });
+    const label = Buffer.alloc(256 * 1024 * 1024, 47).toString('latin1');
+
+    // Act
+    const service = () => launchd.service(label);
+
+    // Assert
+    assert.throws(service, (error) => {
+      assert.ok(error instanceof RangeError);
+      assert.equal(
+        error.message.length,
+        `A label names its job file, so it must be one file name: "${'/'.repeat(128)}"...`
+          .length,
+      );
+      return true;
+    });
+  });
+
   test('install writes the job file with the keys of each dictionary sorted, with mode 0644, and loads it in the domain of the console owner', async () => {
     // Arrange
     const label = `${PREFIX}golden`;

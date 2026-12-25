@@ -51,7 +51,7 @@ An install is a reconcile. It renders the job to the bytes of its job file, and 
 - **The same bytes, and the service is loaded.** The install does nothing. A second install of the same job does not restart the process.
 - **The same bytes, and the service is not loaded.** The install enables the service and bootstraps it.
 - **Other bytes, or no file.** The install boots out the old service, and waits until launchd forgets it. It writes the job file with mode `0644` in one step. Then it enables the service and bootstraps it. Thus a changed job replaces the old service, and launchd reads the new file. An install that fails or stops halfway leaves the old bytes in the file, so the next install does the work again.
-- **A label that is not one file name.** The label names the job file. An empty label, a label with `/` or a NUL character, and the labels `.` and `..` throw a `RangeError` before any file or launchctl call.
+- **A label that is not one file name.** The label names the job file. An empty label, a label with `/` or a NUL character, and the labels `.` and `..` throw a `RangeError` before any file or launchctl call. The message quotes a label of at most 128 characters whole. It keeps the first 128 characters of a longer label, and `...` after the closing quote says that it is cut ([ADR 0007 of `@zukhruf/errors`](../../errors/docs/adr/0007-an-error-names-a-callers-text-by-quote-which-keeps-its-first-128-characters.md)). The error has no property for the label: the whole label is the one that the caller gave.
 
 The package sorts the keys of each dictionary before it renders them, so the order of the keys in your object does not change the bytes ([ADR 0008](./docs/adr/0008-the-job-file-is-rendered-by-the-plist-package-with-sorted-keys.md)).
 

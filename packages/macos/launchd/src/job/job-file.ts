@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { type PlistValue, build } from 'plist';
 
 import type { Clock } from '@zukhruf/async';
+import { quote } from '@zukhruf/errors';
 import { atomicWrite, isErrno } from '@zukhruf/fs';
 
 import { PermissionDeniedError } from '../errors.ts';
@@ -21,7 +22,7 @@ export class JobFile {
   constructor(folder: string, label: string) {
     if (!JobFile.#isFileName(label)) {
       throw new RangeError(
-        `A label names its job file, so it must be one file name: ${JSON.stringify(label)}`,
+        `A label names its job file, so it must be one file name: ${quote(label)}`,
       );
     }
     this.label = label;
