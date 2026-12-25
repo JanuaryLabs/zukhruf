@@ -235,6 +235,11 @@ export class SqliteDeclaration {
           for (const object of this.#undeclared(database))
             drop(database, object);
           const stale = this.#stale(database);
+          // A view that the declaration makes an index leaves the checks of the
+          // views: SQLite can read no index, so it would count as broken.
+          for (const { object, found } of stale)
+            if (found.type === 'view' && object.type !== 'view')
+              views.delete(found.name);
           if (rows === 'keep') {
             const rebuilt = this.#keep(database, stale);
             this.#create(database);

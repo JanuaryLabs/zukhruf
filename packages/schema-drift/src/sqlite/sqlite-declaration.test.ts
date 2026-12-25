@@ -1239,6 +1239,191 @@ void test.each(
     }),
 );
 
+void test.each(
+  [
+    {
+      name: 'no other change',
+      rows: 'keep',
+      id: 'INTEGER',
+      dropped: [],
+      left: 1,
+    },
+    {
+      name: 'and a rebuild of the table that the view read',
+      rows: 'keep',
+      id: 'INTEGER NOT NULL',
+      dropped: [],
+      left: 1,
+    },
+    {
+      name: 'and a removed table',
+      rows: 'keep',
+      id: 'INTEGER',
+      dropped: ['CREATE TABLE notes (id INTEGER)'],
+      left: 1,
+    },
+    {
+      name: 'and a removed table',
+      rows: 'replace',
+      id: 'INTEGER',
+      dropped: ['CREATE TABLE notes (id INTEGER)'],
+      left: 0,
+    },
+  ] as const,
+  ({ name, rows: given, id, dropped, left }) =>
+    test(`apply with rows ${given} makes an index under the name of a view that the declaration no longer names, in another letter case: ${name}`, async () => {
+      await using scratch = await new TemporaryFiles().directory('drift-');
+      using database = open(join(scratch.path, 'data.sqlite'));
+      new SqliteDeclaration(
+        [
+          'CREATE TABLE runs (id INTEGER)',
+          'CREATE VIEW named AS SELECT id FROM runs',
+          ...dropped,
+        ],
+        { name: 'test' },
+      ).apply(database, { rows: 'keep' });
+      database.exec('INSERT INTO runs VALUES (1)');
+      const declaration = new SqliteDeclaration(
+        [`CREATE TABLE runs (id ${id})`, 'CREATE INDEX NAMED ON runs (id)'],
+        { name: 'test' },
+      );
+
+      declaration.apply(database, { rows: given });
+
+      assert.deepEqual(declaration.drift(database), {
+        drift: 'fits',
+        objects: [],
+        leftovers: [],
+      });
+      assert.equal(count(database, 'runs'), left);
+      assert.deepEqual(ledger(database), [
+        { kind: 'index', name: 'NAMED', owner: 'test' },
+        { kind: 'table', name: 'runs', owner: 'test' },
+      ]);
+    }),
+);
+
+void test.each(
+  [
+    {
+      name: 'an index that becomes a view',
+      before: 'CREATE INDEX named ON runs (id)',
+      after: 'CREATE VIEW named AS SELECT id FROM runs',
+      made: { type: 'view', name: 'named' },
+    },
+    {
+      name: 'a view that becomes a table',
+      before: 'CREATE VIEW named AS SELECT id FROM runs',
+      after: 'CREATE TABLE named (id INTEGER)',
+      made: { type: 'table', name: 'named' },
+    },
+    {
+      name: 'a view that goes, and a trigger that takes its name',
+      before: 'CREATE VIEW named AS SELECT id FROM runs',
+      after: 'CREATE TRIGGER named AFTER INSERT ON runs BEGIN SELECT 1; END',
+      made: { type: 'trigger', name: 'named' },
+    },
+  ],
+  ({ name, before, after, made }) =>
+    test(`with rows keep, an object without rows gives its name to another kind of object, and the tables keep their rows: ${name}`, async () => {
+      await using scratch = await new TemporaryFiles().directory('drift-');
+      using database = open(join(scratch.path, 'data.sqlite'));
+      const runs = 'CREATE TABLE runs (id INTEGER)';
+      new SqliteDeclaration([runs, before], { name: 'test' }).apply(database, {
+        rows: 'keep',
+      });
+      database.exec('INSERT INTO runs VALUES (1)');
+      const declaration = new SqliteDeclaration([runs, after], {
+        name: 'test',
+      });
+
+      declaration.apply(database, { rows: 'keep' });
+
+      assert.equal(declaration.drift(database).drift, 'fits');
+      assert.deepEqual(rows(database, 'SELECT * FROM runs'), [{ id: 1 }]);
+      assert.deepEqual(
+        rows(
+          database,
+          "SELECT type, name FROM sqlite_schema WHERE name = 'named'",
+        ),
+        [made],
+      );
+    }),
+);
+
+void test.each(
+  [
+    {
+      name: 'a rebuild drops the column that it reads',
+      stored: ['CREATE VIEW labels AS SELECT label FROM runs'],
+      declared: [
+        'CREATE TABLE runs (id INTEGER)',
+        'CREATE VIEW labels AS SELECT label FROM runs',
+      ],
+    },
+    {
+      name: 'it is stale too, and a rebuild drops the column that it reads',
+      stored: ['CREATE VIEW labels AS SELECT id FROM runs'],
+      declared: [
+        'CREATE TABLE runs (id INTEGER)',
+        'CREATE VIEW labels AS SELECT label FROM runs',
+      ],
+    },
+    {
+      name: 'a stale trigger has its name, and a rebuild drops the column that it reads',
+      stored: [
+        'CREATE VIEW labels AS SELECT label FROM runs',
+        'CREATE TRIGGER labels AFTER INSERT ON runs BEGIN SELECT 1; END',
+      ],
+      declared: [
+        'CREATE TABLE runs (id INTEGER)',
+        'CREATE VIEW labels AS SELECT label FROM runs',
+        'CREATE TRIGGER labels AFTER INSERT ON runs BEGIN SELECT 2; END',
+      ],
+    },
+    {
+      name: 'it reads the view that becomes the index',
+      stored: ['CREATE VIEW labels AS SELECT id FROM named'],
+      declared: [
+        'CREATE TABLE runs (id INTEGER, label TEXT)',
+        'CREATE VIEW labels AS SELECT id FROM named',
+      ],
+    },
+  ],
+  ({ name, stored: made, declared }) =>
+    test(`with rows keep, apply that makes a view an index still refuses to break another view, names that view, and changes nothing: ${name}`, async () => {
+      await using scratch = await new TemporaryFiles().directory('drift-');
+      using database = open(join(scratch.path, 'data.sqlite'));
+      new SqliteDeclaration(
+        [
+          'CREATE TABLE runs (id INTEGER, label TEXT)',
+          'CREATE VIEW named AS SELECT id FROM runs',
+          ...made,
+        ],
+        { name: 'test' },
+      ).apply(database, { rows: 'keep' });
+      database.exec("INSERT INTO runs VALUES (1, 'a')");
+      const before = stored(database);
+      const claimed = ledger(database);
+      const declaration = new SqliteDeclaration(
+        [...declared, 'CREATE INDEX named ON runs (id)'],
+        { name: 'test' },
+      );
+
+      assert.throws(() => declaration.apply(database, { rows: 'keep' }), {
+        message: 'The rebuild breaks the view labels.',
+      });
+
+      assert.deepEqual(stored(database), before);
+      assert.deepEqual(ledger(database), claimed);
+      assert.deepEqual(rows(database, 'SELECT * FROM runs'), [
+        { id: 1, label: 'a' },
+      ]);
+      assert.equal(pragma(database, 'foreign_keys'), 1);
+      assert.equal(pragma(database, 'legacy_alter_table'), 0);
+    }),
+);
+
 test('with rows replace, a stale trigger can have the name of a table that another table refers to', async () => {
   await using scratch = await new TemporaryFiles().directory('drift-');
   using database = open(join(scratch.path, 'data.sqlite'));
@@ -2677,6 +2862,20 @@ void test.each(
       owned: 'CREATE VIEW named AS SELECT id FROM runs',
       declared: 'CREATE TABLE named (id INTEGER)',
       held: 'named (view)',
+    },
+    {
+      name: 'an index under the name of its view',
+      rows: 'keep',
+      owned: 'CREATE VIEW named AS SELECT id FROM runs',
+      declared: 'CREATE INDEX named ON notes (id)',
+      held: 'named (view)',
+    },
+    {
+      name: 'a view under the name of its index',
+      rows: 'keep',
+      owned: 'CREATE INDEX named ON runs (id)',
+      declared: 'CREATE VIEW named AS SELECT 1 AS id',
+      held: 'named (index)',
     },
   ] as const,
   ({ name, rows: given, owned, declared, held }) =>
