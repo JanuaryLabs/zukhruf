@@ -57,6 +57,16 @@ async function templateNames(observer: PostgresDatabase): Promise<string[]> {
   return rows.map(({ name }) => name);
 }
 
+/** The number of sessions on the server of `observer` that wait for a lock of another session. */
+async function blockedSessions(observer: PostgresDatabase): Promise<number> {
+  const { rows } = await observer
+    .pool()
+    .query<{ pid: number }>(
+      "SELECT pid FROM pg_stat_activity WHERE backend_type = 'client backend' AND cardinality(pg_blocking_pids(pid)) > 0",
+    );
+  return rows.length;
+}
+
 /** A build that writes `rows` rows of 256 characters, about 290 bytes each, into a table `filler`. */
 const filler = (rows: number) => async (database: PostgresDatabase) => {
   await database
@@ -227,6 +237,120 @@ test('a process killed during its build leaves no template: the next database() 
   // Assert
   assert.equal(builds, 1);
   assert.deepEqual(await publicTables(database), ['whole']);
+});
+
+test('a database() that runs while the first template of a server is published waits for it and gives a clone (#10023)', async (t) => {
+  // Arrange: on a new server, an open transaction that creates the table of
+  // the templates stops the builder where it creates that table.
+  const scope = randomUUID();
+  const server = scoped(scope);
+  const calls: Promise<PostgresDatabase>[] = [];
+  let builds = 0;
+  const template = server.template({
+    key: randomUUID(),
+    async build(database) {
+      builds++;
+      await database.pool().query('CREATE TABLE items (id int)');
+    },
+  });
+  try {
+    await using disposal = new AsyncDisposableStack();
+    const observer = disposal.use(await server.database());
+    disposal.defer(async () => {
+      for (const call of await Promise.allSettled(calls))
+        if (call.status === 'fulfilled') await call.value.cleanup();
+    });
+    const holder = clientOf(observer, 'postgres');
+    disposal.defer(() => holder.end());
+    await holder.connect();
+    await holder.query('BEGIN');
+    await holder.query('CREATE TABLE zukhruf_testing_templates (name text)');
+    calls.push(template.database());
+    await waitFor(
+      async () => assert.equal(await blockedSessions(observer), 1),
+      { signal: t.signal },
+    );
+
+    // Act: a second call runs until it waits too, or settles, and then the builder goes on.
+    let settled = false;
+    const second = template.database();
+    calls.push(second);
+    const settle = () => {
+      settled = true;
+    };
+    void second.then(settle, settle);
+    await waitFor(
+      async () => assert.ok(settled || (await blockedSessions(observer)) === 2),
+      { signal: t.signal },
+    );
+    await holder.query('ROLLBACK');
+    const clones = await Promise.all(calls);
+
+    // Assert
+    for (const clone of clones)
+      assert.deepEqual(await publicTables(clone), ['items']);
+    assert.equal(builds, 1);
+  } finally {
+    await removeScope(scope);
+  }
+});
+
+test('a database() whose signal aborts while its template is published leaves no template, and the next database() builds it again (#10023)', async (t) => {
+  // Arrange: on a server that has the table of the templates, a lock on that
+  // table stops the builder where it writes the row of its template.
+  const scope = randomUUID();
+  const server = scoped(scope);
+  let builds = 0;
+  const template = server.template({
+    key: randomUUID(),
+    async build(database) {
+      builds++;
+      await database.pool().query('CREATE TABLE items (id int)');
+    },
+  });
+  try {
+    await using disposal = new AsyncDisposableStack();
+    const observer = disposal.use(
+      await server
+        .template({ key: randomUUID(), build: async () => {} })
+        .database(),
+    );
+    const before = await templateNames(observer);
+    const holder = clientOf(observer, 'postgres');
+    disposal.defer(() => holder.end());
+    await holder.connect();
+    await holder.query('BEGIN');
+    await holder.query('LOCK TABLE zukhruf_testing_templates IN SHARE MODE');
+    const controller = new AbortController();
+    const outcome = template.database({ signal: controller.signal }).then(
+      async (database) => {
+        await database.cleanup();
+        return 'resolved';
+      },
+      (error: unknown) => error,
+    );
+    await waitFor(
+      async () => assert.equal(await blockedSessions(observer), 1),
+      { signal: t.signal },
+    );
+
+    // Act: the session of the builder ends, then its server process goes on and finds it gone.
+    controller.abort();
+    await holder.query('ROLLBACK');
+    assert.equal(
+      await untilAborted(outcome, t.signal),
+      controller.signal.reason,
+    );
+    const left = await templateNames(observer);
+    await using database = await template.database();
+
+    // Assert
+    assert.deepEqual(left, before);
+    assert.equal(builds, 2);
+    assert.deepEqual(await publicTables(database), ['items']);
+  } finally {
+    await removeScope(scope);
+  }
 });
 
 test('a build that leaves its own client connected still gives clones', async () => {

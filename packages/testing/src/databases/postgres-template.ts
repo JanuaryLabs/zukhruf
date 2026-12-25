@@ -78,9 +78,10 @@ export async function databaseExists(
 /**
  * Makes the built database `built` the template `template`. No session can
  * stay on a template, since a clone fails while one does (55006): new sessions
- * are refused first, then the left ones end. The rename is the commit: a
- * process that dies before it leaves a database whose undo step drops it;
- * after it, the template is whole.
+ * are refused first, then the left ones end. The rename, the mark and the row
+ * of the ledger are one transaction, so another process sees the template only
+ * with its row (#10023): a process that dies before the commit leaves a
+ * database whose undo step drops it; after it, the template is whole.
  */
 export async function publishTemplate(
   session: pg.ClientBase,
@@ -92,10 +93,10 @@ export async function publishTemplate(
     'SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity WHERE datname = $1',
     [built],
   );
-  await session.query(`ALTER DATABASE "${built}" RENAME TO "${template}"`);
-  await session.query(`ALTER DATABASE "${template}" WITH IS_TEMPLATE true`);
   await session.query('BEGIN');
   try {
+    await session.query(`ALTER DATABASE "${built}" RENAME TO "${template}"`);
+    await session.query(`ALTER DATABASE "${template}" WITH IS_TEMPLATE true`);
     await session.query(`SELECT pg_advisory_xact_lock(hashtext('${LEDGER}'))`);
     await session.query(
       `CREATE TABLE IF NOT EXISTS ${LEDGER} (name text PRIMARY KEY, cloned_at timestamptz NOT NULL)`,
