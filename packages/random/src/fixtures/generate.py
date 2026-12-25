@@ -18,7 +18,10 @@
 #   size) with replacement, choice(n, size, replace=False), and
 #   choice(arange(n), size, replace=False);
 # - refusals: the calls for which NumPy raises, with the class and the
-#   message of the error; a NaN weight is the string "NaN".
+#   message of the error;
+# - refusals_of_empty_ranges: the refusals of a range between 0 and 1, which
+#   truncates to no integers. A draw that does not truncate it never ends.
+# A NaN and an infinity are the strings "NaN", "Infinity" and "-Infinity".
 # A seed of 2^53 or more is a decimal string, which JSON.parse keeps exact.
 # Never edit expected.json by hand: run this script again.
 import json
@@ -73,7 +76,7 @@ def random_state_case(case, seed, calls):
     for call in calls:
         name = call[0]
         if name == "randint":
-            results.append(generator.randint(call[1], call[2], call[3]).tolist())
+            results.append(generator.randint(number(call[1]), call[2], call[3]).tolist())
         elif name == "random_sample":
             results.append(generator.random_sample(call[1]).tolist())
         elif name == "uniform":
@@ -113,7 +116,7 @@ def generator_case(case, bits, seed, calls):
             generator.shuffle(values)
             results.append([int(value) for value in values])
         elif name == "integers":
-            results.append(generator.integers(call[1], call[2], call[3]).tolist())
+            results.append(generator.integers(number(call[1]), call[2], call[3]).tolist())
         elif name == "random":
             results.append(generator.random(call[1]).tolist())
         elif name == "permutation":
@@ -137,7 +140,7 @@ def generator_case(case, bits, seed, calls):
 
 
 def number(value):
-    return float("nan") if value == "NaN" else value
+    return float(value) if isinstance(value, str) else value
 
 
 def refusal(case, make, seed, call=None):
@@ -157,9 +160,21 @@ def refusal(case, make, seed, call=None):
         if call is not None:
             name = call[0]
             if name == "integers":
-                generator.integers(call[1], call[2], call[3])
+                generator.integers(number(call[1]), number(call[2]), number(call[3]))
+            elif name == "random":
+                generator.random(number(call[1]))
+            elif name == "random_sample":
+                generator.random_sample(number(call[1]))
+            elif name == "uniform":
+                generator.uniform(size=number(call[1]))
+            elif name == "permutation":
+                generator.permutation(number(call[1]))
+            elif name == "generate_state":
+                generator.generate_state(number(call[1]), dtype=np.uint32)
+            elif name == "choice_n_no_replace":
+                generator.choice(number(call[1]), call[2], replace=False)
             elif name == "randint":
-                generator.randint(call[1], call[2], call[3])
+                generator.randint(number(call[1]), number(call[2]), number(call[3]))
             elif name == "choice_no_replace" and make == "default_rng":
                 generator.choice(np.arange(call[1]), size=call[2], replace=False)
             elif name == "choice_no_replace":
@@ -167,14 +182,14 @@ def refusal(case, make, seed, call=None):
             elif name == "choice":
                 generator.choice(array(call[1]), call[2])
             elif name == "choice_n":
-                generator.choice(call[1], call[2])
+                generator.choice(number(call[1]), call[2])
             elif name == "choice_weights":
                 generator.choice(call[1], call[2], p=[number(weight) for weight in call[3:]])
             elif name == "choice_weights32":
                 generator.choice(call[1], call[2], p=np.array(call[3:], dtype=np.float32))
             else:
                 raise AssertionError(name)
-    except (ValueError, TypeError) as error:
+    except (ValueError, TypeError, OverflowError, IndexError) as error:
         return {"case": case, "make": make, "seed": seed_json(seed), "call": call, "raises": type(error).__name__, "message": str(error)}
     raise AssertionError(f"NumPy did not raise: {case}")
 
@@ -231,6 +246,16 @@ random_state_cases = [
     random_state_case("no items of an empty array, and randint of size 0 for any bounds, draw nothing", 13, [
         ["choice", 0, 0], ["randint", 5, 5, 0], ["randint", 5, 4, 0], ["randint", 0, 2**33, 0], ["randint", 0, 10, 3],
     ]),
+    random_state_case("float bounds truncate toward zero, as NumPy casts them to int64", 42, [
+        ["randint", 0.5, 1.5, 3], ["randint", -2.7, 3.9, 6], ["randint", -0.5, 2.5, 6], ["randint", 0, 2**32 + 0.5, 2],
+    ]),
+    random_state_case("integers from -2^53 and up to 2^53", 42, [
+        ["randint", -(2**53), -(2**53) + 4, 4], ["randint", 2**53 - 4, 2**53, 4],
+    ]),
+    random_state_case("a permutation of a negative n is empty and draws nothing", 42, [
+        ["permutation", -1], ["permutation", 0], ["randint", 0, 1000, 3],
+    ]),
+    random_state_case("randint of size 0 with a NaN bound draws nothing", 42, [["randint", "NaN", 5, 0], ["randint", 0, 1000, 3]]),
 ]
 
 generator_cases = [
@@ -321,6 +346,13 @@ generator_cases = [
     generator_case("float bounds truncate toward zero, as NumPy casts them to int64", "pcg64", 5, [
         ["integers", 0.5, 1.5, 3], ["integers", -2.7, 3.9, 6], ["integers", 0, 2**32 + 0.5, 2],
     ]),
+    generator_case("integers from -2^53 and up to 2^53", "pcg64", 42, [
+        ["integers", -(2**53), -(2**53) + 4, 4], ["integers", 2**53 - 4, 2**53, 4], ["integers", -(2**53), 0, 2],
+    ]),
+    generator_case("a permutation of a negative n is empty and draws nothing", "pcg64", 42, [
+        ["permutation", -1], ["permutation", 0], ["integers", 0, 1000, 3],
+    ]),
+    generator_case("integers of size 0 with a NaN bound draw nothing", "pcg64", 42, [["integers", "NaN", 5, 0], ["integers", 0, 1000, 3]]),
 ]
 
 refusals = [
@@ -356,6 +388,97 @@ refusals = [
     refusal("RandomState.choice with a negative weight", "RandomState", 0, ["choice_weights", 3, 2, 0.5, -0.1, 0.6]),
     refusal("RandomState.choice with float64 weights that sum to 1 + 2e-4", "RandomState", 0, ["choice_weights", 3, 2, 0.5, 0.2502, 0.25]),
     refusal("RandomState.choice with float32 weights that sum to 1 + 4e-4", "RandomState", 0, ["choice_weights32", 3, 2, 0.5, 0.2504, 0.25]),
+    refusal("randint with a fractional low = high below 1", "RandomState", 0, ["randint", 0.5, 0.5, 1]),
+    refusal("randint with a fractional low > high", "RandomState", 0, ["randint", 5.7, 5.2, 1]),
+    refusal("randint with a NaN low", "RandomState", 0, ["randint", "NaN", 5, 1]),
+    refusal("randint with a NaN high", "RandomState", 0, ["randint", 0, "NaN", 1]),
+    refusal("randint with an infinite high", "RandomState", 0, ["randint", 0, "Infinity", 1]),
+    refusal("randint with an infinite low", "RandomState", 0, ["randint", "-Infinity", 5, 1]),
+    refusal("randint with low > high", "RandomState", 0, ["randint", 5, 4, 1]),
+    refusal("randint of a negative size", "RandomState", 0, ["randint", 0, 5, -1]),
+    refusal("randint of a negative size with low = high", "RandomState", 0, ["randint", 5, 5, -1]),
+    refusal("randint of a negative size with a range above 2^32", "RandomState", 0, ["randint", 0, 4294967298, -1]),
+    refusal("randint of a fractional size", "RandomState", 0, ["randint", 0, 5, 1.5]),
+    refusal("randint of a NaN size", "RandomState", 0, ["randint", 0, 5, "NaN"]),
+    refusal("randint of a fractional size with low = high", "RandomState", 0, ["randint", 5, 5, 1.5]),
+    refusal("RandomState.choice of 2.5 items", "RandomState", 0, ["choice_n", 2.5, 8]),
+    refusal("RandomState.choice of 2.5 items with size 0", "RandomState", 0, ["choice_n", 2.5, 0]),
+    refusal("RandomState.choice of NaN items", "RandomState", 0, ["choice_n", "NaN", 1]),
+    refusal("RandomState.choice of infinite items", "RandomState", 0, ["choice_n", "Infinity", 1]),
+    refusal("RandomState.choice of -0.5 items", "RandomState", 0, ["choice_n", -0.5, 1]),
+    refusal("RandomState.choice of a negative size", "RandomState", 0, ["choice_n", 5, -1]),
+    refusal("RandomState.choice of a negative size from 0 items", "RandomState", 0, ["choice_n", 0, -1]),
+    refusal("RandomState.choice of a fractional size", "RandomState", 0, ["choice_n", 5, 1.5]),
+    refusal("RandomState.choice of a negative size from an array", "RandomState", 0, ["choice", 5, -1]),
+    refusal("RandomState.choice without replacement of 2.5 items", "RandomState", 0, ["choice_no_replace", 2.5, 1]),
+    refusal("RandomState.choice without replacement of a negative size", "RandomState", 0, ["choice_no_replace", 5, -1]),
+    refusal("RandomState.choice without replacement of a fractional size", "RandomState", 0, ["choice_no_replace", 5, 1.5]),
+    refusal("RandomState.choice with weights and a negative size", "RandomState", 0, ["choice_weights", 3, -1, 0.5, 0.25, 0.25]),
+    refusal("RandomState.choice with weights and a fractional size", "RandomState", 0, ["choice_weights", 3, 1.5, 0.5, 0.25, 0.25]),
+    refusal("RandomState.choice with fewer weights than items and a negative size", "RandomState", 0, ["choice_weights", 3, -1, 0.5, 0.5]),
+    refusal("RandomState.choice without replacement of a fractional size above the items", "RandomState", 0, ["choice_no_replace", 5, 6.5]),
+    refusal("RandomState.choice without replacement of 5.5 of 5 items", "RandomState", 0, ["choice_no_replace", 5, 5.5]),
+    refusal("RandomState.choice without replacement of a size of -0.5", "RandomState", 0, ["choice_no_replace", 5, -0.5]),
+    refusal("RandomState.choice without replacement of a size of -1.5", "RandomState", 0, ["choice_no_replace", 5, -1.5]),
+    refusal("random_sample of a negative size", "RandomState", 0, ["random_sample", -1]),
+    refusal("random_sample of a fractional size", "RandomState", 0, ["random_sample", 1.5]),
+    refusal("random_sample of a NaN size", "RandomState", 0, ["random_sample", "NaN"]),
+    refusal("uniform of a negative size", "RandomState", 0, ["uniform", -1]),
+    refusal("uniform of a fractional size", "RandomState", 0, ["uniform", 1.5]),
+    refusal("uniform of a NaN size", "RandomState", 0, ["uniform", "NaN"]),
+    refusal("RandomState.permutation of 2.5", "RandomState", 0, ["permutation", 2.5]),
+    refusal("RandomState.permutation of -0.5", "RandomState", 0, ["permutation", -0.5]),
+    refusal("RandomState.permutation of NaN", "RandomState", 0, ["permutation", "NaN"]),
+    refusal("RandomState.permutation of infinity", "RandomState", 0, ["permutation", "Infinity"]),
+    refusal("integers with a NaN low", "default_rng", 0, ["integers", "NaN", 5, 1]),
+    refusal("integers with a NaN high", "default_rng", 0, ["integers", 0, "NaN", 1]),
+    refusal("integers with an infinite high", "default_rng", 0, ["integers", 0, "Infinity", 1]),
+    refusal("integers with an infinite low", "default_rng", 0, ["integers", "-Infinity", 5, 1]),
+    refusal("integers with a fractional low = high below 1", "default_rng", 0, ["integers", 0.5, 0.5, 1]),
+    refusal("integers from 0 to 0.5", "default_rng", 0, ["integers", 0, 0.5, 1]),
+    refusal("integers from 5 to 5.5", "default_rng", 0, ["integers", 5, 5.5, 1]),
+    refusal("integers of a negative size", "default_rng", 0, ["integers", 0, 5, -1]),
+    refusal("integers of a negative size with low = high", "default_rng", 0, ["integers", 5, 5, -1]),
+    refusal("integers of a negative size with a range above 2^53", "default_rng", 0, ["integers", 0, 9007199254740994, -1]),
+    refusal("integers of a negative size from 2^53", "default_rng", 0, ["integers", 9007199254740992, 9007199254740996, -1]),
+    refusal("integers of a fractional size", "default_rng", 0, ["integers", 0, 5, 1.5]),
+    refusal("integers of a NaN size", "default_rng", 0, ["integers", 0, 5, "NaN"]),
+    refusal("integers of a fractional size with low = high", "default_rng", 0, ["integers", 5, 5, 1.5]),
+    refusal("random of a negative size", "default_rng", 0, ["random", -1]),
+    refusal("random of a fractional size", "default_rng", 0, ["random", 1.5]),
+    refusal("random of a NaN size", "default_rng", 0, ["random", "NaN"]),
+    refusal("Generator.permutation of 2.5", "default_rng", 0, ["permutation", 2.5]),
+    refusal("Generator.permutation of -0.5", "default_rng", 0, ["permutation", -0.5]),
+    refusal("Generator.permutation of NaN", "default_rng", 0, ["permutation", "NaN"]),
+    refusal("Generator.permutation of infinity", "default_rng", 0, ["permutation", "Infinity"]),
+    refusal("Generator.choice of 2.5 items", "default_rng", 0, ["choice_n", 2.5, 1]),
+    refusal("Generator.choice of 2.5 items with size 0", "default_rng", 0, ["choice_n", 2.5, 0]),
+    refusal("Generator.choice of NaN items", "default_rng", 0, ["choice_n", "NaN", 1]),
+    refusal("Generator.choice of infinite items", "default_rng", 0, ["choice_n", "Infinity", 1]),
+    refusal("Generator.choice of a negative size", "default_rng", 0, ["choice_n", 5, -1]),
+    refusal("Generator.choice of a negative size from an array", "default_rng", 0, ["choice", 5, -1]),
+    refusal("Generator.choice of a fractional size", "default_rng", 0, ["choice_n", 5, 1.5]),
+    refusal("Generator.choice without replacement of 2.5 items", "default_rng", 0, ["choice_n_no_replace", 2.5, 1]),
+    refusal("Generator.choice without replacement of 2.5 items with size 0", "default_rng", 0, ["choice_n_no_replace", 2.5, 0]),
+    refusal("Generator.choice without replacement of NaN items", "default_rng", 0, ["choice_n_no_replace", "NaN", 1]),
+    refusal("Generator.choice without replacement of infinite items", "default_rng", 0, ["choice_n_no_replace", "Infinity", 1]),
+    refusal("Generator.choice without replacement of a negative size", "default_rng", 0, ["choice_n_no_replace", 5, -1]),
+    refusal("Generator.choice without replacement of a negative size from an array", "default_rng", 0, ["choice_no_replace", 5, -1]),
+    refusal("Generator.choice without replacement of a fractional size", "default_rng", 0, ["choice_n_no_replace", 5, 1.5]),
+    refusal("Generator.choice without replacement of a fractional size above the items", "default_rng", 0, ["choice_n_no_replace", 5, 6.5]),
+    refusal("Generator.choice without replacement of 5.5 of 5 items", "default_rng", 0, ["choice_n_no_replace", 5, 5.5]),
+    refusal("Generator.choice without replacement of a size of -0.5", "default_rng", 0, ["choice_n_no_replace", 5, -0.5]),
+    refusal("Generator.choice without replacement of a size of -1.5", "default_rng", 0, ["choice_n_no_replace", 5, -1.5]),
+    refusal("Generator.choice without replacement of a fractional size above a 50th of 20,000", "default_rng", 0, ["choice_n_no_replace", 20000, 401.5]),
+    refusal("generateState of a negative number of words", "SeedSequence", 42, ["generate_state", -1]),
+    refusal("generateState of a fractional number of words", "SeedSequence", 42, ["generate_state", 1.5]),
+    refusal("generateState of a NaN number of words", "SeedSequence", 42, ["generate_state", "NaN"]),
+]
+
+refusals_of_empty_ranges = [
+    refusal("randint from 0 to 0.5", "RandomState", 0, ["randint", 0, 0.5, 1]),
+    refusal("randint from 5 to 5.5", "RandomState", 0, ["randint", 5, 5.5, 1]),
+    refusal("RandomState.choice of 0.5 items", "RandomState", 0, ["choice_n", 0.5, 1]),
 ]
 
 fixture = {
@@ -366,6 +489,7 @@ fixture = {
     "random_state": random_state_cases,
     "generator_cases": generator_cases,
     "refusals": refusals,
+    "refusals_of_empty_ranges": refusals_of_empty_ranges,
 }
 (HERE / "expected.json").write_text(json.dumps(fixture) + "\n", encoding="utf-8")
 print(f"{fixture['generator']}: " + ", ".join(f"{len(value)} {key}" for key, value in fixture.items() if isinstance(value, list)), file=sys.stderr)

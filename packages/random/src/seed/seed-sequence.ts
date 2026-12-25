@@ -1,3 +1,5 @@
+import { checkSize } from '../arguments.ts';
+
 const MASK32 = 0xffff_ffffn;
 const POOL_SIZE = 4;
 const INIT_A = 0x43b0_d7e5;
@@ -21,6 +23,7 @@ export class SeedSequence {
   // generate_state(nWords, dtype=np.uint32): nWords words from the pool, in
   // turn.
   generateState(nWords: number): Uint32Array {
+    checkSize(nWords);
     const state = new Uint32Array(nWords);
     let hashConst = INIT_B;
     for (let index = 0; index < nWords; index++) {

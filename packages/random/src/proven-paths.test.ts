@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+
+import { test } from '@zukhruf/parameterized-test';
 
 import { RandomState, defaultRng } from './index.ts';
 
@@ -63,6 +64,58 @@ test('RandomState.randint with a range of 2^32 + 1 throws a RangeError, where Nu
   });
 });
 
+void test.each(
+  [
+    [2 ** 53, 2 ** 53 + 4],
+    [-(2 ** 53) - 4, -(2 ** 53)],
+  ] as const,
+  ([low, high]) =>
+    test.each(
+      [
+        ['RandomState.randint', () => new RandomState(0).randint(low, high, 1)],
+        ['Generator.integers', () => defaultRng(0).integers(low, high, 1)],
+      ] as const,
+      ([method, draw]) =>
+        test(`${method} from ${low} to ${high} throws a RangeError, where NumPy draws integers that a number does not hold`, () => {
+          assert.throws(draw, {
+            name: 'RangeError',
+            message: `This port draws integers from -2^53 to 2^53, not from ${low} to ${high}`,
+          });
+        }),
+    ),
+);
+
+// NumPy casts these sizes to int64, a cast that C does not define, so its
+// error for them depends on the processor. No golden fixture holds them.
+void test.each(
+  [
+    [
+      'RandomState.choice',
+      (size: number) => new RandomState(0).choice(5, size, { replace: false }),
+      "Cannot take a larger sample than population when 'replace=False'",
+      'Negative dimensions are not allowed',
+    ],
+    [
+      'Generator.choice',
+      (size: number) => defaultRng(0).choice(5, size, { replace: false }),
+      'Cannot take a larger sample than population when replace is False',
+      'negative dimensions are not allowed',
+    ],
+  ] as const,
+  ([method, draw, larger, negative]) =>
+    test.each(
+      [
+        [Number.NaN, { name: 'TypeError' }],
+        [Number.POSITIVE_INFINITY, { name: 'RangeError', message: larger }],
+        [Number.NEGATIVE_INFINITY, { name: 'RangeError', message: negative }],
+      ] as const,
+      ([size, error]) =>
+        test(`${method} without replacement of a size of ${size} throws a ${error.name}`, () => {
+          assert.throws(() => draw(size), error);
+        }),
+    ),
+);
+
 test('Generator.choice of more than a 50th of a population above 10,000 throws a RangeError, where NumPy shuffles the tail of a permutation', () => {
   const generator = defaultRng(0);
   const population = Array.from({ length: 20_000 }, (_, index) => index);
@@ -78,23 +131,5 @@ test('Generator.choice of more than a 50th of 10,001 throws a RangeError, where 
 
   assert.throws(() => generator.choice(population, 201, { replace: false }), {
     name: 'RangeError',
-  });
-});
-
-test('Generator.integers with a NaN bound throws a RangeError, where NumPy cannot cast NaN to int64', () => {
-  const generator = defaultRng(0);
-
-  assert.throws(() => generator.integers(Number.NaN, 5, 1), {
-    name: 'RangeError',
-    message: 'integers takes finite bounds, not NaN and 5',
-  });
-});
-
-test('Generator.integers with an infinite bound throws a RangeError, where NumPy cannot cast infinity to int64', () => {
-  const generator = defaultRng(0);
-
-  assert.throws(() => generator.integers(0, Number.POSITIVE_INFINITY, 1), {
-    name: 'RangeError',
-    message: 'integers takes finite bounds, not 0 and Infinity',
   });
 });

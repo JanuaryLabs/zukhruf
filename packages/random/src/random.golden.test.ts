@@ -18,17 +18,18 @@ import {
 const seedOf = (seed: number | string): number | bigint =>
   typeof seed === 'string' ? BigInt(seed) : seed;
 
-// A call of the fixture: its name, then its numbers. A NaN weight is the
-// string "NaN".
+// A call of the fixture: its name, then its numbers. JSON holds no NaN and no
+// infinity, so each is a string.
+const NON_FINITE = new Set(['NaN', 'Infinity', '-Infinity']);
 const parse = (call: readonly (string | number)[]): [string, number[]] => {
   const [name, ...args] = call;
   if (typeof name !== 'string') throw new TypeError(`No call ${String(name)}`);
   return [
     name,
     args.map((arg) => {
-      if (arg === 'NaN') return Number.NaN;
-      if (typeof arg !== 'number') throw new TypeError(`No number ${arg}`);
-      return arg;
+      if (typeof arg === 'number') return arg;
+      if (!NON_FINITE.has(arg)) throw new TypeError(`No number ${arg}`);
+      return Number(arg);
     }),
   ];
 };
@@ -152,11 +153,14 @@ void test.each(fixture.generator_cases, (generatorCase) =>
   }),
 );
 
-// NumPy's ValueError is a RangeError here, with NumPy's message; its
-// TypeError is a TypeError, whose message names NumPy's dtypes and is not
-// kept.
+// NumPy's ValueError, OverflowError, IndexError and AxisError are a RangeError
+// here, with NumPy's message; its TypeError is a TypeError, whose message names
+// NumPy's dtypes and is not kept.
 const errorNames = new Map([
   ['ValueError', 'RangeError'],
+  ['OverflowError', 'RangeError'],
+  ['IndexError', 'RangeError'],
+  ['AxisError', 'RangeError'],
   ['TypeError', 'TypeError'],
 ]);
 const errorName = (raises: string): string => {
@@ -190,8 +194,14 @@ void test.each(fixture.refusals, (refusal) =>
         const generator = make(seed);
         if (refusal.call === null) return;
         const [name, [a = 0, b = 0, c = 0, ...weights]] = parse(refusal.call);
+        if (generator instanceof SeedSequence && name === 'generate_state')
+          return generator.generateState(a);
         if (generator instanceof Generator) {
           if (name === 'integers') return generator.integers(a, b, c);
+          if (name === 'random') return generator.random(a);
+          if (name === 'permutation') return generator.permutation(a);
+          if (name === 'choice_n_no_replace')
+            return generator.choice(a, b, { replace: false });
           if (name === 'choice_no_replace')
             return generator.choice(range(a), b, { replace: false });
           if (name === 'choice') return generator.choice(array(a), b);
@@ -199,6 +209,9 @@ void test.each(fixture.refusals, (refusal) =>
         }
         if (generator instanceof RandomState) {
           if (name === 'randint') return generator.randint(a, b, c);
+          if (name === 'random_sample') return generator.randomSample(a);
+          if (name === 'uniform') return generator.uniform(a);
+          if (name === 'permutation') return generator.permutation(a);
           if (name === 'choice_no_replace')
             return generator.choice(a, b, { replace: false });
           if (name === 'choice') return generator.choice(array(a), b);
@@ -215,10 +228,32 @@ void test.each(fixture.refusals, (refusal) =>
 
       assert.throws(
         act,
-        refusal.raises === 'ValueError'
-          ? { name: 'RangeError', message: refusal.message }
-          : { name: 'TypeError' },
+        refusal.raises === 'TypeError'
+          ? { name: 'TypeError' }
+          : { name: 'RangeError', message: refusal.message },
       );
     }),
   ),
+);
+
+// A draw that does not refuse such a range never ends, and it blocks its
+// thread, so no timeout ends it. The stream here throws at its first word, so
+// such a draw fails at once.
+void test.each(fixture.refusals_of_empty_ranges, (refusal) =>
+  test(`${refusal.case} throws a ${errorName(refusal.raises)}, as NumPy raises a ${refusal.raises}, and takes no word of the stream`, (t) => {
+    const [name, [a = 0, b = 0, c = 0]] = parse(refusal.call);
+    const bits = MT19937.legacy(refusal.seed);
+    t.mock.method(bits, 'nextUint32', () => {
+      throw new Error('The refused call took a word of the stream');
+    });
+    const generator = new RandomState(bits);
+
+    const act = () =>
+      name === 'randint' ? generator.randint(a, b, c) : generator.choice(a, b);
+
+    assert.throws(act, {
+      name: errorName(refusal.raises),
+      message: refusal.message,
+    });
+  }),
 );
