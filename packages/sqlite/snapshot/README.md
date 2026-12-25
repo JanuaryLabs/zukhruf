@@ -61,6 +61,7 @@ true
 ## The rules
 
 - `new Snapshot(path)` opens the database read-only. It runs `BEGIN` and a first read at once, so the snapshot holds the moment when it opens, not the moment of the first query of the caller.
+- `new Snapshot(path, { timeout })` sets the busy timeout in milliseconds: how long the snapshot waits for the lock of another connection before it fails with `SQLITE_BUSY` (5). The wait blocks the event loop. The option and its default are those of `open` of [`@zukhruf/sqlite-open`](../open/README.md).
 - The snapshot never opens the file with `immutable`. The owner keeps a persistent WAL, and the newest rows are in it. [ADR 0001](./docs/adr/0001-never-immutable-and-held-only-while-reading.md) tells why.
 - Hold a snapshot only while you read. An open read transaction stops the WAL checkpoint of the owner, and then the WAL of the owner grows. Dispose the snapshot with `using`, or call `[Symbol.dispose]()`.
 - `all(sql, ...parameters)` gives all rows. `iterate(sql, ...parameters)` gives the rows one at a time, for a table that is too large to hold in memory. `prepare(sql, options)` gives a statement of the snapshot with the options of `node:sqlite`. For example, `{ readBigInts: true }` gives each integer as a `bigint`: `all` and `iterate` throw for an integer above 2^53.
@@ -71,7 +72,7 @@ true
 
 ## An owner that lets no reader in
 
-An exclusive owner holds SQLite's exclusive locking mode. It takes the lock at its first write and keeps it until it closes the database. Chrome, Edge, Brave, Arc and Dia hold their History this way. `new Snapshot(path)` then fails with `SQLITE_BUSY` (5). Read the database with `Snapshot.ofExclusiveOwner(path)`:
+An exclusive owner holds SQLite's exclusive locking mode. It takes the lock at its first write and keeps it until it closes the database. Chrome, Edge, Brave, Arc and Dia hold their History this way. `new Snapshot(path)` then waits for the busy timeout and fails with `SQLITE_BUSY` (5). Read the database with `Snapshot.ofExclusiveOwner(path)`:
 
 ```ts
 import { DatabaseChangingError, Snapshot } from '@zukhruf/sqlite-snapshot';
@@ -91,6 +92,8 @@ try {
 - The file stamps of the database and the journal must be the same before and after the copy. When the owner wrote during the copy, the snapshot tries again at once, up to 5 times. Then it throws `DatabaseChangingError`.
 - The snapshot opens the copy for writing one time, so that SQLite rolls back a hot journal in the copy. The snapshot holds the last commit of the owner, and no page of a transaction that the owner did not commit.
 - The snapshot never writes a file of the owner. A journal that a dead owner left stays as it is.
+- `ofExclusiveOwner` takes no `timeout`: no other connection opens the copy, so the snapshot waits for no lock.
+- A reader of an owner with a rollback journal, such as Chromium, that tries the file first and then reads an owner copy gives `{ timeout: 0 }` to the first try, so that it fails at once. Do not do this for an owner with a WAL. Such an owner also holds the lock for a moment when it closes the database, and an owner copy has no WAL, so the copy can miss the newest commits.
 - Dispose deletes the copy. Dispose the snapshot as soon as the read ends.
 - `MissingColumnsError` and `UnavailableError` name the path of the owner, not the copy.
 
@@ -121,11 +124,14 @@ try {
 // The columns a reader depends on, by table.
 type SnapshotColumns = Readonly<Record<string, readonly string[]>>;
 
+// The busy timeout in milliseconds, as open of @zukhruf/sqlite-open takes it.
+type SnapshotOptions = Pick<ConnectionOptions, 'timeout'>;
+
 class Snapshot implements Disposable {
   readonly path: string;
-  // Opens path read-only, and runs BEGIN and a first read at once. The second
+  // Opens path read-only, and runs BEGIN and a first read at once. The third
   // parameter is for ofExclusiveOwner.
-  constructor(path: string, copy?: OwnerCopy);
+  constructor(path: string, options?: SnapshotOptions, copy?: OwnerCopy);
   // Reads a private copy at the last commit of an exclusive owner.
   static ofExclusiveOwner(path: string): Promise<Snapshot>;
   // Disposes the snapshot and throws MissingColumnsError for a missing column.
@@ -142,7 +148,7 @@ class Snapshot implements Disposable {
   ): IteratorObject<Record<string, SQLOutputValue>, undefined>;
   // A statement with the options of node:sqlite, such as readBigInts.
   prepare(sql: string, options?: PrepareOptions): StatementSync;
-  // Commits the read transaction, closes the connection, deletes the copy.
+  // Rolls back the read transaction, closes the connection, deletes the copy.
   [Symbol.dispose](): void;
 }
 
@@ -201,7 +207,7 @@ npx nx run sqlite-snapshot:build       # compiles src/ to dist/
 ```
 src/
   index.ts                    the exports
-  snapshot.ts                 Snapshot and SnapshotColumns
+  snapshot.ts                 Snapshot, SnapshotColumns and SnapshotOptions
   owner-copy.ts               the checked copy of an exclusive owner
   missing-columns-error.ts    MissingColumnsError
   database-changing-error.ts  DatabaseChangingError

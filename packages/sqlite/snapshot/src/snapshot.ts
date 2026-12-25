@@ -6,13 +6,16 @@ import type {
   StatementSync,
 } from 'node:sqlite';
 
-import { open } from '@zukhruf/sqlite-open';
+import { type ConnectionOptions, open } from '@zukhruf/sqlite-open';
 
 import { MissingColumnsError } from './missing-columns-error.ts';
 import { OwnerCopy } from './owner-copy.ts';
 
 // The columns a reader depends on, by table.
 export type SnapshotColumns = Readonly<Record<string, readonly string[]>>;
+
+/** The busy timeout of the connection, as `open` of `@zukhruf/sqlite-open` takes it. */
+export type SnapshotOptions = Pick<ConnectionOptions, 'timeout'>;
 
 // A SQLite database another process owns and writes while it runs, read
 // read-only and pinned to one moment by a read transaction, so its tables
@@ -25,10 +28,13 @@ export class Snapshot implements Disposable {
   readonly #copy: Disposable;
 
   // copy is the private copy that ofExclusiveOwner reads in place of path.
-  constructor(path: string, copy?: OwnerCopy) {
+  constructor(path: string, options: SnapshotOptions = {}, copy?: OwnerCopy) {
     this.path = path;
     this.#copy = copy ?? { [Symbol.dispose]() {} };
-    this.#database = open(copy?.file ?? path, { readOnly: true });
+    this.#database = open(copy?.file ?? path, {
+      ...options,
+      readOnly: true,
+    });
     try {
       // The first read pins the snapshot, so it is taken now rather than at
       // the caller's first query; a file that is no database fails here.
@@ -43,9 +49,10 @@ export class Snapshot implements Disposable {
   // A database whose owner holds SQLite's exclusive locking mode, as Chromium
   // holds its History: the owner lets no reader in, so the snapshot reads a
   // private copy at the owner's last commit. Dispose it as soon as the read
-  // ends: the copy is a file until then.
+  // ends: the copy is a file until then. It takes no busy timeout: no other
+  // connection opens the copy.
   static async ofExclusiveOwner(path: string): Promise<Snapshot> {
-    return new Snapshot(path, await OwnerCopy.take(path));
+    return new Snapshot(path, {}, await OwnerCopy.take(path));
   }
 
   // Refuses a layout without these columns, and closes the database: the

@@ -162,6 +162,23 @@ test('an owner that holds the database locks out a plain snapshot, and a snapsho
   assert.deepEqual(urls(snapshot), ['one', 'two', 'three']);
 });
 
+test('with timeout 0, a snapshot fails at once on the lock of an exclusive owner', async () => {
+  await using dir = await new TemporaryFiles().directory('exclusive-');
+  const path = join(dir.path, 'History');
+  created(path);
+  // At once: the connection waits no time for a lock before it fails.
+  {
+    using unlocked = new Snapshot(path, { timeout: 0 });
+    assert.equal(unlocked.all('PRAGMA busy_timeout')[0]?.timeout, 0);
+  }
+  await using _owner = await startOwner(
+    path,
+    `owner.exec("INSERT INTO visits (url) VALUES ('three')");`,
+  );
+
+  assert.throws(() => new Snapshot(path, { timeout: 0 }), { errcode: 5 });
+});
+
 test('a transaction that the owner has not committed is not read, also when its pages are in the database file', async () => {
   await using dir = await new TemporaryFiles().directory('exclusive-');
   const path = join(dir.path, 'History');

@@ -4,6 +4,7 @@
 
 ```ts
 
+import { ConnectionOptions } from '@zukhruf/sqlite-open';
 import { DeniedError } from '@zukhruf/sqlite-open';
 import { MissingError } from '@zukhruf/sqlite-open';
 import type { PrepareOptions } from 'node:sqlite';
@@ -48,7 +49,7 @@ export class OwnerCopy implements Disposable {
 export class Snapshot implements Disposable {
     // (undocumented)
     [Symbol.dispose](): void;
-    constructor(path: string, copy?: OwnerCopy);
+    constructor(path: string, options?: SnapshotOptions, copy?: OwnerCopy);
     // (undocumented)
     all(sql: string, ...parameters: SQLInputValue[]): Record<string, SQLOutputValue>[];
     // (undocumented)
@@ -67,6 +68,9 @@ export class Snapshot implements Disposable {
 
 // @public (undocumented)
 export type SnapshotColumns = Readonly<Record<string, readonly string[]>>;
+
+// @public
+export type SnapshotOptions = Pick<ConnectionOptions, 'timeout'>;
 
 export { UnavailableError }
 

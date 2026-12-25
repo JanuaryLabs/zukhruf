@@ -32,6 +32,47 @@ test('a read stays on one moment while the owner commits, and the next snapshot 
   assert.equal(next.all('SELECT count(*) AS n FROM notes')[0]?.n, 2);
 });
 
+test('a snapshot has the busy timeout that its caller gives, and that of a reader of @zukhruf/sqlite-open when the caller gives none', async () => {
+  await using dir = await new TemporaryFiles().directory('snapshot-');
+  const path = join(dir.path, 'source.sqlite');
+  sqliteOpen.open(path).close();
+  using reader = sqliteOpen.open(path, { readOnly: true });
+
+  using given = new Snapshot(path, { timeout: 300 });
+  using byDefault = new Snapshot(path);
+
+  assert.equal(given.all('PRAGMA busy_timeout')[0]?.timeout, 300);
+  assert.equal(
+    byDefault.all('PRAGMA busy_timeout')[0]?.timeout,
+    reader.prepare('PRAGMA busy_timeout').get()?.timeout,
+  );
+});
+
+test('a write through a snapshot is refused as SQLITE_READONLY, and the file of the owner keeps its rows', async () => {
+  await using dir = await new TemporaryFiles().directory('snapshot-');
+  const path = join(dir.path, 'source.sqlite');
+  using owner = sqliteOpen.open(path);
+  owner.exec(`
+    CREATE TABLE notes (id INTEGER PRIMARY KEY, title TEXT);
+    INSERT INTO notes (title) VALUES ('first');
+  `);
+
+  {
+    using snapshot = new Snapshot(path);
+    assert.throws(
+      () => snapshot.all("INSERT INTO notes (title) VALUES ('second')"),
+      { errcode: 8 },
+    );
+  }
+  assert.deepEqual(
+    owner
+      .prepare('SELECT title FROM notes')
+      .all()
+      .map((row) => ({ ...row })),
+    [{ title: 'first' }],
+  );
+});
+
 test('a statement that asks for bigints reads an integer beyond 2^53 exactly, at the moment of the snapshot', async () => {
   await using dir = await new TemporaryFiles().directory('snapshot-');
   const path = join(dir.path, 'source.sqlite');
