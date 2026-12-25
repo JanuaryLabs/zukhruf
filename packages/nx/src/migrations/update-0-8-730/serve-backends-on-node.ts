@@ -69,13 +69,14 @@ function tsxShebangArguments(content: string): string[] | undefined {
  * src/server.ts whose first line is a tsx shebang with no arguments gets the
  * node one, and `-S node --import ./src/instrumentation.ts` when the project
  * has that module, so it loads before the server as in the image. nx.json
- * registers @nx/js/node right after @nx/js/tsx, so before the plugins of the
- * generators that ran after node-app, as in a fresh workspace (#10170). Once no
- * file runs tsx (a tsx shebang, an import of tsx in source, a `tsx` command in
- * a package.json, project.json or nx.json), @nx/js/tsx leaves nx.json and tsx
- * the root package.json; otherwise both stay, and each use is logged. A tsx
- * shebang with arguments, which node may not take, stays and is logged with its
- * file.
+ * registers @nx/js/node right after @nx/js/tsx, or last when no entry registers
+ * @nx/js/tsx. That is its place in a fresh workspace only when the plugins of
+ * react-app and prisma stand after it; another order stays until #10431 is
+ * answered (ADR 0040). Once no file runs tsx (a tsx shebang, an import of tsx
+ * in source, a `tsx` command in a package.json, project.json or nx.json),
+ * @nx/js/tsx leaves nx.json and tsx the root package.json; otherwise both stay,
+ * and each use is logged. A tsx shebang with arguments, which node may not
+ * take, stays and is logged with its file.
  */
 export default async function serveBackendsOnNode(
   tree: Tree,
