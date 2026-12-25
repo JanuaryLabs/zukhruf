@@ -51,8 +51,6 @@ export class SqlServerTableDoesNotExistError extends SqlServerError {}
 export class SqlServerColumnNotFoundError extends SqlServerError {}
 /** The server chose this transaction as the deadlock victim: 1205. */
 export class SqlServerTransactionWriteConflictError extends SqlServerError {}
-/** A commit or a rollback with no open transaction: 3902, 3903, 3971. */
-export class SqlServerTransactionAlreadyClosedError extends SqlServerError {}
 /** The server refused the login: 18456; 18470 the login is disabled, 18486 locked out, 18487 its password expired, 18488 its password must change. */
 export class SqlServerAuthenticationFailedError extends SqlServerError {}
 /** The database cannot be opened: 4060. */
@@ -85,6 +83,17 @@ export class SqlServerConnectionClosedError extends Error {
   }
 }
 
+/** A call of a transaction after it committed or rolled back (Prisma kind TransactionAlreadyClosed): nothing went to the server. Or the server's answer to a commit or a rollback with no open transaction: 3902, 3903, 3971. */
+export class SqlServerTransactionAlreadyClosedError extends Error {
+  override readonly cause: unknown;
+
+  constructor(message: string, cause: unknown) {
+    super(message, { cause });
+    this.name = new.target.name;
+    this.cause = cause;
+  }
+}
+
 /** A connect that reached no server (Prisma kind DatabaseNotReachable): the server sent no number. */
 export class SqlServerDatabaseNotReachableError extends Error {
   override readonly cause: unknown;
@@ -108,7 +117,8 @@ const VALUE_OUT_OF_RANGE = [
 
 /**
  * Each number of a kind of Prisma's mapDriverError but 547, which
- * `conflictKind` reads; the other numbers of a refused login; the conversion
+ * `conflictKind` reads, and 3902, 3903 and 3971, which `NO_TRANSACTION`
+ * holds; the other numbers of a refused login; the conversion
  * failures, under the kind that Prisma gives Postgres's 22P02; and our two own
  * kinds.
  */
@@ -120,9 +130,6 @@ const KINDS = new Map<number, typeof SqlServerError>([
   [208, SqlServerTableDoesNotExistError],
   [207, SqlServerColumnNotFoundError],
   [1205, SqlServerTransactionWriteConflictError],
-  [3902, SqlServerTransactionAlreadyClosedError],
-  [3903, SqlServerTransactionAlreadyClosedError],
-  [3971, SqlServerTransactionAlreadyClosedError],
   [18456, SqlServerAuthenticationFailedError],
   [18470, SqlServerAuthenticationFailedError],
   [18486, SqlServerAuthenticationFailedError],
@@ -235,6 +242,9 @@ const CLOSED = new Set([
 
 const KILL_STATE = 596;
 
+/** The numbers of a commit or a rollback with no open transaction. */
+const NO_TRANSACTION = new Set([3902, 3903, 3971]);
+
 /**
  * An error that the server sent: tedious's RequestError, which carries the
  * fields of the server's message (tedious/lib/token/handler.js:317-325), or
@@ -320,8 +330,10 @@ function serverMessages(error: unknown): readonly SqlServerMessage[] {
  * 1750 "could not create constraint or index". A login that the server refused
  * when a call borrowed a new connection gives the class of its number, as the
  * pool's first connect does. A 596 among them, or a code of
- * a session that ended, gives `SqlServerConnectionClosedError`. Any other
- * value comes back as it is. The cause is the driver's error.
+ * a session that ended, gives `SqlServerConnectionClosedError`. A commit or a
+ * rollback with no open transaction gives
+ * `SqlServerTransactionAlreadyClosedError`. Any other value comes back as it
+ * is. The cause is the driver's error.
  */
 export function mapDriverError(error: unknown): unknown {
   const messages = serverMessages(error);
@@ -330,6 +342,8 @@ export function mapDriverError(error: unknown): unknown {
   const kill = messages.find(({ number }) => number === KILL_STATE);
   if (kill) return new SqlServerConnectionClosedError(kill.message, error);
   const [first] = messages;
+  if (first && NO_TRANSACTION.has(first.number))
+    return new SqlServerTransactionAlreadyClosedError(first.message, error);
   if (first) {
     const Kind =
       first.number === CONSTRAINT_CONFLICT

@@ -176,7 +176,10 @@ export interface SqlServerTransaction extends SqlServerQueryable {
 }
 
 // @public
-export class SqlServerTransactionAlreadyClosedError extends SqlServerError {
+export class SqlServerTransactionAlreadyClosedError extends Error {
+    constructor(message: string, cause: unknown);
+    // (undocumented)
+    readonly cause: unknown;
 }
 
 // @public

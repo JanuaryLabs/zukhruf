@@ -51,9 +51,10 @@ export class OpenTransaction {
     constructor(driver: MssqlModule, pool: mssql.ConnectionPool);
     begin(level: SqlServerIsolationLevel | undefined, signal: AbortSignal | undefined): Promise<void>;
     commit(): Promise<void>;
-    // (undocumented)
+    join<T>(work: (transaction: MssqlTransaction) => Promise<T>, signal: AbortSignal | undefined): Promise<T>;
     query(sql: string, parameters: SqlServerParameters, signal: AbortSignal | undefined): Promise<readonly SqlServerRow[]>;
     rollback(): Promise<void>;
+    run<T>(work: (transaction: MssqlTransaction) => Promise<T>, signal: AbortSignal | undefined): Promise<T>;
     stream(sql: string, parameters: SqlServerParameters, signal: AbortSignal | undefined): AsyncGenerator<SqlServerRow, void, undefined>;
 }
 

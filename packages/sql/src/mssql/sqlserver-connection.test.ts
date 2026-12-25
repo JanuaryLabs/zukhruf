@@ -10,6 +10,8 @@ import { SqlServer } from '@zukhruf/testing/sqlserver';
 import {
   SqlServerConnectionClosedError,
   type SqlServerQueryable,
+  type SqlServerTransaction,
+  SqlServerTransactionAlreadyClosedError,
 } from '../sqlserver/index.ts';
 import { MssqlDataSource } from './index.ts';
 
@@ -244,6 +246,44 @@ test(
     );
     assert.notEqual(next?.['connection'], reserved);
     assert.equal(next?.['messages'], 0);
+  },
+);
+
+test(
+  'a statement and a stream of a transaction of the connection after its commit reject with SqlServerTransactionAlreadyClosedError, and do not run on the session',
+  { skip: emulation },
+  async () => {
+    // Arrange
+    await using database = await new SqlServer({
+      environment: process.env,
+    }).database();
+    await using source = new MssqlDataSource(database.config);
+    await source.query('CREATE TABLE dbo.messages (id int)', {});
+    await using connection = await source.reserve();
+    const views: SqlServerTransaction[] = [];
+    await connection.transaction(async (transaction) => {
+      views.push(transaction);
+      await transaction.query('INSERT INTO dbo.messages (id) VALUES (1)', {});
+    });
+    const [ended] = views;
+    assert.ok(ended);
+    const late = 'INSERT INTO dbo.messages (id) VALUES (2)';
+
+    // Act
+    const calls = await Promise.allSettled([
+      ended.query(late, {}),
+      Array.fromAsync(ended.stream(late, {})),
+    ]);
+
+    // Assert
+    assert.deepEqual(
+      await connection.query('SELECT id FROM dbo.messages', {}),
+      [{ id: 1 }],
+    );
+    for (const call of calls) {
+      assert.equal(call.status, 'rejected');
+      assert.ok(call.reason instanceof SqlServerTransactionAlreadyClosedError);
+    }
   },
 );
 

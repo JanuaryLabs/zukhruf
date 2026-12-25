@@ -1,5 +1,7 @@
 # A SQL Server error is a class per kind, under one base class that carries the server number
 
+Amended on 2026-12-25 (#10511, #10512) by [ADR 0021](./0021-one-class-owns-the-end-of-a-postgres-transaction-and-commit-is-judged-by-its-command-tag.md): `SqlServerTransactionAlreadyClosedError` extends `Error`, not `SqlServerError`, as `SqlServerConnectionClosedError` does. It is also the error of a call after the end of a transaction, for which the server sent no number. For 3902, 3903 and 3971 the driver's error, with the number, is its `cause`.
+
 Amended on 2026-12-24 (#7914): the closed set takes `ECLOSE` too, so it is `ESOCKET`, `ECONNCLOSED`, `ECONNRESET`, `ECLOSE` and `EINVALIDSTATE`. tedious fails a running request with `ECLOSE` when its connection closes with no socket error before it, and mssql's error takes that code. The connection is closed then, so `mapDriverError` gives `SqlServerConnectionClosedError`. The tests in `src/sqlserver/sqlserver-error.test.ts` map tedious's error and mssql's error around it; they use no server.
 
 Superseded in part on 2026-12-10 by [ADR 0013](./0013-the-sql-server-client-is-built-on-mssql-and-the-package-owns-only-what-mssql-lacks.md): the package maps mssql's `RequestError`, `TransactionError` with `EABORT`, and `ConnectionError` with `ESOCKET` or `ECONNCLOSED` to these classes. mssql's classes never leave the package.

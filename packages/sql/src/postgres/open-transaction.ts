@@ -37,6 +37,9 @@ async function unhandled(error: unknown): Promise<never> {
 /**
  * The promise of a statement, which knows whether the work reads its outcome:
  * an `await`, a `catch` and a `Promise.all` each call `then`.
+ *
+ * Copy ledger: copied to `StatementCall` of ../mssql/sqlserver-transaction.ts.
+ * Mirror each fix in both classes until a third engine extracts them.
  */
 class StatementCall extends Promise<readonly PostgresRow[]> {
   readonly reading = { read: false };

@@ -28,6 +28,7 @@ import {
   SqlServerLockTimeoutError,
   SqlServerNullConstraintViolationError,
   SqlServerPermissionDeniedError,
+  type SqlServerQueryable,
   SqlServerTableDoesNotExistError,
   SqlServerTransactionAlreadyClosedError,
   SqlServerTransactionWriteConflictError,
@@ -36,7 +37,7 @@ import {
   mapDriverError,
   quoteIdentifier,
 } from '../sqlserver/index.ts';
-import { MssqlDataSource } from './index.ts';
+import { MssqlDataSource, type MssqlTransaction } from './index.ts';
 import { endTlsWithConnection } from './mssql-tls.ts';
 
 // SQL Server 2025 crashes at start about once in 41 starts when an arm64
@@ -304,10 +305,8 @@ const statement =
   (source: MssqlDataSource): Promise<unknown> =>
     source.query(sql, {});
 
-// Two mapped numbers have no case: 3971 needs a transaction that the server
-// fails to resume, which a session of this client does not make, and 5828
-// needs the server's limit of user connections, which a test cannot set
-// without a restart of the shared server.
+// One mapped number has no case: 5828 needs the server's limit of user
+// connections, which a test cannot set without a restart of the shared server.
 void test.each<{
   readonly Kind: typeof SqlServerError;
   readonly number: number;
@@ -408,16 +407,6 @@ void test.each<{
           }),
         ]);
       },
-    },
-    {
-      Kind: SqlServerTransactionAlreadyClosedError,
-      number: 3902,
-      act: statement('COMMIT TRANSACTION'),
-    },
-    {
-      Kind: SqlServerTransactionAlreadyClosedError,
-      number: 3903,
-      act: statement('ROLLBACK TRANSACTION'),
     },
     {
       Kind: SqlServerAuthenticationFailedError,
@@ -564,6 +553,40 @@ void test.each<{
           assert.ok(error instanceof Kind);
           assert.equal(error.name, Kind.name);
           assert.equal(error.number, number);
+          return true;
+        });
+      },
+    ),
+);
+
+// 3971 has no case: it needs a transaction that the server fails to resume,
+// which a session of this client does not make.
+void test.each(
+  [
+    { number: 3902, sql: 'COMMIT TRANSACTION' },
+    { number: 3903, sql: 'ROLLBACK TRANSACTION' },
+  ],
+  ({ number, sql }) =>
+    test(
+      `server error ${number} rejects with SqlServerTransactionAlreadyClosedError, which is no SqlServerError and whose cause holds the number`,
+      { skip: emulation },
+      async () => {
+        // Arrange
+        await using database = await new SqlServer({
+          environment: process.env,
+        }).database();
+        await using source = new MssqlDataSource(database.config);
+
+        // Act
+        const outcome = source.query(sql, {});
+
+        // Assert
+        await assert.rejects(outcome, (error) => {
+          assert.ok(!(error instanceof SqlServerError));
+          assert.ok(error instanceof SqlServerTransactionAlreadyClosedError);
+          assert.equal(error.name, 'SqlServerTransactionAlreadyClosedError');
+          assert.ok(error.cause instanceof mssql.RequestError);
+          assert.equal(error.cause.number, number);
           return true;
         });
       },
@@ -750,6 +773,580 @@ test(
     assert.equal(caught[1], caught[0]);
     assert.deepEqual(await source.query('SELECT id FROM dbo.messages', {}), []);
   },
+);
+
+const insert = 'INSERT INTO dbo.messages (id) VALUES (@id)';
+
+async function storedIds(source: MssqlDataSource): Promise<unknown[]> {
+  const rows = await source.query(
+    'SELECT id FROM dbo.messages ORDER BY id',
+    {},
+  );
+  return rows.map((row) => row['id']);
+}
+
+test(
+  'work that catches the abort of one of its statements still gets the reason of that signal from transaction(), and stores nothing',
+  { skip: emulation },
+  async () => {
+    // Arrange
+    await using database = await new SqlServer({
+      environment: process.env,
+    }).database();
+    await using source = new MssqlDataSource(database.config);
+    await source.query('CREATE TABLE dbo.messages (id int PRIMARY KEY)', {});
+    const reasons: unknown[] = [];
+
+    // Act: under XACT_ABORT ON the cancel of the statement rolls back the
+    // transaction.
+    const outcome = source.transaction(async (transaction) => {
+      await transaction.query(insert, { id: 1 });
+      const signal = AbortSignal.timeout(1000);
+      await assert.rejects(
+        transaction.query("WAITFOR DELAY '00:00:30'", {}, { signal }),
+        (error) => error === signal.reason,
+      );
+      reasons.push(signal.reason);
+    });
+
+    // Assert
+    await assert.rejects(outcome, (error) => {
+      assert.equal(error, reasons[0]);
+      assert.ok(error instanceof DOMException);
+      assert.equal(error.name, 'TimeoutError');
+      return true;
+    });
+    assert.deepEqual(await storedIds(source), []);
+  },
+);
+
+test(
+  'of two transactions in a deadlock, whose works catch every failure, the victim rejects with SqlServerTransactionWriteConflictError and the other commits',
+  { skip: emulation },
+  async () => {
+    // Arrange
+    await using database = await new SqlServer({
+      environment: process.env,
+    }).database();
+    await using source = new MssqlDataSource(database.config);
+    await source.query(
+      'CREATE TABLE dbo.pair (id int PRIMARY KEY, v int); INSERT INTO dbo.pair VALUES (1, 0), (2, 0)',
+      {},
+    );
+    const update = 'UPDATE dbo.pair SET v = @v WHERE id = @id';
+    const first = new Latch();
+    const second = new Latch();
+    const caught: unknown[] = [];
+    const keep = (error: unknown): void => {
+      caught.push(error);
+    };
+
+    // Act: each transaction takes one row, then the row that the other took.
+    const outcomes = await Promise.allSettled([
+      source.transaction(async (transaction) => {
+        await transaction.query(update, { v: 1, id: 1 });
+        first.open();
+        await second.wait();
+        await transaction.query(update, { v: 1, id: 2 }).catch(keep);
+        return 1;
+      }),
+      source.transaction(async (transaction) => {
+        await transaction.query(update, { v: 2, id: 2 });
+        second.open();
+        await first.wait();
+        await transaction.query(update, { v: 2, id: 1 }).catch(keep);
+        return 2;
+      }),
+    ]);
+
+    // Assert
+    const committed = outcomes.flatMap((outcome) =>
+      outcome.status === 'fulfilled' ? [outcome.value] : [],
+    );
+    const [victim] = outcomes.filter(
+      (outcome) => outcome.status === 'rejected',
+    );
+    assert.equal(committed.length, 1);
+    assert.equal(caught.length, 1);
+    assert.ok(caught[0] instanceof SqlServerTransactionWriteConflictError);
+    assert.equal(victim?.reason, caught[0]);
+    const [v] = committed;
+    assert.deepEqual(
+      await source.query('SELECT id, v FROM dbo.pair ORDER BY id', {}),
+      [
+        { id: 1, v },
+        { id: 2, v },
+      ],
+    );
+  },
+);
+
+const left = new Error('the caller left');
+const alreadyClosed = (error: unknown): boolean =>
+  error instanceof SqlServerTransactionAlreadyClosedError;
+
+void test.each<{
+  readonly end: string;
+  readonly stored: readonly number[];
+  readonly last: (
+    transaction: SqlServerQueryable,
+    controller: AbortController,
+  ) => Promise<unknown>;
+  readonly rejection: string;
+  readonly expected: (error: unknown) => boolean;
+}>(
+  [
+    {
+      end: 'committed',
+      stored: [1],
+      last: async () => {},
+      rejection: 'SqlServerTransactionAlreadyClosedError',
+      expected: alreadyClosed,
+    },
+    {
+      end: 'rolled back',
+      stored: [],
+      last: async () => {
+        throw new Error('the work failed');
+      },
+      rejection: 'SqlServerTransactionAlreadyClosedError',
+      expected: alreadyClosed,
+    },
+    {
+      end: 'was rolled back by the server',
+      stored: [],
+      last: (transaction) => transaction.query(insert, { id: 1 }),
+      rejection: 'SqlServerTransactionAlreadyClosedError',
+      expected: alreadyClosed,
+    },
+    {
+      end: 'ended by an abort of its signal',
+      stored: [],
+      last: async (_transaction, controller) => {
+        controller.abort(left);
+      },
+      rejection: 'the reason of the abort',
+      expected: (error) => error === left,
+    },
+  ],
+  ({ end, stored, last, rejection, expected }) =>
+    test(
+      `a statement, a stream and a nested transaction after the transaction ${end} reject with ${rejection}, run no work and store nothing`,
+      { skip: emulation },
+      async () => {
+        // Arrange: with one connection, the read of the stored rows waits
+        // for a late statement that was sent.
+        await using database = await new SqlServer({
+          environment: process.env,
+        }).database();
+        await using source = new MssqlDataSource({
+          ...database.config,
+          pool: { max: 1 },
+        });
+        await source.query(
+          'CREATE TABLE dbo.messages (id int PRIMARY KEY)',
+          {},
+        );
+        const controller = new AbortController();
+        const views: MssqlTransaction[] = [];
+        await Promise.allSettled([
+          source.transaction(
+            async (transaction) => {
+              views.push(transaction);
+              await transaction.query(insert, { id: 1 });
+              await last(transaction, controller);
+            },
+            { signal: controller.signal },
+          ),
+        ]);
+        const [ended] = views;
+        assert.ok(ended);
+        let ran = false;
+
+        // Act
+        const calls = await Promise.allSettled([
+          ended.query(insert, { id: 2 }),
+          Array.fromAsync(ended.stream(insert, { id: 3 })),
+          ended.transaction(async () => {
+            ran = true;
+          }),
+        ]);
+
+        // Assert
+        assert.deepEqual(await storedIds(source), stored);
+        assert.equal(ran, false);
+        for (const call of calls) {
+          assert.equal(call.status, 'rejected');
+          assert.ok(expected(call.reason));
+        }
+      },
+    ),
+);
+
+test(
+  'a sibling of a failed statement in a Promise.all, which goes on after the rollback, stores nothing',
+  { skip: emulation },
+  async () => {
+    // Arrange
+    await using database = await new SqlServer({
+      environment: process.env,
+    }).database();
+    await using source = new MssqlDataSource(database.config);
+    await source.query('CREATE TABLE dbo.messages (id int PRIMARY KEY)', {});
+    const rolledBack = new Latch();
+    const siblings: Promise<unknown>[] = [];
+
+    // Act
+    const outcome = source.transaction(async (transaction) => {
+      const sibling = (async () => {
+        await rolledBack.wait();
+        return transaction.query(insert, { id: 2 });
+      })();
+      siblings.push(sibling);
+      await Promise.all([
+        sibling,
+        transaction.query('INSERT INTO dbo.missing (id) VALUES (1)', {}),
+      ]);
+    });
+    await assert.rejects(outcome, SqlServerTableDoesNotExistError);
+    rolledBack.open();
+
+    // Assert
+    const [sibling] = siblings;
+    assert.ok(sibling);
+    await assert.rejects(sibling, SqlServerTransactionAlreadyClosedError);
+    assert.deepEqual(await storedIds(source), []);
+  },
+);
+
+/** A failure that XACT_ABORT does not act on, so the transaction stays open. */
+const refusal = "RAISERROR('a message of the host', 16, 1)";
+
+void test.each<{
+  readonly failed: string;
+  readonly leave: (transaction: MssqlTransaction) => Promise<void>;
+  readonly expected: (error: unknown) => boolean;
+}>(
+  [
+    {
+      failed: 'failed and doomed the transaction',
+      leave: async (transaction) => {
+        void transaction.query(insert, { id: 1 });
+      },
+      expected: (error) =>
+        error instanceof SqlServerUniqueConstraintViolationError,
+    },
+    {
+      failed: 'failed and left the transaction open',
+      leave: async (transaction) => {
+        void transaction.query(refusal, {});
+      },
+      expected: (error) =>
+        error instanceof SqlServerError && error.number === 50000,
+    },
+    {
+      failed: 'never reached the server, because its own signal had aborted',
+      leave: async (transaction) => {
+        void transaction.query(
+          insert,
+          { id: 2 },
+          { signal: AbortSignal.abort(left) },
+        );
+      },
+      expected: (error) => error === left,
+    },
+    {
+      failed: 'was refused, because a stream of the transaction was open',
+      leave: async (transaction) => {
+        for await (const _row of transaction.stream('SELECT 1 AS n', {}))
+          void transaction.query(insert, { id: 2 });
+      },
+      expected: (error) =>
+        error instanceof TypeError &&
+        error.message.includes('a stream of it is open'),
+    },
+  ],
+  ({ failed, leave, expected }) =>
+    test(
+      `a transaction whose work left a statement unawaited that ${failed} rejects with its failure, and stores nothing`,
+      { skip: emulation },
+      async () => {
+        // Arrange
+        await using database = await new SqlServer({
+          environment: process.env,
+        }).database();
+        await using source = new MssqlDataSource(database.config);
+        await source.query(
+          'CREATE TABLE dbo.messages (id int PRIMARY KEY)',
+          {},
+        );
+
+        // Act
+        const outcome = source.transaction(async (transaction) => {
+          await transaction.query(insert, { id: 1 });
+          await leave(transaction);
+        });
+
+        // Assert
+        await assert.rejects(outcome, expected);
+        assert.deepEqual(await storedIds(source), []);
+      },
+    ),
+);
+
+test(
+  'a transaction commits when its work catches a failure that left it open on the server',
+  { skip: emulation },
+  async () => {
+    // Arrange
+    await using database = await new SqlServer({
+      environment: process.env,
+    }).database();
+    await using source = new MssqlDataSource(database.config);
+    await source.query('CREATE TABLE dbo.messages (id int PRIMARY KEY)', {});
+
+    // Act
+    await source.transaction(async (transaction) => {
+      await transaction.query(insert, { id: 1 });
+      await assert.rejects(transaction.query(refusal, {}), { number: 50000 });
+    });
+
+    // Assert
+    assert.deepEqual(await storedIds(source), [1]);
+  },
+);
+
+test(
+  'a late statement that nobody reads, after the signal of the transaction aborted, is no unhandled rejection',
+  { skip: emulation },
+  async () => {
+    // Arrange
+    await using database = await new SqlServer({
+      environment: process.env,
+    }).database();
+    await using source = new MssqlDataSource(database.config);
+    await source.query('CREATE TABLE dbo.messages (id int PRIMARY KEY)', {});
+    const controller = new AbortController();
+    const views: MssqlTransaction[] = [];
+    const outcome = source.transaction(
+      async (transaction) => {
+        views.push(transaction);
+        await transaction.query(insert, { id: 1 });
+        controller.abort(left);
+      },
+      { signal: controller.signal },
+    );
+    await assert.rejects(outcome, (error) => error === left);
+    const [ended] = views;
+    assert.ok(ended);
+
+    // Act: the runner fails a test that has an unhandled rejection.
+    void ended.query(insert, { id: 2 });
+
+    // Assert
+    assert.deepEqual(await storedIds(source), []);
+  },
+);
+
+test(
+  'a late statement that nobody reads is no unhandled rejection either when the signal aborted after the work resolved, while the transaction waited for a statement left unread',
+  { skip: emulation },
+  async () => {
+    // Arrange
+    await using database = await new SqlServer({
+      environment: process.env,
+    }).database();
+    await using source = new MssqlDataSource(database.config);
+    await source.query('CREATE TABLE dbo.messages (id int PRIMARY KEY)', {});
+    const controller = new AbortController();
+    const views: MssqlTransaction[] = [];
+    const resolving = new Latch();
+    const outcome = source.transaction(
+      async (transaction) => {
+        views.push(transaction);
+        void transaction.query("WAITFOR DELAY '00:00:30'", {});
+        resolving.open();
+      },
+      { signal: controller.signal },
+    );
+    await resolving.wait();
+    await setImmediate();
+    const [ended] = views;
+    assert.ok(ended);
+    // The work is over before the abort: the transaction refuses a call.
+    await assert.rejects(
+      ended.transaction(async () => {}),
+      SqlServerTransactionAlreadyClosedError,
+    );
+    controller.abort(left);
+    await assert.rejects(outcome, (error) => error === left);
+
+    // Act: the runner fails a test that has an unhandled rejection.
+    void ended.query(insert, { id: 2 });
+
+    // Assert
+    assert.deepEqual(await storedIds(source), []);
+  },
+);
+
+const ownFailure = new Error('the work failed');
+const countMismatch = (error: unknown): boolean =>
+  error instanceof SqlServerError && error.number === 266;
+const closedWith =
+  (number: number | undefined) =>
+  (error: unknown): boolean => {
+    assert.ok(error instanceof SqlServerTransactionAlreadyClosedError);
+    const { cause } = error;
+    assert.equal(
+      Error.isError(cause) && 'number' in cause ? cause.number : undefined,
+      number,
+    );
+    return true;
+  };
+
+// Each query runs in sp_executesql, which fails with 266 when the statement
+// changed the count of open transactions.
+void test.each<{
+  readonly sql: string;
+  readonly then: string;
+  readonly work: (statement: Promise<unknown>) => Promise<void>;
+  readonly rejection: string;
+  readonly expected: (error: unknown) => boolean;
+  readonly stored: readonly number[];
+}>(
+  [
+    ...[
+      { sql: 'COMMIT TRANSACTION', stored: [1] },
+      { sql: 'ROLLBACK TRANSACTION', stored: [] },
+    ].flatMap((row) => [
+      {
+        ...row,
+        then: 'awaits it',
+        work: async (statement: Promise<unknown>) => {
+          await statement;
+        },
+        rejection: "the server's error 266",
+        expected: countMismatch,
+      },
+      {
+        ...row,
+        then: 'throws its own error after it',
+        work: async (statement: Promise<unknown>) => {
+          await assert.rejects(statement, countMismatch);
+          throw ownFailure;
+        },
+        rejection: 'the error of the work',
+        expected: (error: unknown) => error === ownFailure,
+      },
+    ]),
+    {
+      sql: 'COMMIT TRANSACTION',
+      then: 'catches its failure',
+      work: (statement) => assert.rejects(statement, countMismatch),
+      rejection: 'SqlServerTransactionAlreadyClosedError of 3902',
+      expected: closedWith(3902),
+      stored: [1],
+    },
+    {
+      sql: 'ROLLBACK TRANSACTION',
+      then: 'catches its failure',
+      work: (statement) => assert.rejects(statement, countMismatch),
+      rejection: "the server's error 266",
+      expected: countMismatch,
+      stored: [],
+    },
+    {
+      sql: 'ROLLBACK TRANSACTION; BEGIN TRANSACTION',
+      then: 'awaits it',
+      work: async (statement) => {
+        await statement;
+      },
+      rejection: 'SqlServerTransactionAlreadyClosedError',
+      expected: closedWith(undefined),
+      stored: [],
+    },
+  ],
+  ({ sql, then, work, rejection, expected, stored }) =>
+    test(
+      `a transaction whose work sends its own ${sql} and ${then} rejects with ${rejection}`,
+      { skip: emulation },
+      async () => {
+        // Arrange
+        await using database = await new SqlServer({
+          environment: process.env,
+        }).database();
+        await using source = new MssqlDataSource(database.config);
+        await source.query(
+          'CREATE TABLE dbo.messages (id int PRIMARY KEY)',
+          {},
+        );
+
+        // Act
+        const outcome = source.transaction(async (transaction) => {
+          await transaction.query(insert, { id: 1 });
+          await work(transaction.query(sql, {}));
+        });
+
+        // Assert
+        await assert.rejects(outcome, expected);
+        assert.deepEqual(await storedIds(source), stored);
+      },
+    ),
+);
+
+void test.each<{
+  readonly call: string;
+  readonly start: (transaction: MssqlTransaction) => Promise<unknown>;
+}>(
+  [
+    {
+      call: 'query',
+      start: (transaction) => transaction.query(insert, { id: 2 }),
+    },
+    {
+      call: 'stream',
+      start: (transaction) =>
+        Array.fromAsync(transaction.stream(insert, { id: 2 })),
+    },
+  ],
+  ({ call, start }) =>
+    test(
+      `a ${call} that the work makes after its own ROLLBACK TRANSACTION; BEGIN TRANSACTION rejects with SqlServerTransactionAlreadyClosedError, and stores nothing`,
+      { skip: emulation },
+      async () => {
+        // Arrange: with one connection, the read of the stored rows runs on
+        // the session of the transaction.
+        await using database = await new SqlServer({
+          environment: process.env,
+        }).database();
+        await using source = new MssqlDataSource({
+          ...database.config,
+          pool: { max: 1 },
+        });
+        await source.query(
+          'CREATE TABLE dbo.messages (id int PRIMARY KEY)',
+          {},
+        );
+        let calls: PromiseSettledResult<unknown>[] = [];
+
+        // Act
+        const outcome = source.transaction(async (transaction) => {
+          await transaction.query(insert, { id: 1 });
+          await transaction.query(
+            'ROLLBACK TRANSACTION; BEGIN TRANSACTION',
+            {},
+          );
+          calls = await Promise.allSettled([start(transaction)]);
+        });
+
+        // Assert
+        await assert.rejects(outcome, alreadyClosed);
+        assert.deepEqual(await storedIds(source), []);
+        const [made] = calls;
+        assert.equal(made?.status, 'rejected');
+        assert.ok(alreadyClosed(made.reason));
+      },
+    ),
 );
 
 test(

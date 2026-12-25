@@ -6,6 +6,8 @@ Superseded in part on 2026-12-17 by [ADR 0017](./0017-a-transaction-gives-the-va
 
 Status: Accepted 2026-12-10 (backlog #6882).
 
+Amended on 2026-12-25 (#10511, #10512), for the error mapping below: `SqlServerTransactionAlreadyClosedError` no longer keeps 3902, 3903 and 3971 only, and it extends `Error`, with no number. It is also the error of a call after the end of the transaction. `EABORT` still never reaches the caller: after a `ROLLBACK; BEGIN TRANSACTION` that the work sent in one `query`, the next call and the commit reject with that class, where mssql's raw `ENOTBEGUN` or `EABORT` came out. The package owns one more thing that mssql lacks: the end of the work ([ADR 0021](./0021-one-class-owns-the-end-of-a-postgres-transaction-and-commit-is-judged-by-its-command-tag.md)).
+
 Amended on 2026-12-25 (#10511, #10512): the reason below that no consumer rolls back part of a transaction still decides that the package makes no savepoint. A work on Postgres may send its own: a failure that it undoes with `ROLLBACK TO SAVEPOINT` no longer rejects a transaction that Postgres committed ([ADR 0021](./0021-one-class-owns-the-end-of-a-postgres-transaction-and-commit-is-judged-by-its-command-tag.md)).
 
 Amended on 2026-12-24 (#9953): the package owns one more thing that mssql lacks. The `beforeConnect` hook destroys the TLS socket of a connection when the connection ends (`src/mssql/mssql-tls.ts`), by tedious's public `secure` event. tedious destroys the network socket only; Node collects the TLS socket, and Bun 1.5.0 kept each one: 2,056 after 1,028 connections, and 0 with the hook.
