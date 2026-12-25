@@ -9,10 +9,11 @@ import { OutputCutError } from './output-cut-error.ts';
  * The bytes of one output that this program holds and that its reader has not
  * taken, give or take one chunk on each side of the stream. It is more than a
  * socket buffer holds: at most 8 MiB by the defaults of Linux (twice
- * net.core.wmem_max) and of macOS (kern.ipc.maxsockbuf). So a 'stream', read on
- * from the end of the group, loses nothing that the group wrote. A piped stdout
- * is read on from the exit, so a member of the group that outlives the program
- * can come to the limit too.
+ * net.core.wmem_max) and of macOS (kern.ipc.maxsockbuf). So a 'stream',
+ * which a stop reads on once the program has exited and no member of the group
+ * can run on, loses nothing that the group wrote. A piped stdout is read on
+ * from the exit, so a member of the group that outlives the program can come to
+ * the limit too.
  */
 const UNREAD_LIMIT = 16 * 1024 * 1024;
 

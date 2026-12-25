@@ -162,12 +162,12 @@ export async function startTarget<Found extends object>(
     { ipc: channel !== undefined, buffer: false },
   );
   const endChannel = channelEnder(subprocess.nodeChildProcess);
-  const groupGone = new Latch();
+  const membersStopped = new Latch();
   const stop = async () => {
     await members.stop();
-    groupGone.open();
+    membersStopped.open();
   };
-  void groupGone.wait().then(async () => {
+  void membersStopped.wait().then(async () => {
     const limit = target.clock.setTimeout(() => {
       for (const output of [subprocess.stdout, subprocess.stderr])
         if (output instanceof Socket) void endOutput(output);
@@ -180,7 +180,7 @@ export async function startTarget<Found extends object>(
     const source: unknown = subprocess[name];
     if (!(source instanceof Readable)) return null;
     const stream = new KeptOutput(source);
-    void groupGone.wait().then(() => {
+    void membersStopped.wait().then(() => {
       stream.readOn(target.name, name);
     });
     return stream;
