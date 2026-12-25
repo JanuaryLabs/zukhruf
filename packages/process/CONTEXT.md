@@ -72,5 +72,5 @@ A program with no file at its path, or whose name is not on the `PATH` of the en
 _Avoid_: Command not found (a shell says it with exit code 127, which is an end)
 
 **Refused start**:
-A start that the system did not make, although the folder and the program are there, such as one whose arguments pass its limit.
+A start that was not made for a reason other than a missing or closed folder or program: the system refuses it, such as one whose arguments pass its limit; the package refuses a null byte in the file, an argument or a value of `env` before the system is asked; or the program's own file on the `PATH` cannot be resolved, such as a link to itself.
 _Avoid_: Failed run (a run that ended with an exit code did start)
