@@ -25,8 +25,9 @@ import {
   findFile,
   refused,
   refusedText,
+  refusedValue,
 } from './file.ts';
-import { KEEPER, environmentFixes } from './keeper.ts';
+import { Keeper } from './keeper.ts';
 import { KeptOutput, endOutput, readRest } from './kept-output.ts';
 import {
   ProgramNotExecutableError,
@@ -267,26 +268,44 @@ function loopHandles(child: ChildProcess): Referable[] {
 }
 
 /**
- * The `sleep` that the keeper waits the grace with: on this process's PATH,
- * else on the target's, else none, and the keeper sends SIGKILL right after
- * SIGTERM. The search never stops a start: a host whose PATH holds only the
- * programs it runs still starts them.
+ * Each path of a program that the keeper needs: on this process's PATH, then on
+ * the target's.
  */
-async function graceSleep(
+async function* keeperTools(
+  name: 'sleep' | 'nice',
   env: Record<string, string>,
   cwd: string,
-): Promise<string> {
+): AsyncGenerator<string, undefined> {
   for (const [from, folder] of [
     // '.' and not process.cwd(), which throws once that folder is deleted.
     [process.env, '.'],
     [env, cwd],
-  ] as const) {
-    // Each other answer is "no sleep on this PATH", a refusal too: the grace
-    // is optional, so try the next, then wait no grace.
-    const found = await findFile('sleep', from, folder);
-    if (found.kind === 'found') return found.path;
-  }
-  return '';
+  ] as const)
+    for (const PATH of (from['PATH'] ?? '').split(':')) {
+      // Each other answer is "not in this folder", a refusal too: try the next.
+      const found = await findFile(name, { PATH }, folder);
+      if (found.kind === 'found') yield found.path;
+    }
+  return undefined;
+}
+
+/**
+ * What `/usr/bin/env` of the keeper runs to start the file at `path`. It takes
+ * each operand with a `=` before the name of its utility as a variable, and all
+ * after that name as arguments (POSIX XCU `env`), so such a path comes after
+ * `nice -n 0`, which changes nothing and execs it.
+ */
+async function programOperands(
+  path: string,
+  env: Record<string, string>,
+  cwd: string,
+): Promise<readonly string[] | Refused> {
+  if (!path.includes('=')) return [path];
+  for await (const nice of keeperTools('nice', env, cwd))
+    if (!nice.includes('=')) return [nice, '-n', '0', path];
+  return refusedValue(
+    'the path of the file holds "=", and only the program nice can start it, which is not on the PATH',
+  );
 }
 
 /** The stdin, the stdout and the stderr of a program, as execa takes them. */
@@ -309,11 +328,27 @@ interface Start {
 }
 
 /**
+ * The refusal of a variable that no environment can hold. At an empty name the
+ * variable is lost, and with a `=` in its name the program gets another one. The
+ * text holds the name only up to that `=`, because a caller that wrote
+ * `TOKEN=secret` as the name has a value after it.
+ */
+function refusedName(env: Record<string, string>): Refused | undefined {
+  const name = Object.keys(env).find((key) => key === '' || key.includes('='));
+  if (name === undefined) return undefined;
+  if (name === '') return refusedValue('env[""] has no name');
+  const start = JSON.stringify(`${name.slice(0, name.indexOf('='))}=…`);
+  return refusedValue(
+    `env[${start}] has a name that holds "=", which ends the name of a variable`,
+  );
+}
+
+/**
  * Starts the file of the target, with the environment of the target (ADR 0003)
  * and, on Windows, the two variables of windowsEnvironment. The folder is
- * resolved, a null byte is refused, and the file is found, in that order, or the
- * start rejects with a `StartError` that names the target. `options` say how
- * execa keeps the output.
+ * resolved, a name of a variable that no environment can hold and a null byte are
+ * refused, and the file is found, in that order, or the start rejects with a
+ * `StartError` that names the target. `options` say how execa keeps the output.
  * `exit` opens at the exit of the program, whatever still holds the outputs.
  */
 async function spawnTarget<const S extends Stdio, const O extends Options>(
@@ -324,18 +359,19 @@ async function spawnTarget<const S extends Stdio, const O extends Options>(
 ) {
   const env = definedEnvironment(target.env);
   const cwd = startFolder(target);
-  const nullByte = refusedText(
-    target,
-    env,
-    ['\0'],
-    'a null byte, which no program can receive',
-  );
-  if (nullByte !== undefined) throw await startError(target, cwd, nullByte);
+  const refusal =
+    refusedName(env) ??
+    refusedText(
+      target,
+      env,
+      ['\0'],
+      'a null byte, which no program can receive',
+    );
+  if (refusal !== undefined) throw await startError(target, cwd, refusal);
   const exit = new Latch<End>();
   const start: Start = { target, env, cwd, signal, exit };
   const shared = {
     ...options,
-    env,
     extendEnv: false,
     cwd,
     cleanup: false,
@@ -361,8 +397,9 @@ async function spawnTarget<const S extends Stdio, const O extends Options>(
  * detached, so the keeper, and the program that it becomes, leads its own
  * process group, with the lifeline at fd 3 after its stdio. The parent closes
  * its end of the lifeline when the program exits, so the watcher of the keeper
- * sees its end and exits. A `sleep` that is not found (graceSleep) only drops
- * the grace of the keeper.
+ * sees its end and exits. With no `sleep`, the keeper sends SIGKILL right after
+ * SIGTERM, and the start goes ahead: a host whose PATH holds only the programs it
+ * runs still starts them.
  */
 async function spawnUnderKeeper<const S extends Stdio, const O extends Options>(
   { target, env, cwd, signal, exit }: Start,
@@ -372,22 +409,28 @@ async function spawnUnderKeeper<const S extends Stdio, const O extends Options>(
   const { args, grace, clock } = target;
   const found = await findFile(target.file, env, cwd);
   if (found.kind !== 'found') return found;
-  const sleep = await graceSleep(env, cwd);
+  const program = await programOperands(found.path, env, cwd);
+  if ('kind' in program) return program;
+  const { value: sleep } = await keeperTools('sleep', env, cwd).next();
   signal?.throwIfAborted();
+  const keeper = new Keeper(env);
   const subprocess = execa(
     '/bin/sh',
     [
       '-c',
-      KEEPER,
+      keeper.script,
       'keeper',
       String(grace / 1000),
-      sleep,
-      '/usr/bin/env',
-      ...environmentFixes(env),
-      found.path,
+      sleep ?? '',
+      ...program,
       ...args,
     ],
-    { ...options, stdio: [...stdio, 'pipe'], detached: true },
+    {
+      ...options,
+      env: keeper.env,
+      stdio: [...stdio, 'pipe'],
+      detached: true,
+    },
   );
   const { pid } = subprocess;
   if (pid === undefined) return refused((await subprocess).cause);

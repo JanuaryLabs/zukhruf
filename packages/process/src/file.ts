@@ -47,6 +47,16 @@ export function refused(cause: unknown): Refused {
   return { kind: 'refused', cause };
 }
 
+/** The refusal of a value of the caller. `message` holds no value that can be a secret. */
+export function refusedValue(message: string): Refused {
+  return {
+    kind: 'refused',
+    cause: Object.assign(new TypeError(message), {
+      code: 'ERR_INVALID_ARG_VALUE',
+    }),
+  };
+}
+
 /**
  * The refusal of a file, an argument or a variable that holds one of
  * `characters`, which `what` names. Node.js and execa refuse it too, but their
@@ -71,13 +81,7 @@ export function refusedText(
   const held = texts.find(({ text }) =>
     characters.some((character) => text.includes(character)),
   );
-  if (held === undefined) return undefined;
-  return {
-    kind: 'refused',
-    cause: Object.assign(new TypeError(`${held.place} holds ${what}`), {
-      code: 'ERR_INVALID_ARG_VALUE',
-    }),
-  };
+  return held && refusedValue(`${held.place} holds ${what}`);
 }
 
 /** The codes of a path that the system cannot resolve. */

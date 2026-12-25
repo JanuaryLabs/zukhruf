@@ -104,9 +104,11 @@ export class WorkingDirectoryError extends StartError {
 /**
  * The system refused the start: `E2BIG` for arguments past its limit,
  * `EAGAIN`, `ENOMEM`, `EMFILE`, a path that it cannot follow, a null byte
- * in the file, in an argument or in `env`, or, for a program that `cmd.exe`
- * runs on Windows, a line break in the file or in an argument. The message
- * names the place of the null byte and of the line break.
+ * in the file, in an argument or in `env`, a name in `env` that is empty or holds
+ * `=`, a path that holds `=` when no `nice` is on the `PATH` to start it, or, for
+ * a program that `cmd.exe` runs on Windows, a line break in the file or in an
+ * argument. The message names the place of the null byte, of the name and of the
+ * line break.
  */
 export class SpawnRefusedError extends StartError {
   override readonly name = 'SpawnRefusedError';
