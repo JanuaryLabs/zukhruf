@@ -1,3 +1,20 @@
+import { constants } from 'node:os';
+
+/**
+ * The signals that the watcher does not ignore. No process can ignore SIGKILL
+ * and SIGSTOP. SIGCONT wakes a frozen watcher. SIGCHLD ends no process, and
+ * POSIX does not say whether an ignored one stays ignored through an exec.
+ */
+const NOT_IGNORED = new Set(['SIGKILL', 'SIGSTOP', 'SIGCONT', 'SIGCHLD']);
+
+/**
+ * Every other signal that Node.js names on this system, by its number: dash
+ * does not know the name STKFLT, and bash does not know POLL.
+ */
+const IGNORED = Object.entries(constants.signals)
+  .filter(([name]) => !NOT_IGNORED.has(name))
+  .map(([, number]) => number);
+
 /**
  * The keeper of ADR 0004, run as
  * `/bin/sh -c KEEPER keeper <grace in seconds> <path of sleep, or ''> /usr/bin/env <fix>... <file> <arg>...`,
@@ -30,11 +47,17 @@
  * not redirected before the exec: that would end the wait too early. An
  * ignored signal and fd 3 stay through the exec.
  *
- * The watcher ignores SIGTERM, so a stop leaves it running. At the end of
- * fd 3 it exits when the program is gone: the parent closes its end of fd 3
- * when the program exits. Else the parent ended, in any way, and the watcher
- * sends SIGTERM to the group, and SIGKILL after the grace. The watcher closes
- * fd 4, the IPC channel of a Node.js program in a run and in a start.
+ * The watcher gets each signal to the group, also one that the program handles
+ * and lives through. So it ignores all that it can (IGNORED), the SIGTERM of a
+ * stop too, and so does the `sleep` of the grace. Only the end of fd 3, a
+ * SIGKILL, or a real-time signal of Linux, which Node.js does not name, ends it.
+ * It does not handle them: in dash, bash and busybox ash a handler ends its
+ * `read`, and an exec resets it.
+ *
+ * At the end of fd 3 it exits when the program is gone: the parent closes its
+ * end of fd 3 when the program exits. Else the parent ended, in any way, and the
+ * watcher sends SIGTERM to the group, and SIGKILL after the grace. The watcher
+ * closes fd 4, the IPC channel of a Node.js program in a run and in a start.
  *
  * The grace is a `sleep` that the parent found on its own PATH, else on the
  * program's, at an absolute path; with neither, the path is empty and the
@@ -54,17 +77,17 @@
  *
  * Each line was probed on bash 3.2 as /bin/sh, dash, zsh and busybox ash
  * (2026-11-27 and, for the double fork, 2026-11-28, #6077), but the command
- * substitution on bash 5.3 in place of bash 3.2: only `kill -SIG -N` reads the
- * same in all four, and the shell's own job notices ("Killed: 9") go to
- * /dev/null, not to the program. A stop empties the group in 1 to 5 ms, and a
- * program that ignores SIGTERM, whose parent is killed during a stop, ends at
- * the grace.
+ * substitution and the list of ignored signals on bash 5.3 in place of bash 3.2:
+ * only `kill -SIG -N` reads the same in all four, and the shell's own job
+ * notices ("Killed: 9") go to /dev/null, not to the program. A stop empties the
+ * group in 1 to 5 ms, and a program that ignores SIGTERM, whose parent is killed
+ * during a stop, ends at the grace.
  */
 export const KEEPER = `
 kill -0 -$$ 2>/dev/null || { echo 'keeper: start me detached' >&2; exit 126; }
 grace=$1; pause=$2; shift 2
 : $( (
-  trap '' TERM
+  trap '' ${IGNORED.join(' ')}
   exec /bin/sh -c '
     exec >/dev/null
     while read -r _; do :; done <&3

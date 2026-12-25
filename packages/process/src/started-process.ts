@@ -30,6 +30,11 @@ export interface StartedBase extends AsyncDisposable {
   /**
    * The pid of the program, which leads its process group. On Windows, for a
    * `.cmd` file, that of the `cmd.exe` that runs it.
+   *
+   * On macOS and Linux it is first the pid of the keeper, which becomes the
+   * program (ADR 0004). A start with no `ready` resolves before that, and for
+   * that moment `ps` can show the arguments of the program in more than one
+   * process. From `ready` on they are in this one.
    */
   readonly pid: number;
   /**

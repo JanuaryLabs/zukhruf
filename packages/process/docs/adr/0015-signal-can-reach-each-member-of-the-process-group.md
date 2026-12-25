@@ -2,6 +2,8 @@
 
 Changed in part on 2026-12-25 (#10741) for Windows, which has no process groups. `signal(name, { to: 'group' })` ends the process tree there, whatever the name, and SIGWINCH, SIGSTOP and SIGCONT throw. The tree is found through the program, so it gives `false` once the program has exited, also while something that the program started runs on ([ADR 0021](./0021-on-windows-a-run-and-a-start-share-one-start-with-no-keeper-and-a-stop-kills-the-process-tree-at-once.md)).
 
+Amended on 2026-12-25 (#11085): the watcher of the keeper is a member of the group too, and it ignores each signal of this method that ends a process by default, but SIGKILL. So a program that handles a SIGHUP or a SIGUSR1 to its group and runs on still ends with this program. Before, such a signal ended the watcher ([ADR 0004](./0004-a-started-process-ends-with-its-parent-also-when-the-parent-is-killed.md)). The program and its children get the signal as before.
+
 Status: Accepted 2026-11-28 (backlog #6155).
 
 Decision-makers: Ezz, on 2026-11-28. Of "Add { to: 'group' }" and "Keep process.kill", he chose "Add { to: 'group' }".

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { constants } from 'node:os';
 
 import { createClock } from '@sinonjs/fake-timers';
 
@@ -7,7 +8,102 @@ import { poll } from '@zukhruf/async';
 import { test } from '@zukhruf/parameterized-test';
 
 import { Command, NodeCommand, type NodeProcess } from './index.ts';
-import { groupExists, killGroup } from './testing/processes.ts';
+import { moduleArgs } from './testing/node.ts';
+import {
+  Processes,
+  groupExists,
+  killGroup,
+  programPath,
+} from './testing/processes.ts';
+
+const index = import.meta.resolve('./index.ts');
+const perl = await programPath('perl');
+
+/** The signals whose default action ends a process, on Linux or on macOS. */
+const ENDS_BY_DEFAULT: readonly NodeJS.Signals[] = [
+  'SIGHUP',
+  'SIGINT',
+  'SIGQUIT',
+  'SIGILL',
+  'SIGTRAP',
+  'SIGABRT',
+  'SIGBUS',
+  'SIGFPE',
+  'SIGUSR1',
+  'SIGSEGV',
+  'SIGUSR2',
+  'SIGPIPE',
+  'SIGALRM',
+  'SIGTERM',
+  'SIGSTKFLT',
+  'SIGXCPU',
+  'SIGXFSZ',
+  'SIGVTALRM',
+  'SIGPROF',
+  'SIGIO',
+  'SIGPWR',
+  'SIGSYS',
+];
+
+/**
+ * A Perl program that prints 'up', prints 'handled' at the signal that its
+ * argument names, and runs on. Perl, because Node.js cannot safely run a
+ * handler at a SIGSEGV, a SIGBUS, a SIGFPE or a SIGILL.
+ */
+const HANDLES_A_SIGNAL = String.raw`
+$| = 1; ($name) = $ARGV[0] =~ /^SIG(.+)/;
+$SIG{$name} = sub { print "handled\n" };
+print "up\n"; sleep 1000 while 1;`;
+
+void test.each(
+  ENDS_BY_DEFAULT.filter((name) => name in constants.signals),
+  (name) =>
+    test(`a started process that handles a ${name} to its group still ends when its parent is killed with SIGKILL`, async (t) => {
+      // Arrange: the parent has no PATH, so its keeper waits no grace.
+      await using parent = await new Command(
+        process.execPath,
+        moduleArgs(
+          `import { Command } from ${JSON.stringify(index)};
+           const started = await new Command(${JSON.stringify(perl)}, ['-e', ${JSON.stringify(HANDLES_A_SIGNAL)}, '${name}'], { clock: globalThis, env: {} }).start({ ready: { line: 'up' } });
+           started.signal('${name}', { to: 'group' });
+           for await (const line of started.lines())
+             if (line === 'handled') console.log(started.pid);`,
+        ),
+        { clock: globalThis, env: {}, name: 'the parent' },
+      ).start({ ready: { line: /^\d+$/ }, signal: t.signal });
+      using processes = new Processes([Number(parent.readyLine)]);
+
+      // Act
+      parent.signal('SIGKILL');
+      await parent.ended;
+
+      // Assert
+      assert.equal(await processes.gone(t.signal), true);
+    }),
+);
+
+test('a stop after a signal to the group that the program handled leaves no process in the group: its watcher ends too, with no SIGKILL', async (t) => {
+  // Arrange: the clock stands still, so the grace before a SIGKILL never passes.
+  const started = await new Command(perl, ['-e', HANDLES_A_SIGNAL, 'SIGUSR1'], {
+    clock: createClock(),
+    env: {},
+  }).start({ ready: { line: 'up' }, signal: t.signal });
+  try {
+    started.signal('SIGUSR1', { to: 'group' });
+    for await (const line of started.lines()) if (line === 'handled') break;
+
+    // Act
+    const end = await started.stop();
+
+    // Assert
+    assert.deepEqual(
+      { end, left: groupExists(started.pid) },
+      { end: { signal: 'SIGTERM' }, left: false },
+    );
+  } finally {
+    killGroup(started.pid);
+  }
+});
 
 interface Listed {
   readonly pid: number;
