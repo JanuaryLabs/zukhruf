@@ -7,6 +7,7 @@ import { stripVTControlCharacters } from 'node:util';
 import { test } from '@zukhruf/parameterized-test';
 import { Command } from '@zukhruf/process';
 
+import { windowsPlugin } from '../testing/windows-plugin.ts';
 import {
   workspace as temporaryWorkspace,
   zukhrufModules,
@@ -577,36 +578,17 @@ test('the workspace root and a folder outside the workspaces get no test target'
   assert.equal(listed.stdout.trim(), 'a');
 });
 
-test('with the relative() of Node on Windows, which gives backslashes, the commands and their test globs hold forward slashes', async (t) => {
+test('with the paths of Node on Windows, which hold backslashes, the commands and their test globs hold forward slashes', async (t) => {
+  const windows = windowsPlugin(pluginEntry);
   await using probe = await workspace(
     t.signal,
     {
       'packages/a/package.json': packageJson('a'),
       'packages/a/root.test.ts': passing('root'),
       'packages/a/src/deep/x.test.ts': passing('x'),
-      'windows-path.mjs': `import { win32 } from 'node:path';
-export * from 'node:path';
-export const relative = (from, to) => win32.relative('C:' + from, 'C:' + to);
-`,
-      'windows-plugin.cjs': `const { registerHooks } = require('node:module');
-const { join } = require('node:path');
-const { pathToFileURL } = require('node:url');
-const plugin = ${JSON.stringify(pluginEntry)};
-const windowsPath = pathToFileURL(join(__dirname, 'windows-path.mjs')).href;
-registerHooks({
-  resolve: (specifier, context, next) =>
-    next(
-      specifier === 'node:path' &&
-        context.parentURL === pathToFileURL(plugin).href
-        ? windowsPath
-        : specifier,
-      context,
-    ),
-});
-module.exports = require(plugin);
-`,
+      ...windows.files,
     },
-    { plugin: './windows-plugin.cjs', options: { bun: true } },
+    { plugin: windows.plugin, options: { bun: true } },
   );
 
   const targets = await probe.targets('a');
