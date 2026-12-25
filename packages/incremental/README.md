@@ -12,11 +12,6 @@ The words in these documents have one meaning each. See the glossary in [CONTEXT
 npm install @zukhruf/incremental
 ```
 
-`Pipeline` needs Node.js 24.16 or a later 24, or 26.1 or later. No version 25 is enough. It uses two options that an older version ignores:
-
-- **The `destroy` option of `Readable.from`,** which works from 24.16 and 26.1. On an older version, a `destroy()` of the stream of a prune can still delete one more file, and no event names it.
-- **The `throwIfNoEntry: false` option of the `stat` of `node:fs/promises`,** which works from 24.15 and 25.7. On an older version, `run` rejects with `ENOENT` when a declared output is not there yet.
-
 This program declares three stages. `run:bm25` ranks a corpus. `judge` asks a paid model to grade the ranked documents, so it is a manual stage. `score` reads the run and the judgments, and writes the score.
 
 ```ts title="stages.ts"
@@ -158,7 +153,7 @@ The stream reads one event ahead, so a stage runs while the host handles its `st
 
 Only `break` and `take()` on the stream itself stop a run at once. An operator that buffers, such as `filter()`, `map()` or `find()`, reads more events before the host gets one, and can let every remaining stage start. A host that stops at an event uses `for await` with `break`, which is exact also after an `await` in the loop.
 
-The file lock is free when a loop over the stream ends, so the host can call `run` or `prune` in the next statement. A `break` or a `throw` in the loop therefore waits for the work in flight: the stage that runs ends, and is recorded when it succeeded and the lock can be written, or the check of the next stage ends, and that stage does not start. A stage that fails then gives no error, and the next run starts it again. To leave sooner, abort the `signal` before the `break`: a stage that listens to it ends at once. A stage that ignores the signal, or that waits for something the host does after the loop, holds the `break` until it ends. `take()` on the stream itself waits too, when the host reads it to its end. Any other way out returns while the lock is still held. After `find()`, after a `break` in a loop over `filter()` or `take()`, and in place of `stream.destroy()`, call `await stream[Symbol.asyncDispose]()` in the next statement. After `find()` or such a `break`, `once(stream, 'close')` rejects with an `AbortError`.
+The file lock is free when a loop over the stream ends, so the host can call `run` or `prune` in the next statement. A `break` or a `throw` in the loop therefore waits for the work in flight: the stage that runs ends, and is recorded when it succeeded and the lock can be written, or the check of the next stage ends, and that stage does not start. A stage that fails then gives no error, and the next run starts it again. An error of the package itself comes out of the `break`: when the lock cannot be written after the stage, the stage has no record, and the next run starts it again. A `throw` in the loop keeps its own error. To leave sooner, abort the `signal` before the `break`: a stage that listens to it ends at once. A stage that ignores the signal, or that waits for something the host does after the loop, holds the `break` until it ends. `take()` on the stream itself waits too, when the host reads it to its end. Any other way out returns while the lock is still held. After `find()`, after a `break` in a loop over `filter()` or `take()`, and in place of `stream.destroy()`, call `await stream[Symbol.asyncDispose]()` in the next statement. That call throws an error of the package itself too: alone when the stream had already failed, and otherwise as the first of an `AggregateError`. After `find()` or such a `break`, `once(stream, 'close')` rejects with an `AbortError`.
 
 | Event    | Meaning                                                                                          |
 | -------- | ------------------------------------------------------------------------------------------------ |
