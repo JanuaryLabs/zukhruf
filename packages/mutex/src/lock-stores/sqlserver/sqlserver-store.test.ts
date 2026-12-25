@@ -121,7 +121,9 @@ test('a key is free for another store as soon as its release resolves', async ()
   // Arrange
   await using fixture = await sqlServerFixture(process.env);
   const server = serverAt(fixture.location);
-  const holder = storeOver(server);
+  // The holder counts its lease from its call of the grant. A lease that a slow
+  // grant outlasts is lost at once, and its release then frees nothing (#8984).
+  const holder = storeOver(server, globalThis, lastingLease);
   const other = storeOver(server);
   let busy = 0;
 
@@ -129,6 +131,7 @@ test('a key is free for another store as soon as its release resolves', async ()
   for (let round = 0; round < 20; round++) {
     const handle = await holder.acquire(`report:${round}`);
     await handle[Symbol.asyncDispose]();
+    assert.equal(handle.signal.aborted, false, String(handle.signal.reason));
     const attempt = await other.tryAcquire(`report:${round}`);
     if (attempt) await attempt[Symbol.asyncDispose]();
     else busy++;
@@ -751,74 +754,87 @@ async function refusedConnect(server: Server): Promise<unknown> {
     );
 }
 
-test(
-  'a holder whose renewal fails with an error keeps its lease, and its next try renews the row on the server and moves the end of the lease (#7017)',
-  { todo: '#8541' },
-  async (t) => {
-    // Arrange: the heartbeat runs on a clock that the test moves. After the
-    // grant, only the second try reaches the server: the first renewal and
-    // each try after the second fail as a login to a server that is down, so
-    // only the second try can move the end of the lease.
-    await using fixture = await sqlServerFixture(process.env);
-    const server = serverAt(fixture.location);
-    const refused = await refusedConnect(server);
-    const clock = createClock();
-    let tries: number | undefined;
-    let answered = false;
-    const store = sqlServerStoreOn(
-      queryableAround(
+test('a holder whose renewal fails with an error keeps its lease, and its next try renews the row on the server and moves the end of the lease (#7017)', async (t) => {
+  // Arrange: the heartbeat runs on a clock that the test moves. After the
+  // grant, only the second try reaches the server: the first renewal and
+  // each try after the second fail as a login to a server that is down, so
+  // only the second try can move the end of the lease.
+  await using fixture = await sqlServerFixture(process.env);
+  const server = serverAt(fixture.location);
+  const refused = await refusedConnect(server);
+  const clock = createClock();
+  let tries: number | undefined;
+  let answered = false;
+  const store = sqlServerStoreOn(
+    queryableAround(
+      server,
+      () => {
+        if (tries === undefined) return;
+        tries += 1;
+        if (tries !== 2) throw refused;
+      },
+      () => {
+        if (tries === 2) answered = true;
+      },
+    ),
+    { heartbeatInterval, leaseDuration, clock },
+  );
+  const key = uniqueKey();
+  await using held = await store.acquire(key);
+  const [row] = await observe(
+    server,
+    'SELECT CONVERT(nvarchar(27), renewed, 121) AS renewed FROM dbo.zukhruf_mutex_leases WHERE name = CONVERT(binary(16), @name, 2)',
+    { name: leaseName(key) },
+  );
+  const granted = row?.renewed;
+  if (typeof granted !== 'string') {
+    throw new TypeError('The lease has no renewal time');
+  }
+  // As in the lease-row test above: only one renewal reaches the server, and
+  // in the clock step of the grant it writes the time of the grant (#8541).
+  await waitFor(
+    async () => {
+      const [clockNow] = await observe(
         server,
-        () => {
-          if (tries === undefined) return;
-          tries += 1;
-          if (tries !== 2) throw refused;
-        },
-        () => {
-          if (tries === 2) answered = true;
-        },
-      ),
-      { heartbeatInterval, leaseDuration, clock },
-    );
-    const key = uniqueKey();
-    await using held = await store.acquire(key);
-    const [row] = await observe(
-      server,
-      'SELECT CONVERT(nvarchar(27), renewed, 121) AS renewed FROM dbo.zukhruf_mutex_leases WHERE name = CONVERT(binary(16), @name, 2)',
-      { name: leaseName(key) },
-    );
-    const granted = row?.renewed;
-    if (typeof granted !== 'string') {
-      throw new TypeError('The lease has no renewal time');
-    }
-    tries = 0;
+        'SELECT CASE WHEN SYSUTCDATETIME() > CAST(@granted AS datetime2) THEN 1 ELSE 0 END AS later',
+        { granted },
+      );
+      assert.equal(
+        clockNow?.later,
+        1,
+        'The clock of the server is at the grant',
+      );
+    },
+    { interval: 1, signal: t.signal },
+  );
+  tries = 0;
 
-    // Act: the first renewal fails, and the second try reaches the server
-    // before the lease of the grant ends.
-    await clock.tickAsync(heartbeatInterval);
-    assert.equal(tries, 1, 'The first renewal must have been called');
-    await clock.tickAsync(leaseDuration - heartbeatInterval - 1);
-    await waitFor(() => assert.ok(held.signal.aborted || answered), {
-      signal: t.signal,
-    });
-    const heldAfterTheRetry = !held.signal.aborted;
-    // The lease of the grant ends here.
-    await clock.tickAsync(2);
+  // Act: the first renewal fails, and the second try reaches the server
+  // before the lease of the grant ends.
+  await clock.tickAsync(heartbeatInterval);
+  assert.equal(tries, 1, 'The first renewal must have been called');
+  await clock.tickAsync(leaseDuration - heartbeatInterval - 1);
+  await waitFor(() => assert.ok(held.signal.aborted || answered), {
+    signal: t.signal,
+  });
+  const heldAfterTheRetry = !held.signal.aborted;
+  // The lease of the grant ends here.
+  await clock.tickAsync(2);
 
-    // Assert
-    assert.equal(heldAfterTheRetry, true, String(held.signal.reason));
-    const [now] = await observe(
-      server,
-      'SELECT CASE WHEN renewed > CAST(@granted AS datetime2) THEN 1 ELSE 0 END AS later FROM dbo.zukhruf_mutex_leases WHERE name = CONVERT(binary(16), @name, 2)',
-      { name: leaseName(key), granted },
-    );
-    assert.equal(now?.later, 1, 'The second try must renew the row');
-    assert.equal(
-      held.signal.aborted,
-      false,
-      `The second try must move the end of the lease: ${String(held.signal.reason)}`,
-    );
-  },
-);
+  // Assert
+  assert.equal(heldAfterTheRetry, true, String(held.signal.reason));
+  const [now] = await observe(
+    server,
+    'SELECT CASE WHEN renewed > CAST(@granted AS datetime2) THEN 1 ELSE 0 END AS later FROM dbo.zukhruf_mutex_leases WHERE name = CONVERT(binary(16), @name, 2)',
+    { name: leaseName(key), granted },
+  );
+  assert.equal(now?.later, 1, 'The second try must renew the row');
+  assert.equal(
+    held.signal.aborted,
+    false,
+    `The second try must move the end of the lease: ${String(held.signal.reason)}`,
+  );
+});
 
 test('a holder whose renewals keep failing with an error keeps its lease until leaseDuration after its last renewal that succeeded, and then loses it with a cause that names the deadline over the last error (#7017)', async (t) => {
   // Arrange: the heartbeat runs on a clock that the test moves. The grant
