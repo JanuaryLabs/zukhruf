@@ -63,7 +63,7 @@ if (run.exitCode !== 0) throw new ExitError('git status', run);
 
 `new ExitError(name, run)` names the process and the end and has the stderr tail, never the arguments, because they can hold prompts or secrets. It holds `end` and `stderr`, so a caller that catches it can read the exit code. `git diff --no-index` exits with 1 when the files differ, so its caller accepts 0 and 1 and throws only for the rest.
 
-An `ExitError` is operational: `report` of [@zukhruf/errors](../errors/README.md) gives a host its message with no stack. **A host that prints it prints the output of the command**: the message holds the stderr tail, up to 16 KiB, as the command wrote it. (`report` cuts the middle out of a message of more than 10,000 characters.) For a command whose stderr can hold a secret, give only the end: `new ExitError(name, { exitCode: 1 })` has no stderr in its message.
+An `ExitError` is operational: `report` of [@zukhruf/errors](../errors/README.md) gives a host its message with no stack. **A host that prints it prints the output of the command**: the message holds the stderr tail, up to 16 KiB, as the command wrote it but without its final line end, because the host ends the line. `stderr` keeps that line end. (`report` cuts the middle out of a message of more than 10,000 characters.) For a command whose stderr can hold a secret, give only the end: `new ExitError(name, { exitCode: 1 })` has no stderr in its message.
 
 ## Start a process and wait until it is ready
 

@@ -235,7 +235,7 @@ void test.each(
         assert.ok(error instanceof ExitError);
         assert.equal(
           error.message,
-          `${failing} ended (exit code 1): ${failing} failed\n`,
+          `${failing} ended (exit code 1): ${failing} failed`,
         );
         return true;
       });

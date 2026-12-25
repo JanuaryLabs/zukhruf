@@ -1,5 +1,7 @@
 # A caller throws ExitError for an end that it does not accept
 
+Changed in part on 2026-12-25 (#10775) for the message. It drops one final line end (`\n` or `\r\n`) of the stderr tail, as the message of an `ExecaError` does, so a host that prints it prints no empty line after it. A tail that is only a line end adds nothing to the message. `stderr` keeps the tail as the command wrote it.
+
 Status: Accepted 2026-11-28 (backlog #6077).
 
 Decision-makers: Ezz, on 2026-11-28. Of "Add ExitError", "Also check option" and "Keep as is", he chose "Add ExitError".

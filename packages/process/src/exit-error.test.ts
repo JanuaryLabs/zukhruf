@@ -76,6 +76,53 @@ test('an ExitError keeps the last 16 KiB of the stderr, as a ProcessEndedError d
   );
 });
 
+void test.each(
+  [
+    { wrote: 'x\n', message: 'tool ended (exit code 1): x' },
+    { wrote: 'x\r\n', message: 'tool ended (exit code 1): x' },
+    { wrote: 'x\n\n', message: 'tool ended (exit code 1): x\n' },
+    { wrote: 'x \t\n', message: 'tool ended (exit code 1): x \t' },
+    { wrote: 'a\r\nb\r\n', message: 'tool ended (exit code 1): a\r\nb' },
+    { wrote: '\n', message: 'tool ended (exit code 1)' },
+  ],
+  ({ wrote, message }) =>
+    test(`the message of an ExitError drops one final line end of the stderr ${JSON.stringify(wrote)}, and its stderr keeps it`, async () => {
+      // Arrange
+      const run = await node(
+        `process.stderr.write(${JSON.stringify(wrote)}); process.exitCode = 1;`,
+      ).run();
+
+      // Act
+      const error = new ExitError('tool', run);
+
+      // Assert
+      assert.deepEqual(
+        { message: error.message, stderr: error.stderr },
+        { message, stderr: wrote },
+      );
+    }),
+);
+
+test('an ExitError of a stderr longer than 16 KiB drops the final line end from its message, not from the 16 KiB that it keeps', async () => {
+  // Arrange
+  const run = await node(
+    "process.stderr.write('a'.repeat(20 * 1024) + 'the end\\n'); process.exitCode = 1;",
+  ).run();
+  const tail = run.stderr.slice(-16 * 1024);
+
+  // Act
+  const error = new ExitError('tool', run);
+
+  // Assert
+  assert.deepEqual(
+    { message: error.message, stderr: error.stderr },
+    {
+      message: `tool ended (exit code 1): ${tail.slice(0, -1)}`,
+      stderr: tail,
+    },
+  );
+});
+
 test('an ExitError of a started process with only its end has no stderr in its message', async (t) => {
   // Arrange: the stderr goes to this program, so the end is all there is.
   const started = await node('process.exit(5);').start({

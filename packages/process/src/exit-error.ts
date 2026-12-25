@@ -12,8 +12,9 @@ import { TAIL } from './started-process.ts';
  * CalledProcessError takes stderr only when it was captured.
  *
  * It is operational, so a host that prints its message prints the output of
- * the command: up to 16 KiB of stderr, as the command wrote it. For a command
- * whose stderr can hold a secret, give only the end.
+ * the command: up to 16 KiB of stderr, as the command wrote it but without its
+ * final line end. For a command whose stderr can hold a secret, give only the
+ * end.
  */
 export class ExitError extends Error {
   override readonly name = 'ExitError';
@@ -32,7 +33,10 @@ export class ExitError extends Error {
     const how =
       end.signal === undefined ? `exit code ${end.exitCode}` : end.signal;
     const stderr = (ended.stderr ?? '').slice(-TAIL);
-    super(`${process} ended (${how})${stderr === '' ? '' : `: ${stderr}`}`);
+    // One line end, as the message of an ExecaError: a host that prints the
+    // message ends the line itself.
+    const text = stderr.replace(/\r?\n$/, '');
+    super(`${process} ended (${how})${text === '' ? '' : `: ${text}`}`);
     this.end = end;
     this.stderr = stderr;
   }
