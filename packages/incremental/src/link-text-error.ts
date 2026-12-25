@@ -1,8 +1,8 @@
 import { errors } from './errors.ts';
 
-// Node gives U+FFFD for the bytes of a link that are not UTF-8, so the text
-// names a file that is not there. A prune that followed it would delete the
-// file that the link leads to.
+// A link whose text is not UTF-8. Nothing throws this error since #10574: a
+// prune follows such a link by its bytes. The export waits for the owner's word
+// (#10686).
 export class LinkTextError extends Error {
   override readonly name = 'LinkTextError';
   static {

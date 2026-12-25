@@ -2,11 +2,11 @@ import { basename, join, resolve } from 'node:path';
 
 import { containsPath } from '@zukhruf/fs';
 
+import { DiskNameError } from './disk-name-error.ts';
 import { realPath } from './disk-names.ts';
 import { FileIdentityError } from './file-identity-error.ts';
 import { type Found, find } from './found.ts';
 import type { HeldPaths } from './held-files.ts';
-import { LinkTextError } from './link-text-error.ts';
 import { isUnresolvable, locate } from './location.ts';
 import type { Fingerprints, LockEntry } from './lock.ts';
 import { inside } from './paths.ts';
@@ -238,7 +238,7 @@ export class Pruning {
       // be read. While the target was there, no look at the link followed it
       // one step at a time, so such an error comes only now.
       if (
-        error instanceof LinkTextError ||
+        error instanceof DiskNameError ||
         error instanceof FileIdentityError ||
         isUnresolvable(error)
       )

@@ -34,7 +34,6 @@ import { Command, NodeCommand } from '@zukhruf/process';
 
 import {
   type Input,
-  LinkTextError,
   LockFileError,
   Pipeline,
   PipelineBusyError,
@@ -1799,6 +1798,11 @@ test('a disk that gives no inode number ends a prune before it deletes anything'
 
 // 'café' in Latin-1: a name that is not UTF-8.
 const latin1 = Buffer.from('caf\xe9', 'latin1');
+
+function latin1In(folder: string): Buffer {
+  return Buffer.concat([Buffer.from(join(folder, '/')), latin1]);
+}
+
 const anyBytes = {
   skip:
     process.platform === 'linux'
@@ -1813,62 +1817,89 @@ void test.each(
   ],
   ({ file, held }) =>
     test(
-      `an input that leads to ${file} through a name that is not UTF-8 ends a prune before it deletes anything`,
+      `an input that leads to ${file} through a name that is not UTF-8 uses it, and the prune deletes each other file`,
       anyBytes,
       async () => {
         // Arrange
         await using root = await new TemporaryFiles().directory('prune-', {
           files,
         });
-        await run(root.path, [writer(root.path, 'a', 'delete', recorded)]);
+        await run(root.path, [
+          writer(root.path, 'a', 'delete', { ...recorded, 'p/y.txt': 'y' }),
+        ]);
         const path = held ? await heldByKilledPrune(root.path) : 'out/x.txt';
-        const before = await text(root.path, lockName);
-        const input = join(root.path, 'in');
-        await symlink(latin1, input);
-        await symlink(
-          'out/x.txt',
-          Buffer.concat([Buffer.from(join(root.path, '/')), latin1]),
-        );
+        await symlink(latin1, join(root.path, 'in'));
+        await symlink('out/x.txt', latin1In(root.path));
         const declared = [
           writer(root.path, 'b', 'delete', { b: 'b' }, { inputs: ['in'] }),
         ];
-        const namesTheLink = (error: unknown) =>
-          error instanceof LinkTextError && error.path === input;
 
-        // Act, Assert
-        await assert.rejects(steps(root.path, declared), namesTheLink);
-        await assert.rejects(prune(root.path, declared), namesTheLink);
-        assert.equal(await text(root.path, path), 'x');
-        assert.equal(await text(root.path, lockName), before);
+        // Act
+        const planned = await steps(root.path, declared);
+        const events = await prune(root.path, declared);
+
+        // Assert
+        const fates = [
+          { action: 'leave', path, why: 'used', by: 'b' },
+          { action: 'delete', path: 'p/y.txt' },
+        ];
+        assert.deepEqual(planned, [
+          { stage: 'a', entry: 'keep', policy: 'delete', files: fates },
+        ]);
+        assert.deepEqual(
+          events,
+          fates.map((file) => ({ type: 'file', stage: 'a', file })),
+        );
+        assert.deepEqual(await written(root.path), [path]);
+        assert.deepEqual(Object.keys(await saved(root.path)), ['a']);
       },
     ),
 );
 
 test(
-  'a recorded link whose text is not UTF-8 stays as modified when the prune deleted its target, and ends no prune',
+  'a declared output that leads to a folder through a name that is not UTF-8 uses each file in the folder',
   anyBytes,
   async () => {
     // Arrange
     await using root = await new TemporaryFiles().directory('prune-', {
       files,
     });
-    const latest = join(root.path, 'out/z');
-    await run(root.path, [
+    await run(root.path, [writer(root.path, 'a', 'delete', recorded)]);
+    await symlink(latin1, join(root.path, 'best'));
+    await symlink('out', latin1In(root.path));
+
+    // Act
+    const events = await prune(root.path, [
+      writer(root.path, 'b', 'delete', {}, { outputs: ['best'] }),
+    ]);
+
+    // Assert
+    assert.deepEqual(events, [
       {
-        ...writer(
-          root.path,
-          'a',
-          'delete',
-          {},
-          { outputs: ['out/x.txt', 'out/z'] },
-        ),
+        type: 'file',
+        stage: 'a',
+        file: { action: 'leave', path: 'out/x.txt', why: 'used', by: 'b' },
+      },
+    ]);
+    assert.equal(await text(root.path, 'out/x.txt'), 'x');
+  },
+);
+
+test(
+  'a recorded output of an undeclared retain stage that leads to a file through a name that is not UTF-8 uses it',
+  anyBytes,
+  async () => {
+    // Arrange
+    await using root = await new TemporaryFiles().directory('prune-', {
+      files,
+    });
+    await run(root.path, [
+      writer(root.path, 'a', 'delete', recorded),
+      {
+        ...writer(root.path, 'b', 'retain', {}, { outputs: ['best'] }),
         run: async () => {
-          await save(root.path, recorded);
-          await symlink(
-            'x.txt',
-            Buffer.concat([Buffer.from(join(root.path, 'out/')), latin1]),
-          );
-          await symlink(latin1, latest);
+          await symlink('out/x.txt', latin1In(root.path));
+          await symlink(latin1, join(root.path, 'best'));
         },
       },
     ]);
@@ -1881,15 +1912,226 @@ test(
       {
         type: 'file',
         stage: 'a',
-        file: { action: 'delete', path: 'out/x.txt' },
+        file: { action: 'leave', path: 'out/x.txt', why: 'used', by: 'b' },
       },
+      { type: 'retain', stage: 'b' },
+    ]);
+    assert.equal(await text(root.path, 'best'), 'x');
+  },
+);
+
+test(
+  'an input that leads through a name that is not UTF-8 does not use the file with the decoded name',
+  anyBytes,
+  async () => {
+    // Arrange
+    await using root = await new TemporaryFiles().directory('prune-', {
+      files: { ...files, 'mine.txt': 'mine' },
+    });
+    const decoded = latin1.toString();
+    await run(root.path, [
+      writer(root.path, 'a', 'delete', { [decoded]: 'x' }),
+    ]);
+    await symlink(latin1, join(root.path, 'in'));
+    await symlink('mine.txt', latin1In(root.path));
+
+    // Act
+    const events = await prune(root.path, [
+      writer(root.path, 'b', 'delete', { b: 'b' }, { inputs: ['in'] }),
+    ]);
+
+    // Assert
+    assert.deepEqual(events, [
+      { type: 'file', stage: 'a', file: { action: 'delete', path: decoded } },
+      { type: 'forget', stage: 'a' },
+    ]);
+    assert.deepEqual(await written(root.path), ['mine.txt']);
+  },
+);
+
+test(
+  'an input that leads to a recorded file through an absolute link whose text is not UTF-8 uses it',
+  anyBytes,
+  async () => {
+    // Arrange
+    await using root = await new TemporaryFiles().directory('prune-', {
+      files,
+    });
+    await run(root.path, [writer(root.path, 'a', 'delete', recorded)]);
+    await symlink(latin1In(root.path), join(root.path, 'in'));
+    await symlink('out/x.txt', latin1In(root.path));
+
+    // Act
+    const events = await prune(root.path, [
+      writer(root.path, 'b', 'delete', { b: 'b' }, { inputs: ['in'] }),
+    ]);
+
+    // Assert
+    assert.deepEqual(events, [
       {
         type: 'file',
         stage: 'a',
-        file: { action: 'leave', path: 'out/z', why: 'modified' },
+        file: { action: 'leave', path: 'out/x.txt', why: 'used', by: 'b' },
       },
     ]);
-    assert.deepEqual(await readlink(latest, { encoding: 'buffer' }), latin1);
+    assert.equal(await text(root.path, 'in'), 'x');
+  },
+);
+
+test(
+  'an input that leads to a recorded file through two folders, one whose name is not UTF-8 and one with the decoded name, uses it',
+  anyBytes,
+  async () => {
+    // Arrange
+    await using root = await new TemporaryFiles().directory('prune-', {
+      files,
+    });
+    await run(root.path, [writer(root.path, 'a', 'delete', recorded)]);
+    const inDecoded = join(root.path, latin1.toString(), 'link');
+    const inLatin1 = Buffer.concat([latin1In(root.path), Buffer.from('/link')]);
+    await mkdir(dirname(inDecoded));
+    await mkdir(latin1In(root.path));
+    await symlink(inDecoded, join(root.path, 'in'));
+    await symlink(inLatin1, inDecoded);
+    await symlink('../out/x.txt', inLatin1);
+
+    // Act
+    const events = await prune(root.path, [
+      writer(root.path, 'b', 'delete', { b: 'b' }, { inputs: ['in'] }),
+    ]);
+
+    // Assert
+    assert.deepEqual(events, [
+      {
+        type: 'file',
+        stage: 'a',
+        file: { action: 'leave', path: 'out/x.txt', why: 'used', by: 'b' },
+      },
+    ]);
+    assert.equal(await text(root.path, 'in'), 'x');
+  },
+);
+
+test(
+  'a recorded link whose text is not UTF-8 goes with its deleted target',
+  anyBytes,
+  async () => {
+    // Arrange
+    await using root = await new TemporaryFiles().directory('prune-', {
+      files,
+    });
+    const out = join(root.path, 'out');
+    await run(root.path, [
+      {
+        ...writer(
+          root.path,
+          'a',
+          'delete',
+          {},
+          { outputs: ['out/x.txt', 'out/z'] },
+        ),
+        run: async () => {
+          await save(root.path, recorded);
+          await symlink('x.txt', latin1In(out));
+          await symlink(latin1, join(out, 'z'));
+        },
+      },
+    ]);
+
+    // Act
+    const events = await prune(root.path, []);
+
+    // Assert
+    assert.deepEqual(events, [
+      ...['out/x.txt', 'out/z'].map((path) => ({
+        type: 'file',
+        stage: 'a',
+        file: { action: 'delete', path },
+      })),
+      { type: 'forget', stage: 'a' },
+    ]);
+    assert.deepEqual(await readdir(out, { encoding: 'buffer' }), [latin1]);
+    assert.deepEqual(await saved(root.path), {});
+  },
+);
+
+test(
+  'a recorded link to a missing file whose name is not UTF-8 stays when the prune deleted the file with the decoded name',
+  anyBytes,
+  async () => {
+    // Arrange
+    await using root = await new TemporaryFiles().directory('prune-', {
+      files,
+    });
+    const decoded = latin1.toString();
+    await run(root.path, [
+      {
+        ...writer(root.path, 'a', 'delete', {}, { outputs: [decoded, 'z'] }),
+        run: async () => {
+          await save(root.path, { [decoded]: 'x' });
+          await writeFile(latin1In(root.path), 'x');
+          await symlink(latin1, join(root.path, 'z'));
+        },
+      },
+    ]);
+    await rm(latin1In(root.path));
+
+    // Act
+    const events = await prune(root.path, []);
+
+    // Assert
+    assert.deepEqual(events, [
+      { type: 'file', stage: 'a', file: { action: 'delete', path: decoded } },
+      {
+        type: 'file',
+        stage: 'a',
+        file: { action: 'leave', path: 'z', why: 'modified' },
+      },
+    ]);
+    assert.deepEqual(
+      await readlink(join(root.path, 'z'), { encoding: 'buffer' }),
+      latin1,
+    );
+    assert.deepEqual(Object.keys(await saved(root.path)), ['a']);
+  },
+);
+
+test(
+  'a recorded module in a folder whose name is not UTF-8 stays as modified while a declared stage imports it',
+  anyBytes,
+  async () => {
+    // Arrange
+    await using root = await new TemporaryFiles().directory('prune-', {
+      files: { ...files, 'user.ts': "import './out/x.ts';\n" },
+    });
+    await mkdir(latin1In(root.path));
+    await symlink(latin1, join(root.path, 'out'));
+    const user: Stage = {
+      ...writer(root.path, 'b', 'delete', { b: 'b' }),
+      code: [pathToFileURL(join(root.path, 'user.ts'))],
+    };
+    await assert.rejects(
+      run(root.path, [
+        writer(root.path, 'a', 'delete', { 'out/x.ts': files['code.ts'] }),
+        user,
+      ]),
+      { name: 'DiskNameError' },
+    );
+
+    // Act
+    const planned = await over(root.path, [user]).planPrune();
+    const events = await prune(root.path, [user]);
+
+    // Assert
+    assert.equal(planned.toString(), 'a: leave "out/x.ts": modified');
+    assert.deepEqual(events, [
+      {
+        type: 'file',
+        stage: 'a',
+        file: { action: 'leave', path: 'out/x.ts', why: 'modified' },
+      },
+    ]);
+    assert.equal(await text(root.path, 'out/x.ts'), files['code.ts']);
     assert.deepEqual(Object.keys(await saved(root.path)), ['a']);
   },
 );
@@ -1936,10 +2178,7 @@ test(
 // Makes `out` a link to a folder whose name is not UTF-8, and puts a folder
 // beside it whose name is what Node decodes that name to, with a file in it.
 async function outBehindLatin1(root: string, file: string): Promise<string> {
-  await rename(
-    join(root, 'out'),
-    Buffer.concat([Buffer.from(join(root, '/')), latin1]),
-  );
+  await rename(join(root, 'out'), latin1In(root));
   await symlink(latin1, join(root, 'out'));
   const decoded = join(latin1.toString(), file);
   await save(root, { [decoded]: 'x' });
@@ -2903,7 +3142,7 @@ async function pruneWithNoInodeAt(
       const read = fs.promises[name];
       fs.promises[name] = async (path, options) => {
         const stats = await read(path, options);
-        if (typeof stats?.ino === 'bigint' && path.endsWith(${JSON.stringify(`/${folder}`)}))
+        if (typeof stats?.ino === 'bigint' && Buffer.from(path).toString().endsWith(${JSON.stringify(`/${folder}`)}))
           stats.ino = 0n;
         return stats;
       };
@@ -2967,6 +3206,83 @@ test('a recorded link whose way to its deleted target crosses a disk with no ino
   assert.deepEqual(Object.keys(await saved(root.path)), ['a']);
 });
 
+test(
+  'a recorded link whose way to its deleted target crosses a folder with no inode number and a name that is not UTF-8 stays as modified, and ends no prune',
+  anyBytes,
+  async () => {
+    // Arrange
+    await using root = await new TemporaryFiles().directory('prune-', {
+      files,
+    });
+    const middle = Buffer.concat([latin1, Buffer.from('/middle')]);
+    await run(root.path, [
+      {
+        ...writer(
+          root.path,
+          'a',
+          'delete',
+          {},
+          { outputs: ['a.txt', 'latest'] },
+        ),
+        run: async () => {
+          await save(root.path, { 'a.txt': 'a' });
+          await mkdir(latin1In(root.path));
+          await symlink(
+            '../a.txt',
+            Buffer.concat([latin1In(root.path), Buffer.from('/middle')]),
+          );
+          await symlink(middle, join(root.path, 'latest'));
+        },
+      },
+    ]);
+
+    // Act
+    const reported = await pruneWithNoInodeAt(root.path, latin1.toString());
+
+    // Assert
+    assert.deepEqual(reported, ['a.txt delete', 'latest modified']);
+    assert.deepEqual(
+      await readlink(join(root.path, 'latest'), { encoding: 'buffer' }),
+      middle,
+    );
+    assert.deepEqual(Object.keys(await saved(root.path)), ['a']);
+  },
+);
+
+test(
+  'a use whose way crosses a folder with no inode number and a name that is not UTF-8 ends a prune before it deletes anything',
+  anyBytes,
+  async () => {
+    // Arrange
+    await using root = await new TemporaryFiles().directory('prune-', {
+      files,
+    });
+    const middle = Buffer.from('/middle');
+    await run(root.path, [
+      writer(root.path, 'a', 'delete', { 'a.txt': 'a' }),
+      {
+        ...writer(root.path, 'b', 'retain', {}, { outputs: ['in'] }),
+        run: async () => {
+          await mkdir(latin1In(root.path));
+          await symlink(
+            '../a.txt',
+            Buffer.concat([latin1In(root.path), middle]),
+          );
+          await symlink(Buffer.concat([latin1, middle]), join(root.path, 'in'));
+        },
+      },
+    ]);
+
+    // Act
+    const reported = await pruneWithNoInodeAt(root.path, latin1.toString());
+
+    // Assert
+    assert.deepEqual(reported, ['DiskNameError']);
+    assert.equal(await text(root.path, 'a.txt'), 'a');
+    assert.deepEqual(Object.keys(await saved(root.path)), ['a', 'b']);
+  },
+);
+
 void test.each(
   [
     { policy: 'delete', word: 'leave', why: ': modified' },
@@ -3012,7 +3328,7 @@ void test.each(
         await using root = await new TemporaryFiles().directory('prune-', {
           files,
         });
-        await mkdir(Buffer.concat([Buffer.from(join(root.path, '/')), latin1]));
+        await mkdir(latin1In(root.path));
         await symlink(latin1, join(root.path, 'out'));
         await run(root.path, [writer(root.path, 's', policy, recorded)]);
         await rm(join(root.path, 'out/x.txt'));

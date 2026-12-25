@@ -1,13 +1,20 @@
 import { isUtf8 } from 'node:buffer';
 import type { Dirent, GlobOptions } from 'node:fs';
 import { glob, readdir, readlink, realpath } from 'node:fs/promises';
-import { dirname, join, sep } from 'node:path';
+import {
+  basename,
+  dirname,
+  isAbsolute as isAbsoluteText,
+  join,
+  sep,
+} from 'node:path';
 
 import { DiskNameError } from './disk-name-error.ts';
 
 // The one module that reads a name from the disk; a lint rule keeps it so. On
 // Linux a name is bytes. Node gives U+FFFD for each one that is not UTF-8, and
-// that string is the name of another file.
+// that string is the name of another file. So a path is followed as bytes, and
+// what the lock records, a prune deletes or an event names is text.
 
 /** A name, a path or the text of a link, as the disk has it. */
 export type DiskName =
@@ -20,27 +27,62 @@ function diskName(bytes: Buffer): DiskName {
     : { kind: 'not-utf8', bytes };
 }
 
+/** The name of a string: its bytes are those that Node gives the disk. */
+export function named(text: string): DiskName {
+  return { kind: 'text', bytes: Buffer.from(text), text };
+}
+
 /** The text of a name that the lock or a reason must have. */
 export function requireText(name: DiskName): string {
   if (name.kind === 'text') return name.text;
   throw new DiskNameError(name.bytes.toString());
 }
 
+/** The path as a function of node:fs takes it to find this file and no other. */
+export function onDisk(path: DiskName): string | Buffer {
+  return path.kind === 'text' ? path.text : path.bytes;
+}
+
+/**
+ * One string for each name: for the key of a Map, and never for the disk. It is
+ * Latin-1, which has one character for each byte.
+ */
+export function keyOf({ bytes }: DiskName): string {
+  return bytes.toString('latin1');
+}
+
+// node:path takes no Buffer. Its separators are ASCII, so it loses no byte.
+function byBytes(path: DiskName, part: (latin1: string) => string): DiskName {
+  return diskName(Buffer.from(part(keyOf(path)), 'latin1'));
+}
+
+/** The folder that a path is in. */
+export function folderOfPath(path: DiskName): DiskName {
+  return byBytes(path, dirname);
+}
+
+/** The last part of a path. */
+export function lastPart(path: DiskName): DiskName {
+  return byBytes(path, basename);
+}
+
+export function isAbsolute(path: DiskName): boolean {
+  return isAbsoluteText(keyOf(path));
+}
+
+/** Never normalized: `..` after a linked folder is the parent of its target. */
+export function below(folder: DiskName, path: DiskName): DiskName {
+  return diskName(Buffer.concat([folder.bytes, Buffer.from(sep), path.bytes]));
+}
+
 /** The text of a symbolic link. */
-export async function linkText(path: string): Promise<DiskName> {
+export async function linkText(path: string | Buffer): Promise<DiskName> {
   return diskName(await readlink(path, { encoding: 'buffer' }));
 }
 
 /** The path with each symbolic link resolved. */
 export async function realPath(path: string): Promise<DiskName> {
   return diskName(await realpath(path, { encoding: 'buffer' }));
-}
-
-/** The folder that a path is in. */
-export function folderOfPath({ bytes }: DiskName): DiskName {
-  // Latin-1 has one character for each byte, so `dirname` loses none.
-  const folder = dirname(bytes.toString('latin1'));
-  return diskName(Buffer.from(folder, 'latin1'));
 }
 
 /** The names of the entries of a folder. */
