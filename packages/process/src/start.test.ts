@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { readFile } from 'node:fs/promises';
+import { rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { createClock } from '@sinonjs/fake-timers';
@@ -26,6 +26,7 @@ import {
   pidsIn,
   programPath,
   running,
+  writtenSoFar,
 } from './testing/processes.ts';
 import { Spawns } from './testing/spawns.ts';
 
@@ -250,22 +251,27 @@ test("stdout 'inherit' has no ready line, and stdin has no 'inherit'", () => {
 });
 
 test('a stop of a frozen process wakes it, so its SIGTERM handler ends it before the grace', async (t) => {
-  // Arrange: the program ends with exit code 0 at SIGTERM, and is frozen.
+  // Arrange: the program ends with exit code 0 at SIGTERM, and is frozen. The
+  // grace is an hour, so a program that stays frozen times out here.
   await using started = await new Command(
     process.execPath,
     [
       '-e',
       "process.on('SIGTERM', () => process.exit(0)); setInterval(() => {}, 1000); console.log('ready');",
     ],
-    { clock: globalThis, env: {}, grace: 2000 },
+    { clock: globalThis, env: {}, grace: 3_600_000 },
   ).start({ ready: { line: 'ready' }, signal: t.signal });
   started.signal('SIGSTOP');
+  try {
+    // Act
+    const stopped = started.stop();
+    await new Processes([started.pid]).gone(t.signal);
 
-  // Act
-  const end = await started.stop();
-
-  // Assert: a SIGKILL at the end of the grace would give { signal: 'SIGKILL' }.
-  assert.deepEqual(end, { exitCode: 0 });
+    // Assert
+    assert.deepEqual(await stopped, { exitCode: 0 });
+  } finally {
+    killGroup(started.pid);
+  }
 });
 
 test('signal() sends a signal to the program alone and gives true, so a child in its group keeps running', async (t) => {
@@ -447,10 +453,22 @@ test('a started process whose parent is killed with SIGKILL ends, and so does it
 });
 
 test('a process that ignores SIGTERM ends at the grace when its parent is killed with SIGKILL during a stop', async (t) => {
-  // Arrange
-  await using folder = await new TemporaryFiles().directory('process-');
+  // Arrange: the keeper waits the grace with the `sleep` on the PATH of the
+  // parent. This one writes how long it was asked to sleep, and sleeps until
+  // the test removes `hold`. The timer of the parent is an hour away, so only
+  // the keeper can end the process.
+  await using folder = await new TemporaryFiles().directory('process-', {
+    files: { hold: '' },
+  });
   const pids = join(folder.path, 'pids');
   const signals = join(folder.path, 'signals');
+  const asked = join(folder.path, 'asked');
+  const hold = join(folder.path, 'hold');
+  await writeFile(
+    join(folder.path, 'sleep'),
+    `#!/bin/sh\necho "$1" > '${asked}'\nwhile [ -e '${hold}' ]; do ${sleep} 0.02; done\n`,
+    { mode: 0o755 },
+  );
   const program = `const fs = require('node:fs'); process.on('SIGTERM', () => fs.appendFileSync(${JSON.stringify(signals)}, 'SIGTERM\\n')); fs.writeFileSync(${JSON.stringify(pids)}, process.pid + '\\n'); console.log('ready'); setInterval(() => {}, 1000);`;
   const parent = spawn(
     process.execPath,
@@ -458,50 +476,50 @@ test('a process that ignores SIGTERM ends at the grace when its parent is killed
       '--input-type=module',
       '-e',
       `import { Command } from ${JSON.stringify(index)};
-       const started = await new Command(process.execPath, ['-e', ${JSON.stringify(program)}], { clock: globalThis, env: {}, grace: 2000 }).start({ ready: { line: 'ready' } });
+       const started = await new Command(process.execPath, ['-e', ${JSON.stringify(program)}], { clock: globalThis, env: {}, grace: 3_600_000 }).start({ ready: { line: 'ready' } });
        void started.stop();
-       console.log('stopping');
        setInterval(() => {}, 1000);`,
     ],
-    { stdio: ['ignore', 'pipe', 'ignore'] },
+    {
+      env: { ...process.env, PATH: folder.path },
+      stdio: 'ignore',
+    },
   );
   const exited = once(parent, 'exit');
-  const printed: unknown[] = await once(parent.stdout, 'data', {
-    signal: t.signal,
-  });
-  const [stopping] = printed;
-  const pid = await pidIn(pids, t.signal);
-  const termed = await poll(
-    async () => {
-      const text = await readFile(signals, 'utf8').catch((error: unknown) => {
-        // The process has not got the SIGTERM of the stop yet.
-        if (Reflect.get(Object(error), 'code') === 'ENOENT') return '';
-        throw error;
-      });
-      return text.startsWith('SIGTERM\n') ? true : undefined;
-    },
-    { interval: 20, clock: globalThis, signal: t.signal },
-  );
   try {
+    const pid = await pidIn(pids, t.signal);
+    using processes = new Processes([pid]);
+    await poll(
+      async () =>
+        (await writtenSoFar(signals)).startsWith('SIGTERM\n')
+          ? true
+          : undefined,
+      { interval: 20, clock: globalThis, signal: t.signal },
+    );
+    const askedBeforeTheKill = await writtenSoFar(asked);
+
     // Act
     parent.kill('SIGKILL');
-    const killedAt = performance.now();
     await exited;
-    const afterTheKill = running(pid);
-    await poll(async () => (running(pid) ? undefined : true), {
-      interval: 20,
-      clock: globalThis,
-      signal: t.signal,
-    });
-    const lived = performance.now() - killedAt;
+    const grace = await poll(
+      async () => {
+        const seconds = await writtenSoFar(asked);
+        if (seconds.endsWith('\n')) return seconds;
+        return running(pid) ? undefined : 'it ended before the grace began';
+      },
+      { interval: 20, clock: globalThis, signal: t.signal },
+    );
+    const inTheGrace = running(pid);
+    await rm(hold);
 
     // Assert
-    assert.equal(String(stopping), 'stopping\n');
-    assert.equal(termed, true);
-    assert.equal(afterTheKill, true);
-    assert.ok(lived >= 1800, `it ended ${lived} ms after the kill`);
+    assert.deepEqual(
+      { askedBeforeTheKill, grace, inTheGrace },
+      { askedBeforeTheKill: '', grace: '3600\n', inTheGrace: true },
+    );
+    assert.equal(await processes.gone(t.signal), true);
   } finally {
-    if (running(pid)) process.kill(pid, 'SIGKILL');
+    parent.kill('SIGKILL');
   }
 });
 

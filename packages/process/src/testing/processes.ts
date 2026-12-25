@@ -94,14 +94,17 @@ export function groupOf(pid: number): number {
   );
 }
 
-/** The pids that a process wrote so far, one on each line. */
-export async function pidsOf(file: string): Promise<number[]> {
-  const text = await readFile(file, 'utf8').catch((error: unknown) => {
-    // The process has not written the file yet.
+/** The text that a process wrote so far: '' while it has not made the file. */
+export function writtenSoFar(file: string): Promise<string> {
+  return readFile(file, 'utf8').catch((error: unknown) => {
     if (Reflect.get(Object(error), 'code') === 'ENOENT') return '';
     throw error;
   });
-  return text.split('\n').filter(Boolean).map(Number);
+}
+
+/** The pids that a process wrote so far, one on each line. */
+export async function pidsOf(file: string): Promise<number[]> {
+  return (await writtenSoFar(file)).split('\n').filter(Boolean).map(Number);
 }
 
 /** The pid that a process wrote, once it is there. */
