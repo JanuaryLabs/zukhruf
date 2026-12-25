@@ -20,6 +20,7 @@ import {
 } from './index.ts';
 import {
   Processes,
+  blockUntilExitWaits,
   groupExists,
   groupOf,
   killGroup,
@@ -40,18 +41,6 @@ const node = (source: string, options: Partial<NodeCommandOptions> = {}) =>
     name: 'the helper',
     ...options,
   });
-
-/**
- * Whether the exit of `pid`, a child of this program that Node.js has not
- * reaped, can be found. ps shows a zombie before the last thread of the program
- * has ended, with an 'l' for the threads, and the exit comes only then.
- */
-const exitWaits = (pid: number) =>
-  /^Z[^l]*$/.test(
-    execFileSync('ps', ['-o', 'stat=', '-p', String(pid)], {
-      encoding: 'utf8',
-    }).trim(),
-  );
 
 /**
  * Starts a child outside the group of a program, with the IPC channel of the
@@ -273,10 +262,10 @@ void test.each(
 );
 
 test('a program whose exit is found together with that of another one, while this program is busy, loses none of its messages, while a child holds stdout', async (t) => {
-  // Arrange: this program blocks until the first one is gone. So one poll gives
-  // its messages and its exit, in this order. At its last message it blocks
-  // until the second one is gone too. Node.js then finds both exits, and that
-  // poll gave no message of the second one.
+  // Arrange: this program blocks until the exit of the first one waits. So one
+  // poll gives its messages and its exit, in this order. At its last message it
+  // blocks until the exit of the second one waits too. Node.js then finds both
+  // exits, and that poll gave no message of the second one.
   const sends = node(
     `import { spawn } from 'node:child_process';
      spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60_000)'], { stdio: ['ignore', 'inherit', 'ignore'] });
@@ -290,11 +279,11 @@ test('a program whose exit is found together with that of another one, while thi
   await using second = await sends.start({ ready: { message: 'up' } });
   setTimeout(() => {
     first.send({ type: 'go' });
-    while (!exitWaits(first.process.pid));
+    blockUntilExitWaits(first.process.pid);
   }, 1);
   await first.next('last', { signal: t.signal });
   second.send({ type: 'go' });
-  while (!exitWaits(second.process.pid));
+  blockUntilExitWaits(second.process.pid);
   const seen: string[] = [];
 
   // Act
@@ -335,13 +324,13 @@ test('a next of a program that closed its channel rejects with what the program 
     .catch((reason: unknown) => reason);
   setTimeout(() => {
     first.send({ type: 'go' });
-    while (!exitWaits(first.process.pid));
+    blockUntilExitWaits(first.process.pid);
   }, 1);
   await first.next('last', { signal: t.signal });
 
   // Act
   second.process.stdin.write('exit\n');
-  while (!exitWaits(second.process.pid));
+  blockUntilExitWaits(second.process.pid);
   const error = await next;
 
   // Assert

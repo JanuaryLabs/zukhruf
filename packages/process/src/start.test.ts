@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { statSync } from 'node:fs';
+import { appendFileSync, statSync } from 'node:fs';
 import { rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Readable } from 'node:stream';
@@ -27,6 +27,8 @@ import {
 } from './index.ts';
 import {
   Processes,
+  blockUntil,
+  blockUntilExitWaits,
   groupExists,
   groupOf,
   killGroup,
@@ -233,11 +235,10 @@ void test.each(
 );
 
 test('a ready line written just before the exit resolves the start, also when the exit is found before the line is read, while a child holds stdout', async (t) => {
-  // Arrange: this program blocks until the first one is gone. So one poll gives
-  // its line and its exit, in this order. At the line it blocks until the helper
-  // is gone too. Node.js then finds both exits, and that poll gave no output of
-  // the helper. Both are Perl, which has one thread: ps shows a Node.js program
-  // as a zombie before its last thread has ended, and its exit comes only then.
+  // Arrange: this program blocks until the exit of the first one waits. So one
+  // poll gives its line and its exit, in this order. At the line it blocks until
+  // the exit of the helper waits too. Node.js then finds both exits, and that
+  // poll gave no output of the helper.
   await using folder = await new TemporaryFiles().directory('process-');
   const pids = join(folder.path, 'pids');
   const options = { clock: globalThis, env: {} };
@@ -262,13 +263,13 @@ sleep 1 while 1;`,
   const pid = await pidIn(pids, t.signal);
   setTimeout(() => {
     first.stdin.write('go\n');
-    while (running(first.pid));
+    blockUntilExitWaits(first.pid);
   }, 1);
   await first.lines()[Symbol.asyncIterator]().next();
 
   // Act
   process.kill(pid, 'SIGUSR2');
-  while (running(pid));
+  blockUntilExitWaits(pid);
   const readyLine = await starting.then(
     (started) => started.readyLine,
     (error: unknown) => error,
@@ -310,13 +311,13 @@ sleep 1 while 1;`,
   const pid = await pidIn(pids, t.signal);
   setTimeout(() => {
     first.stdin.write('go\n');
-    while (running(first.pid));
+    blockUntilExitWaits(first.pid);
   }, 1);
   await first.lines()[Symbol.asyncIterator]().next();
 
   // Act
   process.kill(pid, 'SIGUSR2');
-  while (running(pid));
+  blockUntilExitWaits(pid);
   const error = await rejection;
 
   // Assert
@@ -1046,14 +1047,16 @@ void test.each(
 test('a stop ends once the grace has passed again, also while a child outside the group writes a line to stdout in each turn of the event loop of this program, and lines() gives an ordinary end', async (t) => {
   // Arrange
   await using folder = await new TemporaryFiles().directory('process-', {
-    files: { writes: '' },
+    files: { asks: '', writes: '' },
   });
   const pids = join(folder.path, 'pids');
+  const asks = join(folder.path, 'asks');
   const writes = join(folder.path, 'writes');
-  const writer = `const { appendFileSync, writeFileSync } = require('node:fs');
-    process.stdout.on('error', () => process.exit());
+  const writer = `const { appendFileSync, statSync, writeFileSync } = require('node:fs');
+    process.stdout.on('error', () => {});
     writeFileSync(${JSON.stringify(pids)}, process.pid + '\\n');
     setInterval(() => {
+      if (statSync(${JSON.stringify(writes)}).size === statSync(${JSON.stringify(asks)}).size) return;
       process.stdout.write('late\\n');
       appendFileSync(${JSON.stringify(writes)}, '.');
     }, 1);
@@ -1069,9 +1072,21 @@ test('a stop ends once the grace has passed again, also while a child outside th
   using _processes = new Processes([child]);
   const lines = Array.fromAsync(started.lines());
 
-  // Act: the child writes for 60 s, so the wait has a bound, in turns of the
-  // event loop. Each turn lasts until the child has written: its second count
-  // from now comes after a write from now.
+  // The child writes one line for each ask. One that writes without an ask
+  // fills the pipe while this program is busy, and then it waits for this
+  // program at its write.
+  const writeOnce = () => {
+    appendFileSync(asks, '.');
+    const asked = statSync(asks).size;
+    blockUntil(
+      child,
+      `the child wrote line ${asked}`,
+      () => statSync(writes).size === asked,
+    );
+  };
+
+  // Act: from before the end of the grace on, each turn of the event loop has a
+  // line, so the wait has a bound, in turns.
   let end: End | undefined;
   void started.stop().then((stopped) => {
     end = stopped;
@@ -1082,12 +1097,12 @@ test('a stop ends once the grace has passed again, also while a child outside th
     clock: globalThis,
     signal: t.signal,
   });
-  await clock.tickAsync(3010);
+  const ticked = clock.tickAsync(3010);
   for (let turn = 0; turn < 100 && end === undefined; turn++) {
-    const before = statSync(writes).size;
-    while (statSync(writes).size < before + 2 && running(child));
+    writeOnce();
     await setImmediate();
   }
+  await ticked;
 
   // Assert
   assert.deepEqual(end, { signal: 'SIGTERM' });

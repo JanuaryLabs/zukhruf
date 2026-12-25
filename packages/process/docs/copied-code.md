@@ -10,6 +10,12 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 - Same: the program forks a child that exits at once, then calls `wait()` until it finds no child, and exits with 0.
 - A third place moves it into `src/testing/`.
 
+**A child that writes one line for each ask, and the block that waits for that line (tests).**
+
+- Places: `writeOnce` and its child in the chatter tests of `src/coprocess.test.ts` and in the stop test of `src/start.test.ts`.
+- Same: the test appends one byte to a file of asks, the child writes one line for each byte, and `blockUntil` of `src/testing/processes.ts` waits until the file of writes has that many lines. A child that writes without an ask fills its pipe while the test is busy and then waits for the test at its write, which hung a run.
+- A third place moves it into `src/testing/`.
+
 **A Node.js program that ignores SIGTERM, with a child that ignores it too (tests).**
 
 - Places: `ignoresTermWithChild` of `src/start.test.ts` and of `src/ref.test.ts`.
