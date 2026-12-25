@@ -26,14 +26,19 @@ export class JsonLinesDecoder extends TransformStream<
         const text = decoder.decode(bytes, { stream: true });
         // Only the new text is searched: a search of the pending part at each
         // chunk makes a long line cost time by the square of its length.
-        const end = text.lastIndexOf('\n');
-        if (end === -1) {
+        const firstEnd = text.indexOf('\n');
+        if (firstEnd === -1) {
           pending += text;
           return;
         }
-        const lines = pending + text.slice(0, end);
-        pending = text.slice(end + 1);
-        enqueueValues(lines, controller);
+        const lastEnd = text.lastIndexOf('\n');
+        // Only the first line joins the pending part: together with the lines
+        // after it, a line that fits could pass V8's longest string.
+        const firstLine = pending + text.slice(0, firstEnd);
+        // Before the parse, so that the parts of a long line can be freed.
+        pending = text.slice(lastEnd + 1);
+        enqueueValues(firstLine, controller);
+        enqueueValues(text.slice(firstEnd + 1, lastEnd), controller);
       },
       flush(controller) {
         enqueueValues(pending + decoder.decode(), controller);

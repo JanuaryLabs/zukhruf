@@ -91,9 +91,10 @@ An `http.IncomingMessage` joins with `Readable.toWeb(response)`, and an async it
 
 ## Errors
 
-| Error         | When                                                                                        |
-| ------------- | ------------------------------------------------------------------------------------------- |
-| `SyntaxError` | A line is not JSON. It is the error of `JSON.parse`, unchanged; its message quotes the text |
+| Error         | When                                                                                                                                                                     |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `SyntaxError` | A line is not JSON. It is the error of `JSON.parse`, unchanged; its message quotes the text                                                                              |
+| `RangeError`  | A line that comes in more than one chunk is longer than the longest string of V8 (`constants.MAX_STRING_LENGTH` of `node:buffer`, about 512 MB): `Invalid string length` |
 
 The error drops the values that wait in the queue of the decoder and that the reader has not read yet, as `controller.error` of any Web stream does. A reader that keeps up gets each value of the chunks before the bad line, and then the `SyntaxError`. Of the chunk that holds the bad line, it gets only the value that its waiting read took.
 
@@ -163,3 +164,5 @@ export class JsonLinesDecoder extends TransformStream<
 - [ADR 0001](./docs/adr/0001-the-decoder-is-a-node-transform-with-an-object-mode-readable-side.md): the decoder is a Node.js Transform with an object-mode readable side (superseded in part by ADR 0003).
 - [ADR 0002](./docs/adr/0002-a-line-that-is-not-json-destroys-the-stream-and-an-empty-line-gives-no-value.md): a line that is not JSON destroys the stream, and an empty line gives no value.
 - [ADR 0003](./docs/adr/0003-the-decoder-is-a-web-transformstream-so-that-a-null-line-is-a-value.md): the decoder is a Web TransformStream, so that a null line is a value.
+
+**Copied code**: [Code copied in this package](./docs/copied-code.md) records each copy of code in this package, as the Rule of Three asks.

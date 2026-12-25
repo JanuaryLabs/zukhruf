@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
+import { constants } from 'node:buffer';
+import { once } from 'node:events';
 import { PassThrough, Readable } from 'node:stream';
 import { setImmediate } from 'node:timers/promises';
 import { getHeapStatistics } from 'node:v8';
+import { Worker } from 'node:worker_threads';
 
 import { test } from '@zukhruf/parameterized-test';
 
@@ -77,6 +80,11 @@ void test.each(
       chunks: ['1\n"', ...Array.from({ length: 1000 }, () => 'x'), '"\n2\n'],
       values: [1, 'x'.repeat(1000), 2],
     },
+    {
+      name: 'a line that ends in a chunk with two more lines and a part of a third',
+      chunks: ['{"a":', '1}\n{"b":2}\n{"c":3}\n{"d"', ':4}\n'],
+      values: [{ a: 1 }, { b: 2 }, { c: 3 }, { d: 4 }],
+    },
   ],
   ({ name, chunks, values }) =>
     test(`${name}: the part waits for the next chunk`, async () => {
@@ -116,6 +124,53 @@ void test('the memory that a long line in many chunks allocates grows with its l
     allocated < 100 * text.length,
     `${allocated} bytes for a line of ${text.length} characters`,
   );
+});
+
+void test('a line as long as the longest string of V8 and a short line after it in its last chunk give both values (the test takes about 1.2 GB of memory)', async () => {
+  // JSON allows spaces after a value, so the long line gives a small value.
+  const spaces = Buffer.alloc(64 * 1024 * 1024, ' ');
+  const room = constants.MAX_STRING_LENGTH - '1'.length;
+  const chunks = [
+    '1',
+    ...Array.from({ length: Math.floor(room / spaces.length) }, () => spaces),
+    Buffer.concat([
+      spaces.subarray(0, room % spaces.length),
+      Buffer.from('\n2\n'),
+    ]),
+  ];
+
+  const values = await decoded(chunks);
+
+  assert.deepEqual(values, [1, 2]);
+});
+
+void test('a line of 60 MB in 64 KB chunks and a short line after it decode in a thread whose heap holds at most 130 MB (the test takes about 0.3 GB of memory)', async () => {
+  const script = `
+import { parentPort } from 'node:worker_threads';
+import { JsonLinesDecoder } from ${JSON.stringify(import.meta.resolve('./index.ts'))};
+const chunk = Buffer.alloc(64 * 1024, 'x');
+const chunks = ['"', ...Array.from({ length: 960 }, () => chunk), '"\\n2\\n'];
+const [text, short] = await Array.fromAsync(
+  ReadableStream.from(chunks).pipeThrough(new JsonLinesDecoder()),
+);
+parentPort.postMessage([text.length, short]);
+`;
+
+  // A heap that runs out ends the thread with ERR_WORKER_OUT_OF_MEMORY, which
+  // rejects the wait. A decoder that keeps the parts of the long line while it
+  // parses the line needs more than 130 MB.
+  await using worker = new Worker(script, {
+    eval: true,
+    resourceLimits: { maxOldGenerationSizeMb: 130 },
+  });
+  const messages: unknown[] = [];
+  worker.on('message', (message) => {
+    messages.push(message);
+  });
+  const exit: unknown[] = await once(worker, 'exit');
+
+  assert.deepEqual(messages, [[960 * 64 * 1024, 2]]);
+  assert.deepEqual(exit, [0]);
 });
 
 void test('a null line between two values gives all three values', async () => {
