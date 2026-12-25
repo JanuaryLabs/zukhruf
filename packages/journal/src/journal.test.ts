@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 
+import { report } from '@zukhruf/errors';
 import { TemporaryFiles } from '@zukhruf/fs';
 
 import { CorruptJournalError, Journal } from './index.ts';
@@ -127,6 +128,56 @@ describe('read', () => {
       assert.ok(error.cause instanceof TypeError);
       assert.match(error.cause.message, /not a finished query/);
       return true;
+    });
+  });
+
+  test('report gives only the message of the error of a damaged line, as a person can fix it', async () => {
+    // Arrange
+    await using scratch = await new TemporaryFiles().directory('journal-', {
+      files: { 'run.jsonl': '{"query":"q1","score":1}\n{"query":\n' },
+    });
+    const path = join(scratch.path, 'run.jsonl');
+    const refusal: unknown = await new Journal(path, done).read().then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+
+    // Act
+    const reported = report(refusal);
+
+    // Assert
+    assert.deepEqual(reported, {
+      kind: 'operational',
+      message: `${path}:2 is not an entry of the journal`,
+    });
+  });
+
+  test('the error of a second copy of the package is a CorruptJournalError, and report reads its mark', async () => {
+    // Arrange: a module that Node loads again under another URL has a class of its own.
+    const copy: unknown = await import(
+      new URL('./corrupt-journal-error.ts?copy', import.meta.url).href
+    );
+    if (
+      typeof copy !== 'object' ||
+      copy === null ||
+      !('CorruptJournalError' in copy) ||
+      typeof copy.CorruptJournalError !== 'function'
+    )
+      throw new Error('the import gave no CorruptJournalError');
+
+    // Act
+    const error: unknown = Reflect.construct(copy.CorruptJournalError, [
+      '/data/run.jsonl',
+      2,
+      { cause: new SyntaxError('no JSON') },
+    ]);
+
+    // Assert
+    assert.notEqual(copy.CorruptJournalError, CorruptJournalError);
+    assert.ok(error instanceof CorruptJournalError);
+    assert.deepEqual(report(error), {
+      kind: 'operational',
+      message: '/data/run.jsonl:2 is not an entry of the journal',
     });
   });
 

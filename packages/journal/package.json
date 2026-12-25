@@ -41,7 +41,8 @@
     "access": "public"
   },
   "dependencies": {
-    "@zukhruf/async": "^0.8.70"
+    "@zukhruf/async": "^0.8.70",
+    "@zukhruf/errors": "^0.8.70"
   },
   "devDependencies": {
     "@zukhruf/fs": "^0.8.70"

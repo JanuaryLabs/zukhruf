@@ -1,11 +1,17 @@
+import { errors } from './errors.ts';
+
 /**
  * A complete line of a journal is not an entry: it is not JSON, or the parse
  * function of the journal refused it (ADR 0001). The identity of the work and
- * the shape of its entries go in the path, so such a line is damage. Remove
- * the journal to start the work again.
+ * the shape of its entries go in the path, so such a line is damage. Repair
+ * the line, or remove the journal, which loses every entry in it, to start the
+ * work again.
  */
 export class CorruptJournalError extends Error {
   override readonly name = 'CorruptJournalError';
+  static {
+    errors.brandOperational(this, 'CorruptJournalError');
+  }
   /** The file of the journal. */
   readonly path: string;
   /** The number of the line, from 1. */
