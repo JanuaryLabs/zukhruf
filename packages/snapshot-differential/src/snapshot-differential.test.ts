@@ -28,6 +28,7 @@ import {
   type Verdict,
 } from './index.ts';
 import { SqliteGroupedSnapshotIndex, SqliteSnapshotIndex } from './sqlite.ts';
+import { inSmallHeap } from './testing/small-heap.ts';
 
 type Item = { readonly id: string; readonly value: string };
 
@@ -2881,18 +2882,11 @@ test('MemoryGroupedSnapshotIndex reads its saved snapshot where it lies, so a la
 
   // The test bounds memory, not time: the test's own limit ends the child,
   // so a loaded machine is slower but not wrong (#3476).
-  const bounded = await new Command(
-    process.execPath,
-    ['--max-old-space-size=176', '--input-type=module', '--eval', program],
-    { env: process.env, clock: globalThis },
-  ).run({ signal: t.signal });
-  if (bounded.exitCode !== 0)
-    throw new ExitError('the bounded program', bounded);
+  const bounded = await inSmallHeap(program, 176, t.signal);
 
-  assert.deepEqual(JSON.parse(bounded.stdout), {
-    inserts: 10,
-    updates: 0,
-    deletes: 10,
+  assert.deepEqual(bounded, {
+    end: 'value',
+    value: { inserts: 10, updates: 0, deletes: 10 },
   });
 });
 
@@ -2949,30 +2943,21 @@ test('a grouped scan larger than the heap diffs under SqliteGroupedSnapshotIndex
       }
     process.stdout.write(JSON.stringify(counts));
   `;
-  const run = (index: string) =>
-    new Command(
-      process.execPath,
-      [
-        '--max-old-space-size=48',
-        '--input-type=module',
-        '--eval',
-        program(index),
-      ],
-      { env: process.env, clock: globalThis },
-    ).run({ signal: t.signal });
 
-  const onDisk = await run('sqlite');
-  const inMemory = await run('memory');
+  const onDisk = await inSmallHeap(program('sqlite'), 48, t.signal);
+  const inMemory = await inSmallHeap(program('memory'), 48, t.signal);
 
-  if (onDisk.exitCode !== 0) throw new ExitError('the SQLite program', onDisk);
-  assert.deepEqual(JSON.parse(onDisk.stdout), {
-    inserts: 10,
-    updates: 0,
-    deletes: 10,
-    puts: 1,
-    removes: 1,
+  assert.deepEqual(onDisk, {
+    end: 'value',
+    value: {
+      inserts: 10,
+      updates: 0,
+      deletes: 10,
+      puts: 1,
+      removes: 1,
+    },
   });
-  assert.notEqual(inMemory.exitCode, 0);
+  assert.equal(inMemory.end, 'out of heap');
   assert.match(inMemory.stderr, /heap/i);
 });
 
@@ -3018,30 +3003,21 @@ test('a scan larger than the heap diffs under SqliteSnapshotIndex, and runs out 
       }
     process.stdout.write(JSON.stringify(counts));
   `;
-  const run = (index: string) =>
-    new Command(
-      process.execPath,
-      [
-        '--max-old-space-size=48',
-        '--input-type=module',
-        '--eval',
-        program(index),
-      ],
-      { env: process.env, clock: globalThis },
-    ).run({ signal: t.signal });
 
-  const onDisk = await run('sqlite');
-  const inMemory = await run('memory');
+  const onDisk = await inSmallHeap(program('sqlite'), 48, t.signal);
+  const inMemory = await inSmallHeap(program('memory'), 48, t.signal);
 
-  if (onDisk.exitCode !== 0) throw new ExitError('the SQLite program', onDisk);
-  assert.deepEqual(JSON.parse(onDisk.stdout), {
-    inserts: 500_000,
-    updates: 0,
-    deletes: 500_000,
-    puts: 500_000,
-    removes: 500_000,
+  assert.deepEqual(onDisk, {
+    end: 'value',
+    value: {
+      inserts: 500_000,
+      updates: 0,
+      deletes: 500_000,
+      puts: 500_000,
+      removes: 500_000,
+    },
   });
-  assert.notEqual(inMemory.exitCode, 0);
+  assert.equal(inMemory.end, 'out of heap');
   assert.match(inMemory.stderr, /heap/i);
 });
 
