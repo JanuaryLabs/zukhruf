@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { chmod, symlink } from 'node:fs/promises';
-import { join } from 'node:path';
+import { chmod, glob as nodeGlob, readdir, symlink } from 'node:fs/promises';
+import { join, posix, sep } from 'node:path';
 
 import { test } from '@zukhruf/parameterized-test';
 
@@ -10,6 +10,7 @@ import {
   type FileSystem,
   TemporaryFiles,
   glob,
+  isErrno,
 } from './index.ts';
 
 // The shape of a dataset that push_to_hub of Hugging Face datasets writes,
@@ -241,6 +242,15 @@ void test.each(
     ['data/a/*', ['data/a']],
     ['data/**/*.jsonl', ['data', 'data/a', 'data/b']],
     ['d*/a/*', ['.', 'data', 'data/a']],
+    ['hidden/**/*.txt', ['hidden']],
+    ['hidden/{a,b}.txt', ['hidden']],
+    ['hidden/**/.x/*', ['hidden', 'hidden/.x']],
+    ['hidden/{.x,b}/*', ['hidden', 'hidden/.x']],
+    ['hidden/{b/.x,.y}/*', ['hidden', 'hidden/.x', 'hidden/.y']],
+    ['hidden/}{b/.x,.y}/*', ['hidden', 'hidden/.x', 'hidden/.y']],
+    ['hidden/{.x,b}/{c,d}', ['hidden', 'hidden/.x']],
+    ['hidden/**/b/.x/*', ['hidden']],
+    ['data/{x,y}.txt', ['data', 'data/a', 'data/b']],
   ] as const,
   ([pattern, folders]) =>
     test(`glob of ${JSON.stringify(pattern)} reads only the folders ${JSON.stringify(folders)}`, async () => {
@@ -258,6 +268,10 @@ void test.each(
         ],
         'data/a': [{ name: 'corpus-0.jsonl', isDirectory: false }],
         'data/b': [{ name: 'queries.jsonl', isDirectory: false }],
+        hidden: [
+          { name: '.x', isDirectory: true },
+          { name: '.y', isDirectory: true },
+        ],
       };
       const fileSystem: FileSystem = {
         open: () => Promise.reject(new Error('not opened')),
@@ -274,4 +288,143 @@ void test.each(
       // Assert
       assert.deepEqual(read.toSorted(), folders);
     }),
+);
+
+// Whether glob goes into a ".trash" at the root.
+const againstNode = [
+  ['**', 'passes by'],
+  ['**/*.parquet', 'passes by'],
+  ['{a,b}.parquet', 'passes by'],
+  ['{a,b}/*.parquet', 'passes by'],
+  ['{.a,b}/**', 'passes by'],
+  ['{.a,b}/*.parquet', 'passes by'],
+  ['**/.x/**', 'passes by'],
+  ['**/.x/*', 'passes by'],
+  ['**/.x/**/*.parquet', 'passes by'],
+  ['.git/**', 'passes by'],
+  ['**/.git/*', 'passes by'],
+  ['**/.*', 'passes by'],
+  ['**/.*/*', 'enters'],
+  ['**/.*/**', 'enters'],
+  ['*/**', 'passes by'],
+  ['.*/**', 'enters'],
+  ['.a/**/*.parquet', 'passes by'],
+  ['.a/.b/*', 'passes by'],
+  ['**/{.x,b}/*.parquet', 'passes by'],
+  ['{a/.x,b}/*.parquet', 'enters'],
+  ['{b,.x/y}/*.parquet', 'enters'],
+  ['{a{,b}/.x,b}/*.parquet', 'enters'],
+  ['{a,b}\\.x/*.parquet', 'enters'],
+  ['{a},b/.a}/*', 'enters'],
+  ['{[}],a/.x}/*', 'enters'],
+  ['**/a/.x/*', 'passes by'],
+  ['**//.x/*', 'enters'],
+  ['**/./.x/*', 'enters'],
+  ['**/b/../.x/*', 'enters'],
+  ['**/{,a}/.x/*', 'passes by'],
+  ['{,.}x/**', 'passes by'],
+  ['{,.}a/*', 'passes by'],
+  ['{,b/}.a/*', 'enters'],
+  ['{a,**}/*.parquet', 'passes by'],
+  ['**/[.]x/*', 'passes by'],
+  ['**/@(.x|b)/*', 'passes by'],
+  ['**/+(.x)/*', 'passes by'],
+  ['**/?x/*', 'passes by'],
+  ['**/!(b)/*.parquet', 'passes by'],
+  ['{**,q}/.x/*', 'passes by'],
+  ['.trash/**', 'enters'],
+  ['**/.trash/**', 'enters'],
+  ['.linked/**', 'passes by'],
+  ['**/.linked/*', 'passes by'],
+] as const;
+
+const dotTree = {
+  'a.parquet': 'x',
+  'b.parquet': 'x',
+  '.top.parquet': 'x',
+  'a/x.parquet': 'x',
+  'a/.x/in.parquet': 'x',
+  'a/.x/deep/in.parquet': 'x',
+  'a/b/.git/config': 'x',
+  '.git/config': 'x',
+  '.git/refs/head': 'x',
+  '.a/one.parquet': 'x',
+  '.a/.b/two.parquet': 'x',
+  'b/one.parquet': 'x',
+  'b/.a/three.parquet': 'x',
+  '.x/y/z.parquet': 'x',
+  '.x/.y/z.parquet': 'x',
+  '.trash/gone.parquet': 'x',
+};
+
+// fs.glob also gives folders that path.matchesGlob does not match, such as "x"
+// for "x/**".
+async function nodeMatches(root: string, pattern: string): Promise<string[]> {
+  const found = await Array.fromAsync(
+    nodeGlob(pattern, { cwd: root }),
+    (path) => path.replaceAll(sep, '/'),
+  );
+  return found.filter((path) => posix.matchesGlob(path, pattern)).toSorted();
+}
+
+void test.each(againstNode, ([pattern]) =>
+  test(`glob of ${JSON.stringify(pattern)} over a tree with dot folders gives what fs.glob of Node gives and path.matchesGlob matches`, async () => {
+    // Arrange
+    await using folder = await new TemporaryFiles().directory('fs-glob-', {
+      files: dotTree,
+    });
+    await symlink(
+      join(folder.path, '.a'),
+      join(folder.path, '.linked'),
+      'junction',
+    );
+    const expected = await nodeMatches(folder.path, pattern);
+
+    // Act
+    const found = await glob(new DirFileSystem(folder.path), pattern);
+
+    // Assert
+    assert.deepEqual(found.toSorted(), expected);
+  }),
+);
+
+const besideClosed = [
+  ...againstNode.map(([pattern, way]) => ['.trash', pattern, way] as const),
+  ['.x', '**/.x/*', 'enters'],
+  // No path in this folder can match: only the part after a ** lets it in.
+  ['.x', '**/a/.x/*', 'passes by'],
+  ['.a', '**/b/.a/*', 'passes by'],
+] as const;
+
+void test.each(besideClosed, ([closed, pattern, way]) =>
+  test(`glob of ${JSON.stringify(pattern)} ${way === 'enters' ? 'rejects with the EACCES of' : 'gives what fs.glob gives beside'} a ${closed} that the process may not read`, async () => {
+    // Arrange
+    await using folder = await new TemporaryFiles().directory('fs-glob-', {
+      files: dotTree,
+    });
+    const shut = join(folder.path, closed);
+    await chmod(shut, 0o000);
+    try {
+      // Root and Windows read the folder all the same: nothing is refused
+      // there, so each pattern gives the matches.
+      const refused = await readdir(shut).then(
+        () => false,
+        (error: unknown) => {
+          if (isErrno(error, 'EACCES')) return true;
+          throw error;
+        },
+      );
+      const expected = await nodeMatches(folder.path, pattern);
+
+      // Act
+      const found = glob(new DirFileSystem(folder.path), pattern);
+
+      // Assert
+      if (refused && way === 'enters')
+        await assert.rejects(found, (error) => isErrno(error, 'EACCES'));
+      else assert.deepEqual((await found).toSorted(), expected);
+    } finally {
+      await chmod(shut, 0o755);
+    }
+  }),
 );
