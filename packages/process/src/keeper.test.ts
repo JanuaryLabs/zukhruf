@@ -237,15 +237,17 @@ test('the PATH of the caller does not choose the programs that the keeper runs',
   assert.equal(run.stdout, folder.path);
 });
 
-test('a program gets no NODE_V8_COVERAGE when this program has it and the caller does not name it', async () => {
+test('a program gets the NODE_V8_COVERAGE of this program when the caller does not name it, and the value of the caller when it does', async () => {
   // Arrange: Node.js adds the variable to each child, and writes to its folder.
   await using folder = await new TemporaryFiles().directory('process-');
   const parent = new Command(
     process.execPath,
     moduleArgs(
       `import { Command } from ${JSON.stringify(index)};
-       const run = await new Command('/usr/bin/env', [], { clock: globalThis, env: { GIVEN: 'yes' } }).run();
-       process.stdout.write(run.stdout);`,
+       for (const env of [{}, { NODE_V8_COVERAGE: 'mine' }]) {
+         const run = await new Command('/usr/bin/env', [], { clock: globalThis, env }).run();
+         process.stdout.write(run.stdout);
+       }`,
     ),
     { clock: globalThis, env: { NODE_V8_COVERAGE: folder.path } },
   );
@@ -254,7 +256,11 @@ test('a program gets no NODE_V8_COVERAGE when this program has it and the caller
   const run = await parent.run();
 
   // Assert
-  assert.equal(run.stdout, 'GIVEN=yes\n', run.stderr);
+  assert.equal(
+    run.stdout,
+    `NODE_V8_COVERAGE=${folder.path}\nNODE_V8_COVERAGE=mine\n`,
+    run.stderr,
+  );
 });
 
 test('a variable whose name is no shell name, such as INPUT_REPO-TOKEN, reaches the program only when /bin/sh passes such a name on', async () => {

@@ -230,10 +230,11 @@ const HELD = new Set([
 const READ_BY_DYLD = /^DYLD_\w*$/;
 
 /**
- * What the shell adds to the environment of its children, LOGNAME by zsh, and
- * NODE_V8_COVERAGE, which Node.js adds to each child when this process has it.
+ * What the shell adds to the environment of its children, LOGNAME by zsh.
+ * NODE_V8_COVERAGE is not here: Node.js adds it to each child when this process
+ * has it, and without it a coverage run loses the coverage of its children.
  */
-const ADDED = ['PWD', 'SHLVL', 'OLDPWD', '_', 'LOGNAME', 'NODE_V8_COVERAGE'];
+const ADDED = ['PWD', 'SHLVL', 'OLDPWD', '_', 'LOGNAME'];
 
 /**
  * How the keeper starts a program with the environment `env`, so that no
@@ -243,7 +244,7 @@ const ADDED = ['PWD', 'SHLVL', 'OLDPWD', '_', 'LOGNAME', 'NODE_V8_COVERAGE'];
  * The shell does not get a variable that it reads. It gets the text
  * `NAME=value` in a carrier, `KEEPER_<n>` with a number that no variable of the
  * caller has, and the last line of the script gives the text to `/usr/bin/env`,
- * which unsets the carriers and what the shell and Node.js added, sets the
+ * which unsets the carriers and what the shell added, sets the
  * variables, and execs the program. The shell cannot do this itself: the `exec` of
  * bash rewrites SHLVL (an unset SHLVL arrives as 0, a given 7 as 6; probed
  * 2026-11-27). Only numbers and fixed names are in the script, no text of the
