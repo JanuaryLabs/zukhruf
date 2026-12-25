@@ -813,8 +813,8 @@ test('the disposal stops the group: ended gives SIGTERM, a child of the source e
   }
 });
 
-test('the disposal resolves after the streams closed: the stderr tail holds the text that a process outside the group writes after the group ended', async () => {
-  // Arrange
+test('the disposal resolves after the streams closed: the stderr tail holds the text that a process outside the group writes after the group ended', async (t) => {
+  // Arrange: the grace is an hour, so only the SIGTERM handler ends the source.
   const started = await node(
     `const { spawn } = await import('node:child_process');
      process.on('SIGTERM', () => {
@@ -822,13 +822,21 @@ test('the disposal resolves after the streams closed: the stderr tail holds the 
        process.exit(0);
      });
      process.send({ type: 'up' }); setInterval(() => {}, 1000);`,
+    { grace: 3_600_000 },
   ).start({ ready: { message: 'up' } });
+  const { pid } = started.process;
+  try {
+    // Act
+    const tail = started[Symbol.asyncDispose]().then(() =>
+      started.process.stderrTail(),
+    );
+    await new Processes([pid]).gone(t.signal);
 
-  // Act
-  await started[Symbol.asyncDispose]();
-
-  // Assert
-  assert.ok(started.process.stderrTail().endsWith('MARKER'));
+    // Assert
+    assert.ok((await tail).endsWith('MARKER'));
+  } finally {
+    killGroup(pid);
+  }
 });
 
 test('the disposal of a source that ignores SIGTERM sends SIGKILL at the grace on the clock', async () => {

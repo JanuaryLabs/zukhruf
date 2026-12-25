@@ -382,16 +382,17 @@ test("a 'stream' stdout that nobody reads gives, after a stop, every byte that t
 });
 
 test("a stop reads on from a 'stream' only when the group is gone: of a child that ignores SIGTERM and writes without end until the SIGKILL, the stream holds only what the buffers do", async (t) => {
-  // Arrange: the child is up once the process itself has exited, else the
-  // SIGTERM could end the process first. The child could write gigabytes in
-  // the grace, and the buffers hold less than 1 MB.
-  const source = `(trap '' TERM; while kill -0 $$ 2>&-; do ${sleep} 0.02; done; echo up >&2; exec ${yes}) & exit 3`;
+  // Arrange: the child writes once the process itself has exited, else the
+  // SIGTERM could end the process first, and the stop waits for its first
+  // bytes. The child could write gigabytes in the grace, and the buffers hold
+  // less than 1 MB.
+  const source = `(trap '' TERM; while kill -0 $$ 2>&-; do ${sleep} 0.02; done; exec ${yes}) & exit 3`;
   const parent = program(
     `import { once } from 'node:events';
      import { text } from 'node:stream/consumers';
      options.grace = 1000;
-     const helper = await new Command('/bin/sh', ['-c', ${JSON.stringify(source)}], options).start({ stdout: 'stream', stderr: 'stream' });
-     await once(helper.stderr, 'data');
+     const helper = await new Command('/bin/sh', ['-c', ${JSON.stringify(source)}], options).start({ stdout: 'stream' });
+     await once(helper.stdout, 'readable');
      const end = await helper.stop();
      const { length } = await text(helper.stdout);
      console.log(JSON.stringify({ end, some: length > 0, bounded: length < 4 * 1024 * 1024 }));`,

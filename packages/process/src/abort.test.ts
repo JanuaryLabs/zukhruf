@@ -5,7 +5,6 @@ import { join } from 'node:path';
 
 import { createClock } from '@sinonjs/fake-timers';
 
-import { poll } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 
@@ -248,25 +247,16 @@ void test.each(
         { stdio: 'ignore' },
       );
       const exited = once(parent, 'exit');
-      const pid = await pidIn(pids, t.signal);
-      try {
-        // Act
-        const killedAt = performance.now();
-        parent.kill('SIGKILL');
-        await exited;
-        const afterTheKill = running(pid);
-        await poll(async () => (running(pid) ? undefined : true), {
-          interval: 20,
-          clock: globalThis,
-          signal: t.signal,
-        });
-        const ended = performance.now() - killedAt;
+      using processes = new Processes([await pidIn(pids, t.signal)]);
 
-        // Assert
-        assert.equal(afterTheKill, true);
-        assert.ok(ended >= 900, `it ended ${ended} ms after the kill`);
-      } finally {
-        if (running(pid)) process.kill(pid, 'SIGKILL');
-      }
+      // Act
+      const killedAt = performance.now();
+      parent.kill('SIGKILL');
+      await exited;
+      await processes.gone(t.signal);
+      const ended = performance.now() - killedAt;
+
+      // Assert
+      assert.ok(ended >= 900, `it ended ${ended} ms after the kill`);
     }),
 );
