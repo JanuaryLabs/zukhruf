@@ -1,7 +1,7 @@
 import type { Clock } from '@zukhruf/async';
 
 import type { Completed, Environment } from './end.ts';
-import { type Target, runUnderKeeper, startUnderKeeper } from './launch.ts';
+import { type Target, runTarget, startTarget } from './launch.ts';
 import type {
   Process,
   ReadyLine,
@@ -20,7 +20,8 @@ export interface CommandOptions {
   /**
    * Milliseconds from SIGTERM to SIGKILL, and the most that a stop then waits
    * for the outputs and the IPC channel of a `NodeCommand` that a process
-   * outside the group holds open. Default 5000.
+   * outside the group holds open. On Windows, where a stop kills at once, only
+   * the second (ADR 0021). Default 5000.
    */
   readonly grace?: number;
   /** Names the process in each error. Default: the file. */
@@ -76,7 +77,7 @@ export class Command {
 
   /** Runs the command to its end, and gives its end and its output. */
   run({ input, signal }: RunOptions = {}): Promise<Completed> {
-    return runUnderKeeper(this.#target, { input, signal, ipc: false });
+    return runTarget(this.#target, { input, signal, ipc: false });
   }
 
   /** Starts the command, and resolves at its ready line, which the process gives as `readyLine` (ADR 0006). */
@@ -101,7 +102,7 @@ export class Command {
     } = {},
   ): Promise<StartedBase> {
     const { ready } = options;
-    const { started, found } = await startUnderKeeper(this.#target, {
+    const { started, found } = await startTarget(this.#target, {
       stdin: options.stdin ?? 'pipe',
       stdout: options.stdout ?? 'pipe',
       stderr: options.stderr ?? 'pipe',

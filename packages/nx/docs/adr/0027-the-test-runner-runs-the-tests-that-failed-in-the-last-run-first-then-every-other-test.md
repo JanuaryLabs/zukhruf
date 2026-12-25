@@ -1,5 +1,7 @@
 # The test runner runs the tests that failed in the last run first, then every other test
 
+Changed in part on 2026-12-25 (#10741) for Windows: the console gives a Ctrl-C to the runner and to the test process, so the runner passes nothing on. A signal of `@zukhruf/process` ends the test process at once there, before it can report ([process ADR 0021](../../../process/docs/adr/0021-on-windows-a-run-and-a-start-share-one-start-with-no-keeper-and-a-stop-kills-the-process-tree-at-once.md)). As in point 2 of the Decision, no second run starts, and the runner ends as the test process ended. It was not run on Windows (backlog #6161).
+
 Status: Accepted 2026-12-03 (backlog #7062).
 
 Changed in part on 2026-12-03 (#7062): a run with `--test-randomize` or `--test-random-seed` is one run of every test, and the state waits for the next run. Node refuses a random order beside `--test-rerun-failures` (`ERR_INVALID_ARG_VALUE`, v26.13.1), so with b4fc73ed every randomized run of a test target failed before its first test. Of the 15 test flags probed beside `--test-rerun-failures`, only these two are refused.

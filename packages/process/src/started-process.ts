@@ -27,7 +27,10 @@ export type StderrOption = 'pipe' | 'stream' | 'ignore' | 'inherit';
 /** What every started process has, whatever its stdio. */
 export interface StartedBase extends AsyncDisposable {
   readonly name: string;
-  /** The pid of the program, which leads its process group. */
+  /**
+   * The pid of the program, which leads its process group. On Windows, for a
+   * `.cmd` file, that of the `cmd.exe` that runs it.
+   */
   readonly pid: number;
   /**
    * Settles with the end when the program has exited, also while another
@@ -41,6 +44,9 @@ export interface StartedBase extends AsyncDisposable {
    * Sends `name` to the program alone (ADR 0012), or with `to: 'group'` to
    * each member of its process group (ADR 0015). True when it was sent; false
    * when the program had ended, or the group had no member left.
+   *
+   * On Windows it ends the program, or with `to: 'group'` also what the program
+   * started, whatever the name; SIGWINCH, SIGSTOP and SIGCONT throw (ADR 0021).
    */
   signal(name: NodeJS.Signals, options?: SignalOptions): boolean;
   /**
@@ -50,6 +56,9 @@ export interface StartedBase extends AsyncDisposable {
    * outside the group still holds (ADR 0020). It only ends the wait for a
    * channel with a handle that no process has acknowledged.
    * It keeps this program running until the end, also after `unref()`.
+   *
+   * On Windows it kills the program and what it started at once, and then waits
+   * for the outputs and the channel in the same way (ADR 0021).
    */
   stop(): Promise<End>;
   /** Undoes `unref()`: this program runs until the process ends, as for a new process. */

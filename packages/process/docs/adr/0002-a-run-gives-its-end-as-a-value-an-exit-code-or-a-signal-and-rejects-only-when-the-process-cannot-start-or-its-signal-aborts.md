@@ -1,5 +1,9 @@
 # A run gives its end as a value, an exit code or a signal, and rejects only when the process cannot start or its signal aborts
 
+Superseded in part on 2026-12-25 (#10741) for Windows. The package finds the file there too, before the start, because the trial cannot tell a missing program: execa gives a name that it cannot find to `cmd.exe`, and the run then ends with an exit code. The note of #6161 below says that a spawn error of execa tells it apart, and that execa finds the file. That is not true ([ADR 0021](./0021-on-windows-a-run-and-a-start-share-one-start-with-no-keeper-and-a-stop-kills-the-process-tree-at-once.md)).
+
+Changed in part on 2026-12-25 (#10741), on every system: when an abort coincides with a spawn that the system refuses, `run()` rejects with the `StartError`, as `start()` does, and not with the reason of the signal, because no process ran.
+
 Superseded in part on 2026-12-25 (#9281) for the order of `output`. It keeps the order of each stream, and not the order between stdout and stderr ([ADR 0019](./0019-output-of-a-run-keeps-the-order-of-each-stream-and-not-the-order-between-stdout-and-stderr.md)).
 
 Superseded in part on 2026-11-28 (#6077) for the consequence that a caller writes its own throw at a non-zero exit. A caller throws `ExitError` for an end that it does not accept ([ADR 0013](./0013-a-caller-throws-exiterror-for-an-end-that-it-does-not-accept.md)).

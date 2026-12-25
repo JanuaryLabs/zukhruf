@@ -126,9 +126,10 @@ const asFirstAttempt = (entries: [string, Passed][]) => [
   ),
 ];
 
-// node --test reads no stdin. The test process starts in its own session
-// (process ADR 0004), so the Ctrl-C of a terminal reaches only this process,
-// which passes it on, as it passes on SIGTERM and SIGHUP (process ADR 0011).
+// node --test reads no stdin. On POSIX the test process starts in its own
+// session (process ADR 0004), so the Ctrl-C of a terminal reaches only this
+// process, which passes it on, as it passes on SIGTERM and SIGHUP (process
+// ADR 0011).
 const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
 // A run that the runner passed a signal on to ends the runner's work: no
 // second run starts after it.
@@ -235,7 +236,9 @@ async function nodeTest(rerun: readonly string[]): Promise<End> {
   ).start({ stdin: 'ignore', stdout: 'inherit', stderr: 'inherit' });
   const forward = (signal: NodeJS.Signals) => {
     interrupted.abort(signal);
-    node.signal(signal);
+    // On Windows the console gives a Ctrl-C to the test process too, and
+    // node.signal() ends that process at once, before it can report.
+    if (process.platform !== 'win32') node.signal(signal);
   };
   for (const signal of signals) process.on(signal, forward);
   try {

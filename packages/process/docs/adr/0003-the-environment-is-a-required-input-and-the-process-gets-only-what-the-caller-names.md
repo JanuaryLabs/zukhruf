@@ -1,5 +1,7 @@
 # The environment is a required input, and the process gets only what the caller names
 
+Changed in part on 2026-12-25 (#10741) for Windows, with one exception to "The package adds nothing to it": a start on Windows adds `NoDefaultCurrentDirectoryInExePath=1`, so that neither execa nor `cmd.exe` searches the current folder for the interpreter of a script. When the caller names the variable, in any letter case, its value is kept, also an empty one. libuv also adds variables that Windows programs need, such as `SYSTEMROOT` and `TEMP`, when `env` lacks them. The `PATH` of `env` is read in any letter case there, as Windows does ([ADR 0021](./0021-on-windows-a-run-and-a-start-share-one-start-with-no-keeper-and-a-stop-kills-the-process-tree-at-once.md)).
+
 Status: Accepted 2026-11-27 (backlog #6077).
 
 Changed in part on 2026-11-27 (backlog #6077, unit 3): the keeper also gives `OLDPWD` and `_` from the caller's environment, or unsets them, as it does `PWD` and `SHLVL`. bash as `/bin/sh` drops an `OLDPWD` that is not a folder and loses `_` on the way to the target, so a `NodeCommand` with `env: process.env` lacked both (seen in its test).

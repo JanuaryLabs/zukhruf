@@ -1,5 +1,7 @@
 # A started process can write to the stdout and stderr of this program, and never reads its stdin
 
+Changed in part on 2026-12-25 (#10741) for Windows. The process has no session of its own there: it shares the console of its parent when it inherits a stream, so the console gives it a Ctrl-C too. A caller does not pass that SIGINT on, because `signal('SIGINT')` ends the program at once there. stdin has no `'inherit'` on Windows either ([ADR 0021](./0021-on-windows-a-run-and-a-start-share-one-start-with-no-keeper-and-a-stop-kills-the-process-tree-at-once.md)).
+
 Status: Accepted 2026-11-28 (backlog #6077).
 
 Decision-makers: Ezz, on 2026-11-28. Of "stdout and stderr" and "leave the six sites", he chose "stdout and stderr".

@@ -22,7 +22,9 @@ import {
   type NotExecutable,
   type Refused,
   findFile,
+  findOnWindows,
   refused,
+  refusedText,
 } from './file.ts';
 import { KEEPER, environmentFixes } from './keeper.ts';
 import { KeptOutput, endOutput, readRest } from './kept-output.ts';
@@ -40,7 +42,7 @@ import {
   type StdinOption,
   type StdoutOption,
 } from './started-process.ts';
-import { signalGroup, stopGroup } from './stop.ts';
+import { type Members, ProcessGroup, ProcessTree } from './stop.ts';
 
 /** What `run()` and `start()` of a command read: the command with its defaults. */
 export interface Target {
@@ -52,7 +54,8 @@ export interface Target {
   /**
    * Milliseconds from SIGTERM to SIGKILL, of the keeper and of a stop, and from
    * the end of the group to the close of the outputs and the IPC channel, of a
-   * stop.
+   * stop. On Windows, the first is from the kill of the tree to the kill of the
+   * program alone.
    */
   readonly grace: number;
   /** Names the process in each error. */
@@ -89,26 +92,26 @@ export interface Launch<Found extends object> {
 }
 
 /** Runs the target to its end, and gives its end and its output. */
-export async function runUnderKeeper(
+export async function runTarget(
   target: Target,
   { input, signal, ipc }: Run,
 ): Promise<Completed> {
   signal?.throwIfAborted();
-  if (process.platform === 'win32')
-    return runOnWindows(target, { input, signal, ipc });
-  const { subprocess, exit, cwd } = await spawnUnderKeeper(target, signal, {
-    stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe', 'pipe'],
-    ...(input === undefined ? {} : { input }),
-    ipc,
-    all: true,
-    stripFinalNewline: false,
-    maxBuffer: Infinity,
-  });
+  const { subprocess, members } = await spawnTarget(
+    target,
+    signal,
+    [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
+    {
+      ...(input === undefined ? {} : { input }),
+      ipc,
+      all: true,
+      stripFinalNewline: false,
+      maxBuffer: Infinity,
+    },
+  );
   const endChannel = channelEnder(subprocess.nodeChildProcess);
   const stopped =
-    signal === undefined || subprocess.pid === undefined
-      ? undefined
-      : stopOnAbort(target, subprocess.pid, exit.wait(), signal);
+    signal === undefined ? undefined : stopOnAbort(members, signal);
   // The run rejects and gives no output, and a process outside the group can
   // hold the outputs and the IPC channel for ever.
   void stopped?.promise.then(() => {
@@ -122,8 +125,6 @@ export async function runUnderKeeper(
     throw signal.reason;
   }
   stopped?.[Symbol.dispose]();
-  if (neverStarted(result))
-    throw await startError(target, cwd, refused(result.cause));
   return completedFrom(result);
 }
 
@@ -137,39 +138,33 @@ export interface Launched<
 }
 
 /** Starts the target, and resolves when it is ready (ADR 0006). */
-export function startUnderKeeper<Found extends object>(
+export function startTarget<Found extends object>(
   target: Target,
   launch: Launch<Found> & { readonly stdin: 'pipe' },
 ): Promise<Launched<Found, Writable>>;
-export function startUnderKeeper<Found extends object>(
+export function startTarget<Found extends object>(
   target: Target,
   launch: Launch<Found>,
 ): Promise<Launched<Found>>;
-export async function startUnderKeeper<Found extends object>(
+export async function startTarget<Found extends object>(
   target: Target,
   { stdin, stdout, stderr, signal, ready, channel }: Launch<Found>,
 ): Promise<Launched<Found>> {
   signal?.throwIfAborted();
-  const { subprocess, exit, cwd } = await spawnUnderKeeper(target, signal, {
-    stdio: [
+  const { subprocess, exit, members } = await spawnTarget(
+    target,
+    signal,
+    [
       stdin,
       stdout === 'stream' ? 'pipe' : stdout,
       stderr === 'stream' ? 'pipe' : stderr,
-      'pipe',
     ],
-    ipc: channel !== undefined,
-    buffer: false,
-  });
+    { ipc: channel !== undefined, buffer: false },
+  );
   const endChannel = channelEnder(subprocess.nodeChildProcess);
-  const pid = subprocess.pid;
-  if (pid === undefined)
-    throw await startError(target, cwd, refused((await subprocess).cause));
   const groupGone = new Latch();
   const stop = async () => {
-    await stopGroup(pid, exit.wait(), {
-      grace: target.grace,
-      clock: target.clock,
-    });
+    await members.stop();
     groupGone.open();
   };
   void groupGone.wait().then(async () => {
@@ -219,7 +214,7 @@ export async function startUnderKeeper<Found extends object>(
   }
   const started = new StartedProcess(
     {
-      pid,
+      pid: members.pid,
       stdin: subprocess.stdin instanceof Writable ? subprocess.stdin : null,
       output,
       ...streams,
@@ -227,7 +222,7 @@ export async function startUnderKeeper<Found extends object>(
       // timer, which execa's kill adds after a SIGTERM.
       signal: (name, to) =>
         to === 'group'
-          ? signalGroup(pid, name)
+          ? members.signal(name)
           : subprocess.nodeChildProcess.kill(name),
       handles: () => loopHandles(subprocess.nodeChildProcess),
     },
@@ -294,64 +289,176 @@ async function graceSleep(
   return '';
 }
 
+/** The stdin, the stdout and the stderr of a program, as execa takes them. */
+type Stdio = readonly [
+  StdinOption,
+  Exclude<StdoutOption, 'stream'>,
+  Exclude<StderrOption, 'stream'>,
+];
+
+/** What a system needs to find the file of the target and to start it. */
+interface Start {
+  readonly target: Target;
+  readonly env: Record<string, string>;
+  /** The absolute folder that the target starts in. */
+  readonly cwd: string;
+  /** An abort during the search of the file starts nothing. */
+  readonly signal: AbortSignal | undefined;
+  /** Opens when the program that this start spawns has exited. */
+  readonly exit: Latch<End>;
+}
+
 /**
- * Starts the file of the target under the keeper (ADR 0004): with the
- * environment of the target and nothing else (ADR 0003), detached, so the
- * keeper, and the program that it becomes, leads its own process group. The
- * folder is resolved, a null byte is refused, and the file is found, in that
- * order, or the start rejects with a `StartError` that names the target; then
- * the `sleep` of the keeper's grace (graceSleep), whose absence only drops the
- * grace. An abort of `signal` during that search starts nothing.
- * `options` give the stdio up to fd 3, the lifeline, and how execa keeps the
- * output. The parent closes its end of the lifeline when the program exits,
- * so the watcher of the keeper sees its end and exits.
- * `exit` opens then with the end, whatever still holds the outputs.
+ * Starts the file of the target, with the environment of the target (ADR 0003)
+ * and, on Windows, the one variable of withoutCurrentFolderSearch. The folder is
+ * resolved, a null byte is refused, and the file is found, in that order, or the
+ * start rejects with a `StartError` that names the target. `options` say how
+ * execa keeps the output.
+ * `exit` opens at the exit of the program, whatever still holds the outputs.
  */
-async function spawnUnderKeeper<const O extends Options>(
+async function spawnTarget<const S extends Stdio, const O extends Options>(
   target: Target,
   signal: AbortSignal | undefined,
+  stdio: S,
   options: O,
 ) {
   const env = definedEnvironment(target.env);
   const cwd = startFolder(target);
-  const nullByte = nullByteIn(target, env);
+  const nullByte = refusedText(
+    target,
+    env,
+    ['\0'],
+    'a null byte, which no program can receive',
+  );
   if (nullByte !== undefined) throw await startError(target, cwd, nullByte);
+  const exit = new Latch<End>();
+  const start: Start = { target, env, cwd, signal, exit };
+  const shared = {
+    ...options,
+    env,
+    extendEnv: false,
+    cwd,
+    cleanup: false,
+    reject: false,
+  } as const;
+  const spawned =
+    process.platform === 'win32'
+      ? await spawnOnWindows(start, stdio, shared)
+      : await spawnUnderKeeper(start, stdio, shared);
+  if (spawned.kind !== 'spawned') throw await startError(target, cwd, spawned);
+  const { subprocess, members } = spawned;
+  subprocess.nodeChildProcess.once('exit', (exitCode, name) => {
+    exit.open(
+      endFrom({ exitCode: exitCode ?? undefined, signal: name ?? undefined }),
+    );
+  });
+  // In an object: a ResultPromise is a thenable, which an async function would await.
+  return { subprocess, exit, members };
+}
+
+/**
+ * Finds the file of a target, and starts it under the keeper (ADR 0004):
+ * detached, so the keeper, and the program that it becomes, leads its own
+ * process group, with the lifeline at fd 3 after its stdio. The parent closes
+ * its end of the lifeline when the program exits, so the watcher of the keeper
+ * sees its end and exits. A `sleep` that is not found (graceSleep) only drops
+ * the grace of the keeper.
+ */
+async function spawnUnderKeeper<const S extends Stdio, const O extends Options>(
+  { target, env, cwd, signal, exit }: Start,
+  stdio: S,
+  options: O,
+) {
+  const { args, grace, clock } = target;
   const found = await findFile(target.file, env, cwd);
-  if (found.kind !== 'found') throw await startError(target, cwd, found);
+  if (found.kind !== 'found') return found;
   const sleep = await graceSleep(env, cwd);
   signal?.throwIfAborted();
-  // In an object: a ResultPromise is a thenable, which an async function would await.
   const subprocess = execa(
     '/bin/sh',
     [
       '-c',
       KEEPER,
       'keeper',
-      String(target.grace / 1000),
+      String(grace / 1000),
       sleep,
       '/usr/bin/env',
       ...environmentFixes(env),
       found.path,
-      ...target.args,
+      ...args,
     ],
-    {
-      ...options,
-      env,
-      extendEnv: false,
-      cwd,
-      detached: true,
-      cleanup: false,
-      reject: false,
-    },
+    { ...options, stdio: [...stdio, 'pipe'], detached: true },
   );
-  const exit = new Latch<End>();
-  subprocess.nodeChildProcess.once('exit', (exitCode, name) => {
-    subprocess.stdio[3]?.destroy();
-    exit.open(
-      endFrom({ exitCode: exitCode ?? undefined, signal: name ?? undefined }),
+  const { pid } = subprocess;
+  if (pid === undefined) return refused((await subprocess).cause);
+  void exit.wait().then(() => subprocess.stdio[3]?.destroy());
+  const members = new ProcessGroup({ pid, exit, grace, clock });
+  return { kind: 'spawned', subprocess, members } as const;
+}
+
+/**
+ * Finds the file of a target, and starts it on Windows, which has no POSIX sh
+ * and no process groups, so no keeper. execa starts an `.exe` or a `.com`
+ * itself, and any other file through `cmd.exe`, with the arguments quoted for
+ * it.
+ *
+ * Not detached: Node.js puts each child that is not detached in a job object
+ * that ends with this program, so the program ends with a killed parent. What
+ * the program started can live on. Not proven on Windows: backlog #6161.
+ */
+async function spawnOnWindows<const S extends Stdio, const O extends Options>(
+  { target, env, cwd, signal, exit }: Start,
+  stdio: S,
+  options: O,
+) {
+  const { args, grace, clock } = target;
+  const found = await findOnWindows(target.file, env, cwd);
+  if (found.kind !== 'found') return found;
+  signal?.throwIfAborted();
+  const spawn = () =>
+    execa(found.path, args, {
+      ...options,
+      env: withoutCurrentFolderSearch(env),
+      stdio,
+      killDescendants: true,
+      // It waits on a timer of Node.js, not on the clock of the command.
+      forceKillAfterDelay: false,
+    });
+  let subprocess: ReturnType<typeof spawn>;
+  try {
+    subprocess = spawn();
+  } catch (error) {
+    // The error of execa has no code, and it quotes the value. A line break in
+    // the environment is no fault.
+    const lineBreak = refusedText(
+      { file: found.path, args },
+      {},
+      ['\n', '\r'],
+      'a line break, which cmd.exe reads as the end of the command',
     );
-  });
-  return { subprocess, exit, cwd };
+    if (lineBreak === undefined) throw error;
+    return lineBreak;
+  }
+  const { pid } = subprocess;
+  if (pid === undefined) return refused((await subprocess).cause);
+  const members = new ProcessTree({ pid, exit, grace, clock }, subprocess);
+  return { kind: 'spawned', subprocess, members } as const;
+}
+
+/**
+ * `env` with the one variable that this package adds on Windows, unless the
+ * caller names it: without it, execa and `cmd.exe` search the current folder
+ * before the `PATH`, for the interpreter of a script and for what a `.cmd` file
+ * calls, so a file of that folder would run in place of the program. Not proven
+ * on Windows: backlog #6161.
+ */
+function withoutCurrentFolderSearch(
+  env: Record<string, string>,
+): Record<string, string> {
+  const named = Object.keys(env).some(
+    (name) => name.toUpperCase() === 'NODEFAULTCURRENTDIRECTORYINEXEPATH',
+  );
+  return named ? env : { ...env, NoDefaultCurrentDirectoryInExePath: '1' };
 }
 
 /**
@@ -437,105 +544,6 @@ function definedEnvironment(env: Environment): Record<string, string> {
 }
 
 /**
- * Windows has no POSIX sh and no process groups, so no keeper: execa starts
- * the file itself (it finds .cmd files and PATHEXT), and stops the process
- * tree with forceKillAfterDelay and killDescendants on its own timers. A
- * start that fails is a spawn error here, so the trial tells it apart
- * (ADR 0002). The process does not end yet with a parent that is killed.
- * Not proven on Windows: backlog #6161.
- */
-async function runOnWindows(
-  target: Target,
-  { input, signal, ipc }: Run,
-): Promise<Completed> {
-  const env = definedEnvironment(target.env);
-  const cwd = startFolder(target);
-  const nullByte = nullByteIn(target, env);
-  if (nullByte !== undefined) throw await startError(target, cwd, nullByte);
-  const result = await execa(target.file, target.args, {
-    env,
-    extendEnv: false,
-    cwd,
-    stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
-    ...(input === undefined ? {} : { input }),
-    ...(signal === undefined ? {} : { cancelSignal: signal }),
-    ipc,
-    forceKillAfterDelay: target.grace,
-    killDescendants: true,
-    reject: false,
-    all: true,
-    stripFinalNewline: false,
-    maxBuffer: Infinity,
-  });
-  if (signal?.aborted) throw signal.reason;
-  if (neverStarted(result)) {
-    const refusal = refused(result.cause);
-    throw await startError(
-      target,
-      cwd,
-      errorCode(refusal.cause) === 'ENOENT'
-        ? {
-            kind: 'missing',
-            why: `there is no program ${target.file}. Install it, or correct its path.`,
-            cause: refusal.cause,
-          }
-        : refusal,
-    );
-  }
-  return completedFrom(result);
-}
-
-/**
- * Whether the process never started: execa failed and the result has no exit
- * code and no signal, as at a spawn that the system refuses (`E2BIG` for
- * arguments past its limit, `EAGAIN`, `ENOMEM`, or on Windows `ENOENT`). Such
- * a run would else read as exit code 0 with no output.
- */
-function neverStarted(result: {
-  readonly failed: boolean;
-  readonly exitCode?: number | undefined;
-  readonly signal?: NodeJS.Signals | undefined;
-}): boolean {
-  return (
-    result.failed &&
-    result.exitCode === undefined &&
-    result.signal === undefined
-  );
-}
-
-/**
- * The refusal of a null byte, which ends a string in the system. Node.js and
- * execa refuse it too, but their error quotes the value, which can be a
- * secret, so this looks before them and names only the place. The file counts
- * too: on Windows execa joins it and the arguments into the one string that
- * Node quotes. The cause has the `code` of Node's error.
- */
-function nullByteIn(
-  { file, args }: Target,
-  env: Record<string, string>,
-): Refused | undefined {
-  const texts = [
-    { place: 'file', text: file },
-    ...args.map((text, index) => ({ place: `args[${index}]`, text })),
-    ...Object.entries(env).map(([name, value]) => ({
-      place: `env[${JSON.stringify(name)}]`,
-      text: name + value,
-    })),
-  ];
-  const held = texts.find(({ text }) => text.includes('\0'));
-  if (held === undefined) return undefined;
-  return {
-    kind: 'refused',
-    cause: Object.assign(
-      new TypeError(
-        `${held.place} holds a null byte, which no program can receive`,
-      ),
-      { code: 'ERR_INVALID_ARG_VALUE' },
-    ),
-  };
-}
-
-/**
  * The leaf of a start that failed (ADR 0017). It looks at the folder first,
  * and only now: a folder that the process cannot enter gives the same codes as
  * a missing program, also for a relative file, and a good start pays nothing.
@@ -570,20 +578,15 @@ async function startError(
   }
 }
 
-/** Stops the group of the program at an abort of `signal`. */
+/** Stops the program and what it started at an abort of `signal`. */
 function stopOnAbort(
-  target: Target,
-  pgid: number,
-  programExited: Promise<unknown>,
+  members: Members,
   signal: AbortSignal,
 ): { promise: Promise<void> } & Disposable {
   const stop: PromiseWithResolvers<void> = Promise.withResolvers();
   // Also calls the listener when the signal aborted during the spawn.
   const listening = addAbortListener(signal, () => {
-    stopGroup(pgid, programExited, {
-      grace: target.grace,
-      clock: target.clock,
-    }).then(stop.resolve, stop.reject);
+    members.stop().then(stop.resolve, stop.reject);
   });
   return {
     promise: stop.promise,

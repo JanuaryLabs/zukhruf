@@ -2,7 +2,7 @@
 
 > **In build (backlog #6077).** `Command#run`, `Command#start`, `NodeCommand` and `Coprocess` are built. The consumers in this repository moved from `@zukhruf/coprocess` and the `process` area of `@zukhruf/testing`, and both were deleted (backlog #6155). elt (backlog #6158) and sdk-it (backlog #6156) moved; context-compiler moves next (backlog #6157), and deepagents and text2sql have their own items (backlog #6159, #6160).
 
-Start a process of this machine and know how it ends. A `Command` says what to run: the file, its arguments, the environment, the folder. `command.run()` runs it to its end and gives its exit code or signal and its output, with no throw at a non-zero exit. `command.start()` gives a started process: it resolves when the process is ready, it stops the process group with SIGTERM, SIGCONT and then SIGKILL, and the process ends with its parent, also when the parent is killed. A `Coprocess` talks to a started process in JSON lines, and a `NodeCommand` runs JavaScript source in its own Node.js with messages.
+Start a process of this machine and know how it ends. A `Command` says what to run: the file, its arguments, the environment, the folder. `command.run()` runs it to its end and gives its exit code or signal and its output, with no throw at a non-zero exit. `command.start()` gives a started process: it resolves when the process is ready, it stops the process group with SIGTERM, SIGCONT and then SIGKILL (on Windows it kills at once), and the process ends with its parent, also when the parent is killed. A `Coprocess` talks to a started process in JSON lines, and a `NodeCommand` runs JavaScript source in its own Node.js with messages.
 
 The package replaces `@zukhruf/coprocess` and the `process` area of `@zukhruf/testing`, which moved here and were deleted ([ADR 0001](./docs/adr/0001-one-package-starts-a-process-for-a-run-and-for-a-started-process-and-coprocess-and-the-test-worker-move-into-it.md)).
 
@@ -48,7 +48,7 @@ const run = await status.run();
 - `output` keeps the order of each stream, but not the order between stdout and stderr, because they are two pipes. For that order, give the process one pipe: run `new Command('/bin/sh', ['-c', 'exec "$0" "$@" 2>&1', file, ...args], options)` and read `stdout`. A missing `file` then ends with 127, and is no `StartError` ([ADR 0019](./docs/adr/0019-output-of-a-run-keeps-the-order-of-each-stream-and-not-the-order-between-stdout-and-stderr.md)).
 - The output has no size limit: a run keeps all of it, as Go's `cmd.Output()` does.
 - `input` goes to stdin, and then stdin ends. Without `input`, stdin ends at once.
-- `env` is required, and it is the whole environment of the process. Write `env: process.env` to pass your own ([ADR 0003](./docs/adr/0003-the-environment-is-a-required-input-and-the-process-gets-only-what-the-caller-names.md)).
+- `env` is required, and it is the whole environment of the process. Write `env: process.env` to pass your own ([ADR 0003](./docs/adr/0003-the-environment-is-a-required-input-and-the-process-gets-only-what-the-caller-names.md)). On Windows the package adds one variable, `NoDefaultCurrentDirectoryInExePath=1`, unless `env` names it in any letter case, so that the interpreter of a script is not searched in the current folder.
 - An abort of `signal` stops the process and rejects with the reason of the signal.
 
 ### Throw at an end that you do not accept
@@ -90,7 +90,7 @@ await using holding = await owner.start({
 - Each line that a caller took is kept for the life of the started process, so a later `lines()` gives every line from the first one. This has no limit: the memory grows with all the lines read. For a process that writes much for a long time, read the bytes with `stdout: 'stream'`, which keeps nothing that was read.
 - `stdin` and `stdout` can also be a `net.Socket` that the process gets as its own, as `sshd -i` needs for each connection. A ready line needs `stdout: 'pipe'`, the default, and the type allows `ready` only then.
 - The options type the started process, as Bun's `Subprocess<In, Out, Err>` ([ADR 0016](./docs/adr/0016-a-started-process-gives-stdout-and-stderr-as-a-byte-stream-when-the-caller-asks-and-its-type-follows-its-stdio-options.md)): it has `stdin`, a `Writable`, only with `stdin: 'pipe'`, `lines()` only with `stdout: 'pipe'`, and `stderrTail()` only with `stderr: 'pipe'`. So `start({ stdin: 'pipe', stdout: 'inherit' })` gives a `stdin` that is never null, and a read of a stream that the process does not pipe does not compile. `Process` alone is any started process; the default start gives a `Process<'pipe', 'pipe', 'pipe'>`.
-- `stdout` and `stderr` of a `Command` can be `'inherit'` (a `NodeCommand` keeps its stdout piped, so only its `stderr`): the process writes to those of this program, so a person at the terminal sees a compiler or an installer while it runs. Run it to its end with `await (await command.start({ stdin: 'ignore', stdout: 'inherit', stderr: 'inherit' })).ended`. stdin has no `'inherit'`: the process is in its own session, so it would read the terminal beside the shell. Ctrl-C reaches this program, not the process; send it on with `started.signal('SIGINT')` ([ADR 0011](./docs/adr/0011-a-started-process-can-write-to-the-stdout-and-stderr-of-this-program-and-never-reads-its-stdin.md)).
+- `stdout` and `stderr` of a `Command` can be `'inherit'` (a `NodeCommand` keeps its stdout piped, so only its `stderr`): the process writes to those of this program, so a person at the terminal sees a compiler or an installer while it runs. Run it to its end with `await (await command.start({ stdin: 'ignore', stdout: 'inherit', stderr: 'inherit' })).ended`. stdin has no `'inherit'`: the process is in its own session, so it would read the terminal beside the shell. Ctrl-C reaches this program, not the process; send it on with `started.signal('SIGINT')`. On Windows do not send it on: the console gives the Ctrl-C to the process too, and `signal()` ends it at once ([ADR 0011](./docs/adr/0011-a-started-process-can-write-to-the-stdout-and-stderr-of-this-program-and-never-reads-its-stdin.md)).
 
 ## Read stdout or stderr as bytes
 
@@ -133,7 +133,7 @@ A pool or a supervisor awaits one of them; there is no property to read, because
 
 A started process ends when this program ends, also when this program is killed with SIGKILL ([ADR 0004](./docs/adr/0004-a-started-process-ends-with-its-parent-also-when-the-parent-is-killed.md)). On macOS and Linux, each process starts under a keeper in POSIX `sh`: the keeper starts a watcher, which stops the group when the pipe from this program closes, and then becomes the process, which leads the group. It costs about 5 ms at the start and 2 to 4 MB while the process runs. The keeper becomes the program, so `pid` is the pid of the program and `started.signal('SIGSTOP')` reaches it; `stop()` signals the whole group. After this program ends, the watcher waits the grace with the `sleep` that this program found on its own PATH, else the one on the process's PATH; with neither, it sends SIGKILL right after SIGTERM, and the start still goes ahead. A process that must outlive this program is not a started process of this package.
 
-- On Windows there is no keeper. A run starts its file with execa, and its process does not end yet with a parent that is killed. `start()` has no Windows path yet: it runs the keeper in `/bin/sh`, so it starts nothing there. A job object, as .NET 11 uses, is on the map as later, with the proof of the Windows path (backlog #6161).
+- On Windows there is no keeper and no process group. `run()` and `start()` find the program on the `PATH` of `env` and start it with execa. Node.js puts the program in a job object that ends with this program, so the program ends at once when this program is killed, with no grace. What the program started can live on, such as the program behind a `.cmd` file. This comes from the source of Node.js and execa, and was not run on Windows yet (backlog #6161, [ADR 0021](./docs/adr/0021-on-windows-a-run-and-a-start-share-one-start-with-no-keeper-and-a-stop-kills-the-process-tree-at-once.md)).
 - A child of the process that leaves the group (`setsid`, `detached: true`) does not end with it.
 - The watcher is in the group of the process but is not its child, so a process that waits for all its children does not wait for it. A process that sends SIGKILL to its own group kills the watcher too, and then does not end with this program.
 - While the group is frozen (SIGSTOP to the group), its watcher is frozen too, so when this program dies, or when the process alone is killed without `stop()`, the rest of the group stays frozen until something continues it. `stop()` and the disposal wake the group first and leave nothing.
@@ -160,7 +160,7 @@ async function read(path: string) {
 }
 ```
 
-- An unref'd process is not a daemon. It still ends when this program ends, in any way: SIGTERM to its group, and SIGKILL after the grace. The exit of this program does not wait for that.
+- An unref'd process is not a daemon. It still ends when this program ends, in any way: SIGTERM to its group, and SIGKILL after the grace. The exit of this program does not wait for that. On Windows the program ends at once, and what it started can live on.
 - `unref()` covers all that the process holds open here: the process, its pipes, the lifeline of the keeper and the IPC channel. A `Socket` that the caller gave as stdio stays the caller's.
 - `stop()`, the disposal and an abort of `signal` work as before. They keep this program running until the process has ended.
 - `exited`, `ended`, `lines()`, `next()` and the `receive` of a coprocess do not keep this program running after `unref()`. A top-level `await helper.ended` then ends the program with exit code 13. To wait, hold the process or call `ref()`.
@@ -174,6 +174,14 @@ async function read(path: string) {
 A child that left the group can still hold an output then. The stop reads on for at most the grace once more, and closes each output that is still open. `lines()` and a `'stream'` give all that the group wrote, and then an ordinary end. When the package held about 16 MiB that the reader had not taken, they give what is held and then an `OutputCutError`: a `'stream'` still gives all that the group wrote, but `lines()` can lack the last of it, because the package reads a piped stdout on from the exit of the program, and a child in the group can fill the 16 MiB too. The IPC channel of a `NodeCommand` has the same limit: the messages that come until then arrive, and then the channel closes, so a `next()` that waits rejects with `ProcessEndedError`, as at each end. So a stop takes at most two graces. The child lives on, and its next write fails with EPIPE or ECONNRESET. That is also so for the channel when the group ended in the middle of a message. One channel stays open: when this program sent a handle to the `child` of `admit` and no process has acknowledged it, the stop ends each wait for the channel, but Node.js closes it only when a process acknowledges the handle or the child closes its end. Until then the child can still send messages. An aborted `run()` gives no output, so it does not wait for one: it rejects when the group is gone ([ADR 0020](./docs/adr/0020-a-started-process-tells-its-exit-apart-from-the-end-of-its-output-and-a-stop-waits-for-the-outputs-at-most-its-grace.md)).
 
 `signal(name)` sends one signal to the program alone, not to its group, as SIGSTOP and SIGCONT need, or a SIGINT that a caller passes on. It gives `true` when it sent the signal, and `false` when the program has ended, so a pid that the system gave to another process gets nothing ([ADR 0012](./docs/adr/0012-signal-sends-a-signal-to-the-program-alone-and-gives-false-when-the-program-has-ended.md)). `signal(name, { to: 'group' })` sends it to each member of the group, as `systemctl kill --kill-whom=all` does, and gives `false` when no member is left ([ADR 0015](./docs/adr/0015-signal-can-reach-each-member-of-the-process-group.md)). Signal a group when its members run: a SIGSTOP that reaches a member still between its fork and its exec can be lost (probed on macOS).
+
+On Windows, which has no process groups and no signal that a program can handle, these differ ([ADR 0021](./docs/adr/0021-on-windows-a-run-and-a-start-share-one-start-with-no-keeper-and-a-stop-kills-the-process-tree-at-once.md)):
+
+- `stop()` kills the program and what it started at once, with `taskkill /T /F`, so the program cannot save its state. It waits for the exit of the program and then for the outputs, not for the end of taskkill. Expect the end `{ exitCode: 1 }`, not a signal.
+- The grace is only the limit for the outputs and the IPC channel. When the program is still there at the grace, the package kills the program itself.
+- What the program started is found through the program. Once the program has exited, a stop, a `signal` to the group and `close()` of a `Coprocess` do not reach it.
+- `signal(name)` ends the program alone, whatever the name, and with `{ to: 'group' }` also what the program started. SIGWINCH, SIGSTOP and SIGCONT throw.
+- `pid` is the pid of the program; for a `.cmd` file, that of the `cmd.exe` that runs it.
 
 ## Talk to a coprocess in JSON lines
 
@@ -224,7 +232,7 @@ Only a `NodeProcess` has messages, because only a Node.js child can use the chan
 | `ProgramNotFoundError`                | No file is at the path, or the name is not on the `PATH` of `env`. Has `file`. Operational: the message names the file and what to do.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `ProgramNotExecutableError`           | This user may not run the path: no execute permission, a folder, or a closed folder above it, and then no file need be there. Has `path`. Operational.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `WorkingDirectoryError`               | The process cannot enter `cwd`: it does not exist, is not a folder or is closed to this user. Or `cwd` is relative or not given, and the folder of the calling program is gone. Has `cwd`. Comes before the two above, as a relative file is looked up from `cwd`.                                                                                                                                                                                                                                                                                                                                                                                                             |
-| `SpawnRefusedError`                   | The system refused the start, such as `E2BIG` for arguments past its limit, `EAGAIN`, `ENOMEM` or `EMFILE`; the file is a link that it cannot follow, at the path or on the `PATH` of `env` when no entry has the program; or the file, an argument or `env` holds a null byte, and the message names the place, never the value.                                                                                                                                                                                                                                                                                                                                              |
+| `SpawnRefusedError`                   | The system refused the start, such as `E2BIG` for arguments past its limit, `EAGAIN`, `ENOMEM` or `EMFILE`; the file is a link that it cannot follow, at the path or on the `PATH` of `env` when no entry has the program; or the file, an argument or `env` holds a null byte, or on Windows the file or an argument of a `.cmd` file holds a line break, and the message names the place, never the value.                                                                                                                                                                                                                                                                   |
 | `ProcessEndedError`                   | A started process ended before what its caller waited for: the ready line or message of a start (`before it was ready`), the message that `next()` waits for (`before it sent 'held'`), or the next line of a coprocess (`before it sent a line`), which `ended()` of the coprocess also gives, as a value. It has `end` and `stderr` (the stderr tail). Its message names the process, the end and the wait, never the command line, because arguments can hold prompts or secrets. The message holds the stderr tail as the process wrote it but without its final line end, because the host ends the line. `stderr` keeps that line end.                                   |
 | `ExitError`                           | A run ended with an end that its caller does not accept. The caller makes it: `throw new ExitError(name, run)`. It has `end` and `stderr` (the stderr tail), and its message names the process and the end and holds the stderr tail, never the arguments. Operational: a host that prints the message prints the output of the command (see "Throw at an end that you do not accept").                                                                                                                                                                                                                                                                                        |
 | `OutputCutError`                      | A stop cut a `'stream'` output or a piped stdout: the package held about 16 MiB of it that the caller had not taken (see "Read stdout or stderr as bytes" and `lines()` in "Start a process and wait until it is ready"). The stream gives it after the bytes held, less an unfinished frame, and `lines()` after the whole lines held, as does one `receive` or `request` of a coprocess; no other method rejects with it. It has `stream`, `'stdout'` or `'stderr'`, and `limit`, in bytes. Its message names the process and the stream, never the output. Operational: a person ends the process that writes on, or reads faster; a piped stdout can also lack a line end. |
@@ -243,7 +251,7 @@ A script whose interpreter is missing starts and ends with 127, and a broken bin
 - **A process that outlives this program.** Start it detached with `node:child_process` and unref it there. `unref()` of a started process does not make one: that process ends with this program.
 - **A pool of processes.** That is `@zukhruf/pool`, which keeps started processes.
 - **Retries.** A caller that retries a run calls `run()` of its command again.
-- **Later, on the map:** a ready wait for a listening port and for HTTP; the end with the parent through job objects on Windows; a pseudo-terminal; the resource usage of a run; a first stop signal other than SIGTERM.
+- **Later, on the map:** a ready wait for a listening port and for HTTP; a job object on Windows, so that what the program started ends with the parent too (backlog #6161); a pseudo-terminal; the resource usage of a run; a first stop signal other than SIGTERM.
 
 ## Who uses it
 
@@ -285,7 +293,7 @@ A script whose interpreter is missing starts and ends with 127, and a broken bin
 
 ## Why not a package of npm
 
-The probes of 2026-11-27 are in [ADR 0008](./docs/adr/0008-execa-starts-the-process-and-keeps-its-output-and-the-package-stops-it-and-reads-its-lines-and-messages.md). No candidate (execa 10.2.1, nano-spawn 3.0.0, tinyexec 1.4.0, zx 8.8.5) ends a child with its parent at a SIGKILL, and none has a disposal. execa does the start and the stop, and this package uses it for them.
+The probes of 2026-11-27 are in [ADR 0008](./docs/adr/0008-execa-starts-the-process-and-keeps-its-output-and-the-package-stops-it-and-reads-its-lines-and-messages.md). No candidate (execa 10.2.1, nano-spawn 3.0.0, tinyexec 1.4.0, zx 8.8.5) ends a child with its parent at a SIGKILL on macOS or Linux, and none has a disposal. This package uses execa for the start, and for the tree kill of a stop on Windows.
 
 ## API
 
@@ -324,7 +332,8 @@ export interface CommandOptions {
   readonly cwd?: string;
   /**
    * Milliseconds from SIGTERM to SIGKILL, and the most that a stop then waits for the outputs and the IPC
-   * channel of a NodeCommand that a process outside the group holds open. Default 5000.
+   * channel of a NodeCommand that a process outside the group holds open. On Windows, where a stop kills at
+   * once, only the second. Default 5000.
    */
   readonly grace?: number;
   /** Names the process in each error. Default: the file. */
@@ -390,18 +399,22 @@ interface ReadyLine {
 /** What every started process has, whatever its stdio. */
 interface StartedBase extends AsyncDisposable {
   readonly name: string;
-  /** The pid of the program, which leads its process group. */
+  /** The pid of the program, which leads its process group. On Windows, for a .cmd file, that of its cmd.exe. */
   readonly pid: number;
   /** Settles with the end when the program has exited, whatever still holds its output. */
   readonly exited: Promise<End>;
   /** Settles once, with the end, when the program has exited and its outputs have closed. */
   readonly ended: Promise<End>;
-  /** Sends name to the program, or with to: 'group' to each member. False when none is left. */
+  /**
+   * Sends name to the program, or with to: 'group' to each member. False when none is left. On Windows it
+   * ends the program, or the program and what it started, whatever the name; SIGWINCH, SIGSTOP and SIGCONT throw.
+   */
   signal(name: NodeJS.Signals, options?: SignalOptions): boolean;
   /**
    * SIGTERM and SIGCONT to the group, SIGKILL to the group after the grace. Closes the outputs and the IPC
    * channel at most a grace after the group is gone, and only ends the wait for a channel with a handle that
-   * no process has acknowledged. Keeps this program running until the end.
+   * no process has acknowledged. On Windows it kills the program and what it started at once. Keeps this
+   * program running until the end.
    */
   stop(): Promise<End>;
   /** Undoes unref(). A new process is ref'd. */

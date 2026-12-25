@@ -12,8 +12,8 @@ import type { Completed } from './end.ts';
 import {
   type ReadyWait,
   type Target,
-  runUnderKeeper,
-  startUnderKeeper,
+  runTarget,
+  startTarget,
 } from './launch.ts';
 import {
   Channel,
@@ -57,7 +57,7 @@ export class NodeCommand {
 
   /** Runs the source to its end, with an IPC channel, and gives its end and its output. */
   run({ input, signal }: RunOptions = {}): Promise<Completed> {
-    return runUnderKeeper(this.#target, { input, signal, ipc: true });
+    return runTarget(this.#target, { input, signal, ipc: true });
   }
 
   /** Starts the source, and resolves at its ready line, which the process gives as `readyLine` (ADR 0006). */
@@ -77,7 +77,7 @@ export class NodeCommand {
   async start(options: NodeStartOptions = {}): Promise<NodeProcess> {
     const { ready } = options;
     const channel = new Latch<Channel>();
-    const { started, found } = await startUnderKeeper(this.#target, {
+    const { started, found } = await startTarget(this.#target, {
       stdin: 'pipe',
       stdout: 'pipe',
       stderr: options.stderr ?? 'pipe',

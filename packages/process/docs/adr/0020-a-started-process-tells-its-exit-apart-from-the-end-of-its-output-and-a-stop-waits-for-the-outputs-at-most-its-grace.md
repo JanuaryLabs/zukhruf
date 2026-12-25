@@ -1,5 +1,7 @@
 # A started process tells its exit apart from the end of its output, and a stop waits for the outputs at most its grace
 
+Superseded in part on 2026-12-25 (#10741) for Windows. The Consequences below say that nothing changes there. Now `exited`, `ended` and the limit of a stop hold on Windows too, for `run()` and for `start()`. A stop there waits for the exit of the program, which its tree kill ends at once, and then for the outputs and the IPC channel at most the grace. What the program started is not found once the program has exited, so it can hold an output until that limit ([ADR 0021](./0021-on-windows-a-run-and-a-start-share-one-start-with-no-keeper-and-a-stop-kills-the-process-tree-at-once.md)).
+
 Status: Accepted 2026-12-25 (backlog #10846).
 
 Decision-makers: the session of #10846 on 2026-12-25, from the leaders and the probes, with the owner away; he can overrule it before a release.

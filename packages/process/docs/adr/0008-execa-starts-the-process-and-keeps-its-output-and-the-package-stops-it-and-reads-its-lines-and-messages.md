@@ -1,5 +1,7 @@
 # execa starts the process and keeps its output, and the package stops it and reads its lines and messages
 
+Superseded in part on 2026-12-25 (#10741) for Windows. The package finds the file there, and execa starts the path that it gets, a `.cmd` file too. The package runs the stop, on the `clock` of the command. It takes from execa only the tree kill of `killDescendants`, and not `forceKillAfterDelay` ([ADR 0021](./0021-on-windows-a-run-and-a-start-share-one-start-with-no-keeper-and-a-stop-kills-the-process-tree-at-once.md)).
+
 Status: Accepted 2026-11-27 (backlog #6077).
 
 Changed in part on 2026-11-27 (backlog #6161): the Windows probe of `killDescendants` and `forceKillAfterDelay` is deferred to backlog #6161, because CI has no Windows runner.

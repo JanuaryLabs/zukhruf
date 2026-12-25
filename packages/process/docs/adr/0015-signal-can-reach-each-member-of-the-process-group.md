@@ -1,5 +1,7 @@
 # signal can reach each member of the process group
 
+Changed in part on 2026-12-25 (#10741) for Windows, which has no process groups. `signal(name, { to: 'group' })` ends the process tree there, whatever the name, and SIGWINCH, SIGSTOP and SIGCONT throw. The tree is found through the program, so it gives `false` once the program has exited, also while something that the program started runs on ([ADR 0021](./0021-on-windows-a-run-and-a-start-share-one-start-with-no-keeper-and-a-stop-kills-the-process-tree-at-once.md)).
+
 Status: Accepted 2026-11-28 (backlog #6155).
 
 Decision-makers: Ezz, on 2026-11-28. Of "Add { to: 'group' }" and "Keep process.kill", he chose "Add { to: 'group' }".

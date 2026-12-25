@@ -1,5 +1,7 @@
 # signal sends a signal to the program alone, and gives false when the program has ended
 
+Changed in part on 2026-12-25 (#10741) for Windows, which has no signal that a program can handle. `signal(name)` ends the program alone there, whatever the name, and SIGWINCH, SIGSTOP and SIGCONT throw. So the runner of `nx test` passes no SIGINT on there ([ADR 0021](./0021-on-windows-a-run-and-a-start-share-one-start-with-no-keeper-and-a-stop-kills-the-process-tree-at-once.md)).
+
 Status: Accepted 2026-11-28 (backlog #6077).
 
 Decision-makers: Ezz, on 2026-11-28. Asked whether to add `started.signal(name)`, he answered "learn from top leaders", so the session decided it from the probes of the leaders below.
