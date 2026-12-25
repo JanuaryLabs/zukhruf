@@ -470,6 +470,25 @@ console.log(await glob(msmarco, 'corpus/test-*'));
 - `glob` lists only the folders that the pattern can reach: one folder for `corpus/test-*`, every folder below for a `**` or a brace. It follows no symbolic link. The paths come depth first: each folder's entries in the byte order of their names, a folder before what it holds. A folder of the pattern that the file system does not have gives no match. Every other error rejects: a folder that the process may not read (`EACCES`) does not read as "no file matches" ([ADR 0017](./docs/adr/0017-a-file-system-lists-a-folder-and-matches-a-glob-as-go-io-fs-does.md)).
 - `DirFileSystem.readDir` reads the folder each time: a folder on the disk changes. A symbolic link is no directory, as Go reports it.
 
+## Tell whether a path is in a folder
+
+`containsPath(folder, path)` tells if `path` is `folder` or lies below it. It compares one name at a time, so `/srv/app-old` is not in `/srv/app`, and an entry whose name starts with two dots, such as `..cache`, is in its folder.
+
+```ts
+import { containsPath } from '@zukhruf/fs';
+
+containsPath('/srv/app', '/srv/app/..cache/x'); // true
+containsPath('/srv/app', '/srv/app'); // true: the folder itself counts
+containsPath('/srv/app', '/srv/app-old'); // false
+containsPath('/srv/app', '/srv/app/../x'); // false
+```
+
+- It reads nothing from the disk, so it is no guard against links: a symbolic link in the folder is in it, wherever it leads. Give real paths (`realpath` of `node:fs/promises`) when a link must not lead out. The disk can change between the check and the use of the path.
+- A relative path starts at the working directory, as in `path.relative` of Node, and `''` is the working directory. A trailing separator changes nothing. Letter case counts, also on macOS; only Windows ignores it.
+- It does not tell if one relative name climbs above its start, as `filepath.IsLocal` of Go does: in the working directory `/`, `containsPath('.', '../x')` is true, because `/..` is `/`.
+
+See [ADR 0021](./docs/adr/0021-a-folder-contains-a-path-by-its-names-one-at-a-time-and-the-folder-counts.md).
+
 ## Check the error code
 
 `isErrno(error, code)` tells if `error` is a Node.js system error with that error code.
@@ -545,6 +564,7 @@ function patiently<T>(
   operation: () => Promise<T>,
   options: { clock: Clock },
 ): Promise<T>;
+function containsPath(folder: string, path: string): boolean;
 function isErrno(error: unknown, code: string): boolean;
 function isMissingFileError(error: unknown): boolean;
 function assertLocalDirectory(directory: string): Promise<void>;
@@ -707,3 +727,4 @@ class FileNotFoundError extends Error {
 - [ADR 0018](./docs/adr/0018-a-hugging-face-repository-is-read-through-the-hf-cli-into-a-folder.md): a Hugging Face repository is read through the `hf` CLI into a folder (accepted; amended 2026-12-25: a `DirFileSystem` refuses an empty root).
 - [ADR 0019](./docs/adr/0019-a-presence-group-is-a-folder-with-a-presence-for-each-member.md): a presence group is a folder with a presence for each member (accepted).
 - [ADR 0020](./docs/adr/0020-one-predicate-says-that-no-file-is-at-a-path.md): one predicate says that no file is at a path (accepted).
+- [ADR 0021](./docs/adr/0021-a-folder-contains-a-path-by-its-names-one-at-a-time-and-the-folder-counts.md): a folder contains a path by its names, one at a time, and the folder counts (accepted).

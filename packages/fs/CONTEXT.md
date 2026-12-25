@@ -76,6 +76,10 @@ _Avoid_: Scratch directory, temp dir
 No file is at the path, or a part of the path is a file and not a folder (`ENOENT`, `ENOTDIR`). `isMissingFileError` tells it from an error. A folder that the process may not search is not a missing file: its error reaches the caller. A file system rejects an open of a missing file with `FileNotFoundError`, and a listing of a missing folder, or a snapshot of a missing root or of a symbolic link to a missing file, too: a folder is a file, as in Go, and the name of a file is no folder (ADR 0017).
 _Avoid_: Absent, deleted (a missing file can also never have existed)
 
+**Contains**:
+A folder contains a path when the path is the folder or lies below it, by the names of the two paths (`containsPath`, ADR 0021). The disk is not read, so a symbolic link counts where it is, not where it leads.
+_Avoid_: Inside (it does not say which of two paths is the folder), prefix (`/a/bc` starts with `/a/b` and is not in it)
+
 **File system**:
 A tree of files that only reads. It opens a file by its name, lists the entries of a folder, and names the bytes that it holds with a snapshot. Go's `io/fs.FS` and `fs.ReadDirFS`. `readFile(fileSystem, name)` reads a whole file through `open`, as Go's `fs.ReadFile`.
 _Avoid_: Source (it names no kind of thing), provider, VFS (a VFS mounts files into the process)

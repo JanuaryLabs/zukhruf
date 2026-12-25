@@ -1,4 +1,5 @@
 export { atomicWrite } from './atomic-write.ts';
+export { containsPath } from './contains-path.ts';
 export { createExclusive } from './create-exclusive.ts';
 export { CreateExclusiveWarning } from './create-exclusive-warning.ts';
 export { DirFileSystem } from './dir-file-system.ts';

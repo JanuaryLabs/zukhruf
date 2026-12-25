@@ -17,6 +17,9 @@ export function atomicWrite(path: string, content: string | Uint8Array, input: {
 }): Promise<void>;
 
 // @public
+export function containsPath(folder: string, path: string): boolean;
+
+// @public
 export function createExclusive(path: string, content: string, input: {
     clock: Clock;
 }): Promise<boolean>;
