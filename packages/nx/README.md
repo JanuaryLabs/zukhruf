@@ -1043,10 +1043,10 @@ The project roots are the same as for the other areas, so a mod with no `project
 
 ### Who uses the mod area
 
-| Consumer      | How                                                                                    | Record        |
-| ------------- | -------------------------------------------------------------------------------------- | ------------- |
-| agent-plugin  | `coding-mods` and `personal-mods` (agent-plugin 7a58e71; C18 deleted)                  | #8959         |
-| agent-backlog | `backlog-tickets` (agent-backlog 422941f) and `eval-judge-mod` (agent-backlog 1e3a296) | #8889, #10141 |
+| Consumer      | How                                                                                                                             | Record        |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------- | ------------- |
+| agent-plugin  | `coding-mods` and `personal-mods` (agent-plugin 7a58e71; C18 deleted)                                                           | #8959         |
+| agent-backlog | `backlog-tickets` (agent-backlog 422941f), `eval-judge-mod` (agent-backlog 1e3a296) and `eval-plan-mod` (agent-backlog 83e73f6) | #8889, #10141 |
 
 The backlog item of the area is #8921.
 
