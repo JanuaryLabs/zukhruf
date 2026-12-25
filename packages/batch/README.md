@@ -566,7 +566,8 @@ class LocalBatch implements Batch {
 }
 
 // From @zukhruf/batch/anthropic. With no apiKey, createAnthropic reads
-// ANTHROPIC_API_KEY; baseURL is Anthropic's API by default.
+// ANTHROPIC_API_KEY; baseURL is Anthropic's API by default. The subpath also
+// exports the types ModelRequest, TokenCount and TokenCounter.
 class AnthropicTokenCounter implements TokenCounter {
   constructor(options?: {
     readonly apiKey?: string;
@@ -576,21 +577,31 @@ class AnthropicTokenCounter implements TokenCounter {
 
 // From @zukhruf/batch/openrouter. With no apiKey, createOpenRouter reads
 // OPENROUTER_API_KEY; baseURL is OpenRouter's API by default. provider is
-// OpenRouter's batch routing.
-class OpenRouterBatch implements Extract<
-  Experimental_BatchProvider,
-  { doStartBatch: unknown }
-> {
+// OpenRouter's batch routing. The Experimental_ types of its methods are those
+// of @ai-sdk/provider.
+class OpenRouterBatch implements BatchApi {
   readonly provider: 'openrouter.batch';
   constructor(options?: {
     readonly apiKey?: string;
     readonly baseURL?: string;
-    readonly provider?: {
-      readonly only?: readonly string[];
-      readonly allow_fallbacks?: boolean;
-    };
+    readonly provider?: BatchRouting;
   });
+  doStartBatch(
+    options: Experimental_BatchV4StartOptions,
+  ): Promise<Experimental_BatchV4StartResult>;
+  doGetBatchStatus(
+    options: Experimental_BatchV4OperationOptions,
+  ): Promise<Experimental_BatchV4Status>;
+  doGetBatchResults(
+    options: Experimental_BatchV4OperationOptions,
+  ): Promise<ReadableStream<Experimental_TextBatchV4ItemResult>>;
 }
+
+// From @zukhruf/batch/openrouter, which also exports the type BatchApi.
+type BatchRouting = {
+  readonly only?: readonly string[];
+  readonly allow_fallbacks?: boolean;
+};
 
 // The price both batches charge, from genai-prices, for a call in or out of a
 // batch: new ModelPrices({}) at the standard price, new ModelPrices({

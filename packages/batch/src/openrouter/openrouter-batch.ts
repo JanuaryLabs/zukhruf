@@ -1,3 +1,10 @@
+import type {
+  Experimental_BatchV4OperationOptions,
+  Experimental_BatchV4StartOptions,
+  Experimental_BatchV4StartResult,
+  Experimental_BatchV4Status,
+  Experimental_TextBatchV4ItemResult,
+} from '@ai-sdk/provider';
 import {
   createJsonErrorResponseHandler,
   createJsonResponseHandler,
@@ -35,7 +42,7 @@ export class OpenRouterBatch implements BatchApi {
   readonly supportedUrls: Record<string, RegExp[]>;
   readonly #apiKey: string | undefined;
   readonly #baseURL: string | undefined;
-  readonly #routing: Routing | undefined;
+  readonly #routing: BatchRouting | undefined;
 
   constructor({
     apiKey,
@@ -44,7 +51,7 @@ export class OpenRouterBatch implements BatchApi {
   }: {
     readonly apiKey?: string;
     readonly baseURL?: string;
-    readonly provider?: Routing;
+    readonly provider?: BatchRouting;
   } = {}) {
     this.#apiKey = apiKey;
     this.#baseURL = baseURL;
@@ -57,7 +64,7 @@ export class OpenRouterBatch implements BatchApi {
     headers,
     abortSignal,
     webhookUrl,
-  }: StartOptions): Promise<StartResult> {
+  }: Experimental_BatchV4StartOptions): Promise<Experimental_BatchV4StartResult> {
     const model = requests[0]?.modelId;
     if (model === undefined)
       throw new InvalidArgumentError({
@@ -127,7 +134,9 @@ export class OpenRouterBatch implements BatchApi {
   // quickstart's "Read results"; probed 2026-12-12 with Retry-After: 1 for
   // more than 3 retries of the AI SDK). That batch runs, so its status is
   // pending, and the caller's next poll reads it again.
-  async doGetBatchStatus(options: OperationOptions): Promise<Status> {
+  async doGetBatchStatus(
+    options: Experimental_BatchV4OperationOptions,
+  ): Promise<Experimental_BatchV4Status> {
     const sent = await this.#reach(options);
     try {
       return status(
@@ -151,8 +160,8 @@ export class OpenRouterBatch implements BatchApi {
   // and ProviderBatch passes its requests to the next route, or gives each a
   // failed result with the batch's status and error (ADR 0012).
   async doGetBatchResults(
-    options: OperationOptions,
-  ): Promise<ReadableStream<ItemResult>> {
+    options: Experimental_BatchV4OperationOptions,
+  ): Promise<ReadableStream<Experimental_TextBatchV4ItemResult>> {
     const { batchId, abortSignal } = options;
     const sent = await this.#reach(options);
     const path = `batches/${encodeURIComponent(batchId)}/results`;
@@ -177,7 +186,7 @@ export class OpenRouterBatch implements BatchApi {
         throw new Error(
           `OpenRouter batch "${batchId}" completed without results.`,
         );
-      return ReadableStream.from<ItemResult>([]);
+      return ReadableStream.from<Experimental_TextBatchV4ItemResult>([]);
     }
     return ReadableStream.from(this.#items(first, read, abortSignal));
   }
@@ -187,7 +196,7 @@ export class OpenRouterBatch implements BatchApi {
     first: Page,
     read: (cursor: string) => Promise<Page>,
     abortSignal: AbortSignal | undefined,
-  ): AsyncGenerator<ItemResult> {
+  ): AsyncGenerator<Experimental_TextBatchV4ItemResult> {
     let page = first;
     for (;;) {
       for (const row of page.data) yield await this.#item(row, abortSignal);
@@ -201,7 +210,7 @@ export class OpenRouterBatch implements BatchApi {
   async #item(
     row: Page['data'][number],
     abortSignal: AbortSignal | undefined,
-  ): Promise<ItemResult> {
+  ): Promise<Experimental_TextBatchV4ItemResult> {
     const id = row.custom_id;
     const parsed = resultRow.safeParse(row);
     if (!parsed.success)
@@ -285,7 +294,10 @@ export class OpenRouterBatch implements BatchApi {
 
   // A request of no prompt, for the URL and headers of a batch call that
   // sends no chat request.
-  #reach({ headers, abortSignal }: OperationOptions): Promise<Sent> {
+  #reach({
+    headers,
+    abortSignal,
+  }: Experimental_BatchV4OperationOptions): Promise<Sent> {
     return this.#sent('', {
       prompt: [],
       ...(headers === undefined ? {} : { headers }),
@@ -327,21 +339,11 @@ export class OpenRouterBatch implements BatchApi {
 // object (`order`, `sort`, `zdr` and `data_collection` among them). ZDR comes
 // from the account's privacy settings or the API key's guardrail, not from
 // routing (Batch API quickstart, "Choose a provider", read 2026-12-15).
-type Routing = {
+export type BatchRouting = {
   readonly only?: readonly string[];
   readonly allow_fallbacks?: boolean;
 };
 
-type StartOptions = Parameters<BatchApi['doStartBatch']>[0];
-type StartResult = Awaited<ReturnType<BatchApi['doStartBatch']>>;
-type OperationOptions = Parameters<BatchApi['doGetBatchStatus']>[0];
-type Status = Awaited<ReturnType<BatchApi['doGetBatchStatus']>>;
-type ItemResult =
-  Awaited<ReturnType<BatchApi['doGetBatchResults']>> extends ReadableStream<
-    infer Item
-  >
-    ? Extract<Item, { readonly type: 'text' }>
-    : never;
 type CallOptions = Parameters<
   ReturnType<ReturnType<typeof createOpenRouter>['chat']>['doGenerate']
 >[0];
@@ -365,7 +367,7 @@ function endpoint(
 type Create = {
   readonly endpoint: string;
   readonly model: string;
-  readonly provider?: Routing;
+  readonly provider?: BatchRouting;
   readonly callback_url?: string;
   readonly requests: readonly {
     readonly custom_id: string;
@@ -411,7 +413,10 @@ async function refuse(input: string | URL | Request): Promise<Response> {
   throw new TypeError(`OpenRouterBatch does not send ${target}`);
 }
 
-function invalid(id: string, message: string): ItemResult {
+function invalid(
+  id: string,
+  message: string,
+): Experimental_TextBatchV4ItemResult {
   return {
     type: 'text',
     id,
@@ -423,7 +428,9 @@ function invalid(id: string, message: string): ItemResult {
 // OpenRouter's batch statuses: validating, in_progress and finalizing run;
 // completed ended, though some of its requests can have failed; failed,
 // expired and cancelled ended without each result.
-function status(batch: z.infer<typeof batchSchema>): Status {
+function status(
+  batch: z.infer<typeof batchSchema>,
+): Experimental_BatchV4Status {
   const counts = batch.request_counts;
   const pending =
     counts == null
@@ -450,7 +457,7 @@ function status(batch: z.infer<typeof batchSchema>): Status {
 
 const ended: ReadonlySet<string> = new Set(['failed', 'expired', 'cancelled']);
 
-function batchState(rawStatus: string): Status['status'] {
+function batchState(rawStatus: string): Experimental_BatchV4Status['status'] {
   if (rawStatus === 'completed') return 'completed';
   if (ended.has(rawStatus)) return 'failed';
   return 'pending';
