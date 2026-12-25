@@ -8,6 +8,7 @@ import { parquetWriteBuffer } from 'hyparquet-writer';
 import { DirFileSystem, TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 
+import { lines } from '../testing/lines.ts';
 import {
   BeirLayout,
   HfDatasetLayout,
@@ -111,7 +112,7 @@ const jsonLinesQueries = {
       .filter((line) => line !== '')
       .map((line): unknown => JSON.parse(line)),
   write: (path: string, rows: readonly Record<string, unknown>[]) =>
-    writeFile(path, rows.map((row) => `${JSON.stringify(row)}\n`).join('')),
+    writeFile(path, lines(...rows)),
 };
 
 // The queries file of a Hugging Face layout, which hyparquet reads; a file

@@ -10,6 +10,7 @@ import { test } from '@zukhruf/parameterized-test';
 
 import { DatasetCard } from '../hugging-face/index.ts';
 import { isJsonObject } from '../json/is-json-object.ts';
+import { lines } from '../testing/lines.ts';
 import {
   type Corpus,
   HfDatasetLayout,
@@ -20,9 +21,6 @@ import {
   TestCollection,
   Topics,
 } from './index.ts';
-
-const lines = (...rows: readonly unknown[]) =>
-  rows.map((row) => `${JSON.stringify(row)}\n`).join('');
 
 // mteb/scifact at d56462d0: the qrels in `default`, one corpus and one
 // queries file for both splits, the scores as strings.

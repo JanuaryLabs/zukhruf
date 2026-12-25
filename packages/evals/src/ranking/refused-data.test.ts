@@ -5,6 +5,7 @@ import { DirFileSystem, type FileSystem, TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 
 import { RefusedDataError as RefusedCardError } from '../hugging-face/index.ts';
+import { lines } from '../testing/lines.ts';
 import {
   BeirLayout,
   HfDatasetLayout,
@@ -17,9 +18,6 @@ import {
   TrecRes,
   TrecRun,
 } from './index.ts';
-
-const lines = (...rows: readonly unknown[]) =>
-  rows.map((row) => `${JSON.stringify(row)}\n`).join('');
 
 const TOPICS = {
   'corpus.jsonl': lines({ _id: 'd1', text: 'first' }),

@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { DirFileSystem, TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 
+import { lines } from '../testing/lines.ts';
 import {
   BeirLayout,
   BeirQrels,
@@ -15,9 +16,6 @@ import {
   RefusedDataError,
   TestCollection,
 } from './index.ts';
-
-const lines = (...rows: readonly unknown[]) =>
-  rows.map((row) => `${JSON.stringify(row)}\n`).join('');
 
 test('beirLayout.read reads a BEIR folder as BEIR does: an optional title, other fields ignored, a number _id as its string, CRLF lines, and only the queries of the qrels, in their order', async () => {
   await using folder = await new TemporaryFiles().directory('beir-', {
