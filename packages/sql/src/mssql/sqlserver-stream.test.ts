@@ -108,11 +108,15 @@ parentPort.postMessage(count);
         resourceLimits: { maxOldGenerationSizeMb: 48 },
       },
     );
-    const message: unknown[] = await once(worker, 'message');
-    const [count] = message;
+    const messages: unknown[] = [];
+    worker.on('message', (message) => {
+      messages.push(message);
+    });
+    const exit: unknown[] = await once(worker, 'exit');
 
     // Assert
-    assert.equal(count, 200_000);
+    assert.deepEqual(messages, [200_000]);
+    assert.deepEqual(exit, [0]);
   },
 );
 
