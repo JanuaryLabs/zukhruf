@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-12-17 (backlog #9064). Proposed earlier that day; the build keyed the drivers by the name of the engine (point 1).
 
+Amended 2026-12-25 (#7652): the verb `claim` also gives the checkpoint of the key, and the verb `read` of point 2 is gone. The statement of a claim writes the row that `read` selected, so it returns `checkpoint_id`, `version` and `position` beside `epoch`: with `RETURNING` on SQLite and Postgres, and with `OUTPUT inserted` on SQL Server. The three columns are null when the partition has no checkpoint. A claim of a remote store waits for one reply, not two. The claim and a read of its own at the same time was refused: when the server runs the read first, the older owner can commit before the claim raises the epoch, and the new owner starts from a position before that commit ([ADR 0008](./0008-a-newer-claim-fences-an-older-one-and-a-commit-of-a-fenced-claim-throws-and-writes-nothing.md)).
+
 Amended 2026-12-23 (elt #9700): the claim of Postgres and of SQL Server takes the shared lock of its stream first, and their `reset` takes it exclusive ([ADR 0023](./0023-a-reset-can-write-in-its-own-transaction-as-a-commit-does.md)).
 
 Amended 2026-12-17 (#9096): `@zukhruf/sql/sqlserver` now loads mssql only at its first connection, so the SQL Server driver imports `quoteIdentifier` from it; the driver-local copy `bracketed` and its ledger row are gone.

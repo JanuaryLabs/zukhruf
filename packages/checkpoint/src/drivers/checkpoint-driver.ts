@@ -51,16 +51,11 @@ export interface CheckpointDriver<E extends Engine> {
     work: (transaction: Transactions[E]) => Outcome<E, void>,
   ): Outcome<E, void>;
   /**
-   * Raises the epoch of the key in one atomic write; the row has `epoch`. It
-   * waits for a reset of the stream that is open (ADR 0023).
+   * Raises the epoch of the key in one atomic write. The row has `epoch`, and
+   * `checkpoint_id`, `version` and `position`, which are null when the key has
+   * no checkpoint. It waits for a reset of the stream that is open (ADR 0023).
    */
   claim(
-    database: Engines[E],
-    key: CheckpointKey,
-    signal: AbortSignal | undefined,
-  ): Outcome<E, Row | undefined>;
-  /** The checkpoint of the key, if it has one. */
-  read(
     database: Engines[E],
     key: CheckpointKey,
     signal: AbortSignal | undefined,

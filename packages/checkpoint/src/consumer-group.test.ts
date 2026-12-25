@@ -99,6 +99,20 @@ test('a commit that the database refuses rejects with its error, and a retry com
   assert.equal(await reader.state('seen', text).get('a'), 'kept');
 });
 
+test('a claim over SQLite whose signal aborts after the call returned resolves, because it took the partition before that', async () => {
+  using opened = grouped();
+  const { group } = opened;
+  await (await group.claim(inbox, position)).commit(1);
+  const controller = new AbortController();
+
+  const claimed = group.claim(inbox, position, { signal: controller.signal });
+  controller.abort(new Error('stopped'));
+
+  const context = await claimed;
+  assert.deepEqual(context.checkpoint, { position: 1, checkpointId: 1 });
+  assert.deepEqual(await context.commit(2), { position: 2, checkpointId: 2 });
+});
+
 test('a commit whose signal aborted rejects with its reason, writes nothing, and a retry commits the kept changes', async () => {
   using opened = grouped();
   const { group } = opened;

@@ -15,6 +15,7 @@ import {
   ConsumerGroup,
   CorruptCheckpointError,
 } from './index.ts';
+import { checkpointStoreClaimContract } from './testing/contract/checkpoint-store-claim.ts';
 import { checkpointStoreResetLockContract } from './testing/contract/checkpoint-store-reset-lock.ts';
 import { checkpointStoreWriteContract } from './testing/contract/checkpoint-store-write.ts';
 import { checkpointStoreContract } from './testing/contract/checkpoint-store.ts';
@@ -59,6 +60,28 @@ checkpointStoreContract({
         );
         return store();
       },
+      [Symbol.asyncDispose]: () => database[Symbol.asyncDispose](),
+    };
+  },
+});
+
+checkpointStoreClaimContract({
+  name: 'CheckpointStore over SQL Server',
+  open: async (replied) => {
+    const database = await connected();
+    const queryable: SqlServerQueryable = {
+      query: async (sql, parameters, options) => {
+        const rows = await database.source.query(sql, parameters, options);
+        await replied();
+        return rows;
+      },
+      transaction: (work, options) =>
+        database.source.transaction(work, options),
+    };
+    return {
+      store: new CheckpointStore(
+        new SqlServerDatabase(queryable, { schema: 'dbo' }),
+      ),
       [Symbol.asyncDispose]: () => database[Symbol.asyncDispose](),
     };
   },

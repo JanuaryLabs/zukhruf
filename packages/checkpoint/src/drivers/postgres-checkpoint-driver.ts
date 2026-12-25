@@ -91,7 +91,8 @@ export class PostgresCheckpointDriver implements CheckpointDriver<'postgres'> {
       `WITH locked AS MATERIALIZED (SELECT pg_catalog.pg_advisory_xact_lock_shared($7))
        INSERT INTO ${this.#checkpoints} AS c (id, consumer_group, stream, partition, group_id, stream_id, epoch)
        SELECT $1, $2, $3, $4, $5, $6, 1 FROM locked
-       ON CONFLICT (id) DO UPDATE SET epoch = c.epoch + 1 RETURNING epoch`,
+       ON CONFLICT (id) DO UPDATE SET epoch = c.epoch + 1
+       RETURNING epoch, checkpoint_id, version, position`,
       [
         checkpointId(key),
         key.consumerGroup,
@@ -101,20 +102,6 @@ export class PostgresCheckpointDriver implements CheckpointDriver<'postgres'> {
         streamId(key.consumerGroup, key.stream),
         streamLock(key.consumerGroup, key.stream),
       ],
-      queryOptions(signal),
-    );
-    return row;
-  }
-
-  async read(
-    database: PostgresDatabase,
-    key: CheckpointKey,
-    signal: AbortSignal | undefined,
-  ): Promise<Row | undefined> {
-    const [row] = await database.queryable.query(
-      `SELECT checkpoint_id, version, position FROM ${this.#checkpoints}
-       WHERE id = $1 AND checkpoint_id IS NOT NULL`,
-      [checkpointId(key)],
       queryOptions(signal),
     );
     return row;

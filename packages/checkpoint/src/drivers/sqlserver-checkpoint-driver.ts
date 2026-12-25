@@ -96,7 +96,7 @@ export class SqlServerCheckpointDriver implements CheckpointDriver<'sqlserver'> 
        WHEN MATCHED THEN UPDATE SET epoch = c.epoch + 1
        WHEN NOT MATCHED THEN INSERT (id, consumer_group, stream, partition, group_id, stream_id, epoch)
          VALUES (@id, @consumerGroup, @stream, @partition, @groupId, @streamId, 1)
-       OUTPUT inserted.epoch;
+       OUTPUT inserted.epoch, inserted.checkpoint_id, inserted.version, inserted.position;
        COMMIT TRANSACTION;`,
       {
         id: checkpointId(key),
@@ -107,20 +107,6 @@ export class SqlServerCheckpointDriver implements CheckpointDriver<'sqlserver'> 
         streamId: streamId(key.consumerGroup, key.stream),
         streamLock: streamLock(key.consumerGroup, key.stream),
       },
-      queryOptions(signal),
-    );
-    return row;
-  }
-
-  async read(
-    database: SqlServerDatabase,
-    key: CheckpointKey,
-    signal: AbortSignal | undefined,
-  ): Promise<Row | undefined> {
-    const [row] = await database.queryable.query(
-      `SELECT checkpoint_id, version, position FROM ${this.#checkpoints}
-       WHERE id = @id AND checkpoint_id IS NOT NULL`,
-      { id: checkpointId(key) },
       queryOptions(signal),
     );
     return row;

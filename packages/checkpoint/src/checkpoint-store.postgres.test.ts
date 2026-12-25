@@ -16,6 +16,7 @@ import {
   ConsumerGroup,
   CorruptCheckpointError,
 } from './index.ts';
+import { checkpointStoreClaimContract } from './testing/contract/checkpoint-store-claim.ts';
 import { checkpointStoreResetLockContract } from './testing/contract/checkpoint-store-reset-lock.ts';
 import { checkpointStoreWriteContract } from './testing/contract/checkpoint-store-write.ts';
 import { checkpointStoreContract } from './testing/contract/checkpoint-store.ts';
@@ -49,6 +50,30 @@ checkpointStoreContract({
           UPDATE public.zukhruf_schema_drift SET checksum = 'older' WHERE kind = 'table'`);
         return store();
       },
+      [Symbol.asyncDispose]: () => database[Symbol.asyncDispose](),
+    };
+  },
+});
+
+checkpointStoreClaimContract({
+  name: 'CheckpointStore over Postgres',
+  open: async (replied) => {
+    const database = await new Postgres({
+      environment: process.env,
+    }).database();
+    const inner = new NodePostgresQueryable(database.pool({ pipeline: true }));
+    const queryable: PostgresQueryable = {
+      query: async (sql, parameters, options) => {
+        const rows = await inner.query(sql, parameters, options);
+        await replied();
+        return rows;
+      },
+      transaction: (work, options) => inner.transaction(work, options),
+    };
+    return {
+      store: new CheckpointStore(
+        new PostgresDatabase(queryable, { schema: 'public' }),
+      ),
       [Symbol.asyncDispose]: () => database[Symbol.asyncDispose](),
     };
   },

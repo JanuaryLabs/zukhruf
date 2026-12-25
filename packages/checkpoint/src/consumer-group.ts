@@ -28,7 +28,7 @@ export class ConsumerGroup<in out E extends Engine> {
 
   /**
    * Takes the partition with a new epoch, which fences each older claim, and
-   * reads its checkpoint (ADRs 0005 and 0008).
+   * reads its checkpoint in the same statement (ADRs 0005, 0008 and 0019).
    */
   async claim<P>(
     partition: StreamPartition,
@@ -41,8 +41,7 @@ export class ConsumerGroup<in out E extends Engine> {
       stream: partition.stream,
       partition: partition.partition,
     };
-    const epoch = await this.#checkpoints.claim(key, options);
-    const stored = await this.#checkpoints.read(key, options);
+    const { epoch, stored } = await this.#checkpoints.claim(key, options);
     return new PartitionContext(
       this.#store,
       key,

@@ -49,30 +49,33 @@ export class Checkpoints<E extends Engine> {
     this.#driver = drivers[database.engine](database);
   }
 
-  /** Raises the epoch of the key in one atomic write, and gives it. */
-  async claim(key: CheckpointKey, options?: Options): Promise<FencingToken> {
+  /**
+   * Raises the epoch of the key in one atomic write, and gives it with the
+   * checkpoint of the key, if it has one. A read of its own before the write
+   * would miss a commit of the older owner that comes between the two.
+   */
+  async claim(
+    key: CheckpointKey,
+    options?: Options,
+  ): Promise<{
+    readonly epoch: FencingToken;
+    readonly stored: StoredCheckpoint | undefined;
+  }> {
     const signal = options?.signal;
     const row = await this.#run(signal, () =>
       this.#driver.claim(this.#database, key, signal),
     );
-    return new FencingToken(integer(key, row, 'epoch'));
-  }
-
-  async read(
-    key: CheckpointKey,
-    options?: Options,
-  ): Promise<StoredCheckpoint | undefined> {
-    const signal = options?.signal;
-    const row = await this.#run(signal, () =>
-      this.#driver.read(this.#database, key, signal),
-    );
-    return row === undefined
-      ? undefined
-      : {
-          checkpointId: Number(integer(key, row, 'checkpoint_id')),
-          version: Number(integer(key, row, 'version')),
-          json: json(key, row, 'position'),
-        };
+    const epoch = new FencingToken(integer(key, row, 'epoch'));
+    if (row === undefined || row['checkpoint_id'] === null)
+      return { epoch, stored: undefined };
+    return {
+      epoch,
+      stored: {
+        checkpointId: Number(integer(key, row, 'checkpoint_id')),
+        version: Number(integer(key, row, 'version')),
+        json: json(key, row, 'position'),
+      },
+    };
   }
 
   async get(

@@ -65,16 +65,8 @@ export class SqliteCheckpointDriver implements CheckpointDriver<'sqlite'> {
     return database.connection
       .prepare(
         `INSERT INTO zukhruf_checkpoints (consumer_group, stream, partition, epoch) VALUES (?, ?, ?, 1)
-         ON CONFLICT DO UPDATE SET epoch = epoch + 1 RETURNING epoch`,
-      )
-      .get(key.consumerGroup, key.stream, key.partition);
-  }
-
-  read(database: SqliteDatabase, key: CheckpointKey): Row | undefined {
-    return database.connection
-      .prepare(
-        `SELECT checkpoint_id, version, position FROM zukhruf_checkpoints
-         WHERE consumer_group = ? AND stream = ? AND partition = ? AND checkpoint_id IS NOT NULL`,
+         ON CONFLICT DO UPDATE SET epoch = epoch + 1
+         RETURNING epoch, checkpoint_id, version, position`,
       )
       .get(key.consumerGroup, key.stream, key.partition);
   }
