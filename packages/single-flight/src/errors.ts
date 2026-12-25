@@ -32,14 +32,33 @@ export class FlightInterruptedError extends Error {
   }
 }
 
-/** The parts of a thrown value that cross to the joiners. A value that is not an error keeps only its text. */
-export function failureOf(error: unknown): Failure {
-  if (!Error.isError(error)) {
-    return { name: 'Error', message: String(error) };
+/**
+ * The parts of a thrown value that cross to the joiners. Never throws, and
+ * what it gives passes the check of the protocol after JSON, because the
+ * coordinator ignores a landing that does not, and each joiner then waits with
+ * no end. A value that is not an error keeps only its text, which is that of
+ * `String` and not of `inspect`: a field of a thrown object can hold a secret,
+ * and a joiner that prints its error prints the message.
+ */
+export function failureOf(thrown: unknown): Failure {
+  try {
+    if (!Error.isError(thrown)) {
+      return { name: 'Error', message: String(thrown) };
+    }
+    // The types say text, but a throwing library can set any value. An
+    // undefined name or message has no text, and reads as in
+    // `Error.prototype.toString` (ECMA-262).
+    const error: { name?: unknown; message?: unknown; code?: unknown } = thrown;
+    const { name = 'Error', message = '', code } = error;
+    const text = { name: String(name), message: String(message) };
+    // JSON writes NaN and an infinite number as null.
+    return typeof code === 'string' ||
+      (typeof code === 'number' && Number.isFinite(code))
+      ? { ...text, code }
+      : text;
+  } catch {
+    // A getter or a `toString` can throw anything, and `String` throws for an
+    // object with no prototype.
+    return { name: 'Error', message: 'The thrown value cannot be read' };
   }
-  const { name, message } = error;
-  const code = 'code' in error ? error.code : undefined;
-  return typeof code === 'string' || typeof code === 'number'
-    ? { name, message, code }
-    : { name, message };
 }

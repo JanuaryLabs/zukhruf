@@ -228,7 +228,12 @@ Version 0.3.13 to 0.3.15 had a pull design. These parts changed:
 | `NetworkDirectoryError`                  | `SocketStore`, each caller: the directory is on a network file system.                                                                                                                                                     |
 | `Error('This single flight is closed.')` | `SocketStore`, each caller: the store is disposed.                                                                                                                                                                         |
 
-In a `SocketStore`, a joiner in the leader's own process is a joiner too: it gets `FlightFailedError`, not the original error. `FlightFailedError` has the `key` and the `failure`: the `name`, the `message` and the `code` of the error. A thrown value that is not an error keeps only its text.
+In a `SocketStore`, a joiner in the leader's own process is a joiner too: it gets `FlightFailedError`, not the original error. `FlightFailedError` has the `key` and the `failure`: the `name`, the `message` and the `code` of the error. The leader gets the thrown value itself, or `LeaseLostError` with that value as its `cause` after a lost lease. The `failure` describes the thrown value as text:
+
+- The `code` is there only when it is a string or a finite number.
+- An `undefined` `name` reads `Error`, and an `undefined` `message` reads as empty text, as in `Error.prototype.toString`. Another `name` or `message` that is not a string reads as `String` gives it.
+- A thrown value that is not an error has the `name` `Error`, and its `message` is `String(value)`. A thrown string is the `message` as it is, and a plain object reads `[object Object]`, without its fields.
+- When reading the `name`, the `message` or the `code` of an error throws, or `String` cannot convert a value, as for an object with no prototype, the `name` is `Error`, the `message` is `The thrown value cannot be read`, and there is no `code`.
 
 `LeaseLostError` is the class of [`@zukhruf/lease`](../lease/README.md). This package exports it too, because the call of a leader rejects with it.
 
