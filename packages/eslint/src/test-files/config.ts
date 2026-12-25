@@ -15,7 +15,7 @@ export const tests: Concept = {
       plugins: { ...plugins, tests: testsPlugin, 'node-test': nodeTest },
     },
     // A test can pass without checking anything, such as one whose assertion is
-    // in a branch that never runs (ADR 0034). The four rules that are off here
+    // in a branch that never runs (ADR 0034). The five rules that are off here
     // stay off.
     {
       name: 'zukhruf/tests/node-test',
@@ -36,6 +36,10 @@ export const tests: Concept = {
         // tests/no-monkey-patch refuses the t.mock.method on a shared object
         // that this rule advises.
         'node-test/prefer-context-mock': 'off',
+        // It has no options, and it takes each file of a folder named test,
+        // such as the harness test/stack.ts, for a test file.
+        // zukhruf/no-test-file-import of base reports the import of a real one.
+        'node-test/no-import-test-files': 'off',
       },
     },
     {

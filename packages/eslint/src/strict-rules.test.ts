@@ -30,6 +30,7 @@ const OFF_FOR_GOOD = [
   '@typescript-eslint/no-unsafe-enum-assignment',
   '@typescript-eslint/no-unused-vars',
   '@typescript-eslint/require-await',
+  'node-test/no-import-test-files',
   'node-test/no-skip-test',
   'node-test/prefer-context-mock',
   'node-test/prefer-test-context-assert',
