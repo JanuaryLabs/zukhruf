@@ -7,8 +7,8 @@
 # Other repositories call it as
 # JanuaryLabs/zukhruf/.github/workflows/tofu-apply.yml@main, from a job that
 # grants contents: write. The stack sits in <stack>/src/environments/<environment>
-# and reads its passphrase from var.tf_encryption_passphrase and its Dokploy
-# key from var.dokploy_api_key.
+# and reads its passphrase from var.tf_encryption_passphrase. A stack that uses
+# the Dokploy provider reads its key from var.dokploy_api_key.
 #
 # The stack does not deploy: no provisioner runs a deploy script, since the
 # scripts live in zukhruf's actions, not in the caller's checkout. The caller's
@@ -42,8 +42,8 @@ on:
         description: The key of the committed state, as TF_VAR_tf_encryption_passphrase.
         required: true
       DOKPLOY_API_KEY:
-        description: As TF_VAR_dokploy_api_key, and as DOKPLOY_API_KEY for a provisioner that calls the Dokploy API.
-        required: true
+        description: For a stack that uses Dokploy, as TF_VAR_dokploy_api_key, and as DOKPLOY_API_KEY for a provisioner that calls the Dokploy API. A stack that needs it declares var.dokploy_api_key with no default, so its plan stops when the secret is not set.
+        required: false
       HCLOUD_TOKEN:
         description: For a stack that reads the server from the hcloud provider.
         required: false
@@ -118,12 +118,20 @@ jobs:
       # GitHub masks a secret as a whole, not the values inside a JSON secret,
       # so each value is masked here. The exports go to a file that the tofu
       # steps source, not to GITHUB_ENV, so the commit step never sees them.
+      #
+      # GitHub gives a secret that is not set as "", which OpenTofu takes as a
+      # value. The Dokploy provider takes it too, so a new stack would fail only
+      # in the apply, after other resources exist. Without the variable, the plan
+      # of a stack that requires it stops, and any other stack runs.
       - name: Take the extra environment
         working-directory: ${{ github.workspace }}
         env:
           TF_ENV: ${{ secrets.TF_ENV }}
         run: |
           : > "$RUNNER_TEMP/tf-env.sh"
+          if [ -z "$DOKPLOY_API_KEY" ]; then
+            echo 'unset TF_VAR_dokploy_api_key' >> "$RUNNER_TEMP/tf-env.sh"
+          fi
           if [ -z "$TF_ENV" ]; then
             exit 0
           fi
@@ -132,7 +140,7 @@ jobs:
             exit 1
           }
           jq -r '.[] | tostring | split("\n")[] | select(length > 0) | "::add-mask::" + .' <<< "$TF_ENV"
-          jq -r 'to_entries[] | "export \(.key)=\(.value | tostring | @sh)"' <<< "$TF_ENV" > "$RUNNER_TEMP/tf-env.sh"
+          jq -r 'to_entries[] | "export \(.key)=\(.value | tostring | @sh)"' <<< "$TF_ENV" >> "$RUNNER_TEMP/tf-env.sh"
 
       - name: Init
         run: |
@@ -143,7 +151,6 @@ jobs:
       - name: Plan
         id: plan
         run: |
-          : "${DOKPLOY_API_KEY:?DOKPLOY_API_KEY secret missing}"
           . "$RUNNER_TEMP/tf-env.sh"
           set +e
           tofu plan -input=false -detailed-exitcode -out tfplan
