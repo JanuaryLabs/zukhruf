@@ -13,6 +13,7 @@ export {
   PostgresRestrictViolationError,
   PostgresTableDoesNotExistError,
   PostgresTooManyConnectionsError,
+  PostgresTransactionAlreadyClosedError,
   PostgresTransactionWriteConflictError,
   PostgresUniqueConstraintViolationError,
   PostgresValueOutOfRangeError,

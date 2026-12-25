@@ -30,6 +30,7 @@ import {
   PostgresAuthenticationFailedError,
   PostgresColumnNotFoundError,
   PostgresConnectionClosedError,
+  type PostgresDataSource,
   PostgresDatabaseAccessDeniedError,
   PostgresDatabaseAlreadyExistsError,
   PostgresDatabaseDoesNotExistError,
@@ -42,6 +43,7 @@ import {
   PostgresRestrictViolationError,
   PostgresTableDoesNotExistError,
   PostgresTooManyConnectionsError,
+  PostgresTransactionAlreadyClosedError,
   PostgresTransactionWriteConflictError,
   PostgresUniqueConstraintViolationError,
   PostgresValueOutOfRangeError,
@@ -57,11 +59,19 @@ interface Opened extends AsyncDisposable {
   readonly queryable: PostgresQueryable;
 }
 
+interface Lending extends Opened {
+  readonly queryable: PostgresDataSource;
+}
+
 /** Each adapter over its driver, to `database` through `at`, with at most `max` connections. */
 const adapters = [
   {
     name: 'PostgresJsQueryable',
-    open: (database: PostgresDatabase, at: Connection, max: number): Opened => {
+    open: (
+      database: PostgresDatabase,
+      at: Connection,
+      max: number,
+    ): Lending => {
       const sql = postgres({
         host: at.host,
         port: at.port,
@@ -78,7 +88,11 @@ const adapters = [
   },
   {
     name: 'NodePostgresQueryable',
-    open: (database: PostgresDatabase, at: Connection, max: number): Opened => {
+    open: (
+      database: PostgresDatabase,
+      at: Connection,
+      max: number,
+    ): Lending => {
       const owned = postgresPool({
         host: at.host,
         port: at.port,
@@ -93,7 +107,7 @@ const adapters = [
       };
     },
   },
-];
+] as const;
 
 /** The address of a server that listens on a TCP port. */
 function boundAddress(server: Server): AddressInfo {
@@ -1195,6 +1209,355 @@ test('PostgresJsQueryable runs a statement again on a warm connection as the sta
   assert.deepEqual(wire.parses(), cold);
 });
 
+interface TransactionPath {
+  readonly name: string;
+  open(database: PostgresDatabase): Promise<Opened>;
+  /**
+   * Starts a statement that the driver fails and the server never runs, so the
+   * transaction stays healthy on the server.
+   */
+  unsent(
+    transaction: PostgresQueryable,
+    insert: string,
+  ): { readonly call: Promise<unknown>; readonly failure: Error };
+}
+
+/** On postgres.js: its own signal withdraws the statement before it is sent. */
+function withdrawn(transaction: PostgresQueryable, insert: string) {
+  const controller = new AbortController();
+  const failure = new Error('the caller left');
+  const call = transaction.query(insert, [9], { signal: controller.signal });
+  controller.abort(failure);
+  return { call, failure };
+}
+
+/** On pg: the parameter does not serialize. */
+function unserializable(transaction: PostgresQueryable, insert: string) {
+  const failure = new Error('no offset');
+  class Unserializable extends Date {
+    override getTimezoneOffset(): number {
+      throw failure;
+    }
+  }
+  return { call: transaction.query(insert, [new Unserializable()]), failure };
+}
+
+/** A transaction over one connection that `reserve` lends. */
+async function onReserved(opened: Lending): Promise<Opened> {
+  const resources = new AsyncDisposableStack();
+  resources.use(opened);
+  const queryable = resources.use(await opened.queryable.reserve());
+  return {
+    queryable,
+    [Symbol.asyncDispose]: () => resources.disposeAsync(),
+  };
+}
+
+const [postgresJsAdapter, nodePostgresAdapter] = adapters;
+
+const poolOfPostgresJs: TransactionPath = {
+  name: 'PostgresJsQueryable',
+  open: async (database) => postgresJsAdapter.open(database, database, 2),
+  unsent: withdrawn,
+};
+
+/** The paths where a work can undo a failure: postgres.js's `sql.begin` rolls back after any failure. */
+const savepointPaths: readonly TransactionPath[] = [
+  {
+    name: 'NodePostgresQueryable',
+    open: async (database) => nodePostgresAdapter.open(database, database, 2),
+    unsent: unserializable,
+  },
+  {
+    name: 'NodePostgresQueryable.reserve()',
+    open: (database) =>
+      onReserved(nodePostgresAdapter.open(database, database, 2)),
+    unsent: unserializable,
+  },
+  {
+    name: 'PostgresJsQueryable.reserve()',
+    open: (database) =>
+      onReserved(postgresJsAdapter.open(database, database, 2)),
+    unsent: withdrawn,
+  },
+  {
+    name: 'PostgresJsReservedQueryable',
+    open: async (database) => {
+      const resources = new AsyncDisposableStack();
+      const sql = resources.use(postgresJs(database, database, 2));
+      const reserved = resources.use(await sql.reserve());
+      return {
+        queryable: new PostgresJsReservedQueryable(reserved),
+        [Symbol.asyncDispose]: () => resources.disposeAsync(),
+      };
+    },
+    unsent: withdrawn,
+  },
+];
+
+const insert = 'INSERT INTO messages (id) VALUES ($1)';
+
+/** The queryable of a path, with an empty table `messages`. */
+async function openMessages(
+  path: TransactionPath,
+  database: PostgresDatabase,
+): Promise<Opened> {
+  const opened = await path.open(database);
+  await opened.queryable.query(
+    'CREATE TABLE messages (id int PRIMARY KEY)',
+    [],
+  );
+  return opened;
+}
+
+async function storedIds(queryable: PostgresQueryable): Promise<unknown[]> {
+  const rows = await queryable.query('SELECT id FROM messages ORDER BY id', []);
+  return rows.map((row) => row['id']);
+}
+
+void suite.each([poolOfPostgresJs, ...savepointPaths], (path) =>
+  suite(`the end of a transaction of ${path.name}`, () => {
+    void test.each(
+      [
+        {
+          by: 'a statement',
+          attempt: (transaction: PostgresQueryable) =>
+            transaction.query(insert, [1]),
+        },
+        {
+          by: 'a statement of a nested transaction',
+          attempt: (transaction: PostgresQueryable) =>
+            transaction.transaction((nested) => nested.query(insert, [1])),
+        },
+      ],
+      ({ by, attempt }) =>
+        test(`a transaction whose work catches the failure of ${by} rejects with that failure, and stores nothing`, async () => {
+          // Arrange
+          await using database = await new Postgres({
+            environment: process.env,
+          }).database();
+          await using opened = await openMessages(path, database);
+          const { queryable } = opened;
+
+          // Act
+          const outcome = queryable.transaction(async (transaction) => {
+            await transaction.query(insert, [1]);
+            await assert.rejects(
+              attempt(transaction),
+              PostgresUniqueConstraintViolationError,
+            );
+          });
+
+          // Assert
+          await assert.rejects(outcome, PostgresUniqueConstraintViolationError);
+          assert.deepEqual(await storedIds(queryable), []);
+        }),
+    );
+
+    void test.each(
+      [
+        { end: 'committed', fail: false, stored: [1] },
+        { end: 'rolled back', fail: true, stored: [] },
+      ],
+      ({ end, fail, stored }) =>
+        test(`a statement and a nested transaction after the transaction ${end} reject with PostgresTransactionAlreadyClosedError, and store nothing`, async () => {
+          // Arrange
+          await using database = await new Postgres({
+            environment: process.env,
+          }).database();
+          await using opened = await openMessages(path, database);
+          const { queryable } = opened;
+          const views: PostgresQueryable[] = [];
+          await Promise.allSettled([
+            queryable.transaction(async (transaction) => {
+              views.push(transaction);
+              await transaction.query(insert, [1]);
+              if (fail) throw new Error('the work failed');
+            }),
+          ]);
+          const [ended] = views;
+          assert.ok(ended);
+
+          // Act
+          const statement = ended.query(insert, [2]);
+          const nested = ended.transaction((inner) => inner.query(insert, [3]));
+
+          // Assert
+          await assert.rejects(
+            statement,
+            PostgresTransactionAlreadyClosedError,
+          );
+          await assert.rejects(nested, PostgresTransactionAlreadyClosedError);
+          assert.deepEqual(await storedIds(queryable), stored);
+        }),
+    );
+
+    test('a transaction whose work left a failed statement unawaited rejects with its failure, and stores nothing', async () => {
+      // Arrange
+      await using database = await new Postgres({
+        environment: process.env,
+      }).database();
+      await using opened = await openMessages(path, database);
+      const { queryable } = opened;
+
+      // Act
+      const outcome = queryable.transaction(async (transaction) => {
+        await transaction.query(insert, [1]);
+        void transaction.query(insert, [1]);
+      });
+
+      // Assert
+      await assert.rejects(outcome, PostgresUniqueConstraintViolationError);
+      assert.deepEqual(await storedIds(queryable), []);
+    });
+
+    test('a transaction whose work left a statement unawaited that never reached the server rejects with its failure, and stores nothing', async () => {
+      // Arrange
+      await using database = await new Postgres({
+        environment: process.env,
+      }).database();
+      await using opened = await openMessages(path, database);
+      const { queryable } = opened;
+      const failures: Error[] = [];
+
+      // Act
+      const outcome = queryable.transaction(async (transaction) => {
+        await transaction.query(insert, [1]);
+        failures.push(path.unsent(transaction, insert).failure);
+      });
+
+      // Assert
+      await assert.rejects(outcome, (error) => error === failures[0]);
+      assert.deepEqual(await storedIds(queryable), []);
+    });
+
+    test('a transaction whose work left a statement with an aborted signal unawaited rejects with its reason, and stores nothing', async () => {
+      // Arrange
+      await using database = await new Postgres({
+        environment: process.env,
+      }).database();
+      await using opened = await openMessages(path, database);
+      const { queryable } = opened;
+      const reason = new Error('the caller left');
+
+      // Act
+      const outcome = queryable.transaction(async (transaction) => {
+        await transaction.query(insert, [1]);
+        void transaction.query(insert, [2], {
+          signal: AbortSignal.abort(reason),
+        });
+      });
+
+      // Assert
+      await assert.rejects(outcome, (error) => error === reason);
+      assert.deepEqual(await storedIds(queryable), []);
+    });
+
+    test('a transaction whose work caught the failure of a statement that never reached the server, and then throws another failure, rejects with what it threw', async () => {
+      // Arrange
+      await using database = await new Postgres({
+        environment: process.env,
+      }).database();
+      await using opened = await openMessages(path, database);
+      const { queryable } = opened;
+
+      // Act
+      const outcome = queryable.transaction(async (transaction) => {
+        await transaction.query(insert, [1]);
+        const { call, failure } = path.unsent(transaction, insert);
+        await assert.rejects(call, (error) => error === failure);
+        await transaction.query(insert, [1]);
+      });
+
+      // Assert
+      await assert.rejects(outcome, PostgresUniqueConstraintViolationError);
+      assert.deepEqual(await storedIds(queryable), []);
+    });
+
+    test('a transaction whose work throws the 25P02 of a later statement rejects with the failure of the first', async () => {
+      // Arrange
+      await using database = await new Postgres({
+        environment: process.env,
+      }).database();
+      await using opened = await openMessages(path, database);
+      const { queryable } = opened;
+
+      // Act: the second INSERT fails, and the third gets 25P02.
+      const outcome = queryable.transaction(async (transaction) => {
+        void transaction.query(insert, [1]);
+        void transaction.query(insert, [1]);
+        await transaction.query(insert, [2]);
+      });
+
+      // Assert
+      await assert.rejects(outcome, PostgresUniqueConstraintViolationError);
+      assert.deepEqual(await storedIds(queryable), []);
+    });
+
+    test('a sibling of a failed statement in a Promise.all, which goes on after the rollback, stores nothing', async () => {
+      // Arrange
+      await using database = await new Postgres({
+        environment: process.env,
+      }).database();
+      await using opened = await openMessages(path, database);
+      const { queryable } = opened;
+      const rolledBack = new Latch();
+      const siblings: Promise<unknown>[] = [];
+
+      // Act
+      const outcome = queryable.transaction(async (transaction) => {
+        const sibling = (async () => {
+          await rolledBack.wait();
+          return transaction.query(insert, [2]);
+        })();
+        siblings.push(sibling);
+        await Promise.all([
+          sibling,
+          transaction.query('INSERT INTO missing (id) VALUES (1)', []),
+        ]);
+      });
+      await assert.rejects(outcome, PostgresTableDoesNotExistError);
+      rolledBack.open();
+
+      // Assert
+      const [sibling] = siblings;
+      assert.ok(sibling);
+      await assert.rejects(sibling, PostgresTransactionAlreadyClosedError);
+      assert.deepEqual(await storedIds(queryable), []);
+    });
+  }),
+);
+
+void test.each(savepointPaths, (path) =>
+  test(`${path.name}: a failure that the work undoes with ROLLBACK TO SAVEPOINT, and one that it catches of a statement that never reached the server, do not fail the transaction, which commits`, async () => {
+    // Arrange
+    await using database = await new Postgres({
+      environment: process.env,
+    }).database();
+    await using opened = await openMessages(path, database);
+    const { queryable } = opened;
+
+    // Act
+    const value = await queryable.transaction(async (transaction) => {
+      await transaction.query(insert, [1]);
+      await transaction.query('SAVEPOINT attempt', []);
+      await assert.rejects(
+        transaction.query(insert, [1]),
+        PostgresUniqueConstraintViolationError,
+      );
+      await transaction.query('ROLLBACK TO SAVEPOINT attempt', []);
+      const { call, failure } = path.unsent(transaction, insert);
+      await assert.rejects(call, (error) => error === failure);
+      await transaction.query(insert, [2]);
+      return 'committed';
+    });
+
+    // Assert
+    assert.equal(value, 'committed');
+    assert.deepEqual(await storedIds(queryable), [1, 2]);
+  }),
+);
+
 void suite('PostgresJsReservedQueryable over a reserved connection', () => {
   test('its calls and its transactions, a nested one too, see the TEMP table that the connection made', async () => {
     // Arrange: a pool of 2, so a call on another connection would not see the table.
@@ -1373,31 +1736,77 @@ void suite('PostgresJsReservedQueryable over a reserved connection', () => {
     );
   });
 
-  test('a transaction rejects with the error of its first statement that failed, not with the 25P02 of a later one', async () => {
+  test('a statement after a transaction whose work threw before it sent anything rejects with PostgresTransactionAlreadyClosedError, and leaves no transaction open', async () => {
     // Arrange
     await using database = await new Postgres({
       environment: process.env,
     }).database();
-    await using sql = postgresJs(database, database, 1);
+    await using sql = postgresJs(database, database, 2);
     await using reserved = await sql.reserve();
     const queryable = new PostgresJsReservedQueryable(reserved);
     await queryable.query('CREATE TABLE messages (id int PRIMARY KEY)', []);
-    const insert = 'INSERT INTO messages (id) VALUES ($1)';
-
-    // Act: the second INSERT fails, and the third gets 25P02.
-    const outcome = queryable.transaction(async (transaction) => {
-      void transaction.query(insert, [1]);
-      void transaction.query(insert, [1]);
-      await transaction.query(insert, [2]);
-    });
-
-    // Assert
-    await assert.rejects(outcome, PostgresUniqueConstraintViolationError);
-    assert.deepEqual(
-      [...(await queryable.query('SELECT id FROM messages', []))],
+    const [backend] = await queryable.query(
+      'SELECT pg_backend_pid() AS pid',
       [],
     );
+    const views: PostgresQueryable[] = [];
+    const failure = new Error('the work failed');
+    await assert.rejects(
+      queryable.transaction(async (transaction) => {
+        views.push(transaction);
+        throw failure;
+      }),
+      (error) => error === failure,
+    );
+    const [ended] = views;
+    assert.ok(ended);
+
+    // Act
+    const statement = ended.query(insert, [1]);
+
+    // Assert
+    await assert.rejects(statement, PostgresTransactionAlreadyClosedError);
+    const [session] = await sql.unsafe<{ state: string }[]>(
+      'SELECT state FROM pg_stat_activity WHERE pid = $1',
+      [Number(backend?.['pid'])],
+    );
+    assert.equal(session?.state, 'idle');
+    assert.deepEqual(await storedIds(queryable), []);
   });
+
+  void test.each(
+    [
+      { work: 'succeeds', text: insert },
+      { work: 'fails', text: 'INSERT INTO missing (id) VALUES ($1)' },
+    ],
+    ({ work, text }) =>
+      test(`a transaction whose BEGIN Postgres refuses rejects with that refusal, also when the statement after it ${work}`, async () => {
+        // Arrange: a level that Postgres does not know, as a host in JavaScript can give it.
+        await using database = await new Postgres({
+          environment: process.env,
+        }).database();
+        await using sql = postgresJs(database, database, 1);
+        await using reserved = await sql.reserve();
+        const queryable = new PostgresJsReservedQueryable(reserved);
+        await queryable.query('CREATE TABLE messages (id int)', []);
+        const options = Object.assign(
+          { isolationLevel: 'serializable' as const },
+          { isolationLevel: 'snapshot' },
+        );
+
+        // Act
+        const outcome = queryable.transaction(
+          (transaction) => transaction.query(text, [1]),
+          options,
+        );
+
+        // Assert
+        await assert.rejects(outcome, {
+          name: 'PostgresError',
+          sqlState: '42601',
+        });
+      }),
+  );
 
   test('a transaction whose COMMIT Postgres answers with ROLLBACK rejects with PostgresError 25P02', async () => {
     // Arrange

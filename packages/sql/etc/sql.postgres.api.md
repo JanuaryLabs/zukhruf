@@ -113,6 +113,13 @@ export class PostgresTooManyConnectionsError extends PostgresError {
 }
 
 // @public
+export class PostgresTransactionAlreadyClosedError extends Error {
+    constructor(message: string, cause: unknown);
+    // (undocumented)
+    readonly cause: unknown;
+}
+
+// @public
 export class PostgresTransactionWriteConflictError extends PostgresError {
 }
 

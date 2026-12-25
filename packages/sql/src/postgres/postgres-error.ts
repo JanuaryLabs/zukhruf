@@ -56,6 +56,17 @@ export class PostgresConnectionClosedError extends Error {
   }
 }
 
+/** A call of a transaction after it committed or rolled back (Prisma kind TransactionAlreadyClosed): nothing went to the server. */
+export class PostgresTransactionAlreadyClosedError extends Error {
+  override readonly cause: unknown;
+
+  constructor(message: string, cause: unknown) {
+    super(message, { cause });
+    this.name = new.target.name;
+    this.cause = cause;
+  }
+}
+
 /** Each SQLSTATE of a kind of Prisma's mapDriverError (@prisma/adapter-pg 7.10.1, dist/index.mjs:419-535). */
 const KINDS = new Map<string, typeof PostgresError>([
   ['22001', PostgresLengthMismatchError],

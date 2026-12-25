@@ -2,6 +2,8 @@
 
 Superseded in part on 2026-12-18 (#9192) by [ADR 0019](./0019-a-data-source-lends-one-connection-with-reserve-which-the-borrower-releases-or-destroys.md) for the constructor: `PostgresJsQueryable` takes the pool `Sql` only and lends a connection with `reserve`, and a connection that the host reserved goes to `PostgresJsReservedQueryable`, which runs the path below over a `ReservedSql` and lends none. The option "a second class over `ReservedSql`", rejected below, is taken: the two classes now differ in what they can do. The BEGIN and COMMIT of a transaction over a reserved connection, the prepared statements and the rest stand, and the connection that `reserve` gives runs the same path.
 
+Amended on 2026-12-25 (#10511, #10512) by [ADR 0021](./0021-one-class-owns-the-end-of-a-postgres-transaction-and-commit-is-judged-by-its-command-tag.md), in two points. The rule below, the first failure in the order sent in place of a later 25P02 and else `PostgresError` 25P02, now holds for each Postgres transaction, on pg and over the pool of postgres.js too. And the command tag of COMMIT decides before the failures do: a transaction that Postgres committed resolves, also after a failure that its work undid with `ROLLBACK TO SAVEPOINT`. Before, it rejected with that failure although its rows were stored.
+
 Status: Accepted 2026-12-11 (elt #7827).
 
 Decision-makers: Ezz, on 2026-12-11. He ruled "gaps first" on elt #7827: the package fills the two gaps that kept elt's Postgres destination on its own adapters. The shape below follows the leaders' source.
