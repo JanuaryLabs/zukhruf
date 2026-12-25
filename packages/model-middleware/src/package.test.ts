@@ -194,7 +194,7 @@ void test.each(['development', 'production'], (mode) =>
 void test.each(
   [
     {
-      name: 'the built root imports only node built-ins, @ai-sdk/provider for APICallError, @ai-sdk/provider-utils, @zukhruf/async, @zukhruf/single-flight and its /memory, dataloader and its own files at run time',
+      name: 'the built root imports only node built-ins, @ai-sdk/provider for APICallError, @ai-sdk/provider-utils, @zukhruf/async, @zukhruf/errors for the message of a refused table name, @zukhruf/single-flight and its /memory, dataloader and its own files at run time',
       folder: [],
       found: 'node:crypto',
       allowed: (specifier: string) =>
@@ -202,6 +202,7 @@ void test.each(
         specifier === '@ai-sdk/provider' ||
         specifier === '@ai-sdk/provider-utils' ||
         specifier === '@zukhruf/async' ||
+        specifier === '@zukhruf/errors' ||
         specifier === '@zukhruf/single-flight' ||
         specifier === '@zukhruf/single-flight/memory' ||
         specifier === 'dataloader',
