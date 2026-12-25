@@ -141,7 +141,7 @@ Every project that is not bundled: libraries, an app that compiles with tsc, an 
 _Avoid_: Library (when shape is meant)
 
 **Test file**:
-A file whose name ends in `.test.` or `.spec.` followed by a test extension, such as `lock.test.ts`. `isTestFile()` matches only this name. The configs also count each file in `src/testing` as a test file, because the build does not ship it: `tests` lints it, and a config that skips test files skips it too (commit 9dc4f0a0). Test support is a different term: it is about the imports of a manifest, in any `testing/` folder that the manifest does not publish.
+A file whose name ends in `.test.` or `.spec.` followed by a test extension, such as `lock.test.ts`. `isTestFile()` matches only this name. The configs also count each file in `src/testing` as a test file, because the build does not ship it: `tests` lints it, and a config that skips test files skips it too (commit 9dc4f0a0). Test support is a different term: it is about the imports of a manifest, in any `testing/` folder that the package does not publish.
 _Avoid_: Spec file, test module
 
 **Test support**:
