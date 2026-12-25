@@ -1,12 +1,12 @@
 # @zukhruf/hugging-face
 
-> **On paper (2026-12-25, backlog #10632). The rules below have no code and nothing is published yet.** Ezz approved this API and the name on 2026-12-25. The card and its check still live in [`@zukhruf/evals`](../evals/README.md), and they move here in a later step.
+> **Private: nothing is published yet, and no consumer uses the package (2026-12-25, backlog #10632).** The API below is written and tested. [`@zukhruf/evals`](../evals/README.md) still has a card and a check of its own, and they move here in a later step.
 
 Read the card of a Hugging Face dataset, and find which files each split of each config holds.
 
-A Hugging Face dataset is a folder of data files with a `README.md`. The YAML at the top of that file, the card, says which files belong to which table (a config) and to which part of it (a split). When the card does not say it, the Python library `datasets` finds the files by their names. This package gives the same answer in TypeScript, by the rules of `datasets` 5.2.0. It takes a list of paths, so it needs no download, no network and no Python.
+A Hugging Face dataset is a folder of data files with a `README.md`. The YAML at the top of that file, the card, says which files belong to which table (a config) and to which part of it (a split). When the card does not say it, the Python library `datasets` finds the files by their names. This package gives the same answer in TypeScript, by the rules of `datasets` 5.2.0. It takes a list of paths or a folder, so it needs no download, no network and no Python.
 
-**The invariant.** Where `datasets` gives files, the package gives the same files or refuses by name. Where `datasets` fails, the package may give the answer that its rules imply. Two exceptions are planned ([ADR 0006](./docs/adr/0006-a-data-file-is-a-file-of-the-table-and-text-builders.md)):
+**The invariant.** Where `datasets` gives files, the package gives the same files or refuses by name. Where `datasets` fails, the package may give the answer that its rules imply. There are two exceptions ([ADR 0006](./docs/adr/0006-a-data-file-is-a-file-of-the-table-and-text-builders.md)):
 
 1. **The format choice.** `datasets` keeps only the files of the builder it infers. The package gives every data file, since each reader knows its formats.
 2. **A file that is no data file here**, such as `NOTES.md`, `a.png` or `a.zip`. A glob that also matches a data file passes over it and names nothing, where `datasets` gives it.
@@ -15,10 +15,8 @@ The words in these documents have one meaning each. See the glossary in [CONTEXT
 
 ## Use it
 
-The values in the comments follow from the rules below. No program has run yet.
-
 ```ts
-import { DatasetCard, DatasetFiles } from '@zukhruf/hugging-face';
+import { DatasetCard } from '@zukhruf/hugging-face';
 
 const card = DatasetCard.parse(
   'README.md',
@@ -55,12 +53,14 @@ dataset.undeclared; // ['data/notes.txt']: a data file that no config claims
 
 ## Read a dataset from a folder
 
-`DatasetFiles.from` reads `README.md` and `.huggingface.yaml` from a `FileSystem` of [`@zukhruf/fs`](../fs/README.md), lists every file, and resolves. Each of the two files may be absent.
+`DatasetFolder` takes a `FileSystem` of [`@zukhruf/fs`](../fs/README.md). Its `resolve` reads `README.md` and `.huggingface.yaml`, lists every file, and resolves. Each of the two files may be absent.
 
 ```ts
 import { DirFileSystem } from '@zukhruf/fs';
+import { DatasetFolder } from '@zukhruf/hugging-face';
 
-const dataset = await DatasetFiles.from(new DirFileSystem('datasets/search'));
+const folder = new DatasetFolder(new DirFileSystem('datasets/search'));
+const dataset = await folder.resolve();
 dataset.card; // the DatasetCard that it read
 dataset.configs; // the files or the problems of each config
 ```
@@ -86,17 +86,17 @@ for (const config of dataset.configs) {
 }
 ```
 
-`dataset.problems` has the problems of every refused config. `dataset.undeclared` is no problem of a config: the author of the card left those files out. It never repeats a problem: a refused config still claims the files that its patterns match, and a config with no patterns claims every data file below its `data_dir` or the root. The package only reports both. The rule "a dataset must have a card that declares every data file" (#9426) belongs to the callers that want it.
+`dataset.problems` has the problems of every refused config. `dataset.undeclared` is no problem of a config: the author of the card left those files out. It never repeats a problem: a refused config still claims the files that its patterns match, and a config with no patterns claims every data file below its `data_dir` or the root. A pattern refused as `unsupported-pattern` is not matched, so it claims no file. The package only reports both. The rule "a dataset must have a card that declares every data file" (#9426) belongs to the callers that want it.
 
 ## Read a dataset with no card
 
 A text with no front matter is a card with no config, and a missing `README.md` is `DatasetCard.parse('README.md', '')` ([ADR 0002](./docs/adr/0002-a-text-with-no-front-matter-is-a-card-with-no-config.md)). Such a card resolves to one config, `default`. Its files are found by the search of `datasets`, and folders never become configs. A config that declares no `data_files`, or gives the key no value, is resolved by the same search, below its `data_dir`.
 
-The search guesses from names. When its winning rule leaves a data file out, the config is refused with `unplaced-files` ([ADR 0005](./docs/adr/0005-the-search-of-a-config-with-no-data-files-refuses-what-it-would-leave-out.md)).
+The search guesses from names. When its winning rule leaves a data file out, the config is refused with `unplaced-files` ([ADR 0005](./docs/adr/0005-the-search-of-a-config-with-no-data-files-refuses-what-it-would-leave-out.md)). Files that `datasets` skips by their names, such as hidden ones, do not refuse it.
 
 ## Write a card
 
-A card is immutable. `withSplit` gives a new card with the path of the split in the config, and `toString` gives the text of the file. The configs of the new card are sorted by name, as `datasets` writes them. The default config has no place of its own.
+A card is immutable. `withSplit` gives a new card with the path of the split in the config, and `toString` gives the text of the file. The configs of the new card are sorted by name, as `datasets` writes them. The default config has no place of its own. On a config that declares no `data_files`, `withSplit` declares that split alone: the search no longer runs, and the files that it found are `undeclared`.
 
 ```ts
 const written = card.withSplit(
@@ -121,13 +121,13 @@ const created = DatasetCard.parse('README.md', '# Search queries\n').withSplit(
 
 ## What happens underneath
 
-The line numbers are those of `datasets` 5.2.0, `huggingface_hub` 2.8.0 (`repocard.py`) and fsspec 2026.9.0. The answers of `datasets` were recorded on 2026-12-25, one folder for each case, in [`datasets-5.2.0.json`](./src/testing/datasets-5.2.0.json), and those of fsspec in [`glob-translate.json`](./src/testing/glob-translate.json). The side of this package is a design: nothing of it has run. [Ported from `datasets`](./docs/ported-from-datasets.md) gives the reason of each difference.
+The line numbers are those of `datasets` 5.2.0, `huggingface_hub` 2.8.0 (`repocard.py`) and fsspec 2026.9.0. The answers of `datasets` were recorded on 2026-12-25, one folder for each case, in [`datasets-5.2.0.json`](./src/testing/datasets-5.2.0.json), and those of fsspec in [`glob-translate.json`](./src/testing/glob-translate.json). The tests of this package run each recorded case, and hold the answer where the package differs on purpose. [Ported from `datasets`](./docs/ported-from-datasets.md) gives the reason of each difference.
 
 | Call                         | Rule                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | Source                                              |
 | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
-| `parse`                      | The front matter is what `REGEX_YAML_BLOCK` matches. No match gives a card with no config. The YAML is read as version 1.1, the version of PyYAML. Broken YAML and a key written twice are refused                                                                                                                                                                                                                                                                                                                               | `repocard.py:34`                                    |
+| `parse`                      | The front matter is what `REGEX_YAML_BLOCK` matches. No match gives a card with no config. The YAML is read as version 1.1, the version of PyYAML. Broken YAML, a key written twice and an alias inside its own anchor are refused                                                                                                                                                                                                                                                                                               | `repocard.py:34`                                    |
 |                              | `configs` is a list, and each item has a `config_name`. An empty list is as absent. One name twice is refused, and so is a name that is no text in YAML 1.1 (`yes`, a date) or that has one of `<`, `>`, `:`, `/`, `\`, `\|`, `?` and `*`                                                                                                                                                                                                                                                                                        | `utils/metadata.py:143-164`                         |
-|                              | The default config is the only one, the one named `default`, or the one with `default: true`. Two of them are refused                                                                                                                                                                                                                                                                                                                                                                                                            | `utils/metadata.py:179-189`                         |
+|                              | The default config is the only one, the one named `default`, or the one with `default: true`. Two of them are refused, and so is a `default` that is no boolean, such as `1`                                                                                                                                                                                                                                                                                                                                                     | `utils/metadata.py:179-189`                         |
 |                              | `data_files` is a string, a list of strings, or a list of `{ split, path }`. A string or a list of strings is the split `train`. A third key, a mix, a split twice, a dash in a split, `data_files: []` and `path: []` are refused in every config. `data_files` with no value is as absent                                                                                                                                                                                                                                      | `data_files.py:123-161`, `utils/metadata.py:52-100` |
 |                              | The patterns are relative to `data_dir`, when the config has one. One slash at the end of `data_dir`, or of any path or glob, is dropped: `d/` is `d`, and `*.parquet/` is `*.parquet`. A path from the root of the disk, or with an empty, `.` or `..` part, is refused (#10865)                                                                                                                                                                                                                                                | `load.py:329-330`                                   |
 | `replacedBy`                 | Each top-level key of the YAML takes the place of the card's own                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | `load.py:424-432`                                   |
@@ -138,21 +138,22 @@ The line numbers are those of `datasets` 5.2.0, `huggingface_hub` 2.8.0 (`repoca
 |                              | A pattern with no data file gives `unmatched-pattern`, a glob too                                                                                                                                                                                                                                                                                                                                                                                                                                                                | `data_files.py:625-627` is silent for a glob        |
 |                              | The files come in the order of the patterns, and the matches of one glob in the order of their UTF-8 bytes. A file that two patterns match comes twice                                                                                                                                                                                                                                                                                                                                                                           | `data_files.py:614-629`                             |
 | `resolve`, no `data_files`   | The search below `data_dir` or the root. The first rule that matches a file wins, data file or not: (1) `data/<split>-NNNNN-of-NNNNN*.*`, with any split name, where a dash gives `refused-split-name`; (2) a `.eval` file; (3) `task.toml` or `instruction.md`; (4) a folder named by a split keyword; (5) a file named by one; (6) every file is `train`. Then only data files are given, and a file that two patterns of the rule match comes twice. The splits come as `train`, `validation`, `test`, then the others sorted | `data_files.py:41-107`, `:259-300`                  |
-|                              | A data file that the winning rule leaves out gives `unplaced-files`, also when the winner places no data file at all. When (2) or (3) wins, its files give `unsupported-files`, and the data files beside them give `unplaced-files` too. The files of a problem are in byte order                                                                                                                                                                                                                                               | `datasets` drops the first with no message          |
+|                              | A data file that the winning rule leaves out gives `unplaced-files`, also when the winner places no data file at all. A hidden file, a file in a hidden or `__` folder and the six ignored names are never in it. When (2) or (3) wins, its files give `unsupported-files`, and the data files beside them give `unplaced-files` too. The files of a problem are in byte order                                                                                                                                                   | `datasets` drops the first with no message          |
 |                              | A card with no config gives one config, `default`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | `load.py:465-472`                                   |
-| `undeclared`                 | The data files that no config claims, in byte order. A config with patterns claims each file that one of them matches, also when another of its patterns is a problem. A config with no patterns claims every data file below its `data_dir` or the root, whatever its search gave                                                                                                                                                                                                                                               | `datasets` leaves them unread with no message       |
-| `withSplit`                  | A new config, or the entry of the split replaced. The other splits and keys stay. The configs are sorted by name. A card that `parse` would refuse is a `RangeError`                                                                                                                                                                                                                                                                                                                                                             | `utils/metadata.py:166-177`                         |
+| `undeclared`                 | The data files that no config claims, in byte order. A config with patterns claims each file that one of them matches, also when another of its patterns is a problem. A config with no patterns claims every data file below its `data_dir` or the root, whatever its search gave. A pattern refused as `unsupported-pattern` claims no file. A hidden file, a file in a hidden or `__` folder and the six ignored names are never undeclared: `datasets` skips them                                                            | `datasets` leaves them unread with no message       |
+| `DatasetFolder#resolve`      | `README.md` and `.huggingface.yaml` are read, and each may be absent. Every file is listed once, and `resolve` of the card gets the paths                                                                                                                                                                                                                                                                                                                                                                                        | `load_dataset_builder(folder)`                      |
+| `withSplit`                  | A new config, or the entry of the split replaced. The other splits and keys stay. A config with no `data_files` gets that split alone. The configs are sorted by name. A card that `parse` would refuse is a `RangeError`                                                                                                                                                                                                                                                                                                        | `utils/metadata.py:166-177`                         |
 
 The split keywords are `train` and `training`; `validation`, `valid`, `dev` and `val`; `test`, `testing`, `eval` and `evaluation` (`data_files.py:43-47`). They are case-sensitive.
 
 ## Errors
 
-| Error                        | When                                                                                                       | What the caller does                                        |
-| ---------------------------- | ---------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
-| `RefusedCardError`           | Thrown: the text of the card or of `.huggingface.yaml` breaks a rule of `parse`                            | Tell the author. Nothing else can be said about the dataset |
-| `RangeError`                 | Thrown: `withSplit` would give a card that `parse` refuses                                                 | Fix the code                                                |
-| `TypeError`                  | Thrown: `resolve` got a path that is not relative                                                          | Fix the code                                                |
-| An error of the `FileSystem` | Rejected by `DatasetFiles.from`, as it is. A `README.md` that is there and cannot be read is not "no card" | What the caller does for its file system                    |
+| Error                        | When                                                                                                                                            | What the caller does                                        |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| `RefusedCardError`           | Thrown, and rejected by `DatasetFolder#resolve`: the text of the card or of `.huggingface.yaml` breaks a rule of `parse`                        | Tell the author. Nothing else can be said about the dataset |
+| `RangeError`                 | Thrown: `withSplit` would give a card that `parse` refuses                                                                                      | Fix the code                                                |
+| `TypeError`                  | Thrown: `resolve` got a path that is not relative                                                                                               | Fix the code                                                |
+| An error of the `FileSystem` | Rejected by `DatasetFolder#resolve`, as it is. A root that is not there is one. A `README.md` that is there and cannot be read is not "no card" | What the caller does for its file system                    |
 
 A problem is a value of a refused config, and never thrown:
 
@@ -187,26 +188,26 @@ Later, each with its trigger:
 
 ## Who uses it
 
-Nobody yet. These consumers move onto the package when it is built:
+Nobody yet. These consumers move onto the package in later steps:
 
-| Consumer                                         | How                                                                                                        | Record                                                                                                              |
-| ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `HfDatasetLayout` of `@zukhruf/evals`            | `DatasetFiles.from`, then the files of a split; `withSplit` and `toString` for a write                     | [ADR 0001](./docs/adr/0001-the-dataset-card-and-its-data-files-are-a-package-since-elt-needs-them-without-evals.md) |
-| The dataset check and generator of `@zukhruf/nx` | `problems` and `undeclared` beside its own rule; `withSplit` for a new card                                | #9426, [ADR 0003](./docs/adr/0003-the-resolver-takes-paths-and-reads-no-disk.md)                                    |
-| elt, `@eltjs/sdk-hugging-face-dataset`           | `parse`, `replacedBy` and `resolve` with the paths of a commit                                             | [ADR 0001](./docs/adr/0001-the-dataset-card-and-its-data-files-are-a-package-since-elt-needs-them-without-evals.md) |
-| capricious, `packages/datasets`                  | `withSplit` to write a release, `DatasetFiles.from` to check it, `patterns` to list the splits of a config | Its own item, not filed yet                                                                                         |
-| mteb, `RetrievalDatasetLoader`                   | `parse` and `patterns` only, since its repository gives no listing                                         | Its own item, not filed yet                                                                                         |
+| Consumer                                         | How                                                                                                            | Record                                                                                                              |
+| ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `HfDatasetLayout` of `@zukhruf/evals`            | `DatasetFolder#resolve`, then the files of a split; `withSplit` and `toString` for a write                     | [ADR 0001](./docs/adr/0001-the-dataset-card-and-its-data-files-are-a-package-since-elt-needs-them-without-evals.md) |
+| The dataset check and generator of `@zukhruf/nx` | `problems` and `undeclared` beside its own rule; `withSplit` for a new card                                    | #9426, [ADR 0003](./docs/adr/0003-the-resolver-takes-paths-and-reads-no-disk.md)                                    |
+| elt, `@eltjs/sdk-hugging-face-dataset`           | `parse`, `replacedBy` and `resolve` with the paths of a commit                                                 | [ADR 0001](./docs/adr/0001-the-dataset-card-and-its-data-files-are-a-package-since-elt-needs-them-without-evals.md) |
+| capricious, `packages/datasets`                  | `withSplit` to write a release, `DatasetFolder#resolve` to check it, `patterns` to list the splits of a config | Its own item, not filed yet                                                                                         |
+| mteb, `RetrievalDatasetLoader`                   | `parse` and `patterns` only, since its repository gives no listing                                             | Its own item, not filed yet                                                                                         |
 
 ## The same concepts in other systems
 
-| Concept                              | Other systems                                                                                                                                                                              |
-| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `DatasetCard`                        | `DatasetCard` of `huggingface_hub` (`repocard.py:420`)                                                                                                                                     |
-| `card.configs`, `card.defaultConfig` | `MetadataConfigs` and its `get_default_config_name` of `datasets` (`utils/metadata.py:46-189`); `get_dataset_config_names(folder)`                                                         |
-| `DatasetConfig.patterns`             | `sanitize_patterns` (`data_files.py:123-161`) and `DataFilesPatternsDict` (`:796`)                                                                                                         |
-| `DatasetFiles.from(fileSystem)`      | `load_dataset_builder(folder)`                                                                                                                                                             |
-| `ConfigFiles.splits`                 | `builder.config.data_files`, a `DataFilesDict` (`data_files.py:650`)                                                                                                                       |
-| `resolve(paths)`                     | `resolve_pattern` (`data_files.py:303-406`), which lists a file system. .NET's `Matcher.Match` of `Microsoft.Extensions.FileSystemGlobbing` matches given paths (from memory, not checked) |
+| Concept                                   | Other systems                                                                                                                                                                              |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `DatasetCard`                             | `DatasetCard` of `huggingface_hub` (`repocard.py:420`)                                                                                                                                     |
+| `card.configs`, `card.defaultConfig`      | `MetadataConfigs` and its `get_default_config_name` of `datasets` (`utils/metadata.py:46-189`); `get_dataset_config_names(folder)`                                                         |
+| `DatasetConfig.patterns`                  | `sanitize_patterns` (`data_files.py:123-161`) and `DataFilesPatternsDict` (`:796`)                                                                                                         |
+| `new DatasetFolder(fileSystem).resolve()` | `load_dataset_builder(folder)`                                                                                                                                                             |
+| `ConfigFiles.splits`                      | `builder.config.data_files`, a `DataFilesDict` (`data_files.py:650`)                                                                                                                       |
+| `resolve(paths)`                          | `resolve_pattern` (`data_files.py:303-406`), which lists a file system. .NET's `Matcher.Match` of `Microsoft.Extensions.FileSystemGlobbing` matches given paths (from memory, not checked) |
 
 ## Why no npm package does this
 
@@ -239,7 +240,7 @@ export class DatasetCard {
   readonly defaultConfig: DatasetConfig | undefined;
   /** As push_to_hub merges a config: the configs of the new card are sorted by name. A RangeError when parse would refuse the new card. */
   withSplit(config: string, split: string, path: string): DatasetCard;
-  /** The files of each config among these paths, relative to the root, files only. Reads no disk. */
+  /** The files of each config among these paths, relative to the root, files only. Reads no disk. A TypeError for a path that is not relative. */
   resolve(paths: Iterable<string>): DatasetFiles;
   /** The text of the file. parse(name, card.toString()) equals the card. A card with no YAML key is its text alone, after an empty block only when that text would read as front matter. */
   toString(): string;
@@ -261,17 +262,22 @@ export type DataFilesPatterns = ReadonlyMap<
   readonly [string, ...string[]]
 >;
 
+/** A dataset repository as a folder: README.md, .huggingface.yaml and the data files. */
+export class DatasetFolder {
+  constructor(fileSystem: FileSystem);
+  /** Reads README.md and .huggingface.yaml (each may be absent), lists every file, resolves. Rejects with RefusedCardError; every other error is the file system's own. */
+  resolve(): Promise<DatasetFiles>;
+}
+
 /** The files of each config of one repository, by the rules of datasets. */
 export class DatasetFiles {
-  /** Reads README.md and .huggingface.yaml (each may be absent), lists every file, resolves. Throws RefusedCardError; every other error is the file system's own. */
-  static from(fileSystem: FileSystem): Promise<DatasetFiles>;
   readonly card: DatasetCard;
   /** One for each config of the card, in its order; a card with no config gives the one config `default`. */
   readonly configs: readonly ConfigFiles[];
   config(name: string): ConfigFiles | undefined;
   /** Of every refused config. */
   readonly problems: readonly DataFilesProblem[];
-  /** Data files that no config claims, in byte order. A refused config claims its files too, so no file is here and in a problem. */
+  /** Data files that no config claims, in byte order. A refused config claims its files too, so no file is here and in a problem. A file that a glob passes over by its name, such as a hidden one, is not here either. */
   readonly undeclared: readonly string[];
 }
 
@@ -325,7 +331,7 @@ export type DataFilesProblem =
 export class RefusedCardError extends Error {}
 ```
 
-`DatasetCard` and `DatasetConfig` are Value Objects (Evans), and `DatasetFiles.from` is a Factory Method (GoF).
+`DatasetCard` and `DatasetConfig` are Value Objects (Evans).
 
 ## Documentation
 

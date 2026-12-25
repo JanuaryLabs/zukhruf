@@ -1,5 +1,7 @@
 # The resolver takes paths and reads no disk
 
+Changed in part on 2026-12-25 (backlog #10632): the reader of item 1 is `new DatasetFolder(fileSystem).resolve()`, not `DatasetFiles.from(fileSystem)`. `from` was an async static, which `zukhruf/no-static-method` reports: the act hangs on the object that owns the resource ([eslint ADR 0020](../../../eslint/docs/adr/0020-no-static-method-is-a-warning-until-the-packages-move-off-their-statics.md)). No new project may keep a warning ([root ADR 0017](../../../../docs/adr/0017-lint-fails-on-any-warning-unless-the-project-says-that-it-still-has-some.md)). What it reads and gives is as decided. `undeclared` of item 4 also leaves out the files that `datasets` skips by their names: hidden files, `__` folders and the six ignored names.
+
 Status: Accepted 2026-12-25 (backlog #10632).
 
 Decision-makers: the zukhruf session of 2026-12-25, from the count of the callers and the rules of `datasets`. Ezz approved the API that has it ("Go, as on paper").
@@ -32,6 +34,6 @@ To say which files a split holds, the package needs the card and the names of th
 
 ## Confirmation
 
-This is not written yet, so no test of the package confirms it. Each recorded case of `datasets` will run in two ways that must give one answer: `from` over a folder, and `resolve` with the paths of that folder.
+Each of the 122 recorded cases of `datasets` runs in two ways that must give one answer: `DatasetFolder#resolve` over the folder, and `card.resolve` with its paths ([`dataset-folder.test.ts`](../../src/dataset-folder.test.ts)). [`dataset-files.test.ts`](../../src/dataset-files.test.ts) compares the second with the recorded answer.
 
 Recorded on 2026-12-25 from `datasets` 5.2.0, in [`datasets-5.2.0.json`](../../src/testing/datasets-5.2.0.json): a later config whose file is missing does not stop a good first config (`path-with-no-file-after-a-good-config`). As the first config, it stops every config of the card (`path-with-no-file-before-a-good-config`). Here it never does. The file of `undeclared-file` is left unread with no message.

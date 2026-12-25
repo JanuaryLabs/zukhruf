@@ -13,6 +13,7 @@ import {
 import { quote } from '@zukhruf/errors';
 
 import { type DataFilesPatterns, DatasetConfig } from './dataset-config.ts';
+import { DatasetFiles } from './dataset-files.ts';
 import { RefusedCardError } from './errors.ts';
 
 // REGEX_YAML_BLOCK (huggingface_hub/repocard.py:34). Its \s is Python's: a
@@ -21,7 +22,7 @@ const FRONT_MATTER =
   /^\p{White_Space}*---(?:\r\n|\r|\n)([\s\S]*?)(?:\r\n|\r|\n)---[ \t]*(?:\r\n|\n|$)/u;
 
 // _split_re (datasets/naming.py:29): no dash. Its \w is Python's: a letter or a number of any script.
-const SPLIT_NAME = /^[\p{L}\p{N}_]+(?:\.[\p{L}\p{N}_]+)*$/u;
+export const SPLIT_NAME = /^[\p{L}\p{N}_]+(?:\.[\p{L}\p{N}_]+)*$/u;
 
 // INVALID_WINDOWS_CHARACTERS_IN_PATH, which datasets/builder.py:125-133 refuses in the name of a config.
 const REFUSED_IN_CONFIG_NAME = /[<>:/\\|?*]/;
@@ -170,6 +171,17 @@ export class DatasetCard {
         { cause: error },
       );
     }
+  }
+
+  /** The files of each config among these paths, relative to the root, files only. Reads no disk. A TypeError for a path that is not relative. */
+  resolve(paths: Iterable<string>): DatasetFiles {
+    const files = [...new Set(paths)];
+    const refused = files.find((path) => !isInside(path));
+    if (refused !== undefined)
+      throw new TypeError(
+        `resolve got the path ${quote(refused)}: a path is relative to the root of the dataset, with no empty, "." or ".." part`,
+      );
+    return new DatasetFiles(this, files);
   }
 
   /** The text of the file. parse(name, card.toString()) equals the card. A card with no YAML key is its text alone, after an empty block only when that text would read as front matter. */
@@ -358,11 +370,15 @@ function readPaths(label: string, paths: string | Texts): Texts {
 /** The path with no slash at its end. A `FileSystem` opens no name with an empty, `.` or `..` part (#10865). */
 function readPath(label: string, path: string): string {
   const relative = path.endsWith('/') ? path.slice(0, -1) : path;
-  if (relative.split('/').some((part) => ['', '.', '..'].includes(part)))
+  if (!isInside(relative))
     throw new RefusedCardError(
       `${label} names ${quote(path)}: a path is relative to the root of the dataset, with no empty, "." or ".." part`,
     );
   return relative;
+}
+
+function isInside(path: string): boolean {
+  return path.split('/').every((part) => !['', '.', '..'].includes(part));
 }
 
 function dataFilesError(label: string, files: unknown): RefusedCardError {
