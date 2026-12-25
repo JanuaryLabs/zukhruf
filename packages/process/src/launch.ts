@@ -104,6 +104,7 @@ export async function runUnderKeeper(
     stripFinalNewline: false,
     maxBuffer: Infinity,
   });
+  const endChannel = channelEnder(subprocess.nodeChildProcess);
   const stopped =
     signal === undefined || subprocess.pid === undefined
       ? undefined
@@ -113,8 +114,7 @@ export async function runUnderKeeper(
   void stopped?.promise.then(() => {
     subprocess.stdout.destroy();
     subprocess.stderr.destroy();
-    if (subprocess.nodeChildProcess.connected)
-      subprocess.nodeChildProcess.disconnect();
+    endChannel();
   });
   const result = await subprocess;
   if (signal?.aborted) {
@@ -160,6 +160,7 @@ export async function startUnderKeeper<Found extends object>(
     ipc: channel !== undefined,
     buffer: false,
   });
+  const endChannel = channelEnder(subprocess.nodeChildProcess);
   const pid = subprocess.pid;
   if (pid === undefined)
     throw await startError(target, cwd, refused((await subprocess).cause));
@@ -175,8 +176,7 @@ export async function startUnderKeeper<Found extends object>(
     const limit = target.clock.setTimeout(() => {
       for (const output of [subprocess.stdout, subprocess.stderr])
         if (output instanceof Socket) void endOutput(output);
-      if (subprocess.nodeChildProcess.connected)
-        subprocess.nodeChildProcess.disconnect();
+      endChannel();
     }, target.grace);
     await subprocess;
     target.clock.clearTimeout(limit);
@@ -259,12 +259,16 @@ export async function startUnderKeeper<Found extends object>(
  * What of the child keeps this program running: the child, its open pipes, of
  * which the lifeline is one, and its IPC channel. `ref()` of a destroyed
  * socket holds nothing and adds a listener that never fires, so it is left out.
+ * So is a disconnected channel: Node.js can keep it open after a stop, for as
+ * long as a process outside the group holds it (abandonChannel).
  */
 function loopHandles(child: ChildProcess): Referable[] {
   const pipes = child.stdio
     .filter((stream) => stream instanceof Socket)
     .filter((socket) => !socket.destroyed);
-  return child.channel ? [child, ...pipes, child.channel] : [child, ...pipes];
+  return child.connected && child.channel
+    ? [child, ...pipes, child.channel]
+    : [child, ...pipes];
 }
 
 /**
@@ -348,6 +352,55 @@ async function spawnUnderKeeper<const O extends Options>(
     );
   });
   return { subprocess, exit, cwd };
+}
+
+/**
+ * Gives the function that ends the IPC channel of a child whose group is gone;
+ * with no channel, it does nothing. Build it in the tick of the spawn, before a
+ * 'disconnect' can come.
+ *
+ * After `disconnect()`, Node.js holds back its 'disconnect' while it has half a
+ * message, or a handle that the child has not acknowledged, and then never
+ * emits it. execa and a waiting `next()` need that event, and no supported API
+ * closes such a channel (ADR 0020).
+ */
+function channelEnder(child: ChildProcess): () => void {
+  let open = child.connected;
+  child.once('disconnect', () => {
+    open = false;
+  });
+  return () => {
+    if (child.connected) child.disconnect();
+    // After the 'disconnect' of Node.js, which waits in the same queue.
+    process.nextTick(() => {
+      // Node.js waits for the rest of half a message with a listener of this
+      // reserved event, and closes the channel at any value.
+      if (open) child.emit('internalMessage', {});
+      if (open) abandonChannel(child);
+    });
+  };
+}
+
+/**
+ * Ends each wait for a channel that Node.js keeps open and reads on, until the
+ * handle is acknowledged or the other end closes. Neither may keep this program
+ * running, end it, or bring a second 'disconnect'.
+ */
+function abandonChannel(child: ChildProcess): void {
+  child.channel?.unref();
+  const onError = (error: Error) => {
+    // Node.js emits it when the other end closes.
+    if (errorCode(error) === 'ERR_IPC_DISCONNECTED') return;
+    // As with no listener: this one must not hide an error.
+    if (child.listenerCount('error') === 1) throw error;
+  };
+  // First, so that a `once` listener of the caller still counts.
+  child.prependListener('error', onError);
+  child.once('close', () => {
+    child.off('error', onError);
+  });
+  child.emit('disconnect');
+  child.removeAllListeners('disconnect');
 }
 
 /**

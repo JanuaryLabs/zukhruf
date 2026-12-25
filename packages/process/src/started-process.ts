@@ -47,7 +47,8 @@ export interface StartedBase extends AsyncDisposable {
    * SIGTERM and SIGCONT to the group, SIGKILL to the group after the grace.
    * Once the group is gone, it waits for the outputs and the IPC channel of a
    * `NodeCommand` at most the grace, and then closes those that a process
-   * outside the group still holds (ADR 0020).
+   * outside the group still holds (ADR 0020). It only ends the wait for a
+   * channel with a handle that no process has acknowledged.
    * It keeps this program running until the end, also after `unref()`.
    */
   stop(): Promise<End>;

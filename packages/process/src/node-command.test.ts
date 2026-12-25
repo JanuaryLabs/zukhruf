@@ -25,6 +25,7 @@ import {
   killGroup,
   pidIn,
   pidsIn,
+  pidsOf,
   programPath,
   running,
 } from './testing/processes.ts';
@@ -51,6 +52,68 @@ const exitWaits = (pid: number) =>
       encoding: 'utf8',
     }).trim(),
   );
+
+/**
+ * Starts a child outside the group of a program, with the IPC channel of the
+ * program as its fd 3, and writes both pids to the file.
+ */
+const handOver = (pids: string, [file, ...args]: readonly string[]) =>
+  `const child = spawn(${JSON.stringify(file)}, ${JSON.stringify(args)}, {
+     detached: true,
+     stdio: ['ignore', 'ignore', 'ignore', 4],
+     env: { NODE_CHANNEL_FD: '3', NODE_CHANNEL_SERIALIZATION_MODE: 'advanced' },
+   });
+   writeFileSync(${JSON.stringify(pids)}, process.pid + '\\n' + child.pid + '\\n');`;
+
+/**
+ * Sends two messages and a part of a third, larger than the socket holds. The
+ * holder then gets the channel, and SIGKILL ends the program before its event
+ * loop can send the rest.
+ */
+const killedInAMessage = (pids: string, holder: readonly string[]) =>
+  `import { spawn } from 'node:child_process';
+   import { writeFileSync } from 'node:fs';
+   process.send({ type: 'first' });
+   process.send({ type: 'second' });
+   process.send({ type: 'cut', pad: 'x'.repeat(8 << 20) });
+   ${handOver(pids, holder)}
+   process.kill(process.pid, 'SIGKILL');`;
+
+/** Never reads the channel, so it acknowledges no handle. */
+const deaf = (pids: string, holder: readonly string[]) =>
+  `import { spawn } from 'node:child_process';
+   import { writeFileSync } from 'node:fs';
+   ${handOver(pids, holder)}
+   process.send({ type: 'up' });
+   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);`;
+
+const sleeps = () => [sleep, '60'];
+
+/** A Node.js that uses the channel only once the file `<pids>.go` is there. */
+const onceToldTo = (body: (pids: string) => string) => (pids: string) => [
+  process.execPath,
+  '-e',
+  `const { existsSync, writeFileSync } = require('node:fs');
+   while (!existsSync(${JSON.stringify(`${pids}.go`)}))
+     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+   ${body(pids)}`,
+];
+
+/** Sends more than the cut message lacks, and writes how that went to `<pids>.sent`. */
+const sends = onceToldTo(
+  (pids) =>
+    `process.send({ type: 'late', pad: 'y'.repeat(8 << 20) }, (error) => {
+       writeFileSync(${JSON.stringify(`${pids}.sent`)}, error ? 'failed' : 'sent');
+       process.exit();
+     });`,
+);
+
+/** Reads the channel, which acknowledges the handle, and ends when it closes. */
+const acknowledges = onceToldTo(
+  () =>
+    `process.once('disconnect', () => process.exit());
+     setInterval(() => {}, 1000);`,
+);
 
 /** A type and a function that select the message 'held', and the wait that each names. */
 const HELD = [
@@ -632,6 +695,247 @@ test('a stop while a child outside the group holds the IPC channel gives its mes
     killGroup(started.process.pid);
   }
 });
+
+void test.each(
+  [
+    [
+      'after a program was killed in the middle of a message, a stop gives the end, a next that waits rejects with it after the whole messages, and the caller ends by itself while that child lives on',
+      killedInAMessage,
+      sleeps,
+      `const started = await command.start();
+       // Else execa lets the caller end once it stops waiting for the channel.
+       started.process.ref();
+       const seen = [];
+       const next = started
+         .next((message) => void seen.push(message.type), { signal: limit })
+         .catch((error) => [error.name, error.end]);
+       await started.process.exited;
+       const end = await untilAborted(started.process.stop(), limit);
+       console.log(JSON.stringify({ end, next: await next, seen }));`,
+      '{"end":{"signal":"SIGKILL"},"next":["ProcessEndedError",{"signal":"SIGKILL"}],"seen":["first","second"]}\n',
+      true,
+    ],
+    [
+      'after a program was killed in the middle of a message, the caller runs on when that child ends after a stop',
+      killedInAMessage,
+      sleeps,
+      `const started = await command.start();
+       await started.process.exited;
+       await untilAborted(started.process.stop(), limit);
+       const [, holder] = await pidsIn(pids, limit);
+       process.kill(holder, 'SIGKILL');
+       await new Processes([holder]).gone(limit);
+       // The end of the socket is there now, and a turn of the event loop reads it.
+       await setImmediate();
+       await setImmediate();
+       console.log('runs on');`,
+      'runs on\n',
+      false,
+    ],
+    [
+      'after a program was killed in the middle of a message, the caller runs on when that child sends messages after a stop, and the send fails',
+      killedInAMessage,
+      sends,
+      `const started = await command.start();
+       await started.process.exited;
+       await untilAborted(started.process.stop(), limit);
+       const [, holder] = await pidsIn(pids, limit);
+       await writeFile(pids + '.go', '');
+       await new Processes([holder]).gone(limit);
+       console.log(await readFile(pids + '.sent', 'utf8'));`,
+      'failed\n',
+      false,
+    ],
+    [
+      "after a program was killed in the middle of a message, a send after a stop gives its error to the 'error' listener of the caller, and the caller runs on",
+      killedInAMessage,
+      sleeps,
+      `const seen = [];
+       let child;
+       const started = await command.start({
+         admit: (admitted) => {
+           child = admitted;
+           child.on('error', (error) => seen.push(error.code));
+         },
+       });
+       await started.process.exited;
+       await untilAborted(started.process.stop(), limit);
+       child.send({ type: 'late' });
+       await setImmediate();
+       console.log(seen.join());`,
+      'ERR_IPC_CHANNEL_CLOSED\n',
+      true,
+    ],
+    [
+      'after a program was killed in the middle of a message, an aborted run() rejects with the reason of the abort',
+      killedInAMessage,
+      sleeps,
+      `const controller = new AbortController();
+       const run = command.run({ signal: controller.signal }).catch((reason) => reason);
+       const [pid] = await pidsIn(pids, limit);
+       await new Processes([pid]).gone(limit);
+       // What the program left in the socket is read in a turn of the event loop.
+       await setImmediate();
+       await setImmediate();
+       controller.abort('gave up');
+       console.log(await untilAborted(run, limit));`,
+      'gave up\n',
+      true,
+    ],
+    [
+      'while a handle that the caller sent has no acknowledgement, a stop gives the end, a next that waits rejects with it, and the caller ends by itself while that child lives on',
+      deaf,
+      sleeps,
+      `const { started } = await startWithAHandle(() => {});
+       started.process.ref();
+       const next = started
+         .next('never', { signal: limit })
+         .catch((error) => [error.name, error.end]);
+       const end = await untilAborted(started.process.stop(), limit);
+       console.log(JSON.stringify({ end, next: await next }));`,
+      '{"end":{"signal":"SIGTERM"},"next":["ProcessEndedError",{"signal":"SIGTERM"}]}\n',
+      true,
+    ],
+    [
+      'while a handle that the caller sent has no acknowledgement, a ref() after a stop does not keep the caller running while that child lives on',
+      deaf,
+      sleeps,
+      `const { started } = await startWithAHandle(() => {});
+       await untilAborted(started.process.stop(), limit);
+       started.process.ref();
+       console.log('stopped');`,
+      'stopped\n',
+      true,
+    ],
+    [
+      "while a handle that the caller sent has no acknowledgement, the caller runs on when that child ends after a stop, and no 'error' listener is left",
+      deaf,
+      sleeps,
+      `const { child, started } = await startWithAHandle(() => {});
+       await untilAborted(started.process.stop(), limit);
+       const closed = new Promise((resolve) => child.once('close', resolve));
+       const [, holder] = await pidsIn(pids, limit);
+       process.kill(holder, 'SIGKILL');
+       // The channel no longer keeps this program running, so a timer does.
+       const running = setInterval(() => {}, 1000);
+       await untilAborted(closed, limit);
+       clearInterval(running);
+       console.log(String(child.listenerCount('error')));`,
+      '0\n',
+      false,
+    ],
+    [
+      "while a handle that the caller sent has no acknowledgement, a send after a stop gives its error to a once('error') listener of the caller, and the caller runs on",
+      deaf,
+      sleeps,
+      `const seen = [];
+       const { child, started } = await startWithAHandle((admitted) =>
+         admitted.once('error', (error) => seen.push(error.code)),
+       );
+       await untilAborted(started.process.stop(), limit);
+       child.send({ type: 'late' });
+       await setImmediate();
+       console.log(seen.join());`,
+      'ERR_IPC_CHANNEL_CLOSED\n',
+      true,
+    ],
+    [
+      "while a handle that the caller sent has no acknowledgement, a send after a stop throws its error when the caller has no 'error' listener",
+      deaf,
+      sleeps,
+      `const seen = [];
+       process.on('uncaughtException', (error) => seen.push(error.code));
+       const { child, started } = await startWithAHandle(() => {});
+       await untilAborted(started.process.stop(), limit);
+       child.send({ type: 'late' });
+       await setImmediate();
+       console.log(seen.join());`,
+      'ERR_IPC_CHANNEL_CLOSED\n',
+      true,
+    ],
+    [
+      "while a handle that the caller sent has no acknowledgement, the caller hears one 'disconnect' when that child acknowledges it after a stop",
+      deaf,
+      acknowledges,
+      `let heard = 0;
+       const { started } = await startWithAHandle((admitted) =>
+         admitted.on('disconnect', () => heard++),
+       );
+       await untilAborted(started.process.stop(), limit);
+       const [, holder] = await pidsIn(pids, limit);
+       await writeFile(pids + '.go', '');
+       await new Processes([holder]).gone(limit);
+       console.log(String(heard));`,
+      '1\n',
+      false,
+    ],
+  ] as const,
+  ([name, program, holder, body, output, lives]) =>
+    test(`with a child outside the group that holds the IPC channel, ${name}`, async (t) => {
+      // Arrange: a caller of its own, because only its exit tells whether an
+      // error ended it, or what kept it running. At the limit it ends with an
+      // exit code, whatever still holds it.
+      await using folder = await new TemporaryFiles().directory('process-');
+      const pids = join(folder.path, 'pids');
+      const caller = node(
+        `import { once } from 'node:events';
+         import { readFile, writeFile } from 'node:fs/promises';
+         import { createServer } from 'node:net';
+         import { setImmediate } from 'node:timers/promises';
+         import { untilAborted } from '@zukhruf/async';
+         import { NodeCommand } from ${JSON.stringify(index)};
+         import { Processes, pidsIn } from ${JSON.stringify(import.meta.resolve('./testing/processes.ts'))};
+         const pids = ${JSON.stringify(pids)};
+         const limit = AbortSignal.timeout(10_000);
+         limit.addEventListener('abort', () => {
+           console.log('still runs at the limit');
+           process.exit(1);
+         });
+         const command = new NodeCommand(${JSON.stringify(program(pids, holder(pids)))}, { clock: globalThis, env: {}, grace: 200 });
+         const startWithAHandle = async (admit) => {
+           let child;
+           const started = await command.start({
+             ready: { message: 'up' },
+             admit: (admitted) => {
+               child = admitted;
+               admit(admitted);
+             },
+           });
+           const server = createServer().listen(0);
+           await once(server, 'listening');
+           child.send({ type: 'handle' }, server, () => {});
+           server.close();
+           return { child, started };
+         };
+         ${body}`,
+        {
+          cwd: import.meta.dirname,
+          env: process.env,
+          // Else the caller loads the dist of @zukhruf/async, which a build can
+          // replace while it runs.
+          nodeOptions: ['--conditions=@zukhruf/source'],
+        },
+      );
+
+      try {
+        // Act
+        const run = await caller.run({ signal: t.signal });
+
+        // Assert
+        const [, child] = await pidsOf(pids);
+        assert.deepEqual(
+          {
+            exitCode: run.exitCode,
+            output: run.output,
+            lives: child !== undefined && running(child),
+          },
+          { exitCode: 0, output, lives },
+        );
+      } finally {
+        new Processes(await pidsOf(pids))[Symbol.dispose]();
+      }
+    }),
+);
 
 test('start({ ready: { line } }) of a NodeCommand resolves at that line of stdout, and readyLine is that line', async () => {
   // Arrange
