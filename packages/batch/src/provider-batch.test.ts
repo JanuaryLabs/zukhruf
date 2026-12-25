@@ -1166,6 +1166,50 @@ describe('ProviderBatch', () => {
     );
   });
 
+  test('a send to claude-sonnet-5-6 and claude-opus-5-6 prices its results', async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('batch-');
+    const fake = scriptedProvider({
+      pendingChecks: 0,
+      ending: 'completed',
+      answer: succeeded,
+    });
+    const batch = new ProviderBatch({
+      sending: new WaitForEnd(
+        new Route({ api: fake.provider, model: 'claude-sonnet-5-6' }),
+      ),
+      progress: () => {},
+      reference: join(directory.path, 'job.batch.json'),
+      interval: 1_000,
+      clock: createClock(),
+    });
+
+    // Act
+    const results = await Array.fromAsync(
+      batch.send({
+        requests: [
+          { id: 'q1', type: 'text', prompt: 'grade q1' },
+          { id: 'q2', type: 'text', model: 'claude-opus-5-6', prompt: 'p' },
+        ],
+        output: Output.object({ schema: score }),
+        signal: undefined,
+      }),
+    );
+
+    // Assert
+    assert.deepEqual(
+      results.map((result) =>
+        result.status === 'succeeded'
+          ? [result.id, result.cost.total_price > 0]
+          : [result.id, result.status],
+      ),
+      [
+        ['q1', true],
+        ['q2', true],
+      ],
+    );
+  });
+
   test('a reply whose input tokens were read from the cache costs less than the same tokens with no cache', async () => {
     // Arrange
     await using directory = await new TemporaryFiles().directory('batch-');

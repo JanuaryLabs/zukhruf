@@ -56,7 +56,7 @@
   "dependencies": {
     "@ai-sdk/provider": "^4.0.40",
     "@ai-sdk/provider-utils": "^5.0.92",
-    "@pydantic/genai-prices": "^0.3.0",
+    "@pydantic/genai-prices": "^0.4.1",
     "@zukhruf/async": "^0.8.70",
     "@zukhruf/errors": "^0.8.70",
     "@zukhruf/fs": "^0.8.70",
