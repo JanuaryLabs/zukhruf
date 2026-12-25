@@ -5,6 +5,8 @@ import {
   type CreateNodes,
   type TargetConfiguration,
   createNodesFromFiles,
+  joinPathFragments,
+  normalizePath,
 } from '@nx/devkit';
 
 import { nearestRoot, projectRootFiles } from '../project-roots.ts';
@@ -58,7 +60,9 @@ export const createNodes: CreateNodes = [
                 [root]: {
                   targets: targets(
                     root,
-                    relative(join(context.workspaceRoot, root), migrateDiff),
+                    normalizePath(
+                      relative(join(context.workspaceRoot, root), migrateDiff),
+                    ),
                     generatorOutputs(
                       context.workspaceRoot,
                       schemas.get(root) ?? [],
@@ -87,7 +91,9 @@ function generatorOutputs(workspaceRoot: string, schemas: string[]) {
       ),
     ].map(([, body = '']) => {
       const output = outputLine.exec(body)?.[1];
-      return output === undefined ? undefined : join(dirname(schema), output);
+      return output === undefined
+        ? undefined
+        : joinPathFragments(dirname(schema), output);
     }),
   );
 }
@@ -117,7 +123,7 @@ function targets(
             outputs: [...new Set(folders)].map((folder) =>
               relative(root, folder).startsWith('..')
                 ? `{workspaceRoot}/${folder}`
-                : `{projectRoot}/${relative(root, folder)}`,
+                : `{projectRoot}/${normalizePath(relative(root, folder))}`,
             ),
           }
         : { cache: false }),

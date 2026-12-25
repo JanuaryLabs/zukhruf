@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { chmod, rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, extname, join, relative } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import { windowsPlugin } from '../testing/windows-plugin.ts';
 import {
   projectJson,
   workspace as temporaryWorkspace,
@@ -197,6 +198,72 @@ test('a plugin with its own tsconfig.json keeps it: generate does not output it,
     /^\/\/ Written by Claude Code 2\.1\.351\.\n/,
   );
   assert.equal(await probe.read('backlog-tickets/tsconfig.json'), edited);
+});
+
+test('with the paths of Node on Windows, which hold backslashes, a mod under a folder is found and its generate target holds forward slashes', async (t) => {
+  const windows = windowsPlugin(modEntry);
+  await using probe = await workspace(
+    t.signal,
+    {
+      'apps/coding/.claude-plugin/plugin.json':
+        '{ "name": "coding", "hooks": "./mods/first/hooks.json" }\n',
+      'apps/coding/mods/first/project.json': projectJson('first'),
+      'apps/coding/mods/first/hooks.json': modHooks,
+      'apps/own/.claude-plugin/plugin.json': '{ "name": "own" }\n',
+      'apps/own/project.json': projectJson('own'),
+      'apps/own/hooks/hooks.json': modHooks,
+      'apps/own/tsconfig.json': '{}\n',
+      ...windows.files,
+    },
+    { plugins: [windows.plugin] },
+  );
+
+  const [first, own] = await Promise.all(['first', 'own'].map(probe.targets));
+
+  // The path from the project to the script of this package has no drive: both
+  // are on the drive of the workspace.
+  const script = relative(
+    join(probe.path, 'apps/coding/mods/first'),
+    join(dirname(modEntry), 'scripts', `generate${extname(modEntry)}`),
+  );
+  assert.partialDeepStrictEqual(first?.['generate'], {
+    options: { command: `node "${script}" "../.."` },
+    inputs: [
+      '{workspaceRoot}/apps/coding/.claude-plugin/plugin.json',
+      '{workspaceRoot}/apps/coding/mods/first/hooks.json',
+      { runtime: 'claude --version' },
+    ],
+    outputs: [
+      '{workspaceRoot}/apps/coding/.claude-plugin/types',
+      '{workspaceRoot}/apps/coding/tsconfig.json',
+    ],
+  });
+  assert.deepEqual(own?.['generate']?.outputs, [
+    '{workspaceRoot}/apps/own/.claude-plugin/types',
+  ]);
+});
+
+test('with the paths of Node on Windows, the test area finds a mod under a folder and gives it no node --test', async (t) => {
+  const windows = windowsPlugin(testEntry);
+  await using probe = await workspace(
+    t.signal,
+    {
+      ...modFolder,
+      'apps/coding/mods/resume.test.ts':
+        "import { test } from 'claude-code/testing';\n",
+      'packages/plain/project.json': projectJson('plain'),
+      'packages/plain/plain.test.ts': "import { test } from 'node:test';\n",
+      ...windows.files,
+    },
+    { plugins: [windows.plugin] },
+  );
+
+  const [mod, plain] = await Promise.all(
+    ['coding-mods', 'plain'].map(probe.targets),
+  );
+
+  assert.equal(mod?.['test'], undefined);
+  assert.match(plain?.['test']?.options.command ?? '', /--test /);
 });
 
 test('a hooks file of any name that the manifest names makes a mod, in the string and the array form of hooks', async (t) => {

@@ -4,6 +4,7 @@ import {
   type CreateNodes,
   type TargetConfiguration,
   createNodesFromFiles,
+  normalizePath,
 } from '@nx/devkit';
 
 import { nearestRoot, projectRootFiles } from '../project-roots.ts';
@@ -46,7 +47,7 @@ export const createNodes: CreateNodes = [
       const name =
         root === undefined
           ? undefined
-          : environmentFile.exec(relative(root, file))?.[1];
+          : environmentFile.exec(normalizePath(relative(root, file)))?.[1];
       if (root !== undefined && name !== undefined) {
         environments.set(root, (environments.get(root) ?? new Set()).add(name));
       }
@@ -113,8 +114,10 @@ function targets(
     'src/environments',
     environments[0],
   );
-  const check = relative(environmentFolder, checkPlanFresh);
-  const projectRoot = relative(environmentFolder, join(workspaceRoot, root));
+  const check = normalizePath(relative(environmentFolder, checkPlanFresh));
+  const projectRoot = normalizePath(
+    relative(environmentFolder, join(workspaceRoot, root)),
+  );
   return {
     format: {
       executor: 'nx:run-commands',

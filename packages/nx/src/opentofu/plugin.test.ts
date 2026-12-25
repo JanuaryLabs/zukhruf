@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { chmod, mkdir, utimes, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, extname, join, relative } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { Command, ExitError } from '@zukhruf/process';
 
+import { windowsPlugin } from '../testing/windows-plugin.ts';
 import {
   projectJson,
   workspace as temporaryWorkspace,
@@ -173,6 +174,39 @@ test('each environment is a configuration, production is the default, and typech
       'tofu -chdir=environments/production init -backend=false -input=false -lockfile=readonly && tofu -chdir=environments/production validate',
       'tofu -chdir=environments/staging init -backend=false -input=false -lockfile=readonly && tofu -chdir=environments/staging validate',
     ].join(' && '),
+  );
+});
+
+test('with the paths of Node on Windows, which hold backslashes, the environments are found and the show command holds forward slashes', async (t) => {
+  const windows = windowsPlugin(pluginEntry);
+  await using probe = await workspace(
+    t.signal,
+    {
+      'packages/infra/project.json': projectJson('infra'),
+      'packages/infra/src/environments/staging/main.tf': config,
+      'packages/infra/src/environments/production/main.tf': config,
+      ...windows.files,
+    },
+    [windows.plugin],
+  );
+
+  const targets = await probe.targets('infra');
+
+  const check = relative(
+    join(probe.path, 'packages/infra/src/environments/production'),
+    join(
+      dirname(pluginEntry),
+      'scripts',
+      `check-plan-fresh${extname(pluginEntry)}`,
+    ),
+  );
+  assert.deepEqual(Object.keys(targets['show']?.configurations ?? {}), [
+    'production',
+    'staging',
+  ]);
+  assert.equal(
+    targets['show']?.options.command,
+    `node "${check}" "../../.." && ${guard} tofu show tfplan`,
   );
 });
 

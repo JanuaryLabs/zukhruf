@@ -4,13 +4,18 @@ import {
   type CreateNodes,
   type TargetConfiguration,
   createNodesFromFiles,
+  joinPathFragments,
+  normalizePath,
 } from '@nx/devkit';
 
 import { projectRootFiles } from '../project-roots.ts';
 import { type Mod, modFiles, mods } from './mods.ts';
 
 // The script of `generate` ships in `scripts/` beside this file: `.ts` in the
-// source that zukhruf runs, `.js` in the build that npm installs.
+// source that zukhruf runs, `.js` in the build that npm installs. normalizePath
+// drops the drive letter that relative() gives for a file on another drive, so
+// the scripts of this package must be on the drive of the workspace, as they
+// are in its node_modules.
 const generateScript = join(
   import.meta.dirname,
   'scripts',
@@ -64,8 +69,13 @@ export const createNodes: CreateNodes = [
                 [root]: {
                   targets: targets(
                     mod,
-                    relative(join(context.workspaceRoot, root), generateScript),
-                    !listed.has(join(mod.plugin, 'tsconfig.json')),
+                    normalizePath(
+                      relative(
+                        join(context.workspaceRoot, root),
+                        generateScript,
+                      ),
+                    ),
+                    !listed.has(joinPathFragments(mod.plugin, 'tsconfig.json')),
                   ),
                 },
               },
@@ -83,9 +93,9 @@ function targets(
   script: string,
   writesTsconfig: boolean,
 ): Record<string, TargetConfiguration> {
-  const plugin = relative(mod.root, mod.plugin) || '.';
+  const plugin = normalizePath(relative(mod.root, mod.plugin)) || '.';
   const inPlugin = (path: string) =>
-    `{workspaceRoot}/${join(mod.plugin, path)}`;
+    `{workspaceRoot}/${joinPathFragments(mod.plugin, path)}`;
   const manifest = inPlugin('.claude-plugin/plugin.json');
   return {
     // The types follow the Claude Code version, the manifest (its name and

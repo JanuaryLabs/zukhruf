@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { chmod, rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, extname, join, relative } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import { windowsPlugin } from '../testing/windows-plugin.ts';
 import {
   projectJson,
   workspace as temporaryWorkspace,
@@ -36,10 +37,14 @@ const installed = {
 
 // Nx linked from zukhruf, `prisma` and `@prisma/client` in the lockfile, the
 // fake `prisma`, and the plugin entry in `nx.json`.
-async function workspace(signal: AbortSignal, files: Record<string, string>) {
+async function workspace(
+  signal: AbortSignal,
+  files: Record<string, string>,
+  plugin: string = pluginEntry,
+) {
   const probe = await temporaryWorkspace<Target>({
     files,
-    plugins: [pluginEntry],
+    plugins: [plugin],
     links: ['nx'],
     packages: installed,
     signal,
@@ -145,6 +150,41 @@ test('each output is relative to the file of its generator block, and a block wi
   assert.equal(nested['generate'].cache, true);
   assert.equal(fallback?.['generate']?.cache, false);
   assert.equal(fallback['generate'].outputs, undefined);
+});
+
+test('with the paths of Node on Windows, which hold backslashes, the diff commands and the outputs hold forward slashes', async (t) => {
+  const windows = windowsPlugin(pluginEntry);
+  await using probe = await workspace(
+    t.signal,
+    {
+      'packages/db/project.json': projectJson('db'),
+      'packages/db/prisma.config.ts': prismaConfig,
+      'packages/db/prisma/schema.prisma': `${schema('../src/client')}\ngenerator shared {\n  provider = "prisma-client"\n  output   = "../../shared/client"\n}\n`,
+      ...windows.files,
+    },
+    windows.plugin,
+  );
+
+  const targets = await probe.targets('db');
+
+  const script = relative(
+    join(probe.path, 'packages/db'),
+    join(
+      dirname(pluginEntry),
+      'scripts',
+      `migrate-diff${extname(pluginEntry)}`,
+    ),
+  );
+  assert.deepEqual(
+    ['migrate:check', 'migrate:create'].map(
+      (name) => targets[name]?.options.command,
+    ),
+    [`node "${script}" check`, `node "${script}" create`],
+  );
+  assert.deepEqual(targets['generate']?.outputs, [
+    '{projectRoot}/src/client',
+    '{workspaceRoot}/packages/shared/client',
+  ]);
 });
 
 test('generate replays from the cache, restores its output, and runs again when a model file changes', async (t) => {

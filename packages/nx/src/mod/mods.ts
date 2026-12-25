@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 
+import { joinPathFragments } from '@nx/devkit';
+
 import { nearestRoot } from '../project-roots.ts';
 
 /**
@@ -56,7 +58,7 @@ export function mods(
         ? named.filter((path) => typeof path === 'string')
         : []),
     ]) {
-      const hooks = join(plugin, path);
+      const hooks = joinPathFragments(plugin, path);
       const nearer = loadedBy.get(hooks);
       // A hooks file belongs to the nearest plugin root above it.
       if (nearer === undefined || nearer.length < plugin.length) {
