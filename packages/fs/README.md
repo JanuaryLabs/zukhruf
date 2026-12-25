@@ -516,7 +516,7 @@ try {
 }
 ```
 
-A listing of a path that is a file gives `ENOTDIR` too. There `isMissingFileError` says that no folder is at the path. `stat` needs neither function: with `throwIfNoEntry: false` it gives `undefined` for a missing file. The `stat` of `node:fs/promises` has this option from Node.js 24.15 and 25.7. An older version ignores it and throws, so `FileStamp.read` needs one of these versions too.
+A listing of a path that is a file gives `ENOTDIR` too. There `isMissingFileError` says that no folder is at the path. `stat` needs neither function: with `throwIfNoEntry: false` it gives `undefined` for a missing file.
 
 ## Errors
 

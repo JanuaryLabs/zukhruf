@@ -14,8 +14,6 @@ The words in these documents have one meaning each. See the glossary in [CONTEXT
 npm install @zukhruf/model-discovery
 ```
 
-The package calls the `stat` of `node:fs/promises` with `throwIfNoEntry: false`, an option it has from Node.js 24.15 and 25.7. An older version ignores it and throws, so `Spotlight` needs one of these versions: on an older one its `discover` rejects with `ENOENT` when the folder of a model, or the folder above it, has no `config.json`.
-
 ```ts
 import { homedir } from 'node:os';
 import { join } from 'node:path';
