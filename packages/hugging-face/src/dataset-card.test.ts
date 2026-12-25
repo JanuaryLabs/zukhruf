@@ -1,0 +1,428 @@
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { test } from 'node:test';
+
+import { report } from '@zukhruf/errors';
+
+import { DatasetCard, RefusedCardError } from './index.ts';
+
+type Splits = Readonly<Record<string, readonly string[]>>;
+
+/** What `datasets` 5.2.0 gives for a case, or what the package must give where they differ. */
+interface Answer {
+  readonly rule?: number;
+  readonly error?: object;
+  readonly throws?: string;
+  readonly defaultConfig?: string | null;
+  readonly configs?: readonly {
+    readonly name: string;
+    readonly splits?: Splits;
+  }[];
+}
+
+interface Oracle {
+  readonly cases: Readonly<Record<string, Answer>>;
+  readonly divergences: readonly {
+    readonly case: string;
+    readonly package: Answer;
+  }[];
+  readonly written: Readonly<
+    Record<string, { readonly text: string; readonly written: string }>
+  >;
+}
+
+function isOracle(value: unknown): value is Oracle {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'cases' in value &&
+    'divergences' in value &&
+    'written' in value
+  );
+}
+
+const testing = new URL('./testing/', import.meta.url);
+
+/** The table that scripts/record.py wrote. */
+function readOracle(): Oracle {
+  const oracle: unknown = JSON.parse(
+    readFileSync(new URL('datasets-5.2.0.json', testing), 'utf8'),
+  );
+  assert.ok(isOracle(oracle));
+  return oracle;
+}
+
+/** The card of a case folder, as a reader of the folder makes it. */
+function readCase(name: string): DatasetCard | 'refused' {
+  const [readme, yaml] = ['README.md', '.huggingface.yaml'].map((file) => {
+    const url = new URL(`cases/${name}/${file}`, testing);
+    return existsSync(url) ? readFileSync(url, 'utf8') : undefined;
+  });
+  try {
+    const card = DatasetCard.parse('README.md', readme ?? '');
+    return yaml === undefined
+      ? card
+      : card.replacedBy('.huggingface.yaml', yaml);
+  } catch (error) {
+    if (error instanceof RefusedCardError) return 'refused';
+    throw error;
+  }
+}
+
+const oneConfig = (keys: string) =>
+  `---\nconfigs:\n- config_name: x\n  ${keys}\n---\n`;
+
+const declaredSplits = (card: DatasetCard, config: string) => [
+  ...(card.config(config)?.patterns ?? []),
+];
+
+/** The name of the error that the call throws, or `accepted`. */
+function outcome(call: () => unknown): string {
+  try {
+    call();
+    return 'accepted';
+  } catch (error) {
+    return Error.isError(error) ? error.name : typeof error;
+  }
+}
+
+void test('the card of each recorded case is refused, or has the config names and the default config that datasets gives', () => {
+  const { cases, divergences } = readOracle();
+  const expected = Object.entries(cases).map(([name, recorded]) => {
+    const answer =
+      divergences.find((each) => each.case === name)?.package ?? recorded;
+    // The rules 1 to 5 are of the card. An error of a later rule is about the files.
+    const refused =
+      answer.throws !== undefined ||
+      (answer.error !== undefined && (answer.rule ?? 0) <= 5);
+    return [name, refused ? 'refused' : (answer.configs ?? 'a card')];
+  });
+
+  const actual = Object.keys(cases).map((name) => [name, readCase(name)]);
+
+  assert.equal(expected.length, 122);
+  assert.deepEqual(
+    actual.map(([name, card], index) => {
+      if (!(card instanceof DatasetCard)) return [name, card];
+      const wanted = expected[index]?.[1];
+      // A card with no config is resolved to the one config `default`.
+      return [
+        name,
+        Array.isArray(wanted)
+          ? card.configs.length === 0
+            ? ['default']
+            : card.configs.map((config) => config.name)
+          : 'a card',
+      ];
+    }),
+    expected.map(([name, wanted]) => [
+      name,
+      Array.isArray(wanted)
+        ? wanted.map((config: { readonly name: string }) => config.name)
+        : wanted,
+    ]),
+  );
+  const defaults = Object.entries(cases).flatMap(([name, recorded]) => {
+    const card = readCase(name);
+    return card === 'refused' || recorded.defaultConfig === undefined
+      ? []
+      : [[name, card.defaultConfig?.name ?? null, recorded.defaultConfig]];
+  });
+  assert.deepEqual(
+    defaults.filter(([, given, recorded]) => given !== recorded),
+    [],
+  );
+});
+
+void test('the patterns of each recorded case have the recorded splits in their order, and each path is a recorded file', () => {
+  const { cases, divergences } = readOracle();
+
+  const differences = Object.entries(cases).flatMap(([name, recorded]) => {
+    const answer =
+      divergences.find((each) => each.case === name)?.package ?? recorded;
+    const card = readCase(name);
+    if (card === 'refused') return [];
+    return card.configs.flatMap(({ name: config, dataDir, patterns }) => {
+      const splits = answer.configs?.find(
+        (each) => each.name === config,
+      )?.splits;
+      if (patterns === undefined || splits === undefined) return [];
+      const paths = [...patterns].flatMap(([split, each]) =>
+        each
+          .filter((pattern) => !/[*?[]/.test(pattern))
+          .map((path) => ({
+            split,
+            file: dataDir === undefined ? path : `${dataDir}/${path}`,
+          })),
+      );
+      const unknown = paths.filter(
+        ({ split, file }) => splits[split]?.includes(file) !== true,
+      );
+      const inOrder =
+        Object.keys(splits).join() === [...patterns.keys()].join();
+      return inOrder && unknown.length === 0 ? [] : [{ name, config, unknown }];
+    });
+  });
+
+  assert.deepEqual(differences, []);
+});
+
+void test('data_files are patterns by split, with one slash at the end of a path dropped', () => {
+  const forms = {
+    'data_files: a.parquet': [['train', ['a.parquet']]],
+    'data_files: [b/, "*.parquet/"]': [['train', ['b', '*.parquet']]],
+    'data_files: [{split: test, path: [c, a]}, {split: été.1, path: b}]': [
+      ['test', ['c', 'a']],
+      ['été.1', ['b']],
+    ],
+    'data_files:': [],
+    'data_dir: d': [],
+  };
+
+  const actual = Object.keys(forms).map((keys) =>
+    declaredSplits(DatasetCard.parse('README.md', oneConfig(keys)), 'x'),
+  );
+
+  assert.deepEqual(actual, Object.values(forms));
+});
+
+void test('data_dir is a path with no slash at its end, and an empty one is absent', () => {
+  const dataDirs = ['d', 'd/', 'd/e', '""', ''].map(
+    (value) =>
+      DatasetCard.parse('README.md', oneConfig(`data_dir: ${value}`)).config(
+        'x',
+      )?.dataDir,
+  );
+
+  assert.deepEqual(dataDirs, ['d', 'd', 'd/e', undefined, undefined]);
+});
+
+void test('a scalar is a text where PyYAML reads a text, and any other is refused', () => {
+  // Probed with PyYAML 6.0.5.
+  const texts = ['y', 'N', '1e3', 'e5', '08', '0o7', '2024-1-5', '+.5', 'v1'];
+  const others = [
+    ...['yes', 'no', 'on', 'off', 'true', '1', '1.0', '1_000', '1:30'],
+    ...['0x1F', '1.5e+3', '2024-01-31', '2024-01-31 10:00:00'],
+  ];
+
+  const read = (scalar: string) =>
+    DatasetCard.parse('README.md', oneConfig(`data_dir: ${scalar}`)).config('x')
+      ?.dataDir;
+
+  assert.deepEqual(texts.map(read), texts);
+  assert.deepEqual(
+    others.filter((other) => outcome(() => read(other)) !== 'RefusedCardError'),
+    [],
+  );
+});
+
+void test('a byte-order mark before the front matter makes it text, as in huggingface_hub', () => {
+  const text = `\uFEFF${oneConfig('data_files: a')}`;
+
+  const card = DatasetCard.parse('README.md', text);
+
+  assert.deepEqual(card.configs, []);
+  assert.equal(card.toString(), text);
+});
+
+void test('a refusal names the file, and a host may print it', () => {
+  const card = DatasetCard.parse('README.md', oneConfig('data_files: a'));
+
+  assert.throws(
+    () => card.replacedBy('.huggingface.yaml', 'configs: 1'),
+    (error) => {
+      assert.ok(error instanceof RefusedCardError);
+      assert.deepEqual(report(error), {
+        kind: 'operational',
+        message: 'The configs of .huggingface.yaml are a list, not 1',
+      });
+      return true;
+    },
+  );
+});
+
+void test('an alias inside its own anchor is refused', () => {
+  assert.throws(
+    () => DatasetCard.parse('README.md', '---\na: &a [*a]\n---\n'),
+    RefusedCardError,
+  );
+});
+
+void test('replacedBy takes the place of the keys that the YAML has, and keeps the others and the text', () => {
+  const card = DatasetCard.parse(
+    'README.md',
+    '---\nlicense: mit\nconfigs: &all\n- config_name: x\nsame: *all\n---\n# T\n',
+  );
+
+  const replaced = card.replacedBy(
+    '.huggingface.yaml',
+    'configs:\n- config_name: over\n  data_files: b.parquet\n',
+  );
+
+  assert.equal(
+    replaced.toString(),
+    '---\nlicense: mit\nconfigs:\n- config_name: over\n  data_files: b.parquet\nsame:\n- config_name: x\n---\n# T\n',
+  );
+  assert.deepEqual(
+    card.configs.map(({ name }) => name),
+    ['x'],
+  );
+});
+
+void test('replacedBy with a YAML that has no key gives an equal card', () => {
+  const card = DatasetCard.parse('README.md', oneConfig('data_files: a'));
+
+  const replaced = ['', '# nothing', '{}'].map((yaml) =>
+    card.replacedBy('.huggingface.yaml', yaml).toString(),
+  );
+
+  assert.deepEqual(new Set(replaced), new Set([card.toString()]));
+});
+
+void test('withSplit writes the text that datasets writes for a merged config', () => {
+  const recorded = readOracle().written['config-merged'];
+  assert.ok(recorded);
+
+  const card = DatasetCard.parse('README.md', recorded.text).withSplit(
+    'm',
+    'train',
+    'm.parquet',
+  );
+
+  assert.equal(card.toString(), recorded.written);
+});
+
+void test('withSplit sorts the configs by the bytes of their names', () => {
+  const card = ['😀', 'a', '～', 'B'].reduce(
+    (each, name) => each.withSplit(name, 'train', 'a.parquet'),
+    DatasetCard.parse('README.md', ''),
+  );
+
+  assert.deepEqual(
+    card.configs.map(({ name }) => name),
+    ['B', 'a', '～', '😀'],
+  );
+});
+
+void test('withSplit replaces the entry of the split in its place, and keeps the other splits, the other keys and the first card', () => {
+  const text =
+    '---\nlicense: mit # why\nconfigs:\n- config_name: x\n  version: 1.0\n  data_files:\n  - split: train\n    path: [a, b]\n  - split: test\n    path: c\n---\n# T\n';
+  const card = DatasetCard.parse('README.md', text);
+
+  const written = card.withSplit('x', 'train', 'd').withSplit('x', 'dev', 'e');
+
+  assert.equal(
+    written.toString(),
+    '---\nlicense: mit # why\nconfigs:\n- config_name: x\n  version: 1.0\n  data_files:\n  - split: train\n    path: d\n  - split: test\n    path: c\n  - split: dev\n    path: e\n---\n# T\n',
+  );
+  assert.deepEqual(declaredSplits(card, 'x'), [
+    ['train', ['a', 'b']],
+    ['test', ['c']],
+  ]);
+});
+
+void test('withSplit throws a RangeError for a card that parse would refuse', () => {
+  const card = DatasetCard.parse(
+    'README.md',
+    '---\nconfigs:\n- config_name: x\n- config_name: y\n  default: true\n---\n',
+  );
+  const refused = [
+    ['a/b', 'train', 'a'],
+    ['x', 'a-b', 'a'],
+    ['default', 'train', 'a'],
+    ...['', '/a', './a', '../a', 'a//b', 'a//'].map(
+      (path) => ['x', 'train', path] as const,
+    ),
+  ] as const;
+
+  const outcomes = refused.map(([config, split, path]) =>
+    outcome(() => card.withSplit(config, split, path)),
+  );
+
+  assert.deepEqual(
+    outcomes,
+    refused.map(() => 'RangeError'),
+  );
+});
+
+void test('a card with no key is its text alone, after an empty block only when the text would read as front matter', () => {
+  const texts = {
+    '# T\n': '# T\n',
+    '': '',
+    '---\n\n---\n# T\n': '# T\n',
+    '---\n---\n# T\n': '---\n---\n# T\n',
+    '---\n{}\n---\n---\na: 1\n---\n': '---\n{}\n---\n---\na: 1\n---\n',
+  };
+
+  const written = Object.keys(texts).map((text) =>
+    DatasetCard.parse('README.md', text).toString(),
+  );
+
+  assert.deepEqual(written, Object.values(texts));
+});
+
+void test('a scalar that nobody changed is written as its author wrote it', () => {
+  const text =
+    '---\nrate: 1.0e-5\nid: 12345678901234567890\ndate: 2024-01-31 10:00:00 +03:00\nok: yes # why\n---\n';
+
+  const card = DatasetCard.parse('README.md', text);
+
+  assert.equal(card.toString(), text);
+});
+
+void test('a card comes back from its own text, for every front matter, text, name and path here', () => {
+  const fronts = [
+    '',
+    '---\n\n---\n',
+    '---\n{}\n---\n',
+    '\n---\r\nlicense: mit\r\n---\r\n',
+    '---\n---\nlicense: mit\n---\n',
+    '---\n{license: mit}\n---\n',
+    '---\nconfigs: []\n---\n',
+    '---\nd: &d\n  data_dir: d/\nconfigs:\n- &x\n  config_name: x\n  <<: *d\n- <<: *x\n  config_name: z\n---\n',
+    '---\ntext: |\n  one\n  ---\n  two\n# about them\nconfigs:\n- data_files: [a, "*/"]\n  config_name: x # why\n---\n',
+  ];
+  const bodies = ['', '# T\n', '\r\nT', '---\na: 1\n---\n', '---\n---\n'];
+  const names = [
+    ...['x', 'yes', 'y', '1e3', '08', '2024-01-31', '~', '', ' ', '=', '-'],
+    ...['#a', "it's", '"', '{a}', '&a', '!a', '%', 'é', '😀', 'a, b'],
+    ...['a\rb', 'a\nb', 'a\tb', 'a\u2028b', 'a '.repeat(99)],
+  ];
+  const cards = fronts.flatMap((front) =>
+    bodies.flatMap((body) => {
+      const card = DatasetCard.parse('README.md', front + body);
+      return [
+        card,
+        ...names.map((name) =>
+          card.withSplit(name, 'train', `${name}.parquet`),
+        ),
+      ];
+    }),
+  );
+
+  const seen = (card: DatasetCard) => ({
+    configs: card.configs,
+    defaultConfig: card.defaultConfig,
+    text: card.toString(),
+  });
+
+  const reread = cards.map((card) =>
+    seen(DatasetCard.parse('README.md', card.toString())),
+  );
+  const added = names.map((name) =>
+    declaredSplits(
+      DatasetCard.parse('README.md', '').withSplit(name, 'train', `${name}.a`),
+      name,
+    ),
+  );
+
+  assert.equal(
+    cards.length,
+    fronts.length * bodies.length * (1 + names.length),
+  );
+  assert.deepEqual(reread, cards.map(seen));
+  assert.deepEqual(
+    added,
+    names.map((name) => [['train', [`${name}.a`]]]),
+  );
+});
