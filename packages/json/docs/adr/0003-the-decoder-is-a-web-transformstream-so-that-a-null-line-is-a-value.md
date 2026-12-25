@@ -1,5 +1,7 @@
 # The decoder is a Web TransformStream, so that a null line is a value
 
+Amended on 2026-12-25 (#10924) for the consequence "A reader that waits on a read when the chunk with the bad line comes gets the first value of that chunk": of the chunk that holds the bad line, a reader gets only the values that it reads before the error reaches the stream, often one or two. Do not depend on the number. Probed on Node.js 26.15.0: of the one chunk `1\n2\n3\nnope\n`, a `for await` loop and `pipeTo()` get `1`, and a `getReader()` loop gets `1` and `2`, then the `SyntaxError`. When the chunk `0\n` comes before the chunk `1\n2\n3\n4\n5\nx\n`, a `for await` loop and a `getReader()` loop get `0`, `1` and `2`, and `pipeTo()` gets `0` and `1`.
+
 Status: Accepted 2026-12-21 (backlog #9490).
 
 Decision-makers: the zukhruf session of 2026-12-21 (JSON Lines count), from the probes below; Ezz chose "Web TransformStream (Recommended)" over keeping the Node.js `Transform` and refusing `null`.

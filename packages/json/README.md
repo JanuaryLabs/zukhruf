@@ -96,7 +96,7 @@ An `http.IncomingMessage` joins with `Readable.toWeb(response)`, and an async it
 | `SyntaxError` | A line is not JSON. It is the error of `JSON.parse`, unchanged; its message quotes the text                                                                              |
 | `RangeError`  | A line that comes in more than one chunk is longer than the longest string of V8 (`constants.MAX_STRING_LENGTH` of `node:buffer`, about 512 MB): `Invalid string length` |
 
-The error drops the values that wait in the queue of the decoder and that the reader has not read yet, as `controller.error` of any Web stream does. A reader that keeps up gets each value of the chunks before the bad line, and then the `SyntaxError`. Of the chunk that holds the bad line, it gets only the value that its waiting read took.
+The error drops the values that wait in the queue of the decoder and that the reader has not read yet, as `controller.error` of any Web stream does. A reader that keeps up gets each value of the chunks before the bad line, and then the `SyntaxError`. Of the chunk that holds the bad line, it gets only the values that it reads before the error reaches the stream, often one or two: do not depend on the number.
 
 ## What the package does not do
 
@@ -104,7 +104,7 @@ The error drops the values that wait in the queue of the decoder and that the re
 - **It does not encode.** A writer writes `JSON.stringify(value, null) + '\n'`. That is one line, and the root ADR 0001 keeps a tiny helper copied. The `null` replacer changes no byte, but on Node 26, `JSON.stringify(value)` ends the process when the value holds one text of 256 MiB or more ([nodejs/node#66489](https://github.com/nodejs/node/issues/66489)).
 - **It does not parse one large JSON document in chunks.** `@discoveryjs/json-ext` `parseChunked()` does that.
 - **It does not read Server-Sent Events.** SSE frames an event with `data:` lines and a blank line, not one value for each line.
-- **It does not keep the values before a bad line for a slow reader.** The error drops each value that the reader has not read yet, as a Web stream does at `controller.error` (probed on Node.js 26.14.0: a reader that starts after the chunk `1\n2\n3\nnope\n` came gets `1`, then the `SyntaxError`). So `DiskWalk` of `@zukhruf/model-discovery`, which keeps every line before a last line that a SIGKILL cut, keeps its own read of `Process#lines()` ([ADR 0002](./docs/adr/0002-a-line-that-is-not-json-destroys-the-stream-and-an-empty-line-gives-no-value.md)).
+- **It does not keep the values before a bad line for a slow reader.** The error drops each value that the reader has not read yet, as a Web stream does at `controller.error` (probed on Node.js 26.15.0: a `for await` loop that starts after the chunk `1\n2\n3\nnope\n` came gets `1`, then the `SyntaxError`). So `DiskWalk` of `@zukhruf/model-discovery`, which keeps every line before a last line that a SIGKILL cut, keeps its own read of `Process#lines()` ([ADR 0002](./docs/adr/0002-a-line-that-is-not-json-destroys-the-stream-and-an-empty-line-gives-no-value.md)).
 - **It does not limit the length of a line.** A source that never writes `\n` grows the pending part. No consumer needs a limit today; split2's `maxLength` is the precedent if one does.
 
 ## Who uses it
