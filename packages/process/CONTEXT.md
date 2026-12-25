@@ -55,7 +55,7 @@ A started process that runs a module of JavaScript source in its own Node.js, wi
 A value that a Node process sends to its parent over the IPC channel, or that the parent sends to it.
 
 **Coprocess**:
-A started process that its parent talks to over its stdin and stdout, one JSON value on each line, as with `coproc` in bash. `Coprocess` is the JSON-lines view of a started process.
+A started process that its parent talks to over its stdin and stdout, one JSON value on each line, as with `coproc` in bash. Each value that the parent sends has a JSON text; `undefined` and a function have none. `Coprocess` is the JSON-lines view of a started process.
 
 **Stderr tail**:
 The last 16 384 characters of the stderr of a started process whose stderr is piped, or of a run in an `ExitError`. The errors of a started process carry it. A run keeps all of its stderr.

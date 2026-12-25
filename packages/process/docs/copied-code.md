@@ -42,6 +42,13 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 - Differs: nothing.
 - A fix goes into each; the extraction is zukhruf #10254. The other copies are in `packages/fs/src/errors.test.ts`, `packages/incremental/src/errors.test.ts` and `packages/vectors/src/vector-class.test.ts`, and `packages/pool/src/errors.test.ts` has the same check in its own form. `packages/journal/src/journal.test.ts` has it in an inline form for one class, `CorruptJournalError`.
 
+**One value as one JSON line, refused when it has no JSON text (#10702, #10752).**
+
+- Places: `send` in `src/coprocess.ts` and `append` in `packages/journal/src/journal.ts` of `@zukhruf/journal`.
+- Same: `JSON.stringify` runs before anything is written, its own error passes through, and `undefined` from it becomes a `TypeError`.
+- Differs: the message says "The value" here and "The entry" there. `send` throws at the call, and `append` is async, so it rejects.
+- A fix in one goes into each, and the commit names the files; the extraction is zukhruf #10751. `jsonLine` in `packages/mutex/src/lock-stores/socket/json-line.ts` of `@zukhruf/mutex` and in `packages/single-flight/src/connection/json-line.ts` of `@zukhruf/single-flight` makes the same line without the check.
+
 ## Found when copy-check began to read shipped code (2026-12-16)
 
 | Copy                                                                                                                                                                                                                    | Source                          | What changed                                               |

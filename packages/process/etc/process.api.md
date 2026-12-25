@@ -50,7 +50,6 @@ export class Coprocess implements AsyncDisposable {
     readonly process: PipedProcess;
     receive(): Promise<unknown>;
     request(value: unknown): Promise<unknown>;
-    // (undocumented)
     send(value: unknown): void;
 }
 

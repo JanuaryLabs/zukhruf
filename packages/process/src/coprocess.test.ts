@@ -195,6 +195,106 @@ test('a coprocess and another reader of lines() each get every line', async () =
   );
 });
 
+/** A Node.js process that answers each write with all the text it got so far. */
+const RECORDER = `
+let got = '';
+process.stdin.setEncoding('utf8').on('data', (text) => {
+  got += text;
+  process.stdout.write(JSON.stringify({ got }) + '\\n');
+});
+`;
+
+const recorder = () =>
+  new Command(process.execPath, ['-e', RECORDER], {
+    clock: globalThis,
+    env: {},
+    name: 'Recorder',
+  });
+
+const NO_JSON_TEXT = {
+  name: 'TypeError',
+  message: 'The value has no JSON text: JSON.stringify gives undefined for it',
+};
+const BIGINT = {
+  name: 'TypeError',
+  message: 'Do not know how to serialize a BigInt',
+};
+const cycle: unknown[] = [];
+cycle.push(cycle);
+
+const REFUSED: readonly {
+  readonly what: string;
+  readonly value: unknown;
+  readonly refusal: {
+    readonly name: string;
+    readonly message: string | RegExp;
+  };
+}[] = [
+  { what: 'undefined', value: undefined, refusal: NO_JSON_TEXT },
+  { what: 'a function', value: () => 1, refusal: NO_JSON_TEXT },
+  { what: 'a symbol', value: Symbol('n'), refusal: NO_JSON_TEXT },
+  {
+    what: 'an object whose toJSON gives undefined',
+    value: { toJSON: () => undefined },
+    refusal: NO_JSON_TEXT,
+  },
+  { what: 'a bigint', value: 1n, refusal: BIGINT },
+  { what: 'an object that holds a bigint', value: { n: 1n }, refusal: BIGINT },
+  {
+    what: 'a cycle',
+    value: cycle,
+    refusal: { name: 'TypeError', message: /^Converting circular structure/ },
+  },
+  {
+    what: 'an object whose getter throws',
+    value: {
+      get n() {
+        throw new RangeError('the getter failed');
+      },
+    },
+    refusal: { name: 'RangeError', message: 'the getter failed' },
+  },
+];
+
+void test.each(REFUSED, ({ what, value, refusal }) =>
+  test(`a request of ${what} rejects with ${refusal.name} and writes nothing, and the next request gets its answer`, async () => {
+    // Arrange
+    await using coprocess = new Coprocess(await recorder().start());
+
+    // Act
+    const refused = coprocess.request(value);
+
+    // Assert
+    await assert.rejects(refused, refusal);
+    assert.deepEqual(await coprocess.request({ n: 1 }), { got: '{"n":1}\n' });
+  }),
+);
+
+void test.each(REFUSED, ({ what, value, refusal }) =>
+  test(`a send of ${what} throws ${refusal.name} at the call and writes nothing`, async () => {
+    // Arrange
+    await using coprocess = new Coprocess(await recorder().start());
+
+    // Act
+    const send = () => coprocess.send(value);
+
+    // Assert
+    assert.throws(send, refusal);
+    assert.deepEqual(await coprocess.request({ n: 1 }), { got: '{"n":1}\n' });
+  }),
+);
+
+test('a request of null is sent, because null has a JSON text', async () => {
+  // Arrange
+  await using coprocess = new Coprocess(await recorder().start());
+
+  // Act
+  const answer = await coprocess.request(null);
+
+  // Assert
+  assert.deepEqual(answer, { got: 'null\n' });
+});
+
 const SENDS: readonly {
   readonly when: string;
   readonly codes: readonly string[];

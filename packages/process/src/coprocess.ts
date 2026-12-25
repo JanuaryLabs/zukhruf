@@ -35,8 +35,19 @@ export class Coprocess implements AsyncDisposable {
     return this.#ended.wait();
   }
 
+  /**
+   * Sends the value as one line. For a value that `JSON.stringify` refuses, or
+   * gives no text for, it throws at the call, and nothing is written.
+   */
   send(value: unknown): void {
-    this.process.stdin.write(`${JSON.stringify(value)}\n`);
+    // Typed as a string, but it is `undefined` for a value with no JSON text,
+    // such as a function, or an object whose `toJSON` gives `undefined`.
+    const json: unknown = JSON.stringify(value);
+    if (typeof json !== 'string')
+      throw new TypeError(
+        'The value has no JSON text: JSON.stringify gives undefined for it',
+      );
+    this.process.stdin.write(`${json}\n`);
   }
 
   /**
@@ -57,8 +68,11 @@ export class Coprocess implements AsyncDisposable {
     }
   }
 
-  /** Sends a value and receives the one that answers it. */
-  request(value: unknown): Promise<unknown> {
+  /**
+   * Sends a value and receives the one that answers it. It rejects with the
+   * error that `send` throws, and then receives nothing.
+   */
+  async request(value: unknown): Promise<unknown> {
     this.send(value);
     return this.receive();
   }
