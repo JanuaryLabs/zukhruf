@@ -75,15 +75,15 @@ A named value of a query, written `@name` in the SQL text: `SqlServerParameter`,
 _Avoid_: Binding, argument, variable, input, typed value (the package takes none)
 
 **SQL Server error**:
-An error that SQL Server sent: `SqlServerError`, with the server's error `number`, `state` and `severity`. It is the base class of every error kind. The package makes it from mssql's `RequestError`. Go's `mssql.Error{Number}`; .NET's `SqlException.Number`.
+An error that SQL Server sent: `SqlServerError`, with the server's error `number`, `state` and `severity`, or an **Error kind** that extends `Error`, with the driver's error as its `cause`. `SqlServerError` is the base class of every other SQL Server error kind. The package makes it from mssql's `RequestError`, or from the error that mssql's `TransactionError` or `ConnectionError` wraps. Go's `mssql.Error{Number}`; .NET's `SqlException.Number`.
 _Avoid_: Request error (mssql's class, which never leaves the package), database error, driver error, code (Postgres says SQLSTATE; SQL Server says number)
 
 **Postgres error**:
-An error that Postgres sent: `PostgresError`, with its five-character `sqlState`. It is the base class of every Postgres error kind. An adapter makes it from postgres.js's `PostgresError` or pg's `DatabaseError`. Npgsql's `PostgresException.SqlState`.
+An error that Postgres sent: `PostgresError`, with its five-character `sqlState`. It is the base class of every Postgres error kind but those that extend `Error` (see **Error kind**). An adapter makes it from postgres.js's `PostgresError` or pg's `DatabaseError`. Npgsql's `PostgresException.SqlState`.
 _Avoid_: Code (the drivers' field name; Postgres says SQLSTATE), database error
 
 **Error kind**:
-A subclass of `SqlServerError` or `PostgresError` for the numbers that need the same next step, such as `SqlServerUniqueConstraintViolationError` for 2601, 2627 and 1505. The kind names are Prisma's `MappedError` kinds. `SqlServerLockTimeoutError`, `SqlServerPermissionDeniedError` and `SqlServerCheckConstraintViolationError` are our own words: Prisma has no kind for them. `SqlServerAuthenticationFailedError` takes Prisma's 18456 and the numbers of a refused login that name the reason: 18470, 18486, 18487 and 18488. A number with no kind gives the base class.
+A class for the errors that need the same next step. Most are a subclass of `SqlServerError` or `PostgresError` for some numbers or SQLSTATEs, such as `SqlServerUniqueConstraintViolationError` for 2601, 2627 and 1505. A kind whose error can come with no number or SQLSTATE from the server extends `Error`: the transaction already closed and the **Connection closed** of each engine, and `SqlServerDatabaseNotReachableError`. The kind names are Prisma's `MappedError` kinds. `SqlServerLockTimeoutError`, `SqlServerPermissionDeniedError` and `SqlServerCheckConstraintViolationError` are our own words: Prisma has no kind for them. `SqlServerAuthenticationFailedError` takes Prisma's 18456 and the numbers of a refused login that name the reason: 18470, 18486, 18487 and 18488. A number with no kind gives the base class.
 _Avoid_: Error code, error type, category
 
 **Transient**:
