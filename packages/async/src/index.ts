@@ -39,3 +39,4 @@ export { Collector, type Sample } from './collector.ts';
 export { Gauge, type Primitive, type Value } from './gauge.ts';
 export { Group } from './group.ts';
 export { Period } from './period.ts';
+export { TargetGauge } from './target-gauge.ts';

@@ -436,6 +436,67 @@ The reads of one check have `timeout` milliseconds. A read that takes longer fai
 
 When the timeout aborts `check.signal`, the watcher waits one turn of the event loop for each read that runs. A read that rejects in that turn fails with its own error. Thus a read can tell what it was doing: reject with an error that names the step and has the reason as its cause, for example `new Error('timed out in open after 200 ms', { cause: check.signal.reason })`. A read that does not reject in that turn, also a read that never answers or that gives a value, fails with the `TimeoutError`. See [ADR 0019](./docs/adr/0019-at-the-timeout-of-a-check-a-read-that-rejects-within-one-turn-of-the-event-loop-fails-with-its-own-error.md).
 
+### Watch a target that can be unavailable
+
+A target can be unavailable: not there, or kept from your process. For example, a file is removed, or a disk is unplugged. Extend `TargetGauge` for a gauge of such a target. `readTarget` reads the value, and `unavailable(error)` says whether an error of that read means that the target is unavailable. The value of the gauge is then `undefined`. Each other error fails the gauge, as in the section above.
+
+```ts
+import { rm, stat, writeFile } from 'node:fs/promises';
+
+import { ChangeWatcher, TargetGauge } from '@zukhruf/async';
+
+class FileSize extends TargetGauge<number> {
+  readonly #path: string;
+
+  constructor(path: string) {
+    super();
+    this.#path = path;
+  }
+
+  protected async readTarget() {
+    const { size } = await stat(this.#path);
+    return size;
+  }
+
+  protected unavailable(error: unknown) {
+    return Error.isError(error) && 'code' in error && error.code === 'ENOENT';
+  }
+}
+
+const notes = new FileSize('notes.txt');
+const checks = new ChangeWatcher([notes], {
+  interval: 100,
+  timeout: 1_000,
+  clock: globalThis,
+}).watch(new AbortController().signal);
+const next = async () => (await checks.next()).value?.get(notes)?.state;
+
+await writeFile('notes.txt', 'one');
+console.log('there:', await next());
+await rm('notes.txt');
+console.log('away:', await next());
+console.log('still away:', await next());
+await writeFile('notes.txt', 'two');
+console.log('back, with the same size:', await next());
+await rm('notes.txt');
+```
+
+Output:
+
+```
+there: changed
+away: changed
+still away: unchanged
+back, with the same size: changed
+```
+
+- A target that goes away changed, and it changed again when it comes back, also with the value that it had before. A gauge that fails while its target is away misses that return: it keeps its last value, so the same program with `Gauge` prints `failed`, `failed`, then `unchanged`.
+- A target that is unavailable at the first check changed, as each gauge that the first check reads.
+- `undefined` means only that the target is unavailable, so the type of a reading cannot contain it. Use `null` for a target that is there and has no value.
+- A gauge that reads a target gauge with `value(check)` gets `undefined` too. A group with an unavailable member does not fail.
+
+See [ADR 0027](./docs/adr/0027-a-gauge-of-a-target-reads-undefined-when-its-target-is-unavailable.md).
+
 ### Watch many values
 
 Give the watcher many gauges. It reads each one at each check, and gives an outcome for each.
@@ -757,6 +818,7 @@ The probe of the #6930 paper (Node 26.13.1): items 0 to 5, a limit of 3, item 1 
 | Error of a read at a timeout | Go `net/http` adds the step to the error of the deadline: "context deadline exceeded (Client.Timeout exceeded while awaiting headers)"; undici gives `ConnectTimeoutError`, `HeadersTimeoutError` and `BodyTimeoutError` ([ADR 0019](./docs/adr/0019-at-the-timeout-of-a-check-a-read-that-rejects-within-one-turn-of-the-event-loop-fails-with-its-own-error.md))                                                                                                                                                                                                                                                                                                                                                                |
 | Delay                        | `setTimeout` of [`node:timers/promises`](https://nodejs.org/api/timers.html), on the real clock only                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | Clock                        | [`TimeProvider`](https://learn.microsoft.com/en-us/dotnet/api/system.timeprovider) of .NET                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| Target gauge                 | Go's comma-ok form with an error beside it: [`GetByKey(key) (item, exists, err)`](https://github.com/kubernetes/client-go/blob/master/tools/cache/store.go) of client-go; the `myexporter_up` metric of a [Prometheus exporter](https://prometheus.io/docs/instrumenting/writing_exporters/#failed-scrapes); a [Kubernetes probe](https://github.com/kubernetes/kubernetes/blob/master/pkg/probe/probe.go), whose `failure` is a result and not an error ([ADR 0027](./docs/adr/0027-a-gauge-of-a-target-reads-undefined-when-its-target-is-unavailable.md))                                                                                                                                                                      |
 | Error group                  | Go [`errgroup`](https://github.com/golang/sync/blob/master/errgroup/errgroup.go) (`WithContext`, `SetLimit`, `Go`, `TryGo`, `Wait`); Python [`asyncio.TaskGroup`](https://github.com/python/cpython/blob/main/Lib/asyncio/taskgroups.py); the Trio nursery ([`_run.py`](https://github.com/python-trio/trio/blob/main/src/trio/_core/_run.py)); Kotlin [`coroutineScope`](https://github.com/Kotlin/kotlinx.coroutines/blob/master/kotlinx-coroutines-core/common/src/CoroutineScope.kt); Java [`StructuredTaskScope`](https://openjdk.org/jeps/505) (JDK 25). Each waits for every work before the group ends ([ADR 0020](./docs/adr/0020-an-error-group-runs-inside-one-call-that-settles-only-when-every-work-has-settled.md)) |
 | Map of an error group        | .NET [`Parallel.ForEachAsync`](https://github.com/dotnet/runtime/blob/main/src/libraries/System.Threading.Tasks.Parallel/src/System/Threading/Tasks/Parallel.ForEachAsync.cs) with `MaxDegreeOfParallelism`, which gives no results; `Readable.map` of Node, p-map and `Effect.forEach`, which give them in input order ([ADR 0022](./docs/adr/0022-the-error-group-takes-the-name-of-gos-errgroup-and-ships-map-and-trygo-in-its-first-release.md))                                                                                                                                                                                                                                                                              |
 | Stop of an error group       | Python 3.15 `TaskGroup.cancel()`, Trio `nursery.cancel_scope.cancel()` ([ADR 0020](./docs/adr/0020-an-error-group-runs-inside-one-call-that-settles-only-when-every-work-has-settled.md))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
@@ -956,6 +1018,15 @@ class Group extends Gauge<readonly Value[]> {
   constructor(members: readonly Gauge[]);
 }
 
+// Its value is undefined when readTarget throws an error that unavailable accepts
+abstract class TargetGauge<V extends Exclude<Value, undefined>> extends Gauge<
+  V | undefined
+> {
+  protected abstract readTarget(check: Check): Promise<V>;
+  protected abstract unavailable(error: unknown): boolean;
+  protected read(check: Check): Promise<V | undefined>;
+}
+
 class Period extends Gauge<number> {
   constructor(ms: number); // RangeError: not a positive, finite number
 }
@@ -1045,3 +1116,4 @@ class ErrGroup {
 - [ADR 0024](./docs/adr/0024-a-clock-that-has-attach-waits-for-the-work-it-cannot-see.md): a clock that has attach waits for the work it cannot see.
 - [ADR 0025](./docs/adr/0025-a-token-bucket-rate-limiter-spends-a-token-per-acquire-and-grants-in-order.md): a token bucket rate limiter spends a token per acquire and grants in order.
 - [ADR 0026](./docs/adr/0026-a-sliding-window-rate-limiter-keeps-the-times-of-the-last-grants-and-grants-in-order.md): a sliding window rate limiter keeps the times of the last grants and grants in order.
+- [ADR 0027](./docs/adr/0027-a-gauge-of-a-target-reads-undefined-when-its-target-is-unavailable.md): a gauge of a target reads `undefined` when its target is unavailable.

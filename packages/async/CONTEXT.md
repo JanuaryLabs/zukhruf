@@ -140,6 +140,10 @@ _Avoid_: Observer, subscription (a subscription gets notifications; a change wat
 A value that a change watcher reads at each check, for example a data version. Its value is a primitive or a list of values.
 _Avoid_: Probe, metric, signal (a signal is an `AbortSignal`)
 
+**Target gauge**:
+`TargetGauge`. A gauge of a target that can be unavailable: not there, or kept from this process. Its value is `undefined` while the target is unavailable, so a target that goes away or comes back changes ([ADR 0027](./docs/adr/0027-a-gauge-of-a-target-reads-undefined-when-its-target-is-unavailable.md)). The word is one that this package makes, from the target of a Prometheus scrape.
+_Avoid_: Store gauge (a target is not always a store), optional gauge, health check (a health check does not read a value), failed (a failed gauge gave no value, and keeps its last one)
+
 **Collector**:
 One read that gives the values of many keys, for example one query that gives a count for each table. The gauge of one key reads it.
 _Avoid_: Batch, loader

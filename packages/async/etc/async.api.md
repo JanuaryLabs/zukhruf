@@ -261,6 +261,16 @@ export interface SlidingWindowRateLimiterOptions {
     window: number;
 }
 
+// @public (undocumented)
+export abstract class TargetGauge<V extends Exclude<Value, undefined>> extends Gauge<V | undefined> {
+    // (undocumented)
+    protected read(check: Check): Promise<V | undefined>;
+    // (undocumented)
+    protected abstract readTarget(check: Check): Promise<V>;
+    // (undocumented)
+    protected abstract unavailable(error: unknown): boolean;
+}
+
 // @public
 export interface Timeout extends Disposable {
     readonly signal: AbortSignal;
