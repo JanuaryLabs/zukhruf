@@ -1,5 +1,7 @@
 # A prune deletes the outputs of undeclared stages, only when the host asks
 
+Changed 2026-12-25 (#10703): the tests take their moment from the access time of the file, no longer from the `signal` (Confirmation), and a test of `find` and `remove` changes the file between the decision and the rename. The decision did not change.
+
 Changed 2026-12-25 (#10208): a recorded link that leads to nothing, or that cannot be followed, is on the disk in each part of the decision, and a prune decides every file before it deletes the first one.
 
 - **A `retain` stage lists such a link, and it keeps its record** (points 10 and 11). Before, it counted as absent, so a prune that named the stage dropped the entry while the link stayed.
@@ -311,7 +313,7 @@ Sources, read on 2026-12-24:
 - A probe on Linux 6.18 with Node 26.15.0, 2026-12-25, on a `tmpfs` that ignores letter case: it takes `X` and `x`, both Unicode forms of `é`, `ß` and `SS`, and a name with and without a zero-width joiner for one name each, and so does the comparison of point 9. macOS and Windows were not probed.
 - [CDK `RemovalPolicy`](https://docs.aws.amazon.com/cdk/api/v2/docs/aws-cdk-lib.RemovalPolicy.html), [CloudFormation `DeletionPolicy`](https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-attribute-deletionpolicy.html), [CloudFormation `UpdateReplacePolicy`](https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-attribute-updatereplacepolicy.html), [Kubernetes reclaim policies](https://kubernetes.io/docs/concepts/storage/persistent-volumes/#reclaiming), [Terraform, a resource removed from the configuration](https://developer.hashicorp.com/terraform/language/resources/destroy), [Terraform `prevent_destroy`](https://developer.hashicorp.com/terraform/language/block/resource) and its [`removed` block](https://developer.hashicorp.com/terraform/language/block/removed).
 
-The tests, through `Pipeline`, in `src/prune.test.ts`, and two of `src/found.ts` in `src/found.test.ts`:
+The tests, through `Pipeline`, in `src/prune.test.ts`, and three of `src/found.ts` in `src/found.test.ts`:
 
 - a run keeps the entry and the files of an undeclared stage, and the stage is up to date when it is declared again;
 - `planPrune` changes no byte of the lock or the files, and `prune` then does what it listed;
@@ -371,7 +373,8 @@ The tests, through `Pipeline`, in `src/prune.test.ts`, and two of `src/found.ts`
 - a file that a link to a loop of links replaces once it is decided stays as `modified`;
 - a recorded file that is a loop of links by now stays as `modified`, also under a held name, while the files before and after it go, and is `used` in an output folder of a declared stage;
 - a run whose dropped output is in a folder that is a loop of links, or that it may not enter, is recorded;
+- `find` and `remove`: a file that is replaced, edited in place, or replaced by a link to other bytes between its read and its deletion stays with its new bytes;
 - `removeIf`: a folder that becomes a link out of the root between the check and the deletion costs no outside file;
 - `DanglingLink`, on Linux only: a link that replaced the one that was read stays with its own bytes, also when both texts read alike as a string.
 
-The tests of `Pipeline` change the path from the `signal`, which the prune asks after the decision and before the rename, so no test is a race. Each rule of the change of 2026-12-24 has a mutant that at least one of these tests kills. A prune that checks the path and then deletes by path, with no rename, fails only when the folder is swapped after the check, where a prune asks its host nothing. `removeIf` takes the check as a function, so its test swaps the folder there and replaces no function of Node; `src/found.ts` exports it for that test, and the package does not. One mutant has no test here: giving a symbolic link its name back with `link` differs only on macOS.
+The tests of `Pipeline` change the path once the prune has read the bytes that it decides the file by, which the access time of the file tells them. Those of `find` and `remove` change it after the decision. So no test is a race. Each rule of the change of 2026-12-24 has a mutant that at least one of these tests kills. A prune that checks the path and then deletes by path, with no rename, fails only when the folder is swapped after the check, where a prune asks its host nothing. `removeIf` takes the check as a function, so its test swaps the folder there and replaces no function of Node; `src/found.ts` exports it for that test, and the package does not. One mutant has no test here: giving a symbolic link its name back with `link` differs only on macOS.

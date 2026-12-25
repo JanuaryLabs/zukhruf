@@ -460,16 +460,27 @@ export class Pipeline {
   prune(
     selection: PruneSelection & { readonly signal?: AbortSignal } = {},
   ): EventStream<PruneEvent> {
-    // Reads no event ahead: a host that stops at a file has lost none after it.
-    return eventStream(this.#pruneEvents(selection), { highWaterMark: 0 });
+    // A generator learns that its stream is destroyed only at its next `yield`,
+    // which comes after a deletion. The signal tells it before.
+    const destroyed = new AbortController();
+    const signal =
+      selection.signal === undefined
+        ? destroyed.signal
+        : AbortSignal.any([selection.signal, destroyed.signal]);
+    return eventStream(this.#pruneEvents(selection.targets, signal), {
+      // Reads no event ahead: a host that stops at a file has lost none after it.
+      highWaterMark: 0,
+      destroy(error, callback) {
+        destroyed.abort();
+        callback(error);
+      },
+    });
   }
 
-  async *#pruneEvents({
-    targets,
-    signal,
-  }: PruneSelection & {
-    readonly signal?: AbortSignal;
-  }): AsyncGenerator<PruneEvent> {
+  async *#pruneEvents(
+    targets: PruneSelection['targets'],
+    signal: AbortSignal,
+  ): AsyncGenerator<PruneEvent> {
     const lockPath = join(this.#root, this.#lock);
     using fileLock = FileLock.open(`${lockPath}.lock`);
     if (!fileLock.tryLock()) throw new PipelineBusyError(`${this.#lock}.lock`);
@@ -478,16 +489,16 @@ export class Pipeline {
     await this.#steps(targets, signal);
     const pruning = await this.#pruning(targets);
     const remove = (found: Found) => {
-      signal?.throwIfAborted();
+      signal.throwIfAborted();
       return found.remove();
     };
     for (const stage of pruning.stages) {
-      signal?.throwIfAborted();
+      signal.throwIfAborted();
       if (stage.policy === 'delete')
         for await (const file of pruning.files(stage, remove)) {
-          // A deleted file always gets its event, also when the signal aborts
-          // during the deletion.
-          if (file.action === 'leave') signal?.throwIfAborted();
+          // A deleted file always gets its event, also when the host's signal
+          // aborts during the deletion. A destroyed stream gives none.
+          if (file.action === 'leave') signal.throwIfAborted();
           yield { type: 'file', stage: stage.name, file };
         }
       else if ((await pruning.retained(stage)).length > 0)

@@ -12,7 +12,10 @@ The words in these documents have one meaning each. See the glossary in [CONTEXT
 npm install @zukhruf/incremental
 ```
 
-The package calls the `stat` of `node:fs/promises` with `throwIfNoEntry: false`, an option it has from Node.js 24.15 and 25.7. An older version ignores it and throws, so `Pipeline` needs one of these versions: on an older one `run` rejects with `ENOENT` when a declared output is not there yet.
+`Pipeline` needs Node.js 24.16 or a later 24, or 26.1 or later. No version 25 is enough. It uses two options that an older version ignores:
+
+- **The `destroy` option of `Readable.from`,** which works from 24.16 and 26.1. On an older version, a `destroy()` of the stream of a prune can still delete one more file, and no event names it.
+- **The `throwIfNoEntry: false` option of the `stat` of `node:fs/promises`,** which works from 24.15 and 25.7. On an older version, `run` rejects with `ENOENT` when a declared output is not there yet.
 
 This program declares three stages. `run:bm25` ranks a corpus. `judge` asks a paid model to grade the ranked documents, so it is a manual stage. `score` reads the run and the judgments, and writes the score.
 
@@ -222,7 +225,8 @@ A prune looks at each file that the lock records and that its stage no longer de
 - **A target limits the prune.** `prune({ targets: ['score'] })` leaves each other stage as it is. A target with nothing to prune is an `UnknownTargetError` with the prunable stages.
 - **You delete a retained output by hand.** Then name its stage in `targets`, and the prune drops the entry. A link that leads to nothing is still there: delete it too. While the file is there, the entry goes only when another `retain` stage records the file: a `delete` stage that wrote the same file never frees it. A prune with no targets never does, because on a fresh clone the files can be absent.
 - **A glob is no use of a file,** for a declared stage: a glob that reads old outputs is the defect that a prune removes. The files that an undeclared stage read stay as long as its entry does, also those that a glob matched.
-- **A prune that stops is completed by the next one.** The files go before the records, and the lock is written after each stage. The `signal` ends the stream with its reason before the next file. A host can call `prune` again in the statement after its loop: the file lock is free when the loop ends, as for a run (see "Run the stages"). Before the first event, stop a prune with the `signal`: a `destroy()` takes effect at the first event only, and the file of that event can be deleted by then.
+- **A prune that stops is completed by the next one.** The files go before the records, and the lock is written after each stage. The `signal` ends the stream with its reason before the next file. A host can call `prune` again in the statement after its loop: the file lock is free when the loop ends, as for a run (see "Run the stages").
+- **A `destroy()` of the stream stops a prune before the next file too,** with or without an error, also before the first event. The file lock is free when the stream emits `close`. A destroyed stream gives no more events, so the one step in flight ends without its event: a file whose deletion has begun is gone, or the entry of a stage whose last file is decided leaves the lock. Each other deleted file has its event, and the next prune completes the work. To get the event of that step too, stop with the `signal` and read the stream to its end.
 - **A prune reads no event ahead.** A host that leaves the `for await` at a file has lost no file after it. An operator that buffers reads ahead, and so deletes ahead: `filter()` can delete every remaining file.
 - **Give each lock one list of stages and its own output folder.** A prune takes the stages of another list on the same lock as undeclared. It does not see the stages of another lock over the same folder.
 - **A file in no lock entry is invisible to a prune,** such as one that a stage writes and does not declare.

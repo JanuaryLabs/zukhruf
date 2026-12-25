@@ -1,5 +1,12 @@
 # The package prints nothing, and a run is a stream of events
 
+Changed 2026-12-25 (#10703), by a subagent of the capricious session a96acd2e: a `destroy()` of the stream of a prune stops the prune before the next file, as the host's `signal` does. The paragraph of #10209 below stays true for a run: nothing aborts its stage in flight.
+
+- **Before,** a `destroy()` one turn after the start of a prune of three files deleted the first one and gave no event for it, 50 of 50 times (Node 26.15.0), and 0 of 50 now. A generator behind `Readable.from` learns that its stream is destroyed only at its next `yield`, which comes after a deletion.
+- **The prune gets one signal,** `AbortSignal.any` of the host's `signal` and of one that the `destroy` option of the stream aborts. From 24.16 and 26.1, Node calls that option at once in `destroy()`, before it asks the generator to return. An older `Readable.from` replaces it with its own `_destroy` and gives no error (`lib/internal/streams/from.js`).
+- **The step in flight still ends, and its event is lost,** because a destroyed stream gives no event. The step is one deletion, or one write of the lock after the last file of a stage. A deletion is not stopped halfway: that would leave a file under its held name ([ADR 0013](./0013-a-prune-deletes-the-outputs-of-undeclared-stages-only-when-the-host-asks.md), point 16). The next prune completes the work.
+- **A run does not get this.** Its stage in flight ends and is recorded when it succeeded ([ADR 0014](./0014-a-run-keeps-going-past-a-failed-stage-only-when-the-host-asks.md), point 10), so no paid work is lost.
+
 Changed 2026-12-25 (#10209), by a subagent of the capricious session 769dd6c7: the iterator of an `EventStream` waits for the `close` of the stream, so what the run or the prune held is free when the host's `for await` ends.
 
 - **Before,** a `break` returned while the generator behind the stream still held the file lock, and the same call in the next statement was a `PipelineBusyError`: 100 of 100 times for `run` and for `prune` (Node 26.15.0), and 0 of 100 now. The iterator of Node's `Readable` destroys the stream in its `return()` and resolves at once (`processReturn` and `finalize` in `lib/internal/streams/readable.js`). `Readable.from` emits `close` only after the generator's `finally` (`_destroy` in `lib/internal/streams/from.js`).

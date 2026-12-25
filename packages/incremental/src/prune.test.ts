@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import {
+  lstatSync,
+  lutimesSync,
   mkdirSync,
+  readFileSync,
   renameSync,
   rmSync,
   symlinkSync,
@@ -53,6 +56,7 @@ const files = { 'code.ts': 'export const code = 1;\n' };
 type Contents = Readonly<Record<string, string>>;
 
 const recorded = { 'out/x.txt': 'x' };
+const retainedOutput = { 'kept.txt': 'k' };
 
 async function save(root: string, contents: Contents): Promise<void> {
   for (const [path, content] of Object.entries(contents)) {
@@ -893,6 +897,118 @@ test('a break in the for await of a prune frees the file lock before the next st
   assert.equal(outcomes.length, 100);
   for (const outcome of outcomes) assert.deepEqual(outcome, rest);
 });
+
+test('a destroy() of a prune before its first event deletes nothing, and the file lock is free when the stream emits close, 50 times', async () => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('prune-', { files });
+  const contents = { 'a/1.txt': '1', 'a/2.txt': '2', 'a/3.txt': '3' };
+  const stages = [writer(root.path, 'a', 'delete', contents)];
+  const pipeline = over(root.path, []);
+  const outcomes: unknown[] = [];
+
+  // Act: a listener of close starts the next prune, so a lock that is freed
+  // any later is busy.
+  for (let time = 0; time < 50; time++) {
+    await run(root.path, stages);
+    const events: unknown[] = [];
+    const next = Promise.withResolvers<PruneEvent[]>();
+    const stream = pipeline.prune();
+    stream.on('data', (event) => {
+      events.push(event);
+    });
+    stream.once('close', () => {
+      next.resolve(Array.fromAsync(pipeline.prune()));
+    });
+    await setImmediate();
+    stream.destroy();
+    outcomes.push({ events, next: await next.promise });
+  }
+
+  // Assert: the next prune still finds each file.
+  const next = [
+    ...Object.keys(contents).map((path) => ({
+      type: 'file',
+      stage: 'a',
+      file: { action: 'delete', path },
+    })),
+    { type: 'forget', stage: 'a' },
+  ];
+  assert.deepEqual(
+    outcomes,
+    Array.from({ length: 50 }, () => ({ events: [], next })),
+  );
+});
+
+const hostError = new Error('the host is done');
+
+void test.each(
+  [
+    { way: 'destroy()', selection: {}, error: undefined },
+    {
+      way: 'destroy() beside a signal that does not abort',
+      selection: { signal: new AbortController().signal },
+      error: undefined,
+    },
+    { way: 'destroy(error)', selection: {}, error: hostError },
+  ],
+  ({ way, selection, error }) =>
+    test(`a ${way} after the first file of a prune costs no file without an event, and the next prune completes it`, async () => {
+      // Arrange
+      await using root = await new TemporaryFiles().directory('prune-', {
+        files,
+      });
+      await run(root.path, [
+        writer(root.path, 'a', 'delete', {
+          'a/1.txt': '1',
+          'a/2.txt': '2',
+          'a/3.txt': '3',
+        }),
+      ]);
+      const pipeline = over(root.path, []);
+      const events: unknown[] = [];
+      const errors: unknown[] = [];
+      const next = Promise.withResolvers<PruneEvent[]>();
+      const stream = pipeline.prune(selection);
+      stream.on('data', (event) => {
+        events.push(event);
+      });
+      stream.on('error', (reason) => {
+        errors.push(reason);
+      });
+      stream.once('close', () => {
+        next.resolve(Array.fromAsync(pipeline.prune()));
+      });
+
+      // Act: one turn after the event the prune reads the second file.
+      await once(stream, 'data');
+      await setImmediate();
+      stream.destroy(error);
+      const rest = await next.promise;
+
+      // Assert
+      assert.deepEqual(events, [
+        {
+          type: 'file',
+          stage: 'a',
+          file: { action: 'delete', path: 'a/1.txt' },
+        },
+      ]);
+      assert.deepEqual(errors, error === undefined ? [] : [error]);
+      assert.deepEqual(rest, [
+        {
+          type: 'file',
+          stage: 'a',
+          file: { action: 'delete', path: 'a/2.txt' },
+        },
+        {
+          type: 'file',
+          stage: 'a',
+          file: { action: 'delete', path: 'a/3.txt' },
+        },
+        { type: 'forget', stage: 'a' },
+      ]);
+    }),
+);
 
 test("a prune is a stream with Node's operators, whose iteration types each event", async () => {
   // Arrange
@@ -2716,7 +2832,7 @@ test(
 test(
   'a signal that aborts while a prune decides its files ends it at the next file, before one that may not be read',
   closedFolder,
-  async () => {
+  async (t) => {
     // Arrange
     await using root = await new TemporaryFiles().directory('prune-', {
       files,
@@ -2727,22 +2843,18 @@ test(
     await chmod(join(root.path, '2.txt'), 0o000);
     const controller = new AbortController();
     const { signal } = controller;
-    // It aborts just after the prune has asked it before the first file.
-    let asked = false;
-    Object.defineProperty(signal, 'aborted', {
-      get: () => {
-        const answer = asked;
-        asked = true;
-        controller.abort();
-        return answer;
-      },
-    });
 
-    // Act
+    // Act: it aborts while the prune is at the first file.
+    const abort = nextRead(join(root.path, '1.txt'), t.signal).then(() => {
+      controller.abort();
+    });
     const aborted = Array.fromAsync(over(root.path, []).prune({ signal }));
 
     // Assert
-    await assert.rejects(aborted, (error) => error === signal.reason);
+    await Promise.all([
+      abort,
+      assert.rejects(aborted, (error) => error === signal.reason),
+    ]);
     assert.deepEqual(await written(root.path), ['1.txt', '2.txt']);
   },
 );
@@ -2916,19 +3028,21 @@ void test.each(
     ),
 );
 
-test('a file that a link to a loop of links replaces once it is decided stays as modified, and ends no prune', async () => {
+test('a file that a link to a loop of links replaces once it is decided stays as modified, and ends no prune', async (t) => {
   // Arrange
   await using root = await new TemporaryFiles().directory('prune-', { files });
-  await run(root.path, [writer(root.path, 'old', 'delete', recorded)]);
+  await run(root.path, [
+    writer(root.path, 'kept', 'retain', retainedOutput),
+    writer(root.path, 'old', 'delete', recorded),
+  ]);
   const file = join(root.path, 'out/x.txt');
-  const signal = signalThatActsBeforeTheDelete(() => {
+
+  // Act
+  const events = await pruneThatMeets(root.path, t.signal, () => {
     rmSync(file);
     symlinkSync('loop', join(root.path, 'out/loop'));
     symlinkSync('loop', file);
   });
-
-  // Act
-  const events = await Array.fromAsync(over(root.path, []).prune({ signal }));
 
   // Assert
   assert.deepEqual(events, [
@@ -2939,7 +3053,7 @@ test('a file that a link to a loop of links replaces once it is decided stays as
     },
   ]);
   assert.equal(await readlink(file), 'loop');
-  assert.deepEqual(Object.keys(await saved(root.path)), ['old']);
+  assert.deepEqual(Object.keys(await saved(root.path)), ['kept', 'old']);
 });
 
 test('a delete stage that was pruned runs once more when it is declared again', async () => {
@@ -3243,17 +3357,41 @@ test('a file that two pruned stages record under two names is listed once, and d
   assert.deepEqual(await written(root.path), []);
 });
 
-// A signal that acts once at the last point where a prune asks its host before
-// it deletes: the bytes of the first file are read and its fate is decided.
-// The first question comes before the stage.
-function signalThatActsBeforeTheDelete(act: () => void): AbortSignal {
-  const { signal } = new AbortController();
-  let questions = 0;
-  signal.throwIfAborted = () => {
-    questions += 1;
-    if (questions === 2) act();
-  };
-  return signal;
+// Resolves in the turn in which someone has read the file, or has followed the
+// link. The disk tells it: a read moves an access time that is older than the
+// last write, also where the disk skips the other updates (relatime). The first
+// read is the test's own: a disk that keeps no access times fails here.
+async function nextRead(file: string, signal: AbortSignal): Promise<void> {
+  lutimesSync(file, 0, 1);
+  readFileSync(file);
+  assert.notEqual(
+    lstatSync(file).atimeMs,
+    0,
+    'the disk of the temporary folder keeps no access times (noatime)',
+  );
+  lutimesSync(file, 0, 1);
+  while (lstatSync(file).atimeMs === 0)
+    await setImmediate(undefined, { signal });
+}
+
+// Prunes a root whose lock records the retain stage "kept" and then
+// out/x.txt, and acts once the prune has read the bytes that it decides the
+// file by, before it deletes it. The event of "kept" says that the prune has
+// decided every file once and now deletes; it reads nothing until the next one
+// is asked for. Gives the events after that one.
+async function pruneThatMeets(
+  root: string,
+  signal: AbortSignal,
+  act: () => void | Promise<void>,
+): Promise<PruneEvent[]> {
+  const events = over(root, []).prune()[Symbol.asyncIterator]();
+  const first = await events.next();
+  assert.deepEqual(first.value, { type: 'retain', stage: 'kept' });
+  const [, rest] = await Promise.all([
+    nextRead(join(root, 'out/x.txt'), signal).then(act),
+    Array.fromAsync(events),
+  ]);
+  return rest;
 }
 
 void test.each(
@@ -3263,7 +3401,7 @@ void test.each(
     { file: 'that is a hard link to it', content: 'x', hardLink: true },
   ],
   ({ file, content, hardLink }) =>
-    test(`a folder that becomes a link out of the root once its file is decided costs no outside file ${file}`, async () => {
+    test(`a folder that becomes a link out of the root once its file is decided costs no outside file ${file}`, async (t) => {
       // Arrange
       await using root = await new TemporaryFiles().directory('prune-', {
         files,
@@ -3271,20 +3409,20 @@ void test.each(
       await using outside = await new TemporaryFiles().directory('outside-', {
         files: { 'x.txt': content },
       });
-      await run(root.path, [writer(root.path, 'old', 'delete', recorded)]);
+      await run(root.path, [
+        writer(root.path, 'kept', 'retain', retainedOutput),
+        writer(root.path, 'old', 'delete', recorded),
+      ]);
       if (hardLink) {
         await rm(join(outside.path, 'x.txt'));
         await link(join(root.path, 'out/x.txt'), join(outside.path, 'x.txt'));
       }
-      const signal = signalThatActsBeforeTheDelete(() => {
+
+      // Act
+      const events = await pruneThatMeets(root.path, t.signal, () => {
         renameSync(join(root.path, 'out'), join(root.path, 'was'));
         symlinkSync(outside.path, join(root.path, 'out'));
       });
-
-      // Act
-      const events = await Array.fromAsync(
-        over(root.path, []).prune({ signal }),
-      );
 
       // Assert
       assert.deepEqual(await readdir(outside.path), ['x.txt']);
@@ -3297,7 +3435,7 @@ void test.each(
           file: { action: 'leave', path: 'out/x.txt', why: 'outside' },
         },
       ]);
-      assert.deepEqual(Object.keys(await saved(root.path)), ['old']);
+      assert.deepEqual(Object.keys(await saved(root.path)), ['kept', 'old']);
     }),
 );
 
@@ -3329,20 +3467,20 @@ void test.each(
     },
   ],
   ({ change, act, left }) =>
-    test(`a file that ${change} once it is decided stays with its new bytes, as modified`, async () => {
+    test(`a file that ${change} once it is decided stays with its new bytes, as modified`, async (t) => {
       // Arrange
       await using root = await new TemporaryFiles().directory('prune-', {
         files,
       });
-      await run(root.path, [writer(root.path, 'old', 'delete', recorded)]);
-      const signal = signalThatActsBeforeTheDelete(() => {
-        act(join(root.path, 'out/x.txt'));
-      });
+      await run(root.path, [
+        writer(root.path, 'kept', 'retain', retainedOutput),
+        writer(root.path, 'old', 'delete', recorded),
+      ]);
 
       // Act
-      const events = await Array.fromAsync(
-        over(root.path, []).prune({ signal }),
-      );
+      const events = await pruneThatMeets(root.path, t.signal, () => {
+        act(join(root.path, 'out/x.txt'));
+      });
 
       // Assert
       assert.deepEqual((await readdir(join(root.path, 'out'))).sort(), left);
@@ -3354,42 +3492,58 @@ void test.each(
           file: { action: 'leave', path: 'out/x.txt', why: 'modified' },
         },
       ]);
-      assert.deepEqual(Object.keys(await saved(root.path)), ['old']);
+      assert.deepEqual(Object.keys(await saved(root.path)), ['kept', 'old']);
     }),
 );
 
-test('a file that a folder replaces once it is decided counts as absent, and the folder stays', async () => {
+test('a file that a folder replaces once it is decided counts as absent, and the folder stays', async (t) => {
   // Arrange
   await using root = await new TemporaryFiles().directory('prune-', { files });
-  await run(root.path, [writer(root.path, 'old', 'delete', recorded)]);
+  await run(root.path, [
+    writer(root.path, 'kept', 'retain', retainedOutput),
+    writer(root.path, 'old', 'delete', recorded),
+  ]);
   const file = join(root.path, 'out/x.txt');
-  const signal = signalThatActsBeforeTheDelete(() => {
+
+  // Act
+  const events = await pruneThatMeets(root.path, t.signal, () => {
     rmSync(file);
     mkdirSync(file);
     writeFileSync(join(file, 'mine.txt'), 'mine');
   });
 
-  // Act
-  const events = await Array.fromAsync(over(root.path, []).prune({ signal }));
-
   // Assert
   assert.deepEqual(events, [{ type: 'forget', stage: 'old' }]);
-  assert.deepEqual(await written(root.path), ['out/x.txt/mine.txt']);
+  assert.deepEqual(await written(root.path), [
+    'kept.txt',
+    'out/x.txt/mine.txt',
+  ]);
 });
 
-test('a file that someone else deletes once it is decided counts as absent', async () => {
+test('a recorded link that someone else deletes once it is decided counts as absent', async (t) => {
   // Arrange
   await using root = await new TemporaryFiles().directory('prune-', { files });
-  await run(root.path, [writer(root.path, 'old', 'delete', recorded)]);
-  const signal = signalThatActsBeforeTheDelete(() => {
-    rmSync(join(root.path, 'out/x.txt'));
-  });
+  const target = join(root.path, 'mine.txt');
+  const file = join(root.path, 'out/x.txt');
+  await save(root.path, { 'mine.txt': 'x' });
+  await mkdir(dirname(file));
+  await symlink('../mine.txt', file);
+  await run(root.path, [
+    writer(root.path, 'kept', 'retain', retainedOutput),
+    writer(root.path, 'old', 'delete', recorded),
+  ]);
 
-  // Act
-  const events = await Array.fromAsync(over(root.path, []).prune({ signal }));
+  // Act: once the bytes are read, the prune follows the link one last time, for
+  // what uses it. No plain file shows that it is past that.
+  const events = await pruneThatMeets(root.path, t.signal, async () => {
+    await nextRead(target, t.signal);
+    await nextRead(file, t.signal);
+    rmSync(file);
+  });
 
   // Assert
   assert.deepEqual(events, [{ type: 'forget', stage: 'old' }]);
+  assert.equal(await text(root.path, 'mine.txt'), 'x');
 });
 
 test('a recorded link goes, and the file that it leads to stays when no stage records it', async () => {

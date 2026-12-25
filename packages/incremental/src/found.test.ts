@@ -6,7 +6,9 @@ import {
   readlink,
   realpath,
   rename,
+  rm,
   symlink,
+  utimes,
   writeFile,
 } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -14,7 +16,53 @@ import { join } from 'node:path';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 
-import { DanglingLink, removeIf } from './found.ts';
+import { DanglingLink, find, removeIf } from './found.ts';
+
+void test.each(
+  [
+    {
+      change: 'is replaced',
+      act: async (file: string) => {
+        await writeFile(`${file}.new`, 'y');
+        await rename(`${file}.new`, file);
+      },
+      left: ['x.txt'],
+    },
+    {
+      change: 'is edited in place',
+      act: (file: string) => writeFile(file, 'y'),
+      left: ['x.txt'],
+    },
+    {
+      change: 'is replaced by a link to other bytes',
+      act: async (file: string) => {
+        await writeFile(`${file}.new`, 'y');
+        await rm(file);
+        await symlink('x.txt.new', file);
+      },
+      left: ['x.txt', 'x.txt.new'],
+    },
+  ],
+  ({ change, act, left }) =>
+    test(`a file that ${change} between its read and its deletion stays with its new bytes`, async () => {
+      // Arrange: an old write time, so that an edit moves it on any disk.
+      await using root = await new TemporaryFiles().directory('found-');
+      const folder = await realpath(root.path);
+      const file = join(folder, 'x.txt');
+      await writeFile(file, 'x');
+      await utimes(file, 0, 1);
+      await using found = await find(file, () => Promise.resolve(undefined));
+      await act(file);
+
+      // Act
+      const removed = await found?.remove();
+
+      // Assert
+      assert.equal(removed, false);
+      assert.deepEqual((await readdir(folder)).sort(), left);
+      assert.equal(await readFile(file, 'utf8'), 'y');
+    }),
+);
 
 test('a folder that becomes a link out of the root between the check and the deletion costs no outside file', async () => {
   // Arrange

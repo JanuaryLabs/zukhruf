@@ -1,4 +1,4 @@
-import { Readable, finished } from 'node:stream';
+import { Readable, type ReadableOptions, finished } from 'node:stream';
 
 /**
  * Node's object-mode Readable whose iteration types each event, and whose
@@ -20,7 +20,9 @@ export interface EventStream<Event> extends Readable {
  */
 export function eventStream<Event>(
   events: AsyncGenerator<Event>,
-  options: { readonly highWaterMark: number },
+  options: Pick<ReadableOptions, 'destroy'> & {
+    readonly highWaterMark: number;
+  },
 ): EventStream<Event> {
   const stream = Readable.from(events, options);
   return Object.assign(stream, {
