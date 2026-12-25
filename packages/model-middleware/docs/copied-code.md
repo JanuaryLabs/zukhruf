@@ -86,6 +86,16 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 - Differs: the copy leaves out the labels for passwords, databases and private keys. It adds the prefixes of other providers, with 16 or more characters after each prefix, and a run of 32 or more letters and digits that holds a digit, except a request id. It keeps the label before a value, where LiteLLM replaces both, and it writes `[redacted]`, not `REDACTED`.
 - Rule: a new shape or a fix in LiteLLM for a key that a provider's message can hold goes into the copy.
 
+## Third-party text made safe for a terminal, in two repositories
+
+**The text of a provider, safe on one line of a terminal.** Strike 2 (#10788), which waits for a third consumer.
+
+- Source: `foreign` in `packages/cli/src/render.ts` of the capricious repository.
+- Copy: `printable`, with its patterns `CONTROLS` and `KEYS`, in `src/calls/model-call-error.ts`, which the constructor of `ModelCallError` uses (docs/adr/0030).
+- Same: `stripVTControlCharacters` of `node:util` removes the sequences, then a pattern takes out the other control characters. The result is one line, and an `…` ends a text that is cut.
+- Differs: `printable` also removes the explicit direction controls, and `foreign` leaves them in, such as U+202E. `printable` reads only the first 10,000 characters, and `foreign` strips a text of any length, which takes quadratic time on `ESC ]` with no end. These two are gaps of `foreign`. The rest is by design: `printable` removes a control character, because a space inside a key hides the key from its mask, and `foreign` puts a space; `printable` masks keys; `printable` folds the lines into one and cuts at 400 characters, and `foreign` ends at the first line break and cuts at 200.
+- Rule: mirror every fix in both copies and name both files in the commit.
+
 ## Found when copy-check began to read shipped code (2026-12-16)
 
 | Copy                                    | Source                                              | What changed                                                                                                                                                                                       |

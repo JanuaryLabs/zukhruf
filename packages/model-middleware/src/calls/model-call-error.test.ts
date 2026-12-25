@@ -933,6 +933,109 @@ void test('the message is one line of at most 400 characters', () => {
   );
 });
 
+void test.each(
+  [
+    {
+      name: 'a colour',
+      words: 'The quota is \u001B[31mspent\u001B[0m today',
+      message: ': The quota is spent today',
+    },
+    {
+      name: 'a cursor move and an erased line',
+      words: 'The quota\u001B[1A\u001B[2K is spent',
+      message: ': The quota is spent',
+    },
+    {
+      name: 'a hyperlink, whose address goes and whose text stays',
+      words:
+        'See \u001B]8;;https://p.test\u0007the docs\u001B]8;;\u0007 or \u001B]8;;https://p.test\u001B\\the page\u001B]8;;\u001B\\',
+      message: ': See the docs or the page',
+    },
+    {
+      name: 'a write to the clipboard',
+      words: 'The quota\u001B]52;c;aGk=\u0007 is spent',
+      message: ': The quota is spent',
+    },
+    {
+      name: 'a colour with the 8-bit introducer',
+      words: 'The quota is \u009B31mspent',
+      message: ': The quota is spent',
+    },
+    {
+      name: 'an escape character with no sequence',
+      words: 'The quota\u001B is spent',
+      message: ': The quota is spent',
+    },
+    {
+      name: 'a device control string, whose text stays',
+      words: 'The quota \u001BPq#0\u001B\\ is spent',
+      message: ': The quota q#0\\ is spent',
+    },
+    {
+      name: 'an 8-bit operating system command, whose text stays',
+      words: 'The quota \u009D0;title\u009C is spent',
+      message: ': The quota 0;title is spent',
+    },
+    {
+      name: 'a null, a bell, a backspace and a delete',
+      words: 'The\u0000 quota\u0007 is\u0008 spent\u007F',
+      message: ': The quota is spent',
+    },
+    {
+      name: 'a carriage return, which becomes a space',
+      words: 'The quota\ris spent',
+      message: ': The quota is spent',
+    },
+    {
+      name: 'a control character between two spaces, which become one',
+      words: 'The quota \u0007 is spent',
+      message: ': The quota is spent',
+    },
+    {
+      name: 'a direction override and a direction isolate',
+      words: 'The \u202Equota\u202C is \u2066spent\u2069',
+      message: ': The quota is spent',
+    },
+    {
+      name: 'no code, but the direction marks and the joiner that real text needs',
+      words: 'The \u200Equota\u200F of 👩\u200D💻 is spent',
+      message: ': The \u200Equota\u200F of 👩\u200D💻 is spent',
+    },
+    {
+      name: 'a code and no word',
+      words: '\u001B[0m',
+      message: '',
+    },
+    {
+      name: '362 characters, each in a colour, which with the status are 399',
+      words: '\u001B[31mw\u001B[0m'.repeat(362),
+      message: `: ${'w'.repeat(362)}`,
+    },
+    {
+      name: 'a word after 10,000 characters of codes, which is not read',
+      words: `${'\u001B[0m'.repeat(2500)}late`,
+      message: '',
+    },
+    {
+      name: 'a key that a colour splits',
+      words: `Bad key sk-ant-\u001B[0mapi03-${'F'.repeat(24)}`,
+      message: ': Bad key [redacted]',
+    },
+    {
+      name: 'a key that a bell splits',
+      words: `Bad key sk-ant-\u0007api03-${'F'.repeat(24)}`,
+      message: ': Bad key [redacted]',
+    },
+  ],
+  ({ name, words, message }) =>
+    test(`the message of a refusal holds no terminal code, and the words of the provider stay: ${name}`, () => {
+      assert.equal(
+        modelCallError(apiCallError(429, words))?.message,
+        `The model call failed with HTTP 429${message}`,
+      );
+    }),
+);
+
 const refusing = async () => {
   throw apiCallError(401, 'invalid x-api-key');
 };

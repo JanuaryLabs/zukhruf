@@ -1,3 +1,5 @@
+import { stripVTControlCharacters } from 'node:util';
+
 import {
   GatewayAuthenticationError,
   GatewayError,
@@ -40,10 +42,10 @@ export type ModelCallFailure =
  * A model call that failed in a way that a person can fix: a key, a quota, a
  * model name, the network. `report` of `@zukhruf/errors` gives its message,
  * which holds the status and the provider's own words. The constructor masks
- * the known key shapes in the message and makes it one line of at most 400
- * characters. A key of another shape stays in it. The error keeps no
- * `cause`: the AI SDK's error holds the request, the response and their
- * headers, and a printer that walks the causes would print them.
+ * the known key shapes in the message, removes terminal codes and makes it one
+ * line of at most 400 characters. A key of another shape stays in it. The error
+ * keeps no `cause`: the AI SDK's error holds the request, the response and
+ * their headers, and a printer that walks the causes would print them.
  */
 export class ModelCallError extends Error {
   override readonly name = 'ModelCallError';
@@ -266,7 +268,7 @@ function withProviderWords(
       responseBody !== '' &&
       words.includes(responseBody)) ||
     /<(?:!doctype|html|head|body)\b/i.test(words);
-  return isBody || words.trim() === '' ? what : `${what}: ${words}`;
+  return isBody || printable(words) === '' ? what : `${what}: ${words}`;
 }
 
 const REASON_LIMIT = 200;
@@ -300,16 +302,36 @@ const KEYS: readonly RegExp[] = [
   /(?<![a-z0-9]|\breq_|\brequest id:? )(?=[a-z]*\d)[a-z0-9]{32,}/gi,
 ];
 
+/**
+ * What `stripVTControlCharacters` leaves and a terminal still obeys: a control
+ * character outside a sequence that it knows, and the explicit direction
+ * controls, which show text in another order (CVE-2021-42574). White space is
+ * not here, because it becomes a space.
+ */
+const CONTROLS = /[[\p{Cc}--\s]\u202A-\u202E\u2066-\u2069]/gv;
+
 const MESSAGE_LIMIT = 400;
 
 /**
- * One line with no key. The spaces go first, so the mask reads at most one in a
- * row, and the cut comes last, because a cut key has no known shape.
+ * More than 400 printed characters need, each in its own 24-bit colour. The
+ * rest is not read, because `stripVTControlCharacters` takes quadratic time on
+ * commands with no end.
+ */
+const READ_LIMIT = 10_000;
+
+/**
+ * One line with no key and no terminal code. The codes go first, because one
+ * inside a key hides it from the mask. The spaces go next, so the mask reads at
+ * most one in a row, and the cut comes last, because a cut key has no known
+ * shape.
  */
 function printable(message: string): string {
   const line = KEYS.reduce(
     (text, key) => text.replace(key, '[redacted]'),
-    message.replace(/\s+/g, ' ').trim(),
+    stripVTControlCharacters(message.slice(0, READ_LIMIT))
+      .replace(CONTROLS, '')
+      .replace(/\s+/g, ' ')
+      .trim(),
   );
   return line.length > MESSAGE_LIMIT
     ? `${line.slice(0, MESSAGE_LIMIT - 1)}…`
