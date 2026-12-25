@@ -2,9 +2,10 @@ import { existsSync } from 'node:fs';
 import { readFile, rm, writeFile } from 'node:fs/promises';
 import { join, posix } from 'node:path';
 
+import type { WallClock } from '@zukhruf/async';
 import { ExitError } from '@zukhruf/process';
 
-import { Lockfile } from './npm/lockfile.ts';
+import { Lockfile, field } from './npm/lockfile.ts';
 import type { Push } from './push.ts';
 import type { PrivateSnapshot, Snapshot } from './snapshot/snapshot.ts';
 import { workspaceFolders } from './snapshot/workspaces.ts';
@@ -31,24 +32,38 @@ const PINNED = [
   'optionalDependencies',
 ] as const;
 
-// The run of npm in `--package-lock-only` failed, so nothing is committed.
+// The longest time that a release takes to reach npm. nx release publishes the
+// packages of one release one after another, and a package that needs a macOS
+// runner in a later job. Of 852 releases of @zukhruf until 2026-12-25, by the
+// `time` of npm's documents, half took 5 minutes, 99 % took 21, and 2 took
+// more than an hour. A package that lacks a release for longer is not part of
+// it: its publish failed, or its scope releases it no more or on its own. So no
+// state of the registry holds a bump back for longer than this.
+const REACHING_MS = 60 * 60_000;
+
+// Why a lockfile does not hold the release: npm failed, or npm took a version
+// while the release was still reaching it.
+type LockfileFailure =
+  | { readonly kind: 'npm'; readonly stderr: string }
+  | { readonly kind: 'partial'; readonly line: string };
+
+// npm in `--package-lock-only` gave no lockfile of a whole release, so nothing
+// is committed.
 class LockfileUpdateError extends Error {
-  readonly stderr: string;
+  readonly failure: LockfileFailure;
 
-  constructor(command: string, folder: string, stderr: string) {
-    super(`npm ${command} --package-lock-only failed in ${folder}`);
+  constructor(message: string, failure: LockfileFailure) {
+    super(message);
     this.name = 'LockfileUpdateError';
-    this.stderr = stderr;
-  }
-
-  // npm found no version of a package that the range asks for. Minutes after
-  // a release, the registry can serve the new version of one package before
-  // a package that it depends on (ETARGET, "No matching version found"), so
-  // the next push takes the release.
-  get stillReaching(): boolean {
-    return /^npm error code (?:ETARGET|ENOVERSIONS)$/m.test(this.stderr);
+    this.failure = failure;
   }
 }
+
+// npm found no version of a package that the range asks for. Minutes after a
+// release, the registry can serve the new version of one package before a
+// package that it depends on (ETARGET, "No matching version found"), so the
+// next push takes the release.
+const NO_VERSION = /^npm error code (?:ETARGET|ENOVERSIONS)$/m;
 
 // npm could not install a moved lockfile in the private snapshot, so nothing
 // is committed and the working tree keeps its install.
@@ -76,6 +91,21 @@ class InstallError extends Error {
       /^npm error 404 Not Found - .+$/m.exec(this.stderr)?.[0] ??
       firstLine(this.stderr)
     );
+  }
+
+  // The optional dependency that npm dropped from the lockfile, and the line of
+  // `npm ci` about it. npm drops one that it finds no version for and exits with
+  // 0; `npm ci` then stops with EUSAGE and names it without a version.
+  get dropped(): { readonly name: string; readonly line: string } | undefined {
+    const groups =
+      /^(?<line>npm error Missing: (?<name>(?:@[^@/\s]+\/)?[^@/\s]+)@ from lock file)$/m.exec(
+        this.stderr,
+      )?.groups;
+    const name = groups?.['name'];
+    const line = groups?.['line'];
+    return name === undefined || line === undefined
+      ? undefined
+      : { name, line };
   }
 }
 
@@ -157,9 +187,9 @@ class MigrationError extends Error {
 // outside the push: when npm cannot answer, when a file that the bump writes
 // has changes that are not committed, or when the branch moves while the step
 // runs, it skips. A lockfile that npm cannot install never reaches the branch: the
-// private snapshot installs each moved lockfile before the commit. A version
-// or a tarball of the scopes that npm does not serve yet skips the step too,
-// also when `nx migrate` is what asks for it (ADR 0007).
+// private snapshot installs each moved lockfile before the commit. A release
+// of the scopes that npm serves only in part skips the step too, also when
+// `nx migrate` is what asks for the missing part (ADR 0007).
 export class NewestRelease extends Step<Push> {
   readonly name = 'bump';
   readonly #scopes: NewestReleaseOptions['scopes'];
@@ -248,11 +278,14 @@ export class NewestRelease extends Step<Push> {
       return this.skip(
         `skipped: no lockfile installs a ${this.#scopes.join(' or ')} package`,
       );
-    const newest = await newestVersions(snapshot, names);
-    if (newest.kind === 'failed')
-      return this.skip(`skipped: ${newest.reason}; the push goes on`);
+    const viewed = await viewPackages(snapshot, names);
+    if (viewed.kind === 'failed')
+      return this.skip(`skipped: ${viewed.reason}; the push goes on`);
+    const newest = new Map(
+      [...viewed.packages].map(([name, { latest }]) => [name, latest]),
+    );
     const isBehind = (name: string, found: ReadonlySet<string>) =>
-      [...found].some((version) => version !== newest.versions.get(name));
+      [...found].some((version) => version !== newest.get(name));
     const behind = folders.filter((folder) =>
       [...(locked.get(folder) ?? new Map<string, Set<string>>())].some(
         ([name, found]) => isBehind(name, found),
@@ -261,7 +294,7 @@ export class NewestRelease extends Step<Push> {
     if (behind.length === 0)
       return this.pass(
         this.#byScope(
-          newest.versions,
+          newest,
           (scope, versions) => `${scope} packages are at ${versions}`,
         ).join(' and '),
       );
@@ -272,7 +305,7 @@ export class NewestRelease extends Step<Push> {
         new Map(
           [...(locked.get(folder) ?? new Map<string, Set<string>>())]
             .filter(([name, found]) => isBehind(name, found))
-            .map(([name]) => [name, newest.versions.get(name) ?? '']),
+            .map(([name]) => [name, newest.get(name) ?? '']),
         ),
       ]),
     );
@@ -282,6 +315,16 @@ export class NewestRelease extends Step<Push> {
         released,
         (scope, versions) => `${scope} packages ${verb} ${versions}`,
       ).join(' and ');
+    const reaching = this.#byScope(
+      released,
+      (scope, versions) => `${scope} ${versions}`,
+    );
+    const stillReaching = `${reaching.join(' and ')} ${reaching.length === 1 ? 'is' : 'are'} still reaching npm`;
+    const missing = this.#missingFromRelease(viewed.packages);
+    if (missing !== undefined)
+      return this.skip(
+        `skipped: ${stillReaching}: ${missing}; the next push takes it`,
+      );
     const peers = await peerPins(snapshot, this.#scopes, releases);
     if (peers.kind === 'failed')
       return this.skip(`skipped: ${peers.reason}; the push goes on`);
@@ -307,9 +350,7 @@ export class NewestRelease extends Step<Push> {
           ),
         );
     const manifests = await movedPins(snapshot.folder, behind, (path, name) =>
-      this.#inScopes(name)
-        ? newest.versions.get(name)
-        : peerMoves.get(path)?.get(name),
+      this.#inScopes(name) ? newest.get(name) : peerMoves.get(path)?.get(name),
     );
     const lockfiles = behind.map((folder) =>
       posix.join(folder, 'package-lock.json'),
@@ -327,11 +368,12 @@ export class NewestRelease extends Step<Push> {
           // package of the scopes that comes in through another package, such
           // as a third party, to the newest version that its range allows.
           for (const folder of behind) {
-            await updateLockfile(bump, folder, ['install']);
-            await updateLockfile(bump, folder, [
+            await npmOnLockfile(bump, folder, ['install']);
+            await npmOnLockfile(bump, folder, [
               'update',
               ...(locked.get(folder)?.keys() ?? []),
             ]);
+            await this.#holdsRelease(bump, folder, viewed.packages);
           }
           migrated.push(...(await migrate(bump, snapshot.folder, behind)));
           await keptOutsideLinks(snapshot.folder, bump.folder, behind);
@@ -339,11 +381,6 @@ export class NewestRelease extends Step<Push> {
         },
       });
     } catch (error) {
-      const reaching = this.#byScope(
-        released,
-        (scope, versions) => `${scope} ${versions}`,
-      );
-      const stillReaching = `${reaching.join(' and ')} ${reaching.length === 1 ? 'is' : 'are'} still reaching npm`;
       if (error instanceof MigrationError) {
         const { unserved } = error;
         return unserved !== undefined && this.#inScopes(unserved.name)
@@ -352,12 +389,18 @@ export class NewestRelease extends Step<Push> {
             )
           : this.fail(`${error.message}:\n${error.output}`);
       }
-      if (error instanceof InstallError)
+      if (error instanceof InstallError) {
+        const { dropped } = error;
+        if (dropped !== undefined && this.#inScopes(dropped.name))
+          return this.skip(
+            `skipped: ${stillReaching}: ${dropped.line}; the next push takes it`,
+          );
         return error.stillReaching
           ? this.skip(
               `skipped: ${stillReaching}: ${error.request}; the next push takes it`,
             )
           : this.fail(`${error.message}:\n${error.stderr}`);
+      }
       if (error instanceof DroppedLinksError)
         return this.skip(
           [
@@ -366,9 +409,14 @@ export class NewestRelease extends Step<Push> {
           ].join('\n'),
         );
       if (!(error instanceof LockfileUpdateError)) throw error;
-      if (error.stillReaching)
-        return this.skip(`skipped: ${stillReaching}; the next push takes it`);
-      return this.fail(`${error.message}:\n${error.stderr}`);
+      const { failure } = error;
+      if (failure.kind === 'partial')
+        return this.skip(
+          `skipped: ${stillReaching}: ${failure.line}; the next push takes it`,
+        );
+      return NO_VERSION.test(failure.stderr)
+        ? this.skip(`skipped: ${stillReaching}; the next push takes it`)
+        : this.fail(`${error.message}:\n${failure.stderr}`);
     }
     switch (result.kind) {
       case 'uncommitted':
@@ -421,8 +469,27 @@ export class NewestRelease extends Step<Push> {
     }
   }
 
-  // The versions of each package of the scopes that each lockfile installs
-  // from the registry: folder → name → versions.
+  // The entries of a lockfile that a release can move: the packages of the
+  // scopes from the registry. An alias pins a version by hand
+  // (`npm:@zukhruf/y@1.0.0`), and a bundled copy is part of the tarball of
+  // another package, so npm moves neither with the scope.
+  async #entries(root: string, folder: string): Promise<readonly Entry[]> {
+    const lockfile = Lockfile.parse(
+      await readFile(join(root, folder, 'package-lock.json'), 'utf8'),
+    );
+    return [...lockfile.thirdParty()].flatMap(
+      ([key, { folder: imported, name, version, fromRegistry, inBundle }]) =>
+        this.#inScopes(name) &&
+        fromRegistry &&
+        !inBundle &&
+        imported === name &&
+        version !== undefined
+          ? [{ key, name, version }]
+          : [],
+    );
+  }
+
+  // The versions of those entries of each lockfile: folder → name → versions.
   async #locked(
     root: string,
     folders: readonly string[],
@@ -430,26 +497,161 @@ export class NewestRelease extends Step<Push> {
     const locked = new Map<string, Map<string, Set<string>>>();
     for (const folder of folders) {
       const installs = new Map<string, Set<string>>();
-      const lockfile = Lockfile.parse(
-        await readFile(join(root, folder, 'package-lock.json'), 'utf8'),
-      );
-      for (const { name, version, fromRegistry } of lockfile
-        .thirdParty()
-        .values())
-        if (this.#inScopes(name) && fromRegistry && version !== undefined)
-          installs.set(name, (installs.get(name) ?? new Set()).add(version));
+      for (const { name, version } of await this.#entries(root, folder))
+        installs.set(name, (installs.get(name) ?? new Set()).add(version));
       locked.set(folder, installs);
     }
     return locked;
   }
+
+  // Says which package of a scope a release has not reached yet: its latest is
+  // behind the newest latest of the scope, and each release that it lacks is
+  // younger than REACHING_MS. Undefined when npm serves the release of each scope
+  // whole.
+  #missingFromRelease(
+    packages: ReadonlyMap<string, ViewedPackage>,
+  ): string | undefined {
+    for (const scope of this.#scopes) {
+      const inScope = [...packages].filter(([name]) =>
+        name.startsWith(`${scope}/`),
+      );
+      const release = inScope
+        .map(([, { latest }]) => latest)
+        .toSorted(compareVersions)
+        .at(-1);
+      if (release === undefined) continue;
+      // When npm got the first package of each release.
+      const releases = new Map<string, number>();
+      for (const [, { published }] of inScope)
+        for (const [version, time] of published)
+          // A prerelease before the release was no release of the scope.
+          if (version === release || !version.includes('-'))
+            releases.set(
+              version,
+              Math.min(time, releases.get(version) ?? time),
+            );
+      for (const [name, { latest }] of inScope) {
+        const lacks = [...releases].filter(
+          ([version]) =>
+            compareVersions(version, latest) > 0 &&
+            compareVersions(version, release) <= 0,
+        );
+        if (
+          lacks.length > 0 &&
+          lacks.every(([, time]) => isRecent(time, globalThis))
+        )
+          return `npm's latest of ${name} is ${latest}, not yet ${release}`;
+      }
+    }
+    return undefined;
+  }
+
+  // Throws LockfileUpdateError when the lockfile that npm wrote in `folder`
+  // holds the release only in part. `viewed` is what npm said of the packages
+  // before the move. npm asks the registry again while it resolves, so it can
+  // take a version that npm did not serve then, or, from a server of npm's CDN
+  // that lags, one that is older than the latest. A release can also bring in a
+  // package of the scopes that `viewed` lacks.
+  async #holdsRelease(
+    bump: PrivateSnapshot,
+    folder: string,
+    viewed: ReadonlyMap<string, ViewedPackage>,
+  ): Promise<void> {
+    const path = posix.join(folder, 'package-lock.json');
+    const partial = (line: string) =>
+      new LockfileUpdateError(`${path} holds a part of the release`, {
+        kind: 'partial',
+        line,
+      });
+    const entries = await this.#entries(bump.folder, folder);
+    const added = await viewPackages(bump, [
+      ...new Set(
+        entries.map(({ name }) => name).filter((name) => !viewed.has(name)),
+      ),
+    ]);
+    if (added.kind === 'failed') throw partial(added.reason);
+    const packages = new Map([...viewed, ...added.packages]);
+    for (const { name, version } of entries)
+      if (packages.get(name)?.versions.has(version) !== true)
+        throw partial(
+          `${path} gets ${name} ${version}, which npm did not serve before the move`,
+        );
+    const missing = this.#missingFromRelease(packages);
+    if (missing !== undefined) throw partial(missing);
+    const older = entries.flatMap(({ key, name, version }) => {
+      const found = packages.get(name);
+      return found !== undefined &&
+        compareVersions(version, found.latest) < 0 &&
+        isRecent(found.published.get(found.latest), globalThis)
+        ? [{ key, name, version, latest: found.latest }]
+        : [];
+    });
+    if (older.length === 0) return;
+    const held = heldKeys(
+      await npmOnLockfile(bump, folder, [
+        'query',
+        [...new Set(older.map(({ name }) => name))]
+          .map((name) => `[name="${name}"]:outdated(out-of-range)`)
+          .join(', '),
+      ]),
+      packages,
+    );
+    for (const { key, name, version, latest } of older)
+      if (!held.has(key))
+        throw partial(
+          `${path} gets ${name} ${version}, but npm's latest was ${latest}`,
+        );
+  }
 }
 
-// Runs npm with `--package-lock-only` in a folder of the snapshot.
-async function updateLockfile(
+// A package of the scopes in a lockfile: its key, such as
+// `node_modules/@zukhruf/x`, its name and its version.
+interface Entry {
+  readonly key: string;
+  readonly name: string;
+  readonly version: string;
+}
+
+function isRecent(time: number | undefined, clock: WallClock): boolean {
+  return time !== undefined && clock.Date.now() - time < REACHING_MS;
+}
+
+// The keys of the lockfile entries that a range or an override holds below the
+// latest version of their package: `npm query` with `:outdated(out-of-range)`
+// names, for each package that asks for an entry, the newer versions that its
+// range excludes.
+function heldKeys(
+  stdout: string,
+  packages: ReadonlyMap<string, ViewedPackage>,
+): ReadonlySet<string> {
+  const entries: unknown = JSON.parse(stdout);
+  const held = new Set<string>();
+  for (const entry of list(entries)) {
+    const name = field(entry, 'name');
+    const location = field(entry, 'location');
+    if (typeof name !== 'string' || typeof location !== 'string') continue;
+    const outdated = field(field(entry, 'queryContext'), 'outdated');
+    if (
+      list(field(outdated, 'outOfRange')).some((ask) =>
+        list(field(ask, 'versions')).includes(packages.get(name)?.latest),
+      )
+    )
+      held.add(location);
+  }
+  return held;
+}
+
+function list(value: unknown): readonly unknown[] {
+  return Array.isArray(value) ? value : [];
+}
+
+// Runs npm with `--package-lock-only` in a folder of the snapshot, and gives
+// its output.
+async function npmOnLockfile(
   bump: PrivateSnapshot,
   folder: string,
   command: readonly string[],
-): Promise<void> {
+): Promise<string> {
   const npm = await bump.run('npm', [
     ...command,
     '--package-lock-only',
@@ -460,7 +662,11 @@ async function updateLockfile(
     join(bump.folder, folder),
   ]);
   if (npm.status !== 0)
-    throw new LockfileUpdateError(command[0] ?? '', folder, npm.stderr.trim());
+    throw new LockfileUpdateError(
+      `npm ${command[0] ?? ''} --package-lock-only failed in ${folder}`,
+      { kind: 'npm', stderr: npm.stderr.trim() },
+    );
+  return npm.stdout;
 }
 
 // Runs the Nx migrations of @zukhruf/nx in each folder with an nx.json whose
@@ -503,7 +709,7 @@ async function migrate(
     // lockfile takes them before npm installs it. In deepagents on 2026-12-17,
     // 0.8.639's move of @sdk-it/hono left a lockfile that npm ci refused on
     // every push (#9149).
-    await updateLockfile(bump, folder, ['install']);
+    await npmOnLockfile(bump, folder, ['install']);
     const plan = join(bump.folder, folder, 'migrations.json');
     if (!existsSync(plan)) continue;
     if (!relinked) await installMoved(bump);
@@ -518,7 +724,7 @@ async function migrate(
     await rm(plan);
     // A migration can change a package.json; nx installs nothing under
     // --skip-install, so the lockfile takes the change here.
-    await updateLockfile(bump, folder, ['install']);
+    await npmOnLockfile(bump, folder, ['install']);
     ran.push(
       `ran the ${MIGRATING} migrations after ${from} up to ${to} in ${folder}`,
     );
@@ -536,35 +742,84 @@ async function lockedVersion(folder: string): Promise<string | undefined> {
     .get(`node_modules/${MIGRATING}`)?.version;
 }
 
-type Newest =
-  | { readonly kind: 'found'; readonly versions: ReadonlyMap<string, string> }
+// What npm says of a package in one answer.
+interface ViewedPackage {
+  // The version of its `latest` dist-tag.
+  readonly latest: string;
+  readonly versions: ReadonlySet<string>;
+  // When npm got each version, in ms since the epoch. A registry can leave the
+  // `time` of its versions out; then no release counts as still reaching it.
+  readonly published: ReadonlyMap<string, number>;
+}
+
+type ViewedPackages =
+  | {
+      readonly kind: 'found';
+      readonly packages: ReadonlyMap<string, ViewedPackage>;
+    }
   | { readonly kind: 'failed'; readonly reason: string };
 
-// The version of npm's `latest` dist-tag of each package, all at once, from
-// the registry that the repo's .npmrc names.
-async function newestVersions(
+// What npm says of each package, all at once, from the registry that the repo's
+// .npmrc names. `npm view` always asks the registry, also when npm has an answer
+// in its cache.
+async function viewPackages(
   snapshot: Snapshot,
   names: readonly string[],
-): Promise<Newest> {
+): Promise<ViewedPackages> {
   const views = await Promise.all(
     names.map(async (name) => ({
       name,
-      view: await snapshot.run('npm', ['view', name, 'dist-tags.latest']),
+      view: await snapshot.run('npm', [
+        'view',
+        name,
+        'dist-tags.latest',
+        'versions',
+        'time',
+        '--json',
+      ]),
     })),
   );
-  const versions = new Map<string, string>();
+  const packages = new Map<string, ViewedPackage>();
   for (const { name, view } of views) {
-    // One field prints as its bare value; npm 12 prints `--json` of one
-    // package as an array.
-    const version = view.stdout.trim();
-    if (view.status !== 0 || PIN.exec(version)?.groups?.['style'] !== '')
+    const answer = view.status === 0 ? viewedValue(view.stdout) : undefined;
+    const latest = field(answer, 'dist-tags.latest');
+    if (
+      typeof latest !== 'string' ||
+      PIN.exec(latest)?.groups?.['style'] !== ''
+    )
       return {
         kind: 'failed',
-        reason: `npm view ${name} dist-tags.latest failed: ${firstLine(view.stderr) || version}`,
+        reason: `npm view ${name} dist-tags.latest failed: ${firstLine(view.stderr) || String(latest)}`,
       };
-    versions.set(name, version);
+    const versions = new Set(
+      [field(answer, 'versions')]
+        .flat()
+        .filter((version) => typeof version === 'string'),
+    );
+    const time = field(answer, 'time');
+    packages.set(name, {
+      latest,
+      versions,
+      published: new Map(
+        [...versions].flatMap((version) => {
+          const at = field(time, version);
+          return typeof at === 'string'
+            ? [[version, Date.parse(at)] as const]
+            : [];
+        }),
+      ),
+    });
   }
-  return { kind: 'found', versions };
+  return { kind: 'found', packages };
+}
+
+// The value that `npm view <one package> --json` printed: npm 12 prints an array
+// of one, and nothing when the package has none of the fields.
+function viewedValue(stdout: string): unknown {
+  const text = stdout.trim();
+  if (text === '') return undefined;
+  const value: unknown = JSON.parse(text);
+  return Array.isArray(value) ? value[0] : value;
 }
 
 // The path of each package.json of the folders and of their workspaces.
@@ -763,13 +1018,9 @@ async function peerPins(
 }
 
 // The peerDependencies that `npm view <name>@<version> peerDependencies
-// --json` printed: nothing when the release has none, and an array of one
-// object in npm 12.
+// --json` printed: nothing when the release has none.
 function peerRanges(stdout: string): ReadonlyMap<string, string> {
-  const text = stdout.trim();
-  if (text === '') return new Map();
-  const value: unknown = JSON.parse(text);
-  const peers: unknown = Array.isArray(value) ? value[0] : value;
+  const peers = viewedValue(stdout);
   if (typeof peers !== 'object' || peers === null) return new Map();
   return new Map(
     Object.entries(peers).filter(

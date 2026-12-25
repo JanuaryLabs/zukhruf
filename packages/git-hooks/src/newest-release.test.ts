@@ -63,9 +63,12 @@ interface Published {
 
 // An npm registry on 127.0.0.1 that serves the packument of each package,
 // with the versions that it released, and their tarballs. `release` publishes
-// one more version as `latest`. `releaseBeforeTarball` lists it as `latest`
+// one more version as `latest`, months ago by its `time`, and `releaseNow` at
+// this moment. `releaseBeforeTarball` lists it as `latest`
 // in the packument while its tarball still answers 404, as npm's CDN does for
-// some seconds after a publish. `onInstall` runs at each request of an
+// some seconds after a publish. `releaseToView` publishes it now for `npm view`
+// alone, as when a server of npm's CDN that lags answers the other commands,
+// until `releaseNow` serves it to each. `onInstall` runs at each request of an
 // `npm install`, before the registry answers it.
 async function registry(
   packages: readonly Published[],
@@ -73,13 +76,18 @@ async function registry(
   onInstall: () => Promise<void>,
 ) {
   const unserved = new Set<string>();
+  const viewed = new Set<string>();
+  const publishedNow = new Map<string, string>();
   const server = createServer((request, response) => {
     void (async () => {
       if (request.headers['npm-command'] === 'install') await onInstall();
       const path = decodeURIComponent(request.url ?? '');
       const versions = packages.filter(
         ({ name, version }) =>
-          path === `/${name}` && released.has(`${name}@${version}`),
+          path === `/${name}` &&
+          released.has(`${name}@${version}`) &&
+          (request.headers['npm-command'] === 'view' ||
+            !viewed.has(`${name}@${version}`)),
       );
       if (versions.length > 0) {
         response.setHeader('content-type', 'application/json');
@@ -87,6 +95,13 @@ async function registry(
           JSON.stringify({
             name: versions[0]?.name,
             'dist-tags': { latest: versions.at(-1)?.version },
+            time: Object.fromEntries(
+              versions.map(({ name, version }) => [
+                version,
+                publishedNow.get(`${name}@${version}`) ??
+                  '2026-01-01T00:00:00.000Z',
+              ]),
+            ),
             versions: Object.fromEntries(
               versions.map(
                 ({ name, version, dependencies, manifest, tarball }) => [
@@ -149,6 +164,16 @@ async function registry(
   return {
     url,
     release: (version: string) => released.add(version),
+    releaseNow: (version: string) => {
+      viewed.delete(version);
+      released.add(version);
+      publishedNow.set(version, new Date().toISOString());
+    },
+    releaseToView: (version: string) => {
+      viewed.add(version);
+      released.add(version);
+      publishedNow.set(version, new Date().toISOString());
+    },
     releaseBeforeTarball: (version: string) => {
       released.add(version);
       unserved.add(version);
@@ -158,14 +183,21 @@ async function registry(
   };
 }
 
+type Registry = Awaited<ReturnType<typeof registry>>;
+
 // A repo with the hook, whose root and whose project `tool`, which has a
 // lockfile of its own, install @zukhruf/x 1.0.0 from the registry: the root
 // with `^1.0.0`, `tool` with the exact `1.0.0`. Its first commit is on the
 // remote, and its second commit, `local`, is not. The registry released
 // @zukhruf/x 1.0.0, @zukhruf/y 1.0.0 and `carrier`, a third party that
-// depends on @zukhruf/y ^1.0.0; it can release @zukhruf/x 1.1.0, whose
-// dependencies are `next`, and @zukhruf/y 1.1.0. With `carrier`, the root
-// also depends on carrier 1.0.0. With `eltWorkspaces`, the root's workspaces
+// depends on @zukhruf/y at `carrierRange`; it can release @zukhruf/x 1.1.0 and
+// 1.2.0, whose dependencies are `next` and whose optional ones are
+// `nextOptional`, and @zukhruf/y 1.1.0 and 1.2.0. It also has the versions
+// `prereleases` of @zukhruf/y, and released the first; its version
+// `deprecated` is deprecated. With `carrier`, the root
+// also depends on carrier 1.0.0, and with `carrier: 'bundles'`, carrier has
+// @zukhruf/y 1.0.0 in its tarball. The root also depends on `pins`. With
+// `eltWorkspaces`, the root's workspaces
 // are `../elt/packages/*`, the packages @elt/a and @elt/b of a checkout beside
 // the repo, as context-compiler's are, and @elt/a depends on @elt/b. With
 // `toolLink`, `tool` also links a folder: `'repo'` depends on `shared`, a
@@ -187,7 +219,12 @@ async function releasedRepository(
   top: string,
   {
     next = {},
+    nextOptional = {},
     carrier = false,
+    carrierRange = '^1.0.0',
+    prereleases = [],
+    deprecated = '',
+    pins = {},
     eltWorkspaces = false,
     toolLink,
     nextPeers = {},
@@ -199,7 +236,12 @@ async function releasedRepository(
     prePush = hook,
   }: {
     readonly next?: Readonly<Record<string, string>>;
-    readonly carrier?: boolean;
+    readonly nextOptional?: Readonly<Record<string, string>>;
+    readonly carrier?: boolean | 'bundles';
+    readonly carrierRange?: string;
+    readonly prereleases?: readonly string[];
+    readonly deprecated?: string;
+    readonly pins?: Readonly<Record<string, string>>;
     readonly eltWorkspaces?: boolean;
     readonly toolLink?: 'repo' | 'above';
     readonly nextPeers?: Readonly<Record<string, string>>;
@@ -222,6 +264,9 @@ async function releasedRepository(
     readonly version: string;
     readonly dependencies?: Readonly<Record<string, string>>;
     readonly peerDependencies?: Readonly<Record<string, string>>;
+    readonly optionalDependencies?: Readonly<Record<string, string>>;
+    readonly bundleDependencies?: readonly string[];
+    readonly deprecated?: string;
     readonly files?: Readonly<Record<string, string>>;
   }[] = [
     {
@@ -229,18 +274,34 @@ async function releasedRepository(
       version: '1.0.0',
       files: { 'index.js': index('1.0.0'), 'old.js': index('1.0.0') },
     },
-    {
+    ...['1.1.0', '1.2.0'].map((version) => ({
       name: '@zukhruf/x',
-      version: '1.1.0',
+      version,
       dependencies: next,
       peerDependencies: nextPeers,
-    },
-    { name: '@zukhruf/y', version: '1.0.0' },
-    { name: '@zukhruf/y', version: '1.1.0' },
+      optionalDependencies: nextOptional,
+    })),
+    ...[...prereleases, '1.0.0', '1.1.0', '1.2.0'].map((version) => ({
+      name: '@zukhruf/y',
+      version,
+      ...(version === deprecated ? { deprecated: 'broken' } : {}),
+    })),
     {
       name: 'carrier',
       version: '1.0.0',
-      dependencies: { '@zukhruf/y': '^1.0.0' },
+      dependencies: { '@zukhruf/y': carrierRange },
+      ...(carrier === 'bundles'
+        ? {
+            bundleDependencies: ['@zukhruf/y'],
+            files: {
+              'index.js': index('1.0.0'),
+              'node_modules/@zukhruf/y/package.json': JSON.stringify({
+                name: '@zukhruf/y',
+                version: '1.0.0',
+              }),
+            },
+          }
+        : {}),
     },
     ...peerVersions.map((version) => ({ name: 'peer', version })),
     ...(eltjs
@@ -266,8 +327,17 @@ async function releasedRepository(
     version,
     dependencies = {},
     peerDependencies = {},
+    optionalDependencies = {},
+    bundleDependencies = [],
+    deprecated,
     files = { 'index.js': index(version) },
   } of sources) {
+    const manifest = {
+      peerDependencies,
+      optionalDependencies,
+      bundleDependencies,
+      ...(deprecated === undefined ? {} : { deprecated }),
+    };
     await using source = await new TemporaryFiles().directory(`pack-`, {
       parent: top,
       files: {
@@ -275,7 +345,7 @@ async function releasedRepository(
           name,
           version,
           dependencies,
-          peerDependencies,
+          ...manifest,
         }),
         ...files,
       },
@@ -294,7 +364,7 @@ async function releasedRepository(
       name,
       version,
       dependencies,
-      manifest: { peerDependencies },
+      manifest,
       tarball: await readFile(
         join(top, `${name.replace(/^@/, '').replace('/', '-')}-${version}.tgz`),
       ),
@@ -305,6 +375,7 @@ async function releasedRepository(
     new Set([
       '@zukhruf/x@1.0.0',
       '@zukhruf/y@1.0.0',
+      ...prereleases.slice(0, 1).map((version) => `@zukhruf/y@${version}`),
       'carrier@1.0.0',
       ...peerVersions.map((version) => `peer@${version}`),
       ...(eltjs ? ['@eltjs/z@0.1.0'] : []),
@@ -333,7 +404,8 @@ async function releasedRepository(
         type: 'module',
         dependencies: {
           '@zukhruf/x': '^1.0.0',
-          ...(carrier ? { carrier: '1.0.0' } : {}),
+          ...(carrier === false ? {} : { carrier: '1.0.0' }),
+          ...pins,
           ...(eltjs ? { '@eltjs/z': '^0.1.0' } : {}),
         },
         ...(peerPin === undefined
@@ -1032,6 +1104,306 @@ test('a release whose tarball npm does not serve yet skips the step, names the 4
   assert.equal(await repo.git('status', '--porcelain'), '');
   assert.equal(await repo.installed('.'), '1.0.0');
   assert.equal(await repo.installed('tool'), '1.0.0');
+});
+
+// Pushes a repo that `options` gives while npm serves a release of the scope
+// only in part: `before` publishes what npm serves before the push, and `during`
+// what it adds at the first request of the hook's `npm install`. The step skips,
+// says `reason`, and leaves nothing behind. Then `rest` publishes what the
+// release lacks, and the next push commits the move of both packages to `version`.
+async function takesTheReleaseOnceItIsWhole({
+  options,
+  before,
+  during = () => {},
+  reason,
+  rest,
+  version,
+}: {
+  readonly options: Parameters<typeof releasedRepository>[1];
+  readonly before: (npm: Registry) => void;
+  readonly during?: (npm: Registry) => void;
+  readonly reason: string;
+  readonly rest: (npm: Registry) => void;
+  readonly version: string;
+}) {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  let armed = false;
+  const repo = await releasedRepository(folder.path, {
+    ...options,
+    onInstall: async () => {
+      if (!armed) return;
+      armed = false;
+      during(repo.registry);
+    },
+  });
+  await using _ = repo.registry;
+  before(repo.registry);
+  armed = true;
+
+  // Act
+  const skipped = await repo.push('--quiet', 'origin', 'main');
+  const left = {
+    head: await repo.head(),
+    remote: await repo.remoteHead(),
+    status: await repo.git('status', '--porcelain'),
+    installed: await repo.installed('.'),
+  };
+  rest(repo.registry);
+  const moved = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  assert.equal(skipped.code, 0, skipped.stderr);
+  assert.match(
+    skipped.stderr,
+    /^bump\s+skipped: @zukhruf \S+ is still reaching npm: .+; the next push takes it$/m,
+  );
+  assert.ok(
+    skipped.stderr.includes(` is still reaching npm: ${reason}; `),
+    skipped.stderr,
+  );
+  assert.deepEqual(left, {
+    head: repo.local,
+    remote: repo.local,
+    status: '',
+    installed: '1.0.0',
+  });
+  assert.notEqual(moved.code, 0, moved.stderr);
+  const bump = await repo.head();
+  assert.equal((await repo.git('rev-parse', `${bump}^`)).trim(), repo.local);
+  assert.equal(await repo.locked(bump, 'package-lock.json'), version);
+  assert.equal(
+    await repo.locked(bump, 'package-lock.json', '@zukhruf/y'),
+    version,
+  );
+}
+
+test('a release whose dependent npm does not serve yet skips the step, names it, and changes nothing, and the push after npm serves it takes the release', () =>
+  takesTheReleaseOnceItIsWhole({
+    options: { carrier: true, prereleases: ['1.1.0-next.1'] },
+    before: ({ releaseNow }) => {
+      releaseNow('@zukhruf/y@1.1.0');
+    },
+    reason: "npm's latest of @zukhruf/x is 1.0.0, not yet 1.1.0",
+    rest: ({ releaseNow }) => {
+      releaseNow('@zukhruf/x@1.1.0');
+    },
+    version: '1.1.0',
+  }));
+
+test('a release with a package that npm does not serve yet, and that no package of the release asks for, skips the step, names it, and changes nothing, and the push after npm serves it takes the release', () =>
+  takesTheReleaseOnceItIsWhole({
+    options: { pins: { '@zukhruf/y': '^1.0.0' } },
+    before: ({ releaseNow }) => {
+      releaseNow('@zukhruf/x@1.1.0');
+    },
+    reason: "npm's latest of @zukhruf/y is 1.0.0, not yet 1.1.0",
+    rest: ({ releaseNow }) => {
+      releaseNow('@zukhruf/y@1.1.0');
+    },
+    version: '1.1.0',
+  }));
+
+test('a release that asks for a package of its scope as a peer that npm does not serve yet skips the step, names it, and changes nothing, and the push after npm serves it takes the release', () =>
+  takesTheReleaseOnceItIsWhole({
+    options: {
+      pins: { '@zukhruf/y': '^1.0.0' },
+      nextPeers: { '@zukhruf/y': '^1.1.0' },
+    },
+    before: ({ releaseNow }) => {
+      releaseNow('@zukhruf/x@1.1.0');
+    },
+    reason: "npm's latest of @zukhruf/y is 1.0.0, not yet 1.1.0",
+    rest: ({ releaseNow }) => {
+      releaseNow('@zukhruf/y@1.1.0');
+    },
+    version: '1.1.0',
+  }));
+
+test('a package of the next release that npm serves while the step runs skips the step, names it, and changes nothing, and the push after npm serves the whole next release takes it', () =>
+  takesTheReleaseOnceItIsWhole({
+    options: { carrier: true },
+    before: ({ releaseNow }) => {
+      releaseNow('@zukhruf/x@1.1.0');
+      releaseNow('@zukhruf/y@1.1.0');
+    },
+    during: ({ releaseNow }) => {
+      releaseNow('@zukhruf/y@1.2.0');
+    },
+    reason:
+      'package-lock.json gets @zukhruf/y 1.2.0, which npm did not serve before the move',
+    rest: ({ releaseNow }) => {
+      releaseNow('@zukhruf/x@1.2.0');
+    },
+    version: '1.2.0',
+  }));
+
+test('a package that npm install still gets at the older version skips the step, names it, and changes nothing, and the push after npm serves it to each command takes the release', () =>
+  takesTheReleaseOnceItIsWhole({
+    options: { carrier: true, prereleases: ['2.0.0-next.1'] },
+    before: ({ releaseNow, releaseToView }) => {
+      releaseNow('@zukhruf/x@1.1.0');
+      releaseToView('@zukhruf/y@1.1.0');
+    },
+    reason:
+      "package-lock.json gets @zukhruf/y 1.0.0, but npm's latest was 1.1.0",
+    rest: ({ releaseNow }) => {
+      releaseNow('@zukhruf/y@1.1.0');
+    },
+    version: '1.1.0',
+  }));
+
+test('a release that brings in a package that npm serves at the next release already skips the step, names the package that lacks it, and changes nothing, and the push after npm serves the whole next release takes it', () =>
+  takesTheReleaseOnceItIsWhole({
+    options: { next: { '@zukhruf/y': '^1.1.0' } },
+    before: ({ releaseNow }) => {
+      releaseNow('@zukhruf/x@1.1.0');
+      releaseNow('@zukhruf/y@1.1.0');
+      releaseNow('@zukhruf/y@1.2.0');
+    },
+    reason: "npm's latest of @zukhruf/x is 1.1.0, not yet 1.2.0",
+    rest: ({ releaseNow }) => {
+      releaseNow('@zukhruf/x@1.2.0');
+    },
+    version: '1.2.0',
+  }));
+
+test('a release that brings in an optional dependency of the scope that npm does not serve yet skips the step, names it, and changes nothing, and the push after npm serves it takes the release', () =>
+  takesTheReleaseOnceItIsWhole({
+    options: { nextOptional: { '@zukhruf/y': '^1.1.0' } },
+    before: ({ releaseNow }) => {
+      releaseNow('@zukhruf/x@1.1.0');
+    },
+    reason: 'npm error Missing: @zukhruf/y@ from lock file',
+    rest: ({ releaseNow }) => {
+      releaseNow('@zukhruf/y@1.1.0');
+    },
+    version: '1.1.0',
+  }));
+
+// Pushes a repo that `options` gives, whose lockfile has a copy of @zukhruf/y
+// at `key` that the release 1.1.0 of the scope does not move, or moves to
+// `version`. The step commits the move of @zukhruf/x, and the push after it
+// passes with `next`.
+async function movesTheScopeBesideACopy({
+  options,
+  releases = [],
+  key,
+  version,
+  next,
+}: {
+  readonly options: Parameters<typeof releasedRepository>[1];
+  readonly releases?: readonly string[];
+  readonly key: string;
+  readonly version: string;
+  readonly next: RegExp;
+}) {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await releasedRepository(folder.path, options);
+  await using _ = repo.registry;
+  for (const release of ['@zukhruf/x@1.1.0', '@zukhruf/y@1.1.0', ...releases])
+    repo.registry.releaseNow(release);
+
+  // Act
+  const stopped = await repo.push('--quiet', 'origin', 'main');
+  const again = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  const bump = bumpedAs(stopped.stderr);
+  assert.equal(await repo.locked(bump, 'package-lock.json'), '1.1.0');
+  assert.equal(await repo.locked(bump, 'package-lock.json', key), version);
+  assert.equal(again.code, 0, again.stderr);
+  assert.match(again.stderr, next);
+  assert.equal(
+    await repo.remoteHead(),
+    (await repo.git('rev-parse', bump)).trim(),
+  );
+}
+
+const atTheRelease = /^bump\s+@zukhruf packages are at 1\.1\.0$/m;
+const nothingMoves =
+  /^bump\s+skipped: @zukhruf packages are behind 1\.1\.0, but no pin and no lockfile moved: a range of another package excludes the newest version$/m;
+
+test('a release moves the scope and keeps an alias that the repo pins to an older version of a package of it, and the next push finds nothing behind', () =>
+  movesTheScopeBesideACopy({
+    options: { pins: { 'y-old': 'npm:@zukhruf/y@1.0.0' } },
+    key: 'y-old',
+    version: '1.0.0',
+    next: atTheRelease,
+  }));
+
+test('a release moves the scope and keeps an older version of a package of it that a third party bundles, and the next push finds nothing behind', () =>
+  movesTheScopeBesideACopy({
+    options: { carrier: 'bundles' },
+    key: 'carrier/node_modules/@zukhruf/y',
+    version: '1.0.0',
+    next: atTheRelease,
+  }));
+
+test('a release moves the scope and keeps an older version of a package of it that the range of a third party holds', () =>
+  movesTheScopeBesideACopy({
+    options: { carrier: true, carrierRange: '~1.0.0' },
+    key: '@zukhruf/y',
+    version: '1.0.0',
+    next: nothingMoves,
+  }));
+
+test('a release moves the scope, and a prerelease above it that the range of a third party asks for moves to the next prerelease', () =>
+  movesTheScopeBesideACopy({
+    options: {
+      carrier: true,
+      carrierRange: '^2.0.0-next.1',
+      prereleases: ['2.0.0-next.1', '2.0.0-next.2'],
+    },
+    releases: ['@zukhruf/y@2.0.0-next.2'],
+    key: '@zukhruf/y',
+    version: '2.0.0-next.2',
+    next: nothingMoves,
+  }));
+
+test('a release that npm got long ago moves the scope and keeps an older version of a package of it that npm prefers to its deprecated latest', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await releasedRepository(folder.path, {
+    carrier: true,
+    deprecated: '1.1.0',
+  });
+  await using _ = repo.registry;
+  repo.registry.release('@zukhruf/x@1.1.0');
+  repo.registry.release('@zukhruf/y@1.1.0');
+
+  // Act
+  const result = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  const bump = bumpedAs(result.stderr);
+  assert.equal(await repo.locked(bump, 'package-lock.json'), '1.1.0');
+  assert.equal(
+    await repo.locked(bump, 'package-lock.json', '@zukhruf/y'),
+    '1.0.0',
+  );
+});
+
+test('a package that lacks a release for longer than a release takes to reach npm, as one that its scope releases no more, does not hold back a release that npm got just now', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await releasedRepository(folder.path, { carrier: true });
+  await using _ = repo.registry;
+  repo.registry.release('@zukhruf/y@1.1.0');
+  repo.registry.releaseNow('@zukhruf/y@1.2.0');
+
+  // Act
+  const result = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  assert.notEqual(result.code, 0, result.stderr);
+  const bump = await repo.head();
+  assert.equal(await repo.locked(bump, 'package-lock.json'), '1.0.0');
+  assert.equal(
+    await repo.locked(bump, 'package-lock.json', '@zukhruf/y'),
+    '1.2.0',
+  );
 });
 
 test('a package of the scope that a third party brings in moves to the newest version that its range allows, in a commit of the lockfile alone', async () => {

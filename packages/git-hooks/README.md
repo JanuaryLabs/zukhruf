@@ -640,7 +640,7 @@ await prePush([
 
 The type of `scopes` holds at least one scope. The messages and the subject of the commit name each scope that moved, in the order of `scopes`, with its versions: `chore(deps): @zukhruf packages move to 0.8.661 and @eltjs packages move to 0.24.20`.
 
-The step acts only on the ref update that sends the branch that HEAD is on, at the commit of HEAD. `git push origin HEAD`, `HEAD:main` and `@` send HEAD's branch too, and so does a push of it to a remote ref of another name, such as `git push origin main:release`. A push with nothing new to send, such as `git push` right after a release, gets no ref update at all: git gives the hook no line for a ref that the remote has at the local commit. Then the step acts on HEAD's branch when the branch is level with its remote-tracking ref of the remote of the push (`origin/main`, the ref that `MergeUpstream` fetches), so a repo takes a release also when it has no new commit to push. The hook cannot tell which refs such a push named, so any push that git has nothing to send for acts the same way: `git push origin v1` of a tag that the remote has, `git push --tags`, `git push origin other` of a branch that is level or that git refuses, and `git push --dry-run`, which gives the hook the same arguments, environment and input as `git push`. Each makes the bump commit on HEAD's branch and stops once, the commit that the next push of the branch would make anyway. It reads the root `package-lock.json` of that commit, and the lockfile of each project with a lockfile of its own (see [Where a step runs its tools](#where-a-step-runs-its-tools)). For each package of the scopes that a lockfile installs from the registry, it runs `npm view <name> dist-tags.latest` in the snapshot of the commit, so the `.npmrc` of the repo names the registry. When each lockfile installs these versions, the step passes:
+The step acts only on the ref update that sends the branch that HEAD is on, at the commit of HEAD. `git push origin HEAD`, `HEAD:main` and `@` send HEAD's branch too, and so does a push of it to a remote ref of another name, such as `git push origin main:release`. A push with nothing new to send, such as `git push` right after a release, gets no ref update at all: git gives the hook no line for a ref that the remote has at the local commit. Then the step acts on HEAD's branch when the branch is level with its remote-tracking ref of the remote of the push (`origin/main`, the ref that `MergeUpstream` fetches), so a repo takes a release also when it has no new commit to push. The hook cannot tell which refs such a push named, so any push that git has nothing to send for acts the same way: `git push origin v1` of a tag that the remote has, `git push --tags`, `git push origin other` of a branch that is level or that git refuses, and `git push --dry-run`, which gives the hook the same arguments, environment and input as `git push`. Each makes the bump commit on HEAD's branch and stops once, the commit that the next push of the branch would make anyway. It reads the root `package-lock.json` of that commit, and the lockfile of each project with a lockfile of its own (see [Where a step runs its tools](#where-a-step-runs-its-tools)). For each package of the scopes that a lockfile installs from the registry, it reads the `latest` dist-tag, the versions and their `time` with `npm view` in the snapshot of the commit, so the `.npmrc` of the repo names the registry. An alias such as `npm:@zukhruf/async@0.8.300` is a pin by hand, and a copy that another package bundles is part of that package, so the step moves neither and does not count them. When each lockfile installs these versions, the step passes:
 
 ```text
 bump      @zukhruf packages are at 0.8.314
@@ -696,6 +696,25 @@ Apart from a migration or a pre-commit hook that fails, the step never stops a p
 
   ```text
   bump      skipped: npm view @zukhruf/async dist-tags.latest failed: npm error code ECONNREFUSED; the push goes on
+  ```
+
+- When npm serves a release only in part (#8668, #9951). The packages of one release reach npm one after another, most within 5 minutes. A package of a scope has not got the release yet when its `latest` is behind the newest `latest` of the scope, among the packages that the lockfiles install. This holds for an hour after npm got the first release that the package lacks. After that, the package is not part of the release, as when its scope releases it no more or its publish failed, and the step commits the move of the others. So a lockfile can then have two versions of a scope:
+
+  ```text
+  bump      skipped: @zukhruf 0.8.737 is still reaching npm: npm's latest of @zukhruf/async is 0.8.736, not yet 0.8.737; the next push takes it
+  ```
+
+- When npm took a part of another release while it wrote a lockfile: a version that npm did not serve before the move, or, in the first hour of a release, a version older than the `latest` that no range holds. An older version that the range of a third party holds stays, and so does a prerelease that it asks for:
+
+  ```text
+  bump      skipped: @zukhruf 0.8.736 is still reaching npm: package-lock.json gets @zukhruf/sqlite-open 0.8.737, which npm did not serve before the move; the next push takes it
+  bump      skipped: @zukhruf 0.8.736 is still reaching npm: package-lock.json gets @zukhruf/sqlite-open 0.8.735, but npm's latest was 0.8.736; the next push takes it
+  ```
+
+- When the release has an optional dependency of the scopes that npm does not serve yet. npm drops it from the lockfile, and `npm ci` in the private snapshot stops with `EUSAGE`:
+
+  ```text
+  bump      skipped: @zukhruf 0.8.736 is still reaching npm: npm error Missing: @zukhruf/sqlite-open@ from lock file; the next push takes it
   ```
 
 - When the registry serves the new version of a package before a package that it depends on, minutes after a release. npm stops with `ETARGET` or `ENOVERSIONS`:

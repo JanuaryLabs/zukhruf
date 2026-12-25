@@ -250,7 +250,7 @@ function strings(value: unknown): string[] {
     : [];
 }
 
-function field(value: unknown, name: string): unknown {
+export function field(value: unknown, name: string): unknown {
   return typeof value === 'object' && value !== null && name in value
     ? Reflect.get(value, name)
     : undefined;
