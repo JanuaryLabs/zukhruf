@@ -218,16 +218,33 @@ test('a run keeps the whole output when it is more than 100 MB, as Go cmd.Output
   );
 });
 
-test('output holds stdout and stderr in the order that the process wrote them, and the text keeps its last newline', async () => {
+test('output holds all of stdout and stderr, each in the order written, with a line of stderr between the parts of stdout that this program read before and after it, and the text keeps its last newline', async () => {
+  // Arrange: a pipe does not hold 4 MiB, so this program has read most of the
+  // first part when the line of stderr comes, and the second part comes after.
+  const part = 4 * 1024 * 1024;
+  const command = node(
+    `process.stdout.write('a'.repeat(${part}), () => process.stderr.write('b\\n', () => process.stdout.write('c'.repeat(${part}) + '\\n')));`,
+  );
+
+  // Each repeated letter with its count, so a failure does not print 8 MiB.
+  const counted = (text: string) =>
+    text.replace(
+      /(a|c)\1*/g,
+      (letters, letter: string) => `${letter}*${letters.length} `,
+    );
+
   // Act
-  const run = await node(
-    "process.stdout.write('a\\n'); setTimeout(() => process.stderr.write('b\\n'), 100); setTimeout(() => process.stdout.write('c\\n'), 200);",
-  ).run();
+  const { stdout, stderr, output } = await command.run();
 
   // Assert
-  assert.deepEqual(
-    { stdout: run.stdout, stderr: run.stderr, output: run.output },
-    { stdout: 'a\nc\n', stderr: 'b\n', output: 'a\nb\nc\n' },
+  assert.equal(stderr, 'b\n');
+  assert.equal(counted(stdout), `a*${part} c*${part} \n`);
+  assert.equal(counted(output.replace(stderr, '')), counted(stdout));
+  const at = output.indexOf(stderr);
+  assert.ok(at > 0, `stderr is at ${at} of output, before all of stdout`);
+  assert.ok(
+    at < stdout.length,
+    `stderr is at ${at} of output, after all of stdout`,
   );
 });
 

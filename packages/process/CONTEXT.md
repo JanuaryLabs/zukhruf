@@ -21,7 +21,7 @@ How a process ended: an exit code, or the signal that ended it. A process has on
 _Avoid_: Exit status, result (for the end alone)
 
 **Output**:
-What a run printed: its stdout, its stderr, and both in the order that the process wrote them.
+What a run printed: its stdout, its stderr, and all of both in one text, which keeps the order of each stream and not the order between them (ADR 0019).
 
 **Stop**:
 SIGTERM and then SIGCONT to the process group of a started process, and SIGKILL to the group after the grace.

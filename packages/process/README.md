@@ -40,11 +40,12 @@ const status = new Command('git', ['status', '--porcelain'], {
 });
 const run = await status.run();
 // run.exitCode is 0, or run.signal names the signal that ended it.
-// run.stdout, run.stderr, and run.output with both in the order written.
+// run.stdout, run.stderr, and run.output with all of both.
 ```
 
 - The end is `{ exitCode }` or `{ signal }`. A non-zero exit code is a value, not a rejection.
 - The text is not trimmed. `stdout` keeps its last newline.
+- `output` keeps the order of each stream, but not the order between stdout and stderr, because they are two pipes. For that order, give the process one pipe: run `new Command('/bin/sh', ['-c', 'exec "$0" "$@" 2>&1', file, ...args], options)` and read `stdout`. A missing `file` then ends with 127, and is no `StartError` ([ADR 0019](./docs/adr/0019-output-of-a-run-keeps-the-order-of-each-stream-and-not-the-order-between-stdout-and-stderr.md)).
 - The output has no size limit: a run keeps all of it, as Go's `cmd.Output()` does.
 - `input` goes to stdin, and then stdin ends. Without `input`, stdin ends at once.
 - `env` is required, and it is the whole environment of the process. Write `env: process.env` to pass your own ([ADR 0003](./docs/adr/0003-the-environment-is-a-required-input-and-the-process-gets-only-what-the-caller-names.md)).
@@ -137,7 +138,7 @@ await using ocr = new Coprocess(await worker.start());
 const answer = await ocr.request({ path: '/tmp/receipt.png' });
 ```
 
-When the process ends, `exited()` resolves with a `ProcessEndedError` that holds the end and the stderr tail (empty when stderr is not piped), and each later `receive` rejects with that same error. Each line comes before the end, so a value that the process wrote just before its end still reaches `receive`. The coprocess reads `process.lines()`, so another reader of the lines gets every line too. To stop the process, call `coprocess.process.stop()` or dispose of the coprocess: a `receive` that waits then rejects with the end of the stop. `coprocess.process` is the started process.
+When the process ends, `exited()` resolves with a `ProcessEndedError` that holds the end and the stderr tail (empty when stderr is not piped), and each later `receive` rejects with that same error. A `send` that the end cuts does not throw and does not crash this program. Its write fails with `EPIPE`, `ECONNRESET` or `ECANCELED`, and which one is a race, so read `exited()` for what happened. Each line comes before the end, so a value that the process wrote just before its end still reaches `receive`. The coprocess reads `process.lines()`, so another reader of the lines gets every line too. To stop the process, call `coprocess.process.stop()` or dispose of the coprocess: a `receive` that waits then rejects with the end of the stop. `coprocess.process` is the started process.
 
 ## Run JavaScript source in its own Node.js
 
@@ -246,7 +247,10 @@ export type End =
 export interface Output {
   readonly stdout: string;
   readonly stderr: string;
-  /** stdout and stderr in the order that the process wrote them. */
+  /**
+   * All of stdout and of stderr, as this program read them: each in the order
+   * written, and the order between the two is not kept (ADR 0019).
+   */
   readonly output: string;
 }
 

@@ -197,12 +197,14 @@ test('a coprocess and another reader of lines() each get every line', async () =
 
 const SENDS: readonly {
   readonly when: string;
-  readonly code: string;
+  readonly codes: readonly string[];
   readonly act: (coprocess: Coprocess) => void;
 }[] = [
   {
     when: 'while the process ends, past the pipe buffer',
-    code: 'EPIPE',
+    // The system breaks the pipe, or Node.js sees the end first and cancels
+    // the write: which one comes first is a race.
+    codes: ['EPIPE', 'ECONNRESET', 'ECANCELED'],
     act: (coprocess: Coprocess) => {
       coprocess.send({ exit: 0 });
       for (let sent = 0; sent < 100; sent++)
@@ -211,7 +213,7 @@ const SENDS: readonly {
   },
   {
     when: 'after stdin.end()',
-    code: 'ERR_STREAM_WRITE_AFTER_END',
+    codes: ['ERR_STREAM_WRITE_AFTER_END'],
     act: (coprocess: Coprocess) => {
       coprocess.process.stdin.end();
       coprocess.send({ n: 1 });
@@ -220,8 +222,8 @@ const SENDS: readonly {
 ];
 
 // The failed write emits 'error' on stdin; the listener that execa 10 keeps on stdin takes it.
-void test.each(SENDS, ({ when, code, act }) =>
-  test(`a send ${when} fails its write with ${code} and does not crash this process, and the end reports what happened`, async () => {
+void test.each(SENDS, ({ when, codes, act }) =>
+  test(`a send ${when} fails its write with ${codes.join(' or ')} and does not crash this process, and the end reports what happened`, async () => {
     // Arrange
     await using coprocess = new Coprocess(await echo().start());
     const { stdin } = coprocess.process;
@@ -243,7 +245,11 @@ void test.each(SENDS, ({ when, code, act }) =>
 
       // Assert
       assert.equal(stdin.destroyed, true);
-      assert.equal(Reflect.get(Object(stdin.errored), 'code'), code);
+      const code: unknown = Reflect.get(Object(stdin.errored), 'code');
+      assert.ok(
+        codes.some((expected) => expected === code),
+        `the write failed with ${String(code)}`,
+      );
       assert.deepEqual(uncaught, []);
       assert.deepEqual(exited.end, { exitCode: 0 });
       assert.equal(

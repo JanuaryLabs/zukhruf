@@ -1,5 +1,7 @@
 # A run gives its end as a value, an exit code or a signal, and rejects only when the process cannot start or its signal aborts
 
+Superseded in part on 2026-12-25 (#9281) for the order of `output`. It keeps the order of each stream, and not the order between stdout and stderr ([ADR 0019](./0019-output-of-a-run-keeps-the-order-of-each-stream-and-not-the-order-between-stdout-and-stderr.md)).
+
 Superseded in part on 2026-11-28 (#6077) for the consequence that a caller writes its own throw at a non-zero exit. A caller throws `ExitError` for an end that it does not accept ([ADR 0013](./0013-a-caller-throws-exiterror-for-an-end-that-it-does-not-accept.md)).
 
 Status: Accepted 2026-11-27 (backlog #6077).

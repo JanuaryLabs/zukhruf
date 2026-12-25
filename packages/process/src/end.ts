@@ -10,7 +10,10 @@ export type End =
 export interface Output {
   readonly stdout: string;
   readonly stderr: string;
-  /** stdout and stderr in the order that the process wrote them. */
+  /**
+   * All of stdout and of stderr, as this program read them: each in the order
+   * written, and the order between the two is not kept (ADR 0019).
+   */
   readonly output: string;
 }
 
