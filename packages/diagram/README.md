@@ -10,7 +10,7 @@ The words in these documents have one meaning each. See the glossary in [CONTEXT
 npm i @zukhruf/diagram
 ```
 
-The peer dependencies are `react` 19, `motion` 12 and `tailwindcss` 4. The other dependencies, for example `vgpu` for the effects, install with the package.
+The peer dependencies are `react` 19, `motion` 12 and `tailwindcss` 4.2 or later. The other dependencies, for example `vgpu` for the effects, install with the package.
 
 Import the stylesheet in the Tailwind CSS file of the app, after Tailwind:
 

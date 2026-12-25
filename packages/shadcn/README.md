@@ -12,7 +12,7 @@ The words in these documents have one meaning each. See the glossary in [CONTEXT
 npm i @zukhruf/shadcn
 ```
 
-The peer dependencies are `react` 19, `react-dom` 19 and `tailwindcss` 4.1 or later. The other dependencies, for example `@base-ui/react` and `lucide-react`, install with the package.
+The peer dependencies are `react` 19, `react-dom` 19 and `tailwindcss` 4.3 or later. The other dependencies, for example `@base-ui/react` and `lucide-react`, install with the package.
 
 Import the stylesheet in the Tailwind CSS file of the app, after Tailwind:
 
