@@ -6,5 +6,5 @@ export {
   type DataFiles,
   type DataFilesProblem,
 } from './dataset-files.ts';
-export { DatasetFolder } from './dataset-folder.ts';
+export { DatasetRepository } from './dataset-repository.ts';
 export { RefusedCardError } from './errors.ts';

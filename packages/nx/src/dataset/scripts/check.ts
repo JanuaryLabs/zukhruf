@@ -6,7 +6,7 @@ import { type DirEntry, DirFileSystem } from '@zukhruf/fs';
 import {
   type DataFilesProblem,
   type DatasetFiles,
-  DatasetFolder,
+  DatasetRepository,
   RefusedCardError,
 } from '@zukhruf/hugging-face';
 
@@ -24,14 +24,14 @@ class ProjectData extends DirFileSystem {
   }
 }
 
-const lines = await check(new DatasetFolder(new ProjectData('.')));
+const lines = await check(new DatasetRepository(new ProjectData('.')));
 for (const line of lines) console.error(line);
 if (lines.length > 0) process.exitCode = 1;
 
-async function check(folder: DatasetFolder): Promise<string[]> {
+async function check(repository: DatasetRepository): Promise<string[]> {
   let dataset: DatasetFiles;
   try {
-    dataset = await folder.resolve();
+    dataset = await repository.resolve();
   } catch (error) {
     if (!(error instanceof RefusedCardError)) throw error;
     // The message names the file, README.md or .huggingface.yaml.

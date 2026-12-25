@@ -15,7 +15,7 @@ import {
 import {
   DatasetCard,
   type DatasetFiles,
-  DatasetFolder,
+  DatasetRepository,
   RefusedCardError,
 } from './index.ts';
 
@@ -65,8 +65,10 @@ void test('the folder of each recorded case gives the answer of card.resolve for
 
   const actual = await Promise.all(
     names.map(async (name) => {
-      const folder = new DatasetFolder(new DirFileSystem(join(cases, name)));
-      return [name, await shown(() => folder.resolve())];
+      const repository = new DatasetRepository(
+        new DirFileSystem(join(cases, name)),
+      );
+      return [name, await shown(() => repository.resolve())];
     }),
   );
 
@@ -89,7 +91,7 @@ void test('a folder that cannot be listed rejects with the error of its file sys
   };
 
   await assert.rejects(
-    new DatasetFolder(unlisted).resolve(),
+    new DatasetRepository(unlisted).resolve(),
     (thrown) => thrown === error,
   );
 });
@@ -98,7 +100,7 @@ void test('a root that is not there rejects with the error of its file system, a
   const missing = new DirFileSystem(join(cases, 'no-such-case'));
 
   await assert.rejects(
-    new DatasetFolder(missing).resolve(),
+    new DatasetRepository(missing).resolve(),
     (thrown) => thrown instanceof FileNotFoundError,
   );
 });
@@ -108,7 +110,7 @@ void test('a refused .huggingface.yaml rejects with a RefusedCardError that name
   await writeFile(join(directory.path, '.huggingface.yaml'), 'configs: 1\n');
 
   await assert.rejects(
-    new DatasetFolder(new DirFileSystem(directory.path)).resolve(),
+    new DatasetRepository(new DirFileSystem(directory.path)).resolve(),
     {
       name: 'RefusedCardError',
       message: 'The configs of .huggingface.yaml are a list, not 1',
@@ -121,7 +123,7 @@ void test('a README.md that is there and cannot be read rejects, and is not a mi
   await mkdir(join(directory.path, 'README.md'));
 
   await assert.rejects(
-    new DatasetFolder(new DirFileSystem(directory.path)).resolve(),
+    new DatasetRepository(new DirFileSystem(directory.path)).resolve(),
     { code: 'EISDIR' },
   );
 });

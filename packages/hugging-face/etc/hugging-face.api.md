@@ -90,7 +90,7 @@ export class DatasetFiles {
 }
 
 // @public
-export class DatasetFolder {
+export class DatasetRepository {
     constructor(fileSystem: FileSystem);
     resolve(): Promise<DatasetFiles>;
 }

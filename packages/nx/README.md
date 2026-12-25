@@ -1054,7 +1054,7 @@ The backlog item of the area is #8921.
 
 > Status: shipped (#9426).
 
-Every dataset of these repos is a Hugging Face dataset: a `README.md` card whose `configs` name the data files of each split. A data file that no split names is a file that `load_dataset` never reads, and a split path that matches no file makes it fail. The `dataset` area is an Nx inference plugin. It gives each project tagged `type:dataset` a `dataset` target that checks the project folder against its card with `DatasetFolder` of [`@zukhruf/hugging-face`](../hugging-face/README.md) ([ADR 0037](./docs/adr/0037-a-dataset-project-gets-a-dataset-target-that-checks-its-folder-against-its-card.md)). The rule `no-untagged-dataset` of `@zukhruf/eslint` makes a project named `…dataset` carry the tag, and the [dataset generator](#dataset-generator) writes a new dataset project that passes both.
+Every dataset of these repos is a Hugging Face dataset: a `README.md` card whose `configs` name the data files of each split. A data file that no split names is a file that `load_dataset` never reads, and a split path that matches no file makes it fail. The `dataset` area is an Nx inference plugin. It gives each project tagged `type:dataset` a `dataset` target that checks the project folder against its card with `DatasetRepository` of [`@zukhruf/hugging-face`](../hugging-face/README.md) ([ADR 0037](./docs/adr/0037-a-dataset-project-gets-a-dataset-target-that-checks-its-folder-against-its-card.md)). The rule `no-untagged-dataset` of `@zukhruf/eslint` makes a project named `…dataset` carry the tag, and the [dataset generator](#dataset-generator) writes a new dataset project that passes both.
 
 ### Use the dataset area
 

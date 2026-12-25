@@ -28,7 +28,7 @@ const node =
 /**
  * Gives the `dataset` target to each project tagged `type:dataset` (ADR
  * 0037). It checks the project folder against its Hugging Face card with
- * `DatasetFolder` of `@zukhruf/hugging-face`, prints each problem and fails
+ * `DatasetRepository` of `@zukhruf/hugging-face`, prints each problem and fails
  * when there is one.
  */
 export const createNodes: CreateNodes = [

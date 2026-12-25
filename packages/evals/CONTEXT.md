@@ -311,7 +311,7 @@ A block of rows of a parquet file, whose columns are compressed one by one, so a
 _Avoid_: page (a part of one column inside a row group), chunk, batch
 
 **Split files**:
-The files that hold one split of one config of a Hugging Face dataset card, in order: the paths of the card, each name as it is and each glob, such as `corpus/test-*`, as its matches in the order of their bytes. `DatasetFolder` of `@zukhruf/hugging-face` gives them. A **shard** is one of these files, such as `test-00000-of-00004.parquet`, which `push_to_hub` writes at about 500 MB each. A split reads its shards one after another, as datasets' parquet builder walks them by `file_idx`, and all of them have one extension, `.jsonl` or `.parquet` (ranking ADR 0022).
+The files that hold one split of one config of a Hugging Face dataset card, in order: the paths of the card, each name as it is and each glob, such as `corpus/test-*`, as its matches in the order of their bytes. `DatasetRepository` of `@zukhruf/hugging-face` gives them. A **shard** is one of these files, such as `test-00000-of-00004.parquet`, which `push_to_hub` writes at about 500 MB each. A split reads its shards one after another, as datasets' parquet builder walks them by `file_idx`, and all of them have one extension, `.jsonl` or `.parquet` (ranking ADR 0022).
 _Avoid_: partition (a word of databases for data split by a key; shards split by size), part, chunk
 
 **Topics**:

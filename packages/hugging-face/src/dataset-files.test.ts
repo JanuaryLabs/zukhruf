@@ -10,7 +10,7 @@ import {
   type ConfigFiles,
   DatasetCard,
   type DatasetFiles,
-  DatasetFolder,
+  DatasetRepository,
   RefusedCardError,
 } from './index.ts';
 
@@ -57,11 +57,11 @@ function readOracle(): Oracle {
   return oracle;
 }
 
-/** The answer for a case folder, or `refused` for its card. dataset-folder.test.ts proves that card.resolve gives the same. */
+/** The answer for a case folder, or `refused` for its card. dataset-repository.test.ts proves that card.resolve gives the same. */
 async function resolveCase(name: string): Promise<DatasetFiles | 'refused'> {
   const folder = new DirFileSystem(join(testing, 'cases', name));
   try {
-    return await new DatasetFolder(folder).resolve();
+    return await new DatasetRepository(folder).resolve();
   } catch (error) {
     if (error instanceof RefusedCardError) return 'refused';
     throw error;

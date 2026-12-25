@@ -7,7 +7,7 @@ const README = 'README.md';
 const STANDALONE_YAML = '.huggingface.yaml';
 
 /** A dataset repository as a folder: README.md, .huggingface.yaml and the data files. */
-export class DatasetFolder {
+export class DatasetRepository {
   readonly #fileSystem: FileSystem;
 
   constructor(fileSystem: FileSystem) {

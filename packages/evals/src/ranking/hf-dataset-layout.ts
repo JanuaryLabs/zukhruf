@@ -17,7 +17,7 @@ import {
   DatasetCard,
   type DatasetConfig,
   type DatasetFiles,
-  DatasetFolder,
+  DatasetRepository,
   RefusedCardError,
 } from '@zukhruf/hugging-face';
 
@@ -99,7 +99,7 @@ const READERS = new Map<string, (name: string) => RowFile>([
  * (retrieval_dataset_loaders.py:123-200), `<subset>-corpus`,
  * `<subset>-queries` and `<subset>-qrels`, or with no subset `corpus`,
  * `queries` (or `query`) and `default` (or `qrels`). A split is the list of
- * its files in the order of the card, as `DatasetFolder` of
+ * its files in the order of the card, as `DatasetRepository` of
  * `@zukhruf/hugging-face` resolves them, and its files are JSON Lines or
  * parquet (ranking ADR 0022).
  */
@@ -349,7 +349,7 @@ export class HfDatasetLayout<Q = string> implements Layout<Q> {
 
 async function readDataset(fileSystem: FileSystem): Promise<DatasetFiles> {
   try {
-    return await new DatasetFolder(fileSystem).resolve();
+    return await new DatasetRepository(fileSystem).resolve();
   } catch (error) {
     if (!(error instanceof RefusedCardError)) throw error;
     throw refusedCard(error);

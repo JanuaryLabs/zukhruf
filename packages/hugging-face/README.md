@@ -51,14 +51,14 @@ dataset.undeclared; // ['data/notes.txt']: a data file that no config claims
 
 ## Read a dataset from a folder
 
-`DatasetFolder` takes a `FileSystem` of [`@zukhruf/fs`](../fs/README.md). Its `resolve` reads `README.md` and `.huggingface.yaml`, lists every file, and resolves. Each of the two files may be absent.
+`DatasetRepository` takes a `FileSystem` of [`@zukhruf/fs`](../fs/README.md). Its name is the term of Hugging Face for a `README.md` with its data files, on the Hub or as a folder. Its `resolve` reads `README.md` and `.huggingface.yaml`, lists every file, and resolves. Each of the two files may be absent.
 
 ```ts
 import { DirFileSystem } from '@zukhruf/fs';
-import { DatasetFolder } from '@zukhruf/hugging-face';
+import { DatasetRepository } from '@zukhruf/hugging-face';
 
-const folder = new DatasetFolder(new DirFileSystem('datasets/search'));
-const dataset = await folder.resolve();
+const repository = new DatasetRepository(new DirFileSystem('datasets/search'));
+const dataset = await repository.resolve();
 dataset.card; // the DatasetCard that it read
 dataset.configs; // the files or the problems of each config
 ```
@@ -139,19 +139,19 @@ The line numbers are those of `datasets` 5.2.0, `huggingface_hub` 2.8.0 (`repoca
 |                              | A data file that the winning rule leaves out gives `unplaced-files`, also when the winner places no data file at all. A hidden file, a file in a hidden or `__` folder and the six ignored names are never in it. When (2) or (3) wins, its files give `unsupported-files`, and the data files beside them give `unplaced-files` too. The files of a problem are in byte order                                                                                                                                                   | `datasets` drops the first with no message          |
 |                              | A card with no config gives one config, `default`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | `load.py:465-472`                                   |
 | `undeclared`                 | The data files that no config claims, in byte order. A config with patterns claims each file that one of them matches, also when another of its patterns is a problem. A config with no patterns claims every data file below its `data_dir` or the root, whatever its search gave. A pattern refused as `unsupported-pattern` claims no file. A hidden file, a file in a hidden or `__` folder and the six ignored names are never undeclared: `datasets` skips them                                                            | `datasets` leaves them unread with no message       |
-| `DatasetFolder#resolve`      | `README.md` and `.huggingface.yaml` are read, and each may be absent. Every file is listed once, and `resolve` of the card gets the paths                                                                                                                                                                                                                                                                                                                                                                                        | `load_dataset_builder(folder)`                      |
+| `DatasetRepository#resolve`  | `README.md` and `.huggingface.yaml` are read, and each may be absent. Every file is listed once, and `resolve` of the card gets the paths                                                                                                                                                                                                                                                                                                                                                                                        | `load_dataset_builder(folder)`                      |
 | `withSplit`                  | A new config, or the entry of the split replaced. The other splits and keys stay. A config with no `data_files` gets that split alone. The configs are sorted by name. A card that `parse` would refuse is a `RangeError`                                                                                                                                                                                                                                                                                                        | `utils/metadata.py:166-177`                         |
 
 The split keywords are `train` and `training`; `validation`, `valid`, `dev` and `val`; `test`, `testing`, `eval` and `evaluation` (`data_files.py:43-47`). They are case-sensitive.
 
 ## Errors
 
-| Error                        | When                                                                                                                                            | What the caller does                                        |
-| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
-| `RefusedCardError`           | Thrown, and rejected by `DatasetFolder#resolve`: the text of the card or of `.huggingface.yaml` breaks a rule of `parse`                        | Tell the author. Nothing else can be said about the dataset |
-| `RangeError`                 | Thrown: `withSplit` would give a card that `parse` refuses                                                                                      | Fix the code                                                |
-| `TypeError`                  | Thrown: `resolve` got a path that is not relative                                                                                               | Fix the code                                                |
-| An error of the `FileSystem` | Rejected by `DatasetFolder#resolve`, as it is. A root that is not there is one. A `README.md` that is there and cannot be read is not "no card" | What the caller does for its file system                    |
+| Error                        | When                                                                                                                                                | What the caller does                                        |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| `RefusedCardError`           | Thrown, and rejected by `DatasetRepository#resolve`: the text of the card or of `.huggingface.yaml` breaks a rule of `parse`                        | Tell the author. Nothing else can be said about the dataset |
+| `RangeError`                 | Thrown: `withSplit` would give a card that `parse` refuses                                                                                          | Fix the code                                                |
+| `TypeError`                  | Thrown: `resolve` got a path that is not relative                                                                                                   | Fix the code                                                |
+| An error of the `FileSystem` | Rejected by `DatasetRepository#resolve`, as it is. A root that is not there is one. A `README.md` that is there and cannot be read is not "no card" | What the caller does for its file system                    |
 
 A problem is a value of a refused config, and never thrown:
 
@@ -188,24 +188,24 @@ Later, each with its trigger:
 
 `@zukhruf/evals` and `@zukhruf/nx` use the package. elt, capricious and mteb are planned consumers, and each moves in its own item:
 
-| Consumer                                         | How                                                                                                            | Record                                                                                                                          |
-| ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `HfDatasetLayout` of `@zukhruf/evals`            | `DatasetFolder#resolve`, then the files of a split; `withSplit` and `toString` for a write                     | [ADR 0001](./docs/adr/0001-the-dataset-card-and-its-data-files-are-a-package-since-elt-needs-them-without-evals.md)             |
-| The dataset check and generator of `@zukhruf/nx` | `problems` and `undeclared` beside its own rule; `withSplit` for a new card                                    | #9426, [ADR 0003](./docs/adr/0003-the-resolver-takes-paths-and-reads-no-disk.md)                                                |
-| elt, `@eltjs/sdk-hugging-face-dataset`           | `parse`, `replacedBy` and `resolve` with the paths of a commit                                                 | elt #10078, [ADR 0001](./docs/adr/0001-the-dataset-card-and-its-data-files-are-a-package-since-elt-needs-them-without-evals.md) |
-| capricious, `packages/datasets`                  | `withSplit` to write a release, `DatasetFolder#resolve` to check it, `patterns` to list the splits of a config | capricious #10995                                                                                                               |
-| mteb, `RetrievalDatasetLoader`                   | `parse` and `patterns` only, since its repository gives no listing                                             | mteb #10996                                                                                                                     |
+| Consumer                                         | How                                                                                                                | Record                                                                                                                          |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
+| `HfDatasetLayout` of `@zukhruf/evals`            | `DatasetRepository#resolve`, then the files of a split; `withSplit` and `toString` for a write                     | [ADR 0001](./docs/adr/0001-the-dataset-card-and-its-data-files-are-a-package-since-elt-needs-them-without-evals.md)             |
+| The dataset check and generator of `@zukhruf/nx` | `problems` and `undeclared` beside its own rule; `withSplit` for a new card                                        | #9426, [ADR 0003](./docs/adr/0003-the-resolver-takes-paths-and-reads-no-disk.md)                                                |
+| elt, `@eltjs/sdk-hugging-face-dataset`           | `parse`, `replacedBy` and `resolve` with the paths of a commit                                                     | elt #10078, [ADR 0001](./docs/adr/0001-the-dataset-card-and-its-data-files-are-a-package-since-elt-needs-them-without-evals.md) |
+| capricious, `packages/datasets`                  | `withSplit` to write a release, `DatasetRepository#resolve` to check it, `patterns` to list the splits of a config | capricious #10995                                                                                                               |
+| mteb, `RetrievalDatasetLoader`                   | `parse` and `patterns` only, since its repository gives no listing                                                 | mteb #10996                                                                                                                     |
 
 ## The same concepts in other systems
 
-| Concept                                   | Other systems                                                                                                                                                                              |
-| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `DatasetCard`                             | `DatasetCard` of `huggingface_hub` (`repocard.py:420`)                                                                                                                                     |
-| `card.configs`, `card.defaultConfig`      | `MetadataConfigs` and its `get_default_config_name` of `datasets` (`utils/metadata.py:46-189`); `get_dataset_config_names(folder)`                                                         |
-| `DatasetConfig.patterns`                  | `sanitize_patterns` (`data_files.py:123-161`) and `DataFilesPatternsDict` (`:796`)                                                                                                         |
-| `new DatasetFolder(fileSystem).resolve()` | `load_dataset_builder(folder)`                                                                                                                                                             |
-| `ConfigFiles.splits`                      | `builder.config.data_files`, a `DataFilesDict` (`data_files.py:650`)                                                                                                                       |
-| `resolve(paths)`                          | `resolve_pattern` (`data_files.py:303-406`), which lists a file system. .NET's `Matcher.Match` of `Microsoft.Extensions.FileSystemGlobbing` matches given paths (from memory, not checked) |
+| Concept                                       | Other systems                                                                                                                                                                              |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `DatasetCard`                                 | `DatasetCard` of `huggingface_hub` (`repocard.py:420`)                                                                                                                                     |
+| `card.configs`, `card.defaultConfig`          | `MetadataConfigs` and its `get_default_config_name` of `datasets` (`utils/metadata.py:46-189`); `get_dataset_config_names(folder)`                                                         |
+| `DatasetConfig.patterns`                      | `sanitize_patterns` (`data_files.py:123-161`) and `DataFilesPatternsDict` (`:796`)                                                                                                         |
+| `new DatasetRepository(fileSystem).resolve()` | `load_dataset_builder(folder)`                                                                                                                                                             |
+| `ConfigFiles.splits`                          | `builder.config.data_files`, a `DataFilesDict` (`data_files.py:650`)                                                                                                                       |
+| `resolve(paths)`                              | `resolve_pattern` (`data_files.py:303-406`), which lists a file system. .NET's `Matcher.Match` of `Microsoft.Extensions.FileSystemGlobbing` matches given paths (from memory, not checked) |
 
 ## Why no npm package does this
 
@@ -261,7 +261,7 @@ export type DataFilesPatterns = ReadonlyMap<
 >;
 
 /** A dataset repository as a folder: README.md, .huggingface.yaml and the data files. */
-export class DatasetFolder {
+export class DatasetRepository {
   constructor(fileSystem: FileSystem);
   /** Reads README.md and .huggingface.yaml (each may be absent), lists every file, resolves. Rejects with RefusedCardError; every other error is the file system's own. */
   resolve(): Promise<DatasetFiles>;
