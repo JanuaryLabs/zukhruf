@@ -26,6 +26,7 @@ import {
   type StartOptions,
 } from './index.ts';
 import { CountedClock } from './testing/counted-clock.ts';
+import { moduleArgs } from './testing/node.ts';
 import {
   Processes,
   blockUntil,
@@ -668,6 +669,38 @@ test('a started process whose parent is killed with SIGKILL ends, and so does it
   // Assert
   assert.equal(await processes.gone(t.signal), true);
 });
+
+void test.each(
+  [
+    ['passes over a process that is gone at its kill', 'ESRCH', 'disposed\n'],
+    ['throws an error of its kill that is not ESRCH', 'EPERM', 'EPERM\n'],
+  ] as const,
+  ([does, code, printed]) =>
+    test(`the disposal of Processes ${does}`, async () => {
+      // Arrange: a program of its own, because the tests of this file share one
+      // process.kill.
+      const program = new Command(
+        process.execPath,
+        moduleArgs(
+          `import { Processes } from ${JSON.stringify(import.meta.resolve('./testing/processes.ts'))};
+           process.kill = () => { throw Object.assign(new Error(), { code: '${code}' }); };
+           try {
+             new Processes([process.pid])[Symbol.dispose]();
+             console.log('disposed');
+           } catch (error) {
+             console.log(error.code);
+           }`,
+        ),
+        { clock: globalThis, env: { PATH: process.env.PATH } },
+      );
+
+      // Act
+      const { stdout } = await program.run();
+
+      // Assert
+      assert.equal(stdout, printed);
+    }),
+);
 
 test('a process that ignores SIGTERM ends at the grace when its parent is killed with SIGKILL during a stop', async (t) => {
   // Arrange: the keeper waits the grace with the `sleep` on the PATH of the

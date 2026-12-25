@@ -31,10 +31,12 @@ function readState(pid: number): string {
   }
 }
 
-/** Whether `pid` runs: it exists and is not a zombie that waits for its parent. */
+/**
+ * Whether `pid` runs: it exists and has not ended. ps shows Z for a zombie that
+ * waits for its parent, and on Linux X for one that its parent is reaping.
+ */
 export function running(pid: number): boolean {
-  const state = readState(pid);
-  return state !== '' && !state.startsWith('Z');
+  return /^[^ZX]/.test(readState(pid));
 }
 
 /**
@@ -123,7 +125,14 @@ export class Processes implements Disposable {
   }
 
   [Symbol.dispose](): void {
-    for (const pid of this.#running()) process.kill(pid, 'SIGKILL');
+    for (const pid of this.#running()) {
+      try {
+        process.kill(pid, 'SIGKILL');
+      } catch (error) {
+        // The process can end between the look of ps and the signal.
+        if (Reflect.get(Object(error), 'code') !== 'ESRCH') throw error;
+      }
+    }
   }
 
   #running(): number[] {

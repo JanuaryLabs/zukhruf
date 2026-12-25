@@ -156,19 +156,17 @@ test('an abort of a process that ignores SIGTERM sends SIGKILL to its group when
   const reason = new Error('stop');
   const run = command.run({ signal: controller.signal });
   const pid = await pidIn(pids, t.signal);
-  try {
-    // Act
-    controller.abort(reason);
-    const rejected = assert.rejects(run, (error) => error === reason);
-    const killedAt = await clock.nextAsync();
+  using _process = new Processes([pid]);
 
-    // Assert
-    assert.equal(killedAt, 7000);
-    await rejected;
-    assert.equal(running(pid), false);
-  } finally {
-    if (running(pid)) process.kill(pid, 'SIGKILL');
-  }
+  // Act
+  controller.abort(reason);
+  const rejected = assert.rejects(run, (error) => error === reason);
+  const killedAt = await clock.nextAsync();
+
+  // Assert
+  assert.equal(killedAt, 7000);
+  await rejected;
+  assert.equal(running(pid), false);
 });
 
 test('the grace is 5 seconds when the command gives none', async (t) => {
@@ -182,19 +180,16 @@ test('the grace is 5 seconds when the command gives none', async (t) => {
   });
   const controller = new AbortController();
   const run = command.run({ signal: controller.signal });
-  const pid = await pidIn(pids, t.signal);
-  try {
-    // Act
-    controller.abort(new Error('stop'));
-    const rejected = assert.rejects(run, { message: 'stop' });
-    const killedAt = await clock.nextAsync();
+  using _process = new Processes([await pidIn(pids, t.signal)]);
 
-    // Assert
-    assert.equal(killedAt, 5000);
-    await rejected;
-  } finally {
-    if (running(pid)) process.kill(pid, 'SIGKILL');
-  }
+  // Act
+  controller.abort(new Error('stop'));
+  const rejected = assert.rejects(run, { message: 'stop' });
+  const killedAt = await clock.nextAsync();
+
+  // Assert
+  assert.equal(killedAt, 5000);
+  await rejected;
 });
 
 test('a run whose parent is killed with SIGKILL ends, and so does its child', async (t) => {
