@@ -428,6 +428,95 @@ void test.each(
     }),
 );
 
+test('a run gives the same named error for a missing output and for an output path through a file', async () => {
+  // Arrange
+  await using missing = await new TemporaryFiles().directory('incremental-', {
+    files,
+  });
+  await using throughFile = await new TemporaryFiles().directory(
+    'incremental-',
+    { files },
+  );
+
+  // Act
+  const ofMissing = await drain(
+    pipelineOf(missing.path, [rank(missing.path, async () => {})]).run(),
+  );
+  const ofThroughFile = await drain(
+    pipelineOf(throughFile.path, [
+      rank(throughFile.path, writes(throughFile.path, 'runs', 'a file')),
+    ]).run(),
+  );
+
+  // Assert
+  assert.ok(ofThroughFile.error instanceof StageFailedError);
+  assert.ok(ofThroughFile.error.cause instanceof MissingOutputError);
+  assert.equal(ofThroughFile.error.cause.path, 'runs/rank.txt');
+  assert.deepEqual(ofThroughFile, ofMissing);
+});
+
+test('a stage whose output folder became a file runs again with a deleted output, and can put it right', async () => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('incremental-', {
+    files,
+  });
+  const ranking = rank(root.path, async () => {
+    await rm(join(root.path, 'runs'), { recursive: true, force: true });
+    await put(root.path, 'runs/rank.txt', 'ranked');
+  });
+  await Array.fromAsync(pipelineOf(root.path, [ranking]).run());
+  await rm(join(root.path, 'runs'), { recursive: true });
+  await put(root.path, 'runs', 'a file');
+
+  // Act
+  const events = await Array.fromAsync(pipelineOf(root.path, [ranking]).run());
+
+  // Assert
+  assert.deepEqual(events, [
+    {
+      type: 'start',
+      stage: 'rank',
+      reasons: [{ kind: 'output', path: 'runs/rank.txt', change: 'deleted' }],
+    },
+    { type: 'done', stage: 'rank' },
+  ]);
+});
+
+test('a stage whose code module has a path through a file runs with unresolved code', async () => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('incremental-', {
+    files,
+  });
+  const ranking = rank(root.path, writes(root.path, 'runs/rank.txt', 'ranked'));
+  await Array.fromAsync(pipelineOf(root.path, [ranking]).run());
+  const module = join(root.path, 'code/rank.ts/part.ts');
+
+  // Act
+  const events = await Array.fromAsync(
+    pipelineOf(root.path, [
+      { ...ranking, code: [pathToFileURL(module)] },
+    ]).run(),
+  );
+
+  // Assert
+  assert.deepEqual(events, [
+    {
+      type: 'start',
+      stage: 'rank',
+      reasons: [
+        { kind: 'module', path: 'code/rank.ts', change: 'deleted' },
+        {
+          kind: 'untracked-code',
+          module,
+          specifier: module,
+          why: 'unresolved',
+        },
+      ],
+    },
+    { type: 'done', stage: 'rank' },
+  ]);
+});
+
 // The files above with code that imports an installed package.
 const withPackage: Readonly<Record<string, string>> = {
   ...files,

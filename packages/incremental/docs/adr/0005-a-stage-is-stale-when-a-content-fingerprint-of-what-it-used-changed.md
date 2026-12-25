@@ -1,5 +1,11 @@
 # A stage is stale when a content fingerprint of what it used changed
 
+Changed 2026-12-25 (#10294): a path that goes through a file, such as `out/a.txt` when `out` is a file, counts as a missing file. The system gives `ENOTDIR` for it, not `ENOENT`, and that error left `plan` and `run` as it was.
+
+- **An input or an output at such a path is missing,** so the stage is stale with the reason `deleted` when the lock records the file. The stage can then put the path right. An output that is still at such a path after the run is a `MissingOutputError`. Ninja 1.13.1 also takes both codes as a missing file ([`src/disk_interface.cc`](https://github.com/ninja-build/ninja/blob/v1.13.1/src/disk_interface.cc#L225) line 225).
+- **A code module at such a path is `unresolved`,** as a relative import of it was already. Node 26.15.0 gives `ERR_MODULE_NOT_FOUND` for both.
+- **The lock is the exception: a lock path through a file still ends `plan` and `planPrune` with `ENOTDIR`, and `run` and `prune` with the `MissingError` of the file lock.** No run can write a lock there. An empty lock would make `plan` say that no stage ever ran, and `planPrune` say that nothing is left to delete.
+
 Superseded in part on 2026-12-12 (#8008) for the runtime. The runtime is no longer part of a stage's fingerprint; a stage that depends on it puts it in its definition ([ADR 0010](./0010-the-runtime-is-not-part-of-a-stages-fingerprint.md)).
 
 Status: Accepted 2026-12-10 (backlog #7756): Ezz gave the go on the API with its name.

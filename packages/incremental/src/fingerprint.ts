@@ -1,13 +1,11 @@
 import { createHash, hash } from 'node:crypto';
-import { type Stats, createReadStream } from 'node:fs';
+import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
 import type { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
 import canonicalize from 'canonicalize';
-
-import { isErrno } from '@zukhruf/fs';
 
 import { filesMatching, filesUnder, requireText } from './disk-names.ts';
 import { isHeld } from './held-files.ts';
@@ -73,13 +71,8 @@ async function filesAt(
   path: RelativePath,
 ): Promise<RelativePath[]> {
   const absolute = join(root, path);
-  let stats: Stats;
-  try {
-    stats = await stat(absolute);
-  } catch (error) {
-    if (isErrno(error, 'ENOENT')) return [];
-    throw error;
-  }
+  const stats = await stat(absolute, { throwIfNoEntry: false });
+  if (stats === undefined) return [];
   if (stats.isFile()) return [posixPath(relative(root, absolute))];
   if (!stats.isDirectory()) return [];
   return (await filesUnder(absolute)).map((file) =>

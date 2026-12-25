@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Visitor, parseSync } from 'oxc-parser';
 import { ResolverFactory } from 'oxc-resolver';
 
-import { isErrno } from '@zukhruf/fs';
+import { isErrno, isMissingFileError } from '@zukhruf/fs';
 
 import {
   type DiskName,
@@ -123,7 +123,7 @@ export async function codeIdentity(
     try {
       file = requireText(await realPath(listed));
     } catch (error) {
-      if (!isErrno(error, 'ENOENT')) throw error;
+      if (!isMissingFileError(error)) throw error;
       untracked.push(untrackedCode(listed, listed, 'unresolved'));
       continue;
     }

@@ -1213,6 +1213,23 @@ void test.each(
     }),
 );
 
+test('a plan with a lock path through a file rejects with ENOTDIR', async () => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('incremental-', {
+    files: { ...files, plain: 'a file' },
+  });
+
+  // Act
+  const planned = new Pipeline({
+    root: root.path,
+    lock: 'plain/incremental.lock.json',
+    stages: [stage(root.path, 'rank')],
+  }).plan();
+
+  // Assert
+  await assert.rejects(planned, { code: 'ENOTDIR' });
+});
+
 test('a plan reads as one line for each step, and as JSON', async () => {
   // Arrange
   await using root = await new TemporaryFiles().directory('incremental-', {

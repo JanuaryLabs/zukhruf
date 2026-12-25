@@ -357,13 +357,12 @@ export class Pipeline {
 
   // Each declared output is there after the run: a file, or a folder.
   async #checkOutputs(outputs: readonly RelativePath[]): Promise<void> {
-    for (const output of outputs)
-      try {
-        await stat(join(this.#root, output));
-      } catch (error) {
-        if (isErrno(error, 'ENOENT')) throw new MissingOutputError(output);
-        throw error;
-      }
+    for (const output of outputs) {
+      const stats = await stat(join(this.#root, output), {
+        throwIfNoEntry: false,
+      });
+      if (stats === undefined) throw new MissingOutputError(output);
+    }
   }
 
   // Puts the policy of each declared stage in its entry, also of a stage that

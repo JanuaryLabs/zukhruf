@@ -2975,6 +2975,23 @@ test('a prune over no lock file gives no event and writes no lock', async () => 
   await assert.rejects(text(root.path, lockName), { code: 'ENOENT' });
 });
 
+test('planPrune with a lock path through a file rejects with ENOTDIR', async () => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('prune-', {
+    files: { ...files, plain: 'a file' },
+  });
+
+  // Act
+  const planned = new Pipeline({
+    root: root.path,
+    lock: `plain/${lockName}`,
+    stages: [],
+  }).planPrune();
+
+  // Assert
+  await assert.rejects(planned, { code: 'ENOTDIR' });
+});
+
 void test.each(
   [
     {
