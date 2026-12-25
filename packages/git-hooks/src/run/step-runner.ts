@@ -17,6 +17,16 @@ export interface StepsResult {
   readonly outcomes: readonly Outcome[];
 }
 
+// What a hook gave: the result of its steps, or, when every step passed or
+// skipped, a stop for a reason that no step gave.
+export type HookResult =
+  | StepsResult
+  | {
+      readonly kind: 'stopped';
+      readonly outcomes: StepsResult['outcomes'];
+      readonly reason: string;
+    };
+
 // Runs the steps of a hook on one subject in order, and stops at the first
 // fail. It prints the outcome of each step under the name of the step. A
 // notice that the subject or its snapshots give while a step runs is printed

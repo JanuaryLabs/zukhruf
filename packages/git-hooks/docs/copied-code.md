@@ -54,6 +54,13 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 - Differs: the source serves released tarballs and answers 404 for the rest; the copy answers 404 for every tarball.
 - A fix in one copy goes into the other, and the commit names both files; a third place extracts it (#8099).
 
+### The stop after the steps as the last outcome
+
+- Places: `preCommit` (the source) and `prePush` (the copy, #9989) in `src/testing.ts`.
+- Same: a `stopped` result gives its outcomes and then a fail with its reason; any other result gives its outcomes.
+- Differs: nothing but the runner that gave the result.
+- A fix in one copy goes into the other; a third hook that stops after its steps extracts it.
+
 ## Test helpers of one name, in two places
 
 Found by copy-check's near-copy check (#6122).

@@ -2,17 +2,7 @@ import { Commit } from '../commit.ts';
 import { gitIn } from '../git.ts';
 import { Snapshots } from '../snapshot/snapshots.ts';
 import type { Step } from '../step.ts';
-import { type HookRun, StepRunner, type StepsResult } from './step-runner.ts';
-
-// What the pre-commit hook gave: the result of its steps, or, when every
-// step passed or skipped, a stop for a reason that no step gave.
-export type PreCommitResult =
-  | StepsResult
-  | {
-      readonly kind: 'stopped';
-      readonly outcomes: StepsResult['outcomes'];
-      readonly reason: string;
-    };
+import { type HookResult, type HookRun, StepRunner } from './step-runner.ts';
 
 interface PreCommitRun extends HookRun {
   // The hook environment without the git variables of the repo, for tools.
@@ -28,7 +18,7 @@ interface PreCommitRun extends HookRun {
 export async function runPreCommit(
   { root, hookEnvironment, toolEnvironment, print }: PreCommitRun,
   steps: readonly Step<Commit>[],
-): Promise<PreCommitResult> {
+): Promise<HookResult> {
   const runner = new StepRunner(print);
   await using snapshots = new Snapshots({
     hook: 'pre-commit',

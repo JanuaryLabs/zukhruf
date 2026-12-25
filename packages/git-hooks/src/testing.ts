@@ -37,7 +37,8 @@ export async function preCommit(
 
 // Runs pre-push steps on a push to `remote`. `input` holds the lines that git
 // gives the hook on its standard input: `<local ref> <local sha> <remote ref>
-// <remote sha>` for each ref update.
+// <remote sha>` for each ref update. When the hook would stop the push after
+// the steps, because a ref moved while they ran, the last outcome is that fail.
 export async function prePush(
   {
     root,
@@ -52,18 +53,20 @@ export async function prePush(
   },
   steps: readonly Step<Push>[],
 ): Promise<readonly Outcome[]> {
-  const { outcomes } = await runPrePush(
+  const result = await runPrePush(
     {
       root,
       hookEnvironment: environment,
       toolEnvironment: await withoutRepoVariables(environment),
       print: () => {},
       remote,
-      input,
+      input: Buffer.from(input),
     },
     steps,
   );
-  return outcomes;
+  return result.kind === 'stopped'
+    ? [...result.outcomes, { kind: 'fail', message: result.reason }]
+    : result.outcomes;
 }
 
 // Runs commit-msg steps on the message in `file` and on the staged commit.

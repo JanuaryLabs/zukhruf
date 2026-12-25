@@ -10,7 +10,7 @@ export type RunGit = (...args: string[]) => Promise<string>;
 export function gitIn(
   cwd: string,
   environment: NodeJS.ProcessEnv,
-  input?: string,
+  input?: string | Uint8Array,
 ): RunGit {
   return async (...args) => {
     const run = await new Command('git', args, {

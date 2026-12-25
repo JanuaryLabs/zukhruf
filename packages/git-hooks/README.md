@@ -459,7 +459,7 @@ export class OpenApi extends Step<Commit> {
 
 ### How a hook runs its steps
 
-`preCommit`, `prePush` and `commitMsg` run their steps with one loop. The loop runs the steps in order, prints the outcome of each step, and stops at the first fail. When each step passed or skipped, the pre-commit hook writes the tree of the index again: the index guard. When that tree differs from the last staged tree that the steps read, the commit stops: the index changed while the hook ran, for example because another session ran `git add`. At the end, the hook deletes each snapshot that the steps opened.
+`preCommit`, `prePush` and `commitMsg` run their steps with one loop. The loop runs the steps in order, prints the outcome of each step, and stops at the first fail. When each step passed or skipped, the pre-commit hook writes the tree of the index again: the index guard. When that tree differs from the last staged tree that the steps read, the commit stops: the index changed while the hook ran, for example because another session ran `git add`. The pre-push hook has a guard of its own: [a ref that moves while the hook runs](#a-ref-that-moves-while-the-hook-runs). At the end, the hook deletes each snapshot that the steps opened.
 
 ### Test a step
 
@@ -520,6 +520,16 @@ ln -s pre-push.ts .husky/pre-push
 The hook uses `await` at the top level, so Node must read it as a module. When `package.json` has no `"type": "module"`, name the file `pre-push.mts`, and link to that name. The `prepare` script in [Use it](#use-it) tells git where both hooks are.
 
 Git gives the hook the name and the URL of the remote, and one line for each ref that the push changes. `prePush` reads them into a `Push`. It runs the steps in order and prints the outcome of each step. At the first fail, the push stops.
+
+### A ref that moves while the hook runs
+
+Git gives the hook the commit of each pushed ref, and the steps judge that commit. But over some transports, such as `https`, git reads the ref again after the hook. Thus a commit that another session makes on the branch while the hook runs could go out, and no step judged it. When each step passed or skipped, the hook reads each pushed ref again, and stops the push when one moved, whatever the remote is:
+
+```text
+✖ refs/heads/main moved while the hook ran: the steps judged what was there before; push again
+```
+
+The next push gives the new commit to the steps.
 
 ## Merge the remote branch before a push
 
@@ -594,7 +604,7 @@ The step stops the push, and writes nothing, when the merge needs a human:
   pull      main holds 863 commits that origin/main dropped or rewrote: the remote history was rewritten. Merging would bring the old history back; move this checkout onto origin/main instead (re-sync).
   ```
 
-Else the step never stops a push for a reason outside the push. It skips, writes nothing, and the push goes on:
+Else the step never stops a push for a reason outside the push. It skips and writes nothing, and the push goes on, except when the branch moved:
 
 - When git cannot fetch: no network, no access, or no such branch on the remote, as for the first push of a branch:
 
@@ -602,7 +612,7 @@ Else the step never stops a push for a reason outside the push. It skips, writes
   pull      skipped: git fetch of origin/main failed; the push goes on: fatal: couldn't find remote ref refs/heads/main
   ```
 
-- When another session commits on the branch while the step runs. The branch keeps that commit.
+- When another session commits on the branch while the step runs. The branch keeps that commit, and [the push stops after the last step](#a-ref-that-moves-while-the-hook-runs).
 - When HEAD is on no branch.
 - When the push names refs and none of them is HEAD's branch, or sends HEAD's branch only to a remote ref of another name, such as `git push origin main:release`. `git push origin HEAD`, `HEAD:main` and `@` send HEAD's branch.
 - When the push names a URL instead of a remote: there is no remote-tracking ref to fetch into.
@@ -673,7 +683,7 @@ bump      the pre-commit hook of the repo failed on the move of @zukhruf to 0.8.
           …
 ```
 
-Apart from a migration or a pre-commit hook that fails, the step never stops a push for a reason outside the push. It skips, writes nothing, and the push goes on:
+Apart from a migration or a pre-commit hook that fails, the step never stops a push for a reason outside the push. It skips and writes nothing, and the push goes on, except when the branch moved:
 
 - When a file that the move writes has changes that are not committed, in the index or in the working tree. Another session is changing it:
 
@@ -713,7 +723,7 @@ Apart from a migration or a pre-commit hook that fails, the step never stops a p
               package.json: eslint 10.15.0: @zukhruf/eslint@0.8.487 asks for ^11.0.0
   ```
 
-- When another session commits on the branch while the step runs. The branch keeps that commit:
+- When another session commits on the branch while the step runs. The branch keeps that commit, and [the push stops after the last step](#a-ref-that-moves-while-the-hook-runs):
 
   ```text
   bump      skipped: main moved while the step ran, so nothing is committed: fatal: …

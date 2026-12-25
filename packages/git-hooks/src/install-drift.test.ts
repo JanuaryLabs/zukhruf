@@ -436,6 +436,8 @@ test('while a push builds on an install, commits that install two other lockfile
   };
   await stage({ 'probe-dep': repo.tarball.probe1 }, 'one');
   await repo.git('commit', '--quiet', '--no-verify', '-m', 'one');
+  // The commits go to a branch of their own: a commit on main stops the push.
+  await repo.git('switch', '--quiet', '--create', 'other');
   await using push = await new Command(
     'git',
     ['-c', 'core.hooksPath=.husky', 'push', '--quiet', 'origin', 'main'],

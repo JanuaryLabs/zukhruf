@@ -9,7 +9,7 @@ import { Host } from './host.ts';
 export async function prePush(steps: readonly Step<Push>[]): Promise<void> {
   const host = new Host();
   const [name = '', url = ''] = host.arguments;
-  const { kind } = await runPrePush(
+  const result = await runPrePush(
     {
       root: host.root,
       hookEnvironment: host.hookEnvironment,
@@ -20,5 +20,6 @@ export async function prePush(steps: readonly Step<Push>[]): Promise<void> {
     },
     steps,
   );
-  if (kind === 'failed') host.stop('push stopped by the pre-push hook');
+  if (result.kind === 'failed') host.stop('push stopped by the pre-push hook');
+  if (result.kind === 'stopped') host.stop(result.reason);
 }

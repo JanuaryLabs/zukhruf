@@ -20,7 +20,19 @@ export type RefUpdate =
     })
   | (RefLine & { readonly kind: 'delete' });
 
-const absent = /^0+$/;
+// The sha that git writes for an object that is not there.
+export const absent = /^0+$/;
+
+export function readRefLines(input: string): RefLine[] {
+  return input
+    .split('\n')
+    .filter((line) => line.trim() !== '')
+    .map((line) => {
+      const [localRef = '', localSha = '', remoteRef = '', remoteSha = ''] =
+        line.trim().split(' ');
+      return { localRef, localSha, remoteRef, remoteSha };
+    });
+}
 
 export async function readRefUpdates(
   git: RunGit,
@@ -28,12 +40,8 @@ export async function readRefUpdates(
   input: string,
 ): Promise<RefUpdate[]> {
   const updates: RefUpdate[] = [];
-  for (const line of input.split('\n')) {
-    if (line.trim() === '') continue;
-    const [localRef = '', localSha = '', remoteRef = '', remoteSha = ''] = line
-      .trim()
-      .split(' ');
-    const refLine = { localRef, localSha, remoteRef, remoteSha };
+  for (const refLine of readRefLines(input)) {
+    const { localSha, remoteSha } = refLine;
     if (absent.test(localSha)) {
       updates.push({ ...refLine, kind: 'delete' });
       continue;

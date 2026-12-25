@@ -1,4 +1,4 @@
-import { text } from 'node:stream/consumers';
+import { buffer } from 'node:stream/consumers';
 import { parseArgs } from 'node:util';
 
 import { withoutRepoVariables } from '../repo-variables.ts';
@@ -26,8 +26,8 @@ export class Host {
   }
 
   // The standard input. Git gives one only to the pre-push hook.
-  input(): Promise<string> {
-    return text(process.stdin);
+  input(): Promise<Buffer> {
+    return buffer(process.stdin);
   }
 
   // Prints a message of a step under its name, with its next lines indented.
