@@ -13,7 +13,11 @@ export class OutputCutError extends Error {
     errors.brandOperational(this, 'OutputCutError');
   }
   readonly stream: 'stdout' | 'stderr';
-  /** The bytes that a stop holds for the reader of one stream. */
+  /**
+   * The limit, give or take a chunk, on the bytes of one output that this
+   * program holds and that its reader has not taken: for a piped stdout from the
+   * exit of the program on, for a 'stream' once a stop has ended the group.
+   */
   readonly limit: number;
 
   constructor(process: string, stream: 'stdout' | 'stderr', limit: number) {

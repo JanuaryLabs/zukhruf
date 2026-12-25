@@ -28,7 +28,7 @@ _Avoid_: Close (for the exit alone)
 What a run printed: its stdout, its stderr, and all of both in one text, which keeps the order of each stream and not the order between them (ADR 0019).
 
 **Stop**:
-SIGTERM and then SIGCONT to the process group of a started process, and SIGKILL to the group after the grace. Once the group is gone, a stop closes each output that is still open after the grace.
+SIGTERM and then SIGCONT to the process group of a started process, and SIGKILL to the group after the grace. Once the group is gone, a stop closes each output that is still open after the grace, and disconnects the IPC channel of a `NodeCommand` that is still connected then.
 _Avoid_: Kill (for the two steps together)
 
 **Grace**:

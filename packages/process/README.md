@@ -260,6 +260,7 @@ A script whose interpreter is missing starts and ends with 127, and a broken bin
 | semantic-layer server tests, the elt pipeline test and the plugin pack                                                           | `Command#start` with `stdout` and `stderr` `'stream'` for the server child process (until semantic-layer f65f83d, 2026-12-23: its server tests now run the server's image on a compose stack), `Command#run` of `git describe` in `plugins/datahub/pack.ts`, `NodeCommand#run` in `packages/mcp/src/sdk-log.test.ts`                                                                                                             | datahub #8758 (semantic-layer 873d5ad) |
 | the npm package `tokenshare` (theagentlabdev/tokenshare) and its CLI's tests                                                     | `Coprocess` over `Command#start` to run the tunnel sidecar for `tokenshare lend` (`packages/cli/src/lend-tunnel.ts`, cf8d299); `Command#run` and `Command#start` with `ready: { line }` in the tests, to run the CLI as a member's machine would (`packages/cli/src/tokenshare.test.ts`, 4b60742)                                                                                                                                | none                                   |
 | agent-backlog `apps/cli`'s tests                                                                                                 | `Command#start` with `ready: { line }`, whose `readyLine` is the server's URL (`src/testing/started-server.ts`, agent-backlog 9b3eb25); `stop()`, whose `End.signal` proves the SIGTERM stop, and `stderrTail()` (`src/testing/remote-cli.ts`, 99bd5ee); for all eleven test files `Command#run` of the CLI and `git` with the test's `signal`, and `ExitError` (`src/testing/tested-cli.ts`, 987fc29)                           | #10090                                 |
+| the closed-pipe test of agent-backlog `apps/cli`                                                                                 | `Command#start` with `stdout: 'stream'`, whose `stdout.destroy()` closes the pipe as a reader that stops early does; `ended` for the exit code 141 of the CLI, and `stderrTail()` for its empty stderr (`src/cli/search.test.ts`, agent-backlog 3dbc01a)                                                                                                                                                                         | #10858                                 |
 | agent-backlog `packages/readiness`                                                                                               | `Command#run` of `git status` (`src/git-working-tree.ts`), and of `npm view` with `AbortSignal.timeout` as its `signal` (`src/npm-registry.ts`); `ExitError` when the exit code is not 0, for `npm view` only when npm prints no summary of its error (agent-backlog 4f8c775)                                                                                                                                                    | #10090                                 |
 | agent-backlog `packages/datasets` and `apps/eval/search`                                                                         | `Command#run` of `hf download`, and `ExitError` when its exit code is not 0 (`src/release/hf-download.ts`, `src/hf-download.ts`, agent-backlog 4f8c775)                                                                                                                                                                                                                                                                          | #10090                                 |
 | the tests of agent-backlog `packages/datasets` and `apps/eval/dataset-builder`                                                   | `Command#run` of a dataset build (`src/frozen-releases.test.ts`), and of `refresh.ts` and `draft.ts` (`test/`), each in a Node.js process of its own (agent-backlog 4f8c775)                                                                                                                                                                                                                                                     | #10090                                 |
@@ -319,7 +320,10 @@ export interface CommandOptions {
   /** Runs the grace (root ADR 0004). An app gives globalThis. */
   readonly clock: Clock;
   readonly cwd?: string;
-  /** Milliseconds from SIGTERM to SIGKILL, and from the end of the group to the close of the outputs. Default 5000. */
+  /**
+   * Milliseconds from SIGTERM to SIGKILL, and the most that a stop then waits for the outputs and the IPC
+   * channel of a NodeCommand that a process outside the group holds open. Default 5000.
+   */
   readonly grace?: number;
   /** Names the process in each error. Default: the file. */
   readonly name?: string;
@@ -498,7 +502,10 @@ export class Coprocess implements AsyncDisposable {
   send(value: unknown): void;
   receive(): Promise<unknown>;
   request(value: unknown): Promise<unknown>;
-  /** Resolves once the process has ended, with the error that each later receive rejects with. */
+  /**
+   * Resolves once the process has ended, with the error that each receive after the last value rejects with.
+   * After a cut, one receive rejects with the OutputCutError before those.
+   */
   exited(): Promise<ProcessEndedError>;
   /** Ends stdin and resolves with the end. */
   close(): Promise<End>;
@@ -558,7 +565,10 @@ export class OutputCutError extends Error {
   readonly name: 'OutputCutError';
   constructor(process: string, stream: 'stdout' | 'stderr', limit: number);
   readonly stream: 'stdout' | 'stderr';
-  /** The bytes that a stop holds for the reader of one stream. */
+  /**
+   * The limit, give or take a chunk, on the bytes of one output that this program holds and that its reader
+   * has not taken: for a piped stdout from the exit of the program on, for a 'stream' once a stop has ended the group.
+   */
   readonly limit: number;
 }
 ```

@@ -19,7 +19,8 @@ export interface CommandOptions {
   readonly cwd?: string;
   /**
    * Milliseconds from SIGTERM to SIGKILL, and the most that a stop then waits
-   * for outputs that a process outside the group holds open. Default 5000.
+   * for the outputs and the IPC channel of a `NodeCommand` that a process
+   * outside the group holds open. Default 5000.
    */
   readonly grace?: number;
   /** Names the process in each error. Default: the file. */
