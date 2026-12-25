@@ -277,7 +277,7 @@
     },
     "compare-dev-port-with-empty": {
       "version": "0.8.761",
-      "description": "The port line of the dev server in the vite.config.ts of a react-app passes the strict rules of @zukhruf/eslint (#10109): it compares PORT with the empty string, where it used the variable as a condition. An empty PORT still means not set, and a port that a person put in place of 5173 stays. A line in another form gets no change.",
+      "description": "The port line of the dev server in the vite.config.ts of a react-app passes the strict rules of @zukhruf/eslint (#10109): it compares PORT with the empty string, where it used the variable as a condition. An empty PORT still means not set, and a port that a person put in place of 5173 stays. Each other condition directly on process.env.PORT, such as process.env.PORT && Number(process.env.PORT), stays, with a next step that names its file and line, and a vite.config.ts nested too deep for the TypeScript parser gets a next step too (#10725). A condition on a variable that holds the value, and the argument of an assertion such as assert(process.env.PORT), give none, because the migration reads the syntax of the file and not its types.",
       "implementation": "./dist/migrations/update-0-8-761/compare-dev-port-with-empty.js"
     },
     "delete-tested-tags-from-affected-range": {
