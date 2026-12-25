@@ -14,4 +14,4 @@ This package keeps code that another place also has. Each copy is listed here wi
 - Copy: `assertCopy` in `src/errors.test.ts`.
 - Same: it narrows the module of a `?copy` import to the type of the original, and refuses one whose exports have other names.
 - Differs: nothing.
-- A fix goes into each; the extraction is zukhruf #10254. The other copies are in `packages/fs/src/errors.test.ts` and `packages/process/src/exit-error.test.ts`, and `packages/pool/src/errors.test.ts` has the same check in its own form.
+- A fix goes into each; the extraction is zukhruf #10254. The other copies are in `packages/fs/src/errors.test.ts`, `packages/process/src/exit-error.test.ts` and `packages/vectors/src/vector-class.test.ts`, and `packages/pool/src/errors.test.ts` has the same check in its own form.
