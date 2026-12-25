@@ -1,5 +1,7 @@
 import { readdir, realpath, stat } from 'node:fs/promises';
-import { basename, dirname, join, relative, sep } from 'node:path';
+import { basename, dirname, join } from 'node:path';
+
+import { containsPath } from '@zukhruf/fs';
 
 import type { Discoverer, Finding } from './finding.ts';
 import {
@@ -90,7 +92,7 @@ export class AppFolders implements Discoverer {
         }
         // Real paths, so a row that spells a folder in another case on a
         // volume that ignores case still finds it claimed.
-        if (claimed.some((each) => isWithin(each, real))) continue;
+        if (claimed.some((each) => containsPath(each, real))) continue;
         claimed.push(real);
         if (isFile) {
           yield* this.#file(
@@ -160,10 +162,4 @@ export class AppFolders implements Discoverer {
     for (const { id, parts } of groupTree(tree))
       yield { kind: 'stored', source, id, claim: 'owner', parts };
   }
-}
-
-/** Whether `path` is `folder` or lies below it. */
-function isWithin(folder: string, path: string): boolean {
-  const inside = relative(folder, path);
-  return inside === '' || !(inside === '..' || inside.startsWith(`..${sep}`));
 }
