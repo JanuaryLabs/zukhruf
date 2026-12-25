@@ -6,6 +6,7 @@ import {
   type CreateNodes,
   type TargetConfiguration,
   createNodesFromFiles,
+  normalizePath,
 } from '@nx/devkit';
 import { getNamedInputs } from '@nx/devkit/internal';
 
@@ -146,7 +147,10 @@ export const createNodes: CreateNodes<TestOptions> = [
     for (const file of files.filter((file) => testFile.test(file))) {
       const root = nearestRoot(roots, dirname(file));
       if (root !== undefined && root !== '.' && !modRoots.has(root)) {
-        owned.set(root, [...(owned.get(root) ?? []), relative(root, file)]);
+        owned.set(root, [
+          ...(owned.get(root) ?? []),
+          normalizePath(relative(root, file)),
+        ]);
       }
     }
     // A test target keeps run-commands' default hash of every external
@@ -185,7 +189,7 @@ export const createNodes: CreateNodes<TestOptions> = [
           'failed-first.json',
         );
         const command = [
-          `${node} "${relative(projectRoot, run)}" --test --no-warnings --failed-first="${relative(projectRoot, failedFirst)}"`,
+          `${node} "${normalizePath(relative(projectRoot, run))}" --test --no-warnings --failed-first="${normalizePath(relative(projectRoot, failedFirst))}"`,
           `--test-timeout=${timeout}`,
           ...new Set(flags),
           '--test-reporter=spec --test-reporter-destination=stdout',
