@@ -67,3 +67,4 @@ Object.defineProperties(test, {
 });
 
 export { suite as describe, test as it };
+export type { each };

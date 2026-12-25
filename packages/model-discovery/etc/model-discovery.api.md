@@ -88,10 +88,8 @@ export type Finding = Stored | Served | DiscoveryProblem;
 // @public (undocumented)
 export type Format = 'gguf' | 'ggml' | 'safetensors' | 'onnx' | 'pytorch' | 'tflite' | 'litertlm' | 'keras' | 'coreml';
 
-// Warning: (ae-forgotten-export) The symbol "FileBase" needs to be exported by the entry point index.d.ts
-//
 // @public (undocumented)
-export interface GgufFile extends FileBase {
+export interface GgufFile extends ModelFileBase {
     readonly architecture: string;
     // (undocumented)
     readonly format: 'gguf';
@@ -183,6 +181,15 @@ export interface Model {
 // @public (undocumented)
 export type ModelFile = GgufFile | OtherFile;
 
+// @public (undocumented)
+export interface ModelFileBase {
+    readonly bytes: number;
+    readonly path: string;
+    readonly realPath: string;
+    // (undocumented)
+    readonly role: Role;
+}
+
 // @public
 export class ModelInventory {
     constructor(discoverers: readonly Discoverer[]);
@@ -225,7 +232,7 @@ export class Omlx implements Discoverer {
 }
 
 // @public (undocumented)
-export interface OtherFile extends FileBase {
+export interface OtherFile extends ModelFileBase {
     // (undocumented)
     readonly format: Exclude<Format, 'gguf'>;
 }

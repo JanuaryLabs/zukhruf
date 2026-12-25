@@ -206,43 +206,41 @@ export abstract class PromptedService<Status extends string> extends Service {
   request(options: { readonly signal: AbortSignal }): Promise<Status>;
 }
 
-export class Contacts extends PromptedService<
-  'notDetermined' | 'restricted' | 'denied' | 'authorized'
-> {}
-export class Calendars extends PromptedService<
-  'notDetermined' | 'restricted' | 'denied' | 'fullAccess' | 'writeOnly'
-> {}
-export class Reminders extends PromptedService<
-  'notDetermined' | 'restricted' | 'denied' | 'fullAccess' | 'writeOnly'
-> {}
-export class Camera extends PromptedService<
-  'notDetermined' | 'restricted' | 'denied' | 'authorized'
-> {}
-export class Microphone extends PromptedService<
-  'notDetermined' | 'restricted' | 'denied' | 'authorized'
-> {}
-export class Photos extends PromptedService<
-  'notDetermined' | 'restricted' | 'denied' | 'authorized' | 'limited'
-> {}
-export class PhotosAdd extends PromptedService<
-  'notDetermined' | 'restricted' | 'denied' | 'authorized' | 'limited'
-> {}
-export class SpeechRecognition extends PromptedService<
-  'notDetermined' | 'denied' | 'restricted' | 'authorized'
-> {}
-export class Bluetooth extends PromptedService<
-  'notDetermined' | 'restricted' | 'denied' | 'allowedAlways'
-> {}
-export class InputMonitoring extends PromptedService<
-  'granted' | 'denied' | 'unknown'
-> {}
-export class Accessibility extends PromptedService<'trusted' | 'notTrusted'> {}
-export class ScreenRecording extends PromptedService<
-  'granted' | 'notGranted'
-> {}
-export class Automation extends PromptedService<
-  'permitted' | 'notPermitted' | 'wouldRequireUserConsent' | 'notRunning'
-> {
+// The first seven types come from lists in the order of Apple's raw values. The
+// lists are exported as types only: contactsStatuses, eventKitStatuses,
+// avFoundationStatuses, photosStatuses, speechRecognitionStatuses,
+// bluetoothStatuses and inputMonitoringStatuses.
+export type ContactsStatus =
+  'notDetermined' | 'restricted' | 'denied' | 'authorized';
+export type EventKitStatus =
+  'notDetermined' | 'restricted' | 'denied' | 'fullAccess' | 'writeOnly';
+export type AVFoundationStatus =
+  'notDetermined' | 'restricted' | 'denied' | 'authorized';
+export type PhotosStatus =
+  'notDetermined' | 'restricted' | 'denied' | 'authorized' | 'limited';
+export type SpeechRecognitionStatus =
+  'notDetermined' | 'denied' | 'restricted' | 'authorized';
+export type BluetoothStatus =
+  'notDetermined' | 'restricted' | 'denied' | 'allowedAlways';
+export type InputMonitoringStatus = 'granted' | 'denied' | 'unknown';
+export type AccessibilityStatus = 'trusted' | 'notTrusted';
+export type ScreenRecordingStatus = 'granted' | 'notGranted';
+export type AutomationStatus =
+  'permitted' | 'notPermitted' | 'wouldRequireUserConsent' | 'notRunning';
+
+export class Contacts extends PromptedService<ContactsStatus> {}
+export class Calendars extends PromptedService<EventKitStatus> {}
+export class Reminders extends PromptedService<EventKitStatus> {}
+export class Camera extends PromptedService<AVFoundationStatus> {}
+export class Microphone extends PromptedService<AVFoundationStatus> {}
+export class Photos extends PromptedService<PhotosStatus> {}
+export class PhotosAdd extends PromptedService<PhotosStatus> {}
+export class SpeechRecognition extends PromptedService<SpeechRecognitionStatus> {}
+export class Bluetooth extends PromptedService<BluetoothStatus> {}
+export class InputMonitoring extends PromptedService<InputMonitoringStatus> {}
+export class Accessibility extends PromptedService<AccessibilityStatus> {}
+export class ScreenRecording extends PromptedService<ScreenRecordingStatus> {}
+export class Automation extends PromptedService<AutomationStatus> {
   constructor(target: string); // the bundle identifier of the target app
 }
 
@@ -276,7 +274,7 @@ export class Client {
 | `new FullDiskAccess().preflight(paths)` | Opens each path read-only with `node:fs` and closes it at once: EPERM and EACCES are denied, ENOENT and ENOTDIR are missing, any other code is thrown.                                                                                                              |
 | `Client.responsibleFor(pid)`            | Calls `responsibility_get_pid_responsible_for_pid(pid)` and `proc_pidpath()` in libSystem through `node:ffi`. A path inside a `.app` folder gives a bundle; any other path gives an executable.                                                                     |
 | `service.pane`                          | Runs `/usr/bin/plutil -extract en.<key> raw` on the `Localizable.loctable` of System Settings' Privacy & Security extension.                                                                                                                                        |
-| \1                                      |
+| `remedy(client)`                        | Writes the sentence of the service with `client.name` and `service.pane`.                                                                                                                                                                                           |
 | `openSettings()`                        | Runs `/usr/bin/open` with `service.url`.                                                                                                                                                                                                                            |
 
 ## Documentation

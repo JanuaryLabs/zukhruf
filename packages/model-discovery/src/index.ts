@@ -16,6 +16,7 @@ export type {
   InventoryProblem,
   Model,
   ModelFile,
+  ModelFileBase,
   Name,
   OtherFile,
   Problem,

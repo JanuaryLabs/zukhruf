@@ -3,8 +3,12 @@ import { nodeFfi } from '../native/node-ffi.ts';
 import { PromptedService } from '../prompted-service.ts';
 
 // IOHIDAccessType (IOKit/hidsystem/IOHIDLib.h:171-178): Granted is 0.
-const values = ['granted', 'denied', 'unknown'] as const;
-type InputMonitoringStatus = (typeof values)[number];
+export const inputMonitoringStatuses = [
+  'granted',
+  'denied',
+  'unknown',
+] as const;
+export type InputMonitoringStatus = (typeof inputMonitoringStatuses)[number];
 
 export class InputMonitoring extends PromptedService<InputMonitoringStatus> {
   readonly name = 'kTCCServiceListenEvent';
@@ -24,7 +28,7 @@ export class InputMonitoring extends PromptedService<InputMonitoringStatus> {
     );
     // kIOHIDRequestTypeListenEvent (IOKit/hidsystem/IOHIDLib.h:192)
     return this.named(
-      values,
+      inputMonitoringStatuses,
       iokit.getFunction('IOHIDCheckAccess', {
         arguments: ['uint32'],
         return: 'uint32',

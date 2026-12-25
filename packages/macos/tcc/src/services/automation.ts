@@ -2,7 +2,7 @@ import { JxaRequest } from '../native/jxa-request.ts';
 import { nodeFfi } from '../native/node-ffi.ts';
 import { PromptedService } from '../prompted-service.ts';
 
-type AutomationStatus =
+export type AutomationStatus =
   'permitted' | 'notPermitted' | 'wouldRequireUserConsent' | 'notRunning';
 
 // The results of AEDeterminePermissionToAutomateTarget (AE/AppleEvents.h:346-363).

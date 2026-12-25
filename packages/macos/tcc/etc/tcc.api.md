@@ -4,8 +4,6 @@
 
 ```ts
 
-// Warning: (ae-forgotten-export) The symbol "AccessibilityStatus" needs to be exported by the entry point index.d.ts
-//
 // @public (undocumented)
 export class Accessibility extends PromptedService<AccessibilityStatus> {
     // (undocumented)
@@ -20,8 +18,9 @@ export class Accessibility extends PromptedService<AccessibilityStatus> {
     status(): AccessibilityStatus;
 }
 
-// Warning: (ae-forgotten-export) The symbol "AutomationStatus" needs to be exported by the entry point index.d.ts
-//
+// @public (undocumented)
+export type AccessibilityStatus = 'trusted' | 'notTrusted';
+
 // @public (undocumented)
 export class Automation extends PromptedService<AutomationStatus> {
     constructor(target: string);
@@ -39,8 +38,15 @@ export class Automation extends PromptedService<AutomationStatus> {
     readonly target: string;
 }
 
-// Warning: (ae-forgotten-export) The symbol "BluetoothStatus" needs to be exported by the entry point index.d.ts
-//
+// @public (undocumented)
+export type AutomationStatus = 'permitted' | 'notPermitted' | 'wouldRequireUserConsent' | 'notRunning';
+
+// @public (undocumented)
+export type AVFoundationStatus = (typeof avFoundationStatuses)[number];
+
+// @public (undocumented)
+export const avFoundationStatuses: readonly ['notDetermined', 'restricted', 'denied', 'authorized'];
+
 // @public (undocumented)
 export class Bluetooth extends PromptedService<BluetoothStatus> {
     // (undocumented)
@@ -55,10 +61,14 @@ export class Bluetooth extends PromptedService<BluetoothStatus> {
     status(): BluetoothStatus;
 }
 
-// Warning: (ae-forgotten-export) The symbol "FullAccess" needs to be exported by the entry point index.d.ts
-//
 // @public (undocumented)
-export class Calendars extends PromptedService<FullAccess> {
+export type BluetoothStatus = (typeof bluetoothStatuses)[number];
+
+// @public (undocumented)
+export const bluetoothStatuses: readonly ['notDetermined', 'restricted', 'denied', 'allowedAlways'];
+
+// @public (undocumented)
+export class Calendars extends PromptedService<EventKitStatus> {
     // (undocumented)
     protected readonly anchor = "Privacy_Calendars";
     // (undocumented)
@@ -68,13 +78,11 @@ export class Calendars extends PromptedService<FullAccess> {
     // (undocumented)
     protected readonly requestScript: string;
     // (undocumented)
-    status(): FullAccess;
+    status(): EventKitStatus;
 }
 
-// Warning: (ae-forgotten-export) The symbol "Authorized" needs to be exported by the entry point index.d.ts
-//
 // @public (undocumented)
-export class Camera extends PromptedService<Authorized> {
+export class Camera extends PromptedService<AVFoundationStatus> {
     // (undocumented)
     protected readonly anchor = "Privacy_Camera";
     // (undocumented)
@@ -84,7 +92,7 @@ export class Camera extends PromptedService<Authorized> {
     // (undocumented)
     protected readonly requestScript: string;
     // (undocumented)
-    status(): Authorized;
+    status(): AVFoundationStatus;
 }
 
 // @public (undocumented)
@@ -104,7 +112,7 @@ export class Client {
 }
 
 // @public (undocumented)
-export class Contacts extends PromptedService<Authorized> {
+export class Contacts extends PromptedService<ContactsStatus> {
     // (undocumented)
     protected readonly anchor = "Privacy_Contacts";
     // (undocumented)
@@ -114,8 +122,20 @@ export class Contacts extends PromptedService<Authorized> {
     // (undocumented)
     protected readonly requestScript: string;
     // (undocumented)
-    status(): Authorized;
+    status(): ContactsStatus;
 }
+
+// @public (undocumented)
+export type ContactsStatus = (typeof contactsStatuses)[number];
+
+// @public (undocumented)
+export const contactsStatuses: readonly ['notDetermined', 'restricted', 'denied', 'authorized'];
+
+// @public (undocumented)
+export type EventKitStatus = (typeof eventKitStatuses)[number];
+
+// @public (undocumented)
+export const eventKitStatuses: readonly ['notDetermined', 'restricted', 'denied', 'fullAccess', 'writeOnly'];
 
 // @public (undocumented)
 export class FullDiskAccess extends Service {
@@ -131,8 +151,6 @@ export class FullDiskAccess extends Service {
     remedy(client: Client): string;
 }
 
-// Warning: (ae-forgotten-export) The symbol "InputMonitoringStatus" needs to be exported by the entry point index.d.ts
-//
 // @public (undocumented)
 export class InputMonitoring extends PromptedService<InputMonitoringStatus> {
     // (undocumented)
@@ -148,7 +166,13 @@ export class InputMonitoring extends PromptedService<InputMonitoringStatus> {
 }
 
 // @public (undocumented)
-export class Microphone extends PromptedService<Authorized> {
+export type InputMonitoringStatus = (typeof inputMonitoringStatuses)[number];
+
+// @public (undocumented)
+export const inputMonitoringStatuses: readonly ['granted', 'denied', 'unknown'];
+
+// @public (undocumented)
+export class Microphone extends PromptedService<AVFoundationStatus> {
     // (undocumented)
     protected readonly anchor = "Privacy_Microphone";
     // (undocumented)
@@ -158,13 +182,11 @@ export class Microphone extends PromptedService<Authorized> {
     // (undocumented)
     protected readonly requestScript: string;
     // (undocumented)
-    status(): Authorized;
+    status(): AVFoundationStatus;
 }
 
-// Warning: (ae-forgotten-export) The symbol "Limited" needs to be exported by the entry point index.d.ts
-//
 // @public (undocumented)
-export class Photos extends PromptedService<Limited> {
+export class Photos extends PromptedService<PhotosStatus> {
     // (undocumented)
     protected readonly anchor = "Privacy_Photos";
     // (undocumented)
@@ -174,11 +196,11 @@ export class Photos extends PromptedService<Limited> {
     // (undocumented)
     protected readonly requestScript: string;
     // (undocumented)
-    status(): Limited;
+    status(): PhotosStatus;
 }
 
 // @public (undocumented)
-export class PhotosAdd extends PromptedService<Limited> {
+export class PhotosAdd extends PromptedService<PhotosStatus> {
     // (undocumented)
     protected readonly anchor = "Privacy_Photos";
     // (undocumented)
@@ -188,8 +210,14 @@ export class PhotosAdd extends PromptedService<Limited> {
     // (undocumented)
     protected readonly requestScript: string;
     // (undocumented)
-    status(): Limited;
+    status(): PhotosStatus;
 }
+
+// @public (undocumented)
+export type PhotosStatus = (typeof photosStatuses)[number];
+
+// @public (undocumented)
+export const photosStatuses: readonly ['notDetermined', 'restricted', 'denied', 'authorized', 'limited'];
 
 // @public (undocumented)
 export class Preflight {
@@ -217,7 +245,7 @@ export abstract class PromptedService<Status extends string> extends Service {
 }
 
 // @public (undocumented)
-export class Reminders extends PromptedService<FullAccess> {
+export class Reminders extends PromptedService<EventKitStatus> {
     // (undocumented)
     protected readonly anchor = "Privacy_Reminders";
     // (undocumented)
@@ -227,11 +255,9 @@ export class Reminders extends PromptedService<FullAccess> {
     // (undocumented)
     protected readonly requestScript: string;
     // (undocumented)
-    status(): FullAccess;
+    status(): EventKitStatus;
 }
 
-// Warning: (ae-forgotten-export) The symbol "ScreenRecordingStatus" needs to be exported by the entry point index.d.ts
-//
 // @public (undocumented)
 export class ScreenRecording extends PromptedService<ScreenRecordingStatus> {
     // (undocumented)
@@ -245,6 +271,9 @@ export class ScreenRecording extends PromptedService<ScreenRecordingStatus> {
     // (undocumented)
     status(): ScreenRecordingStatus;
 }
+
+// @public (undocumented)
+export type ScreenRecordingStatus = 'granted' | 'notGranted';
 
 // @public (undocumented)
 export abstract class Service {
@@ -264,10 +293,8 @@ export abstract class Service {
     get url(): URL;
 }
 
-// Warning: (ae-forgotten-export) The symbol "SpeechStatus" needs to be exported by the entry point index.d.ts
-//
 // @public (undocumented)
-export class SpeechRecognition extends PromptedService<SpeechStatus> {
+export class SpeechRecognition extends PromptedService<SpeechRecognitionStatus> {
     // (undocumented)
     protected readonly anchor = "Privacy_SpeechRecognition";
     // (undocumented)
@@ -277,8 +304,14 @@ export class SpeechRecognition extends PromptedService<SpeechStatus> {
     // (undocumented)
     protected readonly requestScript: string;
     // (undocumented)
-    status(): SpeechStatus;
+    status(): SpeechRecognitionStatus;
 }
+
+// @public (undocumented)
+export type SpeechRecognitionStatus = (typeof speechRecognitionStatuses)[number];
+
+// @public (undocumented)
+export const speechRecognitionStatuses: readonly ['notDetermined', 'denied', 'restricted', 'authorized'];
 
 // (No @packageDocumentation comment for this package)
 

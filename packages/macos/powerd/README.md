@@ -225,6 +225,13 @@ export declare class HelperExitError extends Error {
 
 ```ts
 // @zukhruf/powerd/testing
+export type {
+  PowerSource,
+  PowerState,
+  SystemPowerState,
+  ThermalState,
+} from '@zukhruf/powerd';
+
 export declare class FakePowerHelper implements AsyncDisposable {
   readonly path: string;
   /** Writes the stand-in into folder; it starts with state. */
