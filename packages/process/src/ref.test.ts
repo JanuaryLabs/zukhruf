@@ -360,16 +360,41 @@ void test.each(
 );
 
 test("a 'stream' stdout that nobody reads gives, after a stop, every byte that the process had handed over", async (t) => {
-  // Arrange: 150,000 bytes fit in the buffers, so the write ends with no reader.
-  const lines = `Array.from({ length: 15_000 }, (_, i) => String(i).padStart(9, '0') + '\\n').join('')`;
+  // Arrange: how many bytes a pipe takes with no reader depends on the system,
+  // so at each message the helper writes until the pipe is full, and says how
+  // many bytes it has handed over. A round that adds none, after a turn in which
+  // this program could read, shows that the package reads no more. So the pipe
+  // holds bytes that only the stop can read.
+  const lines = `Array.from({ length: 800_000 }, (_, i) => String(i).padStart(9, '0') + '\\n').join('')`;
+  const source = `const { writeSync } = require('node:fs');
+     const lines = Buffer.from(${lines});
+     let handed = 0;
+     process.stdout; // Makes fd 1 non-blocking, so a full pipe gives EAGAIN.
+     process.stdin.on('data', () => {
+       try {
+         while (handed < lines.length) handed += writeSync(1, lines, handed);
+       } catch (error) {
+         if (error.code !== 'EAGAIN') throw error;
+       }
+       process.stderr.write(String(handed));
+     });`;
   const parent = program(
     `import { once } from 'node:events';
      import { text } from 'node:stream/consumers';
+     import { setImmediate } from 'node:timers/promises';
      options.grace = 3_600_000;
-     const helper = await node(${JSON.stringify(`process.stdout.write(${lines}, () => process.stderr.write('handed over')); setInterval(() => {}, 1000);`)}).start({ stdout: 'stream', stderr: 'stream' });
-     await once(helper.stderr, 'data');
+     const helper = await node(${JSON.stringify(source)}).start({ stdout: 'stream', stderr: 'stream' });
+     let handed = 0;
+     let before;
+     do {
+       before = handed;
+       helper.stdin.write('fill');
+       handed = Number(await once(helper.stderr, 'data'));
+       await setImmediate();
+     } while (handed > before);
      const end = await helper.stop();
-     console.log(JSON.stringify({ end, all: (await text(helper.stdout)) === ${lines} }));`,
+     const all = (await text(helper.stdout)) === ${lines}.slice(0, handed);
+     console.log(JSON.stringify({ end, some: handed > 0, all }));`,
   );
 
   // Act
@@ -378,7 +403,10 @@ test("a 'stream' stdout that nobody reads gives, after a stop, every byte that t
   // Assert
   assert.deepEqual(
     { exitCode: run.exitCode, output: run.output },
-    { exitCode: 0, output: '{"end":{"signal":"SIGTERM"},"all":true}\n' },
+    {
+      exitCode: 0,
+      output: '{"end":{"signal":"SIGTERM"},"some":true,"all":true}\n',
+    },
   );
 });
 
@@ -413,7 +441,8 @@ test("a stop reads on from a 'stream' only when the group is gone: of a child th
 });
 
 test("a stop of a process whose child left the group and writes on gives the end, and a 'stream' that nobody reads then gives the first of the bytes, about 16 MiB, in order, and fails with an OutputCutError", async (t) => {
-  // Arrange: the limit has the room of one chunk, 64 KiB.
+  // Arrange: above the limit, the package holds up to two chunks: one chunk,
+  // 64 KiB, on each side of the stream.
   const parent = program(
     `import { once } from 'node:events';
      import { finished } from 'node:stream/promises';
@@ -435,7 +464,7 @@ test("a stop of a process whose child left the group and writes on gives the end
      }
      const inOrder = read.split('\\n').slice(0, -1).every((line, i) => Number(line) === i);
      const over = read.length - 16 * 1024 * 1024;
-     const about16MiB = over >= 0 && over <= 64 * 1024;
+     const about16MiB = over >= 0 && over <= 2 * 64 * 1024;
      const isOutputCutError = error instanceof OutputCutError;
      console.log(JSON.stringify({ end, child, inOrder, about16MiB, isOutputCutError, error, report: report(error) }));`,
   );

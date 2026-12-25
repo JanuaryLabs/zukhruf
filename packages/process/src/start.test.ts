@@ -1380,23 +1380,55 @@ void test.each(
     }),
 );
 
-test("exited gives the end when the program has exited and the caller has left its 'stream' stdout unread; ended gives it once the caller has read it", async () => {
-  // Arrange: 150,000 bytes fit in the buffers, so the program ends with no reader.
+test("exited gives the end when the program has exited and the caller has left its 'stream' stdout unread; ended gives it once the caller has read it", async (t) => {
+  // Arrange: how many bytes a pipe takes with no reader depends on the system,
+  // so at each message the program writes until the pipe is full, and says how
+  // many bytes it has handed over. A round that adds none, after a turn in which
+  // this program could read, shows that the package reads no more. The program
+  // ends with its stdin, so the pipe then still holds bytes.
   await using started = await node(
-    "process.exitCode = 3; process.stdout.write('x'.repeat(150_000));",
-  ).start({ stdout: 'stream' });
+    `const { writeSync } = require('node:fs');
+     const bytes = Buffer.alloc(8_000_000, 'x');
+     let handed = 0;
+     process.exitCode = 3;
+     process.stdout; // Makes fd 1 non-blocking, so a full pipe gives EAGAIN.
+     process.stdin.on('data', () => {
+       try {
+         while (handed < bytes.length) handed += writeSync(1, bytes, handed);
+       } catch (error) {
+         if (error.code !== 'EAGAIN') throw error;
+       }
+       process.stderr.write(String(handed));
+     });`,
+  ).start({ stdout: 'stream', stderr: 'stream' });
+  let handed = 0;
+  let before: number;
+  do {
+    before = handed;
+    started.stdin.write('fill');
+    handed = Number(await once(started.stderr, 'data', { signal: t.signal }));
+    await setImmediate();
+  } while (handed > before);
 
   // Act
-  const first = await Promise.race([
-    started.exited.then((end) => ({ exited: end })),
-    started.ended.then((end) => ({ ended: end })),
-  ]);
+  const settled: unknown[] = [];
+  void started.exited.then((end) => settled.push({ exited: end }));
+  void started.ended.then((end) => settled.push({ ended: end }));
+  started.stdin.end();
+  // The group is gone once Node.js has found the exit.
+  await poll(async () => !groupExists(started.pid) || undefined, {
+    interval: 5,
+    clock: globalThis,
+    signal: t.signal,
+  });
+  const unread = [...settled];
   const read = await buffer(started.stdout);
 
   // Assert
+  assert.ok(handed > 0);
   assert.deepEqual(
-    [first, read.length, await started.ended],
-    [{ exited: { exitCode: 3 } }, 150_000, { exitCode: 3 }],
+    [unread, read.length, await started.ended],
+    [[{ exited: { exitCode: 3 } }], handed, { exitCode: 3 }],
   );
 });
 

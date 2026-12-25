@@ -23,6 +23,14 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 - Differs: the one of `src/ref.test.ts` waits for a message of its child, so both ignore SIGTERM before it prints `up`.
 - A third place moves it into `src/testing/`.
 
+**A Node.js program that fills its stdout at each message on stdin, and the loop that asks it until a round adds nothing (tests) (#11064).**
+
+- Source: the test "a 'stream' stdout that nobody reads gives, after a stop, every byte that the process had handed over" of `src/ref.test.ts`.
+- Copy: the test "exited gives the end when the program has exited and the caller has left its 'stream' stdout unread; ended gives it once the caller has read it" of `src/start.test.ts`.
+- Same: at each message the program writes to its non-blocking stdout until `EAGAIN`, and says on stderr how many bytes it has handed over. A round that adds none shows that the package reads no more and that the pipe is full, whatever size the system gives it.
+- Differs: the source writes numbered lines and runs until the stop. The copy writes `x` bytes and exits with 3 when its stdin ends.
+- A third place moves it into `src/testing/`.
+
 **The text of an end in an error message.**
 
 - Places: the constructor of `ProcessEndedError` in `src/process-ended-error.ts` and that of `ExitError` in `src/exit-error.ts`.
