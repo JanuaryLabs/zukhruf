@@ -69,7 +69,7 @@ Before the close, the package reads what the group left in the pipe. A program t
 ## Confirmation
 
 - Tests, black-box through `Command`. Red on the code before this change (13 of 13), green after it.
-  - `src/start.test.ts`: `exited` with a child of the group that holds a piped and a `'stream'` stdout, and with 150,000 bytes unread. A stop with the clock faked, while a child outside the group holds a piped stdout, a `'stream'` stdout, only a piped stderr or only a `'stream'` stderr: 1 ms before the grace the child still gets a line through, at the grace the stop gives the end, a waiting reader gets every line and an ordinary end, and the next write of the child fails.
+  - `src/start.test.ts`: `exited` with a child of the group that holds a piped and a `'stream'` stdout, and with a pipe that the program has filled and nobody reads. A stop with the clock faked, while a child outside the group holds a piped stdout, a `'stream'` stdout, only a piped stderr or only a `'stream'` stderr: 1 ms before the grace the child still gets a line through, at the grace the stop gives the end, a waiting reader gets every line and an ordinary end, and the next write of the child fails.
   - `src/ref.test.ts`: a program that left a `readline` loop runs on; a child that writes without end does not hold the stop; a stop with a grace of 0 by a busy program gives every byte of the group, up to 4 MB in the pipe, also a last line with no newline.
   - `src/abort.test.ts`: an aborted `run()` with a grace of an hour, while a child outside the group holds both outputs.
   - `src/node-command.test.ts` (backlog #10901): the same two scenes while a child outside the group holds the IPC channel.

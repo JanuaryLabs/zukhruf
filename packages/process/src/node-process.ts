@@ -30,6 +30,9 @@ export interface NodeProcess extends AsyncDisposable {
    * has closed, also while another process holds stdout or stderr, and with the
    * reason of `signal` when it aborts. A process that the program gave the
    * channel to can still send, so the wait goes on while it holds the channel.
+   * While no process has acknowledged a handle that the program sent, the wait
+   * goes on until the process that holds the output closes it or a stop ends
+   * the wait.
    */
   next(
     match: MessageMatch,
