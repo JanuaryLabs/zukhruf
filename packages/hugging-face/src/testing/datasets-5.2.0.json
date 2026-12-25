@@ -134,6 +134,61 @@
         }
       ]
     },
+    "front-matter-between-cr-lines": {
+      "rule": 1,
+      "defaultConfig": "x",
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "train": ["a.parquet"]
+          }
+        }
+      ]
+    },
+    "front-matter-with-cr-inside": {
+      "rule": 1,
+      "defaultConfig": "x",
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "train": ["a.parquet"]
+          }
+        }
+      ]
+    },
+    "front-matter-with-spaces-at-its-end": {
+      "rule": 1,
+      "defaultConfig": "x",
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "train": ["a.parquet"]
+          }
+        }
+      ]
+    },
+    "front-matter-closed-by-a-longer-line": {
+      "rule": 1,
+      "defaultConfig": null,
+      "configs": [
+        {
+          "name": "default",
+          "splits": {
+            "train": ["a.parquet", "b.parquet"]
+          }
+        }
+      ]
+    },
+    "front-matter-of-a-date": {
+      "rule": 1,
+      "error": {
+        "class": "ValueError",
+        "message": "repo card metadata block should be a dict"
+      }
+    },
     "configs-as-a-mapping": {
       "rule": 2,
       "error": {
@@ -207,6 +262,18 @@
         "message": "Bad characters from black list '<>:/\\|?*' found in 'x/y'. They could create issues when creating a directory for this config on Windows filesystem."
       }
     },
+    "configs-of-no-value": {
+      "rule": 2,
+      "defaultConfig": null,
+      "configs": [
+        {
+          "name": "default",
+          "splits": {
+            "train": ["a.parquet", "b.parquet"]
+          }
+        }
+      ]
+    },
     "default-config-is-the-only-one": {
       "rule": 3,
       "defaultConfig": "x",
@@ -263,6 +330,42 @@
       }
     },
     "default-config-of-none": {
+      "rule": 3,
+      "defaultConfig": null,
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "train": ["a.parquet"]
+          }
+        },
+        {
+          "name": "y",
+          "splits": {
+            "train": ["b.parquet"]
+          }
+        }
+      ]
+    },
+    "default-config-by-a-number": {
+      "rule": 3,
+      "defaultConfig": "x",
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "train": ["a.parquet"]
+          }
+        },
+        {
+          "name": "y",
+          "splits": {
+            "train": ["b.parquet"]
+          }
+        }
+      ]
+    },
+    "default-config-of-no-value": {
       "rule": 3,
       "defaultConfig": null,
       "configs": [
@@ -432,6 +535,13 @@
           }
         }
       ]
+    },
+    "split-with-an-empty-word": {
+      "rule": 4,
+      "error": {
+        "class": "ValueError",
+        "message": "\nExpected data_files in YAML to be either a string or a list of strings\nor a list of dicts with two keys: 'split' and 'path', but got [{'split': 'a..b', 'path': 'a.parquet'}]\nExamples of data_files in YAML:\n\n   data_files: data.csv\n\n   data_files: data/*.png\n\n   data_files:\n    - part0/*\n    - part1/*\n\n   data_files:\n    - split: train\n      path: train/*\n    - split: test\n      path: test/*\n\n   data_files:\n    - split: train\n      path:\n      - train/part1/*\n      - train/part2/*\n    - split: test\n      path: test/*\n\nPS: some symbols like dashes '-' are not allowed in split names\n"
+      }
     },
     "data-dir-with-a-path": {
       "rule": 5,
@@ -807,6 +917,64 @@
         }
       ]
     },
+    "search-split-folder-with-a-keyword-at-its-end": {
+      "rule": 6,
+      "defaultConfig": null,
+      "configs": [
+        {
+          "name": "default",
+          "splits": {
+            "train": ["b_train/b.parquet"],
+            "test": ["a_test/a.parquet"]
+          }
+        }
+      ]
+    },
+    "search-split-files-by-a-dash-a-space-and-a-digit": {
+      "rule": 6,
+      "defaultConfig": null,
+      "configs": [
+        {
+          "name": "default",
+          "splits": {
+            "train": ["a-train.parquet"],
+            "validation": ["a dev.parquet"],
+            "test": ["test1.parquet"]
+          }
+        }
+      ]
+    },
+    "search-split-file-in-capitals-beside-a-split-file": {
+      "rule": 6,
+      "defaultConfig": null,
+      "configs": [
+        {
+          "name": "default",
+          "splits": {
+            "test": ["test.parquet"]
+          }
+        }
+      ]
+    },
+    "search-shards-outside-the-data-folder": {
+      "rule": 6,
+      "defaultConfig": null,
+      "configs": [
+        {
+          "name": "default",
+          "splits": {
+            "train": ["d/x-00000-of-00001.parquet"]
+          }
+        }
+      ]
+    },
+    "search-shards-with-two-shard-numbers": {
+      "rule": 6,
+      "error": {
+        "class": "ValueError",
+        "message": "Split name should match '^\\w+(\\.\\w+)*$'' but got '{'train-00000-of-00001'}'."
+      }
+    },
     "folders-are-no-configs": {
       "rule": 7,
       "defaultConfig": null,
@@ -1129,6 +1297,30 @@
         "message": "Unable to find '<root>/d/' with any supported extension [...]"
       }
     },
+    "folder-of-three-dots-is-not-hidden": {
+      "rule": 8,
+      "defaultConfig": "x",
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "train": [".../b.parquet", "a.parquet"]
+          }
+        }
+      ]
+    },
+    "folder-with-one-underscore-is-not-skipped": {
+      "rule": 8,
+      "defaultConfig": "x",
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "train": ["_x/b.parquet", "a.parquet"]
+          }
+        }
+      ]
+    },
     "order-of-shards": {
       "rule": 9,
       "defaultConfig": "x",
@@ -1432,6 +1624,30 @@
       "reason": "datasets keeps the last config of the name and drops the first with no message."
     },
     {
+      "case": "default-config-by-a-number",
+      "datasets": {
+        "defaultConfig": "x",
+        "configs": [
+          {
+            "name": "x",
+            "splits": {
+              "train": ["a.parquet"]
+            }
+          },
+          {
+            "name": "y",
+            "splits": {
+              "train": ["b.parquet"]
+            }
+          }
+        ]
+      },
+      "package": {
+        "throws": "RefusedCardError"
+      },
+      "reason": "A default is true or false. datasets takes any value that Python counts as true, such as 1, for the default config."
+    },
+    {
       "case": "data-files-of-an-empty-list-in-a-later-config",
       "datasets": {
         "defaultConfig": null,
@@ -1710,6 +1926,36 @@
         ]
       },
       "reason": "The first pattern of the search that matches wins, and datasets drops the other data files with no message. The search is a guess, so a file that it would lose refuses the config."
+    },
+    {
+      "case": "search-split-file-in-capitals-beside-a-split-file",
+      "datasets": {
+        "defaultConfig": null,
+        "configs": [
+          {
+            "name": "default",
+            "splits": {
+              "test": ["test.parquet"]
+            }
+          }
+        ]
+      },
+      "package": {
+        "configs": [
+          {
+            "kind": "refused",
+            "name": "default",
+            "problems": [
+              {
+                "kind": "unplaced-files",
+                "config": "default",
+                "files": ["Train.parquet"]
+              }
+            ]
+          }
+        ]
+      },
+      "reason": "The first pattern of the search that matches wins, and datasets drops the other data files with no message. The search is a guess, so a file that it would lose refuses the config. The case of a keyword matters in both searches."
     },
     {
       "case": "search-eval-logs",

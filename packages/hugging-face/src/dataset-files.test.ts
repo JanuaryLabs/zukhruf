@@ -115,6 +115,19 @@ const WHERE_DATASETS_FAILS: Readonly<Record<string, readonly object[]>> = {
       ],
     },
   ],
+  'search-shards-with-two-shard-numbers': [
+    {
+      name: 'default',
+      problems: [
+        {
+          kind: 'refused-split-name',
+          config: 'default',
+          file: 'data/train-00000-of-00001-00000-of-00001.parquet',
+          split: 'train-00000-of-00001',
+        },
+      ],
+    },
+  ],
   'search-no-data-files': [noDataFiles],
   'search-no-files': [noDataFiles],
   'folder-as-a-path': [unmatched('train', 'd')],
@@ -156,7 +169,7 @@ void test('each recorded case has the files of each split that datasets gives, o
     return [name, files === 'refused' ? files : files.configs.map(shown)];
   });
 
-  assert.equal(actual.length, 122);
+  assert.equal(actual.length, 138);
   assert.deepEqual(actual, expected);
 });
 
@@ -182,6 +195,9 @@ void test('the undeclared files of the recorded cases are the data files that no
   assert.deepEqual(undeclared, {
     'front-matter-after-a-blank-line': ['b.parquet'],
     'front-matter-with-crlf': ['b.parquet'],
+    'front-matter-between-cr-lines': ['b.parquet'],
+    'front-matter-with-cr-inside': ['b.parquet'],
+    'front-matter-with-spaces-at-its-end': ['b.parquet'],
     'standalone-yaml-replaces-configs': ['a.parquet'],
     'standalone-yaml-without-a-readme': ['a.parquet'],
     'default-config-is-the-only-one': ['b.parquet'],

@@ -64,22 +64,24 @@ RULES = {
         front-matter-of-two-adjacent-lines front-matter-of-two-adjacent-lines-before-a-rule
         front-matter-of-one-blank-line front-matter-of-broken-yaml front-matter-with-an-alias-of-no-anchor
         front-matter-with-a-key-twice standalone-yaml-replaces-configs standalone-yaml-without-a-readme
+        front-matter-between-cr-lines front-matter-with-cr-inside front-matter-with-spaces-at-its-end
+        front-matter-closed-by-a-longer-line front-matter-of-a-date
     """,
     2: """
         configs-as-a-mapping configs-of-an-empty-list config-name-absent config-name-twice
         config-name-as-a-number config-name-as-true config-name-as-yes config-name-as-a-date
-        config-name-with-a-slash
+        config-name-with-a-slash configs-of-no-value
     """,
     3: """
         default-config-is-the-only-one default-config-by-its-name default-config-by-its-key
-        default-configs-of-two default-config-of-none
+        default-configs-of-two default-config-of-none default-config-by-a-number default-config-of-no-value
     """,
     4: """
         data-files-as-a-string data-files-as-a-list data-files-of-splits data-files-with-a-third-key
         data-files-of-strings-and-splits data-files-of-an-empty-list
         data-files-of-an-empty-list-in-a-later-config data-files-of-no-value
         data-files-of-no-value-in-a-later-config split-twice split-with-a-dash split-with-a-dot
-        split-with-an-empty-list split-with-an-empty-list-beside-a-good-one
+        split-with-an-empty-list split-with-an-empty-list-beside-a-good-one split-with-an-empty-word
     """,
     5: """
         data-dir-with-a-path data-dir-with-a-glob data-dir-with-no-data-files
@@ -96,6 +98,9 @@ RULES = {
         search-split-file-with-two-keywords search-split-files-in-capitals search-files-with-no-split
         search-no-data-files search-no-files search-eval-logs search-eval-log-beside-a-parquet-file
         search-harbor-task search-split-name-on-a-file-that-is-no-data search-config-with-no-keys
+        search-split-folder-with-a-keyword-at-its-end search-split-files-by-a-dash-a-space-and-a-digit
+        search-split-file-in-capitals-beside-a-split-file search-shards-outside-the-data-folder
+        search-shards-with-two-shard-numbers
     """,
     7: "folders-are-no-configs",
     8: """
@@ -108,6 +113,7 @@ RULES = {
         hidden-file-by-a-glob hidden-folder-by-its-name underscore-folders-are-skipped
         underscore-folder-by-its-name underscore-folder-by-a-glob ignored-names-are-skipped
         ignored-name-by-its-name folder-as-a-path folder-as-a-path-with-a-slash
+        folder-of-three-dots-is-not-hidden folder-with-one-underscore-is-not-skipped
     """,
     9: """
         order-of-shards order-is-by-bytes order-is-by-bytes-beyond-ascii file-of-two-patterns
@@ -162,6 +168,10 @@ DIVERGENCES = {
         REFUSED_CARD,
         "datasets keeps the last config of the name and drops the first with no message.",
     ),
+    "default-config-by-a-number": (
+        REFUSED_CARD,
+        "A default is true or false. datasets takes any value that Python counts as true, such as 1, for the default config.",
+    ),
     "data-files-of-an-empty-list-in-a-later-config": (
         REFUSED_CARD,
         "A list of data files has at least one pattern. datasets refuses the empty list only when the first config has it.",
@@ -200,6 +210,10 @@ DIVERGENCES = {
     "search-split-files-beside-another-file": (
         {"configs": [refused("default", "unplaced-files", files=["other.parquet"])]},
         UNPLACED,
+    ),
+    "search-split-file-in-capitals-beside-a-split-file": (
+        {"configs": [refused("default", "unplaced-files", files=["Train.parquet"])]},
+        UNPLACED + " The case of a keyword matters in both searches.",
     ),
     "search-eval-logs": (
         {"configs": [refused("default", "unsupported-files", files=["run.eval"])]},

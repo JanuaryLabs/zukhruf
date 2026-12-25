@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -73,7 +73,7 @@ void test('the folder of each recorded case gives the answer of card.resolve for
   const expected = await Promise.all(
     names.map(async (name) => [name, await shown(() => resolvePaths(name))]),
   );
-  assert.equal(actual.length, 122);
+  assert.equal(actual.length, 138);
   assert.deepEqual(actual, expected);
 });
 
@@ -100,6 +100,19 @@ void test('a root that is not there rejects with the error of its file system, a
   await assert.rejects(
     new DatasetFolder(missing).resolve(),
     (thrown) => thrown instanceof FileNotFoundError,
+  );
+});
+
+void test('a refused .huggingface.yaml rejects with a RefusedCardError that names it, and not README.md', async () => {
+  await using directory = await new TemporaryFiles().directory('dataset-');
+  await writeFile(join(directory.path, '.huggingface.yaml'), 'configs: 1\n');
+
+  await assert.rejects(
+    new DatasetFolder(new DirFileSystem(directory.path)).resolve(),
+    {
+      name: 'RefusedCardError',
+      message: 'The configs of .huggingface.yaml are a list, not 1',
+    },
   );
 });
 

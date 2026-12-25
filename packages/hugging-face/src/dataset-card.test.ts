@@ -100,7 +100,7 @@ void test('the card of each recorded case is refused, or has the config names an
 
   const actual = Object.keys(cases).map((name) => [name, readCase(name)]);
 
-  assert.equal(expected.length, 122);
+  assert.equal(expected.length, 138);
   assert.deepEqual(
     actual.map(([name, card], index) => {
       if (!(card instanceof DatasetCard)) return [name, card];
@@ -216,6 +216,24 @@ void test('a scalar is a text where PyYAML reads a text, and any other is refuse
   );
 });
 
+void test('a config name with one of the characters that datasets refuses is refused', () => {
+  const characters = ['<', '>', ':', '/', '\\', '|', '?', '*'];
+
+  const outcomes = characters.map((character) =>
+    outcome(() =>
+      DatasetCard.parse(
+        'README.md',
+        `---\nconfigs:\n- config_name: 'a${character}b'\n---\n`,
+      ),
+    ),
+  );
+
+  assert.deepEqual(
+    outcomes,
+    characters.map(() => 'RefusedCardError'),
+  );
+});
+
 void test('a byte-order mark before the front matter makes it text, as in huggingface_hub', () => {
   const text = `\uFEFF${oneConfig('data_files: a')}`;
 
@@ -269,6 +287,20 @@ void test('replacedBy takes the place of the keys that the YAML has, and keeps t
   );
 });
 
+void test('replacedBy writes a scalar of the YAML as its author wrote it', () => {
+  const card = DatasetCard.parse('README.md', '# T\n');
+
+  const replaced = card.replacedBy(
+    '.huggingface.yaml',
+    'rate: 1.0e-5\nid: 12345678901234567890\n',
+  );
+
+  assert.equal(
+    replaced.toString(),
+    '---\nrate: 1.0e-5\nid: 12345678901234567890\n---\n# T\n',
+  );
+});
+
 void test('replacedBy with a YAML that has no key gives an equal card', () => {
   const card = DatasetCard.parse('README.md', oneConfig('data_files: a'));
 
@@ -319,6 +351,23 @@ void test('withSplit replaces the entry of the split in its place, and keeps the
     ['train', ['a', 'b']],
     ['test', ['c']],
   ]);
+});
+
+void test('withSplit writes in double quotes a text that PyYAML refuses without them', () => {
+  // Probed with PyYAML 6.0.5. `yaml` reads each of them with no quotes too.
+  const card = DatasetCard.parse('README.md', '');
+
+  const written = ['a\tb', 'a\u2028b', 'a\u2029b'].map((path) =>
+    card.withSplit('=', 'train', path).toString(),
+  );
+
+  assert.deepEqual(
+    written,
+    ['"a\\tb"', '"a\u2028b"', '"a\u2029b"'].map(
+      (path) =>
+        `---\nconfigs:\n- config_name: "="\n  data_files:\n  - split: train\n    path: ${path}\n---\n`,
+    ),
+  );
 });
 
 void test('withSplit throws a RangeError for a card that parse would refuse', () => {
