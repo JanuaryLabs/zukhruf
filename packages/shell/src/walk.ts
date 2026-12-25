@@ -1933,6 +1933,25 @@ interface Found {
   readonly reads: number;
 }
 
+// The command whose program word stands at `at` of the words as the line has them: the
+// words before it (`time`, noglob, nocorrect) change neither its folder nor its environment.
+const foundAt = (
+  words: readonly Lexeme[],
+  at: number,
+  wrappers: readonly Taken[],
+  scope: Known,
+): Found => ({
+  at,
+  wrappers,
+  runners: [],
+  edits: [],
+  script: false,
+  cwd: scope.cwd,
+  runs: null,
+  words,
+  reads: at + 1,
+});
+
 function moved(
   cwd: string | null,
   folders: readonly (string | null)[],
@@ -1993,11 +2012,11 @@ function* program(
     const name = baseName(written);
     const wrapper = table.get(name);
     if (wrapper === undefined || (name !== written && !onPath(wrapper))) break;
-    if (wrapper.kind === 'npm') npm = true;
     let runner: PackageRunner | null = null;
     let layered = false;
     let next: Unwrapped | null;
     if (wrapper.kind === 'npm') {
+      npm = true;
       runner = 'npm';
       next = npmRunner(yield* npmParser(walker), wrapper, words, at + 1);
     } else {
@@ -2327,17 +2346,7 @@ function* call(
     walker,
     stmt,
     words,
-    {
-      at: 0,
-      wrappers: [],
-      runners: [],
-      edits: [],
-      script: false,
-      cwd: scope.cwd,
-      runs: null,
-      words,
-      reads: 1,
-    },
+    foundAt(words, 0, [], scope),
     assigns,
     scope,
     filtered,
@@ -2630,8 +2639,9 @@ const POSIX_SPECIAL = [
 // The builtins each shell finds before a function of the same name, as probed: bash in
 // POSIX mode (sh) and dash 0.5.13 find each special builtin first, and zsh 5.9 the clauses
 // export, readonly, typeset, local and declare. The row of bash 5.3 holds in POSIX mode
-// only (see builtinFirst): its special builtins, which hold `source` too (Bash Reference
-// Manual, 4.4 Special Builtins; 6.11 Bash and POSIX, 18).
+// only, and so does the row of sh where bash is that sh (see builtinFirst). bash's special
+// builtins hold `source` too (Bash Reference Manual, 4.4 Special Builtins; 6.11 Bash and
+// POSIX, 18).
 const BUILTINS_FIRST: Readonly<Record<ShellVariant, ReadonlySet<string>>> = {
   bash: new Set([...POSIX_SPECIAL, 'source']),
   posix: new Set(POSIX_SPECIAL),
@@ -2702,17 +2712,7 @@ function functionAt(
     const called = lookupFunction(name, scope);
     if (called !== undefined)
       return {
-        found: {
-          at,
-          wrappers,
-          runners: [],
-          edits: [],
-          script: false,
-          cwd: scope.cwd,
-          runs: null,
-          words,
-          reads: at + 1,
-        },
+        found: foundAt(words, at, wrappers, scope),
         called,
       };
     if (!FUNCTION_PRECOMMANDS.has(name)) return undefined;
@@ -2810,17 +2810,7 @@ function* clauseCall(
     walker,
     stmt,
     words,
-    {
-      at: 0,
-      wrappers: [],
-      runners: [],
-      edits: [],
-      script: false,
-      cwd: scope.cwd,
-      runs: null,
-      words,
-      reads: 1,
-    },
+    foundAt(words, 0, [], scope),
     assigns,
     scope,
     filtered,
@@ -5284,10 +5274,10 @@ const pipedText = (walker: Walker, text: string | null): FedText | null =>
     ? null
     : { kind: 'text', text, source: { kind: 'pipe', in: walker.script } };
 
-// What a shell or ssh with no script of its own reads as its script from stdin: what its
-// own redirections feed it, else a text the walk does not know where an `exec` of this shell
-// may have given it one, in a group or a call that a pipe or a redirection feeds too, as the
-// walk does not know which came last, else what the pipe, group or call feeds it.
+// What a shell or ssh with no script of its own reads as its script from stdin. Its own
+// redirections of stdin come first. Without one, an `exec` that may have given this shell a
+// stdin (see execFeeds) makes the text unknown, even in a group or a call that is fed too:
+// the walk does not know which came last.
 function stdinScript(walker: Walker, stmt: Stmt, scope: Scope): Fed {
   return scope.execStdin &&
     stdinFed(walker.source, walker.script, stmt, scope).kind === 'none'
@@ -5296,7 +5286,7 @@ function stdinScript(walker: Walker, stmt: Stmt, scope: Scope): Fed {
 }
 
 // What a statement feeds the stdin of its command: a heredoc, a here-string or a file on
-// it, else what the left side of a pipe writes.
+// it, else what a pipe, or the group or call it stands in, feeds it (`walker.piped`).
 function fedStdin(walker: Walker, stmt: Stmt, known: Known): Fed {
   const fed = stdinFed(walker.source, walker.script, stmt, known);
   if (fed.kind !== 'none' || !walker.piped.has(stmt)) return fed;

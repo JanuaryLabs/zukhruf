@@ -162,11 +162,12 @@ const NO_EDITS = (): readonly EnvironmentEdit[] => [];
 // run); or any other name. A name runs the package.json script of that name, or else the
 // program it names (pnpm's implicit exec, yarn's run), which the walk cannot tell apart
 // without the package.json. `paths` says what a name with a slash does: pnpm runs the
-// program at that path, and yarn 4 reads the words after it again in that folder.
+// program at that path, and yarn 4 reads the words after it again in that folder. No option
+// of the manager itself gives a script: unwrapSubcommand reads none.
 interface SubcommandWrapper {
   readonly kind: 'subcommands';
   readonly grammar: Grammar;
-  readonly meanings: Readonly<Partial<Record<string, Effect>>>;
+  readonly meanings: Readonly<Partial<Record<string, Exclude<Effect, 'call'>>>>;
   readonly subcommands: ReadonlyMap<string, CommandWrapper>;
   readonly scripts: ReadonlyMap<string, CommandWrapper>;
   readonly builtins: ReadonlySet<string>;
@@ -1119,6 +1120,10 @@ export type Unwrapped =
 
 type Refusal = Extract<Unwrapped, { kind: 'unknown-option' }>;
 
+// What a wrapper read with its own grammar leaves: npm's parser alone reorders the words or
+// finds a shell that reads stdin (see npmRunner).
+type GrammarUnwrapped = Exclude<Unwrapped, { kind: 'reordered' | 'stdin' }>;
+
 // What runs after a wrapper's options from `from` on: `next` is null where an operand of its
 // synopsis is missing, an option says that no command follows, or a package manager is itself
 // the program. npm's runners are read with npm's parser, which the walk loads first
@@ -1426,7 +1431,7 @@ function meant(
 export interface Subcommand {
   readonly subcommand: string | null;
   readonly script: boolean;
-  readonly next: Unwrapped | null;
+  readonly next: GrammarUnwrapped | null;
 }
 
 // A package manager's options, then its command with its own options, as `unwrap` reads
@@ -1441,7 +1446,7 @@ function unwrapSubcommand(
   reading: Reading,
 ): Subcommand {
   const before = meant(wrapper, words, from, reading);
-  const ends = (next: Unwrapped | null): Subcommand => ({
+  const ends = (next: GrammarUnwrapped | null): Subcommand => ({
     subcommand: null,
     script: false,
     next,
@@ -1460,17 +1465,11 @@ function unwrapSubcommand(
     );
   if (before.kind === 'alone') return ends(null);
   if (before.kind !== 'options') return ends(before);
-  if (before.call !== null)
-    return ends({
-      kind: 'call',
-      script: before.call.script,
-      folders: before.folders,
-    });
   const word = words[before.at];
   if (word === undefined) return ends(null);
   const name = unquote(word.written);
   if (wrapper.builtins.has(name)) return ends(null);
-  const joined = (after: Unwrapped | null): Unwrapped | null => {
+  const joined = (after: GrammarUnwrapped | null): GrammarUnwrapped | null => {
     if (
       after === null ||
       after.kind === 'split' ||
@@ -1478,8 +1477,7 @@ function unwrapSubcommand(
     )
       return after;
     const folders = [...before.folders, ...after.folders];
-    if (after.kind === 'call' || after.kind === 'stdin')
-      return { ...after, folders };
+    if (after.kind === 'call') return { ...after, folders };
     const edits = [...before.edits, ...after.edits];
     return after.kind === 'next'
       ? {
@@ -1565,7 +1563,7 @@ function commandOptions(
   words: readonly Lexeme[],
   from: number,
   reading: Reading,
-): Unwrapped | null {
+): GrammarUnwrapped | null {
   const options = meant(wrapper, words, from, reading);
   if (options.kind === 'alone') return null;
   if (options.kind !== 'options') return options;
@@ -1645,28 +1643,25 @@ function commandOptions(
           at,
           reading,
         );
-      if (after === null || after.kind === 'unknown-option') return after;
+      if (
+        after === null ||
+        after.kind === 'split' ||
+        after.kind === 'unknown-option'
+      )
+        return after;
+      folders.push(...after.folders);
       if (after.kind === 'next' && options.call !== null)
-        return {
-          kind: 'call',
-          script: options.call.script,
-          folders: [...folders, ...after.folders],
-        };
-      if (after.kind === 'next')
-        return {
-          ...after,
-          folders: [...folders, ...after.folders],
-          options: [...options.options, ...after.options],
-          edits: [...edits, ...after.edits],
-        };
-      if (after.kind === 'split') return after;
-      if (after.kind === 'call' || after.kind === 'stdin')
-        return { ...after, folders: [...folders, ...after.folders] };
-      return {
-        ...after,
-        folders: [...folders, ...after.folders],
-        edits: [...edits, ...after.edits],
-      };
+        return { kind: 'call', script: options.call.script, folders };
+      if (after.kind === 'call') return { ...after, folders };
+      edits.push(...after.edits);
+      return after.kind === 'next'
+        ? {
+            ...after,
+            folders,
+            options: [...options.options, ...after.options],
+            edits,
+          }
+        : { ...after, folders, edits };
     }
   }
   const refused = shifted();

@@ -133,9 +133,10 @@ export type Shadowed = ReadonlySet<string> | { readonly since: Ready };
 // passes on to the commands it starts: the one its environment gave, as given, until the
 // line exports IFS (zsh 5.9.1); undefined where the environment gave none, or the shell
 // exports its own. `execStdin` says an `exec` with no command may have given this shell a
-// stdin that may hold a script (see execFeeds); nothing takes it back, as the walk does not
-// follow the descriptors. `environment` is the shell execution environment the scope is of:
-// a subshell walks a copy of the scope with an environment of its own (see subshell).
+// stdin that may hold a script (see execFeeds); no later `exec` takes it back, as the walk
+// does not follow the descriptors, but a subshell on the right side of a pipe starts
+// without it. `environment` is the shell execution environment the scope is of: a subshell
+// walks a copy of the scope with an environment of its own (see subshell).
 export interface Scope extends Known {
   readonly environment: ExecutionEnvironment;
   cwd: string | null;
