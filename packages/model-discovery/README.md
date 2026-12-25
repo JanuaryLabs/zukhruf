@@ -570,6 +570,6 @@ hosts              agent-plugin models CLI (fleet, SSH, table) · elt SpeechMode
                    ─────────────────────────────── depends on ↓
 @zukhruf/model-discovery   discoverers ─ ModelInventory: merge by (dev, ino) · owner beats loose · classify · join served
                    ─────────────────────────────── depends on ↓
-base               @zukhruf/async (Clock, ErrGroup) · @zukhruf/fs (containsPath, isErrno, isMissingFileError) · @zukhruf/process (Command) · @zukhruf/tcc
+base               @zukhruf/async (Clock, ErrGroup) · @zukhruf/fs (containsPath, isErrno, isMissingFileError, isPermissionError) · @zukhruf/process (Command) · @zukhruf/tcc
 npm                @huggingface/gguf · zod
 ```
