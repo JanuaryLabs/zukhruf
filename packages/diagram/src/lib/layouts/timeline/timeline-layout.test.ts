@@ -5,7 +5,6 @@ import { itemAt } from '../../../testing/items.ts';
 import {
   ACTOR_H,
   ROW_H,
-  SEQ_W,
   type TimelineLayoutSpec,
   buildTimelineSegments,
   computeBoxedSignal,
@@ -76,11 +75,7 @@ test('actor count and IDs match spec', () => {
 test('actor centers are evenly distributed across diagram width', () => {
   const layout = computeTimelineLayout(MULTI_LANE_WITH_FRAME);
   const xs = layout.lanes.map((a) => a.centerX);
-  const total = xs.length;
-  assert.deepEqual(
-    xs,
-    xs.map((_, i) => (SEQ_W / total) * i + SEQ_W / total / 2),
-  );
+  assert.deepEqual(xs, [166.67, 500, 833.33]);
   const gaps = steps(xs);
   const firstGap = itemAt(gaps, 0);
   assert.deepEqual(

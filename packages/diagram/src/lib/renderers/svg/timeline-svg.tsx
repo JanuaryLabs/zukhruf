@@ -10,18 +10,14 @@ import {
   ACTOR_H,
   ACTOR_RX,
   ACTOR_W,
-  DEFAULT_BOXED_STUB,
   FRAME_HEADER_H,
   type FramePlacement,
   type LanePlacement,
-  SIGNAL_LABEL_BASELINE_GAP,
   SIGNAL_LABEL_FONT,
   SIGNAL_LABEL_LINE_STEP,
   type SignalPlacement,
   type DiagramSignal as TimelineSignal,
-  computeBoxedSignal,
   computeTimelineLayout,
-  measureSignalLabel,
 } from '../../layouts/timeline/timeline-layout.ts';
 import type {
   DiagramPaper,
@@ -43,18 +39,11 @@ import { DiagramDefs } from '../shared/defs.tsx';
 import { DiagramPaperRect } from '../shared/paper.tsx';
 import { svgViewportProps } from './viewport.ts';
 
-// Measured in Chrome against StreamingTimelineDiagram: these land lane and
-// boxed-signal text within 0.4px of centred. Unlike the graph renderer, every
-// timeline text is mono at SIGNAL_LABEL_FONT.size, so a fixed nudge stays
-// correct here; derive from measure-text.ts only if the size becomes variable.
-function verticalTextOffset(lineCount: number): number {
-  return lineCount === 1 ? 4 : -3;
-}
-
 function LaneBox({
   placement,
   label,
   y,
+  textY,
   progress,
   start,
   end,
@@ -62,6 +51,7 @@ function LaneBox({
   placement: LanePlacement;
   label: string[];
   y: number;
+  textY: number;
   progress: MotionValue<number>;
   start: number;
   end: number;
@@ -102,7 +92,7 @@ function LaneBox({
       />
       <text
         x={placement.centerX}
-        y={y + ACTOR_H / 2 + verticalTextOffset(label.length)}
+        y={textY}
         textAnchor="middle"
         fontFamily={FONT_FAMILY.mono}
         fontSize={12}
@@ -123,19 +113,13 @@ function LaneBox({
 function SignalMessage({
   signal,
   placement,
-  fromX,
-  toX,
   progress,
 }: {
   signal: TimelineSignal;
   placement: SignalPlacement;
-  fromX: number;
-  toX: number;
   progress: MotionValue<number>;
 }) {
   const { accent: themeAccent, ids } = useDiagramTheme();
-  const direction = toX > fromX ? 1 : -1;
-  const headInset = 6;
   const stroke = signal.accent
     ? themeAccent
     : signal.dim
@@ -148,8 +132,7 @@ function SignalMessage({
       ? ids.arrowDim
       : ids.arrowNeutral;
 
-  const labelLines = signal.label.length;
-  const { segmentStart: start, segmentEnd: end, rowY } = placement;
+  const { segmentStart: start, segmentEnd: end, rowY, geometry } = placement;
   const drawEnd = start + (end - start) * 0.7;
   const labelStart = start + (end - start) * 0.45;
 
@@ -163,26 +146,14 @@ function SignalMessage({
     clamp: true,
   });
 
-  if (signal.boxed) {
-    const { boxW, boxH } = measureSignalLabel(signal.label);
-    const geom = computeBoxedSignal({
-      fromX,
-      toX,
-      rowY,
-      boxW,
-      boxH,
-      stub: signal.stub ?? DEFAULT_BOXED_STUB,
-      position: signal.boxed,
-      headInset,
-    });
-    const boxTextX = (geom.boxLeft + geom.boxRight) / 2;
-    const boxTextY = geom.boxTop + boxH / 2 + verticalTextOffset(labelLines);
+  if (geometry.kind === 'boxed') {
+    const { stubA, stubB, box, label } = geometry;
     const boxStroke = signal.bordered === false ? 'none' : stroke;
 
     return (
       <g>
         <motion.path
-          d={`M ${geom.stubA.x1} ${rowY} L ${geom.stubA.x2} ${rowY}`}
+          d={`M ${stubA.x1} ${rowY} L ${stubA.x2} ${rowY}`}
           fill="none"
           stroke={stroke}
           strokeWidth={1.5}
@@ -190,7 +161,7 @@ function SignalMessage({
           opacity={pathOpacity}
         />
         <motion.path
-          d={`M ${geom.stubB.x1} ${rowY} L ${geom.stubB.x2} ${rowY}`}
+          d={`M ${stubB.x1} ${rowY} L ${stubB.x2} ${rowY}`}
           fill="none"
           stroke={stroke}
           strokeWidth={1.5}
@@ -200,10 +171,10 @@ function SignalMessage({
         />
         <motion.g opacity={labelOpacity}>
           <rect
-            x={geom.boxLeft}
-            y={geom.boxTop}
-            width={boxW}
-            height={boxH}
+            x={box.x}
+            y={box.y}
+            width={box.w}
+            height={box.h}
             rx={10}
             fill={signal.filled === false ? 'none' : DIAGRAM_BG}
             stroke={boxStroke}
@@ -211,18 +182,18 @@ function SignalMessage({
           />
           {signal.filled !== false && (
             <rect
-              x={geom.boxLeft}
-              y={geom.boxTop}
-              width={boxW}
-              height={boxH}
+              x={box.x}
+              y={box.y}
+              width={box.w}
+              height={box.h}
               rx={10}
               fill={`url(#${ids.dots})`}
               pointerEvents="none"
             />
           )}
           <text
-            x={boxTextX}
-            y={boxTextY}
+            x={label.x}
+            y={label.y}
             textAnchor="middle"
             fontFamily={FONT_FAMILY.mono}
             fontSize={SIGNAL_LABEL_FONT.size}
@@ -230,7 +201,7 @@ function SignalMessage({
             fill={labelFill}
           >
             {signal.label.map((line, i) => (
-              <tspan key={i} x={boxTextX} dy={i === 0 ? 0 : 15}>
+              <tspan key={i} x={label.x} dy={i === 0 ? 0 : 15}>
                 {line}
               </tspan>
             ))}
@@ -240,18 +211,12 @@ function SignalMessage({
     );
   }
 
-  const x2 = toX - direction * headInset;
-  const labelStartX = direction > 0 ? fromX + 18 : fromX - 18;
-  const labelAnchor: 'start' | 'end' = direction > 0 ? 'start' : 'end';
-  const labelBaseY =
-    rowY -
-    SIGNAL_LABEL_BASELINE_GAP -
-    (labelLines - 1) * SIGNAL_LABEL_LINE_STEP;
+  const { line: stroked, label } = geometry;
 
   return (
     <g>
       <motion.path
-        d={`M ${fromX} ${rowY} L ${x2} ${rowY}`}
+        d={`M ${stroked.x1} ${rowY} L ${stroked.x2} ${rowY}`}
         fill="none"
         stroke={stroke}
         strokeWidth={1.5}
@@ -261,20 +226,16 @@ function SignalMessage({
       />
       <motion.text
         opacity={labelOpacity}
-        x={labelStartX}
-        y={labelBaseY}
-        textAnchor={labelAnchor}
+        x={label.x}
+        y={label.y}
+        textAnchor={label.anchor}
         fontFamily={FONT_FAMILY.mono}
         fontSize={SIGNAL_LABEL_FONT.size}
         fontWeight={SIGNAL_LABEL_FONT.weight}
         fill={labelFill}
       >
         {signal.label.map((line, i) => (
-          <tspan
-            key={i}
-            x={labelStartX}
-            dy={i === 0 ? 0 : SIGNAL_LABEL_LINE_STEP}
-          >
+          <tspan key={i} x={label.x} dy={i === 0 ? 0 : SIGNAL_LABEL_LINE_STEP}>
             {line}
           </tspan>
         ))}
@@ -429,7 +390,6 @@ function TimelineSVG({
   const { stylePreset } = useDiagramTheme();
   validateTimeline(ir);
   const layout = computeTimelineLayout(ir);
-  const laneById = new Map(layout.lanes.map((a) => [a.id, a]));
   const labelById = new Map(ir.lanes.map((a) => [a.id, a.label]));
   const { scale, className, ...viewportProps } = svgViewportProps(
     { w: layout.width, h: layout.height },
@@ -475,6 +435,7 @@ function TimelineSVG({
           placement={lane}
           label={labelById.get(lane.id) ?? [lane.id]}
           y={lane.topRectY}
+          textY={lane.topTextY}
           progress={progress}
           start={layout.topLanesSegment.start}
           end={layout.topLanesSegment.end}
@@ -482,17 +443,13 @@ function TimelineSVG({
       ))}
 
       {layout.signals.map((signal, i) => {
-        const fromLane = laneById.get(signal.from);
-        const toLane = laneById.get(signal.to);
         const source = ir.signals[i];
-        if (!fromLane || !toLane || !source) return null;
+        if (!source) return null;
         return (
           <SignalMessage
             key={`signal-${i}`}
             signal={source}
             placement={signal}
-            fromX={fromLane.centerX}
-            toX={toLane.centerX}
             progress={progress}
           />
         );
@@ -502,17 +459,13 @@ function TimelineSVG({
         <>
           <FrameBox frame={layout.frame} progress={progress} />
           {layout.frame.signals.map((signal, i) => {
-            const fromLane = laneById.get(signal.from);
-            const toLane = laneById.get(signal.to);
             const specSignal = ir.frame?.signals[i];
-            if (!fromLane || !toLane || !specSignal) return null;
+            if (!specSignal) return null;
             return (
               <SignalMessage
                 key={`frame-signal-${i}`}
                 signal={specSignal}
                 placement={signal}
-                fromX={fromLane.centerX}
-                toX={toLane.centerX}
                 progress={progress}
               />
             );
@@ -526,6 +479,7 @@ function TimelineSVG({
           placement={lane}
           label={labelById.get(lane.id) ?? [lane.id]}
           y={lane.bottomRectY}
+          textY={lane.bottomTextY}
           progress={progress}
           start={layout.bottomLanesSegment.start}
           end={layout.bottomLanesSegment.end}

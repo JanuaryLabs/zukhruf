@@ -1,10 +1,15 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
 
 import { createElement } from 'react';
 import { renderToStaticMarkup as render } from 'react-dom/server';
 
-import { Diagram, HtmlGraphDiagram, SvgGraphDiagram } from '@zukhruf/diagram';
+import {
+  Diagram,
+  HtmlGraphDiagram,
+  SvgGraphDiagram,
+  SvgTimelineDiagram,
+} from '@zukhruf/diagram';
+import { test } from '@zukhruf/parameterized-test';
 
 /**
  * Every number with more than two decimals, or with an exponent, in an
@@ -279,3 +284,159 @@ test('r4 the html output places every node frame, icon, text run, bullet and con
   // Assert
   assert.deepEqual(noisyNumbers(html), []);
 });
+
+void test.each(
+  [
+    {
+      name: 'three lanes, whose centers are thirds of the width, with signals in both directions and a frame',
+      lanes: ['browser', 'api', 'model'],
+      signals: [
+        createElement(
+          Diagram.Signal,
+          { key: 'post', from: 'browser', to: 'api' },
+          'POST message',
+        ),
+        createElement(
+          Diagram.Signal,
+          { key: 'output', from: 'model', to: 'api', dim: true },
+          createElement(Diagram.Line, null, 'Output continues'),
+          createElement(Diagram.Line, null, 'without the client'),
+        ),
+        createElement(
+          Diagram.Frame,
+          { key: 'reconnect', label: 'ON RECONNECT' },
+          createElement(
+            Diagram.Signal,
+            { from: 'browser', to: 'model' },
+            'Replay from cursor',
+          ),
+        ),
+      ],
+    },
+    {
+      name: 'seven lanes, with a signal in each direction',
+      lanes: ['a', 'b', 'c', 'd', 'e', 'f', 'g'],
+      signals: [
+        createElement(
+          Diagram.Signal,
+          { key: 'there', from: 'a', to: 'g' },
+          'ask',
+        ),
+        createElement(
+          Diagram.Signal,
+          { key: 'back', from: 'f', to: 'b' },
+          'answer',
+        ),
+      ],
+    },
+    {
+      name: 'three lanes, with a box at the source of a signal, in a frame too',
+      lanes: ['browser', 'api', 'model'],
+      signals: [
+        createElement(
+          Diagram.Signal,
+          { key: 'post', from: 'browser', to: 'api', boxed: true },
+          'POST message',
+        ),
+        createElement(
+          Diagram.Signal,
+          { key: 'generate', from: 'api', to: 'model', boxed: true },
+          createElement(Diagram.Line, null, 'Generate with'),
+          createElement(Diagram.Line, null, 'durable stream'),
+        ),
+        createElement(
+          Diagram.Frame,
+          { key: 'reconnect', label: 'ON RECONNECT' },
+          createElement(
+            Diagram.Signal,
+            { from: 'browser', to: 'api', boxed: true },
+            'Replay from cursor',
+          ),
+        ),
+      ],
+    },
+    {
+      name: 'three lanes, with a box midway between two lanes',
+      lanes: ['a', 'b', 'c'],
+      signals: createElement(
+        Diagram.Signal,
+        { from: 'a', to: 'b', boxed: 'center' },
+        'xy',
+      ),
+    },
+    {
+      name: 'a frame that starts with a plain signal, whose rows are not whole pixels',
+      lanes: ['a', 'b'],
+      signals: [
+        ...['one', 'two'].map((label) =>
+          createElement(
+            Diagram.Signal,
+            { key: label, from: 'a', to: 'b' },
+            label,
+          ),
+        ),
+        createElement(
+          Diagram.Frame,
+          { key: 'loop', label: 'LOOP' },
+          createElement(
+            Diagram.Signal,
+            { from: 'a', to: 'b' },
+            createElement(Diagram.Line, null, 'ask'),
+            createElement(Diagram.Line, null, 'again'),
+          ),
+          createElement(Diagram.Signal, { from: 'b', to: 'a' }, 'answer'),
+          createElement(
+            Diagram.Signal,
+            { from: 'a', to: 'b', boxed: true },
+            'done',
+          ),
+        ),
+      ],
+    },
+    {
+      name: 'a frame of plain signals only, whose rows are not whole pixels',
+      lanes: ['a', 'b'],
+      signals: [
+        ...['one', 'two'].map((label) =>
+          createElement(
+            Diagram.Signal,
+            { key: label, from: 'a', to: 'b' },
+            label,
+          ),
+        ),
+        createElement(
+          Diagram.Frame,
+          { key: 'loop', label: 'LOOP' },
+          createElement(
+            Diagram.Signal,
+            { from: 'a', to: 'b' },
+            createElement(Diagram.Line, null, 'ask'),
+            createElement(Diagram.Line, null, 'again'),
+          ),
+          createElement(Diagram.Signal, { from: 'b', to: 'a' }, 'answer'),
+          createElement(Diagram.Signal, { from: 'a', to: 'b' }, 'done'),
+        ),
+      ],
+    },
+  ],
+  ({ name, lanes, signals }) =>
+    test(`a timeline of ${name} draws every coordinate with at most two decimals`, () => {
+      // Arrange
+      const children = [
+        lanes.map((id) => createElement(Diagram.Lane, { key: id, id }, id)),
+        signals,
+      ];
+
+      // Act
+      const svg = render(
+        createElement(SvgTimelineDiagram, {
+          title: 'timeline',
+          defaultMode: 'static',
+          children,
+        }),
+      );
+
+      // Assert
+      assert.deepEqual(noisyNumbers(svg), []);
+    }),
+);

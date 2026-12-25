@@ -1,8 +1,11 @@
 import type {
+  Box,
   DiagramSignal,
   DiagramSignalBox,
   DiagramTimelineSpec,
+  Point,
 } from '../../model/diagram-ir.ts';
+import { round } from '../graph/round.ts';
 import type { Font } from '../text/font.ts';
 import { fontAscent, measureText } from '../text/measure-text.ts';
 
@@ -187,20 +190,88 @@ export function laneCenterX(index: number, total: number): number {
   return slot * index + slot / 2;
 }
 
+// Measured in Chrome against StreamingTimelineDiagram: these land lane and
+// boxed-signal text within 0.4px of centred. Unlike the graph renderer, every
+// timeline text is mono at SIGNAL_LABEL_FONT.size, so a fixed nudge stays
+// correct here; derive from measure-text.ts only if the size becomes variable.
+function verticalTextOffset(lineCount: number): number {
+  return lineCount === 1 ? 4 : -3;
+}
+
 export type LanePlacement = {
   id: string;
   centerX: number;
   rectX: number;
   topRectY: number;
+  topTextY: number;
   bottomRectY: number;
+  bottomTextY: number;
   accent: boolean;
 };
+
+/** What a signal draws on its row; `label` is the baseline of its first line. */
+export type SignalGeometry =
+  | {
+      kind: 'plain';
+      line: { x1: number; x2: number };
+      label: Point & { anchor: 'start' | 'end' };
+    }
+  | ({ kind: 'boxed'; box: Box; label: Point } & Pick<
+      BoxedSegment,
+      'stubA' | 'stubB'
+    >);
+
+function placeSignal(
+  signal: DiagramSignal,
+  fromX: number,
+  toX: number,
+  rowY: number,
+): SignalGeometry {
+  const headInset = 6;
+  const { label, boxed: position, stub = DEFAULT_BOXED_STUB } = signal;
+  if (position) {
+    const { boxW, boxH } = measureSignalLabel(label);
+    const { boxLeft, boxRight, boxTop, stubA, stubB } = computeBoxedSignal({
+      fromX,
+      toX,
+      rowY,
+      boxW,
+      boxH,
+      stub,
+      position,
+      headInset,
+    });
+    return {
+      kind: 'boxed',
+      stubA: { x1: round(stubA.x1), x2: round(stubA.x2) },
+      stubB: { x1: round(stubB.x1), x2: round(stubB.x2) },
+      box: { x: round(boxLeft), y: round(boxTop), w: boxW, h: boxH },
+      label: {
+        x: round((boxLeft + boxRight) / 2),
+        y: round(rowY + verticalTextOffset(label.length)),
+      },
+    };
+  }
+  const direction = toX > fromX ? 1 : -1;
+  const labelRise =
+    SIGNAL_LABEL_BASELINE_GAP + (label.length - 1) * SIGNAL_LABEL_LINE_STEP;
+  return {
+    kind: 'plain',
+    line: { x1: round(fromX), x2: round(toX - direction * headInset) },
+    label: {
+      x: round(fromX + direction * 18),
+      y: round(rowY - labelRise),
+      anchor: direction > 0 ? 'start' : 'end',
+    },
+  };
+}
 
 export type SignalPlacement = {
   index: number;
   from: string;
   to: string;
   rowY: number;
+  geometry: SignalGeometry;
   segmentStart: number;
   segmentEnd: number;
 };
@@ -228,6 +299,11 @@ export type TimelineLayout = {
   bottomLanesSegment: { start: number; end: number };
 };
 
+/**
+ * The layout, with every coordinate rounded once, as it is placed in the
+ * result; the geometry before it keeps full precision. The segments are parts
+ * of the animation, not coordinates, so they keep theirs.
+ */
 export function computeTimelineLayout(
   spec: TimelineLayoutSpec,
 ): TimelineLayout {
@@ -242,6 +318,13 @@ export function computeTimelineLayout(
     if (!s) throw new Error(`segment ${kind}[${index}] missing`);
     return s;
   };
+
+  // validateTimeline has checked that each signal names a lane.
+  const laneX = (id: string) =>
+    laneCenterX(
+      spec.lanes.findIndex((lane) => lane.id === id),
+      totalLanes,
+    );
 
   const lifelineYStart = TOP_ACTOR_Y + ACTOR_H;
   const mainMsgY = (i: number) => FIRST_MSG_Y + i * ROW_H;
@@ -270,17 +353,19 @@ export function computeTimelineLayout(
       x: LOOP_X_PAD,
       y: frameY,
       width: SEQ_W - 2 * LOOP_X_PAD,
-      height: frameH,
+      height: round(frameH),
       label: spec.frame.label,
       segmentStart: seg.start,
       segmentEnd: seg.end,
       signals: spec.frame.signals.map((m, i) => {
         const ms = segOf('frame-msg', i);
+        const rowY = frameY + firstRowOffset + i * ROW_H;
         return {
           index: i,
           from: m.from,
           to: m.to,
-          rowY: frameY + firstRowOffset + i * ROW_H,
+          rowY: round(rowY),
+          geometry: placeSignal(m, laneX(m.from), laneX(m.to), rowY),
           segmentStart: ms.start,
           segmentEnd: ms.end,
         };
@@ -289,28 +374,33 @@ export function computeTimelineLayout(
   }
 
   const bottomActorY = frameBottom + BOTTOM_ACTOR_GAP;
-  const lifelineYEnd = bottomActorY;
+  const lifelineYEnd = round(bottomActorY);
   const totalH = bottomActorY + ACTOR_H + 30;
 
   const lanes: LanePlacement[] = spec.lanes.map((a, i) => {
     const cx = laneCenterX(i, totalLanes);
+    const textOffset = ACTOR_H / 2 + verticalTextOffset(a.label.length);
     return {
       id: a.id,
-      centerX: cx,
-      rectX: cx - ACTOR_W / 2,
+      centerX: round(cx),
+      rectX: round(cx - ACTOR_W / 2),
       topRectY: TOP_ACTOR_Y,
-      bottomRectY: bottomActorY,
+      topTextY: TOP_ACTOR_Y + textOffset,
+      bottomRectY: round(bottomActorY),
+      bottomTextY: round(bottomActorY + textOffset),
       accent: !!a.accent,
     };
   });
 
   const signals: SignalPlacement[] = spec.signals.map((m, i) => {
     const seg = segOf('msg', i);
+    const rowY = mainMsgY(i);
     return {
       index: i,
       from: m.from,
       to: m.to,
-      rowY: mainMsgY(i),
+      rowY,
+      geometry: placeSignal(m, laneX(m.from), laneX(m.to), rowY),
       segmentStart: seg.start,
       segmentEnd: seg.end,
     };
@@ -318,7 +408,7 @@ export function computeTimelineLayout(
 
   return {
     width: SEQ_W,
-    height: totalH,
+    height: round(totalH),
     lanes,
     lifelineYStart,
     lifelineYEnd,
