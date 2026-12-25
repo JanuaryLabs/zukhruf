@@ -77,6 +77,7 @@ export class DiskWalk implements Discoverer {
     // An abort while the walker started has no listener to reach.
     if (signal.aborted) kill();
     let timer: unknown;
+    let blocked: readonly DiscoveryProblem[] = [];
     const check = () => {
       const now = clock.performance.now();
       const stalled =
@@ -84,8 +85,15 @@ export class DiskWalk implements Discoverer {
         open
           .values()
           .every((progressedAt) => now - progressedAt >= blockedAfterMs);
-      if (stalled) kill();
-      else timer = clock.setTimeout(check, checkEveryMs);
+      if (stalled) {
+        blocked = Array.from(open, ([path, progressedAt]) => ({
+          kind: 'folder-blocked',
+          discoverer: this.name,
+          path,
+          seconds: Math.round((now - progressedAt) / 1000),
+        }));
+        kill();
+      } else timer = clock.setTimeout(check, checkEveryMs);
     };
     timer = clock.setTimeout(check, checkEveryMs);
 
@@ -129,20 +137,15 @@ export class DiskWalk implements Discoverer {
       const end = await child.ended;
       if (!killed.signal.aborted && end.exitCode !== 0)
         throw new ExitError('walker', { ...end, stderr: child.stderrTail() });
+      // A walker that exits with 0 has finished every folder, also when the
+      // check ran before its last lines were read.
+      if (end.exitCode !== 0) problems.push(...blocked);
     } finally {
       clock.clearTimeout(timer);
       signal.removeEventListener('abort', kill);
     }
     signal.throwIfAborted();
 
-    const now = clock.performance.now();
-    for (const [path, progressedAt] of open)
-      problems.push({
-        kind: 'folder-blocked',
-        discoverer: this.name,
-        path,
-        seconds: Math.round((now - progressedAt) / 1000),
-      });
     yield* problems;
     // A listing's order is the file system's; the walk's is the same everywhere.
     const tree = {

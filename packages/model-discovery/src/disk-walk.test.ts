@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { chmod, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
@@ -423,6 +424,224 @@ test('when every open folder has made no progress for 15 s on the clock, the wal
     ),
   );
   assert.equal(await walkerPid(marker.path), undefined);
+});
+
+void test.each(
+  [
+    { name: 'no line', waiting: [], refusals: [], models: [] },
+    {
+      name: 'progress of a blocked folder',
+      waiting: [{ type: 'progress', path: '/slow' }],
+      refusals: [],
+      models: [],
+    },
+    {
+      name: 'the end of a blocked folder',
+      waiting: [{ type: 'done', path: '/slow' }],
+      refusals: [],
+      models: [],
+    },
+    {
+      name: 'the start of another folder',
+      waiting: [{ type: 'start', path: '/late' }],
+      refusals: [],
+      models: [],
+    },
+    {
+      name: 'a folder with a model',
+      waiting: [
+        {
+          type: 'listed',
+          path: '/late',
+          candidates: ['/late/model.gguf'],
+          configured: false,
+          onlyFolders: false,
+          unreadable: [],
+        },
+      ],
+      refusals: [],
+      models: [
+        {
+          kind: 'stored',
+          source: 'disk walk',
+          id: 'model',
+          claim: 'loose',
+          parts: [{ path: '/late/model.gguf', role: 'model' }],
+        },
+      ],
+    },
+    {
+      name: 'a refused folder',
+      waiting: [{ type: 'refused', path: '/late', code: 'EACCES' }],
+      refusals: [
+        {
+          kind: 'folder-unreadable',
+          discoverer: 'disk-walk',
+          path: '/late',
+          code: 'EACCES',
+        },
+      ],
+      models: [],
+    },
+  ] satisfies {
+    name: string;
+    waiting: object[];
+    refusals: Finding[];
+    models: Finding[];
+  }[],
+  ({ name, waiting, refusals, models }) =>
+    test(`a blocked walk reports each folder with the seconds it was blocked when the walk gave up, and what the lines that still wait found: ${name}`, async (t) => {
+      // Arrange
+      const lines = [
+        { type: 'start', path: '/slow' },
+        { type: 'start', path: '/slower' },
+        ...waiting,
+      ].map((event) => `${JSON.stringify(event)}\n`);
+      // Preloaded, it writes its lines in one write and never gets to the walk.
+      await using walker = await new TemporaryFiles().directory('walker-', {
+        files: {
+          'stand-in.cjs': `require('node:fs').writeSync(1, ${JSON.stringify(lines.join(''))});
+Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);`,
+        },
+      });
+      let now = 0;
+      let check: (() => void) | undefined;
+      const fire = () => {
+        const due = check;
+        check = undefined;
+        due?.();
+      };
+      const starts = [0, 5000];
+      const clock: Clock = {
+        // From 20 s on, the timers are real: the stop of the walker waits on this clock too.
+        setTimeout: (callback, ms) => {
+          if (now >= 20_000) return globalThis.setTimeout(callback, ms);
+          check = callback;
+          return undefined;
+        },
+        clearTimeout: globalThis.clearTimeout,
+        performance: {
+          now: () => {
+            const start = starts.shift();
+            // Both checks run after the second start and before the walk reads
+            // the next line. At 15 s only one folder is blocked, at 20 s both
+            // are, and the walker ends at 60 s.
+            if (start !== undefined && starts.length === 0)
+              queueMicrotask(() => {
+                now = 15_000;
+                fire();
+                now = 20_000;
+                fire();
+                now = 60_000;
+              });
+            return start ?? now;
+          },
+        },
+      };
+      const blocked = new DiskWalk({
+        roots: ['/slow', '/slower'],
+        clock,
+        env: {
+          ...process.env,
+          NODE_OPTIONS: `--require=${join(walker.path, 'stand-in.cjs')}`,
+        },
+      });
+
+      // Act
+      const findings = await Array.fromAsync(blocked.discover(t.signal));
+
+      // Assert
+      assert.deepEqual(findings, [
+        ...refusals,
+        {
+          kind: 'folder-blocked',
+          discoverer: 'disk-walk',
+          path: '/slow',
+          seconds: 20,
+        },
+        {
+          kind: 'folder-blocked',
+          discoverer: 'disk-walk',
+          path: '/slower',
+          seconds: 15,
+        },
+        ...models,
+      ] satisfies Finding[]);
+    }),
+);
+
+test('a walk whose walker finished gives its models and no folder-blocked problem, also when its last lines still wait at the check', async (t) => {
+  // Arrange
+  const lines = [
+    { type: 'start', path: '/late' },
+    {
+      type: 'listed',
+      path: '/late',
+      candidates: ['/late/model.gguf'],
+      configured: false,
+      onlyFolders: false,
+      unreadable: [],
+    },
+    { type: 'done', path: '/late' },
+  ].map((event) => `${JSON.stringify(event)}\n`);
+  await using walker = await new TemporaryFiles().directory('walker-', {
+    files: {
+      'stand-in.cjs': `const { openSync, writeSync } = require('node:fs');
+writeSync(1, ${JSON.stringify(lines.join(''))});
+openSync(__dirname + '/running', 'w');
+process.exit(0);`,
+    },
+  });
+  // A named pipe that the walker keeps open: a read of it ends when the walker has exited.
+  const running = join(walker.path, 'running');
+  await new Command('mkfifo', [running], {
+    env: process.env,
+    clock: globalThis,
+  }).run();
+  let now = 0;
+  let check: (() => void) | undefined;
+  const clock: Clock = {
+    setTimeout: (callback, ms) => {
+      if (now > 0) return globalThis.setTimeout(callback, ms);
+      check = callback;
+      return undefined;
+    },
+    clearTimeout: globalThis.clearTimeout,
+    performance: {
+      now: () => {
+        if (now > 0) return now;
+        // Blocks this program at the first line until the walker has exited.
+        readFileSync(running);
+        queueMicrotask(() => {
+          now = 16_000;
+          check?.();
+        });
+        return 0;
+      },
+    },
+  };
+  const finished = new DiskWalk({
+    roots: ['/late'],
+    clock,
+    env: {
+      ...process.env,
+      NODE_OPTIONS: `--require=${join(walker.path, 'stand-in.cjs')}`,
+    },
+  });
+
+  // Act
+  const findings = await Array.fromAsync(finished.discover(t.signal));
+
+  // Assert
+  assert.deepEqual(findings, [
+    {
+      kind: 'stored',
+      source: 'disk walk',
+      id: 'model',
+      claim: 'loose',
+      parts: [{ path: '/late/model.gguf', role: 'model' }],
+    },
+  ] satisfies Finding[]);
 });
 
 test('a file that an owner names and the walk finds is one model with the owner name only', async (t) => {
