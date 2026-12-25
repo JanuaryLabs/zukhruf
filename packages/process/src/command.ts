@@ -59,7 +59,12 @@ export class Command {
   readonly args: readonly string[];
   readonly #target: Target;
 
+  /** An empty file throws a `TypeError`. */
   constructor(file: string, args: readonly string[], options: CommandOptions) {
+    if (file === '')
+      throw new TypeError(
+        'The file of a command is an empty string: give the name or the path of a program',
+      );
     this.file = file;
     this.args = args;
     this.#target = targetOf(file, args, options);

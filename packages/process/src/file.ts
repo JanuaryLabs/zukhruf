@@ -21,15 +21,41 @@ export interface NotExecutable {
   readonly cause: unknown;
 }
 
+/** The system refused the search of the file, or the spawn. */
+export interface Refused {
+  readonly kind: 'refused';
+  readonly cause: Error;
+}
+
 export type FileLookup =
-  { readonly kind: 'found'; readonly path: string } | Missing | NotExecutable;
+  | { readonly kind: 'found'; readonly path: string }
+  | Missing
+  | NotExecutable
+  | Refused;
+
+/**
+ * The refusal that Node.js gave as `cause`, without its `spawnargs`: Node puts
+ * the arguments there when the error comes as an event of the child process,
+ * and prints them for an uncaught error (ADR 0017).
+ */
+export function refused(cause: unknown): Refused {
+  // `cause` is typed unknown, and the file system and execa give an Error.
+  if (!Error.isError(cause)) throw cause;
+  Reflect.deleteProperty(cause, 'spawnargs');
+  return { kind: 'refused', cause };
+}
+
+/** The codes of a path that the system cannot resolve. */
+const UNRESOLVED = new Set<unknown>(['ELOOP', 'ENAMETOOLONG']);
 
 /**
  * The absolute path that the process starts from: a name without a slash on
  * the `PATH` of `env`, any other name at its path from `cwd`. A relative
  * folder of the `PATH` is taken from `cwd` too, where the program runs, as
  * Node's spawn searches it from the cwd of the child. A failure that says
- * neither "no file" nor "not runnable", such as `ELOOP`, is thrown.
+ * neither "no file" nor "not runnable", such as `ELOOP` of a path, is a
+ * refusal; on the `PATH`, `ELOOP` and `ENAMETOOLONG` only once no entry has
+ * the file, and only for a file whose folder can be entered.
  *
  * This predicts the start instead of trying it (ADR 0002). Under the keeper,
  * `sh` always starts, and a failed `exec` ends with 126 or 127, the codes that
@@ -42,28 +68,71 @@ export async function findFile(
   env: Environment,
   cwd: string,
 ): Promise<FileLookup> {
-  if (file.includes('/')) return look(resolve(cwd, file));
-  const folders = (env['PATH'] ?? '')
-    .split(delimiter)
-    .filter((folder) => folder !== '');
-  let refused: NotExecutable | undefined;
-  for (const folder of folders) {
-    const found = await look(resolve(cwd, folder, file));
-    if (found.kind === 'found') return found;
-    if (found.kind === 'not-executable') refused ??= found;
+  try {
+    if (file.includes('/')) return await look(resolve(cwd, file));
+    const folders = (env['PATH'] ?? '')
+      .split(delimiter)
+      .filter((folder) => folder !== '');
+    let notExecutable: NotExecutable | undefined;
+    let unresolved: Refused | undefined;
+    for (const folder of folders) {
+      let found: FileLookup;
+      try {
+        found = await look(resolve(cwd, folder, file));
+      } catch (error) {
+        // Such an entry hides no program of the next ones, but it can be the
+        // program itself, broken: "missing" would tell a person to install it (ADR 0017).
+        if (!UNRESOLVED.has(errorCode(error))) throw error;
+        found = refused(error);
+      }
+      if (found.kind === 'found') return found;
+      if (found.kind === 'missing') continue;
+      const failure = await failureOnPath(found, resolve(cwd, folder), file);
+      if (failure?.kind === 'not-executable') notExecutable ??= failure;
+      else unresolved ??= failure;
+    }
+    if (notExecutable !== undefined) return notExecutable;
+    if (unresolved !== undefined) return unresolved;
+    return {
+      kind: 'missing',
+      why:
+        folders.length === 0
+          ? `its environment has no PATH to find ${file} on. Give it a PATH, or the path of the file.`
+          : `${file} is not on the PATH. Install it, or add its folder to the PATH.`,
+      cause: systemError(
+        'ENOENT',
+        `${file} is not on the PATH of the environment`,
+      ),
+    };
+  } catch (cause) {
+    return refused(cause);
   }
-  if (refused !== undefined) return refused;
-  return {
-    kind: 'missing',
-    why:
-      folders.length === 0
-        ? `its environment has no PATH to find ${file} on. Give it a PATH, or the path of the file.`
-        : `${file} is not on the PATH. Install it, or add its folder to the PATH.`,
-    cause: systemError(
-      'ENOENT',
-      `${file} is not on the PATH of the environment`,
-    ),
-  };
+}
+
+/**
+ * `failure` as the search of the `PATH` says it: a closed `folder` hides whether
+ * `file` is in it, and one that the system cannot resolve holds no program.
+ */
+async function failureOnPath(
+  failure: NotExecutable | Refused,
+  folder: string,
+  file: string,
+): Promise<NotExecutable | Refused | undefined> {
+  try {
+    // The permission to enter the folder, which its files need.
+    await access(folder, constants.X_OK);
+    return failure;
+  } catch (error) {
+    const code = errorCode(error);
+    if (UNRESOLVED.has(code)) return undefined;
+    if (code !== 'EACCES') throw error;
+    return {
+      kind: 'not-executable',
+      path: resolve(folder, file),
+      why: `the folder ${folder} on the PATH is closed to this user, who cannot see whether ${file} is there. Let this user open the folder and the folders above it, or install ${file} in another folder of the PATH.`,
+      cause: failure.cause,
+    };
+  }
 }
 
 async function look(path: string): Promise<FileLookup> {

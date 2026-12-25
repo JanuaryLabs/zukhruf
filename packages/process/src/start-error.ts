@@ -4,7 +4,9 @@ import { errors } from './errors.ts';
  * The process could not start. A family: only a leaf is thrown, and the leaf
  * says whether a person installs or fixes the program (ADR 0017). `cause` is
  * the error underneath, with its `code`. Neither the message nor the cause
- * holds the arguments, because arguments can hold prompts or secrets.
+ * holds the arguments or a value of `env`, because they can hold prompts or
+ * secrets. Only a folder of its `PATH` can be there, to say where the search
+ * looked.
  */
 export abstract class StartError extends Error {
   abstract override readonly name:
@@ -85,7 +87,8 @@ export class WorkingDirectoryError extends StartError {
 
 /**
  * The system refused the start: `E2BIG` for arguments past its limit,
- * `EAGAIN`, `ENOMEM`, `EMFILE`, or a path that it cannot follow.
+ * `EAGAIN`, `ENOMEM`, `EMFILE`, a path that it cannot follow, or a null byte
+ * in the file, in an argument or in `env`, whose place the message names.
  */
 export class SpawnRefusedError extends StartError {
   override readonly name = 'SpawnRefusedError';

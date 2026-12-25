@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { chmod, mkdir, symlink, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { inspect } from 'node:util';
 
 import { report } from '@zukhruf/errors';
@@ -17,6 +17,7 @@ import {
   StartError,
   WorkingDirectoryError,
 } from './index.ts';
+import { moduleArgs } from './testing/node.ts';
 
 const index = import.meta.resolve('./index.ts');
 
@@ -98,6 +99,20 @@ void test.each(
       start: (folder: string) => ({
         file: 'zukhruf-gone',
         options: { env: { PATH: folder }, name: 'the uploader' },
+        code: 'ENOENT',
+        message:
+          'the uploader could not start: zukhruf-gone is not on the PATH. Install it, or add its folder to the PATH.',
+      }),
+    },
+    {
+      given:
+        'a name that is not on the PATH, where one folder is a link to itself,',
+      start: (folder: string) => ({
+        file: 'zukhruf-gone',
+        options: {
+          env: { PATH: [join(folder, 'loop'), folder].join(delimiter) },
+          name: 'the uploader',
+        },
         code: 'ENOENT',
         message:
           'the uploader could not start: zukhruf-gone is not on the PATH. Install it, or add its folder to the PATH.',
@@ -191,11 +206,33 @@ void test.each(
         `this user may not run ${path}. Make it executable (chmod +x), and let this user open its folders.`,
     },
     {
+      given:
+        'a file with no execute permission, after a link to itself on the PATH,',
+      entry: 'noexec',
+      start: (folder: string) => ({
+        file: 'noexec',
+        env: { PATH: [join(folder, 'loop'), folder].join(delimiter) },
+      }),
+      why: (path: string) =>
+        `this user may not run ${path}. Make it executable (chmod +x), and let this user open its folders.`,
+    },
+    {
       given: 'a file in a folder that is closed to this user',
       entry: 'closed/tool',
       start: (folder: string) => ({ file: join(folder, 'closed/tool') }),
       why: (path: string) =>
         `this user may not run ${path}. Make it executable (chmod +x), and let this user open its folders.`,
+    },
+    {
+      given:
+        'a name that is installed nowhere, with a closed folder on the PATH,',
+      entry: 'closed/zukhruf-gone',
+      start: (folder: string) => ({
+        file: 'zukhruf-gone',
+        env: { PATH: [join(folder, 'closed'), folder].join(delimiter) },
+      }),
+      why: (path: string) =>
+        `the folder ${dirname(path)} on the PATH is closed to this user, who cannot see whether zukhruf-gone is there. Let this user open the folder and the folders above it, or install zukhruf-gone in another folder of the PATH.`,
     },
     {
       given: 'a folder',
@@ -215,7 +252,7 @@ void test.each(
   ({ given, entry, start, why }) =>
     test(
       `${given} rejects with an operational ProgramNotExecutableError that has the path`,
-      { skip: asRoot && entry === 'closed/tool' },
+      { skip: asRoot && entry.startsWith('closed/') },
       async () => {
         // Arrange
         await using folder = await programs();
@@ -283,6 +320,33 @@ void test.each(
     ),
 );
 
+test('a cwd that does not exist, with a null byte in an argument, rejects with the WorkingDirectoryError', async () => {
+  // Arrange
+  await using folder = await programs();
+  const cwd = join(folder.path, 'gone');
+  const failing = new Command('/bin/sh', ['--token=secret\0'], {
+    clock: globalThis,
+    env: {},
+    cwd,
+    name: 'the uploader',
+  });
+
+  // Act
+  const errors = await rejections(failing);
+
+  // Assert
+  const expected = {
+    name: 'WorkingDirectoryError',
+    cwd,
+    code: 'ENOENT',
+    message: `the uploader could not start: it cannot enter its folder ${cwd}`,
+    kind: 'unexpected',
+    printsMessage: true,
+    printsSecret: false,
+  };
+  assert.deepEqual(errors.map(seen), [expected, expected]);
+});
+
 test('arguments past the limit of the system reject with an unexpected SpawnRefusedError, and no argument prints', async () => {
   // Arrange
   const limit = Number(
@@ -312,24 +376,213 @@ test('arguments past the limit of the system reject with an unexpected SpawnRefu
   assert.deepEqual(errors.map(seen), [expected, expected]);
 });
 
-test('a path that the system cannot follow rejects with an unexpected SpawnRefusedError', async () => {
-  // Arrange: a link to itself.
-  await using folder = await programs();
-  const file = join(folder.path, 'loop');
+void test.each(
+  [
+    {
+      given: 'by its path',
+      start: (folder: string) => ({ file: join(folder, 'loop') }),
+    },
+    {
+      given: 'by its name on the PATH',
+      start: (folder: string) => ({ file: 'loop', env: { PATH: folder } }),
+    },
+  ],
+  ({ given, start }) =>
+    test(`a program that is a link to itself, ${given}, rejects with an unexpected SpawnRefusedError`, async () => {
+      // Arrange
+      await using folder = await programs();
+      const { file, ...options } = start(folder.path);
+
+      // Act
+      const errors = await rejections(
+        command(file, { ...options, name: 'the uploader' }),
+      );
+
+      // Assert
+      const expected = {
+        name: 'SpawnRefusedError',
+        code: 'ELOOP',
+        message: `the uploader could not start: ELOOP: too many symbolic links encountered, access '${folder.path}/loop'`,
+        kind: 'unexpected',
+        printsMessage: true,
+        printsSecret: false,
+      };
+      assert.deepEqual(errors.map(seen), [expected, expected]);
+    }),
+);
+
+void test.each(
+  [
+    {
+      given: 'the file',
+      file: '/bin/sh\0',
+      args: ['--token=secret'],
+      env: {},
+      place: 'file',
+    },
+    {
+      given: 'an argument',
+      file: '/bin/sh',
+      args: ['-c', '--token=secret\0'],
+      env: {},
+      place: 'args[1]',
+    },
+    {
+      given: 'a value of env',
+      file: '/bin/sh',
+      args: [],
+      env: { TOKEN: 'secret\0' },
+      place: 'env["TOKEN"]',
+    },
+    {
+      given: 'the PATH that the program is searched on',
+      file: 'tool',
+      args: [],
+      env: { PATH: '/secret\0' },
+      place: 'env["PATH"]',
+    },
+    {
+      given: 'a name of env',
+      file: '/bin/sh',
+      args: [],
+      env: { 'TOK\0EN': 'secret' },
+      place: String.raw`env["TOK\u0000EN"]`,
+    },
+  ],
+  ({ given, file, args, env, place }) =>
+    test(`a null byte in ${given} rejects with an unexpected SpawnRefusedError that names the place and prints no value`, async () => {
+      // Arrange
+      const failing = new Command(file, args, {
+        clock: globalThis,
+        env,
+        name: 'the uploader',
+      });
+
+      // Act
+      const errors = await rejections(failing);
+
+      // Assert
+      const expected = {
+        name: 'SpawnRefusedError',
+        code: 'ERR_INVALID_ARG_VALUE',
+        message: `the uploader could not start: ${place} holds a null byte, which no program can receive`,
+        kind: 'unexpected',
+        printsMessage: true,
+        printsSecret: false,
+      };
+      assert.deepEqual(errors.map(seen), [expected, expected]);
+    }),
+);
+
+test('on Windows, a null byte in the file, an argument or env rejects a run with a SpawnRefusedError that names the place and prints no value', async () => {
+  // Arrange: a program that sets its platform before it loads the package. The
+  // null byte is found before a process starts, so no Windows is needed.
+  const source = `
+    import { inspect } from 'node:util';
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    const { Command } = await import(${JSON.stringify(index)});
+    const run = (file, args, env) => new Command(file, args, { clock: globalThis, env, name: 'the uploader' }).run();
+    const ends = await Promise.allSettled([
+      run('/bin/sh\\0', ['--token=secret'], {}),
+      run('/bin/sh', ['--token=secret\\0'], {}),
+      run('/bin/sh', [], { TOKEN: 'secret\\0' }),
+    ]);
+    console.log(JSON.stringify(ends.map(({ reason }) => ({
+      name: reason.name,
+      message: reason.message,
+      printsSecret: inspect(reason).includes('secret'),
+    }))));`;
+  const program = new Command(process.execPath, moduleArgs(source), {
+    clock: globalThis,
+    env: process.env,
+  });
 
   // Act
-  const errors = await rejections(command(file, { name: 'the uploader' }));
+  const run = await program.run();
 
   // Assert
-  const expected = {
-    name: 'SpawnRefusedError',
-    code: 'ELOOP',
-    message: `the uploader could not start: ELOOP: too many symbolic links encountered, access '${file}'`,
-    kind: 'unexpected',
-    printsMessage: true,
-    printsSecret: false,
-  };
-  assert.deepEqual(errors.map(seen), [expected, expected]);
+  assert.equal(run.exitCode, 0, run.stderr);
+  assert.deepEqual(
+    JSON.parse(run.stdout),
+    ['file', 'args[0]', 'env["TOKEN"]'].map((place) => ({
+      name: 'SpawnRefusedError',
+      message: `the uploader could not start: ${place} holds a null byte, which no program can receive`,
+      printsSecret: false,
+    })),
+  );
+});
+
+/** Entries of a PATH that the system cannot resolve. */
+const BAD_ENTRIES = [
+  ['a link to itself', 'loop'],
+  ['a name past the limit of the system', 'x'.repeat(300)],
+] as const;
+
+void test.each(BAD_ENTRIES, ([given, entry]) =>
+  test(`the search of a program skips ${given} on the PATH and finds the program after it`, async () => {
+    // Arrange
+    await using folder = await programs();
+    const found = command('good', {
+      env: { PATH: [join(folder.path, entry), folder.path].join(delimiter) },
+    });
+
+    // Act
+    const run = await found.run();
+
+    // Assert
+    assert.equal(run.stdout, 'ran\n');
+  }),
+);
+
+void test.each(BAD_ENTRIES, ([given, entry]) =>
+  test(`${given} on the PATH of this program stops no start`, async () => {
+    // Arrange: a program of its own, because the PATH belongs to the process.
+    await using folder = await programs();
+    const source = `
+      import { Command } from ${JSON.stringify(index)};
+      const command = new Command('/bin/sh', ['-c', 'echo ran'], { clock: globalThis, env: {} });
+      const { stdout } = await command.run();
+      await using started = await command.start({ ready: { line: 'ran' } });
+      console.log(JSON.stringify([stdout, started.readyLine]));`;
+    const program = new Command(process.execPath, moduleArgs(source), {
+      clock: globalThis,
+      env: { ...process.env, PATH: join(folder.path, entry) },
+    });
+
+    // Act
+    const run = await program.run();
+
+    // Assert
+    assert.equal(run.exitCode, 0, run.stderr);
+    assert.deepEqual(JSON.parse(run.stdout), ['ran\n', 'ran']);
+  }),
+);
+
+test('a program whose own folder is deleted starts a command that has a cwd', async () => {
+  // Arrange: a program of its own, because the folder belongs to the process.
+  await using folder = await programs();
+  const own = join(folder.path, 'own');
+  await mkdir(own);
+  const source = `
+    import { rmdirSync } from 'node:fs';
+    import { Command } from ${JSON.stringify(index)};
+    process.chdir(${JSON.stringify(own)});
+    rmdirSync(${JSON.stringify(own)});
+    const command = new Command('/bin/sh', ['-c', 'echo ran'], { clock: globalThis, env: {}, cwd: '/' });
+    const { stdout } = await command.run();
+    await using started = await command.start({ ready: { line: 'ran' } });
+    console.log(JSON.stringify([stdout, started.readyLine]));`;
+  const program = new Command(process.execPath, moduleArgs(source), {
+    clock: globalThis,
+    env: process.env,
+  });
+
+  // Act
+  const run = await program.run();
+
+  // Assert
+  assert.equal(run.exitCode, 0, run.stderr);
+  assert.deepEqual(JSON.parse(run.stdout), ['ran\n', 'ran']);
 });
 
 test('with no file descriptor left, a start rejects with a SpawnRefusedError whose cause keeps its code and prints no argument', async () => {
@@ -361,10 +614,7 @@ test('with no file descriptor left, a start rejects with a SpawnRefusedError who
       'ulimit -n 128; exec "$@"',
       'sh',
       process.execPath,
-      ...process.execArgv.filter((flag) => flag.startsWith('--conditions')),
-      '--input-type=module',
-      '-e',
-      source,
+      ...moduleArgs(source),
     ],
     { clock: globalThis, env: process.env },
   );

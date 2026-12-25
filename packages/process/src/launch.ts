@@ -17,10 +17,11 @@ import {
 import type { Completed, End, Environment } from './end.ts';
 import { errorCode } from './error-code.ts';
 import {
-  type FileLookup,
   type Missing,
   type NotExecutable,
+  type Refused,
   findFile,
+  refused,
 } from './file.ts';
 import { KEEPER, environmentFixes } from './keeper.ts';
 import { KeptOutput } from './kept-output.ts';
@@ -238,19 +239,20 @@ function loopHandles(child: ChildProcess): Referable[] {
 /**
  * The `sleep` that the keeper waits the grace with: on this process's PATH,
  * else on the target's, else none, and the keeper sends SIGKILL right after
- * SIGTERM, as it did before #8033. A missing `sleep` never stops a start: a
- * host whose PATH holds only the programs it runs still starts them.
+ * SIGTERM. The search never stops a start: a host whose PATH holds only the
+ * programs it runs still starts them.
  */
 async function graceSleep(
   env: Record<string, string>,
   cwd: string,
 ): Promise<string> {
   for (const [from, folder] of [
-    [process.env, process.cwd()],
+    // '.' and not process.cwd(), which throws once that folder is deleted.
+    [process.env, '.'],
     [env, cwd],
   ] as const) {
-    // Not on this PATH, or not runnable there: try the next, then wait no
-    // grace. Another failure is not a missing sleep, and findFile throws it.
+    // Each other answer is "no sleep on this PATH", a refusal too: the grace
+    // is optional, so try the next, then wait no grace.
     const found = await findFile('sleep', from, folder);
     if (found.kind === 'found') return found.path;
   }
@@ -260,10 +262,11 @@ async function graceSleep(
 /**
  * Starts the file of the target under the keeper (ADR 0004): with the
  * environment of the target and nothing else (ADR 0003), detached, so the
- * keeper, and the program that it becomes, leads its own process group. The
- * file is found first, or the start rejects with a `StartError` that names the
- * target; then the `sleep` of the keeper's grace (graceSleep), whose absence
- * only drops the grace. An abort of `signal` during that search starts nothing.
+ * keeper, and the program that it becomes, leads its own process group. A null
+ * byte is refused first, and then the file is found, or the start rejects with
+ * a `StartError` that names the target; then the `sleep` of the keeper's grace
+ * (graceSleep), whose absence only drops the grace. An abort of `signal` during
+ * that search starts nothing.
  * `options` give the stdio up to fd 3, the lifeline, and how execa keeps the
  * output. The parent closes its end of the lifeline when the program exits,
  * so the watcher of the keeper sees its end and exits.
@@ -275,12 +278,9 @@ async function spawnUnderKeeper<const O extends Options>(
 ) {
   const env = definedEnvironment(target.env);
   const cwd = target.cwd ?? process.cwd();
-  let found: FileLookup;
-  try {
-    found = await findFile(target.file, env, cwd);
-  } catch (cause) {
-    throw await startError(target, cwd, refused(cause));
-  }
+  const nullByte = nullByteIn(target, env);
+  if (nullByte !== undefined) throw await startError(target, cwd, nullByte);
+  const found = await findFile(target.file, env, cwd);
   if (found.kind !== 'found') throw await startError(target, cwd, found);
   const sleep = await graceSleep(env, cwd);
   signal?.throwIfAborted();
@@ -335,9 +335,12 @@ async function runOnWindows(
   target: Target,
   { input, signal, ipc }: Run,
 ): Promise<Completed> {
+  const env = definedEnvironment(target.env);
   const cwd = target.cwd ?? process.cwd();
+  const nullByte = nullByteIn(target, env);
+  if (nullByte !== undefined) throw await startError(target, cwd, nullByte);
   const result = await execa(target.file, target.args, {
-    env: definedEnvironment(target.env),
+    env,
     extendEnv: false,
     cwd,
     stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
@@ -387,22 +390,36 @@ function neverStarted(result: {
   );
 }
 
-/** The system refused the search of the file, or the spawn. */
-interface Refused {
-  readonly kind: 'refused';
-  readonly cause: Error;
-}
-
 /**
- * The refusal that Node.js gave as `cause`, without its `spawnargs`: Node puts
- * the arguments there when the error comes as an event of the child process,
- * and prints them for an uncaught error (ADR 0017).
+ * The refusal of a null byte, which ends a string in the system. Node.js and
+ * execa refuse it too, but their error quotes the value, which can be a
+ * secret, so this looks before them and names only the place. The file counts
+ * too: on Windows execa joins it and the arguments into the one string that
+ * Node quotes. The cause has the `code` of Node's error.
  */
-function refused(cause: unknown): Refused {
-  // `cause` is typed unknown, and the file system and execa give an Error.
-  if (!Error.isError(cause)) throw cause;
-  Reflect.deleteProperty(cause, 'spawnargs');
-  return { kind: 'refused', cause };
+function nullByteIn(
+  { file, args }: Target,
+  env: Record<string, string>,
+): Refused | undefined {
+  const texts = [
+    { place: 'file', text: file },
+    ...args.map((text, index) => ({ place: `args[${index}]`, text })),
+    ...Object.entries(env).map(([name, value]) => ({
+      place: `env[${JSON.stringify(name)}]`,
+      text: name + value,
+    })),
+  ];
+  const held = texts.find(({ text }) => text.includes('\0'));
+  if (held === undefined) return undefined;
+  return {
+    kind: 'refused',
+    cause: Object.assign(
+      new TypeError(
+        `${held.place} holds a null byte, which no program can receive`,
+      ),
+      { code: 'ERR_INVALID_ARG_VALUE' },
+    ),
+  };
 }
 
 /**

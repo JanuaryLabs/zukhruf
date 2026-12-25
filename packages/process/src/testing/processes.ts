@@ -12,6 +12,7 @@ import { findFile } from '../file.ts';
  */
 export async function programPath(name: string): Promise<string> {
   const found = await findFile(name, process.env, process.cwd());
+  if (found.kind === 'refused') throw found.cause;
   if (found.kind !== 'found') throw new Error(found.why);
   return found.path;
 }
