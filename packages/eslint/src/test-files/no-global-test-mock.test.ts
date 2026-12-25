@@ -17,8 +17,33 @@ test('no-global-test-mock reports the mock of node:test that belongs to no test'
       },
       // A mock of another library.
       { code: `import { mock } from 'bun:test';` },
+      // A re-export reads no mock in this file.
+      {
+        code: `export { mock } from 'node:test';\nexport * from 'node:test';`,
+      },
+      // No import declaration: the rule does not follow it.
+      {
+        code: `import { it } from 'node:test';\nimport test = require('node:test');\ntest.mock.fn();`,
+      },
       // Not node:test's test.
       { code: `const test = { mock: 1 };\nconsole.log(test.mock);` },
+      {
+        code: `import { it } from 'node:test';\nconst test = { mock: 1 };\nconsole.log(test.mock);`,
+      },
+      {
+        code: `import { it } from 'node:test';\nit('x', (test) => { test.mock.fn(); });`,
+      },
+      {
+        code: `import { describe } from 'node:test';\nimport { test } from './fixture.ts';\ntest.mock.fn();`,
+      },
+      {
+        code: `import { describe } from 'node:test';\nimport { test } from 'vitest';\ntest.mock.fn();`,
+      },
+      { code: `import { describe } from 'node:test';\ntest.mock.fn();` },
+      // A variable that is named mock, not the member mock.
+      {
+        code: `import { test } from 'node:test';\nfunction read(mock: string) { return test[mock]; }`,
+      },
     ],
     invalid: [
       `import { describe, mock, test } from 'node:test';`,
@@ -29,6 +54,23 @@ test('no-global-test-mock reports the mock of node:test that belongs to no test'
       `import * as nt from 'node:test';\nnt.mock.fn();`,
       `import nt from 'node:test';\nnt.mock.fn();`,
       `import * as nt from 'node:test';\nnt.test.mock.fn();`,
+      `import nt from 'node:test';\nnt.test.mock.fn();`,
+      `import * as nt from 'node:test';\nnt['mock'].fn();`,
+      `import * as nt from 'node:test';\nconst { mock } = nt;`,
+      `import * as nt from 'node:test';\nconst { mock } = nt;\nmock.fn();`,
+      `import * as nt from 'node:test';\nnt.default.mock.fn();`,
+      `import { test as check } from 'node:test';\ncheck.mock.fn();`,
+      `import { 'mock' as m } from 'node:test';\nm.fn();`,
+      `import { test } from 'node:test';\nconst check = test;\ncheck.mock.fn();`,
+      `import { test } from 'node:test';\ntest['mock'].fn();`,
+      `import { test } from 'node:test';\nconst { mock } = test;`,
+      `import { test } from 'node:test';\n(test as any).mock.fn();`,
+      `import { test } from 'node:test';\ntest!.mock.fn();`,
+      // One read, which both `test` and `it` lead to.
+      `import { it, test } from 'node:test';\nconst check = slow ? test : it;\ncheck.mock.fn();`,
+      `import { describe } from 'node:test';\nimport { test } from '@zukhruf/parameterized-test';\ntest.mock.fn();`,
+      `import { test } from '@zukhruf/parameterized-test';\ntest.mock.fn();`,
+      `import { it } from '@zukhruf/parameterized-test';\nit.mock.fn();`,
     ].map((code) => ({ code, errors: [{ messageId: 'matched' }] })),
   });
 });
@@ -49,6 +91,9 @@ test('no-global-test-mock allows mock.module as a top-level statement, which liv
         `,
       },
       { code: `import * as nt from 'node:test';\nnt.mock.module('pg', {});` },
+      {
+        code: `import * as nt from 'node:test';\nconst { mock } = nt;\nmock.module('pg', {});`,
+      },
     ],
     invalid: [
       `import { mock, test } from 'node:test';\ntest('x', () => { mock.module('pg', {}); });`,
@@ -59,8 +104,13 @@ test('no-global-test-mock allows mock.module as a top-level statement, which liv
       `import { mock } from 'node:test';\nmock.timers.enable();`,
       `import { mock } from 'node:test';\nmock.property(api, 'url', 'x');`,
       `import { mock } from 'node:test';\nconst pg = mock.module('pg', {});`,
+      `import { mock } from 'node:test';\nexport default mock.module('pg', {});`,
+      `import { mock } from 'node:test';\nregister(mock.module);`,
+      `import { mock } from 'node:test';\nmock[module]('pg', {});`,
       `import { test } from 'node:test';\ntest.mock.module('pg', {});`,
       `import { it } from 'node:test';\nit.mock.module('pg', {});`,
+      // An assignment to a name that the file does not declare.
+      `import * as nt from 'node:test';\n({ mock } = nt);\nmock.module('pg', {});`,
     ].map((code) => ({ code, errors: [{ messageId: 'matched' }] })),
   });
 });
