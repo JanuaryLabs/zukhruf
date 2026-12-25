@@ -61,6 +61,8 @@ The community sets of `base` and `tests` are on as errors. Four rules of `eslint
 
 `base` turns on typed lint (`parserOptions.projectService`). Each linted TypeScript file must be in a tsconfig.
 
+`base` ignores build output by name, in any folder: `**/dist`, `**/out-tsc`, `**/.react-router`, `**/.nx`, `**/vite.config.*.timestamp*` and `**/vitest.config.*.timestamp*`. It does not ignore a folder named `build`, because source folders have that name too. An app that writes its output to `build/` adds `{ ignores: ['build'] }` to its own `eslint.config.mjs`.
+
 `base` turns inline config off (`linterOptions.noInlineConfig`). ESLint ignores each `eslint-disable`, `/* eslint */` and `/* global */` comment, reports the rule again and warns that the comment has no effect. A directive, even with a reason, is a way around a rule: fix the code, or fix the rule.
 
 `@typescript-eslint/no-deprecated` reports a use of an API that its package marks `@deprecated`. The note names the replacement, so move to it while the change is small. A repo that must keep a deprecated API for a time sets the rule's `allow` option in its own config, in a block for the files that need it, with the reason. Give a name for a value of a plain type, such as a boolean option. Give `{ from: 'package', package, name }` for a type that the package declares.

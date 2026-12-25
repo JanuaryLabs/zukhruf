@@ -202,6 +202,32 @@ describe('composition', () => {
     );
   });
 
+  test('base checks a source folder named build and skips the build output in dist', async () => {
+    // Arrange: the same module-scope `let` in a source folder and in build output.
+    const counter = 'let count = 0;\nexport const next = () => ++count;\n';
+    await using workspace = await fixtureWorkspace({
+      'nx.json': '{}',
+      'tsconfig.json': tsconfig,
+      'eslint.config.mjs': fixtureConfig(
+        `{ plugins: { zukhruf }, extends: ['zukhruf/base'] }`,
+      ),
+      'src/build/counter.ts': counter,
+      'dist/counter.ts': counter,
+    });
+
+    // Act
+    const findings = await lint(workspace.root, ['.']);
+
+    // Assert
+    const noLet = findings.filter(
+      ({ ruleId }) => ruleId === 'functional/no-let',
+    );
+    assert.deepEqual(
+      noLet.map(({ file }) => file),
+      [workspace.path('src/build/counter.ts')],
+    );
+  });
+
   test('a repo turns on a base plugin’s rule in a scope that base skips', async () => {
     // Arrange: base skips src/testing for functional/no-let; the repo's own
     // block turns the rule on there with its own options.

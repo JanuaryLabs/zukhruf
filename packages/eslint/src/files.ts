@@ -57,11 +57,14 @@ export const MARKDOWN = ['**/*.md'];
  * which the tool writes, and an ADR, a dated record kept as written.
  */
 export const RECORDED_MARKDOWN = ['**/etc/*.api.md', '**/docs/adr/**'];
-/** Flat config never reads .gitignore, so build output is ignored by name. */
+/**
+ * Flat config never reads .gitignore, so build output is ignored by name. A
+ * name that source folders have too, such as `build`, stays out: an app that
+ * writes its output there ignores it in its own config.
+ */
 export const BUILD_OUTPUT = [
   '**/dist',
   '**/out-tsc',
-  '**/build',
   '**/.react-router',
   '**/vite.config.*.timestamp*',
   '**/vitest.config.*.timestamp*',
