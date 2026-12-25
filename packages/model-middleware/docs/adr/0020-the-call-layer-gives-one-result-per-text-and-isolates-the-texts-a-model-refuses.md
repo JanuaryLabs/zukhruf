@@ -1,5 +1,7 @@
 # The call layer gives one result per text, and isolates the texts that a model refuses
 
+Amended on 2026-12-25 (#10836): the built `/calls` imports only Node built-ins (`node:util`, since 18ea63147), `ai`, `@ai-sdk/provider`, `@ai-sdk/gateway` and `@zukhruf/errors` (ADR 0030), and its own files. The Confirmation below names the list of 2026-12-14.
+
 Status: Accepted 2026-12-14 (backlog #8205, wave W3e; closes #5415).
 
 Decision-makers: Ezz ruled on 2026-11-23 on #5415, "The call layer (B)", after the probe below. On 2026-12-14 he chose `ai` as a plain dependency of the package, for the subpath `/calls` ([ADR 0007](./0007-the-package-holds-every-decorator-of-an-ai-sdk-model-and-is-zukhruf-model-middleware.md)). The zukhruf session that built W3e chose the split and the tests. The review of W3e on 2026-12-14 replaced its first rule, which refused a value it never asked alone, with the rule below.

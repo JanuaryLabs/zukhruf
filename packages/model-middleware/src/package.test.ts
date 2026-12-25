@@ -215,10 +215,11 @@ void test.each(
         specifier === '@zukhruf/sql/sqlserver',
     },
     {
-      name: 'the built /calls subpath imports only ai, @ai-sdk/provider, @ai-sdk/gateway and @zukhruf/errors for the errors of a call, and its own files at run time',
+      name: 'the built /calls subpath imports only node built-ins, ai, @ai-sdk/provider, @ai-sdk/gateway and @zukhruf/errors for the errors of a call, and its own files at run time',
       folder: ['calls'],
       found: 'ai',
       allowed: (specifier: string) =>
+        specifier.startsWith('node:') ||
         specifier === 'ai' ||
         specifier === '@ai-sdk/provider' ||
         specifier === '@ai-sdk/gateway' ||
