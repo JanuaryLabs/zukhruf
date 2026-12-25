@@ -267,7 +267,7 @@ the key is refused
 - **The second mention of an error is a back-reference**: `errors printed above, from "…"`, with the first line of that error, or of the first error below it that has a message. It says `errors left out above` when the limits left that error out. A marked error prints its message again, as the message is the reason and a back-reference would name it by the same text; each repeat takes one of the 100 places.
 - **Where errors are left out, one line says how many**, and the last of them prints after it: the innermost cause is most often the reason. A back-reference that has no room is not counted, as it names no new error.
 - **What makes the text `unexpected` is not lost among marked errors.** Where errors are left out, the first unexpected one prints too, and each one after it while there is a place, and the line counts the others. Of 199 marked members and one bug at index 150, the text ends with `... 53 more left out`, the stack of the bug, `... 48 more left out` and the last member; with ten bugs from index 150, the second line is `... 48 more left out, 9 of them unexpected`. A wrapper of a bug is not counted, only the bug.
-- **A text of more than 10,000 characters is cut in its middle**, with `... 40 more characters ...` on a line of its own. A stack text has its message first and its outermost frames last, so both stay.
+- **A text of more than 10,000 characters is cut in its middle**, with `... 40 more characters ...` on a line of its own. A stack text has its message first and its outermost frames last, so both stay. The name and the message of an error with no readable stack are cut before they are joined, so a message near V8's longest string (2^29 - 24 characters) prints cut too.
 - **The limits do not change the kind.** `report` first decides, from every error. An `AggregateError` of 1,000,000 marked members is operational: its message is its own line, the first 98 members, `... 999901 more left out` and the last member.
 - **A getter for `cause`, `errors`, `error` or `suppressed` is not called.** The constructors of the language put a value there. A getter can make a new error at each read, and such a graph has no end. The error then counts as one without that field, so it is `unexpected` unless it is marked. Node's `util.inspect` does not call it either: it prints `[Getter]`.
 
@@ -515,7 +515,7 @@ Rows 19 to 35 are from the design review of 2026-12-24 ([ADR 0006](./docs/adr/00
 19. The first marked error from the outside decides, and the messages join with `: ` down to it; the message of an unmarked wrapper prints, also of a `TypeError`.
 20. An unmarked `AggregateError` or `SuppressedError` is operational only when it has members and each is; its own cause does not decide. Its members print also when it has no message.
 21. `report` gives no field of an error but its message or its stack text, each as it was written. A cause or a member that is no error gives its type only, also a string; a thrown primitive gives its text. An error whose `stack` is no string gives its name and its message.
-22. `report` does not throw, and ends on a cycle: a plain object, a string, `null`, a revoked proxy, an error whose fields throw when they are read, an error that makes a new cause at each read, a chain of 100000 causes, 100000 nested `AggregateError`s, the `SuppressedError`s of 100000 disposers that throw, and a cycle through members and causes.
+22. `report` does not throw, and ends on a cycle: a plain object, a string, `null`, a revoked proxy, an error whose fields throw when they are read, an error that makes a new cause at each read, a chain of 100000 causes, 100000 nested `AggregateError`s, the `SuppressedError`s of 100000 disposers that throw, a cycle through members and causes, and a message of 2^29 - 29 characters, which is cut and not joined to its name first.
 23. The mark holds across two copies of this package, for an unbranded subclass and with a native base such as `RangeError`; it does not reach a family or a sibling.
 24. A structured clone of an operational error is `unexpected`, and prints its stack text and the one of its cause.
 25. `brandOperational` refuses what `brand` refuses, and an `ErrorReport` holds a message or a stack, never both (type tests).
@@ -528,7 +528,7 @@ Rows 19 to 35 are from the design review of 2026-12-24 ([ADR 0006](./docs/adr/00
 32. The uncaught error of a worker thread, an error of another `vm` context and a structured clone each print their stack text and the one of their cause.
 33. An `AggregateError` of another realm prints its members; of the `errors` array of another class, only the errors print.
 34. A getter for `cause`, `errors`, `error` or `suppressed` is never called.
-35. A cut text keeps its start and its end, says on a line of its own how much is cut, and is well formed.
+35. A cut text keeps its start and its end, says on a line of its own how much is cut, and is well formed. The text of one error is cut once, so the count is the true one.
 
 Rows 36 to 39 are from the research of 2026-12-25 on a key in a message ([ADR 0007](./docs/adr/0007-an-error-names-a-callers-text-by-quote-which-keeps-its-first-128-characters.md), #10914).
 

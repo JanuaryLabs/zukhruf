@@ -234,6 +234,7 @@ function findDeadEnds(thrown: Error): DeadEnds {
 
 /** One of the two texts of `report`: what an error gives to it, and what joins the errors. */
 interface View {
+  /** Is cut: `Page` joins the texts as they are. */
   readonly text: (error: Error) => string;
   /** True for an error with an empty text. Does not build the text, which costs for a stack. */
   readonly isSilent: (error: Error) => boolean;
@@ -247,7 +248,7 @@ interface View {
 }
 
 const messages: View = {
-  text: messageText,
+  text: (error) => cut(messageText(error)),
   isSilent: (error) => messageText(error) === '',
   links: decidingLinks,
   repeats: (error) => read(error, operational) === true,
@@ -450,7 +451,7 @@ class Page {
     const parts = this.#lines.flatMap((item) => {
       const line = item instanceof Gap ? item.last : item;
       const note = item instanceof Gap ? item.note : undefined;
-      const text = cut(line.text(printed));
+      const text = line.text(printed);
       return note === undefined
         ? [line.separator, text]
         : [`${note}${this.#view.beforeMember}`, text];
@@ -475,14 +476,21 @@ function backReference(text: string, printed: boolean): string {
   return `errors ${printed ? 'printed' : 'left out'} above, from "${name}"`;
 }
 
-/** Keeps both ends of a long text: a stack text has its message first and its frames last. */
-function cut(text: string): string {
-  if (text.length <= maxCharacters) return text;
+/**
+ * Joins the parts of one error's text, and keeps both ends of a long one: a
+ * stack text has its message first and its frames last. Each part is cut before
+ * the join, as the whole text can pass the longest string of the engine.
+ */
+function cut(...parts: readonly string[]): string {
+  const length = parts.reduce((sum, part) => sum + part.length, 0);
+  if (length <= maxCharacters) return parts.join('');
   const half = maxCharacters / 2;
-  const more = text.length - maxCharacters;
+  const more = length - maxCharacters;
+  const starts = parts.map((part) => part.slice(0, half)).join('');
+  const ends = parts.map((part) => part.slice(-half)).join('');
   // A half can start or end inside a surrogate pair.
-  const start = text.slice(0, half).toWellFormed();
-  const end = text.slice(-half).toWellFormed();
+  const start = starts.slice(0, half).toWellFormed();
+  const end = ends.slice(-half).toWellFormed();
   return `${start}\n... ${more} more characters ...\n${end}`;
 }
 
@@ -493,13 +501,15 @@ function messageText(error: Error): string {
 
 function stackText(error: Error): string {
   const stack = read(error, 'stack');
-  if (typeof stack === 'string' && stack !== '') return stack;
+  if (typeof stack === 'string' && stack !== '') return cut(stack);
   const name = read(error, 'name');
-  const title = [
+  const message = messageText(error);
+  return cut(
     typeof name === 'string' && name !== '' ? name : 'Error',
-    messageText(error),
-  ];
-  return `${title.filter((part) => part !== '').join(': ')}\n    (no readable stack)`;
+    message === '' ? '' : ': ',
+    message,
+    '\n    (no readable stack)',
+  );
 }
 
 function thrownText(value: unknown): string {

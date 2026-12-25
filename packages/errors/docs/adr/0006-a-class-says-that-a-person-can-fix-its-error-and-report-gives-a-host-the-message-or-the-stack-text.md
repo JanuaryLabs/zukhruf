@@ -1,5 +1,7 @@
 # A class says that a person can fix its error, and report gives a host the message or the stack text
 
+Amended on 2026-12-25 (#10935) for "`report` does not throw" and "A long text is cut in its middle" below: the text of an error with no readable stack is cut from its parts (the name, the message and the last line) before they are joined. Joined first, a message of 2^29 - 29 characters passed the longest string of V8 (2^29 - 24), and `report` threw `RangeError: Invalid string length`. Each text is now cut where it is read, once, and the line in its middle counts what is left out of the whole. The limits stay the same, and so does every text that printed before, with one exception: a back-reference to a cut text whose short first line holds half of a surrogate pair now prints U+FFFD for it, as the first mention does. 34 thrown values gave the same text before and after the change, and that message prints with `... 536860914 more characters ...` (probed on Node.js 26.15.0).
+
 Status: Accepted 2026-12-24 (backlog #10149).
 
 Decision-makers: the capricious session 769dd6c7, from the research and the design review of 2026-12-24. Ezz chose how far the redesign of failures a person can fix goes: "All six steps". This package is step 2.

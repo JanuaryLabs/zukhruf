@@ -1042,6 +1042,87 @@ void test('a long stack text keeps its message and its last frame, and says on a
   );
 });
 
+void test('an error with no readable stack and a message of 1000000 characters keeps both ends, and one line gives the true count of what is cut', () => {
+  const error = new TypeError(`<${'x'.repeat(999_998)}>`);
+  error.stack = '';
+
+  assert.deepEqual(report(error), {
+    kind: 'unexpected',
+    stack: [
+      `TypeError: <${'x'.repeat(4988)}`,
+      '... 990035 more characters ...',
+      `${'x'.repeat(4975)}>`,
+      '    (no readable stack)',
+    ].join('\n'),
+  });
+});
+
+void test('an error with no readable stack, a long name and a long message is cut once: the start of its name and the end of its message print', () => {
+  const error = new Error('m'.repeat(1_000_000));
+  error.name = 'n'.repeat(20_000);
+  error.stack = '';
+
+  assert.deepEqual(report(error), {
+    kind: 'unexpected',
+    stack: [
+      'n'.repeat(5000),
+      '... 1010026 more characters ...',
+      'm'.repeat(4976),
+      '    (no readable stack)',
+    ].join('\n'),
+  });
+});
+
+void test('an error with no readable stack prints whole at 10000 characters, and is cut at one more', () => {
+  const whole = new TypeError('x'.repeat(9965));
+  whole.stack = '';
+  const over = new TypeError('x'.repeat(9966));
+  over.stack = '';
+
+  assert.deepEqual(report(whole), {
+    kind: 'unexpected',
+    stack: `TypeError: ${'x'.repeat(9965)}\n    (no readable stack)`,
+  });
+  assert.deepEqual(report(over), {
+    kind: 'unexpected',
+    stack: [
+      `TypeError: ${'x'.repeat(4989)}`,
+      '... 1 more characters ...',
+      'x'.repeat(4976),
+      '    (no readable stack)',
+    ].join('\n'),
+  });
+});
+
+void test('an error with no readable stack whose cut splits a surrogate pair at each end prints U+FFFD for each half', () => {
+  const error = new TypeError(`${'\u{1F600}'.repeat(10_000)}a`);
+  error.stack = '';
+
+  assert.deepEqual(report(error), {
+    kind: 'unexpected',
+    stack: [
+      `TypeError: ${'\u{1F600}'.repeat(2494)}\u{FFFD}`,
+      '... 10036 more characters ...',
+      `\u{FFFD}${'\u{1F600}'.repeat(2487)}a`,
+      '    (no readable stack)',
+    ].join('\n'),
+  });
+});
+
+void test('an error with a message near the longest string of V8, too long to join its name, prints cut, and report does not throw (the test takes about 0.6 GB of memory)', () => {
+  const error = new Error('x'.repeat(2 ** 29 - 29));
+
+  assert.deepEqual(report(error), {
+    kind: 'unexpected',
+    stack: [
+      `Error: ${'x'.repeat(4993)}`,
+      '... 536860914 more characters ...',
+      'x'.repeat(4976),
+      '    (no readable stack)',
+    ].join('\n'),
+  });
+});
+
 void test('a marked error that 1000 members share repeats its message, at most to the limit', () => {
   const message = 'x'.repeat(9000);
   const shared = new KeyMissingError(message);
