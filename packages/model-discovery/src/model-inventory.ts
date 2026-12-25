@@ -8,6 +8,7 @@ import type {
   Discoverer,
   DiscoveryProblem,
   Part,
+  Runs,
   Served,
   Stored,
 } from './finding.ts';
@@ -34,8 +35,13 @@ type Location =
   | { readonly kind: 'file'; readonly identity: string }
   | Extract<Classified, { kind: 'gone' | 'problem' }>;
 
-interface Located {
+interface IdentifiedPart {
   readonly part: Part;
+  readonly identity: string;
+}
+
+interface IdentifiedFile {
+  readonly file: ModelFile;
   readonly identity: string;
 }
 
@@ -43,14 +49,154 @@ interface Located {
 interface Claim {
   readonly discoverer: Discoverer;
   readonly stored: Stored;
-  readonly parts: readonly Located[];
+  readonly parts: readonly IdentifiedPart[];
 }
 
-interface Draft {
-  readonly names: [Name, ...Name[]];
-  readonly files: [ModelFile, ...ModelFile[]];
-  readonly identities: Map<string, ModelFile>;
-  readonly servedBy: Served[];
+/** A claim with the files of its parts that are of a model format. */
+interface ClassifiedClaim {
+  readonly discoverer: Discoverer;
+  readonly stored: Stored;
+  readonly files: readonly IdentifiedFile[];
+}
+
+/** One set of model files, with what each claim of it and each server says. */
+class MergedModel {
+  readonly #names: [Name, ...Name[]];
+  readonly #files: [IdentifiedFile, ...IdentifiedFile[]];
+  readonly #servedBy: Served[] = [];
+
+  constructor(
+    name: Name,
+    files: readonly [IdentifiedFile, ...IdentifiedFile[]],
+  ) {
+    this.#names = [name];
+    this.#files = [...files];
+  }
+
+  get id(): string {
+    return this.#names[0].id;
+  }
+
+  /** Adds what another claim of the same model files says. */
+  merge(name: Name, files: readonly IdentifiedFile[]): void {
+    if (
+      !this.#names.some(
+        (each) => each.source === name.source && each.id === name.id,
+      )
+    ) {
+      this.#names.push(name);
+    }
+    for (const each of files) {
+      if (this.#files.some(({ identity }) => identity === each.identity))
+        continue;
+      this.#files.push(each);
+    }
+  }
+
+  serve(served: Served): void {
+    this.#servedBy.push(served);
+  }
+
+  runsFrom(identity: string): boolean {
+    return this.#files.some(
+      (each) => each.file.role === 'model' && each.identity === identity,
+    );
+  }
+
+  /**
+   * Whether one of its files lies in the folder of the real path `folder`, a
+   * whole segment at a time, so `/a/b` holds `/a/b/c` and not `/a/bc`. A
+   * model whose own path is `folder` does not lie in it.
+   */
+  liesIn(folder: string): boolean {
+    return this.#files.some(
+      ({ file: { realPath } }) =>
+        realPath !== folder && containsPath(folder, realPath),
+    );
+  }
+
+  model(): Model {
+    const [first, ...rest] = this.#files;
+    return {
+      names: this.#names,
+      files: [first.file, ...rest.map(({ file }) => file)],
+      bytes: this.#files.reduce((total, { file }) => total + file.bytes, 0),
+      servedBy: this.#servedBy,
+    };
+  }
+}
+
+/** The models that claims name, sorted by the id of their first name. */
+class MergedModels {
+  readonly #sorted: readonly MergedModel[];
+  readonly #byStored = new Map<Discoverer, Map<string, MergedModel>>();
+
+  /** Takes the claims in the order that names and files keep. */
+  constructor(claims: readonly ClassifiedClaim[]) {
+    const byFiles = new Map<string, MergedModel>();
+    for (const { discoverer, stored, files } of claims) {
+      const key = files
+        .filter(({ file }) => file.role === 'model')
+        .map(({ identity }) => identity)
+        .toSorted()
+        .join('\n');
+      const [first, ...rest] = files;
+      // A stored finding with no model part left is not a model.
+      if (key === '' || first === undefined) continue;
+      const { source, id, claim } = stored;
+      const name: Name = { source, id, claim };
+      let model = byFiles.get(key);
+      if (model === undefined) {
+        model = new MergedModel(name, [first, ...rest]);
+        byFiles.set(key, model);
+      } else {
+        model.merge(name, files);
+      }
+      let own = this.#byStored.get(discoverer);
+      if (own === undefined) {
+        own = new Map();
+        this.#byStored.set(discoverer, own);
+      }
+      own.set(storedKey(stored), model);
+    }
+    this.#sorted = [...byFiles.values()].toSorted((a, b) =>
+      compare(a.id, b.id),
+    );
+  }
+
+  /**
+   * The model that a server of `discoverer` runs. A file or a folder that two
+   * models share runs in the first of them.
+   */
+  async running(
+    runs: Exclude<Runs, { kind: 'unknown' }>,
+    discoverer: Discoverer,
+  ): Promise<MergedModel | undefined> {
+    switch (runs.kind) {
+      case 'stored':
+        return this.#byStored.get(discoverer)?.get(storedKey(runs));
+      case 'folder': {
+        let folder: string;
+        try {
+          folder = await realpath(runs.path);
+        } catch (error) {
+          unreached(error, runs.path);
+          return undefined;
+        }
+        return this.#sorted.find((each) => each.liesIn(folder));
+      }
+      case 'file': {
+        const location = await locate(runs.path);
+        return location.kind === 'file'
+          ? this.#sorted.find((each) => each.runsFrom(location.identity))
+          : undefined;
+      }
+    }
+  }
+
+  models(): Model[] {
+    return this.#sorted.map((each) => each.model());
+  }
 }
 
 /** Merges the findings of the discoverers into one inventory. */
@@ -97,7 +243,7 @@ export class ModelInventory {
       stored.map((each): Claim => ({
         discoverer,
         stored: each,
-        parts: located(each.parts, locations),
+        parts: identified(each.parts, locations),
       })),
     );
     // In the canonical order, so the order of the discoverers changes neither
@@ -127,64 +273,19 @@ export class ModelInventory {
       if (result.kind === 'problem') problems.push(result.problem);
     }
 
-    const drafts = new Map<string, Draft>();
-    const byStored = new Map<Discoverer, Map<string, Draft>>();
-    for (const claim of kept) {
-      const files = claim.parts.flatMap(({ part, identity }) => {
-        const result = classified.get(identity);
-        const path = named.get(identity);
-        return result?.kind === 'model' && path !== undefined
-          ? [{ identity, file: modelFile(path, part.role, result) }]
-          : [];
-      });
-      const key = files
-        .filter(({ file }) => file.role === 'model')
-        .map(({ identity }) => identity)
-        .toSorted()
-        .join('\n');
-      const [first, ...rest] = files;
-      // A stored finding with no model part left is not a model.
-      if (key === '' || first === undefined) continue;
-      const { source, id, claim: claimed } = claim.stored;
-      const name: Name = { source, id, claim: claimed };
-      let draft = drafts.get(key);
-      if (draft === undefined) {
-        draft = {
-          names: [name],
-          files: [first.file, ...rest.map(({ file }) => file)],
-          identities: new Map(
-            files.map(({ identity, file }) => [identity, file]),
-          ),
-          servedBy: [],
-        };
-        drafts.set(key, draft);
-      } else {
-        if (
-          !draft.names.some((each) => each.source === source && each.id === id)
-        ) {
-          draft.names.push(name);
-        }
-        for (const { identity, file } of files) {
-          if (draft.identities.has(identity)) continue;
-          draft.identities.set(identity, file);
-          draft.files.push(file);
-        }
-      }
-      storedIn(byStored, claim).set(storedKey(claim.stored), draft);
-    }
-
-    const sorted = [...drafts.values()].toSorted((a, b) =>
-      compare(a.names[0].id, b.names[0].id),
+    const merged = new MergedModels(
+      kept.map(({ discoverer, stored, parts }) => ({
+        discoverer,
+        stored,
+        files: parts.flatMap(({ part, identity }) => {
+          const result = classified.get(identity);
+          const path = named.get(identity);
+          return result?.kind === 'model' && path !== undefined
+            ? [{ identity, file: modelFile(path, part.role, result) }]
+            : [];
+        }),
+      })),
     );
-    // A file that two models share runs in the first of them.
-    const running = new Map<string, Draft>();
-    for (const draft of sorted) {
-      for (const [identity, file] of draft.identities) {
-        if (file.role === 'model' && !running.has(identity)) {
-          running.set(identity, draft);
-        }
-      }
-    }
 
     const unattached: Served[] = [];
     for (const { discoverer, served } of found) {
@@ -193,37 +294,17 @@ export class ModelInventory {
           unattached.push(each);
           continue;
         }
-        let draft: Draft | undefined;
-        if (each.runs.kind === 'stored') {
-          draft = byStored.get(discoverer)?.get(storedKey(each.runs));
-        } else if (each.runs.kind === 'folder') {
-          draft = await holding(each.runs.path, sorted);
-        } else {
-          const location = await locate(each.runs.path);
-          draft =
-            location.kind === 'file'
-              ? running.get(location.identity)
-              : undefined;
-        }
-        if (draft === undefined) {
+        const model = await merged.running(each.runs, discoverer);
+        if (model === undefined) {
           problems.push({ kind: 'runs-unresolved', served: each });
         } else {
-          draft.servedBy.push(each);
+          model.serve(each);
         }
       }
     }
     signal.throwIfAborted();
 
-    return {
-      models: sorted.map((draft): Model => ({
-        names: draft.names,
-        files: draft.files,
-        bytes: draft.files.reduce((total, file) => total + file.bytes, 0),
-        servedBy: draft.servedBy,
-      })),
-      unattached,
-      problems,
-    };
+    return { models: merged.models(), unattached, problems };
   }
 }
 
@@ -251,35 +332,12 @@ async function locate(path: string): Promise<Location> {
   }
 }
 
-/**
- * The first model one of whose files lies in `folder`, by real paths and a
- * whole segment at a time, so `/a/b` holds `/a/b/c` and not `/a/bc`. A model
- * whose own path is `folder` does not lie in it.
- */
-async function holding(
-  folder: string,
-  drafts: readonly Draft[],
-): Promise<Draft | undefined> {
-  let real: string;
-  try {
-    real = await realpath(folder);
-  } catch (error) {
-    unreached(error, folder);
-    return undefined;
-  }
-  return drafts.find((draft) =>
-    draft.files.some(
-      ({ realPath }) => realPath !== real && containsPath(real, realPath),
-    ),
-  );
-}
-
-function located(
+function identified(
   parts: readonly Part[],
   locations: ReadonlyMap<string, Location>,
-): Located[] {
+): IdentifiedPart[] {
   const seen = new Set<string>();
-  const result: Located[] = [];
+  const result: IdentifiedPart[] = [];
   for (const part of parts) {
     const location = locations.get(part.path);
     if (location?.kind !== 'file' || seen.has(location.identity)) continue;
@@ -326,17 +384,6 @@ function modelFile(
 
 function storedKey({ source, id }: { source: string; id: string }): string {
   return JSON.stringify([source, id]);
-}
-
-function storedIn(
-  byStored: Map<Discoverer, Map<string, Draft>>,
-  claim: Claim,
-): Map<string, Draft> {
-  const existing = byStored.get(claim.discoverer);
-  if (existing !== undefined) return existing;
-  const created = new Map<string, Draft>();
-  byStored.set(claim.discoverer, created);
-  return created;
 }
 
 /** By UTF-16 code units, so the order is the same on every machine. */
