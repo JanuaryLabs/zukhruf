@@ -144,7 +144,14 @@ export class SocketStore<T> implements FlightStore<T>, AsyncDisposable {
       token: lead.token,
       signal: lead.signal,
       land(value) {
-        const text = codec.encode(value);
+        // Typed as a string, but `JSON.stringify` gives `undefined` for a value
+        // with no JSON text. The coordinator ignores a landing that is not
+        // text, so the flight fails here, as when `encode` throws.
+        const text: unknown = codec.encode(value);
+        if (typeof text !== 'string')
+          throw new TypeError(
+            `The codec's encode gave a value of type ${typeof text}, not a string`,
+          );
         lead.signal.throwIfAborted();
         lead.land({ value: text });
         return codec.decode(text);

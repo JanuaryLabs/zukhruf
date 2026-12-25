@@ -157,7 +157,7 @@ Output:
 true 42
 ```
 
-A codec that cannot encode the value fails the flight for all callers. A codec that cannot decode the text fails only the call that decodes it.
+A codec that cannot encode the value fails the flight for all callers: `encode` throws, or it gives a value that is not a string. For example, `JSON.stringify(undefined)` gives `undefined`, although its type says `string`. The leader rejects with the error of `encode`, or with a `TypeError` when `encode` gave no string. Each joiner rejects with `FlightFailedError`, which describes that error. After a lost lease, the leader rejects with `LeaseLostError`, and its `cause` is that error. A codec that cannot decode the text fails only the call that decodes it.
 
 ## Cancel a wait
 
@@ -218,10 +218,11 @@ Version 0.3.13 to 0.3.15 had a pull design. These parts changed:
 | Error                                    | When                                                                                                                                                                                                                       |
 | ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | The original error of the work           | The caller is the leader, and its work threw. In a `MemoryStore`, also a joiner whose leader's work threw: the same error object.                                                                                          |
-| `FlightFailedError`                      | `SocketStore`: the caller is a joiner, and the work of its leader threw, or `encode` threw in the leader.                                                                                                                  |
+| `FlightFailedError`                      | `SocketStore`: the caller is a joiner, and the work of its leader threw, or `encode` threw or gave no string in the leader.                                                                                                |
 | `FlightInterruptedError`                 | `SocketStore`: the caller is a joiner, and its flight is interrupted: the leader's process stopped, or the leader lost the lease.                                                                                          |
 | `LeaseLostError`                         | The caller is the leader, and it lost the lease: the call rejects with the reason of the lease's signal. When its work then threw, the call rejects with a new `LeaseLostError`, and its `cause` is the error of the work. |
 | The error of `encode`                    | The caller is the leader, and `encode` threw.                                                                                                                                                                              |
+| `TypeError`                              | `SocketStore`: the caller is the leader, and `encode` gave a value that is not a string.                                                                                                                                   |
 | The error of `decode`                    | The caller's own `decode` threw. Only that caller rejects.                                                                                                                                                                 |
 | `ProtocolVersionError`                   | `SocketStore`, each caller: the coordinator speaks another protocol version.                                                                                                                                               |
 | `NetworkDirectoryError`                  | `SocketStore`, each caller: the directory is on a network file system.                                                                                                                                                     |
