@@ -365,3 +365,22 @@
     }
   }
 }
+
+/*
+ * a loading icon fades in place of turning for people who ask their system for
+ * reduced motion. nova turns the Spinner and the icon of a loading toast for
+ * everyone. WCAG 2.2 does not count a change of opacity as motion animation, and
+ * an icon that stands still can look stuck, so both take the pulse of the
+ * Skeleton. A motion-reduce:animate-* class of the app on the Spinner wins:
+ * tailwind-merge keeps animate-spin beside it, so the :not() leaves it out. The
+ * icon of the toast has no data-slot of its own, so its parent is the key. An
+ * app's copy of the kit's ToastIcon has the same parent and gets the patch too.
+ */
+@layer utilities {
+  @media (prefers-reduced-motion: reduce) {
+    [data-slot='spinner'].animate-spin:not([class*='motion-reduce:animate-']),
+    [data-slot='toast-icon'] > .animate-spin {
+      animation: var(--animate-pulse);
+    }
+  }
+}

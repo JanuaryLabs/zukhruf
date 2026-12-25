@@ -175,6 +175,39 @@ async function openNested(page: string, markup: string) {
   return window;
 }
 
+/**
+ * A document with `markup`, the theme and the utilities of the stylesheet, for a
+ * person with the motion preference `motion`. The rules load without their
+ * layer, because happy-dom drops each rule in a @layer (#5256).
+ */
+async function openWithMotion(
+  motion: 'no-preference' | 'reduce',
+  markup: string,
+  appRules: string,
+) {
+  const css = await buildAppStylesheet(appRules);
+  const window = new Window({
+    settings: { device: { prefersReducedMotion: motion } },
+  });
+  const style = window.document.createElement('style');
+  style.textContent = rulesOf(css)
+    .filter(({ blocks }) =>
+      ['@layer theme', '@layer utilities'].includes(blocks[0] ?? ''),
+    )
+    .map(({ selectors, declarations, blocks }) =>
+      blocks
+        .slice(1)
+        .reduceRight(
+          (rule, block) => `${block} { ${rule} }`,
+          `${selectors.join()} { ${declarations.join(';')} }`,
+        ),
+    )
+    .join('\n');
+  window.document.head.append(style);
+  window.document.body.innerHTML = markup;
+  return window;
+}
+
 describe('the stylesheet of @zukhruf/shadcn', () => {
   test('an app that imports it gets the classes of the components, colored by variables it can override', async () => {
     // Act
@@ -804,6 +837,105 @@ describe('the stylesheet of @zukhruf/shadcn', () => {
       }),
   );
 
+  test('for people who ask for reduced motion a loading icon pulses, in the layer of the utility it beats', async () => {
+    // Act
+    const css = await buildAppStylesheet();
+
+    // Assert
+    assert.deepEqual(
+      blocksAround(
+        css,
+        /\[data-slot=['"]?spinner['"]?\]\.animate-spin:not\(\s*\[class\*=['"]motion-reduce:animate-['"]\]\s*\),\s*\[data-slot=['"]?toast-icon['"]?\]\s*>\s*\.animate-spin\s*\{\s*animation:\s*var\(--animate-pulse\);?\s*\}/,
+      ),
+      ['@layer utilities', '@media (prefers-reduced-motion: reduce)'],
+      'In an earlier layer the patch loses to the animate-spin of the icon',
+    );
+  });
+
+  void test.each(
+    [
+      {
+        icon: 'the Spinner',
+        motion: 'reduce',
+        animation: 'pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite',
+      },
+      {
+        icon: 'the icon of a loading toast',
+        motion: 'reduce',
+        animation: 'pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite',
+      },
+      {
+        icon: 'the Spinner',
+        motion: 'no-preference',
+        animation: 'spin 1s linear infinite',
+      },
+      {
+        icon: 'the icon of a loading toast',
+        motion: 'no-preference',
+        animation: 'spin 1s linear infinite',
+      },
+      {
+        icon: 'a Spinner with an animation class of the app',
+        motion: 'reduce',
+        animation: 'spin 3s linear infinite',
+      },
+      {
+        icon: 'a Spinner with motion-reduce:animate-none',
+        motion: 'reduce',
+        animation: 'none',
+      },
+      {
+        icon: 'a Spinner with motion-reduce:animate-spin',
+        motion: 'reduce',
+        animation: 'spin 1s linear infinite',
+      },
+      {
+        icon: 'an icon of the app',
+        motion: 'reduce',
+        animation: 'spin 1s linear infinite',
+      },
+    ] as const,
+    ({ icon, motion, animation }) =>
+      test(`with prefers-reduced-motion: ${motion}, ${icon} has the animation ${animation}`, async () => {
+        // Arrange
+        const { createElement: h } = await import('react');
+        const { renderToStaticMarkup } = await import('react-dom/server');
+        const kit = await import('@zukhruf/shadcn');
+        const ownAnimation = 'animate-[spin_3s_linear_infinite]';
+        const icons = {
+          'the Spinner': h(kit.Spinner),
+          'a Spinner with an animation class of the app': h(kit.Spinner, {
+            className: ownAnimation,
+          }),
+          'a Spinner with motion-reduce:animate-none': h(kit.Spinner, {
+            className: 'motion-reduce:animate-none',
+          }),
+          'a Spinner with motion-reduce:animate-spin': h(kit.Spinner, {
+            className: 'motion-reduce:animate-spin',
+          }),
+          'the icon of a loading toast': h(kit.ToastIcon, { type: 'loading' }),
+          'an icon of the app': h('svg', { className: 'animate-spin' }),
+        };
+        const window = await openWithMotion(
+          motion,
+          renderToStaticMarkup(icons[icon]),
+          `@source inline("${ownAnimation} motion-reduce:{animate-none,animate-spin}");`,
+        );
+        try {
+          const svg = window.document.querySelector('svg');
+          assert.ok(svg);
+
+          // Act
+          const style = window.getComputedStyle(svg);
+
+          // Assert
+          assert.equal(style.animation, animation);
+        } finally {
+          await window.happyDOM.close();
+        }
+      }),
+  );
+
   test('each component still has the nova class that its patch is keyed on, so a sync that drops one fails here', async () => {
     // Arrange
     const { createElement: h } = await import('react');
@@ -866,6 +998,7 @@ describe('the stylesheet of @zukhruf/shadcn', () => {
         'alert',
         ['group/alert', '*:data-[slot=alert-description]:text-destructive/90'],
       ],
+      [h(kit.Spinner), 'spinner', ['animate-spin']],
     ] as const;
 
     // Act
