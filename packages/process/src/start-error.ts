@@ -19,7 +19,10 @@ export abstract class StartError extends Error {
   }
 }
 
-/** No file is there to run: at the path, or on the `PATH` of the environment. */
+/**
+ * No file is there to run: at the path, or on the `PATH` of the environment. On
+ * Windows, also when the interpreter that a script names is not there.
+ */
 export class ProgramNotFoundError extends StartError {
   override readonly name = 'ProgramNotFoundError';
   static {
@@ -42,14 +45,19 @@ export class ProgramNotFoundError extends StartError {
 
 /**
  * This user may not run the path: it has no execute permission, it is not a
- * file, or a folder above it is closed, and then no file need be there.
+ * file, or a folder above it is closed, and then no file need be there. On
+ * Windows, also when the interpreter that a script names is a script too, or
+ * when the package does not read a form that the first line of a script has.
  */
 export class ProgramNotExecutableError extends StartError {
   override readonly name = 'ProgramNotExecutableError';
   static {
     errors.brandOperational(this, 'ProgramNotExecutableError');
   }
-  /** The absolute path that this user may not run. */
+  /**
+   * The absolute path that this user may not run, that is a script too, or
+   * whose first line has a form that the package does not read.
+   */
   readonly path: string;
 
   /** `why` says what is wrong with the path, and what a person does about it. */

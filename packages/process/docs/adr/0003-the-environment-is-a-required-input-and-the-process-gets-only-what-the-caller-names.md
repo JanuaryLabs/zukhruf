@@ -10,6 +10,10 @@ Changed in part on 2026-12-25 (#11090): the script of the keeper assigns no vari
 - zsh adds `LOGNAME`, sets a given `MACHTYPE`, `OSTYPE`, `TTY` and `ZSH_VERSION` to its own value, and drops a given `signals`.
 - Node.js adds `NODE_V8_COVERAGE` when this process has it and the caller does not name it.
 
+Changed in part on 2026-12-25 (#11076) for Windows: the start adds two variables there, not only the one of the note of #10741, each unless the caller names it in any letter case. `NoDefaultCurrentDirectoryInExePath=1` keeps `cmd.exe` from searching the current folder for what a `.cmd` file calls. An empty `PATH` keeps libuv from giving the program the `PATH` of this process, which would decide which programs it finds. The package finds the interpreter of a script itself, on the `PATH` of `env` ([ADR 0021](./0021-on-windows-a-run-and-a-start-share-one-start-with-no-keeper-and-a-stop-kills-the-process-tree-at-once.md)). libuv also gives the program each of these ten variables of this process that `env` does not name ([process.c](https://raw.githubusercontent.com/nodejs/node/v26.15.0/deps/uv/src/win/process.c) lines 50-62 and 645-775), and Node.js has no way to drop them. The package does not empty them, because an empty value is not the same as none: with an empty `USERPROFILE`, `os.homedir()` of Node.js fails. What `cmd.exe` and libuv do is only read, not run on Windows (backlog #6161). The ten:
+
+- `HOMEDRIVE`, `HOMEPATH`, `LOGONSERVER`, `SYSTEMDRIVE`, `SYSTEMROOT`, `TEMP`, `USERDOMAIN`, `USERNAME`, `USERPROFILE` and `WINDIR`.
+
 Status: Accepted 2026-11-27 (backlog #6077).
 
 Changed in part on 2026-11-27 (backlog #6077, unit 3): the keeper also gives `OLDPWD` and `_` from the caller's environment, or unsets them, as it does `PWD` and `SHLVL`. bash as `/bin/sh` drops an `OLDPWD` that is not a folder and loses `_` on the way to the target, so a `NodeCommand` with `env: process.env` lacked both (seen in its test).

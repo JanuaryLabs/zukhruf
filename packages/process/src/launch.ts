@@ -21,8 +21,8 @@ import {
   type Missing,
   type NotExecutable,
   type Refused,
+  WindowsSearch,
   findFile,
-  findOnWindows,
   refused,
   refusedText,
 } from './file.ts';
@@ -310,7 +310,7 @@ interface Start {
 
 /**
  * Starts the file of the target, with the environment of the target (ADR 0003)
- * and, on Windows, the one variable of withoutCurrentFolderSearch. The folder is
+ * and, on Windows, the two variables of windowsEnvironment. The folder is
  * resolved, a null byte is refused, and the file is found, in that order, or the
  * start rejects with a `StartError` that names the target. `options` say how
  * execa keeps the output.
@@ -400,7 +400,7 @@ async function spawnUnderKeeper<const S extends Stdio, const O extends Options>(
  * Finds the file of a target, and starts it on Windows, which has no POSIX sh
  * and no process groups, so no keeper. execa starts an `.exe` or a `.com`
  * itself, and any other file through `cmd.exe`, with the arguments quoted for
- * it.
+ * it. For a script it gets the interpreter, with the script as an argument.
  *
  * Not detached: Node.js puts each child that is not detached in a job object
  * that ends with this program, so the program ends with a killed parent. What
@@ -412,13 +412,17 @@ async function spawnOnWindows<const S extends Stdio, const O extends Options>(
   options: O,
 ) {
   const { args, grace, clock } = target;
-  const found = await findOnWindows(target.file, env, cwd);
-  if (found.kind !== 'found') return found;
+  const found = await new WindowsSearch(env, cwd).start(target.file);
+  if (found.kind !== 'program' && found.kind !== 'script') return found;
   signal?.throwIfAborted();
+  const [file, leading] =
+    found.kind === 'script'
+      ? [found.interpreter, [...found.flags, found.path]]
+      : [found.path, []];
   const spawn = () =>
-    execa(found.path, args, {
+    execa(file, [...leading, ...args], {
       ...options,
-      env: withoutCurrentFolderSearch(env),
+      env: windowsEnvironment(env),
       stdio,
       killDescendants: true,
       // It waits on a timer of Node.js, not on the clock of the command.
@@ -446,19 +450,22 @@ async function spawnOnWindows<const S extends Stdio, const O extends Options>(
 }
 
 /**
- * `env` with the one variable that this package adds on Windows, unless the
- * caller names it: without it, execa and `cmd.exe` search the current folder
- * before the `PATH`, for the interpreter of a script and for what a `.cmd` file
- * calls, so a file of that folder would run in place of the program. Not proven
- * on Windows: backlog #6161.
+ * `env` with the two variables that this package adds on Windows, each unless
+ * the caller names it in any letter case (ADR 0003). Without the first,
+ * `cmd.exe` searches the current folder before the `PATH` for what a `.cmd` file
+ * calls, so a file of that folder would run in place of the program. Without an
+ * empty `PATH`, libuv gives the program the `PATH` of this program. Not proven on
+ * Windows: backlog #6161.
  */
-function withoutCurrentFolderSearch(
+function windowsEnvironment(
   env: Record<string, string>,
 ): Record<string, string> {
-  const named = Object.keys(env).some(
-    (name) => name.toUpperCase() === 'NODEFAULTCURRENTDIRECTORYINEXEPATH',
-  );
-  return named ? env : { ...env, NoDefaultCurrentDirectoryInExePath: '1' };
+  const named = new Set(Object.keys(env).map((name) => name.toUpperCase()));
+  const added = Object.entries({
+    NoDefaultCurrentDirectoryInExePath: '1',
+    PATH: '',
+  }).filter(([name]) => !named.has(name.toUpperCase()));
+  return { ...env, ...Object.fromEntries(added) };
 }
 
 /**

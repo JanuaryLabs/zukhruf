@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, symlink, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, mkdir, symlink, writeFile } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
 
 import { TemporaryFiles } from '@zukhruf/fs';
@@ -22,9 +22,10 @@ const DOES_NOTHING = ':';
 
 /**
  * Stand-ins for what Windows has, so these tests show which path a start takes
- * and with which arguments, not what Windows then does. `bin` holds node.exe
- * and tool.cmd. `calls` gets the arguments of each taskkill, which then runs
- * `taskkill`. cmd.exe prints its arguments, one on each line.
+ * and with which arguments, not what Windows then does. `bin` holds node.exe,
+ * tool.cmd and store.exe, a sh that this user may start but not read, as an app
+ * of the Microsoft Store. `calls` gets the arguments of each taskkill, which
+ * then runs `taskkill`. cmd.exe prints its arguments, one on each line.
  */
 async function windows(taskkill: string) {
   const folder = await new TemporaryFiles().directory('process-');
@@ -32,6 +33,8 @@ async function windows(taskkill: string) {
   await mkdir(at('bin'));
   await symlink(process.execPath, at('bin/node.exe'));
   await writeFile(at('bin/tool.cmd'), '');
+  await copyFile(await programPath('sh'), at('bin/store.exe'));
+  await chmod(at('bin/store.exe'), 0o111);
   await writeFile(at('cmd.exe'), `#!/bin/sh\nprintf '%s\\n' "$@"\n`, {
     mode: 0o755,
   });
@@ -254,19 +257,386 @@ test('on Windows, a script whose extension is not in the PATHEXT runs with the i
 void test.each(
   [
     {
+      given: '/usr/bin/env and a name',
+      line: '#!/usr/bin/env node',
+      flags: [],
+    },
+    {
+      given: '/usr/bin/env -S, a name and a flag',
+      line: '#!/usr/bin/env -S node --no-warnings',
+      flags: ['--no-warnings'],
+    },
+    {
+      given: 'a path of POSIX and a flag',
+      line: '#!/usr/local/bin/node --no-warnings',
+      flags: ['--no-warnings'],
+    },
+    {
+      given: '/usr/bin/env after a space, with a line end of Windows',
+      line: '#! /usr/bin/env node\r',
+      flags: [],
+    },
+  ],
+  ({ given, line, flags }) =>
+    test(`on Windows, a run and a start of a script whose shebang is ${given} start the interpreter from the PATH, with the flags, the script and then the arguments`, async (t) => {
+      // Arrange
+      await using system = await windows(DOES_NOTHING);
+      const script = join(system.path, 'bin/tool.js');
+      await writeFile(
+        script,
+        `${line}\nconsole.log(JSON.stringify([process.execArgv, process.argv.slice(1)]));\n`,
+      );
+
+      // Act
+      const seen = await onWindows(
+        system,
+        t.signal,
+        `const command = new Command('tool.js', ['a b', '--flag'], { ...options, env: { PATH: bin } });
+         const { stdout } = await command.run();
+         const started = await command.start();
+         print([stdout, ...await Array.fromAsync(started.lines())].map((line) => JSON.parse(line)));`,
+      );
+
+      // Assert
+      const got = [flags, [script, 'a b', '--flag']];
+      assert.deepEqual(seen, [got, got]);
+    }),
+);
+
+void test.each(
+  [
+    { line: 'env node', program: 'bin/node.exe', flags: [] },
+    {
+      line: '/usr/bin/env node --no-warnings',
+      program: 'bin/node.exe',
+      flags: ['--no-warnings'],
+    },
+    {
+      line: '/usr/bin/env C:\\tools\\node.exe',
+      program: 'C:\\tools\\node.exe',
+      flags: [],
+    },
+    {
+      // A first line of 145 bytes: execa reads 150.
+      line: `${'/a-folder-of-20-bytes'.repeat(6)}/of-13-bytes/node`,
+      program: 'bin/node.exe',
+      flags: [],
+    },
+    { line: 'node', program: 'bin/node.exe', flags: [] },
+    {
+      line: 'node --no-warnings',
+      program: 'bin/node.exe',
+      flags: ['--no-warnings'],
+    },
+    { line: 'my node', program: 'bin/my node.exe', flags: [] },
+    { line: 'C:\\tools\\node.exe', program: 'C:\\tools\\node.exe', flags: [] },
+    {
+      line: 'C:\\tools\\node.exe --no-warnings',
+      program: 'C:\\tools\\node.exe',
+      flags: ['--no-warnings'],
+    },
+    { line: 'C:/tools/node.exe', program: 'C:/tools/node.exe', flags: [] },
+    {
+      line: 'C:\\Program Files\\node.exe',
+      program: 'C:\\Program Files\\node.exe',
+      flags: [],
+    },
+    {
+      line: 'C:\\Program Files\\node.exe --no-warnings',
+      program: 'C:\\Program Files\\node.exe',
+      flags: ['--no-warnings'],
+    },
+    {
+      line: 'C:\\Program Files (x86)\\node.exe',
+      program: 'C:\\Program Files (x86)\\node.exe',
+      flags: [],
+    },
+    {
+      line: '"C:\\Program Files\\node.exe"',
+      program: 'C:\\Program Files\\node.exe',
+      flags: [],
+    },
+    {
+      line: '"C:\\Program Files\\node.exe" --no-warnings',
+      program: 'C:\\Program Files\\node.exe',
+      flags: ['--no-warnings'],
+    },
+  ],
+  ({ line, program, flags }) =>
+    test(`on Windows, a run and a start of a script whose first line is #!${line} start ${program} with ${flags.length} flags`, async (t) => {
+      // Arrange
+      await using system = await windows(DOES_NOTHING);
+      await mkdir(join(system.path, 'C:/tools'), { recursive: true });
+      for (const other of [
+        'bin/my node.exe',
+        'C:/tools/node.exe',
+        'C:\\tools\\node.exe',
+        'C:\\Program.exe',
+        'C:\\Program Files\\node.exe',
+        'C:\\Program Files (x86)\\node.exe',
+      ])
+        await symlink(process.execPath, join(system.path, other));
+      await writeFile(
+        join(system.path, 'bin/tool.js'),
+        `#!${line}\nconsole.log(JSON.stringify([process.argv0, process.execArgv]));\n`,
+      );
+
+      // Act
+      const seen = await onWindows(
+        system,
+        t.signal,
+        `const command = new Command('tool.js', [], { ...options, cwd: ${JSON.stringify(system.path)} });
+         const { stdout } = await command.run();
+         const started = await command.start();
+         print([stdout, ...await Array.fromAsync(started.lines())].map((line) => JSON.parse(line)));`,
+      );
+
+      // Assert
+      const got = [join(system.path, program), flags];
+      assert.deepEqual(seen, [got, got]);
+    }),
+);
+
+void test.each(
+  [
+    {
+      given: 'an option of env',
+      line: '/usr/bin/env -i node',
+      why: 'gives env an option or a variable, which a start on Windows does not read',
+    },
+    {
+      given: 'an option of env after -S',
+      line: '/usr/bin/env -S --unset=secret node',
+      why: 'gives env an option or a variable, which a start on Windows does not read',
+    },
+    {
+      given: 'a -S with no space after it',
+      line: '/usr/bin/env -Ssecret',
+      why: 'gives env an option or a variable, which a start on Windows does not read',
+    },
+    {
+      given: 'a variable for env',
+      line: '/usr/bin/env API_TOKEN=secret node',
+      why: 'gives env an option or a variable, which a start on Windows does not read',
+    },
+    {
+      given: 'a variable for env after -S',
+      line: '/usr/bin/env -S API_TOKEN=secret node',
+      why: 'gives env an option or a variable, which a start on Windows does not read',
+    },
+    ...[
+      '-S node --title="secret b"',
+      "-S node --title='secret'",
+      '-S node --title=${secret}',
+      '-S node --title=secret\\_b',
+      '-S node #secret',
+      '-S "node" --title=secret',
+      'node --title="secret b"',
+    ].map((words) => ({
+      given: `the words ${words} for env`,
+      line: `/usr/bin/env ${words}`,
+      why: 'holds a quote, a backslash, a $ or a # in an argument, which a start on Windows does not read',
+    })),
+    {
+      given: 'a null byte',
+      line: '/usr/bin/env node --title=secret\0b',
+      why: 'holds a null byte',
+    },
+    ...['/usr/bin/env', '/', '/usr/bin/.', '..'].map((line) => ({
+      given: `${line} and no program`,
+      line,
+      why: 'names no program',
+    })),
+  ],
+  ({ given, line, why }) =>
+    test(`on Windows, a script whose first line has ${JSON.stringify(given)} rejects a run and a start with a ProgramNotExecutableError that prints no value`, async (t) => {
+      // Arrange
+      await using system = await windows(DOES_NOTHING);
+      const script = join(system.path, 'bin/tool.js');
+      await writeFile(script, `#!${line}\n`);
+      // What a name of no letters gives with an extension of the PATHEXT.
+      await symlink(process.execPath, join(system.path, 'bin.exe'));
+
+      // Act
+      const errors = await onWindows(
+        system,
+        t.signal,
+        `const command = new Command('tool.js', [], options);
+         const ends = await Promise.allSettled([command.run(), command.start()]);
+         print(ends.map(({ reason }) => [reason?.name, reason?.path, reason?.cause?.code, reason?.message, inspect(reason).includes('secret')]));`,
+      );
+
+      // Assert
+      const expected = [
+        'ProgramNotExecutableError',
+        script,
+        'ENOEXEC',
+        `the uploader could not start: the first line of ${script} ${why}. Name the program alone there, such as #!/usr/bin/env node, or start that program with the script as an argument.`,
+        false,
+      ];
+      assert.deepEqual(errors, [expected, expected]);
+    }),
+);
+
+test('on Windows, an error of the read of the first line that is not about its permission rejects a run and a start with a SpawnRefusedError', async (t) => {
+  // Arrange
+  await using system = await windows(DOES_NOTHING);
+
+  // Act
+  const errors = await onWindows(
+    system,
+    t.signal,
+    `import files from 'node:fs/promises';
+     import { syncBuiltinESMExports } from 'node:module';
+     files.open = async () => { throw Object.assign(new Error('too many open files'), { code: 'EMFILE' }); };
+     syncBuiltinESMExports();
+     const command = new Command('node', ['-p', '1'], options);
+     const ends = await Promise.allSettled([command.run(), command.start()]);
+     print(ends.map(({ reason }) => [reason?.name, reason?.cause?.code]));`,
+  );
+
+  // Assert
+  const expected = ['SpawnRefusedError', 'EMFILE'];
+  assert.deepEqual(errors, [expected, expected]);
+});
+
+void test.each(
+  [
+    {
+      given: 'on no PATH of its environment, but on the PATH of this program',
+      line: '#!/usr/bin/env node',
+      env: {},
+      why: () =>
+        'node to run it, and its environment has no PATH to find node on. Give it a PATH, or the path of the file.',
+    },
+    {
+      given: 'only in the folder of the command',
+      line: '#!/usr/bin/env node',
+      env: { PATH: '/gone' },
+      why: () =>
+        'node to run it, and node is not on the PATH. Install it, or add its folder to the PATH.',
+    },
+    {
+      given: 'the last part of a path of POSIX, and not on the PATH',
+      line: '#!/bin/sh',
+      env: { PATH: '/gone' },
+      why: () =>
+        'sh to run it, and sh is not on the PATH. Install it, or add its folder to the PATH.',
+    },
+    {
+      given: 'a path of Windows with no file',
+      line: '#!C:\\Python\\python.exe',
+      env: { PATH: '/gone' },
+      why: (cwd: string) =>
+        `C:\\Python\\python.exe to run it, and there is no program ${cwd}/C:\\Python\\python.exe. Install it, or correct the path.`,
+    },
+    {
+      given: 'a path of Windows that holds a space and has no file',
+      line: '#!C:\\Gone Files\\python.exe --token=secret',
+      env: { PATH: '/gone' },
+      why: () =>
+        'a program whose path begins with C:\\Gone to run it, and there is no such program. Install it, or correct the path.',
+    },
+  ],
+  ({ given, line, env, why }) =>
+    test(`on Windows, a script whose interpreter is ${given} rejects a run and a start with a ProgramNotFoundError that names both and no argument`, async (t) => {
+      // Arrange
+      await using system = await windows(DOES_NOTHING);
+      await symlink(process.execPath, join(system.path, 'node.exe'));
+      const cwd = join(system.path, 'bin');
+      const file = join(cwd, 'tool.js');
+      await writeFile(file, `${line}\n`);
+
+      // Act
+      const errors = await onWindows(
+        system,
+        t.signal,
+        `const command = new Command(${JSON.stringify(file)}, ['--token=secret'], { ...options, ...${JSON.stringify({ cwd, env })} });
+         const ends = await Promise.allSettled([command.run(), command.start()]);
+         print(ends.map(({ reason }) => [reason?.name, reason?.file, reason?.cause?.code, reason?.message, inspect(reason).includes('secret')]));`,
+      );
+
+      // Assert
+      const expected = [
+        'ProgramNotFoundError',
+        file,
+        'ENOENT',
+        `the uploader could not start: the first line of ${file} names ${why(cwd)}`,
+        false,
+      ];
+      assert.deepEqual(errors, [expected, expected]);
+    }),
+);
+
+test('on Windows, a script whose interpreter is a script too rejects a run and a start with a ProgramNotExecutableError', async (t) => {
+  // Arrange
+  await using system = await windows(DOES_NOTHING);
+  const bin = join(system.path, 'bin');
+  await writeFile(join(bin, 'tool.js'), '#!/usr/bin/env runner.js\n');
+  await writeFile(join(bin, 'runner.js'), '#!/usr/bin/env node\n');
+
+  // Act
+  const errors = await onWindows(
+    system,
+    t.signal,
+    `const command = new Command('tool.js', [], options);
+     const ends = await Promise.allSettled([command.run(), command.start()]);
+     print(ends.map(({ reason }) => [reason?.name, reason?.path, reason?.cause?.code, reason?.message]));`,
+  );
+
+  // Assert
+  const expected = [
+    'ProgramNotExecutableError',
+    `${bin}/runner.js`,
+    'ENOEXEC',
+    `the uploader could not start: the first line of ${bin}/tool.js names ${bin}/runner.js to run it, which is a script too. Name a program there.`,
+  ];
+  assert.deepEqual(errors, [expected, expected]);
+});
+
+test('on Windows, a script starts with an interpreter that this user may start but not read, as an app of the Microsoft Store', async (t) => {
+  // Arrange
+  await using system = await windows(DOES_NOTHING);
+  await writeFile(
+    join(system.path, 'bin/tool.sh'),
+    '#!/usr/bin/env store\necho "ran $1"\n',
+  );
+
+  // Act
+  const seen = await onWindows(
+    system,
+    t.signal,
+    `const command = new Command('tool.sh', ['a b'], options);
+     const { stdout } = await command.run();
+     const started = await command.start();
+     print([stdout, await Array.fromAsync(started.lines())]);`,
+  );
+
+  // Assert
+  assert.deepEqual(seen, ['ran a b\n', ['ran a b']]);
+});
+
+void test.each(
+  [
+    {
       given:
-        'NoDefaultCurrentDirectoryInExePath beside the variables of the caller',
-      named: {},
-      expected: { NoDefaultCurrentDirectoryInExePath: '1' },
+        'NoDefaultCurrentDirectoryInExePath and an empty PATH beside the variables of the caller',
+      env: { LOG_LEVEL: 'error' },
+      added: { NoDefaultCurrentDirectoryInExePath: '1', PATH: '' },
+    },
+    {
+      given: 'the PATH of a caller who names it in any letter case',
+      env: { pAtH: '/tools' },
+      added: { NoDefaultCurrentDirectoryInExePath: '1' },
     },
     {
       given:
         'the NoDefaultCurrentDirectoryInExePath of a caller who names it in any letter case',
-      named: { nodefaultcurrentdirectoryinexepath: '' },
-      expected: { nodefaultcurrentdirectoryinexepath: '' },
+      env: { PATH: '/tools', nodefaultcurrentdirectoryinexepath: '' },
+      added: {},
     },
   ],
-  ({ given, named, expected }) =>
+  ({ given, env, added }) =>
     test(`on Windows, the program of a run and of a start gets ${given}, and no other variable`, async (t) => {
       // Arrange
       await using system = await windows(DOES_NOTHING);
@@ -275,20 +645,15 @@ void test.each(
       const seen = await onWindows(
         system,
         t.signal,
-        `const env = { ...options.env, ...${JSON.stringify(named)} };
-         const command = new Command('node', ['-p', 'JSON.stringify(process.env)'], { ...options, env });
+        `const command = new Command(bin + '/node.exe', ['-p', 'JSON.stringify(process.env)'], { ...options, env: ${JSON.stringify(env)} });
          const { stdout } = await command.run();
          const started = await command.start();
          print([stdout, ...await Array.fromAsync(started.lines())].map((line) => JSON.parse(line)));`,
       );
 
       // Assert
-      const env = {
-        PATH: join(system.path, 'bin'),
-        PATHEXT: '.exe:.cmd',
-        ...expected,
-      };
-      assert.deepEqual(seen, [env, env]);
+      const expected = { ...env, ...added };
+      assert.deepEqual(seen, [expected, expected]);
     }),
 );
 
@@ -576,6 +941,77 @@ test('on Windows, a .cmd file runs through cmd.exe, with its path and each argum
   // Assert
   const line = `"${system.path}/bin/tool.cmd "a b" "say ""hi""" "50%%cd:~,%" "x&y""`;
   assert.deepEqual(seen, [line, line]);
+});
+
+void test.each(
+  [
+    {
+      given: 'a file with no shebang',
+      name: 'notes.txt',
+      text: 'no shebang\n',
+      starts: (bin: string) => `${bin}/notes.txt`,
+    },
+    {
+      given: 'a script whose interpreter is a .cmd file',
+      name: 'shim.ts',
+      text: '#!/usr/bin/env tool\n',
+      starts: (bin: string) => `${bin}/tool.cmd ${bin}/shim.ts`,
+    },
+    {
+      given: 'a script whose first line gives a .cmd file two arguments',
+      name: 'shim.ts',
+      text: '#!/usr/bin/env -S tool x&calc 100%PATH%\n',
+      starts: (bin: string) =>
+        `${bin}/tool.cmd "x&calc" "100%%cd:~,%PATH%%cd:~,%" ${bin}/shim.ts`,
+    },
+  ],
+  ({ given, name, text, starts }) =>
+    test(`on Windows, ${given} runs through cmd.exe, with each argument quoted for it`, async (t) => {
+      // Arrange
+      await using system = await windows(DOES_NOTHING);
+      const bin = join(system.path, 'bin');
+      await writeFile(join(bin, name), text);
+
+      // Act
+      const seen = await onWindows(
+        system,
+        t.signal,
+        `const command = new Command(${JSON.stringify(name)}, ['"&calc', '100%PATH%'], options);
+         const { stdout } = await command.run();
+         const started = await command.start();
+         print([stdout.split('\\n').at(-2), (await Array.fromAsync(started.lines())).at(-1)]);`,
+      );
+
+      // Assert
+      const line = `"${starts(bin)} """&calc" "100%%cd:~,%PATH%%cd:~,%""`;
+      assert.deepEqual(seen, [line, line]);
+    }),
+);
+
+test('on Windows, a line break in an argument of a script whose interpreter is a .cmd file rejects a run and a start with a SpawnRefusedError that counts only the arguments of the caller', async (t) => {
+  // Arrange
+  await using system = await windows(DOES_NOTHING);
+  await writeFile(
+    join(system.path, 'bin/shim.ts'),
+    '#!/usr/bin/env -S tool --flag\n',
+  );
+
+  // Act
+  const errors = await onWindows(
+    system,
+    t.signal,
+    `const command = new Command('shim.ts', ['upload', 'secret\\ntoken'], options);
+     const ends = await Promise.allSettled([command.run(), command.start()]);
+     print(ends.map(({ reason }) => [reason?.name, reason?.message, inspect(reason).includes('secret')]));`,
+  );
+
+  // Assert
+  const expected = [
+    'SpawnRefusedError',
+    'the uploader could not start: args[1] holds a line break, which cmd.exe reads as the end of the command',
+    false,
+  ];
+  assert.deepEqual(errors, [expected, expected]);
 });
 
 test('on Windows, a NodeCommand gets a message and sends one, and a stop once it has exited ends the wait for a child that holds the channel when the grace has passed', async (t) => {
