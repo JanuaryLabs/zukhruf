@@ -1,5 +1,7 @@
 # A file lock is an exclusive SQLite transaction
 
+Superseded in part on 2026-12-25 (#10554) by [ADR 0022](./0022-the-reserved-lock-elects-one-of-the-handles-that-try-a-file-lock-at-one-instant.md): `tryLock()` is elected before it takes the exclusive transaction, and waits about 100 ms at most for reads that are open. So a `check` no longer refuses a `tryLock()`, but the call can block the event loop for that time.
+
 Some packages need a lock that the kernel frees when its holder dies. A lock that stays after its holder dies blocks every other process until somebody deletes it by hand. Node.js has no `flock` and no `fcntl` lock. Thus each of these packages held an exclusive SQLite transaction on a file, and took the SQLite result code `SQLITE_BUSY` to mean "another process holds it". Five places did this:
 
 - `SqliteStore` of `@zukhruf/mutex` holds the lock of a key.

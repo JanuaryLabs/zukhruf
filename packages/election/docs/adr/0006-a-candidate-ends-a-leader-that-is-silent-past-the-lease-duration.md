@@ -1,5 +1,7 @@
 # A candidate ends a leader that is silent past the lease duration
 
+Superseded in part on 2026-12-25 (#10554) for the sentence that a `tryLock` during a `FileLock.check` returns `false`. `tryLock` waits now for the read of the check to end ([ADR 0022 of `@zukhruf/fs`](../../../fs/docs/adr/0022-the-reserved-lock-elects-one-of-the-handles-that-try-a-file-lock-at-one-instant.md)). The candidate still does not ask `FileLock.check` first: the try is the real operation.
+
 Status: Proposed 2026-11-15 for the owner's review (backlog #4371). Revised the same day: the deadline of the heartbeat starts the kill, not a count in each try. Built 2026-11-15.
 
 On one computer, the claim of `SqliteElection` is a kernel file lock. Only the end of the process of the leader frees it (research 12-13 §G). Each supervisor that finds a hang ends the process: systemd's watchdog sends a signal, and the kubelet restarts the container. A cluster fences a silent peer the same way: Pacemaker's STONITH turns it off (research 12-13 §E, §G). Thus a reader of the leader's pipe ends a hung leader. A reader is a candidate that waits for the claim ([ADR 0007](./0007-a-candidate-waits-on-pushes-from-the-leaders-pipe-not-on-a-period.md)), or an observer ([ADR 0009](./0009-a-process-that-does-not-campaign-observes-the-leader.md)). Then the kernel frees the claim, and a candidate wins it.

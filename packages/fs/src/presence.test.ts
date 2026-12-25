@@ -98,10 +98,9 @@ function endedPresences(directory: string, count: number): string[] {
 /**
  * Starts `count` processes that check each of `paths` in turn, again and
  * again with a pause of 1 ms until it is missing, as a reader that waits for
- * the file to go: for at most 10 seconds. A check with no pause is the case
- * in which removeIfEnded gives up after 1 second (ADR 0010), and three of
- * them failed this test on a starved Linux runner (#5837). Resolves once each
- * one checked the first path. Disposing the result stops them.
+ * the file to go: for at most 10 seconds. On a starved machine, checks with no
+ * pause can refuse each try of a deleter (ADR 0022). Resolves once each one
+ * checked the first path. Disposing the result stops them.
  */
 async function startCheckers(paths: string[], count: number) {
   const checkers = Array.from({ length: count }, () =>
@@ -214,9 +213,9 @@ async function removeInTwoProcesses(
 
 /**
  * Starts a process that reads the file at `path` as a check does, and keeps
- * its read open until it is killed: a check that never pauses. No operation
- * of `Presence` holds a check open, so it reads through `node:sqlite`, as
- * `check` does. Resolves once the read holds the file.
+ * its read open until it is killed: a check in a process that is stopped. No
+ * operation of `Presence` holds a check open, so it reads through
+ * `node:sqlite`, as `check` does. Resolves once the read holds the file.
  */
 async function startEndlessCheck(path: string) {
   const reader = spawn(
@@ -556,7 +555,7 @@ describe('Presence', () => {
     );
   });
 
-  test('removeIfEnded of an ended presence that another process checks without a pause gives up after 1 second with its error, not before and not much later, and the file stays', async () => {
+  test('removeIfEnded of an ended presence gives up after 1 second with its error, not before and not much later, while another process keeps a read of the file open, and the file stays', async () => {
     // Arrange
     await using directory = await new TemporaryFiles().directory('zukhruf-fs-');
     const path = present(endedPresences(directory.path, 1)[0]);
@@ -570,7 +569,7 @@ describe('Presence', () => {
     );
 
     // Act: each attempt is synchronous, so the fake clock alone paces the
-    // deleter's waits between checks.
+    // deleter's waits between its tries.
     while (clock.now < 1000 && !outcome.settled) await clock.tickAsync(5);
     const settledBeforeOneSecond = outcome.settled;
     await clock.tickAsync(100);
@@ -580,7 +579,7 @@ describe('Presence', () => {
     assert.equal(
       settledBeforeOneSecond,
       false,
-      `The deleter must wait out checks for 1 second; it settled at ${clock.now} ms`,
+      `The deleter must wait out the read for 1 second; it settled at ${clock.now} ms`,
     );
     assert.equal(
       outcome.settled,
@@ -588,7 +587,7 @@ describe('Presence', () => {
       'The deleter must give up within 100 ms after 1 second',
     );
     await assert.rejects(removing, {
-      message: `The presence ${JSON.stringify(path)} has ended, but other processes checked it without a pause for 1 second, so its file stays.`,
+      message: `The presence ${JSON.stringify(path)} has ended, but another process kept a read of its file open for 1 second, so its file stays.`,
     });
     assert.deepEqual(await readdir(directory.path), ['0.presence']);
   });
@@ -656,7 +655,7 @@ describe('Presence', () => {
     }
   });
 
-  test('open of a presence that another process checks without a pause gives up after 1 second with its error, not before and not much later', async () => {
+  test('open of a free presence gives up after 1 second with its error, not before and not much later, while another process keeps a read of the file open', async () => {
     // Arrange
     await using directory = await new TemporaryFiles().directory('zukhruf-fs-');
     const path = present(endedPresences(directory.path, 1)[0]);
@@ -678,7 +677,7 @@ describe('Presence', () => {
     assert.equal(
       settledBeforeOneSecond,
       false,
-      `open must wait out checks for 1 second; it settled at ${clock.now} ms`,
+      `open must wait out the read for 1 second; it settled at ${clock.now} ms`,
     );
     assert.equal(
       outcome.settled,
@@ -686,7 +685,7 @@ describe('Presence', () => {
       'open must give up within 100 ms after 1 second',
     );
     await assert.rejects(opening, {
-      message: `The presence ${JSON.stringify(path)} is free, but other processes checked it without a pause for 1 second, so it cannot be opened.`,
+      message: `The presence ${JSON.stringify(path)} is free, but another process kept a read of its file open for 1 second, so it cannot be opened.`,
     });
     assert.equal(Presence.check(path), 'ended');
   });

@@ -1,5 +1,7 @@
 # A presence opens through a moment that another handle holds its lock
 
+Superseded in part on 2026-12-25 (#10554) for the check that refuses an open, and for the error. `tryLock()` waits now for a `check` to end, so a check refuses `Presence.open` only when its read stays open ([ADR 0022](./0022-the-reserved-lock-elects-one-of-the-handles-that-try-a-file-lock-at-one-instant.md)). The error says "is free, but another process kept a read of its file open for 1 second, so it cannot be opened". The wait for a deleter stays.
+
 Status: Accepted 2026-11-30 (backlog #6437).
 
 Amended on 2026-12-23 (#9684) by [ADR 0019](./0019-a-presence-group-is-a-folder-with-a-presence-for-each-member.md): sqlite-notify, pool, the session directory of the mutex and the leases of git-hooks join a `PresenceGroup`, whose `join` calls `Presence.open`. So the two places below that still opened with `tryOpen` are gone, and so are the two test files of the takes in sqlite-notify and pool. `src/presence-group.test.ts` and `src/presence.test.ts` hold their claims.

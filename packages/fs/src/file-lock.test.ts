@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { text } from 'node:stream/consumers';
 import { describe, test } from 'node:test';
+import { setImmediate } from 'node:timers/promises';
 
 import {
   DeniedError,
@@ -109,7 +110,304 @@ async function tryLockInAnotherProcess(path: string): Promise<boolean> {
   return output === 'locked\n';
 }
 
+/**
+ * Starts a process that opens the lock at `path` and does what `ask` says, one
+ * message at a time. Disposing it kills it.
+ */
+async function startContender(path: string) {
+  const contender = spawn(
+    process.execPath,
+    [
+      '--input-type=module',
+      '--eval',
+      `
+        ${importFileLock}
+        const lock = FileLock.open(${JSON.stringify(path)});
+        const answers = {
+          tryLockAt(instant) {
+            while (Date.now() < instant);
+            return lock.tryLock();
+          },
+          unlock: () => lock.unlock() ?? 'unlocked',
+          check: () => FileLock.check(${JSON.stringify(path)}),
+        };
+        process.on('message', ([name, argument]) => process.send(answers[name](argument)));
+        process.send('ready');
+      `,
+    ],
+    { stdio: ['ignore', 'ignore', 'inherit', 'ipc'] },
+  );
+  const exited: Promise<unknown[]> = once(contender, 'exit');
+  const answer = async (): Promise<unknown> => {
+    const messages: unknown[] = await Promise.race([
+      once(contender, 'message'),
+      exited.then(([code]) => {
+        throw new Error(`The contender exited with ${String(code)}`);
+      }),
+    ]);
+    return messages[0];
+  };
+  const ask = async (name: string, argument?: number): Promise<unknown> => {
+    const answered = answer();
+    contender.send([name, argument]);
+    return await answered;
+  };
+  assert.equal(await answer(), 'ready');
+  return {
+    tryLockAt: async (instant: number) =>
+      (await ask('tryLockAt', instant)) === true,
+    check: () => ask('check'),
+    unlock: () => ask('unlock'),
+    async [Symbol.asyncDispose]() {
+      contender.kill('SIGKILL');
+      await exited;
+    },
+  };
+}
+
+/**
+ * Starts a process that reads the file at `path` as a check does, and keeps
+ * each read open for as long as `read` says. No operation of `FileLock` holds a
+ * check open, so it reads through `node:sqlite`. `read` resolves with the
+ * instant at which the read ends, once the read holds the file. Disposing it
+ * kills the process, which ends its read.
+ */
+function startReader(path: string) {
+  const reader = spawn(
+    process.execPath,
+    [
+      '--input-type=module',
+      '--eval',
+      `
+        import { DatabaseSync } from 'node:sqlite';
+        const database = new DatabaseSync(${JSON.stringify(path)}, { readOnly: true });
+        process.on('message', (milliseconds) => {
+          database.exec('BEGIN');
+          database.prepare('SELECT count(*) FROM sqlite_schema').get();
+          const end = Date.now() + milliseconds;
+          process.send(end);
+          while (Date.now() < end);
+          database.exec('ROLLBACK');
+        });
+      `,
+    ],
+    { stdio: ['ignore', 'ignore', 'inherit', 'ipc'] },
+  );
+  const exited: Promise<unknown[]> = once(reader, 'exit');
+  return {
+    async read(milliseconds: number): Promise<number> {
+      const reading: Promise<unknown[]> = once(reader, 'message');
+      reader.send(milliseconds);
+      const [end] = await reading;
+      return Number(end);
+    },
+    async [Symbol.asyncDispose]() {
+      reader.kill('SIGKILL');
+      await exited;
+    },
+  };
+}
+
+/**
+ * Starts a process that checks the lock at `path` again and again without a
+ * pause. Resolves after its first check. Disposing it kills it.
+ */
+async function startNonstopChecker(path: string) {
+  const checker = spawn(
+    process.execPath,
+    [
+      '--input-type=module',
+      '--eval',
+      `
+        ${importFileLock}
+        const checkManyTimes = () => {
+          for (let i = 0; i < 100; i++) FileLock.check(${JSON.stringify(path)});
+          if (process.connected) setImmediate(checkManyTimes);
+        };
+        checkManyTimes();
+        process.send('checking');
+      `,
+    ],
+    { stdio: ['ignore', 'ignore', 'inherit', 'ipc'] },
+  );
+  const exited = once(checker, 'exit');
+  await Promise.race([
+    once(checker, 'message'),
+    exited.then(([code]) => {
+      throw new Error(`The checker exited with ${String(code)}`);
+    }),
+  ]);
+  return {
+    async [Symbol.asyncDispose]() {
+      checker.kill('SIGKILL');
+      await exited;
+    },
+  };
+}
+
 describe('FileLock', () => {
+  test('of two processes that try a free lock at one instant exactly one gets it, and the other then sees it locked and gets it once it is let go', async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('zukhruf-fs-');
+    const path = join(directory.path, 'job.lock');
+    await using first = await startContender(path);
+    await using second = await startContender(path);
+
+    // Act: two tries overlap in some rounds only. When a tie could refuse
+    // both, it did in about 1 round of 20, so one round proves nothing.
+    const rounds = [];
+    for (let round = 0; round < 1000; round++) {
+      const instant = Date.now() + 2;
+      const [firstGotIt, secondGotIt] = await Promise.all([
+        first.tryLockAt(instant),
+        second.tryLockAt(instant),
+      ]);
+      const other = firstGotIt ? second : first;
+      const otherSees = await other.check();
+      if (firstGotIt) await first.unlock();
+      if (secondGotIt) await second.unlock();
+      const otherGetsItAfter = await other.tryLockAt(0);
+      if (otherGetsItAfter) await other.unlock();
+      rounds.push({ firstGotIt, secondGotIt, otherSees, otherGetsItAfter });
+    }
+
+    // Assert
+    assert.deepEqual(
+      rounds.filter(
+        ({ firstGotIt, secondGotIt }) => firstGotIt === secondGotIt,
+      ),
+      [],
+      'In each round one process must get the lock, not both and not none',
+    );
+    assert.deepEqual(
+      new Set(rounds.map(({ otherSees }) => otherSees)),
+      new Set(['locked']),
+    );
+    assert.deepEqual(
+      new Set(rounds.map(({ otherGetsItAfter }) => otherGetsItAfter)),
+      new Set([true]),
+      'The refused process must get the lock that was let go',
+    );
+  });
+
+  test('a read of the file that another process ends a moment later does not refuse the lock', async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('zukhruf-fs-');
+    const path = join(directory.path, 'job.lock');
+    using lock = FileLock.open(path);
+    await using reader = startReader(path);
+
+    // Act: a busy machine can start the try after the read ended, or keep the
+    // reader paused for longer than the try waits, so such a round is played
+    // again.
+    let locked = false;
+    for (let round = 0; round < 50 && !locked; round++) {
+      const end = await reader.read(20);
+      const startedDuringRead = Date.now() < end;
+      const got = lock.tryLock();
+      locked = startedDuringRead && got;
+      if (got) lock.unlock();
+    }
+
+    // Assert
+    assert.equal(locked, true, 'Each try that met the read was refused');
+  });
+
+  test('of two processes that try a free lock while two others check it without a pause exactly one gets it', async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('zukhruf-fs-');
+    const path = join(directory.path, 'job.lock');
+    await using first = await startContender(path);
+    await using second = await startContender(path);
+    await using _checker = await startNonstopChecker(path);
+    await using _otherChecker = await startNonstopChecker(path);
+
+    // Act
+    const winners = [];
+    for (let round = 0; round < 200; round++) {
+      const instant = Date.now() + 2;
+      const [firstGotIt, secondGotIt] = await Promise.all([
+        first.tryLockAt(instant),
+        second.tryLockAt(instant),
+      ]);
+      if (firstGotIt) await first.unlock();
+      if (secondGotIt) await second.unlock();
+      winners.push(Number(firstGotIt) + Number(secondGotIt));
+    }
+
+    // Assert
+    assert.deepEqual(new Set(winners), new Set([1]));
+  });
+
+  test('while a process waits for a read to end before it gets the lock, each check answers locked and no other process gets the lock', async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('zukhruf-fs-');
+    const path = join(directory.path, 'job.lock');
+    await using winner = await startContender(path);
+    await using reader = startReader(path);
+    using late = FileLock.open(path);
+
+    // Act: a busy machine can end the read before the winner meets it, or keep
+    // it open for longer than the winner waits. So only a round counts in which
+    // the winner was seen to wait and then got the lock.
+    const seenWhileWaiting = [];
+    for (let round = 0; round < 100 && seenWhileWaiting.length < 10; round++) {
+      const end = await reader.read(30);
+      const outcome: { got?: boolean } = {};
+      const trying = winner.tryLockAt(0).then((got) => (outcome.got = got));
+      const seen = [];
+      let checksDuringRead = 0;
+      while (outcome.got === undefined) {
+        const answer = FileLock.check(path);
+        if (answer === 'locked' || seen.length > 0) {
+          if (Date.now() < end) checksDuringRead++;
+          const lateGotIt = late.tryLock();
+          if (lateGotIt) late.unlock();
+          seen.push(answer, lateGotIt);
+        }
+        await setImmediate();
+      }
+      if (await trying) {
+        await winner.unlock();
+        if (checksDuringRead > 1) seenWhileWaiting.push(new Set(seen));
+      }
+    }
+
+    // Assert
+    assert.deepEqual(
+      seenWhileWaiting,
+      Array.from({ length: 10 }, () => new Set(['locked', false])),
+    );
+  });
+
+  test('a read that stays open refuses the lock, and the refused try leaves nothing locked for other processes', async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('zukhruf-fs-');
+    const path = join(directory.path, 'job.lock');
+    using lock = FileLock.open(path);
+    let gotDuringRead: boolean;
+    let checkedDuringRead: string;
+    {
+      await using reader = startReader(path);
+      await reader.read(20_000);
+
+      // Act
+      gotDuringRead = lock.tryLock();
+      checkedDuringRead = FileLock.check(path);
+    }
+    const anotherProcessGotIt = await tryLockInAnotherProcess(path);
+
+    // Assert
+    assert.equal(gotDuringRead, false);
+    assert.equal(
+      checkedDuringRead,
+      'unlocked',
+      'The refused try must not look like a holder',
+    );
+    assert.equal(anotherProcessGotIt, true);
+    assert.equal(lock.tryLock(), true, 'The next try must get the lock');
+  });
+
   test('the kernel frees the lock of a holder that is killed, and the holder leaves no journal file', async () => {
     // Arrange
     await using directory = await new TemporaryFiles().directory('zukhruf-fs-');

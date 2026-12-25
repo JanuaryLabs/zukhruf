@@ -31,10 +31,10 @@ export class Presence implements Disposable {
 
   /**
    * Opens the file at `path`, creates it when it is absent, and takes its lock.
-   * Returns `undefined` at once when another handle holds the lock: another
-   * owner, a deleter, or a check for a moment. When the lock is on a file that
-   * a deleter removed from the path meanwhile, it opens the new file and tries
-   * again.
+   * Returns `undefined` when another owner or a deleter holds the lock, and
+   * when a read of the file stays open for more than about 100 ms, which blocks
+   * the event loop for that time. When the lock is on a file that a deleter
+   * removed from the path meanwhile, it opens the new file and tries again.
    */
   static tryOpen(path: string): Presence | undefined {
     for (;;) {
@@ -51,11 +51,12 @@ export class Presence implements Disposable {
   }
 
   /**
-   * Opens the file at `path` as `tryOpen` does, and waits out another handle
-   * that holds the lock for a moment: a check, or a deleter. It tries again on
-   * `clock` for at most 1 second, as `removeIfEnded` waits a check out. After
+   * Opens the file at `path` as `tryOpen` does, and waits out a deleter that
+   * holds the lock for a moment and a read of the file that stays open. It
+   * tries again on `clock` for at most 1 second, as `removeIfEnded` does. After
    * that, it resolves `undefined` while an owner holds the lock, and throws
-   * when the file is free but checks of other processes never paused.
+   * when the file is free but a read of it is still open: a process that is
+   * stopped in a `check`, for example.
    */
   static async open(
     path: string,
@@ -68,7 +69,7 @@ export class Presence implements Disposable {
       if (clock.performance.now() - started > PATIENCE) {
         if (Presence.check(path) === 'present') return undefined;
         throw new Error(
-          `The presence ${JSON.stringify(path)} is free, but other processes checked it without a pause for 1 second, so it cannot be opened.`,
+          `The presence ${JSON.stringify(path)} is free, but another process kept a read of its file open for 1 second, so it cannot be opened.`,
         );
       }
       await delay(PATIENCE_BACKOFF.duration(attempt), {
@@ -105,11 +106,11 @@ export class Presence implements Disposable {
 
   /**
    * Deletes the file of a presence that ended, while it holds its lock, and
-   * never creates the file. Another handle that holds the lock is an owner, a
-   * deleter, or a check for a moment; `check` tells them apart. A check is
-   * waited out on `clock` for at most 1 second, as `patiently` waits. It
-   * resolves `'present'` while an owner or another deleter holds the lock,
-   * and `'missing'` when the file is not there.
+   * never creates the file. An owner, another deleter, or a read of the file
+   * that stays open can refuse the lock; `check` tells the read from the other
+   * two. A read is waited out on `clock` for at most 1 second, as `patiently`
+   * waits, and then it throws. It resolves `'present'` while an owner or
+   * another deleter holds the lock, and `'missing'` when the file is not there.
    */
   static async removeIfEnded(
     path: string,
@@ -132,7 +133,7 @@ export class Presence implements Disposable {
       if (state === 'missing' || (!ended && state === 'present')) return state;
       if (clock.performance.now() - started > PATIENCE) {
         throw new Error(
-          `The presence ${JSON.stringify(path)} has ended, but other processes checked it without a pause for 1 second, so its file stays.`,
+          `The presence ${JSON.stringify(path)} has ended, but another process kept a read of its file open for 1 second, so its file stays.`,
         );
       }
       await delay(PATIENCE_BACKOFF.duration(attempt), {
