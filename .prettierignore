@@ -6,6 +6,7 @@
 *.tsbuildinfo
 package-lock.json
 /packages/evals/src/**/fixtures
+/packages/hugging-face/src/testing/cases
 /packages/information-filtering/relevance-filtering/eval/fixtures
 # The answer keys of the relevance-filtering eval are copies of frozen files,
 # checked by the sha256 of their bytes.

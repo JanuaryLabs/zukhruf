@@ -1,0 +1,48 @@
+{
+  "name": "@zukhruf/hugging-face",
+  "version": "0.8.70",
+  "description": "Reads the card of a Hugging Face dataset and gives the files of each split of each config, by the rules of the Python library datasets, from a list of paths: no download, no network, no Python. Refuses by name what datasets leaves out silently.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/JanuaryLabs/zukhruf",
+    "directory": "packages/hugging-face"
+  },
+  "bugs": {
+    "url": "https://github.com/JanuaryLabs/zukhruf/issues"
+  },
+  "homepage": "https://github.com/JanuaryLabs/zukhruf/tree/main/packages/hugging-face#readme",
+  "keywords": [
+    "hugging-face",
+    "huggingface",
+    "datasets",
+    "dataset-card",
+    "data-files",
+    "yaml"
+  ],
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./package.json": "./package.json",
+    ".": {
+      "@zukhruf/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "!dist/spec/**",
+    "!**/*.tsbuildinfo",
+    "!**/*.test.*"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@zukhruf/errors": "*",
+    "@zukhruf/fs": "*",
+    "yaml": "^2.9.1"
+  }
+}

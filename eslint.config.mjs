@@ -54,6 +54,9 @@ export default defineConfig(
   // byte (their sha256 files beside them). Their scripts ran from the
   // research folder, not from this workspace.
   globalIgnores(['docs/research/relevance-filtering/']),
+  // The dataset folders that datasets was recorded on. The bytes of a card are
+  // its test, and some are broken on purpose.
+  globalIgnores(['packages/hugging-face/src/testing/cases/']),
   {
     plugins: { zukhruf, island, manifest },
     extends: [
