@@ -1,13 +1,7 @@
 import type { IncomingHttpHeaders, IncomingMessage } from 'node:http';
 import { posix } from 'node:path';
-import { arrayBuffer } from 'node:stream/consumers';
 
-import {
-  type TarEntry,
-  type TarHeader,
-  createTarDecoder,
-  packTar,
-} from 'modern-tar';
+import { type TarEntry, type TarHeader, packTar, unpackTar } from 'modern-tar';
 
 import { type WallClock, delay, poll } from '@zukhruf/async';
 
@@ -923,39 +917,35 @@ export class Container {
     const method = 'GET';
     const requestPath = `${this.#path}/archive`;
     const response = await this.#archive(path, options);
-    const entries = ReadableStream.from(bytesOf(response))
-      .pipeThrough(createTarDecoder({ strict: true }))
-      .getReader();
+    let first = true;
     try {
-      // The first entry of the archive is the path itself, so a directory fails before its tree comes.
-      const first = await entries.read();
-      if (first.done) {
+      // unpackTar reads the answer to its end, which leaves an idle connection for the next request of the caller.
+      const [file] = await unpackTar(ReadableStream.from(bytesOf(response)), {
+        strict: true,
+        // The first entry of the archive is the path itself, so a directory fails before its tree comes.
+        filter: (header) => {
+          if (!first) return false;
+          first = false;
+          if (header.type === 'file') return true;
+          const kind = notAFileKind(header);
+          throw new NotAFileError(
+            `${path} in the container ${this.id} is a ${kind}, not a regular file.`,
+            {
+              status: response.statusCode,
+              request: { method, path: requestPath },
+            },
+            this.id,
+            path,
+            kind,
+          );
+        },
+      });
+      if (file?.data === undefined) {
         throw new DockerError(
           `The archive of ${path} in the container ${this.id} has no entry.`,
         );
       }
-      const { header, body } = first.value;
-      if (header.type === 'file') {
-        const data = new Uint8Array(await arrayBuffer(body));
-        // Read to its end, the answer leaves an idle connection for the next request of the caller.
-        for (
-          let rest = await entries.read();
-          !rest.done;
-          rest = await entries.read()
-        ) {
-          await rest.value.body.cancel();
-        }
-        return data;
-      }
-      await entries.cancel();
-      const kind = notAFileKind(header);
-      throw new NotAFileError(
-        `${path} in the container ${this.id} is a ${kind}, not a regular file.`,
-        { status: response.statusCode, request: { method, path: requestPath } },
-        this.id,
-        path,
-        kind,
-      );
+      return file.data;
     } catch (error) {
       // A failure of the response itself stays as it is; a failure of the decoder is a broken archive.
       if (error instanceof DockerError || response.errored !== null) {
