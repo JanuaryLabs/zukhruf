@@ -14,4 +14,4 @@ Each copy is listed here with its source and what changed, so that a fix in one 
 
 ## The replacement of a function that the whole process shares, for one test
 
-`src/pool-workers.test.ts` replaces `statfs` of `node:fs/promises` for `onStatfs` ([the ledger of the election](../../election/docs/copied-code.md#test-helpers-in-more-than-two-places) records it) and the methods on the prototype of `SqliteJobQueueThread` for `onQueue`, as `src/testing/interpose.ts` of `@zukhruf/fs` does. [The ledger of fs](../../fs/docs/copied-code.md#copied-the-same-replacement-on-other-targets-8550) records each place and why it stays a copy (#8550).
+`src/pool-workers.test.ts` replaces `statfs` of `node:fs/promises` for `onStatfs` ([the ledger of the election](../../election/docs/copied-code.md#test-helpers-in-more-than-two-places) records it) and the methods on the prototype of `SqliteJobQueueThread` for `onQueue`, as `src/testing/interpose.ts` of `@zukhruf/fs` does. [The ledger of fs](../../fs/docs/copied-code.md#copied-the-same-replacement-on-other-targets-8550) says why such a replacement stays a copy, and lists places that have one, but not all of them (#8550).
