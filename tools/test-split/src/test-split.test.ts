@@ -528,6 +528,59 @@ test('the newest run with the reports of a task gives its work, the reports of i
   ]);
 });
 
+test('a test file that the newest run of its project did not measure takes its time from the newest run that measured it', async () => {
+  // Arrange: the machine that ran c and d in the newest run left no reports,
+  // so they take 4 minutes each from the run before it. With a and b at 1
+  // minute they take two pieces of 5. As the average file, 1 minute, all four
+  // would fit one machine; with a and b from the older run too, they would
+  // take four.
+  await using folder = await new TemporaryFiles().directory('test-split-', {
+    files: artifacts({
+      '102': {
+        'test-1': [
+          {
+            project: 'nx',
+            work: 2,
+            at: 2,
+            files: { 'src/a.test.ts': 1, 'src/b.test.ts': 1 },
+          },
+        ],
+      },
+      '101': {
+        'test-1': [
+          {
+            project: 'nx',
+            work: 16,
+            at: 1,
+            files: {
+              'src/a.test.ts': 4,
+              'src/b.test.ts': 4,
+              'src/c.test.ts': 4,
+              'src/d.test.ts': 4,
+            },
+          },
+        ],
+      },
+    }),
+  });
+  await using workspace = await checkout(
+    ['a', 'b', 'c', 'd'].map((name) => `packages/nx/src/${name}.test.ts`),
+  );
+
+  // Act
+  const plan = await split(
+    taskGraph([{ name: 'nx', command: selecting }]),
+    folder.path,
+    { workspace: workspace.path },
+  );
+
+  // Assert
+  assert.deepStrictEqual(plan.include, [
+    { machine: 1, projects: 'nx', files: 'src/a.test.ts src/c.test.ts' },
+    { machine: 2, projects: 'nx', files: 'src/b.test.ts src/d.test.ts' },
+  ]);
+});
+
 test('a test file with no measure takes the average time of every measured file, those of other projects too', async () => {
   // Arrange: new counts as 3 minutes, the average of 2, 2 and 5, so nx takes
   // 7, two pieces within 6. As 2, the average of nx's own files, nx would take

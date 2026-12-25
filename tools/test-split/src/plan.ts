@@ -124,16 +124,18 @@ export function newestFirst(runs: readonly Run[]): Run[] {
 }
 
 /**
- * The times of each project's test files from the newest run that measured
- * them. A result from the cache counts, as Nx restores the report of the run
- * that made it; a task that failed or was skipped does not.
+ * The time of each test file of each project from the newest run that measured
+ * that file: a machine that was cut leaves no reports, so the files it ran take
+ * their times from an older run. A result from the cache counts, as Nx restores
+ * the report of the run that made it; a task that failed or was skipped on any
+ * machine of a run gives none of that run's times.
  */
 export function measured(
   runs: readonly Run[],
   target: string,
   roots: ReadonlyMap<string, string>,
 ): Times {
-  const times = new Map<string, ReadonlyMap<string, Time>>();
+  const times = new Map<string, Map<string, Time>>();
   for (const { events, files } of runs) {
     const byProject = Map.groupBy(
       events.filter(
@@ -144,19 +146,18 @@ export function measured(
     for (const [project, tasks] of byProject) {
       const timed = files.get(roots.get(project) ?? '') ?? [];
       if (
-        !times.has(project) &&
-        timed.length > 0 &&
-        tasks.every((event) => reported.has(event.args?.status ?? ''))
+        timed.length === 0 ||
+        !tasks.every((event) => reported.has(event.args?.status ?? ''))
       ) {
-        times.set(
-          project,
-          new Map(
-            Map.groupBy(timed, ({ file }) => file)
-              .entries()
-              .map(([file, parts]) => [file, total(parts)]),
-          ),
-        );
+        continue;
       }
+      const known = times.get(project) ?? new Map<string, Time>();
+      for (const [file, parts] of Map.groupBy(timed, ({ file }) => file)) {
+        if (!known.has(file)) {
+          known.set(file, total(parts));
+        }
+      }
+      times.set(project, known);
     }
   }
   return times;
