@@ -1,4 +1,4 @@
-import { type Tree, formatFiles, readJson } from '@nx/devkit';
+import { type Tree, formatFiles } from '@nx/devkit';
 import { applyEdits, modify } from 'jsonc-parser';
 
 import { keepSideEffectImportsInPlace } from '../../generators/init/files.ts';
@@ -19,20 +19,18 @@ export default async function keepSideEffectImportsInPlaceMigration(
 ): Promise<{ nextSteps: string[] }> {
   const before = tree.read(path, 'utf8');
   if (!ranInit(tree) || before === null) return { nextSteps: [] };
-  // A .prettierrc rewritten as YAML lost the shape init wrote (ADR 0017
-  // decision 5): it is a next step and left as is, since a throw here stops the
-  // pre-push bump of every repo that runs this migration (#7210).
-  try {
-    JSON.parse(before);
-  } catch (error) {
-    if (!(error instanceof SyntaxError)) throw error;
+  const config = parseOptions(before);
+  // A .prettierrc rewritten as YAML, or as the name of a shared config, lost
+  // the shape init wrote (ADR 0017 decision 5): it is a next step and left as
+  // is, since a throw here stops the pre-push bump of every repo that runs this
+  // migration (#7210).
+  if (config === undefined) {
     return {
       nextSteps: [
-        'keep-side-effect-imports-in-place: .prettierrc is not the JSON that init writes, so add "importOrderSideEffects": false to it by hand (#7213).',
+        'keep-side-effect-imports-in-place: .prettierrc is not the JSON object that init writes, so set "importOrderSideEffects": false in the Prettier options by hand (#7213).',
       ],
     };
   }
-  const config = readJson<Record<string, unknown>>(tree, path);
   const current = config[option];
   keepSideEffectImportsInPlace(config);
   if (config[option] === current) return { nextSteps: [] };
@@ -46,4 +44,17 @@ export default async function keepSideEffectImportsInPlaceMigration(
   tree.write(path, applyEdits(before, edits));
   await formatFiles(tree);
   return { nextSteps: [] };
+}
+
+/** The options of a .prettierrc that is a JSON object, and none for any other. */
+function parseOptions(text: string): Record<string, unknown> | undefined {
+  try {
+    const value: unknown = JSON.parse(text);
+    return typeof value === 'object' && value !== null && !Array.isArray(value)
+      ? { ...value }
+      : undefined;
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    return undefined;
+  }
 }

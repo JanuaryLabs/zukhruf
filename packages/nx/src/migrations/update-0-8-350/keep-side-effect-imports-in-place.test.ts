@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { test } from 'node:test';
 
 import { readJsonFile, updateJson, writeJson } from '@nx/devkit';
+
+import { test } from '@zukhruf/parameterized-test';
 
 import { readKeys } from '../../testing/generated-json.ts';
 import {
@@ -90,15 +91,29 @@ test('a repo that ran init and has no .prettierrc gets none', async () => {
   assert.equal(tree.exists('.prettierrc'), false);
 });
 
-test('a .prettierrc rewritten as YAML is left as it is, and the migration does not throw', async () => {
-  const tree = await initializedTree();
-  const yaml = 'singleQuote: true\nimportOrder: []\n';
-  tree.write('.prettierrc', yaml);
+void test.each(
+  [
+    { shape: 'YAML', text: 'singleQuote: true\nimportOrder: []\n' },
+    {
+      shape: 'a JSON string that names a shared config',
+      text: '"@acme/prettier-config"\n',
+    },
+    { shape: 'the JSON value null', text: 'null\n' },
+    { shape: 'a JSON array', text: '[]\n' },
+  ],
+  ({ shape, text }) =>
+    test(`a .prettierrc that is ${shape} stays as it is, and one next step gives the option to set by hand`, async () => {
+      const tree = await initializedTree();
+      tree.write('.prettierrc', text);
 
-  await keepSideEffectImportsInPlace(tree);
+      const { nextSteps } = await keepSideEffectImportsInPlace(tree);
 
-  assert.equal(tree.read('.prettierrc', 'utf8'), yaml);
-});
+      assert.equal(tree.read('.prettierrc', 'utf8'), text);
+      assert.deepEqual(nextSteps, [
+        'keep-side-effect-imports-in-place: .prettierrc is not the JSON object that init writes, so set "importOrderSideEffects": false in the Prettier options by hand (#7213).',
+      ]);
+    }),
+);
 
 test('migrations.json names the module of the migration, so nx migrate runs it', () => {
   const { generators } = readJsonFile<{
