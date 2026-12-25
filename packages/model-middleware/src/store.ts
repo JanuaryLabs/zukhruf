@@ -1,4 +1,5 @@
 import type { Database } from '@zukhruf/database';
+import { quote } from '@zukhruf/errors';
 
 import { type CacheTable, storeOptions } from './store/cache-table.ts';
 import { PostgresCacheTable } from './store/postgres-cache-table.ts';
@@ -26,7 +27,7 @@ export class ModelCacheStore {
   constructor(database: Database, options: { readonly table: string }) {
     if (!identifier.test(options.table))
       throw new TypeError(
-        `The table name ${JSON.stringify(options.table)} is not an identifier: use letters, digits and underscores, with no schema.`,
+        `The table name ${quote(options.table)} is not an identifier: use letters, digits and underscores, with no schema.`,
       );
     this.#database = database;
     switch (database.engine) {

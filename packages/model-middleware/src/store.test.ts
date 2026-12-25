@@ -642,6 +642,60 @@ void test.each(engines, ({ engine, connect }) =>
   }),
 );
 
+test('sqlite: the message of a refused table name of 128 characters quotes it whole, with no mark', async () => {
+  // Arrange
+  await using connection = await engines[0].connect();
+  const database = connection.database({ migrate: true });
+  const table = `${'k'.repeat(127)}-`;
+
+  // Act
+  const create = () => new ModelCacheStore(database, { table });
+
+  // Assert
+  assert.throws(create, {
+    name: 'TypeError',
+    message: `The table name "${table}" is not an identifier: use letters, digits and underscores, with no schema.`,
+  });
+});
+
+test('sqlite: the message of a refused table name of 129 characters keeps the first 128 and marks the cut', async () => {
+  // Arrange
+  await using connection = await engines[0].connect();
+  const database = connection.database({ migrate: true });
+  const table = `${'k'.repeat(128)}-`;
+
+  // Act
+  const create = () => new ModelCacheStore(database, { table });
+
+  // Assert
+  assert.throws(create, {
+    name: 'TypeError',
+    message: `The table name "${'k'.repeat(128)}"... is not an identifier: use letters, digits and underscores, with no schema.`,
+  });
+});
+
+test('sqlite: a refused flat table name of 256 MiB (the test takes 512 MiB of memory) gives the error, and the process goes on', async () => {
+  // Arrange: '-'.repeat(n) is not flat, and does not meet the V8 abort
+  // (#10889). The byte is 45, a hyphen, as a name of letters only is not refused.
+  await using connection = await engines[0].connect();
+  const database = connection.database({ migrate: true });
+  const table = Buffer.alloc(256 * 1024 * 1024, 45).toString('latin1');
+
+  // Act
+  const create = () => new ModelCacheStore(database, { table });
+
+  // Assert
+  assert.throws(create, (error) => {
+    assert.ok(error instanceof TypeError);
+    assert.equal(
+      error.message.length,
+      `The table name "${'-'.repeat(128)}"... is not an identifier: use letters, digits and underscores, with no schema.`
+        .length,
+    );
+    return true;
+  });
+});
+
 test('sqlite: a store whose table the host names in another case reads and writes the same table', async () => {
   // Arrange
   await using connection = await engines[0].connect();
