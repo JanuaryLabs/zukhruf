@@ -1,3 +1,4 @@
+import { RefusedDataError } from '../refused-data-error.ts';
 import { QrelsCase } from './qrels-case.ts';
 
 /**
@@ -11,11 +12,11 @@ export class Qrels {
 
   constructor(grades: ReadonlyMap<string, ReadonlyMap<string, number>>) {
     if (grades.size === 0)
-      throw new RangeError('Qrels hold one query or more, not none');
+      throw new RefusedDataError('Qrels hold one query or more, not none');
     const cases = new Map<string, QrelsCase>();
     for (const [query, documents] of grades) {
       if (documents.size === 0)
-        throw new RangeError(
+        throw new RefusedDataError(
           `The query "${query}" of the qrels has one judged document or more, not none`,
         );
       cases.set(

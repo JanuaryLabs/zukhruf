@@ -1,3 +1,4 @@
+import { RefusedDataError } from '../refused-data-error.ts';
 import type { Qrels } from './qrels.ts';
 import { Topics, type TopicsData } from './topics.ts';
 
@@ -28,13 +29,13 @@ export class TopicsWithQrels<Q = string> extends Topics<Q> {
     // A grade of such a pair would be read by no scorer and no pool.
     for (const query of qrels.queries)
       if (!this.queries.has(query))
-        throw new RangeError(
+        throw new RefusedDataError(
           `The qrels of the test collection judge the query "${query}", which its queries lack`,
         );
     for (const query of qrels.queries)
       for (const document of qrels.case(query).expected.keys())
         if (!this.corpus.has(document))
-          throw new RangeError(
+          throw new RefusedDataError(
             `The qrels of the test collection judge the document "${document}" for the query "${query}", which its corpus lacks`,
           );
     this.qrels = qrels;

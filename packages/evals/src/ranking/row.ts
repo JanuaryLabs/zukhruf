@@ -1,5 +1,6 @@
 import type { FileSystem } from '@zukhruf/fs';
 
+import { RefusedDataError } from '../refused-data-error.ts';
 import type { Document } from './corpus.ts';
 import type { QueryFormat } from './query-format.ts';
 
@@ -60,14 +61,14 @@ export class Row {
       typeof value !== 'number' &&
       typeof value !== 'bigint'
     )
-      throw this.typeError(names.join(' or '), 'a string or a number', value);
+      throw this.fieldError(names.join(' or '), 'a string or a number', value);
     return String(value);
   }
 
   newId(seen: { has(id: string): boolean }, names: IdFields): string {
     const id = this.id(names);
     if (seen.has(id))
-      throw new RangeError(
+      throw new RefusedDataError(
         `${this.where} holds the ${names.join(' or ')} "${id}" a second time`,
       );
     return id;
@@ -86,7 +87,7 @@ export class Row {
     try {
       return format.parse(fields);
     } catch (error) {
-      throw new TypeError(
+      throw new RefusedDataError(
         `${this.where}: ${Error.isError(error) ? error.message : String(error)}`,
         { cause: error },
       );
@@ -97,8 +98,9 @@ export class Row {
     return { title: this.#title(), text: this.#text() };
   }
 
-  typeError(name: string, expected: string, value: unknown): TypeError {
-    return new TypeError(
+  /** The refusal of the field `name`, which holds `value` in place of what is `expected`. */
+  fieldError(name: string, expected: string, value: unknown): RefusedDataError {
+    return new RefusedDataError(
       `${this.where}: ${name} is ${expected}, not ${JSON.stringify(value, bigints)}`,
     );
   }
@@ -106,14 +108,14 @@ export class Row {
   #title(): string | undefined {
     const value = this.field('title');
     if (value !== undefined && typeof value !== 'string')
-      throw this.typeError('title', 'a string or missing', value);
+      throw this.fieldError('title', 'a string or missing', value);
     return value;
   }
 
   #text(): string {
     const value = this.field('text');
     if (typeof value !== 'string')
-      throw this.typeError('text', 'a string', value);
+      throw this.fieldError('text', 'a string', value);
     return value;
   }
 }

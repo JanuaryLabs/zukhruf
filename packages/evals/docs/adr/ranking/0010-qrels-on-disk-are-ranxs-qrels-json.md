@@ -4,6 +4,8 @@ Superseded in part on 2026-12-11 (#7891) for the API shape: `Qrels.fromJson` and
 
 Status: Accepted 2026-12-10 by Ezz ("Build it", backlog #7501).
 
+Amended 2026-12-25 (#10865) for decisions 2 to 4: each refusal is a `RefusedDataError`, not a `TypeError`, a `SyntaxError` or a `RangeError`. Text that is not JSON is no longer the bare `SyntaxError` of `JSON.parse`, whose message names no file: `JsonQrelsLayout` names `qrels.json`, `JsonQrels.parse` names the format, and the `SyntaxError` is the `cause`.
+
 Decision-makers: Ezz, on the format ("no eval defines judgments in code or memory. An eval starts from a qrels file that a judge (human or model) wrote beforehand, and that file is a JSON map query -> document -> whole-number grade (ranx's qrels JSON, the dict pytrec_eval and BEIR evaluate() take)", #7501, 2026-12-07); the zukhruf session 0271221c, on the read and write rules, from ranx's source.
 
 ranx 0.3.21 defines the format. `Qrels.save` writes `{ query: { document: grade } }` with `orjson` and a 2-space indent (`ranx/data_structures/qrels.py:191-204`), and its default file name is `qrels.json`. `Qrels.from_file` reads it with `orjson.loads` (`:251-266`), and `Qrels.from_dict` stores each grade as an `int` (`:221-242`). pytrec_eval's `RelevanceEvaluator` and BEIR's `evaluate()` take the same dict in memory. retrieval-eval reads and writes this file (`packages/collection/src/files/qrels-json-file.ts:13-56`), with a 2-space indent and a newline at the end. It is the one copy today.

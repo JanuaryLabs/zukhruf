@@ -14,7 +14,12 @@ import {
 } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 
-import { HfDatasetLayout, JsonQrels, Topics } from './index.ts';
+import {
+  HfDatasetLayout,
+  JsonQrels,
+  RefusedDataError,
+  Topics,
+} from './index.ts';
 
 // A folder as a file system that keeps the name of each folder it lists, so
 // a test can see whether a split was resolved by a listing.
@@ -228,7 +233,7 @@ void test.each(
         strings('text', ['sixth', 'again']),
       ]),
       error:
-        /^RangeError: Row 2 of corpus\/test-00001-of-00002\.parquet holds the _id or id "d2" a second time$/,
+        /^RefusedDataError: Row 2 of corpus\/test-00001-of-00002\.parquet holds the _id or id "d2" a second time$/,
     },
     {
       name: 'a text that is missing',
@@ -237,7 +242,7 @@ void test.each(
         strings('text', ['sixth', null]),
       ]),
       error:
-        /^TypeError: Row 2 of corpus\/test-00001-of-00002\.parquet: text is a string, not undefined$/,
+        /^RefusedDataError: Row 2 of corpus\/test-00001-of-00002\.parquet: text is a string, not undefined$/,
     },
   ],
   ({ name, shard, error }) =>
@@ -321,6 +326,97 @@ void test('a pass over a parquet corpus whose shard is cut short while the pass 
     /^Error: corpus\/test-00000-of-00002\.parquet gave 0 of the \d+ bytes at \d+$/,
   );
   assert.deepEqual(ids, ['d1', 'd2']);
+});
+
+// The first shard of the corpus. Its pages start at byte 4, after the magic
+// number, and its metadata ends 8 bytes before its end.
+const SHARD = SHARDS['corpus/test-00000-of-00002.parquet'];
+// A shard whose pages are longer than its metadata.
+const LONG_SHARD = parquet([
+  strings('_id', ['d1']),
+  strings('text', [Array.from({ length: 2000 }, (_, at) => at).join(' ')]),
+]);
+
+void test.each(
+  [
+    { damage: 'is cut short', shard: SHARD.slice(0, 40), says: 'is not a' },
+    {
+      damage: 'has metadata that is no Thrift',
+      shard: SHARD.with(-9, 0xff).fill(0xff, -60, -8),
+      says: 'cannot be decoded as',
+    },
+    {
+      damage:
+        'lost its pages, so its metadata names bytes that it does not have',
+      shard: LONG_SHARD.slice(-1000),
+      says: 'cannot be decoded as',
+    },
+  ],
+  ({ damage, shard, says }) =>
+    test(`readTopics refuses a parquet shard that ${damage} with a RefusedDataError that names it and has the error of the decode as its cause`, async () => {
+      // Arrange
+      await using folder = await new TemporaryFiles().directory('damaged-', {
+        files: { ...SHARDS, 'corpus/test-00000-of-00002.parquet': shard },
+      });
+
+      // Act
+      const read = new HfDatasetLayout({ split: 'test' }).readTopics(
+        new DirFileSystem(folder.path),
+      );
+
+      // Assert
+      await assert.rejects(read, (error: unknown) => {
+        assert.ok(error instanceof RefusedDataError);
+        assert.ok(
+          error.message.startsWith(
+            `corpus/test-00000-of-00002.parquet ${says} parquet`,
+          ),
+          error.message,
+        );
+        assert.ok(Error.isError(error.cause));
+        return true;
+      });
+    }),
+);
+
+void test('readTopics rejects with the error of a read that fails in the middle of a parquet shard, as it is', async () => {
+  // Arrange: the first read of the shard gives its metadata, the next fails.
+  await using folder = await new TemporaryFiles().directory('failed-read-', {
+    files: SHARDS,
+  });
+  const files = new DirFileSystem(folder.path);
+  const failure = Object.assign(new Error('EIO: i/o error, read'), {
+    code: 'EIO',
+  });
+  const failing: FileSystem = {
+    open: async (name) => {
+      const file = await files.open(name);
+      if (!name.startsWith('corpus/')) return file;
+      const read = file.read.bind(file);
+      let reads = 0;
+      return Object.assign(file, {
+        read: (
+          buffer: Uint8Array,
+          offset: number,
+          length: number,
+          position: number,
+        ) => {
+          reads += 1;
+          return reads === 1
+            ? read(buffer, offset, length, position)
+            : Promise.reject(failure);
+        },
+      });
+    },
+    readDir: (name) => files.readDir(name),
+    snapshot: () => files.snapshot(),
+  };
+
+  // Act
+  const topics = new HfDatasetLayout({ split: 'test' }).readTopics(failing);
+
+  // Assert
+  await assert.rejects(topics, (error: unknown) => error === failure);
 });
 
 void test('write to a repository whose corpus split is a glob of parquet shards refuses with a RangeError, since write adds rows to one parquet file', async () => {

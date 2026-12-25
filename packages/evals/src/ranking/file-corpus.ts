@@ -1,5 +1,6 @@
 import type { FileSystem } from '@zukhruf/fs';
 
+import { RefusedDataError } from '../refused-data-error.ts';
 import type { Corpus, Document } from './corpus.ts';
 import type { IdFields, RowFile } from './row.ts';
 
@@ -56,8 +57,7 @@ class FileCorpus implements Corpus {
       if (row?.id(this.#ids) !== id) throw changed();
       return row.document();
     } catch (error) {
-      if (error instanceof SyntaxError || error instanceof TypeError)
-        throw changed(error);
+      if (error instanceof RefusedDataError) throw changed(error);
       throw error;
     }
   }

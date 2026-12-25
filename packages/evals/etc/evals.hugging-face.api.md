@@ -24,10 +24,10 @@ export type DatasetProblem =
     {
     readonly kind: 'missing-card';
 }
-/** `DatasetCard` refuses the card or the data files of one of its configs. */
+/** `DatasetCard` refuses the card or the data files of one of its configs, or a path of a split is not relative to the folder. */
 | {
     readonly kind: 'refused-card';
-    readonly error: SyntaxError | TypeError | RangeError;
+    readonly error: RefusedDataError;
 }
 /** A path of a split matches no file, as `load_dataset` then fails. */
 | {
@@ -41,6 +41,12 @@ export type DatasetProblem =
     readonly kind: 'undeclared-file';
     readonly path: string;
 };
+
+// @public
+export class RefusedDataError extends Error {
+    // (undocumented)
+    readonly name = "RefusedDataError";
+}
 
 // @public
 export function validateDataset(fileSystem: FileSystem): Promise<DatasetProblem[]>;

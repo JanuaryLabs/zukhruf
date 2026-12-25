@@ -1,3 +1,4 @@
+import { RefusedDataError } from '../refused-data-error.ts';
 import { textRows } from './json-lines-file.ts';
 import { distinct } from './json-lines-qrels.ts';
 import { Row } from './row.ts';
@@ -47,10 +48,9 @@ export class JsonLinesRun implements RunFormat {
    * run answered with no document, which a TREC run cannot hold, so the run
    * leaves it out, and trec_eval's `-c` scores it as a query that the run
    * lacks. The other fields are ignored. Text with no line is the run that
-   * answered no query. A line that is not a JSON object is a SyntaxError or
-   * a TypeError, a field of another type a TypeError, and a query listed
-   * twice, a document listed twice for a query and a score that is not
-   * finite a RangeError, each naming its line.
+   * answered no query. A line that is not a JSON object, a field of another
+   * type, a query listed twice, a document listed twice for a query and a
+   * score that is not finite are each a RefusedDataError that names its line.
    */
   parse(text: string, { name }: { readonly name: string }): Run {
     const { query, documents } = this.#keys;
@@ -59,13 +59,13 @@ export class JsonLinesRun implements RunFormat {
     for (const row of textRows(text, 'the JSON Lines run')) {
       const queryId = row.id([query]);
       if (seen.has(queryId))
-        throw new RangeError(
+        throw new RefusedDataError(
           `${row.where} lists the query "${queryId}" a second time`,
         );
       seen.add(queryId);
       const list = row.field(documents);
       if (!Array.isArray(list))
-        throw row.typeError(documents, 'a list of scored documents', list);
+        throw row.fieldError(documents, 'a list of scored documents', list);
       const scored = this.#scored(row, queryId, list);
       if (scored.length > 0) queries.set(queryId, scored);
     }
@@ -98,7 +98,7 @@ export class JsonLinesRun implements RunFormat {
     const ids = new Set<string>();
     return list.map((value, at) => {
       if (typeof value !== 'object' || value === null || Array.isArray(value))
-        throw row.typeError(
+        throw row.fieldError(
           `entry ${at + 1} of ${documents}`,
           'a JSON object',
           value,
@@ -109,17 +109,17 @@ export class JsonLinesRun implements RunFormat {
       );
       const id = entry.id([document]);
       if (ids.has(id))
-        throw new RangeError(
+        throw new RefusedDataError(
           `${row.where} lists the document "${id}" of the query "${queryId}" a second time`,
         );
       ids.add(id);
       const given = entry.field(score);
       if (typeof given !== 'number')
-        throw entry.typeError(score, 'a number', given);
+        throw entry.fieldError(score, 'a number', given);
       // JSON.parse reads a number beyond the doubles, such as 1e400, as
       // Infinity, which no run holds.
       if (!Number.isFinite(given))
-        throw new RangeError(
+        throw new RefusedDataError(
           `${entry.where}: ${score} is a finite number, not ${given}`,
         );
       return { id, score: given };

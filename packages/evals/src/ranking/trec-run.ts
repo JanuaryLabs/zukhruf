@@ -1,3 +1,4 @@
+import { RefusedDataError } from '../refused-data-error.ts';
 import type { RunFormat } from './run-format.ts';
 import { Run } from './run.ts';
 import { DECIMAL, trecId, trecLines } from './trec-lines.ts';
@@ -9,7 +10,8 @@ export class TrecRun implements RunFormat {
    * dropped, and a field after the name is ignored. The caller names the run,
    * as ranx's `Run.from_file(path, name=...)` does, since a file with no line
    * holds no name: text with no line is the run that answered no query, and
-   * a line whose name is another is a `RangeError`.
+   * a line whose name is another is a `RefusedDataError`, as is each line
+   * that this refuses.
    */
   parse(text: string, { name }: { readonly name: string }): Run {
     const scores = new Map<string, Map<string, number>>();
@@ -21,23 +23,23 @@ export class TrecRun implements RunFormat {
         score === undefined ||
         runName === undefined
       )
-        throw new RangeError(
+        throw new RefusedDataError(
           `Line ${number} of the TREC run has 6 fields or more, query iteration document rank score name, not ${fields.length}: ${JSON.stringify(line)}`,
         );
       if (runName !== name)
-        throw new RangeError(
+        throw new RefusedDataError(
           `Line ${number} of the TREC run names the run ${JSON.stringify(runName)}, not ${JSON.stringify(name)}`,
         );
       const value = Number(score);
       if (!DECIMAL.test(score) || !Number.isFinite(value))
-        throw new RangeError(
+        throw new RefusedDataError(
           `Line ${number} of the TREC run: the score of "${document}" is a finite decimal number, not ${JSON.stringify(score)}`,
         );
       const scored = scores.get(query) ?? new Map<string, number>();
       // trec_eval refuses a document listed twice for a query
       // (form_res_rels.c:132-137), and pytrec_eval's parse_run asserts it.
       if (scored.has(document))
-        throw new RangeError(
+        throw new RefusedDataError(
           `Line ${number} of the TREC run lists the document "${document}" of the query "${query}" a second time`,
         );
       scores.set(query, scored.set(document, value));

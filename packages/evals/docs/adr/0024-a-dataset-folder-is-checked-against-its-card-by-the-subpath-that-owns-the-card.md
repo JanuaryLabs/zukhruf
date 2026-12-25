@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-12-19 (zukhruf #9426 step 1c).
 
+Amended 2026-12-25 (#10865): a refusal of what a file holds is a `RefusedDataError`; the checks of an argument keep their class. A path of a split with an empty, `.` or `..` part is a `refused-card` problem, and the check goes on with the other paths (decision 4).
+
 Decision-makers: Ezz (2026-12-19: every dataset in his repos is a Hugging Face dataset from day zero, enforced by a check; "A: split by owner", which puts the check of a dataset folder in `@zukhruf/evals`, the tag rule in `@zukhruf/eslint` and the task in `@zukhruf/nx`); the implementer session of #9426 step 1c, on the API, the data extensions, the entries that are no data and the `unmatched-path` problem.
 
 ## Context

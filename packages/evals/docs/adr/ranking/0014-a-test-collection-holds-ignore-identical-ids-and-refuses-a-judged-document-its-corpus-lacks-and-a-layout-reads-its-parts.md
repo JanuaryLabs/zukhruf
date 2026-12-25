@@ -4,6 +4,8 @@ Superseded in part on 2026-12-13 (#8032) for decision 5. No measure reads `ignor
 
 Status: Accepted 2026-12-13 (backlog #8018).
 
+Amended 2026-12-25 (#10865): a refusal of what a file holds is a `RefusedDataError`; the checks of an argument keep their class.
+
 Decision-makers: Ezz, on 2026-12-12 (#8018, dialog "Go"): `ignoreIdenticalIds` moves from retrieval-eval into `TestCollection`, required, with the check of retrieval-eval's `CollectionLoader` that each judged document is in the corpus, and `Layout.read` gives the corpus, the queries and the qrels; and on 2026-12-13 (#8018, dialog "Correct it"): the grade scale and its check stay in retrieval-eval with its judge, and evals refuses no grade. The zukhruf session 68b199a0, on the name `SplitData` and on one problem for each refusal, from the sources below.
 
 retrieval-eval reads a collection through a layout of `./ranking` and then adds what the package does not hold (retrieval-eval `packages/collection` at d0348f0):

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 
 import { test } from '@zukhruf/parameterized-test';
 
-import { MemoryCorpus, Topics } from './index.ts';
+import { MemoryCorpus, RefusedDataError, Topics } from './index.ts';
 
 test('new Topics holds the corpus that it gets, with no copy, every query with no grade and its ignoreIdenticalIds as given', () => {
   // Arrange
@@ -28,7 +28,7 @@ test('new Topics holds the corpus that it gets, with no copy, every query with n
   );
 });
 
-test('new Topics refuses an empty corpus with a RangeError', () => {
+test('new Topics refuses an empty corpus with a RefusedDataError', () => {
   // Act
   const build = () =>
     new Topics({
@@ -41,7 +41,7 @@ test('new Topics refuses an empty corpus with a RangeError', () => {
   assert.throws(
     build,
     (error: unknown) =>
-      error instanceof RangeError &&
+      error instanceof RefusedDataError &&
       error.message ===
         'The corpus of a test collection holds one document or more, not none',
   );

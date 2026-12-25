@@ -2,7 +2,13 @@ import assert from 'node:assert/strict';
 
 import { test } from '@zukhruf/parameterized-test';
 
-import { BeirQrels, JsonQrels, Qrels, TrecQrels } from './index.ts';
+import {
+  BeirQrels,
+  JsonQrels,
+  Qrels,
+  RefusedDataError,
+  TrecQrels,
+} from './index.ts';
 
 const judged = (
   entries: Readonly<Record<string, Readonly<Record<string, number>>>>,
@@ -148,11 +154,11 @@ void test.each(
     },
   ],
   ({ reader, read }, index) =>
-    test(`${reader} refuses a grade that is not a whole number with a TypeError (${index})`, () => {
+    test(`${reader} refuses a grade that is not a whole number with a RefusedDataError (${index})`, () => {
       assert.throws(
         read,
         (error: unknown) =>
-          error instanceof TypeError &&
+          error instanceof RefusedDataError &&
           /the grade of "d1" is a whole number/i.test(error.message),
       );
     }),
@@ -167,13 +173,19 @@ void test.each(
     { name: 'a query whose value is null', text: '{"q1": null}' },
   ],
   ({ name, text }) =>
-    test(`jsonQrels.parse refuses ${name} with a TypeError`, () => {
-      assert.throws(() => new JsonQrels().parse(text), TypeError);
+    test(`jsonQrels.parse refuses ${name} with a RefusedDataError`, () => {
+      assert.throws(() => new JsonQrels().parse(text), RefusedDataError);
     }),
 );
 
-test('jsonQrels.parse refuses text that is not JSON with the SyntaxError of JSON.parse', () => {
-  assert.throws(() => new JsonQrels().parse('{"q1": {"d1": 1}'), SyntaxError);
+test("jsonQrels.parse refuses text that is not JSON with a RefusedDataError that names the format and has JSON.parse's error as its cause", () => {
+  assert.throws(
+    () => new JsonQrels().parse('{"q1": {"d1": 1}'),
+    (error: unknown) =>
+      error instanceof RefusedDataError &&
+      error.message.startsWith("ranx's qrels JSON is not JSON: ") &&
+      error.cause instanceof SyntaxError,
+  );
 });
 
 void test.each(
@@ -182,11 +194,11 @@ void test.each(
     { name: '5 fields', text: 'q1 0 d1 2 # a note\n', line: 1 },
   ],
   ({ name, text, line }) =>
-    test(`trecQrels.parse refuses a line of ${name} with a RangeError that names it`, () => {
+    test(`trecQrels.parse refuses a line of ${name} with a RefusedDataError that names it`, () => {
       assert.throws(
         () => new TrecQrels().parse(text),
         (error: unknown) =>
-          error instanceof RangeError &&
+          error instanceof RefusedDataError &&
           error.message.startsWith(
             `Line ${line} of the TREC qrels has 4 fields`,
           ),
@@ -200,11 +212,11 @@ void test.each(
     { name: 'a row of 2 fields', tsv: 'h\nq1\td1\n', line: 2 },
   ],
   ({ name, tsv, line }) =>
-    test(`beirQrels.parse refuses ${name} with a RangeError that names it, as BEIR's row[2] fails`, () => {
+    test(`beirQrels.parse refuses ${name} with a RefusedDataError that names it, as BEIR's row[2] fails`, () => {
       assert.throws(
         () => new BeirQrels().parse(tsv),
         (error: unknown) =>
-          error instanceof RangeError &&
+          error instanceof RefusedDataError &&
           error.message.startsWith(
             `Line ${line} of BEIR's qrels TSV has 3 fields`,
           ),
@@ -212,8 +224,11 @@ void test.each(
     }),
 );
 
-test("beirQrels.parse refuses a field that starts with a double quote, which BEIR's csv.reader unquotes, with a RangeError", () => {
-  assert.throws(() => new BeirQrels().parse('h\nq1\t"d 1"\t1\n'), RangeError);
+test("beirQrels.parse refuses a field that starts with a double quote, which BEIR's csv.reader unquotes, with a RefusedDataError", () => {
+  assert.throws(
+    () => new BeirQrels().parse('h\nq1\t"d 1"\t1\n'),
+    RefusedDataError,
+  );
 });
 
 void test.each(
@@ -230,11 +245,11 @@ void test.each(
     },
   ],
   ({ reader, read, line }) =>
-    test(`${reader} refuses a pair listed twice with a RangeError that names its line`, () => {
+    test(`${reader} refuses a pair listed twice with a RefusedDataError that names its line`, () => {
       assert.throws(
         read,
         (error: unknown) =>
-          error instanceof RangeError &&
+          error instanceof RefusedDataError &&
           error.message.startsWith(`Line ${line} `) &&
           error.message.endsWith(
             'grades the document "d1" of the query "q1" a second time',
@@ -268,8 +283,8 @@ void test.each(
     { name: 'new Qrels of no query', read: () => new Qrels(new Map()) },
   ],
   ({ name, read }) =>
-    test(`${name} refuses qrels with no query with a RangeError`, () => {
-      assert.throws(read, RangeError);
+    test(`${name} refuses qrels with no query with a RefusedDataError`, () => {
+      assert.throws(read, RefusedDataError);
     }),
 );
 
@@ -285,11 +300,11 @@ void test.each(
     },
   ],
   ({ name, read }) =>
-    test(`${name} refuses a query with no documents with a RangeError that names it`, () => {
+    test(`${name} refuses a query with no documents with a RefusedDataError that names it`, () => {
       assert.throws(
         read,
         (error: unknown) =>
-          error instanceof RangeError && error.message.includes('"q2"'),
+          error instanceof RefusedDataError && error.message.includes('"q2"'),
       );
     }),
 );

@@ -13,6 +13,8 @@ import {
 } from '@zukhruf/fs';
 
 import { DatasetCard } from '../hugging-face/dataset-card.ts';
+import { pathRefusal } from '../hugging-face/path-refusal.ts';
+import { RefusedDataError } from '../refused-data-error.ts';
 import type { Document } from './corpus.ts';
 import { Drafts } from './drafts.ts';
 import { readQrels } from './hf-qrels.ts';
@@ -131,7 +133,7 @@ export class HfDatasetLayout<Q = string> implements Layout<Q> {
     const names = card.names();
     const qrels = this.#qrels(names);
     if (qrels === undefined)
-      throw new RangeError(
+      throw new RefusedDataError(
         `${CARD} has no config "default" or "qrels" for the qrels; its configs are ${names.join(', ')}`,
       );
     const files = await this.#topicsFiles(card, fileSystem);
@@ -285,25 +287,32 @@ export class HfDatasetLayout<Q = string> implements Layout<Q> {
 
   // The split of the config, the split of the layout or the config's only
   // split, as MTEB's _get_split (retrieval_dataset_loaders.py:123-135), so
-  // one corpus serves every split; and its paths in the order of the card.
+  // one corpus serves every split; and its paths in the order of the card,
+  // each relative to its folder.
   #splitPaths(
     card: DatasetCard,
     config: string,
   ): { readonly split: string; readonly paths: readonly string[] } {
     const files = card.dataFiles(config);
     if (files === undefined)
-      throw new RangeError(
+      throw new RefusedDataError(
         `${CARD} has no config "${config}"; its configs are ${card.names().join(', ')}`,
       );
-    const splits = [...files.keys()];
-    let split: string | undefined;
-    if (files.has(this.#split)) split = this.#split;
-    else if (splits.length === 1) split = splits[0];
-    if (split === undefined)
-      throw new RangeError(
-        `The config "${config}" of ${CARD} has no split "${this.#split}", and more than one split: ${splits.join(', ')}`,
+    const splits = [...files];
+    const picked =
+      splits.length === 1
+        ? splits[0]
+        : splits.find(([split]) => split === this.#split);
+    if (picked === undefined)
+      throw new RefusedDataError(
+        `The config "${config}" of ${CARD} has no split "${this.#split}", and more than one split: ${[...files.keys()].join(', ')}`,
       );
-    return { split, paths: files.get(split) ?? [] };
+    const [split, paths] = picked;
+    for (const path of paths) {
+      const refusal = pathRefusal(CARD, { config, split, path });
+      if (refusal !== undefined) throw refusal;
+    }
+    return { split, paths };
   }
 
   // The files of the config's split, in the order of the card, as datasets'
@@ -323,25 +332,26 @@ export class HfDatasetLayout<Q = string> implements Layout<Q> {
         if (!GLOB.test(path)) return [path];
         const found = await glob(fileSystem, path);
         if (found.length === 0)
-          throw new RangeError(
+          throw new RefusedDataError(
             `${named} names the glob "${path}", which matches no file`,
           );
         return found;
       }),
     );
     const names = matches.flatMap(fulfilled);
-    if (names.length === 0) throw new RangeError(`${named} names no file`);
+    if (names.length === 0)
+      throw new RefusedDataError(`${named} names no file`);
     const extensions = new Set(names.map((name) => extname(name)));
     const files = names.map((name) => {
       const reader = READERS.get(extname(name));
       if (reader === undefined)
-        throw new RangeError(
+        throw new RefusedDataError(
           `${named} names "${name}", which is neither JSON Lines (.jsonl) nor parquet (.parquet)`,
         );
       return reader(name);
     });
     if (extensions.size > 1)
-      throw new RangeError(
+      throw new RefusedDataError(
         `${named} names files of the extensions ${[...extensions].join(' and ')}, and one split is read in one form`,
       );
     return files;

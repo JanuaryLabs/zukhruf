@@ -2,7 +2,12 @@ import assert from 'node:assert/strict';
 
 import { test } from '@zukhruf/parameterized-test';
 
-import { Run, type ScoredDocument, TrecRun } from './index.ts';
+import {
+  RefusedDataError,
+  Run,
+  type ScoredDocument,
+  TrecRun,
+} from './index.ts';
 
 const scored = (
   entries: Readonly<Record<string, Readonly<Record<string, number>>>>,
@@ -115,10 +120,11 @@ void test.each(
     },
   ],
   ({ refusal, text, message }) =>
-    test(`trecRun.parse refuses ${refusal} with a RangeError`, () => {
+    test(`trecRun.parse refuses ${refusal} with a RefusedDataError`, () => {
       assert.throws(
         () => new TrecRun().parse(text, { name: 'r' }),
-        (error) => error instanceof RangeError && message.test(error.message),
+        (error) =>
+          error instanceof RefusedDataError && message.test(error.message),
       );
     }),
 );

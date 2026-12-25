@@ -123,7 +123,10 @@ test('it refuses a split name that Hugging Face datasets refuses', async () => {
 
   await assert.rejects(
     datasetGenerator(tree, { name: 'pages', splits: 'train,held-out' }),
-    { name: 'TypeError', message: /"held-out", which is not a split name/ },
+    {
+      name: 'RefusedDataError',
+      message: /"held-out", which is not a split name/,
+    },
   );
 });
 

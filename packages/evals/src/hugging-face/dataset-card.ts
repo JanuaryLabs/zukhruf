@@ -1,6 +1,9 @@
+import { inspect } from 'node:util';
+
 import { type Document, isMap, parseDocument } from 'yaml';
 
 import { isJsonObject } from '../json/is-json-object.ts';
+import { RefusedDataError } from '../refused-data-error.ts';
 
 // A split name of Hugging Face datasets (datasets/naming.py:29): no dash.
 const SPLIT = /^\w+(?:\.\w+)*$/;
@@ -36,7 +39,8 @@ export class DatasetCard {
 
   /**
    * The card in the text of a `README.md`. The card of a repository with no
-   * `README.md` yet is `parse(name, '---\n---\n')`: no config and no text.
+   * `README.md` yet is `parse(name, '---\n---\n')`: no config and no text. A
+   * card that it, `names` or `dataFiles` refuses is a `RefusedDataError`.
    */
   static parse(name: string, text: string): DatasetCard {
     const lines = text.split('\n');
@@ -44,25 +48,35 @@ export class DatasetCard {
       (line, index) => index > 0 && line.trimEnd() === '---',
     );
     if (lines[0]?.trimEnd() !== '---' || end === -1)
-      throw new SyntaxError(
+      throw new RefusedDataError(
         `${name} has no YAML front matter between two --- lines, so it names no configs`,
       );
     const front = parseDocument(lines.slice(1, end).join('\n'));
     const [error] = front.errors;
     if (error !== undefined)
-      throw new SyntaxError(
+      throw new RefusedDataError(
         `The front matter of ${name} is not YAML: ${error.message}`,
         { cause: error },
       );
-    const data: unknown = front.toJS();
+    let data: unknown;
+    try {
+      data = front.toJS();
+    } catch (error) {
+      // yaml throws a ReferenceError for an alias with no anchor before it, and for too many aliases.
+      if (!(error instanceof ReferenceError)) throw error;
+      throw new RefusedDataError(
+        `The front matter of ${name} is not YAML: ${error.message}`,
+        { cause: error },
+      );
+    }
     if (data !== null && !isJsonObject(data))
-      throw new TypeError(
-        `The front matter of ${name} is a YAML mapping, not ${JSON.stringify(data)}`,
+      throw new RefusedDataError(
+        `The front matter of ${name} is a YAML mapping, not ${shown(data)}`,
       );
     const configs = data?.['configs'] ?? [];
     if (!Array.isArray(configs))
-      throw new TypeError(
-        `The configs of ${name} are a list, not ${JSON.stringify(configs)}`,
+      throw new RefusedDataError(
+        `The configs of ${name} are a list, not ${shown(configs)}`,
       );
     return new DatasetCard(
       name,
@@ -83,7 +97,7 @@ export class DatasetCard {
     if (item === undefined) return undefined;
     const files = item['data_files'];
     if (files === undefined)
-      throw new RangeError(
+      throw new RefusedDataError(
         `The config "${config}" of ${this.#name} names no data_files: datasets then finds the files of each split by its own search of the repository (get_data_patterns), which @zukhruf/evals does not port`,
       );
     // One path or a list of paths is the train split (data_files.py:27).
@@ -97,11 +111,11 @@ export class DatasetCard {
         throw this.#filesError(config, files);
       const { split, path } = file;
       if (typeof split !== 'string' || !SPLIT.test(split))
-        throw new TypeError(
-          `The config "${config}" of ${this.#name} has the split ${JSON.stringify(split)}, which is not a split name of Hugging Face datasets (^\\w+(\\.\\w+)*$)`,
+        throw new RefusedDataError(
+          `The config "${config}" of ${this.#name} has the split ${shown(split)}, which is not a split name of Hugging Face datasets (^\\w+(\\.\\w+)*$)`,
         );
       if (splits.has(split))
-        throw new RangeError(
+        throw new RefusedDataError(
           `The config "${config}" of ${this.#name} has the split "${split}" twice`,
         );
       if (typeof path === 'string') splits.set(split, [path]);
@@ -175,7 +189,7 @@ export class DatasetCard {
       (item) => this.#configName(item) === config,
     );
     if (items.length > 1)
-      throw new RangeError(
+      throw new RefusedDataError(
         `${this.#name} has the config "${config}" ${items.length} times`,
       );
     const [item] = items;
@@ -185,15 +199,25 @@ export class DatasetCard {
   #configName(config: unknown): string {
     // datasets/utils/metadata.py:148-152.
     if (!isJsonObject(config) || typeof config['config_name'] !== 'string')
-      throw new TypeError(
-        `Each config of ${this.#name} has a config_name, not ${JSON.stringify(config)}`,
+      throw new RefusedDataError(
+        `Each config of ${this.#name} has a config_name, not ${shown(config)}`,
       );
     return config['config_name'];
   }
 
-  #filesError(config: string, files: unknown): TypeError {
-    return new TypeError(
-      `The data_files of the config "${config}" of ${this.#name} are a path, a list of paths or a list of { split, path }, not ${JSON.stringify(files)}`,
+  #filesError(config: string, files: unknown): RefusedDataError {
+    return new RefusedDataError(
+      `The data_files of the config "${config}" of ${this.#name} are a path, a list of paths or a list of { split, path }, not ${shown(files)}`,
     );
+  }
+}
+
+// JSON.stringify throws a TypeError for an alias inside its own anchor.
+function shown(value: unknown): string {
+  try {
+    return JSON.stringify(value);
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error;
+    return inspect(value);
   }
 }

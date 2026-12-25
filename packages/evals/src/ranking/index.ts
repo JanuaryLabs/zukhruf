@@ -4,6 +4,7 @@ export type { Counts } from '../aggregation/counts.ts';
 export type { RatioOfSums } from '../aggregation/ratio-of-sums.ts';
 export type { Matches } from '../scorers/matches.ts';
 export type { Experiment } from '../scoring/experiment.ts';
+export { RefusedDataError } from '../refused-data-error.ts';
 export type { Score } from '../scoring/many-to-one-verdicts.ts';
 export type {
   Compared,

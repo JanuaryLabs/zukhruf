@@ -4,6 +4,8 @@ Status: Accepted 2026-12-18 (zukhruf #8364, capricious #8014 Tier 3 change 16). 
 
 Changed 2026-12-18 (#8364, review): point 3 reads "no spread" with numpy.allclose, a jackknife with no spread or fewer than two values gives the bias-corrected interval, and only an observed difference beyond every resample leaves a verdict untested by its interval; point 5 gives a decision's record the same `interval`.
 
+Amended 2026-12-25 (#10865): a refusal of what a file holds is a `RefusedDataError`; the checks of an argument keep their class.
+
 Decision-makers: Ezz (2026-12-18: BCa is the default marginal interval of a paired comparison, with no option, as `scipy.stats.bootstrap`'s default `method='BCa'` and MLflow's `compare_evaluations`); the zukhruf session of #8364, on the jackknife and the untested cases.
 
 ## Context

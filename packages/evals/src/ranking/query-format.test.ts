@@ -16,6 +16,7 @@ import {
   MemoryCorpus,
   Qrels,
   type QueryFormat,
+  RefusedDataError,
   TestCollection,
   TextQuery,
 } from './index.ts';
@@ -191,7 +192,7 @@ void test.each(layouts, ({ name, topic, queries }) =>
 );
 
 void test.each(layouts, ({ name, topic, queries }) =>
-  test(`${name}.read refuses a row that its QueryFormat does not parse with a TypeError that names the line and keeps the format's error as its cause`, async () => {
+  test(`${name}.read refuses a row that its QueryFormat does not parse with a RefusedDataError that names the line and keeps the format's error as its cause`, async () => {
     // Arrange
     await using folder = await new TemporaryFiles().directory('unparsed-');
     const layout = topic();
@@ -206,7 +207,7 @@ void test.each(layouts, ({ name, topic, queries }) =>
 
     // Assert
     await assert.rejects(read, (error: unknown) => {
-      assert.ok(error instanceof TypeError);
+      assert.ok(error instanceof RefusedDataError);
       assert.equal(
         error.message,
         `${queries.place}: keywords is a list of strings, not "warfarin"`,

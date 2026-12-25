@@ -1,3 +1,4 @@
+import { RefusedDataError } from '../refused-data-error.ts';
 import { Qrels } from './qrels.ts';
 
 /** A file format of qrels: `parse` reads its text, and `stringify` writes the text that `parse` reads back to the same qrels. */
@@ -22,13 +23,13 @@ export class Judgments {
 
   add(where: string, query: string, document: string, grade: string): void {
     if (!WHOLE_NUMBER.test(grade))
-      throw new TypeError(
+      throw new RefusedDataError(
         `${where}: the grade of "${document}" is a whole number, not ${JSON.stringify(grade)}`,
       );
     const judged = this.#grades.get(query) ?? new Map<string, number>();
     // pytrec_eval refuses a pair listed twice (pytrec_eval/__init__.py:75).
     if (judged.has(document))
-      throw new RangeError(
+      throw new RefusedDataError(
         `${where} grades the document "${document}" of the query "${query}" a second time`,
       );
     this.#grades.set(query, judged.set(document, Number(grade)));
@@ -36,7 +37,7 @@ export class Judgments {
 
   qrels(): Qrels {
     if (this.#grades.size === 0)
-      throw new RangeError(`${upperFirst(this.#file)} hold no judgment`);
+      throw new RefusedDataError(`${upperFirst(this.#file)} hold no judgment`);
     return new Qrels(this.#grades);
   }
 }

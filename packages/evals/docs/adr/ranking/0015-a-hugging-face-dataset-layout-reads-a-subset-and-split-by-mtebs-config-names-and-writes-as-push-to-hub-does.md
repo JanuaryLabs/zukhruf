@@ -8,6 +8,8 @@ Amended 2026-12-17 by [ranking ADR 0022](./0022-a-corpus-stays-on-disk-and-is-re
 
 Amended 2026-12-17 by [ranking ADR 0023](./0023-a-hugging-face-dataset-layout-writes-parquet-whose-schema-types-each-column.md) for decision 4: a write writes parquet, so the paths stay and only their extension changes: the shared `corpus.parquet` and `queries.parquet`, and `qrels/<subset>/<split>.parquet` (`qrels/<split>.parquet` with no subset). A config that the card has must name one `.parquet` file. Decisions 5 and 6 stay.
 
+Amended 2026-12-25 (#10865): a refusal of what a file holds is a `RefusedDataError`; the checks of an argument keep their class.
+
 Decision-makers: Ezz, on 2026-12-13 (#8021, "Go, build it"), on the paper `~/.claude/plans/hf-dataset-shape.md` section 2: `new HfDatasetLayout({ subset?, split })`, a read by MTEB's config names over any `FileSystem`, a write of one split that merges its config into `README.md`, `_id` in the written rows, globs and Parquet refused. The implementer session of #8021, on the details below that the paper leaves open: the qrels config of a new repository with no subset, one file for each split, and the refusal of a changed row in a shared file.
 
 A test collection on the Hugging Face Hub is a dataset repository. Its `README.md` starts with YAML front matter whose `configs` name the files of each split of each config, and a reader picks a config and a split. BEIR's folder (`corpus.jsonl`, `queries.jsonl`, `qrels/<split>.tsv`, ranking ADR 0008) has no subsets: mteb/scifact names `qrels/test.jsonl` in its configs, and `BeirLayout` reads `qrels/test.tsv`, a file that no config names. retrieval-eval reads SciFact from the Hub, and agent-backlog needs three subsets (search, similar, duplicate) that share one corpus.

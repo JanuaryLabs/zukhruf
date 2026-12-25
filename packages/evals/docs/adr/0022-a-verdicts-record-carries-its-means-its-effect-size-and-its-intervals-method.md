@@ -4,6 +4,8 @@ Status: Accepted 2026-12-18 (zukhruf #8365). It changes [ADR 0004](./0004-two-ru
 
 Changed 2026-12-18 (#8364, [ADR 0023](./0023-the-marginal-and-simultaneous-interval-of-a-verdict-is-bca.md)): the marginal interval is BCa: `test.interval.method` is `'bca'`, which `compareRuns` fills from the `BcaInterval` that it gives every verdict (alpha 0.05, so `level` 0.95). Point 6: `JsonVerdicts` refuses `'percentile'` with a `SyntaxError` that says to compare the runs again, and any other method as one it does not know.
 
+Amended 2026-12-25 (#10865): a refusal of what a file holds is a `RefusedDataError`; the checks of an argument keep their class.
+
 Decision-makers: Ezz, on the ticket (#8365: the verdicts file self-contained, as MLflow's `ScorerComparison` and ranx's `Report` hold one; the effect size in the record only, not printed by a host's compare or the report); the zukhruf session of #8365, on the names, the union and the JSON.
 
 ## Context

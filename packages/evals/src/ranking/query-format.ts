@@ -1,5 +1,7 @@
 import type { SchemaElement } from 'hyparquet';
 
+import { RefusedDataError } from '../refused-data-error.ts';
+
 /**
  * One row of a queries file, JSON Lines or parquet, and a query, as a
  * `QrelsFormat` is one qrels file and its `Qrels` (ranking ADR 0019):
@@ -15,7 +17,8 @@ export interface QueryFormat<Q> {
   readonly fields: ReadonlyArray<readonly [SchemaElement, ...SchemaElement[]]>;
   /**
    * The query of one row, from its fields with its id field left out. A
-   * throw refuses the row, and the layout names the row's line in its error.
+   * throw refuses the row: the layout throws a `RefusedDataError` that names
+   * the row's line, with what `parse` threw as its cause.
    */
   parse(fields: Readonly<Record<string, unknown>>): Q;
   /**
@@ -45,7 +48,9 @@ export class TextQuery implements QueryFormat<string> {
   parse(fields: Readonly<Record<string, unknown>>): string {
     const { text } = fields;
     if (typeof text !== 'string')
-      throw new TypeError(`text is a string, not ${JSON.stringify(text)}`);
+      throw new RefusedDataError(
+        `text is a string, not ${JSON.stringify(text)}`,
+      );
     return text;
   }
 

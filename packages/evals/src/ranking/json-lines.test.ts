@@ -7,6 +7,7 @@ import {
   JsonLinesRun,
   JsonQrels,
   Qrels,
+  RefusedDataError,
   Run,
   TrecRun,
 } from './index.ts';
@@ -79,59 +80,52 @@ void test.each(
     {
       refusal: 'a line that is not JSON',
       text: '{"query-id": "q1", "corpus-id": "d1", "score": 1}\nnot json\n',
-      error: SyntaxError,
       message: /Line 2 of the JSON Lines qrels is not JSON/,
     },
     {
       refusal: 'a blank line before the last',
       text: '{"query-id": "q1", "corpus-id": "d1", "score": 1}\n\n{"query-id": "q2", "corpus-id": "d1", "score": 1}\n',
-      error: SyntaxError,
       message: /Line 2 of the JSON Lines qrels is not JSON/,
     },
     {
       refusal: 'a line that is a list',
       text: '["q1", "d1", 1]\n',
-      error: TypeError,
       message: /Line 1 of the JSON Lines qrels is a JSON object/,
     },
     {
       refusal: 'a missing query id',
       text: '{"corpus-id": "d1", "score": 1}\n',
-      error: TypeError,
       message:
         /Line 1 of the JSON Lines qrels: query-id is a string or a number/,
     },
     {
       refusal: 'a grade that is not a whole number',
       text: '{"query-id": "q1", "corpus-id": "d1", "score": 1.5}\n',
-      error: TypeError,
       message: /the grade of "d1" is a whole number, not "1.5"/,
     },
     {
       refusal: 'a grade that is a JSON boolean',
       text: '{"query-id": "q1", "corpus-id": "d1", "score": true}\n',
-      error: TypeError,
       message: /score is a whole number or its string, not true/,
     },
     {
       refusal: 'a pair graded twice',
       text: '{"query-id": "q1", "corpus-id": "d1", "score": 1}\n{"query-id": "q1", "corpus-id": "d1", "score": 0}\n',
-      error: RangeError,
       message:
         /Line 2 of the JSON Lines qrels grades the document "d1" of the query "q1" a second time/,
     },
     {
       refusal: 'text with no line',
       text: '',
-      error: RangeError,
       message: /JSON Lines qrels hold no judgment/,
     },
   ],
-  ({ refusal, text, error, message }) =>
-    test(`jsonLinesQrels.parse refuses ${refusal} with a ${error.name}`, () => {
+  ({ refusal, text, message }) =>
+    test(`jsonLinesQrels.parse refuses ${refusal} with a RefusedDataError`, () => {
       assert.throws(
         () => new JsonLinesQrels().parse(text),
-        (thrown) => thrown instanceof error && message.test(thrown.message),
+        (thrown) =>
+          thrown instanceof RefusedDataError && message.test(thrown.message),
       );
     }),
 );
@@ -209,61 +203,54 @@ void test.each(
     {
       refusal: 'a line that is not JSON',
       text: '{"query": "q1", "top": []}\n{"query": \n',
-      error: SyntaxError,
       message: /Line 2 of the JSON Lines run is not JSON/,
     },
     {
       refusal: 'a query listed twice',
       text: '{"query": "q1", "top": []}\n{"query": "q1", "top": []}\n',
-      error: RangeError,
       message:
         /Line 2 of the JSON Lines run lists the query "q1" a second time/,
     },
     {
       refusal: 'a list that is an object',
       text: '{"query": "q1", "top": {"a": 0.5}}\n',
-      error: TypeError,
       message:
         /Line 1 of the JSON Lines run: top is a list of scored documents/,
     },
     {
       refusal: 'an entry that is not an object',
       text: '{"query": "q1", "top": ["a"]}\n',
-      error: TypeError,
       message: /Line 1 of the JSON Lines run: entry 1 of top is a JSON object/,
     },
     {
       refusal: 'an entry with no document id',
       text: '{"query": "q1", "top": [{"score": 0.5}]}\n',
-      error: TypeError,
       message:
         /Line 1 of the JSON Lines run, entry 1 of top: ref is a string or a number/,
     },
     {
       refusal: 'a score that is a string',
       text: '{"query": "q1", "top": [{"ref": "a", "score": "0.5"}]}\n',
-      error: TypeError,
       message: /entry 1 of top: score is a number, not "0.5"/,
     },
     {
       refusal: 'a score beyond the doubles, which JSON.parse reads as Infinity',
       text: '{"query": "q1", "top": [{"ref": "a", "score": 1e400}]}\n',
-      error: RangeError,
       message: /entry 1 of top: score is a finite number, not Infinity/,
     },
     {
       refusal: 'a document listed twice for a query',
       text: '{"query": "q1", "top": [{"ref": "a", "score": 1}, {"ref": "a", "score": 0}]}\n',
-      error: RangeError,
       message:
         /Line 1 of the JSON Lines run lists the document "a" of the query "q1" a second time/,
     },
   ],
-  ({ refusal, text, error, message }) =>
-    test(`jsonLinesRun.parse refuses ${refusal} with a ${error.name}`, () => {
+  ({ refusal, text, message }) =>
+    test(`jsonLinesRun.parse refuses ${refusal} with a RefusedDataError`, () => {
       assert.throws(
         () => new JsonLinesRun(hostKeys).parse(text, { name: 'r' }),
-        (thrown) => thrown instanceof error && message.test(thrown.message),
+        (thrown) =>
+          thrown instanceof RefusedDataError && message.test(thrown.message),
       );
     }),
 );

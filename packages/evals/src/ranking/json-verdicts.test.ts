@@ -7,6 +7,7 @@ import {
   type AllPairsResult,
   JsonVerdicts,
   type ManyToOneResult,
+  RefusedDataError,
   TrecRes,
   compareRuns,
 } from './index.ts';
@@ -593,10 +594,11 @@ void test.each(
     },
   ],
   ({ refusal, text, message }) =>
-    test(`jsonVerdicts.parse refuses ${refusal} with a SyntaxError that names its path`, () => {
+    test(`jsonVerdicts.parse refuses ${refusal} with a RefusedDataError that names its path`, () => {
       assert.throws(
         () => new JsonVerdicts().parse(text),
-        (error) => error instanceof SyntaxError && error.message === message,
+        (error) =>
+          error instanceof RefusedDataError && error.message === message,
       );
     }),
 );
@@ -689,7 +691,8 @@ void test.each(
       assert.equal(format.stringify(format.parse(text)), text);
       assert.throws(
         () => format.parse(edited),
-        (error) => error instanceof SyntaxError && error.message === message,
+        (error) =>
+          error instanceof RefusedDataError && error.message === message,
       );
     }),
 );

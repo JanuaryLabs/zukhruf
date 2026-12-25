@@ -1,3 +1,4 @@
+import { RefusedDataError } from '../refused-data-error.ts';
 import { type SplitData, TopicsWithQrels } from './topics-with-qrels.ts';
 
 /**
@@ -14,7 +15,7 @@ export class TestCollection<Q = string> extends TopicsWithQrels<Q> {
     super({ corpus, queries, qrels, ignoreIdenticalIds });
     for (const query of queries.keys())
       if (!qrels.queries.has(query))
-        throw new RangeError(
+        throw new RefusedDataError(
           `The test collection holds the query "${query}", which its qrels do not judge`,
         );
   }

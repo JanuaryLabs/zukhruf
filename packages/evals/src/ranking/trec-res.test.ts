@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 
 import { test } from '@zukhruf/parameterized-test';
 
-import { TrecRes } from './index.ts';
+import { RefusedDataError, TrecRes } from './index.ts';
 
 test("trecRes.stringify writes the runid line, then each measure's tab-separated query lines with the full double and its all line, the plain sum of its values over their count", () => {
   const text = new TrecRes().stringify({
@@ -104,10 +104,11 @@ void test.each(
     },
   ],
   ({ refusal, text, message }) =>
-    test(`trecRes.parse refuses ${refusal} with a RangeError`, () => {
+    test(`trecRes.parse refuses ${refusal} with a RefusedDataError`, () => {
       assert.throws(
         () => new TrecRes().parse(text),
-        (error) => error instanceof RangeError && message.test(error.message),
+        (error) =>
+          error instanceof RefusedDataError && message.test(error.message),
       );
     }),
 );

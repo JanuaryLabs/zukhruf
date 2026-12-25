@@ -5,6 +5,7 @@ import { test } from '@zukhruf/parameterized-test';
 import {
   type DecisionResult,
   JsonDecision,
+  RefusedDataError,
   type RunScores,
   decideRuns,
 } from './index.ts';
@@ -361,7 +362,7 @@ void test.each(
     },
   ] as const,
   ({ refusal, edit, message }) =>
-    test(`JsonDecision refuses ${refusal} with a SyntaxError that names its path`, () => {
+    test(`JsonDecision refuses ${refusal} with a RefusedDataError that names its path`, () => {
       const json = new JsonDecision();
       const file: unknown = JSON.parse(json.stringify(decided()));
       edit(file);
@@ -369,7 +370,8 @@ void test.each(
       assert.throws(
         () => json.parse(JSON.stringify(file)),
         (error) =>
-          error instanceof SyntaxError && error.message.startsWith(message),
+          error instanceof RefusedDataError &&
+          error.message.startsWith(message),
       );
     }),
 );

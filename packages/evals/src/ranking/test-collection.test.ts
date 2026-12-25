@@ -12,6 +12,7 @@ import {
   JsonQrelsLayout,
   MemoryCorpus,
   Qrels,
+  RefusedDataError,
   TestCollection,
 } from './index.ts';
 
@@ -169,7 +170,7 @@ void test.each(
     },
   ],
   ({ name, corpus, message }) =>
-    test(`beirLayout.read refuses ${name} with a TypeError that names the line`, async () => {
+    test(`beirLayout.read refuses ${name} with a RefusedDataError that names the line`, async () => {
       await using folder = await new TemporaryFiles().directory('type-', {
         files: {
           'corpus.jsonl': corpus,
@@ -181,7 +182,7 @@ void test.each(
       await assert.rejects(
         new BeirLayout({ split: 'test' }).read(new DirFileSystem(folder.path)),
         (error: unknown) =>
-          error instanceof TypeError && message.test(error.message),
+          error instanceof RefusedDataError && message.test(error.message),
       );
     }),
 );
@@ -202,7 +203,7 @@ void test.each(
     },
   ],
   ({ name, queries, message }) =>
-    test(`beirLayout.read refuses ${name} with a TypeError that names the line`, async () => {
+    test(`beirLayout.read refuses ${name} with a RefusedDataError that names the line`, async () => {
       await using folder = await new TemporaryFiles().directory('type-', {
         files: {
           'corpus.jsonl': lines({ _id: 'd1', text: 'x' }),
@@ -214,7 +215,7 @@ void test.each(
       await assert.rejects(
         new BeirLayout({ split: 'test' }).read(new DirFileSystem(folder.path)),
         (error: unknown) =>
-          error instanceof TypeError && message.test(error.message),
+          error instanceof RefusedDataError && message.test(error.message),
       );
     }),
 );
@@ -248,7 +249,7 @@ void test.each(
     },
   ],
   ({ name, corpus, queries, message }) =>
-    test(`beirLayout.read refuses ${name} with a RangeError`, async () => {
+    test(`beirLayout.read refuses ${name} with a RefusedDataError`, async () => {
       await using folder = await new TemporaryFiles().directory('range-', {
         files: {
           'corpus.jsonl': corpus,
@@ -260,7 +261,7 @@ void test.each(
       await assert.rejects(
         new BeirLayout({ split: 'test' }).read(new DirFileSystem(folder.path)),
         (error: unknown) =>
-          error instanceof RangeError && message.test(error.message),
+          error instanceof RefusedDataError && message.test(error.message),
       );
     }),
 );
@@ -281,7 +282,7 @@ void test.each(
     },
   ],
   ({ name, corpus, queries, message }) =>
-    test(`beirLayout.read refuses ${name} that is not JSON with a SyntaxError that names it`, async () => {
+    test(`beirLayout.read refuses ${name} that is not JSON with a RefusedDataError that names it`, async () => {
       await using folder = await new TemporaryFiles().directory('syntax-', {
         files: {
           'corpus.jsonl': corpus,
@@ -293,12 +294,12 @@ void test.each(
       await assert.rejects(
         new BeirLayout({ split: 'test' }).read(new DirFileSystem(folder.path)),
         (error: unknown) =>
-          error instanceof SyntaxError && message.test(error.message),
+          error instanceof RefusedDataError && message.test(error.message),
       );
     }),
 );
 
-test('jsonQrelsLayout.read refuses a qrels.json that is not JSON with a SyntaxError', async () => {
+test('jsonQrelsLayout.read refuses a qrels.json that is not JSON with a RefusedDataError that names the file', async () => {
   await using folder = await new TemporaryFiles().directory('syntax-', {
     files: {
       'corpus.jsonl': lines({ _id: 'd1', text: 'x' }),
@@ -309,7 +310,10 @@ test('jsonQrelsLayout.read refuses a qrels.json that is not JSON with a SyntaxEr
 
   await assert.rejects(
     new JsonQrelsLayout().read(new DirFileSystem(folder.path)),
-    SyntaxError,
+    (error: unknown) =>
+      error instanceof RefusedDataError &&
+      error.message.startsWith('qrels.json is not JSON: ') &&
+      error.cause instanceof SyntaxError,
   );
 });
 
@@ -343,7 +347,7 @@ void test.each(
     },
   ],
   ({ name, corpus, queries, message }) =>
-    test(`new TestCollection refuses ${name} with a RangeError`, () => {
+    test(`new TestCollection refuses ${name} with a RefusedDataError`, () => {
       const qrels = new Qrels(new Map([['q1', new Map([['d1', 1]])]]));
 
       assert.throws(
@@ -355,12 +359,12 @@ void test.each(
             ignoreIdenticalIds: false,
           }),
         (error: unknown) =>
-          error instanceof RangeError && message.test(error.message),
+          error instanceof RefusedDataError && message.test(error.message),
       );
     }),
 );
 
-test('new TestCollection refuses a judged document that the corpus lacks with a RangeError that names the query and the document', () => {
+test('new TestCollection refuses a judged document that the corpus lacks with a RefusedDataError that names the query and the document', () => {
   // Arrange
   const parts = {
     corpus: new MemoryCorpus(
@@ -388,7 +392,7 @@ test('new TestCollection refuses a judged document that the corpus lacks with a 
   assert.throws(
     build,
     (error: unknown) =>
-      error instanceof RangeError &&
+      error instanceof RefusedDataError &&
       /^The qrels of the test collection judge the document "d9" for the query "q1", which its corpus lacks$/.test(
         error.message,
       ),

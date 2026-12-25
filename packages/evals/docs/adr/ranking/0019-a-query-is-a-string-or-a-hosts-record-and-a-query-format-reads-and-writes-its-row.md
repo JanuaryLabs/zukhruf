@@ -6,6 +6,8 @@ Amended 2026-12-16 by [ADR 0021](../0021-a-hugging-face-dataset-card-is-a-subpat
 
 Amended 2026-12-17 by [ranking ADR 0023](./0023-a-hugging-face-dataset-layout-writes-parquet-whose-schema-types-each-column.md): a `QueryFormat` declares `fields`, the parquet `SchemaElement` list of each field that it writes, in place of `features`, since `HfDatasetLayout` writes parquet.
 
+Amended 2026-12-25 (#10865) for decision 6: when `parse` throws, the layout throws a `RefusedDataError` in place of a `TypeError`. The message and the `cause` stay. A host could not tell a refused row from a mistake in its own `Layout`, since both were a `TypeError`. Any throw of `parse` still refuses the row, a mistake in `parse` too.
+
 Decision-makers: Ezz, on 2026-12-14 (#8168): "Topics becomes generic over a query record (a plain string-like default), so a host's structured query (Meddit's bundle) travels to its system with no side file." The zukhruf session of #8168, on the shape, from the sources below.
 
 `Topics` held each query as a string, and every layout read only `text` from a row of `queries.jsonl` (ranking ADR 0008, rule 2). A host whose query holds more than its text, such as Meddit's evidence search, whose query is a question with its keywords and a PubMed search, kept the other fields in a side file and joined them back by the question's text.

@@ -2,6 +2,8 @@
 
 Status: Accepted 2026-12-17 (backlog #8963).
 
+Amended 2026-12-25 (#10865): a refusal of what a file holds is a `RefusedDataError`; the checks of an argument keep their class.
+
 Decision-makers: the zukhruf session that closed the gaps of agent-plugin #8963, from the sources of the leaders below. Ezz's rule decided where the code goes: a gap of a package is fixed in the package, never around it in a host.
 
 agent-plugin's optimize skill scores the stored runs of an eval with `./ranking` (#8963). Its eval writes the grades as JSON Lines, `{"query": "q1", "ref": "doc-7", "grade": 2}`, and a run as JSON Lines, one record for each query, `{"query": "q1", "top": [{"ref": "doc-7", "score": 0.93}]}`. `./ranking` read TREC qrels and runs, BEIR's qrels TSV and ranx's qrels JSON (ranking ADRs 0007, 0008 and 0010), and read MTEB's JSON Lines qrels rows only inside `HfDatasetLayout` (`readQrels` of `src/ranking/hf-qrels.ts`). So the skill parsed each JSON Lines file itself, in `ranking-files.ts`: its own line reader, its own id and grade checks, and its own refusal of a pair graded twice.

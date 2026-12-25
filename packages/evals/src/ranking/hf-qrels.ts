@@ -24,7 +24,7 @@ export async function readQrels(
         typeof score !== 'string' &&
         typeof score !== 'bigint'
       )
-        throw row.typeError('score', 'a whole number or its string', score);
+        throw row.fieldError('score', 'a whole number or its string', score);
       grades.add(
         row.where,
         row.id(['query-id']),

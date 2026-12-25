@@ -1,3 +1,4 @@
+import { RefusedDataError } from '../refused-data-error.ts';
 import type { Corpus } from './corpus.ts';
 
 /**
@@ -36,7 +37,7 @@ export class Topics<Q = string> {
     // BEIR's load() reads the first document of the corpus
     // (beir/datasets/data_loader.py:79), so it fails on a folder with none.
     if (corpus.size === 0)
-      throw new RangeError(
+      throw new RefusedDataError(
         'The corpus of a test collection holds one document or more, not none',
       );
     this.corpus = corpus;

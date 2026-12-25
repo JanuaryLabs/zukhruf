@@ -2,7 +2,12 @@ import assert from 'node:assert/strict';
 
 import { test } from '@zukhruf/parameterized-test';
 
-import { MemoryCorpus, TopicsWithQrels, TrecQrels } from './index.ts';
+import {
+  MemoryCorpus,
+  RefusedDataError,
+  TopicsWithQrels,
+  TrecQrels,
+} from './index.ts';
 
 test('new TopicsWithQrels holds every query of the topics, the qrels that judge only some of them, and its ignoreIdenticalIds', () => {
   // Arrange
@@ -46,7 +51,7 @@ void test.each(
     },
   ],
   ({ name, qrels, message }) =>
-    test(`new TopicsWithQrels refuses ${name} with a RangeError that names it`, () => {
+    test(`new TopicsWithQrels refuses ${name} with a RefusedDataError that names it`, () => {
       assert.throws(
         () =>
           new TopicsWithQrels({
@@ -60,7 +65,8 @@ void test.each(
             qrels: new TrecQrels().parse(qrels),
             ignoreIdenticalIds: false,
           }),
-        (error) => error instanceof RangeError && error.message === message,
+        (error) =>
+          error instanceof RefusedDataError && error.message === message,
       );
     }),
 );

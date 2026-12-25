@@ -6,6 +6,8 @@ Superseded in part on 2026-12-14 (#8128) for decision 6. `new DepthPool({ depth 
 
 Status: Accepted 2026-12-13 (backlog #8032).
 
+Amended 2026-12-25 (#10865): a refusal of what a file holds is a `RefusedDataError`; the checks of an argument keep their class.
+
 Decision-makers: Ezz, on 2026-12-13 (#8032, dialogs "Scoring + pool" and "Go" on the map of retrieval-eval #8014): scoring and the TREC pool move from retrieval-eval's private packages into `./ranking`, and the scorer takes pytrec_eval's name, `RelevanceEvaluator`. The zukhruf session 68b199a0, on the rest from the sources of the leaders and the measurements below.
 
 retrieval-eval scored and pooled its runs with its own packages, on the `TestCollection` of `./ranking` (retrieval-eval at bb39267):

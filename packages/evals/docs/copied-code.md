@@ -14,6 +14,7 @@ The paired bootstrap, the shell of the report page and the verdicts of many scor
 
 - **The check that each experiment of a comparison has its own id.** It was copied in `src/scoring/many-to-one-verdicts.ts` and `src/scoring/all-pairs-verdicts.ts` (#7746). `RiskAwareDecision` was its third place (capricious #8014), so it moved beside `IdentifiedExperiment`: `assertOwnIds` of `src/scoring/paired-comparison.ts`, which all three call.
 - **The guard of a JSON object** (an object that is neither null nor an array). It was in `src/ranking/json-qrels.ts`, `src/ranking/json-verdicts.ts` and `src/ranking/dataset-card.ts` (`isObject`), `src/structured/schema/is-record.ts` (`isRecord`) and inline in `ProbabilityComparer` of `src/classification/probability-comparer.ts`; `JsonDecision` was one more place (capricious #8014). Three families use it, so it moved into the core (ADR 0001): `isJsonObject` of `src/json/is-json-object.ts`, and each place calls it.
+- **The refusal of text that is not JSON.** It was in `src/ranking/json-qrels.ts` and `src/ranking/json-lines-file.ts`; `JsonVerdicts` and `JsonDecision` were the third and the fourth place (#10865). It is `parseJson` of `src/json/parse-json.ts`, and each reader gives its own message.
 
 ## Copies in source files
 
@@ -37,7 +38,15 @@ The paired bootstrap, the shell of the report page and the verdicts of many scor
 - Places: `asyncBuffer` of `src/ranking/parquet-file.ts` (copy, #8930, #8931, [ranking ADR 0022](adr/ranking/0022-a-corpus-stays-on-disk-and-is-read-by-id-or-in-order.md)), `buffer` of `OpenFile` in elt's `packages/codecs/parquet/src/open-file.ts` (a copy of this copy, elt 39b101830) and `recordsOf` of offers-evals' `apps/sob/src/tests.ts` (source), after the recipe "Read parquet rows at a Hub commit" of `@zukhruf/fs`, which fs ADR 0018 removed with the Hugging Face file system (#9032).
 - Same: `byteLength` from the `stat` of the handle, and `slice(start, end = size)` as positional `handle.read`s into a new `Uint8Array` of `end - start` bytes, whose `buffer` it gives; a slice that the file cannot fill is an `Error` that names the file and the bytes read of the bytes asked at `start`.
 - Changed: the copy is a function of its own that gives the `AsyncBuffer`, and its error names the file by its name in the file system; the source builds it inline in `recordsOf` and names `root/path` of its file system. The copy fills a slice by reads of at most 1 GiB until a read gives 0 bytes, as elt's does (#10162); the source still asks for a slice in one read, so it refuses a short read and cannot read a column chunk of 2 GiB. elt's also stops at an abort signal and remembers each error of a read.
+- The set of the errors of a read is a second copy too: `#readErrors` of `Decoder` in `src/ranking/parquet-file.ts` (copy, #10865) and `isReadFailure` of `OpenFile` in elt's `packages/codecs/parquet/src/open-file.ts` (source), so that an error of the read is not called a bad file. The decompressor case differs: elt's also keeps a `RangeError` of the decompressor out of "bad file", because it can be a lack of memory; here a good file whose page cannot be allocated is refused as bad data. Backlog #8994 covers this pair too.
 - A fix to one copy is made in all three, and the commit names the files. Backlog #8994 moves the adapter into one place designed from hyparquet's `asyncBufferFromFile` and the `FileSystem` port. It is due at this third place (root ADR 0001, rule 2); Ezz deferred it until elt's Parquet files source is released.
+
+**The rule of a path that a FileSystem of @zukhruf/fs takes (source code).**
+
+- Places: `isValidName` of `@zukhruf/fs`, `src/valid-name.ts` (source, not exported) and `pathRefusal` of `src/hugging-face/path-refusal.ts` (copy, #10865).
+- Same: Go's `fs.ValidPath`: a path split at `/` has no empty, `.` or `..` part.
+- Changed: the source throws a `TypeError`, as a name is the caller's argument, and on Windows also refuses a `\` and a `:`; the copy gives a `RefusedDataError` that names the config, the split and the path, as the path is what a card holds.
+- A fix to the rule is made in both, and the commit names both files. A third place asks `@zukhruf/fs` to export the rule.
 
 **A write through a draft beside the file and a rename (source code).**
 
@@ -49,7 +58,7 @@ The paired bootstrap, the shell of the report page and the verdicts of many scor
 **The readers of a JSON result that name the path they refuse (source code).**
 
 - Places: `src/ranking/json-verdicts.ts` (source) and `src/ranking/json-decision.ts` (copy, capricious #8014, [ADR 0020](adr/0020-a-decision-ships-a-change-only-when-its-success-measures-win-and-its-guardrails-hold.md)).
-- Same: `refused`, `object`, `string`, `number`, `oneOf`, `array`, `written`, `readTest` and `marginalInterval`: a `SyntaxError` "`<path>` of the … JSON is `<expected>`, not `<value as JSON>`". Both check an object with the core's `isJsonObject`.
+- Same: `refused`, `object`, `string`, `number`, `oneOf`, `array`, `written`, `readTest` and `marginalInterval`: a `RefusedDataError` "`<path>` of the … JSON is `<expected>`, not `<value as JSON>`". Both check an object with the core's `isJsonObject`.
 - Changed: the copy names "the decision JSON" where the source names "the verdicts JSON", adds `boolean`, and has no `atLeastOne` or `atLeastTwo`. The copy's `written` and `marginalInterval` say "decide the runs again" where the source's say "compare the runs again", and name "a decision" where the source names "a comparison"; a decision's test carries the same marginal interval since zukhruf #8364 ([ADR 0022](adr/0022-a-verdicts-record-carries-its-means-its-effect-size-and-its-intervals-method.md), [ADR 0023](adr/0023-the-marginal-and-simultaneous-interval-of-a-verdict-is-bca.md)).
 - A fix to one copy is made in both. A third JSON result format of this package moves the readers into one module of `./ranking`, designed from a schema validator's error paths, and every format uses it.
 
@@ -57,7 +66,7 @@ The paired bootstrap, the shell of the report page and the verdicts of many scor
 
 - Places: `compareRuns` of `src/ranking/compare-runs.ts` (source) and `readCoverage` of `src/ranking/json-verdicts.ts` (copy, #8686).
 - Same: each run of `ComparisonDesign.from(design).systems` has an entry in `coverage.unjudged`, and the refusal says "`<comparison>` compares `<run>`, and no coverage is of it; coverage of: `<runs>`".
-- Changed: `compareRuns` throws a `TypeError` for the first run without coverage and leaves out the coverage of a run outside the design; `JsonVerdicts.parse` throws a `SyntaxError` at `$.coverage.unjudged` that names every run without coverage, and another that names every run outside the design ("`<comparison>` does not compare `<run>`, and coverage is of it"), since `compareRuns` never writes one.
+- Changed: `compareRuns` throws a `TypeError` for the first run without coverage and leaves out the coverage of a run outside the design; `JsonVerdicts.parse` throws a `RefusedDataError` at `$.coverage.unjudged` that names every run without coverage, and another that names every run outside the design ("`<comparison>` does not compare `<run>`, and coverage is of it"), since `compareRuns` never writes one.
 - A fix to one copy is made in both, and the commit names both files. A third place moves the check beside `Coverage` in `src/ranking/comparison-result.ts`.
 
 **The confusion matrix of two lists of labels with the labels of the caller (source code).**
@@ -70,7 +79,7 @@ The paired bootstrap, the shell of the report page and the verdicts of many scor
 **The reading of one row of MTEB's qrels (source code).**
 
 - Places: `readQrels` of `src/ranking/hf-qrels.ts` (source) and `JsonLinesQrels.parse` of `src/ranking/json-lines-qrels.ts` (copy, #8963; backlog #9045 waits on a third consumer, [ranking ADR 0024](adr/ranking/0024-qrels-and-a-run-are-also-json-lines-under-the-keys-a-host-names.md)).
-- Same: the grade of a row is a whole number or its string, refused with `row.typeError` otherwise, and `Judgments.add` takes the row's place, its query id and its document id through `row.id`, and the grade as a string, as MTEB's RetrievalDatasetLoader casts a row.
+- Same: the grade of a row is a whole number or its string, refused with `row.fieldError` otherwise, and `Judgments.add` takes the row's place, its query id and its document id through `row.id`, and the grade as a string, as MTEB's RetrievalDatasetLoader casts a row.
 - Changed: `readQrels` reads the keys `query-id`, `corpus-id` and `score` from the rows of `RowFile`s, JSON Lines or parquet, and takes a `bigint` grade of parquet's INT64; `JsonLinesQrels.parse` reads the keys that the host names from the lines of a text, where JSON holds no `bigint`.
 - A fix to one copy is made in both, and the commit names both files. A third place moves the reading of a grade row into one function of `src/ranking/qrels-format.ts`, beside `Judgments`, that each reader calls.
 

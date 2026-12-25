@@ -8,6 +8,8 @@ Amended on 2026-12-10 (#7838): `read` is no longer the one way to load a collect
 
 Status: Accepted 2026-12-10 by Ezz ("Build it", backlog #7501).
 
+Amended 2026-12-25 (#10865): a refusal of what a file holds is a `RefusedDataError`; the checks of an argument keep their class.
+
 Decision-makers: the zukhruf session 0271221c, from the sources of the leaders below. No split is left for Ezz.
 
 BEIR 2.2.0 owns the folder format. Its `GenericDataLoader` (`beir/datasets/data_loader.py`) reads three files:

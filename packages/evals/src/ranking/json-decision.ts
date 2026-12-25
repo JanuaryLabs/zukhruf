@@ -1,6 +1,8 @@
 import { quantileMethodNames } from '@zukhruf/statistics';
 
 import { isJsonObject } from '../json/is-json-object.ts';
+import { parseJson } from '../json/parse-json.ts';
+import { RefusedDataError } from '../refused-data-error.ts';
 import { ALPHA } from '../scoring/paired-comparison.ts';
 import {
   type DecisionRule,
@@ -32,24 +34,29 @@ import type { DecisionResult } from './decision-result.ts';
  */
 export class JsonDecision {
   /**
-   * The result that `stringify` wrote, a key that the format does not know
-   * left out. A value of another shape is a SyntaxError that names its path,
+   * The result that `stringify` wrote, a key that the format does not know left
+   * out. A value of another shape is a RefusedDataError that names its path,
    * such as `$.measures[0].status`, and so is a value that contradicts the
    * rule: a rule with no success measure and no guardrail or with a measure
    * named twice, a margin that is not one finite number above 0, a relative
    * margin of a measure whose baseline mean is not above 0, a test with no
-   * marginal interval or a percentile one (written before the interval was
-   * BCa: decide the runs again), a paired count
-   * that is not a whole number of 0 or more or fewer than its ties, a
-   * difference that is not change − baseline, two bounds that one
-   * distribution cannot give, measures that are not the rule's in its order, a bound on the side that its direction
-   * does not test or at another level or threshold than the rule gives, a
-   * status that its bounds do not give, a secondary interval at another level
-   * or with a low above its high, and a decision that the statuses do not
-   * give.
+   * marginal interval or a percentile one (written before the interval was BCa:
+   * decide the runs again), a paired count that is not a whole number of 0 or
+   * more or fewer than its ties, a difference that is not change − baseline,
+   * two bounds that one distribution cannot give, measures that are not the
+   * rule's in its order, a bound on the side that its direction does not test
+   * or at another level or threshold than the rule gives, a status that its
+   * bounds do not give, a secondary interval at another level or with a low
+   * above its high, and a decision that the statuses do not give.
    */
   parse(text: string): DecisionResult {
-    const root = object(JSON.parse(text), '$');
+    const root = object(
+      parseJson(
+        text,
+        ({ message }) => `The decision JSON is not JSON: ${message}`,
+      ),
+      '$',
+    );
     const rule = readRule(root.rule);
     const expected = [
       ...rule.success.map((measure) => ({ role: 'success', measure }) as const),
@@ -137,8 +144,12 @@ type Measured = {
 
 type Read<T> = (value: unknown, at: string) => T;
 
-function refused(at: string, expected: string, value: unknown): SyntaxError {
-  return new SyntaxError(
+function refused(
+  at: string,
+  expected: string,
+  value: unknown,
+): RefusedDataError {
+  return new RefusedDataError(
     `${at} of the decision JSON is ${expected}, not ${JSON.stringify(value)}`,
   );
 }
@@ -184,10 +195,10 @@ function array<T>(value: unknown, at: string, each: Read<T>): T[] {
 }
 
 // A key that a file written before the format carried it lacks: a
-// SyntaxError that says to decide the runs again.
+// RefusedDataError that says to decide the runs again.
 function written(value: unknown, at: string, carried: string): unknown {
   if (value === undefined)
-    throw new SyntaxError(
+    throw new RefusedDataError(
       `${at} of the decision JSON is missing: the file was written before ${carried}; decide the runs again`,
     );
   return value;
@@ -205,7 +216,7 @@ function readTest(value: unknown): ComparisonTest {
 // The marginal interval that the decision's bounds are cut from: the BCa
 // method at a level above 0 and below 1, its quantiles read by a method of
 // numpy.quantile. A percentile interval is a file written before the marginal
-// interval was BCa (ADR 0023): a SyntaxError that says to decide the runs
+// interval was BCa (ADR 0023): a RefusedDataError that says to decide the runs
 // again.
 function marginalInterval(value: unknown, at: string): MarginalInterval {
   const read = object(
@@ -213,7 +224,7 @@ function marginalInterval(value: unknown, at: string): MarginalInterval {
     at,
   );
   if (read.method === 'percentile')
-    throw new SyntaxError(
+    throw new RefusedDataError(
       `${at}.method of the decision JSON is "percentile": the file was written before the marginal interval was BCa; decide the runs again`,
     );
   const level = number(read.level, `${at}.level`);

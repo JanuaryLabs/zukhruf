@@ -2,6 +2,8 @@ import type { FileHandle } from 'node:fs/promises';
 
 import type { FileSystem } from '@zukhruf/fs';
 
+import { parseJson } from '../json/parse-json.ts';
+import { RefusedDataError } from '../refused-data-error.ts';
 import { type Placed, Row, type RowFile } from './row.ts';
 
 // The bytes that one read takes: a pass reads the file in these steps, and a
@@ -106,17 +108,12 @@ export function* textRows(text: string, name: string): Generator<Row> {
 }
 
 function parsed(where: string, line: string): Row {
-  let value: unknown;
-  try {
-    value = JSON.parse(line);
-  } catch (error) {
-    if (!(error instanceof SyntaxError)) throw error;
-    throw new SyntaxError(`${where} is not JSON: ${JSON.stringify(line)}`, {
-      cause: error,
-    });
-  }
+  const value = parseJson(
+    line,
+    () => `${where} is not JSON: ${JSON.stringify(line)}`,
+  );
   if (typeof value !== 'object' || value === null || Array.isArray(value))
-    throw new TypeError(
+    throw new RefusedDataError(
       `${where} is a JSON object, not ${JSON.stringify(value)}`,
     );
   return new Row(where, value);

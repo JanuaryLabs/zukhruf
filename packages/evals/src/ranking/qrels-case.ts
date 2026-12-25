@@ -1,3 +1,4 @@
+import { RefusedDataError } from '../refused-data-error.ts';
 import type { Weighted } from '../scoring/scorecard-scorer.ts';
 
 // What one query gives the scorers of a ranked list: its qrels, the grade of
@@ -18,7 +19,7 @@ export class QrelsCase implements Weighted {
   }) {
     for (const [id, grade] of expected)
       if (!Number.isInteger(grade))
-        throw new TypeError(
+        throw new RefusedDataError(
           `The grade of "${id}" is a whole number, not ${JSON.stringify(grade)}`,
         );
     this.expected = expected;

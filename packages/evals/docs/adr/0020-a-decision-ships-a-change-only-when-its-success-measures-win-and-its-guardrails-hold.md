@@ -6,6 +6,8 @@ Changed 2026-12-15, after the review of the first draft (`~/.claude/scratch/revi
 
 Changed 2026-12-18 (#8364): point 5 says each bound is a cut of the BCa interval (ADR 0023), where it was a percentile cut, and the decision's record names that interval in `test.interval`, as a comparison's does.
 
+Amended 2026-12-25 (#10865): a refusal of what a file holds is a `RefusedDataError`; the checks of an argument keep their class.
+
 Decision-makers: Ezz, on the plan (step D2 of capricious #8014: the rule belongs in `@zukhruf/evals`; Spotify's risk-aware Decision Rule 2 with roles in place of a free-standing rule; margins absolute or relative to the baseline's mean; GrowthBook's statuses; the direction from each scorer); the zukhruf session of D2, on the names, the one-sided levels, the bounds, the record and its JSON, from the evidence below and the survey `~/.claude/scratch/research/capricious-decision-api-2026-12-14/decision-api-experimentation.md`.
 
 ## Context

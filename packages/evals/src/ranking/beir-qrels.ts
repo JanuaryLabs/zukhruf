@@ -1,3 +1,4 @@
+import { RefusedDataError } from '../refused-data-error.ts';
 import { Judgments, type QrelsFormat, gradeLines } from './qrels-format.ts';
 import type { Qrels } from './qrels.ts';
 
@@ -15,14 +16,14 @@ export class BeirQrels implements QrelsFormat {
       const fields = line.replace(/\r$/, '').split('\t');
       const [query, document, grade] = fields;
       if (query === undefined || document === undefined || grade === undefined)
-        throw new RangeError(
+        throw new RefusedDataError(
           `Line ${index + 1} of BEIR's qrels TSV has 3 fields split by tabs, query document grade, not ${fields.length}: ${JSON.stringify(line)}`,
         );
       // BEIR reads the file with csv.reader and its default quote character
       // (data_loader.py:121-125), so a field that starts with a double quote
       // is a quoted field there, and another text here.
       if (fields.some((field) => field.startsWith('"')))
-        throw new RangeError(
+        throw new RefusedDataError(
           `Line ${index + 1} of BEIR's qrels TSV has a field that starts with a double quote, which BEIR reads as a quoted field: ${JSON.stringify(line)}`,
         );
       grades.add(

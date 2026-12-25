@@ -1,3 +1,4 @@
+import { RefusedDataError } from '../refused-data-error.ts';
 import type { RunScores } from './run-scores.ts';
 import { DECIMAL, trecId, trecLines } from './trec-lines.ts';
 
@@ -15,7 +16,7 @@ export class TrecRes {
   /**
    * Reads the run's name and the value of each measure for each query. An
    * `all` line must hold a number, and is not read: it is the mean of the
-   * lines above it.
+   * lines above it. Text that it refuses is a `RefusedDataError`.
    */
   parse(text: string): RunScores {
     let run: string | undefined;
@@ -28,7 +29,7 @@ export class TrecRes {
         query === undefined ||
         value === undefined
       )
-        throw new RangeError(
+        throw new RefusedDataError(
           `Line ${number} of the trec_eval -q scores has 3 fields, measure query value, not ${fields.length}: ${JSON.stringify(line)}`,
         );
       if (measure === RUN_ID && query === ALL) {
@@ -37,7 +38,7 @@ export class TrecRes {
       }
       const parsed = Number(value);
       if (!DECIMAL.test(value) || !Number.isFinite(parsed))
-        throw new RangeError(
+        throw new RefusedDataError(
           `Line ${number} of the trec_eval -q scores: the value of ${measure} for "${query}" is a finite decimal number, not ${JSON.stringify(value)}`,
         );
       if (query === ALL) continue;
@@ -46,13 +47,13 @@ export class TrecRes {
         () => new Map<string, number>(),
       );
       if (queries.has(query))
-        throw new RangeError(
+        throw new RefusedDataError(
           `Line ${number} of the trec_eval -q scores gives ${measure} for "${query}" a second time`,
         );
       queries.set(query, parsed);
     }
     if (run === undefined)
-      throw new RangeError(
+      throw new RefusedDataError(
         `The trec_eval -q scores hold no line "${RUN_ID} ${ALL} <run>"`,
       );
     return { run, scores };

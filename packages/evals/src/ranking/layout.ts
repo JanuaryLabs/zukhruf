@@ -2,6 +2,7 @@ import { join } from 'node:path';
 
 import type { FileSystem } from '@zukhruf/fs';
 
+import { RefusedDataError } from '../refused-data-error.ts';
 import type { Corpus, Document } from './corpus.ts';
 import { Drafts } from './drafts.ts';
 import { readCorpus } from './file-corpus.ts';
@@ -26,7 +27,8 @@ import type { Topics, TopicsData } from './topics.ts';
  * query is a `Q`, which the layout's `QueryFormat` reads from its row and
  * writes back (ranking ADR 0019). A layout reads each file of the corpus and
  * the queries in one pass as a stream, and the corpus keeps the documents in
- * their files (ranking ADR 0022).
+ * their files (ranking ADR 0022). `read` and `readTopics` refuse what a file
+ * holds with a `RefusedDataError`.
  */
 export interface Layout<Q = string> {
   read(fileSystem: FileSystem): Promise<SplitData<Q>>;
@@ -180,7 +182,7 @@ export function splitData<Q>(
   const queries = new Map<string, Q>();
   for (const id of qrels.queries) {
     const box = boxes.get(id);
-    if (box === undefined) throw new RangeError(lackedQuery(id));
+    if (box === undefined) throw new RefusedDataError(lackedQuery(id));
     queries.set(id, box.query);
   }
 

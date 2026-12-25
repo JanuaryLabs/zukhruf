@@ -863,6 +863,12 @@ export type ReciprocalRankOptions = {
 };
 
 // @public
+export class RefusedDataError extends Error {
+    // (undocumented)
+    readonly name = "RefusedDataError";
+}
+
+// @public
 export class RelevanceEvaluator {
     constructor(judged: Qrels | TestCollection<unknown>, measures: readonly Measure[]);
     evaluate(run: Run): RunEvaluation;

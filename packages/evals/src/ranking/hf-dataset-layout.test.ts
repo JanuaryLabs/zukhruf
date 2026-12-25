@@ -392,7 +392,7 @@ void test.each(
       layout: new HfDatasetLayout({ subset: 'nope', split: 'test' }),
       files: AGENT_BACKLOG,
       error:
-        /^RangeError: README\.md has no config "nope-corpus"; its configs are search-corpus, search-queries, search-qrels, similar-corpus/,
+        /^RefusedDataError: README\.md has no config "nope-corpus"; its configs are search-corpus, search-queries, search-qrels, similar-corpus/,
     },
     {
       name: 'no default and no qrels config',
@@ -402,14 +402,14 @@ void test.each(
         'README.md': SCIFACT['README.md'].replace('default', 'judgments'),
       },
       error:
-        /^RangeError: README\.md has no config "default" or "qrels" for the qrels; its configs are judgments, corpus, queries$/,
+        /^RefusedDataError: README\.md has no config "default" or "qrels" for the qrels; its configs are judgments, corpus, queries$/,
     },
     {
       name: 'a split that the config lacks, which has more than one split',
       layout: new HfDatasetLayout({ subset: 'search', split: 'train' }),
       files: AGENT_BACKLOG,
       error:
-        /^RangeError: The config "search-qrels" of README\.md has no split "train", and more than one split: dev, test$/,
+        /^RefusedDataError: The config "search-qrels" of README\.md has no split "train", and more than one split: dev, test$/,
     },
     {
       name: 'a glob that matches no file',
@@ -422,7 +422,7 @@ void test.each(
         ),
       },
       error:
-        /^RangeError: The split "test" of the config "default" names the glob "qrels\/test-\*", which matches no file$/,
+        /^RefusedDataError: The split "test" of the config "default" names the glob "qrels\/test-\*", which matches no file$/,
     },
     {
       name: 'a file that is neither JSON Lines nor parquet',
@@ -435,7 +435,7 @@ void test.each(
         ),
       },
       error:
-        /^RangeError: The split "test" of the config "default" names "qrels\/test\.tsv", which is neither JSON Lines \(\.jsonl\) nor parquet \(\.parquet\)$/,
+        /^RefusedDataError: The split "test" of the config "default" names "qrels\/test\.tsv", which is neither JSON Lines \(\.jsonl\) nor parquet \(\.parquet\)$/,
     },
     {
       name: 'a split whose files have two extensions',
@@ -448,14 +448,14 @@ void test.each(
         ),
       },
       error:
-        /^RangeError: The split "test" of the config "default" names files of the extensions \.jsonl and \.parquet, and one split is read in one form$/,
+        /^RefusedDataError: The split "test" of the config "default" names files of the extensions \.jsonl and \.parquet, and one split is read in one form$/,
     },
     {
       name: 'a card with no front matter',
       layout: new HfDatasetLayout({ split: 'test' }),
       files: { ...SCIFACT, 'README.md': '# SciFact\n' },
       error:
-        /^SyntaxError: README\.md has no YAML front matter between two --- lines, so it names no configs$/,
+        /^RefusedDataError: README\.md has no YAML front matter between two --- lines, so it names no configs$/,
     },
   ],
   ({ name, layout, files, error }) =>

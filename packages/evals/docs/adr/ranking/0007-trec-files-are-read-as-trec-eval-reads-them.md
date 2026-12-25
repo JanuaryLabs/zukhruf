@@ -6,6 +6,8 @@ Superseded in part on 2026-12-11 (#7891) for the API shape: `Qrels.fromTrec` and
 
 Status: Accepted 2026-12-10 by Ezz ("Build it", backlog #7501).
 
+Amended 2026-12-25 (#10865): a refusal of what a file holds is a `RefusedDataError`; the checks of an argument keep their class.
+
 Decision-makers: the zukhruf session 0271221c, from the sources of the leaders below. No split is left for Ezz.
 
 trec_eval owns the two TREC formats (usnistgov/trec_eval@5a3423cf, the main branch):

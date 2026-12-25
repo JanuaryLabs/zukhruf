@@ -7,17 +7,16 @@ import {
   readFile,
 } from '@zukhruf/fs';
 
+import { RefusedDataError } from '../refused-data-error.ts';
 import { DatasetCard } from './dataset-card.ts';
+import { pathRefusal } from './path-refusal.ts';
 
 /** A reason that a folder is not a Hugging Face dataset whose card names every data file. */
 export type DatasetProblem =
   /** The folder has no `README.md`. */
   | { readonly kind: 'missing-card' }
-  /** `DatasetCard` refuses the card or the data files of one of its configs. */
-  | {
-      readonly kind: 'refused-card';
-      readonly error: SyntaxError | TypeError | RangeError;
-    }
+  /** `DatasetCard` refuses the card or the data files of one of its configs, or a path of a split is not relative to the folder. */
+  | { readonly kind: 'refused-card'; readonly error: RefusedDataError }
   /** A path of a split matches no file, as `load_dataset` then fails. */
   | {
       readonly kind: 'unmatched-path';
@@ -78,11 +77,7 @@ export async function validateDataset(
       })),
     );
   } catch (error) {
-    if (
-      error instanceof SyntaxError ||
-      error instanceof TypeError ||
-      error instanceof RangeError
-    )
+    if (error instanceof RefusedDataError)
       return [{ kind: 'refused-card', error }];
     throw error;
   }
@@ -91,6 +86,11 @@ export async function validateDataset(
   const declared = new Set<string>();
   for (const { config, split, paths } of splits)
     for (const path of paths) {
+      const error = pathRefusal(CARD, { config, split, path });
+      if (error !== undefined) {
+        problems.push({ kind: 'refused-card', error });
+        continue;
+      }
       // glob matches folders too, as Go's fs.Glob does; datasets loads files only.
       const found = (await glob(fileSystem, path)).filter((each) =>
         data.has(each),

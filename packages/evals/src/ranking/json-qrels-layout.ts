@@ -1,10 +1,20 @@
 import type { FileSystem } from '@zukhruf/fs';
 
-import { JsonQrels } from './json-qrels.ts';
+import { JsonQrels, parseJsonQrels } from './json-qrels.ts';
 import { CollectionFiles, type Layout } from './layout.ts';
+import type { QrelsFormat } from './qrels-format.ts';
 import { type QueryFormat, type WhenText, orText } from './query-format.ts';
 import type { SplitData } from './topics-with-qrels.ts';
 import type { Topics, TopicsData } from './topics.ts';
+
+const QRELS = 'qrels.json';
+
+// JsonQrels knows no file, so its error of text that is not JSON names the
+// format; the layout knows the file and names it.
+const FORMAT: QrelsFormat = {
+  parse: (text) => parseJsonQrels(text, QRELS),
+  stringify: (qrels) => new JsonQrels().stringify(qrels),
+};
 
 /** `corpus.jsonl`, `queries.jsonl` and ranx's `qrels.json`. */
 export class JsonQrelsLayout<Q = string> implements Layout<Q> {
@@ -15,11 +25,7 @@ export class JsonQrelsLayout<Q = string> implements Layout<Q> {
   /** Reads and writes each query as its `text` (`TextQuery`). */
   constructor(...none: WhenText<Q, []>);
   constructor(options?: { readonly queries?: QueryFormat<Q> }) {
-    this.#files = new CollectionFiles(
-      'qrels.json',
-      new JsonQrels(),
-      orText(options?.queries),
-    );
+    this.#files = new CollectionFiles(QRELS, FORMAT, orText(options?.queries));
   }
 
   read(fileSystem: FileSystem): Promise<SplitData<Q>> {

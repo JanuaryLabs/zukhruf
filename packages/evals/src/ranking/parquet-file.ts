@@ -10,6 +10,7 @@ import { compressors } from 'hyparquet-compressors';
 
 import type { FileSystem } from '@zukhruf/fs';
 
+import { RefusedDataError } from '../refused-data-error.ts';
 import { type Placed, Row, type RowFile } from './row.ts';
 
 /**
@@ -27,12 +28,12 @@ export class ParquetFile implements RowFile {
 
   async *rows(fileSystem: FileSystem): AsyncGenerator<Placed> {
     await using handle = await fileSystem.open(this.name);
-    const file = await asyncBuffer(handle, this.name);
-    const metadata = await readMetadata(file, this.name);
+    const file = new Decoder(await asyncBuffer(handle, this.name), this.name);
+    const metadata = await file.metadata();
     let rowStart = 0;
     for (const group of metadata.row_groups) {
       const rowEnd = rowStart + Number(group.num_rows);
-      const rows = await read(file, metadata, rowStart, rowEnd);
+      const rows = await file.rows(metadata, rowStart, rowEnd);
       for (const [index, fields] of rows.entries())
         yield {
           at: rowStart + index,
@@ -44,9 +45,8 @@ export class ParquetFile implements RowFile {
 
   async row(fileSystem: FileSystem, at: number): Promise<Row | undefined> {
     await using handle = await fileSystem.open(this.name);
-    const file = await asyncBuffer(handle, this.name);
-    const metadata = await readMetadata(file, this.name);
-    const [fields] = await read(file, metadata, at, at + 1);
+    const file = new Decoder(await asyncBuffer(handle, this.name), this.name);
+    const [fields] = await file.rows(await file.metadata(), at, at + 1);
     return fields === undefined ? undefined : this.#row(at, fields);
   }
 
@@ -71,34 +71,68 @@ export class ParquetFile implements RowFile {
 const NOT_PARQUET =
   /^parquet (?:file invalid|file is too short|metadata length)/;
 
-async function readMetadata(
-  file: AsyncBuffer,
-  name: string,
-): Promise<FileMetaData> {
-  try {
-    return await parquetMetadataAsync(file);
-  } catch (error) {
-    if (Error.isError(error) && NOT_PARQUET.test(error.message))
-      throw new SyntaxError(`${name} is not a parquet file: ${error.message}`, {
+// What hyparquet decodes of one open file. hyparquet throws an Error, a
+// TypeError or a RangeError for damaged bytes, by where they stop it, so each
+// error of a decode is a refusal of what the file holds, but for the errors
+// of the read of its bytes, which pass as they are.
+class Decoder {
+  readonly #file: AsyncBuffer;
+  readonly #name: string;
+  readonly #readErrors = new Set<unknown>();
+
+  constructor(file: AsyncBuffer, name: string) {
+    this.#name = name;
+    this.#file = {
+      byteLength: file.byteLength,
+      slice: async (start, end = file.byteLength) => {
+        // Damaged metadata names bytes that the file does not have.
+        if (start < 0 || end < start || end > file.byteLength)
+          throw new Error(
+            `the bytes ${start} to ${end} are not in its ${file.byteLength} bytes`,
+          );
+        try {
+          return await file.slice(start, end);
+        } catch (error) {
+          this.#readErrors.add(error);
+          throw error;
+        }
+      },
+    };
+  }
+
+  metadata(): Promise<FileMetaData> {
+    return this.#decoded(() => parquetMetadataAsync(this.#file));
+  }
+
+  rows(
+    metadata: FileMetaData,
+    rowStart: number,
+    rowEnd: number,
+  ): Promise<Record<string, unknown>[]> {
+    return this.#decoded(() =>
+      parquetReadObjects({
+        file: this.#file,
+        metadata,
+        rowStart,
+        rowEnd,
+        compressors,
+      }),
+    );
+  }
+
+  async #decoded<T>(decode: () => Promise<T>): Promise<T> {
+    try {
+      return await decode();
+    } catch (error) {
+      if (!Error.isError(error) || this.#readErrors.has(error)) throw error;
+      const refusal = NOT_PARQUET.test(error.message)
+        ? 'is not a parquet file'
+        : 'cannot be decoded as parquet';
+      throw new RefusedDataError(`${this.#name} ${refusal}: ${error.message}`, {
         cause: error,
       });
-    throw error;
+    }
   }
-}
-
-function read(
-  file: AsyncBuffer,
-  metadata: FileMetaData,
-  rowStart: number,
-  rowEnd: number,
-): Promise<Record<string, unknown>[]> {
-  return parquetReadObjects({
-    file,
-    metadata,
-    rowStart,
-    rowEnd,
-    compressors,
-  });
 }
 
 // The most bytes that one read asks for: Node cuts the length of a read to 32

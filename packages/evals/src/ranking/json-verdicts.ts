@@ -1,6 +1,8 @@
 import { DifferenceInterval, quantileMethodNames } from '@zukhruf/statistics';
 
 import { isJsonObject } from '../json/is-json-object.ts';
+import { parseJson } from '../json/parse-json.ts';
+import { RefusedDataError } from '../refused-data-error.ts';
 import type { PairVerdict } from '../scoring/all-pairs-verdicts.ts';
 import type {
   AdjustedVerdict,
@@ -41,23 +43,29 @@ type Decided = TestedVerdict['result'];
 export class JsonVerdicts {
   /**
    * The result that `stringify` wrote, each difference a `DifferenceInterval`,
-   * and a key that the format does not know left out. A value of another
-   * shape, the gate's rules included (an open gate's primary verdict is
-   * better; a closed gate's secondary verdicts are inconclusive or untested),
-   * is a SyntaxError that names its path, such as `$.verdicts[0].primary`. A
+   * and a key that the format does not know left out. A value of another shape,
+   * the gate's rules included (an open gate's primary verdict is better; a
+   * closed gate's secondary verdicts are inconclusive or untested), is a
+   * RefusedDataError that names its path, such as `$.verdicts[0].primary`. A
    * tested verdict with no simultaneous interval is a file written before
-   * verdicts had one (ADR 0019): a SyntaxError that says to compare the runs
-   * again; so is a test with no marginal interval and a tested verdict with no
-   * means or no effect size (ADR 0022), whose means must differ by its
+   * verdicts had one (ADR 0019): a RefusedDataError that says to compare the
+   * runs again; so is a test with no marginal interval and a tested verdict
+   * with no means or no effect size (ADR 0022), whose means must differ by its
    * observed difference. A better or worse verdict takes a half-line from 0,
    * and an inconclusive one two bounds, low at most high, at a level in (0, 1),
-   * or none: another pairing is a SyntaxError. A coverage that has no entry for
-   * a run of the design, or has one for a run outside it, which `compareRuns`
-   * never gives, is a SyntaxError that names the comparison and each such
-   * run.
+   * or none: another pairing is a RefusedDataError. A coverage that has no
+   * entry for a run of the design, or has one for a run outside it, which
+   * `compareRuns` never gives, is a RefusedDataError that names the comparison
+   * and each such run.
    */
   parse(text: string): ComparisonResult {
-    const root = object(JSON.parse(text), '$');
+    const root = object(
+      parseJson(
+        text,
+        ({ message }) => `The verdicts JSON is not JSON: ${message}`,
+      ),
+      '$',
+    );
     const design = object(root.design, '$.design');
     const declared = {
       comparison: string(root.comparison, '$.comparison'),
@@ -121,8 +129,12 @@ export class JsonVerdicts {
 
 type Read<T> = (value: unknown, at: string) => T;
 
-function refused(at: string, expected: string, value: unknown): SyntaxError {
-  return new SyntaxError(
+function refused(
+  at: string,
+  expected: string,
+  value: unknown,
+): RefusedDataError {
+  return new RefusedDataError(
     `${at} of the verdicts JSON is ${expected}, not ${JSON.stringify(value)}`,
   );
 }
@@ -196,14 +208,14 @@ function readTest(value: unknown): ComparisonTest {
 // The marginal interval of a comparison's verdicts: the BCa method at a level
 // above 0 and below 1, its quantiles read by a method of numpy.quantile. A
 // percentile interval is a file written before the marginal interval was BCa
-// (ADR 0023): a SyntaxError that says to compare the runs again.
+// (ADR 0023): a RefusedDataError that says to compare the runs again.
 function marginalInterval(value: unknown, at: string): MarginalInterval {
   const read = object(
     written(value, at, 'a comparison named its marginal interval'),
     at,
   );
   if (read.method === 'percentile')
-    throw new SyntaxError(
+    throw new RefusedDataError(
       `${at}.method of the verdicts JSON is "percentile": the file was written before the marginal interval was BCa; compare the runs again`,
     );
   const level = number(read.level, `${at}.level`);
@@ -236,13 +248,13 @@ function readCoverage(
     (system) => !Object.hasOwn(unjudged, system),
   );
   if (uncovered.length > 0)
-    throw new SyntaxError(
+    throw new RefusedDataError(
       `$.coverage.unjudged of the verdicts JSON: ${comparison} compares ${uncovered.join(', ')}, and no coverage is of ${uncovered.length === 1 ? 'it' : 'them'}; coverage of: ${Object.keys(unjudged).join(', ')}`,
     );
   const compared = new Set<string>(systems);
   const outside = Object.keys(unjudged).filter((run) => !compared.has(run));
   if (outside.length > 0)
-    throw new SyntaxError(
+    throw new RefusedDataError(
       `$.coverage.unjudged of the verdicts JSON: ${comparison} does not compare ${outside.join(', ')}, and coverage is of ${outside.length === 1 ? 'it' : 'them'}; ${comparison} compares: ${systems.join(', ')}`,
     );
   return { k, unjudged };
@@ -287,11 +299,11 @@ function tested(value: unknown, at: string): TestedVerdict {
   };
 }
 
-// A key that files written before a verdict carried it lack: a SyntaxError
+// A key that files written before a verdict carried it lack: a RefusedDataError
 // that says to compare the runs again.
 function written(value: unknown, at: string, carried: string): unknown {
   if (value === undefined)
-    throw new SyntaxError(
+    throw new RefusedDataError(
       `${at} of the verdicts JSON is missing: the file was written before ${carried}; compare the runs again`,
     );
   return value;
