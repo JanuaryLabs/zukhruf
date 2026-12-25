@@ -14,8 +14,9 @@ const ESLINT_CONFIG = /^eslint\.config\.[cm]?[jt]s$/;
 
 /**
  * #5263: @zukhruf/eslint renamed its kit config from `react` to `shadcn`
- * (#4990, its ADR 0011) and keeps `react` as a deprecated alias for one
- * release. In each eslint.config of the repo, `configs['react']` and
+ * (#4990, its ADR 0011). The deprecated alias `react` is gone (#5295), so a
+ * config that still names it does not load, and this migration writes the new
+ * name. In each eslint.config of the repo, `configs['react']` and
  * `configs.react` of the default import of `@zukhruf/eslint` become
  * `configs['shadcn']`, and `'zukhruf/react'` in an `extends` array becomes
  * `'zukhruf/shadcn'`. `@zukhruf/eslint/react`, the community React preset, is
