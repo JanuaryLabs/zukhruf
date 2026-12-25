@@ -35,7 +35,8 @@ export class Snapshot {
   // Runs a command from the PATH, or a file at an absolute path, in the
   // snapshot. An exit code other than 0 is a result, not an error. A command
   // that cannot start throws the StartError of @zukhruf/process, whose cause
-  // is the error of Node. No shell runs.
+  // is the error of Node. No shell runs, but on Windows a `.cmd` file runs
+  // through `cmd.exe`.
   async run(
     command: string,
     args: readonly string[],
