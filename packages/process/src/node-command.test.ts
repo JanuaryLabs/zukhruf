@@ -6,7 +6,7 @@ import { join } from 'node:path';
 
 import { createClock } from '@sinonjs/fake-timers';
 
-import { poll } from '@zukhruf/async';
+import { poll, untilAborted } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 
@@ -30,6 +30,7 @@ import {
 } from './testing/processes.ts';
 
 const index = import.meta.resolve('./index.ts');
+const sleep = await programPath('sleep');
 
 const node = (source: string, options: Partial<NodeCommandOptions> = {}) =>
   new NodeCommand(source, {
@@ -434,6 +435,58 @@ test('an abort after the ready message stops the process, and its end is SIGTERM
   assert.deepEqual(await started.process.ended, { signal: 'SIGTERM' });
 });
 
+test('a stop while a child outside the group holds the IPC channel gives its messages until the grace has passed on the clock since the group was gone, and then the end; a next that waits rejects with that end, and the child lives on', async (t) => {
+  // Arrange: the child opens the channel that the program hands to it.
+  const clock = createClock();
+  const holder = `process.on('SIGUSR2', () => process.send({ type: 'late' }));
+    process.send({ type: 'up', pid: process.pid });
+    setInterval(() => {}, 1000);`;
+  const started = await node(
+    `import { spawn } from 'node:child_process';
+     spawn(process.execPath, ['-e', ${JSON.stringify(holder)}], {
+       detached: true,
+       stdio: ['ignore', 'ignore', 'ignore', 4],
+       env: { NODE_CHANNEL_FD: '3', NODE_CHANNEL_SERIALIZATION_MODE: 'advanced' },
+     });
+     setInterval(() => {}, 1000);`,
+    { clock, grace: 3000 },
+  ).start({ ready: { message: 'up' } });
+  const child = Number(started.readyMessage['pid']);
+  using _child = new Processes([child]);
+  const next = started
+    .next('never', { signal: t.signal })
+    .catch((error: unknown) => error);
+  let settled = false;
+
+  try {
+    // Act: the stop sees the empty group at once, or at its next poll, 10 ms
+    // later on the clock. So the grace ends at 3000 or at 3010.
+    const stopped = started.process.stop().finally(() => {
+      settled = true;
+    });
+    await started.process.exited;
+    await poll(
+      async () => (groupExists(started.process.pid) ? undefined : true),
+      { interval: 5, clock: globalThis, signal: t.signal },
+    );
+    await clock.tickAsync(2999);
+    process.kill(child, 'SIGUSR2');
+    await started.next('late', { signal: t.signal });
+    const settledBefore = settled;
+    await clock.tickAsync(11);
+    const end = await untilAborted(stopped, t.signal);
+
+    // Assert
+    assert.deepEqual([settledBefore, end], [false, { signal: 'SIGTERM' }]);
+    const error = await next;
+    assert.ok(error instanceof ProcessEndedError);
+    assert.deepEqual(error.end, { signal: 'SIGTERM' });
+    assert.equal(running(child), true);
+  } finally {
+    killGroup(started.process.pid);
+  }
+});
+
 test('start({ ready: { line } }) of a NodeCommand resolves at that line of stdout, and readyLine is that line', async () => {
   // Arrange
   const startedAt = performance.now();
@@ -589,6 +642,36 @@ test('an abort of run() rejects with its reason once the group is empty', async 
     assert.equal(groupExists(pgid), false);
   } finally {
     killGroup(pgid);
+  }
+});
+
+test('an abort of run() rejects with its reason once the group is gone, also while a child that left the group holds the IPC channel', async (t) => {
+  // Arrange: a run that waited for the channel would end with the child, and
+  // one that waited out the grace would time out here.
+  await using folder = await new TemporaryFiles().directory('process-');
+  const pids = join(folder.path, 'pids');
+  const controller = new AbortController();
+  const reason = new Error('gave up');
+  const run = node(
+    `import { spawn } from 'node:child_process';
+     import { writeFileSync } from 'node:fs';
+     const child = spawn(${JSON.stringify(sleep)}, ['60'], { detached: true, stdio: ['ignore', 'ignore', 'ignore', 4] });
+     writeFileSync(${JSON.stringify(pids)}, process.pid + '\\n' + child.pid + '\\n');
+     setInterval(() => {}, 1000);`,
+    { grace: 3_600_000 },
+  ).run({ signal: controller.signal });
+  const [pid, child] = await pidsIn(pids, t.signal);
+  using _child = new Processes([child]);
+  try {
+    // Act
+    controller.abort(reason);
+    const rejected = assert.rejects(run, (error) => error === reason);
+    await untilAborted(rejected, t.signal);
+
+    // Assert
+    assert.deepEqual([groupExists(pid), running(child)], [false, true]);
+  } finally {
+    killGroup(pid);
   }
 });
 

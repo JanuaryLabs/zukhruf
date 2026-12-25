@@ -51,7 +51,8 @@ export interface Target {
   readonly cwd: string | undefined;
   /**
    * Milliseconds from SIGTERM to SIGKILL, of the keeper and of a stop, and from
-   * the end of the group to the close of the outputs, of a stop.
+   * the end of the group to the close of the outputs and the IPC channel, of a
+   * stop.
    */
   readonly grace: number;
   /** Names the process in each error. */
@@ -108,10 +109,12 @@ export async function runUnderKeeper(
       ? undefined
       : stopOnAbort(target, subprocess.pid, exit.wait(), signal);
   // The run rejects and gives no output, and a process outside the group can
-  // hold the outputs for ever.
+  // hold the outputs and the IPC channel for ever.
   void stopped?.promise.then(() => {
     subprocess.stdout.destroy();
     subprocess.stderr.destroy();
+    if (subprocess.nodeChildProcess.connected)
+      subprocess.nodeChildProcess.disconnect();
   });
   const result = await subprocess;
   if (signal?.aborted) {
@@ -172,6 +175,8 @@ export async function startUnderKeeper<Found extends object>(
     const limit = target.clock.setTimeout(() => {
       for (const output of [subprocess.stdout, subprocess.stderr])
         if (output instanceof Socket) void endOutput(output);
+      if (subprocess.nodeChildProcess.connected)
+        subprocess.nodeChildProcess.disconnect();
     }, target.grace);
     await subprocess;
     target.clock.clearTimeout(limit);

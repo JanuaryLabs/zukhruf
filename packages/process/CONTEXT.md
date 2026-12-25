@@ -32,7 +32,7 @@ SIGTERM and then SIGCONT to the process group of a started process, and SIGKILL 
 _Avoid_: Kill (for the two steps together)
 
 **Grace**:
-The time from SIGTERM to SIGKILL in a stop, and the longest time that a stop then waits for the outputs. 5 seconds unless the caller gives one.
+The time from SIGTERM to SIGKILL in a stop, and the longest time that a stop then waits for the outputs and for the IPC channel of a `NodeCommand`. 5 seconds unless the caller gives one.
 
 **Signal** (of a started process):
 One signal sent to the program alone, not to its group. It reaches only a program that has not ended.
