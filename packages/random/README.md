@@ -61,7 +61,7 @@ Both copies of the port today give the stream of `default_rng(4294967295)` for t
 
 ## Limits
 
-The package ports the calls that its users make, and no more. A call outside its proven paths throws a `RangeError`, so it never gives numbers that NumPy does not give:
+The package ports the calls that its users make, and no more. A call outside its proven paths throws a `RangeError` or a `TypeError`, or TypeScript refuses it, so the package never gives numbers that NumPy does not give:
 
 - `Generator.integers` takes a range `high − low` of at most 2^53, the largest range whose integers a `number` holds exactly; above it, it throws a `RangeError` that names 2^53, where NumPy draws any `int64` range. It reads the range as a `bigint`, so `integers(-1, 2 ** 53, size)`, a range of 2^53 + 1 that `high - low` in numbers rounds to 2^53, throws. `RandomState.randint` takes a range of at most 2^32. NumPy uses 64-bit draws above that range. Both take `low` and `high` from −2^53 to 2^53 and throw a `RangeError` for a bound outside them, where NumPy takes any `int64`, because a `number` does not hold each integer there. A bound that is not an integer truncates toward zero, as NumPy casts it to `int64`, so `randint(0, 0.5, 1)` throws `high <= 0`. A NaN or infinite bound throws a `RangeError` with NumPy's message. A range of 0 or less throws, as NumPy raises `ValueError: low >= high`. When `low` is 0, NumPy says `high <= 0`, and `Generator.integers` and `RandomState.randint` say it too. `RandomState.randint` throws for both today. `NumpyGenerator.integers` does not: `integers(5, 5, 1)` gives `[5]`, and a range above 2^32 gives numbers that NumPy does not give. Both throw in the package. `Generator.integers` and `RandomState.randint` of size 0 give `[]` for all bounds, as NumPy does.
 - `Generator.choice` takes a population of at most 2^53, the range of `integers`, with or without replacement. Without replacement, it uses Floyd's algorithm only. A population above 10,000 with a size above a 50th of it throws, because NumPy shuffles the tail of a permutation there. A size above the population throws, as NumPy raises a `ValueError`. A population of 0 or less with a size above 0 throws, as NumPy raises a `ValueError`.
@@ -75,14 +75,14 @@ The package ports the calls that its users make, and no more. A call outside its
 
 ## What it does not do
 
-| What                                                                                     | Trigger                                             |
-| ---------------------------------------------------------------------------------------- | --------------------------------------------------- |
-| other distributions, such as `normal` and `binomial`                                     | a user draws from that distribution                 |
-| other bit generators: `Philox`, `SFC64`, `PCG64DXSM`, `MT19937` from a `SeedSequence`    | a user draws from that bit generator                |
-| `Generator.integers` and `Generator.choice` above 2^53, `RandomState.randint` above 2^32 | a user draws such a range                           |
-| `Generator.choice` with `p`, or by the tail shuffle                                      | a user calls it                                     |
-| a global generator, such as `numpy.random.seed` and `numpy.random.randint`               | none: a user always holds its generator (NEP 19)    |
-| a `Generator` from a `SeedSequence` of many words, or `spawn`                            | a user seeds with a list of ints or spawns children |
+| What                                                                                                                                                       | Trigger                                             |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
+| other distributions, such as `normal` and `binomial`                                                                                                       | a user draws from that distribution                 |
+| other bit generators: `Philox`, `SFC64`, `PCG64DXSM`, `MT19937` from a `SeedSequence`                                                                      | a user draws from that bit generator                |
+| `Generator.integers` and `Generator.choice` above 2^53, `RandomState.randint` above 2^32, and a bound of `integers` or `randint` below −2^53 or above 2^53 | a user draws such a range or passes such a bound    |
+| `Generator.choice` with `p`, or by the tail shuffle                                                                                                        | a user calls it                                     |
+| a global generator, such as `numpy.random.seed` and `numpy.random.randint`                                                                                 | none: a user always holds its generator (NEP 19)    |
+| a `Generator` from a `SeedSequence` of many words, or `spawn`                                                                                              | a user seeds with a list of ints or spawns children |
 
 ## Proof
 

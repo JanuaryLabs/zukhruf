@@ -47,5 +47,5 @@ The rule that gives an integer from 0 to a maximum: it keeps the low bits of a d
 The rule that draws `k` distinct indices of `n` with `k` draws, and no list of all `n` indices. `Generator.choice` without replacement uses it, and then shuffles the result. `Generator.choice` with replacement uses Lemire's method through `integers`.
 
 **Proven path**:
-A call, with the sizes and the ranges of its arguments, that the golden test proves against NumPy 2.5.4. A call outside the proven paths throws a `RangeError`.
+A call, with the sizes and the ranges of its arguments, that the golden test proves against NumPy 2.5.4. A call outside the proven paths throws a `RangeError` or a `TypeError`, or TypeScript refuses it.
 _Avoid_: supported (a call that throws is not a call that NumPy refuses)
