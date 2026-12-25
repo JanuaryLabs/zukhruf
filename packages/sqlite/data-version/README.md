@@ -158,9 +158,12 @@ console.log(`The owner last wrote at ${written.toISOString()}`);
 ## API
 
 ```ts
+// What tells one moment of the database from the next.
+type ObservedDatabase = Disposable & { observe(): string };
+
 class DataVersion extends Gauge<number> implements Disposable {
   // ofExclusiveOwner gives the second argument; a caller gives only the path.
-  constructor(path: string, database?: Disposable & { observe(): string });
+  constructor(path: string, database?: ObservedDatabase);
   static ofExclusiveOwner(path: string): DataVersion;
   get current(): number;
   value(check: Check): Promise<number>; // of Gauge, from @zukhruf/async

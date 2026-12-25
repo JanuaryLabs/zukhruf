@@ -88,17 +88,16 @@ import { Worker } from './worker.ts';
 
 export { DatabaseError } from './database-error.ts';
 export { UnsupportedStartAfterError } from './start-after.ts';
-export { SqliteJobQueueWarning } from './sqlite-job-queue-warning.ts';
-export { TimekeeperWarning } from './timekeeper-warning.ts';
+export {
+  SqliteJobQueueWarning,
+  type SqliteJobQueueWarningCode,
+} from './sqlite-job-queue-warning.ts';
+export {
+  TimekeeperWarning,
+  type TimekeeperWarningSubject,
+} from './timekeeper-warning.ts';
 
-export type {
-  FetchOptions,
-  FoundJob,
-  JobQueue,
-  ListedQueue,
-  StartOptions,
-  WorkOptions,
-} from './job-queue.ts';
+export type * from './job-queue.ts';
 
 function toError(value: unknown): Error {
   return Error.isError(value) ? value : new Error(String(value));

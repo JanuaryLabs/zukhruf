@@ -54,6 +54,7 @@ The thread form of `@zukhruf/sqlite-notify` copies parts of this package's threa
 - `src/thread/engine-thread.ts` → sqlite-notify `src/thread/engine-thread.ts`: the host side of the clock and the thread's lifecycle.
 - `backoff` of `src/thread/sqlite-job-queue-thread.ts` → sqlite-notify `src/thread/notifications-thread.ts`.
 - `seen` and `startHost` of `src/thread/sqlite-job-queue-thread.test.ts` → sqlite-notify `src/thread/notifications-thread.test.ts`.
+- `watchTimeouts` of `src/thread/sqlite-job-queue-thread.test.ts`, with its `createHook` and the two maps it keeps → sqlite-notify `src/thread/notifications-thread.test.ts` (#6308), and a third place, `packages/testing/src/async/wait-for.test.ts`. The three are test helpers of different packages in one repository, so they stay copies ([testing ADR 0016](../../../testing/docs/adr/0016-a-test-helper-goes-into-an-area-when-three-repositories-have-its-knowledge-and-it-does-not-use-mock.md), #6895): a fix goes into all three files, and the commit names them.
 - The lock-wait test "runs the host's timers while a send waits for another process's write lock" of `src/thread/sqlite-job-queue-thread.test.ts` → sqlite-notify `src/thread/notifications-thread.test.ts` (#7980): the same order claim with `writeLock` and `lockHeld`, a notify and its hear in place of a send and findJobs.
 
 ## Copied from `@zukhruf/election`
@@ -70,7 +71,7 @@ The thread form of `@zukhruf/sqlite-notify` copies parts of this package's threa
 
 ## The replacement of a function that the whole process shares, for one test
 
-`DateFollowsClock` in `src/testing/date-follows-clock.ts` replaces `Date.now` as `src/testing/interpose.ts` of `@zukhruf/fs` replaces functions of `node:fs/promises`. `packages/context/test/helpers/date-follows-clock.ts` of deepagents copies it and also replaces `new Date()`. [The ledger of fs](../../../fs/docs/copied-code.md#copied-the-same-replacement-on-other-targets-8550) records each place and why it stays a copy (#8550).
+`DateFollowsClock` in `src/testing/date-follows-clock.ts` replaces `Date.now` as `src/testing/interpose.ts` of `@zukhruf/fs` replaces functions of `node:fs/promises`. `packages/context/src/testing/date-follows-clock.fixture.ts` of deepagents copies it and also replaces `new Date()`. [The ledger of fs](../../../fs/docs/copied-code.md#copied-the-same-replacement-on-other-targets-8550) records each place and why it stays a copy (#8550).
 
 ## Found when copy-check began to read shipped code (2026-12-16)
 

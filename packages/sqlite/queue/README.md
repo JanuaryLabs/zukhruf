@@ -210,6 +210,9 @@ A failure that no caller waits for is a process warning, in the shape of [root A
 The types that come from `pg-boss` (`Queue`, `SendOptions`, `Job`, `PgBossEventMap` and the others) are the types of pg-boss 12.39.0, as `src/job-queue.ts` and `src/index.ts` import them. pg-boss leaves `StartOptions` out of its exported types, so this package exports it, read off `PgBoss.start`. The package exports `FetchOptions` and `WorkOptions`: pg-boss's types without `priority` and `orderByCreatedOn`, which pg-boss ignores since 12.30.0 and removes in its next major: jobs are always fetched in priority, then creation order. A call that names either option does not compile, and this package does not read them ([ADR 0011](./docs/adr/0011-fetch-and-work-take-no-sort-options.md)).
 
 ```ts
+// The two sort options that pg-boss ignores.
+type IgnoredSortOption = 'priority' | 'orderByCreatedOn';
+
 // The subset of PgBoss, in the types of pg-boss. A PgBoss satisfies it as is.
 // FetchOptions and WorkOptions omit priority and orderByCreatedOn.
 interface JobQueue {
@@ -367,35 +370,39 @@ class UnsupportedStartAfterError extends Error {
   constructor(startAfter: string);
 }
 
+type SqliteJobQueueWarningCode =
+  | 'ZUKHRUF_SQLITE_QUEUE_STOP_FAIL_UNHEARD'
+  | 'ZUKHRUF_SQLITE_QUEUE_ERROR_LISTENER_THREW';
+
 class SqliteJobQueueWarning extends Error {
-  readonly code:
-    | 'ZUKHRUF_SQLITE_QUEUE_STOP_FAIL_UNHEARD'
-    | 'ZUKHRUF_SQLITE_QUEUE_ERROR_LISTENER_THREW';
+  readonly code: SqliteJobQueueWarningCode;
   readonly detail: string; // queue: <name>, then worker: <id>
   constructor(
     failure: unknown,
     subject: {
-      code: SqliteJobQueueWarning['code'];
+      code: SqliteJobQueueWarningCode;
       queue: string;
       worker: string;
     },
   );
 }
 
+type TimekeeperWarningSubject =
+  | { readonly schedule: string; readonly key: string }
+  | { readonly job: string };
+
 class TimekeeperWarning extends Error {
   readonly code: 'ZUKHRUF_SQLITE_QUEUE_SEND_IT_UNREPORTED';
   readonly detail: string; // schedule: <name>, then key: <key>; or job: <id>
-  constructor(
-    failure: unknown,
-    subject:
-      | { readonly schedule: string; readonly key: string }
-      | { readonly job: string },
-  );
+  constructor(failure: unknown, subject: TimekeeperWarningSubject);
 }
 ```
 
 ```ts
 // @zukhruf/sqlite-queue/thread
+// Also exports, as types, each type of the main entry that its declarations
+// use: JobQueue, FetchOptions, WorkOptions, IgnoredSortOption, FoundJob,
+// ListedQueue, StartOptions and SqliteJobQueueOptions.
 interface SqliteJobQueueThreadOptions extends SqliteJobQueueOptions {
   path: string;
   resourceLimits?: ResourceLimits; // node:worker_threads

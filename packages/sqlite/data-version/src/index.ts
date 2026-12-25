@@ -1,4 +1,4 @@
-export { DataVersion } from './data-version.ts';
+export { DataVersion, type ObservedDatabase } from './data-version.ts';
 export { lastWrite } from './last-write.ts';
 export {
   DeniedError,

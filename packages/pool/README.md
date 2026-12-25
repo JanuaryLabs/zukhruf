@@ -491,6 +491,11 @@ interface Computer {
   availableMemory(): number;
 }
 
+interface CapacityOptions {
+  readonly memoryPerWorker: number;
+  readonly computer: Computer;
+}
+
 interface PoolStats {
   readonly starting: number;
   readonly idle: number;
@@ -502,14 +507,29 @@ class Fixed implements Sizing {
   constructor(workers: number);
 }
 class Resources implements Sizing {
-  constructor(options: { memoryPerWorker: number; computer: Computer });
+  constructor(options: CapacityOptions);
 }
-class HillClimbing implements Sizing {
-  constructor(options: { memoryPerWorker: number; computer: Computer });
+
+// What a window of jobs at one size did.
+interface JobWindow {
+  readonly jobs: number;
+  readonly span: number; // milliseconds from the first job's end to the last job's end
+  readonly busy: number; // milliseconds the jobs took, summed
 }
-class Gradient implements Sizing {
-  constructor(options: { memoryPerWorker: number; computer: Computer });
+
+// The base of HillClimbing and Gradient. Exported as a type only.
+abstract class Climbing implements Sizing {
+  constructor(options: CapacityOptions);
+  protected abstract measure(window: JobWindow): number;
+  protected abstract pays(
+    ratio: number,
+    larger: number,
+    smaller: number,
+  ): boolean;
+  protected fewer(size: number): number;
 }
+class HillClimbing extends Climbing {}
+class Gradient extends Climbing {}
 
 class OnDemand implements Startup {}
 class Parallel implements Startup {}
@@ -521,8 +541,6 @@ class IdleTimeout implements Eviction {
   constructor(options: { after: number }); // RangeError: unless 0 < after <= 2147483647
 }
 ```
-
-`HillClimbing` and `Gradient` extend a class that the package does not export ([src/climbing.ts](./src/climbing.ts)).
 
 ## Recipes
 

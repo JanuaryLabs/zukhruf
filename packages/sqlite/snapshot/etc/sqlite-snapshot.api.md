@@ -34,11 +34,20 @@ export class MissingColumnsError extends Error {
 
 export { MissingError }
 
+// @public
+export class OwnerCopy implements Disposable {
+    // (undocumented)
+    [Symbol.dispose](): void;
+    // (undocumented)
+    readonly file: string;
+    // (undocumented)
+    static take(path: string): Promise<OwnerCopy>;
+}
+
 // @public (undocumented)
 export class Snapshot implements Disposable {
     // (undocumented)
     [Symbol.dispose](): void;
-    // Warning: (ae-forgotten-export) The symbol "OwnerCopy" needs to be exported by the entry point index.d.ts
     constructor(path: string, copy?: OwnerCopy);
     // (undocumented)
     all(sql: string, ...parameters: SQLInputValue[]): Record<string, SQLOutputValue>[];

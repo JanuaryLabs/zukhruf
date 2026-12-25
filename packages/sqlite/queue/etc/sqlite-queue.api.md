@@ -42,10 +42,8 @@ export class DatabaseError extends Error {
     name: string;
 }
 
-// Warning: (ae-forgotten-export) The symbol "SortOptions" needs to be exported by the entry point index.d.ts
-//
 // @public (undocumented)
-export type FetchOptions = Omit<FetchOptions_2, SortOptions>;
+export type FetchOptions = Omit<FetchOptions_2, IgnoredSortOption>;
 
 // @public (undocumented)
 export type FoundJob<T> = Omit<JobWithMetadata<T>, 'startedOn' | 'deadLetter' | 'retryDelayMax' | 'output' | 'sourceOutput' | 'policy' | 'signal'> & {
@@ -56,6 +54,9 @@ export type FoundJob<T> = Omit<JobWithMetadata<T>, 'startedOn' | 'deadLetter' | 
     output: unknown;
     sourceOutput: unknown;
 };
+
+// @public (undocumented)
+export type IgnoredSortOption = 'priority' | 'orderByCreatedOn';
 
 // @public (undocumented)
 export interface JobQueue {
@@ -195,30 +196,38 @@ export interface SqliteJobQueueOptions extends Pick<MaintenanceOptions, 'supervi
 // @public
 export class SqliteJobQueueWarning extends Error {
     constructor(failure: unknown, input: {
-        code: keyof typeof MESSAGES;
+        code: SqliteJobQueueWarningCode;
         queue: string;
         worker: string;
     });
-    // Warning: (ae-forgotten-export) The symbol "MESSAGES" needs to be exported by the entry point index.d.ts
-    //
     // (undocumented)
-    readonly code: keyof typeof MESSAGES;
+    readonly code: SqliteJobQueueWarningCode;
     // (undocumented)
     readonly detail: string;
 }
+
+// @public (undocumented)
+export type SqliteJobQueueWarningCode = 'ZUKHRUF_SQLITE_QUEUE_STOP_FAIL_UNHEARD' | 'ZUKHRUF_SQLITE_QUEUE_ERROR_LISTENER_THREW';
 
 // @public (undocumented)
 export type StartOptions = NonNullable<Parameters<PgBoss['start']>[0]>;
 
 // @public
 export class TimekeeperWarning extends Error {
-    // Warning: (ae-forgotten-export) The symbol "TimekeeperWarningSubject" needs to be exported by the entry point index.d.ts
     constructor(failure: unknown, subject: TimekeeperWarningSubject);
     // (undocumented)
     readonly code = "ZUKHRUF_SQLITE_QUEUE_SEND_IT_UNREPORTED";
     // (undocumented)
     readonly detail: string;
 }
+
+// @public
+export type TimekeeperWarningSubject = {
+    readonly schedule: string;
+    readonly key: string;
+} | {
+    readonly job: string;
+};
 
 // @public (undocumented)
 export class UnsupportedStartAfterError extends Error {
@@ -230,7 +239,7 @@ export class UnsupportedStartAfterError extends Error {
 }
 
 // @public (undocumented)
-export type WorkOptions = Omit<WorkOptions_2, SortOptions>;
+export type WorkOptions = Omit<WorkOptions_2, IgnoredSortOption>;
 
 // (No @packageDocumentation comment for this package)
 

@@ -1,5 +1,11 @@
 export type { Journal } from './journal.ts';
-export { open, type OwnerOptions, type ReaderOptions } from './open.ts';
+export {
+  type ConnectionOptions,
+  type DatabasePath,
+  open,
+  type OwnerOptions,
+  type ReaderOptions,
+} from './open.ts';
 export { PersistentWriteAheadLog } from './persistent-write-ahead-log.ts';
 export {
   SQLITE_BUSY,
@@ -26,4 +32,9 @@ export {
   UnavailableError,
 } from './unavailable-error.ts';
 export { UnchangedJournal } from './unchanged-journal.ts';
-export { type PageSize, WriteAheadLog } from './write-ahead-log.ts';
+export {
+  type PageSize,
+  type Synchronous,
+  WriteAheadLog,
+  type WriteAheadLogOptions,
+} from './write-ahead-log.ts';

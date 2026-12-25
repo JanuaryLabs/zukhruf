@@ -431,6 +431,22 @@ class LeaderObserver implements Disposable {
   [Symbol.dispose](): void;
 }
 
+// What SqliteElection prepares for a campaign. Exported as a type only.
+class SqliteAttempt {
+  readonly lock: FileLock; // of @zukhruf/fs
+  retries: number;
+  constructor(lock: FileLock);
+  lead(pipe: LeaderPipe): void;
+  close(): Promise<void>;
+}
+
+// The pipe that a leader serves for its term. Exported as a type only.
+class LeaderPipe {
+  static serve(heartbeatInterval: number, clock: Clock): Promise<LeaderPipe>;
+  get address(): string;
+  close(): Promise<void>;
+}
+
 type LeaveReason = 'closed' | 'ended'; // the leader closed its pipe, or the observer ended it
 
 export { NetworkDirectoryError } from '@zukhruf/fs';

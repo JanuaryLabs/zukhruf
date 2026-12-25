@@ -124,8 +124,7 @@ type SnapshotColumns = Readonly<Record<string, readonly string[]>>;
 class Snapshot implements Disposable {
   readonly path: string;
   // Opens path read-only, and runs BEGIN and a first read at once. The second
-  // parameter, an OwnerCopy, is for ofExclusiveOwner: the package does not
-  // export its class.
+  // parameter is for ofExclusiveOwner.
   constructor(path: string, copy?: OwnerCopy);
   // Reads a private copy at the last commit of an exclusive owner.
   static ofExclusiveOwner(path: string): Promise<Snapshot>;
@@ -144,6 +143,13 @@ class Snapshot implements Disposable {
   // A statement with the options of node:sqlite, such as readBigInts.
   prepare(sql: string, options?: PrepareOptions): StatementSync;
   // Commits the read transaction, closes the connection, deletes the copy.
+  [Symbol.dispose](): void;
+}
+
+// The private copy that ofExclusiveOwner reads. Exported as a type only.
+class OwnerCopy implements Disposable {
+  readonly file: string;
+  static take(path: string): Promise<OwnerCopy>;
   [Symbol.dispose](): void;
 }
 

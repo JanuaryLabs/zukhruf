@@ -40,6 +40,13 @@ export class LeaderObserver implements Disposable {
 }
 
 // @public
+export class LeaderPipe {
+    get address(): string;
+    close(): Promise<void>;
+    static serve(heartbeatInterval: number, clock: Clock): Promise<LeaderPipe>;
+}
+
+// @public
 export class LeaderSelector implements AsyncDisposable {
     [Symbol.asyncDispose](): Promise<void>;
     get ended(): Promise<void>;
@@ -85,8 +92,16 @@ export interface ResignOptions {
     clean: boolean;
 }
 
-// Warning: (ae-forgotten-export) The symbol "SqliteAttempt" needs to be exported by the entry point index.d.ts
-//
+// @public
+export class SqliteAttempt {
+    constructor(lock: FileLock);
+    close(): Promise<void>;
+    lead(pipe: LeaderPipe): void;
+    // (undocumented)
+    readonly lock: FileLock;
+    retries: number;
+}
+
 // @public
 export class SqliteElection extends LeaderElection<SqliteAttempt> {
     constructor(input: SqliteElectionOptions);

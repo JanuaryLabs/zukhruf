@@ -10,6 +10,33 @@ import { NetworkDirectoryError } from '@zukhruf/fs';
 import { WallClock } from '@zukhruf/async';
 
 // @public (undocumented)
+export interface CapacityOptions {
+    // (undocumented)
+    readonly computer: Computer;
+    // (undocumented)
+    readonly memoryPerWorker: number;
+}
+
+// @public (undocumented)
+export abstract class Climbing implements Sizing {
+    constructor(options: CapacityOptions);
+    // (undocumented)
+    readonly ceiling: number;
+    // (undocumented)
+    get current(): number;
+    // (undocumented)
+    protected fewer(size: number): number;
+    // (undocumented)
+    get kept(): number;
+    // (undocumented)
+    protected abstract measure(window: JobWindow): number;
+    // (undocumented)
+    protected abstract pays(ratio: number, larger: number, smaller: number): boolean;
+    // (undocumented)
+    record(input: Sample): void;
+}
+
+// @public (undocumented)
 export interface Computer {
     // (undocumented)
     availableMemory(): number;
@@ -68,16 +95,12 @@ export class Fixed implements Sizing {
     record(): void;
 }
 
-// Warning: (ae-forgotten-export) The symbol "Climbing" needs to be exported by the entry point index.d.ts
-//
 // @public (undocumented)
 export class Gradient extends Climbing {
     // (undocumented)
     protected fewer(): number;
-    // Warning: (ae-forgotten-export) The symbol "Window" needs to be exported by the entry point index.d.ts
-    //
     // (undocumented)
-    protected measure(input: Window): number;
+    protected measure(input: JobWindow): number;
     // (undocumented)
     protected pays(ratio: number, larger: number, smaller: number): boolean;
 }
@@ -85,7 +108,7 @@ export class Gradient extends Climbing {
 // @public (undocumented)
 export class HillClimbing extends Climbing {
     // (undocumented)
-    protected measure(input: Window): number;
+    protected measure(input: JobWindow): number;
     // (undocumented)
     protected pays(ratio: number): boolean;
 }
@@ -135,6 +158,16 @@ export class JobNotFoundError extends Error {
     constructor(id: string);
     // (undocumented)
     readonly name = "JobNotFoundError";
+}
+
+// @public (undocumented)
+export interface JobWindow {
+    // (undocumented)
+    readonly busy: number;
+    // (undocumented)
+    readonly jobs: number;
+    // (undocumented)
+    readonly span: number;
 }
 
 // @public (undocumented)
@@ -250,7 +283,6 @@ export class PoolWorkers<Input, Output> implements AsyncDisposable {
 
 // @public (undocumented)
 export class Resources implements Sizing {
-    // Warning: (ae-forgotten-export) The symbol "CapacityOptions" needs to be exported by the entry point index.d.ts
     constructor(options: CapacityOptions);
     // (undocumented)
     readonly ceiling: number;

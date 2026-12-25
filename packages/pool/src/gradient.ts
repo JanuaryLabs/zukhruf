@@ -1,4 +1,4 @@
-import { Climbing, type Window } from './climbing.ts';
+import { Climbing, type JobWindow } from './climbing.ts';
 
 // Finds how many workers pay by the time a job takes, as Netflix's
 // concurrency-limits Gradient does: one more worker pays while a job takes at
@@ -11,7 +11,7 @@ export class Gradient extends Climbing {
   // with two, as last measured.
   readonly #slowdown = new Map<number, number>();
 
-  protected measure({ jobs, busy }: Window): number {
+  protected measure({ jobs, busy }: JobWindow): number {
     return busy / jobs;
   }
 

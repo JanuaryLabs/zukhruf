@@ -4,6 +4,15 @@
 
 ```ts
 
+// @public (undocumented)
+export type AnyErrorClass = abstract new (...args: never[]) => Error;
+
+// @public (undocumented)
+export type ConcreteClass = new (...args: never[]) => unknown;
+
+// @public (undocumented)
+export type ErrorNameOf<C extends AnyErrorClass> = InstanceType<C>['name'];
+
 // @public
 export type ErrorReport = {
     readonly kind: 'operational';
@@ -16,14 +25,13 @@ export type ErrorReport = {
 // @public
 export class ErrorScope<const P extends `@${string}/${string}`> {
     constructor(pkg: P);
-    // Warning: (ae-forgotten-export) The symbol "AnyErrorClass" needs to be exported by the entry point index.d.ts
-    // Warning: (ae-forgotten-export) The symbol "Concrete" needs to be exported by the entry point index.d.ts
-    // Warning: (ae-forgotten-export) The symbol "OneLiteral" needs to be exported by the entry point index.d.ts
-    // Warning: (ae-forgotten-export) The symbol "NameOf" needs to be exported by the entry point index.d.ts
-    brand<const C extends AnyErrorClass>(errorClass: C & (C extends Concrete ? unknown : never) & (OneLiteral<NameOf<C>> extends true ? unknown : never), name: NoInfer<NameOf<C>>): void;
-    brandFamily<const C extends AnyErrorClass, const K extends string>(familyClass: C & (C extends Concrete ? never : unknown) & (string extends NameOf<C> ? never : unknown), name: K & (K extends NameOf<C> ? never : unknown)): void;
-    brandOperational<const C extends AnyErrorClass>(errorClass: C & (C extends Concrete ? unknown : never) & (OneLiteral<NameOf<C>> extends true ? unknown : never), name: NoInfer<NameOf<C>>): void;
+    brand<const C extends AnyErrorClass>(errorClass: C & (C extends ConcreteClass ? unknown : never) & (IsOneLiteral<ErrorNameOf<C>> extends true ? unknown : never), name: NoInfer<ErrorNameOf<C>>): void;
+    brandFamily<const C extends AnyErrorClass, const K extends string>(familyClass: C & (C extends ConcreteClass ? never : unknown) & (string extends ErrorNameOf<C> ? never : unknown), name: K & (K extends ErrorNameOf<C> ? never : unknown)): void;
+    brandOperational<const C extends AnyErrorClass>(errorClass: C & (C extends ConcreteClass ? unknown : never) & (IsOneLiteral<ErrorNameOf<C>> extends true ? unknown : never), name: NoInfer<ErrorNameOf<C>>): void;
 }
+
+// @public
+export type IsOneLiteral<N extends string, U = N> = string extends N ? false : N extends unknown ? [U] extends [N] ? true : false : never;
 
 // @public
 export function report(error: unknown): ErrorReport;

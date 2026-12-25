@@ -149,17 +149,20 @@ A bundler that bundles this package does not copy the `lib` folder. A bundle tha
 ## API
 
 ```ts
+// The path of a database, as new DatabaseSync of node:sqlite takes it.
+type DatabasePath = ConstructorParameters<typeof DatabaseSync>[0];
+
 // The options of new DatabaseSync of node:sqlite, without open and readOnly.
-type Settings = Omit<DatabaseSyncOptions, 'open' | 'readOnly'>;
+type ConnectionOptions = Omit<DatabaseSyncOptions, 'open' | 'readOnly'>;
 
 // A reader: a read-only connection that never changes the database.
-type ReaderOptions = Settings & {
+type ReaderOptions = ConnectionOptions & {
   readonly readOnly: true;
   readonly journal?: never;
 };
 
 // The connection of the owner, which writes the database and sets its journal.
-type OwnerOptions = Settings & {
+type OwnerOptions = ConnectionOptions & {
   readonly readOnly?: false;
   readonly journal?: Journal; // default: new WriteAheadLog()
 };
@@ -167,7 +170,7 @@ type OwnerOptions = Settings & {
 // A reader with readOnly: true, else an owner. The busy timeout is 5000
 // milliseconds unless the caller gives timeout.
 function open(
-  path: ConstructorParameters<typeof DatabaseSync>[0],
+  path: DatabasePath,
   options?: ReaderOptions | OwnerOptions,
 ): DatabaseSync;
 
@@ -178,19 +181,22 @@ interface Journal {
 // A page size that SQLite accepts: a power of two from 512 to 65536.
 type PageSize = 512 | 1024 | 2048 | 4096 | 8192 | 16384 | 32768 | 65536;
 
+// When SQLite syncs the -wal file to the disk: 'normal' before each WAL
+// checkpoint, 'full' at each commit.
+type Synchronous = 'normal' | 'full';
+
+interface WriteAheadLogOptions {
+  readonly pageSize?: PageSize; // default: the page size of SQLite
+  readonly synchronous?: Synchronous; // default: 'normal'
+}
+
 class WriteAheadLog implements Journal {
-  constructor(options?: {
-    readonly pageSize?: PageSize; // default: the page size of SQLite
-    readonly synchronous?: 'normal' | 'full'; // default: 'normal'
-  });
+  constructor(options?: WriteAheadLogOptions);
   apply(database: DatabaseSync): void;
 }
 
 class PersistentWriteAheadLog implements Journal {
-  constructor(options?: {
-    readonly pageSize?: PageSize;
-    readonly synchronous?: 'normal' | 'full';
-  });
+  constructor(options?: WriteAheadLogOptions);
   apply(database: DatabaseSync): void;
 }
 

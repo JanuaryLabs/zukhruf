@@ -1,5 +1,7 @@
 # An eager pool backs off before it replaces a worker that exited early
 
+Amended 2026-12-25 (#8249): an error that the worker's `run` throws kills no worker, so "the run threw" in the next paragraph is true only for an error of the owner itself ([ADR 0030](./0030-a-worker-that-the-pool-stops-on-purpose-is-no-early-exit-and-an-eager-pool-replaces-it-at-once.md)).
+
 Superseded in part on 2026-12-06 (#7327) for a worker that the pool kills on purpose. A worker that the owner kills because nobody needs its run (the caller left, the store took the job back, or the run threw) is no early exit, and an eager pool replaces it at once. The kill at the kind's time limit stays an early exit ([ADR 0030](./0030-a-worker-that-the-pool-stops-on-purpose-is-no-early-exit-and-an-eager-pool-replaces-it-at-once.md)).
 
 Superseded in part on 2026-12-04 (#7230) for a worker that cannot serve now. The owner keeps a job whose worker rejects with `WorkerUnavailableError`: the job waits this back-off and tries again, until the kind's time limit, and only then gets the failure ([ADR 0029](./0029-a-job-whose-worker-cannot-serve-now-waits-a-back-off-and-tries-again-until-the-kinds-time-limit.md)).
