@@ -23,6 +23,14 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 - Same: `exit code N` for an exit code, the name of the signal for a signal.
 - A third place moves it into `src/end.ts`, beside `End`.
 
+**The stderr text in an error message, without its final line end (#10775, #10834).**
+
+- Source: the constructor of `ExitError` in `src/exit-error.ts` (#10775).
+- Copy: the constructor of `ProcessEndedError` in `src/process-ended-error.ts` (#10834).
+- Same: one final `\n` or `\r\n` is cut from the stderr text of the message, and an empty text adds nothing to it. The `stderr` field keeps the text as the process wrote it.
+- Differs: the template around the text. `ProcessEndedError` also names the wait, `before it was ready`.
+- A fix in one goes into the other, and the commit names both files. Extraction waits for a third place (backlog #10838).
+
 ## Extracted
 
 - **The start of a process under the keeper** (backlog #6166). Its third place was `NodeCommand`. `spawnUnderKeeper` of `src/launch.ts` holds what the copies shared: the environment without its `undefined` values, the folder, the file found before the start or a `StartError` that names the command, the `sleep` found on this process's `PATH` (passed by its absolute path, so a target env without `PATH` keeps its grace; else the one on the target's `PATH`, else none and no grace, never a `StartError`, #8033), and the arguments to the keeper of [ADR 0004](./adr/0004-a-started-process-ends-with-its-parent-also-when-the-parent-is-killed.md) with the fixes of the environment, started detached, and the close of the lifeline at the exit of the program. Since the keeper of 2026-11-27 (one `KEEPER` for a run and a start), the execa options are the only difference and its only parameter: the stdio up to fd 3, the buffer, `input`, `ipc`. `runUnderKeeper` and `startUnderKeeper` call it, and `Command` and `NodeCommand` call them.

@@ -1,5 +1,7 @@
 # JSON lines and messages are views of a started process, and only a Node process has messages
 
+Changed in part on 2026-12-25 (#10834) for the message of a `ProcessEndedError`. It drops one final line end (`\n` or `\r\n`) of the stderr tail, as the message of an `ExitError` does since #10775 ([ADR 0013](./0013-a-caller-throws-exiterror-for-an-end-that-it-does-not-accept.md)). A tail that is only a line end adds nothing to the message. `stderr` keeps the tail as the process wrote it.
+
 Changed in part on 2026-12-25 (#10752) for a value that `send` and `request` of `Coprocess` cannot send. `send` throws a `TypeError`, "The value has no JSON text: JSON.stringify gives undefined for it", and writes nothing for a value with no JSON text: `undefined`, a function, a symbol, or an object whose `toJSON` gives `undefined`. Before, it wrote the line `undefined`. For a value that `JSON.stringify` refuses, such as a bigint or a cycle, `send` still throws the error of `JSON.stringify` at the call. `request` is async, so it rejects with each error that `send` throws, and then receives nothing. Before, it threw the error of `JSON.stringify` at the call.
 
 Status: Accepted 2026-11-27 (backlog #6077).
