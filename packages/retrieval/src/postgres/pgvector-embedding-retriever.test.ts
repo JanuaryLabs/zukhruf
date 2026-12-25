@@ -714,6 +714,57 @@ test('with an HNSW index, a search for an identity of few of the rows gives topK
   }
 });
 
+test('under HnswSearch, the passages come best first with their score and vector, and a tie goes to the smaller id in byte order, also at the cut of topK, in retrieve and in each query of retrieveMany (#6978)', async () => {
+  // Arrange: `B` and `a` tie for x, and `B` sorts before `a` in byte order
+  // and after it in the en_US collation of the server.
+  await using database = await server().database();
+  const pool = database.pool();
+  await contract(pool, [
+    { id: 'y', vector: [0, 1, 0, 0] },
+    { id: 'a', vector: [2, 2, 2, 2] },
+    { id: 'B', vector: [1, 1, 1, 1] },
+    { id: 'x', vector: [3, 0, 0, 0] },
+  ]);
+  const retriever = new PgvectorEmbeddingRetriever({
+    search: new HnswSearch(
+      new PostgresPassageVectors({
+        store: new PostgresPassageStore({
+          queryable: queryableOver(pool),
+          passages: 'docs_passages',
+          metadata: (columns) => columns,
+        }),
+        table: 'docs_passage_vectors',
+      }),
+    ),
+    model: embeddingModel({
+      'toward x': [1, 0, 0, 0],
+      'toward y': [0, 1, 0, 0],
+    }),
+  });
+
+  // Act
+  const all = (await retriever.retrieve('toward x', { includeVectors: true }))
+    .passages;
+  const cuts = (
+    await retriever.retrieveMany(['toward y', 'toward x'], { topK: 2 })
+  ).map(({ passages }) => passages);
+
+  // Assert
+  assert.deepEqual(
+    all.map(({ passage, score, vector }) => [passage.text, score, vector]),
+    [
+      ['text of x', 1, [3, 0, 0, 0]],
+      ['text of B', 0.5, [1, 1, 1, 1]],
+      ['text of a', 0.5, [2, 2, 2, 2]],
+      ['text of y', 0, [0, 1, 0, 0]],
+    ],
+  );
+  assert.deepEqual(cuts.map(ids), [
+    ['y', 'B'],
+    ['x', 'B'],
+  ]);
+});
+
 test("with an HNSW index, PgvectorExactSearch gives the exact topK, the passages of pgvector's exact search with the index turned off, where HnswSearch past its scan budget gives fewer", async () => {
   // Arrange: elt's HNSW index on the vectors of 4,000 passages; 1 in 20 is
   // of the queried identity, spread among the others by angle. The host's

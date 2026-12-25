@@ -76,7 +76,8 @@ export class HnswSearch<
    * limited scan through `CROSS JOIN LATERAL`, the form that pgvector's index
    * serves for each row of the queries. It compares a query only with the
    * vectors of its own model identity, and breaks a tie of distance by the
-   * passage id, as `VectorSearch` of `@zukhruf/embeddings` does.
+   * passage id, as `VectorSearch` of `@zukhruf/embeddings` does. As in
+   * `PgvectorExactSearch`, only the kept rows get their JSON and vector text.
    *
    * An HNSW index gives its nearest vectors before the model filter runs, so
    * a search for an identity of few rows would give fewer than topK. Each row
@@ -128,15 +129,16 @@ export class HnswSearch<
         SELECT v."query", v."vector", set_config('hnsw.iterative_scan', 'strict_order', true) AS "scan"
         FROM (VALUES ${queries}) v ("query", "vector")
       )
-      SELECT q."query", r."distance", r."vector", r."passage"
+      SELECT q."query", r."distance", r."vector"::text AS "vector", ${row} AS "passage"
       FROM "queries" q CROSS JOIN LATERAL (
-        SELECT v."vector" <=> q."vector" AS "distance", v."vector"::text AS "vector", ${row} AS "passage", p."id"::text COLLATE "C" AS "id"
+        SELECT p."id", v."vector" <=> q."vector" AS "distance", v."vector"
         FROM ${this.#relation.vectors} v JOIN ${this.#relation.passages} p ON p."id" = v."id"
         WHERE v."model" = ${model} AND ${filter}
         ORDER BY v."vector" <=> q."vector", p."id"::text COLLATE "C"
         LIMIT ${topK}
       ) r
-      ORDER BY q."query", r."distance", r."id"`,
+      JOIN ${this.#relation.passages} p ON p."id" = r."id"
+      ORDER BY q."query", r."distance", p."id"::text COLLATE "C"`,
       parameters,
       options.signal === undefined ? {} : { signal: options.signal },
     );

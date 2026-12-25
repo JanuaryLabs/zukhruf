@@ -68,7 +68,13 @@ export class PgvectorExactSearch<
    * One SQL query for every query vector: each query runs its own ordered,
    * limited scan through `CROSS JOIN LATERAL`. It compares a query only with
    * the vectors of its own model identity, and breaks a tie of distance by
-   * the passage id, as `VectorSearch` of `@zukhruf/embeddings` does.
+   * the passage id, as `VectorSearch` of `@zukhruf/embeddings` does. The scan
+   * keeps ids, distances and stored vectors, and the outer query builds the
+   * JSON and the vector text of the kept rows only: Postgres can build an
+   * expression this cheap (under 10 operators) for every candidate, before
+   * the cut. The vector goes through the cut because the vectors can be a view
+   * that no index finds by id, as elt's are, and a second join would then read
+   * all of them (#6978).
    *
    * A vector index serves only `ORDER BY vector <=> query`, so the scan
    * orders by `(vector <=> query) + 0`, which no index serves, and the
@@ -111,15 +117,16 @@ export class PgvectorExactSearch<
     const topK = bind(parameters, options.topK);
     const rows = await this.#relation.queryable.query(
       `
-      SELECT q."query", r."distance", r."vector", r."passage"
+      SELECT q."query", r."distance", r."vector"::text AS "vector", ${row} AS "passage"
       FROM (VALUES ${queries}) q ("query", "vector") CROSS JOIN LATERAL (
-        SELECT v."vector" <=> q."vector" AS "distance", v."vector"::text AS "vector", ${row} AS "passage", p."id"::text COLLATE "C" AS "id"
+        SELECT p."id", v."vector" <=> q."vector" AS "distance", v."vector"
         FROM ${this.#relation.vectors} v JOIN ${this.#relation.passages} p ON p."id" = v."id"
         WHERE v."model" = ${model} AND ${filter}
         ORDER BY (v."vector" <=> q."vector") + 0, p."id"::text COLLATE "C"
         LIMIT ${topK}
       ) r
-      ORDER BY q."query", r."distance", r."id"`,
+      JOIN ${this.#relation.passages} p ON p."id" = r."id"
+      ORDER BY q."query", r."distance", p."id"::text COLLATE "C"`,
       parameters,
       options.signal === undefined ? {} : { signal: options.signal },
     );
