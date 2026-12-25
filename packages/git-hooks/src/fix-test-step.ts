@@ -1,5 +1,7 @@
 import { posix } from 'node:path';
 
+import { containsPath } from '@zukhruf/fs';
+
 import type { CommitMsg } from './commit-message.ts';
 import { conventionalCommit } from './conventional-commit.ts';
 import { shippedPaths } from './shipped-paths.ts';
@@ -35,9 +37,7 @@ export class FixTest extends Step<CommitMsg> {
       paths,
       tests,
     } of shipped.packages) {
-      const source = paths.filter(
-        (path) => !posix.relative(sourceRoot, path).startsWith('..'),
-      );
+      const source = paths.filter((path) => containsPath(sourceRoot, path));
       if (source.length === 0) continue;
       if (tests === null) {
         untestable.push(packageName);

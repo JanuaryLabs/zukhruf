@@ -1,8 +1,8 @@
 import type { Stats } from 'node:fs';
 import { lstat, readdir, readlink, realpath } from 'node:fs/promises';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { dirname, join, resolve, sep } from 'node:path';
 
-import { isErrno } from '@zukhruf/fs';
+import { containsPath, isErrno } from '@zukhruf/fs';
 
 import { workspaceFolders } from '../snapshot/workspaces.ts';
 
@@ -67,8 +67,7 @@ async function bringsInOutside(
         ))
       );
   }
-  const inRoot = relative(root, await linkTarget(entry));
-  return inRoot.startsWith('..') || isAbsolute(inRoot);
+  return !containsPath(root, await linkTarget(entry));
 }
 
 // The entry at `path`, unless no entry is there.

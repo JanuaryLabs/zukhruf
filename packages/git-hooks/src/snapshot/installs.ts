@@ -10,13 +10,13 @@ import {
   utimes,
   writeFile,
 } from 'node:fs/promises';
-import { basename, isAbsolute, join, normalize, sep } from 'node:path';
+import { basename, isAbsolute, join, normalize, posix, sep } from 'node:path';
 
 import type { Clock, WallClock } from '@zukhruf/async';
 import { Presence, PresenceGroup, isErrno } from '@zukhruf/fs';
 import { Command, ExitError } from '@zukhruf/process';
 
-import { Lockfile } from '../npm/lockfile.ts';
+import { Lockfile, leavesRoot } from '../npm/lockfile.ts';
 import { npmLatest } from '../npm/npm-latest.ts';
 import { workspaceFolders } from './workspaces.ts';
 
@@ -149,8 +149,10 @@ async function copyLinkedFolders(
     const path = normalize(target);
     if (
       workspaces.has(path) ||
-      path.startsWith('..') ||
       isAbsolute(path) ||
+      // Asked of the name, not of its place in the clone: the clone's folder
+      // is named `tree`, so `../tree/lib` would come back into it.
+      leavesRoot(posix.normalize(target)) ||
       path.split(sep).includes('node_modules')
     )
       continue;

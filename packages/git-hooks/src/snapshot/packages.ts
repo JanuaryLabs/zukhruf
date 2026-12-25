@@ -9,9 +9,9 @@ import {
   stat,
   symlink,
 } from 'node:fs/promises';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 
-import { isErrno } from '@zukhruf/fs';
+import { containsPath, isErrno } from '@zukhruf/fs';
 
 import { workspaceFolders } from './workspaces.ts';
 
@@ -80,8 +80,7 @@ async function link(
     const target = resolve(dirname(entry), await readlink(entry));
     const inTree = relative(root, target);
     if (
-      !inTree.startsWith('..') &&
-      !isAbsolute(inTree) &&
+      containsPath(root, target) &&
       !inTree.split(sep).includes('node_modules')
     )
       return symlink(join(snapshot, inTree), destination, 'junction');

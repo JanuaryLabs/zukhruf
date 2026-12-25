@@ -123,6 +123,27 @@ test('workspace links that point inside the repo pass', async () => {
   assert.equal(result.code, 0, result.stderr);
 });
 
+test('a workspace link into a folder of the repo whose name starts with two dots passes (#10282)', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await repository(folder.path, defaults);
+  await repo.write(
+    'package.json',
+    JSON.stringify({ type: 'module', workspaces: ['..tools/*'] }),
+  );
+  await repo.write('.gitignore', 'node_modules\n');
+  await packageAt(join(repo.root, '..tools/a'), 'a');
+  await mkdir(join(repo.root, 'node_modules'));
+  await symlink('../..tools/a', join(repo.root, 'node_modules/a'));
+  await repo.git('add', '.');
+
+  // Act
+  const result = await repo.commit('a workspace in ..tools');
+
+  // Assert
+  assert.equal(result.code, 0, result.stderr);
+});
+
 test('a package that allowed names may link to another checkout, in the lockfile and in node_modules', async () => {
   // Arrange
   await using folder = await new TemporaryFiles().directory('git-hooks-');

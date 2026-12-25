@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { hash } from 'node:crypto';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -281,6 +281,59 @@ test('a workspace of the root with a lockfile of its own gets no install of that
     '.': '1.0.0',
     'packages/w': '1.0.0',
   });
+});
+
+test('a workspace in a folder whose name starts with two dots is read from the staged commit, not from the working tree that a peer edits (#10282)', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await repository(folder.path, showPackages);
+  await mkdir(join(repo.root, '..tools/probe-dep'), { recursive: true });
+  await mkdir(join(repo.root, 'node_modules'));
+  await repo.write('.gitignore', 'node_modules\n');
+  await repo.write(
+    'package.json',
+    `${JSON.stringify({ name: 'probe', private: true, type: 'module', workspaces: ['..tools/*'] })}\n`,
+  );
+  await repo.write(
+    '..tools/probe-dep/package.json',
+    `${JSON.stringify({ name: 'probe-dep', version: '1.0.0' })}\n`,
+  );
+  await repo.write('..tools/probe-dep/index.js', "exports.v = 'staged';\n");
+  // The lockfile and the install, as npm writes them for the workspace.
+  const packages = {
+    '..tools/probe-dep': { name: 'probe-dep', version: '1.0.0' },
+    'node_modules/probe-dep': { resolved: '..tools/probe-dep', link: true },
+  };
+  await repo.write(
+    'package-lock.json',
+    `${JSON.stringify({
+      name: 'probe',
+      lockfileVersion: 3,
+      requires: true,
+      packages: {
+        '': { name: 'probe', workspaces: ['..tools/*'] },
+        ...packages,
+      },
+    })}\n`,
+  );
+  await repo.write(
+    'node_modules/.package-lock.json',
+    `${JSON.stringify({ name: 'probe', lockfileVersion: 3, requires: true, packages })}\n`,
+  );
+  await symlink(
+    '../..tools/probe-dep',
+    join(repo.root, 'node_modules/probe-dep'),
+  );
+  await repo.git('add', '.');
+  // A peer edits the workspace, and does not stage it.
+  await repo.write('..tools/probe-dep/index.js', "exports.v = 'peer';\n");
+
+  // Act
+  const result = await repo.commit('a workspace in ..tools');
+
+  // Assert
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(shown(result.stderr).code, "exports.v = 'staged';\n");
 });
 
 test('npm in the install of the staged lockfile gets the tool environment: an install script of a dependency sees no GIT_INDEX_FILE, and the other variables of the hook', async () => {

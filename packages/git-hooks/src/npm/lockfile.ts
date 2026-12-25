@@ -57,12 +57,12 @@ export class Lockfile {
 
   // The folders of the packages of the repo: the root, each workspace, and
   // each folder of the repo that a `file:` dependency links to. A key in a
-  // node_modules folder is a dependency, and a key that starts with `..` is a
+  // node_modules folder is a dependency, and a key that leaves the root is a
   // folder outside the repo.
   projects(): string[] {
     return this.#packages
       .map(([key]) => key)
-      .filter((key) => !inNodeModules(key) && !key.startsWith('..'));
+      .filter((key) => !inNodeModules(key) && !leavesRoot(key));
   }
 
   // The dependencies that npm recorded for one project, `""` for the root,
@@ -202,8 +202,9 @@ function inNodeModules(key: string): boolean {
   return key.split('/').includes('node_modules');
 }
 
-// Whether a path relative to the repo root names a folder above the root.
-function leavesRoot(path: string): boolean {
+// Whether a normalized POSIX path, relative to the repo root or to the folder
+// of a lockfile, leads out of that folder.
+export function leavesRoot(path: string): boolean {
   return path === '..' || path.startsWith('../');
 }
 

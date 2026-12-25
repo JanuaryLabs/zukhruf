@@ -121,6 +121,50 @@ test('a range edit that npm ci accepts is stopped, because the lockfile keeps th
   );
 });
 
+test('a range edit in a workspace whose folder name starts with two dots is stopped, because the lockfile keeps the old range (#10282)', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await repository(folder.path, lockfileOnly);
+  await mkdir(join(repo.root, '..tools'));
+  const manifest = (range: string) =>
+    json({ name: 'tools', version: '1.0.0', dependencies: { probe: range } });
+  await repo.write(
+    'package.json',
+    json({ name: 'root', private: true, workspaces: ['..tools'] }),
+  );
+  await repo.write('..tools/package.json', manifest('^1.2.0'));
+  // As npm writes it for the range ^1.0.0; no registry here.
+  await repo.write(
+    'package-lock.json',
+    json({
+      name: 'root',
+      lockfileVersion: 3,
+      requires: true,
+      packages: {
+        '': { name: 'root', workspaces: ['..tools'] },
+        '..tools': {
+          name: 'tools',
+          version: '1.0.0',
+          dependencies: { probe: '^1.0.0' },
+        },
+        'node_modules/probe': { version: '1.3.0' },
+        'node_modules/tools': { resolved: '..tools', link: true },
+      },
+    }),
+  );
+  await repo.git('add', '.');
+
+  // Act
+  const result = await repo.commit('raise the range');
+
+  // Assert
+  assert.notEqual(result.code, 0);
+  assert.match(
+    result.stderr,
+    /\.\.tools\/package\.json {2}dependencies\.probe: \^1\.2\.0 in package\.json, \^1\.0\.0 in package-lock\.json/,
+  );
+});
+
 test('a commit of package.json alone through git commit --only is stopped when its lockfile is not in the commit', async () => {
   // Arrange
   await using folder = await new TemporaryFiles().directory('git-hooks-');

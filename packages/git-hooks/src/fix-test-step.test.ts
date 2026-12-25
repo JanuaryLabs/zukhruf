@@ -43,6 +43,26 @@ test('a fix commit that changes shipped source and stages no test of its package
   ]);
 });
 
+test('a fix commit that changes a shipped source file whose name starts with two dots and stages no test of its package is stopped, and the hook names that file (#10282)', async () => {
+  // Arrange
+  await using top = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await workspace(top.path, { sqlTests: true });
+
+  // Act
+  const outcomes = await repo.commit('fix(fs): the files are removed', {
+    changed: ['packages/fs/src/..draft.ts'],
+  });
+
+  // Assert
+  assert.deepEqual(outcomes, [
+    {
+      kind: 'fail',
+      message:
+        'a fix commit changes shipped source of @probe/fs (src/..draft.ts) but stages no test of @probe/fs. Stage the test that reproduces the bug.',
+    },
+  ]);
+});
+
 test('a fix commit that changes shipped source and stages a test of its package passes', async () => {
   // Arrange
   await using top = await new TemporaryFiles().directory('git-hooks-');

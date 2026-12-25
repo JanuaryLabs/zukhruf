@@ -520,14 +520,14 @@ test('an install that fails stops the push with the reason npm gave, and the nex
   });
 });
 
-// A repo whose root depends on shim-dep from the folder vendor/shim-dep
+// A repo whose root depends on shim-dep from the folder `shim`
 // (`file:`), which is not a workspace package, as a repo vendors a fixed copy
-// of a package. npm links node_modules/shim-dep to vendor/shim-dep.
+// of a package. npm links node_modules/shim-dep to it.
 // carrier-dep, a tarball in the temp folder, depends on shim-dep and reads it
 // from its own folder in node_modules. The step requires carrier-dep in
 // the snapshot of the pushed commit, and shows the value that it reads through
 // the link. `vendor(value)` writes the folder with that value.
-async function vendored(folder: string) {
+async function vendored(folder: string, shim: string) {
   const repo = await markingRepository(
     folder,
     `import { createRequire } from 'node:module';
@@ -578,10 +578,10 @@ await prePush([new Inspect()]);
     }),
   };
   // shim-dep needs leaf-dep 2 and the root has leaf-dep 1, so npm installs
-  // leaf-dep 2 in vendor/shim-dep/node_modules.
+  // leaf-dep 2 in the node_modules of shim-dep.
   const vendor = async (value: string) => {
     await repo.write(
-      'vendor/shim-dep/package.json',
+      `${shim}/package.json`,
       `${JSON.stringify({
         name: 'shim-dep',
         version: '1.0.0',
@@ -590,7 +590,7 @@ await prePush([new Inspect()]);
       })}\n`,
     );
     await repo.write(
-      'vendor/shim-dep/index.js',
+      `${shim}/index.js`,
       `exports.value = \`${value} \${require('leaf-dep').version}\`;\n`,
     );
   };
@@ -604,7 +604,7 @@ await prePush([new Inspect()]);
       dependencies: {
         'carrier-dep': tarball.carrier,
         'leaf-dep': tarball.leaf1,
-        'shim-dep': 'file:vendor/shim-dep',
+        'shim-dep': `file:${shim}`,
       },
     })}\n`,
   );
@@ -615,7 +615,7 @@ await prePush([new Inspect()]);
 test('a package that the pushed lockfile links to a folder outside the workspaces reads that folder of the pushed commit from an install of the lockfile', async () => {
   // Arrange
   await using folder = await new TemporaryFiles().directory('git-hooks-');
-  const repo = await vendored(folder.path);
+  const repo = await vendored(folder.path, 'vendor/shim-dep');
   const head = await repo.commit('vendored shim-dep');
   await rm(join(repo.root, 'node_modules'), { recursive: true });
 
@@ -631,7 +631,7 @@ test('a package that the pushed lockfile links to a folder outside the workspace
 test('a push that changes a linked folder outside the workspaces and keeps the lockfile reads the new folder through the install of the lockfile', async () => {
   // Arrange
   await using folder = await new TemporaryFiles().directory('git-hooks-');
-  const repo = await vendored(folder.path);
+  const repo = await vendored(folder.path, 'vendor/shim-dep');
   await repo.commit('vendored shim-dep');
   await rm(join(repo.root, 'node_modules'), { recursive: true });
   const first = await repo.push('--quiet', 'origin', 'main');
@@ -650,6 +650,99 @@ test('a push that changes a linked folder outside the workspaces and keeps the l
     'The install of the same lockfile is used again',
   );
   assert.deepEqual(seen(result.stderr), { value: 'second 2.0.0' });
+});
+
+test('a push that changes a linked folder whose name starts with two dots and keeps the lockfile reads the new folder through the install of the lockfile (#10282)', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await vendored(folder.path, '..vendor/shim-dep');
+  await repo.commit('vendored shim-dep');
+  await rm(join(repo.root, 'node_modules'), { recursive: true });
+  const first = await repo.push('--quiet', 'origin', 'main');
+  assert.equal(first.code, 0, first.stderr);
+  await repo.vendor('second');
+  await repo.commit('shim-dep second');
+
+  // Act
+  const result = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  assert.equal(result.code, 0, result.stderr);
+  assert.deepEqual(seen(result.stderr), { value: 'second 2.0.0' });
+});
+
+test('a push that uses an install again writes nothing outside it for a lockfile that links a folder of a checkout named `tree` beside the repo, when the commit has a folder at the same path (#10282)', async () => {
+  // Arrange: the project `a` has a lockfile of its own, which links
+  // `../../tree/a/lib`. From the install of `a`, that is a folder of
+  // .git/git-hooks. The clone of a snapshot is named `tree` too.
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await repository(
+    folder.path,
+    `import { type Push, Step, prePush } from '@zukhruf/git-hooks';
+class Linked extends Step<Push> {
+  readonly name = 'linked';
+  async run(push: Push) {
+    const [update] = push.updates;
+    if (update === undefined || update.kind === 'delete') return this.fail('no head');
+    await push.snapshot(update.head, { packages: true });
+    return this.pass('linked');
+  }
+}
+await prePush([new Linked()]);
+`,
+  );
+  const lib = `${JSON.stringify({ name: 'lib', version: '1.0.0' })}\n`;
+  const sibling = join(repo.top, 'tree/a/lib');
+  await mkdir(sibling, { recursive: true });
+  await writeFile(join(sibling, 'package.json'), lib);
+  await repo.write('.gitignore', 'node_modules\n');
+  await repo.write('a/lib/package.json', lib);
+  await repo.write(
+    'a/package.json',
+    `${JSON.stringify({
+      name: 'a',
+      private: true,
+      dependencies: { lib: 'file:../../tree/a/lib' },
+    })}\n`,
+  );
+  for (const project of ['.', 'a']) {
+    const lock = await new Command(
+      'npm',
+      [
+        'install',
+        '--package-lock-only',
+        '--offline',
+        '--no-audit',
+        '--no-fund',
+      ],
+      {
+        env: repo.environment,
+        clock: globalThis,
+        cwd: join(repo.root, project),
+      },
+    ).run();
+    if (lock.exitCode !== 0) throw new ExitError('npm install', lock);
+  }
+  assert.match(
+    await readFile(join(repo.root, 'a/package-lock.json'), 'utf8'),
+    /"resolved": "\.\.\/\.\.\/tree\/a\/lib"/,
+  );
+  await repo.commit('a links a sibling checkout');
+  const first = await repo.push('--quiet', 'origin', 'main');
+  assert.equal(first.code, 0, first.stderr);
+  await repo.write('notes.txt', 'notes\n');
+  await repo.commit('notes');
+
+  // Act
+  const reused = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  assert.equal(reused.code, 0, reused.stderr);
+  assert.doesNotMatch(reused.stderr, /installing/, 'The install is used again');
+  assert.ok(
+    !existsSync(join(repo.root, '.git/git-hooks/tree')),
+    'The hook must not copy `a/lib` out of the install',
+  );
 });
 
 test('a pushed lockfile that names a workspace that .gitignore names, so the commit does not have it, installs, and the next push uses that install again (#4193)', async () => {
