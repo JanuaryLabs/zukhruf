@@ -1,5 +1,7 @@
 # A permission error is EACCES or EPERM, and not a read-only file system
 
+Amended on 2026-12-25 (elt #10427): the function that this record calls a plan of elt exists. `@eltjs/elt` exports `fileSystemFailureType` since elt c4d2d9fa9, and it gives `config` for `EACCES`, `EPERM` and `EROFS`. The decision here does not change.
+
 Status: Accepted 2026-12-25 (elt #10427).
 
 Decision-makers: Ezz, on 2026-12-25, in a dialog, on the name and the codes. He took the recommended option: "The new `@zukhruf/fs` export is `isPermissionError` (EACCES and EPERM; not EROFS)", as the plan of the elt session records it.
