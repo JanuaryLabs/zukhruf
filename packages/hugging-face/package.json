@@ -1,7 +1,7 @@
 {
   "name": "@zukhruf/hugging-face",
   "version": "0.8.70",
-  "description": "Reads the card of a Hugging Face dataset and gives the files of each split of each config, by the rules of the Python library datasets, from a list of paths: no download, no network, no Python. Refuses by name what datasets leaves out silently.",
+  "description": "Reads the card of a Hugging Face dataset and gives the files of each split of each config, by the rules of Python's datasets library, from a list of paths or a folder: no download, no network, no Python. Refuses by name what datasets leaves out silently.",
   "license": "MIT",
   "repository": {
     "type": "git",
