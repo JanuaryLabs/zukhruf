@@ -1,0 +1,394 @@
+{
+  "*": {
+    "a": true,
+    "a.parquet": true,
+    ".a": true,
+    "d/a": false,
+    "": false,
+    "__x": true
+  },
+  "*.parquet": {
+    "a.parquet": true,
+    ".parquet": true,
+    ".a.parquet": true,
+    "a.b.parquet": true,
+    "a.csv": false,
+    "d/a.parquet": false,
+    "a.parquet.bak": false
+  },
+  "*.png": {
+    "a.png": true,
+    "a.parquet": false,
+    "d/a.png": false
+  },
+  ".*.parquet": {
+    ".b.parquet": true,
+    "b.parquet": false
+  },
+  "?.parquet": {
+    "a.parquet": true,
+    ".parquet": false,
+    "ab.parquet": false,
+    "\ud83d\ude00.parquet": true
+  },
+  "a?b": {
+    "a-b": true,
+    "a/b": false,
+    "ab": false
+  },
+  "a*b": {
+    "ab": true,
+    "a-b": true,
+    "a/b": false
+  },
+  "nope-*": {
+    "nope-": true,
+    "nope-a": true,
+    "nope": false,
+    "d/nope-a": false
+  },
+  "**": {
+    "a": true,
+    "d/a": true,
+    "d/e/a": true,
+    ".h/a": true,
+    "__x/a": true,
+    "": true
+  },
+  "**/*": {
+    "a": true,
+    "d/a": true,
+    ".h/.a": true,
+    "": false,
+    "d/": false
+  },
+  "**/*.parquet": {
+    "a.parquet": true,
+    "d/a.parquet": true,
+    "d/e/a.parquet": true,
+    ".h/a.parquet": true,
+    "__x/a.parquet": true,
+    "a.csv": false
+  },
+  "**/config.json": {
+    "config.json": true,
+    "d/config.json": true,
+    "d/a-config.json": false
+  },
+  "d/**": {
+    "d/a": true,
+    "d/e/a": true,
+    "d": false,
+    "d/": true,
+    "e/a": false
+  },
+  "d/**/a": {
+    "d/a": true,
+    "d/e/a": true,
+    "d/e/f/a": true,
+    "da": false
+  },
+  "**/d/**": {
+    "d/a": true,
+    "e/d/a": true,
+    "e/d/f/a": true,
+    "d": false,
+    "ed/a": false
+  },
+  "**/**": {
+    "a": true,
+    "d/a": true
+  },
+  "**.parquet": "raises",
+  "a**": "raises",
+  "d/a**b/c": "raises",
+  "***": "raises",
+  "[ab].parquet": {
+    "a.parquet": true,
+    "b.parquet": true,
+    "c.parquet": false,
+    "ab.parquet": false
+  },
+  "[a-c].parquet": {
+    "b.parquet": true,
+    "d.parquet": false,
+    "-.parquet": false
+  },
+  "[c-a].parquet": {
+    "a.parquet": false,
+    "b.parquet": false,
+    "-.parquet": false
+  },
+  "[a-].parquet": {
+    "a.parquet": true,
+    "-.parquet": true,
+    "b.parquet": false
+  },
+  "[-a].parquet": {
+    "a.parquet": true,
+    "-.parquet": true,
+    "b.parquet": false
+  },
+  "[!a].parquet": {
+    "b.parquet": true,
+    "a.parquet": false,
+    "!.parquet": true,
+    "..parquet": true
+  },
+  "[a!].parquet": {
+    "!.parquet": true,
+    "a.parquet": true,
+    "b.parquet": false
+  },
+  "a[!b]c": {
+    "a-c": true,
+    "abc": false,
+    "a/c": true
+  },
+  "a[/]c": {
+    "a/c": false,
+    "a[/]c": true
+  },
+  "[]a].parquet": {
+    "].parquet": true,
+    "a.parquet": true,
+    "b.parquet": false
+  },
+  "[!]a].parquet": {
+    "b.parquet": true,
+    "].parquet": false,
+    "a.parquet": false
+  },
+  "[].parquet": {
+    "[].parquet": true,
+    "].parquet": false,
+    "a.parquet": false
+  },
+  "[!].parquet": {
+    "[!].parquet": true,
+    "a.parquet": false
+  },
+  "a[.parquet": {
+    "a[.parquet": true,
+    "a.parquet": false
+  },
+  "[*].parquet": {
+    "*.parquet": true,
+    "a.parquet": false
+  },
+  "[?].parquet": {
+    "?.parquet": true,
+    "a.parquet": false
+  },
+  "[A-Z]*": {
+    "TRAIN.parquet": true,
+    "train.parquet": false
+  },
+  "[^a].parquet": {
+    "a.parquet": true,
+    "b.parquet": false,
+    "^.parquet": true
+  },
+  "[^b].parquet": {
+    "a.parquet": false,
+    "b.parquet": true,
+    "^.parquet": true
+  },
+  "[[:alpha:]].parquet": {
+    "a.parquet": false,
+    "a].parquet": true,
+    ":].parquet": true,
+    "b].parquet": false
+  },
+  "[\\a].parquet": {
+    "a.parquet": true,
+    "\\.parquet": true,
+    "b.parquet": false
+  },
+  "\\*.parquet": {
+    "*.parquet": false,
+    "\\a.parquet": true,
+    "a.parquet": false
+  },
+  "{a,b}-*.parquet": {
+    "{a,b}-1.parquet": true,
+    "a-1.parquet": false,
+    "b-1.parquet": false
+  },
+  "{1..3}*": {
+    "{1..3}": true,
+    "1": false,
+    "2": false
+  },
+  "+(a)-*.parquet": {
+    "+(a)-1.parquet": true,
+    "a-1.parquet": false,
+    "aa-1.parquet": false
+  },
+  "@(a|b)*": {
+    "@(a|b)": true,
+    "a": false,
+    "b": false
+  },
+  "?(a)*": {
+    "x(a)": true,
+    "a": false,
+    "": false
+  },
+  "*(a)": {
+    "(a)": true,
+    "x(a)": true,
+    "aa": false
+  },
+  "!(a)*": {
+    "!(a)": true,
+    "b": false
+  },
+  "!a*": {
+    "!a": true,
+    "b": false
+  },
+  "#a*": {
+    "#a": true,
+    "a": false
+  },
+  "a.b*": {
+    "a.b": true,
+    "a-b": false
+  },
+  "$a*": {
+    "$a": true,
+    "a": false
+  },
+  "*/a": {
+    "d/a": true,
+    ".h/a": true,
+    "__x/a": true,
+    "a": false,
+    "d/e/a": false,
+    "/a": false
+  },
+  ".h/*": {
+    ".h/c.parquet": true,
+    ".h/.d.parquet": true,
+    "h/c.parquet": false,
+    ".h/e/c.parquet": false
+  },
+  "__*/*": {
+    "__x/c.parquet": true,
+    "x/c.parquet": false,
+    "__x/d/c.parquet": false
+  },
+  "d/*/": {
+    "d/e/": true,
+    "d/e": false
+  },
+  "d//*": {
+    "d//a": true,
+    "d/a": false
+  },
+  "./*": {
+    "./a": true,
+    "a": false
+  },
+  "../*": {
+    "../a": true,
+    "a": false
+  },
+  "D/*": {
+    "D/a": true,
+    "d/a": false
+  },
+  "data/train-*": {
+    "data/train-00000-of-00003.parquet": true,
+    "data/train": false,
+    "data/test-00000-of-00001.parquet": false
+  },
+  "data/*-[0-9][0-9][0-9][0-9][0-9]-of-[0-9][0-9][0-9][0-9][0-9]*.*": {
+    "data/train-00000-of-00001.parquet": true,
+    "data/train.clean.100-00000-of-00001.parquet": true,
+    "data/my-split-00000-of-00001.parquet": true,
+    "data/train-00000-of-00001-0b3f1c.parquet": true,
+    "data/train-0000-of-0001.parquet": false,
+    "data/train-00000-of-00001": false,
+    "data/d/train-00000-of-00001.parquet": false,
+    "train-00000-of-00001.parquet": false
+  },
+  "**/train/**": {
+    "train/a.parquet": true,
+    "d/train/e/a.parquet": true,
+    "train-1/a.parquet": false,
+    "partial-train/a.parquet": false,
+    "my train 2/a.parquet": false,
+    "trained/a.parquet": false,
+    "TRAIN/a.parquet": false,
+    "train": false
+  },
+  "**/train[-._ 0-9]*/**": {
+    "train/a.parquet": false,
+    "d/train/e/a.parquet": false,
+    "train-1/a.parquet": true,
+    "partial-train/a.parquet": false,
+    "my train 2/a.parquet": false,
+    "trained/a.parquet": false,
+    "TRAIN/a.parquet": false,
+    "train": false
+  },
+  "**/*[-._ 0-9]train/**": {
+    "train/a.parquet": false,
+    "d/train/e/a.parquet": false,
+    "train-1/a.parquet": false,
+    "partial-train/a.parquet": true,
+    "my train 2/a.parquet": false,
+    "trained/a.parquet": false,
+    "TRAIN/a.parquet": false,
+    "train": false
+  },
+  "**/*[-._ 0-9]train[-._ 0-9]*/**": {
+    "train/a.parquet": false,
+    "d/train/e/a.parquet": false,
+    "train-1/a.parquet": false,
+    "partial-train/a.parquet": false,
+    "my train 2/a.parquet": true,
+    "trained/a.parquet": false,
+    "TRAIN/a.parquet": false,
+    "train": false
+  },
+  "**/train[-._ 0-9]*": {
+    "train.parquet": true,
+    "d/train.parquet": true,
+    "train": false,
+    "train_test.parquet": true,
+    "my_train_1.parquet": false,
+    "my-train.parquet": false,
+    "train1.parquet": true,
+    "trained.parquet": false,
+    "TRAIN.parquet": false
+  },
+  "**/*[-._ 0-9]train[-._ 0-9]*": {
+    "train.parquet": false,
+    "d/train.parquet": false,
+    "train": false,
+    "train_test.parquet": false,
+    "my_train_1.parquet": true,
+    "my-train.parquet": true,
+    "train1.parquet": false,
+    "trained.parquet": false,
+    "TRAIN.parquet": false
+  },
+  "**/*.eval": {
+    "run.eval": true,
+    "logs/run.eval": true,
+    "run.eval.json": false
+  },
+  "**/task.toml": {
+    "task.toml": true,
+    "task-a/task.toml": true,
+    "my-task.toml": false
+  },
+  "**/instruction.md": {
+    "instruction.md": true,
+    "task-a/instruction.md": true,
+    "my-instruction.md": false
+  }
+}

@@ -1,0 +1,2334 @@
+{
+  "versions": {
+    "datasets": "5.2.0",
+    "huggingface_hub": "2.8.0",
+    "fsspec": "2026.9.0"
+  },
+  "cases": {
+    "readme-absent": {
+      "rule": 1,
+      "defaultConfig": null,
+      "configs": [
+        {
+          "name": "default",
+          "splits": {
+            "train": ["a.parquet", "b.parquet"]
+          }
+        }
+      ]
+    },
+    "front-matter-absent": {
+      "rule": 1,
+      "defaultConfig": null,
+      "configs": [
+        {
+          "name": "default",
+          "splits": {
+            "train": ["a.parquet", "b.parquet"]
+          }
+        }
+      ]
+    },
+    "front-matter-after-a-blank-line": {
+      "rule": 1,
+      "defaultConfig": "x",
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "train": ["a.parquet"]
+          }
+        }
+      ]
+    },
+    "front-matter-with-crlf": {
+      "rule": 1,
+      "defaultConfig": "x",
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "train": ["a.parquet"]
+          }
+        }
+      ]
+    },
+    "front-matter-of-two-adjacent-lines": {
+      "rule": 1,
+      "defaultConfig": null,
+      "configs": [
+        {
+          "name": "default",
+          "splits": {
+            "train": ["a.parquet", "b.parquet"]
+          }
+        }
+      ]
+    },
+    "front-matter-of-two-adjacent-lines-before-a-rule": {
+      "rule": 1,
+      "error": {
+        "class": "ValueError",
+        "message": "repo card metadata block should be a dict"
+      }
+    },
+    "front-matter-of-one-blank-line": {
+      "rule": 1,
+      "defaultConfig": null,
+      "configs": [
+        {
+          "name": "default",
+          "splits": {
+            "train": ["a.parquet", "b.parquet"]
+          }
+        }
+      ]
+    },
+    "front-matter-of-broken-yaml": {
+      "rule": 1,
+      "error": {
+        "class": "ParserError",
+        "message": "while parsing a flow node\nexpected the node content, but found '<stream end>'\n  in \"<unicode string>\", line 1, column 11:\n    configs: [\n              ^"
+      }
+    },
+    "front-matter-with-an-alias-of-no-anchor": {
+      "rule": 1,
+      "error": {
+        "class": "ComposerError",
+        "message": "found undefined alias 'nope'\n  in \"<unicode string>\", line 1, column 10:\n    configs: *nope\n             ^"
+      }
+    },
+    "front-matter-with-a-key-twice": {
+      "rule": 1,
+      "defaultConfig": "x",
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "train": ["a.parquet"]
+          }
+        }
+      ]
+    },
+    "standalone-yaml-replaces-configs": {
+      "rule": 1,
+      "defaultConfig": "over",
+      "configs": [
+        {
+          "name": "over",
+          "splits": {
+            "train": ["b.parquet"]
+          }
+        }
+      ]
+    },
+    "standalone-yaml-without-a-readme": {
+      "rule": 1,
+      "defaultConfig": "over",
+      "configs": [
+        {
+          "name": "over",
+          "splits": {
+            "train": ["b.parquet"]
+          }
+        }
+      ]
+    },
+    "configs-as-a-mapping": {
+      "rule": 2,
+      "error": {
+        "class": "ValueError",
+        "message": "Expected configs to be a list, but got '{'x': {'data_files': 'a.parquet'}}'"
+      }
+    },
+    "configs-of-an-empty-list": {
+      "rule": 2,
+      "defaultConfig": null,
+      "configs": [
+        {
+          "name": "default",
+          "splits": {
+            "train": ["a.parquet", "b.parquet"]
+          }
+        }
+      ]
+    },
+    "config-name-absent": {
+      "rule": 2,
+      "error": {
+        "class": "ValueError",
+        "message": "Each config must include `config_name` field with a string name of a config, but got {'data_files': 'a.parquet'}. "
+      }
+    },
+    "config-name-twice": {
+      "rule": 2,
+      "defaultConfig": "x",
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "train": ["b.parquet"]
+          }
+        }
+      ]
+    },
+    "config-name-as-a-number": {
+      "rule": 2,
+      "error": {
+        "class": "TypeError",
+        "message": "argument of type 'int' is not iterable"
+      }
+    },
+    "config-name-as-true": {
+      "rule": 2,
+      "error": {
+        "class": "TypeError",
+        "message": "argument of type 'bool' is not iterable"
+      }
+    },
+    "config-name-as-yes": {
+      "rule": 2,
+      "error": {
+        "class": "TypeError",
+        "message": "argument of type 'bool' is not iterable"
+      }
+    },
+    "config-name-as-a-date": {
+      "rule": 2,
+      "error": {
+        "class": "TypeError",
+        "message": "argument of type 'datetime.date' is not iterable"
+      }
+    },
+    "config-name-with-a-slash": {
+      "rule": 2,
+      "error": {
+        "class": "InvalidConfigName",
+        "message": "Bad characters from black list '<>:/\\|?*' found in 'x/y'. They could create issues when creating a directory for this config on Windows filesystem."
+      }
+    },
+    "default-config-is-the-only-one": {
+      "rule": 3,
+      "defaultConfig": "x",
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "train": ["a.parquet"]
+          }
+        }
+      ]
+    },
+    "default-config-by-its-name": {
+      "rule": 3,
+      "defaultConfig": "default",
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "train": ["a.parquet"]
+          }
+        },
+        {
+          "name": "default",
+          "splits": {
+            "train": ["b.parquet"]
+          }
+        }
+      ]
+    },
+    "default-config-by-its-key": {
+      "rule": 3,
+      "defaultConfig": "y",
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "train": ["a.parquet"]
+          }
+        },
+        {
+          "name": "y",
+          "splits": {
+            "train": ["b.parquet"]
+          }
+        }
+      ]
+    },
+    "default-configs-of-two": {
+      "rule": 3,
+      "error": {
+        "class": "ValueError",
+        "message": "Dataset has several default configs: 'default' and 'y'."
+      }
+    },
+    "default-config-of-none": {
+      "rule": 3,
+      "defaultConfig": null,
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "train": ["a.parquet"]
+          }
+        },
+        {
+          "name": "y",
+          "splits": {
+            "train": ["b.parquet"]
+          }
+        }
+      ]
+    },
+    "data-files-as-a-string": {
+      "rule": 4,
+      "defaultConfig": "x",
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "train": ["a.parquet"]
+          }
+        }
+      ]
+    },
+    "data-files-as-a-list": {
+      "rule": 4,
+      "defaultConfig": "x",
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "train": ["b.parquet", "a.parquet"]
+          }
+        }
+      ]
+    },
+    "data-files-of-splits": {
+      "rule": 4,
+      "defaultConfig": "x",
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "test": ["c.parquet", "a.parquet"],
+            "train": ["b.parquet"]
+          }
+        }
+      ]
+    },
+    "data-files-with-a-third-key": {
+      "rule": 4,
+      "error": {
+        "class": "ValueError",
+        "message": "\nExpected data_files in YAML to be either a string or a list of strings\nor a list of dicts with two keys: 'split' and 'path', but got [{'split': 's', 'path': 'a.parquet', 'features': 1}]\nExamples of data_files in YAML:\n\n   data_files: data.csv\n\n   data_files: data/*.png\n\n   data_files:\n    - part0/*\n    - part1/*\n\n   data_files:\n    - split: train\n      path: train/*\n    - split: test\n      path: test/*\n\n   data_files:\n    - split: train\n      path:\n      - train/part1/*\n      - train/part2/*\n    - split: test\n      path: test/*\n\nPS: some symbols like dashes '-' are not allowed in split names\n"
+      }
+    },
+    "data-files-of-strings-and-splits": {
+      "rule": 4,
+      "error": {
+        "class": "ValueError",
+        "message": "Invalid format for data_files entry. Each item must be a dictionary with the structure {'split': <split_name>, 'path': <path_or_list_of_paths>}.\nReceived: a.parquet"
+      }
+    },
+    "data-files-of-an-empty-list": {
+      "rule": 4,
+      "error": {
+        "class": "DataFilesNotFoundError",
+        "message": "No (supported) data files found in <root>"
+      }
+    },
+    "data-files-of-an-empty-list-in-a-later-config": {
+      "rule": 4,
+      "defaultConfig": null,
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "train": ["a.parquet"]
+          }
+        },
+        {
+          "name": "y",
+          "splits": {
+            "train": []
+          }
+        }
+      ]
+    },
+    "data-files-of-no-value": {
+      "rule": 4,
+      "error": {
+        "class": "TypeError",
+        "message": "'NoneType' object is not iterable"
+      }
+    },
+    "data-files-of-no-value-in-a-later-config": {
+      "rule": 4,
+      "defaultConfig": null,
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "train": ["a.parquet"]
+          }
+        },
+        {
+          "name": "y",
+          "splits": {
+            "train": ["a.parquet", "b.parquet"]
+          }
+        }
+      ]
+    },
+    "split-twice": {
+      "rule": 4,
+      "error": {
+        "class": "ValueError",
+        "message": "Some splits are duplicated in data_files: ['s', 's']"
+      }
+    },
+    "split-with-a-dash": {
+      "rule": 4,
+      "error": {
+        "class": "ValueError",
+        "message": "\nExpected data_files in YAML to be either a string or a list of strings\nor a list of dicts with two keys: 'split' and 'path', but got [{'split': 's-1', 'path': 'a.parquet'}]\nExamples of data_files in YAML:\n\n   data_files: data.csv\n\n   data_files: data/*.png\n\n   data_files:\n    - part0/*\n    - part1/*\n\n   data_files:\n    - split: train\n      path: train/*\n    - split: test\n      path: test/*\n\n   data_files:\n    - split: train\n      path:\n      - train/part1/*\n      - train/part2/*\n    - split: test\n      path: test/*\n\nPS: some symbols like dashes '-' are not allowed in split names\n"
+      }
+    },
+    "split-with-a-dot": {
+      "rule": 4,
+      "defaultConfig": "x",
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "s.one": ["a.parquet"]
+          }
+        }
+      ]
+    },
+    "split-with-an-empty-list": {
+      "rule": 4,
+      "error": {
+        "class": "DataFilesNotFoundError",
+        "message": "No (supported) data files found in <root>"
+      }
+    },
+    "split-with-an-empty-list-beside-a-good-one": {
+      "rule": 4,
+      "defaultConfig": null,
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "train": ["a.parquet"]
+          }
+        },
+        {
+          "name": "y",
+          "splits": {
+            "s": [],
+            "r": ["b.parquet"]
+          }
+        }
+      ]
+    },
+    "data-dir-with-a-path": {
+      "rule": 5,
+      "defaultConfig": null,
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "train": ["a.parquet"]
+          }
+        },
+        {
+          "name": "y",
+          "splits": {
+            "train": ["d/c.parquet"]
+          }
+        }
+      ]
+    },
+    "data-dir-with-a-glob": {
+      "rule": 5,
+      "defaultConfig": "x",
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "train": ["d/c.parquet"]
+          }
+        }
+      ]
+    },
+    "data-dir-with-no-data-files": {
+      "rule": 5,
+      "defaultConfig": "x",
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "train": ["d/train.parquet"],
+            "test": ["d/test.parquet"]
+          }
+        }
+      ]
+    },
+    "data-dir-with-a-path-in-the-first-config": {
+      "rule": 5,
+      "error": {
+        "class": "FileNotFoundError",
+        "message": "Unable to find '<root>/c.parquet' with any supported extension [...]"
+      }
+    },
+    "data-dir-with-a-slash-at-its-end": {
+      "rule": 5,
+      "defaultConfig": "x",
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "train": ["d/c.parquet"]
+          }
+        }
+      ]
+    },
+    "path-from-the-current-folder": {
+      "rule": 5,
+      "defaultConfig": "x",
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "train": ["a.parquet"]
+          }
+        }
+      ]
+    },
+    "path-from-the-parent-folder": {
+      "rule": 5,
+      "defaultConfig": "x",
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "train": ["a.parquet"]
+          }
+        }
+      ]
+    },
+    "path-from-the-disk-root": {
+      "rule": 5,
+      "error": {
+        "class": "FileNotFoundError",
+        "message": "Unable to find '/a.parquet' with any supported extension [...]"
+      }
+    },
+    "path-with-an-empty-part": {
+      "rule": 5,
+      "defaultConfig": "x",
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "train": ["d/c.parquet"]
+          }
+        }
+      ]
+    },
+    "search-shards-of-any-split": {
+      "rule": 6,
+      "defaultConfig": null,
+      "configs": [
+        {
+          "name": "default",
+          "splits": {
+            "train": [
+              "data/train-00000-of-00002.parquet",
+              "data/train-00001-of-00002.parquet"
+            ],
+            "validation": ["data/validation-00000-of-00001.parquet"],
+            "test": ["data/test-00000-of-00001.parquet"],
+            "alpha": ["data/alpha-00000-of-00001.parquet"],
+            "zeta": ["data/zeta-00000-of-00001.parquet"]
+          }
+        }
+      ]
+    },
+    "search-shards-beside-another-file": {
+      "rule": 6,
+      "defaultConfig": null,
+      "configs": [
+        {
+          "name": "default",
+          "splits": {
+            "train": ["data/train-00000-of-00001.parquet"],
+            "prompt": ["data/prompt-00000-of-00001.parquet"]
+          }
+        }
+      ]
+    },
+    "search-shards-with-a-hash": {
+      "rule": 6,
+      "defaultConfig": null,
+      "configs": [
+        {
+          "name": "default",
+          "splits": {
+            "train": ["data/train-00000-of-00001-0b3f1c.parquet"]
+          }
+        }
+      ]
+    },
+    "search-shards-of-a-split-with-dots": {
+      "rule": 6,
+      "defaultConfig": null,
+      "configs": [
+        {
+          "name": "default",
+          "splits": {
+            "train.clean.100": ["data/train.clean.100-00000-of-00001.parquet"]
+          }
+        }
+      ]
+    },
+    "search-shards-of-a-split-with-a-dash": {
+      "rule": 6,
+      "error": {
+        "class": "ValueError",
+        "message": "Split name should match '^\\w+(\\.\\w+)*$'' but got '{'my-split'}'."
+      }
+    },
+    "search-split-folders": {
+      "rule": 6,
+      "defaultConfig": null,
+      "configs": [
+        {
+          "name": "default",
+          "splits": {
+            "train": ["train/b.parquet", "train/deep/c.parquet"],
+            "test": ["test/a.parquet"]
+          }
+        }
+      ]
+    },
+    "search-split-folder-beside-a-split-file": {
+      "rule": 6,
+      "defaultConfig": null,
+      "configs": [
+        {
+          "name": "default",
+          "splits": {
+            "train": ["train/a.parquet"]
+          }
+        }
+      ]
+    },
+    "search-split-folder-in-a-split-folder": {
+      "rule": 6,
+      "defaultConfig": null,
+      "configs": [
+        {
+          "name": "default",
+          "splits": {
+            "test": ["test/test-1/a.parquet", "test/test-1/a.parquet"]
+          }
+        }
+      ]
+    },
+    "search-split-folder-with-a-prefix": {
+      "rule": 6,
+      "defaultConfig": null,
+      "configs": [
+        {
+          "name": "default",
+          "splits": {
+            "train": ["c1/partial-train/0000.parquet"]
+          }
+        }
+      ]
+    },
+    "search-split-folders-beside-another-folder": {
+      "rule": 6,
+      "defaultConfig": null,
+      "configs": [
+        {
+          "name": "default",
+          "splits": {
+            "train": ["c1/train/0000.parquet", "c2/train/0000.parquet"]
+          }
+        }
+      ]
+    },
+    "search-split-files": {
+      "rule": 6,
+      "defaultConfig": null,
+      "configs": [
+        {
+          "name": "default",
+          "splits": {
+            "train": ["train.parquet"],
+            "test": ["my_test_1.parquet"]
+          }
+        }
+      ]
+    },
+    "search-split-files-beside-another-file": {
+      "rule": 6,
+      "defaultConfig": null,
+      "configs": [
+        {
+          "name": "default",
+          "splits": {
+            "train": ["train.parquet"],
+            "test": ["my_test_1.parquet"]
+          }
+        }
+      ]
+    },
+    "search-split-files-of-dev-and-val": {
+      "rule": 6,
+      "defaultConfig": null,
+      "configs": [
+        {
+          "name": "default",
+          "splits": {
+            "validation": ["dev.parquet", "val.parquet"]
+          }
+        }
+      ]
+    },
+    "search-split-file-with-two-keywords": {
+      "rule": 6,
+      "defaultConfig": null,
+      "configs": [
+        {
+          "name": "default",
+          "splits": {
+            "train": ["train_test.parquet"],
+            "test": ["train_test.parquet"]
+          }
+        }
+      ]
+    },
+    "search-split-files-in-capitals": {
+      "rule": 6,
+      "defaultConfig": null,
+      "configs": [
+        {
+          "name": "default",
+          "splits": {
+            "train": ["TRAIN.parquet", "Test.parquet"]
+          }
+        }
+      ]
+    },
+    "search-files-with-no-split": {
+      "rule": 6,
+      "defaultConfig": null,
+      "configs": [
+        {
+          "name": "default",
+          "splits": {
+            "train": ["a.parquet", "b/c.parquet"]
+          }
+        }
+      ]
+    },
+    "search-no-data-files": {
+      "rule": 6,
+      "error": {
+        "class": "DataFilesNotFoundError",
+        "message": "No (supported) data files found in <root>"
+      }
+    },
+    "search-no-files": {
+      "rule": 6,
+      "error": {
+        "class": "EmptyDatasetError",
+        "message": "The directory at <root> doesn't contain any data files"
+      }
+    },
+    "search-eval-logs": {
+      "rule": 6,
+      "defaultConfig": null,
+      "configs": [
+        {
+          "name": "default",
+          "splits": {
+            "logs": ["run.eval"]
+          }
+        }
+      ]
+    },
+    "search-eval-log-beside-a-parquet-file": {
+      "rule": 6,
+      "defaultConfig": null,
+      "configs": [
+        {
+          "name": "default",
+          "splits": {
+            "logs": ["run.eval"]
+          }
+        }
+      ]
+    },
+    "search-harbor-task": {
+      "rule": 6,
+      "defaultConfig": null,
+      "configs": [
+        {
+          "name": "default",
+          "splits": {
+            "test": ["task-a/task.toml", "task-a/instruction.md"]
+          }
+        }
+      ]
+    },
+    "search-split-name-on-a-file-that-is-no-data": {
+      "rule": 6,
+      "error": {
+        "class": "DataFilesNotFoundError",
+        "message": "No (supported) data files found in <root>"
+      }
+    },
+    "search-config-with-no-keys": {
+      "rule": 6,
+      "defaultConfig": "x",
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "train": ["train.parquet"],
+            "test": ["test.parquet"]
+          }
+        }
+      ]
+    },
+    "folders-are-no-configs": {
+      "rule": 7,
+      "defaultConfig": null,
+      "configs": [
+        {
+          "name": "default",
+          "splits": {
+            "train": ["en/train.parquet", "fr/train.parquet"]
+          }
+        }
+      ]
+    },
+    "glob-star": {
+      "rule": 8,
+      "defaultConfig": "x",
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "train": ["a.parquet", "b.parquet"]
+          }
+        }
+      ]
+    },
+    "glob-question-mark": {
+      "rule": 8,
+      "defaultConfig": "x",
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "train": ["a.parquet"]
+          }
+        }
+      ]
+    },
+    "glob-question-mark-beyond-ascii": {
+      "rule": 8,
+      "defaultConfig": "x",
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "train": ["a.parquet", "\uff5e.parquet"]
+          }
+        }
+      ]
+    },
+    "glob-question-mark-beside-a-name-with-an-emoji": {
+      "rule": 8,
+      "defaultConfig": "x",
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "train": ["a.parquet", "\ud83d\ude00.parquet"]
+          }
+        }
+      ]
+    },
+    "glob-class": {
+      "rule": 8,
+      "defaultConfig": "x",
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "train": ["a.parquet", "b.parquet"]
+          }
+        }
+      ]
+    },
+    "glob-class-negated": {
+      "rule": 8,
+      "defaultConfig": "x",
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "train": ["b.parquet"]
+          }
+        }
+      ]
+    },
+    "glob-class-negated-against-a-slash": {
+      "rule": 8,
+      "defaultConfig": "x",
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "train": ["d-a.parquet", "d/a.parquet"]
+          }
+        }
+      ]
+    },
+    "glob-any-depth": {
+      "rule": 8,
+      "defaultConfig": "x",
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "train": ["a.parquet", "d/c.parquet", "d/e/f.parquet"]
+          }
+        }
+      ]
+    },
+    "glob-any-depth-below-a-folder": {
+      "rule": 8,
+      "defaultConfig": "x",
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "train": ["d/c.parquet", "d/e/f.parquet"]
+          }
+        }
+      ]
+    },
+    "braces-in-a-path-are-text": {
+      "rule": 8,
+      "defaultConfig": "x",
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "train": ["{a,b}.parquet"]
+          }
+        }
+      ]
+    },
+    "braces-in-a-glob-are-text": {
+      "rule": 8,
+      "defaultConfig": "x",
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "train": ["{a,b}-1.parquet"]
+          }
+        }
+      ]
+    },
+    "parentheses-in-a-glob-are-text": {
+      "rule": 8,
+      "defaultConfig": "x",
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "train": ["+(a)-1.parquet"]
+          }
+        }
+      ]
+    },
+    "glob-class-negated-with-a-caret": {
+      "rule": 8,
+      "defaultConfig": "x",
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "train": ["^.parquet", "a.parquet"]
+          }
+        }
+      ]
+    },
+    "glob-class-by-its-posix-name": {
+      "rule": 8,
+      "defaultConfig": "x",
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "train": ["a].parquet"]
+          }
+        }
+      ]
+    },
+    "glob-with-a-backslash": {
+      "rule": 8,
+      "defaultConfig": "x",
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "train": ["a.parquet"]
+          }
+        }
+      ]
+    },
+    "glob-any-depth-inside-a-part": {
+      "rule": 8,
+      "error": {
+        "class": "ValueError",
+        "message": "Invalid pattern: '**' can only be an entire path component"
+      }
+    },
+    "hidden-files-are-skipped": {
+      "rule": 8,
+      "defaultConfig": "x",
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "train": ["a.parquet"]
+          }
+        }
+      ]
+    },
+    "hidden-file-by-its-name": {
+      "rule": 8,
+      "defaultConfig": "x",
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "train": [".b.parquet"]
+          }
+        }
+      ]
+    },
+    "hidden-file-by-a-glob": {
+      "rule": 8,
+      "defaultConfig": "x",
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "train": [".b.parquet"]
+          }
+        }
+      ]
+    },
+    "hidden-folder-by-its-name": {
+      "rule": 8,
+      "defaultConfig": "x",
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "train": [".h/c.parquet"]
+          }
+        }
+      ]
+    },
+    "underscore-folders-are-skipped": {
+      "rule": 8,
+      "defaultConfig": "x",
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "train": ["__b.parquet", "a.parquet"]
+          }
+        }
+      ]
+    },
+    "underscore-folder-by-its-name": {
+      "rule": 8,
+      "defaultConfig": "x",
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "train": ["__x/c.parquet"]
+          }
+        }
+      ]
+    },
+    "underscore-folder-by-a-glob": {
+      "rule": 8,
+      "defaultConfig": "x",
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "train": ["__x/c.parquet"]
+          }
+        }
+      ]
+    },
+    "ignored-names-are-skipped": {
+      "rule": 8,
+      "defaultConfig": "x",
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "train": ["a.json"]
+          }
+        }
+      ]
+    },
+    "ignored-name-by-its-name": {
+      "rule": 8,
+      "defaultConfig": "x",
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "s": ["config.json"],
+            "r": ["config.json", "d/config.json"]
+          }
+        }
+      ]
+    },
+    "folder-as-a-path": {
+      "rule": 8,
+      "error": {
+        "class": "FileNotFoundError",
+        "message": "Unable to find '<root>/d' with any supported extension [...]"
+      }
+    },
+    "folder-as-a-path-with-a-slash": {
+      "rule": 8,
+      "error": {
+        "class": "FileNotFoundError",
+        "message": "Unable to find '<root>/d/' with any supported extension [...]"
+      }
+    },
+    "order-of-shards": {
+      "rule": 9,
+      "defaultConfig": "x",
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "train": [
+              "data/train-00000-of-00003.parquet",
+              "data/train-00001-of-00003.parquet",
+              "data/train-00002-of-00003.parquet"
+            ]
+          }
+        }
+      ]
+    },
+    "order-is-by-bytes": {
+      "rule": 9,
+      "defaultConfig": "x",
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "train": [
+              "B.parquet",
+              "a-b.parquet",
+              "a.parquet",
+              "a/x.parquet",
+              "a0.parquet"
+            ]
+          }
+        }
+      ]
+    },
+    "order-is-by-bytes-beyond-ascii": {
+      "rule": 9,
+      "defaultConfig": "x",
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "train": ["\uff5e.parquet", "\ud83d\ude00.parquet"]
+          }
+        }
+      ]
+    },
+    "file-of-two-patterns": {
+      "rule": 9,
+      "defaultConfig": "x",
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "train": ["a.parquet", "a.parquet", "b.parquet"]
+          }
+        }
+      ]
+    },
+    "file-of-two-splits": {
+      "rule": 9,
+      "defaultConfig": "x",
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "s": ["a.parquet"],
+            "r": ["a.parquet"]
+          }
+        }
+      ]
+    },
+    "path-with-no-file": {
+      "rule": 10,
+      "error": {
+        "class": "FileNotFoundError",
+        "message": "Unable to find '<root>/nope.parquet' with any supported extension [...]"
+      }
+    },
+    "glob-with-no-file": {
+      "rule": 10,
+      "error": {
+        "class": "DataFilesNotFoundError",
+        "message": "No (supported) data files found in <root>"
+      }
+    },
+    "glob-with-no-file-beside-a-path": {
+      "rule": 10,
+      "defaultConfig": "x",
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "train": ["a.parquet"]
+          }
+        }
+      ]
+    },
+    "glob-with-no-file-beside-a-split": {
+      "rule": 10,
+      "error": {
+        "class": "ValueError",
+        "message": "Couldn't infer the same data file format for all splits. Got {'s': ('parquet', {}), 'r': (None, {})}"
+      }
+    },
+    "glob-with-no-file-after-a-good-config": {
+      "rule": 10,
+      "defaultConfig": null,
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "train": ["a.parquet"]
+          }
+        },
+        {
+          "name": "y",
+          "splits": {
+            "train": []
+          }
+        }
+      ]
+    },
+    "path-with-no-file-after-a-good-config": {
+      "rule": 10,
+      "defaultConfig": null,
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "train": ["a.parquet"]
+          }
+        },
+        {
+          "name": "y",
+          "error": {
+            "class": "FileNotFoundError",
+            "message": "Unable to find '<root>/nope.parquet' with any supported extension [...]"
+          }
+        }
+      ]
+    },
+    "path-with-no-file-before-a-good-config": {
+      "rule": 10,
+      "error": {
+        "class": "FileNotFoundError",
+        "message": "Unable to find '<root>/nope.parquet' with any supported extension [...]"
+      }
+    },
+    "license-is-no-data-file": {
+      "rule": 11,
+      "defaultConfig": "x",
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "train": ["a.parquet"]
+          }
+        }
+      ]
+    },
+    "markdown-is-no-data-file": {
+      "rule": 11,
+      "defaultConfig": "x",
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "train": ["NOTES.md", "a.parquet"]
+          }
+        }
+      ]
+    },
+    "picture-is-no-data-file": {
+      "rule": 11,
+      "defaultConfig": "x",
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "train": ["a.png"]
+          }
+        }
+      ]
+    },
+    "compressed-csv": {
+      "rule": 11,
+      "defaultConfig": "x",
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "train": ["a.csv.gz"]
+          }
+        }
+      ]
+    },
+    "extension-in-capitals": {
+      "rule": 11,
+      "error": {
+        "class": "FileNotFoundError",
+        "message": "Unable to find '<root>/a.PARQUET' with any supported extension [...]"
+      }
+    },
+    "two-csv-files-beside-a-parquet-file": {
+      "rule": 11,
+      "defaultConfig": null,
+      "configs": [
+        {
+          "name": "default",
+          "splits": {
+            "train": ["train_1.csv", "train_2.csv"]
+          }
+        }
+      ]
+    },
+    "one-csv-file-beside-a-parquet-file": {
+      "rule": 11,
+      "defaultConfig": null,
+      "configs": [
+        {
+          "name": "default",
+          "splits": {
+            "train": ["train.parquet"]
+          }
+        }
+      ]
+    },
+    "csv-config-beside-a-parquet-config": {
+      "rule": 11,
+      "defaultConfig": null,
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "train": ["a.parquet"]
+          }
+        },
+        {
+          "name": "y",
+          "splits": {
+            "train": ["b.csv"]
+          }
+        }
+      ]
+    },
+    "csv-split-beside-a-parquet-split": {
+      "rule": 11,
+      "error": {
+        "class": "ValueError",
+        "message": "Couldn't infer the same data file format for all splits. Got {'s': ('parquet', {}), 'r': ('csv', {})}"
+      }
+    },
+    "undeclared-file": {
+      "rule": 12,
+      "defaultConfig": "x",
+      "configs": [
+        {
+          "name": "x",
+          "splits": {
+            "train": ["a.parquet"]
+          }
+        }
+      ]
+    }
+  },
+  "divergences": [
+    {
+      "case": "front-matter-with-a-key-twice",
+      "datasets": {
+        "defaultConfig": "x",
+        "configs": [
+          {
+            "name": "x",
+            "splits": {
+              "train": ["a.parquet"]
+            }
+          }
+        ]
+      },
+      "package": {
+        "throws": "RefusedCardError"
+      },
+      "reason": "YAML allows a key once in a mapping. datasets keeps the last value and drops the first with no message."
+    },
+    {
+      "case": "config-name-twice",
+      "datasets": {
+        "defaultConfig": "x",
+        "configs": [
+          {
+            "name": "x",
+            "splits": {
+              "train": ["b.parquet"]
+            }
+          }
+        ]
+      },
+      "package": {
+        "throws": "RefusedCardError"
+      },
+      "reason": "datasets keeps the last config of the name and drops the first with no message."
+    },
+    {
+      "case": "data-files-of-an-empty-list-in-a-later-config",
+      "datasets": {
+        "defaultConfig": null,
+        "configs": [
+          {
+            "name": "x",
+            "splits": {
+              "train": ["a.parquet"]
+            }
+          },
+          {
+            "name": "y",
+            "splits": {
+              "train": []
+            }
+          }
+        ]
+      },
+      "package": {
+        "throws": "RefusedCardError"
+      },
+      "reason": "A list of data files has at least one pattern. datasets refuses the empty list only when the first config has it."
+    },
+    {
+      "case": "data-files-of-no-value",
+      "datasets": {
+        "error": {
+          "class": "TypeError",
+          "message": "'NoneType' object is not iterable"
+        }
+      },
+      "package": {
+        "configs": [
+          {
+            "kind": "resolved",
+            "name": "x",
+            "splits": {
+              "train": ["a.parquet", "b.parquet"]
+            }
+          }
+        ]
+      },
+      "reason": "A key with no value is as absent, so the search finds the files. datasets does so only in a later config, and fails in the first."
+    },
+    {
+      "case": "split-with-an-empty-list-beside-a-good-one",
+      "datasets": {
+        "defaultConfig": null,
+        "configs": [
+          {
+            "name": "x",
+            "splits": {
+              "train": ["a.parquet"]
+            }
+          },
+          {
+            "name": "y",
+            "splits": {
+              "s": [],
+              "r": ["b.parquet"]
+            }
+          }
+        ]
+      },
+      "package": {
+        "throws": "RefusedCardError"
+      },
+      "reason": "A split has at least one pattern. datasets refuses the empty list only when the first config has it."
+    },
+    {
+      "case": "data-dir-with-a-path-in-the-first-config",
+      "datasets": {
+        "error": {
+          "class": "FileNotFoundError",
+          "message": "Unable to find '<root>/c.parquet' with any supported extension [...]"
+        }
+      },
+      "package": {
+        "configs": [
+          {
+            "kind": "resolved",
+            "name": "x",
+            "splits": {
+              "train": ["d/c.parquet"]
+            }
+          }
+        ]
+      },
+      "reason": "A defect of datasets: it looks for the format of the first config with no data_dir. A later config gives the file."
+    },
+    {
+      "case": "path-from-the-current-folder",
+      "datasets": {
+        "defaultConfig": "x",
+        "configs": [
+          {
+            "name": "x",
+            "splits": {
+              "train": ["a.parquet"]
+            }
+          }
+        ]
+      },
+      "package": {
+        "throws": "RefusedCardError"
+      },
+      "reason": "A path is relative to the folder, with no empty, . or .. part (#10865), so that a card cannot name a file outside it. datasets reads it."
+    },
+    {
+      "case": "path-from-the-parent-folder",
+      "datasets": {
+        "defaultConfig": "x",
+        "configs": [
+          {
+            "name": "x",
+            "splits": {
+              "train": ["a.parquet"]
+            }
+          }
+        ]
+      },
+      "package": {
+        "throws": "RefusedCardError"
+      },
+      "reason": "A path is relative to the folder, with no empty, . or .. part (#10865), so that a card cannot name a file outside it. datasets reads it."
+    },
+    {
+      "case": "path-from-the-disk-root",
+      "datasets": {
+        "error": {
+          "class": "FileNotFoundError",
+          "message": "Unable to find '/a.parquet' with any supported extension [...]"
+        }
+      },
+      "package": {
+        "throws": "RefusedCardError"
+      },
+      "reason": "A path is relative to the folder, with no empty, . or .. part (#10865), so that a card cannot name a file outside it. datasets refuses it here only because the disk has no such file."
+    },
+    {
+      "case": "path-with-an-empty-part",
+      "datasets": {
+        "defaultConfig": "x",
+        "configs": [
+          {
+            "name": "x",
+            "splits": {
+              "train": ["d/c.parquet"]
+            }
+          }
+        ]
+      },
+      "package": {
+        "throws": "RefusedCardError"
+      },
+      "reason": "A path is relative to the folder, with no empty, . or .. part (#10865), so that a card cannot name a file outside it. datasets reads it."
+    },
+    {
+      "case": "search-shards-beside-another-file",
+      "datasets": {
+        "defaultConfig": null,
+        "configs": [
+          {
+            "name": "default",
+            "splits": {
+              "train": ["data/train-00000-of-00001.parquet"],
+              "prompt": ["data/prompt-00000-of-00001.parquet"]
+            }
+          }
+        ]
+      },
+      "package": {
+        "configs": [
+          {
+            "kind": "refused",
+            "name": "default",
+            "problems": [
+              {
+                "kind": "unplaced-files",
+                "config": "default",
+                "files": ["extra.parquet"]
+              }
+            ]
+          }
+        ]
+      },
+      "reason": "The first pattern of the search that matches wins, and datasets drops the other data files with no message. The search is a guess, so a file that it would lose refuses the config."
+    },
+    {
+      "case": "search-split-folder-beside-a-split-file",
+      "datasets": {
+        "defaultConfig": null,
+        "configs": [
+          {
+            "name": "default",
+            "splits": {
+              "train": ["train/a.parquet"]
+            }
+          }
+        ]
+      },
+      "package": {
+        "configs": [
+          {
+            "kind": "refused",
+            "name": "default",
+            "problems": [
+              {
+                "kind": "unplaced-files",
+                "config": "default",
+                "files": ["test.parquet"]
+              }
+            ]
+          }
+        ]
+      },
+      "reason": "The first pattern of the search that matches wins, and datasets drops the other data files with no message. The search is a guess, so a file that it would lose refuses the config."
+    },
+    {
+      "case": "search-split-folders-beside-another-folder",
+      "datasets": {
+        "defaultConfig": null,
+        "configs": [
+          {
+            "name": "default",
+            "splits": {
+              "train": ["c1/train/0000.parquet", "c2/train/0000.parquet"]
+            }
+          }
+        ]
+      },
+      "package": {
+        "configs": [
+          {
+            "kind": "refused",
+            "name": "default",
+            "problems": [
+              {
+                "kind": "unplaced-files",
+                "config": "default",
+                "files": ["c1/prompt/0000.parquet"]
+              }
+            ]
+          }
+        ]
+      },
+      "reason": "The first pattern of the search that matches wins, and datasets drops the other data files with no message. The search is a guess, so a file that it would lose refuses the config."
+    },
+    {
+      "case": "search-split-files-beside-another-file",
+      "datasets": {
+        "defaultConfig": null,
+        "configs": [
+          {
+            "name": "default",
+            "splits": {
+              "train": ["train.parquet"],
+              "test": ["my_test_1.parquet"]
+            }
+          }
+        ]
+      },
+      "package": {
+        "configs": [
+          {
+            "kind": "refused",
+            "name": "default",
+            "problems": [
+              {
+                "kind": "unplaced-files",
+                "config": "default",
+                "files": ["other.parquet"]
+              }
+            ]
+          }
+        ]
+      },
+      "reason": "The first pattern of the search that matches wins, and datasets drops the other data files with no message. The search is a guess, so a file that it would lose refuses the config."
+    },
+    {
+      "case": "search-eval-logs",
+      "datasets": {
+        "defaultConfig": null,
+        "configs": [
+          {
+            "name": "default",
+            "splits": {
+              "logs": ["run.eval"]
+            }
+          }
+        ]
+      },
+      "package": {
+        "configs": [
+          {
+            "kind": "refused",
+            "name": "default",
+            "problems": [
+              {
+                "kind": "unsupported-files",
+                "config": "default",
+                "files": ["run.eval"]
+              }
+            ]
+          }
+        ]
+      },
+      "reason": "The files are of a builder whose rows are not a table file, which the package does not read as splits."
+    },
+    {
+      "case": "search-eval-log-beside-a-parquet-file",
+      "datasets": {
+        "defaultConfig": null,
+        "configs": [
+          {
+            "name": "default",
+            "splits": {
+              "logs": ["run.eval"]
+            }
+          }
+        ]
+      },
+      "package": {
+        "configs": [
+          {
+            "kind": "refused",
+            "name": "default",
+            "problems": [
+              {
+                "kind": "unsupported-files",
+                "config": "default",
+                "files": ["run.eval"]
+              },
+              {
+                "kind": "unplaced-files",
+                "config": "default",
+                "files": ["a.parquet"]
+              }
+            ]
+          }
+        ]
+      },
+      "reason": "The files are of a builder whose rows are not a table file, which the package does not read as splits. datasets also drops the data file beside them with no message, so the package names it too."
+    },
+    {
+      "case": "search-harbor-task",
+      "datasets": {
+        "defaultConfig": null,
+        "configs": [
+          {
+            "name": "default",
+            "splits": {
+              "test": ["task-a/task.toml", "task-a/instruction.md"]
+            }
+          }
+        ]
+      },
+      "package": {
+        "configs": [
+          {
+            "kind": "refused",
+            "name": "default",
+            "problems": [
+              {
+                "kind": "unsupported-files",
+                "config": "default",
+                "files": ["task-a/instruction.md", "task-a/task.toml"]
+              }
+            ]
+          }
+        ]
+      },
+      "reason": "The files are of a builder whose rows are not a table file, which the package does not read as splits."
+    },
+    {
+      "case": "search-split-name-on-a-file-that-is-no-data",
+      "datasets": {
+        "error": {
+          "class": "DataFilesNotFoundError",
+          "message": "No (supported) data files found in <root>"
+        }
+      },
+      "package": {
+        "configs": [
+          {
+            "kind": "refused",
+            "name": "default",
+            "problems": [
+              {
+                "kind": "unplaced-files",
+                "config": "default",
+                "files": ["a.parquet"]
+              }
+            ]
+          }
+        ]
+      },
+      "reason": "Both searches take the split name from eval.yaml, which is no data file. datasets then says that it found no data file, and the package names the one that the search left out."
+    },
+    {
+      "case": "glob-question-mark-beside-a-name-with-an-emoji",
+      "datasets": {
+        "defaultConfig": "x",
+        "configs": [
+          {
+            "name": "x",
+            "splits": {
+              "train": ["a.parquet", "\ud83d\ude00.parquet"]
+            }
+          }
+        ]
+      },
+      "package": {
+        "configs": [
+          {
+            "kind": "refused",
+            "name": "x",
+            "problems": [
+              {
+                "kind": "unsupported-pattern",
+                "config": "x",
+                "split": "train",
+                "pattern": "?.parquet"
+              }
+            ]
+          }
+        ]
+      },
+      "reason": "The matcher of the package reads this pattern differently from fsspec, so it refuses the pattern by name. In fsspec ? is one character. In minimatch it is one UTF-16 unit, and a character outside the Basic Multilingual Plane has two."
+    },
+    {
+      "case": "glob-class-negated",
+      "datasets": {
+        "defaultConfig": "x",
+        "configs": [
+          {
+            "name": "x",
+            "splits": {
+              "train": ["b.parquet"]
+            }
+          }
+        ]
+      },
+      "package": {
+        "configs": [
+          {
+            "kind": "refused",
+            "name": "x",
+            "problems": [
+              {
+                "kind": "unsupported-pattern",
+                "config": "x",
+                "split": "train",
+                "pattern": "[!a].parquet"
+              }
+            ]
+          }
+        ]
+      },
+      "reason": "The matcher of the package reads this pattern differently from fsspec, so it refuses the pattern by name. In fsspec a negated class matches a slash too. The pattern is refused whatever the files are."
+    },
+    {
+      "case": "glob-class-negated-against-a-slash",
+      "datasets": {
+        "defaultConfig": "x",
+        "configs": [
+          {
+            "name": "x",
+            "splits": {
+              "train": ["d-a.parquet", "d/a.parquet"]
+            }
+          }
+        ]
+      },
+      "package": {
+        "configs": [
+          {
+            "kind": "refused",
+            "name": "x",
+            "problems": [
+              {
+                "kind": "unsupported-pattern",
+                "config": "x",
+                "split": "train",
+                "pattern": "**/d[!b]a.parquet"
+              }
+            ]
+          }
+        ]
+      },
+      "reason": "The matcher of the package reads this pattern differently from fsspec, so it refuses the pattern by name. In fsspec a negated class matches a slash too, so datasets gives d/a.parquet."
+    },
+    {
+      "case": "glob-class-negated-with-a-caret",
+      "datasets": {
+        "defaultConfig": "x",
+        "configs": [
+          {
+            "name": "x",
+            "splits": {
+              "train": ["^.parquet", "a.parquet"]
+            }
+          }
+        ]
+      },
+      "package": {
+        "configs": [
+          {
+            "kind": "refused",
+            "name": "x",
+            "problems": [
+              {
+                "kind": "unsupported-pattern",
+                "config": "x",
+                "split": "train",
+                "pattern": "[^a].parquet"
+              }
+            ]
+          }
+        ]
+      },
+      "reason": "The matcher of the package reads this pattern differently from fsspec, so it refuses the pattern by name. In fsspec a caret is a character of the class, and only ! negates it."
+    },
+    {
+      "case": "glob-class-by-its-posix-name",
+      "datasets": {
+        "defaultConfig": "x",
+        "configs": [
+          {
+            "name": "x",
+            "splits": {
+              "train": ["a].parquet"]
+            }
+          }
+        ]
+      },
+      "package": {
+        "configs": [
+          {
+            "kind": "refused",
+            "name": "x",
+            "problems": [
+              {
+                "kind": "unsupported-pattern",
+                "config": "x",
+                "split": "train",
+                "pattern": "[[:alpha:]].parquet"
+              }
+            ]
+          }
+        ]
+      },
+      "reason": "The matcher of the package reads this pattern differently from fsspec, so it refuses the pattern by name. In fsspec the class ends at the first ], and the second is text."
+    },
+    {
+      "case": "glob-with-a-backslash",
+      "datasets": {
+        "defaultConfig": "x",
+        "configs": [
+          {
+            "name": "x",
+            "splits": {
+              "train": ["a.parquet"]
+            }
+          }
+        ]
+      },
+      "package": {
+        "configs": [
+          {
+            "kind": "refused",
+            "name": "x",
+            "problems": [
+              {
+                "kind": "unsupported-pattern",
+                "config": "x",
+                "split": "train",
+                "pattern": "[\\a].parquet"
+              }
+            ]
+          }
+        ]
+      },
+      "reason": "The matcher of the package reads this pattern differently from fsspec, so it refuses the pattern by name. In fsspec a backslash is a character, not an escape."
+    },
+    {
+      "case": "glob-any-depth-inside-a-part",
+      "datasets": {
+        "error": {
+          "class": "ValueError",
+          "message": "Invalid pattern: '**' can only be an entire path component"
+        }
+      },
+      "package": {
+        "configs": [
+          {
+            "kind": "refused",
+            "name": "x",
+            "problems": [
+              {
+                "kind": "unsupported-pattern",
+                "config": "x",
+                "split": "train",
+                "pattern": "**.parquet"
+              }
+            ]
+          }
+        ]
+      },
+      "reason": "fsspec refuses the pattern too, but then datasets gives no config of the card. The package refuses the config that has it."
+    },
+    {
+      "case": "glob-with-no-file-beside-a-path",
+      "datasets": {
+        "defaultConfig": "x",
+        "configs": [
+          {
+            "name": "x",
+            "splits": {
+              "train": ["a.parquet"]
+            }
+          }
+        ]
+      },
+      "package": {
+        "configs": [
+          {
+            "kind": "refused",
+            "name": "x",
+            "problems": [
+              {
+                "kind": "unmatched-pattern",
+                "config": "x",
+                "split": "train",
+                "pattern": "nope-*"
+              }
+            ]
+          }
+        ]
+      },
+      "reason": "datasets says nothing when a glob matches no file. The package reports it, as it does a path with no file."
+    },
+    {
+      "case": "glob-with-no-file-after-a-good-config",
+      "datasets": {
+        "defaultConfig": null,
+        "configs": [
+          {
+            "name": "x",
+            "splits": {
+              "train": ["a.parquet"]
+            }
+          },
+          {
+            "name": "y",
+            "splits": {
+              "train": []
+            }
+          }
+        ]
+      },
+      "package": {
+        "configs": [
+          {
+            "kind": "resolved",
+            "name": "x",
+            "splits": {
+              "train": ["a.parquet"]
+            }
+          },
+          {
+            "kind": "refused",
+            "name": "y",
+            "problems": [
+              {
+                "kind": "unmatched-pattern",
+                "config": "y",
+                "split": "train",
+                "pattern": "nope-*"
+              }
+            ]
+          }
+        ]
+      },
+      "reason": "datasets says nothing when a glob matches no file. The package reports it, as it does a path with no file."
+    },
+    {
+      "case": "path-with-no-file-before-a-good-config",
+      "datasets": {
+        "error": {
+          "class": "FileNotFoundError",
+          "message": "Unable to find '<root>/nope.parquet' with any supported extension [...]"
+        }
+      },
+      "package": {
+        "configs": [
+          {
+            "kind": "refused",
+            "name": "x",
+            "problems": [
+              {
+                "kind": "unmatched-pattern",
+                "config": "x",
+                "split": "train",
+                "pattern": "nope.parquet"
+              }
+            ]
+          },
+          {
+            "kind": "resolved",
+            "name": "y",
+            "splits": {
+              "train": ["b.parquet"]
+            }
+          }
+        ]
+      },
+      "reason": "A bad config must not hide a good one. datasets does so only when the bad one is first."
+    },
+    {
+      "case": "markdown-is-no-data-file",
+      "datasets": {
+        "defaultConfig": "x",
+        "configs": [
+          {
+            "name": "x",
+            "splits": {
+              "train": ["NOTES.md", "a.parquet"]
+            }
+          }
+        ]
+      },
+      "package": {
+        "configs": [
+          {
+            "kind": "resolved",
+            "name": "x",
+            "splits": {
+              "train": ["a.parquet"]
+            }
+          }
+        ]
+      },
+      "reason": "A data file is a file of the table and text builders. datasets gives a .md file since its builder of Harbor tasks reads one."
+    },
+    {
+      "case": "picture-is-no-data-file",
+      "datasets": {
+        "defaultConfig": "x",
+        "configs": [
+          {
+            "name": "x",
+            "splits": {
+              "train": ["a.png"]
+            }
+          }
+        ]
+      },
+      "package": {
+        "configs": [
+          {
+            "kind": "refused",
+            "name": "x",
+            "problems": [
+              {
+                "kind": "unmatched-pattern",
+                "config": "x",
+                "split": "train",
+                "pattern": "*.png"
+              }
+            ]
+          }
+        ]
+      },
+      "reason": "A data file is a file of the table and text builders. The builders of media add rules of their own, so a pattern that matches only media matches no data file."
+    },
+    {
+      "case": "two-csv-files-beside-a-parquet-file",
+      "datasets": {
+        "defaultConfig": null,
+        "configs": [
+          {
+            "name": "default",
+            "splits": {
+              "train": ["train_1.csv", "train_2.csv"]
+            }
+          }
+        ]
+      },
+      "package": {
+        "configs": [
+          {
+            "kind": "resolved",
+            "name": "default",
+            "splits": {
+              "train": ["train.parquet", "train_1.csv", "train_2.csv"]
+            }
+          }
+        ]
+      },
+      "reason": "datasets reads a dataset with one builder, that of its most common extension. The package gives files and chooses no format."
+    },
+    {
+      "case": "one-csv-file-beside-a-parquet-file",
+      "datasets": {
+        "defaultConfig": null,
+        "configs": [
+          {
+            "name": "default",
+            "splits": {
+              "train": ["train.parquet"]
+            }
+          }
+        ]
+      },
+      "package": {
+        "configs": [
+          {
+            "kind": "resolved",
+            "name": "default",
+            "splits": {
+              "train": ["train.parquet", "train_1.csv"]
+            }
+          }
+        ]
+      },
+      "reason": "datasets reads a dataset with one builder, that of its most common extension. The package gives files and chooses no format."
+    },
+    {
+      "case": "csv-split-beside-a-parquet-split",
+      "datasets": {
+        "error": {
+          "class": "ValueError",
+          "message": "Couldn't infer the same data file format for all splits. Got {'s': ('parquet', {}), 'r': ('csv', {})}"
+        }
+      },
+      "package": {
+        "configs": [
+          {
+            "kind": "resolved",
+            "name": "x",
+            "splits": {
+              "s": ["a.parquet"],
+              "r": ["b.csv"]
+            }
+          }
+        ]
+      },
+      "reason": "datasets reads a dataset with one builder, that of its most common extension. The package gives files and chooses no format."
+    },
+    {
+      "case": "undeclared-file",
+      "datasets": {
+        "defaultConfig": "x",
+        "configs": [
+          {
+            "name": "x",
+            "splits": {
+              "train": ["a.parquet"]
+            }
+          }
+        ]
+      },
+      "package": {
+        "configs": [
+          {
+            "kind": "resolved",
+            "name": "x",
+            "splits": {
+              "train": ["a.parquet"]
+            }
+          }
+        ],
+        "undeclared": ["extra.parquet"]
+      },
+      "reason": "The files of the config are equal. datasets leaves the other file unread and says nothing, and the package lists it."
+    }
+  ],
+  "written": {
+    "card-with-no-data": {
+      "text": "T\n",
+      "merged": {},
+      "written": "---\n{}\n---\nT\n"
+    },
+    "config-merged": {
+      "text": "---\nconfigs:\n- config_name: z\n  data_files: z.parquet\n- config_name: default\n  data_files: d.parquet\n- config_name: B\n  data_files: b.parquet\n---\nT\n",
+      "merged": {
+        "m": {
+          "data_files": [
+            {
+              "split": "train",
+              "path": "m.parquet"
+            }
+          ]
+        }
+      },
+      "written": "---\nconfigs:\n- config_name: B\n  data_files: b.parquet\n- config_name: default\n  data_files: d.parquet\n- config_name: m\n  data_files:\n  - split: train\n    path: m.parquet\n- config_name: z\n  data_files: z.parquet\n---\nT\n"
+    }
+  }
+}
