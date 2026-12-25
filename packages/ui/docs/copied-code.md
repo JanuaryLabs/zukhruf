@@ -20,7 +20,7 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 - Same: a changed value commits trimmed, and an empty one does not commit.
 - Differs: `scheduled.tsx` always shows a field and has no Escape and no focus return. It compares the value before it trims, so a value that got only a space around it commits too.
 - Why they stay: moving them is a change a user sees (the fields become text until clicked), and that change has no go. Backlog: #6124.
-- Rule while they stay: a fix in `Editable` that also applies to them (trim, the unchanged cancel, Escape) is named in its commit, so a later move has the list.
+- Rule while they stay: a fix in `Editable` that also applies to them (trim, the unchanged cancel) is named in its commit, so a later move has the list.
 
 **A mark that says the state of one thing.**
 
