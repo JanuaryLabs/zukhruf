@@ -1,5 +1,7 @@
 # A refusal leaves the package as a ModelCallError, and the route choice reads the raw error
 
+Changed on 2026-12-25 (#10167): a call of `LocalBatch` that the AI SDK sent again is judged by its last error, the `lastError` of the `RetryError`, and not by the `RetryError`. So a 429 that outlives the retries is a failed result with `statusCode` 429, a `TypeError` in a later attempt stops the batch as the same object, and a `NoObjectGeneratedError` that a model throws in a later attempt keeps its text, usage and cost. Before, all three were a failed result of the type `AI_RetryError` with no status. The `reason` of the `RetryError` does not decide: `maxRetriesExceeded` also ends a call whose last attempt threw a `TypeError`. The other errors of a call keep the rules of [ADR 0003](./0003-both-batches-give-the-ai-sdks-batch-item.md).
+
 Changed on 2026-12-25 (#10265) by [ADR 0015](./0015-an-error-leaves-the-package-through-one-exit-and-an-ai-sdk-error-that-is-no-failed-model-call-leaves-as-a-batchsdkerror.md): the exit is one function, `leaving(error, signal)`, in place of each `modelCallError(error) ?? error`. An error of the AI SDK that is no failed model call leaves as a `BatchSdkError`, not as it is. `LocalBatch.send` has the exit too. The route choice still reads the raw error.
 
 Status: Accepted 2026-12-24 (backlog #10151, and #10264 for the requests of `OpenRouterBatch` and `AnthropicTokenCounter`).

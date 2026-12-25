@@ -3,7 +3,8 @@ import { describe, test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 
 import { calcPrice } from '@pydantic/genai-prices';
-import { APICallError, Output } from 'ai';
+import { APICallError, NoObjectGeneratedError, Output } from 'ai';
+import { asLanguageModelUsage } from 'ai/internal';
 import { MockLanguageModelV4, MockProviderV4 } from 'ai/test';
 import { z } from 'zod';
 
@@ -45,6 +46,18 @@ function standardCost() {
   assert.ok(price);
   const { input_price, output_price, total_price } = price;
   return { input_price, output_price, total_price };
+}
+
+// A provider's 429, which the AI SDK sends again with no wait.
+function rateLimited() {
+  return new APICallError({
+    message: 'slow down',
+    url: 'https://provider.test/v1',
+    requestBodyValues: {},
+    statusCode: 429,
+    responseHeaders: { 'retry-after-ms': '0' },
+    isRetryable: true,
+  });
 }
 
 async function collect(
@@ -219,6 +232,252 @@ describe('LocalBatch', () => {
 
     // Assert
     await assert.rejects(sent, { name: 'TypeError', message: 'a defect' });
+  });
+
+  test("a 429 that outlives the AI SDK's retries is a failed result with its status code, and the other requests still give results", async () => {
+    // Arrange
+    const busy = new MockLanguageModelV4({
+      provider: 'anthropic.messages',
+      modelId: 'claude-haiku-4-5',
+      doGenerate: async () => {
+        throw rateLimited();
+      },
+    });
+    const ok = new MockLanguageModelV4({
+      provider: 'anthropic.messages',
+      modelId: 'claude-haiku-4-5',
+      doGenerate: async () => reply('{"score":2}'),
+    });
+    const batch = new LocalBatch({
+      provider: new MockProviderV4({ languageModels: { busy, ok } }),
+      model: 'm',
+      concurrency: 1,
+    });
+
+    // Act
+    const results = await collect(
+      batch.send({
+        requests: [
+          { id: 'q1', type: 'text', model: 'busy', prompt: 'p' },
+          { id: 'q2', type: 'text', model: 'ok', prompt: 'p' },
+        ],
+        output: Output.object({ schema: score }),
+        signal: undefined,
+      }),
+    );
+
+    // Assert
+    assert.equal(busy.doGenerateCalls.length, 3);
+    const refused = results.find(({ id }) => id === 'q1');
+    assert.equal(refused?.status, 'failed');
+    assert.deepEqual(refused.error, {
+      message: 'slow down',
+      type: 'AI_APICallError',
+      statusCode: 429,
+    });
+    const graded = results.find(({ id }) => id === 'q2');
+    assert.equal(graded?.status, 'succeeded');
+  });
+
+  test('a 401 after a 429 is a failed result with the status code of the 401', async () => {
+    // Arrange
+    let calls = 0;
+    const batch = new LocalBatch({
+      provider: new MockProviderV4({
+        languageModels: {
+          m: new MockLanguageModelV4({
+            provider: 'anthropic.messages',
+            modelId: 'claude-haiku-4-5',
+            doGenerate: async () => {
+              calls++;
+              if (calls === 1) throw rateLimited();
+              throw new APICallError({
+                message: 'bad key',
+                url: 'https://provider.test/v1',
+                requestBodyValues: {},
+                statusCode: 401,
+                isRetryable: false,
+              });
+            },
+          }),
+        },
+      }),
+      model: 'm',
+      concurrency: 1,
+    });
+
+    // Act
+    const [result] = await collect(
+      batch.send({
+        requests: [{ id: 'q1', type: 'text', prompt: 'p' }],
+        output: Output.object({ schema: score }),
+        signal: undefined,
+      }),
+    );
+
+    // Assert
+    assert.equal(calls, 2);
+    assert.equal(result?.status, 'failed');
+    assert.equal(result.error.statusCode, 401);
+  });
+
+  test("a lost connection that outlives the AI SDK's retries is a failed result with no status code", async () => {
+    // Arrange
+    const lost = new MockLanguageModelV4({
+      provider: 'anthropic.messages',
+      modelId: 'claude-haiku-4-5',
+      doGenerate: async () => {
+        throw new APICallError({
+          message: 'Cannot connect to API: refused',
+          url: 'https://provider.test/v1',
+          requestBodyValues: {},
+          responseHeaders: { 'retry-after-ms': '0' },
+          isRetryable: true,
+        });
+      },
+    });
+    const batch = new LocalBatch({
+      provider: new MockProviderV4({ languageModels: { m: lost } }),
+      model: 'm',
+      concurrency: 1,
+    });
+
+    // Act
+    const [result] = await collect(
+      batch.send({
+        requests: [{ id: 'q1', type: 'text', prompt: 'p' }],
+        output: Output.object({ schema: score }),
+        signal: undefined,
+      }),
+    );
+
+    // Assert
+    assert.equal(lost.doGenerateCalls.length, 3);
+    assert.equal(result?.status, 'failed');
+    assert.deepEqual(result.error, {
+      message: 'Cannot connect to API: refused',
+      type: 'AI_APICallError',
+    });
+  });
+
+  test('an unfit reply that a model throws after a 429 is succeeded with an outputError, and keeps its text, usage and cost', async () => {
+    // Arrange
+    let calls = 0;
+    const batch = new LocalBatch({
+      provider: new MockProviderV4({
+        languageModels: {
+          m: new MockLanguageModelV4({
+            provider: 'anthropic.messages',
+            modelId: 'claude-haiku-4-5',
+            doGenerate: async () => {
+              calls++;
+              if (calls === 1) throw rateLimited();
+              throw new NoObjectGeneratedError({
+                message: 'the reply was cut',
+                text: '{"sco',
+                response: {
+                  id: 'r1',
+                  timestamp: new Date(0),
+                  modelId: 'claude-haiku-4-5',
+                },
+                usage: asLanguageModelUsage(reply('').usage),
+                finishReason: 'length',
+              });
+            },
+          }),
+        },
+      }),
+      model: 'm',
+      concurrency: 1,
+    });
+
+    // Act
+    const [result] = await collect(
+      batch.send({
+        requests: [{ id: 'q1', type: 'text', prompt: 'p' }],
+        output: Output.object({ schema: score }),
+        signal: undefined,
+      }),
+    );
+
+    // Assert
+    assert.equal(calls, 2);
+    assert.equal(result?.status, 'succeeded');
+    assert.equal(result.outputError?.type, 'AI_NoObjectGeneratedError');
+    assert.equal(result.text, '{"sco');
+    assert.equal(result.usage.inputTokens, 10);
+    assert.deepEqual(result.cost, standardCost());
+  });
+
+  test('a TypeError in the second attempt of a call stops the batch as the same object', async () => {
+    // Arrange
+    const defect = new TypeError('a defect');
+    let calls = 0;
+    const batch = new LocalBatch({
+      provider: new MockProviderV4({
+        languageModels: {
+          m: new MockLanguageModelV4({
+            provider: 'anthropic.messages',
+            modelId: 'claude-haiku-4-5',
+            doGenerate: async () => {
+              calls++;
+              throw calls === 1 ? rateLimited() : defect;
+            },
+          }),
+        },
+      }),
+      model: 'm',
+      concurrency: 1,
+    });
+
+    // Act
+    const sent = collect(
+      batch.send({
+        requests: [{ id: 'q1', type: 'text', prompt: 'p' }],
+        output: Output.object({ schema: score }),
+        signal: undefined,
+      }),
+    );
+
+    // Assert
+    await assert.rejects(sent, (error) => error === defect);
+    assert.equal(calls, 2);
+  });
+
+  // The AI SDK gives this one the reason maxRetriesExceeded, as it gives a 429.
+  test('a TypeError in the last attempt of a call stops the batch as the same object', async () => {
+    // Arrange
+    const defect = new TypeError('a defect');
+    let calls = 0;
+    const batch = new LocalBatch({
+      provider: new MockProviderV4({
+        languageModels: {
+          m: new MockLanguageModelV4({
+            provider: 'anthropic.messages',
+            modelId: 'claude-haiku-4-5',
+            doGenerate: async () => {
+              calls++;
+              throw calls < 3 ? rateLimited() : defect;
+            },
+          }),
+        },
+      }),
+      model: 'm',
+      concurrency: 1,
+    });
+
+    // Act
+    const sent = collect(
+      batch.send({
+        requests: [{ id: 'q1', type: 'text', prompt: 'p' }],
+        output: Output.object({ schema: score }),
+        signal: undefined,
+      }),
+    );
+
+    // Assert
+    await assert.rejects(sent, (error) => error === defect);
+    assert.equal(calls, 3);
   });
 
   test('each request goes to its own model with its own settings, and a fitting reply is succeeded with its output and usage', async () => {

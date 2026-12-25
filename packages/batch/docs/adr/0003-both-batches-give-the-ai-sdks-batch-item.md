@@ -1,5 +1,7 @@
 # Both batches give the AI SDK's batch item
 
+Changed on 2026-12-25 (#10167): after the AI SDK's retries, the table below reads the last error of the call, not the `RetryError` ([ADR 0014](./0014-a-refusal-leaves-the-package-as-a-modelcallerror-and-the-route-choice-reads-the-raw-error.md)).
+
 Status: accepted by Ezz on 2026-12-09 (#7713).
 
 A succeeded item now also carries its `cost`, from genai-prices ([ADR 0009](./0009-a-batch-prices-each-succeeded-result-with-genai-prices.md)).

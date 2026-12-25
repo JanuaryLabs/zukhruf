@@ -6,6 +6,7 @@ import {
   type LanguageModelUsage,
   NoObjectGeneratedError,
   type Output,
+  RetryError,
   generateText,
 } from 'ai';
 
@@ -22,6 +23,7 @@ type LanguageModel = ReturnType<LanguageModelProvider['languageModel']>;
 // batch item that a provider batch gives for the same reply, with its cost
 // at the standard price. An AI SDK error of the call is the request's failed
 // result; any other error, such as an UnknownPriceError, goes to the caller.
+// After the AI SDK's retries, the last error is the error of the call.
 export class LocalCall {
   readonly #provider: LanguageModelProvider;
   readonly #prices: ModelPrices;
@@ -65,7 +67,8 @@ export class LocalCall {
     this.#cost(model, noUsage);
     try {
       return await this.#reply(model);
-    } catch (error) {
+    } catch (thrown) {
+      const error = RetryError.isInstance(thrown) ? thrown.lastError : thrown;
       if (NoObjectGeneratedError.isInstance(error)) {
         const { text, usage, finishReason } = error;
         if (
