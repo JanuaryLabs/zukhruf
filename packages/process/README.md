@@ -94,16 +94,18 @@ await using holding = await owner.start({
 
 `stdout: 'stream'` gives `stdout`, a `Readable` of the bytes of stdout, for a protocol that is not lines, such as the `Content-Length` frames of LSP. `stderr: 'stream'` gives `stderr`, a `Readable` of every byte of stderr. The stream holds the bytes that came before the first read. The caller reads such a stream, so the package does not: a `'stream'` stdout has no `lines()` and takes no ready line, and a `'stream'` stderr has no `stderrTail()`, so the errors of its process hold no stderr. A stream that nobody reads makes the process wait at its write, as a pipe in a shell does.
 
+To stop reading, destroy the stream. As in Node.js, `stdout.destroy()` closes the pipe, and so does a `break`, a `return` or a `throw` in a `for await` loop over the stream. The next write of the process then fails with EPIPE or ECONNRESET, or SIGPIPE ends the process, and `ended` gives the end of the process. This is not a stop: a process that ignores the failed write runs on. To leave a loop and let the process write on, loop over `stdout.iterator({ destroyOnReturn: false })` and then call `stdout.resume()`, which drops the bytes that nobody reads. A `pipeline` whose destination fails, a cancel of `Readable.toWeb(stdout)`, and a helper that ends early, such as `take` or `find`, destroy the stream too, so the process gets the write error; `pipe()` and a `readline` interface that is left or closed do not. All of this is the same for `stderr`.
+
 A stop needs no reader. When the group is gone, the package reads on and keeps what it reads, so `stop()` gives the end, and the stream then gives every byte that the group wrote. It holds about 16 MiB of each stream that the caller has not read, which is more than a pipe holds, and, for a caller that used `read(n)`, up to the next power of two above its largest `n` on top.
 
 Only a child that left the group and still writes can come to that limit:
 
-- A caller that keeps up with the child gets every byte. `stop()` then waits until the child closes the output, and it waits too when the caller has left its loop.
+- A caller that keeps up with the child gets every byte. `stop()` then waits until the child closes the output. It does not wait for an output that the caller has destroyed, also by leaving its loop: that pipe is closed.
 - A caller that does not read, or that reads more slowly than the child writes, is cut at that limit. It gets the bytes held, in order, and then the stream fails with an `OutputCutError`. To get every byte held, read with a `for await` loop or a `'data'` listener. Only a frame that the cut left unfinished is dropped: a caller that waits for it with `read(n)` gets the error. What a caller gives back with `unshift()` after the last read is dropped too. Call `read()` until it gives null: one call for each `'readable'` can wait for ever, as with each Node.js stream. A `for await` loop, `text()` and a `pipeline` reject with it; the `pipeline` also destroys its destination, with what that has not written yet, and `Readable.toWeb` drops what it has in its own queue. A `'data'` listener gets `'error'` and no `'end'`, and with no `'error'` listener that ends this program, as for each Node.js stream. A stream that nobody reads never gives the error. The next write of the child fails, with EPIPE or ECONNRESET.
 
 `stop()`, `ended` and the disposal give the end also when a stream was cut.
 
-A process that ends by itself is not stopped: its `ended` settles when its output has closed, and a `'stream'` with more bytes than its buffers hold (about 100 KB on Linux) closes only when the caller reads it or calls `stop()`.
+A process that ends by itself is not stopped: its `ended` settles when its output has closed, and a `'stream'` with more bytes than its buffers hold (about 100 KB on Linux) closes only when the caller reads it, destroys it or calls `stop()`.
 
 ```ts
 await using server = await new Command(

@@ -69,7 +69,9 @@ export interface ReadyLine {
 export interface StdoutStream {
   /**
    * The bytes of stdout from the first one, also those before the read. It
-   * fails with an `OutputCutError` when a stop cut it.
+   * fails with an `OutputCutError` when a stop cut it. Destroying it, or
+   * leaving a `for await` loop over it, closes the pipe: the next write of the
+   * process fails.
    */
   readonly stdout: Readable;
 }
@@ -84,7 +86,9 @@ export interface StderrTail {
 export interface StderrStream {
   /**
    * The bytes of stderr from the first one, also those before the read. It
-   * fails with an `OutputCutError` when a stop cut it.
+   * fails with an `OutputCutError` when a stop cut it. Destroying it, or
+   * leaving a `for await` loop over it, closes the pipe: the next write of the
+   * process fails.
    */
   readonly stderr: Readable;
 }

@@ -55,12 +55,20 @@ export class KeptOutput extends PassThrough {
         if (this.readableLength === 0) this.#nothingLeft();
       });
     });
-    // A caller that leaves destroys this stream, and Node.js then unpipes the
-    // output, which pauses it.
-    this.once('close', () => {
-      output.resume();
-    });
     output.resume();
+  }
+
+  /**
+   * Node.js only unpipes the output of a destroyed stream. Left open, it blocks
+   * the process at a full pipe, and holds a stop while a child outside the
+   * group writes on.
+   */
+  override _destroy(
+    error: Error | null,
+    callback: (error?: Error | null) => void,
+  ): void {
+    this.#output.destroy();
+    super._destroy(error, callback);
   }
 
   override read(size?: number): unknown {

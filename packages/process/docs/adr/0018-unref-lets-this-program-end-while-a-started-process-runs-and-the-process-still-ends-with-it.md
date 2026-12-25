@@ -1,5 +1,7 @@
 # unref() lets this program end while a started process runs, and the process still ends with it
 
+Changed in part on 2026-12-25 (backlog #10618), by the session of #10618 with the owner away, for which child holds a stop: a caller that destroys a `'stream'` output, or leaves a `for await` loop over it, closes the pipe, so a child that left the group no longer holds the stop, and so the program, through that output. The Decision below says that a child that writes after the caller has left its loop holds it. That is no longer true, because such a stop could wait for ever: with a child that wrote without end it had not settled after 8 s. A quiet child, and one that writes while the caller keeps up, hold it as before. The reasons and the tests are in [ADR 0016](./0016-a-started-process-gives-stdout-and-stderr-as-a-byte-stream-when-the-caller-asks-and-its-type-follows-its-stdio-options.md).
+
 Status: Accepted 2026-12-25 (backlog #10344).
 
 Decision-makers: the session of backlog #10344, on 2026-12-25, from the leaders, the probes below and `Client` of `@zukhruf/ssh`. Ezz was away, and he can overrule it before the release.

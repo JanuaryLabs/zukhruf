@@ -35,20 +35,33 @@ import { Readable } from 'node:stream';
 import { JsonLinesDecoder } from '@zukhruf/json';
 import { Command } from '@zukhruf/process';
 
-const server = await new Command(process.execPath, ['src/server.ts'], {
+await using server = await new Command(process.execPath, ['src/server.ts'], {
   env,
   clock: globalThis,
-}).start({ stdin: 'ignore', stdout: 'stream', stderr: 'stream' });
+}).start({ stdin: 'ignore', stdout: 'stream', stderr: 'inherit' });
 
 const events = Readable.toWeb(server.stdout).pipeThrough(
   new JsonLinesDecoder(),
 );
-for await (const event of events) {
-  if ((event as { event?: string } | null)?.event === 'server.started') break;
-}
+const started = Promise.withResolvers<void>();
+events
+  .pipeTo(
+    new WritableStream({
+      write(event) {
+        if ((event as { event?: string } | null)?.event === 'server.started') {
+          started.resolve();
+        }
+      },
+      close() {
+        started.reject(new Error('The server ended before it started'));
+      },
+    }),
+  )
+  .catch(started.reject);
+await started.promise;
 ```
 
-The `break` cancels the pipe, and `Readable.toWeb()` destroys `server.stdout`. A line that is not JSON rejects the loop with the `SyntaxError`.
+The pipe reads on after the event, so the server can write its next lines. A `break` in a `for await` loop over `events` cancels the pipe, and `Readable.toWeb()` then destroys `server.stdout`: the next write of the server fails, and the server can end. A line that is not JSON destroys `server.stdout` too. When it comes before the event, `started.promise` rejects with the `SyntaxError`.
 
 ## Decode the body of an HTTP response
 

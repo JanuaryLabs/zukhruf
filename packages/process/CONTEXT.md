@@ -61,7 +61,7 @@ A started process that its parent talks to over its stdin and stdout, one JSON v
 The last 16 384 characters of the stderr of a started process whose stderr is piped, or of a run in an `ExitError`. The errors of a started process carry it. A run keeps all of its stderr.
 
 **Byte stream** (of a started process):
-The stdout or stderr of a started process as the bytes that it wrote, for the caller to read: `stdout: 'stream'` or `stderr: 'stream'`. A byte stream has no lines and no tail, because the caller reads it.
+The stdout or stderr of a started process as the bytes that it wrote, for the caller to read: `stdout: 'stream'` or `stderr: 'stream'`. A byte stream has no lines and no tail, because the caller reads it. A caller that destroys it, or leaves a `for await` loop over it, closes the pipe.
 _Avoid_: Raw output, pipe (for the stream itself)
 
 **Accepted end**:

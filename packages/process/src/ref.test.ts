@@ -848,28 +848,32 @@ void test.each(
       'leaves its loop at a chunk',
       "for await (const chunk of helper.stdout) if (String(chunk).includes('late')) break;",
     ],
-    // Node.js reads the output on by itself only when the reader leaves with a
-    // chunk still on its way.
     [
-      'destroys it when it has read all so far',
-      "helper.stdout.on('data', () => setTimeout(() => helper.stdout.destroy(), 100));",
+      'destroys it at a chunk',
+      "helper.stdout.once('data', () => helper.stdout.destroy());",
     ],
   ] as const,
   ([name, leaves]) =>
-    test(`a stop gives the end when the reader of a 'stream' ${name} of a child that left the group, during the stop, and the child can write on`, async (t) => {
-      // Arrange: the child writes its lines once no process of the group is left,
-      // and says how its write after the reader has left went.
+    test(`a stop gives the end when the reader of a 'stream' ${name} of a child that left the group, during the stop, and the next write of the child fails`, async (t) => {
+      // Arrange: the child writes once no process of the group is left. Its 20
+      // MB are more than the buffers hold, so it can write them all only when
+      // this program reads on after its reader has left.
       const source = hasChildOutsideItsGroup(
         `const group = process.ppid;
+         process.stdout.on('error', () => process.stderr.write(' failed'));
          process.stderr.write('up');
+         let left = 200;
+         const write = () => {
+           if (left-- === 0) process.stderr.write(' wrote on');
+           else process.stdout.write('late'.repeat(25_000), (error) => error || write());
+         };
          const gone = setInterval(() => {
            try {
              process.kill(-group, 0);
              return;
            } catch {}
            clearInterval(gone);
-           setTimeout(() => process.stdout.write('late'), 500);
-           setTimeout(() => process.stdout.write('more', (error) => process.stderr.write(error ? ' failed' : ' wrote on')), 1000);
+           write();
          }, 20);`,
       );
       const parent = program(
@@ -895,7 +899,49 @@ void test.each(
         { exitCode: run.exitCode, output: run.output },
         {
           exitCode: 0,
-          output: '{"end":{"signal":"SIGTERM"},"child":"up wrote on"}\n',
+          output: '{"end":{"signal":"SIGTERM"},"child":"up failed"}\n',
+        },
+      );
+    }),
+);
+
+void test.each(
+  [
+    ['stdout', 'stderr'],
+    ['stderr', 'stdout'],
+  ] as const,
+  ([name, other]) =>
+    test(`a stop after the caller destroyed a 'stream' ${name} gives the end, also when a child outside the group writes to it without end`, async (t) => {
+      // Arrange
+      const source = hasChildOutsideItsGroup(
+        `process.${name}.on('error', () => process.${other}.write(' failed'));
+         process.${other}.write('up');
+         const write = () => process.${name}.write('x'.repeat(100_000), (error) => error || write());
+         write();`,
+      );
+      const parent = program(
+        `import { once } from 'node:events';
+         import { finished } from 'node:stream/promises';
+         options.grace = 3_600_000;
+         const helper = await node(${JSON.stringify(source)}).start({ stdout: 'stream', stderr: 'stream' });
+         let child = '';
+         helper.${other}.on('data', (chunk) => (child += chunk));
+         await once(helper.${other}, 'data');
+         helper.${name}.destroy();
+         const end = await helper.stop();
+         await finished(helper.${other});
+         console.log(JSON.stringify({ end, child }));`,
+      );
+
+      // Act
+      const run = await parent.run({ signal: t.signal });
+
+      // Assert
+      assert.deepEqual(
+        { exitCode: run.exitCode, output: run.output },
+        {
+          exitCode: 0,
+          output: '{"end":{"signal":"SIGTERM"},"child":"up failed"}\n',
         },
       );
     }),

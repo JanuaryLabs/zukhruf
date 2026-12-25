@@ -19,6 +19,20 @@ const cat = new Command(await programPath('cat'), [], {
 });
 
 /**
+ * Writes `first` to `name`, and `late` once its stdin says so. When a write
+ * fails, it says the code on its other output and ends with 141, as a CLI does.
+ */
+const writesAgainWhenTold = (name: 'stdout' | 'stderr') =>
+  node(
+    `process.${name}.on('error', (error) => {
+       require('node:fs').writeSync(${name === 'stdout' ? 2 : 1}, error.code);
+       process.exit(141);
+     });
+     process.${name}.write('first');
+     process.stdin.once('data', () => process.${name}.write('late'));`,
+  );
+
+/**
  * The two ends of a unix socket: the process gets `theirs`, as `sshd -i` gets
  * its connection, and the test talks through `ours`.
  */
@@ -400,6 +414,96 @@ test("with stderr 'stream', the ProcessEndedError of a start holds no stderr, be
     return true;
   });
 });
+
+const destroys = async (stream: Readable) => {
+  stream.destroy();
+};
+
+const breaksOutOfItsLoop = async (stream: Readable) => {
+  for await (const chunk of stream) if (String(chunk) === 'first') break;
+};
+
+void test.each(
+  [
+    ['destroys', destroys, 'stdout', 'stderr'],
+    ['destroys', destroys, 'stderr', 'stdout'],
+    ['breaks out of a loop over', breaksOutOfItsLoop, 'stdout', 'stderr'],
+    ['breaks out of a loop over', breaksOutOfItsLoop, 'stderr', 'stdout'],
+  ] as const,
+  ([how, leave, name, other]) =>
+    test(`after the caller ${how} a 'stream' ${name}, the next write of the process fails, and ended gives its own exit code`, async () => {
+      // Arrange
+      await using started = await writesAgainWhenTold(name).start({
+        stdout: 'stream',
+        stderr: 'stream',
+      });
+
+      // Act
+      await leave(started[name]);
+      started.stdin.end('go');
+
+      // Assert
+      const [code, end] = await Promise.all([
+        text(started[other]),
+        started.ended,
+      ]);
+      assert.match(code, /^(EPIPE|ECONNRESET)$/);
+      assert.deepEqual(end, { exitCode: 141 });
+    }),
+);
+
+void test.each(
+  [
+    ['stdout', 'stderr'],
+    ['stderr', 'stdout'],
+  ] as const,
+  ([name, other]) =>
+    test(`after the caller leaves a loop over a 'stream' ${name} with destroyOnReturn false, the process writes on`, async () => {
+      // Arrange
+      await using started = await writesAgainWhenTold(name).start({
+        stdout: 'stream',
+        stderr: 'stream',
+      });
+
+      // Act
+      for await (const chunk of started[name].iterator({
+        destroyOnReturn: false,
+      }))
+        if (String(chunk) === 'first') break;
+      started.stdin.end('go');
+
+      // Assert
+      const [late, code, end] = await Promise.all([
+        text(started[name]),
+        text(started[other]),
+        started.ended,
+      ]);
+      assert.deepEqual([late, code, end], ['late', '', { exitCode: 0 }]);
+    }),
+);
+
+void test.each(
+  [
+    ['stdout', 'exec "$0"'],
+    ['stderr', 'exec "$0" >&2'],
+  ] as const,
+  ([name, script]) =>
+    test(`after the caller destroys a 'stream' ${name}, a program with the default SIGPIPE ends by it at its next write`, async () => {
+      // Arrange: cat writes only what its stdin gives, so not before the destroy.
+      await using started = await new Command(
+        '/bin/sh',
+        ['-c', script, cat.file],
+        { clock: globalThis, env: {} },
+      ).start({ stdout: 'stream', stderr: 'stream' });
+
+      // Act
+      started[name].destroy();
+      started.stdin.end('late');
+
+      // Assert
+      assert.deepEqual(await started.ended, { signal: 'SIGPIPE' });
+    }),
+);
 
 test('a started process has only the streams that its options give', () => {
   // Assert: only the type checker reads these starts, so none runs.
