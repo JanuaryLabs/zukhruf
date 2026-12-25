@@ -22,6 +22,11 @@ type SchemaObject = {
   readonly sql: string;
 };
 
+// A declaration owns objects of the main database. SQLite looks a name with no
+// schema up in temp first, so a TEMP object of the host would take its place
+// (https://sqlite.org/lang_naming.html).
+const SCHEMA = 'main';
+
 // The ledger of each database file, by the name it has on Postgres and SQL
 // Server. NOCASE matches SQLite's rule that names differ only beyond ASCII
 // case; kind is in the key because a trigger can have the name of a table.
@@ -179,7 +184,7 @@ export class SqliteDeclaration {
               const count = Number(
                 database
                   .prepare(
-                    `SELECT count(*) AS n FROM ${quoteIdentifier(found.object.name)}`,
+                    `SELECT count(*) AS n FROM ${qualified(found.object.name)}`,
                   )
                   .get()?.n,
               );
@@ -237,7 +242,7 @@ export class SqliteDeclaration {
           for (const table of goneTables) {
             const referrer = database
               .prepare(
-                `SELECT "s"."name" FROM sqlite_schema AS "s", pragma_foreign_key_list("s"."name") AS "f" WHERE "s"."type" = 'table' AND lower("f"."table") = lower(?)`,
+                `SELECT "s"."name" FROM sqlite_schema AS "s", pragma_foreign_key_list("s"."name", '${SCHEMA}') AS "f" WHERE "s"."type" = 'table' AND lower("f"."table") = lower(?)`,
               )
               .all(table.name)
               .map(({ name }) => String(name))
@@ -254,9 +259,7 @@ export class SqliteDeclaration {
           if (goneTables.length > 0)
             for (const view of views)
               try {
-                database.prepare(
-                  `SELECT * FROM ${quoteIdentifier(view)} WHERE 0`,
-                );
+                database.prepare(`SELECT * FROM ${qualified(view)} WHERE 0`);
               } catch (error) {
                 throw new Error(
                   `The removal of ${goneTables.map(({ name }) => name).join(', ')} breaks the view ${view}.`,
@@ -289,7 +292,7 @@ export class SqliteDeclaration {
     const triggerNames = named(true);
     const otherNames = named(false);
     return database
-      .prepare(`SELECT kind, name FROM ${LEDGER} WHERE owner = ?`)
+      .prepare(`SELECT kind, name FROM ${qualified(LEDGER)} WHERE owner = ?`)
       .all(this.#name)
       .map((row) => ({ kind: String(row.kind), name: String(row.name) }))
       .filter(
@@ -315,7 +318,7 @@ export class SqliteDeclaration {
   #owners(database: DatabaseSync): unknown[] | undefined {
     if (stored(database, LEDGER) === undefined) return undefined;
     const row = database.prepare(
-      `SELECT owner FROM ${LEDGER} WHERE kind = ? AND name = ?`,
+      `SELECT owner FROM ${qualified(LEDGER)} WHERE kind = ? AND name = ?`,
     );
     return this.#objects.map(
       (object) => row.get(kind(object), object.name)?.owner,
@@ -328,22 +331,22 @@ export class SqliteDeclaration {
   // version before the ledger gets the row of the first declaration that
   // names it.
   #record(database: DatabaseSync): void {
-    if (stored(database, LEDGER) === undefined) database.exec(LEDGER_TABLE);
+    if (stored(database, LEDGER) === undefined) create(database, LEDGER_TABLE);
     const declared = new Set(
       this.#objects.map(
         (object) => `${kind(object)} ${object.name.toLowerCase()}`,
       ),
     );
     const forget = database.prepare(
-      `DELETE FROM ${LEDGER} WHERE owner = ? AND kind = ? AND name = ?`,
+      `DELETE FROM ${qualified(LEDGER)} WHERE owner = ? AND kind = ? AND name = ?`,
     );
     for (const { kind: owned, name } of database
-      .prepare(`SELECT kind, name FROM ${LEDGER} WHERE owner = ?`)
+      .prepare(`SELECT kind, name FROM ${qualified(LEDGER)} WHERE owner = ?`)
       .all(this.#name))
       if (!declared.has(`${String(owned)} ${String(name).toLowerCase()}`))
         forget.run(this.#name, String(owned), String(name));
     const row = database.prepare(
-      `INSERT INTO ${LEDGER} (name, kind, owner) VALUES (?, ?, ?) ON CONFLICT (kind, name) DO UPDATE SET name = excluded.name, owner = excluded.owner, applied_at = excluded.applied_at`,
+      `INSERT INTO ${qualified(LEDGER)} (name, kind, owner) VALUES (?, ?, ?) ON CONFLICT (kind, name) DO UPDATE SET name = excluded.name, owner = excluded.owner, applied_at = excluded.applied_at`,
     );
     for (const object of this.#objects)
       row.run(object.name, kind(object), this.#name);
@@ -395,7 +398,7 @@ export class SqliteDeclaration {
   #create(database: DatabaseSync): void {
     for (const object of this.#objects)
       if (stored(database, object.name) === undefined)
-        database.exec(object.sql);
+        create(database, object.sql);
   }
 
   #stale(database: DatabaseSync): Stale[] {
@@ -407,8 +410,9 @@ export class SqliteDeclaration {
     });
   }
 
-  // Drops each stale index, trigger and view, rebuilds each stale table, and
-  // gives the names of the rebuilt tables. SQLite keeps PRAGMA
+  // Drops each stale index, trigger and view, and each index and trigger on a
+  // stale table, rebuilds each stale table, and gives the names of the rebuilt
+  // tables. SQLite keeps PRAGMA
   // legacy_alter_table after a rollback, so the old value comes back in any
   // case.
   #keep(database: DatabaseSync, stale: readonly Stale[]): string[] {
@@ -418,6 +422,16 @@ export class SqliteDeclaration {
     for (const entry of stale)
       if (!tables.includes(entry)) drop(database, entry.found);
     if (tables.length === 0) return [];
+    // A rename parses the stored text of each index and trigger again, and
+    // looks the name of its table up in temp first. Those on a stale table go
+    // with the old table in any case, and apply makes the declared ones again.
+    for (const { found } of tables)
+      for (const { type, name } of database
+        .prepare(
+          `SELECT "type", "name" FROM sqlite_schema WHERE "type" IN ('index', 'trigger') AND "sql" IS NOT NULL AND lower("tbl_name") = lower(?)`,
+        )
+        .all(found.name))
+        drop(database, { type: String(type), name: String(name) });
     const legacy = Number(
       database.prepare('PRAGMA legacy_alter_table').get()?.legacy_alter_table,
     );
@@ -428,7 +442,7 @@ export class SqliteDeclaration {
     } finally {
       database.exec(`PRAGMA legacy_alter_table = ${legacy}`);
     }
-    const broken = database.prepare('PRAGMA foreign_key_check').get();
+    const broken = database.prepare(`PRAGMA ${SCHEMA}.foreign_key_check`).get();
     if (broken !== undefined)
       throw new Error(
         `The kept rows break a foreign key: row ${String(broken.rowid)} of ${String(broken.table)} refers to a row of ${String(broken.parent)} that does not exist.`,
@@ -441,8 +455,8 @@ export class SqliteDeclaration {
   // rename leaves the references of other tables, views and triggers to the
   // name. A column only the declaration has gets its default, and a column
   // only the stored table has is discarded. The indexes and triggers on the
-  // table go with the old table, and apply makes the declared ones again when
-  // it makes the missing objects.
+  // table are gone before it, and apply makes the declared ones again when it
+  // makes the missing objects.
   #rebuild(
     database: DatabaseSync,
     object: SchemaObject,
@@ -450,11 +464,11 @@ export class SqliteDeclaration {
   ): void {
     const old = `${found.name}_${randomUUID().replaceAll('-', '')}`;
     database.exec(
-      `ALTER TABLE ${quoteIdentifier(found.name)} RENAME TO ${quoteIdentifier(old)}`,
+      `ALTER TABLE ${qualified(found.name)} RENAME TO ${quoteIdentifier(old)}`,
     );
     // The sqlite_sequence row of the table follows the rename.
     const counter = sequence(database, old);
-    database.exec(object.sql);
+    create(database, object.sql);
     const columns = new Set(
       names(database, object.name).map((name) => name.toLowerCase()),
     );
@@ -474,7 +488,7 @@ export class SqliteDeclaration {
     }
     if (into.length > 0)
       database.exec(
-        `INSERT INTO ${quoteIdentifier(object.name)} (${into.join(', ')}) SELECT ${from.join(', ')} FROM ${quoteIdentifier(old)}`,
+        `INSERT INTO ${qualified(object.name)} (${into.join(', ')}) SELECT ${from.join(', ')} FROM ${qualified(old)}`,
       );
     // AUTOINCREMENT gives no id that the table gave before, also when its row
     // is gone. sqlite_sequence keeps the largest such id. The copy gives no
@@ -485,9 +499,11 @@ export class SqliteDeclaration {
     // start again at 1 (ADR 0003).
     if (counter !== undefined)
       database
-        .prepare('UPDATE sqlite_sequence SET "seq" = ? WHERE "name" = ?')
+        .prepare(
+          `UPDATE ${qualified('sqlite_sequence')} SET "seq" = ? WHERE "name" = ?`,
+        )
         .run(counter, object.name);
-    database.exec(`DROP TABLE ${quoteIdentifier(old)}`);
+    database.exec(`DROP TABLE ${qualified(old)}`);
   }
 }
 
@@ -609,7 +625,9 @@ function kind(object: SchemaObject): ObjectKind {
 // and none when columns have each of the three names of the rowid.
 function rowid(database: DatabaseSync, table: string): string | undefined {
   const list = database
-    .prepare('SELECT "wr" FROM pragma_table_list(?)')
+    .prepare(
+      `SELECT "wr" FROM pragma_table_list(?) WHERE "schema" = '${SCHEMA}'`,
+    )
     .get(table);
   if (Number(list?.wr) === 1) return undefined;
   const columns = new Set(
@@ -622,7 +640,9 @@ function rowid(database: DatabaseSync, table: string): string | undefined {
 function sequence(database: DatabaseSync, table: string): number | undefined {
   if (stored(database, 'sqlite_sequence') === undefined) return undefined;
   const row = database
-    .prepare('SELECT "seq" FROM sqlite_sequence WHERE "name" = ?')
+    .prepare(
+      `SELECT "seq" FROM ${qualified('sqlite_sequence')} WHERE "name" = ?`,
+    )
     .get(table);
   return row === undefined ? undefined : Number(row.seq);
 }
@@ -642,15 +662,33 @@ function stored(
     : { type: String(row.type), name: String(row.name), sql: String(row.sql) };
 }
 
-function drop(database: DatabaseSync, object: SchemaObject): void {
+function qualified(name: string): string {
+  return `${SCHEMA}.${quoteIdentifier(name)}`;
+}
+
+// The CREATE text of sqlite_schema has no schema and one space between its
+// first keywords. SQLite makes an index or a trigger with no schema in temp when
+// its table has the name of a TEMP table, so the name gets its schema here.
+// SQLite stores the text without it.
+function create(database: DatabaseSync, sql: string): void {
   database.exec(
-    `DROP ${object.type.toUpperCase()} ${quoteIdentifier(object.name)}`,
+    sql.replace(
+      /^CREATE (?:UNIQUE |VIRTUAL )?(?:TABLE|INDEX|VIEW|TRIGGER) /,
+      (head) => `${head}${SCHEMA}.`,
+    ),
   );
+}
+
+function drop(
+  database: DatabaseSync,
+  object: Pick<SchemaObject, 'type' | 'name'>,
+): void {
+  database.exec(`DROP ${object.type.toUpperCase()} ${qualified(object.name)}`);
 }
 
 function names(database: DatabaseSync, table: string): string[] {
   return database
-    .prepare('SELECT "name" FROM pragma_table_info(?)')
+    .prepare(`SELECT "name" FROM pragma_table_info(?, '${SCHEMA}')`)
     .all(table)
     .map(({ name }) => String(name));
 }
@@ -664,7 +702,7 @@ function compiled(database: DatabaseSync): Set<string> {
       .map(({ name }) => String(name))
       .filter((name) => {
         try {
-          database.prepare(`SELECT * FROM ${quoteIdentifier(name)} WHERE 0`);
+          database.prepare(`SELECT * FROM ${qualified(name)} WHERE 0`);
           return true;
         } catch {
           // The view was broken before apply.
@@ -680,7 +718,7 @@ function compiled(database: DatabaseSync): Set<string> {
 // column compiles only when SET names that column.
 function write(database: DatabaseSync, table: string): void {
   const columns = names(database, table).map(quoteIdentifier);
-  const name = quoteIdentifier(table);
+  const name = qualified(table);
   database.prepare(`DELETE FROM ${name} WHERE 0`);
   database.prepare(
     `INSERT INTO ${name} (${columns.join(', ')}) SELECT ${columns.join(', ')} FROM ${name} WHERE 0`,
@@ -730,7 +768,7 @@ function verify(
   for (const table of tables) write(database, table);
   for (const view of views)
     try {
-      database.prepare(`SELECT * FROM ${quoteIdentifier(view)} WHERE 0`);
+      database.prepare(`SELECT * FROM ${qualified(view)} WHERE 0`);
     } catch (error) {
       throw new Error(`The rebuild breaks the view ${view}.`, {
         cause: error,
@@ -743,7 +781,7 @@ function referenced(database: DatabaseSync, table: string): boolean {
   return (
     database
       .prepare(
-        `SELECT 1 FROM sqlite_schema AS "s", pragma_foreign_key_list("s"."name") AS "f" WHERE "s"."type" = 'table' AND lower("f"."table") = lower(?)`,
+        `SELECT 1 FROM sqlite_schema AS "s", pragma_foreign_key_list("s"."name", '${SCHEMA}') AS "f" WHERE "s"."type" = 'table' AND lower("f"."table") = lower(?)`,
       )
       .get(table) !== undefined
   );
@@ -788,7 +826,7 @@ function dependentsFirst(
             other !== table &&
             database
               .prepare(
-                'SELECT 1 FROM pragma_foreign_key_list(?) WHERE lower("table") = lower(?)',
+                `SELECT 1 FROM pragma_foreign_key_list(?, '${SCHEMA}') WHERE lower("table") = lower(?)`,
               )
               .get(other.name, table.name) !== undefined,
         ),

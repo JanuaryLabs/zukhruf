@@ -2315,3 +2315,374 @@ test('drift lists no leftover for a ledger row whose object the database no long
     [{ name: 'runs_by_name', kind: 'index' }],
   );
 });
+
+// The objects of the temp schema, which belong to the host's connection.
+function temporary(database: DatabaseSync): Record<string, unknown>[] {
+  return rows(
+    database,
+    "SELECT type, name, sql FROM temp.sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY name",
+  );
+}
+
+test('with rows keep, an AUTOINCREMENT table keeps its counter beside a TEMP table with AUTOINCREMENT', async () => {
+  await using scratch = await new TemporaryFiles().directory('drift-');
+  using database = open(join(scratch.path, 'data.sqlite'));
+  database.exec(`CREATE TABLE jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT) STRICT;
+    INSERT INTO jobs (name) VALUES ('a'), ('b');
+    DELETE FROM jobs WHERE id = 2;
+    CREATE TEMP TABLE host (id INTEGER PRIMARY KEY AUTOINCREMENT)`);
+  const declaration = new SqliteDeclaration(
+    [
+      'CREATE TABLE jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, at TEXT) STRICT',
+    ],
+    { name: 'test' },
+  );
+
+  declaration.apply(database, { rows: 'keep' });
+  database.exec("INSERT INTO jobs (name) VALUES ('c')");
+
+  assert.deepEqual(rows(database, 'SELECT id, name FROM jobs ORDER BY id'), [
+    { id: 1, name: 'a' },
+    { id: 3, name: 'c' },
+  ]);
+});
+
+void test.each(
+  [
+    'CREATE TEMP TABLE jobs (id INTEGER PRIMARY KEY, note TEXT)',
+    'CREATE TEMP TABLE jobs (id INTEGER PRIMARY KEY, note TEXT) WITHOUT ROWID',
+  ],
+  (host) =>
+    test(`with rows keep, a stale table is rebuilt with its rows and rowids, and a TEMP table of its name stays as it was: ${host}`, async () => {
+      await using scratch = await new TemporaryFiles().directory('drift-');
+      using database = open(join(scratch.path, 'data.sqlite'));
+      database.exec(`CREATE TABLE jobs (name TEXT) STRICT;
+      INSERT INTO jobs (rowid, name) VALUES (5, 'a');
+      ${host};
+      INSERT INTO temp.jobs VALUES (9, 'mine')`);
+      const before = temporary(database);
+      const declaration = new SqliteDeclaration(
+        ['CREATE TABLE jobs (name TEXT, at TEXT) STRICT'],
+        { name: 'test' },
+      );
+
+      declaration.apply(database, { rows: 'keep' });
+
+      assert.equal(declaration.drift(database).drift, 'fits');
+      assert.deepEqual(
+        rows(database, 'SELECT rowid AS id, name, at FROM main.jobs'),
+        [{ id: 5, name: 'a', at: null }],
+      );
+      assert.deepEqual(temporary(database), before);
+      assert.deepEqual(rows(database, 'SELECT id, note FROM temp.jobs'), [
+        { id: 9, note: 'mine' },
+      ]);
+    }),
+);
+
+test('with rows replace, a stale table is replaced, and a TEMP table of its name keeps its rows', async () => {
+  await using scratch = await new TemporaryFiles().directory('drift-');
+  using database = open(join(scratch.path, 'data.sqlite'));
+  database.exec(`CREATE TABLE jobs (name TEXT) STRICT;
+    CREATE TEMP TABLE jobs (note TEXT);
+    INSERT INTO temp.jobs VALUES ('mine')`);
+  const declaration = new SqliteDeclaration(
+    ['CREATE TABLE jobs (name TEXT, at TEXT) STRICT'],
+    { name: 'test' },
+  );
+
+  declaration.apply(database, { rows: 'replace' });
+
+  assert.equal(declaration.drift(database).drift, 'fits');
+  assert.deepEqual(rows(database, 'SELECT note FROM temp.jobs'), [
+    { note: 'mine' },
+  ]);
+});
+
+void test.each(
+  [
+    {
+      name: 'a missing index beside a TEMP table of the name of its table',
+      older: '',
+      host: 'CREATE TEMP TABLE jobs (name TEXT, at TEXT)',
+      newer: 'CREATE UNIQUE INDEX found ON jobs (at)',
+    },
+    {
+      name: 'a missing trigger beside a TEMP table of the name of its table',
+      older: '',
+      host: 'CREATE TEMP TABLE jobs (name TEXT, at TEXT)',
+      newer: 'CREATE TRIGGER found AFTER INSERT ON jobs BEGIN SELECT 1; END',
+    },
+    {
+      name: 'a stale index beside a TEMP index of its name',
+      older: 'CREATE INDEX found ON jobs (name)',
+      host: 'CREATE TEMP TABLE host (id); CREATE INDEX temp.found ON host (id)',
+      newer: 'CREATE INDEX found ON jobs (at)',
+    },
+    {
+      name: 'a stale view beside a TEMP view of its name',
+      older: 'CREATE VIEW found AS SELECT name FROM jobs',
+      host: 'CREATE TEMP VIEW found AS SELECT 1 AS one',
+      newer: 'CREATE VIEW found AS SELECT at FROM jobs',
+    },
+    {
+      name: 'a stale trigger beside a TEMP trigger of its name',
+      older: 'CREATE TRIGGER found AFTER INSERT ON jobs BEGIN SELECT 1; END',
+      host: 'CREATE TEMP TABLE host (id); CREATE TEMP TRIGGER found AFTER INSERT ON host BEGIN SELECT 2; END',
+      newer: 'CREATE TRIGGER found AFTER INSERT ON jobs BEGIN SELECT 3; END',
+    },
+  ],
+  ({ name, older, host, newer }) =>
+    test(`apply makes ${name} as declared, and the TEMP objects stay`, async () => {
+      await using scratch = await new TemporaryFiles().directory('drift-');
+      using database = open(join(scratch.path, 'data.sqlite'));
+      const jobs = 'CREATE TABLE jobs (name TEXT, at TEXT)';
+      database.exec(`${jobs}; ${older}; ${host}`);
+      const before = temporary(database);
+      const declaration = new SqliteDeclaration([jobs, newer], {
+        name: 'test',
+      });
+
+      declaration.apply(database, { rows: 'keep' });
+
+      assert.equal(declaration.drift(database).drift, 'fits');
+      assert.deepEqual(temporary(database), before);
+    }),
+);
+
+test('apply reads and writes the ledger of the database beside a TEMP table of its name', async () => {
+  await using scratch = await new TemporaryFiles().directory('drift-');
+  using database = open(join(scratch.path, 'data.sqlite'));
+  const jobs = 'CREATE TABLE jobs (name TEXT)';
+  new SqliteDeclaration([jobs, 'CREATE VIEW named AS SELECT name FROM jobs'], {
+    name: 'test',
+  }).apply(database, { rows: 'keep' });
+  database.exec(
+    ledgerTable.sql.replace('CREATE TABLE', () => 'CREATE TEMP TABLE'),
+  );
+  const notes = 'CREATE TABLE notes (body TEXT)';
+
+  new SqliteDeclaration([jobs, notes], { name: 'test' }).apply(database, {
+    rows: 'keep',
+  });
+
+  assert.deepEqual(
+    rows(
+      database,
+      'SELECT kind, name, owner FROM main.zukhruf_schema_drift ORDER BY name',
+    ),
+    [
+      { kind: 'table', name: 'jobs', owner: 'test' },
+      { kind: 'table', name: 'notes', owner: 'test' },
+    ],
+  );
+  assert.deepEqual(
+    stored(database).map(({ name }) => name),
+    ['jobs', 'notes', 'zukhruf_schema_drift'],
+  );
+  assert.equal(count(database, 'temp.zukhruf_schema_drift'), 0);
+  assert.throws(
+    () =>
+      new SqliteDeclaration([notes], { name: 'other' }).apply(database, {
+        rows: 'keep',
+      }),
+    /notes/,
+  );
+});
+
+test('with rows keep, a rebuilt table keeps the rows of its child beside a TEMP table of the name of the child', async () => {
+  await using scratch = await new TemporaryFiles().directory('drift-');
+  using database = open(join(scratch.path, 'data.sqlite'));
+  database.exec(`CREATE TABLE parents (id INTEGER PRIMARY KEY);
+    CREATE TABLE children (parent INTEGER REFERENCES parents (id) ON DELETE CASCADE);
+    INSERT INTO parents VALUES (1);
+    INSERT INTO children VALUES (1);
+    CREATE TEMP TABLE children (id INTEGER)`);
+  const declaration = new SqliteDeclaration(
+    ['CREATE TABLE parents (id INTEGER PRIMARY KEY, at TEXT)'],
+    { name: 'test' },
+  );
+
+  declaration.apply(database, { rows: 'keep' });
+
+  assert.equal(declaration.drift(database).drift, 'fits');
+  assert.deepEqual(rows(database, 'SELECT parent FROM main.children'), [
+    { parent: 1 },
+  ]);
+});
+
+test('with rows replace, removed tables go in the order of their foreign keys beside a TEMP table of the name of the child', async () => {
+  await using scratch = await new TemporaryFiles().directory('drift-');
+  using database = open(join(scratch.path, 'data.sqlite'));
+  const jobs = 'CREATE TABLE jobs (name TEXT)';
+  new SqliteDeclaration(
+    [
+      jobs,
+      'CREATE TABLE authors (id INTEGER PRIMARY KEY)',
+      'CREATE TABLE books (author INTEGER REFERENCES authors (id))',
+    ],
+    { name: 'test' },
+  ).apply(database, { rows: 'keep' });
+  database.exec(`INSERT INTO authors VALUES (1);
+    INSERT INTO books VALUES (1);
+    CREATE TEMP TABLE books (id INTEGER)`);
+
+  new SqliteDeclaration([jobs], { name: 'test' }).apply(database, {
+    rows: 'replace',
+  });
+
+  assert.deepEqual(
+    stored(database).map(({ name }) => name),
+    ['jobs', 'zukhruf_schema_drift'],
+  );
+  assert.deepEqual(
+    temporary(database).map(({ name }) => name),
+    ['books'],
+  );
+});
+
+void test.each(
+  [
+    {
+      name: 'a removed table that has rows, beside an empty TEMP table of its name',
+      older: 'CREATE TABLE archive (id INTEGER PRIMARY KEY)',
+      host: 'INSERT INTO archive VALUES (1); CREATE TEMP TABLE archive (id)',
+      message: /archive \(table\) is removed and has 1 rows/,
+    },
+    {
+      name: 'a removed table that another table references, beside a TEMP table of the name of that table',
+      older: 'CREATE TABLE archive (id INTEGER PRIMARY KEY)',
+      host: 'CREATE TABLE host (id REFERENCES archive (id)); CREATE TEMP TABLE host (id)',
+      message: /host references archive/,
+    },
+    {
+      name: 'a removed table that a view reads, beside a TEMP view of the name of that view',
+      older: 'CREATE TABLE archive (id INTEGER PRIMARY KEY)',
+      host: 'CREATE VIEW host AS SELECT id FROM archive; CREATE TEMP VIEW host AS SELECT 1 AS one',
+      message: /The removal of archive breaks the view host/,
+    },
+    {
+      name: 'a rebuild that breaks a view, beside a TEMP view of its name that works',
+      older: 'CREATE TABLE jobs (name TEXT, at TEXT)',
+      host: 'CREATE VIEW host AS SELECT at FROM jobs; CREATE TEMP VIEW host AS SELECT 1 AS one',
+      message: /The rebuild breaks the view host/,
+    },
+    {
+      name: 'a rebuild that breaks a view, beside a TEMP view of its name that was broken before',
+      older: 'CREATE TABLE jobs (name TEXT, at TEXT)',
+      host: 'CREATE VIEW host AS SELECT at FROM jobs; CREATE TEMP VIEW host AS SELECT id FROM absent',
+      message: /The rebuild breaks the view host/,
+    },
+    {
+      name: 'a rebuild that breaks the trigger of another table, beside a TEMP table of the name of that table',
+      older: 'CREATE TABLE jobs (name TEXT, at TEXT)',
+      host: 'CREATE TABLE host (id); CREATE TRIGGER logged AFTER INSERT ON host BEGIN SELECT at FROM jobs; END; CREATE TEMP TABLE host (id)',
+      message: /no such column: at/,
+    },
+  ],
+  ({ name, older, host, message }) =>
+    test(`with rows keep, apply refuses ${name}, and changes nothing`, async () => {
+      await using scratch = await new TemporaryFiles().directory('drift-');
+      using database = open(join(scratch.path, 'data.sqlite'));
+      new SqliteDeclaration([older], { name: 'test' }).apply(database, {
+        rows: 'keep',
+      });
+      database.exec(host);
+      const before = [stored(database), temporary(database)];
+      const declaration = new SqliteDeclaration(
+        ['CREATE TABLE jobs (name TEXT)'],
+        { name: 'test' },
+      );
+
+      assert.throws(() => {
+        declaration.apply(database, { rows: 'keep' });
+      }, message);
+      assert.deepEqual([stored(database), temporary(database)], before);
+    }),
+);
+
+void test.each(
+  [
+    {
+      name: 'a trigger, beside a TEMP table of the name of the table',
+      made: 'CREATE TRIGGER found AFTER INSERT ON jobs BEGIN SELECT 1; END',
+      host: 'CREATE TEMP TABLE jobs (id)',
+    },
+    {
+      name: 'a trigger, beside a TEMP view of the name of the table',
+      made: 'CREATE TRIGGER found AFTER INSERT ON jobs BEGIN SELECT 1; END',
+      host: 'CREATE TEMP VIEW jobs AS SELECT 1 AS id',
+    },
+    {
+      name: 'a trigger ON the name of the table in another letter case, beside a TEMP table of that name',
+      made: 'CREATE TRIGGER found AFTER INSERT ON JOBS BEGIN SELECT 1; END',
+      host: 'CREATE TEMP TABLE jobs (id)',
+    },
+    {
+      name: 'an index, beside a TEMP table of the name of the table',
+      made: 'CREATE INDEX found ON jobs (name)',
+      host: 'CREATE TEMP TABLE jobs (id)',
+    },
+    {
+      name: 'an index, beside a TEMP view of the name of the table',
+      made: 'CREATE INDEX found ON jobs (name)',
+      host: 'CREATE TEMP VIEW jobs AS SELECT 1 AS id',
+    },
+    {
+      name: 'a partial index whose WHERE names the table',
+      made: 'CREATE INDEX found ON jobs (name) WHERE jobs.name IS NOT NULL',
+      host: '',
+    },
+  ],
+  ({ name, made, host }) =>
+    test(`with rows keep, a stale table is rebuilt with its rows and with ${name}`, async () => {
+      await using scratch = await new TemporaryFiles().directory('drift-');
+      using database = open(join(scratch.path, 'data.sqlite'));
+      database.exec(`CREATE TABLE jobs (name TEXT UNIQUE);
+        INSERT INTO jobs VALUES ('a');
+        ${made};
+        ${host}`);
+      const before = temporary(database);
+      const declaration = new SqliteDeclaration(
+        ['CREATE TABLE jobs (name TEXT UNIQUE, at TEXT)', made],
+        { name: 'test' },
+      );
+
+      declaration.apply(database, { rows: 'keep' });
+
+      assert.equal(declaration.drift(database).drift, 'fits');
+      assert.deepEqual(rows(database, 'SELECT name, at FROM main.jobs'), [
+        { name: 'a', at: null },
+      ]);
+      assert.deepEqual(temporary(database), before);
+    }),
+);
+
+test('with rows keep, two stale tables with a trigger each are rebuilt beside a TEMP view of the name of the second', async () => {
+  await using scratch = await new TemporaryFiles().directory('drift-');
+  using database = open(join(scratch.path, 'data.sqlite'));
+  const triggers = [
+    'CREATE TRIGGER jobs_added AFTER INSERT ON jobs BEGIN SELECT 1; END',
+    'CREATE TRIGGER notes_added AFTER INSERT ON notes BEGIN SELECT 1; END',
+  ];
+  database.exec(`CREATE TABLE jobs (name TEXT);
+    CREATE TABLE notes (body TEXT);
+    INSERT INTO notes VALUES ('a');
+    ${triggers.join(';')};
+    CREATE TEMP VIEW notes AS SELECT 1 AS id`);
+  const declaration = new SqliteDeclaration(
+    [
+      'CREATE TABLE jobs (name TEXT, at TEXT)',
+      'CREATE TABLE notes (body TEXT, at TEXT)',
+      ...triggers,
+    ],
+    { name: 'test' },
+  );
+
+  declaration.apply(database, { rows: 'keep' });
+
+  assert.equal(declaration.drift(database).drift, 'fits');
+  assert.deepEqual(rows(database, 'SELECT body, at FROM main.notes'), [
+    { body: 'a', at: null },
+  ]);
+});

@@ -1,5 +1,7 @@
 # Keep rows rebuilds a table and keeps its references
 
+Amended on 2026-12-25 (#10198): `apply` drops the indexes and triggers on each stale table before the first rename, so they no longer move with the rename. SQLite parses the stored text of an index and a trigger again at `ALTER TABLE … RENAME`, also with `legacy_alter_table` on, and looks up the name of its table in `temp` first. Thus the rename failed beside a `TEMP` table or a `TEMP` view of that name: `error in trigger … after rename: no such table: main.jobs`. They went with the old table before this change too, and `apply` still makes the declared ones again when it makes the missing objects.
+
 Amended on 2026-12-24 (#5316): `apply` asks SQLite whether the new table has a counter, and does not look for the keyword `AUTOINCREMENT` in the CREATE text. SQLite writes the row of a table in `sqlite_sequence` at the first write to a table with `AUTOINCREMENT` ([autoinc.html](https://sqlite.org/autoinc.html)), and the copy is that write, also when it copies no row. After the copy, one `UPDATE` puts the old value in the row that has the declared name. The owner accepted three results of this change:
 
 - **The two tables share no column, and the columns of one of them take the three names `rowid`, `_rowid_` and `oid`.** There is no copy, so there is no row, and the ids start again at 1. No row was kept in this case before the change either. The owner: "Replace the scan (Recommended)".

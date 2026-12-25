@@ -519,6 +519,7 @@ Apply the declaration.
 - When no stored object is stale, `apply` makes each missing object, and the other objects keep their rows.
 - With `rows: 'replace'`, when one stored object is stale, `apply` replaces every object of the declaration, and their rows are gone. [ADR 0002](./docs/adr/0002-a-stale-object-replaces-the-whole-declaration.md) tells why.
 - With `rows: 'keep'`, `apply` rebuilds each stale table and keeps its rows. See [Keep the rows on SQLite](#keep-the-rows-on-sqlite).
+- When `apply` rebuilds or replaces a declared table, SQLite also drops the `TEMP` triggers of the host on that table. An `apply` that changes nothing leaves them. The host makes them again after `apply`.
 - `apply` does not drop a table or a view that the declaration does not name, nor an index or a trigger on such a table, unless a ledger row of its `name` owns it.
 - A trigger can read a table that is not its own table. SQLite does not examine the body of a trigger at `CREATE`, so a change to one table can break a trigger on another table. Before the change, `apply` records which tables with triggers compile a `DELETE`, an `INSERT` and an `UPDATE`. It finds these tables in `sqlite_schema`, also the tables that the declaration does not name. After the change, it compiles these statements again, and runs no row. When a table compiled them before and does not compile them now, `apply` fails with the error of SQLite. This check is the same with `rows: 'replace'` and `rows: 'keep'`. A trigger that did not compile before does not make `apply` fail.
 - In its transaction, `apply` works in this order:
@@ -537,13 +538,15 @@ Apply the declaration.
 
 With `rows: 'keep'`, `apply` keeps the rows of each stale table. It replaces a stale index, trigger or view, because these have no rows. It rebuilds each stale table, in the order of the declaration:
 
-1. It renames the stored table to a temporary name, with `PRAGMA legacy_alter_table` on. Thus the references of other tables, views and triggers stay on the name of the table.
+1. It drops the indexes and triggers on each stale table before the first rename, because SQLite parses their text again at a rename. Then it renames the stored table to a temporary name, with `PRAGMA legacy_alter_table` on. Thus the references of other tables, views and triggers stay on the name of the table.
 2. It makes the table from its declared text, so SQLite stores the declared text.
 3. It copies the columns that both tables have, by name. SQLite takes names that are different only in ASCII case as one name. When both tables have a rowid, it also copies the rowid of each row. A copied `INTEGER PRIMARY KEY` column keeps its own values. When the declared table has `AUTOINCREMENT`, it keeps the largest id that the old table gave, so the id of a deleted row is not given again. The exception: when the two tables share no column, and the columns of one of them take the three names `rowid`, `_rowid_` and `oid`, no row is copied and the ids start again at 1.
 4. It drops the old table. The declared indexes and triggers on the table are made when `apply` makes the missing objects; the others were dropped before the rebuild.
 5. It runs `PRAGMA foreign_key_check`. When a kept row breaks a foreign key, `apply` fails.
 6. After it makes the missing objects, it compiles a `DELETE`, an `INSERT` and an `UPDATE` of each rebuilt table, and runs no row. SQLite does not examine the body of a trigger at `CREATE`. It examines the body when it compiles a statement that fires the trigger. When a trigger on the table names a dropped column, `apply` fails with the error of SQLite. The check of the triggers on other tables comes after this step. See [Apply on SQLite](#apply-on-sqlite).
 7. It compiles each view. Before the rebuilds, it records which views compile. When a view compiled before and does not compile now, `apply` fails. A view that did not compile before does not make `apply` fail.
+
+Another table or view can also stop the rename of step 1. When it has an index or a trigger, and the connection has a `TEMP` table or a `TEMP` view of its name, the rename can fail, because SQLite also parses the text of that index or trigger again at the rename, and looks up the name in `temp` first. Then `apply` fails with the error of SQLite, such as `views may not be indexed`, and the database stays as it was. Drop the `TEMP` object before `apply`.
 
 [ADR 0003](./docs/adr/0003-keep-rows-rebuilds-a-table-and-keeps-its-references.md) tells why.
 
