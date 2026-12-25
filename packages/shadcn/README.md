@@ -274,12 +274,13 @@ Each app imports the stylesheet in its Tailwind CSS file and the components from
 
 ## API
 
-The entry (`src/index.ts`) has one `export *` line for each file of 63 components, two hooks and one hand-written module. The component files are in `src/components`: `accordion`, `alert-dialog`, `alert`, `aspect-ratio`, `attachment`, `avatar`, `badge`, `breadcrumb`, `bubble`, `button-group`, `button`, `calendar`, `card`, `carousel`, `chart`, `checkbox`, `code-block`, `collapsible`, `combobox`, `command`, `context-menu`, `dialog`, `direction`, `drawer`, `dropdown-menu`, `empty`, `field`, `hover-card`, `input-group`, `input-otp`, `input`, `item`, `kbd`, `label`, `marker`, `menubar`, `message-scroller`, `message`, `native-select`, `navigation-menu`, `pagination`, `popover`, `progress`, `questionnaire`, `radio-group`, `resizable`, `scroll-area`, `select`, `separator`, `sheet`, `sidebar`, `skeleton`, `slider`, `spinner`, `switch`, `table`, `tabs`, `textarea`, `toast`, `toggle-group`, `toggle`, `tooltip` and `trace`. Each file holds the components of the registry item with the same name.
+The entry (`src/index.ts`) has one `export *` line for each file of 63 components, two hooks and one hand-written module. The component files are in `src/components`: `accordion`, `alert-dialog`, `alert`, `aspect-ratio`, `attachment`, `avatar`, `badge`, `breadcrumb`, `bubble`, `button-group`, `button`, `calendar`, `card`, `carousel`, `chart`, `checkbox`, `code-block`, `collapsible`, `combobox`, `command`, `context-menu`, `dialog`, `direction`, `drawer`, `dropdown-menu`, `empty`, `field`, `hover-card`, `input-group`, `input-otp`, `input`, `item`, `kbd`, `label`, `marker`, `menubar`, `message-scroller`, `message`, `native-select`, `navigation-menu`, `pagination`, `popover`, `progress`, `questionnaire`, `radio-group`, `resizable`, `scroll-area`, `select`, `separator`, `sheet`, `sidebar`, `skeleton`, `slider`, `spinner`, `switch`, `table`, `tabs`, `textarea`, `toast`, `toggle-group`, `toggle`, `tooltip` and `trace`. Each file holds the components of the registry item with the same name, and exports each of its top-level declarations, except a name that a hand-written module exports. Thus the entry also gives a name to each type and value that a component uses and shadcn/ui keeps private, for example `CarouselProps`, `alertVariants` and `useChart`. [etc/shadcn.api.md](./etc/shadcn.api.md) lists them all.
 
 The hooks and the hand-written module:
 
 ```ts
 // src/hooks/use-mobile.ts
+export const MOBILE_BREAKPOINT = 768;
 // true when the window is narrower than 768px; it changes when the width crosses 768px.
 export function useIsMobile(): boolean;
 
@@ -326,6 +327,7 @@ src/
   lib/          generated: the helpers that the components use
   index.ts      generated: the entry
   hand-written/ written by hand: the exports that the generated source does not give
+scripts/        written by hand: the step of the sync that exports each declaration
 theme.css       generated: the CSS variables and the dark variant; imports shadcn/tailwind.css
 styles.css      written by hand: imports theme.css, registers dist, holds the patches
 components.json the configuration of the shadcn CLI
@@ -348,7 +350,15 @@ The sync does these steps, in this order:
 2. It runs `shadcn add index`, then `shadcn add --all`. `components.json` sets `"rtl": true`, so the CLI writes logical classes.
 3. It puts the `:root` rule and the `.dark` rule of `theme.css` into `@layer base`. The CLI writes them outside of a layer.
 4. It writes `src/index.ts`: one `export *` line for each component, each hook and each hand-written module.
-5. It formats the generated source with Prettier.
+5. It runs `scripts/export-declarations.ts`, which adds `export` to each top-level declaration of `src/components` and `src/hooks` that has none. It leaves a name private when a module of `src/hand-written` exports it. It stops the sync, with the file and the name, when it cannot export a declaration without a second export of another name. See [ADR 0001](./docs/adr/0001-the-shadcn-cli-writes-the-source-and-the-commit-pins-it.md).
+6. It type checks the source. Two files that declare one name stop the sync here with TS2308, because `export *` gives neither of them.
+7. It fixes the generated source with ESLint and formats it with Prettier.
+
+To run steps 5 to 7 on the files on disk, with no network, run this in `packages/shadcn`:
+
+```sh
+node scripts/export-declarations.ts && npx tsc --noEmit -p tsconfig.lib.json && npx eslint --fix src && npx prettier --write src
+```
 
 Known facts about the sync:
 

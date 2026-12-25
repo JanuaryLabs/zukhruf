@@ -1,5 +1,7 @@
 # One entry, and private imports between the components
 
+Amended on 2026-12-25 (#10138): the sync now exports each top-level declaration of the generated source ([ADR 0001](./0001-the-shadcn-cli-writes-the-source-and-the-commit-pins-it.md)), except a name that a hand-written module exports. `sidebar.tsx` starts with `'use client'`, so a server component that imports the name from it gets a client reference and not the string. The hand-written module keeps the value.
+
 An app imports the components of this package. The components also import each other: for example, `dialog.tsx` imports `Button` from `button.tsx`. The CLI writes these imports with the `aliases` of `components.json`, for example `#components/button`. The imports must resolve in the generated source, in `dist` after the build, and in the bundler of the app.
 
 The package has one entry, `@zukhruf/shadcn`. The sync writes `src/index.ts` with one `export * from './components/<name>.tsx';` line for each component, and one line for each hook. The maintainer selected one entry: an app writes one import path for all components.

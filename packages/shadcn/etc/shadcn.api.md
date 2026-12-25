@@ -70,8 +70,6 @@ export function AccordionItem(input: Accordion_2.Item.Props): JSX.Element;
 // @public (undocumented)
 export function AccordionTrigger(input: Accordion_2.Trigger.Props): JSX.Element;
 
-// Warning: (ae-forgotten-export) The symbol "alertVariants" needs to be exported by the entry point index.d.ts
-//
 // @public (undocumented)
 export function Alert(input: React_2.ComponentProps<'div'> & VariantProps<typeof alertVariants>): React_2.JSX.Element;
 
@@ -123,12 +121,15 @@ export function AlertDialogTrigger(input: AlertDialog_2.Trigger.Props): React_2.
 export function AlertTitle(input: React_2.ComponentProps<'div'>): React_2.JSX.Element;
 
 // @public (undocumented)
+export const alertVariants: (props?: ({
+    variant?: "default" | "destructive" | null | undefined;
+} & ClassProp) | undefined) => string;
+
+// @public (undocumented)
 export function AspectRatio(input: React.ComponentProps<'div'> & {
     ratio: number;
 }): JSX.Element;
 
-// Warning: (ae-forgotten-export) The symbol "attachmentVariants" needs to be exported by the entry point index.d.ts
-//
 // @public (undocumented)
 export function Attachment(input: React_2.ComponentProps<'div'> & VariantProps<typeof attachmentVariants> & {
     state?: 'idle' | 'uploading' | 'processing' | 'error' | 'done';
@@ -149,16 +150,25 @@ export function AttachmentDescription(input: React_2.ComponentProps<'span'>): Re
 // @public (undocumented)
 export function AttachmentGroup(input: React_2.ComponentProps<'div'>): React_2.JSX.Element;
 
-// Warning: (ae-forgotten-export) The symbol "attachmentMediaVariants" needs to be exported by the entry point index.d.ts
-//
 // @public (undocumented)
 export function AttachmentMedia(input: React_2.ComponentProps<'div'> & VariantProps<typeof attachmentMediaVariants>): React_2.JSX.Element;
+
+// @public (undocumented)
+export const attachmentMediaVariants: (props?: ({
+    variant?: "icon" | "image" | null | undefined;
+} & ClassProp) | undefined) => string;
 
 // @public (undocumented)
 export function AttachmentTitle(input: React_2.ComponentProps<'span'>): React_2.JSX.Element;
 
 // @public (undocumented)
 export function AttachmentTrigger(input: useRender.ComponentProps<'button'>): React_2.ReactElement<unknown, string | React_2.JSXElementConstructor<any>>;
+
+// @public (undocumented)
+export const attachmentVariants: (props?: ({
+    size?: "default" | "sm" | "xs" | null | undefined;
+    orientation?: "horizontal" | "vertical" | null | undefined;
+} & ClassProp) | undefined) => string;
 
 // @public (undocumented)
 export function Avatar(input: Avatar_2.Root.Props & {
@@ -209,8 +219,6 @@ export function BreadcrumbPage(input: React_2.ComponentProps<'span'>): React_2.J
 // @public (undocumented)
 export function BreadcrumbSeparator(input: React_2.ComponentProps<'li'>): React_2.JSX.Element;
 
-// Warning: (ae-forgotten-export) The symbol "bubbleVariants" needs to be exported by the entry point index.d.ts
-//
 // @public (undocumented)
 export function Bubble(input: React_2.ComponentProps<'div'> & VariantProps<typeof bubbleVariants> & {
     align?: 'start' | 'end';
@@ -227,6 +235,17 @@ export function BubbleReactions(input: React_2.ComponentProps<'div'> & {
     align?: 'start' | 'end';
     side?: 'top' | 'bottom';
 }): React_2.JSX.Element;
+
+// @public (undocumented)
+export const bubbleReactionsVariants: (props?: ({
+    side?: "bottom" | "top" | null | undefined;
+    align?: "end" | "start" | null | undefined;
+} & ClassProp) | undefined) => string;
+
+// @public (undocumented)
+export const bubbleVariants: (props?: ({
+    variant?: "default" | "destructive" | "ghost" | "muted" | "outline" | "secondary" | "tinted" | null | undefined;
+} & ClassProp) | undefined) => string;
 
 // @public (undocumented)
 export function Button(input: Button_2.Props & VariantProps<typeof buttonVariants>): JSX.Element;
@@ -284,8 +303,6 @@ export function CardHeader(input: React_2.ComponentProps<'div'>): React_2.JSX.El
 // @public (undocumented)
 export function CardTitle(input: React_2.ComponentProps<'div'>): React_2.JSX.Element;
 
-// Warning: (ae-forgotten-export) The symbol "CarouselProps" needs to be exported by the entry point index.d.ts
-//
 // @public (undocumented)
 export function Carousel(input: React_2.ComponentProps<'div'> & CarouselProps): React_2.JSX.Element;
 
@@ -296,13 +313,40 @@ export type CarouselApi = UseEmblaCarouselType[1];
 export function CarouselContent(input: React_2.ComponentProps<'div'>): React_2.JSX.Element;
 
 // @public (undocumented)
+export const CarouselContext: React_2.Context<CarouselContextProps | null>;
+
+// @public (undocumented)
+export type CarouselContextProps = {
+    carouselRef: ReturnType<typeof useEmblaCarousel>[0];
+    api: ReturnType<typeof useEmblaCarousel>[1];
+    scrollPrev: () => void;
+    scrollNext: () => void;
+    canScrollPrev: boolean;
+    canScrollNext: boolean;
+} & CarouselProps;
+
+// @public (undocumented)
 export function CarouselItem(input: React_2.ComponentProps<'div'>): React_2.JSX.Element;
 
 // @public (undocumented)
 export function CarouselNext(input: React_2.ComponentProps<typeof Button>): React_2.JSX.Element;
 
 // @public (undocumented)
+export type CarouselOptions = UseCarouselParameters[0];
+
+// @public (undocumented)
+export type CarouselPlugin = UseCarouselParameters[1];
+
+// @public (undocumented)
 export function CarouselPrevious(input: React_2.ComponentProps<typeof Button>): React_2.JSX.Element;
+
+// @public (undocumented)
+export type CarouselProps = {
+    opts?: CarouselOptions;
+    plugins?: CarouselPlugin;
+    orientation?: 'horizontal' | 'vertical';
+    setApi?: (api: CarouselApi) => void;
+};
 
 // @public (undocumented)
 export type ChartConfig = Record<string, {
@@ -327,6 +371,14 @@ export function ChartContainer(input: React_2.ComponentProps<'div'> & {
 }): React_2.JSX.Element;
 
 // @public (undocumented)
+export const ChartContext: React_2.Context<ChartContextProps | null>;
+
+// @public (undocumented)
+export type ChartContextProps = {
+    config: ChartConfig;
+};
+
+// @public (undocumented)
 export const ChartLegend: React_2.MemoExoticComponent<(outsideProps: RechartsPrimitive.LegendProps) => React_2.ReactPortal | null>;
 
 // @public (undocumented)
@@ -344,8 +396,6 @@ export const ChartStyle: (input: {
 // @public (undocumented)
 export const ChartTooltip: typeof RechartsPrimitive.Tooltip;
 
-// Warning: (ae-forgotten-export) The symbol "TooltipNameType" needs to be exported by the entry point index.d.ts
-//
 // @public (undocumented)
 export function ChartTooltipContent(input: React_2.ComponentProps<typeof RechartsPrimitive.Tooltip> & React_2.ComponentProps<'div'> & {
     hideLabel?: boolean;
@@ -358,8 +408,6 @@ export function ChartTooltipContent(input: React_2.ComponentProps<typeof Rechart
 // @public (undocumented)
 export function Checkbox(input: Checkbox_2.Root.Props): JSX.Element;
 
-// Warning: (ae-forgotten-export) The symbol "codeBlockVariants" needs to be exported by the entry point index.d.ts
-//
 // @public (undocumented)
 export function CodeBlock(input: React_2.ComponentProps<'div'> & VariantProps<typeof codeBlockVariants> & {
     size?: 'default' | 'sm';
@@ -386,13 +434,21 @@ export function CodeBlockFooter(input: React_2.ComponentProps<'div'>): React_2.J
 // @public (undocumented)
 export function CodeBlockHeader(input: React_2.ComponentProps<'div'>): React_2.JSX.Element;
 
-// Warning: (ae-forgotten-export) The symbol "codeBlockLineVariants" needs to be exported by the entry point index.d.ts
-//
 // @public (undocumented)
 export function CodeBlockLine(input: React_2.ComponentProps<'span'> & VariantProps<typeof codeBlockLineVariants>): React_2.JSX.Element;
 
 // @public (undocumented)
+export const codeBlockLineVariants: (props?: ({
+    variant?: "added" | "default" | "highlighted" | "removed" | null | undefined;
+} & ClassProp) | undefined) => string;
+
+// @public (undocumented)
 export function CodeBlockTitle(input: React_2.ComponentProps<'div'>): React_2.JSX.Element;
+
+// @public (undocumented)
+export const codeBlockVariants: (props?: ({
+    variant?: "default" | "destructive" | null | undefined;
+} & ClassProp) | undefined) => string;
 
 // @public (undocumented)
 export function Collapsible(input: Collapsible_2.Root.Props): JSX.Element;
@@ -416,6 +472,9 @@ export function ComboboxChips(input: React_2.ComponentPropsWithRef<typeof Combob
 
 // @public (undocumented)
 export function ComboboxChipsInput(input: Combobox_2.Input.Props): React_2.JSX.Element;
+
+// @public (undocumented)
+export function ComboboxClear(input: Combobox_2.Clear.Props): React_2.JSX.Element;
 
 // @public (undocumented)
 export function ComboboxCollection(input: Combobox_2.Collection.Props): React_2.JSX.Element;
@@ -593,6 +652,17 @@ export function DrawerClose(input: Drawer_2.Close.Props): React_2.JSX.Element;
 export function DrawerContent(input: Drawer_2.Popup.Props): React_2.JSX.Element;
 
 // @public (undocumented)
+export const DrawerContext: React_2.Context<DrawerContextProps | null>;
+
+// @public (undocumented)
+export type DrawerContextProps = {
+    hasSnapPoints: boolean;
+    modal: Drawer_2.Root.Props['modal'];
+    showSwipeHandle: boolean;
+    swipeDirection: NonNullable<Drawer_2.Root.Props['swipeDirection']>;
+};
+
+// @public (undocumented)
 export function DrawerDescription(input: Drawer_2.Description.Props): React_2.JSX.Element;
 
 // @public (undocumented)
@@ -684,16 +754,17 @@ export function EmptyDescription(input: React.ComponentProps<'p'>): JSX.Element;
 // @public (undocumented)
 export function EmptyHeader(input: React.ComponentProps<'div'>): JSX.Element;
 
-// Warning: (ae-forgotten-export) The symbol "emptyMediaVariants" needs to be exported by the entry point index.d.ts
-//
 // @public (undocumented)
 export function EmptyMedia(input: React.ComponentProps<'div'> & VariantProps<typeof emptyMediaVariants>): JSX.Element;
 
 // @public (undocumented)
+export const emptyMediaVariants: (props?: ({
+    variant?: "default" | "icon" | null | undefined;
+} & ClassProp) | undefined) => string;
+
+// @public (undocumented)
 export function EmptyTitle(input: React.ComponentProps<'div'>): JSX.Element;
 
-// Warning: (ae-forgotten-export) The symbol "fieldVariants" needs to be exported by the entry point index.d.ts
-//
 // @public (undocumented)
 export function Field(input: React.ComponentProps<'div'> & VariantProps<typeof fieldVariants>): JSX.Element;
 
@@ -733,6 +804,23 @@ export function FieldSet(input: React.ComponentProps<'fieldset'>): JSX.Element;
 export function FieldTitle(input: React.ComponentProps<'div'>): JSX.Element;
 
 // @public (undocumented)
+export const fieldVariants: (props?: ({
+    orientation?: "horizontal" | "responsive" | "vertical" | null | undefined;
+} & ClassProp) | undefined) => string;
+
+// @public (undocumented)
+export function getPayloadConfigFromPayload(config: ChartConfig, payload: unknown, key: string): ({
+    label?: React_2.ReactNode;
+    icon?: React_2.ComponentType;
+} & ({
+    color?: string;
+    theme?: never;
+} | {
+    color?: never;
+    theme: Record<keyof typeof THEMES, string>;
+})) | undefined;
+
+// @public (undocumented)
 export function HoverCard(input: PreviewCard.Root.Props): JSX.Element;
 
 // @public (undocumented)
@@ -742,22 +830,34 @@ export function HoverCardContent(input: PreviewCard.Popup.Props & Pick<PreviewCa
 export function HoverCardTrigger(input: PreviewCard.Trigger.Props): JSX.Element;
 
 // @public (undocumented)
+export const INITIAL_DIMENSION: {
+    readonly width: 320;
+    readonly height: 200;
+};
+
+// @public (undocumented)
 export function Input(input: React_2.ComponentProps<'input'>): React_2.JSX.Element;
 
 // @public (undocumented)
 export function InputGroup(input: React_2.ComponentProps<'div'>): React_2.JSX.Element;
 
-// Warning: (ae-forgotten-export) The symbol "inputGroupAddonVariants" needs to be exported by the entry point index.d.ts
-//
 // @public (undocumented)
 export function InputGroupAddon(input: React_2.ComponentProps<'div'> & VariantProps<typeof inputGroupAddonVariants>): React_2.JSX.Element;
 
-// Warning: (ae-forgotten-export) The symbol "inputGroupButtonVariants" needs to be exported by the entry point index.d.ts
-//
+// @public (undocumented)
+export const inputGroupAddonVariants: (props?: ({
+    align?: "block-end" | "block-start" | "inline-end" | "inline-start" | null | undefined;
+} & ClassProp) | undefined) => string;
+
 // @public (undocumented)
 export function InputGroupButton(input: Omit<React_2.ComponentProps<typeof Button>, 'size' | 'type'> & VariantProps<typeof inputGroupButtonVariants> & {
     type?: 'button' | 'submit' | 'reset';
 }): React_2.JSX.Element;
+
+// @public (undocumented)
+export const inputGroupButtonVariants: (props?: ({
+    size?: "icon-sm" | "icon-xs" | "sm" | "xs" | null | undefined;
+} & ClassProp) | undefined) => string;
 
 // @public (undocumented)
 export function InputGroupInput(input: React_2.ComponentProps<'input'>): React_2.JSX.Element;
@@ -784,8 +884,6 @@ export function InputOTPSlot(input: React_2.ComponentProps<'div'> & {
     index: number;
 }): React_2.JSX.Element;
 
-// Warning: (ae-forgotten-export) The symbol "itemVariants" needs to be exported by the entry point index.d.ts
-//
 // @public (undocumented)
 export function Item(input: useRender.ComponentProps<'div'> & VariantProps<typeof itemVariants>): React_2.ReactElement<unknown, string | React_2.JSXElementConstructor<any>>;
 
@@ -807,16 +905,25 @@ export function ItemGroup(input: React_2.ComponentProps<'div'>): React_2.JSX.Ele
 // @public (undocumented)
 export function ItemHeader(input: React_2.ComponentProps<'div'>): React_2.JSX.Element;
 
-// Warning: (ae-forgotten-export) The symbol "itemMediaVariants" needs to be exported by the entry point index.d.ts
-//
 // @public (undocumented)
 export function ItemMedia(input: React_2.ComponentProps<'div'> & VariantProps<typeof itemMediaVariants>): React_2.JSX.Element;
+
+// @public (undocumented)
+export const itemMediaVariants: (props?: ({
+    variant?: "default" | "icon" | "image" | null | undefined;
+} & ClassProp) | undefined) => string;
 
 // @public (undocumented)
 export function ItemSeparator(input: React_2.ComponentProps<typeof Separator>): React_2.JSX.Element;
 
 // @public (undocumented)
 export function ItemTitle(input: React_2.ComponentProps<'div'>): React_2.JSX.Element;
+
+// @public (undocumented)
+export const itemVariants: (props?: ({
+    variant?: "default" | "muted" | "outline" | null | undefined;
+    size?: "default" | "sm" | "xs" | null | undefined;
+} & ClassProp) | undefined) => string;
 
 // @public (undocumented)
 export function Kbd(input: React.ComponentProps<'kbd'>): JSX.Element;
@@ -935,8 +1042,9 @@ export function MessageScrollerProvider(props: React_2.ComponentProps<typeof Mes
 // @public (undocumented)
 export function MessageScrollerViewport(input: React_2.ComponentProps<typeof MessageScroller_2.Viewport>): React_2.JSX.Element;
 
-// Warning: (ae-forgotten-export) The symbol "NativeSelectProps" needs to be exported by the entry point index.d.ts
-//
+// @public (undocumented)
+export const MOBILE_BREAKPOINT = 768;
+
 // @public (undocumented)
 export function NativeSelect(input: NativeSelectProps): React_2.JSX.Element;
 
@@ -945,6 +1053,11 @@ export function NativeSelectOptGroup(input: React_2.ComponentProps<'optgroup'>):
 
 // @public (undocumented)
 export function NativeSelectOption(input: React_2.ComponentProps<'option'>): React_2.JSX.Element;
+
+// @public (undocumented)
+export type NativeSelectProps = Omit<React_2.ComponentProps<'select'>, 'size'> & {
+    size?: 'sm' | 'default';
+};
 
 // @public (undocumented)
 export function NavigationMenu(input: NavigationMenu_2.Root.Props & Pick<NavigationMenu_2.Positioner.Props, 'align'>): JSX.Element;
@@ -985,10 +1098,13 @@ export function PaginationEllipsis(input: React_2.ComponentProps<'span'>): React
 // @public (undocumented)
 export function PaginationItem(input: React_2.ComponentProps<'li'>): React_2.JSX.Element;
 
-// Warning: (ae-forgotten-export) The symbol "PaginationLinkProps" needs to be exported by the entry point index.d.ts
-//
 // @public (undocumented)
 export function PaginationLink(input: PaginationLinkProps): React_2.JSX.Element;
+
+// @public (undocumented)
+export type PaginationLinkProps = {
+    isActive?: boolean;
+} & Pick<React_2.ComponentProps<typeof Button>, 'size'> & React_2.ComponentProps<'a'>;
 
 // @public (undocumented)
 export function PaginationNext(input: React_2.ComponentProps<typeof PaginationLink> & {
@@ -1158,6 +1274,12 @@ export function SheetFooter(input: React_2.ComponentProps<'div'>): React_2.JSX.E
 export function SheetHeader(input: React_2.ComponentProps<'div'>): React_2.JSX.Element;
 
 // @public (undocumented)
+export function SheetOverlay(input: Dialog_2.Backdrop.Props): React_2.JSX.Element;
+
+// @public (undocumented)
+export function SheetPortal(input: Dialog_2.Portal.Props): React_2.JSX.Element;
+
+// @public (undocumented)
 export function SheetTitle(input: Dialog_2.Title.Props): React_2.JSX.Element;
 
 // @public (undocumented)
@@ -1170,11 +1292,40 @@ export function Sidebar(input: React_2.ComponentProps<'div'> & {
     collapsible?: 'offcanvas' | 'icon' | 'none';
 }): React_2.JSX.Element;
 
+// @public (undocumented)
+export const SIDEBAR_COOKIE_MAX_AGE: number;
+
 // @public
 export const SIDEBAR_COOKIE_NAME = "sidebar_state";
 
 // @public (undocumented)
+export const SIDEBAR_KEYBOARD_SHORTCUT = "b";
+
+// @public (undocumented)
+export const SIDEBAR_WIDTH = "16rem";
+
+// @public (undocumented)
+export const SIDEBAR_WIDTH_ICON = "3rem";
+
+// @public (undocumented)
+export const SIDEBAR_WIDTH_MOBILE = "18rem";
+
+// @public (undocumented)
 export function SidebarContent(input: React_2.ComponentProps<'div'>): React_2.JSX.Element;
+
+// @public (undocumented)
+export const SidebarContext: React_2.Context<SidebarContextProps | null>;
+
+// @public (undocumented)
+export type SidebarContextProps = {
+    state: 'expanded' | 'collapsed';
+    open: boolean;
+    setOpen: (open: boolean) => void;
+    openMobile: boolean;
+    setOpenMobile: (open: boolean) => void;
+    isMobile: boolean;
+    toggleSidebar: () => void;
+};
 
 // @public (undocumented)
 export function SidebarFooter(input: React_2.ComponentProps<'div'>): React_2.JSX.Element;
@@ -1211,13 +1362,17 @@ export function SidebarMenuAction(input: useRender.ComponentProps<'button'> & Re
 // @public (undocumented)
 export function SidebarMenuBadge(input: React_2.ComponentProps<'div'>): React_2.JSX.Element;
 
-// Warning: (ae-forgotten-export) The symbol "sidebarMenuButtonVariants" needs to be exported by the entry point index.d.ts
-//
 // @public (undocumented)
 export function SidebarMenuButton(input: useRender.ComponentProps<'button'> & React_2.ComponentProps<'button'> & {
     isActive?: boolean;
     tooltip?: string | React_2.ComponentProps<typeof TooltipContent>;
 } & VariantProps<typeof sidebarMenuButtonVariants>): React_2.JSX.Element;
+
+// @public (undocumented)
+export const sidebarMenuButtonVariants: (props?: ({
+    variant?: "default" | "outline" | null | undefined;
+    size?: "default" | "lg" | "sm" | null | undefined;
+} & ClassProp) | undefined) => string;
 
 // @public (undocumented)
 export function SidebarMenuItem(input: React_2.ComponentProps<'li'>): React_2.JSX.Element;
@@ -1314,6 +1469,12 @@ export function TabsTrigger(input: Tabs_2.Tab.Props): JSX.Element;
 export function Textarea(input: React_2.ComponentProps<'textarea'>): React_2.JSX.Element;
 
 // @public (undocumented)
+export const THEMES: {
+    readonly light: '';
+    readonly dark: '.dark';
+};
+
+// @public (undocumented)
 export function Toast(input: Toast_2.Root.Props): React_2.JSX.Element;
 
 // @public (undocumented)
@@ -1333,6 +1494,14 @@ export function ToastDescription(input: Toast_2.Description.Props): React_2.JSX.
 
 // @public (undocumented)
 export function Toaster(input: Toast_2.Provider.Props): React_2.JSX.Element;
+
+// @public (undocumented)
+export function ToastIcon(input: {
+    type: string | undefined;
+}): React_2.JSX.Element | null;
+
+// @public (undocumented)
+export function ToastList(): React_2.JSX.Element[];
 
 // @public (undocumented)
 export function ToastPortal(input: Toast_2.Portal.Props): React_2.JSX.Element;
@@ -1356,6 +1525,15 @@ export function ToggleGroup(input: ToggleGroup_2.Props & VariantProps<typeof tog
 }): React_2.JSX.Element;
 
 // @public (undocumented)
+export const ToggleGroupContext: React_2.Context<VariantProps<(props?: ({
+    variant?: "default" | "outline" | null | undefined;
+    size?: "default" | "lg" | "sm" | null | undefined;
+} & ClassProp) | undefined) => string> & {
+    spacing?: number;
+    orientation?: 'horizontal' | 'vertical';
+}>;
+
+// @public (undocumented)
 export function ToggleGroupItem(input: Toggle_2.Props & VariantProps<typeof toggleVariants>): React_2.JSX.Element;
 
 // @public (undocumented)
@@ -1369,6 +1547,9 @@ export function Tooltip(input: Tooltip_2.Root.Props): JSX.Element;
 
 // @public (undocumented)
 export function TooltipContent(input: Tooltip_2.Popup.Props & Pick<Tooltip_2.Positioner.Props, 'align' | 'alignOffset' | 'side' | 'sideOffset'>): JSX.Element;
+
+// @public (undocumented)
+export type TooltipNameType = number | string;
 
 // @public (undocumented)
 export function TooltipProvider(input: Tooltip_2.Provider.Props): JSX.Element;
@@ -1407,15 +1588,22 @@ export function TraceLine(input: React_2.ComponentProps<'span'> & {
 // @public (undocumented)
 export function TraceTitle(input: React_2.ComponentProps<'span'>): React_2.JSX.Element;
 
-// Warning: (ae-forgotten-export) The symbol "CarouselContextProps" needs to be exported by the entry point index.d.ts
-//
 // @public (undocumented)
 export function useCarousel(): CarouselContextProps;
+
+// @public (undocumented)
+export type UseCarouselParameters = Parameters<typeof useEmblaCarousel>;
+
+// @public (undocumented)
+export function useChart(): ChartContextProps;
 
 // @public (undocumented)
 export function useComboboxAnchor(): React_2.RefObject<HTMLDivElement | null>;
 
 export { useDirection }
+
+// @public (undocumented)
+export function useDrawer(): DrawerContextProps;
 
 // @public (undocumented)
 export function useHighlightedCode(value: string, language: string): (string | number | bigint | boolean | React_2.JSX.Element[] | Iterable<React_2.ReactNode> | Promise<string | number | bigint | boolean | Iterable<React_2.ReactNode> | React_2.ReactElement<unknown, string | React_2.JSXElementConstructor<any>> | React_2.ReactPortal | null | undefined> | React_2.ReactElement<unknown, string | React_2.JSXElementConstructor<any>> | null | undefined)[];
@@ -1429,17 +1617,11 @@ export { useMessageScrollerScrollable }
 
 export { useMessageScrollerVisibility }
 
-// Warning: (ae-forgotten-export) The symbol "SidebarContextProps" needs to be exported by the entry point index.d.ts
-//
 // @public (undocumented)
 export function useSidebar(): SidebarContextProps;
 
 // @public (undocumented)
 export const useToastManager: typeof Toast_2.useToastManager;
-
-// Warnings were encountered during analysis:
-//
-// src/components/chart.tsx:21:24 - (ae-forgotten-export) The symbol "THEMES" needs to be exported by the entry point index.d.ts
 
 // (No @packageDocumentation comment for this package)
 

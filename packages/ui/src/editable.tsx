@@ -10,10 +10,11 @@ import {
   useState,
 } from 'react';
 
-type Label = { 'aria-label': string } | { 'aria-labelledby': string };
+export type EditableAccessibleName =
+  { 'aria-label': string } | { 'aria-labelledby': string };
 
 /** The owner opens and closes the edit (a React Router fetcher, a state machine). */
-interface OwnerSave {
+export interface OwnerSave {
   editing: boolean;
   /** true when the Preview is clicked; false on cancel. Never false on commit: the owner closes. */
   onEditingChange: (editing: boolean) => void;
@@ -25,7 +26,7 @@ interface OwnerSave {
 }
 
 /** The package awaits the save, derives saving from it, and closes when it resolves. */
-type PromiseSave = {
+export type PromiseSave = {
   saving?: never;
   /** Called with a trimmed, changed, non-empty value. A rejection keeps the edit open. */
   onValueCommit: (next: string) => PromiseLike<unknown>;
@@ -43,7 +44,7 @@ type PromiseSave = {
     }
 );
 
-type EditableProps = (OwnerSave | PromiseSave) & {
+export type EditableProps = (OwnerSave | PromiseSave) & {
   /** The saved value. Each edit starts from it. */
   value: string;
   /** Gets focus when a key ends the edit; a blur leaves focus where the user put it. Default: the Preview. */
@@ -179,7 +180,10 @@ function EditablePreview({
   className,
   children,
   ...label
-}: Label & { className?: string; children?: ReactNode }): ReactNode {
+}: EditableAccessibleName & {
+  className?: string;
+  children?: ReactNode;
+}): ReactNode {
   const { state, actions, meta } = useEditableContext('Preview');
   // ref={meta.previewRef} would make the React Compiler take meta for a ref
   // and refuse each read of meta below as a ref read during render.
@@ -215,7 +219,7 @@ const fieldReset =
 function EditableInput({
   className,
   ...aria
-}: Label & {
+}: EditableAccessibleName & {
   className?: string;
   'aria-invalid'?: boolean;
   'aria-describedby'?: string;

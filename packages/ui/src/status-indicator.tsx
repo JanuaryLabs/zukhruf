@@ -17,13 +17,13 @@ export type Status =
   /** Nobody has a reading: a short dash. */
   | 'unknown';
 
-type SpanProps = Omit<
+export type StatusIndicatorSpanProps = Omit<
   ComponentProps<'span'>,
   'children' | 'role' | 'aria-label' | 'aria-labelledby' | 'aria-hidden'
 >;
 
 /** The text is shown and read. The mark itself is hidden from a screen reader. */
-interface WithText extends SpanProps {
+export interface StatusIndicatorWithText extends StatusIndicatorSpanProps {
   status: Status;
   children: Exclude<ReactNode, boolean | null | undefined>;
   /** Set it when this one text changes while the user watches. */
@@ -32,14 +32,15 @@ interface WithText extends SpanProps {
 }
 
 /** Only the mark is shown. It is an image with this name. */
-interface MarkOnly extends SpanProps {
+export interface StatusIndicatorMarkOnly extends StatusIndicatorSpanProps {
   status: Status;
   'aria-label': string;
   children?: never;
   role?: never;
 }
 
-export type StatusIndicatorProps = WithText | MarkOnly;
+export type StatusIndicatorProps =
+  StatusIndicatorWithText | StatusIndicatorMarkOnly;
 
 // Drawn here, not taken from lucide-react: it has no filled shape with a
 // cut-out, and a cut-out shows the surface below, whatever its color is.

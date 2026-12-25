@@ -7,7 +7,7 @@ import { type VariantProps } from 'class-variance-authority';
 import { cn } from 'cn';
 import * as React from 'react';
 
-const ToggleGroupContext = React.createContext<
+export const ToggleGroupContext = React.createContext<
   VariantProps<typeof toggleVariants> & {
     spacing?: number;
     orientation?: 'horizontal' | 'vertical';

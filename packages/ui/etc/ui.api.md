@@ -18,8 +18,6 @@ export function ClockProvider(input: {
     children: ReactNode;
 }): ReactNode;
 
-// Warning: (ae-forgotten-export) The symbol "EditableProps" needs to be exported by the entry point index.d.ts
-//
 // @public
 export function Editable(props: EditableProps): ReactNode;
 
@@ -28,6 +26,48 @@ export namespace Editable {
     export { EditablePreview as Preview };
     export { EditableInput as Input };
 }
+
+// @public (undocumented)
+export type EditableAccessibleName = {
+    'aria-label': string;
+} | {
+    'aria-labelledby': string;
+};
+
+// @public (undocumented)
+export type EditableProps = (OwnerSave | PromiseSave) & {
+    value: string;
+    finalFocus?: RefObject<HTMLElement | null>;
+    disabled?: boolean;
+    placeholder?: string;
+    maxLength?: number;
+    children: ReactNode;
+};
+
+// @public
+export interface OwnerSave {
+    // (undocumented)
+    defaultEditing?: never;
+    // (undocumented)
+    editing: boolean;
+    onEditingChange: (editing: boolean) => void;
+    onValueCommit: (next: string) => void;
+    saving: boolean;
+}
+
+// @public
+export type PromiseSave = {
+    saving?: never;
+    onValueCommit: (next: string) => PromiseLike<unknown>;
+} & ({
+    editing: boolean;
+    onEditingChange: (editing: boolean) => void;
+    defaultEditing?: never;
+} | {
+    editing?: never;
+    defaultEditing?: boolean;
+    onEditingChange?: (editing: boolean) => void;
+});
 
 // @public
 export type Status =
@@ -49,16 +89,46 @@ export type Status =
 // @public
 export function StatusIndicator(input: StatusIndicatorProps): ReactElement;
 
-// Warning: (ae-forgotten-export) The symbol "WithText" needs to be exported by the entry point index.d.ts
-// Warning: (ae-forgotten-export) The symbol "MarkOnly" needs to be exported by the entry point index.d.ts
-//
-// @public (undocumented)
-export type StatusIndicatorProps = WithText | MarkOnly;
+// @public
+export interface StatusIndicatorMarkOnly extends StatusIndicatorSpanProps {
+    // (undocumented)
+    'aria-label': string;
+    // (undocumented)
+    children?: never;
+    // (undocumented)
+    role?: never;
+    // (undocumented)
+    status: Status;
+}
 
-// Warning: (ae-forgotten-export) The symbol "TheButtonProps" needs to be exported by the entry point index.d.ts
-//
+// @public (undocumented)
+export type StatusIndicatorProps = StatusIndicatorWithText | StatusIndicatorMarkOnly;
+
+// @public (undocumented)
+export type StatusIndicatorSpanProps = Omit<ComponentProps<'span'>, 'children' | 'role' | 'aria-label' | 'aria-labelledby' | 'aria-hidden'>;
+
+// @public
+export interface StatusIndicatorWithText extends StatusIndicatorSpanProps {
+    // (undocumented)
+    'aria-label'?: never;
+    // (undocumented)
+    children: Exclude<ReactNode, boolean | null | undefined>;
+    role?: 'status';
+    // (undocumented)
+    status: Status;
+}
+
 // @public
 export function TheButton(input: TheButtonProps): JSX.Element;
+
+// @public (undocumented)
+export interface TheButtonProps extends React.ComponentProps<typeof Button> {
+    delay?: number;
+    icon?: React.ReactNode | LucideIcon;
+    loading?: boolean;
+    spinner?: React.ReactNode;
+    tooltip?: string;
+}
 
 // @public (undocumented)
 export interface UiClock {

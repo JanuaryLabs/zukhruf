@@ -12,7 +12,7 @@ import {
 
 import { useClock } from './clock.tsx';
 
-interface TheButtonProps extends React.ComponentProps<typeof Button> {
+export interface TheButtonProps extends React.ComponentProps<typeof Button> {
   /**
    * Shows a loading spinner after the delay period.
    * Disables the button while loading.

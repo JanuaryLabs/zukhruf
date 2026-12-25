@@ -1,5 +1,7 @@
 # The shadcn CLI writes the source, and the commit pins it
 
+Amended on 2026-12-25 (#10138): the sync exports each top-level declaration of `src/components` and `src/hooks`, except a name that a hand-written module exports. The registry leaves some of them private, 47 on this date, and the types of 23 of them are in the declarations of the entry, so an app could not name them. `scripts/export-declarations.ts` adds the `export` through `transformStyle` of `shadcn/utils`, which runs the transformers that it gets on the ts-morph source file. `shadcn add` has no option for this. Then `tsc` checks the source, and two files that declare one name stop the sync with TS2308. [ADR 0002](./0002-one-entry-and-private-imports-between-the-components.md) has the reasons for both rules.
+
 shadcn/ui is not a package. Its CLI downloads each item from the registry, and writes the source of the components into a repo. This package must ship that source, and it must know which source it ships.
 
 The registry is live, and it has no versions. Its responses send `cache-control: max-age=0`. The shadcn/ui repository builds the JSON of the registry, but it does not commit that JSON: `.gitignore` excludes it. Thus `shadcn@4.21.5` pins the CLI, but it does not pin the items. The same command can write different source on a different day.

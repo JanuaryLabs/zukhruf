@@ -6,10 +6,10 @@ import * as RechartsPrimitive from 'recharts';
 import type { TooltipValueType } from 'recharts';
 
 // Format: { THEME_NAME: CSS_SELECTOR }
-const THEMES = { light: '', dark: '.dark' } as const;
+export const THEMES = { light: '', dark: '.dark' } as const;
 
-const INITIAL_DIMENSION = { width: 320, height: 200 } as const;
-type TooltipNameType = number | string;
+export const INITIAL_DIMENSION = { width: 320, height: 200 } as const;
+export type TooltipNameType = number | string;
 
 export type ChartConfig = Record<
   string,
@@ -22,13 +22,13 @@ export type ChartConfig = Record<
   )
 >;
 
-type ChartContextProps = {
+export type ChartContextProps = {
   config: ChartConfig;
 };
 
-const ChartContext = React.createContext<ChartContextProps | null>(null);
+export const ChartContext = React.createContext<ChartContextProps | null>(null);
 
-function useChart() {
+export function useChart() {
   const context = React.useContext(ChartContext);
 
   if (!context) {
@@ -326,7 +326,7 @@ function ChartLegendContent({
   );
 }
 
-function getPayloadConfigFromPayload(
+export function getPayloadConfigFromPayload(
   config: ChartConfig,
   payload: unknown,
   key: string,

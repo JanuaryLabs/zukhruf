@@ -1,0 +1,11 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "scripts",
+    "outDir": "out-tsc/scripts",
+    "emitDeclarationOnly": true,
+    "rewriteRelativeImportExtensions": false,
+    "tsBuildInfoFile": "out-tsc/scripts/tsconfig.scripts.tsbuildinfo"
+  },
+  "include": ["scripts/**/*.ts"]
+}

@@ -29,7 +29,7 @@ Obey two rules:
 
 ## TheButton
 
-`TheButton` is a `Button` of `@zukhruf/shadcn` with a loading state, an icon and a tooltip. It needs a `ClockProvider` above it, see [The clock](#the-clock). It takes each prop of `Button`, for example `variant`, `size` and `onClick`, and these props:
+`TheButton` is a `Button` of `@zukhruf/shadcn` with a loading state, an icon and a tooltip. It needs a `ClockProvider` above it, see [The clock](#the-clock). Its props are the exported `TheButtonProps`: each prop of `Button`, for example `variant`, `size` and `onClick`, and these:
 
 | Prop      | Type                         | Default       | What it does                                                                                                                           |
 | --------- | ---------------------------- | ------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
@@ -83,10 +83,11 @@ The spinner is in the page only while it shows and while it slides out (300 ms),
 `Editable` edits a saved text value in place, for example the title of a chat or a report. It has two parts: `Editable.Preview`, a button that shows the value, and `Editable.Input`, a bare input that edits a draft. The root renders no element of its own. Each part shows and hides itself: the Preview while not editing, the Input while editing. It needs no `ClockProvider`: it waits only on `requestAnimationFrame` and a microtask, which are not timers of `UiClock`.
 
 ```ts
-type Label = { 'aria-label': string } | { 'aria-labelledby': string };
+export type EditableAccessibleName =
+  { 'aria-label': string } | { 'aria-labelledby': string };
 
 /** Owner mode: the owner opens and closes the edit (a React Router fetcher, a state machine). */
-interface OwnerSave {
+export interface OwnerSave {
   editing: boolean;
   /** true when the Preview is clicked; false on cancel. Never false on commit: the owner closes. */
   onEditingChange: (editing: boolean) => void;
@@ -98,7 +99,7 @@ interface OwnerSave {
 }
 
 /** Promise mode: the package awaits the save, derives saving from it, and closes when it resolves. */
-type PromiseSave = {
+export type PromiseSave = {
   saving?: never;
   onValueCommit: (next: string) => PromiseLike<unknown>;
 } & (
@@ -114,7 +115,7 @@ type PromiseSave = {
     }
 );
 
-type EditableProps = (OwnerSave | PromiseSave) & {
+export type EditableProps = (OwnerSave | PromiseSave) & {
   /** The saved value. Each edit starts from it. */
   value: string;
   /** Gets focus when a key ends the edit; a blur leaves focus where the user put it. Default: the Preview. */
@@ -128,10 +129,13 @@ type EditableProps = (OwnerSave | PromiseSave) & {
 export function Editable(props: EditableProps): ReactNode;
 export namespace Editable {
   function Preview(
-    props: Label & { className?: string; children?: ReactNode },
+    props: EditableAccessibleName & {
+      className?: string;
+      children?: ReactNode;
+    },
   ): ReactNode;
   function Input(
-    props: Label & {
+    props: EditableAccessibleName & {
       className?: string;
       'aria-invalid'?: boolean;
       'aria-describedby'?: string;
@@ -271,7 +275,7 @@ import { StatusIndicator } from '@zukhruf/ui';
 - **The package has no English string.** The app keeps one map from its own states to a status and a text, see [the recipe](./docs/recipes/show-the-state-of-a-deployment.md).
 
 ```ts
-type Status =
+export type Status =
   | 'success'
   | 'warning'
   | 'error'
@@ -280,17 +284,27 @@ type Status =
   | 'off'
   | 'unknown';
 
-type StatusIndicatorProps = Omit<
+export type StatusIndicatorSpanProps = Omit<
   ComponentProps<'span'>,
   'children' | 'role' | 'aria-label' | 'aria-labelledby' | 'aria-hidden'
-> & { status: Status } & (
-    | {
-        children: Exclude<ReactNode, boolean | null | undefined>;
-        role?: 'status';
-        'aria-label'?: never;
-      }
-    | { 'aria-label': string; children?: never; role?: never }
-  );
+>;
+
+export interface StatusIndicatorWithText extends StatusIndicatorSpanProps {
+  status: Status;
+  children: Exclude<ReactNode, boolean | null | undefined>;
+  role?: 'status';
+  'aria-label'?: never;
+}
+
+export interface StatusIndicatorMarkOnly extends StatusIndicatorSpanProps {
+  status: Status;
+  'aria-label': string;
+  children?: never;
+  role?: never;
+}
+
+export type StatusIndicatorProps =
+  StatusIndicatorWithText | StatusIndicatorMarkOnly;
 
 export function StatusIndicator(props: StatusIndicatorProps): ReactElement;
 ```

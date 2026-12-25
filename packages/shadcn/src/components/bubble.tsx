@@ -14,7 +14,7 @@ function BubbleGroup({ className, ...props }: React.ComponentProps<'div'>) {
   );
 }
 
-const bubbleVariants = cva(
+export const bubbleVariants = cva(
   'group/bubble relative flex w-fit max-w-[80%] min-w-0 flex-col gap-1 group-data-[align=end]/message:self-end data-[align=end]:self-end data-[variant=ghost]:max-w-full',
   {
     variants: {
@@ -84,7 +84,7 @@ function BubbleContent({
   });
 }
 
-const bubbleReactionsVariants = cva(
+export const bubbleReactionsVariants = cva(
   'absolute z-10 flex w-fit shrink-0 items-center justify-center gap-1 rounded-full bg-muted px-1.5 py-0.5 text-sm ring-3 ring-card has-[button]:p-0',
   {
     variants: {

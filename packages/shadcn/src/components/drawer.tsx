@@ -4,16 +4,18 @@ import { Drawer as DrawerPrimitive } from '@base-ui/react/drawer';
 import { cn } from 'cn';
 import * as React from 'react';
 
-type DrawerContextProps = {
+export type DrawerContextProps = {
   hasSnapPoints: boolean;
   modal: DrawerPrimitive.Root.Props['modal'];
   showSwipeHandle: boolean;
   swipeDirection: NonNullable<DrawerPrimitive.Root.Props['swipeDirection']>;
 };
 
-const DrawerContext = React.createContext<DrawerContextProps | null>(null);
+export const DrawerContext = React.createContext<DrawerContextProps | null>(
+  null,
+);
 
-function useDrawer() {
+export function useDrawer() {
   const context = React.useContext(DrawerContext);
 
   if (!context) {

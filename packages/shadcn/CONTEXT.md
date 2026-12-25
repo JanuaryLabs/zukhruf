@@ -49,7 +49,7 @@ An import specifier that starts with `#`, for example `#components/button`. The 
 _Avoid_: Alias (the `aliases` of `components.json` give the CLI these specifiers), internal import, self-reference (a self-reference uses the package name and needs a public subpath)
 
 **Hand-written module**:
-A file in `src/hand-written` that a person writes. It exports a value that an app needs and the generated source does not export: a value that the generated source has, for example `SIDEBAR_COOKIE_NAME`, or a name that the patches of the stylesheet read, for example the `data-variant` names of [ADR 0006](./docs/adr/0006-a-host-gets-its-looks-through-theme-tokens-and-data-attribute-patches.md). The sync never changes it, and it adds one `export *` line for it to the entry. A test makes sure that the value is the same as the value in the generated source or the stylesheet.
+A file in `src/hand-written` that a person writes. It exports a value that an app needs and that the generated source does not give to a server: a value that the generated source has, for example `SIDEBAR_COOKIE_NAME`, or a name that the patches of the stylesheet read, for example the `data-variant` names of [ADR 0006](./docs/adr/0006-a-host-gets-its-looks-through-theme-tokens-and-data-attribute-patches.md). The sync exports each other top-level declaration of the generated source, and leaves the names of these modules private there. The sync never changes a hand-written module, and it adds one `export *` line for it to the entry. A test makes sure that the value is the same as the value in the generated source or the stylesheet.
 _Avoid_: Patch (a patch is a CSS rule), own code, custom component (custom components belong to the app)
 
 **Entry**:

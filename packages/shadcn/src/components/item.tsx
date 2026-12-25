@@ -33,7 +33,7 @@ function ItemSeparator({
   );
 }
 
-const itemVariants = cva(
+export const itemVariants = cva(
   'group/item flex w-full flex-wrap items-center rounded-lg border text-sm transition-colors duration-100 outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 [a]:transition-colors [a]:hover:bg-muted',
   {
     variants: {
@@ -79,7 +79,7 @@ function Item({
   });
 }
 
-const itemMediaVariants = cva(
+export const itemMediaVariants = cva(
   'flex shrink-0 items-center justify-center gap-2 group-has-data-[slot=item-description]/item:translate-y-0.5 group-has-data-[slot=item-description]/item:self-start [&_svg]:pointer-events-none',
   {
     variants: {
