@@ -38,11 +38,14 @@ export class RemovalCheck {
   }
 
   // A transaction still open belongs to a caller that keeps it across an
-  // await: its end is unknown, and the next notify removes the rows again.
+  // await: its end is unknown, and the next notify removes the rows again. A
+  // closed connection throws at isTransaction: the host closed it in the turn
+  // of the notify, before its dispose ended, so this check cannot read whether
+  // the rows are gone.
   #check(): void {
     const pending = [...this.#pending];
     this.#pending.clear();
-    if (this.#database.isTransaction) return;
+    if (!this.#database.isOpen || this.#database.isTransaction) return;
     try {
       this.#wakes.removed(
         new Map(pending.filter(([id]) => this.#listener.get(id) === undefined)),

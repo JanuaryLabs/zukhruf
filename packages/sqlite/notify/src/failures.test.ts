@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { chmod, stat, writeFile } from 'node:fs/promises';
+import { chmod, rm, stat, writeFile } from 'node:fs/promises';
 import { describe, test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 
@@ -8,6 +8,8 @@ import { createClock } from '@sinonjs/fake-timers';
 import { untilAborted } from '@zukhruf/async';
 import { SqliteDatabase } from '@zukhruf/database/sqlite';
 import { TemporaryFiles } from '@zukhruf/fs';
+import { it } from '@zukhruf/parameterized-test';
+import { Command } from '@zukhruf/process';
 import { WriteAheadLog, open } from '@zukhruf/sqlite-open';
 import { waitFor } from '@zukhruf/testing/async';
 
@@ -311,6 +313,75 @@ describe('dispose and unlisten', () => {
       'delete',
     );
   });
+
+  void it.each(
+    [
+      {
+        name: 'that disposes and closes its database in the same turn exits with no error',
+        then: 'const disposed = notifications[Symbol.asyncDispose](); database.close(); await disposed;',
+        warnings: [],
+      },
+      {
+        name: 'that closes its database in the same turn with no dispose exits with no error',
+        then: 'database.close(); await setImmediate();',
+        warnings: [],
+      },
+      {
+        name: 'that drops the table of the listeners in the same turn gets the failed read as a warning',
+        then: "database.exec('DROP TABLE zukhruf_notify_listener'); await setImmediate();",
+        warnings: ['no such table: zukhruf_notify_listener'],
+      },
+    ],
+    ({ name, then, warnings }) =>
+      test(`a sender program whose transaction removes the rows of a dead listener and ${name}`, async (t) => {
+        await using folder = await new TemporaryFiles().directory('notify-');
+        const path = `${folder.path}/app.sqlite`;
+        await using killed = await startProgram(path, { signal: t.signal });
+        killed.do({ do: 'listen', channel: 'jobs' });
+        await killed.printedOne((p) => p.event === 'listened');
+        const address = first(killed.addresses());
+        try {
+          killed.process.signal('SIGKILL');
+          await killed.process.ended;
+
+          const sender = await new Command(
+            process.execPath,
+            [
+              '--input-type=module',
+              '--eval',
+              `
+import { setImmediate } from 'node:timers/promises';
+import { SqliteDatabase } from '@zukhruf/database/sqlite';
+import { WriteAheadLog, open } from '@zukhruf/sqlite-open';
+import { transaction } from '@zukhruf/sqlite-transaction';
+import { Notifications } from ${JSON.stringify(new URL('./index.ts', import.meta.url).href)};
+
+const database = open(${JSON.stringify(path)}, { journal: new WriteAheadLog({ synchronous: 'full' }) });
+const notifications = new Notifications(new SqliteDatabase(database), { clock: globalThis });
+const warnings = [];
+notifications.on('warning', (warning) => warnings.push(warning.message));
+const listeners = database.prepare('SELECT id FROM zukhruf_notify_listener');
+// The first notify finds the listener dead, and a later one removes its rows.
+do {
+  await setImmediate();
+  transaction(database, () => notifications.notify('jobs'), { mode: 'immediate' });
+} while (listeners.all().length > 0);
+${then}
+process.stdout.write(JSON.stringify(warnings));
+`,
+            ],
+            { name: 'sender', env: process.env, clock: globalThis },
+          ).run({ signal: t.signal });
+
+          assert.equal(sender.stderr, '');
+          assert.equal(sender.exitCode, 0);
+          assert.deepEqual(JSON.parse(sender.stdout), warnings);
+        } finally {
+          // No sender can read that the rows are gone, so the file stays.
+          await rm(address, { force: true });
+        }
+      }),
+  );
 });
 
 describe('errors', () => {
