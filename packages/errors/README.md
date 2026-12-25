@@ -471,6 +471,8 @@ semantic-layer uses it too (f3b94d0, #9941), with five leaves: `new ErrorScope('
 
 The last two of `@zukhruf/process` are leaves of its family `StartError` (`brandFamily`), whose other leaves, `WorkingDirectoryError` and `SpawnRefusedError`, are branded and not operational (c7d9507b5).
 
+`@zukhruf/systemd` uses it too (2a5df6b5f, #10186): one module-private `new ErrorScope('@zukhruf/systemd')` in `src/errors.ts` brands two families and 15 leaves, each leaf operational. The family `SystemdError` has each error of the package. The family `ProgramError`, which extends it, has the five leaves for a program of systemd that exited with a code that is not 0: `ProgramFailedError`, `UnitNotFoundError`, `UnitRefusedError`, `UnitMaskedError` and `ManagerUnavailableError`. The other ten are `UnitLinkedError`, `DropInLinkedError`, `UnitShadowedError`, `DropInShadowedError`, `CallerUnitError`, `ProcessesNotMovedError`, `ClientSideInstallError`, `PermissionDeniedError`, `SystemdUnavailableError` and `InvalidExpressionError`.
+
 `@zukhruf/lease` uses `quote` for the subject in the message of `LeaseLostError` (#10914). The class has no brand.
 
 `@zukhruf/model-middleware` uses `quote` for the refused table name in the message of the `TypeError` of `new ModelCacheStore` (#10925). It is the `TypeError` of JavaScript, so it has no brand.
