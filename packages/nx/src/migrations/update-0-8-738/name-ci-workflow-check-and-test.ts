@@ -5,6 +5,7 @@ import { type Tree, visitNotIgnoredFiles } from '@nx/devkit';
 import {
   type Scalar,
   type YAMLMap,
+  isAlias,
   isMap,
   isScalar,
   isSeq,
@@ -61,6 +62,9 @@ const shown = 20;
  * #10036: another file can name the ci.yml of another repo, or tell what was
  * true on a day, as an ADR does. So each line that still names ci.yml stays,
  * and a next step for its file lists it.
+ *
+ * #10726: a variable in an env that is in braces or an alias has no line of
+ * its own to cut, so it stays, with a next step.
  */
 export default function nameCiWorkflowCheckAndTest(tree: Tree): {
   nextSteps: string[];
@@ -82,6 +86,7 @@ export default function nameCiWorkflowCheckAndTest(tree: Tree): {
     tree.rename(ciPath, checkAndTestPath);
     edit(tree, '.github/zizmor.yml', renameFile);
   }
+  const nextSteps: string[] = [];
   for (const file of tree.children(workflows)) {
     if (!/\.ya?ml$/.test(file)) continue;
     const path = `${workflows}/${file}`;
@@ -89,9 +94,19 @@ export default function nameCiWorkflowCheckAndTest(tree: Tree): {
       edit(tree, path, (text) => renameFile(renameTrigger(text)));
     }
     edit(tree, path, dropRedundantEnv);
+    nextSteps.push(...keptEnvSteps(tree, path));
   }
   edit(tree, '.gitignore', ignoreCpuReport);
-  return { nextSteps: renames ? oldNameSteps(tree) : [] };
+  if (renames) nextSteps.push(...oldNameSteps(tree));
+  return { nextSteps };
+}
+
+/** A next step for each variable that dropRedundantEnv leaves in the workflow. */
+function keptEnvSteps(tree: Tree, path: string): string[] {
+  return redundantEntries(tree.read(path, 'utf-8') ?? '').map(
+    ({ envLine, variable }) =>
+      `name-ci-workflow-check-and-test: ${path}:${envLine + 1} sets ${variable} in an env that is in braces or an alias, so it stays; setup-workspace@main sets it itself, so remove it by hand (#10726).`,
+  );
 }
 
 /** A next step for each file that names ci.yml after the edits, and one that gives the command for the rest. */
@@ -181,25 +196,45 @@ function renameScalars(text: string, nodes: unknown[]): string {
 }
 
 function dropRedundantEnv(text: string): string {
-  const root = parseDocument(text).contents;
-  if (!isMap(root)) return text;
+  const entry = redundantEntries(text).find(({ block }) => block !== undefined);
+  if (entry?.block === undefined) return text;
+  // One removal moves the positions of the rest, so the text is read again.
+  return dropRedundantEnv(
+    withoutKey(text, entry.envLine, entry.block, entry.variable),
+  );
+}
+
+interface RedundantEntry {
+  variable: string;
+  envLine: number;
+  /** The env, when it is a map with a line for each key. */
+  block: YAMLMap | undefined;
+}
+
+/** Each variable that setup-workspace sets itself, in the env of the workflow or of a job that calls it. */
+function redundantEntries(text: string): RedundantEntry[] {
+  const document = parseDocument(text);
+  const root = document.contents;
+  if (!isMap(root)) return [];
   const jobs = root.get('jobs');
   const owners = [
     root,
     ...(isMap(jobs) ? jobs.items : []).map((job) => job.value),
   ];
-  for (const owner of owners) {
-    if (!isMap(owner) || !setsUpWorkspace(owner)) continue;
-    const env = owner.items.find(({ key }) => nameOf(key) === 'env');
-    if (env === undefined || !isMap(env.value) || env.value.flow) continue;
-    const redundant = redundantKey(env.value);
-    if (redundant === undefined) continue;
-    // One removal moves the positions of the rest, so the text is read again.
-    return dropRedundantEnv(
-      withoutKey(text, lineOf(text, env.key), env.value, redundant),
-    );
-  }
-  return text;
+  return owners.flatMap((owner) => {
+    if (!isMap(owner) || !setsUpWorkspace(owner)) return [];
+    const pair = owner.items.find(({ key }) => nameOf(key) === 'env');
+    const given = pair?.value;
+    const env = isAlias(given) ? given.resolve(document) : given;
+    if (pair === undefined || !isMap(env)) return [];
+    return Object.entries(redundantEnv)
+      .filter(([variable, value]) => env.get(variable) === value)
+      .map(([variable]) => ({
+        variable,
+        envLine: lineOf(text, pair.key),
+        block: env === given && !env.flow ? env : undefined,
+      }));
+  });
 }
 
 /** Whether `owner` calls setup-workspace, each time at main: an older ref sets neither variable. */
@@ -213,12 +248,6 @@ function setsUpWorkspace(owner: YAMLMap): boolean {
     },
   });
   return refs.length > 0 && refs.every((ref) => ref === 'main');
-}
-
-function redundantKey(env: YAMLMap): string | undefined {
-  return Object.entries(redundantEnv).find(
-    ([name, value]) => env.get(name) === value,
-  )?.[0];
 }
 
 /**

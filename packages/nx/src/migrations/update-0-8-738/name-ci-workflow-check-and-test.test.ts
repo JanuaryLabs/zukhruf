@@ -605,6 +605,51 @@ test('a comment that also explains a later key stays', () => {
 void test.each(
   [
     {
+      form: 'in braces',
+      workflow: withEnv(
+        'env: { NX_PARALLEL: 100%, npm_config_include: dev }\n\n',
+      ),
+      steps: [
+        { line: 5, variable: 'npm_config_include' },
+        { line: 5, variable: 'NX_PARALLEL' },
+      ],
+    },
+    {
+      form: 'in braces, with other values',
+      workflow: withEnv(
+        'env: { NX_PARALLEL: 2, npm_config_include: optional }\n\n',
+      ),
+      steps: [],
+    },
+    {
+      form: 'that is an alias',
+      workflow: `x-env: &nx
+  NX_PARALLEL: 100%
+
+${withEnv('env: *nx\n\n')}`,
+      steps: [{ line: 8, variable: 'NX_PARALLEL' }],
+    },
+  ],
+  ({ form, workflow, steps }) =>
+    test(`an env ${form} stays, with a next step for each variable that setup-workspace sets itself`, () => {
+      const tree = workspace({ [deployPath]: workflow });
+
+      const { nextSteps } = nameCiWorkflowCheckAndTest(tree);
+
+      assert.equal(tree.read(deployPath, 'utf-8'), workflow);
+      assert.deepEqual(
+        nextSteps,
+        steps.map(
+          ({ line, variable }) =>
+            `name-ci-workflow-check-and-test: ${deployPath}:${line} sets ${variable} in an env that is in braces or an alias, so it stays; setup-workspace@main sets it itself, so remove it by hand (#10726).`,
+        ),
+      );
+    }),
+);
+
+void test.each(
+  [
+    {
       kind: 'other values',
       workflow: withEnv(
         'env:\n  NX_PARALLEL: 2\n  npm_config_include: optional\n\n',
