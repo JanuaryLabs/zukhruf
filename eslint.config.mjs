@@ -479,7 +479,8 @@ export default defineConfig(
       // A synchronous ESLint rule: create() runs git rev-parse and git ls-files,
       // and @zukhruf/process has no synchronous API.
       'packages/eslint/src/markdown/no-line-citation.ts',
-      // Windows only: Command#start has no Windows path yet (#6161).
+      // Its Windows tests start powershell.exe with spawn; #11078 moves them to
+      // Command and removes this exception.
       'packages/mutex/src/lock-stores/file-system/file-lock-store.test.ts',
       // Watches the spawns on diagnostics_channel 'child_process' with an
       // instanceof ChildProcess.

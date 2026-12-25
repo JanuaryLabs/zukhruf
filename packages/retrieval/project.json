@@ -15,7 +15,7 @@
           "runtime": "zig version"
         },
         {
-          "externalDependencies": ["execa"]
+          "externalDependencies": ["execa", "which-command"]
         }
       ],
       "outputs": ["{projectRoot}/lib"],
