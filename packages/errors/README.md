@@ -411,7 +411,7 @@ semantic-layer uses it too (f3b94d0, #9941), with five leaves: `new ErrorScope('
 `@zukhruf/model-middleware` uses it for `ModelCallError` (8feb9784e). Five more packages use it for the classes that a person can fix (#10165), each operational:
 
 - `@zukhruf/incremental`: `LockFileError` and `PipelineBusyError`, and `DiskNameError`, `LinkTextError` and `FileIdentityError` (1f8ce5e37, #10207).
-- `@zukhruf/process`: `ExitError`, `ProgramNotFoundError` and `ProgramNotExecutableError`.
+- `@zukhruf/process`: `ExitError`, `OutputCutError`, `ProgramNotFoundError` and `ProgramNotExecutableError`.
 - `@zukhruf/fs`: `FileNotFoundError` and `NetworkDirectoryError`.
 - `@zukhruf/launchd`: `LaunchdUnavailableError` (010b7290f, #10419).
 - `@zukhruf/batch`: `BatchMismatchError`, `UnknownStartError`, `UnknownPriceError` and `NoRouteStartedError` (f165ff193, #10151).
