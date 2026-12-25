@@ -137,7 +137,7 @@ await createExclusive(join('/var/lib/app/locks', `${name}.lock`), 'pid 4242', {
 
 ## Try again while Windows refuses a file for a moment
 
-Windows refuses a file for a moment while a delete of it is in progress, or while another program holds it open with no sharing, for example a virus scanner. The error codes are `EPERM`, `EACCES`, and `EBUSY`. A real permission error has the same codes. `patiently` runs an operation again while Windows refuses the file, for up to 1 second. After that, the error reaches the caller. On other systems, `patiently` runs the operation one time.
+Windows refuses a file for a moment while a delete of it is in progress, or while another program holds it open with no sharing, for example a virus scanner. The error codes are `EPERM`, `EACCES`, and `EBUSY`. A real permission error also has `EPERM` or `EACCES`. `patiently` runs an operation again while Windows refuses the file, for up to 1 second. After that, the error reaches the caller. On other systems, `patiently` runs the operation one time.
 
 ```ts
 import { readFile } from 'node:fs/promises';
