@@ -88,6 +88,21 @@ export class ErrorScope<const P extends `@${string}/${string}`> {
   }
 }
 
+/** How many characters of a text `quote` keeps. The limit of Node's ERR_INVALID_ARG_VALUE (ADR 0007). */
+const maxQuotedCharacters = 128;
+
+/**
+ * Quotes a caller's text, such as a key or a name, for the message of an error.
+ * A text of more than 128 characters keeps its first 128, and `...` after the
+ * closing quote says that it is cut. The error keeps the whole text on a property.
+ */
+export function quote(text: string): string {
+  // Cut, then quoted: no escape is split, and JSON.stringify gets no huge text.
+  return text.length <= maxQuotedCharacters
+    ? JSON.stringify(text)
+    : `${JSON.stringify(text.slice(0, maxQuotedCharacters))}...`;
+}
+
 /** What a host may print of a thrown value. */
 export type ErrorReport =
   | { readonly kind: 'operational'; readonly message: string }

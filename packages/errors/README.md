@@ -6,6 +6,8 @@ The compiler checks each key: a package declares its scope once, and each class 
 
 A class can also say that a person can fix its error: no key, no file, a refused call. `report` turns any thrown value into what a host may print: the message of such an error, or the stack text of any other ([ADR 0006](./docs/adr/0006-a-class-says-that-a-person-can-fix-its-error-and-report-gives-a-host-the-message-or-the-stack-text.md)).
 
+`quote` puts a caller's text of any size, such as a key, in the message of an error ([ADR 0007](./docs/adr/0007-an-error-names-a-callers-text-by-quote-which-keeps-its-first-128-characters.md)).
+
 The words in these documents have one meaning each. See [GLOSSARY.md](./GLOSSARY.md).
 
 ## Use it
@@ -269,6 +271,46 @@ the key is refused
 - **The limits do not change the kind.** `report` first decides, from every error. An `AggregateError` of 1,000,000 marked members is operational: its message is its own line, the first 98 members, `... 999901 more left out` and the last member.
 - **A getter for `cause`, `errors`, `error` or `suppressed` is not called.** The constructors of the language put a value there. A getter can make a new error at each read, and such a graph has no end. The error then counts as one without that field, so it is `unexpected` unless it is marked. Node's `util.inspect` does not call it either: it prints `[Getter]`.
 
+## Name a caller's text in a message
+
+A message names the thing that failed, such as a key or a file name, and that text can have any size. Put it in the message with `quote`, and keep the whole text on a property of the error ([ADR 0007](./docs/adr/0007-an-error-names-a-callers-text-by-quote-which-keeps-its-first-128-characters.md)). This program refuses two uploads, one with a short key and one with a key of 1,000,000 characters:
+
+```ts title="upload.ts"
+import { ErrorScope, quote } from '@zukhruf/errors';
+
+const errors = new ErrorScope('@example/uploads');
+
+class UploadRefusedError extends Error {
+  override readonly name = 'UploadRefusedError';
+  static {
+    errors.brandOperational(this, 'UploadRefusedError');
+  }
+  readonly key: string;
+  constructor(key: string) {
+    super(`The upload of ${quote(key)} is refused: the disk is full`);
+    this.key = key;
+  }
+}
+
+for (const key of ['orders', 'k'.repeat(1_000_000)]) {
+  const error = new UploadRefusedError(key);
+  console.log(error.message);
+  console.log(`the key has ${error.key.length} characters`);
+}
+```
+
+Output (Node 26.15.0):
+
+```
+The upload of "orders" is refused: the disk is full
+the key has 6 characters
+The upload of "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk"... is refused: the disk is full
+the key has 1000000 characters
+```
+
+- **A text of at most 128 characters is quoted whole**, as `JSON.stringify` writes it. A longer one keeps its first 128, and `...` after the closing quote says that it is cut. The count is `text.length`, in UTF-16 code units, so an emoji counts as two or more.
+- **`quote` hides no secret.** Do not put a text that can be one in a message.
+
 ## Send an error to another thread
 
 No brand crosses a thread. `structuredClone` and `postMessage` turn an error of a custom class into a plain `Error`: the name becomes `Error`, own fields are dropped and symbol keys never cross (survey, Node 26.14.0). [@zukhruf/rpc](../rpc/README.md) sends an error as data and rebuilds it from a list of classes with `Reflect.construct`, without its constructor ([rpc ADR 0002](../rpc/docs/adr/0002-an-error-crosses-as-data-and-is-rebuilt-from-a-list-of-classes-without-its-constructor.md)). The key is on the prototype, so the rebuilt error is an instance of the class of every copy (probe `brandprobe/run.ts`: `proto rebuilt w/o ctor true`). The mark of `brandOperational` is on the prototype too, so it goes and comes back in the same way: a plain clone of an operational error is `unexpected`.
@@ -328,6 +370,13 @@ export class ErrorScope<const P extends `@${string}/${string}`> {
   ): void;
 }
 
+/**
+ * Quotes a caller's text, such as a key or a name, for the message of an error.
+ * A text of more than 128 characters keeps its first 128, and `...` after the
+ * closing quote says that it is cut. The error keeps the whole text on a property.
+ */
+export function quote(text: string): string;
+
 /** What a host may print of a thrown value. */
 export type ErrorReport =
   | { readonly kind: 'operational'; readonly message: string }
@@ -354,6 +403,7 @@ export function report(error: unknown): ErrorReport;
 | `errors.brand(this, 'DisposedError')`                        | Defines `Symbol.for('@zukhruf/pool/DisposedError')` on `DisposedError.prototype` with the value `true`, and defines `DisposedError[Symbol.hasInstance]`. Both are non-writable and non-configurable. `name` is left to the class.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `errors.brandOperational(this, 'KeyMissingError')`           | The same as `brand`, and defines the mark `Symbol.for('@zukhruf/errors/operational')` on the same prototype, with the value `true`, non-writable and non-configurable. Every copy of this package reads the same mark, and a subclass with no brand of its own inherits it.                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `report(error)`                                              | Decides first: walks `cause` from the outside in, and the members at an unmarked `AggregateError` or `SuppressedError`, and reads `message` and the mark of each error once. Then prints: walks the errors again, each once, and gives the message or the `stack` of at most 100 (see [What prints of many errors](#what-prints-of-many-errors)). A read that throws counts as no value, so `report` does not throw. A value is an error when `Error.isError` is true for it, or when it inherits from `Error` and has a string `stack`, as the uncaught error of a worker thread. A thrown value that is no error gives `Thrown: ` and its text, or only its type when it is an object. A cause or a member that is no error gives only its type. |
+| `quote(key)`                                                 | Cuts the text to its first 128 characters, gives that to `JSON.stringify`, and adds `...` after the closing quote when it cut. The result has at most 773 characters.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `errors.brandFamily(this, 'DockerError')`                    | The same as `brand`, with the key `Symbol.for('@zukhruf/docker/DockerError')`. The key is on the family's prototype, so every leaf below it carries it.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `value instanceof DisposedError`                             | `Error.isError(value) && value[key] === true`. The key is read through the prototype chain, so an error of a leaf passes the check of each family above it ([ADR 0004](./docs/adr/0004-the-instanceof-check-holds-only-for-a-real-error-by-error-is-error.md)).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `value instanceof Unbranded`                                 | A class with no brand of its own inherits the `Symbol.hasInstance` of its base. With `this` not the branded class, the check is the prototype chain: `Unbranded.prototype` is in the chain of `value`. This is Temporal's fallback. Every thrown class is a branded leaf, but TypeScript has no `final`, so a class that extends a leaf and keeps its name compiles; `zukhruf/no-leaf-error-subclass` reports it (see [Lint rules](#lint-rules)).                                                                                                                                                                                                                                                                                                  |
@@ -379,6 +429,7 @@ One class branded twice throws the runtime's `TypeError`, `Cannot redefine prope
 | A string identity                             | Node core: a `code` field per error (`makeNodeErrorWithCode`), "Use `error.code` to identify an error"; Effect 4 `Data.TaggedError(tag)` with `_tag` and `Effect.catchTag`; TC39 Error `code` property (stage 2)                                                                                    |
 | An operational error                          | Bluebird `OperationalError` (a key on the error); Python DB-API (PEP 249) `OperationalError`: "not necessarily under the control of the programmer"; the "operational vs programmer errors" of Node practice; clipanion and oclif (a field on the error decides if the CLI prints the message only) |
 | `report`                                      | Go `errors.As` (the first match from the outside); VError `fullStack` (the stack, then `caused by: ` for each cause); cargo (a bug anywhere in the chain shows); Node `util.inspect` and Python `traceback` (a limit, and a line that says how much more there is)                                  |
+| `quote`                                       | Node `ERR_INVALID_ARG_VALUE` (128 characters, then `...`); Go `%.40q` (cuts the input, then quotes); Postgres, a failing row (64 bytes of a field, then `...`)                                                                                                                                      |
 | Error from a non-error                        | `Error.isError` (ES2026, TC39 stage 4); Node `util.types.isNativeError` (`util.isNativeError` is gone in Node 26)                                                                                                                                                                                   |
 
 The libraries that solve cross-copy `instanceof` agree on `Symbol.for` with `Symbol.hasInstance`, and split on where the key lives. The prototype wins here because @zukhruf/rpc rebuilds an error without its constructor ([ADR 0001](./docs/adr/0001-an-error-is-recognized-across-copies-by-a-symbol-for-key-on-its-prototype.md)).
@@ -428,13 +479,13 @@ The package imports nothing, so it is a base package, `std:base` ([root ADR 0001
 
 ## Scope
 
-| Now (first release)                                                                                                               | Later                                                                                                                                       | Never                                                                                                     |
-| --------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| `ErrorScope`, `brand`, `brandOperational`, `brandFamily` and `report`; pool, capricious cli and deepagents text2sql move onto it  | `errors.as(error, Class)` that walks `cause`, `AggregateError.errors` and `SuppressedError`, as Go's `errors.As`, at a counted third caller | A base class of this package, a mixin or a class factory (ADR 0003)                                       |
-| The 35 requirement rows and pool ADR 0027's 11 mutations, as tests; the four `@zukhruf/eslint` rules of [Lint rules](#lint-rules) |                                                                                                                                             | A decorator (ADR 0003); a thrown class with subclasses, or a concrete base with a union `name` (ADR 0005) |
-|                                                                                                                                   | TC39's Error `code` (`new Error(m, { code })`) once it is stage 4 and in V8                                                                 | A key set on the instance (ADR 0001)                                                                      |
-|                                                                                                                                   | Every other zukhruf error class (#6274), when Ezz unparks it                                                                                | A fixed `value is Base` predicate on `Symbol.hasInstance`: it narrows `instanceof Sub` to `Base`          |
-|                                                                                                                                   |                                                                                                                                             | A brand that survives `structuredClone`: symbols do not cross; @zukhruf/rpc owns that                     |
+| Now (first release)                                                                                                                       | Later                                                                                                                                       | Never                                                                                                     |
+| ----------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `ErrorScope`, `brand`, `brandOperational`, `brandFamily`, `report` and `quote`; pool, capricious cli and deepagents text2sql move onto it | `errors.as(error, Class)` that walks `cause`, `AggregateError.errors` and `SuppressedError`, as Go's `errors.As`, at a counted third caller | A base class of this package, a mixin or a class factory (ADR 0003)                                       |
+| The 39 requirement rows and pool ADR 0027's 11 mutations, as tests; the four `@zukhruf/eslint` rules of [Lint rules](#lint-rules)         |                                                                                                                                             | A decorator (ADR 0003); a thrown class with subclasses, or a concrete base with a union `name` (ADR 0005) |
+|                                                                                                                                           | TC39's Error `code` (`new Error(m, { code })`) once it is stage 4 and in V8                                                                 | A key set on the instance (ADR 0001)                                                                      |
+|                                                                                                                                           | Every other zukhruf error class (#6274), when Ezz unparks it                                                                                | A fixed `value is Base` predicate on `Symbol.hasInstance`: it narrows `instanceof Sub` to `Base`          |
+|                                                                                                                                           |                                                                                                                                             | A brand that survives `structuredClone`: symbols do not cross; @zukhruf/rpc owns that                     |
 
 ## Requirements
 
@@ -479,6 +530,13 @@ Rows 19 to 35 are from the design review of 2026-12-24 ([ADR 0006](./docs/adr/00
 34. A getter for `cause`, `errors`, `error` or `suppressed` is never called.
 35. A cut text keeps its start and its end, says on a line of its own how much is cut, and is well formed.
 
+Rows 36 to 39 are from the research of 2026-12-25 on a key in a message ([ADR 0007](./docs/adr/0007-an-error-names-a-callers-text-by-quote-which-keeps-its-first-128-characters.md), #10914).
+
+36. `quote` gives a text of at most 128 characters as `JSON.stringify` does, also an empty one and one with a quote character or a backslash.
+37. `quote` keeps the first 128 characters of a longer text, with `...` after the closing quote.
+38. The result of `quote` is well formed when the limit splits a surrogate pair, no escape is cut, and it has at most 773 characters.
+39. `quote` of a flat text of 256 MiB gives the cut text, and the process goes on.
+
 ## Lint rules
 
 The compiler checks one call at a time, so four states pass it. Four rules of [@zukhruf/eslint](../eslint/README.md) report them, in its `base` config, for every file but tests, `src/testing` and fixtures ([eslint ADR 0023](../eslint/docs/adr/0023-the-error-scope-rules-read-the-program-of-the-linted-file.md)). Ezz approved shipping them with this release on 2026-12-18.
@@ -500,3 +558,4 @@ The compiler checks one call at a time, so four states pass it. Four rules of [@
 - [ADR 0004](./docs/adr/0004-the-instanceof-check-holds-only-for-a-real-error-by-error-is-error.md): the `instanceof` check holds only for a real error, by `Error.isError`.
 - [ADR 0005](./docs/adr/0005-a-class-with-subclasses-is-an-abstract-family-and-only-a-leaf-is-thrown.md): a class with subclasses is an abstract family, and only a leaf is thrown.
 - [ADR 0006](./docs/adr/0006-a-class-says-that-a-person-can-fix-its-error-and-report-gives-a-host-the-message-or-the-stack-text.md): a class says that a person can fix its error, and `report` gives a host the message or the stack text.
+- [ADR 0007](./docs/adr/0007-an-error-names-a-callers-text-by-quote-which-keeps-its-first-128-characters.md): an error names a caller's text by `quote`, which keeps its first 128 characters.

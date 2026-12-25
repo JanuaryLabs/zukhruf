@@ -34,6 +34,9 @@ export class ErrorScope<const P extends `@${string}/${string}`> {
 export type IsOneLiteral<N extends string, U = N> = string extends N ? false : N extends unknown ? [U] extends [N] ? true : false : never;
 
 // @public
+export function quote(text: string): string;
+
+// @public
 export function report(error: unknown): ErrorReport;
 
 // (No @packageDocumentation comment for this package)
