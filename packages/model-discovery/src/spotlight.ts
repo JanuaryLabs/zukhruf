@@ -2,7 +2,7 @@ import { readdir, stat } from 'node:fs/promises';
 import { basename, dirname, extname, join, sep } from 'node:path';
 
 import type { Clock } from '@zukhruf/async';
-import { isErrno } from '@zukhruf/fs';
+import { isPermissionError } from '@zukhruf/fs';
 import { Command, type Environment, ExitError } from '@zukhruf/process';
 
 import type { Discoverer, Finding } from './finding.ts';
@@ -164,7 +164,7 @@ async function holdsConfig(folder: string): Promise<boolean> {
     });
     return stats?.isFile() === true;
   } catch (error) {
-    if (isErrno(error, 'EACCES') || isErrno(error, 'EPERM')) return false;
+    if (isPermissionError(error)) return false;
     throw error;
   }
 }
