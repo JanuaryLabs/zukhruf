@@ -24,6 +24,7 @@ import {
   createStatusCodeErrorResponseHandler,
   postJsonToApi,
 } from '@ai-sdk/provider-utils';
+import { createOpenRouter } from '@openrouter/ai-sdk-provider';
 import {
   NoObjectGeneratedError,
   Output,
@@ -362,6 +363,11 @@ void test.each(
       name: 'answers 401',
       fetch: gatewayAnswer(401, 'authentication_error'),
       failure: { kind: 'refused', statusCode: 401 },
+    },
+    {
+      name: 'answers 200 with an error',
+      fetch: gatewayAnswer(200, 'rate_limit_exceeded'),
+      failure: { kind: 'refused', statusCode: undefined },
     },
     {
       name: 'answers 502 with a page that is not its JSON',
@@ -751,6 +757,121 @@ void test('an error that the provider sends with a status of 200 and that quotes
     /^The provider refused the model call: the quoted prompt .*…$/,
   );
 });
+
+/**
+ * What `embed` rejects with when OpenRouter answers 200 with this body. Its
+ * embedding model does not look for an `error` there, so the body fails the
+ * schema of an answer. The provider throws the error classes that it bundles,
+ * which are not those of `@ai-sdk/provider`.
+ */
+const unreadEmbedding = (body: unknown) =>
+  rejection(() =>
+    embed({
+      model: createOpenRouter({
+        apiKey: 'KEY-SECRET',
+        fetch: async () =>
+          Response.json(body, { headers: { 'x-request': 'HEADER-SECRET' } }),
+      }).textEmbeddingModel('m'),
+      value: 'PROMPT-SECRET',
+    }),
+  );
+
+void test.each(
+  [
+    {
+      name: 'an object whose message quotes a key',
+      error: { code: 401, message: `Bad key ${KEYS.openai}` },
+      message: 'The provider refused the model call: Bad key [redacted]',
+    },
+    {
+      name: 'a string that quotes a key',
+      error: `Bad key ${KEYS.openai}`,
+      message: 'The provider refused the model call: Bad key [redacted]',
+    },
+    {
+      name: 'an object with no message and a key in another field',
+      error: { code: 401, detail: KEYS.openai },
+      message: 'The provider refused the model call',
+    },
+    {
+      name: 'an object whose message has 900 characters',
+      error: { message: 'the quoted prompt '.repeat(50) },
+      message: `The provider refused the model call: ${'the quoted prompt '.repeat(50).slice(0, 362)}…`,
+    },
+    {
+      name: 'an object whose message is a page',
+      error: { message: `<html><body>${KEYS.openai}</body></html>` },
+      message: 'The provider refused the model call',
+    },
+    {
+      name: 'true',
+      error: true,
+      message: 'The provider refused the model call',
+    },
+    {
+      name: 'a number',
+      error: 401,
+      message: 'The provider refused the model call',
+    },
+  ],
+  ({ name, error, message }) =>
+    test(`an error in the body of a 200 that the provider package did not look for is a refusal with no status, and nothing else of the body is in it: ${name}`, async () => {
+      // Arrange
+      const thrown = await unreadEmbedding({ error, note: 'BODY-SECRET' });
+
+      // Act
+      const failed = modelCallError(thrown);
+
+      // Assert
+      assert.ok(APICallError.isInstance(thrown));
+      assert.equal(thrown.data, undefined);
+      assert.deepEqual(failed?.failure, {
+        kind: 'refused',
+        statusCode: undefined,
+      });
+      assert.deepEqual(report(failed), { kind: 'operational', message });
+      for (const text of [
+        ...reachable(failed),
+        inspect(failed, { depth: Infinity, showHidden: true }),
+      ]) {
+        assert.equal(text.includes(KEYS.openai), false, text);
+        assert.doesNotMatch(text, /SECRET/);
+      }
+    }),
+);
+
+void test.each(
+  [
+    { name: 'whose error is null', body: { error: null, data: 'no list' } },
+    { name: 'whose error is false', body: { error: false, data: 'no list' } },
+    {
+      name: 'whose error is an empty string',
+      body: { error: '', data: 'no list' },
+    },
+    {
+      name: 'whose error is an empty object',
+      body: { error: {}, data: 'no list' },
+    },
+    {
+      name: 'whose error is an empty list',
+      body: { error: [], data: 'no list' },
+    },
+    { name: 'with no error', body: { note: 'an answer of another shape' } },
+  ],
+  ({ name, body }) =>
+    test(`an answer of status 200 of another shape ${name} is no failed model call`, async () => {
+      // Arrange
+      const thrown = await unreadEmbedding(body);
+
+      // Act
+      const failed = modelCallError(thrown);
+
+      // Assert
+      assert.ok(APICallError.isInstance(thrown));
+      assert.ok(TypeValidationError.isInstance(thrown.cause));
+      assert.equal(failed, undefined);
+    }),
+);
 
 void test.each(
   [

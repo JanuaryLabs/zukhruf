@@ -10,6 +10,7 @@ import {
   LoadAPIKeyError,
   LoadSettingError,
   NoSuchModelError,
+  TypeValidationError,
 } from '@ai-sdk/provider';
 import { RetryError, StreamProviderError } from 'ai';
 
@@ -97,13 +98,34 @@ export function modelCallError(error: unknown): ModelCallError | undefined {
       EmptyResponseBodyError.isInstance(error.cause)
     )
       return noAnswer(error);
+    if (statusCode >= 300) return undefined;
     // OpenRouter can send its error with a 200. Only an error object that the
     // provider sent is in `data`: an answer that the SDK cannot read sets none.
-    return statusCode < 300 && error.data !== undefined
-      ? refused(undefined, error)
-      : undefined;
+    return error.data === undefined
+      ? refusedInBody(error)
+      : refused(undefined, error);
   }
   return undefined;
+}
+
+/**
+ * The refusal in a 2xx body that a provider package did not look at, as the
+ * embedding models of OpenRouter and of `@ai-sdk/openai-compatible` do not. The
+ * body then fails their schema, and the AI SDK keeps it, parsed, in the cause.
+ */
+function refusedInBody({ cause }: APICallError): ModelCallError | undefined {
+  if (!TypeValidationError.isInstance(cause)) return undefined;
+  const answer = field(cause.value, 'error');
+  // An answer that is no error can hold `error: null` or an empty object.
+  const isError =
+    typeof answer === 'object' && answer !== null
+      ? Object.keys(answer).length > 0
+      : Boolean(answer);
+  if (!isError) return undefined;
+  const words = typeof answer === 'string' ? answer : field(answer, 'message');
+  return refused(undefined, {
+    message: typeof words === 'string' ? words : '',
+  });
 }
 
 /**
@@ -159,7 +181,10 @@ function gatewayCallError(error: GatewayError): ModelCallError | undefined {
   }
   // @ai-sdk/gateway does not export this class.
   if (error.name === 'GatewayTimeoutError') return noAnswer(error);
-  return error.statusCode >= 400 ? refused(error.statusCode, error) : undefined;
+  // A server can answer 2xx with an error, which the cause holds.
+  return error.statusCode >= 400
+    ? refused(error.statusCode, error)
+    : modelCallError(error.cause);
 }
 
 function isMissingGatewayKey(cause: unknown): boolean {
