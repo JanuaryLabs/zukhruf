@@ -21,9 +21,14 @@
  *
  * The watcher execs a shell of its own, with the pid of the group, the grace
  * and the path of `sleep` as its only arguments: a fork keeps the command
- * line of the keeper, which holds the program and its arguments, so `ps` and
- * `pgrep -f` found each started program twice (probed 2026-11-28). An ignored
- * signal and fd 3 stay through the exec.
+ * line of the keeper, which holds the program and its arguments, so until that
+ * exec `ps` and `pgrep -f` find them twice. The keeper waits for it before its
+ * own exec, so while the program runs, its arguments are in one process. The
+ * wait is the command substitution: the shell reads its pipe until nothing
+ * holds the write end. The subshell lets go at its exit, and the watcher when
+ * its new shell moves its stdout to /dev/null. Thus the stdout of the watcher is
+ * not redirected before the exec: that would end the wait too early. An
+ * ignored signal and fd 3 stay through the exec.
  *
  * The watcher ignores SIGTERM, so a stop leaves it running. At the end of
  * fd 3 it exits when the program is gone: the parent closes its end of fd 3
@@ -48,22 +53,25 @@
  * file whose path holds `=` would be read by env as an assignment.
  *
  * Each line was probed on bash 3.2 as /bin/sh, dash, zsh and busybox ash
- * (2026-11-27 and, for the double fork, 2026-11-28, #6077): only
- * `kill -SIG -N` reads the same in all four, and the shell's own job notices ("Killed: 9") go to /dev/null, not to the
- * program. A stop empties the group in 1 to 5 ms, and a program that ignores
- * SIGTERM, whose parent is killed during a stop, ends at the grace.
+ * (2026-11-27 and, for the double fork, 2026-11-28, #6077), but the command
+ * substitution on bash 5.3 in place of bash 3.2: only `kill -SIG -N` reads the
+ * same in all four, and the shell's own job notices ("Killed: 9") go to
+ * /dev/null, not to the program. A stop empties the group in 1 to 5 ms, and a
+ * program that ignores SIGTERM, whose parent is killed during a stop, ends at
+ * the grace.
  */
 export const KEEPER = `
 kill -0 -$$ 2>/dev/null || { echo 'keeper: start me detached' >&2; exit 126; }
 grace=$1; pause=$2; shift 2
-( (
+: $( (
   trap '' TERM
   exec /bin/sh -c '
+    exec >/dev/null
     while read -r _; do :; done <&3
     kill -0 "$1" 2>/dev/null || exit 0
     kill -TERM -"$1"; [ -n "$3" ] && "$3" "$2"; kill -KILL -"$1"
   ' keeper-watcher "$$" "$grace" "$pause"
-) </dev/null >/dev/null 2>&1 4>&- & )
+) </dev/null 2>/dev/null 4>&- & )
 exec 3<&-
 exec "$@"
 `;
