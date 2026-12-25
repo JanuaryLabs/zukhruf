@@ -8,6 +8,7 @@ import { poll } from '@zukhruf/async';
 import { test } from '@zukhruf/parameterized-test';
 
 import { Command, NodeCommand, type NodeProcess } from './index.ts';
+import { KEEPER } from './keeper.ts';
 import { moduleArgs } from './testing/node.ts';
 import {
   Processes,
@@ -18,6 +19,27 @@ import {
 
 const index = import.meta.resolve('./index.ts');
 const perl = await programPath('perl');
+
+/** Each name that the text of the keeper assigns, also by `read` and `for`. */
+const ASSIGNED = new Set(
+  Array.from(
+    KEEPER.matchAll(/\b([a-z_]\w*):?=|\b(?:read(?: -\w+)*|for) +([a-z_]\w*)/gi),
+    ([, assigned, read]) => assigned ?? read ?? '',
+  ),
+);
+
+void test.each([...ASSIGNED], (name) =>
+  test(`a variable ${name} that the caller gives reaches the program with the caller's value, and nothing comes with it, though the keeper assigns the name`, async () => {
+    // Act
+    const run = await new Command('/usr/bin/env', [], {
+      clock: globalThis,
+      env: { [name]: 'mine' },
+    }).run();
+
+    // Assert
+    assert.equal(run.stdout, `${name}=mine\n`);
+  }),
+);
 
 /** The signals whose default action ends a process, on Linux or on macOS. */
 const ENDS_BY_DEFAULT: readonly NodeJS.Signals[] = [
@@ -45,6 +67,20 @@ const ENDS_BY_DEFAULT: readonly NodeJS.Signals[] = [
   'SIGSYS',
 ];
 
+/** Each signal, and the code that sends it to the group of `started`. */
+const SENT = [
+  ...ENDS_BY_DEFAULT.filter((name) => name in constants.signals).map(
+    (name) => [name, `started.signal('${name}', { to: 'group' })`] as const,
+  ),
+  // Only Linux has real-time signals, and Node.js knows them only by number.
+  ...(process.platform === 'linux'
+    ? ([
+        ['SIGRTMIN', 'process.kill(-started.pid, 34)'],
+        ['SIGRTMAX', 'process.kill(-started.pid, 64)'],
+      ] as const)
+    : []),
+];
+
 /**
  * A Perl program that prints 'up', prints 'handled' at the signal that its
  * argument names, and runs on. Perl, because Node.js cannot safely run a
@@ -55,31 +91,29 @@ $| = 1; ($name) = $ARGV[0] =~ /^SIG(.+)/;
 $SIG{$name} = sub { print "handled\n" };
 print "up\n"; sleep 1000 while 1;`;
 
-void test.each(
-  ENDS_BY_DEFAULT.filter((name) => name in constants.signals),
-  (name) =>
-    test(`a started process that handles a ${name} to its group still ends when its parent is killed with SIGKILL`, async (t) => {
-      // Arrange: the parent has no PATH, so its keeper waits no grace.
-      await using parent = await new Command(
-        process.execPath,
-        moduleArgs(
-          `import { Command } from ${JSON.stringify(index)};
-           const started = await new Command(${JSON.stringify(perl)}, ['-e', ${JSON.stringify(HANDLES_A_SIGNAL)}, '${name}'], { clock: globalThis, env: {} }).start({ ready: { line: 'up' } });
-           started.signal('${name}', { to: 'group' });
-           for await (const line of started.lines())
-             if (line === 'handled') console.log(started.pid);`,
-        ),
-        { clock: globalThis, env: {}, name: 'the parent' },
-      ).start({ ready: { line: /^\d+$/ }, signal: t.signal });
-      using processes = new Processes([Number(parent.readyLine)]);
+void test.each(SENT, ([name, send]) =>
+  test(`a started process that handles a ${name} to its group still ends when its parent is killed with SIGKILL`, async (t) => {
+    // Arrange: the parent has no PATH, so its keeper waits no grace.
+    await using parent = await new Command(
+      process.execPath,
+      moduleArgs(
+        `import { Command } from ${JSON.stringify(index)};
+         const started = await new Command(${JSON.stringify(perl)}, ['-e', ${JSON.stringify(HANDLES_A_SIGNAL)}, '${name}'], { clock: globalThis, env: {} }).start({ ready: { line: 'up' } });
+         ${send};
+         for await (const line of started.lines())
+           if (line === 'handled') console.log(started.pid);`,
+      ),
+      { clock: globalThis, env: {}, name: 'the parent' },
+    ).start({ ready: { line: /^\d+$/ }, signal: t.signal });
+    using processes = new Processes([Number(parent.readyLine)]);
 
-      // Act
-      parent.signal('SIGKILL');
-      await parent.ended;
+    // Act
+    parent.signal('SIGKILL');
+    await parent.ended;
 
-      // Assert
-      assert.equal(await processes.gone(t.signal), true);
-    }),
+    // Assert
+    assert.equal(await processes.gone(t.signal), true);
+  }),
 );
 
 test('a stop after a signal to the group that the program handled leaves no process in the group: its watcher ends too, with no SIGKILL', async (t) => {

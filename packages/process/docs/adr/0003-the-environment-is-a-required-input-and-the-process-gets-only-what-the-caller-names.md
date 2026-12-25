@@ -2,6 +2,14 @@
 
 Changed in part on 2026-12-25 (#10741) for Windows, with one exception to "The package adds nothing to it": a start on Windows adds `NoDefaultCurrentDirectoryInExePath=1`, so that neither execa nor `cmd.exe` searches the current folder for the interpreter of a script. When the caller names the variable, in any letter case, its value is kept, also an empty one. libuv also adds variables that Windows programs need, such as `SYSTEMROOT` and `TEMP`, when `env` lacks them. The `PATH` of `env` is read in any letter case there, as Windows does ([ADR 0021](./0021-on-windows-a-run-and-a-start-share-one-start-with-no-keeper-and-a-stop-kills-the-process-tree-at-once.md)).
 
+Changed in part on 2026-12-25 (#11090): the script of the keeper assigns no variable, so it changes none of the caller's. It kept the grace and the path of `sleep` in `grace` and `pause`, and a shell exports a variable that it got from its environment also with its new value (POSIX XCU 2.5.3), so a caller that named one of them got the keeper's value in the program. They are positional parameters now. "The process gets the caller's environment and nothing else" does not hold for these variables, which the shell or Node.js changes before the last exec (probed on Linux with 75 names; bash 3.2 and macOS not run):
+
+- dash drops each variable whose name is not a shell name, such as `npm_config_a-b` or `a.b`. POSIX leaves that open (XCU 2.9.1.6). bash, zsh and busybox ash keep them.
+- dash, bash and busybox ash set a given `IFS` and `OPTIND` to their defaults, and dash and busybox ash set a given `PPID` to the parent of the shell.
+- bash sets a given `BASH`, `BASHOPTS`, `BASH_VERSION`, `EPOCHSECONDS`, `LINENO`, `OPTERR` and `POSIXLY_CORRECT` to its own value, and drops a given `BASHPID`, `PPID`, `PS1`, `PS2`, `RANDOM` and `SRANDOM`.
+- zsh adds `LOGNAME`, sets a given `MACHTYPE`, `OSTYPE`, `TTY` and `ZSH_VERSION` to its own value, and drops a given `signals`.
+- Node.js adds `NODE_V8_COVERAGE` when this process has it and the caller does not name it.
+
 Status: Accepted 2026-11-27 (backlog #6077).
 
 Changed in part on 2026-11-27 (backlog #6077, unit 3): the keeper also gives `OLDPWD` and `_` from the caller's environment, or unsets them, as it does `PWD` and `SHLVL`. bash as `/bin/sh` drops an `OLDPWD` that is not a folder and loses `_` on the way to the target, so a `NodeCommand` with `env: process.env` lacked both (seen in its test).

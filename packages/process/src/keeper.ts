@@ -8,12 +8,24 @@ import { constants } from 'node:os';
 const NOT_IGNORED = new Set(['SIGKILL', 'SIGSTOP', 'SIGCONT', 'SIGCHLD']);
 
 /**
- * Every other signal that Node.js names on this system, by its number: dash
- * does not know the name STKFLT, and bash does not know POLL.
+ * The real-time signals of Linux, SIGRTMIN to SIGRTMAX of glibc, which Node.js
+ * does not name. macOS has none.
  */
-const IGNORED = Object.entries(constants.signals)
-  .filter(([name]) => !NOT_IGNORED.has(name))
-  .map(([, number]) => number);
+const REAL_TIME =
+  process.platform === 'linux'
+    ? Array.from({ length: 64 - 34 + 1 }, (_, index) => 34 + index)
+    : [];
+
+/**
+ * Every other signal of this system, by its number: dash does not know the name
+ * STKFLT, and bash does not know POLL.
+ */
+const IGNORED = [
+  ...Object.entries(constants.signals)
+    .filter(([name]) => !NOT_IGNORED.has(name))
+    .map(([, number]) => number),
+  ...REAL_TIME,
+];
 
 /**
  * The keeper of ADR 0004, run as
@@ -49,10 +61,9 @@ const IGNORED = Object.entries(constants.signals)
  *
  * The watcher gets each signal to the group, also one that the program handles
  * and lives through. So it ignores all that it can (IGNORED), the SIGTERM of a
- * stop too, and so does the `sleep` of the grace. Only the end of fd 3, a
- * SIGKILL, or a real-time signal of Linux, which Node.js does not name, ends it.
- * It does not handle them: in dash, bash and busybox ash a handler ends its
- * `read`, and an exec resets it.
+ * stop too, and so does the `sleep` of the grace. Only the end of fd 3 or a
+ * SIGKILL ends it. It does not handle them: in dash, bash and busybox ash a
+ * handler ends its `read`, and an exec resets it.
  *
  * At the end of fd 3 it exits when the program is gone: the parent closes its
  * end of fd 3 when the program exits. Else the parent ended, in any way, and the
@@ -67,6 +78,12 @@ const IGNORED = Object.entries(constants.signals)
  * SIGKILL at once (#8033). A timer of the parent cannot wait it, because
  * the parent is gone then, and `process.execPath` is no `node` in a
  * single-executable application or in Electron.
+ *
+ * The keeper assigns no variable. A shell exports each variable that it got from
+ * its environment, also with a new value (POSIX XCU 2.5.3), so the program would
+ * get the value of the keeper in place of the caller's. The grace and the path of
+ * `sleep` stay positional parameters, which no environment holds. The `_` of
+ * `read` is in the watcher, not on the way to the program.
  *
  * `/usr/bin/env` makes the last exec, with `-u NAME` for each variable that
  * `sh` adds and the caller did not give, and `NAME=value` for each that the
@@ -85,7 +102,6 @@ const IGNORED = Object.entries(constants.signals)
  */
 export const KEEPER = `
 kill -0 -$$ 2>/dev/null || { echo 'keeper: start me detached' >&2; exit 126; }
-grace=$1; pause=$2; shift 2
 : $( (
   trap '' ${IGNORED.join(' ')}
   exec /bin/sh -c '
@@ -93,9 +109,10 @@ grace=$1; pause=$2; shift 2
     while read -r _; do :; done <&3
     kill -0 "$1" 2>/dev/null || exit 0
     kill -TERM -"$1"; [ -n "$3" ] && "$3" "$2"; kill -KILL -"$1"
-  ' keeper-watcher "$$" "$grace" "$pause"
+  ' keeper-watcher "$$" "$1" "$2"
 ) </dev/null 2>/dev/null 4>&- & )
 exec 3<&-
+shift 2
 exec "$@"
 `;
 
