@@ -1,5 +1,7 @@
 # Each engine is a class on its own subpath, and takes the connection that the host built
 
+Amended on 2026-12-25 (#10138): the root entry also exports, as types only, the classes of its two unions: `SqliteDatabase`, `PostgresDatabase` and `SqlServerDatabase` of `Database`, and `SqliteDatabaseTransaction`, `PostgresDatabaseTransaction` and `SqlServerDatabaseTransaction` of `DatabaseTransaction`. So a consumer that imports only the root entry and emits declarations can name them. The exports are type-only, so the root entry still imports no driver. A host builds a database with the class of the engine subpath, as before.
+
 Amended on 2026-12-18 (#9192) by [ADR 0004](./0004-a-database-over-a-data-source-reserves-a-connection-and-a-transaction-gives-its-work-a-database-of-its-own-type.md): `PostgresDatabase` and `SqlServerDatabase` are generic over the queryable that the host gives, and the root entry exports the type `DatabaseTransaction` beside `Database`, the union of the three databases that a transaction gives its work. Neither imports a driver.
 
 Status: Accepted 2026-12-17 (#9063).

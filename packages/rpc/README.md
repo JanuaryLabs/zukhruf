@@ -191,10 +191,11 @@ response.end(JSON.stringify(errors.encode(error, JSON.stringify))); // a JSON bo
 
 ## Who uses it
 
-| Consumer                 | How                                                                                                                                                           | Record       |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------ |
-| `@zukhruf/mutex`         | The thread and IPC lock stores connect through its adapters with the tag `'@lock'`; `RemoteLockClient` keeps its acquires, tries and looks in `PendingCalls`. | #4984, #2496 |
-| `@zukhruf/single-flight` | `FlightClient` keeps its runs in `PendingCalls` over the supervisor.                                                                                          | #4984, #2520 |
+| Consumer                 | How                                                                                                                                                                                    | Record           |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- |
+| `@zukhruf/mutex`         | The thread and IPC lock stores connect through its adapters with the tag `'@lock'`; `RemoteLockClient` keeps its acquires, tries and looks in `PendingCalls`.                          | #4984, #2496     |
+| `@zukhruf/single-flight` | `FlightClient` keeps its runs in `PendingCalls` over the supervisor.                                                                                                                   | #4984, #2520     |
+| `@capricious/run`        | `OnWorkers` calls `build` and `answer` and notifies `abort` and `close` on each worker thread through `Client`, `Server` and `ConnectionSupervisor`, with the tag `'@capricious/run'`. | capricious #9203 |
 
 ## The same concepts in other systems
 
