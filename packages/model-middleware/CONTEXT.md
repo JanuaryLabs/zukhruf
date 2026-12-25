@@ -97,7 +97,7 @@ A model call that failed in a way that a person can fix: no key, no such model, 
 _Avoid_: API error (a missing key calls no API), provider error (the network can fail too), model error (the model gave no answer)
 
 **Refusal**:
-An error that the provider answers with, in place of an answer of the model. It is the kind `refused` of a failed model call. Its status is an HTTP status of 400 or more, or `undefined` when the provider sent the error inside its stream and gave none. A refused text is the narrow case, a 400 for one text.
+An error that the provider answers with, in place of an answer of the model. It is the kind `refused` of a failed model call. Its status is an HTTP status of 400 or more, or `undefined` when the provider sent the error inside its stream and gave none, or in the body of an answer with a 2xx status. A refused text is the narrow case, a 400 for one text.
 _Avoid_: Rejection (the state of a promise), refusal of the model (an answer in which the model declines)
 
 **Refused text**:

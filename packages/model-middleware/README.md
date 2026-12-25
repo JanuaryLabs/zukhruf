@@ -1691,7 +1691,7 @@ function rerankEach(
 type ModelCallFailure =
   | { readonly kind: 'not-configured' }
   | { readonly kind: 'no-such-model'; readonly modelId: string }
-  // 400 or more; undefined for an error inside a stream with no status
+  // 400 or more; undefined for an error inside a stream with no status, or in the body of a 2xx answer
   | { readonly kind: 'refused'; readonly statusCode: number | undefined }
   | { readonly kind: 'no-answer' };
 
