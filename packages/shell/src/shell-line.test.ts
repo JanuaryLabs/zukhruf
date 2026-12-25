@@ -838,6 +838,19 @@ suite('walk', () => {
         'unknown-text',
         'ssh',
       ],
+      // ssh reads its options again after the host (ssh.c of OpenSSH 10.6p2, `goto again`).
+      [
+        'ssh -F after its host, which ssh still reads as an option',
+        "ssh host -F ./cfg ''",
+        'unknown-text',
+        'ssh',
+      ],
+      [
+        'ssh -o ProxyCommand after its host, before the command',
+        'ssh host -o ProxyCommand=x ls',
+        'unknown-text',
+        'ssh',
+      ],
       [
         'ssh -o LocalCommand, which runs a command on this machine',
         "ssh -o LocalCommand=x host ''",
@@ -4490,6 +4503,32 @@ suite('wrappers', () => {
         );
       }),
   );
+
+  // noglob only turns off filename generation for the words (zshmisc(1), Precommand
+  // Modifiers), so zsh still runs the function: zsh 5.9.1 -f runs git push.
+  test('zsh runs a function behind noglob, and then the commands of its body', async () => {
+    // Act
+    const items = await Array.fromAsync(
+      new ShellParser(SH_SYNTAX)
+        .parse('f() { git push; }; noglob f $x', 'zsh')
+        .walk(START),
+    );
+
+    // Assert
+    assert.deepEqual(
+      items
+        .filter((item) => item.kind === 'program')
+        .map(({ name, args, wrappers }) => [
+          name,
+          args.map(wordText),
+          wrappers,
+        ]),
+      [
+        ['f', ['$x'], [{ name: 'noglob', words: [] }]],
+        ['git', ['push'], []],
+      ],
+    );
+  });
 
   // Each row was run in npm 12.2.3 first, with a stub bin in the place of the program.
   void test.each(
