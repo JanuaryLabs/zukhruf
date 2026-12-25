@@ -33,8 +33,8 @@ concurrency:
 
 permissions:
   # affected-range reads this workflow's runs to find the last green commit,
-  # and the plan job the task profiles of the last green runs and of the
-  # newest run by hand or by schedule.
+  # and the plan job the task profiles of the last completed push runs and of
+  # the newest run by hand or by schedule.
   actions: read
   contents: read
 
@@ -155,11 +155,10 @@ jobs:
 
   # Deals the affected test tasks to the test machines by the work of each, the
   # time of its test files added up, and by their CPU seconds with the processes
-  # they started, in the last green push runs on main and the newest run by
-  # hand or by schedule (tools/test-split). The
-  # workflow names no project: a project with no measurement yet counts as the
-  # average. It also tells the darwin job whether a platform:darwin project
-  # changed.
+  # they started, in the last completed push runs on main, green or red, and the
+  # newest run by hand or by schedule (tools/test-split). The workflow names no
+  # project: a project with no measurement yet counts as the average. It also
+  # tells the darwin job whether a platform:darwin project changed.
   plan:
     runs-on: ubuntu-latest
     outputs:
@@ -206,10 +205,13 @@ jobs:
     needs: plan
     if: needs.plan.outputs.machines != '0'
     runs-on: ubuntu-latest
-    # The longest test machine took 12 minutes in the runs of 2026-12-02; a test
-    # process that never exits held one to GitHub's 6-hour default and kept every
-    # later run of main pending behind it (#6972).
-    timeout-minutes: 30
+    # A test process that never exits held a machine to GitHub's 6-hour default
+    # and kept every later run of main pending behind it (#6972). The limit is 90
+    # because a suite that grew and that no run measured yet can run whole on one
+    # machine: systemd needs an estimated 27 to 60 minutes there, and a machine
+    # that the limit cuts reports no times (#10186). Once a run measured the
+    # suite, the plan deals it over several machines.
+    timeout-minutes: 90
     environment: *nx-cache-environment
     strategy:
       fail-fast: false

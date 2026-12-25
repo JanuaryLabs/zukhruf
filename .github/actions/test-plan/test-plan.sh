@@ -16,16 +16,18 @@ mkdir -p "$reports"
 workflow="${GITHUB_WORKFLOW_REF%%@*}"
 workflow="${workflow##*/}"
 
-# The reports of the last five green pushes that ran tests, and of the newest
-# full run whatever its result: only a full run skips the Nx cache, so only it
-# has the time of every build. A plan with no reports still runs every test.
+# The reports of the last five completed pushes that ran tests, and of the
+# newest full run: only a full run skips the Nx cache, so only it has the time
+# of every build. Both whatever their result: the planner leaves out a task that
+# failed or was skipped, and with green runs alone a streak of red ones left no
+# reports (#10186). A plan with no reports still runs every test.
 earlier_runs() {
   local branch reported
   branch="$(gh api "repos/$GH_REPO" --jq .default_branch)"
   runs() { gh run list --workflow "$workflow" --branch "$branch" --json databaseId,event "$@"; }
   reported="$(gh api "repos/$GH_REPO/actions/artifacts?per_page=100" \
     --jq '.artifacts[] | select((.name | startswith("test-")) and (.expired | not)) | .workflow_run.id')"
-  runs --event push --status success --limit 50 --jq '.[].databaseId' |
+  runs --event push --status completed --limit 50 --jq '.[].databaseId' |
     { grep -Fxf <(echo "$reported") || true; } | sed -n '1,5p'
   runs --status completed --limit 50 \
     --jq '[.[] | select(.event == "workflow_dispatch" or .event == "schedule")][0].databaseId // empty'

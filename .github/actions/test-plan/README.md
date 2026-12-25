@@ -1,6 +1,6 @@
 # test-plan
 
-Deals the workspace's tests to machines, and gives the matrix of the test job. It reads how long each test file took in the last green runs of the calling workflow, which [`run-planned-tests`](../run-planned-tests/README.md) keeps, and takes the fewest machines that each end within `target-minutes`, their setup included.
+Deals the workspace's tests to machines, and gives the matrix of the test job. It reads how long each test file took in the last completed runs of the calling workflow, green or red, which [`run-planned-tests`](../run-planned-tests/README.md) keeps, and takes the fewest machines that each end within `target-minutes`, their setup included.
 
 It cuts a project over several machines by its files when its test target is the one of `@zukhruf/nx/test`. A file with no time counts as the average file. In a repository's first run no file has a time, so the plan deals the files evenly over `max-machines`. A report that it cannot read counts as missing: a plan can be worse for it, and it still runs every test.
 
