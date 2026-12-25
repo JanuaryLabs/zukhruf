@@ -357,19 +357,21 @@ async function spawnUnderKeeper<const O extends Options>(
 /**
  * Gives the function that ends the IPC channel of a child whose group is gone;
  * with no channel, it does nothing. Build it in the tick of the spawn, before a
- * 'disconnect' can come.
+ * 'disconnect' can come. It also runs by itself at the 'close' of the child,
+ * when the other end of the channel has closed.
  *
  * After `disconnect()`, Node.js holds back its 'disconnect' while it has half a
  * message, or a handle that the child has not acknowledged, and then never
- * emits it. execa and a waiting `next()` need that event, and no supported API
- * closes such a channel (ADR 0020).
+ * emits it. It does the same with such a handle when the other end closes.
+ * execa and a waiting `next()` need that event, and no supported API closes
+ * such a channel (ADR 0020).
  */
 function channelEnder(child: ChildProcess): () => void {
   let open = child.connected;
   child.once('disconnect', () => {
     open = false;
   });
-  return () => {
+  const end = () => {
     if (child.connected) child.disconnect();
     // After the 'disconnect' of Node.js, which waits in the same queue.
     process.nextTick(() => {
@@ -379,6 +381,8 @@ function channelEnder(child: ChildProcess): () => void {
       if (open) abandonChannel(child);
     });
   };
+  child.once('close', end);
+  return end;
 }
 
 /**

@@ -926,6 +926,70 @@ void test.each(
     }),
 );
 
+void test.each(
+  [
+    [
+      'the start that waits for its ready message rejects with ProcessEndedError, whose stderr holds what the source threw',
+      "throw new Error('config missing');",
+      `const error = await untilAborted(starting, limit).catch((reason) => reason);
+       const { name, end, stderr } = error;
+       console.log(JSON.stringify([name, end, String(stderr).includes('config missing')]));`,
+      '["ProcessEndedError",{"exitCode":1},true]\n',
+    ],
+    [
+      "ended settles, a next that waits rejects with that end, and the caller hears one 'disconnect'",
+      // Never reads the channel, so the handle is never acknowledged.
+      `process.send({ type: 'up' });
+       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);`,
+      `const started = await starting;
+       const ended = untilAborted(started.process.ended, limit).catch((error) => error.name);
+       const next = started
+         .next('never', { signal: limit })
+         .catch((error) => [error.name, error.end]);
+       started.process.signal('SIGKILL');
+       console.log(JSON.stringify([await ended, await next, heard]));`,
+      '[{"signal":"SIGKILL"},["ProcessEndedError",{"signal":"SIGKILL"}],1]\n',
+    ],
+  ] as const,
+  ([name, source, body, output]) =>
+    test(`when the program ends before it acknowledges a handle that admit sent, with no stop, ${name}`, async (t) => {
+      // Arrange: a caller of its own has a limit, so a wait that hangs shows in
+      // its output.
+      const caller = node(
+        `import { once } from 'node:events';
+         import { createServer } from 'node:net';
+         import { untilAborted } from '@zukhruf/async';
+         import { NodeCommand } from ${JSON.stringify(index)};
+         const limit = AbortSignal.timeout(10_000);
+         const server = createServer().listen(0);
+         await once(server, 'listening');
+         let heard = 0;
+         const starting = new NodeCommand(${JSON.stringify(source)}, { clock: globalThis, env: {} }).start({
+           ready: { message: 'up' },
+           admit: (child) => {
+             child.on('disconnect', () => heard++);
+             child.send({ type: 'handle' }, server, () => {});
+           },
+         });
+         ${body}
+         process.exit();`,
+        {
+          cwd: import.meta.dirname,
+          env: process.env,
+          // Else the caller loads the dist of @zukhruf/async, which a build can
+          // replace while it runs.
+          nodeOptions: ['--conditions=@zukhruf/source'],
+        },
+      );
+
+      // Act
+      const run = await caller.run({ signal: t.signal });
+
+      // Assert
+      assert.deepEqual([run.exitCode, run.output], [0, output]);
+    }),
+);
+
 test('start({ ready: { line } }) of a NodeCommand resolves at that line of stdout, and readyLine is that line', async () => {
   // Arrange
   const startedAt = performance.now();
