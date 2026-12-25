@@ -186,7 +186,7 @@ Later, each with its trigger:
 
 ## Who uses it
 
-`@zukhruf/evals` and `@zukhruf/nx` use the package. elt, capricious and mteb are planned consumers, and each moves in its own item:
+`@zukhruf/evals`, `@zukhruf/nx`, capricious and mteb use the package. elt is a planned consumer, and it moves in its own item:
 
 | Consumer                                         | How                                                                                                                | Record                                                                                                                          |
 | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
