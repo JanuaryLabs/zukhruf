@@ -1622,6 +1622,17 @@ suite('walk', () => {
       ['a quoted value of an option', 'env -u "$x" git push', ['git push']],
       ['a quoted env operand', 'env A="$x" git push', ['git push']],
       ['a known duration', 'T=5; timeout $T git push', ['git push']],
+      // bash 5.3.9 with GNU env runs git push for both.
+      [
+        'an empty value after the = of a long option',
+        'env --argv0= git push',
+        ['git push'],
+      ],
+      [
+        'a value after the = of a long option',
+        'env --argv0=x git push',
+        ['git push'],
+      ],
       [
         'the program, which no wrapper reads',
         'env -u A git push $x *.ts',
@@ -3163,6 +3174,288 @@ suite('walk', () => {
           ['unknown', '$x'],
         ],
       ],
+      // #8791: bash 5.3.9 finds a special builtin before a function in POSIX mode only. It
+      // runs git push after each of these but `read NAME` and `printf -v NAME`, which turn
+      // the mode on: the walk reads both the builtin and the function wherever the mode may
+      // be on.
+      [
+        'an eval past a function of its name and a set -o posix whose redirection fails',
+        "eval() { :; }; x=git; set -o posix < nofile; eval 'x=a'; $x push",
+        'bash',
+        [['set', '-o', 'posix'], ['eval', 'x=a'], [':'], ['unknown', '$x']],
+      ],
+      [
+        'an eval past a function of its name and an export of POSIXLY_CORRECT whose redirection fails',
+        "eval() { :; }; x=git; export POSIXLY_CORRECT=1 > /nonexistent/f; eval 'x=a'; $x push",
+        'bash',
+        [['eval', 'x=a'], [':'], ['unknown', '$x']],
+      ],
+      [
+        'an eval past a function of its name once read NAME wrote POSIXLY_CORRECT',
+        "eval() { :; }; x=git; read POSIXLY_CORRECT <<< 1; eval 'x=a'; $x push",
+        'bash',
+        [
+          ['read', 'POSIXLY_CORRECT'],
+          ['eval', 'x=a'],
+          [':'],
+          ['unknown', '$x'],
+        ],
+      ],
+      [
+        'an eval past a function of its name once read -a wrote POSIXLY_CORRECT',
+        "eval() { :; }; x=git; read -a POSIXLY_CORRECT <<< 1; eval 'x=a'; $x push",
+        'bash',
+        [
+          ['read', '-a', 'POSIXLY_CORRECT'],
+          ['eval', 'x=a'],
+          [':'],
+          ['unknown', '$x'],
+        ],
+      ],
+      [
+        'an eval past a function of its name once mapfile wrote POSIXLY_CORRECT',
+        "eval() { :; }; x=git; mapfile POSIXLY_CORRECT <<< 1; eval 'x=a'; $x push",
+        'bash',
+        [
+          ['mapfile', 'POSIXLY_CORRECT'],
+          ['eval', 'x=a'],
+          [':'],
+          ['unknown', '$x'],
+        ],
+      ],
+      [
+        'an eval past a function of its name once readarray wrote POSIXLY_CORRECT',
+        "eval() { :; }; x=git; readarray POSIXLY_CORRECT <<< 1; eval 'x=a'; $x push",
+        'bash',
+        [
+          ['readarray', 'POSIXLY_CORRECT'],
+          ['eval', 'x=a'],
+          [':'],
+          ['unknown', '$x'],
+        ],
+      ],
+      [
+        'an eval past a function of its name once getopts wrote POSIXLY_CORRECT',
+        "eval() { :; }; x=git; getopts a POSIXLY_CORRECT -a; eval 'x=a'; $x push",
+        'bash',
+        [
+          ['getopts', 'a', 'POSIXLY_CORRECT', '-a'],
+          ['eval', 'x=a'],
+          [':'],
+          ['unknown', '$x'],
+        ],
+      ],
+      [
+        'an eval past a function of its name once printf -v NAME wrote POSIXLY_CORRECT',
+        "eval() { :; }; x=git; printf -v POSIXLY_CORRECT 1; eval 'x=a'; $x push",
+        'bash',
+        [
+          ['printf', '-v', 'POSIXLY_CORRECT', '1'],
+          ['eval', 'x=a'],
+          [':'],
+          ['unknown', '$x'],
+        ],
+      ],
+      [
+        'an eval past a function of its name once printf -v of an element wrote POSIXLY_CORRECT',
+        "eval() { :; }; x=git; printf -v POSIXLY_CORRECT[0] 1; eval 'x=a'; $x push",
+        'bash',
+        [
+          ['printf', '-v', 'POSIXLY_CORRECT[0]', '1'],
+          ['eval', 'x=a'],
+          [':'],
+          ['unknown', '$x'],
+        ],
+      ],
+      [
+        'an eval past a function of its name once (( )) of an element wrote POSIXLY_CORRECT',
+        "eval() { :; }; x=git; (( POSIXLY_CORRECT[0] = 1 )); eval 'x=a'; $x push",
+        'bash',
+        [['eval', 'x=a'], [':'], ['unknown', '$x']],
+      ],
+      [
+        'an eval past a function of its name once (( )) through a nameref wrote POSIXLY_CORRECT',
+        "eval() { :; }; x=git; declare -n r=POSIXLY_CORRECT; (( r = 1 )); eval 'x=a'; $x push",
+        'bash',
+        [['eval', 'x=a'], [':'], ['unknown', '$x']],
+      ],
+      [
+        'an eval past a function of its name once a ${ := } of an element wrote POSIXLY_CORRECT',
+        "eval() { :; }; x=git; : ${POSIXLY_CORRECT[0]:=1}; eval 'x=a'; $x push",
+        'bash',
+        [
+          [':', '${POSIXLY_CORRECT[0]:=1}'],
+          ['eval', 'x=a'],
+          [':'],
+          ['unknown', '$x'],
+        ],
+      ],
+      [
+        'an eval past a function of its name and a set -o posix that a readonly POSIXLY_CORRECT refuses',
+        "eval() { :; }; x=git; readonly POSIXLY_CORRECT; set -o posix; eval 'x=a'; $x push",
+        'bash',
+        [['set', '-o', 'posix'], ['eval', 'x=a'], [':'], ['unknown', '$x']],
+      ],
+      [
+        'an eval past a function of its name and an export that a readonly POSIXLY_CORRECT refuses',
+        "eval() { :; }; x=git; readonly POSIXLY_CORRECT; export POSIXLY_CORRECT=1; eval 'x=a'; $x push",
+        'bash',
+        [['eval', 'x=a'], [':'], ['unknown', '$x']],
+      ],
+      [
+        'an eval past a function of its name and a declare that a readonly POSIXLY_CORRECT refuses',
+        "eval() { :; }; x=git; readonly POSIXLY_CORRECT; declare POSIXLY_CORRECT=1; eval 'x=a'; $x push",
+        'bash',
+        [['eval', 'x=a'], [':'], ['unknown', '$x']],
+      ],
+      [
+        'an eval past a function of its name and a for loop over a readonly POSIXLY_CORRECT',
+        "eval() { :; }; x=git; readonly POSIXLY_CORRECT; for POSIXLY_CORRECT in 1; do :; done; eval 'x=a'; $x push",
+        'bash',
+        [[':'], ['eval', 'x=a'], [':'], ['unknown', '$x']],
+      ],
+      [
+        'an eval past a function of its name and an export of POSIXLY_CORRECT with an invalid option',
+        "eval() { :; }; x=git; export -z POSIXLY_CORRECT=1; eval 'x=a'; $x push",
+        'bash',
+        [['eval', 'x=a'], [':'], ['unknown', '$x']],
+      ],
+      [
+        'an eval past a function of its name and an export of an element of POSIXLY_CORRECT, which is no name',
+        "eval() { :; }; x=git; export 'POSIXLY_CORRECT[0]=1'; eval 'x=a'; $x push",
+        'bash',
+        [['eval', 'x=a'], [':'], ['unknown', '$x']],
+      ],
+      [
+        'an eval past a function of its name and a for loop over a nameref to POSIXLY_CORRECT',
+        "eval() { :; }; x=git; declare -n r=POSIXLY_CORRECT; for r in 1; do :; done; eval 'x=a'; $x push",
+        'bash',
+        [[':'], ['eval', 'x=a'], [':'], ['unknown', '$x']],
+      ],
+      // bash 5.3.9 keeps x=a in POSIX mode only: it runs git push, and a push for the last.
+      [
+        'an assignment before a special builtin once mapfile wrote POSIXLY_CORRECT',
+        'mapfile POSIXLY_CORRECT <<< 1; x=git; x=a :; $x push',
+        'bash',
+        [['mapfile', 'POSIXLY_CORRECT'], [':'], ['unknown', '$x']],
+      ],
+      [
+        'an assignment before a special builtin once (( )) of an element wrote POSIXLY_CORRECT',
+        '(( POSIXLY_CORRECT[0] = 1 )); x=git; x=a :; $x push',
+        'bash',
+        [[':'], ['unknown', '$x']],
+      ],
+      [
+        'an assignment before a special builtin once (( )) through a nameref wrote POSIXLY_CORRECT',
+        'declare -n r=POSIXLY_CORRECT; (( r = 1 )); x=git; x=a :; $x push',
+        'bash',
+        [[':'], ['unknown', '$x']],
+      ],
+      [
+        'an assignment before a special builtin once a ${ := } of an element wrote POSIXLY_CORRECT',
+        ': ${POSIXLY_CORRECT[0]:=1}; x=git; x=a :; $x push',
+        'bash',
+        [[':', '${POSIXLY_CORRECT[0]:=1}'], [':'], ['unknown', '$x']],
+      ],
+      [
+        'an assignment before a special builtin once mapfile wrote POSIXLY_CORRECT in POSIX mode',
+        'set -o posix; mapfile POSIXLY_CORRECT <<< 1; x=git; x=a :; $x push',
+        'bash',
+        [
+          ['set', '-o', 'posix'],
+          ['mapfile', 'POSIXLY_CORRECT'],
+          [':'],
+          ['a', 'push'],
+        ],
+      ],
+      // bash 5.3.9 runs a push.
+      [
+        'an eval past a function of its name once mapfile wrote POSIXLY_CORRECT in POSIX mode',
+        "eval() { :; }; x=git; set -o posix; mapfile POSIXLY_CORRECT <<< 1; eval 'x=a'; $x push",
+        'bash',
+        [
+          ['set', '-o', 'posix'],
+          ['mapfile', 'POSIXLY_CORRECT'],
+          ['eval', 'x=a'],
+          [':'],
+          ['unknown', '$x'],
+        ],
+      ],
+      [
+        'a source past a function of its name in POSIX mode',
+        'source() { x=git; }; x=a; set -o posix; source /dev/null; $x push',
+        'bash',
+        [
+          ['set', '-o', 'posix'],
+          ['source', '/dev/null'],
+          ['unknown', '$x'],
+        ],
+      ],
+      // bash 5.3.9 as sh runs git push for the first three and a push for the last.
+      [
+        'an eval past a function of its name in sh once set +o posix ran',
+        'set +o posix; eval() { x=git; }; x=a; eval :; $x push',
+        'posix',
+        [['set', '+o', 'posix'], ['eval', ':'], [':'], ['unknown', '$x']],
+      ],
+      [
+        'an eval past a function of its name in sh once shopt -uo posix ran',
+        'shopt -uo posix; eval() { x=git; }; x=a; eval :; $x push',
+        'posix',
+        [['shopt', '-uo', 'posix'], ['eval', ':'], [':'], ['unknown', '$x']],
+      ],
+      [
+        'an export past a function of its name in sh once set +o posix ran',
+        'set +o posix; export() { x=git; }; x=a; export y=1; $x push',
+        'posix',
+        [
+          ['set', '+o', 'posix'],
+          ['export', 'y=1'],
+          ['unknown', '$x'],
+        ],
+      ],
+      [
+        'an eval past a function of its name in sh once POSIX mode is on again',
+        'set +o posix; eval() { x=git; }; x=a; set -o posix; eval :; $x push',
+        'posix',
+        [
+          ['set', '+o', 'posix'],
+          ['set', '-o', 'posix'],
+          ['eval', ':'],
+          [':'],
+          ['a', 'push'],
+        ],
+      ],
+      [
+        'an export past a function of its name in POSIX mode',
+        'function export { x=git; }; x=a; set -o posix; export y=1; $x push',
+        'bash',
+        [
+          ['set', '-o', 'posix'],
+          ['export', 'y=1'],
+          ['unknown', '$x'],
+        ],
+      ],
+      [
+        'a readonly past a function of its name in POSIX mode',
+        'function readonly { x=git; }; x=a; set -o posix; readonly y=1; $x push',
+        'bash',
+        [
+          ['set', '-o', 'posix'],
+          ['readonly', 'y=1'],
+          ['unknown', '$x'],
+        ],
+      ],
+      // sh as bash: a push; dash has no builtin source and runs the function (ADR 0009)
+      [
+        'a source past a function of its name in sh',
+        'source() { x=git; }; x=a; source /dev/null; $x push',
+        'posix',
+        [
+          ['source', '/dev/null'],
+          ['unknown', '$x'],
+        ],
+      ],
       [
         'a call of a function that sets it',
         'x=git; f() { x=git; }; x=ls; f; $x push',
@@ -4548,6 +4841,108 @@ suite('wrappers', () => {
         'pnpm --env-file, whose file the walk does not read',
         'pnpm --env-file .env nx',
         ['/start nx', 'unwalked npm-environment'],
+      ],
+      // #9050: pnpm 12.29.0 takes its global options after exec too, up to the command.
+      ['pnpm exec -y', 'pnpm exec -y git push', ['/start git push']],
+      ['pnpm exec --yes', 'pnpm exec --yes git push', ['/start git push']],
+      [
+        'pnpm exec --registry=URL',
+        'pnpm exec --registry=https://r.example git push',
+        ['/start git push'],
+      ],
+      // pnpm gets the words exec, --registry=, git and push (bash 5.3.9 with a stub, pnpm not
+      // run), of which clap gives the option an empty value (clap_lex 1.1.2 to_long).
+      [
+        'pnpm exec --registry= with no text after it',
+        'pnpm exec --registry= git push',
+        ['/start git push'],
+      ],
+      [
+        'pnpm exec --registry= with empty quotes after it',
+        'pnpm exec --registry="" git push',
+        ['/start git push'],
+      ],
+      [
+        'pnpm exec --resume-from= with no text after it',
+        'pnpm exec --resume-from= git push',
+        ['/start git push'],
+      ],
+      [
+        'pnpm exec --registry with its value in the next word',
+        'pnpm exec --registry https://r.example git push',
+        ['/start git push'],
+      ],
+      [
+        'pnpm exec --registry with an unquoted value, of which the shell may make no word',
+        'pnpm exec --registry $U echo git push',
+        [
+          '/start pnpm exec --registry $U echo git push',
+          'unwalked unknown-option',
+        ],
+      ],
+      [
+        'pnpm exec --registry with an unquoted value that is unset',
+        'unset U; pnpm exec --registry $U echo git push',
+        [
+          '/start unset U',
+          '/start pnpm exec --registry $U echo git push',
+          'unwalked unknown-option',
+        ],
+      ],
+      [
+        'pnpm exec --registry with an empty unquoted value, so its URL is the next word',
+        'U=; pnpm exec --registry $U echo git push',
+        ['/start git push'],
+      ],
+      [
+        'pnpm exec --registry with a quoted value, which is one word',
+        'pnpm exec --registry "$U" echo git push',
+        ['/start echo git push'],
+      ],
+      [
+        'pnpm exec --env-file=FILE, whose file the walk does not read',
+        'pnpm exec --env-file=.env git push',
+        ['/start git push', 'unwalked npm-environment'],
+      ],
+      [
+        'pnpm exec --env-file with its value in the next word',
+        'pnpm exec --env-file .env git push',
+        ['/start git push', 'unwalked npm-environment'],
+      ],
+      // The file may set PNPM_CONFIG_NODE_OPTIONS, as the environment may above.
+      [
+        'pnpm exec --env-file with -c',
+        `pnpm exec --env-file .env -c 'tsc a'`,
+        [
+          '/start pnpm exec --env-file .env -c tsc a',
+          'unwalked npm-environment',
+        ],
+      ],
+      [
+        'pnpm --env-file before exec -c',
+        `pnpm --env-file .env exec -c 'tsc a'`,
+        [
+          '/start pnpm --env-file .env exec -c tsc a',
+          'unwalked npm-environment',
+        ],
+      ],
+      [
+        'pnpm --env-file before exec, whose file the walk does not read',
+        'pnpm --env-file .env exec git push',
+        ['/start git push', 'unwalked npm-environment'],
+      ],
+      [
+        'pnpm exec -c with no --env-file',
+        `pnpm exec -c 'tsc a'`,
+        ['/start pnpm exec -c tsc a', '/start tsc a'],
+      ],
+      [
+        'pnpm exec --config.KEY, whose key the walk does not judge',
+        'pnpm exec --config.foo=bar git push',
+        [
+          '/start pnpm exec --config.foo=bar git push',
+          'unwalked unknown-option',
+        ],
       ],
       ['pnpm -C before a name', 'pnpm -C /p nx test', ['/p nx test']],
       [
@@ -8284,6 +8679,35 @@ suite('environment', () => {
         },
         'unknown',
       ],
+      // sudo skips an empty name (strtok_r in parse_env_list, src/parse_args.c).
+      [
+        'sudo --preserve-env= of an empty list, which names no variable',
+        'export A=1 BASH_ENV=/x; sudo --preserve-env= git push',
+        [],
+        {
+          PWD: UNKNOWN,
+          SHLVL: UNKNOWN,
+          _: UNKNOWN,
+          A: UNKNOWN,
+          BASH_ENV: UNSET,
+          ENV: UNSET,
+        },
+        'unknown',
+      ],
+      [
+        'sudo --preserve-env=LIST that ends with a comma, after which it names no variable',
+        'export A=1 BASH_ENV=/x; sudo --preserve-env=A, git push',
+        [],
+        {
+          PWD: UNKNOWN,
+          SHLVL: UNKNOWN,
+          _: UNKNOWN,
+          A: setTo('1'),
+          BASH_ENV: UNSET,
+          ENV: UNSET,
+        },
+        'unknown',
+      ],
       [
         'sudo --preserve-env= of a list the walk does not know, which may name any variable',
         'export BASH_ENV=/x; sudo --preserve-env="$l" git push',
@@ -8312,6 +8736,19 @@ suite('environment', () => {
         'export "$n"; if [ -n "$a" ]; then unset G; fi; git push',
         [],
         { PWD: UNKNOWN, SHLVL: UNKNOWN, _: UNKNOWN },
+        'unknown',
+      ],
+      // bash 5.3.9: env lists no POSIXLY_CORRECT.
+      [
+        'unset of POSIXLY_CORRECT, then a read of another name',
+        'export "$n"; unset POSIXLY_CORRECT; read x; git push',
+        [],
+        {
+          PWD: UNKNOWN,
+          SHLVL: UNKNOWN,
+          _: UNKNOWN,
+          POSIXLY_CORRECT: UNSET,
+        },
         'unknown',
       ],
       [
@@ -8378,6 +8815,27 @@ suite('environment', () => {
         [],
         { PWD: UNKNOWN, SHLVL: UNKNOWN, _: UNKNOWN, A: UNKNOWN },
         'unknown',
+      ],
+      [
+        'pnpm --env-file, which sets variables from a file, in the script of dlx -c',
+        `export A=1; pnpm --env-file .env dlx -c 'git push'`,
+        [],
+        { PWD: UNKNOWN, SHLVL: UNKNOWN, _: UNKNOWN, A: UNKNOWN },
+        'unknown',
+      ],
+      [
+        'env before flock -c, in the script of -c',
+        `export A=1; env A=2 flock f -c 'git push'`,
+        [],
+        { ...BASH_EXPORTS, A: setTo('2') },
+        'unset',
+      ],
+      [
+        'env before npx with no command, in the script its shell reads from stdin',
+        String.raw`export A=1; printf 'git push\n' | env A=2 npx`,
+        [],
+        { ...BASH_EXPORTS, PWD: UNKNOWN, A: setTo('2') },
+        'unset',
       ],
       [
         'unset, which ends an export',
@@ -9818,6 +10276,11 @@ suite('environment', () => {
         'docker run with an empty --entrypoint',
         `docker run --entrypoint '' img git push`,
         ['docker local', 'git remote'],
+      ],
+      [
+        'docker run --entrypoint= with no text after it, which names none',
+        'docker run --entrypoint= git push',
+        ['docker local', 'push remote'],
       ],
       [
         'docker run --entrypoint in the word of the option',
@@ -11740,6 +12203,92 @@ suite('control flow', () => {
           '0:bash /start inherited eval git push',
           '0:bash /start inherited :',
           '0:bash /start inherited a',
+        ],
+        {},
+      ],
+      // #8791: bash 5.3.9 in POSIX mode finds a special builtin before a function (Bash
+      // Reference Manual, 6.11 Bash and POSIX, 18), and any other builtin after it. The walk
+      // reads both the special builtin and the function there (ADR 0009).
+      [
+        'a function named eval in POSIX mode, where the special builtin runs',
+        "eval() { :; }; set -o posix; eval 'cd /tmp'; git status",
+        [
+          '0:bash /start inherited set -o posix',
+          '0:bash /start inherited eval cd /tmp',
+          '0:bash /start inherited :',
+          '0:bash /start inherited cd /tmp',
+          '0:bash null inherited git status',
+        ],
+        {},
+      ],
+      [
+        'a function named eval in POSIX mode, where the special builtin writes a variable',
+        "eval() { :; }; x=ls; set -o posix; eval 'x=git'; $x push",
+        [
+          '0:bash /start inherited set -o posix',
+          '0:bash /start inherited eval x=git',
+          '0:bash /start inherited :',
+          'unknown $x push',
+        ],
+        {},
+      ],
+      [
+        'a function named eval where a branch may have turned POSIX mode on',
+        "eval() { :; }; x=ls; if a; then set -o posix; fi; eval 'x=git'; $x push",
+        [
+          '0:bash /start inherited a',
+          '0:bash /start inherited set -o posix',
+          '0:bash /start inherited eval x=git',
+          '0:bash /start inherited :',
+          'unknown $x push',
+        ],
+        {},
+      ],
+      [
+        'a function named eval after POSIX mode is off again',
+        "eval() { :; }; set -o posix; set +o posix; eval 'cd /tmp' && git status",
+        [
+          '0:bash /start inherited set -o posix',
+          '0:bash /start inherited set +o posix',
+          '0:bash /start inherited eval cd /tmp',
+          '0:bash /start inherited :',
+          '0:bash /start inherited git status',
+        ],
+        {},
+      ],
+      [
+        'a function named eval in POSIX mode after enable -n eval, which may turn the builtin off',
+        "eval() { :; }; x=ls; enable -n eval; set -o posix; eval 'x=git'; $x push",
+        [
+          '0:bash /start inherited enable -n eval',
+          '0:bash /start inherited set -o posix',
+          '0:bash /start inherited eval x=git',
+          '0:bash /start inherited :',
+          'unknown $x push',
+        ],
+        {},
+      ],
+      // bash 5.3.9 runs a, then git push.
+      [
+        'a function named trap in POSIX mode, where the special builtin runs',
+        "trap() { :; }; set -o posix; trap 'git push' EXIT; a",
+        [
+          '0:bash /start inherited set -o posix',
+          '0:bash /start inherited trap git push EXIT',
+          '0:bash /start inherited :',
+          '0:bash /start inherited a',
+          '0:bash /start inherited git push',
+        ],
+        {},
+      ],
+      [
+        'a function named cd in POSIX mode, which is no special builtin',
+        'cd() { :; }; set -o posix; cd /tmp && git status',
+        [
+          '0:bash /start inherited set -o posix',
+          '0:bash /start inherited cd /tmp',
+          '0:bash /start inherited :',
+          '0:bash /start inherited git status',
         ],
         {},
       ],

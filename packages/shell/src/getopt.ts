@@ -111,10 +111,11 @@ const mayBeEmpty = (attached: string): boolean =>
 // The options of `words` from `from` on, as getopt_long reads them with `grammar`, up to
 // the first word that is no option (or past every such word when it permutes), or past
 // `--`. A long option is read only by its full name: the abbreviations getopt_long takes
-// are options the walk does not know. A short option takes the next word as its value where
-// nothing follows its letter, so one whose attached value may be empty is unknown too: the
-// walk cannot tell its value from the word after it (probed: `x=; env -u"$x" echo git push`
-// runs git push).
+// are options the walk does not know. A long option written with a `=` has its value there, an
+// empty one too (getopt_long(3) `--arg=param`; probed: `env --argv0= git push` runs git push).
+// A short option takes the next word as its value where nothing follows its letter, so one
+// whose attached value may be empty is unknown too: the walk cannot tell its value from the
+// word after it (probed: `x=; env -u"$x" echo git push` runs git push).
 export function readOptions(
   grammar: Grammar,
   words: readonly Token[],
@@ -156,13 +157,9 @@ export function readOptions(
       const attached = word.includes('=');
       if (option === undefined || (option.arg === 'none' && attached))
         return { kind: 'unknown-option', option: `--${name}` };
-      const given =
-        option.arg === 'none'
-          ? null
-          : value(
-              attached ? name.length + 3 : word.length,
-              option.arg === 'required',
-            );
+      const given = attached
+        ? (token.value?.slice(name.length + 3) ?? null)
+        : value(word.length, option.arg === 'required');
       options.push({
         name: option.alias === undefined ? `--${name}` : `-${option.alias}`,
         sign: '-',

@@ -52,6 +52,99 @@ async function walked(
 const BASH_ROWS: readonly (readonly [string, OracleStart, RealPrograms?])[] = [
   ['exit() { a; }; exit; git push', {}],
   ['enable -n exit; exit; git push', {}],
+  ["eval(){ :; }; set -o posix; eval 'cd /tmp'; git status", {}],
+  ["eval(){ :; }; set -o posix; eval 'cd /tmp' && git status", {}],
+  [
+    "eval(){ :; }; if a; then set -o posix; fi; eval 'cd /tmp' && git status",
+    {},
+  ],
+  [
+    "eval(){ :; }; if no; then set -o posix; fi; eval 'cd /tmp' && git status",
+    { failing: ['no'] },
+  ],
+  [
+    "eval(){ :; }; enable -n eval; set -o posix; eval 'cd /tmp' && git status",
+    {},
+  ],
+  ['cd(){ :; }; set -o posix; cd /tmp && git status', {}],
+  ["trap(){ :; }; set -o posix; trap 'git push' EXIT; a", {}],
+  ["sh -c 'set +o posix; eval() { git push; }; eval ls'", {}],
+  ["eval(){ :; }; x=git; set -o posix < nofile; eval 'x=a'; $x push", {}],
+  [
+    "eval(){ :; }; x=git; export POSIXLY_CORRECT=1 > /nonexistent/f; eval 'x=a'; $x push",
+    {},
+  ],
+  ["eval(){ :; }; x=git; read POSIXLY_CORRECT <<< 1; eval 'x=a'; $x push", {}],
+  [
+    "eval(){ :; }; x=git; read -a POSIXLY_CORRECT <<< 1; eval 'x=a'; $x push",
+    {},
+  ],
+  [
+    "eval(){ :; }; x=git; mapfile POSIXLY_CORRECT <<< 1; eval 'x=a'; $x push",
+    {},
+  ],
+  [
+    "eval(){ :; }; x=git; readarray POSIXLY_CORRECT <<< 1; eval 'x=a'; $x push",
+    {},
+  ],
+  [
+    "eval(){ :; }; x=git; getopts a POSIXLY_CORRECT -a; eval 'x=a'; $x push",
+    {},
+  ],
+  ["eval(){ :; }; x=git; printf -v POSIXLY_CORRECT 1; eval 'x=a'; $x push", {}],
+  [
+    "eval(){ :; }; x=git; printf -v POSIXLY_CORRECT[0] 1; eval 'x=a'; $x push",
+    {},
+  ],
+  [
+    "eval(){ :; }; x=git; (( POSIXLY_CORRECT[0] = 1 )); eval 'x=a'; $x push",
+    {},
+  ],
+  [
+    "eval(){ :; }; x=git; declare -n r=POSIXLY_CORRECT; (( r = 1 )); eval 'x=a'; $x push",
+    {},
+  ],
+  ["eval(){ :; }; x=git; : ${POSIXLY_CORRECT[0]:=1}; eval 'x=a'; $x push", {}],
+  [
+    "eval(){ :; }; x=git; set -o posix; mapfile POSIXLY_CORRECT <<< 1; eval 'x=a'; $x push",
+    {},
+  ],
+  [
+    "eval(){ :; }; x=git; readonly POSIXLY_CORRECT; set -o posix; eval 'x=a'; $x push",
+    {},
+  ],
+  [
+    "eval(){ :; }; x=git; readonly POSIXLY_CORRECT; export POSIXLY_CORRECT=1; eval 'x=a'; $x push",
+    {},
+  ],
+  [
+    "eval(){ :; }; x=git; readonly POSIXLY_CORRECT; declare POSIXLY_CORRECT=1; eval 'x=a'; $x push",
+    {},
+  ],
+  [
+    "eval(){ :; }; x=git; readonly POSIXLY_CORRECT; for POSIXLY_CORRECT in 1; do :; done; eval 'x=a'; $x push",
+    {},
+  ],
+  ["eval(){ :; }; x=git; export -z POSIXLY_CORRECT=1; eval 'x=a'; $x push", {}],
+  [
+    "eval(){ :; }; x=git; export 'POSIXLY_CORRECT[0]=1'; eval 'x=a'; $x push",
+    {},
+  ],
+  [
+    "eval(){ :; }; x=git; declare -n r=POSIXLY_CORRECT; for r in 1; do :; done; eval 'x=a'; $x push",
+    {},
+  ],
+  ['mapfile POSIXLY_CORRECT <<< 1; x=git; x=a :; $x push', {}],
+  ['(( POSIXLY_CORRECT[0] = 1 )); x=git; x=a :; $x push', {}],
+  ['declare -n r=POSIXLY_CORRECT; (( r = 1 )); x=git; x=a :; $x push', {}],
+  [': ${POSIXLY_CORRECT[0]:=1}; x=git; x=a :; $x push', {}],
+  ['set -o posix; mapfile POSIXLY_CORRECT <<< 1; x=git; x=a :; $x push', {}],
+  ['source(){ x=git; }; x=a; set -o posix; source /dev/null; $x push', {}],
+  ['function export { x=git; }; x=a; set -o posix; export y=1; $x push', {}],
+  [
+    'function readonly { x=git; }; x=a; set -o posix; readonly y=1; $x push',
+    {},
+  ],
   ['exit 99999999999999999999; git push', {}],
   ['trap "git push" EXIT; trap a SIGEXIT; b', {}],
   [
@@ -329,6 +422,7 @@ const FIELD_ROWS: readonly (readonly [string, OracleStart, RealPrograms?])[] = [
   ['x=$(printf A,rm); IFS=,; env -u $x git push', {}],
   ['IFS=$(printf ,); x=A,rm; env -u $x git push', {}],
   ['env --unset $(true) echo git push', {}],
+  ['env --argv0= git push', {}],
   ['env -C $(true) . git push', {}],
   ['exec -a $(true) x git push', {}],
   ['command time -o $(true) f git push', {}, { time: 'GNU Time' }],

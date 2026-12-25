@@ -371,11 +371,16 @@ const timeout = command(
   },
   { kind: 'duration' },
 );
-// pnpm exec (pnpm.io/cli/exec, /filtering, /pnpm-cli).
+// pnpm exec (pnpm.io/cli/exec, /filtering, /pnpm-cli). -y, --env-file and --registry are
+// global options, which pnpm takes after exec too, up to the command (pnpm 12.29.0
+// crates/cli/src/cli_args/cli_command.rs, `global = true`; env_file.rs).
 const PNPM_EXEC = command(
   {
-    short: 'rcF:',
+    short: 'rcF:y',
     long: [
+      { name: 'yes', arg: 'none', alias: 'y' },
+      { name: 'env-file', arg: 'required' },
+      { name: 'registry', arg: 'required' },
       { name: 'recursive', arg: 'none', alias: 'r' },
       { name: 'parallel', arg: 'none' },
       { name: 'no-reporter-hide-prefix', arg: 'none' },
@@ -391,6 +396,9 @@ const PNPM_EXEC = command(
     '-c': 'shell',
     '-r': 'unknown-folder',
     '-F': 'unknown-folder',
+    '-y': 'inert',
+    '--env-file': 'read-environment',
+    '--registry': 'inert',
     '--parallel': 'inert',
     '--no-reporter-hide-prefix': 'inert',
     '--report-summary': 'inert',
@@ -1073,7 +1081,9 @@ export type EnvironmentEdit =
 // too); env's -S string, which the walk does not read; the script of a runner's -c option; for a runner in shell mode, the index of
 // the words it joins into a script; the shell npm starts with no command, which reads its
 // script from stdin; or an option its synopsis does not have, after which the walk cannot
-// tell an option's value from the command.
+// tell an option's value from the command. An option's script and npm's shell have no
+// changes of the environment: no option of script, su or flock makes one, and npm's
+// --node-gyp is refused with either (npm-exec.ts).
 export type Unwrapped =
   | {
       readonly kind: 'next';
@@ -1089,7 +1099,10 @@ export type Unwrapped =
       readonly words: readonly Lexeme[];
       readonly edits: readonly EnvironmentEdit[];
     }
-  | { readonly kind: 'stdin'; readonly folders: readonly (string | null)[] }
+  | {
+      readonly kind: 'stdin';
+      readonly folders: readonly (string | null)[];
+    }
   | { readonly kind: 'split' }
   | {
       readonly kind: 'call';
@@ -1100,6 +1113,7 @@ export type Unwrapped =
       readonly kind: 'shell';
       readonly at: number;
       readonly folders: readonly (string | null)[];
+      readonly edits: readonly EnvironmentEdit[];
     }
   | { readonly kind: 'unknown-option'; readonly option: string };
 
@@ -1273,11 +1287,15 @@ const unreadAssignment = (word: Lexeme | undefined): Refusal | null =>
     ? { kind: 'unknown-option', option: word.written }
     : null;
 
-// What one -E or --preserve-env option keeps: the names it lists, a value the walk could
-// not split off (it has an `=`) is names it does not know, and a bare one keeps all.
+// What one -E or --preserve-env option keeps: the names it lists (sudo skips an empty one:
+// strtok_r in parse_env_list, parse_args.c), a value the walk could not split off (it has
+// an `=`) is names it does not know, and a bare one keeps all.
 function preservedBy(option: Option, words: readonly Token[]): Preserved {
   if (option.value !== null)
-    return { kind: 'names', names: option.value.split(',') };
+    return {
+      kind: 'names',
+      names: option.value.split(',').filter((name) => name !== ''),
+    };
   if (unquote(nth(words, option.at).written).includes('='))
     return { kind: 'unknown' };
   return { kind: 'all' };
@@ -1452,17 +1470,26 @@ function unwrapSubcommand(
   if (word === undefined) return ends(null);
   const name = unquote(word.written);
   if (wrapper.builtins.has(name)) return ends(null);
-  const joined = (after: Unwrapped | null): Unwrapped | null =>
-    after === null || after.kind === 'split' || after.kind === 'unknown-option'
-      ? after
-      : after.kind === 'next'
-        ? {
-            ...after,
-            folders: [...before.folders, ...after.folders],
-            options: [...before.options, ...after.options],
-            edits: [...before.edits, ...after.edits],
-          }
-        : { ...after, folders: [...before.folders, ...after.folders] };
+  const joined = (after: Unwrapped | null): Unwrapped | null => {
+    if (
+      after === null ||
+      after.kind === 'split' ||
+      after.kind === 'unknown-option'
+    )
+      return after;
+    const folders = [...before.folders, ...after.folders];
+    if (after.kind === 'call' || after.kind === 'stdin')
+      return { ...after, folders };
+    const edits = [...before.edits, ...after.edits];
+    return after.kind === 'next'
+      ? {
+          ...after,
+          folders,
+          options: [...before.options, ...after.options],
+          edits,
+        }
+      : { ...after, folders, edits };
+  };
   const then = wrapper.subcommands.get(name);
   if (then !== undefined)
     return {
@@ -1633,7 +1660,13 @@ function commandOptions(
           edits: [...edits, ...after.edits],
         };
       if (after.kind === 'split') return after;
-      return { ...after, folders: [...folders, ...after.folders] };
+      if (after.kind === 'call' || after.kind === 'stdin')
+        return { ...after, folders: [...folders, ...after.folders] };
+      return {
+        ...after,
+        folders: [...folders, ...after.folders],
+        edits: [...edits, ...after.edits],
+      };
     }
   }
   const refused = shifted();
@@ -1645,7 +1678,7 @@ function commandOptions(
   if (options.call !== null)
     return { kind: 'call', script: options.call.script, folders };
   return options.shell
-    ? { kind: 'shell', at: j, folders }
+    ? { kind: 'shell', at: j, folders, edits }
     : { kind: 'next', at: j, folders, options: options.options, edits };
 }
 

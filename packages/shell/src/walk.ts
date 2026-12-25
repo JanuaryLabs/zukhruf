@@ -721,6 +721,22 @@ function optionsWritten(before: OptionVariables, scope: Scope): void {
     posixFollows(scope);
 }
 
+// Runs `write`, a write of a builtin, of arithmetic or of an expansion, after which bash's
+// POSIX mode may be as it was. An assignment or a declaration of POSIXLY_CORRECT turns the
+// mode on, and so do `read NAME`, `printf -v NAME`, `(( NAME = 1 ))` and `${NAME:=1}`; the
+// writes of mapfile, readarray, getopts and `read -a`, and most of those to an element
+// (`(( NAME[0] = 1 ))`) or through a nameref, do not (probed in bash 5.3.9). The walk does
+// not tell these apart: the variable is the join of what it held and what was written,
+// which posixFollows reads as a mode the walk does not know, or as on where both surely
+// set the variable.
+function writeBesideMode(scope: Scope, write: () => void): void {
+  const was = scope.variables.get('POSIXLY_CORRECT');
+  write();
+  const now = scope.variables.get('POSIXLY_CORRECT');
+  if (now !== was)
+    scope.variables.put('POSIXLY_CORRECT', joinVariable(was, now));
+}
+
 // The arithmetic operators that assign to their left side: `=`, `+=` and the others.
 const ARITHMETIC_ASSIGNS: ReadonlySet<number> = new Set(
   Object.entries(BinAritOperator)
@@ -795,7 +811,10 @@ function arithmeticAssignments(
     )
       continue;
     const value = arithmValue(walker.source, expr.y, scope);
-    if (value !== null) setVariable(scope, part.value, value.toString());
+    if (value !== null)
+      writeBesideMode(scope, () => {
+        setVariable(scope, part.value, value.toString());
+      });
   }
 }
 
@@ -906,7 +925,9 @@ function forgetExpansionWrites(
         testedElementHidesWrites(walker, child, scope)
       )
         forgetAll(scope);
-      expansionWrite(walker, child, scope);
+      writeBesideMode(scope, () => {
+        expansionWrite(walker, child, scope);
+      });
       return;
     }
     found.push(child);
@@ -1864,13 +1885,11 @@ const lexemes = (
     };
   });
 
-// A wrapper the walk took off: its name, the range of its own words, and what it does to
-// the environment of the command.
+// A wrapper the walk took off: its name and the range of its own words.
 interface Taken {
   readonly name: string;
   readonly from: number;
   readonly to: number;
-  readonly edits: readonly EnvironmentEdit[];
 }
 
 // What a script runs besides the program: env -S's string, which the walk does not read;
@@ -1892,7 +1911,8 @@ type PackageRunner = 'npm' | 'pnpm exec';
 
 // The program word of a simple command, past wrappers such as sudo, env and timeout, or
 // past only the precommands that keep a builtin in this shell (command, builtin, noglob,
-// time), with the folder that env -C, sudo -D or pnpm -C gives it. `timed` says a `time`
+// time), with the folder that env -C, sudo -D or pnpm -C gives it, and what the wrappers do
+// to its environment, or to that of the script of `runs` (`edits`). `timed` says a `time`
 // keyword holds the statement, whose words begin with time's options. `words` are the
 // words as the wrappers pass them on, which npm reorders. `reads` is the end of the words
 // the wrappers read before the program runs: the words up to the program word, or every
@@ -1906,6 +1926,7 @@ interface Found {
   readonly script: boolean;
   readonly wrappers: readonly Taken[];
   readonly runners: readonly PackageRunner[];
+  readonly edits: readonly EnvironmentEdit[];
   readonly cwd: string | null;
   readonly runs: Runs | null;
   readonly words: readonly Lexeme[];
@@ -1942,16 +1963,18 @@ function* program(
   let words = given;
   const wrappers: Taken[] = [];
   const runners: PackageRunner[] = [];
+  const edits: EnvironmentEdit[] = [];
   let at = 0;
   let cwd = scope.cwd;
   let npm = false;
   let script = false;
-  const found = (runs: Runs | null, folder = cwd): Found => ({
+  const found = (runs: Runs | null): Found => ({
     at,
     script,
     wrappers,
     runners,
-    cwd: folder,
+    edits,
+    cwd,
     runs,
     words,
     reads: npm ? words.length : at + 1,
@@ -1961,7 +1984,7 @@ function* program(
     if (options?.kind === 'unknown-option')
       return found({ kind: 'unknown-option' });
     if (options?.kind === 'next' && options.at < words.length) {
-      wrappers.push({ name: 'time', from: 0, to: options.at, edits: [] });
+      wrappers.push({ name: 'time', from: 0, to: options.at });
       at = options.at;
     }
   }
@@ -1989,45 +2012,29 @@ function* program(
       next = taken.next;
     }
     if (next === null) break;
-    // A runner with no command after it runs on its own: it is the program.
+    // A wrapper with no command after it runs on its own: it is the program.
     if (
-      runner !== null &&
-      !(
-        (next.kind === 'next' || next.kind === 'reordered') &&
-        next.at >= words.length
-      )
+      (next.kind === 'next' || next.kind === 'reordered') &&
+      next.at >= words.length
     )
-      runners.push(runner);
+      break;
+    if (runner !== null) runners.push(runner);
     if (next.kind === 'unknown-option')
       return found({ kind: 'unknown-option' });
     if (next.kind === 'split') return found({ kind: 'split' });
-    if (next.kind === 'call')
-      return found(
-        { kind: 'sh', script: next.script },
-        moved(cwd, next.folders),
-      );
-    if (next.kind === 'shell')
-      return found(
-        {
-          kind: 'sh',
-          script:
-            next.at < words.length ? joinedScript(words.slice(next.at)) : null,
-        },
-        moved(cwd, next.folders),
-      );
-    if (next.kind === 'stdin')
-      return found({ kind: 'stdin' }, moved(cwd, next.folders));
-    // A wrapper with no command after it runs on its own: it is the program.
-    if (next.at >= words.length) break;
-    script ||= layered;
     cwd = moved(cwd, next.folders);
+    if (next.kind === 'call') return found({ kind: 'sh', script: next.script });
+    if (next.kind === 'stdin') return found({ kind: 'stdin' });
+    edits.push(...next.edits);
+    if (next.kind === 'shell')
+      return found({
+        kind: 'sh',
+        script:
+          next.at < words.length ? joinedScript(words.slice(next.at)) : null,
+      });
+    script ||= layered;
     if (next.kind === 'reordered') words = next.words;
-    wrappers.push({
-      name,
-      from: at + 1,
-      to: next.at,
-      edits: next.edits,
-    });
+    wrappers.push({ name, from: at + 1, to: next.at });
     at = next.at;
   }
   return found(null);
@@ -2126,8 +2133,8 @@ function simpleCommand(
       };
 }
 
-// What a command starts with: the scope's exports, its own `NAME=value` prefix and each
-// env wrapper's edits (see LocalPlace.environment).
+// What a command starts with: the scope's exports, its own `NAME=value` prefix and the
+// wrappers' edits (see LocalPlace.environment).
 function commandEnvironment(
   walker: Walker,
   words: readonly Lexeme[],
@@ -2155,16 +2162,14 @@ function commandEnvironment(
         scope.options.variant,
         found.wrappers[0]?.name === 'exec',
       ),
-    found.wrappers.flatMap(({ edits }) =>
-      edits.map((edit): Change => {
-        if (edit.kind !== 'set') return edit;
-        const { node, value } = nth(words, edit.at);
-        return {
-          kind: 'set',
-          setting: operandSetting(value, scriptText(walker.source, node)),
-        };
-      }),
-    ),
+    found.edits.map((edit): Change => {
+      if (edit.kind !== 'set') return edit;
+      const { node, value } = nth(words, edit.at);
+      return {
+        kind: 'set',
+        setting: operandSetting(value, scriptText(walker.source, node)),
+      };
+    }),
   );
 }
 
@@ -2326,6 +2331,7 @@ function* call(
       at: 0,
       wrappers: [],
       runners: [],
+      edits: [],
       script: false,
       cwd: scope.cwd,
       runs: null,
@@ -2622,17 +2628,34 @@ const POSIX_SPECIAL = [
 ];
 
 // The builtins each shell finds before a function of the same name, as probed: bash in
-// POSIX mode (sh) and dash 0.5.13 find each special builtin first, zsh 5.9 the clauses
-// export, readonly, typeset, local and declare, and bash 5.3 none.
-const BUILTINS_FIRST: ReadonlyMap<ShellVariant, ReadonlySet<string>> = new Map([
-  ['bash', new Set<string>()],
-  ['posix', new Set(POSIX_SPECIAL)],
-  ['zsh', new Set(['export', 'readonly', 'typeset', 'local', 'declare'])],
-]);
+// POSIX mode (sh) and dash 0.5.13 find each special builtin first, and zsh 5.9 the clauses
+// export, readonly, typeset, local and declare. The row of bash 5.3 holds in POSIX mode
+// only (see builtinFirst): its special builtins, which hold `source` too (Bash Reference
+// Manual, 4.4 Special Builtins; 6.11 Bash and POSIX, 18).
+const BUILTINS_FIRST: Readonly<Record<ShellVariant, ReadonlySet<string>>> = {
+  bash: new Set([...POSIX_SPECIAL, 'source']),
+  posix: new Set(POSIX_SPECIAL),
+  zsh: new Set(['export', 'readonly', 'typeset', 'local', 'declare']),
+};
 
 // The names that one shell read as sh runs as a builtin and another as a function of the
 // name: bash in POSIX mode finds `source` first, and dash `local`.
 const POSIX_EITHER: ReadonlySet<string> = new Set(['source', 'local']);
+
+// Whether the shell finds a builtin before a function of `name`, null where the walk does
+// not know and reads both. bash does in POSIX mode, but the walk is never sure of that: it
+// keeps no readonly attribute and reads a declaration that bash refuses as if it ran
+// (`readonly POSIXLY_CORRECT; set -o posix` and `export -z POSIXLY_CORRECT=1` leave the
+// mode off, probed in bash 5.3.9), and `enable -n` may have turned the builtin off. sh starts
+// in the mode, which bash may leave and dash does not (probed in bash 5.3.9 as sh:
+// `set +o posix; eval() { git push; }; eval ls` runs git push).
+function builtinFirst(name: string, { options }: Scope): boolean | null {
+  if (options.variant === 'posix' && POSIX_EITHER.has(name)) return null;
+  if (!BUILTINS_FIRST[options.variant].has(name)) return false;
+  if (options.variant === 'zsh') return true;
+  if (options.variant === 'posix') return options.posix === true ? true : null;
+  return options.posix === false ? false : null;
+}
 
 // The function a call of `name` runs (bash looks a word up after its expansions, `x=f;
 // $x` calls f, unless it holds a `/`): one of the scope, or any function a script the
@@ -2643,20 +2666,16 @@ type Called =
   ShellFunction | { readonly kind: 'any' } | { readonly kind: 'imported' };
 
 function lookupFunction(name: string, scope: Scope): Called | undefined {
-  if (
-    name.includes('/') ||
-    BUILTINS_FIRST.get(scope.options.variant)?.has(name)
-  )
-    return undefined;
+  if (name.includes('/')) return undefined;
+  const first = builtinFirst(name, scope);
+  if (first === true) return undefined;
   const declared = scope.functions.get(name);
   if (declared === undefined) {
     if ('since' in scope.shadowed) return { kind: 'any' };
     // The environment may have given a function of any name.
     return scope.importsAny ? { kind: 'imported' } : undefined;
   }
-  return declared.kind === 'declared' &&
-    scope.options.variant === 'posix' &&
-    POSIX_EITHER.has(name)
+  return declared.kind === 'declared' && first === null
     ? { kind: 'maybe', declaration: declared.declaration }
     : declared;
 }
@@ -2673,7 +2692,7 @@ function functionAt(
   if (timed) {
     const options = unwrap(TIME_KEYWORD, words, 0).next;
     if (options?.kind === 'next' && options.at < words.length) {
-      wrappers.push({ name: 'time', from: 0, to: options.at, edits: [] });
+      wrappers.push({ name: 'time', from: 0, to: options.at });
       at = options.at;
     }
   }
@@ -2687,6 +2706,7 @@ function functionAt(
           at,
           wrappers,
           runners: [],
+          edits: [],
           script: false,
           cwd: scope.cwd,
           runs: null,
@@ -2696,7 +2716,7 @@ function functionAt(
         called,
       };
     if (!FUNCTION_PRECOMMANDS.has(name)) return undefined;
-    wrappers.push({ name, from: at + 1, to: at + 1, edits: [] });
+    wrappers.push({ name, from: at + 1, to: at + 1 });
   }
   return undefined;
 }
@@ -2794,6 +2814,7 @@ function* clauseCall(
       at: 0,
       wrappers: [],
       runners: [],
+      edits: [],
       script: false,
       cwd: scope.cwd,
       runs: null,
@@ -3179,7 +3200,10 @@ function* builtinRuns(
     return changeFolder(builtin, folder, command, scope);
   }
   if (name === 'unset') unset(builtin, scope);
-  else if (WRITERS.has(name)) writeVariables(walker, stmt, builtin, scope);
+  else if (WRITERS.has(name))
+    writeBesideMode(scope, () => {
+      writeVariables(walker, stmt, builtin, scope);
+    });
   else if (name === 'alias') defineAliases(walker, builtin, scope);
   else if (name === 'unalias') unalias(walker, builtin, scope);
   else if (name === 'set') {
