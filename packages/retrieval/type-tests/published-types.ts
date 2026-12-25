@@ -13,6 +13,7 @@ import {
   EmbeddingRerankRetriever,
   FieldCollapse,
   type Filter,
+  type FilterComparison,
   type Fragment,
   type Fusion,
   FusionRetriever,
@@ -203,6 +204,27 @@ export const filters: LabelFilter[] = [
   { field: 'metadata.setId', operator: '==', value: 'x' }, // TS2820
   { field: 'metadata.year', operator: '>', value: 'last year' }, // TS2322
 ];
+// A composition generic over its passages filters on the null of a metadata
+// field of its constraint, and one generic over the metadata also on the
+// values of a stored field (ADR 0033).
+export const citedFilter = <
+  P extends Passage<{ readonly doi?: string }>,
+>(): Filter<P> => ({ field: 'metadata.doi', operator: '!=', value: null });
+export const citedSourceFilter = <M extends { readonly doi?: string }>(
+  source: string,
+): Filter<StoredPassage<M>> => ({
+  operator: 'OR',
+  conditions: [
+    { field: 'source', operator: '==', value: source },
+    { field: 'seq', operator: 'in', value: [0, 1] },
+  ],
+});
+// prettier-ignore
+export const citedFilterTypo = <P extends Passage<{ readonly doi?: string }>>(): Filter<P> => ({ field: 'metadata.dio', operator: '==', value: null }); // TS2322
+// prettier-ignore
+export const citedSeqOfWords = <M extends { readonly doi?: string }>(): Filter<StoredPassage<M>> => ({ field: 'seq', operator: '==', value: 'one' }); // TS2322
+// prettier-ignore
+export const listOfWords: LabelFilter = { field: 'seq', operator: 'in', value: ['one'] }; // TS2322
 export const liveFilter: Filter<Passage<Label>> = {
   field: 'seq', // TS2322
   operator: '==',
@@ -1843,3 +1865,146 @@ export const fusedPassages = <P extends Passage>(
 ) => new FusionRetriever({ retrievers: { a: { retriever } } });
 // prettier-ignore
 export const fusedItems = <I extends ScoredPassage<StoredPassage<Columns>>>(retriever: Retriever<string, StoredPassage<Columns>, I>) => new FusionRetriever({ retrievers: { a: { retriever } } }); // TS2322
+
+// What a filter takes, row by row, for known, indexed and generic metadata.
+type Dated = { readonly doi?: string; readonly year?: number };
+type DatedPassage = StoredPassage<Dated>;
+type Numbers = Readonly<Record<string, number>>;
+// prettier-ignore
+export const filtersKnown: readonly Filter<DatedPassage>[] = [
+  { field: 'metadata.doi', operator: '==', value: 'x' },
+  { field: 'metadata.doi', operator: '==', value: undefined },
+  { field: 'metadata.year', operator: 'in', value: [1] },
+  { field: 'metadata.year', operator: '!=', value: null },
+  { field: 'seq', operator: '==', value: null },
+  { operator: 'NOT', conditions: [{ field: 'source', operator: '==', value: 's' }] },
+  { field: 'metadata.dio', operator: '==', value: 'x' }, // TS2820
+  { field: 'metadata.dio', operator: '==', value: null }, // TS2820
+  { field: 'metadata.year', operator: '==', value: 'x' }, // TS2322
+  { field: 'metadata.year', operator: 'in', value: 1 }, // TS2322
+  { field: 'metadata.year', operator: 'in', value: null }, // TS2322
+  { field: 'metadata.doi', operator: 'in', value: [null] }, // TS2322
+  { field: 'metadata.year', operator: '==', value: [1] }, // TS2322
+  { field: 'metadata.year', operator: 'like', value: null }, // TS2322
+  { field: 'id', operator: '==', value: null }, // TS2322
+  { field: 'seq', operator: '==', value: null, boost: 1 }, // TS2353
+  { operator: 'AND', conditions: [{ field: 'seq', operator: '==', value: 'x' }] }, // TS2322
+  undefined, // TS2322
+];
+// prettier-ignore
+export const filtersLive: readonly Filter<Passage<Dated>>[] = [
+  { field: 'source', operator: '==', value: 's' },
+  { field: 'seq', operator: '==', value: null }, // TS2322
+  { field: 'seq', operator: '==', value: 1 }, // TS2322
+];
+// prettier-ignore
+export const filtersIndexed: readonly Filter<StoredPassage<Numbers>>[] = [
+  { field: 'metadata.any', operator: '==', value: 1 },
+  { field: 'metadata.any', operator: '==', value: null },
+  { field: 'metadata.any', operator: '==', value: 'x' }, // TS2322
+];
+// A composition generic over the metadata writes the values of the stored
+// fields and the null of a metadata field; one generic over the passages only
+// that null.
+// prettier-ignore
+export const filtersGeneric = <M extends Dated>(doi: M['doi']): readonly Filter<StoredPassage<M>>[] => [
+  { field: 'metadata.doi', operator: '==', value: null },
+  { field: 'source', operator: '==', value: 's' },
+  { field: 'seq', operator: 'in', value: [1] },
+  { operator: 'AND', conditions: [{ field: 'metadata.year', operator: '!=', value: null }, { field: 'end', operator: '>', value: 1 }] },
+  { field: 'metadata.dio', operator: '==', value: null }, // TS2322
+  { field: 'metadata.dio', operator: '==', value: 'x' }, // TS2322
+  { field: 'seq', operator: '==', value: 'x' }, // TS2322
+  { field: 'seq', operator: '==', value: [1] }, // TS2322
+  { field: 'seq', operator: 'in', value: null }, // TS2322
+  { field: 'seq', operator: 'in', value: ['x'] }, // TS2322
+  { field: 'metadata.year', operator: '==', value: 'x' }, // TS2322
+  { field: 'metadata.year', operator: '==', value: 1 }, // TS2322
+  { field: 'metadata.doi', operator: '==', value: doi }, // TS2322
+  { field: 'metadata.doi', operator: 'in', value: [] }, // TS2322
+  { operator: 'NOT', conditions: [{ field: 'metadata.dio', operator: '==', value: null }] }, // TS2322
+];
+// prettier-ignore
+export const filtersGenericPassage = <P extends DatedPassage>(filter: Filter<P>, comparison: FilterComparison<P>): readonly Filter<P>[] => [
+  filter,
+  { operator: 'AND', conditions: [filter] },
+  comparison, // TS2322
+  { field: 'metadata.year', operator: '==', value: null },
+  { field: 'source', operator: '==', value: 's' }, // TS2322
+  { field: 'seq', operator: '==', value: null }, // TS2322
+  { field: 'metadata.doi', operator: '==', value: 'x' }, // TS2322
+];
+// prettier-ignore
+export const filtersGenericIndexed = <M extends Metadata & { readonly doi?: string }, P extends Passage<Dated>>(): readonly (Filter<StoredPassage<M>> | Filter<P>)[] => [
+  { field: 'metadata.doi', operator: '==', value: null },
+];
+export const filterOfPlain = (
+  filter: Filter<Passage<Dated>>,
+): Filter<DatedPassage> => filter;
+// prettier-ignore
+export const filterOfStored = (filter: Filter<DatedPassage>): Filter<Passage<Dated>> => filter; // TS2322
+// A reader of a filter narrows a comparison by its field: the null of any
+// field is a comparison of that field.
+type Compared<P extends Passage, F extends string> = Extract<
+  FilterComparison<P>,
+  { readonly field: F }
+>;
+export const yearComparison = (
+  comparison: FilterComparison<DatedPassage>,
+): Compared<DatedPassage, 'metadata.year'> | undefined =>
+  comparison.field === 'metadata.year' ? comparison : undefined;
+export const seqComparison = (
+  comparison: FilterComparison<StoredPassage<Numbers>>,
+): Compared<StoredPassage<Numbers>, 'seq'> | undefined =>
+  comparison.field === 'seq' ? comparison : undefined;
+// prettier-ignore
+export const genericSeq = <M extends Dated>(comparison: FilterComparison<StoredPassage<M>>): { readonly field: 'seq' } | undefined => comparison.field === 'seq' ? comparison : undefined; // TS2322
+export const withoutSource = (comparison: FilterComparison<Passage<Dated>>) => {
+  if (comparison.field === 'source') return undefined;
+  const rest: { readonly field: 'metadata.doi' | 'metadata.year' } = comparison;
+  return rest;
+};
+export const yearOfFilter = (
+  filter: Filter<DatedPassage>,
+): Compared<DatedPassage, 'metadata.year'> | number | undefined => {
+  if ('conditions' in filter) return filter.conditions.length;
+  if (filter.field === 'metadata.year') return filter;
+  return filter.operator === 'in' ? filter.value.length : undefined;
+};
+// prettier-ignore
+export const seqForYear = (comparison: FilterComparison<DatedPassage>): Compared<DatedPassage, 'seq'> | undefined => comparison.field === 'metadata.year' ? comparison : undefined; // TS2322
+export const copied = (
+  comparison: FilterComparison<DatedPassage>,
+): Filter<DatedPassage> => ({ ...comparison });
+export const yearsIn: Extract<
+  Filter<DatedPassage>,
+  { readonly field: 'metadata.year'; readonly operator: 'in' | 'not in' }
+>['value'] = [1];
+export const printed = (filter: Filter): string =>
+  'conditions' in filter
+    ? filter.conditions.map(printed).join()
+    : [filter.field, filter.operator, String(filter.value)].join(' ');
+declare const wide: {
+  readonly field: FilterComparison<DatedPassage>['field'];
+  readonly operator: '==' | '!=' | '>' | '>=' | '<' | '<=';
+};
+// prettier-ignore
+export const wideNull: Filter<DatedPassage> = { field: wide.field, operator: wide.operator, value: null }; // TS2322
+export const readEveryField = (
+  comparison: FilterComparison<DatedPassage>,
+): 'words' | 'numbers' => {
+  switch (comparison.field) {
+    case 'source':
+    case 'metadata.doi':
+      return 'words';
+    case 'seq':
+    case 'start':
+    case 'end':
+    case 'metadata.year':
+      return 'numbers';
+    default: {
+      const none: never = comparison;
+      return none;
+    }
+  }
+};

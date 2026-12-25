@@ -1687,18 +1687,25 @@ type Filter<P extends Passage = Passage> =
       readonly operator: 'AND' | 'OR' | 'NOT';
       readonly conditions: readonly Filter<P>[];
     }
+  | FilterComparison<P, Pick<P, keyof P & StoredField>> // the stored fields apart, so a composition generic over the metadata writes their values
   | FilterComparison<P>;
-type FilterComparison<P extends Passage> = // a condition on one field
+type FilterComparison<P extends Passage, Fields = FilterFields<P>> = // a condition on one field
   | {
-      // for each field F of FilterFields<P>:
+      // for source and each metadata.<key>: a metadata field of a type parameter takes no value but null
       readonly field: F;
       readonly operator: '==' | '!=' | '>' | '>=' | '<' | '<=';
-      readonly value: FilterFields<P>[F] | null;
+      readonly value: null;
+    }
+  | {
+      // for each field F of Fields:
+      readonly field: F;
+      readonly operator: '==' | '!=' | '>' | '>=' | '<' | '<=';
+      readonly value: Fields[F] | null;
     }
   | {
       readonly field: F;
       readonly operator: 'in' | 'not in';
-      readonly value: readonly FilterFields<P>[F][];
+      readonly value: readonly Fields[F][];
     };
 
 type RetrieveOptions<P extends Passage = Passage> = {

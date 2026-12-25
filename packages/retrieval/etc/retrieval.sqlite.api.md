@@ -55,20 +55,30 @@ export type FieldOf<P extends StoredPassage> = keyof FilterFields<P> & string;
 export type Filter<P extends Passage = Passage> = {
     readonly operator: 'AND' | 'OR' | 'NOT';
     readonly conditions: readonly Filter<P>[];
-} | FilterComparison<P>;
+} | FilterComparison<P, Pick<P, keyof P & StoredField>> | FilterComparison<P>;
 
 // @public
-export type FilterComparison<P extends Passage> = {
-    [F in keyof FilterFields<P>]: {
+export type FilterComparison<P extends Passage, Fields = FilterFields<P>> = {
+    readonly field: 'source';
+    readonly operator: '==' | '!=' | '>' | '>=' | '<' | '<=';
+    readonly value: null;
+} | {
+    [K in keyof P['metadata'] & string]: {
+        readonly field: `metadata.${K}`;
+        readonly operator: '==' | '!=' | '>' | '>=' | '<' | '<=';
+        readonly value: null;
+    };
+}[keyof P['metadata'] & string] | {
+    [F in keyof Fields]: {
         readonly field: F;
         readonly operator: '==' | '!=' | '>' | '>=' | '<' | '<=';
-        readonly value: FilterFields<P>[F] | null;
+        readonly value: Fields[F] | null;
     } | {
         readonly field: F;
         readonly operator: 'in' | 'not in';
-        readonly value: readonly FilterFields<P>[F][];
+        readonly value: readonly Fields[F][];
     };
-}[keyof FilterFields<P>];
+}[keyof Fields];
 
 // @public
 export type FilterFields<P extends Passage> = {

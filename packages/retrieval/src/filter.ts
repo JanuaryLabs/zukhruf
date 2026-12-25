@@ -17,20 +17,41 @@ export type FilterFields<P extends Passage> = {
   ]: P['metadata'][K];
 };
 
-/** A condition of a `Filter` on one field, with the value types of that field. */
-export type FilterComparison<P extends Passage> = {
-  [F in keyof FilterFields<P>]:
-    | {
-        readonly field: F;
+/**
+ * A condition of a `Filter` on one of `Fields`, with the value types of
+ * that field. Where some keys are known and the others are of a type
+ * parameter, TypeScript takes for the mapped type only what suits every key at
+ * once, a `field` of `never`. So the null of each metadata field is a member of
+ * its own, the only value that a composition generic over its passage type can
+ * give one. TypeScript needs the member for `source` beside it: with none of a
+ * known field it finds no comparison for a generic `P` (ADR 0033).
+ */
+export type FilterComparison<P extends Passage, Fields = FilterFields<P>> =
+  | {
+      readonly field: 'source';
+      readonly operator: '==' | '!=' | '>' | '>=' | '<' | '<=';
+      readonly value: null;
+    }
+  | {
+      [K in keyof P['metadata'] & string]: {
+        readonly field: `metadata.${K}`;
         readonly operator: '==' | '!=' | '>' | '>=' | '<' | '<=';
-        readonly value: FilterFields<P>[F] | null;
-      }
-    | {
-        readonly field: F;
-        readonly operator: 'in' | 'not in';
-        readonly value: readonly FilterFields<P>[F][];
+        readonly value: null;
       };
-}[keyof FilterFields<P>];
+    }[keyof P['metadata'] & string]
+  | {
+      [F in keyof Fields]:
+        | {
+            readonly field: F;
+            readonly operator: '==' | '!=' | '>' | '>=' | '<' | '<=';
+            readonly value: Fields[F] | null;
+          }
+        | {
+            readonly field: F;
+            readonly operator: 'in' | 'not in';
+            readonly value: readonly Fields[F][];
+          };
+    }[keyof Fields];
 
 /**
  * A condition on passage fields and metadata columns, in the shape of
@@ -42,4 +63,5 @@ export type Filter<P extends Passage = Passage> =
       readonly operator: 'AND' | 'OR' | 'NOT';
       readonly conditions: readonly Filter<P>[];
     }
+  | FilterComparison<P, Pick<P, keyof P & StoredField>>
   | FilterComparison<P>;
