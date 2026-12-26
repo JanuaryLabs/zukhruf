@@ -485,7 +485,7 @@ semantic-layer uses it too (f3b94d0, #9941), with five leaves: `new ErrorScope('
 
 - `@zukhruf/incremental`: `LockFileError` and `PipelineBusyError`, and `DiskNameError` and `FileIdentityError` (1f8ce5e37, #10207).
 - `@zukhruf/process`: `ExitError`, `OutputCutError`, `ProgramNotFoundError` and `ProgramNotExecutableError`.
-- `@zukhruf/fs`: `FileNotFoundError` and `NetworkDirectoryError`.
+- `@zukhruf/fs`: `FileNotFoundError`, `NetworkDirectoryError` and `UnexpectedEndOfFileError` (e302cbcdb, #8994).
 - `@zukhruf/launchd`: `LaunchdUnavailableError` (010b7290f, #10419).
 - `@zukhruf/batch`: `BatchMismatchError`, `UnknownStartError`, `UnknownPriceError` and `NoRouteStartedError` (f165ff193, #10151).
 - `@zukhruf/journal`: `CorruptJournalError` (#10773).
