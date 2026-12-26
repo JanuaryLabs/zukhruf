@@ -11,6 +11,7 @@ import noPromiseField from '../async-values/no-promise-field.ts';
 import noStaticMethod from '../class-shape/no-static-method.ts';
 import noPhaseFlag from '../class-state/no-phase-flag.ts';
 import noCapturedAssignment from '../closure-state/no-captured-assignment.ts';
+import noRegionComment from '../comments/no-region-comment.ts';
 import { type Concept, enable } from '../concept.ts';
 import noNodeEnv from '../environment/no-node-env.ts';
 import noForeignErrorScope from '../errors/no-foreign-error-scope.ts';
@@ -74,6 +75,7 @@ const rules = {
   'no-phase-flag': noPhaseFlag,
   'no-collect-loop': noCollectLoop,
   'no-captured-assignment': noCapturedAssignment,
+  'no-region-comment': noRegionComment,
   'no-node-env': noNodeEnv,
   'no-ts-beside-dts': noTsBesideDts,
   'no-unnecessary-type-parameters': noUnnecessaryTypeParameters,
@@ -361,6 +363,13 @@ export const base: Concept = {
         name: 'zukhruf/base/async-values',
         files: SOURCE,
         rules: { 'zukhruf/no-collect-loop': 'error' },
+      },
+      {
+        // A region folds a part of a long file out of sight; the part belongs
+        // in a file of its own.
+        name: 'zukhruf/base/comments',
+        files: SOURCE,
+        rules: { 'zukhruf/no-region-comment': 'error' },
       },
       {
         // NODE_ENV is production on a laptop, in CI and in production, so code
