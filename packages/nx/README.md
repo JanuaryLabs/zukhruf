@@ -1643,7 +1643,7 @@ docker build --file apps/backend/Dockerfile --build-arg BUILD_SHA=$(git rev-pars
 Without `--bundler`, `node-app` run again, `pair`, `prisma` and `auth` keep what the app has. The executor of its `build` target says it. `--bundler` with the other value switches the app: it replaces the `build` target and the `Dockerfile`, and nothing else. Then change what `package.json` declares for the workspace packages that the app imports, and run `npm install`, as the image installs from the lockfile:
 
 - `nx run <app>:lint` names what is missing, and `lint --fix` adds it.
-- After a switch to `esbuild`, compare each version that `--fix` added with the one in the workspace package: `--fix` takes the version at the root of `node_modules`, which can be another one.
+- After a switch to `esbuild` and `--fix`, run `npm install`: the fix writes the range that the workspace package declares, and npm may have installed another version for the app.
 - `--fix` removes nothing: remove what only the other choice needed by hand. After a switch to `none`, also remove `esbuild`, `@nx/esbuild`, `esbuild` in `allowScripts` and the `@nx/esbuild:esbuild` default from the root when no other project builds with it.
 
 ### The commit of an image

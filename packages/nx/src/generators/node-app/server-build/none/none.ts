@@ -5,7 +5,8 @@ import { dockerfile } from './dockerfile.ts';
 const executor = 'nx:noop';
 
 const buildTarget = {
-  // @zukhruf/eslint checks no manifest of an app with no build target.
+  // The image installs without devDependencies, and @zukhruf/eslint refuses a
+  // package that only they list in no app without a build target.
   executor,
   // docker:build and the Dockerfile build the workspace packages through it.
   dependsOn: ['^build'],
