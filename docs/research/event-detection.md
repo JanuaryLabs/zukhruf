@@ -294,9 +294,9 @@ The round labelled the live reports as the training set labs-outlets (745 report
 
 **Cause.** The extractor cannot always see whether a page is complete. A sentence splitter does not know what is boilerplate.
 
-**Before you change it.** Remove URL and boilerplate segments from the lead with a general rule. Make extraction report an incomplete page (#2952). Do not use a list of publishers.
+**Before you change it.** Remove URL and boilerplate segments from the lead with a general rule. An extracted article now tells which text of its page it leaves out (`omitted`) and whether the page declares that it is free to read (`free`, #2952), so read both before you trust a page's text. A page that holds only its description declares nothing, and no field tells it. Do not use a list of publishers.
 
-**Status after #3130.** A general detokenizer joins URL tokens again, and the lead rule removes URL segments. 0 of 982 ECB+ leads contain a URL now. Partial web pages (#2952) are still open. A partial page is close to headline-only input (limitation 18).
+**Status after #3130.** A general detokenizer joins URL tokens again, and the lead rule removes URL segments. 0 of 982 ECB+ leads contain a URL now. Since #2952 (2026-12-26), an article tells what it leaves out and whether its page declares itself free; a page that holds only its description is still not known as one. A partial page is close to headline-only input (limitation 18).
 
 ### 15. The test data has limits
 
