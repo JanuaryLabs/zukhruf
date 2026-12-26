@@ -40,8 +40,16 @@
  *   `protocol._handlers.CHANNEL_REQUEST(protocol, recipient, type, wantReply,
  *   data)`. This module parses a pty-req of a ServerConn itself, before that
  *   handler.
+ * - lib/server.js:1146-1203: the GLOBAL_REQUEST handler of a server connection.
+ *   It emits only the forwarding requests, answers each other one itself, and
+ *   keeps the queue of its replies in a closure, so this module takes its place
+ *   (`_handlers` is an object of each connection, :523).
+ * - lib/protocol/handlers.misc.js:610-682: the data that this handler gets.
+ * - lib/protocol/Protocol.js:366-392: requestSuccess(data), which drops data
+ *   that is not a Buffer, and requestFailure().
+ * - lib/server.js:543: `noMoreSessions` refuses each later session.
  */
-import type { Connection, ServerChannel, Session } from 'ssh2';
+import type { Connection, ServerChannel, Session, TcpipBindInfo } from 'ssh2';
 import channelModule from 'ssh2/lib/Channel.js';
 import constants from 'ssh2/lib/protocol/constants.js';
 import messageHandlers from 'ssh2/lib/protocol/handlers.js';
@@ -56,8 +64,14 @@ interface ChannelInfo {
   readonly outgoing: ChannelEnd;
 }
 
+/** The address or the path of a forwarding request, the raw data of a request that ssh2 does not know, the keys of hostkeys-00@openssh.com, or null for no-more-sessions@openssh.com. */
+type GlobalRequestData =
+  TcpipBindInfo | { readonly socketPath: string } | Buffer | unknown[] | null;
+
 interface Protocol {
   readonly _destruct: (() => void) | undefined;
+  requestSuccess(data?: Buffer): void;
+  requestFailure(): void;
   channelSuccess(id: number): void;
   channelFailure(id: number): void;
   exitStatus(id: number, status: number): void;
@@ -75,6 +89,12 @@ interface Protocol {
       type: string,
       wantReply: boolean,
       data: unknown,
+    ) => void;
+    GLOBAL_REQUEST?: (
+      protocol: Protocol,
+      name: string,
+      wantReply: boolean,
+      data: GlobalRequestData,
     ) => void;
   };
 }
@@ -322,8 +342,70 @@ export class SessionReplies {
 }
 
 /** Whether the socket of the client ended. A message then reaches nobody, and throws when the client compresses, as `ssh -C` does. */
-export function hasLeft(connection: Connection): boolean {
+function hasLeft(connection: Connection): boolean {
   return connection._protocol._destruct === undefined;
+}
+
+/** The name of a keepalive. Each client has its own domain: keepalive@openssh.com, JSch's keepalive@jcraft.com, keep-alive@bitvise.com. Apache MINA's server takes the same names (KeepAliveHandler.java:44). */
+const keepaliveName = /^keep-?alive@/;
+
+/** The answer to one global request. Only the first call counts, and it sends nothing when the client wants no reply or left. */
+export interface GlobalAnswer {
+  accept(data?: Buffer): void;
+  reject(): void;
+}
+
+/**
+ * Gives each global request of a logged-in client to `handle`, in place of
+ * ssh2. The replies go out in the order of the requests (RFC 4254 §4), whatever
+ * order the caller answers them in.
+ *
+ * A request that leaves a host nothing to decide does not reach `handle`.
+ * no-more-sessions@openssh.com is accepted, and each later session of the client
+ * is refused, as ssh2 and sshd do. hostkeys-00@openssh.com, which only a server
+ * sends, is refused. A keepalive is refused, as ssh2 and sshd do.
+ */
+export function onGlobalRequest(
+  connection: Connection,
+  handle: (
+    name: string,
+    data: Exclude<GlobalRequestData, unknown[] | null>,
+    answer: GlobalAnswer,
+  ) => void,
+): void {
+  const protocol = connection._protocol;
+  const pending: { send?: () => void }[] = [];
+  const reserve = (wantReply: boolean): ((send: () => void) => void) => {
+    if (!wantReply) return () => {};
+    const slot: { send?: () => void } = {};
+    pending.push(slot);
+    return (send) => {
+      if (slot.send !== undefined || hasLeft(connection)) return;
+      slot.send = send;
+      while (pending[0]?.send !== undefined) pending.shift()?.send?.();
+    };
+  };
+  protocol._handlers.GLOBAL_REQUEST = (_protocol, name, wantReply, data) => {
+    const reply = reserve(wantReply);
+    const answer: GlobalAnswer = {
+      accept: (payload) => reply(() => protocol.requestSuccess(payload)),
+      reject: () => reply(() => protocol.requestFailure()),
+    };
+    if (!connection.authenticated) {
+      answer.reject();
+    } else if (name === 'no-more-sessions@openssh.com') {
+      connection.noMoreSessions = true;
+      answer.accept();
+    } else if (
+      data === null ||
+      Array.isArray(data) ||
+      keepaliveName.test(name)
+    ) {
+      answer.reject();
+    } else {
+      handle(name, data, answer);
+    }
+  };
 }
 
 /** The channel of an exec or shell request, opened before the reply so that no data is lost. undefined when the session already has one. */
@@ -403,7 +485,8 @@ function sendExitSignal(
   Reflect.apply(sendPacket, undefined, [protocol, writer.finalize(packet)]);
 }
 
-function uint32(value: number): Buffer {
+/** RFC 4251 §5. */
+export function uint32(value: number): Buffer {
   const bytes = Buffer.alloc(4);
   bytes.writeUInt32BE(value);
   return bytes;

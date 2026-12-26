@@ -5,19 +5,20 @@ import { type Socket, connect } from 'node:net';
 import { join } from 'node:path';
 import type { Readable } from 'node:stream';
 import { text } from 'node:stream/consumers';
-import { test } from 'node:test';
 import { setImmediate as nextMacrotask } from 'node:timers/promises';
 
 import { createClock } from '@sinonjs/fake-timers';
 
 import { Latch } from '@zukhruf/async';
 import { Server, TcpEndpoint } from '@zukhruf/net';
+import { test } from '@zukhruf/parameterized-test';
 import { PipeEndpoint } from '@zukhruf/pipes';
 import { Command, ExitError as ProcessExitError } from '@zukhruf/process';
 
 import {
   Client,
   ExitError,
+  type GlobalRequest,
   PrivateKey,
   type PublicKey,
   ServerAuthError,
@@ -974,6 +975,102 @@ test(
       { type: 'signal', name: 'USR1' },
     ]);
   },
+);
+
+test.each<{
+  host: string;
+  serve: (
+    requests: AsyncIterable<GlobalRequest>,
+    keepalive: () => Promise<void>,
+    closed: Promise<unknown>,
+  ) => Promise<void>;
+}>(
+  [
+    {
+      host: 'answers only the forwards',
+      serve: async (requests) => {
+        for await (const request of requests) {
+          if (request.type === 'tcpip-forward') request.accept(4242);
+        }
+      },
+    },
+    {
+      host: 'accepts one listen while a keepalive waits, and leaves its loop',
+      serve: async (requests, keepalive) => {
+        for await (const request of requests) {
+          if (request.type !== 'tcpip-forward') continue;
+          await keepalive();
+          request.accept(4242);
+          break;
+        }
+      },
+    },
+    {
+      host: 'accepts a listen and then works in the body of its loop',
+      serve: async (requests, _keepalive, closed) => {
+        for await (const request of requests) {
+          if (request.type === 'tcpip-forward') request.accept(4242);
+          await closed;
+        }
+      },
+    },
+    {
+      host: 'takes one listen with next() and then takes no more',
+      serve: async (requests) => {
+        const next = await requests[Symbol.asyncIterator]().next();
+        if (next.done === true) throw new Error('the connection ended');
+        if (next.value.type === 'tcpip-forward') next.value.accept(4242);
+      },
+    },
+  ],
+  ({ host, serve }) =>
+    test(
+      `ssh -R with ServerAliveInterval stays connected to a server that ${host}`,
+      { skip: noSsh },
+      async () => {
+        // Arrange
+        await using rig = await startSshClientRig(async (socket) => {
+          await using conn = await ServerConn.handshake(socket, {
+            hostKeys: [rig.hostKey],
+            publicKey: onlyKey(rig.userKey),
+          });
+          const running = new Latch();
+          const closed = once(socket, 'close');
+          // After the end of its stdin, the client sends only its keepalives.
+          const keepalive = async (): Promise<void> => {
+            await running.wait();
+            await Promise.race([once(socket, 'data'), closed]);
+          };
+          await Promise.all([
+            serve(conn.requests(), keepalive, closed),
+            eachSession(conn, (session) =>
+              command(session, async () => {
+                await text(session.stdin);
+                running.open();
+                for (let i = 0; i < 3; i++) await keepalive();
+                return 0;
+              }),
+            ),
+          ]);
+        });
+
+        // Act
+        const ssh = await rig.ssh(
+          [
+            '-o',
+            'ServerAliveInterval=1',
+            '-o',
+            'ServerAliveCountMax=1',
+            '-R',
+            '0:127.0.0.1:9',
+          ],
+          ['true'],
+        );
+
+        // Assert
+        assert.equal(ssh.code, 0, ssh.stderr);
+      },
+    ),
 );
 
 test(

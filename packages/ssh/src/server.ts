@@ -15,10 +15,9 @@ import ssh2, {
   type PseudoTtyInfo,
   type PublicKeyAuthContext,
   type ServerChannel,
-  type TcpipBindInfo,
 } from 'ssh2';
 
-import { Future, Latch } from '@zukhruf/async';
+import { Future, Latch, Lock, SemaphoreSlim } from '@zukhruf/async';
 
 import { splitHostPort } from './address.ts';
 import { ServerChannelStream } from './channel-stream.ts';
@@ -35,15 +34,17 @@ import {
 } from './session.ts';
 import { onAlgorithmMismatch } from './ssh2-algorithm-negotiation.ts';
 import {
+  type GlobalAnswer,
   SessionReplies,
   commandChannel,
   dropCommandChannel,
   exitCommandChannel,
   halfClosing,
-  hasLeft,
+  onGlobalRequest,
   openCommandChannel,
   parseTerminalModes,
   removeKeepalive,
+  uint32,
 } from './ssh2-server-channel.ts';
 
 /**
@@ -62,6 +63,18 @@ export interface ServerConfig {
     user: string,
     ask: (prompts: readonly Prompt[]) => Promise<readonly string[]>,
   ) => void | Promise<void>;
+  /**
+   * Answers a global request (RFC 4254 §4) that is no forwarding request, such as one of a vendor: its request name and its request-specific data. What it returns is the data of SSH_MSG_REQUEST_SUCCESS; `new Uint8Array()` is a success with no data. What it throws refuses the request, and is reported nowhere. When the client wants no reply, the server drops both. Without the callback, the server refuses each such request.
+   *
+   * It never gets a forwarding request, which ServerConn.requests() gives as a `GlobalRequest`: that type is only for those. It never gets a keepalive, such as keepalive@openssh.com, no-more-sessions@openssh.com or hostkeys-00@openssh.com: the server answers these itself.
+   *
+   * One call runs at a time, in the order of the requests. While a request that wants a reply waits for its call, so does the answer to each later request, a keepalive too, and a client that sends keepalives then ends the connection. The server refuses a request that comes while 16 have no result yet, the running one included. The calls still run after the client left, and their results are dropped.
+   */
+  readonly globalRequest?: (
+    user: string,
+    name: string,
+    payload: Uint8Array,
+  ) => Uint8Array | Promise<Uint8Array>;
 }
 
 /**
@@ -94,6 +107,7 @@ export type IncomingChannel =
       reject(): void;
     };
 
+/** A forwarding request. Each other global request goes to `globalRequest` of ServerConfig. */
 export type GlobalRequest =
   | {
       readonly type: 'tcpip-forward';
@@ -197,7 +211,13 @@ export class ServerConn implements AsyncDisposable {
     transport.once('close', closedBeforeAuthentication);
 
     server.once('connection', (connection: Connection, info: ClientInfo) => {
-      const attached = attach(connection, transport, info);
+      const attached = attach(
+        connection,
+        transport,
+        info,
+        config,
+        authentication,
+      );
       // Go's NewServerConn returns the error of its handshake as it is, with
       // no prefix (x/crypto/ssh server.go:382-386).
       onAlgorithmMismatch(connection, fail);
@@ -232,7 +252,7 @@ export class ServerConn implements AsyncDisposable {
     return this.#channels.values;
   }
 
-  /** Go's <-chan *Request, for the global requests. The end of the loop refuses each request that still waits for the loop, and each later one, as Go's DiscardRequests does for a host that starts it. */
+  /** Go's <-chan *Request, for the forwarding requests. The end of the loop refuses each request that still waits for the loop, and each later one, as Go's DiscardRequests does for a host that starts it. */
   requests(): AsyncIterable<GlobalRequest> {
     return this.#requests;
   }
@@ -336,6 +356,8 @@ function attach(
   connection: Connection,
   transport: Duplex,
   info: ClientInfo,
+  { globalRequest }: ServerConfig,
+  authentication: Authentication,
 ): Attached {
   removeKeepalive(connection);
   parseTerminalModes(connection);
@@ -343,6 +365,7 @@ function attach(
   connection.setMaxListeners(0);
   const channels = new Inbox<IncomingChannel>();
   const requests = new Inbox<GlobalRequest>();
+  const answerInTurn = oneAtATime();
   const closed = new Latch();
   connection.once('close', () => {
     channels.end();
@@ -382,62 +405,63 @@ function attach(
       reject,
     );
   });
-  connection.on(
-    'request',
-    (
-      accept: ((port?: number) => void) | undefined,
-      reject: (() => void) | undefined,
-      name: string,
-      request: TcpipBindInfo | { socketPath: string },
-    ) => {
-      const refuse = (): void => {
-        if (!hasLeft(connection)) reject?.();
-      };
-      const answer = {
-        accept: (port?: number) => accept?.(port),
-        reject: refuse,
-      };
-      if ('socketPath' in request) {
-        if (
-          name === 'streamlocal-forward@openssh.com' ||
-          name === 'cancel-streamlocal-forward@openssh.com'
-        ) {
-          requests.push(
-            {
-              type: name,
-              path: request.socketPath,
-              ...answer,
-              accept: () => accept?.(),
-            },
-            refuse,
-          );
-          return;
-        }
-      } else if (name === 'tcpip-forward') {
-        requests.push(
-          {
-            type: name,
-            address: joinHostPort(request.bindAddr, request.bindPort),
-            ...answer,
-          },
-          refuse,
+  onGlobalRequest(connection, (name, data, answer) => {
+    const reject = (): void => answer.reject();
+    if (Buffer.isBuffer(data)) {
+      if (globalRequest === undefined) reject();
+      else {
+        void answerInTurn(answer, () =>
+          globalRequest(authentication.user, name, data),
         );
-        return;
-      } else if (name === 'cancel-tcpip-forward') {
+      }
+      return;
+    }
+    if ('socketPath' in data) {
+      if (
+        name === 'streamlocal-forward@openssh.com' ||
+        name === 'cancel-streamlocal-forward@openssh.com'
+      ) {
         requests.push(
           {
             type: name,
-            address: joinHostPort(request.bindAddr, request.bindPort),
-            ...answer,
-            accept: () => accept?.(),
+            path: data.socketPath,
+            accept: () => answer.accept(),
+            reject,
           },
-          refuse,
+          reject,
         );
         return;
       }
-      refuse();
-    },
-  );
+    } else if (name === 'tcpip-forward') {
+      requests.push(
+        {
+          type: name,
+          address: joinHostPort(data.bindAddr, data.bindPort),
+          accept: (port) =>
+            answer.accept(
+              data.bindPort === 0 && port !== undefined
+                ? uint32(port)
+                : undefined,
+            ),
+          reject,
+        },
+        reject,
+      );
+      return;
+    } else if (name === 'cancel-tcpip-forward') {
+      requests.push(
+        {
+          type: name,
+          address: joinHostPort(data.bindAddr, data.bindPort),
+          accept: () => answer.accept(),
+          reject,
+        },
+        reject,
+      );
+      return;
+    }
+    reject();
+  });
   return {
     connection,
     transport,
@@ -618,6 +642,36 @@ class Inbox<T> {
       if (!isErrno(error, 'ERR_INVALID_STATE')) throw error;
     }
   }
+}
+
+/** Go's chanSize, the global requests that wait for a busy host (x/crypto/ssh handshake.go:28). Go then stops to read the connection; this server refuses one more. */
+const maxUnfinishedCalls = 16;
+
+/** Answers each request with the result of its call: the data that it returns, or a failure when it throws. One call runs at a time, in the order of the requests. */
+function oneAtATime(): (
+  answer: GlobalAnswer,
+  call: () => Uint8Array | Promise<Uint8Array>,
+) => Promise<void> {
+  const places = new SemaphoreSlim(maxUnfinishedCalls);
+  const running = new Lock();
+  return async (answer, call) => {
+    using place = places.tryAcquire();
+    if (place === undefined) {
+      answer.reject();
+      return;
+    }
+    // No await before a call gives a promise: ssh2 hands over the requests of one segment in one go, and an await keeps the place of each until the last one came.
+    using _turn =
+      running.tryAcquire() ?? (await running.acquire({ signal: undefined }));
+    try {
+      const result = call();
+      answer.accept(
+        Buffer.from(result instanceof Uint8Array ? result : await result),
+      );
+    } catch {
+      answer.reject();
+    }
+  };
 }
 
 /** Gives the requests of the inbox to one loop, each when the loop asks for it. The end of the loop refuses the rest: a request with no answer holds back the answer to each later one (RFC 4254 §4). */

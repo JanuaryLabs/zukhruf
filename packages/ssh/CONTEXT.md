@@ -178,7 +178,7 @@ The server side of one SSH connection after its handshake. Go's `ssh.ServerConn`
 _Avoid_: Connection, peer, client (the other side)
 
 **Server config**:
-What a server conn needs for its handshake: the host keys and the auth callbacks. An auth callback returns to allow an attempt and throws to refuse it. It has no clock: the server waits on no timer of its own. Go's `ssh.ServerConfig`.
+What a server conn needs from its host: the host keys, the auth callbacks, and a callback for a global request that is no forwarding request. An auth callback returns to allow an attempt and throws to refuse it. It has no clock: the server waits on no timer of its own. Go's `ssh.ServerConfig`.
 _Avoid_: Server options
 
 **Server auth error**:
@@ -194,7 +194,7 @@ A session channel that the server accepted: `accept()` of a `'session'` incoming
 _Avoid_: Session (alone: the client's `Session`), shell, process
 
 **Global request**:
-A request on the connection, not on a channel (RFC 4254 §4): `tcpip-forward` and `cancel-tcpip-forward` (RFC 4254 §7.1), or `streamlocal-forward@openssh.com` and `cancel-streamlocal-forward@openssh.com`. `ServerConn#requests()` gives them as `GlobalRequest`, and the server accepts or rejects each. Go's `*ssh.Request` on the request channel of `ssh.NewServerConn`.
+A request on the connection, not on a channel (RFC 4254 §4). The forwarding requests are `tcpip-forward` and `cancel-tcpip-forward` (RFC 4254 §7.1), `streamlocal-forward@openssh.com` and `cancel-streamlocal-forward@openssh.com`: `ServerConn#requests()` gives them, and the type `GlobalRequest` has only them. The callback `globalRequest` of the server config answers each other one, such as one of a vendor. The server itself answers one that leaves the host nothing to decide, such as `keepalive@openssh.com`. Go's `*ssh.Request` on the request channel of `ssh.NewServerConn`.
 _Avoid_: Connection request, forward (the channel that `forward()` opens for an accepted request)
 
 **Session request**:

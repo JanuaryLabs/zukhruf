@@ -472,6 +472,33 @@ A client that stays and does not read is no failure: the write waits until the c
 
 The end of the loop refuses each forward that still waits for the loop, and each later one. This is true for a `break`, for an error in the body, and for a `return()` before the first request. `ssh` then warns that the remote port forwarding failed, and with `ExitOnForwardFailure=yes` it exits with 255. So keep the loop running while the server allows forwards ([ADR 0017](./docs/adr/0017-the-end-of-the-loop-over-requests-refuses-each-forward-that-still-waits-for-it.md)).
 
+A client can also send a global request that is no forwarding request, such as one of a vendor. The callback `globalRequest` of `ServerConfig` answers it, and `requests()` never gives it. As with the auth callbacks, a return allows and a throw refuses. What the callback returns is the data of the answer, and `new Uint8Array()` is a success with no data. Without the callback, the server refuses each such request. This host answers one name and refuses the rest:
+
+```ts
+import type { ServerConfig } from '@zukhruf/ssh';
+
+const globalRequest: ServerConfig['globalRequest'] = (user, name) => {
+  if (name !== 'version@example.com') {
+    throw new Error(`${user} asked for ${name}`);
+  }
+  return new TextEncoder().encode('1.0');
+};
+```
+
+- An error in the callback looks like a refusal to the client, and the server reports it nowhere. Catch and log in the callback what you want to see.
+- When the client wants no reply, the callback runs, and the server drops its result.
+- One call runs at a time, in the order of the requests. The server refuses a request that comes while 16 have no result yet, the running one included. It drops such a request when the client wants no reply. A callback that returns its data without a promise never meets this limit. A promise gives its result only later, also that of an `async` function that waits for nothing, so a client that sends more than 16 requests at once can meet the limit then. So leave out `async` when the callback waits for nothing.
+- A call that takes long holds back the answer to each later request, a keepalive too, when its client waits for the reply. When the client wants no reply, it holds back the calls behind it, and so the answers of those calls and each answer after them. In both cases, a client that sends keepalives can end the connection.
+- The calls still run after the client left. The server drops their results.
+
+The server itself answers a request that leaves the host nothing to decide, and the callback does not get it:
+
+- a keepalive, which is each name that starts with `keepalive@` or `keep-alive@`: each client has its own domain there. Any answer proves that the connection lives, and the server refuses it at once, as sshd does;
+- `no-more-sessions@openssh.com`, which the server accepts, and then refuses each later session, as sshd does;
+- `hostkeys-00@openssh.com`, which only a server sends, and which the server refuses.
+
+[ADR 0018](./docs/adr/0018-a-callback-of-serverconfig-answers-a-global-request-that-is-no-forwarding-request.md) has the reasons.
+
 An `error` event of `stdout`, `stderr`, an accepted channel or a channel of `forward()` does not end the server process when nothing listens for it. A promise that the package returns is the host's to handle, and Node ends the process at a rejection that nothing handles. `ServerConn.handshake` rejects when a client leaves before its login, as a port scan does, and `exit()` rejects when a client leaves before it took the output. So the example above gives each promise its `catch` at once. A `Promise.allSettled` after the loop is too late: the loop goes on while the connection is open.
 
 ## Bundle the package
@@ -597,6 +624,7 @@ The RFC sections are of RFC 4252 (authentication), RFC 4253 (transport) and RFC 
 | `config.share()`                               | `ssh -G` (already done by `resolve`), then a connect to the Unix socket of ControlPath; with no master there, the connection of `dial()` and a `node:net` server linked to the socket                                                                                                                                                                                      |
 | `KnownHosts`                                   | Nothing                                                                                                                                                                                                                                                                                                                                                                    | None                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `ServerConn.handshake()`                       | The server side of RFC 4253 and RFC 4252. Each `authentication` event runs the callback of its method, and a callback that throws answers `SSH_MSG_USERAUTH_FAILURE` with the methods of the config (`context.reject`). The close of the transport after the first `authentication` event rejects with `ServerAuthError`                                                   | `new Server({ hostKeys }).injectSocket(transport)` (`server.js:217`, `:361`)                                                                                                                                                                                                                                                                                                                                                                                           |
+| `serverConn.requests()`, `globalRequest`       | Each `SSH_MSG_GLOBAL_REQUEST` of a logged-in client, and `SSH_MSG_REQUEST_SUCCESS` or `SSH_MSG_REQUEST_FAILURE` in the order of the requests (RFC 4254 §4)                                                                                                                                                                                                                 | The package's own `GLOBAL_REQUEST` handler in `_protocol._handlers`, in `src/ssh2-server-channel.ts`: ssh2's gives only the forwarding requests (`server.js:1146-1203`)                                                                                                                                                                                                                                                                                                |
 | `serverConn.forward()`                         | `SSH_MSG_CHANNEL_OPEN` `forwarded-tcpip` or `forwarded-streamlocal@openssh.com`                                                                                                                                                                                                                                                                                            | `forwardOut`, `openssh_forwardOutStreamLocal` of the server's client (`server.js:1295`, `:1301`)                                                                                                                                                                                                                                                                                                                                                                       |
 
 ## API
@@ -875,6 +903,12 @@ export interface ServerConfig {
     user: string,
     ask: (prompts: readonly Prompt[]) => Promise<readonly string[]>,
   ) => void | Promise<void>;
+  /** Answers a global request (RFC 4254 §4) that is no forwarding request and that the server does not answer itself, such as one of a vendor. What it returns is the data of SSH_MSG_REQUEST_SUCCESS; what it throws refuses the request. Without it, the server refuses each such request. */
+  readonly globalRequest?: (
+    user: string,
+    name: string,
+    payload: Uint8Array,
+  ) => Uint8Array | Promise<Uint8Array>;
 }
 
 /** The client closed the connection during the user authentication. `errors` has the error of each failed attempt, in order. Go's ssh.ServerAuthError. */
@@ -894,7 +928,7 @@ export class ServerConn implements AsyncDisposable {
   readonly clientVersion: string;
   /** Go's <-chan NewChannel. */
   channels(): AsyncIterable<IncomingChannel>;
-  /** Go's <-chan *Request, for the global requests. The end of the loop refuses each request that still waits for the loop, and each later one, as Go's DiscardRequests does for a host that starts it. */
+  /** Go's <-chan *Request, for the forwarding requests. The end of the loop refuses each request that still waits for the loop, and each later one, as Go's DiscardRequests does for a host that starts it. */
   requests(): AsyncIterable<GlobalRequest>;
   /** forwarded-tcpip, for a tcpip-forward that the server accepted: address is the listened address, origin host:port of the peer. */
   forward(network: 'tcp', address: string, origin: string): Promise<Duplex>;
@@ -920,6 +954,7 @@ export type IncomingChannel =
       reject(): void;
     };
 
+/** A forwarding request. Each other global request goes to `globalRequest` of ServerConfig. */
 export type GlobalRequest =
   | {
       readonly type: 'tcpip-forward';
@@ -1262,10 +1297,11 @@ The package leads. Each repository below changes to fit it, with no adapter, and
 - [ADR 0008](./docs/adr/0008-the-environment-and-the-clock-are-inputs.md): the environment and the clock are inputs.
 - [ADR 0009](./docs/adr/0009-the-caller-forwards-a-local-port-with-node-net-and-client-dial.md): the caller forwards a local port with node:net and client.dial.
 - [ADR 0010](./docs/adr/0010-a-proxycommand-runs-as-the-transport-of-the-connection.md): a ProxyCommand runs as the transport of the connection.
-- [ADR 0011](./docs/adr/0011-the-package-has-a-server-as-go-and-rust-do.md): the package has a server, as Go and Rust do.
+- [ADR 0011](./docs/adr/0011-the-package-has-a-server-as-go-and-rust-do.md): the package has a server, as Go and Rust do (superseded in part by ADR 0018).
 - [ADR 0012](./docs/adr/0012-a-control-master-serves-the-channels-of-one-connection-to-other-processes.md): a control master serves the channels of one connection to other processes.
 - [ADR 0013](./docs/adr/0013-processes-share-a-connection-by-controlmaster-and-controlpath-as-openssh-shares-one.md): processes share a connection by ControlMaster and ControlPath, as OpenSSH shares one (superseded in part by ADR 0016).
 - [ADR 0014](./docs/adr/0014-a-control-master-serves-a-channel-opener.md): a control master serves a channel opener (superseded in part by ADR 0015).
 - [ADR 0015](./docs/adr/0015-a-shared-connection-has-at-most-32-channel-opens-in-flight-and-a-permit-ends-with-its-open.md): a shared connection has at most 32 channel opens in flight, and a permit ends with its open.
 - [ADR 0016](./docs/adr/0016-a-shared-connection-connects-again-after-its-ssh-connection-is-lost-in-every-role.md): a shared connection connects again after its SSH connection is lost, in every role.
 - [ADR 0017](./docs/adr/0017-the-end-of-the-loop-over-requests-refuses-each-forward-that-still-waits-for-it.md): the end of the loop over `requests()` refuses each forward that still waits for it.
+- [ADR 0018](./docs/adr/0018-a-callback-of-serverconfig-answers-a-global-request-that-is-no-forwarding-request.md): a callback of `ServerConfig` answers a global request that is no forwarding request.

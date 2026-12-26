@@ -1,5 +1,7 @@
 # The package has a server, as Go and Rust do
 
+Superseded in part on 2026-12-26 (#4596) for a global request that is no forwarding request. The callback `globalRequest` of `ServerConfig` answers it, and `serverConn.requests()` gives only the forwarding requests, where Go gives each request on one channel ([ADR 0018](./0018-a-callback-of-serverconfig-answers-a-global-request-that-is-no-forwarding-request.md)).
+
 SSH has two sides, and the leaders differ on whether one package gives both (research `~/.claude/plans/zukhruf-ssh-4503-research.md`, "Boundary"):
 
 - **Go**, `golang.org/x/crypto/ssh`: one package. `NewServerConn(conn, config)` runs the server side of the handshake on a `net.Conn` that the caller accepted (`server.go:356`). It gives the incoming channels and the global requests as Go channels, and the caller accepts or rejects each one. `ServerConfig` holds the host keys and the auth callbacks.
