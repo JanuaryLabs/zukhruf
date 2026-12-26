@@ -135,6 +135,15 @@ export default defineConfig(
           message:
             'zukhruf uses node:sqlite, not a native SQLite driver. Open a connection with open() of @zukhruf/sqlite-open, and bring a feature of the driver to node:sqlite in JS.',
         },
+        // The scope in the name keeps the condition ours: the dev server of Vite
+        // sets `development`, and a dependency can define a bare `source`
+        // (#3631).
+        {
+          selector:
+            "JSONExpressionStatement > JSONObjectExpression > JSONProperty[key.value=/^(ex|im)ports$/] JSONLiteral[value=/^[.]\\u002Fsrc\\u002F/]:not(JSONProperty[key.value='@zukhruf/source'] *)",
+          message:
+            'Give a file of ./src/ under the condition "@zukhruf/source" only: npm gets no src/, so under any other key a consumer resolves to a file that is not there (#3631).',
+        },
       ],
     },
   },
