@@ -10,6 +10,7 @@ import cryptoHash from './crypto-hash.ts';
 import parseArgs from './parse-args.ts';
 import preferErrorIsError from './prefer-error-is-error.ts';
 import timersPromisesSetImmediate from './timers-promises-set-immediate.ts';
+import topLevelAwait from './top-level-await.ts';
 import typeStripping from './type-stripping.ts';
 
 const rules = {
@@ -17,6 +18,7 @@ const rules = {
   'parse-args': parseArgs,
   'prefer-error-is-error': preferErrorIsError,
   'timers-promises-set-immediate': timersPromisesSetImmediate,
+  'top-level-await': topLevelAwait,
   'type-stripping': typeStripping,
 };
 
@@ -49,6 +51,7 @@ configs['recommended'] = defineConfig(
       'modern-node/parse-args': 'error',
       'modern-node/prefer-error-is-error': 'error',
       'modern-node/timers-promises-set-immediate': 'error',
+      'modern-node/top-level-await': 'error',
       'modern-node/type-stripping': 'error',
       // The fixer changes a.concat(b) to [...a, b]. When b is an array, the
       // result changes and no error occurs.

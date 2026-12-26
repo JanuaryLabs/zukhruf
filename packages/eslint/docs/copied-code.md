@@ -18,12 +18,12 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 - Differs: nothing.
 - Extraction waits for a third place (backlog item in the zukhruf repo, "a third consumer").
 
-**The output of a Node program (test helper).**
+**Whether a name is Node's `process`.**
 
-- Places: `outputOfProgram` in `src/modern-node/crypto-hash.test.ts` and in `src/modern-node/timers-promises-set-immediate.test.ts`.
-- Same: each runs `code` as an ES module with `node --input-type=module --eval` through `Command#run` of `@zukhruf/process`, asserts exit code 0 with the program's stderr as the message, and gives its stdout.
-- Differs: nothing.
-- Extraction waits for a third place (backlog item in the zukhruf repo, "a third consumer").
+- Places: `isProcess` in `src/process-state/no-abort-only-signal-listener.ts` and in `src/test-files/no-monkey-patch.ts`.
+- Same: each accepts the global `process`, and an import of it from `node:process` or `process`, and refuses a local variable with that name.
+- Differs: `no-monkey-patch.ts` also accepts `globalThis.process`, and reads a binding through its own `sharedBinding`.
+- Extraction waits for a third place (backlog #11279 added the second).
 
 **Which project gets the test target of `@zukhruf/nx/test`.**
 

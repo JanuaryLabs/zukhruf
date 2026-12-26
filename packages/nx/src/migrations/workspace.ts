@@ -1,3 +1,4 @@
+import { posix } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
 import {
@@ -83,6 +84,17 @@ export function updateJsonIfChanged<T extends object>(
   const after = structuredClone(value);
   update(after);
   if (!isDeepStrictEqual(value, after)) writeJson(tree, path, after);
+}
+
+/** Each package.json from the folder of `file` up to the root of the repo, the nearest first. */
+export function* manifestsAbove(tree: Tree, file: string): Generator<string> {
+  let directory = posix.dirname(file);
+  for (;;) {
+    const path = joinPathFragments(directory, 'package.json');
+    if (tree.exists(path)) yield path;
+    if (directory === '.') return;
+    directory = posix.dirname(directory);
+  }
 }
 
 /**

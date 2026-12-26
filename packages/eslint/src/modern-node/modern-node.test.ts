@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { basename } from 'node:path';
+import { basename, extname } from 'node:path';
 import { describe, test } from 'node:test';
 
 import { fixtureWorkspace } from '../testing/fixture-workspace.ts';
@@ -28,6 +28,7 @@ describe('modern-node', () => {
       'src/modern-node-parse-args.js': `export const a = process.argv.includes('--dry');`,
       'src/modern-node-prefer-error-is-error.js': `export const a = (e) => e instanceof Error;`,
       'src/modern-node-timers-promises-set-immediate.js': `export const a = () => new Promise((resolve) => setImmediate(resolve));`,
+      'src/modern-node-top-level-await.mjs': `async function main() {}\nmain();`,
       'src/modern-node-type-stripping.js': `#!/usr/bin/env tsx\nexport const a = 1;`,
       'src/e18e-prefer-array-at.js': `export const a = (x) => x[x.length - 1];`,
       'src/e18e-prefer-array-to-reversed.js': `export const a = (s) => [...s].reverse();`,
@@ -55,7 +56,10 @@ describe('modern-node', () => {
 
     // Assert
     const reported = findings
-      .map(({ file, ruleId }) => `${basename(file, '.js')} ${String(ruleId)}`)
+      .map(
+        ({ file, ruleId }) =>
+          `${basename(file, extname(file))} ${String(ruleId)}`,
+      )
       .sort();
     assert.deepEqual(reported, [
       'e18e-prefer-array-at e18e/prefer-array-at',
@@ -71,6 +75,7 @@ describe('modern-node', () => {
       'modern-node-parse-args modern-node/parse-args',
       'modern-node-prefer-error-is-error modern-node/prefer-error-is-error',
       'modern-node-timers-promises-set-immediate modern-node/timers-promises-set-immediate',
+      'modern-node-top-level-await modern-node/top-level-await',
       'modern-node-type-stripping modern-node/type-stripping',
       'unicorn-no-new-buffer unicorn/no-new-buffer',
       'unicorn-prefer-abort-signal-any unicorn/prefer-abort-signal-any',

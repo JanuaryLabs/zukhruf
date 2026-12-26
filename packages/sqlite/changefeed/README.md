@@ -27,6 +27,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 import { CheckpointStore, ConsumerGroup } from '@zukhruf/checkpoint';
 import { SqliteDatabase } from '@zukhruf/database/sqlite';
+import { Shutdown } from '@zukhruf/shutdown';
 import { Changefeed, ReadEveryRow } from '@zukhruf/sqlite-changefeed';
 
 using copy = new DatabaseSync(`${process.env.HOME}/.notes-copy/copy.sqlite`);
@@ -40,12 +41,11 @@ using feed = new Changefeed(
   },
 );
 
-const stop = new AbortController();
-process.once('SIGINT', () => stop.abort());
+using shutdown = new Shutdown();
 
 for await (const batch of feed.watch({
   interval: 1_000,
-  signal: stop.signal,
+  signal: shutdown.signal,
   clock: globalThis,
 })) {
   for (const event of batch) {
@@ -87,7 +87,7 @@ using feed = new Changefeed(
 
 for await (const batch of feed.watch({
   interval: 1_000,
-  signal: stop.signal,
+  signal: shutdown.signal,
   clock: globalThis,
 })) {
   for (const event of batch) console.log(event.table, event.op, event.key);

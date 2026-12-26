@@ -304,6 +304,11 @@
       "version": "0.8.803",
       "description": "@zukhruf/eslint has its plugins and parsers as dependencies, so a repo no longer declares them (#3751, #7487, #10188). The root package.json loses each of the 17 packages that nothing else in the repo needs there. One stays, with a next step, when a source file, a package.json, a project.json or nx.json names it in a string, or when a package that the repo has without @zukhruf/eslint requires it as a peer. @eslint/js stays beside @nx/eslint-plugin, whose presets load it. A project's package.json keeps what it declares. A next step names each of the 17 packages there, but only when the root package.json declares one too; @eslint/js beside @nx/eslint-plugin counts in neither. In a repo with no package-lock.json, a next step says that the peers were not checked.",
       "implementation": "./dist/migrations/update-0-8-803/drop-eslint-plugin-pins.js"
+    },
+    "fix-new-eslint-reports": {
+      "version": "0.8.813",
+      "description": "Fixes what four new rules of @zukhruf/eslint report in a repo whose root package.json declares it (#11279). The fixers of the installed rules delete each region marker and make main() at the end of a module await main(), with a try and a catch in place of .catch(…). Each rule has the files that its preset gives it. A const controller of a TypeScript module that only listeners for SIGINT, SIGTERM or SIGHUP abort becomes a Shutdown of @zukhruf/shutdown under the same name, one for a file; the listeners go, and the package.json of the project gets the package. A next step names the file and the line of each new catch block that reads a member of the error, and of what stays: a main() with no safe fix, a listener of another shape, and each HTTPException with no cause. Code that a tool wrote stays. A repo that has not installed a version with the rules gets one next step.",
+      "implementation": "./dist/migrations/update-0-8-813/fix-new-eslint-reports.js"
     }
   },
   "packageJsonUpdates": {

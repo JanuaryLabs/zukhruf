@@ -9,8 +9,9 @@ import * as ts from 'typescript';
 import { FileRewrite } from './file-rewrite.ts';
 import { ImportAdder } from './import-adder.ts';
 import {
-  type ManifestDependencies,
-  addDependencies,
+  type ImportedPackages,
+  addImported,
+  importedPackages,
 } from './manifest-dependencies.ts';
 
 const SOURCE = /\.[cm]?tsx?$/;
@@ -25,7 +26,7 @@ export interface TypeScriptRewrite<Name extends string> {
   readonly imports: Readonly<Record<Name, string>>;
   /** The exports each module no longer has: an import of one goes when the file no longer reads it. */
   readonly removed: ReadonlyMap<string, ReadonlySet<string>>;
-  readonly dependencies: ManifestDependencies;
+  readonly dependencies: ImportedPackages;
   /** Records the rewrites of one file. */
   rewrite(file: FileRewrite<Name>): void;
 }
@@ -59,9 +60,8 @@ export async function rewriteTypeScript<Name extends string>(
     nextSteps.push(...after.nextSteps);
     if (after.text === before) return;
     tree.write(path, after.text);
-    const { onto, alongside } = migration.dependencies;
     const packages = new Set(
-      [onto, ...alongside].filter((added) =>
+      importedPackages(migration.dependencies).filter((added) =>
         after.modules.some(
           (module) => module === added || module.startsWith(`${added}/`),
         ),
@@ -70,7 +70,7 @@ export async function rewriteTypeScript<Name extends string>(
     if (packages.size > 0) importers.set(path, packages);
   });
   nextSteps.push(
-    ...addDependencies(tree, migration.name, migration.dependencies, importers),
+    ...addImported(tree, migration.name, migration.dependencies, importers),
   );
   await formatFiles(tree);
   return { nextSteps };

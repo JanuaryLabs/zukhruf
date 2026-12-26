@@ -6,8 +6,9 @@ import { basename, dirname, join, posix } from 'node:path';
 import { workspaceRoot } from '@nx/devkit';
 
 import { describe, test } from '@zukhruf/parameterized-test';
-import { Command, ExitError } from '@zukhruf/process';
+import { ExitError } from '@zukhruf/process';
 
+import { runModule } from './testing/run-module.ts';
 import { isRecord } from './unknown-values.ts';
 
 // A lint input of { externalDependencies: ['@zukhruf/eslint'] } hashes only
@@ -55,11 +56,7 @@ process.stdout.write(
 `;
 
 async function loadsOf(specifier: string): Promise<Load[]> {
-  const run = await new Command(
-    process.execPath,
-    ['--input-type=module', '--eval', recorder, import.meta.resolve(specifier)],
-    { env: process.env, clock: globalThis, name: `import(${specifier})` },
-  ).run();
+  const run = await runModule(recorder, [import.meta.resolve(specifier)]);
   if (run.exitCode !== 0) throw new ExitError(`import(${specifier})`, run);
   const loads: unknown = JSON.parse(run.stdout);
   if (!Array.isArray(loads)) throw new Error('The child printed no loads.');
