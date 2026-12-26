@@ -116,6 +116,64 @@ test('a package outside the packageGroup, and a pin that names no version, keep 
   assert.deepEqual(after.devDependencies, before.devDependencies);
 });
 
+test('a value that is no string, for a package outside the packageGroup, is left as it is', async () => {
+  const tree = await migratedWorkspace();
+  updateJson(
+    tree,
+    webPath,
+    (manifest: { dependencies: Record<string, unknown> }) => {
+      manifest.dependencies['left-pad'] = null;
+      return manifest;
+    },
+  );
+
+  await moveZukhrufPinsInProjectManifests(tree);
+
+  const { dependencies } = readJson<Manifest>(tree, webPath);
+  assert.equal(dependencies['left-pad'], null);
+  assert.equal(dependencies['@zukhruf/ui'], target);
+});
+
+test('a value that is no string, for a package of the packageGroup, is left as it is', async () => {
+  const tree = await migratedWorkspace();
+  updateJson(
+    tree,
+    webPath,
+    (manifest: { dependencies: Record<string, unknown> }) => {
+      manifest.dependencies['@zukhruf/authentication'] = null;
+      manifest.dependencies['@zukhruf/shadcn'] = 5;
+      return manifest;
+    },
+  );
+
+  await moveZukhrufPinsInProjectManifests(tree);
+
+  const { dependencies } = readJson<Manifest>(tree, webPath);
+  assert.equal(dependencies['@zukhruf/authentication'], null);
+  assert.equal(dependencies['@zukhruf/shadcn'], 5);
+  assert.equal(dependencies['@zukhruf/ui'], target);
+});
+
+test('with a value that is no string for @zukhruf/nx in the root, no project pin moves and a next step says why', async () => {
+  const tree = await migratedWorkspace();
+  updateJson(
+    tree,
+    rootPath,
+    (manifest: { devDependencies: Record<string, unknown> }) => {
+      manifest.devDependencies['@zukhruf/nx'] = 5;
+      return manifest;
+    },
+  );
+  const before = readJson<Manifest>(tree, webPath);
+
+  const { nextSteps } = await moveZukhrufPinsInProjectManifests(tree);
+
+  assert.deepEqual(readJson<Manifest>(tree, webPath), before);
+  assert.deepEqual(nextSteps, [
+    'move-zukhruf-pins-in-project-manifests: package.json pins @zukhruf/nx at 5, not at one version, so no project pin moves (#5688)',
+  ]);
+});
+
 test('a second run writes nothing and gives no next step', async () => {
   const tree = await migratedWorkspace();
   await moveZukhrufPinsInProjectManifests(tree);

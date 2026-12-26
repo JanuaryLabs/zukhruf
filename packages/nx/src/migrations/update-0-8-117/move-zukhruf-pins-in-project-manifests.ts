@@ -10,18 +10,16 @@ import {
 } from '@nx/devkit';
 import { satisfies, validRange } from 'semver';
 
+import { parsePin } from '../pin.ts';
 import { updateJsonIfChanged } from '../workspace.ts';
 
 interface Manifest {
-  dependencies?: Record<string, string>;
-  devDependencies?: Record<string, string>;
+  dependencies?: Record<string, unknown>;
+  devDependencies?: Record<string, unknown>;
   peerDependencies?: Record<string, string>;
 }
 
 const name = 'move-zukhruf-pins-in-project-manifests';
-
-/** An exact, `^` or `~` pin of one version. nx migrate writes the exact form. */
-const PIN = /^(?<style>[\^~]?)(?<version>\d+\.\d+\.\d+(?:-[\w.]+)?)$/;
 
 /** The @zukhruf packages that `nx migrate @zukhruf/nx` moves with it: `packageGroup` of this package. */
 function packageGroup(): ReadonlySet<string> {
@@ -50,7 +48,7 @@ export default async function moveZukhrufPinsInProjectManifests(
   const rootPin =
     root.devDependencies?.['@zukhruf/nx'] ?? root.dependencies?.['@zukhruf/nx'];
   const version =
-    rootPin === undefined ? undefined : PIN.exec(rootPin)?.groups?.['version'];
+    typeof rootPin === 'string' ? parsePin(rootPin)?.version : undefined;
   if (version === undefined) {
     return {
       nextSteps: [
@@ -71,10 +69,11 @@ export default async function moveZukhrufPinsInProjectManifests(
         for (const pins of [manifest.dependencies, manifest.devDependencies]) {
           if (pins === undefined) continue;
           for (const [pkg, pin] of Object.entries(pins)) {
-            const style = PIN.exec(pin)?.groups?.['style'];
-            // file:, workspace: and other non-version pins have no style and stay.
-            if (!group.has(pkg) || style === undefined) continue;
-            const moved = `${style}${version}`;
+            if (!group.has(pkg) || typeof pin !== 'string') continue;
+            const parsed = parsePin(pin);
+            // file:, workspace: and other specs that are no pin stay.
+            if (parsed === undefined) continue;
+            const moved = `${parsed.operator}${version}`;
             if (pin === moved) continue;
             pins[pkg] = moved;
             nextSteps.push(
