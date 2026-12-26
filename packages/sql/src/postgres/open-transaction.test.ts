@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import { setImmediate as afterPendingReactions } from 'node:timers/promises';
 import { Worker } from 'node:worker_threads';
 
+import { Latch } from '@zukhruf/async';
 import { test } from '@zukhruf/parameterized-test';
 
 import {
@@ -964,6 +965,192 @@ test('a statement with a signal that already aborted rejects with its reason and
     isReason,
   );
   assert.deepEqual(sent, []);
+});
+
+const innerRuns = {
+  name: 'TypeError',
+  message:
+    'An inner transaction of the transaction runs: wait for its end, or run the call on the transaction that its work gets.',
+};
+
+type Hold = (outer: PostgresQueryable) => Promise<PostgresQueryable>;
+
+void test.each(
+  [
+    {
+      second: 'beside an inner transaction',
+      place: async (outer: PostgresQueryable, hold: Hold) => {
+        await hold(outer);
+        return outer;
+      },
+      held: 1,
+    },
+    {
+      second: 'beside an inner transaction that opened one of its own',
+      place: async (outer: PostgresQueryable, hold: Hold) => {
+        await hold(await hold(outer));
+        return outer;
+      },
+      held: 2,
+    },
+    {
+      second: 'on an inner transaction, beside the one that it opened',
+      place: async (outer: PostgresQueryable, hold: Hold) => {
+        const inner = await hold(outer);
+        await hold(inner);
+        return inner;
+      },
+      held: 2,
+    },
+    {
+      second:
+        'beside the inner transaction that an ended inner transaction did not wait for',
+      place: async (outer: PostgresQueryable, hold: Hold) => {
+        await outer.transaction(hold);
+        return outer;
+      },
+      held: 1,
+    },
+    {
+      second: 'on an inner transaction that ended, beside another one',
+      place: async (outer: PostgresQueryable, hold: Hold) => {
+        const ended = await outer.transaction(async (inner) => inner);
+        await hold(outer);
+        return ended;
+      },
+      held: 1,
+    },
+  ],
+  ({ second, place, held }) =>
+    test(`a second inner transaction, ${second}, rejects with a TypeError, runs no work and sends nothing, and the others go on`, async () => {
+      // Arrange
+      const { open, sent } = transaction();
+      const gate = new Latch();
+      const running: Promise<unknown>[] = [];
+      const hold: Hold = async (outer) => {
+        const started = Promise.withResolvers<PostgresQueryable>();
+        running.push(
+          outer.transaction(async (inner) => {
+            started.resolve(inner);
+            await gate.wait();
+            await inner.query('held', []);
+          }),
+        );
+        return started.promise;
+      };
+
+      // Act
+      const value = await open.run(async (outer) => {
+        const at = await place(outer, hold);
+        await assert.rejects(
+          at.transaction((inner) => inner.query('second', [])),
+          innerRuns,
+        );
+        gate.open();
+        await Promise.all(running);
+        await outer.transaction((inner) => inner.query('after', []));
+        return 'the value of the work';
+      }, undefined);
+
+      // Assert
+      assert.equal(value, 'the value of the work');
+      assert.deepEqual(sent, [
+        ...Array.from({ length: held }, () => 'held'),
+        'after',
+      ]);
+    }),
+);
+
+void test.each(
+  [
+    {
+      next: 'after one that ended',
+      open: async (outer: PostgresQueryable) => {
+        await outer.transaction((inner) => inner.query('first', []));
+        await outer.transaction((inner) => inner.query('second', []));
+      },
+    },
+    {
+      next: 'after one whose work threw',
+      open: async (outer: PostgresQueryable) => {
+        const failure = new Error('the inner work failed');
+        await assert.rejects(
+          outer.transaction(async (inner) => {
+            await inner.query('first', []);
+            throw failure;
+          }),
+          (error) => error === failure,
+        );
+        await outer.transaction((inner) => inner.query('second', []));
+      },
+    },
+    {
+      next: 'after one whose own signal aborted, whose work never ends',
+      open: async (outer: PostgresQueryable) => {
+        const controller = new AbortController();
+        const reason = new Error('the caller left');
+        const aborted = outer.transaction(
+          async (inner) => {
+            await inner.query('first', []);
+            controller.abort(reason);
+            await new Latch().wait();
+          },
+          { signal: controller.signal },
+        );
+        await assert.rejects(aborted, (error) => error === reason);
+        await outer.transaction((inner) => inner.query('second', []));
+      },
+    },
+    {
+      next: 'that an inner transaction opens itself',
+      open: async (outer: PostgresQueryable) => {
+        await outer.transaction(async (inner) => {
+          await inner.query('first', []);
+          await inner.transaction((nested) => nested.query('second', []));
+        });
+      },
+    },
+    {
+      next: 'beside statements of the transaction that run',
+      open: async (outer: PostgresQueryable) => {
+        await Promise.all([
+          outer.query('first', []),
+          outer.transaction((inner) => inner.query('second', [])),
+        ]);
+      },
+    },
+  ],
+  ({ next, open: opens }) =>
+    test(`an inner transaction ${next} runs`, async () => {
+      // Arrange
+      const { open, sent } = transaction();
+
+      // Act
+      await open.run(opens, undefined);
+
+      // Assert
+      assert.deepEqual(sent, ['first', 'second']);
+    }),
+);
+
+test('a second inner transaction with a signal that already aborted rejects with its reason', async () => {
+  // Arrange
+  const { open } = transaction();
+  const reason = new Error('the caller left');
+  const gate = new Latch();
+
+  // Act and assert
+  await open.run(async (outer) => {
+    const first = outer.transaction(() => gate.wait());
+    await assert.rejects(
+      outer.transaction(async () => {}, {
+        signal: AbortSignal.abort(reason),
+      }),
+      (error) => error === reason,
+    );
+    gate.open();
+    await first;
+  }, undefined);
 });
 
 /**

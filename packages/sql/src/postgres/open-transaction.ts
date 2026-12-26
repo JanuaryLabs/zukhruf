@@ -118,6 +118,32 @@ function alreadyClosed(): PostgresTransactionAlreadyClosedError {
   );
 }
 
+/** The lent connections whose transaction has not ended. */
+const TRANSACTING = new WeakSet<object>();
+
+/**
+ * Takes a lent connection for one transaction until the disposal, and refuses
+ * it while another one runs there: both would share one server transaction,
+ * and the end of one would end the other (ADR 0023). `connection` stands for
+ * one lending: on postgres.js the `ReservedSql`, since a host can make two
+ * queryables over it, and on pg the `Borrowed` that the package makes for each
+ * lending. A caller checks its signal first: a call that already aborted takes
+ * nothing.
+ */
+export function takeForTransaction(connection: object): Disposable {
+  if (TRANSACTING.has(connection)) {
+    throw new TypeError(
+      'A transaction of the connection runs: run the call on the transaction that its work gets.',
+    );
+  }
+  TRANSACTING.add(connection);
+  return {
+    [Symbol.dispose]: () => {
+      TRANSACTING.delete(connection);
+    },
+  };
+}
+
 /** Postgres refuses each statement of an aborted transaction with 25P02, which names no cause. */
 function namesNoCause(error: unknown): boolean {
   return error instanceof PostgresError && error.sqlState === '25P02';
@@ -213,6 +239,8 @@ export class OpenTransaction {
   #failures: unknown[] = [];
   /** The statements that have not succeeded, in the order called: the failure of one that nobody reads fails the transaction. */
   readonly #unfinished = new Set<Statement>();
+  /** The inner transactions that run, each opened on the one before it. */
+  readonly #inner = new Set<TransactionView>();
   #calls = 0;
   /** The place of the last statement whose success the work could see. */
   #lastSeen = 0;
@@ -328,11 +356,12 @@ export class OpenTransaction {
     signal: AbortSignal | undefined,
   ): Promise<T> {
     try {
-      const value = await this.join(async (transaction) => {
-        const result = await work(transaction);
+      const resolved = async () => {
+        const result = await work(new TransactionView(this, signal));
         this.#workResolved();
         return result;
-      }, signal);
+      };
+      const value = await untilAborted(resolved(), signal);
       this.#rejectIncomplete();
       if (this.#helperWaits()) await this.settled();
       await afterPendingReactions();
@@ -392,13 +421,33 @@ export class OpenTransaction {
     if (this.#phase === 'open') this.#phase = 'ending';
   }
 
-  /** Runs the work of an inner `transaction()` in this one: no savepoint, as on SQL Server (ADR 0013). */
+  /**
+   * Runs the work of an inner `transaction()` of `outer` in this one: no
+   * savepoint, as on SQL Server (ADR 0013). While an inner transaction runs,
+   * only its own work can open another: a second one beside it would read and
+   * write between its statements, and no lock of Postgres separates two units
+   * of one transaction (ADR 0023).
+   */
   async join<T>(
+    outer: TransactionView,
     work: (transaction: PostgresQueryable) => Promise<T>,
     signal: AbortSignal | undefined,
   ): Promise<T> {
     if (this.#phase !== 'open') return this.#refuse(signal);
-    return untilAborted(work(new TransactionView(this, signal)), signal);
+    const innermost = [...this.#inner].at(-1);
+    if (innermost !== undefined && innermost !== outer) {
+      signal?.throwIfAborted();
+      throw new TypeError(
+        'An inner transaction of the transaction runs: wait for its end, or run the call on the transaction that its work gets.',
+      );
+    }
+    const inner = new TransactionView(this, signal);
+    this.#inner.add(inner);
+    try {
+      return await untilAborted(work(inner), signal);
+    } finally {
+      this.#inner.delete(inner);
+    }
   }
 
   /**
@@ -604,6 +653,10 @@ class TransactionView implements PostgresQueryable {
     },
   ): Promise<T> {
     refuseInnerIsolationLevel(options?.isolationLevel);
-    return this.#open.join(work, joinedSignal(this.#signal, options?.signal));
+    return this.#open.join(
+      this,
+      work,
+      joinedSignal(this.#signal, options?.signal),
+    );
   }
 }

@@ -1466,6 +1466,265 @@ async function noneBusy(
   }
 }
 
+void test.each([poolOfPostgresJs, ...savepointPaths], (path) =>
+  test(`a second inner transaction of a transaction of ${path.name}, while the first one runs, rejects with a TypeError, so no update of one counter is lost`, async () => {
+    // Arrange
+    await using database = await new Postgres({
+      environment: process.env,
+    }).database();
+    await using opened = await openMessages(path, database);
+    const { queryable } = opened;
+    await queryable.query(insert, [0]);
+    const read = new Latch();
+    const refused = new Latch();
+    using goesOn = new DisposableStack();
+    goesOn.defer(() => refused.open());
+    const addOne = async (inner: PostgresQueryable, goOn: Promise<void>) => {
+      const [row] = await inner.query('SELECT id FROM messages FOR UPDATE', []);
+      read.open();
+      await goOn;
+      await inner.query('UPDATE messages SET id = $1', [
+        Number(row?.['id']) + 1,
+      ]);
+    };
+
+    // Act
+    await queryable.transaction(async (transaction) => {
+      const first = transaction.transaction((inner) =>
+        addOne(inner, refused.wait()),
+      );
+      await read.wait();
+      await assert.rejects(
+        transaction.transaction((inner) => addOne(inner, Promise.resolve())),
+        {
+          name: 'TypeError',
+          message:
+            'An inner transaction of the transaction runs: wait for its end, or run the call on the transaction that its work gets.',
+        },
+      );
+      refused.open();
+      await first;
+      await transaction.transaction((inner) =>
+        addOne(inner, Promise.resolve()),
+      );
+    });
+
+    // Assert
+    assert.deepEqual(await storedIds(queryable), [2]);
+  }),
+);
+
+const connectionRuns = {
+  name: 'TypeError',
+  message:
+    'A transaction of the connection runs: run the call on the transaction that its work gets.',
+};
+
+void suite.each(savepointPaths.slice(1), (path) =>
+  suite(
+    `a second transaction of ${path.name}, while the first one runs`,
+    () => {
+      void test.each(
+        [
+          {
+            ends: 'commits',
+            end: async () => {},
+            outcome: { status: 'fulfilled', value: undefined },
+            stored: [1, 4],
+          },
+          {
+            ends: 'rolls back',
+            end: async () => {
+              throw new Error('out of stock');
+            },
+            outcome: { status: 'rejected', reason: new Error('out of stock') },
+            stored: [4],
+          },
+          {
+            ends: 'aborts',
+            end: async (controller: AbortController) => {
+              controller.abort(new Error('the caller left'));
+            },
+            outcome: {
+              status: 'rejected',
+              reason: new Error('the caller left'),
+            },
+            stored: [4],
+          },
+        ],
+        ({ ends: endsIt, end, outcome, stored }) =>
+          test(`rejects with a TypeError and runs no work, and so does a third; the first one ${endsIt}, and the next one runs`, async () => {
+            // Arrange
+            await using database = await new Postgres({
+              environment: process.env,
+            }).database();
+            await using opened = await openMessages(path, database);
+            const { queryable } = opened;
+            const controller = new AbortController();
+            const inserted = new Latch();
+            const refused = new Latch();
+            using goesOn = new DisposableStack();
+            goesOn.defer(() => refused.open());
+            const first = Promise.allSettled([
+              queryable.transaction(
+                async (transaction) => {
+                  await transaction.query(insert, [1]);
+                  inserted.open();
+                  await refused.wait();
+                  await end(controller);
+                },
+                { signal: controller.signal },
+              ),
+            ]);
+            await inserted.wait();
+
+            // Act
+            for (const id of [2, 3])
+              await assert.rejects(
+                queryable.transaction((transaction) =>
+                  transaction.query(insert, [id]),
+                ),
+                connectionRuns,
+              );
+            refused.open();
+            const [ended] = await first;
+            await queryable.transaction((transaction) =>
+              transaction.query(insert, [4]),
+            );
+
+            // Assert
+            assert.deepEqual(ended, outcome);
+            assert.deepEqual(await storedIds(queryable), stored);
+          }),
+      );
+
+      test('with a signal that already aborted, rejects with its reason, and the first one commits', async () => {
+        // Arrange
+        await using database = await new Postgres({
+          environment: process.env,
+        }).database();
+        await using opened = await openMessages(path, database);
+        const { queryable } = opened;
+        const reason = new Error('the caller left');
+        const inserted = new Latch();
+        const refused = new Latch();
+        using goesOn = new DisposableStack();
+        goesOn.defer(() => refused.open());
+        const first = queryable.transaction(async (transaction) => {
+          await transaction.query(insert, [1]);
+          inserted.open();
+          await refused.wait();
+        });
+        await inserted.wait();
+
+        // Act
+        const second = queryable.transaction(async () => {}, {
+          signal: AbortSignal.abort(reason),
+        });
+
+        // Assert
+        await assert.rejects(second, (error) => error === reason);
+        refused.open();
+        await first;
+        assert.deepEqual(await storedIds(queryable), [1]);
+      });
+    },
+  ),
+);
+
+void test.each(savepointPaths.slice(1), (path) =>
+  test(`a transaction of ${path.name} runs right after a call whose signal had already aborted, which nobody awaited`, async () => {
+    // Arrange
+    await using database = await new Postgres({
+      environment: process.env,
+    }).database();
+    await using opened = await openMessages(path, database);
+    const { queryable } = opened;
+    const reason = new Error('the caller left');
+    const aborted = Promise.allSettled([
+      queryable.transaction((transaction) => transaction.query(insert, [1]), {
+        signal: AbortSignal.abort(reason),
+      }),
+    ]);
+
+    // Act
+    await queryable.transaction((transaction) =>
+      transaction.query(insert, [2]),
+    );
+
+    // Assert
+    assert.deepEqual(await aborted, [{ status: 'rejected', reason }]);
+    assert.deepEqual(await storedIds(queryable), [2]);
+  }),
+);
+
+test('a transaction of a second PostgresJsReservedQueryable over one reserved connection, while one of the first runs, rejects with a TypeError', async () => {
+  // Arrange
+  await using database = await new Postgres({
+    environment: process.env,
+  }).database();
+  await using sql = postgresJs(database, database, 1);
+  await using reserved = await sql.reserve();
+  const refused = new Latch();
+  using goesOn = new DisposableStack();
+  goesOn.defer(() => refused.open());
+  const first = new PostgresJsReservedQueryable(reserved).transaction(
+    async (transaction) => {
+      await refused.wait();
+      return transaction.query('SELECT 1 AS one', []);
+    },
+  );
+
+  // Act
+  const second = new PostgresJsReservedQueryable(reserved).transaction(
+    async () => {},
+  );
+
+  // Assert
+  await assert.rejects(second, connectionRuns);
+  refused.open();
+  assert.deepEqual(
+    (await first).map((row) => ({ ...row })),
+    [{ one: 1 }],
+  );
+});
+
+void test.each([poolOfPostgresJs, ...savepointPaths.slice(0, 1)], (path) =>
+  test(`two transactions of ${path.name} at once run on a connection each: the one that throws leaves the rows of the other`, async () => {
+    // Arrange
+    await using database = await new Postgres({
+      environment: process.env,
+    }).database();
+    await using opened = await openMessages(path, database);
+    const { queryable } = opened;
+    const failure = new Error('out of stock');
+    const first = new Latch();
+    const second = new Latch();
+
+    // Act
+    const outcomes = await Promise.allSettled([
+      queryable.transaction(async (transaction) => {
+        await transaction.query(insert, [1]);
+        first.open();
+        await second.wait();
+        throw failure;
+      }),
+      queryable.transaction(async (transaction) => {
+        await transaction.query(insert, [2]);
+        second.open();
+        await first.wait();
+      }),
+    ]);
+
+    // Assert
+    assert.deepEqual(outcomes, [
+      { status: 'rejected', reason: failure },
+      { status: 'fulfilled', value: undefined },
+    ]);
+    assert.deepEqual(await storedIds(queryable), [2]);
+  }),
+);
+
 void suite.each([poolOfPostgresJs, ...savepointPaths], (path) =>
   suite(`the end of a transaction of ${path.name}`, () => {
     void test.each(

@@ -10,6 +10,7 @@ import {
   OpenTransaction,
   isOpen,
   noneOpen,
+  takeForTransaction,
   untilRolledBack,
 } from '../postgres/open-transaction.ts';
 import {
@@ -187,6 +188,8 @@ class NodePostgresConnection implements PostgresConnection {
     },
   ): Promise<T> {
     this.#lent.throwIfAborted();
+    options?.signal?.throwIfAborted();
+    using _taken = takeForTransaction(this.#borrowed);
     this.#transactions += 1;
     try {
       return await this.#transact(

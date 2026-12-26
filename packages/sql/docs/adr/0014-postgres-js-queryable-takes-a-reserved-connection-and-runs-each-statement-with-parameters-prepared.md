@@ -4,6 +4,8 @@ Superseded in part on 2026-12-18 (#9192) by [ADR 0019](./0019-a-data-source-lend
 
 Superseded in part on 2026-12-25 (#10575, #10540) for one sentence of the Decision: "COMMIT goes out when the work resolves, right after the statements that it left unawaited". When something still waits for one of those statements, as a helper that the work did not wait for does, COMMIT now waits for its answer, one flight more, as Ezz decided on 2026-12-25. Each other work keeps its flights. A statement that goes out before the answer to BEGIN also gets two statements in front of it, in the same flight ([ADR 0022](./0022-a-postgres-transaction-whose-work-lost-a-part-of-itself-rejects.md)).
 
+Superseded in part on 2026-12-27 (#11395) for the consequence that a host must not run two transactions at once on one reserved connection. The package now takes that duty: a second `transaction()` while one runs rejects with a `TypeError` and sends nothing ([ADR 0023](./0023-a-postgres-connection-runs-one-transaction-at-a-time-and-refuses-a-second-one.md)). A call of `query` on the queryable still runs inside its transaction.
+
 Amended on 2026-12-25 (#10511, #10512) by [ADR 0021](./0021-one-class-owns-the-end-of-a-postgres-transaction-and-commit-is-judged-by-its-command-tag.md), in two points. The rule below, the first failure in the order sent in place of a later 25P02 and else `PostgresError` 25P02, now holds for each Postgres transaction, on pg and over the pool of postgres.js too. And the command tag of COMMIT decides before the failures do: a transaction that Postgres committed resolves, also after a failure that its work undid with `ROLLBACK TO SAVEPOINT`. Before, it rejected with that failure although its rows were stored.
 
 Status: Accepted 2026-12-11 (elt #7827).

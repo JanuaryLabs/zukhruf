@@ -6,6 +6,7 @@ import { joinedSignal } from '../postgres/inner-transaction.ts';
 import {
   OpenTransaction,
   isOpen,
+  takeForTransaction,
   untilRolledBack,
 } from '../postgres/open-transaction.ts';
 import {
@@ -111,7 +112,8 @@ export class PostgresJsReservedQueryable implements PostgresQueryable {
   /**
    * Commits when the work resolves and gives the work's value, and rolls back
    * when it throws. An abort rejects with the reason once the ROLLBACK ended,
-   * so that the next call on the connection runs outside the transaction.
+   * so that the next call on the connection runs outside the transaction. A
+   * second one while it runs rejects with a TypeError (ADR 0023).
    */
   transaction<T>(
     work: (transaction: PostgresQueryable) => Promise<T>,
@@ -260,19 +262,24 @@ class PostgresJsConnection implements PostgresConnection {
 /**
  * Ends the backend of a leased connection with
  * `pg_terminate_backend(pg_backend_pid())`, which a role may call on its own
- * backend (ADR 0019). A cancel of an aborted call that reaches the server
- * after that call ended cancels this statement instead, with 57014, so it
- * runs again. Any other outcome is the end of the backend: the statement
- * fails with 57P01, or the connection closes under it.
+ * backend (ADR 0019). Two refusals leave the backend alive, so the statement
+ * runs again. A cancel of an aborted call that reaches the server after that
+ * call ended stops this statement instead, with 57014. In a transaction that a
+ * failure aborted, also one whose ROLLBACK such a cancel stopped, Postgres
+ * refuses it with 25P02, so a ROLLBACK goes before it. Any other outcome is
+ * the end of the backend: the statement fails with 57P01, or the connection
+ * closes under it.
  */
 async function terminate(sql: postgres.ReservedSql): Promise<void> {
+  const end = 'SELECT pg_terminate_backend(pg_backend_pid())';
+  let text = end;
   for (;;) {
     try {
-      await sql.unsafe('SELECT pg_terminate_backend(pg_backend_pid())');
+      await sql.unsafe(text);
       return;
     } catch (error) {
-      // The code of a statement that a cancel stopped.
-      if (!hasCode(error, '57014')) return;
+      if (hasCode(error, '25P02')) text = `ROLLBACK; ${end}`;
+      else if (!hasCode(error, '57014')) return;
     }
   }
 }
@@ -386,6 +393,7 @@ async function onReserved<T>(
   lending: Lending | undefined,
 ): Promise<T> {
   signal?.throwIfAborted();
+  using _taken = takeForTransaction(sql);
   // The outcome of BEGIN, once it went out.
   const outcomes: Promise<void>[] = [];
   const begin = () => {
@@ -423,7 +431,7 @@ async function onReserved<T>(
       return rows;
     },
   );
-  return open.end(
+  return await open.end(
     {
       work: () =>
         untilAborted(

@@ -13,7 +13,12 @@ export type PostgresRow = Readonly<Record<string, unknown>>;
 export type PostgresIsolationLevel =
   'read committed' | 'repeatable read' | 'serializable';
 
-/** The port that a store calls: each adapter and the transaction that it gives implement it (ADR 0002, ADR 0012). */
+/**
+ * The port that a store calls: each adapter and the transaction that it gives
+ * implement it (ADR 0002, ADR 0012). While an inner transaction of a
+ * transaction runs, a second one beside it rejects with a TypeError
+ * (ADR 0023).
+ */
 export interface PostgresQueryable {
   query(
     sql: string,
@@ -44,7 +49,8 @@ export interface PostgresDataSource extends PostgresQueryable {
 /**
  * One connection of a pool, for its borrower alone: its session keeps its
  * settings, TEMP tables and session locks between calls (ADR 0019). A call
- * after `release()` or `destroy()` rejects with PostgresConnectionClosedError.
+ * after `release()` or `destroy()` rejects with PostgresConnectionClosedError,
+ * and a second `transaction()` while one runs with a TypeError (ADR 0023).
  */
 export interface PostgresConnection extends PostgresQueryable, AsyncDisposable {
   /**
