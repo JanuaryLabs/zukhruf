@@ -35,7 +35,7 @@ The package runs the programs of systemd, and `systemctl` is its interface to a 
 - `wait()` needs systemd 263. On 259 it rejects with a `ProgramFailedError`. `start({ wait: true })` works on both.
 - The package depends on the text that the programs print. `list-jobs` prints columns also with `--output=json`, so `Jobs` reads the columns.
 - `Busctl` takes each connection that `Manager` takes, because `busctl` has the same options for it.
-- **Open: may the package read properties with `busctl get-property`?** For a service with a quota or accounting key, such as `StateDirectoryQuota`, `systemctl show` fails until the folder of the key is there. So `state()` and `install()` reject. A read through `busctl` would widen the use that this record allows. Backlog #10663 has the question, and it is not decided. Until then, the README names the limit under "What an install does not promise".
+- **Open: may the package read properties with `busctl get-property`?** For a service with a quota or accounting key, such as `StateDirectoryQuota`, `systemctl show` fails until the folder of the key is there. So `state()` and `install()` reject. A read through `busctl` would widen the use that this record allows. Backlog #10663 has the question, and it is not decided. Until then, the README names the limit under "What an install does not promise". Decided on 2026-12-26 by Ezz ("README limit"): the package does not read properties through `busctl`, and the README names the limit (#10663, done).
 
 ## Confirmation
 
