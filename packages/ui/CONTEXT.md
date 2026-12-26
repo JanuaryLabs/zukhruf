@@ -17,7 +17,7 @@ A component of `@zukhruf/shadcn` that a component of this package uses, for exam
 _Avoid_: Base component (zukhruf uses base for its lowest layer), primitive
 
 **Loading**:
-The state of `TheButton` while the `loading` prop is true. The button is disabled in this state, but it keeps the keyboard focus, unless the app also gives `disabled`.
+The state of `TheButton` while the `loading` prop is true. The button is disabled in this state, but it keeps the keyboard focus, unless the app also gives `disabled`. `Confirm` and `ConfirmDialog` have the same prop: there it means that the action runs, so the user cannot close the dialog, and the root gives it to its button.
 _Avoid_: Busy, pending (a pending promise is a different thing)
 
 **Delay**:
