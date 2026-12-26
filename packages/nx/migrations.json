@@ -41,7 +41,7 @@
       "implementation": "./dist/migrations/update-0-8-66/rename-eslint-react-config.js"
     },
     "move-peers-in-project-manifests": {
-      "version": "0.8.817",
+      "version": "0.8.818",
       "description": "A package that packageJsonUpdates moves in the root package.json moves in each project's package.json that declares it too, in the section that declares it, never down and never into a project that does not declare it, so the root and the apps install one copy, one React; each move is logged (#5296).",
       "implementation": "./dist/migrations/update-0-8-70/move-peers-in-project-manifests.js"
     },
@@ -319,6 +319,11 @@
       "version": "0.8.817",
       "description": "Each backend that node-app wrote gets the OpenTelemetry start that node-app writes now (#9833, ADR 0042), as a whole or not at all: src/instrumentation.ts, which starts the SDK when OTEL_EXPORTER_OTLP_ENDPOINT is set; node --import of src/env.ts and src/instrumentation.ts in the first line of src/server.ts, in the CMD of the Dockerfile and in src/testing/server.ts; the edits of src/server.ts, src/app.ts, src/logging.ts, src/env.ts and src/startup.ts; the entries and splitting of an esbuild build target; OTEL_LOG_LEVEL=warn in serve and in the image; four dependencies, where a version that is there stays; protobufjs: false in the root allowScripts; and two commented lines in .env.example and .env. A backend with a src/instrumentation.ts of its own stays, with one next step. A backend with a file that lost the lines of node-app stays as a whole, with a next step for each such file and one that names the start command.",
       "implementation": "./dist/migrations/update-0-8-817/start-backends-with-opentelemetry.js"
+    },
+    "move-backends-to-newest-hono-and-evlog": {
+      "version": "0.8.818",
+      "description": "node-app writes hono 5.0.6, with the security fixes of 5.0.5, evlog 2.41.0 and @hono/node-server 2.2.0, which needs Node.js 22.12 (#9833), and the packageJsonUpdates entry of 0.8.818 moves the three in a root package.json that declares them. node-app pins evlog and @hono/node-server in the backend alone, so in each backend that node-app wrote (a project whose src/server.ts has the line // @nx-target-name: serve) each of the three that is declared below node-app's pin moves to it, in its section and never down; a value that names no version, such as workspace:*, stays. Each move is logged, with the npm install it needs.",
+      "implementation": "./dist/migrations/update-0-8-818/move-backends-to-newest-hono-and-evlog.js"
     }
   },
   "packageJsonUpdates": {
@@ -466,6 +471,23 @@
       "packages": {
         "@opentelemetry/api": {
           "version": "1.9.0",
+          "alwaysAddToPackageJson": false
+        }
+      }
+    },
+    "0.8.818": {
+      "version": "0.8.818",
+      "packages": {
+        "hono": {
+          "version": "5.0.6",
+          "alwaysAddToPackageJson": false
+        },
+        "evlog": {
+          "version": "2.41.0",
+          "alwaysAddToPackageJson": false
+        },
+        "@hono/node-server": {
+          "version": "2.2.0",
           "alwaysAddToPackageJson": false
         }
       }

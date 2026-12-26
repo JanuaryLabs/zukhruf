@@ -74,10 +74,10 @@ test('a backend that node-app wrote for hono 4 gets the pins and the route step 
   );
   assert.equal(tree.read(loggingPath, 'utf-8'), hono5Logging);
   assert.deepEqual(nextSteps, [
-    `move-backends-to-hono-5: ${manifestPath} hono 4.13.20 -> 5.0.3`,
-    `move-backends-to-hono-5: ${manifestPath} evlog 2.35.1 -> 2.40.1`,
+    `move-backends-to-hono-5: ${manifestPath} hono 4.13.20 -> 5.0.6`,
+    `move-backends-to-hono-5: ${manifestPath} evlog 2.35.1 -> 2.41.0`,
     `move-backends-to-hono-5: ${manifestPath} @sdk-it/hono 0.53.10 -> 0.53.43`,
-    `move-backends-to-hono-5: ${manifestPath} @hono/node-server 2.1.9 -> 2.1.13`,
+    `move-backends-to-hono-5: ${manifestPath} @hono/node-server 2.1.9 -> 2.2.0`,
     `move-backends-to-hono-5: ${loggingPath} stamps the route that answered, not its own, on Hono 5`,
   ]);
 });
@@ -103,7 +103,7 @@ test('a pin above node-app’s stays, a range below it moves, and a hono package
   assert.equal(dependencies?.['evlog'], '2.99.0');
   assert.equal(dependencies['@hono/node-server'], undefined);
   assert.equal(dependencies['hono'], undefined);
-  assert.deepEqual(devDependencies, { hono: '5.0.3' });
+  assert.deepEqual(devDependencies, { hono: '5.0.6' });
 });
 
 test('a logging.ts that calls routePath() in another form stays, and each call is a next step with its line', async () => {

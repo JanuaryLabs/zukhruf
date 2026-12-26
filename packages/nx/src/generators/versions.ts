@@ -44,7 +44,7 @@ export const rootToolVersions = {
 export const appPackageVersions = {
   // node-app: the runtime of the backend, and its build tools.
   '@godaddy/terminus': '4.12.1',
-  '@hono/node-server': '2.1.13',
+  '@hono/node-server': '2.2.0',
   // The four of OpenTelemetry are the latest on 2026-12-26 (#9833). The API
   // stays a range: the SDK and each traced library share one copy of it, and
   // some of them pin another version (ADR 0042).
@@ -60,8 +60,8 @@ export const appPackageVersions = {
   // The Nx generators add these two with a range.
   '@types/node': '26.6.6',
   tslib: '2.9.1',
-  evlog: '2.40.1',
-  hono: '5.0.3',
+  evlog: '2.41.0',
+  hono: '5.0.6',
   zod: '4.6.7',
   // pair: the generated client imports it. sdk-it 0.53.43 writes ^4.0.1 in
   // the client manifest, so the web app takes the same version.
