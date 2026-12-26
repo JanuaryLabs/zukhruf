@@ -41,9 +41,11 @@
  *   data)`. This module parses a pty-req of a ServerConn itself, before that
  *   handler.
  */
-import { createRequire } from 'node:module';
-
 import type { Connection, ServerChannel, Session } from 'ssh2';
+import channelModule from 'ssh2/lib/Channel.js';
+import constants from 'ssh2/lib/protocol/constants.js';
+import messageHandlers from 'ssh2/lib/protocol/handlers.js';
+import utilities from 'ssh2/lib/protocol/utils.js';
 
 interface ChannelEnd {
   readonly id: number;
@@ -104,15 +106,11 @@ function isChannelModule(value: unknown): value is { Channel: ChannelClass } {
   );
 }
 
-const load = createRequire(import.meta.url);
-
-const channelModule: unknown = load('ssh2/lib/Channel.js');
 if (!isChannelModule(channelModule)) {
   throw new Error('ssh: ssh2/lib/Channel.js exports no Channel class');
 }
 const { Channel } = channelModule;
 
-const utilities: unknown = load('ssh2/lib/protocol/utils.js');
 if (
   typeof utilities !== 'object' ||
   utilities === null ||
@@ -123,7 +121,6 @@ if (
 }
 const { sendPacket } = utilities;
 
-const constants: unknown = load('ssh2/lib/protocol/constants.js');
 if (
   typeof constants !== 'object' ||
   constants === null ||
@@ -147,7 +144,6 @@ const modeNames = new Map<number, string>([
   [42, 'IUTF8'],
 ]);
 
-const messageHandlers: unknown = load('ssh2/lib/protocol/handlers.js');
 if (!isHandlerTable(messageHandlers)) {
   throw new Error('ssh: ssh2/lib/protocol/handlers.js is not a handler table');
 }

@@ -474,6 +474,27 @@ The end of the loop refuses each forward that still waits for the loop, and each
 
 An `error` event of `stdout`, `stderr`, an accepted channel or a channel of `forward()` does not end the server process when nothing listens for it. A promise that the package returns is the host's to handle, and Node ends the process at a rejection that nothing handles. `ServerConn.handshake` rejects when a client leaves before its login, as a port scan does, and `exit()` rejects when a client leaves before it took the output. So the example above gives each promise its `catch` at once. A `Promise.allSettled` after the loop is too late: the loop goes on while the connection is open.
 
+## Bundle the package
+
+A host can ship a bundle with no node_modules. ssh2 is CommonJS, so an ES module bundle gives it `require` and `__dirname`. Its optional native part `cpu-features` stays out of the bundle, and ssh2 runs without it:
+
+```ts
+import { build } from 'esbuild';
+
+await build({
+  entryPoints: ['src/main.ts'],
+  outfile: 'dist/main.mjs',
+  bundle: true,
+  format: 'esm',
+  platform: 'node',
+  external: ['cpu-features'],
+  banner: {
+    js: "import { createRequire as nodeCreateRequire } from 'node:module'; const require = nodeCreateRequire(import.meta.url);",
+  },
+  define: { __dirname: 'import.meta.dirname' },
+});
+```
+
 ## Errors
 
 Each class marks a different next step for the caller.
