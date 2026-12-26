@@ -78,20 +78,14 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 
 ## Key shapes copied from LiteLLM
 
-**`KEYS`: the shapes of a key that the message of a `ModelCallError` masks.**
-
-- Source: `_build_secret_patterns` of LiteLLM, `litellm/litellm_core_utils/secret_redaction.py:23-94`, read on 2026-12-24 at commit 554af959. ADR 0030 names no version. It is Python, so there is nothing to import.
-- Copy: `src/calls/model-call-error.ts`, which the constructor of `ModelCallError` uses (docs/adr/0030).
-- Same: the shapes, not the text of the patterns: a value after an `api key` label, a key in a URL query, a `Bearer` token, the prefixes `sk-`, `AIza` and `dapi`, a Google `ya29.` token, an AWS access key id (`AKIA`, `ASIA`) and a JWT.
-- Differs: the copy leaves out the labels for passwords, databases and private keys. It adds the prefixes of other providers, with 16 or more characters after each prefix, and a run of 32 or more letters and digits that holds a digit, except a request id. It keeps the label before a value, where LiteLLM replaces both, and it writes `[redacted]`, not `REDACTED`.
-- Rule: a new shape or a fix in LiteLLM for a key that a provider's message can hold goes into the copy.
+The seven shapes moved to `redactSecrets` of `@zukhruf/errors` (#11324), and [its ledger](../../errors/docs/copied-code.md) records them. `BARE_KEY` in `src/calls/model-call-error.ts` stays here: a run of 32 or more letters and digits that holds a digit, except a request id. LiteLLM has no such shape, so it is no copy (docs/adr/0030).
 
 ## Third-party text made safe for a terminal, in two repositories
 
 **The text of a provider, safe on one line of a terminal.** Strike 2 (#10788), which waits for a third consumer.
 
 - Source: `foreign` in `packages/cli/src/render.ts` of the capricious repository.
-- Copy: `printable`, with its patterns `CONTROLS` and `KEYS`, in `src/calls/model-call-error.ts`, which the constructor of `ModelCallError` uses (docs/adr/0030).
+- Copy: `printable`, with its patterns `CONTROLS` and `BARE_KEY` and `redactSecrets` of `@zukhruf/errors`, in `src/calls/model-call-error.ts`, which the constructor of `ModelCallError` uses (docs/adr/0030).
 - Same: only the first 10,000 characters are read, `stripVTControlCharacters` of `node:util` removes the sequences, then a pattern removes the explicit direction controls (U+202A to U+202E, U+2066 to U+2069). No other control character stays. The result is one line, and an `…` ends a text that is cut, but not always one that only the bound cuts. `foreign` has the bound and the direction controls since capricious #10790.
 - Differs, by design: `printable` makes one space of each run of white space, and removes every other control character, because a space inside a key hides the key from its mask; `foreign` puts a space for a run of control characters and leaves other white space as it is. `printable` masks keys. `printable` folds the lines into one and cuts at 400 characters, and `foreign` ends at the first line break and cuts at 200.
 - Rule: mirror every fix in both copies and name both files in the commit.

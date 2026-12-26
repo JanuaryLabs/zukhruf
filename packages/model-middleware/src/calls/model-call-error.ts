@@ -16,7 +16,7 @@ import {
 } from '@ai-sdk/provider';
 import { RetryError, StreamProviderError } from 'ai';
 
-import { ErrorScope } from '@zukhruf/errors';
+import { ErrorScope, redactSecrets } from '@zukhruf/errors';
 
 const errors = new ErrorScope('@zukhruf/model-middleware');
 
@@ -286,21 +286,13 @@ function field(value: unknown, key: string): unknown {
 }
 
 /**
- * The shapes of a key, after LiteLLM's `secret_redaction.py` (ADR 0030). The
- * first two find a key of any shape by the label before it, which stays. The
- * last one needs no brand: a run of 32 or more letters and digits with a digit,
- * but not a request id, which a provider asks the person to quote.
+ * A key with no brand and no label: a run of 32 or more letters and digits with
+ * a digit, but not a request id, which a provider asks the person to quote. It
+ * is not a shape of `redactSecrets`, as in a stack text it is most often a hash
+ * or a name (ADR 0030).
  */
-const KEYS: readonly RegExp[] = [
-  /(?<=(?<![a-z0-9])api[ _-]?key['"]? ?[:=] ?['"]?)(?=[\w.~+/-]*\d)[\w.~+/-]{8,}(?![\w*])/gi,
-  /(?<=[?&](?:api[_-]?key|key|access_token|token|sig)=)[^\s&'"]+/gi,
-  /(?<=\bBearer )(?=[\w.~+/-]*\d|[\w.~+/-]{20})[\w.~+/-]{10,}=*/gi,
-  /(?<![A-Za-z0-9])(?:sk[-_]|csk-|gsk_|xai-|hf_|dapi|AIza|AQ\.|vck_|pplx-|nvapi-|r8_|fw_|pa-)[\w-]{16,}/g,
-  /(?<![A-Za-z0-9])ya29\.[\w.~+/-]{20,}/g,
-  /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g,
-  /(?<![\w-])eyJ[\w-]{10,}\.[\w-]+\.[\w-]*/g,
-  /(?<![a-z0-9]|\breq_|\brequest id:? )(?=[a-z]*\d)[a-z0-9]{32,}/gi,
-];
+const BARE_KEY =
+  /(?<![a-z0-9]|\breq_|\brequest id:? )(?=[a-z]*\d)[a-z0-9]{32,}/gi;
 
 /**
  * What `stripVTControlCharacters` leaves and a terminal still obeys: a control
@@ -326,13 +318,11 @@ const READ_LIMIT = 10_000;
  * shape.
  */
 function printable(message: string): string {
-  const line = KEYS.reduce(
-    (text, key) => text.replace(key, '[redacted]'),
-    stripVTControlCharacters(message.slice(0, READ_LIMIT))
-      .replace(CONTROLS, '')
-      .replace(/\s+/g, ' ')
-      .trim(),
-  );
+  const clean = stripVTControlCharacters(message.slice(0, READ_LIMIT))
+    .replace(CONTROLS, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const line = redactSecrets(clean).replace(BARE_KEY, '[redacted]');
   return line.length > MESSAGE_LIMIT
     ? `${line.slice(0, MESSAGE_LIMIT - 1)}…`
     : line;
