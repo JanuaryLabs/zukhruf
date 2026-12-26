@@ -32,6 +32,7 @@ import { isReason, leaving } from './leaving.ts';
 import { ModelPrices, noUsage } from './model-prices.ts';
 import { nothingStarted } from './nothing-started.ts';
 import { Reference, type SavedEntry } from './reference.ts';
+import { replyCost } from './reply-cost.ts';
 import { type Format, requestsSha256 } from './requests-sha256.ts';
 import type { BatchApi, Route } from './route.ts';
 import type { Refusal, Sending } from './sending.ts';
@@ -631,7 +632,7 @@ export class ProviderBatch implements Batch {
 
   // An item with its lane's route and the model its request was sent to,
   // and a succeeded one with its cost at the batch price of the route's
-  // provider and that model (ADR 0009).
+  // provider and that model (ADR 0009), or its costError.
   #routed(item: BatchItem, lane: Lane): RoutedResult {
     const sent = model(lane, item.id);
     if (item.status !== 'succeeded')
@@ -640,7 +641,7 @@ export class ProviderBatch implements Batch {
       ...item,
       route: lane.route,
       model: sent,
-      cost: this.#prices.cost({
+      ...replyCost(this.#prices, {
         provider: lane.route.api.provider,
         model: sent,
         usage: item.usage,

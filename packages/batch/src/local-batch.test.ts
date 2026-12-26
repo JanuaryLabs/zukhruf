@@ -3043,14 +3043,28 @@ describe('A paid reply of a LocalBatch', () => {
     ...reply('').usage,
     inputTokens: { total: 10, noCache: 0, cacheRead: 50, cacheWrite: 0 },
   };
+  // The usage of a server that reports none, as @ai-sdk/openai-compatible gives
+  // it.
+  const uncounted = {
+    inputTokens: {
+      total: undefined,
+      noCache: undefined,
+      cacheRead: undefined,
+      cacheWrite: undefined,
+    },
+    outputTokens: { total: undefined, text: undefined, reasoning: undefined },
+  };
   void parameterized.each(
     [
       {
-        name: 'that genai-prices refuses to price',
+        name: 'whose usage genai-prices refuses',
         generate: async () => ({ ...reply(secret), usage: impossible }),
+        usage: impossible,
+        costError: /cache_read_tokens \(50\)/,
+        outputError: undefined,
       },
       {
-        name: 'that a model throws as unfit and genai-prices refuses to price',
+        name: 'that a model throws as unfit, whose usage genai-prices refuses,',
         generate: async () => {
           throw new NoObjectGeneratedError({
             message: 'the reply was cut',
@@ -3064,16 +3078,42 @@ describe('A paid reply of a LocalBatch', () => {
             finishReason: 'length',
           });
         },
+        usage: impossible,
+        costError: /cache_read_tokens \(50\)/,
+        outputError: 'AI_NoObjectGeneratedError',
+      },
+      {
+        name: 'with no token counts',
+        generate: async () => ({ ...reply(secret), usage: uncounted }),
+        usage: uncounted,
+        costError: /no count of the input tokens or of the output tokens/,
+        outputError: undefined,
+      },
+      {
+        name: 'with a count of its input tokens only',
+        generate: async () => ({
+          ...reply(secret),
+          usage: { ...reply('').usage, outputTokens: uncounted.outputTokens },
+        }),
+        usage: { ...reply('').usage, outputTokens: uncounted.outputTokens },
+        costError: /no count of the input tokens or of the output tokens/,
+        outputError: undefined,
       },
     ],
     ({
       name,
       generate,
+      usage,
+      costError,
+      outputError,
     }: {
       readonly name: string;
       readonly generate: MockLanguageModelV4['doGenerate'];
+      readonly usage: Parameters<typeof asLanguageModelUsage>[0];
+      readonly costError: RegExp;
+      readonly outputError: string | undefined;
     }) =>
-      test(`${name} stops the batch with an error that names its request and holds no text of it`, async () => {
+      test(`${name} is succeeded with a costError and no cost, keeps its text and usage, and the next request is sent`, async () => {
         // Arrange
         const batch = new LocalBatch({
           provider: new MockProviderV4({
@@ -3085,31 +3125,33 @@ describe('A paid reply of a LocalBatch', () => {
           model: 'ok',
           concurrency: 1,
         });
-        const read: string[] = [];
 
         // Act
-        const reading = Array.fromAsync(
+        const results = await collect(
           batch.send({
             requests: [
-              ...textRequests(['q1']),
-              { id: 'q2', type: 'text', model: 'unpriceable', prompt: secret },
+              { id: 'q1', type: 'text', model: 'unpriceable', prompt: 'p' },
+              ...textRequests(['q2']),
             ],
             output: Output.text(),
             signal: undefined,
           }),
-          ({ id }) => read.push(id),
         );
 
         // Assert
-        await assert.rejects(reading, (error) => {
-          assert.ok(Error.isError(error));
-          assert.match(error.message, /request q2\b/);
-          assert.ok(Error.isError(error.cause));
-          assert.match(error.cause.message, /cache_read_tokens \(50\)/);
-          assert.ok(!inspect(error, { depth: null }).includes(secret));
-          return true;
-        });
-        assert.deepEqual(read, ['q1']);
+        const [unpriced, next] = results;
+        assert.equal(unpriced?.id, 'q1');
+        assert.equal(unpriced.status, 'succeeded');
+        assert.equal(unpriced.cost, undefined);
+        assert.equal(unpriced.costError.type, 'Error');
+        assert.match(unpriced.costError.message, costError);
+        assert.equal(unpriced.text, secret);
+        assert.equal(unpriced.usage.inputTokens, usage.inputTokens.total);
+        assert.equal(unpriced.usage.outputTokens, usage.outputTokens.total);
+        assert.equal(unpriced.outputError?.type, outputError);
+        assert.equal(next?.id, 'q2');
+        assert.equal(next.status, 'succeeded');
+        assert.deepEqual(next.cost, standardCost());
       }),
   );
 });

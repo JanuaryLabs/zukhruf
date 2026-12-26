@@ -592,7 +592,7 @@ describe('OpenRouterBatch', () => {
     assert.deepEqual(
       results.map((result) =>
         result.status === 'succeeded'
-          ? [result.id, result.output, result.cost.total_price]
+          ? [result.id, result.output, result.cost?.total_price]
           : [result.id, result.status],
       ),
       [

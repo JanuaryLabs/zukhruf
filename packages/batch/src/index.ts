@@ -4,6 +4,7 @@ export type {
   BatchOptions,
   BatchRequest,
   BatchResult,
+  Cost,
   LanguageModelProvider,
   ModelRequest,
   ProviderOptions,

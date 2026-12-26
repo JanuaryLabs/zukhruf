@@ -36,20 +36,33 @@ export type BatchOptions = {
   readonly signal: AbortSignal | undefined;
 };
 
+// What a paid reply cost in US dollars, from genai-prices (ADR 0009), or why
+// that is not known: genai-prices refused its usage, or the usage has no count
+// of the input or the output tokens. It has the form of the AI SDK's output
+// and outputError, so a caller checks costError before it reads the cost.
+export type Cost =
+  | {
+      readonly cost: ModelPriceCalculationResult;
+      readonly costError?: undefined;
+    }
+  | {
+      readonly cost?: undefined;
+      readonly costError: { readonly message: string; readonly type: string };
+    };
+
 // One result for each request, keyed by the request's id, in the order the
 // results arrive: the AI SDK's own batch item, succeeded (with its output, or
 // the outputError of a reply that does not fit the output or whose Output
 // threw), failed, cancelled or expired. The output is unknown: the caller
 // narrows it with its own schema where it reads it. A succeeded item also
-// carries its cost in US dollars, from genai-prices (ADR 0009); the other
-// items carry none.
+// carries its cost or its costError; the other items carry neither.
 export type BatchResult =
   Experimental_TextBatchItemResult<
     ToolSet,
     Output.Output<unknown>
   > extends infer Item
     ? Item extends { readonly status: 'succeeded' }
-      ? Item & { readonly cost: ModelPriceCalculationResult }
+      ? Item & Cost
       : Item
     : never;
 

@@ -31,10 +31,10 @@ type Arrival =
 // most concurrency at once, for a provider that has no batch API
 // (OpenRouter): full price, no wait. Each result comes as soon as its call
 // ends, in the shape a provider batch gives it, with its cost at the standard
-// price, so either batch replaces the other. A request with no model or
-// providerOptions takes the batch's, as in a provider batch. An AI SDK error
-// of one call is that request's failed result. A missing or refused key, which
-// would fail every request in turn, stops the batch, and so does any other
+// price or its costError, so either batch replaces the other. A request with no
+// model or providerOptions takes the batch's, as in a provider batch. An AI SDK
+// error of one call is that request's failed result. A missing or refused key,
+// which would fail every request in turn, stops the batch, and so does any other
 // error, such as an UnknownPriceError for a model that genai-prices has no price
 // for. It leaves as every error of the package does (ADR 0015). Every answer
 // that waits is read before that error, and the reader's pace holds the calls

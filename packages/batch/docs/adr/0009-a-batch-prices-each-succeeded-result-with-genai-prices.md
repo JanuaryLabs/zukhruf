@@ -1,5 +1,12 @@
 # A batch prices each succeeded result with genai-prices
 
+Changed on 2026-12-26 (#10660), by a subagent of a capricious session, after the go of Ezz on the public shape on that day (condition #5599): a succeeded item carries `cost` or `costError: { message, type }` (the exported type `Cost`), and no longer always a `cost`. A caller must check `costError` before it reads the price. One function, `replyCost` in `src/reply-cost.ts`, decides it for both batches. A cost is not known in two cases:
+
+- genai-prices refuses the usage, for example more cached input tokens than input tokens, or a negative count. Before, a local batch stopped and lost the paid answer. A provider batch stopped at that result, and each later send stopped there again.
+- The usage has no count of the input tokens or of the output tokens. The AI SDK types each count as `number | undefined`, and `@ai-sdk/openai-compatible` gives all of them `undefined` for a server that reports no usage. genai-prices prices a missing count as 0 tokens, so such a reply had a cost of 0, or of its input alone.
+
+A provider package that gives 0 for a missing count still gets a `cost` and no `costError`: this package takes a count of 0 as the count. `@openrouter/ai-sdk-provider` 3.1.0 gives 0 and 0 for a reply with no usage, so its cost is 0. `@ai-sdk/openai-compatible` 3.0.105 gives 0 for a count that is missing inside a usage block, and `undefined` only when the whole block is absent. The lookup before the send is the same as before: a model with no price is an `UnknownPriceError`, and nothing is paid. `ModelPrices.cost` still throws for a usage that genai-prices refuses, and still prices a missing count as 0.
+
 Status: accepted by Ezz on 2026-12-11.
 
 retrieval-eval priced its judge batches by hand: it read the rate from OpenRouter's model list, under a second model id beside the one it sent, and multiplied the AI SDK's `usage` by it. The package exists for the batch price, and it holds every fact a price needs: the provider, the model, the way the requests travel (a provider batch or a local batch) and the usage of each reply. A caller that prices by hand repeats this work, and can price a batch request at the standard rate.

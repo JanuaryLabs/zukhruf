@@ -19,6 +19,7 @@ import { z } from 'zod';
 
 import { Latch } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
+import { test as parameterized } from '@zukhruf/parameterized-test';
 
 import { Running } from './attempt.ts';
 import { BatchMismatchError } from './batch-mismatch-error.ts';
@@ -1199,7 +1200,7 @@ describe('ProviderBatch', () => {
     // Assert
     assert.deepEqual(
       results.map((result) =>
-        result.status === 'succeeded'
+        result.status === 'succeeded' && result.costError === undefined
           ? [result.id, result.cost.total_price > 0]
           : [result.id, result.status],
       ),
@@ -1273,6 +1274,8 @@ describe('ProviderBatch', () => {
     assert.equal(cached?.status, 'succeeded');
     assert.equal(uncached?.status, 'succeeded');
     assert.equal(cached.usage.inputTokens, uncached.usage.inputTokens);
+    assert.equal(cached.costError, undefined);
+    assert.equal(uncached.costError, undefined);
     assert.ok(cached.cost.total_price < uncached.cost.total_price);
   });
 
@@ -1323,9 +1326,99 @@ describe('ProviderBatch', () => {
     assert.equal(local?.status, 'succeeded');
     assert.equal(batched.usage.inputTokens, local.usage.inputTokens);
     assert.equal(batched.usage.outputTokens, local.usage.outputTokens);
+    assert.equal(batched.costError, undefined);
+    assert.equal(local.costError, undefined);
     assert.ok(batched.cost.total_price > 0);
     assert.equal(batched.cost.total_price * 2, local.cost.total_price);
   });
+
+  void parameterized.each(
+    [
+      {
+        name: 'whose usage genai-prices refuses',
+        // More cached input tokens than input tokens.
+        inputTokens: { total: 10, noCache: 0, cacheRead: 50, cacheWrite: 0 },
+        costError: /cache_read_tokens \(50\)/,
+      },
+      {
+        name: 'with no count of its input tokens',
+        inputTokens: {
+          total: undefined,
+          noCache: undefined,
+          cacheRead: undefined,
+          cacheWrite: undefined,
+        },
+        costError: /no count of the input tokens or of the output tokens/,
+      },
+    ],
+    ({ name, inputTokens, costError }) =>
+      test(`a result ${name} is succeeded with a costError and no cost, keeps its text, usage and output, and one send gives every result and deletes its file`, async () => {
+        // Arrange
+        await using directory = await new TemporaryFiles().directory('batch-');
+        const reference = join(directory.path, 'job.batch.json');
+        const fake = scriptedProvider({
+          pendingChecks: 0,
+          ending: 'completed',
+          answer: (id) =>
+            id === 'q2'
+              ? {
+                  type: 'text',
+                  id,
+                  status: 'succeeded',
+                  result: {
+                    ...reply('{"score":3}'),
+                    usage: { ...reply('').usage, inputTokens },
+                  },
+                }
+              : succeeded(id),
+        });
+        const batch = new ProviderBatch({
+          sending: new WaitForEnd(
+            new Route({ api: fake.provider, model: 'claude-haiku-5-5' }),
+          ),
+          progress: () => {},
+          reference,
+          interval: 1_000,
+          clock: createClock(),
+        });
+
+        // Act
+        const results = await Array.fromAsync(
+          batch.send({
+            requests: ['q1', 'q2', 'q3'].map((id) => ({
+              id,
+              type: 'text',
+              prompt: 'p',
+            })),
+            output: Output.object({ schema: score }),
+            signal: undefined,
+          }),
+        );
+
+        // Assert
+        assert.deepEqual(
+          results.map((result) => [
+            result.id,
+            result.status === 'succeeded' && result.costError === undefined,
+          ]),
+          [
+            ['q1', true],
+            ['q2', false],
+            ['q3', true],
+          ],
+        );
+        const unpriced = results[1];
+        assert.equal(unpriced?.status, 'succeeded');
+        assert.equal(unpriced.cost, undefined);
+        assert.equal(unpriced.costError.type, 'Error');
+        assert.match(unpriced.costError.message, costError);
+        assert.equal(unpriced.text, '{"score":3}');
+        assert.deepEqual(unpriced.output, { score: 3 });
+        assert.equal(unpriced.usage.inputTokens, inputTokens.total);
+        assert.equal(unpriced.usage.outputTokens, 3);
+        await assert.rejects(access(reference), { code: 'ENOENT' });
+      }),
+  );
 });
 
 // A batch API of one route that runs no model. status gives the status of
@@ -1810,7 +1903,7 @@ describe('ProviderBatch failover', () => {
       results.map((result) => [
         result.id,
         result.route === sonnet,
-        result.status === 'succeeded' ? result.cost.total_price : undefined,
+        result.status === 'succeeded' ? result.cost?.total_price : undefined,
       ]),
       [
         ['q1', true, price.total_price],

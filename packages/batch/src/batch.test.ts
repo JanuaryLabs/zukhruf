@@ -89,7 +89,7 @@ describe('the batch types', () => {
     assert.equal(score.parse(result.output).score, 2);
   });
 
-  test('a succeeded result carries its cost, and a failed result has none', async () => {
+  test('a succeeded result carries its cost, which a caller reads only after it checked costError, and a failed result has none', async () => {
     // Arrange
     const batch = new LocalBatch({
       provider: new MockProviderV4({
@@ -134,10 +134,15 @@ describe('the batch types', () => {
     const byId = new Map(results.map((result) => [result.id, result]));
     const priced = byId.get('priced');
     assert.equal(priced?.status, 'succeeded');
+    // @ts-expect-error the cost can be a costError until the caller checks it
+    assert.ok(priced.cost.total_price > 0);
+    assert.equal(priced.costError, undefined);
     assert.ok(priced.cost.total_price > 0);
     const missing = byId.get('missing');
     assert.equal(missing?.status, 'failed');
     // @ts-expect-error a failed result carries no cost
     assert.equal(missing.cost, undefined);
+    // @ts-expect-error a failed result carries no costError
+    assert.equal(missing.costError, undefined);
   });
 });
