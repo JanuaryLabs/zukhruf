@@ -244,7 +244,7 @@ export class ImportAdder<Name extends string> {
           type: ChangeType.Insert,
           index:
             first === undefined
-              ? 0
+              ? afterShebang(source.text)
               : source.text.lastIndexOf('\n', first.getStart(source) - 1) + 1,
           text: `${added.join('\n')}\n`,
         });
@@ -261,6 +261,12 @@ export class ImportAdder<Name extends string> {
   #isName(text: string): text is Name {
     return Object.hasOwn(this.#modules, text);
   }
+}
+
+/** The start of the first line that Node reads as code. */
+function afterShebang(text: string): number {
+  const shebang = ts.getShebang(text);
+  return shebang === undefined ? 0 : text.indexOf('\n', shebang.length) + 1;
 }
 
 /** The import specifier of an export under a local name. */

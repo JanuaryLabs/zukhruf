@@ -221,6 +221,7 @@
     "@zukhruf/eslint": "^0.8.70",
     "@zukhruf/evlog": "^0.8.70",
     "@zukhruf/parameterized-test": "^0.8.70",
+    "@zukhruf/shutdown": "^0.8.70",
     "@zukhruf/testing": "^0.8.70",
     "evlog": "2.40.1",
     "hono": "5.0.3"

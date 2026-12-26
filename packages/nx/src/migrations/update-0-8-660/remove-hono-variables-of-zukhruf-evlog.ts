@@ -1,16 +1,15 @@
-import { posix } from 'node:path';
-
 import {
   ChangeType,
   type StringChange,
   type Tree,
   applyChangesToString,
   formatFiles,
-  joinPathFragments,
   readJson,
   visitNotIgnoredFiles,
 } from '@nx/devkit';
 import * as ts from 'typescript';
+
+import { manifestsAbove } from '../workspace.ts';
 
 const name = 'remove-hono-variables-of-zukhruf-evlog';
 
@@ -54,7 +53,6 @@ export default async function removeHonoVariablesOfZukhrufEvlog(
   tree: Tree,
 ): Promise<{ nextSteps: string[] }> {
   const nextSteps: string[] = [];
-  const manifests = new Map<string, string | undefined>();
   const filesOf = new Map<string, string[]>();
   visitNotIgnoredFiles(tree, '', (path) => {
     if (!SOURCE.test(path)) return;
@@ -62,7 +60,7 @@ export default async function removeHonoVariablesOfZukhrufEvlog(
       path.split('/').some((part) => part === 'node_modules' || part === 'dist')
     )
       return;
-    const manifest = nearestManifest(tree, posix.dirname(path), manifests);
+    const [manifest] = manifestsAbove(tree, path);
     if (manifest === undefined) return;
     filesOf.set(manifest, [...(filesOf.get(manifest) ?? []), path]);
   });
@@ -346,23 +344,6 @@ function replace(
     { type: ChangeType.Delete, start, length: node.getEnd() - start },
     { type: ChangeType.Insert, index: start, text },
   ];
-}
-
-/** The nearest package.json up from `directory`, cached by directory. */
-function nearestManifest(
-  tree: Tree,
-  directory: string,
-  cache: Map<string, string | undefined>,
-): string | undefined {
-  if (cache.has(directory)) return cache.get(directory);
-  const path = joinPathFragments(directory, 'package.json');
-  const found = tree.exists(path)
-    ? path
-    : directory === '.' || directory === ''
-      ? undefined
-      : nearestManifest(tree, posix.dirname(directory), cache);
-  cache.set(directory, found);
-  return found;
 }
 
 function declaresEvlog(manifest: Manifest): boolean {

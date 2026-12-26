@@ -18,22 +18,25 @@
       "path": "../mutex/tsconfig.lib.json"
     },
     {
-      "path": "../parameterized-test/tsconfig.lib.json"
+      "path": "../hugging-face/tsconfig.lib.json"
     },
     {
       "path": "../fs/tsconfig.lib.json"
+    },
+    {
+      "path": "../shutdown/tsconfig.lib.json"
+    },
+    {
+      "path": "../parameterized-test/tsconfig.lib.json"
+    },
+    {
+      "path": "../evlog/tsconfig.lib.json"
     },
     {
       "path": "../eslint/tsconfig.lib.json"
     },
     {
       "path": "../testing/tsconfig.lib.json"
-    },
-    {
-      "path": "../evlog/tsconfig.lib.json"
-    },
-    {
-      "path": "../hugging-face/tsconfig.lib.json"
     }
   ]
 }
