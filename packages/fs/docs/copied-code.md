@@ -38,9 +38,10 @@ In this repository each target is in one place, except `rename` of `node:fs/prom
 ## Copied: the removal of a draft (#8995)
 
 - Source: `removeDraft` in `src/create-exclusive.ts`.
-- Copy: the disposal and `saysNoDraft` in `src/pending-file.ts`.
-- Same: `unlink` through `patiently` on the clock of the caller, and an error that says that no draft is there is no failure.
-- Differs: the disposal also takes `ELOOP` and a null byte as no draft, and looks the draft up after any other refusal. `createExclusive` does not yet (#11423). `createExclusive` rejects with the failure or warns; the disposal only warns.
+- Copy: the disposal in `src/pending-file.ts`.
+- `mayBeThere` and `saysNoDraft` are the same in `src/create-exclusive.ts` and `src/pending-file.ts`.
+- Same: `unlink` through `patiently` on the clock of the caller, an error that says that no draft is there is no failure (`ENOENT`, `ENOTDIR`, `ENAMETOOLONG`, `ELOOP` or a null byte), and after any other refusal an `lstat` looks the draft up (#11423).
+- Differs: `createExclusive` rejects with the failure or warns; the disposal only warns.
 - Rule until a third place: a fix goes into both, and the commit names both files.
 
 ## Copied: the second-copy check of a test (#10165)

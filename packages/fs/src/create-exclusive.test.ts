@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { readFile, readdir, writeFile } from 'node:fs/promises';
+import { readFile, readdir, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { text } from 'node:stream/consumers';
 import { describe } from 'node:test';
+import { setImmediate } from 'node:timers/promises';
 
 import { test } from '@zukhruf/parameterized-test';
 
@@ -13,7 +14,12 @@ import { CreateExclusiveWarning } from './index.ts';
 import { TemporaryFiles } from './temporary-files.ts';
 import { interpose } from './testing/interpose.ts';
 
-const { real, fakes: disks } = interpose('writeFile', 'link', 'unlink');
+const { real, fakes: disks } = interpose(
+  'writeFile',
+  'link',
+  'unlink',
+  'lstat',
+);
 
 /** Records each `link` with the content its source holds at that moment; every link still reaches the disk. */
 function recordLinks() {
@@ -31,15 +37,59 @@ function recordLinks() {
   };
 }
 
+/** The error of a `syscall` that the disk fails with `code`. */
+function diskFailure(code: string, syscall: string) {
+  return Object.assign(new Error(`${code}: ${syscall} failed`), {
+    code,
+    syscall,
+  });
+}
+
 /** Makes every `link` fail with `code`, as a full or broken disk would. */
 function failLink(code: string) {
   return {
     async link() {
-      throw Object.assign(new Error(`${code}: link failed`), {
-        code,
-        syscall: 'link',
-      });
+      throw diskFailure(code, 'link');
     },
+  };
+}
+
+/** Records each CreateExclusiveWarning of the creates that run on `disk`, until its disposal. */
+function recordWarnings(disk: object) {
+  const warnings: Error[] = [];
+  // The process's warnings also hold those of the tests beside it.
+  // process.emitWarning delivers on a nextTick armed in the context of its
+  // caller, so a warning of a create is heard in the disk scope of its test.
+  const onWarning = (warning: Error) => {
+    if (disks.getStore() === disk && warning.name === 'CreateExclusiveWarning')
+      warnings.push(warning);
+  };
+  process.on('warning', onWarning);
+  return {
+    /** The warnings of the creates that have settled. */
+    async heard() {
+      // The nextTick of process.emitWarning runs before this.
+      await setImmediate();
+      return warnings;
+    },
+    [Symbol.dispose]() {
+      process.off('warning', onWarning);
+    },
+  };
+}
+
+/** Refuses each write, link and removal with `EROFS`, as a read-only file system does, which refuses a removal before it looks for the file. */
+function readOnlyDisk() {
+  const refuse = (syscall: string) => async () => {
+    throw Object.assign(new Error('EROFS: read-only file system'), {
+      code: 'EROFS',
+      syscall,
+    });
+  };
+  return {
+    writeFile: refuse('open'),
+    link: refuse('link'),
+    unlink: refuse('unlink'),
   };
 }
 
@@ -83,10 +133,7 @@ async function createExclusiveUnderFileSizeLimit(
 
 /** Makes every `writeFile` put half of its content on the disk and then fail with `code`, as a disk that fills up halfway would. */
 function failWriteHalfway(code: string) {
-  const failure = Object.assign(new Error(`${code}: write failed`), {
-    code,
-    syscall: 'write',
-  });
+  const failure = diskFailure(code, 'write');
   return {
     failure,
     async writeFile(...[path, content]: Parameters<typeof real.writeFile>) {
@@ -142,10 +189,7 @@ describe('createExclusive', () => {
     await using directory = await new TemporaryFiles().directory('zukhruf-fs-');
     const path = join(directory.path, 'job.lock');
     const disk = failWriteHalfway('EIO');
-    const removal = Object.assign(new Error('EIO: unlink failed'), {
-      code: 'EIO',
-      syscall: 'unlink',
-    });
+    const removal = diskFailure('EIO', 'unlink');
 
     // Act
     const creating = disks.run(
@@ -174,57 +218,63 @@ describe('createExclusive', () => {
     // Arrange: the disk refuses the removal of the draft after the link.
     await using directory = await new TemporaryFiles().directory('zukhruf-fs-');
     const path = join(directory.path, 'job.lock');
-    const removal = Object.assign(new Error('EIO: unlink failed'), {
-      code: 'EIO',
-      syscall: 'unlink',
-    });
+    const removal = diskFailure('EIO', 'unlink');
     const disk = {
       async unlink() {
         throw removal;
       },
     };
-    // The process's warnings also hold those of the tests beside it.
-    // process.emitWarning delivers on a nextTick armed in the context of its
-    // caller, so a warning of this create is heard in this test's disk scope.
-    const warned = Promise.withResolvers<Error>();
-    const onWarning = (warning: Error) => {
-      if (
-        disks.getStore() === disk &&
-        warning.name === 'CreateExclusiveWarning'
-      ) {
-        warned.resolve(warning);
-      }
-    };
-    process.on('warning', onWarning);
-    try {
-      // Act
-      const created = await disks.run(disk, () =>
-        createExclusive(path, 'pid 4242', { clock: globalThis }),
-      );
+    using warnings = recordWarnings(disk);
 
-      // Assert
-      assert.equal(created, true);
-      const warning = await warned.promise;
-      assert.ok(warning instanceof CreateExclusiveWarning);
-      const [draft] = (await readdir(directory.path)).filter(
-        (name) => name !== 'job.lock',
-      );
-      if (draft === undefined)
-        throw new Error('The draft that the disk refused to remove stays');
-      assert.deepEqual(
-        Object.assign({}, warning, { message: warning.message }),
-        {
-          name: 'CreateExclusiveWarning',
-          code: 'ZUKHRUF_FS_DRAFT_REMOVE_FAILED',
-          detail: `draft: ${join(directory.path, draft)}`,
-          message:
-            'The removal of the draft failed, and the draft stays: EIO: unlink failed',
-        },
-      );
-      assert.equal(warning.cause, removal);
-    } finally {
-      process.off('warning', onWarning);
-    }
+    // Act
+    const created = await disks.run(disk, () =>
+      createExclusive(path, 'pid 4242', { clock: globalThis }),
+    );
+
+    // Assert
+    assert.equal(created, true);
+    const heard = await warnings.heard();
+    assert.equal(heard.length, 1, 'The failed removal must warn once');
+    const [warning] = heard;
+    assert.ok(warning instanceof CreateExclusiveWarning);
+    const [draft] = (await readdir(directory.path)).filter(
+      (name) => name !== 'job.lock',
+    );
+    if (draft === undefined)
+      throw new Error('The draft that the disk refused to remove stays');
+    assert.deepEqual(Object.assign({}, warning, { message: warning.message }), {
+      name: 'CreateExclusiveWarning',
+      code: 'ZUKHRUF_FS_DRAFT_REMOVE_FAILED',
+      detail: `draft: ${join(directory.path, draft)}`,
+      message:
+        'The removal of the draft failed, and the draft stays: EIO: unlink failed',
+    });
+    assert.equal(warning.cause, removal);
+  });
+
+  test('a create that finds a file and whose draft cannot be removed still resolves false, and the failed removal is the cause of one CreateExclusiveWarning', async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('zukhruf-fs-');
+    const path = join(directory.path, 'job.lock');
+    await writeFile(path, 'pid 1');
+    const removal = diskFailure('EIO', 'unlink');
+    const disk = {
+      async unlink() {
+        throw removal;
+      },
+    };
+    using warnings = recordWarnings(disk);
+
+    // Act
+    const created = await disks.run(disk, () =>
+      createExclusive(path, 'pid 2', { clock: globalThis }),
+    );
+
+    // Assert
+    assert.equal(created, false);
+    const causes = (await warnings.heard()).map(({ cause }) => cause);
+    assert.equal(causes.length, 1, 'The failed removal must warn once');
+    assert.equal(causes[0], removal);
   });
 
   test('a link that fails for a reason other than an existing file rejects with that error and leaves no draft', async () => {
@@ -275,6 +325,169 @@ describe('createExclusive', () => {
       assert.rejects(throughFile, { code: 'ENOTDIR', syscall: 'open' }),
       assert.rejects(nameTooLong, { code: 'ENAMETOOLONG', syscall: 'open' }),
     ]);
+  });
+
+  void test.each(
+    [
+      {
+        what: 'below a loop of symbolic links',
+        name: 'loop/job.lock',
+        disk: {},
+        rejection: { name: 'Error', code: 'ELOOP', syscall: 'open' },
+      },
+      {
+        what: 'at a name with a null byte',
+        name: 'null\0byte',
+        disk: {},
+        rejection: { name: 'TypeError', code: 'ERR_INVALID_ARG_VALUE' },
+      },
+      {
+        what: 'on a read-only file system',
+        name: 'job.lock',
+        disk: readOnlyDisk(),
+        rejection: { name: 'Error', code: 'EROFS', syscall: 'open' },
+      },
+    ],
+    ({ what, name, disk, rejection }) =>
+      test(
+        `a create ${what} rejects with the error of its write, not with a SuppressedError, and emits no warning`,
+        {
+          skip:
+            process.platform === 'win32' && name.startsWith('loop')
+              ? 'Windows makes a symbolic link only for some users'
+              : false,
+        },
+        async () => {
+          // Arrange
+          await using directory = await new TemporaryFiles().directory(
+            'zukhruf-fs-',
+          );
+          if (name.startsWith('loop'))
+            await symlink('loop', join(directory.path, 'loop'));
+          using warnings = recordWarnings(disk);
+
+          // Act
+          const creating = disks.run(disk, () =>
+            createExclusive(join(directory.path, name), 'pid 1', {
+              clock: globalThis,
+            }),
+          );
+
+          // Assert
+          await assert.rejects(creating, rejection);
+          assert.deepEqual(await warnings.heard(), []);
+        },
+      ),
+  );
+
+  test('a create on a file system that becomes read-only after the write of the draft rejects with a SuppressedError of the failed removal over the failed link, and the draft stays', async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('zukhruf-fs-');
+    const { link, unlink } = readOnlyDisk();
+
+    // Act
+    const creating = disks.run({ link, unlink }, () =>
+      createExclusive(join(directory.path, 'job.lock'), 'pid 1', {
+        clock: globalThis,
+      }),
+    );
+
+    // Assert
+    await assert.rejects(creating, {
+      name: 'SuppressedError',
+      error: Object.assign(new Error('EROFS: read-only file system'), {
+        code: 'EROFS',
+        syscall: 'unlink',
+      }),
+      suppressed: Object.assign(new Error('EROFS: read-only file system'), {
+        code: 'EROFS',
+        syscall: 'link',
+      }),
+    });
+    const names = await readdir(directory.path);
+    assert.equal(names.length, 1);
+    assert.match(names[0] ?? '', /^job\.lock\..+\.tmp$/);
+  });
+
+  test('a create whose draft is gone when its removal is refused resolves true and emits no warning', async () => {
+    // Arrange: another program removes the draft, and the disk refuses the removal.
+    await using directory = await new TemporaryFiles().directory('zukhruf-fs-');
+    const disk = {
+      async unlink(...[draft]: Parameters<typeof real.unlink>) {
+        await real.unlink(draft);
+        throw diskFailure('EIO', 'unlink');
+      },
+    };
+    using warnings = recordWarnings(disk);
+
+    // Act
+    const created = await disks.run(disk, () =>
+      createExclusive(join(directory.path, 'job.lock'), 'pid 1', {
+        clock: globalThis,
+      }),
+    );
+
+    // Assert
+    assert.equal(created, true);
+    assert.deepEqual(await warnings.heard(), []);
+    assert.deepEqual(await readdir(directory.path), ['job.lock']);
+  });
+
+  test('a create whose link and removal fail and whose draft cannot be looked up rejects with a SuppressedError of the failed removal, not of the failed lookup', async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('zukhruf-fs-');
+    const linking = diskFailure('EROFS', 'link');
+    const removal = diskFailure('EROFS', 'unlink');
+    const disk = {
+      async link() {
+        throw linking;
+      },
+      async unlink() {
+        throw removal;
+      },
+      async lstat() {
+        throw diskFailure('EACCES', 'lstat');
+      },
+    };
+
+    // Act
+    const creating = disks.run(disk, () =>
+      createExclusive(join(directory.path, 'job.lock'), 'pid 1', {
+        clock: globalThis,
+      }),
+    );
+
+    // Assert
+    await assert.rejects(creating, (error) => {
+      assert.ok(error instanceof SuppressedError);
+      assert.equal(error.error, removal);
+      assert.equal(error.suppressed, linking);
+      return true;
+    });
+  });
+
+  test('a failed create whose draft cannot be removed tells it in its SuppressedError alone, and emits no warning', async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('zukhruf-fs-');
+    const removal = diskFailure('EIO', 'unlink');
+    const disk = {
+      ...failLink('EIO'),
+      async unlink() {
+        throw removal;
+      },
+    };
+    using warnings = recordWarnings(disk);
+
+    // Act
+    const creating = disks.run(disk, () =>
+      createExclusive(join(directory.path, 'job.lock'), 'pid 1', {
+        clock: globalThis,
+      }),
+    );
+
+    // Assert
+    await assert.rejects(creating, { name: 'SuppressedError', error: removal });
+    assert.deepEqual(await warnings.heard(), []);
   });
 
   test('no draft stays in the directory, whether the file was created or already there', async () => {

@@ -1,4 +1,4 @@
-import { link, unlink, writeFile } from 'node:fs/promises';
+import { link, lstat, unlink, writeFile } from 'node:fs/promises';
 
 import type { Clock } from '@zukhruf/async';
 
@@ -50,10 +50,28 @@ async function removeDraft(draft: string, clock: Clock) {
   try {
     await patiently(() => unlink(draft), { clock });
   } catch (error) {
-    // No draft is there to remove: a write that failed before it opened the
-    // draft left none, and a path that cannot name a file (a name too long, a
-    // parent that is a file) never held one.
-    if (!isMissingFileError(error) && !isErrno(error, 'ENAMETOOLONG'))
-      throw error;
+    if (!saysNoDraft(error) && (await mayBeThere(draft))) throw error;
   }
+}
+
+// A read-only file system refuses a removal before it looks for the draft.
+async function mayBeThere(draft: string): Promise<boolean> {
+  try {
+    await lstat(draft);
+    return true;
+  } catch (error) {
+    return !saysNoDraft(error);
+  }
+}
+
+// A write that failed before it opened the draft left none, and a path that
+// cannot name a file (a name too long or with a null byte, a parent that is a
+// file, a loop of symbolic links) never held one.
+function saysNoDraft(error: unknown): boolean {
+  return (
+    isMissingFileError(error) ||
+    isErrno(error, 'ENAMETOOLONG') ||
+    isErrno(error, 'ELOOP') ||
+    isErrno(error, 'ERR_INVALID_ARG_VALUE')
+  );
 }
