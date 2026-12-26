@@ -1350,6 +1350,30 @@ suite('walk', () => {
       ['a script file mksh runs', 'mksh script.sh', 'unread-shell', 'mksh'],
       ['a login mksh', `mksh -l -c 'git status'`, 'unread-shell', 'mksh'],
       ['pwsh -Command', `pwsh -Command 'git push'`, 'unread-shell', 'pwsh'],
+      [
+        'rbash -c by its path',
+        `/bin/rbash -c 'git push'`,
+        'unread-shell',
+        'rbash',
+      ],
+      [
+        'a script piped to rbash',
+        `echo 'git push' | rbash`,
+        'unread-shell',
+        'rbash',
+      ],
+      [
+        'hush -c that busybox runs',
+        `busybox hush -c 'git push'`,
+        'unread-shell',
+        'hush',
+      ],
+      [
+        'a busybox option it does not have',
+        'busybox --bogus sh',
+        'unknown-option',
+        'busybox',
+      ],
       ['a script piped to csh', `echo 'git push' | csh`, 'unread-shell', 'csh'],
       [
         'a heredoc fed to tcsh',
@@ -1855,6 +1879,11 @@ suite('walk', () => {
       ],
       ['a quoted duration after --', 'timeout -- "$T" git push', ['git push']],
       [
+        'busybox --install, which reads its -s,',
+        'busybox --install -s /bin',
+        ['busybox --install -s /bin'],
+      ],
+      [
         'a quoted program, which the duration fixes',
         'timeout 5 "$x" git push',
         ['unknown-program'],
@@ -2031,13 +2060,14 @@ suite('walk', () => {
   );
 
   // The login shells of nixpkgs (passthru.shellPath) and the shells ShellCheck names,
-  // less those the walk reads.
+  // less those the walk reads, the restricted names of bash, ksh and zsh, and BusyBox's hush.
   void test.each(
     [
       'brush',
       'csh',
       'elvish',
       'es',
+      'hush',
       'ion',
       'ksh',
       'ksh88',
@@ -2052,8 +2082,11 @@ suite('walk', () => {
       'oksh',
       'osh',
       'pwsh',
+      'rbash',
       'rc',
+      'rksh',
       'rush',
+      'rzsh',
       'sush',
       'tcsh',
       'xonsh',
@@ -4320,6 +4353,8 @@ suite('wrappers', () => {
         ['pnpm --filter app exec -r'],
       ],
       ['bunx --bun vite build', 'vite', ['bunx --bun']],
+      ['busybox ls -la', 'ls', ['busybox']],
+      ['busybox env A=1 git push', 'git', ['busybox', 'env A=1']],
       ['bunx -p @scope/pkg tool', 'tool', ['bunx -p @scope/pkg']],
       [
         'sudo env A=1 timeout 5 git push',
@@ -4448,6 +4483,13 @@ suite('wrappers', () => {
         'sudo',
       ],
       ['/usr/bin/time --help', '/usr/bin/time --help git push', 'time'],
+      ['busybox with no applet', 'busybox', 'busybox'],
+      ['busybox --help', 'busybox --help sh', 'busybox'],
+      ['busybox --install', 'busybox --install /bin', 'busybox'],
+      ['busybox --list', 'busybox --list sh', 'busybox'],
+      ['busybox --list-full', 'busybox --list-full sh', 'busybox'],
+      ['busybox --show, which prints a script', 'busybox --show sh', 'busybox'],
+      ['busybox -s, which names no applet', 'busybox -s sh', 'busybox'],
       [
         'npm with an option before another subcommand',
         'npm --bogus install',
@@ -5652,6 +5694,10 @@ suite('nested scripts', () => {
       ['zsh --emulate sh +-sh-word-split', 'zsh'],
       ['dash', 'posix'],
       ['ash', 'posix'],
+      ['busybox sh', 'posix'],
+      ['busybox ash', 'posix'],
+      ['/bin/busybox /bin/sh', 'posix'],
+      ['busybox busybox sh', 'posix'],
     ] as const,
     ([shell, variant]) =>
       test(`walk reads the -c script of ${shell} -c as ${variant}`, async () => {

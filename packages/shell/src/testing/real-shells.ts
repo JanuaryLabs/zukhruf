@@ -83,6 +83,7 @@ export const REAL_OWNERS = {
   find: 'GNU findutils',
   watch: 'procps-ng',
   time: 'GNU Time',
+  busybox: 'BusyBox',
   npm: 'npm 12',
   npx: 'npm 12',
 } as const;
@@ -94,13 +95,15 @@ export type RealPrograms = {
   readonly [P in RealProgram]?: (typeof REAL_OWNERS)[P];
 };
 
-// The first line `--version` prints in each owner's build.
+// The first line `--version` prints in each owner's build, and `--help` in BusyBox's, which
+// has no --version.
 const VERSION_LINE: Readonly<Record<Owner, RegExp>> = {
   'GNU coreutils': /\(GNU coreutils\)/,
   'GNU findutils': /\(GNU findutils\)/,
   'util-linux': /from util-linux /,
   'procps-ng': /from procps-ng /,
   'GNU Time': /\(GNU Time\)/,
+  BusyBox: /^BusyBox v/,
   'npm 12': /^12\./,
 };
 
@@ -136,9 +139,10 @@ const ALL_STUBS: FoundPrograms = { kind: 'found', programs: [] };
 
 /**
  * Finds each program of `real` on the PATH of this process, from the owner the row names:
- * the first line of its `--version` names that owner (npm's gives its version, 12). A program
- * not installed, or from another owner, makes the row's programs missing with the reason; a
- * name this platform never ships (PLATFORM_OF) makes them elsewhere.
+ * the first line of its `--version` names that owner (npm's gives its version, 12), and of
+ * its `--help` for BusyBox. A program not installed, or from another owner, makes the row's
+ * programs missing with the reason; a name this platform never ships (PLATFORM_OF) makes
+ * them elsewhere.
  */
 export async function findPrograms(
   real: RealPrograms,
@@ -159,7 +163,7 @@ export async function findPrograms(
     // npm turns on Node's compile cache, which would write under this process's TMPDIR.
     const run = await output(
       path,
-      ['--version'],
+      [owner === 'BusyBox' ? '--help' : '--version'],
       { ...process.env, NODE_DISABLE_COMPILE_CACHE: '1' },
       signal,
       process.cwd(),
@@ -203,7 +207,7 @@ async function onPath(name: string): Promise<string | undefined> {
 // The folder tree of each run, under the temporary root, as the walk sees it from `/`.
 const TREE = ['start', 'home/me', 'bin', 'tmp', 'a/b', 'a/x', 'a/y', 'b/c'];
 // The programs that run for real: a nested shell, and env.
-const SHELLS = new Set(['bash', 'zsh', 'dash', 'sh', 'env']);
+const SHELLS = new Set(['bash', 'rbash', 'zsh', 'dash', 'sh', 'env']);
 
 /**
  * Finds `name` on the PATH of this process and checks the version the walk models: bash 5.3,
@@ -280,10 +284,10 @@ export function walkStart(start: OracleStart): Start {
 /**
  * Runs `line` in `shell` in a temporary tree, with a stub on PATH for each word of the line
  * that can name a program, and gives each program the shell started, in order. A stub records
- * its name, words, folder and the row's variables, and runs nothing; a nested bash, zsh, dash
- * or sh and env are the real ones, with the same PATH. Each program of `real` records its start
- * as a stub does, then runs for real, so the programs it starts are stubs; real npm runs
- * offline in a project in `/start`. The paths under the tree read as from `/`.
+ * its name, words, folder and the row's variables, and runs nothing; a nested bash, rbash,
+ * zsh, dash or sh and env are the real ones, with the same PATH. Each program of `real`
+ * records its start as a stub does, then runs for real, so the programs it starts are stubs;
+ * real npm runs offline in a project in `/start`. The paths under the tree read as from `/`.
  */
 export async function runIn(
   shell: FoundShell,
@@ -333,6 +337,9 @@ export async function runIn(
       { mode: 0o755 },
     );
   else await symlink(shell.path, join(root, 'bin', shell.name));
+  // bash is restricted where the name it starts with is rbash.
+  if (shell.name === 'bash')
+    await symlink(shell.path, join(root, 'bin', 'rbash'));
   await symlink('/bin/sh', join(root, 'bin', 'sh'));
   // env is the real one, as a nested shell is: a stub env would not start the program of
   // `env A=1 git push`, so the row would not show it.

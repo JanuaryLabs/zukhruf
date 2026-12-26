@@ -857,6 +857,33 @@ export const WRAPPERS: ReadonlyMap<string, Wrapper> = new Map<string, Wrapper>([
     }),
   ],
   ['nohup', command(NOHUP, GNU)],
+  // busybox runs the applet its next word names, by its name or a path to it (applets.c
+  // busybox_main, 1.37.0). It reads an option only as that word, and each one prints or
+  // installs, and runs no applet; -s is of --install.
+  [
+    'busybox',
+    command(
+      {
+        short: 's',
+        long: [
+          { name: 'help', arg: 'none' },
+          { name: 'install', arg: 'none' },
+          { name: 'list', arg: 'none' },
+          { name: 'list-full', arg: 'none' },
+          { name: 'show', arg: 'none' },
+        ],
+        permute: false,
+      },
+      {
+        '--help': 'alone',
+        '--install': 'alone',
+        '--list': 'alone',
+        '--list-full': 'alone',
+        '--show': 'alone',
+        '-s': 'alone',
+      },
+    ),
+  ],
   // sudo(8): -e edits files, -l lists, -v, -V and -K run no command, and -h with no
   // value prints the help. -i starts the command in the target user's home and -R in
   // another root. sudo reads a VAR=value among its options, as parse_args.c's is_envar

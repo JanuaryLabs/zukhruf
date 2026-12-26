@@ -761,6 +761,13 @@ const WRAPPER_ROWS: readonly (readonly [string, OracleStart, RealPrograms])[] =
     ['cd a && npx git push', { folders: ['a'] }, { npx: 'npm 12' }],
     ['env -u; git push', {}, {}],
     ['nice -n; git push --force', {}, { nice: 'GNU coreutils' }],
+    ["rbash -c 'git push'", {}, {}],
+    ["busybox sh -c 'cd /tmp; git push'", {}, { busybox: 'BusyBox' }],
+    ["busybox ash -c 'git push'", {}, { busybox: 'BusyBox' }],
+    ["echo 'git push' | busybox sh", {}, { busybox: 'BusyBox' }],
+    ["busybox busybox sh -c 'git push'", {}, { busybox: 'BusyBox' }],
+    ['busybox env A=1 git push', { variables: ['A'] }, { busybox: 'BusyBox' }],
+    ['busybox --help sh; git push', {}, { busybox: 'BusyBox' }],
   ];
 
 void test.each(
@@ -992,6 +999,12 @@ void test.each(
       'watch -x gx push',
       { watch: 'procps-ng' },
       ['watch', 'git'],
+    ],
+    [
+      "busybox sh -c 'git push'",
+      "busybox sh -c 'gx push'",
+      { busybox: 'BusyBox' },
+      ['git'],
     ],
     ['npx git push', 'npx gx push', { npx: 'npm 12' }, ['git']],
     ['npm exec git push', 'npm exec gx push', { npm: 'npm 12' }, ['git']],

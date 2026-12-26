@@ -216,15 +216,18 @@ const SHELL_LANGUAGES = new Map<string, ShellVariant>([
   ['fish', 'bash'],
 ]);
 // The shells whose language the walk does not read: the login shells of nixpkgs (a
-// package with passthru.shellPath, which NixOS writes to /etc/shells), less the
-// restricted ones that run no script (git-shell, scponly, nologin), and the shells
-// ShellCheck names (Data.hs shellForExecutable, Parser.hs badShells), less those of
-// SHELL_LANGUAGES. Any other name is a program as any other.
+// package with passthru.shellPath, which NixOS writes to /etc/shells), less those that
+// run no script (git-shell, scponly, nologin), and the shells ShellCheck names (Data.hs
+// shellForExecutable, Parser.hs badShells), less those of SHELL_LANGUAGES; the names
+// that start bash, ksh and zsh restricted (rbash, rksh, rzsh), whose cd and output
+// redirections fail, which the walk does not model; and BusyBox's hush. Any other name is
+// a program as any other.
 const UNREAD_SHELLS = new Set([
   'brush',
   'csh',
   'elvish',
   'es',
+  'hush',
   'ion',
   'ksh',
   'ksh88',
@@ -239,8 +242,11 @@ const UNREAD_SHELLS = new Set([
   'oksh',
   'osh',
   'pwsh',
+  'rbash',
   'rc',
+  'rksh',
   'rush',
+  'rzsh',
   'sush',
   'tcsh',
   'xonsh',
