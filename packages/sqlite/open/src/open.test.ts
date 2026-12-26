@@ -488,6 +488,91 @@ test(
   },
 );
 
+// Each class makes a message of its own. A path that starts with "file:" is a
+// plain UnavailableError. open gives a DeniedError only for a file on the disk,
+// whose path has the length of the scratch folder, so that case makes the
+// error, as @zukhruf/fs does.
+const pathMessages = [
+  {
+    name: 'UnavailableError',
+    prefix: 'file:',
+    fail: (path: string) => open(path, { readOnly: true }),
+    message: (quoted: string) =>
+      `The database at ${quoted} cannot be opened: the file is missing, or this process has no access to it. Give the process access, or check the path.`,
+  },
+  {
+    name: 'MissingError',
+    prefix: '',
+    fail: (path: string) => open(path, { readOnly: true }),
+    message: (quoted: string) =>
+      `The database at ${quoted} cannot be opened: the file, or a folder on its path, is not there. Check the path, or make the database first.`,
+  },
+  {
+    name: 'DeniedError',
+    prefix: '',
+    fail: (path: string) => {
+      throw new DeniedError(path, new Error('denied'));
+    },
+    message: (quoted: string) =>
+      `The database at ${quoted} cannot be opened: the system denies this process access to the file, or to a folder on its path. Give the process access.`,
+  },
+];
+
+void test.each(pathMessages, ({ name, prefix, fail, message }) =>
+  test(`the message of ${name} quotes a path of more than 128 characters whole, with its file name`, () => {
+    // Arrange
+    const path = `${prefix.padEnd(150, 'k')}/orders.db`;
+
+    // Act
+    const failing = () => fail(path);
+
+    // Assert
+    assert.throws(failing, { name, message: message(`"${path}"`), path });
+  }),
+);
+
+void test.each([UnavailableError, MissingError, DeniedError], (Unavailable) =>
+  test(`the message of ${Unavailable.name} quotes a text of 32,767 characters whole, and keeps the first 128 of a longer one, which path holds whole`, () => {
+    // Arrange
+    const longest = 'k'.repeat(32_767);
+    const longer = `${longest}z`;
+
+    // Act
+    const whole = new Unavailable(longest, new Error('refused'));
+    const cut = new Unavailable(longer, new Error('refused'));
+
+    // Assert
+    assert.ok(
+      whole.message.startsWith(`The database at "${longest}" cannot be opened`),
+    );
+    assert.ok(
+      cut.message.startsWith(
+        `The database at "${'k'.repeat(128)}"... cannot be opened`,
+      ),
+    );
+    assert.equal(cut.path, longer);
+  }),
+);
+
+test('a flat path of 256 MiB (the test takes more than 512 MiB of memory) gives the error, and the process goes on', () => {
+  // Arrange: 'a'.repeat(n) is not flat, and does not meet the V8 abort (#10889).
+  const path = Buffer.alloc(256 * 1024 * 1024, 97).toString('latin1');
+
+  // Act
+  const error = thrown(() => open(path, { readOnly: true }));
+
+  // Assert: the system refuses a path of this length as too long, which is not
+  // missing and not denied.
+  assert.ok(error instanceof UnavailableError);
+  assert.equal(error.name, 'UnavailableError');
+  assert.equal(
+    error.message.length,
+    `The database at "${'a'.repeat(128)}"... cannot be opened: the file is missing, or this process has no access to it. Give the process access, or check the path.`
+      .length,
+  );
+  assert.equal(error.path.length, path.length);
+});
+
 function thrown(fail: () => unknown): unknown {
   try {
     fail();

@@ -1,5 +1,7 @@
 import { closeSync, openSync } from 'node:fs';
 
+import { quote } from '@zukhruf/errors';
+
 import {
   SQLITE_CANTOPEN,
   SQLITE_READONLY_DIRECTORY,
@@ -11,13 +13,24 @@ const missingCodes = new Set(['ENOENT', 'ENOTDIR']);
 // The file system codes for a file that the system keeps from this process.
 const deniedCodes = new Set(['EACCES', 'EPERM']);
 
+// The longest path that a system opens, in characters: Windows has 32,767,
+// Linux 4,095 and macOS 1,023.
+const longestPath = 32_767;
+
+// The end of a path is its file name, so a path that a system can open is
+// whole in the message, as in the errors of node:fs. A longer text is no path
+// of a file, and a plain JSON.stringify of a huge one ends the process (#10889).
+function quotePath(path: string): string {
+  return path.length <= longestPath ? JSON.stringify(path) : quote(path);
+}
+
 /** The database file is missing, or this process has no access to it. */
 export class UnavailableError extends Error {
   readonly path: string;
 
   constructor(path: string, cause: unknown) {
     super(
-      `The database at ${JSON.stringify(path)} cannot be opened: the file is missing, or this process has no access to it. Give the process access, or check the path.`,
+      `The database at ${quotePath(path)} cannot be opened: the file is missing, or this process has no access to it. Give the process access, or check the path.`,
       { cause },
     );
     this.name = 'UnavailableError';
@@ -52,7 +65,7 @@ export class MissingError extends UnavailableError {
   constructor(path: string, cause: unknown) {
     super(path, cause);
     this.name = 'MissingError';
-    this.message = `The database at ${JSON.stringify(path)} cannot be opened: the file, or a folder on its path, is not there. Check the path, or make the database first.`;
+    this.message = `The database at ${quotePath(path)} cannot be opened: the file, or a folder on its path, is not there. Check the path, or make the database first.`;
   }
 }
 
@@ -61,7 +74,7 @@ export class DeniedError extends UnavailableError {
   constructor(path: string, cause: unknown) {
     super(path, cause);
     this.name = 'DeniedError';
-    this.message = `The database at ${JSON.stringify(path)} cannot be opened: the system denies this process access to the file, or to a folder on its path. Give the process access.`;
+    this.message = `The database at ${quotePath(path)} cannot be opened: the system denies this process access to the file, or to a folder on its path. Give the process access.`;
   }
 }
 

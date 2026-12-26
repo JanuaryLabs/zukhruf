@@ -9,6 +9,9 @@
   "exclude": ["src/**/*.test.ts", "src/native/**", "src/testing/**"],
   "references": [
     {
+      "path": "../../errors/tsconfig.lib.json"
+    },
+    {
       "path": "../../parameterized-test/tsconfig.lib.json"
     }
   ]

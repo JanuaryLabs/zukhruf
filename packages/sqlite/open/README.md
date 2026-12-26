@@ -8,7 +8,7 @@ The words in these documents have one meaning each. See the glossary in [CONTEXT
 
 ## Use it
 
-This project is an experiment. It uses `node:sqlite`, and one native library for persistent WAL.
+This project is an experiment. It uses `node:sqlite`, one native library for persistent WAL, and `@zukhruf/errors`, which cuts a text that is too long to be a path in the message of an error.
 
 ```sh
 npm install @zukhruf/sqlite-open
@@ -106,6 +106,8 @@ A write-ahead log syncs the `-wal` file to the disk before each WAL checkpoint, 
 | `Error`             | SQLite did not change the journal to a write-ahead log. The message gives the journal that SQLite kept.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | The error of SQLite | All other failures, for example a file that is not a database.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 
+The message of an `UnavailableError`, a `MissingError` or a `DeniedError` quotes the path whole, as the errors of `node:fs` do. A text of more than 32,767 characters is longer than the path of any file. The message keeps its first 128 characters, and `...` after the closing quote says that it is cut ([ADR 0007 of `@zukhruf/errors`](../../errors/docs/adr/0007-an-error-names-a-callers-text-by-quote-which-keeps-its-first-128-characters.md)). `path` always holds the whole text.
+
 ### Result codes
 
 `sqliteResultCode(error)` reads the result code of an error that `node:sqlite` threw, in the two parts that go-sqlite3 names: `code` is the primary code, the same for each variant, and `extendedCode` names the variant. It is `undefined` for any other value. `node:sqlite` puts only the extended code on the error's `errcode`, and Node names none of the codes, so this package exports the ones that zukhruf and its hosts read, by their names in [SQLite](https://www.sqlite.org/rescode.html): `SQLITE_ERROR`, `SQLITE_BUSY`, `SQLITE_READONLY`, `SQLITE_CANTOPEN`, `SQLITE_NOTADB`, `SQLITE_CONSTRAINT`, `SQLITE_CONSTRAINT_CHECK`, `SQLITE_CONSTRAINT_DATATYPE`, `SQLITE_CONSTRAINT_FOREIGNKEY`, `SQLITE_CONSTRAINT_NOTNULL`, `SQLITE_CONSTRAINT_TRIGGER`, `SQLITE_CONSTRAINT_UNIQUE`, `SQLITE_MISMATCH` and `SQLITE_READONLY_DIRECTORY`.
@@ -125,7 +127,7 @@ sqliteResultCode(error)?.extendedCode === SQLITE_CONSTRAINT_NOTNULL; // this var
 
 The native library is in `lib/<platform>-<arch>/` of the package, for `darwin-arm64`, `darwin-x64`, `linux-arm64`, `linux-x64` (glibc and musl), `win32-x64` and `win32-arm64`. Only `PersistentWriteAheadLog` loads it, at its first open.
 
-A bundler that bundles this package does not copy the `lib` folder. A bundle that uses `PersistentWriteAheadLog` keeps `@zukhruf/sqlite-open` external, and ships it in `node_modules`. An Electron app also unpacks `lib` from its `asar` archive.
+A bundler that bundles this package does not copy the `lib` folder. A bundle that uses `PersistentWriteAheadLog` keeps `@zukhruf/sqlite-open` external, and ships it and its dependency `@zukhruf/errors` in `node_modules`. An Electron app also unpacks `lib` from its `asar` archive.
 
 ## Why not a package from npm
 
