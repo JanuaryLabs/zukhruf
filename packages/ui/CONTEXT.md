@@ -17,7 +17,7 @@ A component of `@zukhruf/shadcn` that a component of this package uses, for exam
 _Avoid_: Base component (zukhruf uses base for its lowest layer), primitive
 
 **Loading**:
-The state of `TheButton` while the `loading` prop is true. The button is disabled in this state.
+The state of `TheButton` while the `loading` prop is true. The button is disabled in this state, but it keeps the keyboard focus, unless the app also gives `disabled`.
 _Avoid_: Busy, pending (a pending promise is a different thing)
 
 **Delay**:
@@ -51,6 +51,14 @@ _Avoid_: Title (the `title` attribute is a different thing), hint, label (an `ar
 **Stylesheet**:
 `styles.css`, the one CSS file that an app imports after `@zukhruf/shadcn/styles.css`. It registers the `dist` folder with `@source`, so Tailwind CSS makes the classes of the components. It also sizes the mark of a status indicator and holds it to the first word, and it sets the defaults of `--success` and `--warning`, which `@zukhruf/shadcn` does not set.
 _Avoid_: Theme (the theme comes from `@zukhruf/shadcn` and the app), CSS bundle
+
+**Confirm**:
+`Confirm`, the component that asks the user before an action. Its parts are `Confirm.Cancel` and `Confirm.Action`. It is the kit's `AlertDialog` with a loading state: while the action runs, the user cannot close the dialog, and only the app can. The app gives the title, the description and the layout from the kit.
+_Avoid_: Confirmation, prompt (the browser's `prompt` asks for a text), modal
+
+**Confirm dialog**:
+`ConfirmDialog`, a `Confirm` that is ready to use, with a title, a description, two buttons and an error. It is for the plain case.
+_Avoid_: Alert dialog (the kit component below it), delete dialog (a delete is one of its uses)
 
 **Editable**:
 `Editable`, the component that edits a saved text value in place. Its parts are the preview and the input. The root renders no element of its own. The name is the majority of the leaders: Ark UI, Chakra UI and Dice UI.

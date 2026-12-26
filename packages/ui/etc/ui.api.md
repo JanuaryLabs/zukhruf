@@ -4,8 +4,9 @@
 
 ```ts
 
+import { AlertDialog } from '@zukhruf/shadcn';
 import { Button } from '@zukhruf/shadcn';
-import type { ComponentProps } from 'react';
+import { ComponentProps } from 'react';
 import { JSX } from 'react';
 import { LucideIcon } from 'lucide-react';
 import type { ReactElement } from 'react';
@@ -17,6 +18,39 @@ export function ClockProvider(input: {
     clock: UiClock;
     children: ReactNode;
 }): ReactNode;
+
+// @public
+export function Confirm(input: ConfirmProps): ReactNode;
+
+// @public (undocumented)
+export namespace Confirm {
+    export { ConfirmCancel as Cancel };
+    export { ConfirmAction as Action };
+}
+
+// @public
+export function ConfirmDialog(input: ConfirmDialogProps): ReactNode;
+
+// @public (undocumented)
+export interface ConfirmDialogProps {
+    cancelLabel?: ReactNode;
+    confirmLabel: ReactNode;
+    description: ReactNode;
+    error?: ReactNode;
+    loading?: boolean;
+    onConfirm: () => void;
+    onOpenChange: (open: boolean) => void;
+    // (undocumented)
+    open: boolean;
+    // (undocumented)
+    title: ReactNode;
+    variant?: 'destructive' | 'default';
+}
+
+// @public (undocumented)
+export interface ConfirmProps extends ComponentProps<typeof AlertDialog> {
+    loading?: boolean;
+}
 
 // @public
 export function Editable(props: EditableProps): ReactNode;

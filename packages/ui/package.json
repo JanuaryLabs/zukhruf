@@ -1,7 +1,7 @@
 {
   "name": "@zukhruf/ui",
   "version": "0.8.70",
-  "description": "React components for apps that use `@zukhruf/shadcn`, a peer dependency: `TheButton`, a button with a delayed loading spinner, an icon and a tooltip; `Editable`, a text value edited in place; `StatusIndicator`, a mark that says the state of one thing.",
+  "description": "React components for apps that use `@zukhruf/shadcn`, a peer dependency: `TheButton` with a spinner; `Confirm`, a dialog that stays open while its action runs; `Editable`, a text edited in place; `StatusIndicator`, a mark that says the state of one thing.",
   "license": "MIT",
   "repository": {
     "type": "git",

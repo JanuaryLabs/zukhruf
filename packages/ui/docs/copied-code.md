@@ -22,6 +22,14 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 - Why they stay: moving them is a change a user sees (the fields become text until clicked), and that change has no go. Backlog: #6124.
 - Rule while they stay: a fix in `Editable` that also applies to them (trim, the unchanged cancel) is named in its commit, so a later move has the list.
 
+**A dialog that asks before an action.**
+
+- Places: `ConfirmDialog` in `src/confirm-dialog.tsx`, which is the home; text2sql `packages/stdlib/ui/src/lib/ConfirmDialog.tsx`; factory `apps/factory/web/src/components/ConfirmDialog.tsx`.
+- Same: a title, a description, Cancel and an action that is destructive by default. The user cannot close the dialog while the action runs, and an error shows in it.
+- Differs: both copies take the whole mutation object (`mutate`, `isPending`, `error`) and turn its error into a message with `errorToFormIssue`; the home takes `loading`, `error` and `onConfirm`. Both have the fixed text "Cancel", the default action text "Confirm" and a `pendingLabel` that replaces the text while the action runs. Both color the action with classes of their own, and not with the `destructive` variant of the kit. Neither sets the first focus, so a link in the description gets it. The description of text2sql is in a `<p>`; factory uses a `<div>`, as the home does.
+- Why they stay: each copy moves in its own repository. Backlog: #3197.
+- Rule while they stay: add no new copy. A fix in `ConfirmDialog` that also applies to them is named in its commit, so the move has the list.
+
 **A mark that says the state of one thing.**
 
 - Places: `StatusIndicator` in `src/status-indicator.tsx`, which is the home; text2sql `packages/features/data-sources/src/lib/StatusIndicator.tsx` (`StatusIndicator`) and `apps/v2/frontend/src/app/components/SettingsDialog.tsx` (`SyncStatus`); factory `apps/factory/web/src/app/routes/Layout/WorkspaceSidebar.tsx` (`STATUS_DOT`).
