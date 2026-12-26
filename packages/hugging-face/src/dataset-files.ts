@@ -1,42 +1,19 @@
 import { hasFiles, isDataFile } from './data-file.ts';
-import { matchPattern } from './data-files-pattern.ts';
+import {
+  belowDataDir,
+  isReadDifferently,
+  matchPattern,
+} from './data-files-pattern.ts';
+import {
+  type DataFilesProblem,
+  dataFilesProblem,
+} from './data-files-problem.ts';
 import { type FoundFiles, searchDataFiles } from './data-files-search.ts';
 import type { DatasetCard } from './dataset-card.ts';
 import { type DataFilesPatterns, DatasetConfig } from './dataset-config.ts';
 
 /** split → files relative to the root: the order of the patterns, the matches of each glob in byte order, a file that two patterns match twice. */
 export type DataFiles = ReadonlyMap<string, readonly [string, ...string[]]>;
-
-export type DataFilesProblem =
-  | {
-      readonly kind: 'unmatched-pattern';
-      readonly config: string;
-      readonly split: string;
-      readonly pattern: string;
-    }
-  | {
-      readonly kind: 'unsupported-pattern';
-      readonly config: string;
-      readonly split: string;
-      readonly pattern: string;
-    }
-  | {
-      readonly kind: 'unplaced-files';
-      readonly config: string;
-      readonly files: readonly [string, ...string[]];
-    }
-  | {
-      readonly kind: 'unsupported-files';
-      readonly config: string;
-      readonly files: readonly [string, ...string[]];
-    }
-  | {
-      readonly kind: 'refused-split-name';
-      readonly config: string;
-      readonly file: string;
-      readonly split: string;
-    }
-  | { readonly kind: 'no-data-files'; readonly config: string };
 
 export type ConfigFiles =
   | {
@@ -101,44 +78,72 @@ function findFiles(
   { name, dataDir, patterns }: DatasetConfig,
   paths: readonly string[],
 ): FoundFiles {
-  // The skip rules of datasets count the parts of the whole pattern.
-  const below = (pattern: string) =>
-    dataDir === undefined ? pattern : `${dataDir}/${pattern}`;
   return patterns === undefined
-    ? searchDataFiles(name, below, paths)
-    : findDeclaredFiles(name, patterns, below, paths);
+    ? searchDataFiles(name, dataDir, paths)
+    : findDeclaredFiles(name, dataDir, patterns, paths);
 }
 
-/** `DataFilesList.from_patterns` (datasets/data_files.py:614-629), but a glob with no file is a problem too. */
+/**
+ * `DataFilesList.from_patterns` (datasets/data_files.py:614-629), but a glob
+ * with no file is a problem too. A refusal is a problem of each part that has
+ * a refused feature: the data_dir, once for the config, and the pattern.
+ */
 function findDeclaredFiles(
   config: string,
+  dataDir: string | undefined,
   patterns: DataFilesPatterns,
-  below: (pattern: string) => string,
   paths: readonly string[],
 ): FoundFiles {
+  let refusedDataDir: string | undefined;
   const problems: DataFilesProblem[] = [];
   const splits = new Map(
     Array.from(patterns, ([split, each]) => {
       const files = each.flatMap((pattern) => {
-        const matches = matchPattern(below(pattern), paths);
+        const matches = matchPattern(belowDataDir(dataDir, pattern), paths);
         if (matches.kind === 'unsupported') {
-          problems.push({
-            kind: 'unsupported-pattern',
-            config,
-            split,
-            pattern,
-          });
+          if (dataDir !== undefined && isReadDifferently(dataDir))
+            refusedDataDir = dataDir;
+          if (isReadDifferently(pattern))
+            problems.push(
+              dataFilesProblem({
+                kind: 'unsupported-pattern',
+                config,
+                split,
+                pattern,
+              }),
+            );
           return [];
         }
         const data = matches.files.filter(isDataFile);
         if (data.length === 0)
-          problems.push({ kind: 'unmatched-pattern', config, split, pattern });
+          problems.push(
+            dataFilesProblem({
+              kind: 'unmatched-pattern',
+              config,
+              split,
+              pattern,
+            }),
+          );
         return data;
       });
       return [split, files] as const;
     }),
   );
-  return { splits, problems, claimed: [...splits.values()].flat() };
+  return {
+    splits,
+    problems:
+      refusedDataDir === undefined
+        ? problems
+        : [
+            dataFilesProblem({
+              kind: 'unsupported-data-dir',
+              config,
+              dataDir: refusedDataDir,
+            }),
+            ...problems,
+          ],
+    claimed: [...splits.values()].flat(),
+  };
 }
 
 function toConfigFiles({

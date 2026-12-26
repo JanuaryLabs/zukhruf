@@ -2,7 +2,12 @@ import { readFile } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 
 import type { SchemaElement } from 'hyparquet';
-import { fileWriter, parquetWriteRows } from 'hyparquet-writer';
+import {
+  type ColumnSource,
+  fileWriter,
+  parquetWriteRows,
+  schemaFromColumnData,
+} from 'hyparquet-writer';
 
 import {
   DirFileSystem,
@@ -13,12 +18,12 @@ import {
 import {
   type DataFiles,
   type DataFilesPatterns,
-  type DataFilesProblem,
   DatasetCard,
   type DatasetConfig,
   type DatasetFiles,
   DatasetRepository,
   RefusedCardError,
+  isSplitName,
 } from '@zukhruf/hugging-face';
 
 import { RefusedDataError } from '../refused-data-error.ts';
@@ -112,31 +117,28 @@ const STANDALONE_YAML = '.huggingface.yaml';
 // MTEB renames _id to id (retrieval_dataset_loaders.py:159-162), and its v2
 // repositories write id.
 const IDS: IdFields = ['_id', 'id'];
+const parquetColumns = (
+  ...declared: readonly Omit<ColumnSource, 'data'>[]
+): readonly Column[] => {
+  // The types are declared, so no value is read to infer one.
+  const columnData = declared.map((column) => ({ ...column, data: [] }));
+  const [, ...elements] = schemaFromColumnData({ columnData });
+  return elements.map((element) => [element]);
+};
 // The parquet schema of each column that write gives a row, one list per
 // column as QueryFormat's fields: MTEB's corpus row, whose title a row may
 // lack, the _id of a query, and the qrels with a whole-number score.
-const string = (name: string, repetition: 'REQUIRED' | 'OPTIONAL'): Column => [
-  {
-    name,
-    type: 'BYTE_ARRAY',
-    converted_type: 'UTF8',
-    repetition_type: repetition,
-  },
-];
-const CORPUS = [
-  string('_id', 'REQUIRED'),
-  string('title', 'OPTIONAL'),
-  string('text', 'REQUIRED'),
-];
-const ID = string('_id', 'REQUIRED');
-const QRELS = [
-  string('query-id', 'REQUIRED'),
-  string('corpus-id', 'REQUIRED'),
-  [{ name: 'score', type: 'INT64', repetition_type: 'REQUIRED' }],
-] satisfies readonly Column[];
-// A split name of Hugging Face datasets (datasets/naming.py:29), a copy of
-// SPLIT_NAME of @zukhruf/hugging-face (docs/copied-code.md).
-const SPLIT = /^\w+(?:\.\w+)*$/;
+const CORPUS = parquetColumns(
+  { name: '_id', type: 'STRING', nullable: false },
+  { name: 'title', type: 'STRING', nullable: true },
+  { name: 'text', type: 'STRING', nullable: false },
+);
+const ID = parquetColumns({ name: '_id', type: 'STRING', nullable: false });
+const QRELS = parquetColumns(
+  { name: 'query-id', type: 'STRING', nullable: false },
+  { name: 'corpus-id', type: 'STRING', nullable: false },
+  { name: 'score', type: 'INT64', nullable: false },
+);
 // The reader of each extension that a split's files may have.
 const READERS = new Map<string, (name: string) => RowFile>([
   ['.jsonl', (name) => new JsonLinesFile(name)],
@@ -173,9 +175,9 @@ export class HfDatasetLayout<Q = string> implements Layout<Q> {
     split,
     queries,
   }: HfDatasetSplitOptions & { readonly queries?: QueryFormat<Q> }) {
-    if (!SPLIT.test(split))
+    if (!isSplitName(split))
       throw new RangeError(
-        `The split "${split}" is not a split name of Hugging Face datasets (^\\w+(\\.\\w+)*$, so no dash)`,
+        `The split "${split}" is a name that datasets does not take as the name of a split`,
       );
     this.#subset = subset;
     this.#split = split;
@@ -262,7 +264,7 @@ export class HfDatasetLayout<Q = string> implements Layout<Q> {
     );
     await writeParquet(
       await drafts.draft(join(directory, queries.path)),
-      [ID, ...this.#queryFormat.fields],
+      [...ID, ...this.#queryFormat.fields],
       merged(
         folder,
         { path: queries.from, keeps: (id) => queries.kept.has(id) },
@@ -343,7 +345,9 @@ export class HfDatasetLayout<Q = string> implements Layout<Q> {
     const files = dataset.config(config);
     if (files === undefined) throw noConfig(dataset.card, `"${config}"`);
     if (files.kind === 'refused')
-      throw new RefusedDataError(files.problems.map(described).join('; '));
+      throw new RefusedDataError(
+        files.problems.map(({ message }) => message).join('; '),
+      );
     return files.splits;
   }
 
@@ -802,26 +806,6 @@ function noConfig({ configs }: DatasetCard, wanted: string): RefusedDataError {
   return new RefusedDataError(`${CARD} has no config ${wanted}; ${named}`);
 }
 
-// Why a config gives no files. The dataset check of @zukhruf/nx says the same
-// problems in lines of its own (docs/copied-code.md).
-function described(problem: DataFilesProblem): string {
-  const config = `The config "${problem.config}"`;
-  switch (problem.kind) {
-    case 'unmatched-pattern':
-      return `The split "${problem.split}" of the config "${problem.config}" names "${problem.pattern}", which matches no data file`;
-    case 'unsupported-pattern':
-      return `The split "${problem.split}" of the config "${problem.config}" names the glob "${problem.pattern}", which holds [^x], [!x], [[:class:]], a backslash or a ** inside a part, and is not supported`;
-    case 'unplaced-files':
-      return `${config} names no data_files, and the search of datasets leaves out ${problem.files.join(', ')}`;
-    case 'unsupported-files':
-      return `${config} names no data_files, and the search of datasets finds logs or agent tasks, which are no tables: ${problem.files.join(', ')}`;
-    case 'refused-split-name':
-      return `${config} names no data_files, and the name of ${problem.file} gives the split "${problem.split}", which has a dash`;
-    case 'no-data-files':
-      return `${config} names no data_files, and the search of datasets finds no data file`;
-  }
-}
-
 const REWRITE = 'write every split again, into a new folder';
 const NAME_FILES =
   'write into a new folder, or name a file of its own for each split in the card before the first write (DatasetCard.withSplit)';
@@ -853,7 +837,11 @@ function checkResolved(
   { problems }: NamedFiles,
 ): void {
   if (problems.length > 0)
-    throw refusal(directory, problems.map(described).join('; '), NAME_FILES);
+    throw refusal(
+      directory,
+      problems.map(({ message }) => message).join('; '),
+      NAME_FILES,
+    );
 }
 
 function unwritable(

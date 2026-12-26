@@ -1,5 +1,7 @@
 # A glob is matched by minimatch with braces off, and pattern features are refused
 
+Changed in part on 2026-12-26 (#11001) for the `data_dir` of a config: a refusal for one of the five features there gives `unsupported-data-dir`, not `unsupported-pattern` ([ADR 0008](./0008-a-problem-carries-its-sentence-and-the-rule-of-a-split-name-is-public.md)).
+
 Status: Accepted 2026-12-25 (backlog #10632).
 
 Decision-makers: Ezz, on 2026-12-25, who chose the dependency over a port of fsspec's function ("Keep minimatch"). The zukhruf session of that day, on the features that are refused, from the measurement below.

@@ -15,14 +15,12 @@ import { quote } from '@zukhruf/errors';
 import { type DataFilesPatterns, DatasetConfig } from './dataset-config.ts';
 import { DatasetFiles } from './dataset-files.ts';
 import { RefusedCardError } from './errors.ts';
+import { isSplitName } from './split-name.ts';
 
 // REGEX_YAML_BLOCK (huggingface_hub/repocard.py:34). Its \s is Python's: a
 // byte-order mark, which \s of JavaScript holds, is no space.
 const FRONT_MATTER =
   /^\p{White_Space}*---(?:\r\n|\r|\n)([\s\S]*?)(?:\r\n|\r|\n)---[ \t]*(?:\r\n|\n|$)/u;
-
-// _split_re (datasets/naming.py:29): no dash. Its \w is Python's: a letter or a number of any script.
-export const SPLIT_NAME = /^[\p{L}\p{N}_]+(?:\.[\p{L}\p{N}_]+)*$/u;
 
 // INVALID_WINDOWS_CHARACTERS_IN_PATH, which datasets/builder.py:125-133 refuses in the name of a config.
 const REFUSED_IN_CONFIG_NAME = /[<>:/\\|?*]/;
@@ -345,9 +343,9 @@ function readPatterns(
       throw dataFilesError(label, files);
     const { split, path } = file;
     if (!isPaths(path)) throw dataFilesError(label, files);
-    if (typeof split !== 'string' || !SPLIT_NAME.test(split))
+    if (typeof split !== 'string' || !isSplitName(split))
       throw new RefusedCardError(
-        `${label} has the split ${shown(split)}: the name of a split has letters, digits, underscores and dots, and no dash`,
+        `${label} has the split ${shown(split)}, which datasets does not take as the name of a split: a name is words of letters, digits and underscores, joined by dots`,
       );
     if (splits.has(split))
       throw new RefusedCardError(`${label} has the split "${split}" twice`);

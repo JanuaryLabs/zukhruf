@@ -25,6 +25,8 @@ export type DataFilesPatterns = ReadonlyMap<string, readonly [string, ...string[
 
 // @public (undocumented)
 export type DataFilesProblem = {
+    readonly message: string;
+} & ({
     readonly kind: 'unmatched-pattern';
     readonly config: string;
     readonly split: string;
@@ -34,6 +36,10 @@ export type DataFilesProblem = {
     readonly config: string;
     readonly split: string;
     readonly pattern: string;
+} | {
+    readonly kind: 'unsupported-data-dir';
+    readonly config: string;
+    readonly dataDir: string;
 } | {
     readonly kind: 'unplaced-files';
     readonly config: string;
@@ -50,7 +56,7 @@ export type DataFilesProblem = {
 } | {
     readonly kind: 'no-data-files';
     readonly config: string;
-};
+});
 
 // @public
 export class DatasetCard {
@@ -94,6 +100,9 @@ export class DatasetRepository {
     constructor(fileSystem: FileSystem);
     resolve(): Promise<DatasetFiles>;
 }
+
+// @public
+export function isSplitName(name: string): boolean;
 
 // @public
 export class RefusedCardError extends Error {

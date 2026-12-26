@@ -45,20 +45,6 @@ The paired bootstrap, the shell of the report page and the verdicts of many scor
 - The set of the errors of a read is a second copy too: `#readErrors` of `Decoder` in `src/ranking/parquet-file.ts` (copy, #10865) and `isReadFailure` of `OpenFile` in elt's `packages/codecs/parquet/src/open-file.ts` (source), so that an error of the read is not called a bad file. The decompressor case differs: elt's also keeps a `RangeError` of the decompressor out of "bad file", because it can be a lack of memory; here a good file whose page cannot be allocated is refused as bad data. Backlog #8994 covers this pair too.
 - A fix to one copy is made in all three, and the commit names the files. Backlog #8994 moves the adapter into one place designed from hyparquet's `asyncBufferFromFile` and the `FileSystem` port. It is due at this third place (root ADR 0001, rule 2); Ezz deferred it until elt's Parquet files source is released. The source is on npm since 2026-12-25 (elt a812a3123), so the deferral is over. #8994 now waits for the decision that it names: whether `@zukhruf/fs` gets the random-access reader.
 
-**The split name of Hugging Face datasets (source code).**
-
-- Places: `SPLIT_NAME` of `packages/hugging-face/src/dataset-card.ts` (source, not exported by the package) and `SPLIT` of `packages/evals/src/ranking/hf-dataset-layout.ts` (copy, #10632).
-- Same: `_split_re` of datasets (`datasets/naming.py:29`): words joined by dots, with no dash.
-- Changed: the source takes a letter or a number of any script, as `\w` of Python does; the copy takes ASCII letters and digits only. The copy checks the `split` that a host gives to the constructor of `HfDatasetLayout`, with a `RangeError`.
-- A fix to the rule is made in both, and the commit names both files. A third place asks `@zukhruf/hugging-face` to export the rule.
-
-**A sentence for each problem of a config (source code).**
-
-- Places: `describe` of `packages/nx/src/dataset/scripts/check.ts` (source, #9426) and `described` of `packages/evals/src/ranking/hf-dataset-layout.ts` (copy, #10632).
-- Same: one `switch` over the kinds of `DataFilesProblem` of `@zukhruf/hugging-face`, and what each one means.
-- Changed: the source prints lines, each of which starts with the file that it is about, so a problem with several files gives several lines; the copy gives one part of the message of a `RefusedDataError`, or of the `RangeError` of a refused `write`, and that part names the config first.
-- A new kind stops both from compiling. A fix to what a kind means is made in both, and the commit names both files. A third place asks `@zukhruf/hugging-face` for the sentence.
-
 **A write through a draft beside the file and a rename (source code).**
 
 - Places: `Drafts` of `src/ranking/drafts.ts` (copy, #8930, [ranking ADR 0022](adr/ranking/0022-a-corpus-stays-on-disk-and-is-read-by-id-or-in-order.md)) and `atomicWrite` of `@zukhruf/fs`, `src/atomic-write.ts` (source).

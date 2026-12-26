@@ -127,7 +127,10 @@ void test.each(
     {
       name: 'a card with no config and no data file',
       files: { 'README.md': '# pages\n' },
-      lines: [NO_CONFIG, 'README.md: the config default has no data file.'],
+      lines: [
+        NO_CONFIG,
+        'README.md: The config "default" names no data_files, and the search of datasets finds no data file.',
+      ],
     },
     {
       name: 'a config that declares no data_files, though the search finds its files',
@@ -146,7 +149,20 @@ void test.each(
       },
       lines: [
         'README.md: the config pages declares no data_files.',
-        'data/notes.csv: the search of datasets for the files of the config pages leaves this data file out.',
+        'README.md: The config "pages" names no data_files, and the search of datasets leaves out data/notes.csv.',
+      ],
+    },
+    {
+      name: 'a config that declares no data_files, whose search leaves two files out',
+      files: {
+        'README.md': '---\nconfigs:\n- config_name: pages\n---\n',
+        ...DATA,
+        'data/notes.csv': 'id\n1\n',
+        'data/more.csv': 'id\n1\n',
+      },
+      lines: [
+        'README.md: the config pages declares no data_files.',
+        'README.md: The config "pages" names no data_files, and the search of datasets leaves out data/more.csv, data/notes.csv.',
       ],
     },
     {
@@ -157,7 +173,7 @@ void test.each(
       },
       lines: [
         'README.md: the config pages declares no data_files.',
-        'run.eval: the search of datasets for the files of the config pages reads a log or an agent task here, not a table.',
+        'README.md: The config "pages" names no data_files, and the search of datasets finds logs or agent tasks, which are no tables: run.eval.',
       ],
     },
     {
@@ -168,14 +184,22 @@ void test.each(
       },
       lines: [
         'README.md: the config pages declares no data_files.',
-        'data/held-out-00000-of-00001.parquet: the name gives the config pages the split held-out, which has a dash.',
+        'README.md: The config "pages" names no data_files, and the name of data/held-out-00000-of-00001.parquet gives the split "held-out", which datasets does not take as the name of a split.',
       ],
     },
     {
       name: 'a path of a split that matches no file',
       files: { 'README.md': CARD, 'data/train-0.jsonl': '{"id":1}\n' },
       lines: [
-        'README.md: the path data/test.parquet of the split test of the config pages matches no data file.',
+        'README.md: The split "test" of the config "pages" names "data/test.parquet", which matches no data file.',
+      ],
+    },
+    {
+      name: 'a card whose two splits each name a path that matches no file',
+      files: { 'README.md': CARD },
+      lines: [
+        'README.md: The split "train" of the config "pages" names "data/train-*.jsonl", which matches no data file.',
+        'README.md: The split "test" of the config "pages" names "data/test.parquet", which matches no data file.',
       ],
     },
     {
@@ -186,7 +210,7 @@ void test.each(
         'data/test/NOTES.md': 'not data',
       },
       lines: [
-        'README.md: the path data/test of the split test of the config pages matches no data file.',
+        'README.md: The split "test" of the config "pages" names "data/test", which matches no data file.',
       ],
     },
     {
@@ -196,7 +220,20 @@ void test.each(
         'data/train-0.jsonl': '{"id":1}\n',
       },
       lines: [
-        'README.md: the path data/[!t]*.parquet of the split test of the config pages holds [^x], [!x], [[:class:]], a backslash or a ** inside a part, which is not supported.',
+        'README.md: The split "test" of the config "pages" names the glob "data/[!t]*.parquet", which holds [^x], [!x], [[:class:]], a backslash or a ** inside a part, and is not supported.',
+      ],
+    },
+    {
+      name: 'a config that declares no data_files, whose data_dir the package does not support',
+      files: {
+        'README.md':
+          '---\nconfigs:\n- config_name: pages\n  data_dir: "[!a]"\n---\n',
+        'b/rows.csv': 'id\n1\n',
+      },
+      lines: [
+        'README.md: the config pages declares no data_files.',
+        'README.md: The config "pages" has the data_dir "[!a]", which holds [^x], [!x], [[:class:]], a backslash or a ** inside a part, and is not supported.',
+        'b/rows.csv: no split of any config in README.md names this data file.',
       ],
     },
     {
@@ -208,7 +245,7 @@ void test.each(
     },
   ],
   ({ name, files, lines }) =>
-    test(`${name} fails, and each problem is one line that starts with its file`, async () => {
+    test(`${name} fails, and each problem is one line`, async () => {
       // Arrange
       await using folder = await new TemporaryFiles().directory('problem-', {
         files,

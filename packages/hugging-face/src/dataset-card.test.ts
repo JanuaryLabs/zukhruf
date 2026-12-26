@@ -252,6 +252,24 @@ void test('a refusal names the file, and a host may print it', () => {
   );
 });
 
+void test('the refusal of a split name names the config, the file and the split, and says the rule', () => {
+  assert.throws(
+    () =>
+      DatasetCard.parse(
+        'README.md',
+        '---\nconfigs:\n- config_name: pages\n  data_files: [{ split: held-out, path: a.csv }]\n---\n',
+      ),
+    (error) => {
+      assert.ok(error instanceof RefusedCardError);
+      assert.equal(
+        error.message,
+        `The config "pages" of README.md has the split 'held-out', which datasets does not take as the name of a split: a name is words of letters, digits and underscores, joined by dots`,
+      );
+      return true;
+    },
+  );
+});
+
 void test('an alias inside its own anchor is refused', () => {
   assert.throws(
     () => DatasetCard.parse('README.md', '---\na: &a [*a]\n---\n'),

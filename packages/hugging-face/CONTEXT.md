@@ -19,11 +19,11 @@ The config that `datasets` gives a reader that names none: the only one, the one
 _Avoid_: main config, first config
 
 **Split**:
-A named part of the rows of a config, such as `train` or `test`. Its name has letters, digits, underscores and dots, and no dash.
+A named part of the rows of a config, such as `train` or `test`. Its name is words joined by dots, and a word has letters and digits of any script and underscores (`_split_re`, `datasets/naming.py:29`). So `données` and `train.clean` are names, and `held-out`, `my split` and `a..b` are none.
 _Avoid_: partition, fold
 
 **Pattern**:
-One path or glob that a config declares for a split under `data_files`, relative to the `data_dir` of the config, or to the root when it has none. A glob means what fsspec says it means, and one with a feature that `minimatch` reads in another way is refused.
+One path or glob that a config declares for a split under `data_files`, relative to the `data_dir` of the config, or to the root when it has none. A glob means what fsspec says it means, and one with a feature that `minimatch` reads in another way is refused. A `data_dir` is no pattern, also when it holds a glob.
 _Avoid_: glob (a pattern with no wildcard is a path, and is compared as text), data file (what a pattern matches)
 
 ### The files
@@ -37,7 +37,7 @@ How the files of a config with no `data_files` are found: from the names of fold
 _Avoid_: inference, fallback, auto-detection
 
 **Claim**:
-What a config does to the data files that it is about, also when it is refused. A config with patterns claims each file that one of them matches. A pattern refused as `unsupported-pattern` is not matched, so it claims no file, and the files that it would have matched can be undeclared. A config with no patterns claims every data file below its `data_dir` or the root. The word is of this package.
+What a config does to the data files that it is about, also when it is refused. A config with patterns claims each file that one of them matches. A pattern refused as `unsupported-pattern` is not matched, so it claims no file, and the files that it would have matched can be undeclared. A config with no patterns claims every data file below its `data_dir` or the root, and none when it is refused as `unsupported-data-dir`. A pattern that is refused for its `data_dir` claims no file either. The word is of this package.
 _Avoid_: hold (a split of a resolved config holds its files), own
 
 **Undeclared file**:
@@ -55,5 +55,5 @@ Said of a config with one problem or more, which gives no files. Also said of a 
 _Avoid_: invalid, failed
 
 **Problem**:
-One reason that a config is refused, as a value with a `kind` and the names that it is about. The caller decides what to do with it.
+One reason that a config is refused, as a value with a `kind`, the names that it is about and a `message`, which says the reason in one sentence. The caller decides what to do with it.
 _Avoid_: error (that is thrown), warning, issue

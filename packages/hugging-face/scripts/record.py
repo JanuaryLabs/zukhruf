@@ -4,10 +4,9 @@
 #
 # It reads each folder of src/testing/cases and writes two files:
 # - src/testing/datasets-5.2.0.json. "cases" holds, for each folder, the
-#   configs in their order, each with its splits or its error, and the default
-#   config (null when the card gives none, and with no config in the card); or
-#   the error that hides every config, since load_dataset_builder looks for the
-#   format in the first config before it gives any. The splits are
+#   configs in their order, each with its splits or its error; or the error
+#   that hides every config, since load_dataset_builder looks for the format in
+#   the first config before it gives any. The splits are
 #   builder.config.data_files, with paths relative to the folder.
 #   "divergences" holds each case where the package must not give what datasets
 #   gives: both answers, the package's in the terms of its own types, and why.

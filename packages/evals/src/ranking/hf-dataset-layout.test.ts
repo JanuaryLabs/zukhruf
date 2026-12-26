@@ -6,7 +6,7 @@ import { parquetMetadata, parquetReadObjects } from 'hyparquet';
 import { parse } from 'yaml';
 
 import { DirFileSystem, TemporaryFiles } from '@zukhruf/fs';
-import { DatasetCard } from '@zukhruf/hugging-face';
+import { DatasetCard, DatasetRepository } from '@zukhruf/hugging-face';
 import { test } from '@zukhruf/parameterized-test';
 
 import { isJsonObject } from '../json/is-json-object.ts';
@@ -438,6 +438,18 @@ void test.each(
         /^RefusedDataError: The split "test" of the config "default" names "qrels\/gone\.jsonl", which matches no data file$/,
     },
     {
+      name: 'a config whose two paths match no file',
+      layout: new HfDatasetLayout({ split: 'test' }),
+      files: {
+        ...SCIFACT,
+        'README.md': SCIFACT['README.md']
+          .replace('qrels/train.jsonl', 'qrels/lost.jsonl')
+          .replace('qrels/test.jsonl', 'qrels/gone.jsonl'),
+      },
+      error:
+        /^RefusedDataError: The split "train" of the config "default" names "qrels\/lost\.jsonl", which matches no data file; The split "test" of the config "default" names "qrels\/gone\.jsonl", which matches no data file$/,
+    },
+    {
       name: 'a config with no data_files whose files the search cannot place',
       layout: new HfDatasetLayout({ split: 'test' }),
       files: {
@@ -449,6 +461,19 @@ void test.each(
       },
       error:
         /^RefusedDataError: The config "corpus" names no data_files, and the search of datasets leaves out corpus\.jsonl, queries\.jsonl$/,
+    },
+    {
+      name: 'a config with no data_files whose data_dir is no supported pattern',
+      layout: new HfDatasetLayout({ split: 'test' }),
+      files: {
+        ...SCIFACT,
+        'README.md': SCIFACT['README.md'].replace(
+          '  data_files:\n  - split: corpus\n    path: corpus.jsonl\n',
+          '  data_dir: "[!a]"\n',
+        ),
+      },
+      error:
+        /^RefusedDataError: The config "corpus" has the data_dir "\[!a\]", which holds \[\^x\], \[!x\], \[\[:class:\]\], a backslash or a \*\* inside a part, and is not supported$/,
     },
     {
       name: 'a file that is neither JSON Lines nor parquet',
@@ -713,13 +738,56 @@ void test('write to a repository whose .huggingface.yaml has other keys only wri
   assert.deepEqual(read.queries, new Map([['lookup-1', 'workers']]));
 });
 
-void test('new HfDatasetLayout refuses a split name that Hugging Face datasets refuses, such as one with a dash', () => {
-  // Act
-  const build = () => new HfDatasetLayout({ split: 'dev-small' });
+void test.each([{ split: 'données' }, { split: 'a.b' }], ({ split }) =>
+  test(`the split "${split}" is written under that name and read back, as datasets takes the name`, async () => {
+    // Arrange
+    await using folder = await new TemporaryFiles().directory('split-');
+    const layout = new HfDatasetLayout({ split });
 
-  // Assert
-  assert.throws(build, RangeError);
-});
+    // Act
+    await layout.write(
+      new TestCollection({
+        corpus: new MemoryCorpus(AGENT_BACKLOG_CORPUS),
+        queries: new Map([['lookup-1', 'workers']]),
+        qrels: new Qrels(new Map([['lookup-1', new Map([['6106', 2]])]])),
+        ignoreIdenticalIds: false,
+      }),
+      folder.path,
+    );
+
+    // Assert
+    const fileSystem = new DirFileSystem(folder.path);
+    const written = await new DatasetRepository(fileSystem).resolve();
+    assert.deepEqual(written.config('default'), {
+      kind: 'resolved',
+      name: 'default',
+      splits: new Map([[split, [`qrels/${split}.parquet`]]]),
+    });
+    const read = await layout.read(fileSystem);
+    assert.deepEqual(read.queries, new Map([['lookup-1', 'workers']]));
+    assert.equal(read.qrels.case('lookup-1').expected.get('6106'), 2);
+  }),
+);
+
+void test.each(
+  [
+    { name: 'with a dash', split: 'dev-small' },
+    { name: 'with a space', split: 'my split' },
+    { name: 'with an empty word', split: 'a..b' },
+    { name: 'that is empty', split: '' },
+  ],
+  ({ name, split }) =>
+    test(`new HfDatasetLayout refuses a split name ${name}, as Hugging Face datasets does`, () => {
+      // Act
+      const build = () => new HfDatasetLayout({ split });
+
+      // Assert
+      assert.throws(build, {
+        name: 'RangeError',
+        message: `The split "${split}" is a name that datasets does not take as the name of a split`,
+      });
+    }),
+);
 
 void test('write of the splits of each subset, one after another, builds the agent-backlog repository that read gives back, and keeps the configs and the text of the card', async () => {
   // Arrange
@@ -1676,6 +1744,12 @@ void test.each(
       path: 'qrels/dev-*.parquet',
       error:
         /^RangeError: write changed nothing in \S+: The split "dev" of the config "search-qrels" names "qrels\/dev-\*\.parquet", which matches no data file\. Instead, /,
+    },
+    {
+      name: 'that the card names by two globs with no file',
+      path: '[qrels/dev-*.parquet, qrels/more-*.parquet]',
+      error:
+        /^RangeError: write changed nothing in \S+: The split "dev" of the config "search-qrels" names "qrels\/dev-\*\.parquet", which matches no data file; The split "dev" of the config "search-qrels" names "qrels\/more-\*\.parquet", which matches no data file\. Instead, write into a new folder, or name a file of its own for each split in the card before the first write \(DatasetCard\.withSplit\)$/,
     },
   ],
   ({ name, path, error }) =>
