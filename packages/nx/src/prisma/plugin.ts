@@ -9,6 +9,7 @@ import {
   normalizePath,
 } from '@nx/devkit';
 
+import { leavesBase } from '../inputs/workspace-input.ts';
 import { nearestRoot, projectRootFiles } from '../project-roots.ts';
 
 // The migration diff ships in `scripts/` beside this file: `.ts` in the
@@ -120,11 +121,12 @@ function targets(
       ...(folders.length > 0 && folders.length === outputs.length
         ? {
             cache: true,
-            outputs: [...new Set(folders)].map((folder) =>
-              relative(root, folder).startsWith('..')
+            outputs: [...new Set(folders)].map((folder) => {
+              const output = normalizePath(relative(root, folder));
+              return leavesBase(output)
                 ? `{workspaceRoot}/${folder}`
-                : `{projectRoot}/${normalizePath(relative(root, folder))}`,
-            ),
+                : `{projectRoot}/${output}`;
+            }),
           }
         : { cache: false }),
     },

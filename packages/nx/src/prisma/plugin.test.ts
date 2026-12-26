@@ -152,6 +152,21 @@ test('each output is relative to the file of its generator block, and a block wi
   assert.equal(fallback['generate'].outputs, undefined);
 });
 
+test('an output in a folder whose name starts with two dots is in the project, and the folder above the project is not (#10282)', async (t) => {
+  await using probe = await workspace(t.signal, {
+    'packages/db/project.json': projectJson('db'),
+    'packages/db/prisma.config.ts': prismaConfig,
+    'packages/db/schema.prisma': `${schema('..cache/client')}\ngenerator above {\n  provider = "prisma-client"\n  output   = ".."\n}\n`,
+  });
+
+  const targets = await probe.targets('db');
+
+  assert.deepEqual(targets['generate']?.outputs, [
+    '{projectRoot}/..cache/client',
+    '{workspaceRoot}/packages',
+  ]);
+});
+
 test('with the paths of Node on Windows, which hold backslashes, the diff commands and the outputs hold forward slashes', async (t) => {
   const windows = windowsPlugin(pluginEntry);
   await using probe = await workspace(

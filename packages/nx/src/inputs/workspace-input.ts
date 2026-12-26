@@ -34,10 +34,20 @@ export function workspaceInput(
   if (file.split(sep).includes('node_modules')) {
     return { kind: 'installed' };
   }
-  if (file.startsWith('..') || isAbsolute(file)) {
+  const way = normalizePath(file);
+  if (leavesBase(way) || isAbsolute(file)) {
     return { kind: 'outside' };
   }
-  return { kind: 'source', input: `{workspaceRoot}/${normalizePath(file)}` };
+  return { kind: 'source', input: `{workspaceRoot}/${way}` };
+}
+
+/**
+ * Whether `way`, a normalized relative path with `/` separators, leads out of
+ * the folder that it starts from. A name such as `..cache` stays inside
+ * (#10282).
+ */
+export function leavesBase(way: string): boolean {
+  return way.split('/')[0] === '..';
 }
 
 /**

@@ -2,6 +2,8 @@ import { posix } from 'node:path';
 
 import { type Tree, readJson } from '@nx/devkit';
 
+import { leavesBase } from '../inputs/workspace-input.ts';
+
 export interface AppDirectory {
   /** The project root, relative to the workspace root, for example `apps/backend`. */
   projectRoot: string;
@@ -21,7 +23,7 @@ export function appDirectory(directory: string): AppDirectory {
     name === undefined ||
     name === '' ||
     name === '.' ||
-    projectRoot.startsWith('..')
+    leavesBase(projectRoot)
   ) {
     throw new Error(
       `The directory ${JSON.stringify(directory)} is not a folder in the workspace.`,
