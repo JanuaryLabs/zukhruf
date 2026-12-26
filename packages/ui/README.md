@@ -1,6 +1,6 @@
 # @zukhruf/ui
 
-React components for apps that use [`@zukhruf/shadcn`](../shadcn). This package is a UI extension: it does not ship its own copy of `@zukhruf/shadcn`. The app installs `@zukhruf/shadcn`, sets its theme, and imports its stylesheet. A component of this package that builds on `@zukhruf/shadcn` (`TheButton`) then uses the same copy and the same theme. `Editable` and `StatusIndicator` use none of its components, only its theme.
+React components for apps that use [`@zukhruf/shadcn`](../shadcn). This package is a UI extension: it does not ship its own copy of `@zukhruf/shadcn`. The app installs `@zukhruf/shadcn`, sets its theme, and imports its stylesheet. A component of this package that builds on `@zukhruf/shadcn` (`TheButton`, `Confirm`, `ConfirmDialog`) then uses the same copy and the same theme. `Editable` and `StatusIndicator` use none of its components, only its theme.
 
 The words in these documents have one meaning each. See the glossary in [CONTEXT.md](./CONTEXT.md).
 
@@ -79,6 +79,145 @@ While loading, the button looks disabled and ignores a click, Enter and Space, b
 While loading, the name of the button stays its label, for example "Save", and a screen reader reads the button as disabled. The spinner is hidden from screen readers (`aria-hidden`), also when you give your own `spinner`, so its label does not join the name of the button. MUI, Mantine and Radix Themes name a disabled loading button the same way.
 
 The spinner is in the page only while it shows and while it slides out (300 ms), so an idle button runs no animation. A spinner that only opacity hides keeps turning, and Chromium draws it: about 12% of a CPU core for one idle button.
+
+## Confirm
+
+`Confirm` asks the user before an action, for example a delete. It is the `AlertDialog` of `@zukhruf/shadcn` with one more prop, `loading`: while the action runs, the user cannot close the dialog. The title, the description and the layout stay parts of the kit, so the dialog can hold what you want, for example a text field or a list. `Confirm.Action` is a `TheButton`, so it needs a `ClockProvider` above it, see [The clock](#the-clock).
+
+```tsx
+import {
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@zukhruf/shadcn';
+import { Confirm } from '@zukhruf/ui';
+
+export function DeleteVendor({
+  open,
+  setOpen,
+  deleting,
+  onDelete,
+}: {
+  open: boolean;
+  setOpen(open: boolean): void;
+  deleting: boolean;
+  onDelete(): void;
+}) {
+  return (
+    <Confirm open={open} onOpenChange={setOpen} loading={deleting}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Delete vendor?</AlertDialogTitle>
+          <AlertDialogDescription>
+            Linked invoices are kept.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <Confirm.Cancel>Cancel</Confirm.Cancel>
+          <Confirm.Action variant="destructive" onClick={onDelete}>
+            Delete
+          </Confirm.Action>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </Confirm>
+  );
+}
+```
+
+```ts
+export interface ConfirmProps extends ComponentProps<typeof AlertDialog> {
+  /** @default false */
+  loading?: boolean;
+}
+
+export function Confirm(props: ConfirmProps): ReactNode;
+export namespace Confirm {
+  function Cancel(props: ComponentProps<typeof AlertDialogCancel>): ReactNode;
+  function Action(props: Omit<TheButtonProps, 'loading'>): ReactNode;
+}
+```
+
+| Event                                                | Not loading                                            | Loading                                                                              |
+| ---------------------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------------ |
+| Escape, or a click on `Confirm.Cancel`               | The dialog closes, and `onOpenChange(false)` is called | Nothing. `onOpenChange` is not called, and `Confirm.Cancel` is disabled              |
+| A click on `Confirm.Action`                          | Its `onClick` is called. The dialog stays open         | Nothing. The button keeps the keyboard focus and shows its spinner after the `delay` |
+| The app sets `open={false}`                          | The dialog closes                                      | The dialog closes                                                                    |
+| The app calls `close` of `actionsRef` or of a handle | The dialog closes, and `onOpenChange(false)` is called | The dialog closes, and `onOpenChange(false)` is called                               |
+
+**The app closes the dialog when the action succeeds.** `Confirm.Action` never closes it, so a failed action leaves the dialog open, and the app can show the error in it. An uncontrolled dialog with an `AlertDialogTrigger` works too: the app closes it with the `close` of the `actionsRef` prop.
+
+**Give `loading` to `Confirm`, not to `Confirm.Action`.** The type of `Confirm.Action` refuses it. Do not give `disabled` for the time of the action: a disabled button loses the keyboard focus, see [TheButton](#thebutton).
+
+Each part throws `<Confirm.Cancel> must be rendered inside <Confirm>` (or `<Confirm.Action>`) outside a root.
+
+## ConfirmDialog
+
+`ConfirmDialog` is a `Confirm` that is ready to use, for the plain case: a title, a description and two buttons. For other content, build the dialog from [`Confirm`](#confirm). It needs a `ClockProvider` above it too.
+
+| Prop           | Type                         | Default         | What it does                                                                                             |
+| -------------- | ---------------------------- | --------------- | -------------------------------------------------------------------------------------------------------- |
+| `open`         | `boolean`                    | required        | Shows the dialog.                                                                                        |
+| `onOpenChange` | `(open: boolean) => void`    | required        | Called with `false` when the user closes the dialog. Not called while loading.                           |
+| `title`        | `ReactNode`                  | required        | The question. It is the name of the dialog.                                                              |
+| `description`  | `ReactNode`                  | required        | What the action does. It is in a `<div>`, so it can hold paragraphs and lists.                           |
+| `confirmLabel` | `ReactNode`                  | required        | The text of the button that starts the action. Name the action, for example "Delete".                    |
+| `cancelLabel`  | `ReactNode`                  | `'Cancel'`      | The text of the button that closes the dialog. Give it in an app that is not in English.                 |
+| `variant`      | `'destructive' \| 'default'` | `'destructive'` | The look of the button that starts the action.                                                           |
+| `loading`      | `boolean`                    | `false`         | The action runs. The dialog cannot be closed by the user.                                                |
+| `error`        | `ReactNode`                  |                 | Why the action failed. It shows in the dialog in an `Alert` of the kit, so a screen reader announces it. |
+| `onConfirm`    | `() => void`                 | required        | Starts the action. The app closes the dialog when the action succeeds.                                   |
+
+```tsx
+import { useState } from 'react';
+
+import { Button } from '@zukhruf/shadcn';
+import { ConfirmDialog } from '@zukhruf/ui';
+
+export function DeleteVendorButton({
+  deleteVendor,
+}: {
+  deleteVendor(): Promise<void>;
+}) {
+  const [open, setOpen] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string>();
+
+  const onConfirm = async () => {
+    setLoading(true);
+    setError(undefined);
+    try {
+      await deleteVendor();
+      setOpen(false);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <>
+      <Button variant="destructive" onClick={() => setOpen(true)}>
+        Delete
+      </Button>
+      <ConfirmDialog
+        open={open}
+        onOpenChange={setOpen}
+        title="Delete vendor?"
+        description="Linked invoices are kept."
+        confirmLabel="Delete"
+        loading={loading}
+        error={error}
+        onConfirm={() => void onConfirm()}
+      />
+    </>
+  );
+}
+```
+
+The dialog opens with the keyboard focus on Cancel, so Enter does not start the action by accident. This is also so when the description holds a link. When the action fails, the focus stays on the button that started it, so the user can try again.
 
 ## Editable
 
@@ -219,7 +358,7 @@ Each part throws `<Editable.Preview> must be rendered inside <Editable>` (or `<E
 
 ### Words and direction
 
-The package has no English string. Each part needs `aria-label` or `aria-labelledby`, and the type refuses a part with neither. The Input and the Preview have `dir="auto"`, so a title in Arabic or in English reads in its own direction. The owner gives the error text and links it with `aria-invalid` and `aria-describedby`.
+`Editable` has no English string. Each part needs `aria-label` or `aria-labelledby`, and the type refuses a part with neither. The Input and the Preview have `dir="auto"`, so a title in Arabic or in English reads in its own direction. The owner gives the error text and links it with `aria-invalid` and `aria-describedby`.
 
 The Input is a bare `<input>`, not the `Input` of `@zukhruf/shadcn`. Its fixed height, border, full width and `md:text-sm` fight inline text. The bare input takes the text style around it and hugs its content (`field-sizing-content`).
 
@@ -274,7 +413,7 @@ import { StatusIndicator } from '@zukhruf/ui';
 - **The mark is `1em`.** It follows the text size, also in a kit component that sizes its icons, such as `SidebarMenuButton`, `Button` or `AttachmentMedia`. Set the text size with `className`. A mark with no text does not shrink, so it stays whole beside a long name in a `SidebarMenuButton`.
 - **In forced colors each mark has the color of the text.** That is, for example, the high contrast of Windows. The shape says the status there.
 - **`in-progress` turns with CSS.** It stands still when the user asks for reduced motion.
-- **The package has no English string.** The app keeps one map from its own states to a status and a text, see [the recipe](./docs/recipes/show-the-state-of-a-deployment.md).
+- **`StatusIndicator` has no English string.** The app keeps one map from its own states to a status and a text, see [the recipe](./docs/recipes/show-the-state-of-a-deployment.md).
 
 ```ts
 export type Status =
@@ -382,13 +521,12 @@ createRoot(container).render(
 `useDelayedLoading` of `TheButton` gets its clock from `useClock`. `TheButton` calls the hook on each render, so a button with no provider throws at its first render, also when it never loads.
 
 ```ts
-function useDelayedLoading(loading: boolean | undefined, delay: number) {
+function useDelayedLoading(loading: boolean, delay: number) {
   const clock = useClock();
-  const isLoading = !!loading;
   const [delayPassed, setDelayPassed] = useState(false);
 
   useEffect(() => {
-    if (!isLoading) {
+    if (!loading) {
       return;
     }
 
@@ -400,9 +538,9 @@ function useDelayedLoading(loading: boolean | undefined, delay: number) {
       clock.clearTimeout(timerId);
       queueMicrotask(() => setDelayPassed(false));
     };
-  }, [clock, isLoading, delay]);
+  }, [clock, loading, delay]);
 
-  return isLoading && delayPassed;
+  return loading && delayPassed;
 }
 ```
 
@@ -506,6 +644,7 @@ test('while loading, the spinner shows only after the delay, and each new load w
 
 - [ADR 0001](./docs/adr/0001-a-component-gets-the-clock-from-a-required-provider.md): a component gets the clock from a required provider.
 - [ADR 0002](./docs/adr/0002-one-status-picks-the-shape-and-the-color.md): one status picks the shape and the color.
+- [ADR 0003](./docs/adr/0003-a-component-enters-the-package-only-when-it-owns-a-behaviour.md): a component enters the package only when it owns a behaviour.
 
 **Copied code**
 
