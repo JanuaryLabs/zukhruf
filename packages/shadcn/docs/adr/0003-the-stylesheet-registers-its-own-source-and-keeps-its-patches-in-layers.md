@@ -1,5 +1,7 @@
 # The stylesheet registers its own source and keeps its patches in layers
 
+Amended on 2026-12-26 (#11175): there is a sixteenth patch. A disabled button that stays focusable looks disabled. For `focusableWhenDisabled`, Base UI writes `data-disabled` and `aria-disabled` on the button and not the `disabled` attribute, so `disabled:opacity-50` and `disabled:pointer-events-none` of `Button` do not apply, and the button looked enabled. The patch gives `.group/button[data-disabled]` the same two values. It is in `@layer components`, because no utility of the component sets them in this state, so a utility class of the app still wins.
+
 Amended on 2026-12-25 (#6494): there is a fifteenth patch. On a right-to-left page it turns the chevron of a closed `Trace` row around. The RTL mode of the shadcn CLI writes `rtl:rotate-180` on the chevrons of the other components, and the registry item of `Trace` has none (read on 2026-12-25). The chevron is an svg in a `TraceIcon`, and nova turns the `TraceIcon` by 90 degrees in an open row:
 
 - **`rtl:rotate-180` on the svg**, as the RTL guide of shadcn/ui writes it for an icon that stands still. The two turns add up to 270 degrees, so an open row points up. The rule must then leave out an open row, and the chevron turns through two elements when the row opens.
