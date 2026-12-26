@@ -28,6 +28,26 @@ test('new Topics holds the corpus that it gets, with no copy, every query with n
   );
 });
 
+test('new Topics refuses an empty list of queries with a RefusedDataError', () => {
+  // Act
+  const build = () =>
+    new Topics({
+      corpus: new MemoryCorpus(
+        new Map([['d1', { title: undefined, text: 'x' }]]),
+      ),
+      queries: new Map(),
+      ignoreIdenticalIds: false,
+    });
+
+  // Assert
+  assert.throws(
+    build,
+    (error: unknown) =>
+      error instanceof RefusedDataError &&
+      error.message === 'A test collection holds one query or more, not none',
+  );
+});
+
 test('new Topics refuses an empty corpus with a RefusedDataError', () => {
   // Act
   const build = () =>

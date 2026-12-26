@@ -1,5 +1,7 @@
 # A layout writes topics, and the qrels only of topics that hold qrels
 
+Superseded in part on 2026-12-26 (#9635) for the queries file of `HfDatasetLayout`. Topics that are not a `TestCollection` go to the queries file of their split alone, and are not merged into the queries of the other splits ([ranking ADR 0027](./0027-a-hugging-face-dataset-layout-gives-a-split-a-queries-file-of-its-own-unless-its-qrels-judge-each-of-its-queries.md)).
+
 Status: Accepted 2026-12-17 (backlog #8326).
 
 Amended 2026-12-17 by [ranking ADR 0023](./0023-a-hugging-face-dataset-layout-writes-parquet-whose-schema-types-each-column.md): `HfDatasetLayout` writes parquet whose schema types each column, and the card holds no `dataset_info`, so a write adds no features to the card, and `withFeatures` is deleted. A write of bare `Topics` still leaves an existing qrels config and its file as they are. The text of the decision below is kept.

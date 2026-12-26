@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFile, readdir } from 'node:fs/promises';
+import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { parquetMetadata, parquetReadObjects } from 'hyparquet';
@@ -20,6 +20,7 @@ import {
   type SplitData,
   TestCollection,
   Topics,
+  TopicsWithQrels,
 } from './index.ts';
 
 // mteb/scifact at d56462d0: the qrels in `default`, one corpus and one
@@ -616,15 +617,15 @@ configs:
     path: corpus.parquet
 - config_name: queries
   data_files:
-  - split: queries
-    path: queries.parquet
+  - split: test
+    path: queries/test.parquet
 ---
 # SciFact
 `,
   );
 });
 
-void test('write to a repository whose corpus config names no data_files refuses with a RefusedDataError, and leaves the files as they were', async () => {
+void test('write to a repository whose corpus config names no data_files refuses with a RangeError, and leaves the files as they were', async () => {
   // Arrange
   await using folder = await new TemporaryFiles().directory('no-files-', {
     files: { 'README.md': '---\nconfigs:\n- config_name: corpus\n---\n' },
@@ -644,7 +645,7 @@ void test('write to a repository whose corpus config names no data_files refuses
   // Assert
   await assert.rejects(
     write,
-    /^RefusedDataError: The config "corpus" of README\.md names no data_files, and write adds rows to one parquet file that the card names$/,
+    /^RangeError: write changed nothing in .*: The config "corpus" of README\.md names no data_files, and write adds rows to one parquet file that the card names\. Instead, write into a new folder, or name one parquet file for each split of the config in the card \(DatasetCard\.withSplit\)$/,
   );
   assert.deepEqual(await readdir(folder.path), ['README.md']);
 });
@@ -658,7 +659,7 @@ void test.each(
     { name: 'has an empty list of configs', yaml: 'configs: []\n' },
   ],
   ({ name, yaml }) =>
-    test(`write to a repository whose .huggingface.yaml ${name} refuses with a RefusedDataError, since read would not see the configs that it merges into README.md, and leaves the files as they were`, async () => {
+    test(`write to a repository whose .huggingface.yaml ${name} refuses with a RangeError, since read would not see the configs that it merges into README.md, and leaves the files as they were`, async () => {
       // Arrange
       const files = { '.huggingface.yaml': yaml, 'README.md': '# T\n' };
       await using folder = await new TemporaryFiles().directory('yaml-', {
@@ -679,7 +680,7 @@ void test.each(
       // Assert
       await assert.rejects(
         write,
-        /^RefusedDataError: \.huggingface\.yaml has configs, which take the place of those of README\.md: write merges its configs into README\.md, so the card that it writes would not be the card that is read$/,
+        /^RangeError: write changed nothing in .*: \.huggingface\.yaml has configs, which take the place of those of README\.md: write merges its configs into README\.md, so the card that it writes would not be the card that is read\. Instead, move the configs of \.huggingface\.yaml into README\.md, or write into a new folder$/,
       );
       const left = await readdir(folder.path);
       assert.deepEqual(left.sort(), Object.keys(files));
@@ -1027,7 +1028,7 @@ void test('write refuses a row that the shared file holds with other fields, and
   // Assert
   await assert.rejects(
     write,
-    /corpus\.parquet holds the row "4983" with other fields/,
+    /^RangeError: write changed nothing in .*: corpus\.parquet holds the row "4983" with other fields: .* Instead, write the row with the fields that the file has, or write every split again, into a new folder$/,
   );
   assert.deepEqual(await readFile(corpus), before);
   assert.deepEqual(
@@ -1064,7 +1065,7 @@ void test('write to a repository whose corpus config names a JSON Lines file ref
   // Assert
   await assert.rejects(
     write,
-    /^RangeError: The split "corpus" of the config "corpus" names the paths \["corpus\.jsonl"\], and write adds rows to one parquet file \(\.parquet\)$/,
+    /^RangeError: write changed nothing in .*: The split "corpus" of the config "corpus" names the paths \["corpus\.jsonl"\], and write adds rows to one parquet file \(\.parquet\)\. Instead, write into a new folder, or name one parquet file for each split of the config in the card \(DatasetCard\.withSplit\)$/,
   );
   assert.equal(
     await readFile(join(folder.path, 'corpus.jsonl'), 'utf8'),
@@ -1158,7 +1159,13 @@ void test('write of topics with no qrels writes the corpus and the queries, whic
   );
   assert.deepEqual(
     (await readdir(folder.path, { recursive: true })).toSorted(),
-    ['README.md', 'corpus.parquet', 'queries.parquet'],
+    [
+      'README.md',
+      'corpus.parquet',
+      'queries',
+      'queries/search',
+      'queries/search/dev.parquet',
+    ],
   );
   const card = DatasetCard.parse(
     'README.md',
@@ -1217,6 +1224,837 @@ void test('write of a test collection after topics of the same split adds the qr
   assert.deepEqual(
     card.config('search-qrels')?.patterns,
     new Map([['dev', ['qrels/search/dev.parquet']]]),
+  );
+});
+
+void test.each(
+  [
+    { name: 'a subset', subset: 'search', folder: 'queries/search' },
+    { name: 'no subset', subset: undefined, folder: 'queries' },
+  ],
+  ({ name, subset, folder: queriesFolder }) =>
+    test(`write of the topics of dev, test and train, which have no qrels, with ${name} gives each split its own queries, which readTopics reads back alone`, async () => {
+      // Arrange
+      await using folder = await new TemporaryFiles().directory('apart-');
+      const written = {
+        dev: new Map([['lookup-1', 'workers']]),
+        test: new Map([['lookup-2', 'lock']]),
+        train: new Map([
+          ['lookup-3', 'like the pool'],
+          ['lookup-1', 'workers'],
+        ]),
+      };
+      const layout = (split: string) =>
+        new HfDatasetLayout(
+          subset === undefined ? { split } : { subset, split },
+        );
+
+      // Act
+      for (const [split, queries] of Object.entries(written))
+        await layout(split).write(
+          new Topics({
+            corpus: new MemoryCorpus(AGENT_BACKLOG_CORPUS),
+            queries,
+            ignoreIdenticalIds: false,
+          }),
+          folder.path,
+        );
+
+      // Assert
+      const fileSystem = new DirFileSystem(folder.path);
+      for (const [split, queries] of Object.entries(written)) {
+        const read = await layout(split).readTopics(fileSystem);
+        assert.deepEqual(read.queries, queries, split);
+        assert.deepEqual(await documents(read.corpus), [
+          ...AGENT_BACKLOG_CORPUS,
+        ]);
+      }
+      const card = DatasetCard.parse(
+        'README.md',
+        await readFile(join(folder.path, 'README.md'), 'utf8'),
+      );
+      assert.deepEqual(
+        card.config(subset === undefined ? 'queries' : `${subset}-queries`)
+          ?.patterns,
+        new Map([
+          ['dev', [`${queriesFolder}/dev.parquet`]],
+          ['test', [`${queriesFolder}/test.parquet`]],
+          ['train', [`${queriesFolder}/train.parquet`]],
+        ]),
+      );
+    }),
+);
+
+void test('write of a test collection of test after topics of dev, which have no qrels, keeps the queries of the two splits apart', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('apart-');
+  const dev = new HfDatasetLayout({ subset: 'search', split: 'dev' });
+  const held = new HfDatasetLayout({ subset: 'search', split: 'test' });
+  const corpus = new MemoryCorpus(AGENT_BACKLOG_CORPUS);
+  await dev.write(
+    new Topics({
+      corpus,
+      queries: new Map([['lookup-1', 'workers']]),
+      ignoreIdenticalIds: false,
+    }),
+    folder.path,
+  );
+
+  // Act
+  await held.write(
+    new TestCollection({
+      corpus,
+      queries: new Map([['lookup-2', 'lock']]),
+      qrels: new Qrels(new Map([['lookup-2', new Map([['6107', 1]])]])),
+      ignoreIdenticalIds: false,
+    }),
+    folder.path,
+  );
+
+  // Assert
+  const fileSystem = new DirFileSystem(folder.path);
+  assert.deepEqual(
+    (await dev.readTopics(fileSystem)).queries,
+    new Map([['lookup-1', 'workers']]),
+  );
+  assert.deepEqual(
+    (await held.readTopics(fileSystem)).queries,
+    new Map([['lookup-2', 'lock']]),
+  );
+  const read = await held.read(fileSystem);
+  assert.deepEqual(read.queries, new Map([['lookup-2', 'lock']]));
+  assert.deepEqual(grades(read.qrels), { 'lookup-2': { '6107': 1 } });
+});
+
+void test('write of topics of test, which have no qrels, after a test collection of dev keeps the queries of the two splits apart, and dev still reads', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('apart-');
+  const dev = new HfDatasetLayout({ subset: 'search', split: 'dev' });
+  const held = new HfDatasetLayout({ subset: 'search', split: 'test' });
+  const corpus = new MemoryCorpus(AGENT_BACKLOG_CORPUS);
+  await dev.write(
+    new TestCollection({
+      corpus,
+      queries: new Map([['lookup-1', 'workers']]),
+      qrels: new Qrels(new Map([['lookup-1', new Map([['6106', 1]])]])),
+      ignoreIdenticalIds: false,
+    }),
+    folder.path,
+  );
+
+  // Act
+  await held.write(
+    new Topics({
+      corpus,
+      queries: new Map([['lookup-2', 'lock']]),
+      ignoreIdenticalIds: false,
+    }),
+    folder.path,
+  );
+
+  // Assert
+  const fileSystem = new DirFileSystem(folder.path);
+  assert.deepEqual(
+    (await held.readTopics(fileSystem)).queries,
+    new Map([['lookup-2', 'lock']]),
+  );
+  assert.deepEqual(
+    (await dev.readTopics(fileSystem)).queries,
+    new Map([['lookup-1', 'workers']]),
+  );
+  const read = await dev.read(fileSystem);
+  assert.deepEqual(read.queries, new Map([['lookup-1', 'workers']]));
+  assert.deepEqual(grades(read.qrels), { 'lookup-1': { '6106': 1 } });
+});
+
+void test('write of topics whose qrels judge only some of their queries keeps the queries that no grade marks in their own split', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('apart-');
+  const dev = new HfDatasetLayout({ subset: 'search', split: 'dev' });
+  const held = new HfDatasetLayout({ subset: 'search', split: 'test' });
+  const partly = (queries: ReadonlyMap<string, string>, judged: string) =>
+    new TopicsWithQrels({
+      corpus: new MemoryCorpus(AGENT_BACKLOG_CORPUS),
+      queries,
+      qrels: new Qrels(new Map([[judged, new Map([['6106', 1]])]])),
+      ignoreIdenticalIds: false,
+    });
+  const devQueries = new Map([
+    ['lookup-1', 'workers'],
+    ['lookup-2', 'lock'],
+  ]);
+  const testQueries = new Map([
+    ['lookup-3', 'like the pool'],
+    ['lookup-4', 'like the mutex'],
+  ]);
+
+  // Act
+  await dev.write(partly(devQueries, 'lookup-1'), folder.path);
+  await new HfDatasetLayout({ subset: 'search', split: 'train' }).write(
+    new TestCollection({
+      corpus: new MemoryCorpus(AGENT_BACKLOG_CORPUS),
+      queries: new Map([['lookup-5', 'a pool']]),
+      qrels: new Qrels(new Map([['lookup-5', new Map([['6106', 1]])]])),
+      ignoreIdenticalIds: false,
+    }),
+    folder.path,
+  );
+  await held.write(partly(testQueries, 'lookup-3'), folder.path);
+
+  // Assert
+  const fileSystem = new DirFileSystem(folder.path);
+  assert.deepEqual((await dev.readTopics(fileSystem)).queries, devQueries);
+  assert.deepEqual((await held.readTopics(fileSystem)).queries, testQueries);
+  assert.deepEqual(
+    (await held.read(fileSystem)).queries,
+    new Map([['lookup-3', 'like the pool']]),
+  );
+});
+
+void test('write of topics of test to a repository whose graded dev and test share one queries file gives test its own queries, the graded ones among them, and both splits still read', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('leaves-');
+  const dev = new HfDatasetLayout({ subset: 'search', split: 'dev' });
+  const held = new HfDatasetLayout({ subset: 'search', split: 'test' });
+  const corpus = new MemoryCorpus(AGENT_BACKLOG_CORPUS);
+  const judged = (query: string, text: string) =>
+    new TestCollection({
+      corpus,
+      queries: new Map([[query, text]]),
+      qrels: new Qrels(new Map([[query, new Map([['6106', 1]])]])),
+      ignoreIdenticalIds: false,
+    });
+  await dev.write(judged('lookup-1', 'workers'), folder.path);
+  await held.write(judged('lookup-3', 'like the pool'), folder.path);
+
+  // Act
+  await held.write(
+    new Topics({
+      corpus,
+      queries: new Map([
+        ['lookup-1', 'workers'],
+        ['lookup-4', 'like the mutex'],
+      ]),
+      ignoreIdenticalIds: false,
+    }),
+    folder.path,
+  );
+
+  // Assert
+  const fileSystem = new DirFileSystem(folder.path);
+  assert.deepEqual(
+    (await held.readTopics(fileSystem)).queries,
+    new Map([
+      ['lookup-3', 'like the pool'],
+      ['lookup-1', 'workers'],
+      ['lookup-4', 'like the mutex'],
+    ]),
+  );
+  assert.deepEqual(
+    (await held.read(fileSystem)).queries,
+    new Map([['lookup-3', 'like the pool']]),
+  );
+  assert.deepEqual(
+    (await dev.read(fileSystem)).queries,
+    new Map([['lookup-1', 'workers']]),
+  );
+  assert.deepEqual(
+    (await dev.readTopics(fileSystem)).queries,
+    new Map([
+      ['lookup-1', 'workers'],
+      ['lookup-3', 'like the pool'],
+    ]),
+  );
+});
+
+void test.each(
+  [
+    { name: 'no split has qrels', splits: ['queries'], qrels: '' },
+    {
+      name: 'the card names the file for each split',
+      splits: ['dev', 'test'],
+      qrels: '',
+    },
+    {
+      name: 'only a subset with another queries file has qrels',
+      splits: ['queries'],
+      qrels: `- config_name: similar-queries
+  data_files:
+  - split: queries
+    path: similar.parquet
+- config_name: similar-qrels
+  data_files:
+  - split: dev
+    path: qrels/search/dev.parquet
+  - split: test
+    path: qrels/search/test.parquet
+`,
+    },
+    {
+      name: 'only dev has qrels',
+      splits: ['queries'],
+      qrels: `- config_name: search-qrels
+  data_files:
+  - split: dev
+    path: qrels/search/dev.parquet
+`,
+    },
+  ],
+  ({ name, splits, qrels }) =>
+    test(`write of topics to a folder whose one queries file holds the queries of dev and test, where ${name}, refuses with a RangeError that names the folder and says to write every split again, and leaves the files as they were`, async () => {
+      // Arrange
+      await using folder = await new TemporaryFiles().directory('old-');
+      const layout = (split: string) =>
+        new HfDatasetLayout({ subset: 'search', split });
+      const corpus = new MemoryCorpus(AGENT_BACKLOG_CORPUS);
+      const old = new Map([
+        ['dev', 'lookup-1'],
+        ['test', 'lookup-2'],
+      ]);
+      for (const [split, query] of old)
+        await layout(split).write(
+          new TestCollection({
+            corpus,
+            queries: new Map([[query, query]]),
+            qrels: new Qrels(new Map([[query, new Map([['6106', 1]])]])),
+            ignoreIdenticalIds: false,
+          }),
+          folder.path,
+        );
+      // A version before ranking ADR 0027 wrote such a card for topics.
+      const card = `---
+configs:
+- config_name: search-corpus
+  data_files:
+  - split: corpus
+    path: corpus.parquet
+- config_name: search-queries
+  data_files:
+${splits.map((split) => `  - split: ${split}\n    path: queries.parquet\n`).join('')}${qrels}---
+`;
+      await writeFile(join(folder.path, 'README.md'), card);
+      const files = async () =>
+        (await readdir(folder.path, { recursive: true, withFileTypes: true }))
+          .filter((entry) => entry.isFile())
+          .map((entry) => entry.name)
+          .toSorted();
+      const before = await files();
+
+      // Act
+      const write = layout('dev').write(
+        new Topics({
+          corpus,
+          queries: new Map([['lookup-3', 'like the pool']]),
+          ignoreIdenticalIds: false,
+        }),
+        folder.path,
+      );
+
+      // Assert
+      await assert.rejects(write, (thrown: unknown) => {
+        assert.ok(thrown instanceof RangeError);
+        assert.ok(thrown.message.includes(folder.path));
+        assert.match(
+          thrown.message,
+          /which no qrels judge.*write every split again, into a new folder$/,
+        );
+        return true;
+      });
+      assert.equal(
+        await readFile(join(folder.path, 'README.md'), 'utf8'),
+        card,
+      );
+      assert.deepEqual(await files(), before);
+      for (const split of old.keys())
+        assert.deepEqual(
+          [
+            ...(
+              await layout(split).readTopics(new DirFileSystem(folder.path))
+            ).queries.keys(),
+          ],
+          ['lookup-1', 'lookup-2'],
+        );
+    }),
+);
+
+void test('write of topics with some grades to a repository whose card names the qrels file of the split before it exists writes the file, and read reads the split', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('named-', {
+    files: {
+      'README.md': `---
+configs:
+- config_name: search-queries
+  data_files:
+  - split: queries
+    path: queries.parquet
+- config_name: search-qrels
+  data_files:
+  - split: dev
+    path: qrels/search/dev.parquet
+---
+`,
+    },
+  });
+  const layout = new HfDatasetLayout({ subset: 'search', split: 'dev' });
+  const qrels = new Qrels(new Map([['lookup-1', new Map([['6106', 1]])]]));
+
+  // Act
+  await layout.write(
+    new TopicsWithQrels({
+      corpus: new MemoryCorpus(AGENT_BACKLOG_CORPUS),
+      queries: new Map([
+        ['lookup-1', 'workers'],
+        ['lookup-2', 'lock'],
+      ]),
+      qrels,
+      ignoreIdenticalIds: false,
+    }),
+    folder.path,
+  );
+
+  // Assert
+  const read = await layout.read(new DirFileSystem(folder.path));
+  assert.deepEqual(read.queries, new Map([['lookup-1', 'workers']]));
+  assert.deepEqual(grades(read.qrels), grades(qrels));
+});
+
+void test.each(
+  [
+    { name: 'the subset similar', other: { subset: 'similar', split: 'dev' } },
+    { name: 'the configs with no subset', other: { split: 'dev' } },
+  ],
+  ({ name, other }) =>
+    test(`write of topics to a repository whose queries file also holds the graded queries of ${name} gives the split its own queries, and every graded split still reads`, async () => {
+      // Arrange
+      await using folder = await new TemporaryFiles().directory('subsets-');
+      const corpus = new MemoryCorpus(AGENT_BACKLOG_CORPUS);
+      const dev = new HfDatasetLayout({ subset: 'search', split: 'dev' });
+      const held = new HfDatasetLayout({ subset: 'search', split: 'test' });
+      const shared = new HfDatasetLayout(other);
+      const collection = (query: string) =>
+        new TestCollection({
+          corpus,
+          queries: new Map([[query, query]]),
+          qrels: new Qrels(new Map([[query, new Map([['6106', 1]])]])),
+          ignoreIdenticalIds: false,
+        });
+      await dev.write(collection('lookup-1'), folder.path);
+      await shared.write(collection('lookup-2'), folder.path);
+
+      // Act
+      await held.write(
+        new Topics({
+          corpus,
+          queries: new Map([['lookup-3', 'like the pool']]),
+          ignoreIdenticalIds: false,
+        }),
+        folder.path,
+      );
+
+      // Assert
+      const fileSystem = new DirFileSystem(folder.path);
+      assert.deepEqual(
+        (await held.readTopics(fileSystem)).queries,
+        new Map([['lookup-3', 'like the pool']]),
+      );
+      assert.deepEqual(
+        [...(await dev.read(fileSystem)).queries.keys()],
+        ['lookup-1'],
+      );
+      assert.deepEqual(
+        [...(await shared.read(fileSystem)).queries.keys()],
+        ['lookup-2'],
+      );
+    }),
+);
+
+void test.each(
+  [
+    { name: 'that do not parse', path: 'dev.jsonl', error: /dev\.jsonl/ },
+    {
+      name: 'that the card names by a glob with no file',
+      path: 'qrels/dev-*.parquet',
+      error:
+        /^RangeError: write changed nothing in \S+: The split "dev" of the config "search-qrels" names "qrels\/dev-\*\.parquet", which matches no data file\. Instead, /,
+    },
+  ],
+  ({ name, path, error }) =>
+    test(`write of topics refuses qrels of another split ${name}, and does not take them as no qrels`, async () => {
+      // Arrange
+      await using folder = await new TemporaryFiles().directory('broken-', {
+        files: {
+          'README.md': `---
+configs:
+- config_name: search-queries
+  data_files:
+  - split: queries
+    path: queries.parquet
+- config_name: search-qrels
+  data_files:
+  - split: dev
+    path: ${path}
+---
+`,
+          'dev.jsonl': lines({
+            'query-id': 'lookup-1',
+            'corpus-id': '6106',
+            score: 'high',
+          }),
+        },
+      });
+
+      // Act
+      const write = new HfDatasetLayout({
+        subset: 'search',
+        split: 'test',
+      }).write(
+        new Topics({
+          corpus: new MemoryCorpus(AGENT_BACKLOG_CORPUS),
+          queries: new Map([['lookup-2', 'lock']]),
+          ignoreIdenticalIds: false,
+        }),
+        folder.path,
+      );
+
+      // Assert
+      await assert.rejects(write, error);
+    }),
+);
+
+void test('write of a test collection to a repository whose card names queries files for two other splits adds a queries split of its own', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('third-', {
+    files: {
+      'README.md': `---
+configs:
+- config_name: search-queries
+  data_files:
+  - split: dev
+    path: gold/dev.parquet
+  - split: test
+    path: gold/test.parquet
+---
+`,
+    },
+  });
+  const layout = (split: string) =>
+    new HfDatasetLayout({ subset: 'search', split });
+  const collection = (query: string) =>
+    new TestCollection({
+      corpus: new MemoryCorpus(AGENT_BACKLOG_CORPUS),
+      queries: new Map([[query, 'workers']]),
+      qrels: new Qrels(new Map([[query, new Map([['6106', 1]])]])),
+      ignoreIdenticalIds: false,
+    });
+  await layout('dev').write(collection('lookup-1'), folder.path);
+  await layout('test').write(collection('lookup-2'), folder.path);
+
+  // Act
+  await layout('train').write(collection('lookup-3'), folder.path);
+
+  // Assert
+  const read = await layout('train').read(new DirFileSystem(folder.path));
+  assert.deepEqual(read.queries, new Map([['lookup-3', 'workers']]));
+  const card = DatasetCard.parse(
+    'README.md',
+    await readFile(join(folder.path, 'README.md'), 'utf8'),
+  );
+  assert.deepEqual(
+    card.config('search-queries')?.patterns,
+    new Map([
+      ['dev', ['gold/dev.parquet']],
+      ['test', ['gold/test.parquet']],
+      ['train', ['queries/search/train.parquet']],
+    ]),
+  );
+});
+
+void test('write of topics of dev after topics of test left the queries file that graded splits share gives dev its own queries too, and train still reads only the graded ones', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('leaves-');
+  const layout = (split: string) =>
+    new HfDatasetLayout({ subset: 'search', split });
+  const corpus = new MemoryCorpus(AGENT_BACKLOG_CORPUS);
+  for (const [split, query] of [
+    ['dev', 'lookup-1'],
+    ['test', 'lookup-2'],
+    ['train', 'lookup-3'],
+  ] as const)
+    await layout(split).write(
+      new TestCollection({
+        corpus,
+        queries: new Map([[query, query]]),
+        qrels: new Qrels(new Map([[query, new Map([['6106', 1]])]])),
+        ignoreIdenticalIds: false,
+      }),
+      folder.path,
+    );
+  const ungraded = (query: string) =>
+    new Topics({
+      corpus,
+      queries: new Map([[query, query]]),
+      ignoreIdenticalIds: false,
+    });
+  await layout('test').write(ungraded('new-test'), folder.path);
+
+  // Act
+  await layout('dev').write(ungraded('new-dev'), folder.path);
+
+  // Assert
+  const fileSystem = new DirFileSystem(folder.path);
+  const ids = async (split: string) => [
+    ...(await layout(split).readTopics(fileSystem)).queries.keys(),
+  ];
+  assert.deepEqual(await ids('dev'), ['lookup-1', 'new-dev']);
+  assert.deepEqual(await ids('test'), ['lookup-2', 'new-test']);
+  assert.deepEqual(await ids('train'), ['lookup-1', 'lookup-2', 'lookup-3']);
+  assert.deepEqual(
+    [...(await layout('train').read(fileSystem)).queries.keys()],
+    ['lookup-3'],
+  );
+});
+
+void test.each(
+  [
+    { name: 'with no data_dir', dataDir: '' },
+    { name: 'below its data_dir', dataDir: '  data_dir: v1\n' },
+  ],
+  ({ name, dataDir }) =>
+    test(`write of topics with some grades of test to a repository whose card names the qrels file of test ${name} before it exists keeps the graded queries of dev, and both splits read`, async () => {
+      // Arrange
+      await using folder = await new TemporaryFiles().directory('prepared-', {
+        files: {
+          'README.md': `---
+configs:
+- config_name: search-queries
+${dataDir}  data_files:
+  - split: queries
+    path: queries.parquet
+- config_name: search-qrels
+${dataDir}  data_files:
+  - split: dev
+    path: qrels/search/dev.parquet
+  - split: test
+    path: qrels/search/test.parquet
+---
+`,
+        },
+      });
+      const corpus = new MemoryCorpus(AGENT_BACKLOG_CORPUS);
+      const dev = new HfDatasetLayout({ subset: 'search', split: 'dev' });
+      const held = new HfDatasetLayout({ subset: 'search', split: 'test' });
+      const graded = (query: string) =>
+        new Qrels(new Map([[query, new Map([['6106', 1]])]]));
+      await dev.write(
+        new TestCollection({
+          corpus,
+          queries: new Map([['lookup-1', 'workers']]),
+          qrels: graded('lookup-1'),
+          ignoreIdenticalIds: false,
+        }),
+        folder.path,
+      );
+
+      // Act
+      await held.write(
+        new TopicsWithQrels({
+          corpus,
+          queries: new Map([
+            ['lookup-2', 'lock'],
+            ['lookup-3', 'like the pool'],
+          ]),
+          qrels: graded('lookup-2'),
+          ignoreIdenticalIds: false,
+        }),
+        folder.path,
+      );
+
+      // Assert
+      const fileSystem = new DirFileSystem(folder.path);
+      assert.deepEqual(
+        (await dev.read(fileSystem)).queries,
+        new Map([['lookup-1', 'workers']]),
+      );
+      assert.deepEqual(
+        (await held.read(fileSystem)).queries,
+        new Map([['lookup-2', 'lock']]),
+      );
+      assert.deepEqual(
+        (await held.readTopics(fileSystem)).queries,
+        new Map([
+          ['lookup-2', 'lock'],
+          ['lookup-3', 'like the pool'],
+        ]),
+      );
+    }),
+);
+
+void test('write of topics of test to a repository whose graded dev and test share one queries file below a data_dir gives test its own queries below it, and both splits read', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('data-dir-', {
+    files: {
+      'README.md': `---
+configs:
+- config_name: search-queries
+  data_dir: v1
+  data_files:
+  - split: queries
+    path: queries.parquet
+- config_name: search-qrels
+  data_dir: v1
+  data_files:
+  - split: dev
+    path: qrels/search/dev.parquet
+---
+`,
+    },
+  });
+  const corpus = new MemoryCorpus(AGENT_BACKLOG_CORPUS);
+  const dev = new HfDatasetLayout({ subset: 'search', split: 'dev' });
+  const held = new HfDatasetLayout({ subset: 'search', split: 'test' });
+  const collection = (query: string) =>
+    new TestCollection({
+      corpus,
+      queries: new Map([[query, query]]),
+      qrels: new Qrels(new Map([[query, new Map([['6106', 1]])]])),
+      ignoreIdenticalIds: false,
+    });
+  await dev.write(collection('lookup-1'), folder.path);
+  await held.write(collection('lookup-2'), folder.path);
+
+  // Act
+  await held.write(
+    new Topics({
+      corpus,
+      queries: new Map([['lookup-3', 'lookup-3']]),
+      ignoreIdenticalIds: false,
+    }),
+    folder.path,
+  );
+
+  // Assert
+  const fileSystem = new DirFileSystem(folder.path);
+  assert.deepEqual(
+    [...(await dev.read(fileSystem)).queries.keys()],
+    ['lookup-1'],
+  );
+  assert.deepEqual(
+    [...(await held.read(fileSystem)).queries.keys()],
+    ['lookup-2'],
+  );
+  assert.deepEqual(
+    [...(await held.readTopics(fileSystem)).queries.keys()],
+    ['lookup-2', 'lookup-3'],
+  );
+  const card = DatasetCard.parse(
+    'README.md',
+    await readFile(join(folder.path, 'README.md'), 'utf8'),
+  );
+  assert.deepEqual(
+    card.config('search-queries')?.patterns,
+    new Map([
+      ['queries', ['queries.parquet']],
+      ['test', ['queries/search/test.parquet']],
+      ['dev', ['queries.parquet']],
+    ]),
+  );
+  assert.deepEqual(
+    (await readdir(join(folder.path, 'v1/queries/search'))).toSorted(),
+    ['test.parquet'],
+  );
+});
+
+void test('write of topics to a repository whose queries config names no data_files refuses with a RangeError, and leaves the files as they were', async () => {
+  // Arrange
+  const files = {
+    'README.md': '---\nconfigs:\n- config_name: queries\n---\n',
+    'queries.jsonl': lines({ _id: 'lookup-1', text: 'workers' }),
+  };
+  await using folder = await new TemporaryFiles().directory('no-files-', {
+    files,
+  });
+
+  // Act
+  const write = new HfDatasetLayout({ split: 'test' }).write(
+    new Topics({
+      corpus: new MemoryCorpus(AGENT_BACKLOG_CORPUS),
+      queries: new Map([['lookup-2', 'lock']]),
+      ignoreIdenticalIds: false,
+    }),
+    folder.path,
+  );
+
+  // Assert
+  await assert.rejects(
+    write,
+    /^RangeError: write changed nothing in .*: The config "queries" of README\.md names no data_files, and write adds rows to one parquet file that the card names\. Instead, /,
+  );
+  assert.deepEqual(
+    (await readdir(folder.path)).toSorted(),
+    Object.keys(files).toSorted(),
+  );
+  assert.equal(
+    await readFile(join(folder.path, 'README.md'), 'utf8'),
+    files['README.md'],
+  );
+});
+
+void test('write of topics to a repository whose qrels config names no data_files takes the qrels that the search of datasets finds, and the graded split still reads', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('search-', {
+    files: {
+      'README.md': `---
+configs:
+- config_name: search-qrels
+  data_dir: qrels/search
+---
+`,
+      'qrels/search/train.jsonl': lines({
+        'query-id': 'lookup-1',
+        'corpus-id': '6106',
+        score: 1,
+      }),
+    },
+  });
+  const corpus = new MemoryCorpus(AGENT_BACKLOG_CORPUS);
+  const train = new HfDatasetLayout({ subset: 'search', split: 'train' });
+  const held = new HfDatasetLayout({ subset: 'search', split: 'test' });
+  const shared = new HfDatasetLayout({ subset: 'similar', split: 'dev' });
+  const collection = (query: string) =>
+    new TestCollection({
+      corpus,
+      queries: new Map([[query, query]]),
+      qrels: new Qrels(new Map([[query, new Map([['6106', 1]])]])),
+      ignoreIdenticalIds: false,
+    });
+  await shared.write(collection('lookup-1'), folder.path);
+  const card = await readFile(join(folder.path, 'README.md'), 'utf8');
+  await writeFile(
+    join(folder.path, 'README.md'),
+    DatasetCard.parse('README.md', card)
+      .withSplit('search-queries', 'queries', 'queries.parquet')
+      .toString(),
+  );
+
+  // Act
+  await held.write(
+    new Topics({
+      corpus,
+      queries: new Map([['lookup-2', 'lock']]),
+      ignoreIdenticalIds: false,
+    }),
+    folder.path,
+  );
+
+  // Assert
+  const fileSystem = new DirFileSystem(folder.path);
+  assert.deepEqual(
+    (await held.readTopics(fileSystem)).queries,
+    new Map([['lookup-2', 'lock']]),
+  );
+  assert.deepEqual(
+    [...(await train.read(fileSystem)).queries.keys()],
+    ['lookup-1'],
   );
 });
 
