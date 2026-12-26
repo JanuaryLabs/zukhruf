@@ -51,7 +51,7 @@ export type TimerSection = Omit<
 /** The keys that systemd.timer(5) gives an effect only with `OnCalendar`. systemd takes them without it, and says nothing. `Persistent` starts the unit at once when a time passed while the timer was not active. */
 type CalendarOnly = 'Persistent' | 'RandomizedOffsetSec' | 'DeferReactivation';
 /** systemd.timer(5) on `FixedRandomDelay=`: it "has an effect only if `RandomizedDelaySec=` is not 0". systemd does not say so when it loads the unit. The pair is first, because TypeScript explains an error of a timer by the last member. */
-type RandomDelay =
+export type RandomDelay =
   | { FixedRandomDelay: boolean; RandomizedDelaySec: TimeSpan }
   | { FixedRandomDelay?: false; RandomizedDelaySec?: TimeSpan };
 type Trigger = Extract<keyof Keys.TimerKeys, `On${string}`>;

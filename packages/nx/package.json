@@ -154,6 +154,7 @@
       "@zukhruf/sqlite-transaction",
       "@zukhruf/ssh",
       "@zukhruf/statistics",
+      "@zukhruf/systemd",
       "@zukhruf/tcc",
       "@zukhruf/testing",
       "@zukhruf/ui",

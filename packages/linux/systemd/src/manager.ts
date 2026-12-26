@@ -373,7 +373,7 @@ export async function askManager(
   }
 }
 
-type SubState =
+export type SubState =
   | Keys.ServiceSubState
   | Keys.SocketSubState
   | Keys.DeviceSubState
@@ -420,7 +420,7 @@ export type Machine = {
 );
 
 /** What a manager says of itself. The other two are words of `is-system-running`. */
-type ReachedState = Exclude<SystemState, 'offline' | 'unknown'>;
+export type ReachedState = Exclude<SystemState, 'offline' | 'unknown'>;
 
 export type SystemState =
   | 'initializing'

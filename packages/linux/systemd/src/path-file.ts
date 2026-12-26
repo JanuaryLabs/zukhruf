@@ -27,7 +27,7 @@ export type PathDefinition<M extends ManagerKind> = CommonSections<M> & {
  *
  * `MakeDirectory: true` makes each path of `PathChanged`, `PathModified` and `DirectoryNotEmpty`, so it needs one of them. systemd.path(5): "This option is ignored for `PathExists=` settings." The source of systemd ignores it for `PathExistsGlob` too. `DirectoryMode` needs `MakeDirectory: true`: "If `MakeDirectory=` is enabled, use the mode specified here to create the directories in question."
  */
-type PathSection = Omit<Keys.PathKeys, Watch | 'Unit'> &
+export type PathSection = Omit<Keys.PathKeys, Watch | 'Unit'> &
   AtLeastOne<Pick<Keys.PathKeys, Watch>> & {
     /**
      * With no Unit, the path starts the service of its own name. systemd.path(5): "The argument is a unit name, whose suffix is not `.path`." systemd takes the `.path` of another unit without a word.

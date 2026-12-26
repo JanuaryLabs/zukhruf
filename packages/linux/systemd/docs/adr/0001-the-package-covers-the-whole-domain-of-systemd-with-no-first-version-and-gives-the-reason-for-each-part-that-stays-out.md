@@ -1,5 +1,7 @@
 # The package covers the whole domain of systemd, with no first version, and gives the reason for each part that stays out
 
+Amended on 2026-12-26 (#10186) for "The package is not published yet": `package.json` no longer has `"private": true`, so the release workflow publishes the package on npm. The owner chose the time of the first release: "Publish now".
+
 Status: Accepted 2026-12-25 (backlog #10186).
 
 Decision-makers: Ezz, on three splits; the session of #10186, on the list of what stays out.

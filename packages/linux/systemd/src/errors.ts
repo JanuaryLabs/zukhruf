@@ -10,7 +10,7 @@ import type { UnitFileName } from './unit-files.ts';
 const errors = new ErrorScope('@zukhruf/systemd');
 
 /** What a program of systemd did before it exited with a code that is not 0. */
-type ProgramExit = Pick<
+export type ProgramExit = Pick<
   ProgramError,
   'program' | 'args' | 'exitCode' | 'stdout' | 'stderr'
 >;

@@ -18,7 +18,6 @@
     "service",
     "linux"
   ],
-  "private": true,
   "type": "module",
   "exports": {
     "./package.json": "./package.json",
@@ -39,14 +38,14 @@
     "access": "public"
   },
   "dependencies": {
-    "@zukhruf/async": "*",
-    "@zukhruf/errors": "*",
-    "@zukhruf/fs": "*",
-    "@zukhruf/process": "*"
+    "@zukhruf/async": "^0.8.70",
+    "@zukhruf/errors": "^0.8.70",
+    "@zukhruf/fs": "^0.8.70",
+    "@zukhruf/process": "^0.8.70"
   },
   "devDependencies": {
-    "@zukhruf/parameterized-test": "*",
-    "@zukhruf/testing": "*",
+    "@zukhruf/parameterized-test": "^0.8.70",
+    "@zukhruf/testing": "^0.8.70",
     "zod": "^4.6.7"
   }
 }

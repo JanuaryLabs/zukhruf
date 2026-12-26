@@ -83,7 +83,7 @@ export type NanosecondSpan = TimeSpan | `${number}ns`;
 export type Size = number | `${number}${'K' | 'M' | 'G' | 'T' | 'P' | 'E'}`;
 export type Percent = `${number}%`;
 export type NumberRange = number | `${number}-${number}`;
-type From0To19 =
+export type From0To19 =
   | 0
   | 1
   | 2
@@ -104,7 +104,7 @@ type From0To19 =
   | 17
   | 18
   | 19;
-type From0To30 =
+export type From0To30 =
   From0To19 | 20 | 21 | 22 | 23 | 24 | 25 | 26 | 27 | 28 | 29 | 30;
 /** The only signals that carry a value. */
 export type RealtimeSignal = `${'RTMIN+' | 'RTMAX-'}${From0To30}`;
@@ -121,7 +121,7 @@ export type AllowOrDeny<T> =
 export type SystemCallFilter =
   | readonly [SystemCall, ...SystemCall[]]
   | { readonly deny: readonly [DeniedCall, ...DeniedCall[]] };
-type DeniedCall =
+export type DeniedCall =
   | SystemCall
   | { readonly call: SystemCall; readonly error: ErrorName | 'kill' };
 export type AddressFamily = `AF_${string}`;

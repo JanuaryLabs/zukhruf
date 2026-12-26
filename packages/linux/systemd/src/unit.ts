@@ -64,13 +64,13 @@ export type JobOptions = CancelOptions & {
     | { noBlock?: never; wait: true }
   );
 
-type KillWait = CancelOptions & {
+export type KillWait = CancelOptions & {
   /** `--wait`: resolves when the unit has stopped, however it ended. */
   wait?: true;
 };
 
 /** `--kill-value`: systemd takes one only with a realtime signal. With `all` too, only the main and the control process get it. */
-type SignalValue<G extends ProcessSignal> = [G] extends [RealtimeSignal]
+export type SignalValue<G extends ProcessSignal> = [G] extends [RealtimeSignal]
   ? number
   : never;
 
@@ -149,7 +149,7 @@ export type LiveManagedOOM = Live<Keys.ManagedOOMKeys>;
 /** systemd 259 knows only the first two. */
 export type Marker =
   'needs-restart' | 'needs-reload' | 'needs-start' | 'needs-stop';
-type SignedMarker = `${'+' | '-'}${Marker}`;
+export type SignedMarker = `${'+' | '-'}${Marker}`;
 
 /** Keys that only the system manager obeys. */
 type SystemKeys = Omit<Keys.SystemResourceControlKeys, 'NFTSet'> & {
@@ -442,7 +442,9 @@ export abstract class UnitView<
 }
 
 /** The names that `restart` and `reload-or-restart` can work for. systemd refuses both for each scope: "Job type restart is not applicable for unit a.scope." A name whose type does not say that it is a scope stays as it is. */
-type RestartableName<N extends UnitName> = [N] extends [UnitName<'scope'>]
+export type RestartableName<N extends UnitName> = [N] extends [
+  UnitName<'scope'>,
+]
   ? UnitName<Exclude<UnitType, 'scope'>>
   : N;
 
@@ -570,7 +572,7 @@ async function answered(call: Promise<string>): Promise<void> {
 }
 
 /** What systemctl(1) has for `kill`. Each unit type takes a part of it. */
-type SignalOptions = KillWait & {
+export type SignalOptions = KillWait & {
   whom?: 'main' | 'control' | 'all' | 'cgroup';
   subgroup?: AbsolutePath;
   value?: number;

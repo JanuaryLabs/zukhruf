@@ -42,7 +42,7 @@ export type TreeTarget =
       root: `--root=${AbsolutePath}`,
     ];
 
-type TreeKind<T extends TreeTarget> = T[0] extends '--system'
+export type TreeKind<T extends TreeTarget> = T[0] extends '--system'
   ? ManagerKind
   : 'any';
 

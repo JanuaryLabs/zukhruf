@@ -4,8 +4,6 @@ Write the unit files of systemd, the service manager of Linux, install them, and
 
 The package has a class for the file of each unit type of systemd.unit(5), and a handle that starts, stops and reads a unit of each type. It changes units of somebody else with drop-ins, writes unit files into a machine that does not run, starts units that have no file, and asks `systemd-analyze` about a unit or a value. It runs the programs of systemd (`systemctl`, `systemd-analyze`, `systemd-run`, `systemd-mount`, `busctl` and `loginctl`), and gives each failure that a caller handles in its own way a class of its own.
 
-The package is private until its first release (backlog #10186).
-
 ## Use it
 
 ```sh
@@ -1480,7 +1478,7 @@ abstract class UnitView<
   ): Promise<void>;
 }
 
-/** Each name but that of a scope. The package does not export this type. */
+/** Each name but that of a scope. */
 type RestartableName<N extends UnitName> = [N] extends [UnitName<'scope'>]
   ? UnitName<Exclude<UnitType, 'scope'>>
   : N;
@@ -2400,7 +2398,6 @@ class DeviceFile<M extends ManagerKind> implements UnitFile<M> {
   );
 }
 
-/** The package does not export this type and the next one. */
 interface NoFailedState {
   Unit?: {
     FailureAction?: never;
@@ -2902,6 +2899,7 @@ class InvalidExpressionError extends SystemdError {
 - The image has an ssh server that does not start at boot, and no key. `src/connection.test.ts` makes the keys in its container and starts the server.
 - `src/directives.generated.ts` has each key of a unit file, with its type and how its value is written. The directives script, [`scripts/directives.ts`](./scripts/directives.ts), reads 25 files of systemd at the tag `v263` and two at `v259`, each pinned by its SHA-256, and what the programs of systemd 263 print in the image of the tests. It stops for a function of systemd that it does not know.
 - [`scripts/kinds.ts`](./scripts/kinds.ts) has the type of each kind of value and how it is written, and is the one part that a person decides. [`scripts/drift.ts`](./scripts/drift.ts) finds the keys that take no `%I`, from the source of systemd that hands them to the service with no escape.
+- A machine with many CPUs needs more inotify instances than Linux gives a user by default. On a machine with 32 CPUs about 250 test containers were alive at once. Each holds 5 inotify instances as root of the host and 3 as the user 1001, because the containers have no user namespace. With `fs.inotify.max_user_instances` at 1024, systemd of a new container failed with "Failed to create control group inotify object: Too many open files", or the container came up `degraded`: 17 of 2,303 tests failed. With 8192 all pass. A GitHub runner with 4 CPUs showed no such failure.
 - Not proved yet: the tests on a Mac with Docker Desktop, which needs 4.39.0 or newer for that engine; and a test of a refusal by polkit, because the image has no polkitd. The refusals in the tests come from systemd itself.
 
 `src/` has one file for each class: `service-file.ts` writes the file of a service, and `service.ts` is its handle. The files that more than one of them uses:

@@ -34,7 +34,7 @@ import type { ProcessSignal } from './values.ts';
 export type ServiceName = UnitName<'service'>;
 
 /** A realtime signal as systemd prints it, one of `RTMIN+0` to `RTMIN+30`. */
-type CountedSignal = Extract<ProcessSignal, `RTMIN+${string}`>;
+export type CountedSignal = Extract<ProcessSignal, `RTMIN+${string}`>;
 
 /** Not `End` of `@zukhruf/process`, whose signals are those of Node.js: a service can end by a realtime signal. */
 export type ServiceExit =

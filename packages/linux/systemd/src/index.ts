@@ -1,5 +1,9 @@
 export type {
   ActiveState,
+  Architecture,
+  Capability,
+  CollectMode,
+  ErrorName,
   JobMode,
   ListenLines,
   LoadState,
@@ -8,10 +12,13 @@ export type {
   ServiceProperty,
   ServiceResult,
   ServiceSubState,
+  SignalName,
   StandardInputLines,
+  SystemCall,
   TimerProperty,
   TimerResult,
   TimerSubState,
+  UnitKeys,
   UnitProperty,
   UnitRelation,
   AutomountProperty,
@@ -38,6 +45,7 @@ export type {
   SwapSubState,
   TargetSubState,
 } from './directives.generated.ts';
+export type { WithoutSpecifiers } from './assignment.ts';
 export { Busctl } from './busctl.ts';
 export {
   CallerUnitError,
@@ -49,6 +57,7 @@ export {
   PermissionDeniedError,
   ProcessesNotMovedError,
   ProgramError,
+  type ProgramExit,
   ProgramFailedError,
   SystemdError,
   SystemdUnavailableError,
@@ -68,8 +77,10 @@ export {
   type Machine,
   Manager,
   type OwnConnection,
+  type ReachedState,
   type StateWord,
   type StopOptions,
+  type SubState,
   type SystemConnection,
   type SystemState,
   type Systemctl,
@@ -82,6 +93,7 @@ export {
   isAbsolutePath,
   pathUnitName,
   type TemplateName,
+  type UNIT_TYPES,
   type UnitName,
   type UnitType,
 } from './names.ts';
@@ -98,6 +110,7 @@ export {
   type Condition,
   type ConfigurationFolder,
   type Credential,
+  type DeniedCall,
   type DeviceAccess,
   type DeviceValue,
   type DocumentationUri,
@@ -105,6 +118,8 @@ export {
   type ExecCommand,
   type ExecDirectory,
   type FiniteTimeSpan,
+  type From0To19,
+  type From0To30,
   type Image,
   type Line,
   type Lines,
@@ -138,7 +153,10 @@ export {
   type Word,
 } from './values.ts';
 export {
+  type Commands,
+  type RefreshOnReload,
   type RestartAfterFailure,
+  type RestartBackoff,
   type ServiceDefinition,
   ServiceFile,
   type ServiceKeys,
@@ -146,13 +164,14 @@ export {
   type ServiceSection,
 } from './service-file.ts';
 export {
+  type CountedSignal,
   type LoadedService,
   type MountOptions,
   Service,
   type ServiceExit,
   type ServiceName,
 } from './service.ts';
-export type { Loaded, NotLoaded } from './states.ts';
+export type { Loaded, NotLoaded, STATE_PROPERTIES } from './states.ts';
 export {
   Automount,
   type AutomountName,
@@ -166,12 +185,18 @@ export { DiskImage } from './disk-image.ts';
 export {
   type DropInDefinition,
   DropInFile,
+  type FiniteDelays,
   type Override,
+  type ResetInVain,
   type TypeSections,
 } from './drop-in-file.ts';
 export { type MountDefinition, MountFile } from './mount-file.ts';
 export { type SwapDefinition, SwapFile } from './swap-file.ts';
-export { type PathDefinition, PathFile } from './path-file.ts';
+export {
+  type PathDefinition,
+  PathFile,
+  type PathSection,
+} from './path-file.ts';
 export { type LoadedPath, type PathName, PathUnit } from './path.ts';
 export { type LoadedScope, Scope } from './scope.ts';
 export { SliceFile } from './slice-file.ts';
@@ -200,16 +225,25 @@ export {
 export { type MountConnection, SystemdMount } from './systemd-mount.ts';
 export {
   type PipedService,
+  type ReadNumaPolicy,
+  type RunOptions,
   type RunTies,
   type ScopeName,
   SystemdRun,
   type TerminalService,
   type TransientScope,
+  type TransientScopeKeys,
+  type TransientSection,
   type TransientService,
+  type TransientServiceKeys,
+  type TransientSocket,
   type TransientTrigger,
+  type TransientType,
+  type TransientUnit,
   type TriggeredService,
 } from './systemd-run.ts';
 export {
+  type RandomDelay,
   type TimerDefinition,
   TimerFile,
   type TimerSection,
@@ -225,14 +259,19 @@ export {
   type ControlKillOptions,
   type JobOptions,
   type KillOptions,
+  type KillWait,
   type LiveInterfaces,
   type LiveManagedOOM,
   type LiveProperties,
   type LiveUnitProperties,
   type Marker,
   type ProcessUnit,
+  type RestartableName,
   type RestartJobMode,
   type ScopeKillOptions,
+  type SignalOptions,
+  type SignalValue,
+  type SignedMarker,
   type SliceKillOptions,
   type StartableUnit,
   type StartJobMode,
@@ -256,11 +295,25 @@ export type {
   DropIn,
   DropInId,
   InstallSection,
+  InstallTarget,
+  ManagedUsersRule,
+  NeverFails,
+  NoFailedState,
+  NonServiceProcessKeys,
+  PamRule,
   ProcessKeys,
+  RenderedUnitFile,
   ResourceKeys,
   TemplateInstallSection,
   UnitFile,
   UnitSection,
+  UntemplatedSections,
+  UserNamespaceRule,
+  WorkingDirectoryRule,
 } from './unit-file.ts';
-export { type TreeTarget, UnitFileTree } from './unit-file-tree.ts';
+export {
+  type TreeKind,
+  type TreeTarget,
+  UnitFileTree,
+} from './unit-file-tree.ts';
 export { UserManager } from './user-manager.ts';

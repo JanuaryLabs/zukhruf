@@ -55,7 +55,8 @@ export type TemplateInstallSection = Keys.InstallKeys &
 export type InstallSection = TemplateInstallSection & {
   DefaultInstance?: never;
 };
-type InstallTarget = 'WantedBy' | 'RequiredBy' | 'UpheldBy' | 'Alias' | 'Also';
+export type InstallTarget =
+  'WantedBy' | 'RequiredBy' | 'UpheldBy' | 'Alias' | 'Also';
 /** The two sections that systemd.unit(5) gives to each unit type, for a type that has no template. */
 export interface UntemplatedSections<M extends ManagerKind> {
   /** Which managers can read the file. */
@@ -106,7 +107,7 @@ export type NonServiceProcessKeys<M extends ManagerKind> = ProcessKeys<M> & {
   PrivatePIDs?: false;
 };
 /** A dynamic user has no home folder. */
-type WorkingDirectoryRule =
+export type WorkingDirectoryRule =
   | { DynamicUser?: false }
   | {
       WorkingDirectory?: Exclude<
@@ -119,18 +120,18 @@ type WorkingDirectoryRule =
  *
  * `PAMName` needs no `User`. systemd.exec(5) says that it "is otherwise ignored", but 263 and 259 then open the session for the user of the manager (probed). In a user manager that service did not start: 216/GROUP.
  */
-type PamRule =
+export type PamRule =
   | { PAMName?: never }
   | { KillMode?: 'control-group' | 'mixed'; PrivatePIDs?: false };
 /** `managed` brings its own users. 263 refuses the unit, and 259 does not know the word and ignores the key. */
-type ManagedUsersRule<M extends ManagerKind> =
+export type ManagedUsersRule<M extends ManagerKind> =
   | { PrivateUsers?: Exclude<Keys.PrivateUsers, 'managed'> }
   | ({ DynamicUser?: false; PAMName?: never } & Only<
       M,
       { User?: never; Group?: never }
     >);
 /** A unit joins a user namespace or gets a new one. 263 refuses both together, and 259 takes them. */
-type UserNamespaceRule =
+export type UserNamespaceRule =
   { UserNamespacePath?: never } | { PrivateUsers?: false };
 /** The keys of systemd.resource-control(5) that each unit type with a control group obeys. A service, a slice and a scope also have `Keys.ManagedOOMKeys`; a service and a scope also have `Keys.DelegateKeys`. */
 export type ResourceKeys<M extends ManagerKind> = Keys.ResourceControlKeys &

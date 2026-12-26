@@ -169,7 +169,7 @@ type Refilled = 'CapabilityBoundingSet' | 'Delegate' | 'StandardInput';
  * - `TimeoutAbortSec`: `TimeoutStopSec`, and not `DefaultTimeoutAbortSec`.
  * - `MemoryLow` and `MemoryMin`: 0. On systemd 259 a unit without the key has the `DefaultMemoryLow` and `DefaultMemoryMin` of its slice.
  */
-type ResetInVain =
+export type ResetInVain =
   | `StartupMemory${string}`
   | 'OOMScoreAdjust'
   | 'TimeoutAbortSec'
@@ -318,7 +318,7 @@ export interface TypeSections<M extends ManagerKind> {
   device: NeverFails;
 }
 /** systemd ignores `RestartSteps` and the random delay when these are infinite. */
-interface FiniteDelays {
+export interface FiniteDelays {
   RestartMaxDelaySec?: FiniteTimeSpan;
   RestartRandomizedDelaySec?: FiniteTimeSpan;
 }

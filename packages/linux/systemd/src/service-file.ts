@@ -80,7 +80,7 @@ export type ServiceKeys<M extends ManagerKind> = Omit<
     RestartRandomizedDelaySec?: FiniteTimeSpan;
   };
 /** The delay grows from `RestartSec` to `RestartMaxDelaySec`. With a `RestartSec` of 0, systemd ignores both keys. */
-interface RestartBackoff {
+export interface RestartBackoff {
   /** A whole number above 0. */
   RestartSteps: number;
   /**
@@ -91,7 +91,7 @@ interface RestartBackoff {
   RestartMaxDelaySec: FiniteTimeSpan;
 }
 /** systemd.service(5). Since 260. */
-type RefreshOnReload =
+export type RefreshOnReload =
   | {
       /** With `credentials` and no credential, systemd 263 goes on and prints "no credentials are in use. The credentials tree will be masked which blocks further refreshing." */
       RefreshOnReload?:
@@ -147,7 +147,7 @@ export type ServiceProcess =
         GuessMainPID?: boolean;
       })
   | (LongRunning & OtherTypes & { Type: 'dbus'; BusName: Text });
-type Commands = readonly [Command, ...Command[]];
+export type Commands = readonly [Command, ...Command[]];
 type LongRunning = {
   ExecStart: Command;
   Restart?: Keys.ServiceRestart;

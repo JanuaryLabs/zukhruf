@@ -63,7 +63,7 @@ export interface TransientScope {
 
 type TypeKey = 'Type' | 'GuessMainPID' | 'ReloadSignal';
 /** The two keys that only one `Type` uses, by the rules of a service file, or neither key with any `Type` or none. */
-type TransientType<P extends ServiceProcess> =
+export type TransientType<P extends ServiceProcess> =
   | { Type?: P['Type']; GuessMainPID?: never; ReloadSignal?: never }
   | (P extends unknown ? Pick<P, TypeKey> : never);
 
@@ -80,7 +80,7 @@ const UNREAD_KEYS = [
 export type UnreadKey = (typeof UNREAD_KEYS)[number];
 /** The same for `NUMAPolicy`, which it does not write. With a `NUMAMask`, this is what it then has, and with none it has no policy. */
 const READ_NUMA_POLICY = 'preferred';
-type ReadNumaPolicy =
+export type ReadNumaPolicy =
   | { NUMAPolicy?: never }
   | {
       NUMAPolicy: typeof READ_NUMA_POLICY;
@@ -92,21 +92,21 @@ type ReadNumaPolicy =
  *
  * systemd 259 refuses `JobTimeoutSec`: "Cannot set property JobTimeoutUSec, or unknown property".
  */
-type TransientUnit<Allowed extends string> = TransientSection<
+export type TransientUnit<Allowed extends string> = TransientSection<
   Keys.UnitKeys<ManagerKind>,
   Exclude<Allowed, 'RefuseManualStart'>
 >;
 /** Each member of a union of sections, with the keys that systemd-run sets. */
-type TransientSection<S, Allowed extends string> = S extends unknown
+export type TransientSection<S, Allowed extends string> = S extends unknown
   ? WithoutSpecifiers<Pick<S, Extract<keyof S, Allowed>>>
   : never;
 
-type TransientServiceKeys = Keys.ServiceKeys &
+export type TransientServiceKeys = Keys.ServiceKeys &
   Keys.SystemServiceKeys &
   ProcessKeys<'system'> &
   Keys.ManagedOOMKeys &
   Keys.DelegateKeys;
-type TransientScopeKeys = Keys.ScopeKeys &
+export type TransientScopeKeys = Keys.ScopeKeys &
   Keys.KillKeys &
   Keys.ResourceControlKeys &
   Keys.SystemResourceControlKeys &
@@ -128,7 +128,7 @@ export type TransientTrigger =
   | { Socket: TransientSocket; Timer?: never; Path?: never };
 
 /** `Accept` is no `true`: the socket would start an instance of a template for each connection, and a transient service is none. */
-type TransientSocket = TransientSection<
+export type TransientSocket = TransientSection<
   Extract<SocketSection<'any'>, { Accept?: false }>,
   | Exclude<
       Extract<keyof Keys.SocketKeys, Keys.TransientSocketKey>,
@@ -158,7 +158,7 @@ export type PipedService = TransientService & {
 export type TerminalService = PipedService & { Service: { TTYPath?: never } };
 
 /** As for a start: "--job-mode=triggering is only valid for stop." */
-type RunOptions = StopOptions & { jobMode?: StartJobMode };
+export type RunOptions = StopOptions & { jobMode?: StartJobMode };
 
 /** Units with no file. A manager makes them, and forgets them when they end. One that failed stays until `resetFailed()`, unless its `CollectMode` is `inactive-or-failed`. After a reload the manager reads the unit from a file that systemd wrote, and a value that would change there is a RangeError: see the README. */
 export class SystemdRun<C extends Connection = Connection> {
