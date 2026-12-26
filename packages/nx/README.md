@@ -1016,10 +1016,12 @@ The plugin takes no options.
 
 A hooks file makes its plugin a mod when its JSON has a `modules` array and the plugin loads it: it is the plugin's `hooks/hooks.json`, or a path of any file name that the `hooks` field (a string or an array) of `.claude-plugin/plugin.json` names. The plugin root is the folder that holds `.claude-plugin/plugin.json`. The project that owns the mod is the nearest project root above the hooks file, and it must be the plugin root or a folder inside it:
 
-| Layout              | Plugin root       | Hooks file                          | Project root       |
-| ------------------- | ----------------- | ----------------------------------- | ------------------ |
-| agent-plugin's mods | `apps/coding`     | `apps/coding/mods/hooks/hooks.json` | `apps/coding/mods` |
-| agent-backlog's mod | `backlog-tickets` | `backlog-tickets/hooks/hooks.json`  | `backlog-tickets`  |
+| Layout               | Plugin root                  | Hooks file                                    | Project root                 |
+| -------------------- | ---------------------------- | --------------------------------------------- | ---------------------------- |
+| agent-plugin's mods  | `apps/coding`                | `apps/coding/mods/hooks/hooks.json`           | `apps/coding/mods`           |
+| agent-backlog's mods | `backlog-tickets`            | `backlog-tickets/hooks/hooks.json`            | `backlog-tickets`            |
+|                      | `apps/eval/search/judge-mod` | `apps/eval/search/judge-mod/hooks/hooks.json` | `apps/eval/search/judge-mod` |
+|                      | `apps/eval/search/plan-mod`  | `apps/eval/search/plan-mod/hooks/hooks.json`  | `apps/eval/search/plan-mod`  |
 
 The project roots are the same as for the other areas, so a mod with no `project.json` gets no project ([ADR 0003](./docs/adr/0003-which-roots-get-targets.md)). A hooks file that is missing or is not JSON is no mod. A plugin has one mods hooks file: Claude Code does not load a plugin with two. So a plugin with two stops the graph of the mod area with an error that names the plugin and both files, and the test area only gives their project no `node --test`.
 
