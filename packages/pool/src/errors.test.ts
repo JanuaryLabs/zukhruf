@@ -64,10 +64,7 @@ void test.each(
     {
       first: JobFailedError,
       second: errors.JobFailedError,
-      error: new errors.JobFailedError('job-1', {
-        name: 'Error',
-        message: 'boom',
-      }),
+      error: new errors.JobFailedError('job-1', new Error('boom')),
     },
     {
       first: JobNotFoundError,
@@ -99,7 +96,7 @@ const poolErrors = [
   new DeprecatedRevisionError({ kind: 'resize', revision: 1, newest: 2 }),
   new DisposedError(),
   new JobCancelledError('job-1'),
-  new JobFailedError('job-1', { name: 'Error', message: 'boom' }),
+  new JobFailedError('job-1', new Error('boom')),
   new JobNotFoundError('job-1'),
   new WorkerUnavailableError('Vision is at capacity'),
   new PoolWarning(new Error('boom'), {

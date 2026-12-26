@@ -21,6 +21,7 @@ import {
   untilAborted,
 } from '@zukhruf/async';
 import { SqliteDatabase } from '@zukhruf/database/sqlite';
+import { report } from '@zukhruf/errors';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { describe, test } from '@zukhruf/parameterized-test';
 import { NoServerError, PipeAddress } from '@zukhruf/pipes';
@@ -525,7 +526,7 @@ describe('PoolWorkers', { concurrency: true }, () => {
     });
     assert.equal(broken.status, 'rejected');
     assert.ok(broken.reason instanceof JobFailedError);
-    assert.deepEqual(broken.reason.failure, { name: 'Error', message: 'boom' });
+    assert.deepEqual(broken.reason.cause, new Error('boom'));
   });
 
   test('with Fixed(2), the store never holds more than 2 active jobs, and holds 2 at once', async (t) => {
@@ -875,7 +876,10 @@ describe('PoolWorkers lends its workers', { concurrency: true }, () => {
     });
     await using pool = new Pool({ kind: echo(), store, clock: globalThis });
 
-    await assert.rejects(pool.run('first'), /Echo worker exited/);
+    await assert.rejects(pool.run('first'), {
+      name: 'JobFailedError',
+      cause: new Error('Echo worker exited'),
+    });
     assert.equal(await pool.run('second'), 'second');
     assert.equal(created.length, 2);
   });
@@ -1162,7 +1166,10 @@ describe('PoolWorkers lends its workers', { concurrency: true }, () => {
       );
       assert.deepEqual(before, { starting: 0, idle: 0, lent: 1, waiting: 0 });
       gate.open();
-      await assert.rejects(job, /Echo worker exited/);
+      await assert.rejects(job, {
+        name: 'JobFailedError',
+        cause: new Error('Echo worker exited'),
+      });
     } finally {
       gate.open();
       await Promise.allSettled([job]);
@@ -1548,7 +1555,7 @@ describe('PoolWorkers backs off on a fake clock', { concurrency: true }, () => {
     assert.equal(closed, false);
     assert.ok(error instanceof JobFailedError);
     assert.match(
-      error.message,
+      error.cause.message,
       /Helper ended \(exit code 3\) before it sent a line/,
     );
   });
@@ -1722,7 +1729,10 @@ describe('PoolWorkers backs off on a fake clock', { concurrency: true }, () => {
     // The job does not wait out the back-off: it starts a worker now, whose
     // warm-up fails. A job that waits anyway fails at the limit of the test,
     // t.signal, since the clock never moves.
-    await assert.rejects(pool.run('now'), /Echo worker exited/);
+    await assert.rejects(pool.run('now'), {
+      name: 'JobFailedError',
+      cause: new Error('Echo worker exited'),
+    });
     assert.equal(created.length, 2);
     // The owner fails the job in the store, then rests on its backstop again.
     await waitFor(
@@ -1858,7 +1868,10 @@ describe('PoolWorkers backs off on a fake clock', { concurrency: true }, () => {
       },
     });
     await using pool = new Pool({ kind: echo(), store, clock });
-    await assert.rejects(pool.run('first'), /Echo worker exited/);
+    await assert.rejects(pool.run('first'), {
+      name: 'JobFailedError',
+      cause: new Error('Echo worker exited'),
+    });
 
     await clock.tick(60_000);
     assert.equal(created.length, 1, 'no worker starts by itself');
@@ -2263,10 +2276,9 @@ describe(
 
       await assert.rejects(job.result(), (error) => {
         assert.ok(error instanceof JobFailedError);
-        assert.deepEqual(error.failure, {
-          name: 'WorkerUnavailableError',
-          message: BUSY,
-        });
+        assert.equal(error.cause.name, 'WorkerUnavailableError');
+        assert.equal(error.cause instanceof WorkerUnavailableError, false);
+        assert.equal(error.cause.message, BUSY);
         return true;
       });
       assert.equal(workers.runs, 6);
@@ -2328,10 +2340,7 @@ describe(
       // The clock stands still: no wait of the owner can end.
       await assert.rejects(job.result({ signal: t.signal }), (error) => {
         assert.ok(error instanceof JobFailedError);
-        assert.deepEqual(error.failure, {
-          name: 'Error',
-          message: 'Cannot read image',
-        });
+        assert.deepEqual(error.cause, new Error('Cannot read image'));
         return true;
       });
       const [stored] = await sending.jobs.findJobs(queue);
@@ -3075,7 +3084,10 @@ describe('PoolWorkers lends in order', { concurrency: true }, () => {
     // An early exit during the job puts the first slot in a back-off of 1 s
     // once the job ends.
     present(created[0]).kill();
-    await assert.rejects(held.result(), /Echo worker exited/);
+    await assert.rejects(held.result(), {
+      name: 'JobFailedError',
+      cause: new Error('Echo worker exited'),
+    });
 
     assert.equal(await pool.run('empty'), 'empty');
     assert.equal(created.length, 3);
@@ -3380,10 +3392,7 @@ describe('PoolWorkers when its store fails', () => {
       // and the store fails it, as the kind runs a job only once.
       await assert.rejects(lapsed.result(), (error) => {
         assert.ok(error instanceof JobFailedError);
-        assert.deepEqual(error.failure, {
-          name: 'Error',
-          message: 'job heartbeat timeout',
-        });
+        assert.deepEqual(error.cause, new Error('job heartbeat timeout'));
         return true;
       });
       assert.equal(await pool.run('next'), 'next');
@@ -4150,33 +4159,104 @@ describe(
       assert.equal(await started.result(), 'shared');
     });
 
-    test('a failed job rejects its result with JobFailedError, which carries the name and the message of the failure', async () => {
+    void test.each(
+      [
+        {
+          failure: 'a RangeError',
+          thrown: new RangeError('no line'),
+          cause: { class: RangeError, name: 'RangeError', message: 'no line' },
+          printed: 'Caused by: RangeError: no line\n',
+          notes: [],
+        },
+        {
+          failure: 'an error whose name is not native',
+          thrown: Object.assign(new Error('no quota'), { name: 'QuotaError' }),
+          cause: { class: Error, name: 'QuotaError', message: 'no quota' },
+          printed: 'Caused by: QuotaError: no quota\n',
+          notes: [],
+        },
+        {
+          failure: 'an error with a message of 1,000,000 characters',
+          thrown: new RangeError('x'.repeat(1_000_000)),
+          cause: {
+            class: RangeError,
+            name: 'RangeError',
+            message: 'x'.repeat(1_000_000),
+          },
+          printed: `Caused by: RangeError: ${'x'.repeat(4_988)}\n`,
+          // The cause prints as 1,000,036 characters with its name and its last line, and report keeps 10,000 of them.
+          notes: ['... 990036 more characters ...'],
+        },
+      ],
+      ({ failure, thrown, cause, printed, notes }) =>
+        test(`when the worker throws ${failure}, the result rejects with a JobFailedError whose message says only which job failed, whose cause has the whole message and no stack, and report prints the cause once`, async () => {
+          // Arrange
+          await using folder = await new TemporaryFiles().directory('pool-');
+          const store = join(folder.path, 'store.sqlite');
+          class Failing extends EchoWorker {
+            override async run(): Promise<string> {
+              throw thrown;
+            }
+          }
+          await using owner = lending(store, {
+            size: new Fixed(1),
+            startup: new Parallel(),
+            eviction: new NoEviction(),
+            create: () => {
+              const worker = new Failing();
+              worker.release();
+              return worker;
+            },
+          });
+          await using pool = new Pool({
+            kind: echo(),
+            store,
+            clock: globalThis,
+          });
+          await owner.ready();
+          const job = await pool.start('line');
+
+          // Act
+          const error = await job.result().catch((reason: unknown) => reason);
+          const reported = report(error);
+
+          // Assert
+          assert.ok(error instanceof JobFailedError);
+          assert.equal(error.message, `The job ${job.id} failed its last run`);
+          assert.ok(error.cause instanceof cause.class);
+          assert.equal(error.cause.name, cause.name);
+          assert.equal(error.cause.message, cause.message);
+          assert.equal(error.cause.stack, undefined);
+          assert.ok('stack' in reported);
+          assert.equal(reported.stack.split(printed).length, 2);
+          assert.deepEqual(
+            reported.stack.match(/\.{3} \d+ more characters \.{3}/g) ?? [],
+            notes,
+          );
+        }),
+    );
+
+    test('a job that an older release failed, with a name and a message in the store, rejects its result with a JobFailedError whose cause is an error with both', async () => {
+      // Arrange
       await using folder = await new TemporaryFiles().directory('pool-');
       const store = join(folder.path, 'store.sqlite');
-      class Failing extends EchoWorker {
-        override run(text: string): Promise<string> {
-          return Promise.reject(new RangeError(`no ${text}`));
-        }
-      }
-      await using owner = lending(store, {
-        size: new Fixed(1),
-        startup: new Parallel(),
-        eviction: new NoEviction(),
-        create: () => {
-          const worker = new Failing();
-          worker.release();
-          return worker;
-        },
-      });
       await using pool = new Pool({ kind: echo(), store, clock: globalThis });
-      await owner.ready();
+      const job = await pool.start('line');
+      await using older = await sender(store);
+      // What the owner of an earlier release stores of a failure.
+      await older.jobs.fail(queue, job.id, {
+        name: 'RangeError',
+        message: 'no line',
+      });
 
-      await assert.rejects(pool.run('line'), (error) => {
+      // Act
+      const result = job.result();
+
+      // Assert
+      await assert.rejects(result, (error) => {
         assert.ok(error instanceof JobFailedError);
-        assert.deepEqual(error.failure, {
-          name: 'RangeError',
-          message: 'no line',
-        });
+        assert.equal(error.message, `The job ${job.id} failed its last run`);
+        assert.deepEqual(error.cause, new RangeError('no line'));
         return true;
       });
     });
@@ -5710,10 +5790,7 @@ describe('PoolWorkers on a fake clock', { concurrency: true }, () => {
     assert.equal(workers.killed('hung'), true);
     await assert.rejects(hung.result(), (error) => {
       assert.ok(error instanceof JobFailedError);
-      assert.deepEqual(error.failure, {
-        name: 'Error',
-        message: 'handler execution exceeded 7s',
-      });
+      assert.deepEqual(error.cause, new Error('handler execution exceeded 7s'));
       return true;
     });
     // The slot of the killed worker runs the next job on a new worker.
@@ -5796,10 +5873,7 @@ describe('PoolWorkers on a fake clock', { concurrency: true }, () => {
     assert.equal(workers.killed('hung'), true);
     await assert.rejects(hung.result(), (error) => {
       assert.ok(error instanceof JobFailedError);
-      assert.deepEqual(error.failure, {
-        name: 'Error',
-        message: 'handler execution exceeded 7s',
-      });
+      assert.deepEqual(error.cause, new Error('handler execution exceeded 7s'));
       return true;
     });
   });
@@ -5937,10 +6011,7 @@ describe('Pool and PoolWorkers across revisions', { concurrency: true }, () => {
     assert.equal(olderWorkers.killed('hung'), true);
     await assert.rejects(untilAborted(hung.result(), t.signal), (error) => {
       assert.ok(error instanceof JobFailedError);
-      assert.deepEqual(error.failure, {
-        name: 'Error',
-        message: 'handler execution exceeded 7s',
-      });
+      assert.deepEqual(error.cause, new Error('handler execution exceeded 7s'));
       return true;
     });
     newerWorkers.answer('d');

@@ -1,5 +1,14 @@
 # run waits, and a failed job rejects with the pool's error
 
+Amended 2026-12-26 (#10937) for what the caller of a failed job gets. What the store keeps does not change: the name and the message of the failure. `JobFailedError` no longer repeats them in its message, and its property `failure` is gone, with the export of the type `Failure`. Its message has only its own words, `The job <id> failed its last run`, and its `cause` is an `Error` that `ErrorCodec` of `@zukhruf/rpc` makes from that name and message:
+
+- The name of a native class, such as `RangeError`, gives an instance of that class. Any other name gives an `Error` with that `name`.
+- The `cause` has no stack. The store does not have one, and a stack made in the caller would name the code of this package.
+- `report` of `@zukhruf/errors` prints a message and the chain of causes, and no other property. So it cut a long failure that the message repeated, and gave no way to tell the failure from the pool's own words. On the `cause`, it cuts the failure once, with a true count.
+- `error.failure.name` becomes `error.cause.name`, and a log line of only `error.message` no longer gives the reason. There is no compatibility path.
+
+The capricious session c106452a decided this on 2026-12-25 while the owner was away (recorded in #10937). [ADR 0014 of `@zukhruf/single-flight`](../../../single-flight/docs/adr/0014-the-error-of-a-joiner-has-its-own-words-and-the-failure-of-the-leader-is-its-cause.md) decides the same for `FlightFailedError`, and lists the options and the sources of the leaders. Confirmation: `src/pool-workers.test.ts`, the tests "when the worker throws …" and "a job that an older release failed …".
+
 Status: Accepted 2026-11-20 (backlog #3527). Built (2026-11-20); `DeprecatedRevisionError` built with ADR 0022 (2026-11-27).
 
 A host that gives the pool a job needs to know what it gets and when (map ticket 07). Today's callers wait: elt's `ImageFormat.text(path, signal)` awaits `pool.use(…)`. A job can also fail in new ways: a worker exits during the job, a job fails all its retries, the owner stops, or no owner exists.

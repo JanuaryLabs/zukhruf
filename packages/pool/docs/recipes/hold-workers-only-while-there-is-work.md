@@ -8,7 +8,7 @@
 
 1. Choose `startup: new OnDemand()` for the `PoolWorkers`. The owner starts a worker only when a job needs one, so a command that reads no file starts no helper.
 2. Choose `eviction: new IdleTimeout({ after })`. The owner closes a worker that stays idle for `after` milliseconds. The next job that needs its slot starts a new worker.
-3. Give `ready()` its own time limit. The owner waits for `ready()` with no time limit, so a worker whose warm-up can hang rejects when its limit ends. The owner then kills and closes the worker, and the job that waits for it fails with a `JobFailedError` whose `failure` has the warm-up's error.
+3. Give `ready()` its own time limit. The owner waits for `ready()` with no time limit, so a worker whose warm-up can hang rejects when its limit ends. The owner then kills and closes the worker, and the job that waits for it fails with a `JobFailedError` whose `cause` has the name and the message of the warm-up's error.
 4. Dispose the `Pool` and the `PoolWorkers` with the host.
 
 ## The program
@@ -163,7 +163,7 @@ if (role === 'helper') {
     .catch((error: unknown) =>
       console.log(
         'read a.png failed:',
-        error instanceof JobFailedError ? error.failure.name : error,
+        error instanceof JobFailedError ? error.cause.name : error,
       ),
     );
   console.log('read b.png:', await host.read('b.png'));
@@ -190,7 +190,7 @@ status: 0 starting, 1 idle, 0 lent, 3 helpers started
 ## What the output shows
 
 - `status` read no file, so the owner started no helper.
-- The first read started a helper. It hung, so `ready()` rejected after 1 second with `TimeoutError`, and that read failed with a `JobFailedError` of that name. The owner killed and closed the helper.
+- The first read started a helper. It hung, so `ready()` rejected after 1 second with `TimeoutError`, and that read failed with a `JobFailedError` whose `cause` has that name. The owner killed and closed the helper.
 - The next read started the second helper in the empty slot. With `OnDemand` no slot starts again by itself.
 - After 2 idle seconds, the owner closed the idle helper: all counts are 0.
 - The next read started a new helper, the third of the run.

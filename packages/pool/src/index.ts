@@ -11,7 +11,6 @@ export { Parallel } from './parallel.ts';
 export {
   DeprecatedRevisionError,
   DisposedError,
-  type Failure,
   JobCancelledError,
   JobFailedError,
   JobNotFoundError,

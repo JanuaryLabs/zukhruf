@@ -44,7 +44,9 @@ export function failureFromOutput(output: unknown): Failure {
 
 /**
  * The job failed its last run: the worker failed or exited, the kind's time
- * limit ended, or its heartbeat lapsed. Temporal's ApplicationFailure.
+ * limit ended, or its heartbeat lapsed. `cause` is that failure, made again
+ * from the name and the message in the store (ADR 0019). Temporal's
+ * ActivityFailure.
  */
 export class JobFailedError extends Error {
   override readonly name = 'JobFailedError';
@@ -53,13 +55,10 @@ export class JobFailedError extends Error {
     errors.brand(this, 'JobFailedError');
   }
 
-  readonly failure: Failure;
+  declare readonly cause: Error;
 
-  constructor(id: string, failure: Failure) {
-    super(
-      `The job ${id} failed its last run: ${failure.name}: ${failure.message}`,
-    );
-    this.failure = failure;
+  constructor(id: string, cause: Error) {
+    super(`The job ${id} failed its last run`, { cause });
   }
 }
 

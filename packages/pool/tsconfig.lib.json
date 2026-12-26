@@ -27,6 +27,9 @@
       "path": "../process/tsconfig.lib.json"
     },
     {
+      "path": "../rpc/tsconfig.lib.json"
+    },
+    {
       "path": "../sqlite/notify/tsconfig.lib.json"
     },
     {

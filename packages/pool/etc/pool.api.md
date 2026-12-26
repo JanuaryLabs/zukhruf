@@ -74,14 +74,6 @@ export interface Eviction {
     idle(busy: AbortSignal, evict: () => void, clock: Clock): void;
 }
 
-// @public
-export interface Failure {
-    // (undocumented)
-    readonly message: string;
-    // (undocumented)
-    readonly name: string;
-}
-
 // @public (undocumented)
 export class Fixed implements Sizing {
     constructor(workers: number);
@@ -137,9 +129,9 @@ export interface JobCounts {
 
 // @public
 export class JobFailedError extends Error {
-    constructor(id: string, failure: Failure);
+    constructor(id: string, cause: Error);
     // (undocumented)
-    readonly failure: Failure;
+    readonly cause: Error;
     // (undocumented)
     readonly name = "JobFailedError";
 }

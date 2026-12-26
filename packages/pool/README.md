@@ -309,11 +309,11 @@ The threads of the store run in real time, so a clock that moves while a thread 
 
 | Error                     | When                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `JobFailedError`          | `run` or `result` rejects with it when the job failed its last run. `failure` has the name and the message that the owner stored, for example the worker's error, or "handler execution exceeded 60s", or the store's "job heartbeat timeout" ([src/pool-workers.test.ts](./src/pool-workers.test.ts)).                                                                                                                                                              |
+| `JobFailedError`          | `run` or `result` rejects with it when the job failed its last run. Its `cause` is an `Error` with the name and the message that the store has, for example those of the worker's error, or "handler execution exceeded 60s", or the store's "job heartbeat timeout" ([src/pool-workers.test.ts](./src/pool-workers.test.ts)).                                                                                                                                       |
 | `JobCancelledError`       | `run` or `result` rejects with it when the job was cancelled, by `cancel()` of a handle or by the abort of a `run` of another caller.                                                                                                                                                                                                                                                                                                                                |
 | `JobNotFoundError`        | `result` rejects with it when the store has no job with the id: it was deleted after the retention, it belongs to another revision, or it never existed.                                                                                                                                                                                                                                                                                                             |
 | `DeprecatedRevisionError` | `start`, `run` or `result` rejects with it, and `ready()` of a host that never owned, when the store holds a newer revision of the kind: update the host. `kind`, `revision` and `newest` name the kind, the host's revision and the newest ([src/pool-workers.test.ts](./src/pool-workers.test.ts)).                                                                                                                                                                |
-| `WorkerUnavailableError`  | A worker throws it from `ready()` or `run()` when it cannot serve now. The owner does not fail the job for it until the kind's time limit; then `failure` of the `JobFailedError` has its name and message ([When a worker cannot serve now](#when-a-worker-cannot-serve-now)).                                                                                                                                                                                      |
+| `WorkerUnavailableError`  | A worker throws it from `ready()` or `run()` when it cannot serve now. The owner does not fail the job for it until the kind's time limit; then the `cause` of the `JobFailedError` has its name and message ([When a worker cannot serve now](#when-a-worker-cannot-serve-now)).                                                                                                                                                                                    |
 | `DisposedError`           | `run`, `result`, `start`, `cancel()` or `stats` rejects with it when the host disposed its `Pool`, also while it waited.                                                                                                                                                                                                                                                                                                                                             |
 | The reason of `signal`    | `run` or `result` rejects with it when the caller's signal aborted.                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `RangeError`              | `new WorkerKind` gets a name whose channel `<name>.new-job` has 64 bytes or more ([src/worker-kind.test.ts](./src/worker-kind.test.ts)).                                                                                                                                                                                                                                                                                                                             |
@@ -324,6 +324,20 @@ The threads of the store run in real time, so a clock that moves while a thread 
 | The failure of the store  | The disposal of `PoolWorkers`, and each call of a `Pool` that reaches the store, reject with the failure of the store's start, for example an `expireInSeconds` that the store refuses, and the next call of the `Pool` opens the store again ([src/pool-workers.test.ts](./src/pool-workers.test.ts)). A later failure of the store is a process warning.                                                                                                           |
 | The error of the warm-up  | `workers.ready()` rejects with it when a worker that the startup of the owner starts fails its `ready()` ([src/pool-workers.test.ts](./src/pool-workers.test.ts)).                                                                                                                                                                                                                                                                                                   |
 | `AbortError`              | `workers.ready()` rejects with it when you dispose `PoolWorkers` before its host owns ([src/pool-workers.test.ts](./src/pool-workers.test.ts)).                                                                                                                                                                                                                                                                                                                      |
+
+The message of `JobFailedError` says only which job failed, and its `cause` tells why ([ADR 0019](./docs/adr/0019-run-waits-and-a-failed-job-rejects-with-the-pools-error.md)). To log the reason, print the error with `report` of [`@zukhruf/errors`](../errors/README.md) or with `console.error`, not only its `message`. `report` prints this when the worker threw `new RangeError('no line')` (the lines of the stack are left out here):
+
+```
+JobFailedError: The job 5f0c1a52-8f0e-4d8e-9f57-0d9f6c1f2b3a failed its last run
+Caused by: RangeError: no line
+    (no readable stack)
+```
+
+The error of the worker stays with the owner, and the store keeps only its `name` and its `message`. So the `cause` is a new error:
+
+- The `name` decides the class. `EvalError`, `RangeError`, `ReferenceError`, `SyntaxError`, `TypeError` and `URIError` each give an instance of that class. Any other name gives an `Error` that has that `name`, so test `error.cause.name`, also for a `WorkerUnavailableError`.
+- The `cause` has no stack, no `code` and no other field, and no `cause` of its own.
+- A thrown value that is not an error has the `name` `Error`, and its `message` is `String(value)`.
 
 `instanceof` of each error and warning of the pool is true also for one that another copy of the package threw, of any version that has the brand, because the class checks for its symbol brand, not for its own prototype ([ADR 0027](./docs/adr/0027-a-pool-error-is-recognized-across-copies-of-the-package-by-a-symbol-brand.md)). The brand is `@zukhruf/errors`' `ErrorScope('@zukhruf/pool')`, the key `Symbol.for('@zukhruf/pool/<Name>')` on each class's prototype, as before.
 
@@ -419,7 +433,8 @@ interface Worker<Input, Output> {
 }
 
 class JobFailedError extends Error {
-  readonly failure: Failure;
+  constructor(id: string, cause: Error);
+  readonly cause: Error; // the failure of the job, made again from the name and the message in the store
 }
 class JobCancelledError extends Error {}
 class JobNotFoundError extends Error {}
@@ -458,11 +473,6 @@ type PoolWarningSubject =
         | 'ZUKHRUF_POOL_CALLER_CONNECTION_ERROR';
       readonly queue: string;
     };
-
-interface Failure {
-  readonly name: string;
-  readonly message: string;
-}
 
 interface Sizing {
   readonly ceiling: number; // the most workers it may run, decided when the owner builds its slots

@@ -206,6 +206,7 @@ response.end(JSON.stringify(errors.encode(error, JSON.stringify))); // a JSON bo
 | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------- |
 | `@zukhruf/mutex`         | The thread and IPC lock stores connect through its adapters with the tag `'@lock'`; `RemoteLockClient` keeps its acquires, tries and looks in `PendingCalls`, and makes the cause of a failed grant with `ErrorCodec`. | #4984, #2496, #10937 |
 | `@zukhruf/single-flight` | `FlightClient` keeps its runs in `PendingCalls` over the supervisor. `SocketStore` rebuilds the error of a leader with `ErrorCodec`.                                                                                   | #4984, #2520, #10937 |
+| `@zukhruf/pool`          | `Pool` makes the cause of a `JobFailedError` with `ErrorCodec`, from the name and the message that its store keeps of a failed job.                                                                                    | #10937               |
 | `@capricious/run`        | `OnWorkers` calls `build` and `answer` and notifies `abort` and `close` on each worker thread through `Client`, `Server` and `ConnectionSupervisor`, with the tag `'@capricious/run'`.                                 | capricious #9203     |
 
 ## The same concepts in other systems

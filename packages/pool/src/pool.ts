@@ -4,6 +4,7 @@ import { basename } from 'node:path';
 
 import { Cond, Future, WaitGroup, type WallClock, delay } from '@zukhruf/async';
 import { PipeEndpoint, type PipeServer } from '@zukhruf/pipes';
+import { ErrorCodec } from '@zukhruf/rpc';
 
 import {
   DisposedError,
@@ -23,6 +24,10 @@ import {
 // The read of the store that finds an output that no wake told of, at which
 // a job that still waits tells the owners of it again (ADR 0018).
 const BACKSTOP = 1_000;
+
+// Makes the failure of a job again from the store: an instance of a native
+// class, or an error with the name of any other class.
+const errorCodec = new ErrorCodec([]);
 
 /** The job counts of the kind in the store, the same from every host (ADR 0013). */
 export interface JobCounts {
@@ -350,8 +355,19 @@ export class Pool<Input, Output> implements AsyncDisposable {
             );
           return job.output.output;
         }
-        if (job.state === 'failed')
-          throw new JobFailedError(id, failureFromOutput(job.output));
+        if (job.state === 'failed') {
+          const { name, message } = failureFromOutput(job.output);
+          throw new JobFailedError(
+            id,
+            errorCodec.decode({
+              name,
+              message,
+              // The store has no stack, and one made here would blame this file.
+              stack: undefined,
+              fields: {},
+            }),
+          );
+        }
         if (job.state === 'cancelled') throw new JobCancelledError(id);
         // A job that still waits never runs once its revision is deprecated
         // (ADR 0022). Otherwise it tells the owners again, so an owner learns
