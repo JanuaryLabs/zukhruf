@@ -1,5 +1,7 @@
 # The package is in the base layer
 
+Amended on 2026-12-26 (#6629): the package also depends on `@zukhruf/model-middleware`, whose `modelCallError` says what a failed model call is, and on `@zukhruf/errors`, for the mark of `ModelUnavailableError`. Both are base packages ([ADR 0036](./0036-a-failed-model-call-makes-the-retriever-that-made-it-unavailable.md)).
+
 Amended on 2026-12-10 (#6882): the SQL Server and Postgres stores take the ports of `@zukhruf/sql`, `Pick<SqlServerQueryable, 'query'>` and `Pick<PostgresQueryable, 'query'>`, as their `queryable` option, in place of the package's own `SqlServerSession` and `PostgresSession`; names are quoted with `quoteIdentifier` of `@zukhruf/sql/sqlserver`. The package depends on `@zukhruf/sql`, a package of the same layer that imports no driver of the host. The text below keeps the names of its day.
 
 Superseded in part on 2026-12-02 (#6968) for what the package imports from `@zukhruf/async`. No call races the caller's signal with `untilAborted` any more: the fan-outs run in `ErrGroup` ([ADR 0029](./0029-a-fan-out-rejects-only-when-every-search-has-settled.md)) and the one-part composites await their work through the package's own `untilSettled` ([ADR 0030](./0030-a-call-settles-only-after-the-work-it-started-has-settled.md)), so a call rejects with `signal.reason` only once the work it started has settled. `@zukhruf/async` stays a base package that the package imports, now for `ErrGroup`.

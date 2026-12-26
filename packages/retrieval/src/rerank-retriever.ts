@@ -1,6 +1,7 @@
 import { type RerankingModel, rerank } from 'ai';
 
 import { positiveInteger } from './count.ts';
+import { modelAnswer } from './model-answer.ts';
 import type { Passage } from './passage.ts';
 import { type QueryType, needOf, wordedNeed } from './query-bundle.ts';
 import { RankWindow } from './rank-window.ts';
@@ -34,7 +35,8 @@ import { untilSettled } from './until-settled.ts';
  * called, and so is an information need that is empty or white space only;
  * a `topK` of 0 gives no passages and calls neither (ADR 0023).
  * A relevance that is not finite is a `TypeError`: the AI SDK passes
- * the model's `relevanceScore` on unchecked (#5700). An empty list makes no
+ * the model's `relevanceScore` on unchecked (#5700). A failed call of the
+ * model is a `ModelUnavailableError` (ADR 0036). An empty list makes no
  * model call, as the AI SDK's `rerank` sends none. The failures of the
  * retriever pass up unchanged (ADR 0014). The retriever and the model get the
  * signal of the call; when it aborts, the call rejects with its reason once
@@ -111,14 +113,18 @@ export class RerankRetriever<
     );
     // A retriever that ignored the signal must not start the model call.
     options.signal?.throwIfAborted();
-    const { ranking } = await rerank({
-      model: this.#model,
-      documents: passages.map(({ passage }) => passage.text),
-      query: need,
-      ...(this.#topN === undefined ? {} : { topN: this.#topN }),
-      // The AI SDK names the signal `abortSignal`.
-      ...(options.signal === undefined ? {} : { abortSignal: options.signal }),
-    });
+    const { ranking } = await modelAnswer(
+      rerank({
+        model: this.#model,
+        documents: passages.map(({ passage }) => passage.text),
+        query: need,
+        ...(this.#topN === undefined ? {} : { topN: this.#topN }),
+        // The AI SDK names the signal `abortSignal`.
+        ...(options.signal === undefined
+          ? {}
+          : { abortSignal: options.signal }),
+      }),
+    );
     const relevance = new Map(
       ranking.map(({ originalIndex, score }) => [originalIndex, score]),
     );

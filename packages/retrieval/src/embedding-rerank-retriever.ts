@@ -4,6 +4,7 @@ import { ErrGroup } from '@zukhruf/async';
 import { Vector, cosineSimilarity } from '@zukhruf/vectors';
 
 import { positiveInteger } from './count.ts';
+import { modelAnswer } from './model-answer.ts';
 import type { Passage } from './passage.ts';
 import { type QueryType, needOf, wordedNeed } from './query-bundle.ts';
 import { RankWindow } from './rank-window.ts';
@@ -42,13 +43,14 @@ import { untilSettled } from './until-settled.ts';
  * is empty or white space only, before the retriever or the model is called;
  * a `topK` of 0 gives no passages and calls neither (ADR 0023). A cosine that
  * is not finite, as from a zero vector, is a `TypeError` that names the
- * query or the passage. An empty list makes no model call. The failures of the
- * retriever pass up unchanged (ADR 0014). The retriever and the model get
- * the signal of the call. When it aborts while the retriever runs, the call
- * rejects with its reason once the retriever has settled, and the model is
- * not called. When a call of the model fails, or the signal aborts while the
- * model runs, the other call's signal aborts, and the call rejects with the
- * failure or the reason once both calls have settled (ADR 0029).
+ * query or the passage. A failed call of the model is a `ModelUnavailableError`
+ * (ADR 0036). An empty list makes no model call. The failures of the retriever
+ * pass up unchanged (ADR 0014). The retriever and the model get the signal of
+ * the call. When it aborts while the retriever runs, the call rejects with its
+ * reason once the retriever has settled, and the model is not called. When a
+ * call of the model fails, or the signal aborts while the model runs, the other
+ * call's signal aborts, and the call rejects with the failure or the reason
+ * once both calls have settled (ADR 0029).
  */
 export class EmbeddingRerankRetriever<
   in Q extends QueryType = QueryType,
@@ -139,16 +141,21 @@ export class EmbeddingRerankRetriever<
       await ErrGroup.map(
         [
           async (abortSignal: AbortSignal) => [
-            (await embed({ model: this.#model, value: need, abortSignal }))
-              .embedding,
+            (
+              await modelAnswer(
+                embed({ model: this.#model, value: need, abortSignal }),
+              )
+            ).embedding,
           ],
           async (abortSignal: AbortSignal) =>
             (
-              await embedMany({
-                model: this.#model,
-                values: passages.map(({ passage }) => passage.text),
-                abortSignal,
-              })
+              await modelAnswer(
+                embedMany({
+                  model: this.#model,
+                  values: passages.map(({ passage }) => passage.text),
+                  abortSignal,
+                }),
+              )
             ).embeddings,
         ],
         { limit: Infinity, signal: options.signal },

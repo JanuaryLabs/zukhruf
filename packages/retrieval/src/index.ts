@@ -62,6 +62,7 @@ export { LongContextReorder } from './long-context-reorder.ts';
 export { MaximalMarginalRelevance } from './maximal-marginal-relevance.ts';
 export type { ModelIdentity, ModelName } from './model-identity.ts';
 export { ModelMismatchError } from './model-mismatch-error.ts';
+export { ModelUnavailableError } from './model-unavailable-error.ts';
 export { MultiQueryRetriever } from './multi-query-retriever.ts';
 export {
   distributionBased,

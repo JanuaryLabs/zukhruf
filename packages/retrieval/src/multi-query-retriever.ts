@@ -5,6 +5,7 @@ import { ErrGroup } from '@zukhruf/async';
 import { asksForNoPassages, callTopK, positiveInteger } from './count.ts';
 import { fusePassages } from './fuse-passages.ts';
 import type { Fusion, RankedDoc } from './fusion.ts';
+import { modelAnswer } from './model-answer.ts';
 import type { Passage } from './passage.ts';
 import { type QueryType, needOf, wordedNeed } from './query-bundle.ts';
 import { RankFusion } from './rank-fusion.ts';
@@ -42,9 +43,10 @@ import { untilSettled } from './until-settled.ts';
  * aborts during the searches, the call rejects with the signal's reason once
  * every search has settled, and while the model writes the versions, once
  * the model call has settled, and then starts no search (ADR 0029). It
- * catches nothing, a `RetrieverUnavailableError` too: every search reads
- * one retriever, so an unavailable retriever leaves nothing to answer
- * (ADR 0014). An information
+ * goes on after no failed search, a `RetrieverUnavailableError` too: every
+ * search reads one retriever, so an unavailable retriever leaves nothing to
+ * answer (ADR 0014). A failed call of the model is a `ModelUnavailableError`
+ * (ADR 0036). An information
  * need that is empty or white space only is a `RangeError`, and a `topK` of
  * 0 gives no passages, both before the model or the retriever is called
  * (ADR 0023).
@@ -89,13 +91,15 @@ export class MultiQueryRetriever<
     // reach no caller (ADR 0023).
     if (asksForNoPassages(topK)) return { passages: [], failures: new Map() };
     const { output } = await untilSettled(
-      generateText({
-        model: this.#model,
-        prompt: expansionPrompt(need.trim(), this.#queryCount),
-        output: Output.object({ schema: expansions }),
-        // The AI SDK names the signal `abortSignal`.
-        ...(caller === undefined ? {} : { abortSignal: caller }),
-      }),
+      modelAnswer(
+        generateText({
+          model: this.#model,
+          prompt: expansionPrompt(need.trim(), this.#queryCount),
+          output: Output.object({ schema: expansions }),
+          // The AI SDK names the signal `abortSignal`.
+          ...(caller === undefined ? {} : { abortSignal: caller }),
+        }),
+      ),
       caller,
     );
     const queries: QueryType[] = [

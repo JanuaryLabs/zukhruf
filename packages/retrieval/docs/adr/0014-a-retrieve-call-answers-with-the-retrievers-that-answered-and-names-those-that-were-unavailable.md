@@ -1,5 +1,7 @@
 # A retrieve call answers with the retrievers that answered and names those that were unavailable
 
+Superseded in part on 2026-12-26 (#6629) for "a host maps its own errors". A host still maps the errors of its own source. The package maps a failed call of a model, because it makes that call itself: the retriever rejects with `ModelUnavailableError`, a `RetrieverUnavailableError` ([ADR 0036](./0036-a-failed-model-call-makes-the-retriever-that-made-it-unavailable.md)).
+
 Superseded in part on 2026-12-02 (#6960) for the fan-out. `fanOut` of `src/fan-out.ts` is deleted: each composite runs its parts in `ErrGroup.map` of `@zukhruf/async`, and the call rejects with the first failure only when every part has settled ([ADR 0029](./0029-a-fan-out-rejects-only-when-every-search-has-settled.md)).
 
 Superseded in part on 2026-11-26 (#5400) for `weights: { [name]: number }` and the considered option "a list of children with a weight beside each". `FusionRetriever` takes `retrievers: { [name]: { retriever, weight? } }`, a record by name with the weight on each entry, as Elasticsearch's rrf and linear retrievers take `{ retriever, weight }`; a weight for a name that is no retriever cannot be written. The record by name and the failures by name stay ([ADR 0020](./0020-a-fusion-is-a-rank-fusion-or-a-score-fusion-over-ids-with-a-normalizer-for-each-list-and-a-combination.md)).

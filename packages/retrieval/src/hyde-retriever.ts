@@ -1,6 +1,7 @@
 import { type LanguageModel, generateText } from 'ai';
 
 import { asksForNoPassages, callTopK } from './count.ts';
+import { modelAnswer } from './model-answer.ts';
 import type { Passage } from './passage.ts';
 import {
   type QueryBundle,
@@ -29,7 +30,8 @@ import { untilSettled } from './until-settled.ts';
  * (libs/langchain-classic/src/retrievers/hyde.ts, getPromptTemplateFromKey).
  * The model and the retriever get the signal of the call; when it aborts,
  * the call rejects with its reason once the one that runs has settled
- * (ADR 0029).
+ * (ADR 0029). A failed call of the model is a `ModelUnavailableError`
+ * (ADR 0036).
  * It gives the item of its retriever: scored passages over an engine, an
  * order only over a host's bundle retriever of order only. An information
  * need that is empty or white space only is a `RangeError`, and a `topK` of
@@ -74,14 +76,18 @@ export class HydeRetriever<
     options: RetrieveOptions<P>,
   ): Promise<RetrievalResult<P, I>> {
     const bundle = bundleOf(query);
-    const { text } = await generateText({
-      model: this.#model,
-      prompt: `Please write a passage to answer the question
+    const { text } = await modelAnswer(
+      generateText({
+        model: this.#model,
+        prompt: `Please write a passage to answer the question
 Question: ${bundle.query}
 Passage:`,
-      // The AI SDK names the signal `abortSignal`.
-      ...(options.signal === undefined ? {} : { abortSignal: options.signal }),
-    });
+        // The AI SDK names the signal `abortSignal`.
+        ...(options.signal === undefined
+          ? {}
+          : { abortSignal: options.signal }),
+      }),
+    );
     return this.#retriever.retrieve(
       { ...bundle, customEmbeddings: [text] },
       options,

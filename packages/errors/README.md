@@ -481,7 +481,7 @@ The three have only leaves: no branded class of theirs has a subclass, so the fa
 
 semantic-layer uses it too (f3b94d0, #9941), with five leaves: `new ErrorScope('@workspace/mcp')` in `src/error-scope.ts`, which the package does not export, brands four classes in three modules, and `new ErrorScope('@workspace/warehouse')` in `src/warehouse.ts` brands `WarehouseNotReadyError`.
 
-`@zukhruf/model-middleware` uses it for `ModelCallError` (8feb9784e). Seven more packages of zukhruf use it for the classes that a person can fix (#10165), each operational:
+`@zukhruf/model-middleware` uses it for `ModelCallError` (8feb9784e). Eight more packages of zukhruf use it for the classes that a person can fix (#10165), each operational:
 
 - `@zukhruf/incremental`: `LockFileError` and `PipelineBusyError`, and `DiskNameError` and `FileIdentityError` (1f8ce5e37, #10207).
 - `@zukhruf/process`: `ExitError`, `OutputCutError`, `ProgramNotFoundError` and `ProgramNotExecutableError`.
@@ -490,6 +490,7 @@ semantic-layer uses it too (f3b94d0, #9941), with five leaves: `new ErrorScope('
 - `@zukhruf/batch`: `BatchMismatchError`, `UnknownStartError`, `UnknownPriceError` and `NoRouteStartedError` (f165ff193, #10151).
 - `@zukhruf/journal`: `CorruptJournalError` (#10773).
 - `@zukhruf/evals`: `RefusedDataError` (ff6188d88, #10865).
+- `@zukhruf/retrieval`: `ModelUnavailableError` (#6629).
 
 The last two of `@zukhruf/process` are leaves of its family `StartError` (`brandFamily`), whose other leaves, `WorkingDirectoryError` and `SpawnRefusedError`, are branded and not operational (c7d9507b5).
 

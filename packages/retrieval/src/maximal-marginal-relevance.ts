@@ -3,9 +3,11 @@ import { type EmbeddingModel, embed } from 'ai';
 import { Vector, cosineSimilarity } from '@zukhruf/vectors';
 
 import { positiveInteger } from './count.ts';
+import { modelAnswer } from './model-answer.ts';
 import type { Postprocessor } from './postprocessor.ts';
 import { wordedNeed } from './query-bundle.ts';
 import type { RankedPassage } from './ranked-passage.ts';
+import { untilSettled } from './until-settled.ts';
 import { VectorMissingError } from './vector-missing-error.ts';
 
 /**
@@ -23,7 +25,8 @@ import { VectorMissingError } from './vector-missing-error.ts';
  * The passages come back in the order of the picks, with the scores they had.
  * They need their vectors: a retriever gives them with `includeVectors: true`.
  * A query that is empty or white space only is a `RangeError` before the
- * model is called.
+ * model is called. A failed call of the model is a `ModelUnavailableError`
+ * (ADR 0036).
  */
 export class MaximalMarginalRelevance implements Postprocessor {
   readonly #model: EmbeddingModel;
@@ -59,12 +62,19 @@ export class MaximalMarginalRelevance implements Postprocessor {
       return { scored, vector: Vector.from(scored.vector) };
     });
     if (candidates.length === 0) return [];
-    const { embedding } = await embed({
-      model: this.#model,
-      value: query,
-      // The AI SDK names the signal `abortSignal`.
-      ...(options.signal === undefined ? {} : { abortSignal: options.signal }),
-    });
+    const { embedding } = await untilSettled(
+      modelAnswer(
+        embed({
+          model: this.#model,
+          value: query,
+          // The AI SDK names the signal `abortSignal`.
+          ...(options.signal === undefined
+            ? {}
+            : { abortSignal: options.signal }),
+        }),
+      ),
+      options.signal,
+    );
     const queryVector = Vector.from(embedding);
     const remaining = candidates.map(({ scored, vector }) => ({
       scored,

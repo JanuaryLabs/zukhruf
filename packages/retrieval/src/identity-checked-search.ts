@@ -8,6 +8,7 @@ import {
   asksForNoPassages,
   callTopK,
 } from './count.ts';
+import { modelAnswer } from './model-answer.ts';
 import { type ModelIdentity, modelName } from './model-identity.ts';
 import { ModelMismatchError } from './model-mismatch-error.ts';
 import type { StoredPassage } from './passage.ts';
@@ -15,6 +16,7 @@ import { type QueryType, embeddingsOf } from './query-bundle.ts';
 import type { RetrieveOptions } from './retrieve-options.ts';
 import { type ScoreThreshold, scoreThreshold } from './score-threshold.ts';
 import type { ScoredPassage } from './scored-passage.ts';
+import { untilSettled } from './until-settled.ts';
 
 /** What the engine gives: the query model, its read of the stored identities, and its search. */
 type Engine<P extends StoredPassage, I extends ScoredPassage<P>> = {
@@ -48,7 +50,8 @@ type Engine<P extends StoredPassage, I extends ScoredPassage<P>> = {
  * when it has none, and several texts search with the mean of their vectors,
  * as LlamaIndex's vector retriever does (ADR 0013). A text of no word to
  * embed is a `RangeError` (`embeddingsOf`) before the stored identities are
- * read or the model is called.
+ * read or the model is called. A failed call of the model is a
+ * ModelUnavailableError (ADR 0036).
  */
 export class IdentityCheckedSearch<
   P extends StoredPassage,
@@ -67,18 +70,22 @@ export class IdentityCheckedSearch<
     const [text, ...more] = embeddingsOf(query);
     const [passages] = await this.#retrieve(1, checked, async (signal) => {
       if (more.length === 0) {
-        const { embedding } = await embed({
-          model: this.#engine.model,
-          value: text,
-          ...aiSignal(signal),
-        });
+        const { embedding } = await modelAnswer(
+          embed({
+            model: this.#engine.model,
+            value: text,
+            ...aiSignal(signal),
+          }),
+        );
         return [embedding];
       }
-      const { embeddings } = await embedMany({
-        model: this.#engine.model,
-        values: [text, ...more],
-        ...aiSignal(signal),
-      });
+      const { embeddings } = await modelAnswer(
+        embedMany({
+          model: this.#engine.model,
+          values: [text, ...more],
+          ...aiSignal(signal),
+        }),
+      );
       return [meanVector(embeddings)];
     });
     return passages ?? [];
@@ -92,11 +99,13 @@ export class IdentityCheckedSearch<
     if (queries.length === 0) return [];
     const texts = queries.map(embeddingsOf);
     return this.#retrieve(queries.length, checked, async (signal) => {
-      const { embeddings } = await embedMany({
-        model: this.#engine.model,
-        values: texts.flat(),
-        ...aiSignal(signal),
-      });
+      const { embeddings } = await modelAnswer(
+        embedMany({
+          model: this.#engine.model,
+          values: texts.flat(),
+          ...aiSignal(signal),
+        }),
+      );
       const vectors = embeddings.values();
       return texts.map(({ length }) =>
         meanVector(vectors.take(length).toArray()),
@@ -134,8 +143,7 @@ export class IdentityCheckedSearch<
     if (asksForNoPassages(options.topK))
       return Array.from({ length: count }, () => []);
 
-    const vectors = await embedQueries(signal);
-    signal?.throwIfAborted();
+    const vectors = await untilSettled(embedQueries(signal), signal);
     const dimensions = vectors[0]?.length ?? 0;
     const identity = sameModel.find(
       (candidate) => candidate.dimensions === dimensions,

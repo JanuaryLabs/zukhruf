@@ -6,6 +6,7 @@
 
 import { EmbeddingModel } from 'ai';
 import { LanguageModel } from 'ai';
+import type { ModelCallError } from '@zukhruf/model-middleware/calls';
 import { RerankingModel } from 'ai';
 
 // @public
@@ -478,6 +479,15 @@ export class ModelMismatchError extends Error {
 
 // @public
 export type ModelName = Pick<ModelIdentity, 'provider' | 'modelId'>;
+
+// @public
+export class ModelUnavailableError extends RetrieverUnavailableError {
+    constructor(failed: ModelCallError);
+    // (undocumented)
+    readonly cause: ModelCallError;
+    // (undocumented)
+    readonly name = "ModelUnavailableError";
+}
 
 // @public
 export class MultiQueryRetriever<in out P extends Passage = Passage,
