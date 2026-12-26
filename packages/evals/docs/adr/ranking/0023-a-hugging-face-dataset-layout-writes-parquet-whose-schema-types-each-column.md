@@ -1,5 +1,7 @@
 # A Hugging Face dataset layout writes parquet whose schema types each column
 
+Superseded in part on 2026-12-26 (#9635) for the queries file of decision 2. Only a `TestCollection` shares `queries.parquet`, the queries of other topics go to the queries file of their split alone, and topics that leave a shared file get another path in the card ([ranking ADR 0027](./0027-a-hugging-face-dataset-layout-gives-a-split-a-queries-file-of-its-own-unless-its-qrels-judge-each-of-its-queries.md)).
+
 Status: Accepted 2026-12-17.
 
 Amended 2026-12-25 (#10632) by [hugging-face ADR 0001](../../../../hugging-face/docs/adr/0001-the-dataset-card-and-its-data-files-are-a-package-since-elt-needs-them-without-evals.md) for decision 5: the card is `DatasetCard` of `@zukhruf/hugging-face`, whose `configs` and `config(name)?.patterns` take the place of `names` and `dataFiles`.
