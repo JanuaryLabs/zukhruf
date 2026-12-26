@@ -55,7 +55,7 @@ const app = new Hono();
 app.use(contextStorage(), requestLogging(config));
 ```
 
-The `@zukhruf/nx` node-app generator writes these two files. The app owns them after that.
+The `@zukhruf/nx` node-app generator writes both files, with OpenTelemetry in them: `traceContext()` is the first of `plugins` ([Link logs to traces](#link-logs-to-traces)), and the middleware of `@hono/otel` stands between `contextStorage()` and `requestLogging(config)`. The app owns them after that.
 
 ## Set up logging in a Hono server
 

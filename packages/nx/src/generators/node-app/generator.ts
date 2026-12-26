@@ -47,7 +47,7 @@ export interface NodeAppOptions {
   directory: string;
   /** The port of the server of a new app, 3000 when unset: in `.env.example`, portless and `EXPOSE`. An app that is there keeps its port. */
   port?: number;
-  /** What the image runs: with `esbuild` one bundle, with `none` the TypeScript source. A new app gets `esbuild` when it is unset, and an app that is there keeps what it has. Another value than the app has replaces its `build` target and its Dockerfile. */
+  /** What the image runs: with `esbuild` a bundle, with `none` the TypeScript source. A new app gets `esbuild` when it is unset, and an app that is there keeps what it has. Another value than the app has replaces its `build` target and its Dockerfile. */
   bundler?: Bundler;
 }
 
