@@ -25,20 +25,20 @@ export type CheckedFiles = (node: ProjectGraphProjectNode) => FileData[];
  * The files that Nx's dependency-checks reads of each project it walks for
  * `project`: the inputs of the build target that `project` has (all files of
  * a walked project without it), less `ignoredFiles`. Nx's check reads nothing
- * for a project without a build target, so there are none.
+ * for a project without a build target. All files of such a project count
+ * here: it runs its source.
  */
 export function checkedFiles(
   fileMap: ProjectFileMap,
   project: ProjectGraphProjectNode,
   { ignoredFiles, buildTargets = ['build'] }: BundleReachOptions,
   nx: FileMapReader,
-): CheckedFiles | undefined {
+): CheckedFiles {
   const target = buildTargets.find((name) => project.data.targets?.[name]);
-  if (target === undefined) return undefined;
   const nxJson = nx.readNxJsonFromDisk();
   return (node) =>
     nx.filterUsingGlobPatterns(node.data.root, fileMap[node.name] ?? [], [
-      ...(node.data.targets?.[target]
+      ...(target !== undefined && node.data.targets?.[target]
         ? nx.getTargetInputs(nxJson, node, target).selfInputs
         : ['{projectRoot}/**/*']),
       ...ignoredFiles.map((glob) => `!${glob}`),
@@ -90,12 +90,6 @@ export class BundleReach {
     imports: ModuleImports,
   ) {
     const counted = checkedFiles(fileMap, app, options, nx);
-    // Nx's check reads nothing for an app without a build target.
-    if (counted === undefined) {
-      this.unloaded = [];
-      this.typeOnly = [];
-      return;
-    }
     const reached = new ModuleWalk(graph, imports, counted, nx).from(app);
     this.unloaded = unloadedGlobs(graph, fileMap, app, counted, reached);
     this.typeOnly = importedAsTypes(graph, imports, reached, nx);
@@ -103,9 +97,9 @@ export class BundleReach {
 }
 
 /**
- * The npm packages that the files in `reached` import, by Nx's file data, only
- * as types. A package that one of them loads, or that a file Nx counts but the
- * walk cannot read as a module imports, is a load.
+ * The npm packages that the files in `reached` import only as types. A package
+ * that one of them loads, or that a file Nx counts but the walk cannot read as
+ * a module imports, is a load.
  */
 function importedAsTypes(
   graph: ProjectGraph,
@@ -124,8 +118,8 @@ function importedAsTypes(
   for (const file of reached) {
     if (manifests.has(file)) continue;
     const typeOnly = imports.read(file)?.typeOnly ?? new Set();
-    for (const dependency of imports.fileData(file)?.deps ?? []) {
-      const npm = graph.externalNodes?.[nx.fileDataDepTarget(dependency)];
+    for (const target of imports.targets(file, nx)) {
+      const npm = graph.externalNodes?.[target];
       if (!npm) continue;
       const name = npm.data.packageName;
       (typeOnly.has(name) ? types : loads).add(name);

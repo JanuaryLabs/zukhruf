@@ -21,7 +21,7 @@ export const BUILD_TIME = [
 ];
 
 // Test and build-tool files never ship, so their imports are not dependencies.
-const NEVER_SHIPPED = [
+export const NEVER_SHIPPED = [
   ...TESTS.map((glob) => `{projectRoot}/${glob}`),
   '{projectRoot}/**/{tests,test,e2e,__tests__,__mocks__}/**',
   '{projectRoot}/**/test-setup.{ts,tsx,mts,cts}',

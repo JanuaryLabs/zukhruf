@@ -137,8 +137,16 @@ An application whose build inlines all the workspace packages it imports, such a
 _Avoid_: Inline project
 
 **Unbundled project**:
-Every project that is not bundled: libraries, an app that compiles with tsc, an `nx:noop` shell, esbuild with `bundle: false`, esbuild that names a workspace package it imports in `external`, esbuild with `packages: 'external'`. Its manifest declares what its own code imports, but not the workspace packages that its build inlines.
+Every project that is not bundled: libraries, an app without a build target, an app that compiles with tsc, an `nx:noop` shell, esbuild with `bundle: false`, esbuild that names a workspace package it imports in `external`, esbuild with `packages: 'external'`. Its manifest declares what its own code imports, but not the workspace packages that its build inlines. Without a build target, nothing says which code ships, so any section may list the package, unless npm publishes the file that loads it.
 _Avoid_: Library (when shape is meant)
+
+**Generated module**:
+A module on the disk that Nx's file map lacks, because a generator writes it and git ignores it, such as a Prisma client. Its imports are dependencies when code that counts imports it. What a target names in its `outputs` and writes from the modules of its project is build output and not a generated module, whatever the target's name: the check does not read it.
+_Avoid_: Unmapped file, build output
+
+**Runtime-provided package**:
+An npm package whose code the runtime gives to the program, such as `electron` in an Electron app. The manifest lists it in `devDependencies`.
+_Avoid_: Core module, external
 
 **Test file**:
 A file whose name ends in `.test.` or `.spec.` followed by a test extension, such as `lock.test.ts`. `isTestFile()` matches only this name. The configs also count each file in `src/testing` as a test file, because the build does not ship it: `tests` lints it, and a config that skips test files skips it too (commit 9dc4f0a0). Test support is a different term: it is about the imports of a manifest, in any `testing/` folder that the package does not publish.

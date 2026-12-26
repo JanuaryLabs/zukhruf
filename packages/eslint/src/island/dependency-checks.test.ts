@@ -238,4 +238,80 @@ describe('island/dependency-checks counts test support as manifest/dependency-ch
     );
     assert.match(findings[0]?.message ?? '', /left-pad/);
   });
+
+  test('an island without a build target declares what its source imports', async () => {
+    // Arrange
+    await using workspace = await fixtureWorkspace(
+      islandWorkspace(
+        {},
+        {
+          'src/pad.ts': PAD,
+          'project.json': JSON.stringify({
+            name: 'greet',
+            projectType: 'library',
+            tags: ['layer:island'],
+          }),
+        },
+      ),
+    );
+    await buildProjectGraph(workspace.root);
+
+    // Act
+    const findings = await lint(workspace.root, ['libs/greet/package.json']);
+
+    // Assert
+    assert.deepEqual(
+      findings.map(({ ruleId }) => ruleId),
+      ['island/dependency-checks'],
+    );
+    assert.match(findings[0]?.message ?? '', /left-pad/);
+  });
+
+  test('an island declares what only a generated, gitignored module that it ships imports', async () => {
+    // Arrange
+    await using workspace = await fixtureWorkspace({
+      ...islandWorkspace(
+        {},
+        {
+          'src/index.ts': `export { padded } from './generated/client.ts';\n`,
+          'src/generated/client.ts': PAD,
+        },
+      ),
+      '.gitignore': 'libs/greet/src/generated\n',
+    });
+    await buildProjectGraph(workspace.root);
+
+    // Act
+    const findings = await lint(workspace.root, ['libs/greet/package.json']);
+
+    // Assert
+    assert.deepEqual(
+      findings.map(({ ruleId }) => ruleId),
+      ['island/dependency-checks'],
+    );
+    assert.match(findings[0]?.message ?? '', /left-pad/);
+  });
+
+  test('a package that the rule options ignore gets no check of its range', async () => {
+    // Arrange: the root installs left-pad 1.3.0.
+    await using workspace = await fixtureWorkspace({
+      ...islandWorkspace({ dependencies: { 'left-pad': '^1.4.0' } }, {}),
+      'eslint.config.mjs': fixtureConfig(`[
+        { plugins: { island }, extends: ['island/recommended'] },
+        {
+          files: ['**/package.json'],
+          rules: {
+            'island/dependency-checks': ['error', { ignoredDependencies: ['left-pad'] }],
+          },
+        },
+      ]`),
+    });
+    await buildProjectGraph(workspace.root);
+
+    // Act
+    const findings = await lint(workspace.root, ['libs/greet/package.json']);
+
+    // Assert
+    assert.deepEqual(findings, []);
+  });
 });

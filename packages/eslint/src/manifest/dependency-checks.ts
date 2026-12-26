@@ -1,27 +1,12 @@
-import nx from '@nx/eslint-plugin';
 import type { Rule } from 'eslint';
 
-import { ruleOf } from '../authoring/rule-module.ts';
-import { contextWithOptions } from '../authoring/rule-options.ts';
 import { inIsland } from '../island/island-scope.ts';
-import { withInstalledVersions } from '../nx-policy/installed-versions.ts';
 import { isRecord, stringsAt } from '../unknown-values.ts';
-import {
-  cachedProjectGraph,
-  projectNodeAt,
-} from '../workspace/cached-project-graph.ts';
-import { cachedFileMap } from '../workspace/nx-file-map.ts';
-import { projectOf } from '../workspace/project-manifest.ts';
 import {
   type ManifestPolicyOptions,
   manifestPolicy,
 } from './manifest-policy.ts';
-
-const nxDependencyChecks = withInstalledVersions(
-  ruleOf(nx, 'dependency-checks'),
-);
-
-const strings = { type: 'array', items: { type: 'string' } } as const;
+import { projectManifestCheck } from './project-manifest-check.ts';
 
 const FLAGS = [
   'checkMissingDependencies',
@@ -47,49 +32,31 @@ function optionsOf(value: unknown): ManifestPolicyOptions {
   return options;
 }
 
+const check = projectManifestCheck(
+  [
+    {
+      type: 'object',
+      properties: {
+        buildTargets: { type: 'array', items: { type: 'string' } },
+        ...Object.fromEntries(FLAGS.map((flag) => [flag, { type: 'boolean' }])),
+      },
+      additionalProperties: false,
+    },
+  ],
+  (graph, project, options, fileMap) =>
+    manifestPolicy(graph, project, optionsOf(options), fileMap),
+);
+
 /**
- * Nx's `dependency-checks`, with the options each manifest's project needs.
- * Flat config gives a rule one set of options per file pattern, and a pattern
- * cannot tell a bundled app from an unbundled one, so the rule decides per linted
- * manifest. Islands are left to `island/dependency-checks`, so a finding is
- * never reported twice.
+ * The check of each project's manifest, with the options that the project's
+ * shape needs. Flat config gives a rule one set of options per file pattern,
+ * and a pattern cannot tell a bundled app from an unbundled one, so the rule
+ * decides per linted manifest. Islands are left to `island/dependency-checks`,
+ * so a finding is never reported twice.
  */
 const rule: Rule.RuleModule = {
-  meta: {
-    ...nxDependencyChecks.meta,
-    docs: {
-      description:
-        "Check that a package.json declares the packages its project needs, as the project's shape demands",
-    },
-    schema: [
-      {
-        type: 'object',
-        properties: {
-          buildTargets: strings,
-          ...Object.fromEntries(
-            FLAGS.map((flag) => [flag, { type: 'boolean' }]),
-          ),
-        },
-        additionalProperties: false,
-      },
-    ],
-  },
-  create(context) {
-    const project = projectOf(context.physicalFilename);
-    if (!project || inIsland(context)) return {};
-    // Nx's rule checks nothing without the graph or a project in it.
-    const graph = cachedProjectGraph();
-    const node = graph && projectNodeAt(graph, project.root);
-    if (!graph || !node) return {};
-    // Every project reads the file map: the files that only its build-time files import are left out.
-    const options = manifestPolicy(
-      graph,
-      node,
-      optionsOf(context.options[0]),
-      cachedFileMap(),
-    );
-    return nxDependencyChecks.create(contextWithOptions(context, [options]));
-  },
+  ...check,
+  create: (context) => (inIsland(context) ? {} : check.create(context)),
 };
 
 export default rule;

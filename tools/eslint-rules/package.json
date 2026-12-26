@@ -2,5 +2,12 @@
   "name": "eslint-rules",
   "private": true,
   "type": "module",
-  "main": "./src/index.ts"
+  "main": "./src/index.ts",
+  "dependencies": {
+    "@zukhruf/fs": "*",
+    "@zukhruf/process": "*",
+    "eslint": "10.16.0",
+    "prettier": "3.10.1",
+    "typescript-eslint": "8.74.0"
+  }
 }

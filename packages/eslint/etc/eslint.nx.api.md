@@ -133,7 +133,7 @@ export default plugin;
 
 // @public
 export class ProjectBuild {
-    constructor(graph: ProjectGraph, project: ProjectGraphProjectNode);
+    constructor(graph: ProjectGraph, project: ProjectGraphProjectNode, buildTargets?: readonly string[]);
     readonly inlined: readonly string[];
     // (undocumented)
     readonly shape: ProjectShape;

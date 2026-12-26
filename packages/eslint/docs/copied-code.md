@@ -11,13 +11,6 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 - Differs: what the walk collects. `packageScopes` keeps each `new ErrorScope(…)`; `packageRepeats` keeps each `brand`, `brandOperational` or `brandFamily` call whose name an earlier one took, with that earlier one.
 - Extraction waits for a third place (backlog item in the zukhruf repo, "a third consumer").
 
-**Running Nx's `dependency-checks` per project.**
-
-- Places: `create()` of `src/island/dependency-checks.ts` and of `src/manifest/dependency-checks.ts`.
-- Same: each finds the linted manifest's project node (`projectOf`, then `cachedProjectGraph()`, then `projectNodeAt`), and reports nothing without the graph or the node. The context with per-project options is no copy: both take it from `contextWithOptions` of `src/authoring/rule-options.ts`.
-- Differs: the island rule adds `testSupportFiles(…)` to the `ignoredFiles` of `dependencyPolicy()`; the manifest rule builds the whole `manifestPolicy()`.
-- Extraction waits for a third place (backlog #8740, "a third consumer").
-
 **A config object of a host's flat config (`isConfig`).**
 
 - Places: `isConfig` in `src/overrides/host-config.ts` and in `src/overrides/preset-blocks.ts`.

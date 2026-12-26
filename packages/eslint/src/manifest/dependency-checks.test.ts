@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 
 import { Linter } from 'eslint';
 
@@ -2648,5 +2650,1189 @@ describe('dependency checks', () => {
     assert.equal(findings.length, 1);
     assert.equal(findings[0]?.ruleId, 'manifest/dependency-checks');
     assert.match(findings[0].message, /left-pad/);
+  });
+
+  /** `files` with the `fields` in place of those of the manifest at `path`. */
+  const withManifest = (
+    files: Record<string, string>,
+    path: string,
+    fields: Record<string, unknown>,
+  ) => ({
+    ...files,
+    [path]: JSON.stringify({ ...parsedObject(files[path]), ...fields }),
+  });
+
+  /** `files` whose root also installs the npm package `name` at `version`. */
+  const installing = (
+    files: Record<string, string>,
+    name: string,
+    version: string,
+  ) => {
+    const lock = parsedObject(files['package-lock.json']);
+    const packages = lock['packages'];
+    assert.ok(isRecord(packages));
+    return {
+      ...files,
+      'package-lock.json': JSON.stringify({
+        ...lock,
+        packages: {
+          ...packages,
+          [`node_modules/${name}`]: {
+            version,
+            resolved: `https://registry.npmjs.org/${name}/-/${name}-${version}.tgz`,
+            integrity: LEFT_PAD,
+          },
+        },
+      }),
+      [`node_modules/${name}/package.json`]: JSON.stringify({ name, version }),
+    };
+  };
+
+  const PAD = `import leftPad from 'left-pad';\nexport const padded = leftPad('hi', 5);\n`;
+
+  // A generator writes the module, and .gitignore keeps it out of Nx's file map.
+  const generated = (source: string, files: Record<string, string> = {}) => ({
+    'libs/greet/src/generated/client.ts': source,
+    '.gitignore': 'libs/greet/src/generated\n',
+    ...files,
+  });
+  const greetWithClient = (index: string) =>
+    workspaceFiles({
+      apps: { web: { build: VITE_BUILD } },
+      greetDependencies: {},
+      greetSource: { 'index.ts': index },
+    });
+  const LOADS_CLIENT = `export { padded } from './generated/client.ts';\n`;
+
+  void test.each(
+    [
+      ['a bundled app', 'apps/web/package.json', LOADS_CLIENT, generated(PAD)],
+      ['a package', 'libs/greet/package.json', LOADS_CLIENT, generated(PAD)],
+      [
+        'a package, through another generated module,',
+        'libs/greet/package.json',
+        LOADS_CLIENT,
+        generated(`export { padded } from './runtime.js';\n`, {
+          'libs/greet/src/generated/runtime.js': `module.exports.padded = require('left-pad')('hi', 5);\n`,
+        }),
+      ],
+      [
+        'a package that takes only a type from the module, which its declarations name,',
+        'libs/greet/package.json',
+        `export type { Padded } from './generated/client.ts';\n`,
+        generated(
+          `import type { Options } from 'left-pad';\nexport type Padded = Options;\n`,
+        ),
+      ],
+    ] as const,
+    ([who, manifest, index, files]) =>
+      test(`${who} declares what only a generated, gitignored module of its code imports`, async () => {
+        // Arrange
+        await using workspace = await fixtureWorkspace({
+          ...greetWithClient(index),
+          ...files,
+        });
+        await buildProjectGraph(workspace.root);
+
+        // Act
+        const findings = await lint(workspace.root, [manifest]);
+
+        // Assert
+        assert.equal(findings.length, 1);
+        assert.equal(findings[0]?.ruleId, 'manifest/dependency-checks');
+        assert.match(findings[0].message, /left-pad/);
+      }),
+  );
+
+  void test.each(
+    [
+      [
+        'a bundled app',
+        'whose module imports the package only as a type',
+        'apps/web/package.json',
+        greetWithClient(LOADS_CLIENT),
+        generated(
+          `import type { Options } from 'left-pad';\nexport const padded: Options = 'hi';\n`,
+        ),
+      ],
+      [
+        'a package',
+        'that only its tests import',
+        'libs/greet/package.json',
+        greetWithClient(`export const greet = 'hi';\n`),
+        generated(PAD, {
+          'libs/greet/src/index.test.ts': `import { padded } from './generated/client.ts';\nconsole.log(padded);\n`,
+        }),
+      ],
+    ] as const,
+    ([who, which, manifest, workspaceOf, files]) =>
+      test(`${who} does not declare what a generated, gitignored module imports ${which}`, async () => {
+        // Arrange
+        await using workspace = await fixtureWorkspace({
+          ...workspaceOf,
+          ...files,
+        });
+        await buildProjectGraph(workspace.root);
+
+        // Act
+        const findings = await lint(workspace.root, [manifest]);
+
+        // Assert
+        assert.deepEqual(findings, []);
+      }),
+  );
+
+  test('an app that starts its own build output does not declare what only that output imports, so a lint gives one answer before and after a build', async () => {
+    // Arrange: server.ts loads the server that the build wrote, with a package bundled into it.
+    await using workspace = await fixtureWorkspace({
+      ...workspaceFiles({
+        apps: { web: { build: VITE_BUILD, imports: [] } },
+      }),
+      'apps/web/server.ts': `import './dist/server.js';\n`,
+      'apps/web/dist/server.js': `import 'right-pad';\n`,
+      '.gitignore': 'dist\n',
+    });
+    await buildProjectGraph(workspace.root);
+
+    // Act
+    const findings = await lint(workspace.root, ['apps/web/package.json']);
+
+    // Assert
+    assert.deepEqual(findings, []);
+  });
+
+  /** The files of the app `web`, which has no build target and runs its source: `main` is its `src/main.ts`. */
+  const appWithoutBuild = (
+    main: string,
+    targets: Record<string, unknown> = {},
+  ) => ({
+    ...workspaceFiles({ apps: { web: { build: VITE_BUILD } } }),
+    'apps/web/project.json': JSON.stringify({
+      name: 'web',
+      projectType: 'application',
+      targets,
+    }),
+    'apps/web/src/main.ts': main,
+  });
+
+  test('an app does not declare what only a module imports that a target of another name than the build writes from its source', async () => {
+    // Arrange
+    await using workspace = await fixtureWorkspace({
+      ...appWithoutBuild(`export const web = 'web';\n`, {
+        bundle: {
+          executor: 'nx:run-commands',
+          options: { command: 'true' },
+          outputs: ['{projectRoot}/out'],
+        },
+      }),
+      'apps/web/server.ts': `import './out/server.js';\n`,
+      'apps/web/out/server.js': `import 'right-pad';\n`,
+      '.gitignore': 'out\n',
+    });
+    await buildProjectGraph(workspace.root);
+
+    // Act
+    const findings = await lint(workspace.root, ['apps/web/package.json']);
+
+    // Assert
+    assert.deepEqual(findings, []);
+  });
+
+  void test.each(
+    [
+      [
+        'a schema and a config',
+        ['{projectRoot}/schema.prisma', '{projectRoot}/prisma.config.ts'],
+      ],
+      [
+        'the output of another target alone',
+        [{ dependentTasksOutputFiles: '**/openapi.json' }],
+      ],
+    ] as const,
+    ([source, inputs]) =>
+      test(`a package declares what only a module imports that a target of it generates from ${source}`, async () => {
+        // Arrange
+        await using workspace = await fixtureWorkspace({
+          ...greetWithClient(LOADS_CLIENT),
+          ...generated(PAD),
+          'libs/greet/schema.prisma': '',
+          'libs/greet/prisma.config.ts': 'export default {};\n',
+          'libs/greet/project.json': JSON.stringify({
+            name: 'greet',
+            projectType: 'library',
+            targets: {
+              build: {
+                executor: 'nx:run-commands',
+                options: { command: 'true' },
+              },
+              generate: {
+                executor: 'nx:run-commands',
+                options: { command: 'true' },
+                inputs,
+                outputs: ['{projectRoot}/src/generated'],
+              },
+            },
+          }),
+        });
+        await buildProjectGraph(workspace.root);
+
+        // Act
+        const findings = await lint(workspace.root, [
+          'libs/greet/package.json',
+        ]);
+
+        // Assert
+        assert.equal(findings.length, 1);
+        assert.match(findings[0]?.message ?? '', /left-pad/);
+      }),
+  );
+
+  test('a package does not declare what a file imports that its code names by a path into node_modules', async () => {
+    // Arrange: the package of that file declares right-pad itself.
+    await using workspace = await fixtureWorkspace({
+      ...greetWithClient(`export * from '../node_modules/lib/index.js';\n`),
+      'libs/greet/node_modules/lib/index.js': `import 'right-pad';\nexport const lib = 'lib';\n`,
+      'libs/greet/node_modules/lib/package.json': JSON.stringify({
+        name: 'lib',
+        version: '1.0.0',
+        type: 'module',
+        dependencies: { 'right-pad': '1.0.1' },
+      }),
+      '.gitignore': 'node_modules\n',
+    });
+    await buildProjectGraph(workspace.root);
+
+    // Act
+    const findings = await lint(workspace.root, ['libs/greet/package.json']);
+
+    // Assert
+    assert.deepEqual(findings, []);
+  });
+
+  void test.each(
+    [
+      ['an npm package', PAD, /left-pad/],
+      [
+        'a workspace package, and not the npm packages of that',
+        `import { greet } from '@fx/greet';\nconsole.log(greet());\n`,
+        /@fx\/greet$/,
+      ],
+    ] as const,
+    ([imported, main, demanded]) =>
+      test(`an app without a build target declares what its source imports: ${imported}`, async () => {
+        // Arrange
+        await using workspace = await fixtureWorkspace(appWithoutBuild(main));
+        await buildProjectGraph(workspace.root);
+
+        // Act
+        const findings = await lint(workspace.root, ['apps/web/package.json']);
+
+        // Assert
+        assert.equal(findings.length, 1);
+        assert.equal(findings[0]?.ruleId, 'manifest/dependency-checks');
+        assert.match(findings[0].message, demanded);
+      }),
+  );
+
+  test('an app does not declare a workspace package that has no build target, which nobody can install', async () => {
+    // Arrange
+    await using workspace = await fixtureWorkspace({
+      ...appWithoutBuild(
+        `import { greet } from '@fx/greet';\nconsole.log(greet());\n`,
+      ),
+      'libs/greet/project.json': JSON.stringify({
+        name: 'greet',
+        projectType: 'library',
+      }),
+    });
+    await buildProjectGraph(workspace.root);
+
+    // Act
+    const findings = await lint(workspace.root, ['apps/web/package.json']);
+
+    // Assert
+    assert.deepEqual(findings, []);
+  });
+
+  test('a module of a testing folder that a package does not publish is left out also when its shipped source imports it', async () => {
+    // Arrange
+    await using workspace = await fixtureWorkspace(
+      workspaceFiles({
+        apps: { web: { build: VITE_BUILD } },
+        ...greetWithTestSupport,
+        greetManifest: { files: ['src/index.ts'] },
+        greetSource: {
+          ...greetWithTestSupport.greetSource,
+          'index.ts': `export { padded } from './testing/index.ts';\n`,
+        },
+      }),
+    );
+    await buildProjectGraph(workspace.root);
+
+    // Act
+    const findings = await lint(workspace.root, ['libs/greet/package.json']);
+
+    // Assert
+    assert.deepEqual(findings, []);
+  });
+
+  test('a library without a build target declares what its source imports', async () => {
+    // Arrange
+    await using workspace = await fixtureWorkspace({
+      ...workspaceFiles({
+        apps: { web: { build: VITE_BUILD } },
+        greetDependencies: {},
+      }),
+      'libs/greet/project.json': JSON.stringify({
+        name: 'greet',
+        projectType: 'library',
+      }),
+    });
+    await buildProjectGraph(workspace.root);
+
+    // Act
+    const findings = await lint(workspace.root, ['libs/greet/package.json']);
+
+    // Assert
+    assert.equal(findings.length, 1);
+    assert.match(findings[0]?.message ?? '', /left-pad/);
+  });
+
+  const PAD_TYPE = `import type { Options } from 'left-pad';\nexport const padded: Options = 'hi';\n`;
+
+  void test.each(
+    [
+      ['loads, of a private app', PAD, { private: true }],
+      ['uses only as a type, of a private app', PAD_TYPE, { private: true }],
+      [
+        'uses only as a type, in a file that npm does not publish',
+        PAD_TYPE,
+        { files: ['src/other.ts'] },
+      ],
+      [
+        'loads in a file that npm does not publish',
+        PAD,
+        { files: ['src/other.ts'] },
+      ],
+    ] as const,
+    ([which, main, fields]) =>
+      test(`without a build target, devDependencies is enough for a package that the code ${which}`, async () => {
+        // Arrange
+        await using workspace = await fixtureWorkspace(
+          withManifest(appWithoutBuild(main), 'apps/web/package.json', {
+            ...fields,
+            devDependencies: { 'left-pad': '1.3.0' },
+          }),
+        );
+        await buildProjectGraph(workspace.root);
+
+        // Act
+        const findings = await lint(workspace.root, ['apps/web/package.json']);
+
+        // Assert
+        assert.deepEqual(
+          findings.filter(({ ruleId }) => ruleId?.includes('dependency')),
+          [],
+        );
+      }),
+  );
+
+  void test.each(
+    [
+      [
+        'loads',
+        { 'index.ts': PAD_TYPE, 'pad.ts': PAD, 'types.ts': PAD_TYPE },
+        ['src/pad.ts'],
+      ],
+      ['uses only as a type', { 'index.ts': PAD_TYPE }, ['src']],
+    ] as const,
+    ([how, greetSource, published]) =>
+      test(`without a build target, a package that a published file ${how} is reported when only devDependencies lists it`, async () => {
+        // Arrange
+        await using workspace = await fixtureWorkspace({
+          ...workspaceFiles({
+            apps: { web: { build: VITE_BUILD } },
+            greetDependencies: {},
+            greetManifest: {
+              files: published,
+              devDependencies: { 'left-pad': '^1.2.0' },
+            },
+            greetSource,
+          }),
+          'libs/greet/project.json': JSON.stringify({
+            name: 'greet',
+            projectType: 'library',
+          }),
+        });
+        await buildProjectGraph(workspace.root);
+
+        // Act
+        const findings = await lint(workspace.root, [
+          'libs/greet/package.json',
+        ]);
+
+        // Assert
+        const missing = findings.filter(({ message }) =>
+          message.includes('left-pad'),
+        );
+        assert.equal(missing.length, 1);
+        assert.match(
+          missing[0]?.message ?? '',
+          /"dependencies":\s+- left-pad$/,
+        );
+      }),
+  );
+
+  test('without a build target, the fix writes a package that the code uses only as a type to devDependencies', async () => {
+    // Arrange
+    await using workspace = await fixtureWorkspace(
+      withManifest(appWithoutBuild(PAD_TYPE), 'apps/web/package.json', {
+        private: true,
+      }),
+    );
+    await buildProjectGraph(workspace.root);
+
+    // Act
+    const manifest = parsedObject(
+      await fixed(workspace.root, 'apps/web/package.json'),
+    );
+
+    // Assert
+    assert.deepEqual(manifest['dependencies'], {});
+    assert.deepEqual(manifest['devDependencies'], { 'left-pad': '1.3.0' });
+  });
+
+  void test.each(
+    [
+      ['its version, when npm can publish both', {}, {}, '0.0.0'],
+      [
+        '*, when nobody publishes the workspace package',
+        {},
+        { private: true },
+        '*',
+      ],
+      [
+        '*, when nobody publishes the manifest that gets it',
+        { private: true },
+        {},
+        '*',
+      ],
+    ] as const,
+    ([written, app, greet, spec]) =>
+      test(`the fix writes a workspace package as ${written}`, async () => {
+        // Arrange
+        const files = withManifest(
+          appWithoutBuild(
+            `import { greet } from '@fx/greet';\nconsole.log(greet());\n`,
+          ),
+          'apps/web/package.json',
+          app,
+        );
+        await using workspace = await fixtureWorkspace(
+          withManifest(files, 'libs/greet/package.json', greet),
+        );
+        await buildProjectGraph(workspace.root);
+
+        // Act
+        const manifest = await fixed(workspace.root, 'apps/web/package.json');
+
+        // Assert
+        assert.deepEqual(parsedObject(manifest)['dependencies'], {
+          '@fx/greet': spec,
+        });
+      }),
+  );
+
+  /** Changes the external node of left-pad in the project graph that Nx cached at `root`. */
+  const changeLeftPadNode = async (
+    root: string,
+    change: (node: Record<string, unknown>) => Record<string, unknown>,
+  ) => {
+    const path = join(root, '.nx/workspace-data/project-graph.json');
+    const graph = parsedObject(await readFile(path, 'utf8'));
+    const nodes = graph['externalNodes'];
+    assert.ok(isRecord(nodes));
+    const node = nodes['npm:left-pad'];
+    assert.ok(isRecord(node));
+    nodes['npm:left-pad'] = change(node);
+    await writeFile(path, JSON.stringify(graph));
+  };
+
+  test('a dependency that another ecosystem gives, such as a Gradle artifact, is no package to declare', async () => {
+    // Arrange: a plugin of Nx names the ecosystem in the type of the external node.
+    await using workspace = await fixtureWorkspace(appWithoutBuild(PAD));
+    await buildProjectGraph(workspace.root);
+    await changeLeftPadNode(workspace.root, (node) => ({
+      ...node,
+      type: 'gradle',
+    }));
+
+    // Act
+    const findings = await lint(workspace.root, ['apps/web/package.json']);
+
+    // Assert
+    assert.deepEqual(findings, []);
+  });
+
+  test('a range that misses the installed version is reported in a project without a build target', async () => {
+    // Arrange
+    await using workspace = await fixtureWorkspace(
+      withManifest(appWithoutBuild(PAD), 'apps/web/package.json', {
+        dependencies: { 'left-pad': '^1.4.0' },
+      }),
+    );
+    await buildProjectGraph(workspace.root);
+
+    // Act
+    const findings = await lint(workspace.root, ['apps/web/package.json']);
+
+    // Assert
+    assert.equal(findings.length, 1);
+    assert.match(findings[0]?.message ?? '', /"left-pad" package: 1\.3\.0/);
+  });
+
+  test('the tests and configs of an app without a build target are no reason to declare a package', async () => {
+    // Arrange
+    await using workspace = await fixtureWorkspace({
+      ...appWithoutBuild(`export const web = 'web';\n`),
+      'apps/web/src/main.test.ts': PAD,
+      'apps/web/vite.config.ts': PAD,
+    });
+    await buildProjectGraph(workspace.root);
+
+    // Act
+    const findings = await lint(workspace.root, ['apps/web/package.json']);
+
+    // Assert
+    assert.deepEqual(findings, []);
+  });
+
+  void test.each(
+    [
+      ['without a build target ships nothing, so it does not declare', {}, 0],
+      [
+        'with a build target declares',
+        {
+          build: { executor: 'nx:run-commands', options: { command: 'true' } },
+        },
+        1,
+      ],
+    ] as const,
+    ([declares, targets, count]) =>
+      test(`the workspace root ${declares} what its own files import`, async () => {
+        // Arrange: the root is a project of its own, whose tools/run.ts imports left-pad.
+        const files = workspaceFiles({ apps: { web: { build: VITE_BUILD } } });
+        await using workspace = await fixtureWorkspace({
+          ...withManifest(files, 'package.json', {
+            dependencies: {},
+            devDependencies: { 'left-pad': '1.3.0', 'right-pad': '1.0.1' },
+          }),
+          'project.json': JSON.stringify({ name: 'fx', targets }),
+          'tools/run.ts': PAD,
+        });
+        await buildProjectGraph(workspace.root);
+
+        // Act
+        const findings = await lint(workspace.root, ['package.json']);
+
+        // Assert
+        const missing = findings.filter(
+          ({ ruleId }) => ruleId === 'manifest/dependency-checks',
+        );
+        assert.equal(missing.length, count);
+        if (count === 1) assert.match(missing[0]?.message ?? '', /left-pad/);
+      }),
+  );
+
+  void test.each(
+    [
+      [
+        'the range that the workspace package it bundles declares, not the version of the root',
+        { greetDependencies: { 'left-pad': '^1.4.0' } },
+        '^1.4.0',
+      ],
+      [
+        'the range that the workspace package it bundles asks for as a peer',
+        {
+          greetDependencies: {},
+          greetManifest: { peerDependencies: { 'left-pad': '1.x' } },
+        },
+        '1.x',
+      ],
+      [
+        "the root's range for a package that the workspace package it bundles does not declare",
+        { greetDependencies: {} },
+        '~1.3.0',
+      ],
+    ] as const,
+    ([range, greet, written]) =>
+      test(`the fix for a bundled app writes ${range}`, async () => {
+        // Arrange: the root asks for left-pad ~1.3.0 and installs 1.3.0.
+        await using workspace = await fixtureWorkspace(
+          withManifest(
+            workspaceFiles({ apps: { web: { build: VITE_BUILD } }, ...greet }),
+            'package.json',
+            { dependencies: { 'left-pad': '~1.3.0', 'right-pad': '1.0.1' } },
+          ),
+        );
+        await buildProjectGraph(workspace.root);
+
+        // Act
+        const manifest = await fixed(workspace.root, 'apps/web/package.json');
+
+        // Assert
+        assert.deepEqual(parsedObject(manifest)['dependencies'], {
+          'left-pad': written,
+        });
+      }),
+  );
+
+  test("the fix writes the range that the manifest's own devDependencies give a package that its shipped code imports, not the version of the root", async () => {
+    // Arrange: the root installs left-pad 1.3.0.
+    await using workspace = await fixtureWorkspace(
+      workspaceFiles({
+        apps: { web: { build: VITE_BUILD } },
+        greetDependencies: {},
+        greetManifest: { devDependencies: { 'left-pad': '^1.2.0' } },
+      }),
+    );
+    await buildProjectGraph(workspace.root);
+
+    // Act
+    const manifest = await fixed(workspace.root, 'libs/greet/package.json');
+
+    // Assert
+    assert.deepEqual(parsedObject(manifest)['dependencies'], {
+      'left-pad': '^1.2.0',
+    });
+  });
+
+  /** A bundled app that inlines greet and shout, which both load left-pad, each at its range. */
+  const twoAskers = (
+    shout: string,
+    greet = '^1.4.0',
+    build: Record<string, unknown> = VITE_BUILD,
+  ) =>
+    withManifest(
+      workspaceFiles({
+        apps: { web: { build, imports: ['@fx/greet', '@fx/shout'] } },
+        greetDependencies: { 'left-pad': greet },
+        shoutSource: { 'index.ts': PAD },
+      }),
+      'libs/shout/package.json',
+      { dependencies: { 'left-pad': shout } },
+    );
+
+  test('a bundled app whose workspace packages ask for different ranges of a package it does not declare is told each range, and the fix writes none', async () => {
+    // Arrange
+    await using workspace = await fixtureWorkspace(twoAskers('1.3.0'));
+    await buildProjectGraph(workspace.root);
+
+    // Act
+    const findings = await lint(workspace.root, ['apps/web/package.json']);
+    const manifest = await fixed(workspace.root, 'apps/web/package.json');
+
+    // Assert
+    assert.equal(findings.length, 1);
+    assert.equal(findings[0]?.ruleId, 'manifest/dependency-checks');
+    assert.match(findings[0].message, /@fx\/greet asks for \^1\.4\.0/);
+    assert.match(findings[0].message, /@fx\/shout asks for 1\.3\.0/);
+    assert.deepEqual(parsedObject(manifest)['dependencies'], {});
+  });
+
+  test('two ranges that share no version are named also when the installed version is a git URL', async () => {
+    // Arrange
+    await using workspace = await fixtureWorkspace(twoAskers('1.3.0'));
+    await buildProjectGraph(workspace.root);
+    await changeLeftPadNode(workspace.root, (node) => ({
+      ...node,
+      data: {
+        packageName: 'left-pad',
+        version: 'git+https://github.com/fx/left-pad.git',
+      },
+    }));
+
+    // Act
+    const findings = await lint(workspace.root, ['apps/web/package.json']);
+
+    // Assert
+    assert.equal(findings.length, 1);
+    assert.match(findings[0]?.message ?? '', /@fx\/greet asks for \^1\.4\.0/);
+  });
+
+  void test.each(
+    [
+      ['the range that both ask for', '^1.4.0', '^1.4.0', '^1.4.0'],
+      ['the narrower of two ranges', '*', '^1.3.0', '^1.3.0'],
+      ['the version that one of them pins', '^1.3.0', '1.3.0', '1.3.0'],
+      [
+        'the installed version, when it is in both ranges and neither range is in the other',
+        '^1.2.0',
+        '>=1.3.0 <3.0.0',
+        '1.3.0',
+      ],
+    ] as const,
+    ([range, greet, shout, written]) =>
+      test(`the fix for a bundled app with two workspace packages that ask for a package writes ${range}`, async () => {
+        // Arrange: the root installs left-pad 1.3.0, and the bundle leaves it outside.
+        await using workspace = await fixtureWorkspace(
+          twoAskers(shout, greet, esbuild()),
+        );
+        await buildProjectGraph(workspace.root);
+
+        // Act
+        const manifest = await fixed(workspace.root, 'apps/web/package.json');
+
+        // Assert
+        assert.deepEqual(parsedObject(manifest)['dependencies'], {
+          'left-pad': written,
+        });
+      }),
+  );
+
+  void test.each(
+    [
+      ['a path', 'file:./vendor/left-pad'],
+      ['a workspace protocol', 'workspace:^'],
+      ['an alias', 'npm:right-pad@1.0.1'],
+      ['a tag', 'latest'],
+      ['a git URL', 'git+https://github.com/fx/left-pad.git'],
+    ] as const,
+    ([kind, spec]) =>
+      test(`a bundled app is told ${kind} that a workspace package it bundles asks for, and the fix does not copy it`, async () => {
+        // Arrange
+        await using workspace = await fixtureWorkspace(
+          workspaceFiles({
+            apps: { web: { build: VITE_BUILD } },
+            greetDependencies: { 'left-pad': spec },
+          }),
+        );
+        await buildProjectGraph(workspace.root);
+
+        // Act
+        const findings = await lint(workspace.root, ['apps/web/package.json']);
+        const manifest = await fixed(workspace.root, 'apps/web/package.json');
+
+        // Assert
+        assert.equal(findings.length, 1);
+        assert.ok(
+          findings[0]?.message.includes(`@fx/greet asks for ${spec}\n`),
+        );
+        assert.deepEqual(parsedObject(manifest)['dependencies'], {});
+      }),
+  );
+
+  void test.each(
+    [
+      ["does not copy a path from the root's manifest", {}, {}],
+      [
+        "copies a path from the manifest's own devDependencies",
+        { devDependencies: { 'left-pad': 'file:./vendor/left-pad' } },
+        { 'left-pad': 'file:./vendor/left-pad' },
+      ],
+    ] as const,
+    ([copies, fields, written]) =>
+      test(`the fix ${copies}`, async () => {
+        // Arrange
+        await using workspace = await fixtureWorkspace(
+          withManifest(
+            workspaceFiles({
+              apps: { web: { build: VITE_BUILD } },
+              greetDependencies: {},
+              greetManifest: fields,
+            }),
+            'package.json',
+            { dependencies: { 'left-pad': 'file:./vendor/left-pad' } },
+          ),
+        );
+        await buildProjectGraph(workspace.root);
+
+        // Act
+        const findings = await lint(workspace.root, [
+          'libs/greet/package.json',
+        ]);
+        const manifest = await fixed(workspace.root, 'libs/greet/package.json');
+
+        // Assert
+        assert.equal(findings.length, 1);
+        assert.match(findings[0]?.message ?? '', /left-pad/);
+        assert.deepEqual(parsedObject(manifest)['dependencies'], written);
+      }),
+  );
+
+  /** greet asks for left-pad 1, which the root installs, and shout for left-pad 2, which is installed in its folder. */
+  const twoMajors = (
+    build: Record<string, unknown>,
+    dependencies: Record<string, string>,
+  ) => ({
+    ...withManifest(
+      twoAskers('^2.0.0', '^1.3.0', build),
+      'apps/web/package.json',
+      { dependencies },
+    ),
+    'libs/shout/node_modules/left-pad/package.json': JSON.stringify({
+      name: 'left-pad',
+      version: '2.0.0',
+    }),
+  });
+
+  void test.each(
+    [
+      ['Vite', VITE_BUILD, {}],
+      [
+        'Vite, when the app has a copy of its own',
+        VITE_BUILD,
+        {
+          'apps/web/node_modules/left-pad/package.json': JSON.stringify({
+            name: 'left-pad',
+            version: '1.3.5',
+          }),
+        },
+      ],
+      ['esbuild with thirdParty', esbuild({ thirdParty: true }), {}],
+      [
+        'esbuild that excludes the package from the external ones',
+        esbuild({ excludeFromExternal: ['left-pad'] }),
+        {},
+      ],
+    ] as const,
+    ([bundler, build, files]) =>
+      test(`an app whose workspace packages each install their own major of a package is right with the one it installs: ${bundler}`, async () => {
+        // Arrange
+        await using workspace = await fixtureWorkspace({
+          ...twoMajors(build, { 'left-pad': '^1.3.0' }),
+          ...files,
+        });
+        await buildProjectGraph(workspace.root);
+
+        // Act
+        const findings = await lint(workspace.root, ['apps/web/package.json']);
+
+        // Assert
+        assert.deepEqual(findings, []);
+      }),
+  );
+
+  test('the fix writes the version of the root for a package that each bundled workspace package installs in its own major', async () => {
+    // Arrange
+    await using workspace = await fixtureWorkspace(twoMajors(VITE_BUILD, {}));
+    await buildProjectGraph(workspace.root);
+
+    // Act
+    const manifest = await fixed(workspace.root, 'apps/web/package.json');
+
+    // Assert
+    assert.deepEqual(parsedObject(manifest)['dependencies'], {
+      'left-pad': '1.3.0',
+    });
+  });
+
+  void test.each(
+    [
+      ['every package', esbuild()],
+      [
+        'the packages that external names',
+        esbuild({ thirdParty: true, external: ['left-*'] }),
+      ],
+    ] as const,
+    ([outside, build]) =>
+      test(`an app whose esbuild leaves ${outside} outside the bundle is told of the workspace package whose major it does not install`, async () => {
+        // Arrange: at run time the code of shout loads the left-pad 1.3.0 of the app.
+        await using workspace = await fixtureWorkspace(
+          twoMajors(build, { 'left-pad': '^1.3.0' }),
+        );
+        await buildProjectGraph(workspace.root);
+
+        // Act
+        const findings = await lint(workspace.root, ['apps/web/package.json']);
+
+        // Assert
+        assert.equal(findings.length, 1);
+        assert.match(
+          findings[0]?.message ?? '',
+          /"left-pad" is 1\.3\.0[\s\S]*@fx\/shout asks for \^2\.0\.0$/,
+        );
+      }),
+  );
+
+  test('a bundled app is reported, with no fix, when the installed version of a package it declares is outside the range of a workspace package it bundles', async () => {
+    // Arrange: the root installs left-pad 1.3.0.
+    const dependencies = { 'left-pad': '1.3.0' };
+    await using workspace = await fixtureWorkspace(
+      withManifest(twoAskers('1.3.0'), 'apps/web/package.json', {
+        dependencies,
+      }),
+    );
+    await buildProjectGraph(workspace.root);
+
+    // Act
+    const findings = await lint(workspace.root, ['apps/web/package.json']);
+    const manifest = await fixed(workspace.root, 'apps/web/package.json');
+
+    // Assert
+    assert.equal(findings.length, 1);
+    assert.equal(findings[0]?.ruleId, 'manifest/dependency-checks');
+    assert.match(findings[0].message, /"left-pad" is 1\.3\.0/);
+    assert.match(findings[0].message, /@fx\/greet asks for \^1\.4\.0/);
+    assert.doesNotMatch(findings[0].message, /@fx\/shout/);
+    assert.deepEqual(parsedObject(manifest)['dependencies'], dependencies);
+  });
+
+  test('a bundled app that declares the range of the workspace package it bundles keeps it under --fix while the older install is still there', async () => {
+    // Arrange: the root installs left-pad 1.3.0.
+    const dependencies = { 'left-pad': '^1.4.0' };
+    await using workspace = await fixtureWorkspace(
+      withManifest(
+        workspaceFiles({
+          apps: { web: { build: VITE_BUILD } },
+          greetDependencies: dependencies,
+        }),
+        'apps/web/package.json',
+        { dependencies },
+      ),
+    );
+    await buildProjectGraph(workspace.root);
+
+    // Act
+    const findings = await lint(workspace.root, ['apps/web/package.json']);
+    const manifest = await fixed(workspace.root, 'apps/web/package.json');
+
+    // Assert
+    assert.equal(findings.length, 1);
+    assert.match(findings[0]?.message ?? '', /"left-pad" package: 1\.3\.0/);
+    assert.deepEqual(parsedObject(manifest)['dependencies'], dependencies);
+  });
+
+  void test.each(
+    [
+      [
+        'the workspace package loads no value of the package',
+        workspaceFiles({
+          apps: {
+            web: { build: VITE_BUILD, imports: ['@fx/greet', 'left-pad'] },
+          },
+          greetDependencies: { 'left-pad': '^1.4.0' },
+          greetSource: {
+            'index.ts': `import type { Options } from 'left-pad';\nexport type PadOptions = Options;\n`,
+          },
+        }),
+      ],
+      [
+        'the app does not bundle the workspace package',
+        withManifest(
+          workspaceFiles({
+            apps: {
+              web: {
+                build: esbuild({ bundle: false }),
+                imports: ['@fx/greet', 'left-pad'],
+              },
+            },
+            greetDependencies: { 'left-pad': '^1.4.0' },
+          }),
+          'libs/shout/package.json',
+          {},
+        ),
+      ],
+    ] as const,
+    ([when, files]) =>
+      test(`the range of a workspace package does not count for the version an app installs when ${when}`, async () => {
+        // Arrange: the root installs left-pad 1.3.0.
+        await using workspace = await fixtureWorkspace(
+          withManifest(files, 'apps/web/package.json', {
+            dependencies: { '@fx/greet': '0.0.0', 'left-pad': '1.3.0' },
+          }),
+        );
+        await buildProjectGraph(workspace.root);
+
+        // Act
+        const findings = await lint(workspace.root, ['apps/web/package.json']);
+
+        // Assert
+        assert.deepEqual(findings, []);
+      }),
+  );
+
+  /** A bundled app whose code imports electron 43.1.0, with `fields` in its manifest. */
+  const electronApp = (fields: Record<string, unknown>) =>
+    withManifest(
+      installing(
+        workspaceFiles({
+          apps: {
+            web: { build: VITE_BUILD, imports: ['electron', 'right-pad'] },
+          },
+        }),
+        'electron',
+        '43.1.0',
+      ),
+      'apps/web/package.json',
+      fields,
+    );
+
+  test('an app declares a package that its runtime provides, such as electron, in devDependencies, and its other packages in dependencies', async () => {
+    // Arrange
+    await using workspace = await fixtureWorkspace(
+      electronApp({
+        devDependencies: { electron: '43.1.0', 'right-pad': '1.0.1' },
+      }),
+    );
+    await buildProjectGraph(workspace.root);
+
+    // Act
+    const findings = await lint(workspace.root, ['apps/web/package.json']);
+
+    // Assert
+    assert.equal(findings.length, 1);
+    assert.match(findings[0]?.message ?? '', /right-pad/);
+    assert.doesNotMatch(findings[0]?.message ?? '', /electron/);
+  });
+
+  test('an app that declares electron in no section is reported, and the fix adds it to devDependencies', async () => {
+    // Arrange
+    await using workspace = await fixtureWorkspace(
+      electronApp({ dependencies: { 'right-pad': '1.0.1' } }),
+    );
+    await buildProjectGraph(workspace.root);
+
+    // Act
+    const findings = await lint(workspace.root, ['apps/web/package.json']);
+    const manifest = parsedObject(
+      await fixed(workspace.root, 'apps/web/package.json'),
+    );
+
+    // Assert
+    assert.equal(findings.length, 1);
+    assert.equal(findings[0]?.ruleId, 'manifest/dependency-checks');
+    assert.match(findings[0].message, /"devDependencies":\s+- electron$/);
+    assert.deepEqual(manifest['dependencies'], { 'right-pad': '1.0.1' });
+    assert.deepEqual(manifest['devDependencies'], { electron: '43.1.0' });
+  });
+
+  void test.each(
+    [
+      [
+        'to dependencies in a manifest with no section',
+        { dependencies: undefined },
+        { dependencies: { 'left-pad': '1.3.0' } },
+      ],
+      [
+        'to peerDependencies in a manifest with no other section',
+        { dependencies: undefined, peerDependencies: {} },
+        { peerDependencies: { 'left-pad': '1.3.0' } },
+      ],
+      [
+        'to the first section in a manifest with peerDependencies and optionalDependencies',
+        {
+          dependencies: undefined,
+          peerDependencies: { 'right-pad': '1.0.1' },
+          optionalDependencies: {},
+        },
+        {
+          peerDependencies: { 'right-pad': '1.0.1', 'left-pad': '1.3.0' },
+          optionalDependencies: {},
+        },
+      ],
+    ] as const,
+    ([where, fields, written]) =>
+      test(`the fix writes a missing package once, ${where}`, async () => {
+        // Arrange
+        await using workspace = await fixtureWorkspace(
+          workspaceFiles({
+            apps: { web: { build: VITE_BUILD } },
+            greetManifest: fields,
+          }),
+        );
+        await buildProjectGraph(workspace.root);
+
+        // Act
+        const findings = await lint(workspace.root, [
+          'libs/greet/package.json',
+        ]);
+        const manifest = parsedObject(
+          await fixed(workspace.root, 'libs/greet/package.json'),
+        );
+
+        // Assert
+        assert.equal(findings.length, 1);
+        assert.partialDeepStrictEqual(manifest, written);
+      }),
+  );
+
+  void test.each(
+    [
+      ['with a dependencies section', {}],
+      ['with no section', { dependencies: undefined }],
+    ] as const,
+    ([sections, fields]) =>
+      test(`a package whose tsc build imports helpers declares tslib, which none of its files imports, in a manifest ${sections}`, async () => {
+        // Arrange
+        await using workspace = await fixtureWorkspace({
+          ...installing(
+            workspaceFiles({
+              apps: { web: { build: VITE_BUILD } },
+              greetDependencies: {},
+              greetManifest: fields,
+              greetSource: { 'index.ts': `export const greet = 'hi';\n` },
+            }),
+            'tslib',
+            '2.8.1',
+          ),
+          'libs/greet/project.json': JSON.stringify({
+            name: 'greet',
+            projectType: 'library',
+            targets: {
+              build: {
+                executor: '@nx/js:tsc',
+                options: { tsConfig: 'libs/greet/tsconfig.lib.json' },
+              },
+            },
+          }),
+          'libs/greet/tsconfig.lib.json': JSON.stringify({
+            compilerOptions: { importHelpers: true },
+          }),
+        });
+        await buildProjectGraph(workspace.root);
+
+        // Act
+        const findings = await lint(workspace.root, [
+          'libs/greet/package.json',
+        ]);
+
+        // Assert
+        assert.equal(findings.length, 1);
+        assert.match(findings[0]?.message ?? '', /tslib/);
+      }),
+  );
+
+  test('the fix for a manifest with no production section adds the helper of a compiler alone, and not electron, which devDependencies lists', async () => {
+    // Arrange
+    const build = {
+      executor: '@nx/js:tsc',
+      options: { tsConfig: 'apps/web/tsconfig.app.json' },
+    };
+    const files = withManifest(
+      workspaceFiles({ apps: { web: { build, imports: ['electron'] } } }),
+      'apps/web/package.json',
+      { dependencies: undefined, devDependencies: { electron: '43.1.0' } },
+    );
+    await using workspace = await fixtureWorkspace({
+      ...installing(installing(files, 'electron', '43.1.0'), 'tslib', '2.8.1'),
+      'apps/web/tsconfig.app.json': JSON.stringify({
+        compilerOptions: { importHelpers: true },
+      }),
+    });
+    await buildProjectGraph(workspace.root);
+
+    // Act
+    const findings = await lint(workspace.root, ['apps/web/package.json']);
+    const manifest = parsedObject(
+      await fixed(workspace.root, 'apps/web/package.json'),
+    );
+
+    // Assert
+    assert.equal(findings.length, 1);
+    assert.match(findings[0]?.message ?? '', /tslib/);
+    assert.doesNotMatch(findings[0]?.message ?? '', /electron/);
+    assert.deepEqual(manifest['dependencies'], { tslib: '2.8.1' });
+    assert.deepEqual(manifest['devDependencies'], { electron: '43.1.0' });
   });
 });

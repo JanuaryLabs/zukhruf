@@ -2,6 +2,8 @@
 
 Status: Accepted on 2026-12-02 (#6984). Ezz chose "Node's resolution".
 
+Amended on 2026-12-25 (#7975, #10195). The check is `checkInstalledVersion` (`src/nx-policy/installed-versions.ts`), which `projectManifestCheck` calls; `withInstalledVersions` is gone. (1) It also runs in a project without a build target; only a workspace root without one is left out. (2) In a bundled app, the installed version must also be in the range of each workspace package that the app bundles and that loads the package, unless that package has a version in its range in its own folder, which the bundler can inline (ADR 0005, "Two majors in one app"). (3) Its fix does not write a version that such a package refuses. The app then asks for the right version and the install is old, so the finding stays until `npm install` runs. Without (3), one `--fix` wrote the range of the bundled package and then replaced it with the version that was still installed.
+
 Nx's `dependency-checks` takes each package's installed version from the project graph (`@nx/eslint-plugin` 24.0.6, `dependency-checks.js:92`, `:256`). The graph reads only the root `package-lock.json`. In agent-plugin, `coding/skills/automations/scripts` is outside the root `workspaces` and installs `@zukhruf/fs` 0.8.304 from its own lockfile. The root lockfile has 0.8.300. Linted from stdin, with no file changed:
 
 - `"@zukhruf/fs": "^0.8.304"`, the correct range, was reported: "does not contain the installed version … 0.8.300".

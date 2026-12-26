@@ -40,7 +40,7 @@ export function manifestPolicy(
   options: ManifestPolicyOptions = {},
   fileMap: ProjectFileMap = {},
 ) {
-  const build = new ProjectBuild(graph, project);
+  const build = new ProjectBuild(graph, project, options.buildTargets);
   const bundled = build.shape === 'bundled';
   const shared = dependencyPolicy({
     ...options,
@@ -60,8 +60,8 @@ export function manifestPolicy(
   if (Object.keys(fileMap).length === 0) return policy;
   // Nx before 23.2 lacks the file map functions (april runs this rule on Nx 22.7.8): every file counts, as before.
   const nx = fileMapReader();
-  const counted = nx && checkedFiles(fileMap, project, policy, nx);
-  if (!nx || !counted) return policy;
+  if (!nx) return policy;
+  const counted = checkedFiles(fileMap, project, policy, nx);
   const imports = new ModuleImports(graph, fileMap, policy.buildTargets);
   const buildTime = {
     ...policy,

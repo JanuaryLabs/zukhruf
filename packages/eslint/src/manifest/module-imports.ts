@@ -7,12 +7,15 @@ import {
   type ProjectFileMap,
   type ProjectGraph,
   type ProjectGraphProjectNode,
+  getOutputsForTargetAndConfiguration,
   workspaceRoot,
 } from '@nx/devkit';
 import * as ts from 'typescript';
 
+import { NEVER_SHIPPED } from '../nx-policy/dependency-policy.ts';
 import { isRecord } from '../unknown-values.ts';
 import { workspacePackageName } from '../workspace/cached-project-graph.ts';
+import { type FileMapReader, fileMapReader } from '../workspace/nx-file-map.ts';
 import { readJson } from '../workspace/project-manifest.ts';
 import {
   buildOptionPaths,
@@ -143,8 +146,12 @@ export type Resolution =
     }
   /** A workspace package whose subpath maps to no source file: all of it counts. */
   | { readonly kind: 'project'; readonly project: string }
-  /** An npm package or a Node builtin: Nx counts it from the file's own data. */
-  | { readonly kind: 'outside' }
+  /**
+   * An npm package, by its key in the graph's `externalNodes`, or a module
+   * that has none: a Node builtin, or a file that a relative path names in
+   * `node_modules`, whose imports are its own package's.
+   */
+  | { readonly kind: 'outside'; readonly npm?: string | undefined }
   /**
    * A specifier the walk cannot follow. `bare` is the specifier when it is a
    * bare name that no npm package, builtin or workspace package has: a
@@ -246,8 +253,10 @@ export class ModuleImports {
   /** The compiler options of each project root's tsconfigs, read once. */
   private readonly tsconfigs = new Map<string, readonly ts.CompilerOptions[]>();
   private readonly packages = new Map<string, ProjectGraphProjectNode>();
-  private readonly npm: ReadonlySet<string>;
+  /** The key in the graph's `externalNodes` of each npm package, by its name. */
+  private readonly npm: ReadonlyMap<string, string>;
   private readonly graph: ProjectGraph;
+  private readonly fileMap: ProjectFileMap;
 
   /** The build targets whose options name the entries; the first a project has counts. */
   private readonly buildTargets: readonly string[];
@@ -260,6 +269,7 @@ export class ModuleImports {
     buildTargets: readonly string[] = ['build'],
   ) {
     this.graph = graph;
+    this.fileMap = fileMap;
     this.buildTargets = buildTargets;
     const workspace = rootCompilerOptions();
     this.workspaceOptions = workspace ? [workspace] : [];
@@ -270,10 +280,12 @@ export class ModuleImports {
       const name = workspacePackageName(node);
       if (name !== undefined) this.packages.set(name, node);
     }
-    this.npm = new Set(
-      Object.values(graph.externalNodes ?? {}).map(
-        ({ data }) => data.packageName,
-      ),
+    // Nx names the version at the root node_modules `npm:<name>`, and each other one `npm:<name>@<version>`.
+    this.npm = new Map(
+      Object.entries(graph.externalNodes ?? {})
+        .filter(([, { type }]) => type === 'npm')
+        .toSorted(([a], [b]) => b.length - a.length)
+        .map(([key, { data }]) => [data.packageName, key]),
     );
   }
 
@@ -287,9 +299,32 @@ export class ModuleImports {
     return module;
   }
 
-  /** Nx's data of a file of the file map. */
-  fileData(file: string): FileData | undefined {
-    return this.files.get(file)?.data;
+  /** Whether Nx's file map has `file`. It lacks a generated, gitignored module. */
+  isMapped(file: string): boolean {
+    return this.files.has(file);
+  }
+
+  /**
+   * The nodes of the graph that `file` depends on, npm packages and workspace
+   * projects, by key: from Nx's data of the file, or from its own imports when
+   * the file map lacks it.
+   */
+  targets(file: string, nx: FileMapReader): string[] {
+    const mapped = this.files.get(file);
+    if (mapped) {
+      return (mapped.data.deps ?? []).map((dependency) =>
+        nx.fileDataDepTarget(dependency),
+      );
+    }
+    const module = this.read(file);
+    if (!module) return [];
+    return [...module.loads, ...module.types].flatMap((resolution) => {
+      if (resolution.kind === 'outside') return resolution.npm ?? [];
+      if (resolution.kind === 'unknown') return [];
+      return resolution.project === module.project
+        ? []
+        : (resolution.project ?? []);
+    });
   }
 
   private parse(file: string): ModuleRead | undefined {
@@ -347,9 +382,10 @@ export class ModuleImports {
     const name = packageNameOf(specifier);
     const node = this.packages.get(name);
     if (!node) {
-      return this.npm.has(name)
-        ? { kind: 'outside' }
-        : { kind: 'unknown', bare: specifier };
+      const npm = this.npm.get(name);
+      return npm === undefined
+        ? { kind: 'unknown', bare: specifier }
+        : { kind: 'outside', npm };
     }
     const rest = specifier.slice(name.length);
     const files = this.mapped(node.name, 'exports', rest ? `.${rest}` : '.');
@@ -365,6 +401,7 @@ export class ModuleImports {
    */
   private relative(file: string, specifier: string): Resolution {
     const base = posix.normalize(posix.join(posix.dirname(file), specifier));
+    if (base.split('/').includes('node_modules')) return { kind: 'outside' };
     const extension = posix.extname(base);
     const candidates = [
       base,
@@ -395,14 +432,25 @@ export class ModuleImports {
     if (source !== undefined) {
       return { kind: 'files', files: [source], project };
     }
-    for (const candidate of candidates) {
-      const known = this.unmapped.get(candidate);
-      const text = known ? known.text : readSource(candidate);
-      if (text === undefined) continue;
-      this.unmapped.set(candidate, { project, text });
-      return { kind: 'files', files: [candidate], project };
-    }
-    return { kind: 'unknown', project };
+    const generated = candidates.find((candidate) =>
+      this.isGenerated(project, candidate),
+    );
+    return generated === undefined
+      ? { kind: 'unknown', project }
+      : { kind: 'files', files: [generated], project };
+  }
+
+  /**
+   * Whether `file` is a module on the disk that the file map lacks. Build
+   * output counts as not there, so a lint gives one answer before and after a
+   * build whose target names the file in its `outputs`.
+   */
+  private isGenerated(project: string, file: string): boolean {
+    if (this.unmapped.has(file)) return true;
+    const text = readSource(file);
+    if (text === undefined || this.isBuildOutput(project, file)) return false;
+    this.unmapped.set(file, { project, text });
+    return true;
   }
 
   /**
@@ -443,6 +491,47 @@ export class ModuleImports {
       );
       return source === undefined ? [] : [source];
     });
+  }
+
+  /**
+   * Whether a target of `project` writes `file` from the modules of the
+   * project, as a build, a bundler or a compiler does under any name. Nx names
+   * what each target writes (`outputs`) and reads (`inputs`). A generator reads
+   * a schema and no module of the project, so what it writes is source. A
+   * target that names no inputs reads all files of its project.
+   */
+  private isBuildOutput(project: string, file: string): boolean {
+    const node = this.graph.nodes[project];
+    if (!node) return false;
+    return Object.keys(node.data.targets ?? {}).some(
+      (target) =>
+        // An output is a file, a folder or a glob.
+        getOutputsForTargetAndConfiguration({ project, target }, {}, node).some(
+          (output) =>
+            !posix.relative(output, file).startsWith('..') ||
+            posix.matchesGlob(file, output),
+        ) && this.readsModules(node, target),
+    );
+  }
+
+  /** Whether the inputs of `target` hold a module of `node` that is no test and no config. */
+  private readsModules(node: ProjectGraphProjectNode, target: string): boolean {
+    const nx = fileMapReader();
+    // Without Nx's functions the inputs are unknown, and no answer may depend on a build.
+    if (!nx) return true;
+    const { selfInputs } = nx.getTargetInputs(
+      nx.readNxJsonFromDisk(),
+      node,
+      target,
+    );
+    // Nx takes a list with no positive glob for every file.
+    if (selfInputs.length === 0) return false;
+    return nx
+      .filterUsingGlobPatterns(node.data.root, this.fileMap[node.name] ?? [], [
+        ...selfInputs,
+        ...NEVER_SHIPPED.map((glob) => `!${glob}`),
+      ])
+      .some(({ file }) => SCRIPT.test(file));
   }
 
   /** The compiler options of the tsconfigs at the project root `root`, read once. */

@@ -5,91 +5,109 @@ import { pathToFileURL } from 'node:url';
 import type { Rule } from 'eslint';
 import { satisfies, validRange } from 'semver';
 
-import { isType } from '../authoring/ast.ts';
-import { contextWithOptions } from '../authoring/rule-options.ts';
-import { isRecord, stringsAt } from '../unknown-values.ts';
+import { type AstNode, isType } from '../authoring/ast.ts';
+import { isRecord } from '../unknown-values.ts';
 
-// Nx's own selector for an entry of `dependencies`, `peerDependencies` or
-// `optionalDependencies` (@nx/eslint-plugin 24.0.6, dependency-checks.js:345).
-const DEPENDENCY =
-  'JSONExpressionStatement > JSONObjectExpression > JSONProperty[key.value=/^(peer|optional)?dependencies$/i] > JSONObjectExpression > JSONProperty';
-
-/**
- * Nx's `dependency-checks`, with its version check replaced by one that reads
- * the version Node loads. Nx takes a package's installed version from the
- * project graph, which reads only the root package-lock.json
- * (dependency-checks.js:92, :256). A project with its own lockfile, a package
- * that npm nests under a project instead of hoisting it, and an `npm:` alias
- * (whose graph version is the alias) all install another version, so Nx
- * reported correct ranges and passed stale ones. Here each declared
- * dependency's range must hold the version of the package.json that Node
- * resolves from the linted manifest, and the fix writes that version. An
- * `npm:<name>@<range>` alias is checked by its range, and its fix keeps the
- * alias. A spec that names no semver range (`file:`, `workspace:`, `catalog:`,
- * a dist-tag, an alias with no range) and a package that is not installed are
- * not checked.
- */
-export function withInstalledVersions(rule: Rule.RuleModule): Rule.RuleModule {
-  return {
-    ...rule,
-    create(context) {
-      const options: unknown = context.options[0];
-      const listeners = rule.create(
-        contextWithOptions(context, [
-          {
-            ...(isRecord(options) ? options : {}),
-            checkVersionMismatches: false,
-          },
-        ]),
-      );
-      // Nx returns no listeners where it checks nothing: a file that is not a
-      // package.json, no cached graph, or a project without a build target.
-      if (
-        Object.keys(listeners).length === 0 ||
-        (isRecord(options) && options['checkVersionMismatches'] === false)
-      )
-        return listeners;
-      const ignored = new Set(stringsAt(options, 'ignoredDependencies'));
-      const nxDependency = listeners[DEPENDENCY];
-      return {
-        ...listeners,
-        [DEPENDENCY](node: Rule.Node) {
-          // RuleListener's index type also holds the code-path handlers, which
-          // take three arguments; Nx registered a selector listener here.
-          if (nxDependency) Reflect.apply(nxDependency, listeners, [node]);
-          checkInstalledVersion(context, node, ignored);
-        },
-      };
-    },
-  };
+/** The spec that the manifest of a workspace package gives an npm package. */
+export interface AskedRange {
+  /** The npm name of the workspace package. */
+  readonly by: string;
+  readonly range: string;
+  /** The absolute path of its manifest. */
+  readonly manifest: string;
 }
 
-function checkInstalledVersion(
+export const INSTALLED_VERSION_MESSAGES = {
+  versionMismatch:
+    'The version specifier does not contain the installed version of "{{packageName}}" package: {{version}}.',
+  bundledRangeMismatch:
+    'The installed version of "{{packageName}}" is {{version}}, but the workspace packages that this project bundles ask for another one:{{asked}}',
+};
+
+/**
+ * Reports `entry`, the declaration of `packageName` in a manifest, when it does
+ * not fit the version that Node loads. Nx takes a package's installed version
+ * from the project graph, which reads only the root package-lock.json. A
+ * project with its own lockfile, a package that npm nests under a project
+ * instead of hoisting it, and an `npm:` alias (whose graph version is the
+ * alias) all install another version, so Nx's own check reported correct
+ * ranges and passed stale ones. Here two ranges must hold the version of the
+ * package.json that Node resolves from the linted manifest:
+ *
+ * - the declared one. The fix writes the installed version, and keeps the
+ *   alias of `npm:<name>@<range>`. It writes nothing when a package of `asked`
+ *   refuses that version: then the manifest is right and the install is old.
+ * - each range of `asked`, the workspace packages whose code a bundled app
+ *   holds, because their code gets that version too. It has no fix: whether
+ *   the app or the workspace package moves needs a person.
+ *
+ * A spec that names no semver range (`file:`, `workspace:`, `catalog:`, a
+ * dist-tag, an alias with no range) and a package that is not installed are
+ * not checked.
+ */
+export function checkInstalledVersion(
   context: Rule.RuleContext,
-  node: Rule.Node,
-  ignored: ReadonlySet<string>,
+  entry: AstNode,
+  packageName: string,
+  asked: readonly AskedRange[],
 ): void {
-  if (!isType(node, 'JSONProperty')) return;
-  const { key, value } = node;
-  if (!isType(key, 'JSONLiteral') || !isType(value, 'JSONLiteral')) return;
-  const packageName = key['value'];
-  const spec = value['value'];
-  if (typeof packageName !== 'string' || typeof spec !== 'string') return;
-  const asked = askedRange(spec);
-  if (ignored.has(packageName) || asked === undefined) return;
-  const installed = installedVersion(packageName, context.physicalFilename);
-  if (
-    installed === undefined ||
-    satisfies(installed, asked.range, { includePrerelease: true })
-  )
+  const { value } = entry;
+  if (!isType(value, 'JSONLiteral') || typeof value['value'] !== 'string')
     return;
-  context.report({
-    node,
-    messageId: 'versionMismatch',
-    data: { packageName, version: installed },
-    fix: (fixer) =>
-      fixer.replaceText(node, `"${packageName}": "${asked.spec(installed)}"`),
+  const declared = askedRange(value['value']);
+  if (declared === undefined) return;
+  const installed = installedVersion(packageName, context.physicalFilename);
+  if (installed === undefined) return;
+  const holds = (range: string) =>
+    satisfies(installed, range, { includePrerelease: true });
+  const refusing = asked.filter(({ range }) => {
+    const spec = askedRange(range);
+    return spec !== undefined && !holds(spec.range);
   });
+  if (!holds(declared.range)) {
+    context.report({
+      node: entry,
+      messageId: 'versionMismatch',
+      data: { packageName, version: installed },
+      fix:
+        refusing.length > 0
+          ? null
+          : (fixer) =>
+              fixer.replaceText(
+                entry,
+                `"${packageName}": "${declared.spec(installed)}"`,
+              ),
+    });
+  } else if (refusing.length > 0) {
+    context.report({
+      node: entry,
+      messageId: 'bundledRangeMismatch',
+      data: {
+        packageName,
+        version: installed,
+        asked: refusing
+          .map(({ by, range }) => `\n    - ${by} asks for ${range}`)
+          .join(''),
+      },
+    });
+  }
+}
+
+/**
+ * Whether the workspace package that asks for `packageName` has a version
+ * inside its range where Node resolves the package from its folder.
+ */
+export function installsItsRange(
+  packageName: string,
+  { range, manifest }: AskedRange,
+): boolean {
+  const spec = askedRange(range);
+  const installed = installedVersion(packageName, manifest);
+  return (
+    spec !== undefined &&
+    installed !== undefined &&
+    satisfies(installed, spec.range, { includePrerelease: true })
+  );
 }
 
 const ALIAS = /^npm:((?:@[^/@]+\/)?[^@]+)@(.+)$/;

@@ -36,6 +36,41 @@ function esbuildExternals(options: unknown): string[] {
     : listed;
 }
 
+/** The first of `buildTargets` that `project` has, as Nx's check picks it. */
+function pickedBuild(
+  project: ProjectGraphProjectNode,
+  buildTargets: readonly string[],
+) {
+  return buildTargets
+    .map((name) => project.data.targets?.[name])
+    .find((target) => target !== undefined);
+}
+
+/**
+ * Whether the bundle of `project` surely leaves the npm package `name` to the
+ * `node_modules` of the app, so that the code of each workspace package in the
+ * bundle loads the version that the app installs. Nx's esbuild executor does so
+ * unless `thirdParty` is on, less `excludeFromExternal`, and for what
+ * `external` names. Another bundler, such as Vite, resolves an npm package
+ * from the folder of the package that imports it, and its config, which Nx
+ * does not know, decides whether it inlines that copy.
+ */
+export function leavesOutside(
+  project: ProjectGraphProjectNode,
+  buildTargets: readonly string[],
+  name: string,
+): boolean {
+  const build = pickedBuild(project, buildTargets);
+  if (build?.executor?.includes('esbuild') !== true) return false;
+  const options: unknown = build.options;
+  if (esbuildExternals(options).some((it) => matchesExternal(name, it)))
+    return true;
+  return (
+    !(isRecord(options) && options['thirdParty'] === true) &&
+    !stringsAt(options, 'excludeFromExternal').includes(name)
+  );
+}
+
 /** esbuild's rule: a pattern has at most one `*`, which stands for any text. */
 function matchesExternal(name: string, pattern: string): boolean {
   const star = pattern.indexOf('*');
@@ -61,14 +96,20 @@ function matchesExternal(name: string, pattern: string): boolean {
  * file), or esbuild that leaves a workspace package it imports to
  * node_modules (it installs that package, and inlines only the others), as
  * `packages: 'external'` does for every package. esbuild bundles by default.
+ * An application without one of `buildTargets` runs its source, and installs
+ * what that imports, so it does not bundle.
  */
 export class ProjectBuild {
   readonly shape: ProjectShape;
   /** The workspace packages the build copies into its output. The project's manifest never declares them. */
   readonly inlined: readonly string[];
 
-  constructor(graph: ProjectGraph, project: ProjectGraphProjectNode) {
-    const build = project.data.targets?.['build'];
+  constructor(
+    graph: ProjectGraph,
+    project: ProjectGraphProjectNode,
+    buildTargets: readonly string[] = ['build'],
+  ) {
+    const build = pickedBuild(project, buildTargets);
     const options: unknown = build?.options;
     const esbuild = build?.executor?.includes('esbuild') === true;
     const typescript =
@@ -77,8 +118,9 @@ export class ProjectBuild {
         build.metadata?.technologies?.includes('typescript') === true);
     if (
       project.data.projectType !== 'application' ||
+      build === undefined ||
       typescript ||
-      build?.executor === 'nx:noop' ||
+      build.executor === 'nx:noop' ||
       (esbuild && isRecord(options) && options['bundle'] === false)
     ) {
       this.shape = 'unbundled';

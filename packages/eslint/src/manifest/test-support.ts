@@ -21,7 +21,7 @@ import { npmPublishes } from './npm-publishes.ts';
 import { exportTargets, subpathTargets } from './package-exports.ts';
 
 /** Whether the manifest says `private: true`, so npm publishes none of the package. */
-function isPrivate(manifest: unknown): boolean {
+export function isPrivate(manifest: unknown): boolean {
   return isRecord(manifest) && manifest['private'] === true;
 }
 
