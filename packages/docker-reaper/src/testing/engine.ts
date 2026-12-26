@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import { Docker, type EngineApi } from '@zukhruf/docker';
+import { type ContainerSummary, Docker } from '@zukhruf/docker';
 
 import { IMAGES } from './images.ts';
 import { TEST_LABEL } from './labels.ts';
@@ -29,7 +29,7 @@ export async function engine(signal: AbortSignal) {
   const run = randomUUID();
   const labels = { [TEST_LABEL]: run };
   const filters = { label: [`${TEST_LABEL}=${run}`] };
-  const containers = (): Promise<EngineApi.ContainerSummary[]> =>
+  const containers = (): Promise<ContainerSummary[]> =>
     docker.containers.list({ all: true, filters });
   const volumes = () => docker.volumes.list({ filters });
   const networks = () => docker.networks.list({ filters });

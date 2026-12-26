@@ -1,4 +1,17 @@
-import type * as EngineApi from './engine-api.ts';
+import type {
+  ContainerInspectResponse,
+  ContainerSummary,
+  ContainerWaitResponse,
+  ExecInspectResponse,
+  ImageDeleteResponseItem,
+  ImageInspect,
+  ImageSummary,
+  NetworkInspect,
+  NetworkSummary,
+  SystemInfo,
+  VolumeInspect,
+  VolumeListResponse,
+} from './engine-api.ts';
 
 /**
  * Tells whether the JSON body of an answer is what a call reads. It checks
@@ -49,7 +62,7 @@ function hasId(body: unknown): body is { Id: string } {
   return isRecord(body) && isString(body['Id']);
 }
 
-function isVolumeBody(body: unknown): body is EngineApi.Volume {
+function isVolumeBody(body: unknown): body is VolumeInspect {
   return (
     isRecord(body) &&
     isString(body['Name']) &&
@@ -57,7 +70,7 @@ function isVolumeBody(body: unknown): body is EngineApi.Volume {
   );
 }
 
-function isNetworkBody(body: unknown): body is EngineApi.NetworkSummary {
+function isNetworkBody(body: unknown): body is NetworkSummary {
   return isRecord(body) && isString(body['Id']) && isString(body['Name']);
 }
 
@@ -99,7 +112,7 @@ export const isCreated = answerGuard('the `Id` of what it created', hasId);
 
 export const isContainerInspect = answerGuard(
   'a container',
-  (body): body is EngineApi.ContainerInspectResponse =>
+  (body): body is ContainerInspectResponse =>
     isRecord(body) &&
     isString(body['Id']) &&
     isAbsentOr(body['State'], isState) &&
@@ -114,19 +127,19 @@ export const isContainerInspect = answerGuard(
 
 export const isContainerList = answerGuard(
   'a list of containers',
-  (body): body is EngineApi.ContainerSummary[] => isListWith(body, hasId),
+  (body): body is ContainerSummary[] => isListWith(body, hasId),
 );
 
 export const isContainerWait = answerGuard(
   'the `StatusCode` of a container',
-  (body): body is EngineApi.ContainerWaitResponse =>
+  (body): body is ContainerWaitResponse =>
     isRecord(body) && typeof body['StatusCode'] === 'number',
 );
 
 /** `Pid` can be absent: the package reads it only to know an exec that Moby refused in its output. */
 export const isExecInspect = answerGuard(
   'an exec with `Running` and `ExitCode`',
-  (body): body is EngineApi.ExecInspectResponse =>
+  (body): body is ExecInspectResponse =>
     isRecord(body) &&
     isBoolean(body['Running']) &&
     (body['ExitCode'] === null || typeof body['ExitCode'] === 'number') &&
@@ -135,12 +148,12 @@ export const isExecInspect = answerGuard(
 
 export const isImageInspect = answerGuard(
   'an image',
-  (body): body is EngineApi.ImageInspect => hasId(body),
+  (body): body is ImageInspect => hasId(body),
 );
 
 export const isImageList = answerGuard(
   'a list of images',
-  (body): body is EngineApi.ImageSummary[] => isListWith(body, hasId),
+  (body): body is ImageSummary[] => isListWith(body, hasId),
 );
 
 export const isImagePrune = answerGuard(
@@ -148,7 +161,7 @@ export const isImagePrune = answerGuard(
   (
     body,
   ): body is {
-    ImagesDeleted: EngineApi.ImageDeleteResponseItem[] | null;
+    ImagesDeleted: ImageDeleteResponseItem[] | null;
     SpaceReclaimed: number;
   } =>
     isRecord(body) &&
@@ -158,7 +171,7 @@ export const isImagePrune = answerGuard(
 
 export const isNetworkInspect = answerGuard(
   'a network',
-  (body): body is EngineApi.NetworkInspect =>
+  (body): body is NetworkInspect =>
     isRecord(body) &&
     isNetworkBody(body) &&
     isAbsentOr(body['Containers'], isRecord),
@@ -166,7 +179,7 @@ export const isNetworkInspect = answerGuard(
 
 export const isNetworkList = answerGuard(
   'a list of networks',
-  (body): body is EngineApi.NetworkSummary[] => isListWith(body, isNetworkBody),
+  (body): body is NetworkSummary[] => isListWith(body, isNetworkBody),
 );
 
 export const isNetworkPrune = answerGuard(
@@ -178,14 +191,14 @@ export const isNetworkPrune = answerGuard(
 
 export const isSystemInfo = answerGuard(
   'an object about the engine',
-  (body): body is EngineApi.SystemInfo => isRecord(body),
+  (body): body is SystemInfo => isRecord(body),
 );
 
 export const isVolume = answerGuard('a volume', isVolumeBody);
 
 export const isVolumeList = answerGuard(
   'the list `Volumes`',
-  (body): body is EngineApi.VolumeListResponse =>
+  (body): body is VolumeListResponse =>
     isRecord(body) &&
     isAbsentOr(body['Volumes'], (volumes) => isListWith(volumes, isVolumeBody)),
 );

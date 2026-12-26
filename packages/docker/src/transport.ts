@@ -20,7 +20,7 @@ import { ClientDisposedError } from './errors.ts';
  * and `reuseSocket` of Node's http.Agent), and it calls setKeepAlive() and
  * setTimeout() on each one that it keeps.
  */
-export interface Connection extends Duplex {
+export interface EngineConnection extends Duplex {
   ref(): unknown;
   unref(): unknown;
   setKeepAlive(enable?: boolean, initialDelay?: number): unknown;
@@ -35,7 +35,7 @@ export interface Dialer {
    * connected or an SSH channel. A named pipe's failure comes as its 'error';
    * a Unix socket's or a channel's as the rejection.
    */
-  dial(): Connection | Promise<Connection>;
+  dial(): EngineConnection | Promise<EngineConnection>;
   /** Ends the input of a hijacked connection, and keeps its output open. */
   endInput(connection: Duplex): void;
   /** True for an error that a connection of this dialer fails with, before the engine answered. */
@@ -97,7 +97,7 @@ export class UnixSocketDialer implements Dialer {
     this.#clock = clock;
   }
 
-  async dial(): Promise<Connection> {
+  async dial(): Promise<EngineConnection> {
     const signal = this.#closed.signal;
     const deadline = this.#clock.performance.now() + FULL_QUEUE_WAIT_MS;
     for (let retries = 0; ; retries++) {
@@ -149,7 +149,7 @@ export class NamedPipeDialer implements Dialer {
     this.#pipePath = pipePath;
   }
 
-  dial(): Connection {
+  dial(): EngineConnection {
     return connect(this.#pipePath);
   }
 
@@ -174,10 +174,10 @@ export class NamedPipeDialer implements Dialer {
 
 /** An agent of a transport: each new connection comes from the dialer. */
 class DialerAgent extends Agent {
-  readonly #dial: () => Connection | Promise<Connection>;
+  readonly #dial: () => EngineConnection | Promise<EngineConnection>;
 
   constructor(
-    dial: () => Connection | Promise<Connection>,
+    dial: () => EngineConnection | Promise<EngineConnection>,
     options: AgentOptions,
   ) {
     super(options);
@@ -212,11 +212,11 @@ export class Transport {
   /** Keeps no connection: each request of it opens a new one, which closes after the answer. */
   readonly #newConnections: DialerAgent;
   /** Each connection until it closes, also after an upgrade takes it from the agent. */
-  readonly #connections = new Map<Duplex, Connection>();
+  readonly #connections = new Map<Duplex, EngineConnection>();
 
   constructor(dialer: Dialer) {
     this.#dialer = dialer;
-    const hold = (connection: Connection): Connection => {
+    const hold = (connection: EngineConnection): EngineConnection => {
       this.#connections.set(connection, connection);
       connection.once('close', () => {
         this.#connections.delete(connection);

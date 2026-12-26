@@ -9,8 +9,8 @@ import { untilAborted } from '@zukhruf/async';
 import {
   type CancelOptions,
   type Container,
+  type ContainerCreateRequest,
   ContainerNotFoundError,
-  type EngineApi,
 } from '@zukhruf/docker';
 
 import { retryUntilReady } from '../async/retry-until-ready.ts';
@@ -763,7 +763,7 @@ SELECT @made AS made;`,
   async #request(
     image: string,
     cancel: CancelOptions,
-  ): Promise<[EngineApi.ContainerCreateRequest, ServiceOptions]> {
+  ): Promise<[ContainerCreateRequest, ServiceOptions]> {
     const { password, labels } = this.#options;
     const { memoryLimitMb, diskMib } = await untilAborted(
       this.#resources(),

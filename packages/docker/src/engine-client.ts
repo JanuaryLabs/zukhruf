@@ -20,13 +20,13 @@ import type { Filters } from './options.ts';
 import type { Transport } from './transport.ts';
 
 /** The query of a request. An array repeats the parameter; `filters` goes to the engine as JSON. */
-export type Query = Record<
+export type EngineQuery = Record<
   string,
   string | number | boolean | string[] | Filters | undefined
 >;
 
 export interface EngineRequestOptions {
-  query?: Query | undefined;
+  query?: EngineQuery | undefined;
   /** Goes to the engine as JSON. */
   body?: unknown;
   /** Goes to the engine as it is, with its media type, in place of a JSON body. */
@@ -74,7 +74,7 @@ type Opened =
 /** The methods of the Engine API that Go's net/http, the transport of the Docker CLI, sends again on a new connection when a kept one closed before the answer (`isReplayable` of Go's net/http). */
 const SAFE_METHODS = new Set(['GET', 'HEAD']);
 
-function search(query: Query | undefined): string {
+function search(query: EngineQuery | undefined): string {
   const parameters = new URLSearchParams();
   for (const [key, value] of Object.entries(query ?? {})) {
     if (value === undefined) continue;

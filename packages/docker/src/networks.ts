@@ -5,7 +5,13 @@ import {
   isNetworkList,
   isNetworkPrune,
 } from './engine-answers.ts';
-import type * as EngineApi from './engine-api.ts';
+import type {
+  NetworkConnectRequest,
+  NetworkCreateRequest,
+  NetworkInspect,
+  NetworkPruneResponse,
+  NetworkSummary,
+} from './engine-api.ts';
 import { type EngineClient, isSuccess, parseBody } from './engine-client.ts';
 import {
   ContainerNotFoundError,
@@ -32,9 +38,7 @@ export class Network {
     return `/networks/${encodeURIComponent(this.id)}`;
   }
 
-  async inspect(
-    options: RequestOptions = {},
-  ): Promise<EngineApi.NetworkInspect> {
+  async inspect(options: RequestOptions = {}): Promise<NetworkInspect> {
     const method = 'GET';
     const path = this.#path;
     const response = await this.#client.exchange(method, path, {
@@ -53,7 +57,7 @@ export class Network {
 
   async connect(
     container: Container,
-    endpoint?: EngineApi.NetworkConnectRequest['EndpointConfig'],
+    endpoint?: NetworkConnectRequest['EndpointConfig'],
     options: RequestOptions = {},
   ): Promise<void> {
     const body = { Container: container.id, EndpointConfig: endpoint };
@@ -155,7 +159,7 @@ export class Networks {
 
   /** From API 1.44, the engine refuses a taken name with 409: it rejects with NameConflictError. */
   async create(
-    body: EngineApi.NetworkCreateRequest,
+    body: NetworkCreateRequest,
     options: RequestOptions = {},
   ): Promise<OwnedNetwork> {
     const method = 'POST';
@@ -184,7 +188,7 @@ export class Networks {
    * inspect, the create runs again.
    */
   async createOrGet(
-    body: EngineApi.NetworkCreateRequest,
+    body: NetworkCreateRequest,
     options: RequestOptions = {},
   ): Promise<Created<'network', OwnedNetwork, Network>> {
     for (;;) {
@@ -217,7 +221,7 @@ export class Networks {
 
   async list(
     options: RequestOptions & { filters?: Filters } = {},
-  ): Promise<EngineApi.NetworkSummary[]> {
+  ): Promise<NetworkSummary[]> {
     return this.#client.json('GET', '/networks', isNetworkList, {
       query: { filters: options.filters },
       signal: options.signal,
@@ -228,7 +232,7 @@ export class Networks {
   /** Deletes the networks that `filters` selects, except each one that a container uses. */
   async prune(
     options: RequestOptions & { filters?: Filters } = {},
-  ): Promise<EngineApi.NetworkPruneResponse> {
+  ): Promise<NetworkPruneResponse> {
     // The engine answers null when it deleted nothing: its report holds a nil Go slice then.
     const { NetworksDeleted } = await this.#client.json(
       'POST',

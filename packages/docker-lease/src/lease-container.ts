@@ -4,10 +4,10 @@ import { untilAborted } from '@zukhruf/async';
 import {
   type CancelOptions,
   type Container,
+  type ContainerInspectResponse,
   ContainerNotFoundError,
   type ContainerProcess,
   type Docker,
-  type EngineApi,
   type ExecProcess,
   NameConflictError,
   type OwnedContainer,
@@ -67,7 +67,7 @@ const HOLDER = `printf .; exec 3> /lease/held; printf .; { while :; do timeout -
  */
 export function listedExecs({
   ExecIDs,
-}: EngineApi.ContainerInspectResponse): readonly string[] | undefined {
+}: ContainerInspectResponse): readonly string[] | undefined {
   // Moby gives null for a container with no exec.
   return ExecIDs === null ? [] : ExecIDs;
 }
@@ -183,7 +183,7 @@ export class LeaseContainer implements AsyncDisposable {
     }
   }
 
-  #isListed(inspected: EngineApi.ContainerInspectResponse): boolean {
+  #isListed(inspected: ContainerInspectResponse): boolean {
     return listedExecs(inspected)?.includes(this.#exec.id) === true;
   }
 

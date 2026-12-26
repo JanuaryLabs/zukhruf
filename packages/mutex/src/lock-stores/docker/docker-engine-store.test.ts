@@ -10,7 +10,11 @@ import type { Readable } from 'node:stream';
 import { test } from 'node:test';
 
 import { Latch, untilAborted } from '@zukhruf/async';
-import { ClientDisposedError, Docker, type EngineApi } from '@zukhruf/docker';
+import {
+  ClientDisposedError,
+  Docker,
+  type EventMessage,
+} from '@zukhruf/docker';
 import { NameTakenError } from '@zukhruf/docker-lease';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { Command, ExitError, NodeCommand } from '@zukhruf/process';
@@ -1100,7 +1104,7 @@ test(
     try {
       staleRung.release();
       await removals.find(
-        (event: EngineApi.EventMessage) => event.Actor?.ID === previousRung,
+        (event: EventMessage) => event.Actor?.ID === previousRung,
       );
     } finally {
       removals.destroy();
@@ -1502,7 +1506,7 @@ async function destroyed(
 ): Promise<void> {
   const left = new Set([...containers, ...volumes]);
   if (left.size === 0) return;
-  await destroys.find((event: EngineApi.EventMessage) => {
+  await destroys.find((event: EventMessage) => {
     if (event.Actor?.ID !== undefined) left.delete(event.Actor.ID);
     return left.size === 0;
   });

@@ -15,7 +15,7 @@ import {
   ContainerRunningError,
   Docker,
   DockerEngineError,
-  type EngineApi,
+  type HostConfig,
   ImageNotFoundError,
   NameConflictError,
   NetworkNotFoundError,
@@ -1236,7 +1236,7 @@ describe('HostConfig', () => {
           Options: {},
         },
       ],
-    } satisfies EngineApi.HostConfig;
+    } satisfies HostConfig;
     try {
       // Act
       await using container = await docker.containers.create({

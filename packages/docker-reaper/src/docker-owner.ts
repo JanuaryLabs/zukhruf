@@ -10,8 +10,8 @@ import {
 import {
   type CancelOptions,
   type Container,
+  type ContainerCreateRequest,
   type Docker,
-  type EngineApi,
 } from '@zukhruf/docker';
 import { type DockerLease, DockerLeases } from '@zukhruf/docker-lease';
 import { type Lease, LeaseLostError } from '@zukhruf/lease';
@@ -99,7 +99,7 @@ export class DockerOwner implements Lease, AsyncDisposable {
    * container stays when it stops.
    */
   async container(
-    body: EngineApi.ContainerCreateRequest,
+    body: ContainerCreateRequest,
     {
       signal,
       firstProcess = false,
@@ -224,7 +224,7 @@ export class DockerOwner implements Lease, AsyncDisposable {
    * next call creates a new one, and the signal of each user aborts.
    */
   async reuse(
-    body: EngineApi.ContainerCreateRequest,
+    body: ContainerCreateRequest,
     { signal }: CancelOptions = {},
   ): Promise<SharedContainer> {
     // The caller can change its object while this call waits.

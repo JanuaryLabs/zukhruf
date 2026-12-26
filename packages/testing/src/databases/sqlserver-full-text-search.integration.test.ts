@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 
 import sql from 'mssql';
 
-import { Docker, type EngineApi } from '@zukhruf/docker';
+import { Docker, type EventMessage } from '@zukhruf/docker';
 import { test } from '@zukhruf/parameterized-test';
 
 import { waitFor } from '../async/wait-for.ts';
@@ -194,7 +194,7 @@ test(
         await docker.images.tag('busybox:1.37.0', sentinel);
         await docker.images.remove(sentinel);
         const names: string[] = [];
-        await tagEvents.find((event: EngineApi.EventMessage) => {
+        await tagEvents.find((event: EventMessage) => {
           const name = event.Actor?.Attributes?.name;
           if (name === sentinel) return true;
           if (name !== undefined) names.push(name);

@@ -7,10 +7,10 @@ import {
   type CancelOptions,
   ConnectionFailedError,
   type Container,
+  type ContainerCreateRequest,
   ContainerNotFoundError,
   Docker,
   type DockerContext,
-  type EngineApi,
   type Environment,
   type ExecResult,
   type OwnedContainer,
@@ -275,7 +275,7 @@ export class DockerTestbed {
    * and a container that is not ready is removed.
    */
   async start(
-    body: EngineApi.ContainerCreateRequest,
+    body: ContainerCreateRequest,
     options: { name?: string; wait?: Wait<{ container: Container }> } = {},
   ): Promise<OwnedContainer> {
     const { name, wait } = options;
@@ -306,7 +306,7 @@ export class DockerTestbed {
    * are left (ADR 0053).
    */
   async serve(
-    body: EngineApi.ContainerCreateRequest,
+    body: ContainerCreateRequest,
     options: ServiceOptions & { name?: string },
   ): Promise<DedicatedServer> {
     const engine = await untilAborted(this.#engine(), options.signal);
@@ -321,7 +321,7 @@ export class DockerTestbed {
   }
   async #serving(
     engine: Engine,
-    published: EngineApi.ContainerCreateRequest,
+    published: ContainerCreateRequest,
     options: ServiceOptions & { name?: string },
     earlier: ContainerExitedError | undefined,
   ): Promise<DedicatedServer> {
@@ -390,7 +390,7 @@ export class DockerTestbed {
    * (ADR 0053).
    */
   async reuse(
-    body: EngineApi.ContainerCreateRequest,
+    body: ContainerCreateRequest,
     options: ServiceOptions,
   ): Promise<SharedServer> {
     const engine = await untilAborted(this.#engine(), options.signal);
@@ -399,7 +399,7 @@ export class DockerTestbed {
       options.internalPort,
       engine.address,
     );
-    const request: EngineApi.ContainerCreateRequest = {
+    const request: ContainerCreateRequest = {
       ...published,
       ...(published.Env && { Env: published.Env.toSorted() }),
     };
@@ -410,7 +410,7 @@ export class DockerTestbed {
 
   async #sharing(
     engine: Engine,
-    request: EngineApi.ContainerCreateRequest,
+    request: ContainerCreateRequest,
     options: ServiceOptions,
     earlier: ContainerExitedError | undefined,
   ): Promise<SharedServer> {
@@ -453,7 +453,7 @@ export class DockerTestbed {
 
   /** Runs a container to completion and gives its output and exit code. The container is removed afterwards. */
   async run(
-    body: EngineApi.ContainerCreateRequest,
+    body: ContainerCreateRequest,
     options?: { name?: string },
   ): Promise<ExecResult> {
     const engine = await this.#engine();
@@ -581,10 +581,10 @@ export class DockerTestbed {
 
   /** Publishes `internalPort` on `address` of the engine's host only (ADR 0049). */
   #published(
-    body: EngineApi.ContainerCreateRequest,
+    body: ContainerCreateRequest,
     internalPort: number,
     address: string,
-  ): EngineApi.ContainerCreateRequest {
+  ): ContainerCreateRequest {
     const port = `${internalPort}/tcp`;
     return {
       ...body,

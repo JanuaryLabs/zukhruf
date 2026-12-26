@@ -1,5 +1,7 @@
 # HostConfig grows field by field from the Engine API reference
 
+Amended on 2026-12-25 (#10138): the entry exports each type of the Engine API by its own name, and the type namespace `EngineApi` is gone. `EngineApi.HostConfig` below is `HostConfig`.
+
 `EngineApi.HostConfig` is the part of the body of `POST /containers/create` that depends on the host. The first version had 25 fields. The sandbox of `@deepagents/context` sets eight more with flags of `docker run` (`docker-sandbox.ts:355-445`): `--ulimit`, `--sysctl`, `--runtime`, `--dns`, `--device`, `--gpus`, `--cpuset-cpus` and `--memory-swap`. The type did not have them, so the sandbox could not move to the package (zukhruf backlog #3178, gap G6; deepagents #2760).
 
 The Engine API reference at version 1.44 has about 80 fields in `HostConfig`, with its `Resources`.

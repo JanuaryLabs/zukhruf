@@ -5,7 +5,14 @@ import type { WallClock } from '@zukhruf/async';
 import { type BuildContext, buildContextBody } from './build-context.ts';
 import { readBuildProgress } from './build-progress.ts';
 import { isImageInspect, isImageList, isImagePrune } from './engine-answers.ts';
-import type * as EngineApi from './engine-api.ts';
+import type {
+  AuthConfig,
+  ImageID,
+  ImageInspect,
+  ImagePruneResponse,
+  ImageSummary,
+  OCIPlatform,
+} from './engine-api.ts';
 import { type EngineClient, isSuccess, parseBody } from './engine-client.ts';
 import {
   DockerEngineError,
@@ -44,7 +51,7 @@ function pullQuery(reference: string, platform: string | undefined) {
 }
 
 /** One platform, or from API 1.52 on, more than one. */
-type PlatformOption = EngineApi.OCIPlatform | EngineApi.OCIPlatform[];
+export type PlatformOption = OCIPlatform | OCIPlatform[];
 
 /** The images of one engine. Images have no owner, so no handle removes one on disposal. */
 export class Images {
@@ -78,8 +85,8 @@ export class Images {
   /** undefined for 404. A platform needs API 1.49. */
   async inspect(
     reference: string,
-    options: RequestOptions & { platform?: EngineApi.OCIPlatform } = {},
-  ): Promise<EngineApi.ImageInspect | undefined> {
+    options: RequestOptions & { platform?: OCIPlatform } = {},
+  ): Promise<ImageInspect | undefined> {
     const { platform, signal, ref } = options;
     if (platform !== undefined) {
       this.#client.requireApiVersion(
@@ -104,7 +111,7 @@ export class Images {
     reference: string,
     options: RequestOptions & {
       platform?: string;
-      auth?: EngineApi.AuthConfig;
+      auth?: AuthConfig;
     } = {},
   ): Promise<void> {
     const { platform, auth, signal, ref } = options;
@@ -143,7 +150,7 @@ export class Images {
 
   list(
     options: RequestOptions & { all?: boolean; filters?: Filters } = {},
-  ): Promise<EngineApi.ImageSummary[]> {
+  ): Promise<ImageSummary[]> {
     return this.#client.json('GET', '/images/json', isImageList, {
       query: { all: options.all, filters: options.filters },
       signal: options.signal,
@@ -183,7 +190,7 @@ export class Images {
    */
   async push(
     reference: string,
-    options: RequestOptions & { auth: EngineApi.AuthConfig },
+    options: RequestOptions & { auth: AuthConfig },
   ): Promise<void> {
     const { auth, signal, ref } = options;
     const { repository, tag = 'latest' } = splitReference(reference);
@@ -271,7 +278,7 @@ export class Images {
       target?: string;
       nocache?: boolean;
     } = {},
-  ): Promise<EngineApi.ImageID> {
+  ): Promise<ImageID> {
     const {
       dockerfile = 'Dockerfile',
       t,
@@ -330,7 +337,7 @@ export class Images {
   /** Deletes the images that no container uses and that `filters` selects. */
   async prune(
     options: RequestOptions & { filters?: Filters } = {},
-  ): Promise<EngineApi.ImagePruneResponse> {
+  ): Promise<ImagePruneResponse> {
     // The engine answers null when it deleted nothing, though its reference says an array (API 1.56).
     const { ImagesDeleted, SpaceReclaimed } = await this.#client.json(
       'POST',

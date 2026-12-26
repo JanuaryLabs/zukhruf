@@ -1,4 +1,4 @@
-import type { EngineApi } from '@zukhruf/docker';
+import type { ContainerState } from '@zukhruf/docker';
 
 import { errors } from './errors.ts';
 
@@ -10,8 +10,7 @@ export type ServiceState = {
   | { readonly state: 'exited'; readonly exitCode: number }
   | {
       readonly state:
-        | Exclude<NonNullable<EngineApi.ContainerState['Status']>, 'exited'>
-        | 'unknown';
+        Exclude<NonNullable<ContainerState['Status']>, 'exited'> | 'unknown';
     }
 );
 

@@ -294,6 +294,11 @@
       "version": "0.8.798",
       "description": "The pre-push Build proves the lint and the types of each pushed commit, as the hook of init does now (#8498): in .husky/pre-push.ts, 'lint' and 'typecheck' go first in the targets of the new Build(…) of @zukhruf/git-hooks that runs 'build' (a Build with no targets gets ['lint', 'typecheck', 'build']). Without them, a bump of NewestRelease that turns the lint or the typecheck of the repo red reached the remote. A target that one of the hook's Builds names already is not added. A Build whose targets are no array of strings, and a hook with no Build that runs 'build', stay, with a next step. After it, a push stops while the lint or the typecheck of a pushed commit fails.",
       "implementation": "./dist/migrations/update-0-8-798/prove-lint-and-typecheck-before-push.js"
+    },
+    "name-docker-engine-api-types": {
+      "version": "0.8.801",
+      "description": "@zukhruf/docker has no namespace EngineApi: it exports each type of the Engine API by its name, and EngineApi.Volume is VolumeInspect (#10138). In each TypeScript file, an import of EngineApi, under its name or an alias, becomes an import of the types that the file reads through it, and each EngineApi.X becomes X. A type whose name the file has already is imported as ZukhrufX. docker.EngineApi.X of a namespace import or an import … = require(…), and import('@zukhruf/docker').EngineApi.X, lose the namespace in place. A re-export, an export or an import alias of a namespace import, an import of EngineApi inside declare module, typeof EngineApi, an import alias of it, a comment, a string and a Markdown or MDX file stay, and a next step names the file and the line of each.",
+      "implementation": "./dist/migrations/update-0-8-801/name-docker-engine-api-types.js"
     }
   },
   "packageJsonUpdates": {

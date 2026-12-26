@@ -8,7 +8,11 @@ import type { Environment } from './context-store.ts';
 import { ConnectionFailedError } from './errors.ts';
 import type { SshHost } from './host.ts';
 import type { CancelOptions } from './options.ts';
-import { type Connection, type Dialer, isSocketFailure } from './transport.ts';
+import {
+  type Dialer,
+  type EngineConnection,
+  isSocketFailure,
+} from './transport.ts';
 
 /** The command that gives the engine of the Docker CLI on the SSH server (ADR 0002). */
 const ENGINE_HOST_COMMAND =
@@ -67,7 +71,7 @@ function counted(held: Disposable): RefState {
  * reads the end of the input of a hijacked connection, and its output stays
  * open. It comes with the hold of `refs` that its open took.
  */
-class ChannelConnection extends Duplex implements Connection {
+class ChannelConnection extends Duplex implements EngineConnection {
   readonly #channel: Duplex;
   readonly #refs: RefCount;
   #ref: RefState;
@@ -279,7 +283,7 @@ export class SshDialer implements Dialer {
    * the reason that it sends: sshd sends connect-failed under
    * AllowStreamLocalForwarding no.
    */
-  async dial(): Promise<Connection> {
+  async dial(): Promise<EngineConnection> {
     const opening = this.#refs.hold();
     try {
       const channel = await this.#client.dial('unix', this.#socketPath);

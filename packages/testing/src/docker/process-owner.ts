@@ -3,8 +3,8 @@ import pMemoize from 'p-memoize';
 import type {
   CancelOptions,
   Container,
+  ContainerCreateRequest,
   Docker,
-  EngineApi,
   OwnedContainer,
 } from '@zukhruf/docker';
 import {
@@ -43,7 +43,7 @@ export class ProcessOwner {
    * code. A create that fails or is aborted leaves no container.
    */
   async container(
-    body: EngineApi.ContainerCreateRequest,
+    body: ContainerCreateRequest,
     { name, ...cancel }: CancelOptions & { name?: string | undefined } = {},
   ): Promise<ProcessContainer> {
     const created = new ProcessContainer(
@@ -71,7 +71,7 @@ export class ProcessOwner {
    * its callers in this process share it.
    */
   readonly shared = pMemoize(
-    async (request: EngineApi.ContainerCreateRequest): Promise<ContainerUse> =>
+    async (request: ContainerCreateRequest): Promise<ContainerUse> =>
       new ContainerUse(
         await pullingMissingImages(
           this.#docker,

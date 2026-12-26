@@ -1,5 +1,7 @@
 # A platform below its API version fails, and is not ignored
 
+Amended on 2026-12-25 (#10138): the entry exports each type of the Engine API by its own name, and the type namespace `EngineApi` is gone. `EngineApi.OCIPlatform` below is `OCIPlatform`.
+
 `images.inspect()`, `images.save()` and `images.load()` take a platform (zukhruf backlog #3178, gap G5; text2sql #2756). The Engine API added the `platform` query parameter to their requests after API 1.44, the lowest version of the package ([Engine API version history](https://docs.docker.com/reference/api/engine/version-history/)):
 
 - API 1.48: `GET /images/get` and `POST /images/load` take one `platform`, a "JSON encoded OCI platform", such as `{"os": "linux", "architecture": "arm", "variant": "v5"}`.

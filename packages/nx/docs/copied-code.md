@@ -99,6 +99,11 @@ Both list each leaf of a JSON value at its path (`plugins[8]`, `targets.serve.ca
 **`src/migrations/migrations.test.ts` (the test 'each migration points at a module that exports a generator') → `src/testing/baseline.ts` (`migrated`, `exportsGenerator`).**
 Both turn the `implementation` of an entry (`./dist/….js`) into its source (`./src/….ts`), import it, and check that its default export is a function. What differs: the test collects each broken entry, and `migrated` throws at the first one and runs the function. Mirror every fix in both copies and name both files in the commit; a third place that loads a migration by its entry extracts it (backlog #10380).
 
+## The alias of an imported name that the file has already (migration)
+
+**`src/migrations/typescript-rewrite/import-adder.ts` (`ImportAdder.local`) → `src/migrations/update-0-8-801/name-docker-engine-api-types.ts` (`rewrite`, with `boundNames`).**
+Both import a name that the file has as `Zukhruf<Name>`. What differs: the source adds 2, 3, … when the alias is taken too, writes `zukhruf<Name>` for a name that starts with a small letter, and counts every identifier of the file as taken. The copy repeats the prefix, and counts only the names that clash with an imported type, because the `X` in `EngineApi.X` is an identifier too and would alias every type. Mirror every fix of the alias in both, and name both files in the commit. A third place that writes the alias extracts it (backlog #11197).
+
 ## Found when copy-check began to read shipped code (2026-12-16)
 
 | Copy                                                                                                                                       | Source                                                                      | What changed                                                                                                                                   |

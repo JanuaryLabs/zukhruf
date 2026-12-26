@@ -4,7 +4,7 @@ import pMemoize from 'p-memoize';
 import pg from 'pg';
 
 import { untilAborted } from '@zukhruf/async';
-import type { CancelOptions, EngineApi } from '@zukhruf/docker';
+import type { CancelOptions, ContainerCreateRequest } from '@zukhruf/docker';
 
 import {
   type ServiceContainer,
@@ -448,7 +448,7 @@ export class Postgres {
   async #request(
     database: string,
     cancel: CancelOptions,
-  ): Promise<[EngineApi.ContainerCreateRequest, ServiceOptions]> {
+  ): Promise<[ContainerCreateRequest, ServiceOptions]> {
     const { image, password, user, labels } = this.#options;
     const { mounts, flags } = await untilAborted(
       this.#resources(),

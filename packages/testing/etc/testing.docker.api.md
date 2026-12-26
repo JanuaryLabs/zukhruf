@@ -6,8 +6,8 @@
 
 import { CancelOptions } from '@zukhruf/docker';
 import { Container } from '@zukhruf/docker';
+import { ContainerCreateRequest } from '@zukhruf/docker';
 import { Docker } from '@zukhruf/docker';
-import { EngineApi } from '@zukhruf/docker';
 import { Environment } from '@zukhruf/ssh/config';
 import { Environment as Environment_2 } from '@zukhruf/docker';
 import { ExecResult } from '@zukhruf/docker';
@@ -69,14 +69,14 @@ export class DockerTestbed {
     defaults(input?: CancelOptions): Promise<OwnerLabels>;
     directory(): Promise<DockerDirectory>;
     image(tag: string, build: (docker: SharedDocker, cancel: CancelOptions) => Promise<unknown>, cancel?: CancelOptions): Promise<void>;
-    reuse(body: EngineApi.ContainerCreateRequest, options: ServiceOptions): Promise<SharedServer>;
-    run(body: EngineApi.ContainerCreateRequest, options?: {
+    reuse(body: ContainerCreateRequest, options: ServiceOptions): Promise<SharedServer>;
+    run(body: ContainerCreateRequest, options?: {
         name?: string;
     }): Promise<ExecResult>;
-    serve(body: EngineApi.ContainerCreateRequest, options: ServiceOptions & {
+    serve(body: ContainerCreateRequest, options: ServiceOptions & {
         name?: string;
     }): Promise<DedicatedServer>;
-    start(body: EngineApi.ContainerCreateRequest, options?: {
+    start(body: ContainerCreateRequest, options?: {
         name?: string;
         wait?: Wait<{
             container: Container;

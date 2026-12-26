@@ -2,7 +2,7 @@ import type { RequestOptions } from '@zukhruf/docker';
 import { type Lease, LeaseController } from '@zukhruf/lease';
 
 /** The container that a lease stands for. */
-interface HeldContainer extends AsyncDisposable {
+export interface HeldContainer extends AsyncDisposable {
   readonly id: string;
   /** Aborts when the container ends and this process did not end it. */
   readonly lost: AbortSignal;

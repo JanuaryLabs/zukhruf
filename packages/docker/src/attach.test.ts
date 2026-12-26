@@ -8,7 +8,7 @@ import {
   ContainerNotFoundError,
   ContainerNotRunningError,
   Docker,
-  type EngineApi,
+  type EventMessage,
   NetworkNotFoundError,
 } from './index.ts';
 import {
@@ -491,7 +491,7 @@ describe('containers.run()', () => {
         output: 'out\nerr\n',
       });
       const actions: string[] = [];
-      await events.find((event: EngineApi.EventMessage) => {
+      await events.find((event: EventMessage) => {
         actions.push(event.Action ?? '');
         return event.Action === 'destroy';
       });

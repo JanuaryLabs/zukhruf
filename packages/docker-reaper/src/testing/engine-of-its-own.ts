@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { Docker, type EngineApi } from '@zukhruf/docker';
+import { type ContainerSummary, Docker } from '@zukhruf/docker';
 import { TemporaryFiles } from '@zukhruf/fs';
 
 import { skip } from './engine.ts';
@@ -79,7 +79,7 @@ export async function engineOfItsOwn(
     docker: inner,
     /** The host of the engine: a path in this container is a path of its host. */
     host: container,
-    containers: (): Promise<EngineApi.ContainerSummary[]> =>
+    containers: (): Promise<ContainerSummary[]> =>
       inner.containers.list({ all: true }),
     boot,
     kill: () =>

@@ -1,5 +1,6 @@
 // The bodies and answers of the Engine API, with the names of its reference
-// (https://docs.docker.com/reference/api/engine/). Types only.
+// (https://docs.docker.com/reference/api/engine/), or of Moby where it gives
+// none. VolumeInspect is the volume, because Volume is the handle. Types only.
 
 /** The answer of GET /info. Each field is optional, as in the reference. */
 export interface SystemInfo {
@@ -394,8 +395,8 @@ export interface ContainerPathStat {
   linkTarget: string;
 }
 
-/** A volume, as GET /volumes/{name} gives it. */
-export interface Volume {
+/** A volume, as GET /volumes/{name} gives it. The reference names it Volume, which is the handle in this package; VolumeInspect is the name of its operation. */
+export interface VolumeInspect {
   Name: string;
   Driver: string;
   Mountpoint: string;
@@ -417,7 +418,7 @@ export interface VolumeCreateRequest {
 
 /** The answer of GET /volumes. */
 export interface VolumeListResponse {
-  Volumes: Volume[] | null;
+  Volumes: VolumeInspect[] | null;
   Warnings: string[] | null;
 }
 

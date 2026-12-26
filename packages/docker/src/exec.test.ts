@@ -10,7 +10,7 @@ import {
   ContainerNotFoundError,
   ContainerNotRunningError,
   Docker,
-  type EngineApi,
+  type EventMessage,
   type ExecResult,
   IncompleteOutputError,
 } from './index.ts';
@@ -277,7 +277,7 @@ describe('container.exec()', () => {
         await rejected;
         // The Action of exec_create carries the command; exec_die only the execID.
         let execID: string | undefined;
-        await events.find((event: EngineApi.EventMessage) => {
+        await events.find((event: EventMessage) => {
           const id = event.Actor?.Attributes?.execID;
           if (event.Action?.startsWith('exec_create') === true) {
             if (event.Action.includes('touch /tmp/done')) execID = id;

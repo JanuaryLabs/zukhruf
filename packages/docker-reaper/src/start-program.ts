@@ -1,7 +1,8 @@
 import {
   BindSourceNotFoundError,
+  type ContainerCreateRequest,
   type Docker,
-  type EngineApi,
+  type HostConfig,
   type OutputChunk,
   type OwnedContainer,
 } from '@zukhruf/docker';
@@ -16,8 +17,8 @@ export interface Program {
   /** Where it is in the container. Each list of containers returns the command, so the program is a file. */
   path: string;
   script: string;
-  body: EngineApi.ContainerCreateRequest & {
-    HostConfig: EngineApi.HostConfig;
+  body: ContainerCreateRequest & {
+    HostConfig: HostConfig;
   };
 }
 

@@ -109,7 +109,7 @@ export interface EngineRequest {
 }
 
 /** The answer that is an error: its status and the request that got it. A DockerEngineError is one too. */
-export interface EngineAnswer {
+export interface EngineErrorAnswer {
   /** The HTTP status; undefined for an error in the progress of a pull, a push or a load. */
   readonly status: number | undefined;
   readonly request: EngineRequest;
@@ -144,7 +144,11 @@ export class DockerEngineError extends DockerError {
   /** The request that got the error. */
   readonly request: EngineRequest;
 
-  constructor(message: string, answer: EngineAnswer, options?: ErrorOptions) {
+  constructor(
+    message: string,
+    answer: EngineErrorAnswer,
+    options?: ErrorOptions,
+  ) {
     super(message, options);
     this.name = 'DockerEngineError';
     this.status = answer.status;
@@ -161,7 +165,7 @@ export class ContainerNotFoundError extends DockerEngineError {
 
   constructor(
     message: string,
-    answer: EngineAnswer,
+    answer: EngineErrorAnswer,
     container: string,
     options?: ErrorOptions,
   ) {
@@ -184,7 +188,7 @@ export class ContainerNotRunningError extends DockerEngineError {
 
   constructor(
     message: string,
-    answer: EngineAnswer,
+    answer: EngineErrorAnswer,
     container: string,
     state: string,
     options?: ErrorOptions,
@@ -204,7 +208,7 @@ export class NameConflictError extends DockerEngineError {
 
   constructor(
     message: string,
-    answer: EngineAnswer,
+    answer: EngineErrorAnswer,
     kind: 'container' | 'network' | 'volume',
     takenName: string,
     options?: ErrorOptions,
@@ -222,7 +226,7 @@ export class ContainerRunningError extends DockerEngineError {
 
   constructor(
     message: string,
-    answer: EngineAnswer,
+    answer: EngineErrorAnswer,
     container: string,
     options?: ErrorOptions,
   ) {
@@ -238,7 +242,7 @@ export class ImageNotFoundError extends DockerEngineError {
 
   constructor(
     message: string,
-    answer: EngineAnswer,
+    answer: EngineErrorAnswer,
     image: string,
     options?: ErrorOptions,
   ) {
@@ -254,7 +258,7 @@ export class NetworkNotFoundError extends DockerEngineError {
 
   constructor(
     message: string,
-    answer: EngineAnswer,
+    answer: EngineErrorAnswer,
     network: string,
     options?: ErrorOptions,
   ) {
@@ -270,7 +274,7 @@ export class VolumeNotFoundError extends DockerEngineError {
 
   constructor(
     message: string,
-    answer: EngineAnswer,
+    answer: EngineErrorAnswer,
     volume: string,
     options?: ErrorOptions,
   ) {
@@ -286,7 +290,7 @@ export class VolumeInUseError extends DockerEngineError {
 
   constructor(
     message: string,
-    answer: EngineAnswer,
+    answer: EngineErrorAnswer,
     volume: string,
     options?: ErrorOptions,
   ) {
@@ -304,7 +308,7 @@ export class NetworkInUseError extends DockerEngineError {
 
   constructor(
     message: string,
-    answer: EngineAnswer,
+    answer: EngineErrorAnswer,
     network: string,
     containers: string[],
     options?: ErrorOptions,
@@ -322,7 +326,7 @@ export class ImageInUseError extends DockerEngineError {
 
   constructor(
     message: string,
-    answer: EngineAnswer,
+    answer: EngineErrorAnswer,
     image: string,
     options?: ErrorOptions,
   ) {
@@ -339,7 +343,7 @@ export class BindSourceNotFoundError extends DockerEngineError {
 
   constructor(
     message: string,
-    answer: EngineAnswer,
+    answer: EngineErrorAnswer,
     source: string,
     options?: ErrorOptions,
   ) {
@@ -357,7 +361,7 @@ export class PathNotFoundError extends DockerEngineError {
 
   constructor(
     message: string,
-    answer: EngineAnswer,
+    answer: EngineErrorAnswer,
     container: string,
     path: string,
     options?: ErrorOptions,
@@ -379,7 +383,7 @@ export class NotAFileError extends DockerEngineError {
 
   constructor(
     message: string,
-    answer: EngineAnswer,
+    answer: EngineErrorAnswer,
     container: string,
     path: string,
     kind: 'directory' | 'symlink' | 'link' | 'other',
@@ -401,7 +405,7 @@ export class ReadOnlyPathError extends DockerEngineError {
 
   constructor(
     message: string,
-    answer: EngineAnswer,
+    answer: EngineErrorAnswer,
     container: string,
     path: string,
     options?: ErrorOptions,
@@ -426,7 +430,7 @@ export class BuildFailedError extends DockerEngineError {
 
   constructor(
     message: string,
-    answer: EngineAnswer,
+    answer: EngineErrorAnswer,
     vertex: string | undefined,
     output: string,
     options?: ErrorOptions,

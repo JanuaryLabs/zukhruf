@@ -13,7 +13,6 @@ import { RequestOptions } from '@zukhruf/docker';
 // @public
 export class DockerLease implements Lease, AsyncDisposable {
     [Symbol.asyncDispose](): Promise<void>;
-    // Warning: (ae-forgotten-export) The symbol "HeldContainer" needs to be exported by the entry point index.d.ts
     constructor(container: HeldContainer, subject: string);
     abandon(): void;
     get id(): string;
@@ -45,6 +44,15 @@ export class DockerLeaseWarning extends Error {
     readonly code = "ZUKHRUF_DOCKER_LEASE_REMOVE_FAILED";
     // (undocumented)
     readonly detail: string;
+}
+
+// @public
+export interface HeldContainer extends AsyncDisposable {
+    abandon(): void;
+    // (undocumented)
+    readonly id: string;
+    isHeld(options: RequestOptions): Promise<boolean>;
+    readonly lost: AbortSignal;
 }
 
 // @public

@@ -12,7 +12,7 @@ import {
   selectEngine,
 } from './context-store.ts';
 import { isSystemInfo } from './engine-answers.ts';
-import type * as EngineApi from './engine-api.ts';
+import type { EventMessage, SystemInfo } from './engine-api.ts';
 import { EngineClient } from './engine-client.ts';
 import { parseHost } from './host.ts';
 import { Images } from './images.ts';
@@ -27,7 +27,7 @@ import {
 } from './transport.ts';
 import { Volumes } from './volumes.ts';
 
-function isEventMessage(value: unknown): value is EngineApi.EventMessage {
+function isEventMessage(value: unknown): value is EventMessage {
   return typeof value === 'object' && value !== null;
 }
 
@@ -127,7 +127,7 @@ export class Docker implements AsyncDisposable {
     return listContexts(options.environment);
   }
 
-  async info(options: RequestOptions = {}): Promise<EngineApi.SystemInfo> {
+  async info(options: RequestOptions = {}): Promise<SystemInfo> {
     return this.#client.json('GET', '/info', isSystemInfo, {
       ...options,
       ref: options.ref,
@@ -142,7 +142,7 @@ export class Docker implements AsyncDisposable {
    */
   async *events(
     options: RequestOptions & { since?: number; filters?: Filters } = {},
-  ): AsyncIterable<EngineApi.EventMessage> {
+  ): AsyncIterable<EventMessage> {
     const { since, filters, signal, ref } = options;
     const response = await this.#client.stream('GET', '/events', {
       query: { since, filters },

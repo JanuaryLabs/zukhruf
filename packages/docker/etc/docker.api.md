@@ -13,7 +13,14 @@ import { RequestOptions as RequestOptions_2 } from 'node:http';
 import { WallClock } from '@zukhruf/async';
 
 // @public
-type AuthConfig = {
+export interface AnswerGuard<Answer> {
+    // (undocumented)
+    (body: unknown): body is Answer;
+    readonly expected: string;
+}
+
+// @public
+export type AuthConfig = {
     username: string;
     password: string;
     serveraddress?: string;
@@ -25,8 +32,7 @@ type AuthConfig = {
 
 // @public
 export class BindSourceNotFoundError extends DockerEngineError {
-    // Warning: (ae-forgotten-export) The symbol "EngineAnswer" needs to be exported by the entry point index.d.ts
-    constructor(message: string, answer: EngineAnswer, source: string, options?: ErrorOptions);
+    constructor(message: string, answer: EngineErrorAnswer, source: string, options?: ErrorOptions);
     readonly source: string;
 }
 
@@ -47,7 +53,7 @@ export type BuildContext =
 
 // @public
 export class BuildFailedError extends DockerEngineError {
-    constructor(message: string, answer: EngineAnswer, vertex: string | undefined, output: string, options?: ErrorOptions);
+    constructor(message: string, answer: EngineErrorAnswer, vertex: string | undefined, output: string, options?: ErrorOptions);
     readonly output: string;
     readonly vertex: string | undefined;
 }
@@ -97,7 +103,6 @@ export type ConnectOptions = CancelOptions & {
 
 // @public
 export class Container {
-    // Warning: (ae-forgotten-export) The symbol "EngineClient" needs to be exported by the entry point index.d.ts
     constructor(client: EngineClient, id: string, clock: WallClock);
     attach(options?: RequestOptions & {
         stdin?: boolean;
@@ -107,18 +112,16 @@ export class Container {
         comment?: string;
         changes?: string[];
         pause?: boolean;
-    }): Promise<EngineApi_2.ImageID>;
-    exec(body: EngineApi_2.ExecConfig, options?: RequestOptions & {
+    }): Promise<ImageID>;
+    exec(body: ExecConfig, options?: RequestOptions & {
         stdin?: string | Uint8Array;
     }): Promise<ExecResult>;
     followLogs(options?: RequestOptions & LogQuery): AsyncIterable<OutputChunk>;
     getArchive(path: string, options?: RequestOptions): Promise<ReadableStream<Uint8Array>>;
     // (undocumented)
     readonly id: string;
-    // Warning: (ae-forgotten-export) The symbol "EngineApi_2" needs to be exported by the entry point index.d.ts
-    //
     // (undocumented)
-    inspect(options?: RequestOptions): Promise<EngineApi_2.ContainerInspectResponse>;
+    inspect(options?: RequestOptions): Promise<ContainerInspectResponse>;
     kill(processSignal?: string, options?: RequestOptions): Promise<void>;
     logs(options?: RequestOptions & LogQuery): Promise<Output>;
     // (undocumented)
@@ -142,11 +145,11 @@ export class Container {
     restart(options?: RequestOptions & {
         t?: number;
     }): Promise<void>;
-    spawn(body: EngineApi_2.ExecConfig, options?: RequestOptions & {
+    spawn(body: ExecConfig, options?: RequestOptions & {
         stdin?: boolean;
     }): Promise<ExecProcess>;
     start(options?: RequestOptions): Promise<void>;
-    stat(path: string, options?: RequestOptions): Promise<EngineApi_2.ContainerPathStat | undefined>;
+    stat(path: string, options?: RequestOptions): Promise<ContainerPathStat | undefined>;
     stop(options?: RequestOptions & {
         t?: number;
     }): Promise<void>;
@@ -155,7 +158,7 @@ export class Container {
     // (undocumented)
     wait(options?: RequestOptions & {
         condition?: 'not-running' | 'next-exit' | 'removed';
-    }): Promise<EngineApi_2.ContainerWaitResponse>;
+    }): Promise<ContainerWaitResponse>;
     writeFiles(files: ContainerFile[], options?: RequestOptions): Promise<void>;
     // (undocumented)
     writeFiles(files: ContainerUserFile[], options: RequestOptions & {
@@ -164,7 +167,7 @@ export class Container {
 }
 
 // @public
-interface ContainerConfig {
+export interface ContainerConfig {
     // (undocumented)
     AttachStderr?: boolean;
     // (undocumented)
@@ -217,13 +220,13 @@ interface ContainerConfig {
 }
 
 // @public
-type ContainerCreateRequest = ContainerConfig & {
+export type ContainerCreateRequest = ContainerConfig & {
     HostConfig?: HostConfig;
     NetworkingConfig?: NetworkingConfig;
 };
 
 // @public
-interface ContainerCreateResponse {
+export interface ContainerCreateResponse {
     // (undocumented)
     Id: string;
     // (undocumented)
@@ -246,7 +249,7 @@ export type ContainerFile = {
 };
 
 // @public
-interface ContainerInspectResponse {
+export interface ContainerInspectResponse {
     // (undocumented)
     Args?: string[];
     // (undocumented)
@@ -281,21 +284,21 @@ interface ContainerInspectResponse {
 
 // @public
 export class ContainerNotFoundError extends DockerEngineError {
-    constructor(message: string, answer: EngineAnswer, container: string, options?: ErrorOptions);
+    constructor(message: string, answer: EngineErrorAnswer, container: string, options?: ErrorOptions);
     // (undocumented)
     readonly container: string;
 }
 
 // @public
 export class ContainerNotRunningError extends DockerEngineError {
-    constructor(message: string, answer: EngineAnswer, container: string, state: string, options?: ErrorOptions);
+    constructor(message: string, answer: EngineErrorAnswer, container: string, state: string, options?: ErrorOptions);
     // (undocumented)
     readonly container: string;
     readonly state: string;
 }
 
 // @public
-interface ContainerPathStat {
+export interface ContainerPathStat {
     linkTarget: string;
     mode: number;
     // (undocumented)
@@ -309,17 +312,23 @@ interface ContainerPathStat {
 // @public
 export class ContainerProcess implements AsyncIterable<OutputChunk> {
     [Symbol.asyncIterator](): AsyncIterator<OutputChunk>;
-    // Warning: (ae-forgotten-export) The symbol "HijackedConnection" needs to be exported by the entry point index.d.ts
-    // Warning: (ae-forgotten-export) The symbol "ContainerProcessOptions" needs to be exported by the entry point index.d.ts
     constructor(connection: HijackedConnection, options: ContainerProcessOptions);
     collect(): Promise<ExecResult>;
     get exitCode(): Promise<number>;
     readonly stdin: WritableStream<Uint8Array> | undefined;
 }
 
+// @public (undocumented)
+export interface ContainerProcessOptions {
+    exitCode: (outputEnded: Promise<void>) => Promise<number>;
+    signal?: AbortSignal | undefined;
+    stdin: boolean;
+    tty: boolean;
+}
+
 // @public
 export class ContainerRunningError extends DockerEngineError {
-    constructor(message: string, answer: EngineAnswer, container: string, options?: ErrorOptions);
+    constructor(message: string, answer: EngineErrorAnswer, container: string, options?: ErrorOptions);
     // (undocumented)
     readonly container: string;
 }
@@ -328,29 +337,29 @@ export class ContainerRunningError extends DockerEngineError {
 export class Containers {
     constructor(client: EngineClient, images: Images, clock: WallClock);
     // (undocumented)
-    create(body: EngineApi_2.ContainerCreateRequest, options?: RequestOptions & {
+    create(body: ContainerCreateRequest, options?: RequestOptions & {
         name?: string;
         platform?: string;
     }): Promise<OwnedContainer>;
-    createOrGet(body: EngineApi_2.ContainerCreateRequest, options: RequestOptions & {
+    createOrGet(body: ContainerCreateRequest, options: RequestOptions & {
         name: string;
         platform?: string;
     }): Promise<Created<'container', OwnedContainer, Container>>;
     find(nameOrId: string, options?: RequestOptions): Promise<Container | undefined>;
-    inspect(nameOrId: string, options?: RequestOptions): Promise<EngineApi_2.ContainerInspectResponse | undefined>;
+    inspect(nameOrId: string, options?: RequestOptions): Promise<ContainerInspectResponse | undefined>;
     // (undocumented)
     list(options?: RequestOptions & {
         all?: boolean;
         filters?: Filters;
-    }): Promise<EngineApi_2.ContainerSummary[]>;
-    run(body: EngineApi_2.ContainerCreateRequest, options?: RequestOptions & {
+    }): Promise<ContainerSummary[]>;
+    run(body: ContainerCreateRequest, options?: RequestOptions & {
         name?: string;
         platform?: string;
     }): Promise<ExecResult>;
 }
 
 // @public (undocumented)
-interface ContainerState {
+export interface ContainerState {
     // (undocumented)
     Dead?: boolean;
     // (undocumented)
@@ -380,7 +389,7 @@ interface ContainerState {
 }
 
 // @public
-interface ContainerSummary {
+export interface ContainerSummary {
     // (undocumented)
     Command?: string;
     // (undocumented)
@@ -426,7 +435,7 @@ export type ContainerUserFile = {
 };
 
 // @public
-interface ContainerWaitResponse {
+export interface ContainerWaitResponse {
     // (undocumented)
     Error?: {
         Message?: string;
@@ -450,7 +459,7 @@ export type Created<Key extends string, Owned, Found> = ({
 } & Record<Key, Found>);
 
 // @public
-interface DeviceMapping {
+export interface DeviceMapping {
     CgroupPermissions?: string;
     // (undocumented)
     PathInContainer?: string;
@@ -459,7 +468,7 @@ interface DeviceMapping {
 }
 
 // @public
-interface DeviceRequest {
+export interface DeviceRequest {
     Capabilities?: string[][];
     Count?: number;
     // (undocumented)
@@ -468,6 +477,14 @@ interface DeviceRequest {
     Driver?: string;
     // (undocumented)
     Options?: Record<string, string>;
+}
+
+// @public
+export interface Dialer {
+    close(): Promise<void>;
+    dial(): EngineConnection | Promise<EngineConnection>;
+    endInput(connection: Duplex): void;
+    isConnectionFailure(error: unknown): boolean;
 }
 
 // @public
@@ -486,13 +503,13 @@ export class Docker implements AsyncDisposable {
     events(options?: RequestOptions & {
         since?: number;
         filters?: Filters;
-    }): AsyncIterable<EngineApi_2.EventMessage>;
+    }): AsyncIterable<EventMessage>;
     // (undocumented)
     readonly host: string;
     // (undocumented)
     readonly images: Images;
     // (undocumented)
-    info(options?: RequestOptions): Promise<EngineApi_2.SystemInfo>;
+    info(options?: RequestOptions): Promise<SystemInfo>;
     // (undocumented)
     readonly networks: Networks;
     // (undocumented)
@@ -514,8 +531,7 @@ export interface DockerContext {
 
 // @public
 export class DockerEngineError extends DockerError {
-    constructor(message: string, answer: EngineAnswer, options?: ErrorOptions);
-    // Warning: (ae-forgotten-export) The symbol "EngineRequest" needs to be exported by the entry point index.d.ts
+    constructor(message: string, answer: EngineErrorAnswer, options?: ErrorOptions);
     readonly request: EngineRequest;
     readonly status: number | undefined;
 }
@@ -526,7 +542,7 @@ export class DockerError extends Error {
 }
 
 // @public
-interface EndpointSettings {
+export interface EndpointSettings {
     // (undocumented)
     Aliases?: string[];
     // (undocumented)
@@ -547,54 +563,82 @@ interface EndpointSettings {
     NetworkID?: string;
 }
 
-declare namespace EngineApi {
-    export {
-        SystemInfo,
-        PortBinding,
-        ContainerConfig,
-        Mount,
-        DeviceMapping,
-        DeviceRequest,
-        Ulimit,
-        OCIPlatform,
-        HostConfig,
-        EndpointSettings,
-        NetworkingConfig,
-        ContainerCreateRequest,
-        ContainerCreateResponse,
-        ContainerState,
-        MountPoint,
-        ContainerInspectResponse,
-        ContainerSummary,
-        ContainerWaitResponse,
-        ImageInspect,
-        ImageRootFS,
-        AuthConfig,
-        ExecConfig,
-        ExecInspectResponse,
-        EventMessage,
-        ContainerPathStat,
-        Volume_2 as Volume,
-        VolumeCreateRequest,
-        VolumeListResponse,
-        IPAM,
-        NetworkCreateRequest,
-        NetworkSummary,
-        NetworkInspect,
-        NetworkConnectRequest,
-        NetworkPruneResponse,
-        ImageDeleteResponseItem,
-        ImagePruneResponse,
-        ImageID,
-        ImageSummary
-    }
+// @public
+export class EngineClient {
+    constructor(host: string, transport: Transport, apiVersion?: string, streams?: Set<Readable>, disposal?: AbortController);
+    close(): Promise<void>;
+    error(response: EngineResponse, method: string, path: string): DockerEngineError;
+    exchange(method: string, path: string, options: EngineRequestOptions): Promise<EngineResponse>;
+    hijack(method: string, path: string, options: EngineRequestOptions): Promise<HijackedConnection>;
+    json<Answer>(method: string, path: string, isAnswer: AnswerGuard<Answer>, options: EngineRequestOptions): Promise<Answer>;
+    request(method: string, path: string, options: EngineRequestOptions): Promise<EngineResponse>;
+    requireApiVersion(minimumVersion: string, call: string): void;
+    stream(method: string, path: string, options: EngineRequestOptions): Promise<IncomingMessage>;
+    unref(connection: Duplex): void;
+    versioned(apiVersion: string): EngineClient;
+}
+
+// @public
+export interface EngineConnection extends Duplex {
+    // (undocumented)
+    ref(): unknown;
+    // (undocumented)
+    setKeepAlive(enable?: boolean, initialDelay?: number): unknown;
+    // (undocumented)
+    setTimeout(timeout: number): unknown;
+    // (undocumented)
+    unref(): unknown;
+}
+
+// @public
+export interface EngineErrorAnswer {
+    // (undocumented)
+    readonly request: EngineRequest;
+    readonly status: number | undefined;
+}
+
+// @public
+export type EngineQuery = Record<string, string | number | boolean | string[] | Filters | undefined>;
+
+// @public
+export interface EngineRequest {
+    // (undocumented)
+    readonly method: string;
+    // (undocumented)
+    readonly path: string;
+}
+
+// @public (undocumented)
+export interface EngineRequestOptions {
+    body?: unknown;
+    content?: {
+        type: string;
+        data: Uint8Array | AsyncIterable<Uint8Array>;
+    } | undefined;
+    // (undocumented)
+    headers?: Record<string, string> | undefined;
+    // (undocumented)
+    query?: EngineQuery | undefined;
+    ref: boolean | undefined;
+    // (undocumented)
+    signal?: AbortSignal | undefined;
+}
+
+// @public (undocumented)
+export interface EngineResponse {
+    // (undocumented)
+    body: Buffer;
+    // (undocumented)
+    headers: IncomingHttpHeaders;
+    // (undocumented)
+    status: number;
 }
 
 // @public
 export type Environment = Readonly<Record<string, string | undefined>>;
 
 // @public
-interface EventMessage {
+export interface EventMessage {
     Action?: string;
     // (undocumented)
     Actor?: {
@@ -610,7 +654,7 @@ interface EventMessage {
 }
 
 // @public
-interface ExecConfig {
+export interface ExecConfig {
     // (undocumented)
     Cmd: string[];
     ConsoleSize?: [number, number] | null;
@@ -629,7 +673,7 @@ interface ExecConfig {
 }
 
 // @public
-interface ExecInspectResponse {
+export interface ExecInspectResponse {
     // (undocumented)
     CanRemove?: boolean;
     // (undocumented)
@@ -660,10 +704,17 @@ interface ExecInspectResponse {
 
 // @public
 export class ExecProcess extends ContainerProcess {
-    // Warning: (ae-forgotten-export) The symbol "ExecProcessOptions" needs to be exported by the entry point index.d.ts
     constructor(connection: HijackedConnection, options: ExecProcessOptions);
     readonly id: string;
-    inspect(options?: RequestOptions): Promise<EngineApi_2.ExecInspectResponse>;
+    inspect(options?: RequestOptions): Promise<ExecInspectResponse>;
+}
+
+// @public
+export interface ExecProcessOptions extends ContainerProcessOptions {
+    // (undocumented)
+    id: string;
+    // (undocumented)
+    inspect: (options: RequestOptions) => Promise<ExecInspectResponse>;
 }
 
 // @public (undocumented)
@@ -676,7 +727,14 @@ export interface ExecResult extends Output {
 export type Filters = Record<string, string[]>;
 
 // @public
-interface HostConfig {
+export interface HijackedConnection {
+    endInput(): void;
+    readonly head: Buffer;
+    readonly socket: Duplex;
+}
+
+// @public
+export interface HostConfig {
     // (undocumented)
     AutoRemove?: boolean;
     // (undocumented)
@@ -744,7 +802,7 @@ interface HostConfig {
 }
 
 // @public
-interface ImageDeleteResponseItem {
+export interface ImageDeleteResponseItem {
     // (undocumented)
     Deleted?: string;
     // (undocumented)
@@ -752,13 +810,13 @@ interface ImageDeleteResponseItem {
 }
 
 // @public
-interface ImageID {
+export interface ImageID {
     // (undocumented)
     ID: string;
 }
 
 // @public
-interface ImageInspect {
+export interface ImageInspect {
     // (undocumented)
     Architecture?: string;
     Comment?: string;
@@ -784,20 +842,20 @@ interface ImageInspect {
 
 // @public
 export class ImageInUseError extends DockerEngineError {
-    constructor(message: string, answer: EngineAnswer, image: string, options?: ErrorOptions);
+    constructor(message: string, answer: EngineErrorAnswer, image: string, options?: ErrorOptions);
     // (undocumented)
     readonly image: string;
 }
 
 // @public
 export class ImageNotFoundError extends DockerEngineError {
-    constructor(message: string, answer: EngineAnswer, image: string, options?: ErrorOptions);
+    constructor(message: string, answer: EngineErrorAnswer, image: string, options?: ErrorOptions);
     // (undocumented)
     readonly image: string;
 }
 
 // @public
-interface ImagePruneResponse {
+export interface ImagePruneResponse {
     // (undocumented)
     ImagesDeleted: ImageDeleteResponseItem[];
     // (undocumented)
@@ -805,7 +863,7 @@ interface ImagePruneResponse {
 }
 
 // @public (undocumented)
-interface ImageRootFS {
+export interface ImageRootFS {
     Layers?: string[];
     // (undocumented)
     Type?: string;
@@ -822,27 +880,27 @@ export class Images {
         platform?: string;
         target?: string;
         nocache?: boolean;
-    }): Promise<EngineApi_2.ImageID>;
+    }): Promise<ImageID>;
     inspect(reference: string, options?: RequestOptions & {
-        platform?: EngineApi_2.OCIPlatform;
-    }): Promise<EngineApi_2.ImageInspect | undefined>;
+        platform?: OCIPlatform;
+    }): Promise<ImageInspect | undefined>;
     // (undocumented)
     list(options?: RequestOptions & {
         all?: boolean;
         filters?: Filters;
-    }): Promise<EngineApi_2.ImageSummary[]>;
+    }): Promise<ImageSummary[]>;
     load(archive: ReadableStream<Uint8Array> | Uint8Array, options?: RequestOptions & {
         platform?: PlatformOption;
     }): Promise<void>;
     prune(options?: RequestOptions & {
         filters?: Filters;
-    }): Promise<EngineApi_2.ImagePruneResponse>;
+    }): Promise<ImagePruneResponse>;
     pull(reference: string, options?: RequestOptions & {
         platform?: string;
-        auth?: EngineApi_2.AuthConfig;
+        auth?: AuthConfig;
     }): Promise<void>;
     push(reference: string, options: RequestOptions & {
-        auth: EngineApi_2.AuthConfig;
+        auth: AuthConfig;
     }): Promise<void>;
     remove(reference: string, options?: RequestOptions & {
         force?: boolean;
@@ -855,7 +913,7 @@ export class Images {
 }
 
 // @public
-interface ImageSummary {
+export interface ImageSummary {
     // (undocumented)
     Containers: number;
     // (undocumented)
@@ -885,7 +943,7 @@ export class IncompleteOutputError extends DockerError {
 }
 
 // @public
-interface IPAM {
+export interface IPAM {
     // (undocumented)
     Config?: {
         Subnet?: string;
@@ -909,7 +967,7 @@ export interface LogQuery {
 }
 
 // @public
-interface Mount {
+export interface Mount {
     // (undocumented)
     BindOptions?: {
         Propagation?: string;
@@ -942,7 +1000,7 @@ interface Mount {
 }
 
 // @public
-interface MountPoint {
+export interface MountPoint {
     // (undocumented)
     Destination?: string;
     // (undocumented)
@@ -963,7 +1021,7 @@ interface MountPoint {
 
 // @public
 export class NameConflictError extends DockerEngineError {
-    constructor(message: string, answer: EngineAnswer, kind: 'container' | 'network' | 'volume', takenName: string, options?: ErrorOptions);
+    constructor(message: string, answer: EngineErrorAnswer, kind: 'container' | 'network' | 'volume', takenName: string, options?: ErrorOptions);
     // (undocumented)
     readonly kind: 'container' | 'network' | 'volume';
     readonly takenName: string;
@@ -973,7 +1031,7 @@ export class NameConflictError extends DockerEngineError {
 export class Network {
     constructor(client: EngineClient, id: string);
     // (undocumented)
-    connect(container: Container, endpoint?: EngineApi_2.NetworkConnectRequest['EndpointConfig'], options?: RequestOptions): Promise<void>;
+    connect(container: Container, endpoint?: NetworkConnectRequest['EndpointConfig'], options?: RequestOptions): Promise<void>;
     // (undocumented)
     disconnect(container: Container, options?: RequestOptions & {
         force?: boolean;
@@ -981,12 +1039,12 @@ export class Network {
     // (undocumented)
     readonly id: string;
     // (undocumented)
-    inspect(options?: RequestOptions): Promise<EngineApi_2.NetworkInspect>;
+    inspect(options?: RequestOptions): Promise<NetworkInspect>;
     remove(options?: RequestOptions): Promise<void>;
 }
 
 // @public
-interface NetworkConnectRequest {
+export interface NetworkConnectRequest {
     // (undocumented)
     Container: string;
     // (undocumented)
@@ -994,7 +1052,7 @@ interface NetworkConnectRequest {
 }
 
 // @public
-interface NetworkCreateRequest {
+export interface NetworkCreateRequest {
     // (undocumented)
     Attachable?: boolean;
     // (undocumented)
@@ -1026,13 +1084,13 @@ interface NetworkCreateRequest {
 }
 
 // @public
-interface NetworkingConfig {
+export interface NetworkingConfig {
     // (undocumented)
     EndpointsConfig?: Record<string, EndpointSettings>;
 }
 
 // @public
-interface NetworkInspect extends NetworkSummary {
+export interface NetworkInspect extends NetworkSummary {
     Containers?: Record<string, {
         Name?: string;
         EndpointID?: string;
@@ -1044,7 +1102,7 @@ interface NetworkInspect extends NetworkSummary {
 
 // @public
 export class NetworkInUseError extends DockerEngineError {
-    constructor(message: string, answer: EngineAnswer, network: string, containers: string[], options?: ErrorOptions);
+    constructor(message: string, answer: EngineErrorAnswer, network: string, containers: string[], options?: ErrorOptions);
     readonly containers: string[];
     // (undocumented)
     readonly network: string;
@@ -1052,13 +1110,13 @@ export class NetworkInUseError extends DockerEngineError {
 
 // @public
 export class NetworkNotFoundError extends DockerEngineError {
-    constructor(message: string, answer: EngineAnswer, network: string, options?: ErrorOptions);
+    constructor(message: string, answer: EngineErrorAnswer, network: string, options?: ErrorOptions);
     // (undocumented)
     readonly network: string;
 }
 
 // @public
-interface NetworkPruneResponse {
+export interface NetworkPruneResponse {
     // (undocumented)
     NetworksDeleted: string[];
 }
@@ -1066,20 +1124,20 @@ interface NetworkPruneResponse {
 // @public
 export class Networks {
     constructor(client: EngineClient);
-    create(body: EngineApi_2.NetworkCreateRequest, options?: RequestOptions): Promise<OwnedNetwork>;
-    createOrGet(body: EngineApi_2.NetworkCreateRequest, options?: RequestOptions): Promise<Created<'network', OwnedNetwork, Network>>;
+    create(body: NetworkCreateRequest, options?: RequestOptions): Promise<OwnedNetwork>;
+    createOrGet(body: NetworkCreateRequest, options?: RequestOptions): Promise<Created<'network', OwnedNetwork, Network>>;
     find(nameOrId: string, options?: RequestOptions): Promise<Network | undefined>;
     // (undocumented)
     list(options?: RequestOptions & {
         filters?: Filters;
-    }): Promise<EngineApi_2.NetworkSummary[]>;
+    }): Promise<NetworkSummary[]>;
     prune(options?: RequestOptions & {
         filters?: Filters;
-    }): Promise<EngineApi_2.NetworkPruneResponse>;
+    }): Promise<NetworkPruneResponse>;
 }
 
 // @public
-interface NetworkSummary {
+export interface NetworkSummary {
     // (undocumented)
     Attachable?: boolean;
     // (undocumented)
@@ -1116,7 +1174,7 @@ interface NetworkSummary {
 
 // @public
 export class NotAFileError extends DockerEngineError {
-    constructor(message: string, answer: EngineAnswer, container: string, path: string, kind: 'directory' | 'symlink' | 'link' | 'other', options?: ErrorOptions);
+    constructor(message: string, answer: EngineErrorAnswer, container: string, path: string, kind: 'directory' | 'symlink' | 'link' | 'other', options?: ErrorOptions);
     // (undocumented)
     readonly container: string;
     readonly kind: 'directory' | 'symlink' | 'link' | 'other';
@@ -1124,7 +1182,7 @@ export class NotAFileError extends DockerEngineError {
 }
 
 // @public
-interface OCIPlatform {
+export interface OCIPlatform {
     // (undocumented)
     'os.features'?: string[];
     // (undocumented)
@@ -1178,14 +1236,17 @@ export function parseHost(host: string): ParsedHost;
 
 // @public
 export class PathNotFoundError extends DockerEngineError {
-    constructor(message: string, answer: EngineAnswer, container: string, path: string, options?: ErrorOptions);
+    constructor(message: string, answer: EngineErrorAnswer, container: string, path: string, options?: ErrorOptions);
     // (undocumented)
     readonly container: string;
     readonly path: string;
 }
 
 // @public
-interface PortBinding {
+export type PlatformOption = OCIPlatform | OCIPlatform[];
+
+// @public
+export interface PortBinding {
     // (undocumented)
     HostIp?: string;
     // (undocumented)
@@ -1194,7 +1255,7 @@ interface PortBinding {
 
 // @public
 export class ReadOnlyPathError extends DockerEngineError {
-    constructor(message: string, answer: EngineAnswer, container: string, path: string, options?: ErrorOptions);
+    constructor(message: string, answer: EngineErrorAnswer, container: string, path: string, options?: ErrorOptions);
     // (undocumented)
     readonly container: string;
     readonly path: string;
@@ -1218,7 +1279,7 @@ export interface SshHost {
 }
 
 // @public
-interface SystemInfo {
+export interface SystemInfo {
     // (undocumented)
     Architecture?: string;
     // (undocumented)
@@ -1257,7 +1318,18 @@ interface SystemInfo {
 }
 
 // @public
-interface Ulimit {
+export class Transport {
+    constructor(dialer: Dialer);
+    close(): Promise<void>;
+    endInput(socket: Duplex): void;
+    isConnectionFailure(error: unknown): boolean;
+    request(options: RequestOptions_2): ClientRequest;
+    requestOnNewConnection(options: RequestOptions_2): ClientRequest;
+    unref(socket: Duplex): void;
+}
+
+// @public
+export interface Ulimit {
     // (undocumented)
     Hard?: number;
     // (undocumented)
@@ -1286,7 +1358,7 @@ export class UnsupportedHostError extends DockerError {
 export class Volume {
     constructor(client: EngineClient, name: string);
     // (undocumented)
-    inspect(options?: RequestOptions): Promise<EngineApi_2.Volume>;
+    inspect(options?: RequestOptions): Promise<VolumeInspect>;
     // (undocumented)
     readonly name: string;
     remove(options?: RequestOptions & {
@@ -1295,7 +1367,19 @@ export class Volume {
 }
 
 // @public
-interface Volume_2 {
+export interface VolumeCreateRequest {
+    // (undocumented)
+    Driver?: string;
+    // (undocumented)
+    DriverOpts?: Record<string, string>;
+    // (undocumented)
+    Labels?: Record<string, string>;
+    // (undocumented)
+    Name?: string;
+}
+
+// @public
+export interface VolumeInspect {
     // (undocumented)
     CreatedAt?: string;
     // (undocumented)
@@ -1320,35 +1404,23 @@ interface Volume_2 {
 }
 
 // @public
-interface VolumeCreateRequest {
-    // (undocumented)
-    Driver?: string;
-    // (undocumented)
-    DriverOpts?: Record<string, string>;
-    // (undocumented)
-    Labels?: Record<string, string>;
-    // (undocumented)
-    Name?: string;
-}
-
-// @public
 export class VolumeInUseError extends DockerEngineError {
-    constructor(message: string, answer: EngineAnswer, volume: string, options?: ErrorOptions);
+    constructor(message: string, answer: EngineErrorAnswer, volume: string, options?: ErrorOptions);
     // (undocumented)
     readonly volume: string;
 }
 
 // @public
-interface VolumeListResponse {
+export interface VolumeListResponse {
     // (undocumented)
-    Volumes: Volume_2[] | null;
+    Volumes: VolumeInspect[] | null;
     // (undocumented)
     Warnings: string[] | null;
 }
 
 // @public
 export class VolumeNotFoundError extends DockerEngineError {
-    constructor(message: string, answer: EngineAnswer, volume: string, options?: ErrorOptions);
+    constructor(message: string, answer: EngineErrorAnswer, volume: string, options?: ErrorOptions);
     // (undocumented)
     readonly volume: string;
 }
@@ -1356,20 +1428,16 @@ export class VolumeNotFoundError extends DockerEngineError {
 // @public
 export class Volumes {
     constructor(client: EngineClient);
-    create(body?: EngineApi_2.VolumeCreateRequest, options?: RequestOptions): Promise<OwnedVolume>;
-    createOrGet(body: EngineApi_2.VolumeCreateRequest & {
+    create(body?: VolumeCreateRequest, options?: RequestOptions): Promise<OwnedVolume>;
+    createOrGet(body: VolumeCreateRequest & {
         Name: string;
     }, options?: RequestOptions): Promise<Created<'volume', OwnedVolume, Volume>>;
     find(name: string, options?: RequestOptions): Promise<Volume | undefined>;
     // (undocumented)
     list(options?: RequestOptions & {
         filters?: Filters;
-    }): Promise<EngineApi_2.Volume[]>;
+    }): Promise<VolumeInspect[]>;
 }
-
-// Warnings were encountered during analysis:
-//
-// src/images.ts:223:33 - (ae-forgotten-export) The symbol "PlatformOption" needs to be exported by the entry point index.d.ts
 
 // (No @packageDocumentation comment for this package)
 

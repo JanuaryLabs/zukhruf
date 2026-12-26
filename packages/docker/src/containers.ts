@@ -13,7 +13,16 @@ import {
   isCreated,
   isExecInspect,
 } from './engine-answers.ts';
-import type * as EngineApi from './engine-api.ts';
+import type {
+  ContainerCreateRequest,
+  ContainerInspectResponse,
+  ContainerPathStat,
+  ContainerSummary,
+  ContainerWaitResponse,
+  ExecConfig,
+  ExecInspectResponse,
+  ImageID,
+} from './engine-api.ts';
 import {
   type EngineClient,
   type EngineResponse,
@@ -74,9 +83,7 @@ export type ContainerUserFile =
     };
 
 /** The path stat in the header of an archive answer: base64 of JSON. */
-function pathStat(
-  headers: IncomingHttpHeaders,
-): EngineApi.ContainerPathStat | undefined {
+function pathStat(headers: IncomingHttpHeaders): ContainerPathStat | undefined {
   const header = headers['x-docker-container-path-stat'];
   if (typeof header !== 'string') return undefined;
   const stat: unknown = JSON.parse(
@@ -87,7 +94,7 @@ function pathStat(
   return stat;
 }
 
-function isPathStat(stat: unknown): stat is EngineApi.ContainerPathStat {
+function isPathStat(stat: unknown): stat is ContainerPathStat {
   return (
     typeof stat === 'object' &&
     stat !== null &&
@@ -119,7 +126,7 @@ function commonDirectory(paths: string[]): string {
 
 /** True when the directory is in a read-only mount, or on a read-only root filesystem outside each mount. */
 function isReadOnly(
-  container: EngineApi.ContainerInspectResponse,
+  container: ContainerInspectResponse,
   directory: string,
 ): boolean {
   const holding = (container.Mounts ?? [])
@@ -236,7 +243,7 @@ const PREDEFINED_NETWORK_MODES = new Set(['default', 'bridge', 'host', 'none']);
  * The names of the networks of a container: its network mode, when it names a
  * network, and each network of its endpoints.
  */
-function networksOf(container: EngineApi.ContainerInspectResponse): string[] {
+function networksOf(container: ContainerInspectResponse): string[] {
   const mode = container.HostConfig?.NetworkMode;
   const networks = new Set<string>();
   if (
@@ -399,7 +406,7 @@ export class Container {
 
   async inspect(
     options: RequestOptions = {},
-  ): Promise<EngineApi.ContainerInspectResponse> {
+  ): Promise<ContainerInspectResponse> {
     const method = 'GET';
     const path = `${this.#path}/json`;
     const response = await this.#client.exchange(method, path, {
@@ -530,7 +537,7 @@ export class Container {
     options: RequestOptions & {
       condition?: 'not-running' | 'next-exit' | 'removed';
     } = {},
-  ): Promise<EngineApi.ContainerWaitResponse> {
+  ): Promise<ContainerWaitResponse> {
     const method = 'POST';
     const path = `${this.#path}/wait`;
     const response = await this.#client.exchange(method, path, {
@@ -557,7 +564,7 @@ export class Container {
       changes?: string[];
       pause?: boolean;
     } = {},
-  ): Promise<EngineApi.ImageID> {
+  ): Promise<ImageID> {
     const { reference, comment, changes, pause, signal, ref } = options;
     const { repository, tag } =
       reference === undefined
@@ -726,7 +733,7 @@ export class Container {
 
   /** Runs a command in the container and reads its output to the end. stdin is sent, and then the input ends. */
   async exec(
-    body: EngineApi.ExecConfig,
+    body: ExecConfig,
     options: RequestOptions & { stdin?: string | Uint8Array } = {},
   ): Promise<ExecResult> {
     const { stdin } = options;
@@ -760,7 +767,7 @@ export class Container {
    * it resolves, as `attach()` does.
    */
   async spawn(
-    body: EngineApi.ExecConfig,
+    body: ExecConfig,
     options: RequestOptions & { stdin?: boolean } = {},
   ): Promise<ExecProcess> {
     return this.#spawn(body, options, { ...options, ref: true });
@@ -768,7 +775,7 @@ export class Container {
 
   /** `starting` has the `ref` of the requests until the command runs, and `options` the one after it. */
   async #spawn(
-    body: EngineApi.ExecConfig,
+    body: ExecConfig,
     options: RequestOptions & { stdin?: boolean },
     starting: RequestOptions,
   ): Promise<ExecProcess> {
@@ -820,7 +827,7 @@ export class Container {
     if (ref === false) this.#client.unref(connection.socket);
     const inspectExec = async (
       request: RequestOptions,
-    ): Promise<EngineApi.ExecInspectResponse> => {
+    ): Promise<ExecInspectResponse> => {
       const response = await this.#client.exchange('GET', execState, {
         ...request,
         ref: request.ref,
@@ -888,7 +895,7 @@ export class Container {
   async stat(
     path: string,
     options: RequestOptions = {},
-  ): Promise<EngineApi.ContainerPathStat | undefined> {
+  ): Promise<ContainerPathStat | undefined> {
     const method = 'HEAD';
     const requestPath = `${this.#path}/archive`;
     const response = await this.#client.exchange(method, requestPath, {
@@ -1249,7 +1256,7 @@ export class Containers {
   }
 
   async create(
-    body: EngineApi.ContainerCreateRequest,
+    body: ContainerCreateRequest,
     options: RequestOptions & { name?: string; platform?: string } = {},
   ): Promise<OwnedContainer> {
     const { name, platform, ...request } = options;
@@ -1297,7 +1304,7 @@ export class Containers {
    * also remove the container, and end the attach.
    */
   async run(
-    body: EngineApi.ContainerCreateRequest,
+    body: ContainerCreateRequest,
     options: RequestOptions & { name?: string; platform?: string } = {},
   ): Promise<ExecResult> {
     const container = await this.create(body, options);
@@ -1335,7 +1342,7 @@ export class Containers {
 
   /** Creates the container, or gives the one that has the name. The container that exists wins. */
   async createOrGet(
-    body: EngineApi.ContainerCreateRequest,
+    body: ContainerCreateRequest,
     options: RequestOptions & { name: string; platform?: string },
   ): Promise<Created<'container', OwnedContainer, Container>> {
     const { signal, ref } = options;
@@ -1373,7 +1380,7 @@ export class Containers {
   async inspect(
     nameOrId: string,
     options: RequestOptions = {},
-  ): Promise<EngineApi.ContainerInspectResponse | undefined> {
+  ): Promise<ContainerInspectResponse | undefined> {
     const method = 'GET';
     const path = `/containers/${encodeURIComponent(nameOrId)}/json`;
     const response = await this.#client.exchange(method, path, {
@@ -1387,7 +1394,7 @@ export class Containers {
 
   async list(
     options: RequestOptions & { all?: boolean; filters?: Filters } = {},
-  ): Promise<EngineApi.ContainerSummary[]> {
+  ): Promise<ContainerSummary[]> {
     return this.#client.json('GET', '/containers/json', isContainerList, {
       query: { all: options.all, filters: options.filters },
       signal: options.signal,

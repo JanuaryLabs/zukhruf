@@ -129,7 +129,11 @@ An abort of the `signal` ends the wait and rejects with its reason. The engine g
 
 ```ts
 import type { Clock } from '@zukhruf/async';
-import type { CancelOptions, EngineApi, Environment } from '@zukhruf/docker';
+import type {
+  CancelOptions,
+  ContainerState,
+  Environment,
+} from '@zukhruf/docker';
 import type { DockerOwner } from '@zukhruf/docker-reaper';
 
 export interface ComposeStackOptions {
@@ -181,8 +185,7 @@ export type ServiceState = {
   | { readonly state: 'exited'; readonly exitCode: number }
   | {
       readonly state:
-        | Exclude<NonNullable<EngineApi.ContainerState['Status']>, 'exited'>
-        | 'unknown';
+        Exclude<NonNullable<ContainerState['Status']>, 'exited'> | 'unknown';
     }
 );
 

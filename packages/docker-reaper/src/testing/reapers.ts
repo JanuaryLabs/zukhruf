@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { setImmediate } from 'node:timers/promises';
 
-import type { Container, Docker, EngineApi } from '@zukhruf/docker';
+import type { Container, Docker, EventMessage } from '@zukhruf/docker';
 
 import { IMAGES } from './images.ts';
 import { OWNER_LABEL, REAPER_LABEL } from './labels.ts';
@@ -53,7 +53,7 @@ export async function watchActions(docker: Docker, label: string) {
     filters: { label: [label], type: ['container'] },
   });
   const actions: string[] = [];
-  events.on('data', ({ Action }: EngineApi.EventMessage) => {
+  events.on('data', ({ Action }: EventMessage) => {
     actions.push(String(Action));
   });
   const count = (action: string) =>

@@ -174,6 +174,14 @@ export class DockerLeases {
   released(name: string, options?: CancelOptions): Promise<void>;
 }
 
+/** The container that a lease stands for: what the constructor of DockerLease takes. DockerLeases gives it; a type only. */
+export interface HeldContainer extends AsyncDisposable {
+  readonly id: string;
+  readonly lost: AbortSignal;
+  isHeld(options: RequestOptions): Promise<boolean>;
+  abandon(): void;
+}
+
 export class DockerLease implements Lease, AsyncDisposable {
   /** The id of the container. */
   readonly id: string;

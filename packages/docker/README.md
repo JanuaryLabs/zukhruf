@@ -151,7 +151,7 @@ A removal of a container whose removal is already in progress (409) inspects the
 
 ## Create a container that you own
 
-The first argument of a request is the body that the [Engine API reference](https://docs.docker.com/reference/api/engine/) documents, with its field names. The second argument holds what the client adds: the query, such as `name`, and a `signal`. The types of the bodies are in the type namespace `EngineApi`, with the names of the reference.
+The first argument of a request is the body that the [Engine API reference](https://docs.docker.com/reference/api/engine/) documents, with its field names. The second argument holds what the client adds: the query, such as `name`, and a `signal`. The package exports the type of each body and each answer with the name of the reference, such as `HostConfig`, or of Moby where the reference gives none, such as `ContainerCreateRequest` (`container.CreateRequest`). The volume that the engine gives is `VolumeInspect`, because `Volume` is the handle.
 
 `containers.create()` gives an `OwnedContainer`. Disposal of an owned container removes it with its anonymous volumes ([ADR 0004](./docs/adr/0004-a-handle-owns-its-container-only-when-it-created-it.md)).
 
@@ -526,7 +526,7 @@ const { ImagesDeleted, SpaceReclaimed } = await docker.images.prune({
 
 `pull()`, `push()` and `load()` read the progress of the engine until the end. They reject with `DockerEngineError` when the engine reports an error in the progress. Then `status` is `undefined`, because the HTTP status was 200. The engine answers a push of an image that it does not have with 200 too, and reports the error in the progress. Thus `push()` inspects the image after an error in the progress: when the engine does not have the image, `push()` rejects with `ImageNotFoundError`.
 
-`pull()` and `containers.create()` take a platform as text, `'linux/amd64'`, because their requests take that form. `inspect()`, `save()` and `load()` take an `EngineApi.OCIPlatform` object, because their requests take a platform as JSON. The package encodes it. Each needs an API version:
+`pull()` and `containers.create()` take a platform as text, `'linux/amd64'`, because their requests take that form. `inspect()`, `save()` and `load()` take an `OCIPlatform` object, because their requests take a platform as JSON. The package encodes it. Each needs an API version:
 
 | Call               | One platform | More than one platform |
 | ------------------ | ------------ | ---------------------- |
@@ -620,7 +620,7 @@ An error in the progress rejects with `BuildFailedError`, a `DockerEngineError` 
 
 ## Wait for an event of the engine
 
-`docker.watch()` opens a stream of the events of the engine, and resolves when the engine answers. Without `since`, the stream starts at the time of the engine clock before the request, so each event after `watch()` resolved comes, also when the engine clock and the clock of this process differ ([ADR 0017](./docs/adr/0017-watch-opens-a-node-stream-of-events-at-the-engine-clock-before-its-request-so-it-loses-no-event-after-it-resolves.md)). The stream is a `Readable` of Node in object mode, and each chunk is one `EngineApi.EventMessage`. Wait with the operators of Node, such as `find()`, `filter()`, `take()` and `toArray()`.
+`docker.watch()` opens a stream of the events of the engine, and resolves when the engine answers. Without `since`, the stream starts at the time of the engine clock before the request, so each event after `watch()` resolved comes, also when the engine clock and the clock of this process differ ([ADR 0017](./docs/adr/0017-watch-opens-a-node-stream-of-events-at-the-engine-clock-before-its-request-so-it-loses-no-event-after-it-resolves.md)). The stream is a `Readable` of Node in object mode, and each chunk is one `EventMessage`. Wait with the operators of Node, such as `find()`, `filter()`, `take()` and `toArray()`.
 
 Open the stream first. Then act, or check the state once. Then wait on the stream, and destroy it in `finally`:
 
@@ -632,8 +632,7 @@ const events = await docker.watch({
 try {
   if ((await postgres.inspect()).State?.Health?.Status !== 'healthy') {
     await events.find(
-      (event: EngineApi.EventMessage) =>
-        event.Action === 'health_status: healthy',
+      (event: EventMessage) => event.Action === 'health_status: healthy',
     );
   }
 } finally {
@@ -850,12 +849,12 @@ export class Docker implements AsyncDisposable {
   readonly networks: Networks;
   readonly images: Images;
 
-  info(options?: RequestOptions): Promise<EngineApi.SystemInfo>;
+  info(options?: RequestOptions): Promise<SystemInfo>;
   /** The events of the engine as they happen. An abort of the signal rejects the iteration with its reason. A lost connection rejects it with the error of Node. */
   events(
     options?: RequestOptions & { since?: number; filters?: Filters },
-  ): AsyncIterable<EngineApi.EventMessage>;
-  /** Opens a stream of the events of the engine, and resolves when the engine answers: a Readable in object mode, one EngineApi.EventMessage for each chunk. Without `since`, the stream starts at the time of the engine clock before the request (`SystemTime` of GET /info). The signal destroys the stream with its reason. Destroy the stream when the wait ends. */
+  ): AsyncIterable<EventMessage>;
+  /** Opens a stream of the events of the engine, and resolves when the engine answers: a Readable in object mode, one EventMessage for each chunk. Without `since`, the stream starts at the time of the engine clock before the request (`SystemTime` of GET /info). The signal destroys the stream with its reason. Destroy the stream when the wait ends. */
   watch(
     options?: RequestOptions & {
       /** An instant of the engine clock, in seconds since the Unix epoch. */
@@ -906,17 +905,17 @@ export type Created<Key extends string, Owned, Found> =
 
 export interface Containers {
   create(
-    body: EngineApi.ContainerCreateRequest,
+    body: ContainerCreateRequest,
     options?: RequestOptions & { name?: string; platform?: string },
   ): Promise<OwnedContainer>;
   /** Creates the container, or gives the one that has the name. The container that exists wins. */
   createOrGet(
-    body: EngineApi.ContainerCreateRequest,
+    body: ContainerCreateRequest,
     options: RequestOptions & { name: string; platform?: string },
   ): Promise<Created<'container', OwnedContainer, Container>>;
   /** Create, attach, start, wait, remove. A cancel also removes the container. */
   run(
-    body: EngineApi.ContainerCreateRequest,
+    body: ContainerCreateRequest,
     options?: RequestOptions & { name?: string; platform?: string },
   ): Promise<ExecResult>;
   /** One inspect: a handle with the ID of the engine, or undefined for 404. */
@@ -928,18 +927,16 @@ export interface Containers {
   inspect(
     nameOrId: string,
     options?: RequestOptions,
-  ): Promise<EngineApi.ContainerInspectResponse | undefined>;
+  ): Promise<ContainerInspectResponse | undefined>;
   list(
     options?: RequestOptions & { all?: boolean; filters?: Filters },
-  ): Promise<EngineApi.ContainerSummary[]>;
+  ): Promise<ContainerSummary[]>;
 }
 
 /** A container, by the ID that the engine gave it. It has no disposal. */
 export class Container {
   readonly id: string;
-  inspect(
-    options?: RequestOptions,
-  ): Promise<EngineApi.ContainerInspectResponse>;
+  inspect(options?: RequestOptions): Promise<ContainerInspectResponse>;
   /** Resolves for 304 (already running). A start during a removal rejects with ContainerNotFoundError. */
   start(options?: RequestOptions): Promise<void>;
   /** Resolves for 304 (already stopped). t: seconds before the engine kills the main process. */
@@ -957,7 +954,7 @@ export class Container {
     options?: RequestOptions & {
       condition?: 'not-running' | 'next-exit' | 'removed';
     },
-  ): Promise<EngineApi.ContainerWaitResponse>;
+  ): Promise<ContainerWaitResponse>;
   /** An image of the container. reference: 'repository:tag'. */
   commit(
     options?: RequestOptions & {
@@ -966,7 +963,7 @@ export class Container {
       changes?: string[];
       pause?: boolean;
     },
-  ): Promise<EngineApi.ImageID>;
+  ): Promise<ImageID>;
   /** Resolves for 404. */
   remove(
     options?: RequestOptions & { force?: boolean; v?: boolean },
@@ -982,12 +979,12 @@ export class Container {
   readLogs(options?: RequestOptions & LogQuery): AsyncIterable<OutputChunk>;
   followLogs(options?: RequestOptions & LogQuery): AsyncIterable<OutputChunk>;
   exec(
-    body: EngineApi.ExecConfig,
+    body: ExecConfig,
     options?: RequestOptions & { stdin?: string | Uint8Array },
   ): Promise<ExecResult>;
   /** `ref: false`: the command does not keep the process running. The call does until it resolves. */
   spawn(
-    body: EngineApi.ExecConfig,
+    body: ExecConfig,
     options?: RequestOptions & { stdin?: boolean },
   ): Promise<ExecProcess>;
   /** Attach before start() to get all output. `ref: false`: the attach does not keep the process running. The call does until it resolves. */
@@ -999,7 +996,7 @@ export class Container {
   stat(
     path: string,
     options?: RequestOptions,
-  ): Promise<EngineApi.ContainerPathStat | undefined>;
+  ): Promise<ContainerPathStat | undefined>;
   /** The bytes of one regular file. */
   readFile(path: string, options?: RequestOptions): Promise<Uint8Array>;
   /** One archive, extracted in the deepest directory that exists. */
@@ -1097,28 +1094,28 @@ export interface ExecProcess extends ContainerProcess {
   /** The ID of the exec. */
   readonly id: string;
   /** GET /exec/{id}/json. Pid is 0 until the engine starts the process. A removed container rejects with ContainerNotFoundError. */
-  inspect(options?: RequestOptions): Promise<EngineApi.ExecInspectResponse>;
+  inspect(options?: RequestOptions): Promise<ExecInspectResponse>;
 }
 
 export interface Volumes {
   /** Rejects with NameConflictError when the name is taken. */
   create(
-    body?: EngineApi.VolumeCreateRequest,
+    body?: VolumeCreateRequest,
     options?: RequestOptions,
   ): Promise<OwnedVolume>;
   createOrGet(
-    body: EngineApi.VolumeCreateRequest & { Name: string },
+    body: VolumeCreateRequest & { Name: string },
     options?: RequestOptions,
   ): Promise<Created<'volume', OwnedVolume, Volume>>;
   find(name: string, options?: RequestOptions): Promise<Volume | undefined>;
   list(
     options?: RequestOptions & { filters?: Filters },
-  ): Promise<EngineApi.Volume[]>;
+  ): Promise<VolumeInspect[]>;
 }
 
 export class Volume {
   readonly name: string;
-  inspect(options?: RequestOptions): Promise<EngineApi.Volume>;
+  inspect(options?: RequestOptions): Promise<VolumeInspect>;
   /** Resolves for 404. Rejects with VolumeInUseError while a container uses the volume. */
   remove(options?: RequestOptions & { force?: boolean }): Promise<void>;
 }
@@ -1130,11 +1127,11 @@ export class OwnedVolume extends Volume implements AsyncDisposable {
 
 export interface Networks {
   create(
-    body: EngineApi.NetworkCreateRequest,
+    body: NetworkCreateRequest,
     options?: RequestOptions,
   ): Promise<OwnedNetwork>;
   createOrGet(
-    body: EngineApi.NetworkCreateRequest,
+    body: NetworkCreateRequest,
     options?: RequestOptions,
   ): Promise<Created<'network', OwnedNetwork, Network>>;
   find(
@@ -1143,19 +1140,19 @@ export interface Networks {
   ): Promise<Network | undefined>;
   list(
     options?: RequestOptions & { filters?: Filters },
-  ): Promise<EngineApi.NetworkSummary[]>;
+  ): Promise<NetworkSummary[]>;
   /** Deletes the networks that `filters` selects, except each one that a container uses. */
   prune(
     options?: RequestOptions & { filters?: Filters },
-  ): Promise<EngineApi.NetworkPruneResponse>;
+  ): Promise<NetworkPruneResponse>;
 }
 
 export class Network {
   readonly id: string;
-  inspect(options?: RequestOptions): Promise<EngineApi.NetworkInspect>;
+  inspect(options?: RequestOptions): Promise<NetworkInspect>;
   connect(
     container: Container,
-    endpoint?: EngineApi.NetworkConnectRequest['EndpointConfig'],
+    endpoint?: NetworkConnectRequest['EndpointConfig'],
     options?: RequestOptions,
   ): Promise<void>;
   disconnect(
@@ -1184,16 +1181,16 @@ export interface Images {
   /** undefined for 404. A platform needs API 1.49. */
   inspect(
     reference: string,
-    options?: RequestOptions & { platform?: EngineApi.OCIPlatform },
-  ): Promise<EngineApi.ImageInspect | undefined>;
+    options?: RequestOptions & { platform?: OCIPlatform },
+  ): Promise<ImageInspect | undefined>;
   list(
     options?: RequestOptions & { all?: boolean; filters?: Filters },
-  ): Promise<EngineApi.ImageSummary[]>;
+  ): Promise<ImageSummary[]>;
   pull(
     reference: string,
     options?: RequestOptions & {
       platform?: string;
-      auth?: EngineApi.AuthConfig;
+      auth?: AuthConfig;
     },
   ): Promise<void>;
   /** Gives the image a second name, such as a registry name before a push. target: 'repository:tag'. */
@@ -1204,20 +1201,20 @@ export interface Images {
   ): Promise<void>;
   push(
     reference: string,
-    options: RequestOptions & { auth: EngineApi.AuthConfig },
+    options: RequestOptions & { auth: AuthConfig },
   ): Promise<void>;
   /** A tar archive of the images, as `docker save` writes it. One platform needs API 1.48, more than one 1.52. */
   save(
     references: string[],
     options?: RequestOptions & {
-      platform?: EngineApi.OCIPlatform | EngineApi.OCIPlatform[];
+      platform?: OCIPlatform | OCIPlatform[];
     },
   ): Promise<ReadableStream<Uint8Array>>;
   /** One platform needs API 1.48, more than one 1.52. */
   load(
     archive: ReadableStream<Uint8Array> | Uint8Array,
     options?: RequestOptions & {
-      platform?: EngineApi.OCIPlatform | EngineApi.OCIPlatform[];
+      platform?: OCIPlatform | OCIPlatform[];
     },
   ): Promise<void>;
   /** Builds with BuildKit and no session: pull each base image first. An error in the progress is a BuildFailedError. */
@@ -1232,7 +1229,7 @@ export interface Images {
       target?: string;
       nocache?: boolean;
     },
-  ): Promise<EngineApi.ImageID>;
+  ): Promise<ImageID>;
   /** Resolves for 404. */
   remove(
     reference: string,
@@ -1241,7 +1238,7 @@ export interface Images {
   /** Deletes the images that no container uses and that `filters` selects. */
   prune(
     options?: RequestOptions & { filters?: Filters },
-  ): Promise<EngineApi.ImagePruneResponse>;
+  ): Promise<ImagePruneResponse>;
 }
 
 /** The base of every error of the package. */
@@ -1347,11 +1344,72 @@ export class BuildFailedError extends DockerEngineError {
   readonly output: string;
 }
 
-/** The bodies and answers of the Engine API, with the names of its reference. Types only. */
-export type * as EngineApi from './engine-api.ts';
+/**
+ * The bodies and answers of the Engine API, with the names of its reference, or
+ * of Moby where it gives none. `VolumeInspect` is the volume, because `Volume`
+ * is the handle.
+ */
+export type {
+  AuthConfig,
+  ContainerConfig,
+  ContainerCreateRequest,
+  ContainerCreateResponse,
+  ContainerInspectResponse,
+  ContainerPathStat,
+  ContainerState,
+  ContainerSummary,
+  ContainerWaitResponse,
+  DeviceMapping,
+  DeviceRequest,
+  EndpointSettings,
+  EventMessage,
+  ExecConfig,
+  ExecInspectResponse,
+  HostConfig,
+  IPAM,
+  ImageDeleteResponseItem,
+  ImageID,
+  ImageInspect,
+  ImagePruneResponse,
+  ImageRootFS,
+  ImageSummary,
+  Mount,
+  MountPoint,
+  NetworkConnectRequest,
+  NetworkCreateRequest,
+  NetworkInspect,
+  NetworkPruneResponse,
+  NetworkSummary,
+  NetworkingConfig,
+  OCIPlatform,
+  PortBinding,
+  SystemInfo,
+  Ulimit,
+  VolumeCreateRequest,
+  VolumeInspect,
+  VolumeListResponse,
+} from './engine-api.ts';
+
+// Other types that the declarations use. EngineClient and Transport are types
+// only: a program can name them, and cannot construct them.
+export type {
+  ContainerProcessOptions,
+  ExecProcessOptions,
+} from './container-process.ts';
+export type { AnswerGuard } from './engine-answers.ts';
+export type {
+  EngineClient,
+  EngineQuery,
+  EngineRequestOptions,
+  EngineResponse,
+  HijackedConnection,
+} from './engine-client.ts';
+export type { EngineErrorAnswer, EngineRequest } from './errors.ts';
+export type { PlatformOption } from './images.ts';
+export type { Dialer, EngineConnection, Transport } from './transport.ts';
 ```
 
-`EngineApi.ContainerCreateRequest` is the body of `POST /containers/create`: `ContainerConfig` with `HostConfig` and `NetworkingConfig`, as `container.CreateRequest` of Moby names it. `EngineApi.ContainerPathStat` is the JSON of the header `X-Docker-Container-Path-Stat`, as `container.PathStat` of Moby names it.
+`ContainerCreateRequest` is the body of `POST /containers/create`: `ContainerConfig` with `HostConfig` and `NetworkingConfig`, as `container.CreateRequest` of Moby names it. `ContainerPathStat` is the JSON of the header `X-Docker-Container-Path-Stat`, as `container.PathStat` of Moby names it.
 
 Each call sends these requests of the Engine API:
 

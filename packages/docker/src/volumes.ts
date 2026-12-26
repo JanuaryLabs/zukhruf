@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import type { Created } from './containers.ts';
 import { isVolume, isVolumeList } from './engine-answers.ts';
-import type * as EngineApi from './engine-api.ts';
+import type { VolumeCreateRequest, VolumeInspect } from './engine-api.ts';
 import { type EngineClient, isSuccess, parseBody } from './engine-client.ts';
 import {
   NameConflictError,
@@ -32,7 +32,7 @@ export class Volume {
     return `/volumes/${encodeURIComponent(this.name)}`;
   }
 
-  async inspect(options: RequestOptions = {}): Promise<EngineApi.Volume> {
+  async inspect(options: RequestOptions = {}): Promise<VolumeInspect> {
     const method = 'GET';
     const path = this.#path;
     const response = await this.#client.exchange(method, path, {
@@ -93,7 +93,7 @@ export class Volumes {
    * 201.
    */
   async create(
-    body: EngineApi.VolumeCreateRequest = {},
+    body: VolumeCreateRequest = {},
     options: RequestOptions = {},
   ): Promise<OwnedVolume> {
     const { created, name, status } = await this.#create(body, options);
@@ -108,7 +108,7 @@ export class Volumes {
 
   /** Creates the volume, or gives the one that has the name. The volume that exists wins. */
   async createOrGet(
-    body: EngineApi.VolumeCreateRequest & { Name: string },
+    body: VolumeCreateRequest & { Name: string },
     options: RequestOptions = {},
   ): Promise<Created<'volume', OwnedVolume, Volume>> {
     const { created, name } = await this.#create(body, options);
@@ -135,7 +135,7 @@ export class Volumes {
 
   async list(
     options: RequestOptions & { filters?: Filters } = {},
-  ): Promise<EngineApi.Volume[]> {
+  ): Promise<VolumeInspect[]> {
     const { Volumes } = await this.#client.json(
       'GET',
       '/volumes',
@@ -151,7 +151,7 @@ export class Volumes {
 
   /** Sends the create with a new creation label. The label of the answer tells whether this call created the volume. */
   async #create(
-    body: EngineApi.VolumeCreateRequest,
+    body: VolumeCreateRequest,
     options: RequestOptions,
   ): Promise<{ created: boolean; name: string; status: number }> {
     const creation = randomUUID();

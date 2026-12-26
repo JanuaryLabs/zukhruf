@@ -181,7 +181,7 @@ export class DockerOwner implements Lease, AsyncDisposable {
   /** Aborts with the reason when the owner ended: its connection was cut, or its reaper failed three times. */
   readonly signal: AbortSignal;
   container(
-    body: EngineApi.ContainerCreateRequest,
+    body: ContainerCreateRequest,
     options?: CancelOptions & { firstProcess?: boolean },
   ): Promise<LeasedContainer>;
   /** Resolves when the reaper answered. */
@@ -194,7 +194,7 @@ export class DockerOwner implements Lease, AsyncDisposable {
   /** The reaper removes the folder of the engine's host after the containers of the owner, and the disposal of the step at once. */
   folder(path: string, options?: CancelOptions): Promise<UndoStep>;
   reuse(
-    body: EngineApi.ContainerCreateRequest,
+    body: ContainerCreateRequest,
     options?: CancelOptions,
   ): Promise<SharedContainer>;
   /** Gives the leases up. Does not wait for the engine. */

@@ -6,8 +6,8 @@
 
 import type { CancelOptions } from '@zukhruf/docker';
 import { Clock } from '@zukhruf/async';
+import type { ContainerState } from '@zukhruf/docker';
 import type { DockerOwner } from '@zukhruf/docker-reaper';
-import type { EngineApi } from '@zukhruf/docker';
 import type { Environment } from '@zukhruf/docker';
 
 // @public
@@ -56,7 +56,7 @@ export type ServiceState = {
     readonly state: 'exited';
     readonly exitCode: number;
 } | {
-    readonly state: Exclude<NonNullable<EngineApi.ContainerState['Status']>, 'exited'> | 'unknown';
+    readonly state: Exclude<NonNullable<ContainerState['Status']>, 'exited'> | 'unknown';
 });
 
 // @public (undocumented)

@@ -68,7 +68,7 @@ test('a holder in another container', async () => {
 | `image(tag, build, { signal? })`                                         | The image `tag` on the engine. When the engine has none, it calls `build(docker, { signal })`, which must tag the image `tag`. One caller at a time builds an image, across processes; the others wait and then find it.                                                                                                                                                                                                                 | `void`            |
 | `defaults()`                                                             | The labels of the owner of this process, in the shape of a body: `{ Labels }`. What has them goes with the process.                                                                                                                                                                                                                                                                                                                      |                   |
 
-The `body` is the body of a container create in the Engine API: `EngineApi.ContainerCreateRequest` of `@zukhruf/docker`. Write it with the fields of the Engine API, for example `Image`, `Cmd`, `Entrypoint`, `Env` (strings `KEY=value`), `Hostname`, `Labels`, and in `HostConfig`: `Binds`, `Tmpfs`, `Memory`, `NanoCpus`, `IpcMode` and `MemorySwappiness`. The testbed adds these values to each body before it creates the container:
+The `body` is the body of a container create in the Engine API: `ContainerCreateRequest` of `@zukhruf/docker`. Write it with the fields of the Engine API, for example `Image`, `Cmd`, `Entrypoint`, `Env` (strings `KEY=value`), `Hostname`, `Labels`, and in `HostConfig`: `Binds`, `Tmpfs`, `Memory`, `NanoCpus`, `IpcMode` and `MemorySwappiness`. The testbed adds these values to each body before it creates the container:
 
 - The label of the process's `DockerOwner`, in `Labels`. It replaces a label of the body with the same name. `reuse` does not add it, because a shared server belongs to all its users.
 - For `serve` and `reuse`: `internalPort`, published on the address of the engine's host only: `127.0.0.1` for an engine on this machine; for an SSH engine, the address that this machine resolves for the host name that OpenSSH connects to, such as the tailnet address of devbox ([ADR 0049](./docs/adr/0049-on-an-ssh-engine-a-test-reaches-a-published-port-directly-at-the-address-of-the-engine-host-not-through-an-ssh-channel.md)).
@@ -946,8 +946,8 @@ class DeadlockError extends Error {
 
 // @zukhruf/testing/docker
 // CancelOptions ({ signal?: AbortSignal }), Container, OwnedContainer,
-// OwnedVolume, ExecResult, Docker, EngineApi and Environment are of
-// @zukhruf/docker.
+// OwnedVolume, ExecResult, Docker, ContainerCreateRequest and Environment
+// are of @zukhruf/docker.
 interface DockerTestbedOptions {
   environment: Environment;
 }
@@ -980,19 +980,19 @@ class DockerTestbed {
   directory(): Promise<DockerDirectory>;
   volume(): Promise<OwnedVolume>;
   start(
-    body: EngineApi.ContainerCreateRequest,
+    body: ContainerCreateRequest,
     options?: { name?: string; wait?: Wait<{ container: Container }> },
   ): Promise<OwnedContainer>;
   serve(
-    body: EngineApi.ContainerCreateRequest,
+    body: ContainerCreateRequest,
     options: ServiceOptions & { name?: string },
   ): Promise<DedicatedServer>;
   reuse(
-    body: EngineApi.ContainerCreateRequest,
+    body: ContainerCreateRequest,
     options: ServiceOptions,
   ): Promise<SharedServer>;
   run(
-    body: EngineApi.ContainerCreateRequest,
+    body: ContainerCreateRequest,
     options?: { name?: string },
   ): Promise<ExecResult>;
   image(

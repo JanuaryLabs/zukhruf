@@ -1,7 +1,7 @@
 import { EventEmitter, once } from 'node:events';
 import { type Duplex, getDefaultHighWaterMark } from 'node:stream';
 
-import type * as EngineApi from './engine-api.ts';
+import type { ExecInspectResponse } from './engine-api.ts';
 import type { Abortable, HijackedConnection } from './engine-client.ts';
 import { DockerError, IncompleteOutputError } from './errors.ts';
 import { type OutputChunk, outputChunks } from './multiplexed-stream.ts';
@@ -249,7 +249,7 @@ export class ContainerProcess implements AsyncIterable<OutputChunk> {
 /** The options of an exec process: the options of a container process, the ID of the exec and its inspect. */
 export interface ExecProcessOptions extends ContainerProcessOptions {
   id: string;
-  inspect: (options: RequestOptions) => Promise<EngineApi.ExecInspectResponse>;
+  inspect: (options: RequestOptions) => Promise<ExecInspectResponse>;
 }
 
 /**
@@ -275,9 +275,7 @@ export class ExecProcess extends ContainerProcess {
    * the process ends. The engine drops an exec with its container, so a removed
    * container rejects with ContainerNotFoundError.
    */
-  async inspect(
-    options: RequestOptions = {},
-  ): Promise<EngineApi.ExecInspectResponse> {
+  async inspect(options: RequestOptions = {}): Promise<ExecInspectResponse> {
     return this.#inspect(options);
   }
 }

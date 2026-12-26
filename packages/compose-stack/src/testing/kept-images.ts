@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 
-import type { Docker, EngineApi } from '@zukhruf/docker';
+import type { Docker, ImageRootFS } from '@zukhruf/docker';
 
 /** A name for the `ComposeStack` of one test, and what the engine keeps of it. The disposal removes that. */
 export function keptImages(docker: Docker) {
@@ -18,7 +18,7 @@ export function keptImages(docker: Docker) {
         RepoTags.length === 0 ? [Id] : RepoTags,
       );
     },
-    async layers(image: string): Promise<EngineApi.ImageRootFS> {
+    async layers(image: string): Promise<ImageRootFS> {
       const answer = await docker.images.inspect(image);
       assert.ok(answer, `no image ${image}`);
       assert.ok(answer.RootFS, `no RootFS of ${image}`);

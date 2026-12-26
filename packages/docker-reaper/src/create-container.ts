@@ -1,6 +1,6 @@
 import {
+  type ContainerCreateRequest,
   type Docker,
-  type EngineApi,
   type OwnedContainer,
 } from '@zukhruf/docker';
 
@@ -8,7 +8,7 @@ import { createdOrDiscarded, discarded } from './created-or-discarded.ts';
 
 export function createContainer(
   docker: Docker,
-  body: EngineApi.ContainerCreateRequest,
+  body: ContainerCreateRequest,
   cancel: AbortSignal,
 ): Promise<OwnedContainer> {
   return createdOrDiscarded(

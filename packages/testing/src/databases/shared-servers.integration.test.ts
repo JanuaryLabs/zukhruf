@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { aborted, inspect } from 'node:util';
 
-import type { EngineApi } from '@zukhruf/docker';
+import type { EventMessage } from '@zukhruf/docker';
 import { test } from '@zukhruf/parameterized-test';
 import { Command, ExitError } from '@zukhruf/process';
 
@@ -409,7 +409,7 @@ void test.each(
           // 10.6 s), and the claim holds for any stop, so it gets none.
           await shared?.stop({ t: 0 });
           await destroyed.find(
-            (event: EngineApi.EventMessage) => event.Action === 'destroy',
+            (event: EventMessage) => event.Action === 'destroy',
           );
         } finally {
           destroyed.destroy();

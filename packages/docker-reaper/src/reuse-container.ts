@@ -3,10 +3,10 @@ import { hash } from 'node:crypto';
 import type { Clock } from '@zukhruf/async';
 import {
   type Container,
+  type ContainerCreateRequest,
   ContainerNotFoundError,
   type Docker,
   DockerEngineError,
-  type EngineApi,
   NameConflictError,
 } from '@zukhruf/docker';
 import {
@@ -47,7 +47,7 @@ export interface ReuseOptions {
 /** `ended` aborts when the owner ends. */
 export async function reuseContainer(
   options: ReuseOptions,
-  body: EngineApi.ContainerCreateRequest,
+  body: ContainerCreateRequest,
   ended: AbortSignal,
   cancel: AbortSignal,
 ): Promise<SharedContainer> {
@@ -182,7 +182,7 @@ class Sharing {
 
   /** The container of the keeper, which each of its users can create. Undefined when it ended, or its keeper did. */
   async container(
-    body: EngineApi.ContainerCreateRequest,
+    body: ContainerCreateRequest,
     keeper: Container,
   ): Promise<Container | undefined> {
     const container = await this.#createOrGet(body, keeper);
@@ -195,7 +195,7 @@ class Sharing {
   }
 
   async #createOrGet(
-    body: EngineApi.ContainerCreateRequest,
+    body: ContainerCreateRequest,
     keeper: Container,
   ): Promise<Container | undefined> {
     const { docker, labels } = this.#options;

@@ -5,11 +5,11 @@ import { IdleHandle, RefCount, untilAborted } from '@zukhruf/async';
 import {
   BindSourceNotFoundError,
   type Container,
+  type ContainerCreateRequest,
   ContainerNotFoundError,
   ContainerNotRunningError,
   type ContainerProcess,
   Docker,
-  type EngineApi,
   ImageNotFoundError,
   IncompleteOutputError,
   type OutputChunk,
@@ -311,7 +311,7 @@ done
 function reaperRequest(
   socket: string,
   creator: string,
-): EngineApi.ContainerCreateRequest {
+): ContainerCreateRequest {
   const self = randomUUID();
   return {
     Image: REAPER_IMAGE,

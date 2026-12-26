@@ -1,7 +1,7 @@
 import pMemoize from 'p-memoize';
 
 import { untilAborted } from '@zukhruf/async';
-import type { CancelOptions, EngineApi } from '@zukhruf/docker';
+import type { CancelOptions, ContainerCreateRequest } from '@zukhruf/docker';
 
 import {
   type ServiceContainer,
@@ -218,7 +218,7 @@ export abstract class MysqlFamilyServer<Pool, PoolOptions> {
   async #request(
     database: string,
     cancel: CancelOptions,
-  ): Promise<[EngineApi.ContainerCreateRequest, ServiceOptions]> {
+  ): Promise<[ContainerCreateRequest, ServiceOptions]> {
     const { image, password, labels } = this.#options;
     const { mounts, flags } = await untilAborted(
       this.#resources(),

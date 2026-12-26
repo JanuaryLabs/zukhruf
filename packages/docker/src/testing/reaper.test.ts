@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { poll } from '@zukhruf/async';
 import { Command } from '@zukhruf/process';
 
-import type { EngineApi } from '../index.ts';
+import type { EventMessage } from '../index.ts';
 import { LEASE_IMAGE } from './engine-lease.ts';
 import { IMAGE, TEST_LABEL, connect } from './engine.ts';
 import { holdReaper, processRun, reaperName } from './reaper.ts';
@@ -333,11 +333,10 @@ test('a test process whose reaper is removed under its hold holds a new reaper o
   // Act
   await first.remove({ force: true });
   // One iterator for both waits: find() would end the stream after the first.
-  const pending: AsyncIterator<EngineApi.EventMessage> =
-    events[Symbol.asyncIterator]();
+  const pending: AsyncIterator<EventMessage> = events[Symbol.asyncIterator]();
   const next = async (
-    wanted: (event: EngineApi.EventMessage) => boolean,
-  ): Promise<EngineApi.EventMessage | undefined> => {
+    wanted: (event: EventMessage) => boolean,
+  ): Promise<EventMessage | undefined> => {
     for (;;) {
       const event = await pending.next();
       if (event.done === true) return undefined;

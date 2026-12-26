@@ -7,8 +7,8 @@
 import { CancelOptions } from '@zukhruf/docker';
 import { Clock } from '@zukhruf/async';
 import { Container } from '@zukhruf/docker';
+import { ContainerCreateRequest } from '@zukhruf/docker';
 import { Docker } from '@zukhruf/docker';
-import { EngineApi } from '@zukhruf/docker';
 import { Lease } from '@zukhruf/lease';
 import { LeaseLostError } from '@zukhruf/lease';
 import { NameTakenError } from '@zukhruf/docker-lease';
@@ -18,13 +18,13 @@ import type { OwnedContainer } from '@zukhruf/docker';
 export class DockerOwner implements Lease, AsyncDisposable {
     [Symbol.asyncDispose](): Promise<void>;
     constructor(input: DockerOwnerOptions);
-    container(body: EngineApi.ContainerCreateRequest, input?: CancelOptions & {
+    container(body: ContainerCreateRequest, input?: CancelOptions & {
         firstProcess?: boolean;
     }): Promise<LeasedContainer>;
     readonly docker: Docker;
     folder(path: string, input?: CancelOptions): Promise<UndoStep>;
     labels(input?: CancelOptions): Promise<Readonly<Record<string, string>>>;
-    reuse(body: EngineApi.ContainerCreateRequest, input?: CancelOptions): Promise<SharedContainer>;
+    reuse(body: ContainerCreateRequest, input?: CancelOptions): Promise<SharedContainer>;
     get signal(): AbortSignal;
     undoIn(container: Container, command: readonly string[], input?: CancelOptions): Promise<UndoStep>;
 }

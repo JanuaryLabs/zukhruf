@@ -11,7 +11,7 @@ import {
   Docker,
   DockerEngineError,
   DockerError,
-  type EngineApi,
+  type EventMessage,
 } from './index.ts';
 import {
   IMAGE,
@@ -60,7 +60,7 @@ function quiet(_request: IncomingMessage, response: ServerResponse): void {
 }
 
 /** One event as the engine writes it: a line of JSON. */
-function line(event: EngineApi.EventMessage): string {
+function line(event: EventMessage): string {
   return `${JSON.stringify(event)}\n`;
 }
 
@@ -108,7 +108,7 @@ describe('docker.watch() ends the stream when the caller or the engine ends it',
     try {
       // Act
       const found = events.find(
-        (event: EngineApi.EventMessage) => event.Action === 'die',
+        (event: EventMessage) => event.Action === 'die',
       );
 
       // Assert: the README gives this error for a lost connection (ADR 0011).
@@ -142,7 +142,7 @@ describe('docker.watch() ends the stream when the caller or the engine ends it',
     try {
       // Act
       const found: unknown = await events.find(
-        (event: EngineApi.EventMessage) => event.Action === 'die',
+        (event: EventMessage) => event.Action === 'die',
       );
 
       // Assert
@@ -178,7 +178,7 @@ describe('docker.watch() starts at an instant of the engine clock', () => {
     const events = await docker.watch({ filters });
     try {
       const destroyed: unknown = await events.find(
-        (event: EngineApi.EventMessage) => event.Action === 'destroy',
+        (event: EventMessage) => event.Action === 'destroy',
       );
 
       // Assert
@@ -351,15 +351,12 @@ describe('docker.watch() gives one EventMessage for each line of the engine', ()
     const events = await docker.watch();
     try {
       const reader = events.iterator({ destroyOnReturn: false });
-      const created: IteratorResult<EngineApi.EventMessage> =
-        await reader.next();
-      const attached: IteratorResult<EngineApi.EventMessage> =
-        await reader.next();
+      const created: IteratorResult<EventMessage> = await reader.next();
+      const attached: IteratorResult<EventMessage> = await reader.next();
 
       // Act
       rest.open();
-      const started: IteratorResult<EngineApi.EventMessage> =
-        await reader.next();
+      const started: IteratorResult<EventMessage> = await reader.next();
 
       // Assert
       assert.partialDeepStrictEqual(created.value, { Action: 'create' });
@@ -391,7 +388,7 @@ describe('docker.watch() gives one EventMessage for each line of the engine', ()
     try {
       // Act
       const died: unknown = await events.find(
-        (event: EngineApi.EventMessage) => event.Action === 'die',
+        (event: EventMessage) => event.Action === 'die',
       );
 
       // Assert
@@ -453,7 +450,7 @@ describe('docker.watch() on the engine of the environment', () => {
           Labels: labels,
         });
         const created: unknown = await events.find(
-          (event: EngineApi.EventMessage) => event.Action === 'create',
+          (event: EventMessage) => event.Action === 'create',
         );
 
         // Assert
@@ -488,7 +485,7 @@ describe('docker.watch() on the engine of the environment', () => {
       });
       try {
         const created: unknown = await events.find(
-          (event: EngineApi.EventMessage) => event.Action === 'create',
+          (event: EventMessage) => event.Action === 'create',
         );
 
         // Assert
@@ -554,7 +551,7 @@ describe('docker.watch() closes the connection of its stream', () => {
     });
     const events = await docker.watch();
     const found: unknown = await events.find(
-      (event: EngineApi.EventMessage) => event.Action === 'destroy',
+      (event: EventMessage) => event.Action === 'destroy',
     );
 
     // Act: after its match, find() destroys the stream only at the next event.
