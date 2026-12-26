@@ -1961,6 +1961,20 @@ function transientCases() {
   );
 }
 
+/** Each start costs ten runs of a program, so all the keys in one test came over the time limit of a test on a machine with 4 cores. */
+const PARTS = 8;
+/** The one list of the parts, so the test that no key is missing covers the parts that the machines run. */
+const PART_NUMBERS = Array.from({ length: PARTS }, (_, index) => index + 1);
+
+/** Each `PARTS`th key, from the key `part` on, with all its starts. */
+function partOfKeys(part: number) {
+  const cases = transientCases();
+  const keys = [...new Set(cases.map(({ key }) => key))].filter(
+    (_, index) => index % PARTS === part - 1,
+  );
+  return { keys, cases: cases.filter(({ key }) => keys.includes(key)) };
+}
+
 /** The keys that `systemd-run` of 263 does not know: "Unknown assignment". */
 const NO_ASSIGNMENT = [
   'NonBlocking',
@@ -1996,6 +2010,12 @@ const NO_ASSIGNMENT_259 = [
   'RestartRandomizedDelaySec',
   'RootMStack',
   'Tags',
+];
+
+/** The usual values of the other keys that 259 does not know. */
+const NO_VALUE_259 = [
+  { key: 'RestrictAddressFamilies', given: 'RestrictAddressFamilies=none' },
+  { key: 'StandardInput', given: 'StandardInput=tty-graceful' },
 ];
 
 /** In the machine: starts each case from a unit file and from `systemd-run`, and prints what differs between the properties of the two on the bus, before and after a reload. */
@@ -2056,14 +2076,13 @@ void test.each(
     {
       distribution: UBUNTU,
       unknown: NO_ASSIGNMENT_259,
-      // The usual values of the other keys that 259 does not know.
-      refused: ['RestrictAddressFamilies=none', 'StandardInput=tty-graceful'],
+      refused: NO_VALUE_259,
     },
-  ],
-  ({ distribution, unknown, refused }) =>
-    test(`systemd ${distribution.release} reads each key of [Unit] and [Service] from an assignment as from a unit file, and keeps it over a reload`, async (t) => {
+  ].flatMap((row) => PART_NUMBERS.map((part) => ({ ...row, part }))),
+  ({ distribution, unknown, refused, part }) =>
+    test(`systemd ${distribution.release} reads each key of [Unit] and [Service] from an assignment as from a unit file, and keeps it over a reload, keys ${part}, ${part + PARTS}, ${part + 2 * PARTS} and on`, async (t) => {
       // Arrange
-      const cases = transientCases();
+      const { keys, cases } = partOfKeys(part);
       await using machine = await startMachine(distribution, t.signal);
 
       // Act
@@ -2098,7 +2117,7 @@ void test.each(
             taken.has(`${key} ${members}`) ? [] : [key],
           ),
         ),
-        new Set(unknown),
+        new Set(unknown.filter((key) => keys.includes(key))),
       );
       assert.deepEqual(
         cases
@@ -2108,7 +2127,9 @@ void test.each(
               : [],
           )
           .toSorted(),
-        refused,
+        refused
+          .filter(({ key }) => keys.includes(key))
+          .map(({ given }) => given),
       );
       assert.deepEqual(
         cases.flatMap(({ assignments: given }, index) => {
@@ -2136,6 +2157,25 @@ void test('assignments() takes a value of each key of [Unit] and [Service] that 
       .filter((key) => !taken.has(key))
       .toSorted(),
     REFUSED_WHOLE,
+  );
+});
+
+void test('the parts of the keys have each start of a transient service once, and each key that a systemd does not know', () => {
+  const cases = transientCases();
+  const parts = PART_NUMBERS.map((part) => partOfKeys(part));
+  const keys = parts.flatMap((part) => part.keys);
+
+  assert.deepEqual(
+    keys.toSorted(),
+    [...new Set(cases.map(({ key }) => key))].toSorted(),
+  );
+  const starts = (all: typeof cases) => all.map(({ text }) => text).toSorted();
+  assert.deepEqual(starts(parts.flatMap((part) => part.cases)), starts(cases));
+  assert.deepEqual(
+    [...NO_ASSIGNMENT_259, ...NO_VALUE_259.map(({ key }) => key)].filter(
+      (key) => !keys.includes(key),
+    ),
+    [],
   );
 });
 

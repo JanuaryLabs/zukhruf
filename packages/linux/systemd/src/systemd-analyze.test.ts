@@ -916,8 +916,6 @@ void test.each(
           import assert from 'node:assert/strict';
           import { access, mkdir, readdir, rm, symlink, writeFile } from 'node:fs/promises';
           import * as systemd from '@zukhruf/systemd';
-          // Docker gives the umask 0, and systemd warns about a file that everybody can write.
-          process.umask(0o022);
           const options = { env: process.env, clock: globalThis };
           const analyze = new systemd.SystemdAnalyze(options);
           ${module}

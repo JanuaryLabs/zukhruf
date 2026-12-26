@@ -78,7 +78,22 @@ export const RUNNER_MANAGER: RunningManager = {
   folder: '/home/runner/.config/systemd/user',
 };
 
-export type Machine = Awaited<ReturnType<DockerTestbed['start']>>;
+type MachineContainer = Awaited<ReturnType<DockerTestbed['start']>>;
+
+export type Machine = Pick<
+  MachineContainer,
+  'exec' | 'writeFiles' | typeof Symbol.asyncDispose
+>;
+
+// The exec of an engine takes the umask of the engine's own processes: 0 when
+// dockerd started containerd, and 022 when systemd started it (#10186).
+const execIn =
+  (container: Pick<MachineContainer, 'exec'>): Machine['exec'] =>
+  ({ Cmd, ...body }, options) =>
+    container.exec(
+      { ...body, Cmd: ['sh', '-c', 'umask 022 && exec "$@"', 'sh', ...Cmd] },
+      options,
+    );
 
 /**
  * A container whose first process is the systemd of a distribution, with the
@@ -90,7 +105,7 @@ export async function startMachine(
   signal: AbortSignal,
 ): Promise<Machine> {
   const testbed = new DockerTestbed({ environment: process.env });
-  const machine = await testbed.start(
+  const container = await testbed.start(
     {
       Image: await machineImage(testbed, distribution, signal),
       // systemd writes its status to /dev/console, which a container has only with a TTY.
@@ -115,7 +130,7 @@ export async function startMachine(
           );
           const ready =
             'systemctl is-system-running --wait && systemctl start user@1001.service';
-          const { exitCode, output } = await target.container.exec(
+          const { exitCode, output } = await execIn(target.container)(
             { Cmd: ['sh', '-c', ready] },
             { signal: cancel },
           );
@@ -125,10 +140,14 @@ export async function startMachine(
     },
   );
   try {
-    await machine.writeFiles(await installedPackage(PROGRAM));
-    return machine;
+    await container.writeFiles(await installedPackage(PROGRAM));
+    return {
+      exec: execIn(container),
+      writeFiles: container.writeFiles.bind(container),
+      [Symbol.asyncDispose]: () => container[Symbol.asyncDispose](),
+    };
   } catch (error) {
-    await using _removal = machine;
+    await using _removal = container;
     throw error;
   }
 }

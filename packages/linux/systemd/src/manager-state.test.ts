@@ -416,6 +416,8 @@ void test.each(
             const folder = '/home/runner/.config/systemd/user';
             await mkdir(folder, { recursive: true });
             await writeFile(folder + '/' + name, lines.join('\\n') + '\\n', { mode: 0o644 });
+            // Root makes the folder, and the manager of the user must make the links of \`enable\` in it.
+            await new Command('chown', ['-R', 'runner:', '/home/runner/.config'], options).run();
           };
           const runnerPid = async () => Number((await new Command('pgrep', ['-u', 'runner', '-x', 'systemd'], options).run()).stdout);
           // Restarts the manager of the user, which then waits for \`slow.service\`, and makes this process one of that user. Its private socket needs no bus, which stops with the manager.
