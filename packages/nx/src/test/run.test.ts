@@ -20,6 +20,17 @@ const runner = join(
   `run${extname(pluginEntry)}`,
 );
 
+// The environment of each runner that a test starts. With NODE_TEST_CONTEXT of
+// the test that starts it, its test process would run no file. zukhruf's CI
+// sets ZUKHRUF_TEST_CPU_REPORT for its own run, and a test that wants the
+// report sets it itself. ZUKHRUF_TEST_PERMIT_HOLDER stays: the runner works on
+// the permit of this test file (ADR 0030).
+const runnerEnvironment = {
+  ...process.env,
+  NODE_TEST_CONTEXT: undefined,
+  ZUKHRUF_TEST_CPU_REPORT: undefined,
+};
+
 // The test process of Node 26 ends with exit code 1 at SIGINT and SIGTERM,
 // after it printed which tests it interrupted, and SIGHUP kills it (probed
 // 2026-11-28).
@@ -45,13 +56,7 @@ void test.each(
           '--test-reporter=spec',
           '--selection=src/**/*.test.mjs',
         ],
-        // Without NODE_TEST_CONTEXT of the test that runs this one: with it,
-        // the test process would run no file.
-        {
-          cwd: folder.path,
-          env: { ...process.env, NODE_TEST_CONTEXT: undefined },
-          clock: globalThis,
-        },
+        { cwd: folder.path, env: runnerEnvironment, clock: globalThis },
       ).start({ ready: { line: 'running' }, signal: t.signal });
 
       run.signal(signal);
@@ -98,7 +103,7 @@ void test.each(['SIGINT', 'SIGTERM', 'SIGHUP'] as const, (signal) =>
       ],
       {
         cwd: folder.path,
-        env: { ...process.env, NODE_TEST_CONTEXT: undefined },
+        env: runnerEnvironment,
         clock: globalThis,
       },
     ).start({ ready: { line: /^program \d+$/ }, signal: t.signal });
@@ -135,8 +140,7 @@ const waitsForAll = (starts: string, count: number, declarations: string) =>
   ].join('\n');
 
 // The runner run in `folder` on its test files under `src`, as the test
-// target runs it. Without NODE_TEST_CONTEXT of the test that runs this one:
-// with it, the test process would run no file.
+// target runs it.
 const runIn = async (
   folder: string,
   words: string[],
@@ -148,7 +152,7 @@ const runIn = async (
     [runner, '--test', '--test-reporter=spec', ...words],
     {
       cwd: folder,
-      env: { ...process.env, NODE_TEST_CONTEXT: undefined, ...env },
+      env: { ...runnerEnvironment, ...env },
       clock: globalThis,
     },
   ).start({ signal });
@@ -513,7 +517,7 @@ void test.each(
         ['--test', '--test-reporter=spec', ...only, 'src/modifiers.test.mjs'],
         {
           cwd: folder.path,
-          env: { ...process.env, NODE_TEST_CONTEXT: undefined },
+          env: runnerEnvironment,
           clock: globalThis,
         },
       ).start({ signal: t.signal });
@@ -812,7 +816,7 @@ void test.each(
         [runner, '--test', '--test-reporter=spec', ...words],
         {
           cwd: folder.path,
-          env: { ...process.env, NODE_TEST_CONTEXT: undefined },
+          env: runnerEnvironment,
           clock: globalThis,
         },
       ).start({ ready: { line: 'running' }, signal: t.signal });
@@ -861,7 +865,7 @@ void test.each(
         [runner, '--test', '--test-reporter=spec', ...words],
         {
           cwd: folder.path,
-          env: { ...process.env, NODE_TEST_CONTEXT: undefined },
+          env: runnerEnvironment,
           clock: globalThis,
         },
       ).start({ ready: { line: 'running' }, signal: t.signal });
@@ -1088,7 +1092,7 @@ void test.each(
         [runner, '--test', ...words, '--selection=src/**/*.test.mjs'],
         {
           cwd: folder.path,
-          env: { ...process.env, NODE_TEST_CONTEXT: undefined },
+          env: runnerEnvironment,
           clock: globalThis,
         },
       ).start({ signal: t.signal });
@@ -1289,7 +1293,6 @@ void test('a run that does not set ZUKHRUF_TEST_CPU_REPORT writes no test-cpu.js
     folder.path,
     ['--selection=src/**/*.test.mjs'],
     t.signal,
-    { ZUKHRUF_TEST_CPU_REPORT: undefined },
   );
 
   assert.deepEqual(end, { exitCode: 0 }, lines.join('\n'));
