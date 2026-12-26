@@ -11,7 +11,7 @@ import {
   type PostgresRow,
   PostgresTransactionAlreadyClosedError,
 } from './index.ts';
-import { OpenTransaction } from './open-transaction.ts';
+import { OpenTransaction, untilRolledBack } from './open-transaction.ts';
 
 const ROWS: readonly PostgresRow[] = [];
 
@@ -275,6 +275,320 @@ test('a failure that comes after the work resolved, and that nobody reads, rejec
 
 void test.each(
   [
+    { tags: [['COMMIT']], stillOpen: false },
+    { tags: [['COMMIT', 'BEGIN']], stillOpen: true },
+    { tags: [['ROLLBACK', 'BEGIN', 'INSERT']], stillOpen: true },
+    { tags: [['ROLLBACK', 'START TRANSACTION']], stillOpen: true },
+    { tags: [['SELECT'], ['ROLLBACK']], stillOpen: false },
+  ],
+  ({ tags, stillOpen }) =>
+    test(`answers with the command tags ${JSON.stringify(tags)} tell that the work ended the transaction: it rejects with PostgresTransactionAlreadyClosedError, and sends no later statement`, async () => {
+      // Arrange
+      const sent: string[] = [];
+      const open: OpenTransaction = new OpenTransaction(async (text) => {
+        sent.push(text);
+        await open.answered(tags[Number(text)] ?? [], async () => stillOpen);
+        return ROWS;
+      });
+
+      // Act
+      const outcome = open.run(async (view) => {
+        for (const index of tags.keys()) await view.query(String(index), []);
+        await assert.rejects(view.query('insert', []), closed);
+      }, undefined);
+
+      // Assert
+      await assert.rejects(outcome, closed);
+      assert.deepEqual(sent, [...tags.keys()].map(String));
+    }),
+);
+
+void test.each(
+  [
+    { tags: ['SAVEPOINT', 'ROLLBACK'], of: 'a ROLLBACK TO SAVEPOINT' },
+    { tags: ['BEGIN'], of: 'a BEGIN, which Postgres ignores in a transaction' },
+    {
+      tags: ['ROLLBACK', 'BEGIN'],
+      of: 'a ROLLBACK TO SAVEPOINT, and of a BEGIN after Postgres said that a transaction is open,',
+    },
+  ],
+  ({ tags, of }) =>
+    test(`the command tags of ${of} leave the transaction open`, async () => {
+      // Arrange
+      const sent: string[] = [];
+      const open: OpenTransaction = new OpenTransaction(async (text) => {
+        sent.push(text);
+        await open.answered([text], async () => true);
+        return ROWS;
+      });
+
+      // Act
+      await open.run(async (view) => {
+        for (const tag of tags) await view.query(tag, []);
+        await view.query('INSERT', []);
+      }, undefined);
+      await open.committed('COMMIT');
+
+      // Assert
+      assert.deepEqual(sent, [...tags, 'INSERT']);
+    }),
+);
+
+void test.each(
+  [
+    { tag: 'PREPARE TRANSACTION', driver: 'postgres.js' },
+    { tag: 'PREPARE', driver: 'pg' },
+  ],
+  ({ tag, driver }) =>
+    test(`the command tag of a PREPARE TRANSACTION on ${driver} lets the next statement of the work through, so that it can send its COMMIT PREPARED`, async () => {
+      // Arrange
+      const sent: string[] = [];
+      const open: OpenTransaction = new OpenTransaction(async (text) => {
+        sent.push(text);
+        await open.answered(text === 'prepare' ? [tag] : [], async () => false);
+        return ROWS;
+      });
+
+      // Act
+      await open.run(async (view) => {
+        await view.query('prepare', []);
+        await view.query('commit prepared', []);
+      }, undefined);
+
+      // Assert
+      assert.deepEqual(sent, ['prepare', 'commit prepared']);
+    }),
+);
+
+test('a BEGIN answered while Postgres is asked about the ROLLBACK before it tells that the work ended the transaction, also when Postgres then says that one is open', async () => {
+  // Arrange
+  const question = Promise.withResolvers<boolean>();
+  const open: OpenTransaction = new OpenTransaction(async (text) => {
+    await open.answered([text], () => question.promise);
+    return ROWS;
+  });
+
+  // Act
+  const outcome = open.run(async (view) => {
+    const rollback = view.query('ROLLBACK', []);
+    await view.query('BEGIN', []);
+    question.resolve(true);
+    await rollback;
+  }, undefined);
+
+  // Assert
+  await assert.rejects(outcome, closed);
+});
+
+test('Postgres is asked once about a ROLLBACK, also when it answers another statement before the question', async () => {
+  // Arrange
+  const question = Promise.withResolvers<boolean>();
+  let asked = 0;
+  const open: OpenTransaction = new OpenTransaction(async (text) => {
+    await open.answered([text], () => {
+      asked += 1;
+      return question.promise;
+    });
+    return ROWS;
+  });
+
+  // Act
+  await open.run(async (view) => {
+    const rollback = view.query('ROLLBACK', []);
+    await view.query('INSERT', []);
+    question.resolve(true);
+    await rollback;
+  }, undefined);
+
+  // Assert
+  assert.equal(asked, 1);
+});
+
+test('the word of Postgres on a ROLLBACK TO SAVEPOINT says nothing of a ROLLBACK after it: a BEGIN behind that one still tells that the work ended the transaction', async () => {
+  // Arrange
+  const first = Promise.withResolvers<boolean>();
+  const second = Promise.withResolvers<boolean>();
+  const questions = [first, second].values();
+  const open: OpenTransaction = new OpenTransaction(async (text) => {
+    await open.answered([text], async () => questions.next().value?.promise);
+    return ROWS;
+  });
+
+  // Act
+  const outcome = open.run(async (view) => {
+    const toSavepoint = view.query('ROLLBACK', []);
+    const rollback = view.query('ROLLBACK', []);
+    first.resolve(true);
+    await toSavepoint;
+    await view.query('BEGIN', []);
+    second.resolve(true);
+    await rollback;
+  }, undefined);
+
+  // Assert
+  await assert.rejects(outcome, closed);
+});
+
+test('a BEGIN after a ROLLBACK about which Postgres could not say anything tells that the work ended the transaction', async () => {
+  // Arrange
+  const open: OpenTransaction = new OpenTransaction(async (text) => {
+    await open.answered([text], async () => undefined);
+    return ROWS;
+  });
+
+  // Act
+  const outcome = open.run(async (view) => {
+    await view.query('ROLLBACK', []);
+    await view.query('BEGIN', []);
+  }, undefined);
+
+  // Assert
+  await assert.rejects(outcome, closed);
+});
+
+test('a ROLLBACK answered after a COMMIT of the work does not hide that COMMIT', async () => {
+  // Arrange
+  const answers = Promise.withResolvers<undefined>();
+  const open: OpenTransaction = new OpenTransaction(async (text) => {
+    await answers.promise;
+    await open.answered([text], async () => true);
+    return ROWS;
+  });
+
+  // Act
+  const outcome = open.run(async (view) => {
+    const sent = [view.query('COMMIT', []), view.query('ROLLBACK', [])];
+    answers.resolve(undefined);
+    await Promise.all(sent);
+  }, undefined);
+
+  // Assert
+  await assert.rejects(outcome, closed);
+});
+
+test('a COMMIT for which Postgres had no open transaction rejects with PostgresTransactionAlreadyClosedError: the work had ended it', async () => {
+  // Arrange
+  const { open } = transaction();
+  await open.run(async (view) => view.query('insert', []), undefined);
+
+  // Act
+  const outcome = open.committed(undefined);
+
+  // Assert
+  await assert.rejects(outcome, closed);
+});
+
+void test.each(
+  [
+    { begins: 'accepted', then: 'throws', rejects: closed.message },
+    { begins: 'accepted', then: 'is aborted', rejects: closed.message },
+    { begins: 'refused', then: 'throws', rejects: 'the work failed' },
+    { begins: 'refused', then: 'is aborted', rejects: 'the caller left' },
+  ],
+  ({ begins, then, rejects }) =>
+    test(`a transaction whose BEGIN Postgres ${begins}, whose work ${then}, and for whose ROLLBACK Postgres had no open transaction, rejects with "${rejects}"`, async () => {
+      // Arrange
+      const { open } = transaction();
+      const controller = new AbortController();
+
+      // Act
+      const outcome = open.end(
+        {
+          work: async () => {
+            if (begins === 'accepted') open.began();
+            if (then === 'is aborted')
+              controller.abort(new Error('the caller left'));
+            throw new Error('the work failed');
+          },
+          commit: async () => 'COMMIT',
+          rollback: async () => false,
+        },
+        controller.signal,
+      );
+
+      // Assert
+      await assert.rejects(outcome, { message: rejects });
+    }),
+);
+
+test('a failure that the work caught and undid does not fail the transaction, also when the driver settles it after the success of a later statement that the work waited for', async () => {
+  // Arrange
+  const answer = Promise.withResolvers<readonly PostgresRow[]>();
+  const saved = Promise.withResolvers<readonly PostgresRow[]>();
+  const answers = new Map([
+    ['fail', answer.promise],
+    ['SAVEPOINT s', saved.promise],
+  ]);
+  const open = new OpenTransaction(async (sql) => answers.get(sql) ?? ROWS);
+  const caught: Promise<PromiseSettledResult<unknown>[]>[] = [];
+
+  // Act
+  const value = await open.run(async (view) => {
+    const savepoint = view.query('SAVEPOINT s', []);
+    caught.push(Promise.allSettled([view.query('fail', [])]));
+    await view.query('ROLLBACK TO s', []);
+    saved.resolve(ROWS);
+    await savepoint;
+    answer.reject(new Error('fail'));
+    return 'committed';
+  }, undefined);
+
+  // Assert
+  assert.equal(value, 'committed');
+  const [[settled] = []] = await Promise.all(caught);
+  assert.equal(settled?.status, 'rejected');
+});
+
+test('a transaction whose work did not wait for a helper waits for the statement in flight of the helper, and not for the helper', async () => {
+  // Arrange
+  const answer = Promise.withResolvers<readonly PostgresRow[]>();
+  const open = new OpenTransaction(() => answer.promise);
+  const never = Promise.withResolvers<never>();
+  const order: string[] = [];
+
+  // Act
+  const run = open
+    .run(async (view) => {
+      void view.query('insert', []).then(() => {
+        order.push('statement');
+        return never.promise;
+      });
+    }, undefined)
+    .then(() => order.push('transaction'));
+  await afterPendingReactions();
+  answer.resolve(ROWS);
+  await run;
+
+  // Assert
+  assert.deepEqual(order, ['statement', 'transaction']);
+});
+
+test('a further call of a helper that the work did not wait for rejects the transaction, also when the helper makes it many reactions after its statement settled', async () => {
+  // Arrange
+  const answer = Promise.withResolvers<readonly PostgresRow[]>();
+  const open = new OpenTransaction(() => answer.promise);
+  const helpers: Promise<unknown>[] = [];
+
+  // Act
+  const outcome = open.run(async (view) => {
+    const help = async () => {
+      await view.query('insert', []);
+      for (let reaction = 0; reaction < 100; reaction += 1)
+        await Promise.resolve();
+      await view.query('insert', []);
+    };
+    helpers.push(help().catch((error: unknown) => error));
+  }, undefined);
+  answer.resolve(ROWS);
+
+  // Assert
+  await assert.rejects(outcome, closed);
+  const [refused] = await Promise.all(helpers);
+  assert.ok(refused instanceof PostgresTransactionAlreadyClosedError);
+});
+
+void test.each(
+  [
     {
       how: 'awaited',
       read: async (call: Promise<unknown>) => {
@@ -344,6 +658,246 @@ test('after the signal of the transaction aborted, the failures of a statement i
   } finally {
     process.off('unhandledRejection', record);
   }
+});
+
+/** The error of an ErrorResponse, whose severity both drivers give in `severity`. */
+const answer = (sqlState: string, message: string, severity = 'ERROR') =>
+  new PostgresError(sqlState, message, { severity });
+
+/** What a statement rejects with that a cancel stopped. */
+const canceled = () =>
+  answer('57014', 'canceling statement due to user request');
+
+void test.each(
+  [
+    {
+      moment: 'an abort while the last statements of the work ended',
+      abortedIn: 'work',
+      commit: async () => 'COMMIT',
+      ends: { rejects: 'the caller left' },
+      sent: ['ROLLBACK'],
+    },
+    {
+      moment: 'an abort whose cancel stops the COMMIT',
+      abortedIn: 'commit',
+      commit: async () => {
+        throw canceled();
+      },
+      ends: { rejects: 'the caller left' },
+      sent: ['COMMIT', 'ROLLBACK'],
+    },
+    {
+      moment: 'an abort before Postgres answers the COMMIT with ROLLBACK',
+      abortedIn: 'commit',
+      commit: async () => 'ROLLBACK',
+      ends: { rejects: 'the caller left' },
+      sent: ['COMMIT'],
+    },
+    {
+      moment: 'an abort before Postgres answers the COMMIT with COMMIT',
+      abortedIn: 'commit',
+      commit: async () => 'COMMIT',
+      ends: { resolves: 'value' },
+      sent: ['COMMIT'],
+    },
+    {
+      moment: 'an abort during the ROLLBACK after a COMMIT that failed',
+      abortedIn: 'rollback',
+      commit: async () => {
+        throw answer('23503', 'no such parent');
+      },
+      ends: { rejects: 'the caller left' },
+      sent: ['COMMIT', 'ROLLBACK'],
+    },
+    {
+      moment: 'a COMMIT that failed, with no abort',
+      abortedIn: 'never',
+      commit: async () => {
+        throw answer('23503', 'no such parent');
+      },
+      ends: { rejects: 'no such parent' },
+      sent: ['COMMIT', 'ROLLBACK'],
+    },
+  ],
+  ({ moment, abortedIn, commit, ends, sent }) =>
+    test(`${moment}: the transaction sends ${sent.join(' and ')}, and ${ends.rejects === undefined ? 'resolves' : `rejects with "${ends.rejects}"`}`, async () => {
+      // Arrange
+      const { open } = transaction();
+      const controller = new AbortController();
+      const ending: string[] = [];
+      const abortIn = (step: string) => {
+        if (step === abortedIn) controller.abort(new Error('the caller left'));
+      };
+
+      // Act
+      const outcome = open.end(
+        {
+          work: async () => {
+            const value = await open.run(async (view) => {
+              await view.query('insert', []);
+              return 'value';
+            }, controller.signal);
+            abortIn('work');
+            return value;
+          },
+          commit: () => {
+            ending.push('COMMIT');
+            abortIn('commit');
+            return commit();
+          },
+          rollback: async () => {
+            ending.push('ROLLBACK');
+            abortIn('rollback');
+            return true;
+          },
+        },
+        controller.signal,
+      );
+
+      // Assert
+      if (ends.rejects === undefined)
+        assert.equal(await outcome, ends.resolves);
+      else await assert.rejects(outcome, { message: ends.rejects });
+      assert.deepEqual(ending, sent);
+    }),
+);
+
+test('a transaction whose ROLLBACK fails after an abort rejects with the reason', async () => {
+  // Arrange
+  const { open } = transaction();
+  const reason = new Error('the caller left');
+  const controller = new AbortController();
+
+  // Act
+  const outcome = open.end(
+    {
+      work: () =>
+        open.run(async () => {
+          controller.abort(reason);
+        }, controller.signal),
+      commit: async () => 'COMMIT',
+      rollback: async () => {
+        throw new Error('the connection closed');
+      },
+    },
+    controller.signal,
+  );
+
+  // Assert
+  await assert.rejects(outcome, (error) => error === reason);
+});
+
+test('a transaction whose COMMIT fails, and whose ROLLBACK then fails too, rejects with the error of the COMMIT', async () => {
+  // Arrange
+  const { open } = transaction();
+  const ended = new PostgresError(
+    '57P01',
+    'terminating connection due to administrator command',
+    undefined,
+  );
+
+  // Act
+  const outcome = open.end(
+    {
+      work: () => open.run(async () => {}, undefined),
+      commit: async () => {
+        throw ended;
+      },
+      rollback: async () => {
+        throw new Error('the connection closed');
+      },
+    },
+    undefined,
+  );
+
+  // Assert
+  await assert.rejects(outcome, (error) => error === ended);
+});
+
+void test.each(
+  [
+    { severity: 'FATAL', sqlState: '57P01' },
+    { severity: 'FATAL', sqlState: 'XX000' },
+    { severity: 'PANIC', sqlState: 'XX001' },
+    // pg gives the severity in the language of the server.
+    { severity: 'ВАЖНО', sqlState: '57P01' },
+    { severity: 'ERROR', sqlState: '08000' },
+    { severity: 'ERROR', sqlState: '08P01' },
+    { severity: 'ERROR', sqlState: '40003' },
+    { severity: 'ERROR', sqlState: '40001', gets: 'the caller left' },
+    { severity: 'ERROR', sqlState: '23514', gets: 'the caller left' },
+    { severity: 'ERROR', sqlState: '58000', gets: 'the caller left' },
+  ],
+  ({ severity, sqlState, gets = 'the COMMIT' }) =>
+    test(`a transaction whose COMMIT fails with ${severity} ${sqlState}, after an abort, rejects with "${gets}"`, async () => {
+      // Arrange
+      const { open } = transaction();
+      const controller = new AbortController();
+
+      // Act
+      const outcome = open.end(
+        {
+          work: () => open.run(async () => {}, controller.signal),
+          commit: async () => {
+            controller.abort(new Error('the caller left'));
+            throw answer(sqlState, 'the COMMIT', severity);
+          },
+          rollback: async () => true,
+        },
+        controller.signal,
+      );
+
+      // Assert
+      await assert.rejects(outcome, { message: gets });
+    }),
+);
+
+test('a ROLLBACK that late cancels stop goes out again until it runs', async () => {
+  // Arrange
+  const answers = [Promise.reject(canceled()), Promise.reject(canceled())];
+  for (const answer of answers) answer.catch(() => {});
+  let sends = 0;
+
+  // Act
+  const wasOpen = await untilRolledBack(async () => {
+    const outcome = answers[sends];
+    sends += 1;
+    await outcome;
+  });
+
+  // Assert
+  assert.equal(wasOpen, true);
+  assert.equal(sends, 3);
+});
+
+test('a ROLLBACK that Postgres refuses because no transaction is open does not go out again, and says so', async () => {
+  // Arrange
+  let sends = 0;
+
+  // Act
+  const wasOpen = await untilRolledBack(async () => {
+    sends += 1;
+    throw answer('25P01', 'no transaction');
+  });
+
+  // Assert
+  assert.equal(wasOpen, false);
+  assert.equal(sends, 1);
+});
+
+test('a ROLLBACK that fails for another cause does not go out again', async () => {
+  // Arrange
+  let sends = 0;
+
+  // Act
+  const outcome = untilRolledBack(async () => {
+    sends += 1;
+    throw new Error('the connection closed');
+  });
+
+  // Assert
+  await assert.rejects(outcome, { message: 'the connection closed' });
+  assert.equal(sends, 1);
 });
 
 void test.each(
