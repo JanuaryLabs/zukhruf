@@ -12,6 +12,10 @@ _Avoid_: Save, store, persist
 A file beside the path, with a unique name. A write fills the draft first. Then it puts the draft at the path.
 _Avoid_: Temp file, scratch file
 
+**Pending file**:
+A draft that the caller writes, by any tool, and that replaces the path in one step once it is whole (`PendingFile`, ADR 0024). The name comes from `PendingFile` of Go's `renameio`. A disposal removes a draft that never replaced the path.
+_Avoid_: Temp file, stream (a stream is one way to write the draft), transaction
+
 **Replace in one step**:
 A write moves its draft over the path with one rename. A reader sees the old content or the new content, never a part of it.
 _Avoid_: Atomic (it has more than one meaning), swap, overwrite

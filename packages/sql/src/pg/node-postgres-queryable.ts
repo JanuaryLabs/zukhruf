@@ -2,10 +2,16 @@ import { addAbortListener } from 'node:events';
 
 import type pg from 'pg';
 
-import { untilAborted } from '@zukhruf/async';
+import { WaitGroup, timeout, untilAborted } from '@zukhruf/async';
 
 import { joinedSignal } from '../postgres/inner-transaction.ts';
-import { OpenTransaction } from '../postgres/open-transaction.ts';
+import {
+  ASK_OPEN,
+  OpenTransaction,
+  isOpen,
+  noneOpen,
+  untilRolledBack,
+} from '../postgres/open-transaction.ts';
 import {
   PostgresConnectionClosedError,
   mapDriverError,
@@ -59,16 +65,18 @@ export class NodePostgresQueryable implements PostgresDataSource {
     const level = options?.isolationLevel;
     const borrowed = await borrow(this.#pool, signal);
     const open = opened(borrowed);
-    let value: T;
-    try {
-      value = await begun(borrowed, open, work, signal, level);
-    } catch (error) {
-      await borrowed.rollback();
-      throw await open.rollbackFailure(error);
-    }
-    const { command } = await borrowed.finish('COMMIT', [], undefined);
-    await open.committed(command);
-    return value;
+    return open.end(
+      {
+        work: () => begun(borrowed, open, work, signal, level),
+        commit: async () => {
+          const command = await borrowed.commit();
+          await Promise.try(() => borrowed.giveBack()).catch(giveBackFailed);
+          return command;
+        },
+        rollback: () => borrowed.finishWithRollback(),
+      },
+      signal,
+    );
   }
 
   /**
@@ -86,10 +94,16 @@ export class NodePostgresQueryable implements PostgresDataSource {
 
 /** The transaction whose statements run on the client. */
 function opened(borrowed: Borrowed): OpenTransaction {
-  return new OpenTransaction(async (sql, parameters, signal) => {
-    const { rows } = await borrowed.run(sql, parameters, signal);
-    return rows;
+  const open = new OpenTransaction(async (sql, parameters, signal) => {
+    const result = await borrowed.run(sql, parameters, signal);
+    // pg gives an array of results for a text of several statements.
+    await open.answered(
+      [result].flat().map(({ command }) => command),
+      () => isOpen((text) => borrowed.run(text, [], undefined)),
+    );
+    return result.rows;
   });
+  return open;
 }
 
 /** BEGIN on the client, then the work and the statements that it left unawaited, which pg runs before a COMMIT in any case: the caller commits or rolls back. */
@@ -108,8 +122,10 @@ async function begun<T>(
     ),
     signal,
   );
+  open.began();
   const value = await open.run(work, signal);
   await open.settled();
+  await borrowed.cancelsLanded();
   return value;
 }
 
@@ -173,34 +189,61 @@ class NodePostgresConnection implements PostgresConnection {
     this.#lent.throwIfAborted();
     this.#transactions += 1;
     try {
-      return await untilAborted(
-        this.#transact(work, options?.signal, options?.isolationLevel),
-        this.#lent,
+      return await this.#transact(
+        work,
+        options?.signal,
+        options?.isolationLevel,
       );
     } finally {
       this.#transactions -= 1;
     }
   }
 
-  /** A client whose ROLLBACK fails holds a session in an unknown state: it is destroyed, and the work's error stays the one that the caller gets. */
-  async #transact<T>(
+  /**
+   * Each step ends at once when the connection ends or the borrower gives it
+   * up. A COMMIT that the server stopped as it ended the session fails before
+   * that, with the server's error. A client whose ROLLBACK fails, or whose
+   * cancel got no answer, holds a session in an unknown state: it is destroyed,
+   * and the work's error stays the one that the caller gets.
+   */
+  #transact<T>(
     work: (transaction: PostgresQueryable) => Promise<T>,
     signal: AbortSignal | undefined,
     level: PostgresIsolationLevel | undefined,
   ): Promise<T> {
     const open = opened(this.#borrowed);
-    let value: T;
-    try {
-      value = await begun(this.#borrowed, open, work, signal, level);
-    } catch (error) {
-      await this.#borrowed
-        .run('ROLLBACK', [], undefined)
-        .catch(() => this.destroy());
-      throw await open.rollbackFailure(error);
-    }
-    const { command } = await this.#borrowed.run('COMMIT', [], undefined);
-    await open.committed(command);
-    return value;
+    return open.end(
+      {
+        work: () =>
+          untilAborted(
+            begun(this.#borrowed, open, work, signal, level),
+            this.#lent,
+          ),
+        commit: () => untilAborted(this.#borrowed.commit(), this.#lent),
+        rollback: async () => {
+          // Nothing to roll back, and the backend can still run a COMMIT that
+          // went out before: a client with a statement running, such as this
+          // ROLLBACK, takes its backend with it when it is given up.
+          if (this.#ended.signal.aborted) return true;
+          try {
+            return await untilAborted(this.#borrowed.rollback(), this.#lent);
+          } catch (error) {
+            // The borrower gave the connection up: that is the error.
+            this.#returned.signal.throwIfAborted();
+            this.#destroy(
+              error instanceof PostgresConnectionClosedError
+                ? error
+                : new PostgresConnectionClosedError(
+                    'The connection was destroyed, because its ROLLBACK failed.',
+                    error,
+                  ),
+            );
+            return true;
+          }
+        },
+      },
+      signal,
+    );
   }
 
   release(): void {
@@ -220,13 +263,18 @@ class NodePostgresConnection implements PostgresConnection {
   }
 
   destroy(): void {
-    if (this.#returned.signal.aborted) return;
-    this.#returned.abort(
+    this.#destroy(
       new PostgresConnectionClosedError(
         'The borrower destroyed the connection.',
         undefined,
       ),
     );
+  }
+
+  /** Each later call rejects with the cause. */
+  #destroy(cause: PostgresConnectionClosedError): void {
+    if (this.#returned.signal.aborted) return;
+    this.#returned.abort(cause);
     this.#listening[Symbol.dispose]();
     this.#borrowed.destroy(true);
   }
@@ -274,6 +322,14 @@ function giveBackFailed(): void {}
  * client gives its cancel an empty callback (pg/lib/native/client.js:405).
  */
 function cancelFailed(): void {}
+
+/**
+ * How long a cancel may wait for its answer, before the transaction closes its
+ * client: the default `cancel_timeout` of postgres.js
+ * (postgres/src/index.js:538), so that both drivers wait the same time. tedious
+ * waits as long under mssql (`DEFAULT_CANCEL_TIMEOUT`).
+ */
+const CANCEL_TIMEOUT_MS = 5_000;
 
 /**
  * A client of the pool, with its backend process id. An abort while the pool
@@ -356,6 +412,10 @@ class Borrowed {
   readonly #pid: number;
   /** The statements sent on the client that have not ended. */
   #running = 0;
+  /** The cancels sent to the server that have not landed. */
+  readonly #cancels = new WaitGroup();
+  /** The limit of each of these cancels: how long it may wait for its answer. */
+  readonly #limits = new Set<AbortSignal>();
 
   constructor(pool: pg.Pool, client: pg.PoolClient, pid: number) {
     this.#pool = pool;
@@ -403,15 +463,62 @@ class Borrowed {
     return this.#outcome(running, signal);
   }
 
-  /** Rolls back and gives the client back; a client whose ROLLBACK fails is destroyed, and the work's error stays the one that the caller gets. */
-  async rollback(): Promise<void> {
+  /**
+   * Commits, and gives `undefined` when no transaction was open. pg waits for
+   * each answer, so the question goes in the text of the COMMIT, in the same
+   * round trip. In a transaction that a failure aborted Postgres refuses the
+   * question with 25P02 and skips the COMMIT, so the client is still in it, as
+   * it can be after each COMMIT that failed.
+   */
+  async commit(): Promise<'COMMIT' | undefined> {
     try {
-      await this.#client.query('ROLLBACK');
+      await this.run(`${ASK_OPEN}; COMMIT`, [], undefined);
+      return 'COMMIT';
+    } catch (error) {
+      if (noneOpen(error)) return undefined;
+      throw error;
+    }
+  }
+
+  /** Rolls back, and gives whether a transaction was open. */
+  async rollback(): Promise<boolean> {
+    const wasOpen = await untilRolledBack((text) =>
+      this.run(text, [], undefined),
+    );
+    await this.cancelsLanded();
+    return wasOpen;
+  }
+
+  /**
+   * Waits for the cancels on their way to the server. One that lands after its
+   * statement ended stops the next statement of the client, which can be the
+   * COMMIT, or a call that comes after the transaction. postgres.js waits for
+   * its own cancels too (postgres/src/connection.js:737, `cancelling`).
+   * One that gets no answer in time can still stop a later statement, so the
+   * client must close: the wait rejects, and each later wait does at once.
+   */
+  async cancelsLanded(): Promise<void> {
+    try {
+      await this.#cancels.wait({ signal: AbortSignal.any([...this.#limits]) });
+    } catch (cause) {
+      throw new PostgresConnectionClosedError(
+        `The connection was closed, because a cancel of its statement got no answer in ${CANCEL_TIMEOUT_MS} ms.`,
+        cause,
+      );
+    }
+  }
+
+  /** Rolls back and gives the client back; a client whose ROLLBACK fails, or whose cancel got no answer, is destroyed, and the work's error stays the one that the caller gets. */
+  async finishWithRollback(): Promise<boolean> {
+    let wasOpen: boolean;
+    try {
+      wasOpen = await this.rollback();
     } catch (error) {
       this.destroy(Error.isError(error) ? error : true);
-      return;
+      return true;
     }
     this.giveBack();
+    return wasOpen;
   }
 
   giveBack(): void {
@@ -493,11 +600,18 @@ class Borrowed {
       canceller.giveBack();
       return;
     }
-    await canceller.finish(
-      'SELECT pg_cancel_backend($1)',
-      [this.#pid],
-      undefined,
-    );
+    using _landing = this.#cancels.add();
+    using limit = timeout(CANCEL_TIMEOUT_MS, { clock: globalThis });
+    this.#limits.add(limit.signal);
+    try {
+      await canceller.finish(
+        'SELECT pg_cancel_backend($1)',
+        [this.#pid],
+        undefined,
+      );
+    } finally {
+      this.#limits.delete(limit.signal);
+    }
   }
 
   async #terminate(): Promise<void> {

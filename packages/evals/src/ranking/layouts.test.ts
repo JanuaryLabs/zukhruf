@@ -3,6 +3,7 @@ import {
   type FileHandle,
   chmod,
   mkdir,
+  readFile,
   readdir,
   rm,
   writeFile,
@@ -334,6 +335,64 @@ void test.each(
         left,
       );
     }),
+);
+
+void test('beirLayout.write streams the corpus into a draft beside corpus.jsonl', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('draft-');
+  const seen: string[] = [];
+  const topics = failingTopics(async () => {
+    seen.push(...(await readdir(folder.path)));
+  });
+
+  // Act
+  const failed = new BeirLayout({ split: 'test' }).write(topics, folder.path);
+
+  // Assert
+  await assert.rejects(failed, new TypeError('the host failed'));
+  assert.equal(seen.length, 1);
+  assert.match(seen.join('\n'), /^corpus\.jsonl\.[\da-f-]{36}\.tmp$/);
+});
+
+void test(
+  'beirLayout.write rejects with EISDIR when a folder with a file in it is at queries.jsonl: the folder stays, corpus.jsonl is already the new one, and no draft is left',
+  {
+    skip:
+      process.platform === 'win32'
+        ? 'Windows refuses a rename over a folder with another code'
+        : false,
+  },
+  async () => {
+    // Arrange
+    await using folder = await new TemporaryFiles().directory('blocked-', {
+      files: { 'corpus.jsonl': 'old\n', 'queries.jsonl/kept.txt': 'x' },
+    });
+    const topics = new Topics({
+      corpus: new MemoryCorpus(
+        new Map([['d1', { title: 'One', text: 'new' }]]),
+      ),
+      queries: new Map([['q1', 'one']]),
+      ignoreIdenticalIds: false,
+    });
+
+    // Act
+    const failed = new BeirLayout({ split: 'test' }).write(topics, folder.path);
+
+    // Assert
+    await assert.rejects(failed, {
+      code: 'EISDIR',
+      syscall: 'rename',
+      dest: join(folder.path, 'queries.jsonl'),
+    });
+    assert.deepEqual(
+      (await readdir(folder.path, { recursive: true })).toSorted(),
+      ['corpus.jsonl', 'queries.jsonl', 'queries.jsonl/kept.txt'],
+    );
+    assert.equal(
+      await readFile(join(folder.path, 'corpus.jsonl'), 'utf8'),
+      '{"_id":"d1","title":"One","text":"new"}\n',
+    );
+  },
 );
 
 void test.each(

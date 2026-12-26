@@ -45,13 +45,6 @@ The paired bootstrap, the shell of the report page and the verdicts of many scor
 - The set of the errors of a read is a second copy too: `#readErrors` of `Decoder` in `src/ranking/parquet-file.ts` (copy, #10865) and `isReadFailure` of `OpenFile` in elt's `packages/codecs/parquet/src/open-file.ts` (source), so that an error of the read is not called a bad file. The decompressor case differs: elt's also keeps a `RangeError` of the decompressor out of "bad file", because it can be a lack of memory; here a good file whose page cannot be allocated is refused as bad data. Backlog #8994 covers this pair too.
 - A fix to one copy is made in all three, and the commit names the files. Backlog #8994 moves the adapter into one place designed from hyparquet's `asyncBufferFromFile` and the `FileSystem` port. It is due at this third place (root ADR 0001, rule 2); Ezz deferred it until elt's Parquet files source is released. The source is on npm since 2026-12-25 (elt a812a3123), so the deferral is over. #8994 now waits for the decision that it names: whether `@zukhruf/fs` gets the random-access reader.
 
-**A write through a draft beside the file and a rename (source code).**
-
-- Places: `Drafts` of `src/ranking/drafts.ts` (copy, #8930, [ranking ADR 0022](adr/ranking/0022-a-corpus-stays-on-disk-and-is-read-by-id-or-in-order.md)) and `atomicWrite` of `@zukhruf/fs`, `src/atomic-write.ts` (source).
-- Same: the content goes to a draft beside the path, which then replaces the path by a rename, so a failed write leaves the path as it was and a file can be written from the rows of the file it replaces; a draft that never moved is removed.
-- Changed: `Drafts` streams each file from an `AsyncIterable` and moves every draft of one write after all are whole, with a plain `rename`; `atomicWrite` takes one whole `string` or `Uint8Array` and replaces with `replaceFile`, which retries a Windows rename by its clock. `Drafts` also makes the folder of a file and, when the write fails, removes each empty folder that it made, with no error when it cannot; `atomicWrite` makes no folder.
-- A fix to the draft and rename rules is made in both, and the commit names both files. Backlog #8995 waits for a third place, or a Windows evals write that fails on its rename, which moves both onto one streaming atomic write of `@zukhruf/fs`.
-
 **The readers of a JSON result that name the path they refuse (source code).**
 
 - Places: `src/ranking/json-verdicts.ts` (source) and `src/ranking/json-decision.ts` (copy, capricious #8014, [ADR 0020](adr/0020-a-decision-ships-a-change-only-when-its-success-measures-win-and-its-guardrails-hold.md)).
