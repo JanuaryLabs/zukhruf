@@ -62,13 +62,13 @@ All 60 orders of `init`, `node-app`, `react-app`, `prisma` and `dokploy` that th
 - **One rule for every plugin, with no exception for the plugins of `init`.** REJECTED (the second row). Where an old `dokploy` left `@zukhruf/nx/opentofu` last, behind the web plugins, `init` would put `@zukhruf/nx/test` behind them too.
 - **`placePlugin` in the 0.8.730 migration.** REJECTED. Meddit has `@zukhruf/nx/api-report` last, where the released 0.8.561 migration put it, so `@nx/js/node` would go behind the web and db plugins, which #10170 had fixed.
 - **`@nx/js/tsx` in the order.** REJECTED. It is a leftover that the 0.8.730 migration removes.
-- **A migration that puts existing workspaces into the one order.** Not decided: it waits for Ezz's answer on #10431. It would change what their owners see.
+- **A migration that puts existing workspaces into the one order.** Not decided: it waits for Ezz's answer on #10431. It would change what their owners see. Decided on 2026-12-26: Ezz answered "Write the migration". It is not written yet (#10431).
 
 ## Consequences
 
 - A change of what the generators write now needs a migration or a row in the same commit. A new generator needs a new baseline.
 - **Nineteen rows of app 0.8.142 stand for a known break, not for an accepted difference, and say so** (#7763). The 0.8.682 migration moves `@sdk-it` to 0.53.43, while `sdk-it.config.ts` keeps the form of 0.46. They go when #7763 ships its migration.
-- **An existing workspace can keep another order than a fresh one. This difference is accepted for now, until #10431 is answered.**
+- **An existing workspace can keep another order than a fresh one. This difference is accepted for now, until #10431 is answered.** Since 2026-12-26 the answer is "Write the migration", so the difference stays until that migration ships (#10431).
   - A workspace made with `init`, `prisma`, `react-app` and `node-app` ends the 0.8.730 migration with prisma, vite, vitest, node after the plugins of `init`. A fresh one has node, vite, vitest, prisma. Of the six orders of these three app generators, only `node-app`, then `react-app`, then `prisma` gives the same list on both sides. Before #10171 all six did, because both sides appended.
   - Meddit's list, run through the 0.8.676 and 0.8.730 migrations, ends with test, node, vite, vitest, prisma, api-report, dataset, where a fresh workspace has api-report and dataset right after test.
   - The order changes a target only where two plugins give one project the same target name. `@zukhruf/nx/prisma` gives `generate`, `migrate`, `migrate:check`, `migrate:create`, `deploy`, `reset` and `pull`. With the options that `react-app` writes, `@nx/vite/plugin` gives `build`, `serve`, `dev`, `preview`, `serve-static`, `typecheck`, `build-deps` and `watch-deps`, and `@nx/vitest` gives `test`, `test-ci` and one `test-ci--<file>` for each test file. No name is in two of these lists. `@nx/js/node` gives the names that a script sets with `@nx-target-name`, so a script named, for example, `deploy` in a db package would meet the one of prisma.
