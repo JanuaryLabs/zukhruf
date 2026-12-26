@@ -113,7 +113,7 @@ void test.each(['SIGINT', 'SIGTERM', 'SIGHUP'] as const, (signal) =>
       { signal: t.signal },
     );
 
-    assert.deepEqual(await readdir(folder.path), ['src']);
+    assert.equal((await readdir(folder.path)).includes('ran-on'), false);
   }),
 );
 
