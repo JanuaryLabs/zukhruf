@@ -19,6 +19,7 @@ const plugin: {
         'parse-args': Rule.RuleModule;
         'prefer-error-is-error': Rule.RuleModule;
         'timers-promises-set-immediate': Rule.RuleModule;
+        'top-level-await': Rule.RuleModule;
         'type-stripping': Rule.RuleModule;
     };
     configs: Record<string, Linter.Config<RulesConfig>[]>;
