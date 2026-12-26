@@ -1,5 +1,7 @@
 # Install is a reconcile with a lock and a list of unfinished units, that reloads, restarts once and enables last
 
+Superseded in part on 2026-12-26 (#8995) for the reason that the bullet "That a full disk changes nothing" gives. `@zukhruf/fs` can write a draft first and put it in place later since 70a9a5c44: a `PendingFile` has the draft beside a path, and its `replace()` moves it there ([fs ADR 0024](../../../../fs/docs/adr/0024-a-pending-file-replaces-a-path-once-its-caller-wrote-the-draft.md)). `install()` does not use it yet (#10548), so the files are still written after the `disable`, and the same call again still repairs a full disk.
+
 Status: Accepted 2026-12-25 (backlog #10186).
 
 Decision-makers: Ezz, on one split; the session of #10186, on the rest, from the probes and the sources below. The session asked "install() starts a unit before it enables it, so a unit whose first start fails is not enabled. OK?", and Ezz picked the option "Yes". The other option was "Enable first".
