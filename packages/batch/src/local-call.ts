@@ -1,4 +1,3 @@
-import type { ModelPriceCalculationResult } from '@pydantic/genai-prices';
 import {
   AISDKError,
   APICallError,
@@ -12,12 +11,14 @@ import {
 
 import type {
   BatchResult,
+  Cost,
   LanguageModelProvider,
   ModelRequest,
 } from './batch.ts';
 import { keyRefused } from './key-refused.ts';
 import { leaving } from './leaving.ts';
 import { type ModelPrices, noUsage } from './model-prices.ts';
+import { replyCost } from './reply-cost.ts';
 
 type LanguageModel = ReturnType<LanguageModelProvider['languageModel']>;
 
@@ -30,12 +31,12 @@ type OutputResult =
 
 // One request sent as its own generateText call (Command): its result is the
 // batch item that a provider batch gives for the same reply, with its cost
-// at the standard price. An AI SDK error of the call is the request's failed
-// result; any other error, such as an UnknownPriceError, goes to the caller.
-// After the AI SDK's retries, the last error is the error of the call. The
-// error of a missing or refused key is no fault of the request, and a call that
-// the abort of signal cut has no result of its own, so these errors go to the
-// caller too (ADR 0017).
+// at the standard price or its costError. An AI SDK error of the call is the
+// request's failed result; any other error, such as an UnknownPriceError, goes
+// to the caller. After the AI SDK's retries, the last error is the error of the
+// call. The error of a missing or refused key is no fault of the request, and a
+// call that the abort of signal cut has no result of its own, so these errors
+// go to the caller too (ADR 0017).
 export class LocalCall {
   readonly #provider: LanguageModelProvider;
   readonly #prices: ModelPrices;
@@ -77,7 +78,11 @@ export class LocalCall {
     // The lookup of the model's price at zero usage is the real lookup and
     // costs nothing; the call is what costs. So a model with no price stops
     // the batch before its call.
-    this.#cost(model, noUsage);
+    this.#prices.cost({
+      provider: model.provider,
+      model: model.modelId,
+      usage: noUsage,
+    });
     try {
       return await this.#reply(model);
     } catch (thrown) {
@@ -98,7 +103,7 @@ export class LocalCall {
             usage,
             finishReason,
             error,
-            cost: this.#costOfReply(model, usage),
+            cost: this.#cost(model, usage),
           });
       }
       // An answer or a refusal whose body the abort cut is an APICallError with
@@ -121,31 +126,12 @@ export class LocalCall {
       : error;
   }
 
-  #cost(
-    model: LanguageModel,
-    usage: LanguageModelUsage,
-  ): ModelPriceCalculationResult {
-    return this.#prices.cost({
+  #cost(model: LanguageModel, usage: LanguageModelUsage): Cost {
+    return replyCost(this.#prices, {
       provider: model.provider,
       model: model.modelId,
       usage,
     });
-  }
-
-  // The reply is paid by now, so the error names its request. genai-prices
-  // refuses, for example, more cached input tokens than input tokens.
-  #costOfReply(
-    model: LanguageModel,
-    usage: LanguageModelUsage,
-  ): ModelPriceCalculationResult {
-    try {
-      return this.#cost(model, usage);
-    } catch (cause) {
-      throw new Error(
-        `The reply to request ${this.#request.id} came, but genai-prices cannot price its usage`,
-        { cause },
-      );
-    }
   }
 
   async #reply(model: LanguageModel): Promise<BatchResult> {
@@ -168,7 +154,7 @@ export class LocalCall {
         ? {}
         : { rawFinishReason: reply.rawFinishReason }),
       usage: reply.usage,
-      cost: this.#costOfReply(model, reply.usage),
+      ...this.#cost(model, reply.usage),
       response: {
         id: response.id,
         // The reply is paid, and its date can be an Invalid Date, for example of
@@ -197,7 +183,7 @@ export class LocalCall {
     readonly usage: LanguageModelUsage;
     readonly finishReason: FinishReason;
     readonly error: NoObjectGeneratedError;
-    readonly cost: ModelPriceCalculationResult;
+    readonly cost: Cost;
   }): BatchResult {
     const { id, type } = this.#request;
     return {
@@ -208,7 +194,7 @@ export class LocalCall {
       text,
       finishReason,
       usage,
-      cost,
+      ...cost,
       outputError: { message: error.message, type: error.name },
     };
   }

@@ -38,6 +38,47 @@ const workspace = (
     signal,
   });
 
+// A workspace that holds the plugin and its runners as zukhruf does: source
+// files of the workspace, which no project of a test depends on.
+const workspaceWithSource = async (
+  signal: AbortSignal,
+  files: Record<string, string>,
+  options: object = {},
+) => {
+  const sources = await Promise.all(
+    [
+      'test.json',
+      'src/test/plugin.ts',
+      'src/test/scripts/run.ts',
+      'src/test/scripts/run-bun.ts',
+      'src/test/scripts/concurrent-tests.ts',
+      'src/test/concurrent-node-test.ts',
+      'src/test/test-file.ts',
+      'src/test/documentation.ts',
+      'src/project-roots.ts',
+      'src/mod/mods.ts',
+      'src/inputs/workspace-input.ts',
+    ].map(async (path): Promise<[string, string]> => [
+      `tools/nx/${path}`,
+      await readFile(join(import.meta.dirname, '../..', path), 'utf8'),
+    ]),
+  );
+  return temporaryWorkspace<TestTarget>({
+    files: { ...Object.fromEntries(sources), ...files },
+    plugins: [{ plugin: './tools/nx/src/test/plugin.ts', options }],
+    links: [
+      'nx',
+      'vite',
+      '@nx/devkit',
+      '@zukhruf/mutex',
+      '@zukhruf/pipes',
+      '@zukhruf/process',
+    ],
+    packages: {},
+    signal,
+  });
+};
+
 const packageJson = (name: string, tags: string[] = []) =>
   `${JSON.stringify({ name, version: '0.0.0', nx: { tags } }, null, 2)}\n`;
 
@@ -275,52 +316,13 @@ void test.each(
   ] as const,
   ([what, edited, appended]) =>
     test(`in a workspace that holds the runner as its own source, an edit of ${what} runs the tests again instead of replaying them`, async (t) => {
-      // The plugin and its runner as zukhruf holds them: source files of the
-      // workspace, which no project of a test depends on.
-      const source = async (path: string) =>
-        readFile(join(import.meta.dirname, path), 'utf8');
-      const copies = Object.fromEntries(
-        await Promise.all(
-          [
-            'plugin',
-            'scripts/run',
-            'scripts/concurrent-tests',
-            'concurrent-node-test',
-            'test-file',
-            'documentation',
-          ].map(async (name): Promise<[string, string]> => [
-            `tools/nx/src/test/${name}.ts`,
-            await source(`${name}.ts`),
-          ]),
-        ),
-      );
       const files: Record<string, string> = {
-        ...copies,
-        'tools/nx/test.json': await source('../../test.json'),
-        'tools/nx/src/project-roots.ts': await source('../project-roots.ts'),
-        'tools/nx/src/mod/mods.ts': await source('../mod/mods.ts'),
-        'tools/nx/src/inputs/workspace-input.ts': await source(
-          '../inputs/workspace-input.ts',
-        ),
         '.gitignore': 'test-results.xml\nruns\n',
         'packages/a/package.json': packageJson('a'),
         'packages/a/src/x.test.ts':
           "import { appendFileSync } from 'node:fs';\nimport { test } from 'node:test';\ntest('x', () => appendFileSync('../../runs', 'ran\\n'));\n",
       };
-      await using probe = await temporaryWorkspace<TestTarget>({
-        files,
-        plugins: ['./tools/nx/src/test/plugin.ts'],
-        links: [
-          'nx',
-          'vite',
-          '@nx/devkit',
-          '@zukhruf/mutex',
-          '@zukhruf/pipes',
-          '@zukhruf/process',
-        ],
-        packages: {},
-        signal: t.signal,
-      });
+      await using probe = await workspaceWithSource(t.signal, files);
       const first = await probe.nx('run', 'a:test');
       const replayed = await probe.nx('run', 'a:test');
       await probe.write(edited, `${await probe.read(edited)}${appended}`);
@@ -354,23 +356,6 @@ void test.each(
   ] as const,
   ([claim, edited, runs]) =>
     test(`in a workspace that holds the runner as its own source, around the workspace packages of the runner's package: ${claim}`, async (t) => {
-      const source = async (path: string) =>
-        readFile(join(import.meta.dirname, path), 'utf8');
-      const copies = Object.fromEntries(
-        await Promise.all(
-          [
-            'plugin',
-            'scripts/run',
-            'scripts/concurrent-tests',
-            'concurrent-node-test',
-            'test-file',
-            'documentation',
-          ].map(async (name): Promise<[string, string]> => [
-            `tools/nx/src/test/${name}.ts`,
-            await source(`${name}.ts`),
-          ]),
-        ),
-      );
       const dependency = (
         name: string,
         dependencies: object,
@@ -378,13 +363,6 @@ void test.each(
       ) =>
         `${JSON.stringify({ name, version: '0.0.0', dependencies, devDependencies })}\n`;
       const files: Record<string, string> = {
-        ...copies,
-        'tools/nx/test.json': await source('../../test.json'),
-        'tools/nx/src/project-roots.ts': await source('../project-roots.ts'),
-        'tools/nx/src/mod/mods.ts': await source('../mod/mods.ts'),
-        'tools/nx/src/inputs/workspace-input.ts': await source(
-          '../inputs/workspace-input.ts',
-        ),
         'tools/nx/package.json': dependency('runner', { 'dep-a': '*' }),
         'packages/dep-a/package.json': dependency(
           'dep-a',
@@ -401,20 +379,7 @@ void test.each(
         'packages/a/src/x.test.ts':
           "import { appendFileSync } from 'node:fs';\nimport { test } from 'node:test';\ntest('x', () => appendFileSync('../../runs', 'ran\\n'));\n",
       };
-      await using probe = await temporaryWorkspace<TestTarget>({
-        files,
-        plugins: ['./tools/nx/src/test/plugin.ts'],
-        links: [
-          'nx',
-          'vite',
-          '@nx/devkit',
-          '@zukhruf/mutex',
-          '@zukhruf/pipes',
-          '@zukhruf/process',
-        ],
-        packages: {},
-        signal: t.signal,
-      });
+      await using probe = await workspaceWithSource(t.signal, files);
       // The links that npm makes for the packages of its workspaces.
       for (const name of ['dep-a', 'dep-b', 'dev']) {
         await symlink(
@@ -496,7 +461,7 @@ test('a Vitest project gets no test target, and a Vite project without test does
   );
 });
 
-test('with the option bun, a project also gets test-bun, which runs the same test files on Bun, keyed by the Bun revision, the platform, the CPU type and the Docker engine, and its test target does not change', async (t) => {
+test('with the option bun, a project also gets test-bun, which runs the same test files on Bun, keyed by the Node version that starts it, the Bun revision, the platform, the CPU type and the Docker engine, and its test target does not change', async (t) => {
   const files = {
     'packages/a/package.json': packageJson('a'),
     'packages/a/root.test.ts': passing('root'),
@@ -522,8 +487,7 @@ test('with the option bun, a project also gets test-bun, which runs the same tes
   assert.partialDeepStrictEqual(target, {
     executor: 'nx:run-commands',
     options: {
-      command:
-        'bun test --parallel --concurrent --timeout=10000 --path-ignore-patterns="**/*{.spec,_spec,_test}.{ts,tsx,mts,cts,js,jsx,mjs,cjs}" --path-ignore-patterns="**/*.test.{tsx,jsx,cjs}" {args} "./eval" "./root.test.ts" "./src"',
+      command: `node "${relative(join(probe.path, 'packages/a'), join(dirname(pluginEntry), 'scripts', `run-bun${extname(pluginEntry)}`))}" --parallel --concurrent --timeout=10000 --path-ignore-patterns="**/*{.spec,_spec,_test}.{ts,tsx,mts,cts,js,jsx,mjs,cjs}" --path-ignore-patterns="**/*.test.{tsx,jsx,cjs}" --selection="./eval" --selection="./root.test.ts" --selection="./src" {args}`,
       cwd: 'packages/a',
     },
     cache: true,
@@ -532,10 +496,12 @@ test('with the option bun, a project also gets test-bun, which runs the same tes
   assert.deepEqual(target?.inputs, [
     'default',
     '^default',
+    { runtime: 'node -p process.version+process.platform+process.arch' },
     { runtime: 'bun --revision' },
     { runtime: 'bun -p process.platform+process.arch' },
     { env: 'DOCKER_CONTEXT' },
     { env: 'DOCKER_HOST' },
+    { env: 'NODE_OPTIONS' },
     { env: 'BUN_OPTIONS' },
   ]);
   assert.equal(target.outputs, undefined);
@@ -543,6 +509,98 @@ test('with the option bun, a project also gets test-bun, which runs the same tes
   assert.equal(withTimeout?.['test-bun'], undefined);
   assert.notEqual(withBun?.['test'], undefined);
   assert.deepEqual(withBun?.['test'], withTimeout?.['test']);
+});
+
+// A machine without Bun skips these tests, and run-bun.test.ts holds the words
+// that Bun gets.
+const bunVersion = await new Command('sh', ['-c', 'bun --version'], {
+  env: process.env,
+  clock: globalThis,
+}).run();
+
+void test.each(
+  [
+    ['no word', '', ['a', 'b', 'root']],
+    ['a file', 'src/a.test.ts', ['a']],
+    ['a file with ./', './src/a.test.ts', ['a']],
+    ['two files', 'src/a.test.ts root.test.ts', ['a', 'root']],
+    [
+      'a file and a name pattern',
+      './src/a.test.ts --test-name-pattern=a',
+      ['a'],
+    ],
+    ['only a name pattern', '--test-name-pattern=a', ['a', 'b', 'root']],
+  ] as const,
+  ([claim, args, expected]) =>
+    test(
+      `the command of test-bun with ${claim} loads ${expected.join(', ')}, and no test file of a nested project, of dist or of a live suite`,
+      {
+        skip: bunVersion.exitCode === 0 ? false : 'no bun on the PATH',
+      },
+      async (t) => {
+        // Each test file writes its name to `ran` as Bun loads it.
+        const records = (name: string) =>
+          `import { appendFileSync } from 'node:fs';\nimport { test } from 'node:test';\nappendFileSync(process.env.RAN, '${name}\\n');\ntest('${name}', () => {});\n`;
+        await using probe = await workspace(
+          t.signal,
+          {
+            '.gitignore': 'dist\n',
+            'packages/a/package.json': packageJson('a'),
+            'packages/a/root.test.ts': records('root'),
+            'packages/a/src/a.test.ts': records('a'),
+            'packages/a/src/b.test.ts': records('b'),
+            'packages/a/src/live.network.spec.ts': records('live'),
+            'packages/a/dist/src/a.test.js': records('dist'),
+            'packages/a/fixtures/inner/project.json': '{ "name": "inner" }\n',
+            'packages/a/fixtures/inner/src/a.test.ts': records('nested'),
+          },
+          { plugin: pluginEntry, options: { bun: true } },
+        );
+        const command = (await probe.targets('a'))['test-bun']?.options.command;
+        if (command === undefined) {
+          throw new Error('the project has no test-bun');
+        }
+
+        const run = await new Command(
+          'sh',
+          ['-c', command.replace('{args}', args)],
+          {
+            cwd: join(probe.path, 'packages/a'),
+            env: { ...process.env, RAN: join(probe.path, 'ran') },
+            clock: globalThis,
+          },
+        ).run({ signal: t.signal });
+
+        assert.equal(run.exitCode, 0, run.output);
+        const ran = (await probe.read('ran')).trim().split('\n');
+        assert.deepEqual(ran.toSorted(), expected);
+      },
+    ),
+);
+
+test('in a workspace that holds the runner as its own source, the key of test-bun holds the files of its own runner and none of the runner of test', async (t) => {
+  await using probe = await workspaceWithSource(
+    t.signal,
+    {
+      'packages/a/package.json': packageJson('a'),
+      'packages/a/src/x.test.ts': passing('x'),
+    },
+    { bun: true },
+  );
+
+  const { 'test-bun': target } = await probe.targets('a');
+
+  assert.deepEqual(
+    target?.inputs.filter(
+      (input) =>
+        typeof input === 'string' && input.startsWith('{workspaceRoot}/'),
+    ),
+    [
+      '{workspaceRoot}/tools/nx/src/test/scripts/run-bun.ts',
+      '{workspaceRoot}/tools/nx/src/test/test-file.ts',
+      '{workspaceRoot}/tools/nx/test.json',
+    ],
+  );
 });
 
 test('with the option bun, a Vitest project gets neither test nor test-bun', async (t) => {
@@ -597,9 +655,9 @@ test('with the paths of Node on Windows, which hold backslashes, the commands an
     targets['test']?.options.command,
     `${runner(probe.path, 'packages/a')} --test-timeout=300000 ${reporters} --selection="*.test.ts" --selection="src/**/*.test.ts" {args}`,
   );
-  assert.match(
-    targets['test-bun']?.options.command ?? '',
-    / \{args\} "\.\/root\.test\.ts" "\.\/src"$/,
+  assert.equal(
+    targets['test-bun']?.options.command,
+    `node "${relative(join(probe.path, 'packages/a'), join(dirname(pluginEntry), 'scripts', `run-bun${extname(pluginEntry)}`))}" --parallel --concurrent --timeout=300000 --path-ignore-patterns="**/*{.spec,_spec,_test}.{ts,tsx,mts,cts,js,jsx,mjs,cjs}" --path-ignore-patterns="**/*.test.{tsx,jsx,cjs}" --selection="./root.test.ts" --selection="./src" {args}`,
   );
 });
 

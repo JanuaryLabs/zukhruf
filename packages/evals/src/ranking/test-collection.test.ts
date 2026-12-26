@@ -329,7 +329,7 @@ void test.each(
       corpus: new MemoryCorpus(
         new Map([['d1', { title: undefined, text: 'x' }]]),
       ),
-      queries: new Map(),
+      queries: new Map([['q2', 'two']]),
       message: /judge the query "q1", which its queries lack$/,
     },
     {

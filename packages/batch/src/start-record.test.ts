@@ -2747,6 +2747,36 @@ describe('An abort, as it leaves the package', () => {
     assert.equal(reason, stopped);
   });
 
+  test('an abort in the refusal of the next route, after the first batch ended with no row for a request, rejects with the reason', async () => {
+    // Arrange
+    await using directory = await new TemporaryFiles().directory('batch-');
+    const controller = new AbortController();
+    const stopped = new Error('the caller stopped');
+    const ended = fakeApi({ name: 'ended', ids: [] });
+    const refusing = fakeApi({
+      name: 'refusing',
+      start: async () => {
+        controller.abort(stopped);
+        throw refusedCall(401);
+      },
+    });
+    const batch = observed({
+      routes: [
+        new Route({ api: ended.api, model }),
+        new Route({ api: refusing.api, model }),
+      ],
+      reference: join(directory.path, 'job.batch.json'),
+      signal: controller.signal,
+    });
+
+    // Act
+    const { reason } = await batch.send();
+
+    // Assert
+    assert.equal(reason, stopped);
+    assert.deepEqual([ended.starts(), refusing.starts()], [1, 1]);
+  });
+
   void parameterized.each(
     (['anthropic', 'openrouter'] as const).flatMap((provider) =>
       [
@@ -2804,6 +2834,7 @@ describe('An abort, as it leaves the package', () => {
 
         // Act
         const { reason } = await batch.send();
+        await access(reference);
         const later = await observed({ routes, reference }).send();
 
         // Assert

@@ -34,11 +34,16 @@ export class Topics<Q = string> {
     queries,
     ignoreIdenticalIds,
   }: TopicsData<Q> & { readonly ignoreIdenticalIds: boolean }) {
-    // BEIR's load() reads the first document of the corpus
-    // (beir/datasets/data_loader.py:79), so it fails on a folder with none.
+    // BEIR's load() reads the first document of the corpus and the first query
+    // (beir/datasets/data_loader.py:79, :89), so it fails on a folder with none
+    // of the one or the other.
     if (corpus.size === 0)
       throw new RefusedDataError(
         'The corpus of a test collection holds one document or more, not none',
+      );
+    if (queries.size === 0)
+      throw new RefusedDataError(
+        'A test collection holds one query or more, not none',
       );
     this.corpus = corpus;
     this.queries = new Map(queries);

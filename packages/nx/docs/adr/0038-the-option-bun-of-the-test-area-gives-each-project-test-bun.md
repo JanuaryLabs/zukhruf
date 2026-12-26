@@ -1,5 +1,7 @@
 # The option bun of the test area gives each project test-bun
 
+Superseded in part on 2026-12-26 (#10240) by the owner, for the form of the command (Decision 1), the key (Decision 3) and the consequence "A named file does not narrow the run". A small runner starts `bun test`, a test file after `--` replaces the paths, and the key also has the runner's files, the Node version and `NODE_OPTIONS` ([ADR 0041](./0041-a-named-test-file-narrows-test-bun-through-a-runner-that-node-starts.md)).
+
 Status: Accepted 2026-12-24 (backlog #9910).
 
 Decision-makers: Ezz, who chose the option `bun: true` (2026-12-24); the session of #9910, on the paths and the ignore patterns.

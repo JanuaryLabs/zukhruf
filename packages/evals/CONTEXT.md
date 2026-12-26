@@ -315,7 +315,7 @@ The files that hold one split of one config of a Hugging Face dataset card, in o
 _Avoid_: partition (a word of databases for data split by a key; shards split by size), part, chunk
 
 **Topics**:
-The corpus and the queries of a collection with no grades yet, with `ignoreIdenticalIds`: TREC's word for the queries before any judgment, as trectools and PyTerrier's `get_topics()` use it; ir_datasets' `msmarco-passage/eval` is the same parts. `Topics` holds them and refuses an empty corpus. A depth-k pool pools from them, and `layout.readTopics(fileSystem)` reads them from a folder that has no qrels file yet (ranking ADR 0018).
+The corpus and the queries of a collection with no grades yet, with `ignoreIdenticalIds`: TREC's word for the queries before any judgment, as trectools and PyTerrier's `get_topics()` use it; ir_datasets' `msmarco-passage/eval` is the same parts. `Topics` holds them and refuses an empty corpus and an empty list of queries. A depth-k pool pools from them, and `layout.readTopics(fileSystem)` reads them from a folder that has no qrels file yet (ranking ADR 0018).
 _Avoid_: unjudged collection, queries alone (the topics hold the corpus too)
 
 **Topics with qrels**:

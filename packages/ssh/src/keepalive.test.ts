@@ -233,6 +233,51 @@ test('the answer to a keepalive request answers no later global request of the c
   assert.equal(listener.address, '127.0.0.1:8080');
 });
 
+test('the server answers a keepalive itself: the first request that requests() gives is the listen after it', async () => {
+  // Arrange
+  await using connection = await connect({ countMax: 3, holdAnswers: false });
+  const requests = connection.server.requests()[Symbol.asyncIterator]();
+  const first = requests.next();
+
+  // Act
+  await advance(connection.clock, interval);
+  const sentKeepalives = connection.sent();
+  const listening = connection.client.listen(
+    'tcp',
+    '127.0.0.1:8080',
+    () => undefined,
+  );
+  const next = await first;
+  if (next.done === true) throw new Error('the connection ended');
+  next.value.accept();
+  await listening;
+
+  // Assert
+  assert.equal(sentKeepalives, 1);
+  assert.equal(next.value.type, 'tcpip-forward');
+});
+
+test('the answers reach the client in the order of its requests: a listen gets its port when the server accepts it after a later keepalive came', async () => {
+  // Arrange
+  await using connection = await connect({ countMax: 3, holdAnswers: false });
+  const { client, clock, server } = connection;
+  const requests = server.requests()[Symbol.asyncIterator]();
+  const listening = client.listen('tcp', '127.0.0.1:0', () => undefined);
+  const next = await requests.next();
+  if (next.done === true) throw new Error('the connection ended');
+  const sentBefore = connection.sent();
+
+  // Act
+  await advance(clock, interval);
+  const sentAfter = connection.sent();
+  if (next.value.type === 'tcpip-forward') next.value.accept(4242);
+
+  // Assert
+  const listener = await listening;
+  assert.equal(sentAfter - sentBefore, 1);
+  assert.equal(listener.address, '127.0.0.1:4242');
+});
+
 test('the keepalive end closes the transport: a session that waits for the server rejects instead of hanging', async () => {
   // Arrange
   await using connection = await connect({ countMax: 1, holdAnswers: true });

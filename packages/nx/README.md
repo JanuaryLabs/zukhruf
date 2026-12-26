@@ -280,11 +280,11 @@ export const createNodes: CreateNodes<{
 
 Unlike `format`, this plugin takes options. The repos use different flags, so each difference is a parameter:
 
-| Option    | Default                                                   | Effect                                                                                                                                                                                                                                                                  |
-| --------- | --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `timeout` | the `timeout` of [`test.json`](test.json), `300000` today | the value of `--test-timeout`, in milliseconds                                                                                                                                                                                                                          |
-| `flags`   | `[]`                                                      | more Node flags for each project of the workspace, for example `["--experimental-test-module-mocks"]`; never `--test-concurrency` or `--test-isolation=none` (see [The tests of a file run at the same time](#the-tests-of-a-file-run-at-the-same-time))                |
-| `bun`     | `false`                                                   | `true` also gives each project that gets `test` a `test-bun` target, which runs the same test files with `bun test` and needs `bun` on the PATH; `flags` does not reach it ([ADR 0038](./docs/adr/0038-the-option-bun-of-the-test-area-gives-each-project-test-bun.md)) |
+| Option    | Default                                                   | Effect                                                                                                                                                                                                                                                                                                                                                                             |
+| --------- | --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `timeout` | the `timeout` of [`test.json`](test.json), `300000` today | the value of `--test-timeout`, in milliseconds                                                                                                                                                                                                                                                                                                                                     |
+| `flags`   | `[]`                                                      | more Node flags for each project of the workspace, for example `["--experimental-test-module-mocks"]`; never `--test-concurrency` or `--test-isolation=none` (see [The tests of a file run at the same time](#the-tests-of-a-file-run-at-the-same-time))                                                                                                                           |
+| `bun`     | `false`                                                   | `true` also gives each project that gets `test` a `test-bun` target, which runs the same test files with `bun test` and needs `bun` on the PATH; a file after `--` narrows it as it narrows `test` ([Run one file or one test](#run-one-file-or-one-test)); `flags` does not reach it ([ADR 0038](./docs/adr/0038-the-option-bun-of-the-test-area-gives-each-project-test-bun.md)) |
 
 `@zukhruf/nx/test.json` holds the defaults of this plugin: `timeout`, and `testFile`, `viteConfig` and `vitestConfig` as RegExp source strings. The plugin and the `react-app` generator import it, and `tests/no-own-test-timeout` of `@zukhruf/eslint` reads the three patterns from the `@zukhruf/nx` that `nx.json` names, so a change of a pattern reaches the rule. It is a public export (#8509): `@zukhruf/eslint` cannot import `@zukhruf/nx`, which depends on it.
 
@@ -380,6 +380,8 @@ A flag can come before or after the files. `run.js` puts the files after all the
 The selection is in the command, not in `args`, because `--args` replaces `args`. Then `--args=--test-name-pattern=login` would leave Node with no file, and Node's own default pattern would run `test/helpers/*` too.
 
 A glob that matches no file gives exit code 0. Thus a wrong narrowing passes with no test.
+
+`test-bun` follows the same rule: `nx run mutex:test-bun -- src/login.test.ts` runs only that file, and a flag of `bun test` keeps the selection. In both targets, write a flag value that ends as a test file with `=`, as in `--test-name-pattern=login.test.ts`: as a word of its own it names a file. `bun test` takes no glob, so there a glob that the shell did not expand stops with exit code 1 ([ADR 0041](./docs/adr/0041-a-named-test-file-narrows-test-bun-through-a-runner-that-node-starts.md)).
 
 ### Run the tests that failed first
 
@@ -1014,10 +1016,12 @@ The plugin takes no options.
 
 A hooks file makes its plugin a mod when its JSON has a `modules` array and the plugin loads it: it is the plugin's `hooks/hooks.json`, or a path of any file name that the `hooks` field (a string or an array) of `.claude-plugin/plugin.json` names. The plugin root is the folder that holds `.claude-plugin/plugin.json`. The project that owns the mod is the nearest project root above the hooks file, and it must be the plugin root or a folder inside it:
 
-| Layout              | Plugin root       | Hooks file                          | Project root       |
-| ------------------- | ----------------- | ----------------------------------- | ------------------ |
-| agent-plugin's mods | `apps/coding`     | `apps/coding/mods/hooks/hooks.json` | `apps/coding/mods` |
-| agent-backlog's mod | `backlog-tickets` | `backlog-tickets/hooks/hooks.json`  | `backlog-tickets`  |
+| Layout               | Plugin root                  | Hooks file                                    | Project root                 |
+| -------------------- | ---------------------------- | --------------------------------------------- | ---------------------------- |
+| agent-plugin's mods  | `apps/coding`                | `apps/coding/mods/hooks/hooks.json`           | `apps/coding/mods`           |
+| agent-backlog's mods | `backlog-tickets`            | `backlog-tickets/hooks/hooks.json`            | `backlog-tickets`            |
+|                      | `apps/eval/search/judge-mod` | `apps/eval/search/judge-mod/hooks/hooks.json` | `apps/eval/search/judge-mod` |
+|                      | `apps/eval/search/plan-mod`  | `apps/eval/search/plan-mod/hooks/hooks.json`  | `apps/eval/search/plan-mod`  |
 
 The project roots are the same as for the other areas, so a mod with no `project.json` gets no project ([ADR 0003](./docs/adr/0003-which-roots-get-targets.md)). A hooks file that is missing or is not JSON is no mod. A plugin has one mods hooks file: Claude Code does not load a plugin with two. So a plugin with two stops the graph of the mod area with an error that names the plugin and both files, and the test area only gives their project no `node --test`.
 
@@ -1074,7 +1078,7 @@ You need Nx 24.0.6 or later. `init` writes the plugin into `plugins` in `nx.json
 Then `npx nx run dataset:dataset` exits 0 and prints nothing when the card names every data file, and fails with one line for each problem:
 
 ```
-README.md: the path data/test.jsonl of the split test of the config pages matches no data file.
+README.md: The split "test" of the config "pages" names "data/test.jsonl", which matches no data file.
 data/dev.jsonl: no split of any config in README.md names this data file.
 ```
 
@@ -1095,7 +1099,7 @@ A project root gets the target when the `tags` of its `project.json` or the `nx.
 | --------- | ----------------------------------------- | --------------- | ------ | ------- |
 | `dataset` | `node <package>/dataset/scripts/check.js` | `{projectRoot}` | yes    | nothing |
 
-- The script prints, on stderr, a line for each problem: no `README.md` or a card that names no config, a card that `DatasetCard` refuses, a config that declares no `data_files`, a split path that matches no data file, each other [problem of `@zukhruf/hugging-face`](../hugging-face/README.md#errors), and a data file that no split names. A line starts with the file that it is about. The line of a refused card is the message of the error, which names the file, and no other line comes with it.
+- The script prints, on stderr, a line for each problem: no `README.md` or a card that names no config, a card that `DatasetCard` refuses, a config that declares no `data_files`, a split path that matches no data file, each other [problem of `@zukhruf/hugging-face`](../hugging-face/README.md#errors), and a data file that no split names. The line of a problem of `@zukhruf/hugging-face` is `README.md: `, its `message` and a full stop. The `message` is one sentence that names each file of the problem. The line of an undeclared data file starts with that file. The line of a refused card is the message of the error, which names the file, and no other line comes with it.
 - A config must declare its `data_files`, also when the search of datasets finds them, because the search guesses from names.
 - A dataset project also holds code, so these are no data: each `node_modules`, and at the root `src`, `dist`, `package.json`, `project.json` and `tsconfig*.json`. `@zukhruf/hugging-face` says which of the other files are data.
 - The plugin does not import `@zukhruf/hugging-face`: Nx loads a plugin while it builds the graph, before any build, so only the script imports it, when the task runs.
@@ -2122,13 +2126,13 @@ It runs `init` first, which registers the dataset area in `nx.json`. A second ru
 
 ### Errors of the dataset generator
 
-| Error                                                         | When                                                  |
-| ------------------------------------------------------------- | ----------------------------------------------------- |
-| `The name "Pages" is not lowercase words joined by dashes, …` | `name` is not lowercase words joined by dashes        |
-| `The name "pages-dataset" already ends in dataset; …`         | `name` already holds the suffix that the project gets |
-| `The split "train" is given twice.`                           | `splits` names a split twice                          |
-| `… has the split "held-out", which is not a split name of …`  | a split name that datasets refuses: no dash           |
-| `packages/pages-dataset already belongs to other.`            | `directory` holds another project                     |
+| Error                                                                                | When                                                                 |
+| ------------------------------------------------------------------------------------ | -------------------------------------------------------------------- |
+| `The name "Pages" is not lowercase words joined by dashes, …`                        | `name` is not lowercase words joined by dashes                       |
+| `The name "pages-dataset" already ends in dataset; …`                                | `name` already holds the suffix that the project gets                |
+| `The split "train" is given twice.`                                                  | `splits` names a split twice                                         |
+| `… has the split 'held-out', which datasets does not take as the name of a split: …` | a split name that datasets refuses, such as `held-out` or `my split` |
+| `packages/pages-dataset already belongs to other.`                                   | `directory` holds another project                                    |
 
 ## Documentation
 
@@ -2139,7 +2143,7 @@ It runs `init` first, which registers the dataset area in `nx.json`. A second ru
 - [ADR 0003](./docs/adr/0003-which-roots-get-targets.md): the plugin gives targets to the projects of Nx, by the matcher of Nx (superseded in part by ADR 0035 for the workspace root).
 - [ADR 0004](./docs/adr/0004-node-test-target-from-test-files.md): the plugin gives the test target to each project root that owns node:test files (superseded in part by ADR 0006 for the project roots, and for the default timeout by the owner, #4205, and by ADR 0023 for the cache).
 - [ADR 0005](./docs/adr/0005-docker-tests-get-the-global-setup.md): a project with the tag test:docker gets the global setup of @zukhruf/testing (superseded by #7229: every project gets the same command; in part by ADR 0023 for the cache).
-- [ADR 0006](./docs/adr/0006-lint-inputs-from-the-eslint-package.md): the plugin adds the packages of @zukhruf/eslint to the inputs of lint.
+- [ADR 0006](./docs/adr/0006-lint-inputs-from-the-eslint-package.md): the plugin adds the packages of @zukhruf/eslint to the inputs of lint (superseded in part by eslint ADR 0036).
 - [ADR 0007](./docs/adr/0007-opentofu-targets-from-environments-with-no-apply.md): an inference plugin gives each OpenTofu project its targets, and no apply target.
 - [ADR 0008](./docs/adr/0008-prisma-targets-from-prisma-config-with-outputs-from-the-schema.md): an inference plugin gives each Prisma project its targets, with the outputs that the schema names (superseded in part by ADR 0019).
 - [ADR 0009](./docs/adr/0009-a-preset-and-an-init-generator-start-a-repo-from-nothing.md): a preset and an init generator start a repo from nothing.
@@ -2170,8 +2174,11 @@ It runs `init` first, which registers the dataset area in `nx.json`. A second ru
 - [ADR 0034](./docs/adr/0034-api-extractor-writes-one-committed-api-report-for-each-types-entry-of-a-published-package.md): API Extractor writes one committed API report for each types entry of a published package.
 - [ADR 0035](./docs/adr/0035-the-workspace-root-is-a-project-that-lints-the-files-no-other-project-holds.md): the workspace root is a project that lints the files no other project holds.
 - [ADR 0036](./docs/adr/0036-a-claude-code-mod-project-gets-generate-typecheck-and-test-and-generate-asks-no-model.md): a Claude Code mod project gets `generate`, `typecheck` and `test`, and `generate` asks no model.
+- [ADR 0037](./docs/adr/0037-a-dataset-project-gets-a-dataset-target-that-checks-its-folder-against-its-card.md): a dataset project gets a `dataset` target that checks its folder against its card.
+- [ADR 0038](./docs/adr/0038-the-option-bun-of-the-test-area-gives-each-project-test-bun.md): the option `bun` of the test area gives each project `test-bun`.
 - [ADR 0039](./docs/adr/0039-node-app-runs-a-bundle-or-the-source-in-the-image-by-the-option-bundler.md): node-app runs a bundle or the source in the image, by the option `bundler`.
 - [ADR 0040](./docs/adr/0040-a-test-compares-the-migrated-workspace-of-an-old-release-with-a-fresh-one-and-the-generators-keep-one-order-of-plugins.md): a test compares the migrated workspace of an old release with a fresh one, and the generators keep one order of plugins.
+- [ADR 0041](./docs/adr/0041-a-named-test-file-narrows-test-bun-through-a-runner-that-node-starts.md): a named test file narrows `test-bun`, through a runner that Node starts; it supersedes ADR 0038 in part.
 
 **Copied code**
 

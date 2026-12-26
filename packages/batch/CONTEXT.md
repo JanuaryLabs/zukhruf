@@ -76,6 +76,10 @@ _Avoid_: Parse error, invalid result
 What one succeeded result cost, in US dollars: genai-prices' `input_price`, `output_price` and `total_price` of its model and usage, at the batch price for a provider batch and the standard price for a local batch. `ModelPrices` gives the same cost for a call made outside any batch (`new ModelPrices({})`, the standard price), and prices an embedding's `{ tokens }` as input tokens.
 _Avoid_: Price (the rate per token, not the amount)
 
+**Cost error**:
+Why the cost of a succeeded result is not known: genai-prices refused its usage, or the usage has no count of the input or the output tokens. The result keeps its text, usage and output, and the send goes on. A sum of costs that leaves such a result out is not the full cost.
+_Avoid_: Free, unknown price (a model that genai-prices has no price for, which is refused before it is paid)
+
 **Estimate**:
 What a send of the same requests would pay, known before the send: counted, resumed or uncounted, with the most attempts that the send can start ([ADR 0010](./docs/adr/0010-a-batch-estimates-a-send-from-the-providers-own-token-count-and-its-price.md)).
 _Avoid_: Quote, forecast, budget (the host's limit, not the package's)

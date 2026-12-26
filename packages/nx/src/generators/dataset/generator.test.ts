@@ -135,7 +135,7 @@ test('it refuses a split name that Hugging Face datasets refuses', async () => {
     datasetGenerator(tree, { name: 'pages', splits: 'train,held-out' }),
     {
       name: 'RangeError',
-      message: /has the split 'held-out': .* and no dash$/,
+      message: `parse would refuse the new card: The config "pages" of README.md has the split 'held-out', which datasets does not take as the name of a split: a name is words of letters, digits and underscores, joined by dots`,
     },
   );
 });

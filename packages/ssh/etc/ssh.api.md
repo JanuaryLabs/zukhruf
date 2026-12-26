@@ -112,7 +112,7 @@ export class ExitMissingError extends Error {
     constructor(options?: ErrorOptions);
 }
 
-// @public (undocumented)
+// @public
 export type GlobalRequest = {
     readonly type: 'tcpip-forward';
     readonly address: string;
@@ -219,6 +219,7 @@ export class ServerAuthError extends AggregateError {
 
 // @public
 export interface ServerConfig {
+    readonly globalRequest?: (user: string, name: string, payload: Uint8Array) => Uint8Array | Promise<Uint8Array>;
     // (undocumented)
     readonly hostKeys: readonly PrivateKey[];
     readonly keyboardInteractive?: (user: string, ask: (prompts: readonly Prompt[]) => Promise<readonly string[]>) => void | Promise<void>;

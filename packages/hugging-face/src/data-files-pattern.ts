@@ -39,6 +39,14 @@ export function matchPattern(
   };
 }
 
+/** The pattern from the root of the dataset. The skip rules of datasets count the parts of the data_dir too. */
+export function belowDataDir(
+  dataDir: string | undefined,
+  pattern: string,
+): string {
+  return dataDir === undefined ? pattern : `${dataDir}/${pattern}`;
+}
+
 /** The answer of fsspec for each path, before datasets skips any. undefined: minimatch can give another one. */
 export function patternMatcher(
   pattern: string,
@@ -55,11 +63,16 @@ export function patternMatcher(
   return (path) => glob.match(path);
 }
 
-function isReadDifferently(pattern: string): boolean {
+/**
+ * Whether a text has a feature that minimatch reads in another way than fsspec.
+ * No feature holds a slash, so a pattern below a data_dir has one exactly when
+ * the data_dir or the pattern has one.
+ */
+export function isReadDifferently(text: string): boolean {
   return (
-    pattern.includes('\\') ||
+    text.includes('\\') ||
     // fsspec splits the pattern at each slash first, so no class holds one.
-    pattern
+    text
       .split('/')
       .some(
         (part) =>

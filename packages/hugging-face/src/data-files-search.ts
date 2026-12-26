@@ -1,7 +1,10 @@
 import { hasFiles, isDataFile } from './data-file.ts';
-import { matchPattern } from './data-files-pattern.ts';
-import { SPLIT_NAME } from './dataset-card.ts';
-import type { DataFilesProblem } from './dataset-files.ts';
+import { belowDataDir, matchPattern } from './data-files-pattern.ts';
+import {
+  type DataFilesProblem,
+  dataFilesProblem,
+} from './data-files-problem.ts';
+import { isSplitName } from './split-name.ts';
 
 /** What the patterns of a config, or its search, find. */
 export interface FoundFiles {
@@ -58,44 +61,41 @@ const SPLIT_RULES = [
  * The files of a config with no `data_files`, as `_get_data_files_patterns` of
  * datasets finds them (`data_files.py:259-300`): the first rule that matches a
  * file wins, data file or not. A data file that it leaves out is a problem
- * (ADR 0005). `below` puts a pattern below the `data_dir` of the config.
+ * (ADR 0005).
  */
 export function searchDataFiles(
   config: string,
-  below: (pattern: string) => string,
+  dataDir: string | undefined,
   paths: readonly string[],
 ): FoundFiles {
-  const everything = below('**');
-  const all = matchPattern(everything, paths);
-  if (all.kind === 'unsupported')
+  const everything = matchPattern(belowDataDir(dataDir, '**'), paths);
+  // Only a data_dir can make a pattern of the search unsupported, and then `**` is so too.
+  if (dataDir !== undefined && everything.kind === 'unsupported')
     return {
       splits: new Map(),
       problems: [
-        {
-          kind: 'unsupported-pattern',
-          config,
-          split: 'train',
-          pattern: everything,
-        },
+        dataFilesProblem({ kind: 'unsupported-data-dir', config, dataDir }),
       ],
       claimed: [],
     };
-  // Only the data_dir can make a pattern of the search unsupported, and then `**` is so too.
+  const all = everything.kind === 'matched' ? everything.files : [];
   const find = (patterns: readonly string[]) =>
     patterns.flatMap((pattern) => {
-      const matches = matchPattern(below(pattern), all.files);
+      const matches = matchPattern(belowDataDir(dataDir, pattern), all);
       return matches.kind === 'matched' ? matches.files : [];
     });
 
-  const claimed = all.files.filter(isDataFile);
+  const claimed = all.filter(isDataFile);
   const winner = rules(config, find).find(({ matched }) => matched.length > 0);
   const placed = new Set(winner?.matched);
   const unplaced = claimed.filter((file) => !placed.has(file));
   const problems = [...(winner?.problems ?? [])];
   if (hasFiles(unplaced))
-    problems.push({ kind: 'unplaced-files', config, files: unplaced });
+    problems.push(
+      dataFilesProblem({ kind: 'unplaced-files', config, files: unplaced }),
+    );
   if (problems.length === 0 && claimed.length === 0)
-    problems.push({ kind: 'no-data-files', config });
+    problems.push(dataFilesProblem({ kind: 'no-data-files', config }));
   const splits = Array.from(
     winner?.splits ?? [],
     ([split, files]) => [split, files.filter(isDataFile)] as const,
@@ -114,7 +114,13 @@ function* rules(
       matched,
       splits: new Map(),
       problems: hasFiles(matched)
-        ? [{ kind: 'unsupported-files', config, files: matched }]
+        ? [
+            dataFilesProblem({
+              kind: 'unsupported-files',
+              config,
+              files: matched,
+            }),
+          ]
         : [],
     };
   }
@@ -142,8 +148,10 @@ function shardsRule(config: string, matched: readonly string[]): Rule {
     splits,
     problems: matched
       .map((file) => ({ file, split: shardSplit(file) }))
-      .filter(({ split }) => !SPLIT_NAME.test(split))
-      .map((refused) => ({ kind: 'refused-split-name', config, ...refused })),
+      .filter(({ split }) => !isSplitName(split))
+      .map((refused) =>
+        dataFilesProblem({ kind: 'refused-split-name', config, ...refused }),
+      ),
   };
 }
 

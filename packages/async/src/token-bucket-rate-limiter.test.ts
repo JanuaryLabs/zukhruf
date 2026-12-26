@@ -318,17 +318,7 @@ describe('TokenBucketRateLimiter', () => {
 
   test('a period longer than one timer can hold gives its token only at its end, on a chain of a few timers', async () => {
     // Arrange: createClock() fires a timer above 2^31-1 ms after 1 ms, as Node.js does.
-    const timers = createClock();
-    const typed: Clock = timers;
-    let started = 0;
-    const clock: Clock = {
-      setTimeout: (callback, ms) => {
-        started++;
-        return timers.setTimeout(callback, ms);
-      },
-      clearTimeout: timers.clearTimeout,
-      performance: typed.performance,
-    };
+    const clock = createClock();
     const period = 2 ** 31 + 1_000;
     const limiter = new TokenBucketRateLimiter({
       tokenLimit: 1,
@@ -337,20 +327,22 @@ describe('TokenBucketRateLimiter', () => {
       clock,
     });
     assert.ok(limiter.tryAcquire());
-    let granted = false;
+    let grantedAt: number | undefined;
     void limiter.acquire({ signal: undefined }).then(() => {
-      granted = true;
+      grantedAt = clock.now;
     });
 
-    // Act
-    await timers.tickAsync(period - 1);
-    const beforeTheEnd = granted;
-    await timers.tickAsync(1);
+    // Act: each call fires the next timer.
+    await clock.nextAsync();
+    await clock.nextAsync();
+    await clock.nextAsync();
 
     // Assert
-    assert.equal(beforeTheEnd, false, 'The waiter must wait the full period');
-    assert.equal(granted, true, 'The end of the period must give the token');
-    assert.ok(started <= 3, `The wait must start a few timers, not ${started}`);
+    assert.equal(
+      grantedAt,
+      period,
+      'At most 3 timers must give the token, at the end of the period',
+    );
   });
 
   test('the limiter holds no timer while no caller waits: before a wait, after a grant and after a cancel', async () => {

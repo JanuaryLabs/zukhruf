@@ -1,5 +1,13 @@
 import assert from 'node:assert/strict';
-import { type FileHandle, readdir } from 'node:fs/promises';
+import {
+  type FileHandle,
+  chmod,
+  mkdir,
+  readdir,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 
 import {
   type DirEntry,
@@ -10,7 +18,14 @@ import {
 } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 
-import { BeirLayout, JsonQrelsLayout, MemoryCorpus, Topics } from './index.ts';
+import {
+  BeirLayout,
+  type Corpus,
+  HfDatasetLayout,
+  JsonQrelsLayout,
+  MemoryCorpus,
+  Topics,
+} from './index.ts';
 
 // A folder as a file system that keeps each handle that it gives and each
 // error that an open rejects with, so a test can see whether the layout
@@ -249,4 +264,120 @@ void test.each(
         ['corpus.jsonl', 'queries.jsonl'],
       );
     }),
+);
+
+// Topics whose corpus fails after its first document, as the stream of a host
+// can. The document is longer than the buffer of a write stream, so the draft
+// is open when `before` runs.
+const failingTopics = (before: () => Promise<void>) => {
+  const document = { title: 'One', text: 'x'.repeat(200_000) };
+  const corpus: Corpus = {
+    size: 2,
+    has: () => true,
+    get: () => Promise.resolve(document),
+    async *[Symbol.asyncIterator]() {
+      yield ['d1', document];
+      await before();
+      throw new TypeError('the host failed');
+    },
+  };
+  return new Topics({
+    corpus,
+    queries: new Map([['q1', 'one']]),
+    ignoreIdenticalIds: false,
+  });
+};
+
+void test.each(
+  [
+    { name: 'beirLayout', layout: new BeirLayout({ split: 'test' }) },
+    { name: 'jsonQrelsLayout', layout: new JsonQrelsLayout() },
+  ].flatMap((each) => [
+    {
+      ...each,
+      case: 'removes each folder that it made',
+      made: [],
+      lands: undefined,
+      left: [],
+    },
+    {
+      ...each,
+      case: 'keeps a folder that was there before, with nothing in it',
+      made: ['new', 'new/set'],
+      lands: undefined,
+      left: ['new', 'new/set'],
+    },
+    {
+      ...each,
+      case: 'keeps a folder with a file that it did not write',
+      made: [],
+      lands: 'new/set/other.txt',
+      left: ['new', 'new/set', 'new/set/other.txt'],
+    },
+  ]),
+  ({ name, layout, case: what, made, lands, left }) =>
+    test(`${name}.write of a corpus that fails rejects with the error of the corpus and ${what}`, async () => {
+      // Arrange
+      await using root = await new TemporaryFiles().directory('failed-');
+      for (const folder of made) await mkdir(join(root.path, folder));
+      const topics = failingTopics(async () => {
+        if (lands !== undefined) await writeFile(join(root.path, lands), 'x');
+      });
+
+      // Act
+      const failed = layout.write(topics, join(root.path, 'new', 'set'));
+
+      // Assert
+      await assert.rejects(failed, new TypeError('the host failed'));
+      assert.deepEqual(
+        (await readdir(root.path, { recursive: true })).toSorted(),
+        left,
+      );
+    }),
+);
+
+void test.each(
+  [
+    { name: 'beirLayout', layout: new BeirLayout({ split: 'test' }) },
+    { name: 'jsonQrelsLayout', layout: new JsonQrelsLayout() },
+    { name: 'hfDatasetLayout', layout: new HfDatasetLayout({ split: 'test' }) },
+  ].flatMap((each) => [
+    {
+      ...each,
+      case: 'another process removed',
+      lose: (folder: string) => rm(folder, { recursive: true }),
+    },
+    {
+      ...each,
+      case: 'lies in one that became read-only',
+      lose: (folder: string) => chmod(dirname(folder), 0o500),
+    },
+  ]),
+  ({ name, layout, case: what, lose }) =>
+    test(
+      `${name}.write of a corpus that fails rejects with the error of the corpus when the new folder ${what}`,
+      {
+        skip:
+          process.platform === 'win32' || process.getuid?.() === 0
+            ? 'Windows removes no open file, and chmod stops neither it nor root'
+            : false,
+      },
+      async () => {
+        // Arrange
+        await using root = await new TemporaryFiles().directory('failed-');
+        const folder = join(root.path, 'new');
+        try {
+          // Act
+          const failed = layout.write(
+            failingTopics(() => lose(folder)),
+            folder,
+          );
+
+          // Assert
+          await assert.rejects(failed, new TypeError('the host failed'));
+        } finally {
+          await chmod(root.path, 0o700);
+        }
+      },
+    ),
 );

@@ -1,5 +1,7 @@
 # A Hugging Face dataset layout reads a subset and split by MTEB's config names, and writes as push_to_hub does
 
+Superseded in part on 2026-12-26 (#9635) for decision 4. Only a `TestCollection` shares `queries.parquet`, the queries of other topics go to the queries file of their split alone, and a write into a folder or a card that is not on a closed list is refused ([ranking ADR 0027](./0027-a-hugging-face-dataset-layout-gives-a-split-a-queries-file-of-its-own-unless-its-qrels-judge-each-of-its-queries.md)).
+
 Status: Accepted 2026-12-13 (backlog #8021).
 
 Amended 2026-12-16 by [ADR 0021](../0021-a-hugging-face-dataset-card-is-a-subpath-that-ranking-imports.md): the card moved to `./hugging-face`, and a write also declares the features of the three configs in `dataset_info`.

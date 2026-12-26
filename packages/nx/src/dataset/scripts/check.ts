@@ -4,7 +4,6 @@
 // (ADR 0037).
 import { type DirEntry, DirFileSystem } from '@zukhruf/fs';
 import {
-  type DataFilesProblem,
   type DatasetFiles,
   DatasetRepository,
   RefusedCardError,
@@ -49,41 +48,10 @@ async function check(repository: DatasetRepository): Promise<string[]> {
       .map(
         ({ name }) => `README.md: the config ${name} declares no data_files.`,
       ),
-    ...problems.flatMap(describe),
+    ...problems.map(({ message }) => `README.md: ${message}.`),
     ...undeclared.map(
       (file) =>
         `${file}: no split of any config in README.md names this data file.`,
     ),
   ];
-}
-
-// HfDatasetLayout of @zukhruf/evals says the same problems in the message of
-// an error (docs/copied-code.md of evals).
-function describe(problem: DataFilesProblem): string[] {
-  switch (problem.kind) {
-    case 'unmatched-pattern':
-      return [
-        `README.md: the path ${problem.pattern} of the split ${problem.split} of the config ${problem.config} matches no data file.`,
-      ];
-    case 'unsupported-pattern':
-      return [
-        `README.md: the path ${problem.pattern} of the split ${problem.split} of the config ${problem.config} holds [^x], [!x], [[:class:]], a backslash or a ** inside a part, which is not supported.`,
-      ];
-    case 'unplaced-files':
-      return problem.files.map(
-        (file) =>
-          `${file}: the search of datasets for the files of the config ${problem.config} leaves this data file out.`,
-      );
-    case 'unsupported-files':
-      return problem.files.map(
-        (file) =>
-          `${file}: the search of datasets for the files of the config ${problem.config} reads a log or an agent task here, not a table.`,
-      );
-    case 'refused-split-name':
-      return [
-        `${problem.file}: the name gives the config ${problem.config} the split ${problem.split}, which has a dash.`,
-      ];
-    case 'no-data-files':
-      return [`README.md: the config ${problem.config} has no data file.`];
-  }
 }

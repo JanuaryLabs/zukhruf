@@ -30,6 +30,7 @@ Decision-makers: the zukhruf sessions of 2026-12-25, from the source of `dataset
 
 ## Consequences
 
+- `HfDatasetLayout` of `@zukhruf/evals` names a queries file for each split and drops the name of a file that nobody makes ([its ranking ADR 0027](../../../evals/docs/adr/ranking/0027-a-hugging-face-dataset-layout-gives-a-split-a-queries-file-of-its-own-unless-its-qrels-judge-each-of-its-queries.md)).
 - The `RangeError` of `withSplit` says "parse would refuse the new card" in place of "withSplit would write a card that parse refuses", since both methods throw it.
 - The files that a dropped split named stay in the repository, and `card.resolve` lists them as `undeclared`.
 

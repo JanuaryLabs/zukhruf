@@ -107,9 +107,7 @@ export type BatchRequest = ModelRequest extends infer Request ? Request extends 
 // @public (undocumented)
 export type BatchResult = Experimental_TextBatchItemResult<ToolSet, Output.Output<unknown>> extends infer Item ? Item extends {
     readonly status: 'succeeded';
-} ? Item & {
-    readonly cost: ModelPriceCalculationResult;
-} : Item : never;
+} ? Item & Cost : Item : never;
 
 // @public (undocumented)
 export class BatchSdkError extends Error {
@@ -119,6 +117,18 @@ export class BatchSdkError extends Error {
     // (undocumented)
     readonly type: string;
 }
+
+// @public (undocumented)
+export type Cost = {
+    readonly cost: ModelPriceCalculationResult;
+    readonly costError?: undefined;
+} | {
+    readonly cost?: undefined;
+    readonly costError: {
+        readonly message: string;
+        readonly type: string;
+    };
+};
 
 // @public (undocumented)
 export class Failover implements Sending {

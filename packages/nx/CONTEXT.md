@@ -45,7 +45,7 @@ The target `test` that the `test` area gives. It runs `node --test` in the proje
 _Avoid_: Unit target, node test target, `test:node` (that is an old tag)
 
 **Bun test target**:
-The target `test-bun` that the `test` area gives beside the test target when the plugin entry sets `bun: true`. It runs the same test files with `bun test` in the project root. It is cached as the test target is, keyed by the Bun revision and `BUN_OPTIONS` in place of the Node version and `NODE_OPTIONS`. The `timeout` option changes it; `flags` does not (ADR 0038).
+The target `test-bun` that the `test` area gives beside the test target when the plugin entry sets `bun: true`. It runs the same test files with `bun test` in the project root. It is cached as the test target is, and its key also has the Bun revision and `BUN_OPTIONS`. A file after `--` narrows it (ADR 0041). The `timeout` option changes it; `flags` does not (ADR 0038).
 _Avoid_: `test:bun`, second test target
 
 **Test selection**:

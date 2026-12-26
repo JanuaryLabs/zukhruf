@@ -6,6 +6,8 @@ import { setImmediate } from 'node:timers/promises';
 import { poll, untilAborted } from '@zukhruf/async';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
+import { waitFor } from '@zukhruf/testing/async';
+import { TestClock } from '@zukhruf/testing/clock';
 
 import { ManagerUnavailableError } from './errors.ts';
 import { Jobs } from './jobs.ts';
@@ -257,28 +259,25 @@ while [ -e "$0" ]; do sleep 0.05; done
 );
 
 void test('Manager.state() with `wait` that is aborted between two looks rejects at once with the reason of its signal', async (t) => {
-  // Arrange: no timer of the clock ever fires, so after its first look the call waits for the next one until the abort.
+  // Arrange: the test never moves the clock, so after its first look the call waits for the next one until the abort.
   await using folder = await new TemporaryFiles().directory('programs-', {
     files: { systemctl: '#!/bin/sh\necho starting\nexit 1\n' },
   });
   await chmod(join(folder.path, 'systemctl'), 0o755);
-  const looked: PromiseWithResolvers<void> = Promise.withResolvers();
+  await using clock = new TestClock(t, 0);
   const manager = new Manager(['--user'], {
     env: { PATH: folder.path },
-    clock: {
-      setTimeout: () => {
-        looked.resolve();
-      },
-      clearTimeout: () => undefined,
-      performance,
-    },
+    clock,
   });
   const reason = new Error('enough');
   const controller = new AbortController();
   const ended = manager
     .state({ wait: true, signal: controller.signal })
     .catch((error: unknown) => error);
-  await untilAborted(Promise.race([looked.promise, ended]), t.signal);
+  await Promise.race([
+    waitFor(() => assert.equal(clock.countTimers(), 1), { signal: t.signal }),
+    ended,
+  ]);
 
   // Act
   controller.abort(reason);

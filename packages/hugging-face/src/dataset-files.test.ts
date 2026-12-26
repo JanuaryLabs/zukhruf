@@ -8,6 +8,7 @@ import { DirFileSystem } from '@zukhruf/fs';
 
 import {
   type ConfigFiles,
+  type DataFilesProblem,
   DatasetCard,
   type DatasetFiles,
   DatasetRepository,
@@ -68,11 +69,14 @@ async function resolveCase(name: string): Promise<DatasetFiles | 'refused'> {
   }
 }
 
+/** A problem without its sentence, which data-files-problem.test.ts proves for each kind. */
+const facts = ({ message: _message, ...rest }: DataFilesProblem) => rest;
+
 /** The splits as entries, whose order counts. */
 const shown = (config: ConfigFiles) =>
   config.kind === 'resolved'
     ? { name: config.name, splits: [...config.splits] }
-    : { name: config.name, problems: config.problems };
+    : { name: config.name, problems: config.problems.map(facts) };
 
 /** The answer for a card whose one config, `x`, has the keys. */
 const resolveOne = (keys: string, paths: readonly string[]) =>
@@ -82,7 +86,7 @@ const resolveOne = (keys: string, paths: readonly string[]) =>
   ).resolve(paths);
 
 const problemsOfSearch = (paths: readonly string[]) =>
-  DatasetCard.parse('README.md', '').resolve(paths).problems;
+  DatasetCard.parse('README.md', '').resolve(paths).problems.map(facts);
 
 // Where datasets fails for the files of a config, it has an error and no answer.
 const unmatched = (split: string, pattern: string, name = 'x') => ({
@@ -253,7 +257,7 @@ void test('the problems are those of every refused config, and config gives one 
     '---\nconfigs:\n- config_name: x\n  data_files: [a.csv, no.csv, "[!a]"]\n- config_name: y\n  data_files: a.csv\n- config_name: z\n  data_dir: d\n---\n',
   ).resolve(['a.csv']);
 
-  assert.deepEqual(files.problems, [
+  assert.deepEqual(files.problems.map(facts), [
     {
       kind: 'unmatched-pattern',
       config: 'x',
@@ -362,7 +366,7 @@ void test('the search of a config with a data_dir is about the files below it on
     'data/test-00000-of-00001.csv',
   ]);
 
-  assert.deepEqual(files.problems, [
+  assert.deepEqual(files.problems.map(facts), [
     {
       kind: 'unplaced-files',
       config: 'x',
@@ -372,18 +376,52 @@ void test('the search of a config with a data_dir is about the files below it on
   assert.deepEqual(files.undeclared, ['b.csv', 'data/test-00000-of-00001.csv']);
 });
 
-void test('the search below a data_dir that is no supported pattern names the pattern, and claims no file', () => {
+void test('the search below a data_dir that is no supported pattern names the data_dir, and claims no file', () => {
   const files = resolveOne('data_dir: "[!a]"', ['b/a.csv']);
 
-  assert.deepEqual(files.problems, [
-    {
-      kind: 'unsupported-pattern',
-      config: 'x',
-      split: 'train',
-      pattern: '[!a]/**',
-    },
+  assert.deepEqual(files.problems.map(facts), [
+    { kind: 'unsupported-data-dir', config: 'x', dataDir: '[!a]' },
   ]);
   assert.deepEqual(files.undeclared, ['b/a.csv']);
+});
+
+void test('the search below a data_dir that is a supported glob gives the split that the name of a file says', () => {
+  const files = resolveOne('data_dir: "[b]"', ['b/test.csv', 'c/train.csv']);
+
+  assert.deepEqual(files.configs.map(shown), [
+    { name: 'x', splits: [['test', ['b/test.csv']]] },
+  ]);
+  assert.deepEqual(files.undeclared, ['c/train.csv']);
+});
+
+void test('a declared path below a data_dir with a backslash is compared as text', () => {
+  const files = resolveOne("data_dir: 'a\\b'\n  data_files: test.csv", [
+    'a\\b/test.csv',
+    'ab/test.csv',
+    'a/b/test.csv',
+  ]);
+
+  assert.deepEqual(files.configs.map(shown), [
+    { name: 'x', splits: [['train', ['a\\b/test.csv']]] },
+  ]);
+  assert.deepEqual(files.undeclared, ['a/b/test.csv', 'ab/test.csv']);
+});
+
+void test('a glob below a data_dir with a backslash is refused for the data_dir, and the path beside it claims its file', () => {
+  const files = resolveOne(
+    "data_dir: 'a\\b'\n  data_files: [test.csv, '*.csv']",
+    ['a\\b/test.csv', 'a\\b/z.csv'],
+  );
+
+  assert.deepEqual(files.configs.map(shown), [
+    {
+      name: 'x',
+      problems: [
+        { kind: 'unsupported-data-dir', config: 'x', dataDir: 'a\\b' },
+      ],
+    },
+  ]);
+  assert.deepEqual(files.undeclared, ['a\\b/z.csv']);
 });
 
 void test('each sharded file whose split has a refused name is a problem, and so are the data files beside the shards', () => {

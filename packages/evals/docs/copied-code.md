@@ -31,7 +31,7 @@ The paired bootstrap, the shell of the report page and the verdicts of many scor
 
 **The configs of a Hugging Face dataset card and MTEB's names for the parts of a retrieval split (source code).**
 
-- Home: the card is `DatasetCard` of [`@zukhruf/hugging-face`](../../hugging-face/README.md) (#10632, [hugging-face ADR 0001](../../hugging-face/docs/adr/0001-the-dataset-card-and-its-data-files-are-a-package-since-elt-needs-them-without-evals.md)); the column types are the parquet schema of each file ([ranking ADR 0023](adr/ranking/0023-a-hugging-face-dataset-layout-writes-parquet-whose-schema-types-each-column.md)). MTEB's names stay in `src/ranking/hf-dataset-layout.ts` ([ranking ADR 0015](adr/ranking/0015-a-hugging-face-dataset-layout-reads-a-subset-and-split-by-mtebs-config-names-and-writes-as-push-to-hub-does.md)).
+- Home: the card is `DatasetCard` of [`@zukhruf/hugging-face`](../../hugging-face/README.md) (#10632, [hugging-face ADR 0001](../../hugging-face/docs/adr/0001-the-dataset-card-and-its-data-files-are-a-package-since-elt-needs-them-without-evals.md)); the column types are the parquet schema of each file ([ranking ADR 0023](adr/ranking/0023-a-hugging-face-dataset-layout-writes-parquet-whose-schema-types-each-column.md)). MTEB's names stay in `src/ranking/hf-dataset-layout.ts` and in `PARTS` of `src/ranking/hf-named-files.ts` ([ranking ADR 0015](adr/ranking/0015-a-hugging-face-dataset-layout-reads-a-subset-and-split-by-mtebs-config-names-and-writes-as-push-to-hub-does.md)).
 - Copy: Ezz's mteb repository (`~/Desktop/experiments/mteb`): `packages/mteb/src/abstasks/retrieval-dataset-loaders.ts` (`#name`, `#queriesConfig`, `#loadQrels`, `#splitOf`, lines 142-205), MTEB's config names only (#8021). The card itself has one home since mteb 75a6ea8 (#8784): the loader reads it through `DatasetCard`, and mteb's own card parser is deleted with `loadDataset`.
 - Same: the configs `<subset>-corpus|queries|qrels`, or `corpus`, `query` over `queries`, and `default` then `qrels`; the asked split or the config's only split.
 - Changed: evals reads the config `query` only with no subset, where mteb reads it for a subset too; mteb also reads the optional `top_ranked` and `instruction` configs; mteb reads one JSON Lines file for each split, where evals reads the list of a split's files, globs resolved, as JSON Lines or parquet ([ranking ADR 0022](adr/ranking/0022-a-corpus-stays-on-disk-and-is-read-by-id-or-in-order.md)).
@@ -45,26 +45,19 @@ The paired bootstrap, the shell of the report page and the verdicts of many scor
 - The set of the errors of a read is a second copy too: `#readErrors` of `Decoder` in `src/ranking/parquet-file.ts` (copy, #10865) and `isReadFailure` of `OpenFile` in elt's `packages/codecs/parquet/src/open-file.ts` (source), so that an error of the read is not called a bad file. The decompressor case differs: elt's also keeps a `RangeError` of the decompressor out of "bad file", because it can be a lack of memory; here a good file whose page cannot be allocated is refused as bad data. Backlog #8994 covers this pair too.
 - A fix to one copy is made in all three, and the commit names the files. Backlog #8994 moves the adapter into one place designed from hyparquet's `asyncBufferFromFile` and the `FileSystem` port. It is due at this third place (root ADR 0001, rule 2); Ezz deferred it until elt's Parquet files source is released. The source is on npm since 2026-12-25 (elt a812a3123), so the deferral is over. #8994 now waits for the decision that it names: whether `@zukhruf/fs` gets the random-access reader.
 
-**The split name of Hugging Face datasets (source code).**
-
-- Places: `SPLIT_NAME` of `packages/hugging-face/src/dataset-card.ts` (source, not exported by the package) and `SPLIT` of `packages/evals/src/ranking/hf-dataset-layout.ts` (copy, #10632).
-- Same: `_split_re` of datasets (`datasets/naming.py:29`): words joined by dots, with no dash.
-- Changed: the source takes a letter or a number of any script, as `\w` of Python does; the copy takes ASCII letters and digits only. The copy checks the `split` that a host gives to the constructor of `HfDatasetLayout`, with a `RangeError`.
-- A fix to the rule is made in both, and the commit names both files. A third place asks `@zukhruf/hugging-face` to export the rule.
-
-**A sentence for each problem of a config (source code).**
-
-- Places: `describe` of `packages/nx/src/dataset/scripts/check.ts` (source, #9426) and `described` of `packages/evals/src/ranking/hf-dataset-layout.ts` (copy, #10632).
-- Same: one `switch` over the kinds of `DataFilesProblem` of `@zukhruf/hugging-face`, and what each one means.
-- Changed: the source prints lines, each of which starts with the file that it is about, so a problem with several files gives several lines; the copy gives one part of the message of a `RefusedDataError`, which names the config first.
-- A new kind stops both from compiling. A fix to what a kind means is made in both, and the commit names both files. A third place asks `@zukhruf/hugging-face` for the sentence.
-
 **A write through a draft beside the file and a rename (source code).**
 
 - Places: `Drafts` of `src/ranking/drafts.ts` (copy, #8930, [ranking ADR 0022](adr/ranking/0022-a-corpus-stays-on-disk-and-is-read-by-id-or-in-order.md)) and `atomicWrite` of `@zukhruf/fs`, `src/atomic-write.ts` (source).
 - Same: the content goes to a draft beside the path, which then replaces the path by a rename, so a failed write leaves the path as it was and a file can be written from the rows of the file it replaces; a draft that never moved is removed.
-- Changed: `Drafts` streams each file from an `AsyncIterable` and moves every draft of one write after all are whole, with a plain `rename`; `atomicWrite` takes one whole `string` or `Uint8Array` and replaces with `replaceFile`, which retries a Windows rename by its clock.
+- Changed: `Drafts` streams each file from an `AsyncIterable` and moves every draft of one write after all are whole, with a plain `rename`; `atomicWrite` takes one whole `string` or `Uint8Array` and replaces with `replaceFile`, which retries a Windows rename by its clock. `Drafts` also makes the folder of a file and, when the write fails, removes each empty folder that it made, with no error when it cannot; `atomicWrite` makes no folder.
 - A fix to the draft and rename rules is made in both, and the commit names both files. Backlog #8995 waits for a third place, or a Windows evals write that fails on its rename, which moves both onto one streaming atomic write of `@zukhruf/fs`.
+
+**The files of a dataset folder, as a walk lists them (source code).**
+
+- Places: the private `#list` of `DatasetRepository` in `packages/hugging-face/src/dataset-repository.ts` (source, #10632) and `listFolder` of `packages/evals/src/ranking/folder-listing.ts` (copy, #9635, [ranking ADR 0027](adr/ranking/0027-a-hugging-face-dataset-layout-gives-a-split-a-queries-file-of-its-own-unless-its-qrels-judge-each-of-its-queries.md)).
+- Same: every entry of the folder and of each folder below it, hidden names too, by its path from the root; a symbolic link is an entry of its own, and the walk goes into no link to a folder. `HfDatasetLayout.read` finds its files by the first walk and `write` checks the folder by the second, so a difference lets `write` accept a folder that `read` cannot read.
+- Changed: the source gives one list of the entries that are no folder, through a `FileSystem`, and rejects when the folder is not there. The copy reads the disk, since a `FileSystem` does not say what is a link. It also keeps the names of the folders and which entries are links, and tells a file from a link that leads to none, a named pipe and other entries (a link that the process may not follow counts as a file, as in the source), since `write` must know what is at a path before it replaces it; a folder that is not there holds nothing.
+- A fix to one walk is made in both, and the commit names both files. Backlog #11307 waits for a third place.
 
 **The readers of a JSON result that name the path they refuse (source code).**
 

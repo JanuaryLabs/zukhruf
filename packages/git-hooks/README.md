@@ -1444,7 +1444,7 @@ function commitMsg(
 - [ADR 0001](./docs/adr/0001-a-hook-reads-the-staged-commit-and-stages-only-what-its-steps-wrote.md): a hook reads the staged commit, and stages only the files that its steps wrote.
 - [ADR 0002](./docs/adr/0002-a-pre-push-step-builds-the-pushed-commit-in-a-snapshot.md): a pre-push step builds the pushed commit in a snapshot, not the working tree.
 - [ADR 0003](./docs/adr/0003-a-commit-msg-step-asks-the-parser-of-the-repos-own-nx.md): a commit-msg step asks the parser of the repo's own nx.
-- [ADR 0004](./docs/adr/0004-a-step-reads-a-tree-and-runs-its-tools-in-a-snapshot.md): a step reads a tree, and runs its tools in a snapshot without the git variables of the repo.
+- [ADR 0004](./docs/adr/0004-a-step-reads-a-tree-and-runs-its-tools-in-a-snapshot.md): a step reads a tree, and runs its tools in a snapshot without the git variables of the repo (superseded in part by ADR 0002).
 - [ADR 0005](./docs/adr/0005-install-rules-are-read-from-the-staged-lockfile.md): two install rules of the monorepo standard are read from the staged lockfile.
 - [ADR 0007](./docs/adr/0007-a-pre-push-step-brings-the-repo-to-the-newest-release-of-a-scope.md): a pre-push step brings the repo to the newest release of a scope.
 - [ADR 0008](./docs/adr/0008-a-pre-push-step-merges-the-upstream-branch.md): a pre-push step merges the remote branch into the branch that HEAD is on.
