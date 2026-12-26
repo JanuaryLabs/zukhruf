@@ -41,6 +41,8 @@ export async function ggufHeader(path: string): Promise<GgufHeader> {
     architecture,
     name: typeof name === 'string' ? name : undefined,
     quantization:
-      fileType === undefined ? undefined : GGMLFileQuantizationType[fileType],
+      typeof fileType === 'number'
+        ? GGMLFileQuantizationType[fileType]
+        : undefined,
   };
 }
