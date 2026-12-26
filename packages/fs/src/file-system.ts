@@ -26,11 +26,14 @@ export interface FileSystem {
 }
 
 /** A file or a folder in a folder, as Go's `fs.DirEntry`. */
-export interface DirEntry {
-  /** The base name, as `DirEntry.Name()` of Go gives it. */
-  readonly name: string;
-  readonly isDirectory: boolean;
-}
+export type DirEntry =
+  | { readonly name: string; readonly isDirectory: true }
+  | {
+      readonly name: string;
+      readonly isDirectory: false;
+      /** `other` is a named pipe, a socket or a device. */
+      readonly type: 'file' | 'symlink' | 'other';
+    };
 
 /**
  * The name of a folder to list: `.` for the root, as Go's `fs.ValidPath`

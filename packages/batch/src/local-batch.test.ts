@@ -41,7 +41,7 @@ import { Latch } from '@zukhruf/async';
 import { test as parameterized } from '@zukhruf/parameterized-test';
 
 import { BatchSdkError } from './batch-sdk-error.ts';
-import type { BatchResult } from './batch.ts';
+import type { BatchResult, TokenCounter } from './batch.ts';
 import { LocalBatch } from './local-batch.ts';
 import { UnknownPriceError } from './unknown-price-error.ts';
 
@@ -3154,4 +3154,58 @@ describe('A paid reply of a LocalBatch', () => {
         assert.deepEqual(next.cost, standardCost());
       }),
   );
+});
+
+describe('What a LocalBatch sends', () => {
+  test('is read from it: the model, provider options, counter and concurrency it was built with', () => {
+    // Arrange
+    const sent = {
+      model: 'claude-haiku-4-5',
+      providerOptions: { anthropic: { effort: 'low' } },
+      counter: { count: async () => new Map() },
+      concurrency: 8,
+    };
+
+    // Act
+    const { model, providerOptions, counter, concurrency } = new LocalBatch({
+      provider: new MockProviderV4({ languageModels: {} }),
+      ...sent,
+    });
+
+    // Assert
+    assert.deepEqual({ model, providerOptions, counter, concurrency }, sent);
+  });
+
+  test('has no provider options and no counter when it was built without them', () => {
+    // Act
+    const batch = new LocalBatch({
+      provider: new MockProviderV4({ languageModels: {} }),
+      model: 'claude-haiku-4-5',
+      concurrency: 1,
+    });
+
+    // Assert
+    assert.equal(batch.providerOptions, undefined);
+    assert.equal(batch.counter, undefined);
+  });
+
+  test('is counted in its type only when it was given a counter', () => {
+    // Arrange
+    const provider = new MockProviderV4({ languageModels: {} });
+    const counter: TokenCounter = { count: async () => new Map() };
+    const counted = ({ counter }: LocalBatch<TokenCounter>): TokenCounter =>
+      counter;
+    const options = { provider, model: 'claude-haiku-4-5', concurrency: 1 };
+
+    // Act
+    const given = counted(new LocalBatch({ ...options, counter }));
+    // @ts-expect-error a local batch with no counter is not counted
+    const none: unknown = counted(new LocalBatch(options));
+    // @ts-expect-error a local batch that says it counts is given its counter
+    const said = new LocalBatch<TokenCounter>(options);
+
+    // Assert
+    assert.equal(given, counter);
+    assert.deepEqual([none, said.counter], [undefined, undefined]);
+  });
 });

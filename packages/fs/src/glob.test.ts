@@ -261,13 +261,15 @@ void test.each(
           { name: 'corpus', isDirectory: true },
           { name: 'data', isDirectory: true },
         ],
-        corpus: [{ name: 'test-0.parquet', isDirectory: false }],
+        corpus: [{ name: 'test-0.parquet', isDirectory: false, type: 'file' }],
         data: [
           { name: 'a', isDirectory: true },
           { name: 'b', isDirectory: true },
         ],
-        'data/a': [{ name: 'corpus-0.jsonl', isDirectory: false }],
-        'data/b': [{ name: 'queries.jsonl', isDirectory: false }],
+        'data/a': [
+          { name: 'corpus-0.jsonl', isDirectory: false, type: 'file' },
+        ],
+        'data/b': [{ name: 'queries.jsonl', isDirectory: false, type: 'file' }],
         hidden: [
           { name: '.x', isDirectory: true },
           { name: '.y', isDirectory: true },

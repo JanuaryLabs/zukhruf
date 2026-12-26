@@ -1,6 +1,6 @@
 import type { Dirent } from 'node:fs';
 import { type FileHandle, open, readdir } from 'node:fs/promises';
-import { join, relative, sep } from 'node:path';
+import { join } from 'node:path';
 
 import { hashDirectory } from './directory-hash.ts';
 import { isMissingFileError } from './errno.ts';
@@ -50,7 +50,11 @@ export class DirFileSystem implements FileSystem {
       throw this.#missing('folder', name, error);
     }
     return entries
-      .map((entry) => ({ name: entry.name, isDirectory: entry.isDirectory() }))
+      .map((entry): DirEntry =>
+        entry.isDirectory()
+          ? { name: entry.name, isDirectory: true }
+          : { name: entry.name, isDirectory: false, type: fileType(entry) },
+      )
       .sort(byName);
   }
 
@@ -59,22 +63,8 @@ export class DirFileSystem implements FileSystem {
    * root. Rejects with a `DOMException` named `NotReadableError`, with the
    * `path` of the file, when a file changes while the snapshot reads it.
    */
-  async snapshot(): Promise<string> {
-    try {
-      return await hashDirectory(this.root);
-    } catch (error) {
-      // A folder can go while the hash lists it; Node lists with `scandir`.
-      const kind =
-        Reflect.get(Object(error), 'syscall') === 'scandir' ? 'folder' : 'file';
-      throw this.#missing(kind, this.#nameOf(error), error);
-    }
-  }
-
-  /** The name of the path in Node's error, and `.` for the root. */
-  #nameOf(error: unknown): string {
-    const path: unknown = Reflect.get(Object(error), 'path');
-    if (typeof path !== 'string') return '.';
-    return relative(this.root, path).split(sep).join('/') || '.';
+  snapshot(): Promise<string> {
+    return hashDirectory(this);
   }
 
   #missing(kind: 'file' | 'folder', name: string, error: unknown): unknown {
@@ -82,4 +72,9 @@ export class DirFileSystem implements FileSystem {
       ? new FileNotFoundError(kind, name, this.root, { cause: error })
       : error;
   }
+}
+
+function fileType(entry: Dirent): 'file' | 'symlink' | 'other' {
+  if (entry.isFile()) return 'file';
+  return entry.isSymbolicLink() ? 'symlink' : 'other';
 }

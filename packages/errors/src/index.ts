@@ -103,6 +103,65 @@ export function quote(text: string): string {
     : `${JSON.stringify(text.slice(0, maxQuotedCharacters))}...`;
 }
 
+/**
+ * A place right after a code that ends in a letter or a digit, so a secret can
+ * start there: a colour code (from its bracket on, as the ESC before it can be
+ * raw or escaped), an escaped control character, or a percent code.
+ */
+const afterCode =
+  /(?<=\[[\d;]*m|\\[bfnrtv]|\\x\p{AHex}{2}|\\u\p{AHex}{4}|%\p{AHex}{2})/u
+    .source;
+
+/**
+ * The shapes of a secret, after LiteLLM's `secret_redaction.py` (ADR 0006,
+ * docs/copied-code.md). The first two find a secret of any shape by the label
+ * before it, which stays. A long run of letters and digits with no label is no
+ * shape here: in a stack text it is most often a hash or a name.
+ */
+const secretShapes: readonly RegExp[] = [
+  new RegExp(
+    String.raw`(?<=(?:(?<![a-z0-9])|${afterCode})api[ _-]?key['"]? ?[:=] ?['"]?)(?=[\w.~+/-]*\d)[\w.~+/-]{8,}(?![\w*])`,
+    'iu',
+  ),
+  /(?<=[?&](?:api[_-]?key|key|access_token|token|sig)=)[^\s&'"]+/iu,
+  new RegExp(
+    String.raw`(?<=(?:\b|${afterCode})Bearer )(?=[\w.~+/-]*\d|[\w.~+/-]{20})[\w.~+/-]{10,}=*`,
+    'iu',
+  ),
+  new RegExp(
+    String.raw`(?:(?<![A-Za-z0-9])|${afterCode})(?:sk[-_]|csk-|gsk_|xai-|hf_|dapi|AIza|AQ\.|vck_|pplx-|nvapi-|r8_|fw_|pa-)[\w-]{16,}`,
+    'u',
+  ),
+  new RegExp(
+    String.raw`(?:(?<![A-Za-z0-9])|${afterCode})ya29\.[\w.~+/-]{20,}`,
+    'u',
+  ),
+  new RegExp(String.raw`(?:\b|${afterCode})(?:AKIA|ASIA)[0-9A-Z]{16}\b`, 'u'),
+  new RegExp(
+    String.raw`(?:(?<![\w-])|${afterCode})eyJ[\w-]{10,}\.[\w-]+\.[\w-]*`,
+    'u',
+  ),
+];
+
+/** One pattern, so one pass gives the place of each secret. Each shape keeps its own case rule. */
+const anySecret = new RegExp(
+  secretShapes
+    .map(({ source, ignoreCase }) => (ignoreCase ? `(?i:${source})` : source))
+    .join('|'),
+  'gu',
+);
+
+const redaction = '[redacted]';
+
+/**
+ * Replaces each secret of a known shape, such as an API key, by `[redacted]`.
+ * A secret of any other shape stays. Redact a text before you cut it: a part of
+ * a secret has no known shape.
+ */
+export function redactSecrets(text: string): string {
+  return text.replace(anySecret, redaction);
+}
+
 /** What a host may print of a thrown value. */
 export type ErrorReport =
   | { readonly kind: 'operational'; readonly message: string }
@@ -124,9 +183,10 @@ const maxNameCharacters = 80;
  * class that `brandOperational` marked. `unexpected`: the stack text of the
  * error and of each error below it. No other field of an error is in either. A
  * cause or a member that is no error gives its type only; a primitive that is
- * itself thrown gives its text. The text is bounded: at most 100 errors print,
- * to 10 links down and 10000 characters of one error, and it says how much it
- * left out. The limits do not change the kind.
+ * itself thrown gives its text. A secret of a known shape prints as
+ * `[redacted]`, as `redactSecrets` gives it. The text is bounded: at most 100
+ * errors print, to 10 links down and 10000 characters of one error, and it says
+ * how much it left out. The limits do not change the kind.
  */
 export function report(error: unknown): ErrorReport {
   if (!isError(error)) {
@@ -479,19 +539,35 @@ function backReference(text: string, printed: boolean): string {
 /**
  * Joins the parts of one error's text, and keeps both ends of a long one: a
  * stack text has its message first and its frames last. Each part is cut before
- * the join, as the whole text can pass the longest string of the engine.
+ * the join, as the whole text can pass the longest string of the engine. The
+ * secrets of a known shape are redacted.
  */
 function cut(...parts: readonly string[]): string {
   const length = parts.reduce((sum, part) => sum + part.length, 0);
-  if (length <= maxCharacters) return parts.join('');
+  if (length <= maxCharacters) return redactSecrets(parts.join(''));
   const half = maxCharacters / 2;
   const more = length - maxCharacters;
-  const starts = parts.map((part) => part.slice(0, half)).join('');
-  const ends = parts.map((part) => part.slice(-half)).join('');
+  // Twice what prints of each end, so a secret at the cut is read whole.
+  const starts = parts.map((part) => part.slice(0, maxCharacters)).join('');
+  const ends = parts.map((part) => part.slice(-maxCharacters)).join('');
   // A half can start or end inside a surrogate pair.
-  const start = starts.slice(0, half).toWellFormed();
-  const end = ends.slice(-half).toWellFormed();
-  return `${start}\n... ${more} more characters ...\n${end}`;
+  const start = redactedSlice(starts.slice(0, maxCharacters), 0, half);
+  const end = redactedSlice(ends.slice(-maxCharacters), half, maxCharacters);
+  return `${start.toWellFormed()}\n... ${more} more characters ...\n${end.toWellFormed()}`;
+}
+
+/** `text.slice(from, to)` with its secrets redacted, also one that crosses `from` or `to`. */
+function redactedSlice(text: string, from: number, to: number): string {
+  let redacted = '';
+  let at = from;
+  for (const { 0: secret, index } of text.matchAll(anySecret)) {
+    const end = index + secret.length;
+    if (end <= from) continue;
+    if (index >= to) break;
+    redacted += text.slice(at, index) + redaction;
+    at = end;
+  }
+  return redacted + text.slice(at, to);
 }
 
 function messageText(error: Error): string {

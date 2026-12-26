@@ -1,15 +1,17 @@
 import { createHash } from 'node:crypto';
-import { type FileHandle, open, readdir } from 'node:fs/promises';
-import { join, relative, sep } from 'node:path';
+import type { FileHandle } from 'node:fs/promises';
+import { join } from 'node:path';
 
+import type { DirFileSystem } from './dir-file-system.ts';
 import { invalidArgument } from './invalid-argument.ts';
+import { walkDir } from './walk-dir.ts';
 
 /** One buffer of this size reads every file: a stream for each file took about twice the CPU (#10224). */
 const bufferBytes = 1024 * 1024;
 
 /**
- * Go's `dirhash.HashDir(folder, "", dirhash.Hash1)`: every entry under the
- * folder that is not a folder, named with `/` and sorted by its UTF-8 bytes as
+ * Go's `dirhash.HashDir(root, "", dirhash.Hash1)`: every entry under the
+ * root that is not a folder, named with `/` and sorted by its UTF-8 bytes as
  * `slices.Sort` does, gives a line `<sha256 hex>  <name>\n`. The hash is `h1:`
  * and the standard base64 of the sha256 of these lines. A name with a newline
  * is refused, as `Hash1` refuses one. A symbolic link to a folder is not a
@@ -17,28 +19,25 @@ const bufferBytes = 1024 * 1024;
  * A file that changes in place during its read rejects, which `Hash1` does not
  * check: the hash of a mix of old and new bytes names no state of the file.
  */
-export async function hashDirectory(folder: string): Promise<string> {
-  const entries = await readdir(folder, {
-    recursive: true,
-    withFileTypes: true,
-  });
-  const names = entries
-    .filter((entry) => !entry.isDirectory())
-    .map((entry) =>
-      relative(folder, join(entry.parentPath, entry.name)).split(sep).join('/'),
-    )
-    .sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)));
+export async function hashDirectory(
+  fileSystem: DirFileSystem,
+): Promise<string> {
+  const names: string[] = [];
+  for await (const [path, { isDirectory }] of walkDir(fileSystem, '.'))
+    if (!isDirectory) names.push(path);
+  // The walk gives "a/b" before "a-c", and `slices.Sort` gives it after.
+  names.sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)));
   const withNewline = names.find((name) => name.includes('\n'));
   if (withNewline !== undefined)
     throw invalidArgument(
-      `The file ${JSON.stringify(withNewline)} of ${folder} has a newline in its name, which Go's dirhash.Hash1 refuses`,
+      `The file ${JSON.stringify(withNewline)} of ${fileSystem.root} has a newline in its name, which Go's dirhash.Hash1 refuses`,
     );
   const summary = createHash('sha256');
   const buffer = Buffer.allocUnsafeSlow(bufferBytes);
   for (const name of names) {
-    const path = join(folder, name);
+    const path = join(fileSystem.root, name);
     const file = createHash('sha256');
-    await using handle = await open(path);
+    await using handle = await fileSystem.open(name);
     const before = await handle.stat({ bigint: true });
     let bytesRead: number;
     while ((bytesRead = await readInto(handle, path, buffer)) > 0)

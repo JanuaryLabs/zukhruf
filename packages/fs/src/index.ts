@@ -26,3 +26,4 @@ export {
   type TemporaryDirectorySync,
   TemporaryFiles,
 } from './temporary-files.ts';
+export { walkDir } from './walk-dir.ts';

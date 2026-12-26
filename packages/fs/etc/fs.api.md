@@ -36,11 +36,14 @@ export class CreateExclusiveWarning extends Error {
 }
 
 // @public
-export interface DirEntry {
-    // (undocumented)
-    readonly isDirectory: boolean;
+export type DirEntry = {
     readonly name: string;
-}
+    readonly isDirectory: true;
+} | {
+    readonly name: string;
+    readonly isDirectory: false;
+    readonly type: 'file' | 'symlink' | 'other';
+};
 
 // @public
 export class DirFileSystem implements FileSystem {
@@ -212,6 +215,9 @@ export class TemporaryFiles {
     directory(prefix: string, input?: TemporaryDirectoryOptions): Promise<TemporaryDirectory>;
     directorySync(prefix: string, input?: TemporaryDirectoryOptions): TemporaryDirectorySync;
 }
+
+// @public
+export function walkDir(fileSystem: FileSystem, folder: string): AsyncGenerator<readonly [path: string, entry: DirEntry]>;
 
 // (No @packageDocumentation comment for this package)
 

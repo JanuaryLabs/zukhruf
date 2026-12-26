@@ -131,12 +131,16 @@ export type Cost = {
 };
 
 // @public (undocumented)
-export class Failover implements Sending {
-    constructor(routes: readonly [Route, Route, ...Route[]], stall: StallRule);
+export class Failover<Routes extends readonly [Route, Route, ...Route[]] = readonly [
+Route,
+Route,
+...Route[]
+]> implements Sending {
+    constructor(routes: Routes, stall: StallRule);
     // (undocumented)
     refused(last: Refusal, earlier: readonly Refusal[]): Error;
     // (undocumented)
-    readonly routes: readonly [Route, Route, ...Route[]];
+    readonly routes: Readonly<Routes>;
     // (undocumented)
     stalled(attempt: Running, now: number): boolean;
 }
@@ -147,16 +151,27 @@ export type LanguageModelProvider = {
 };
 
 // @public (undocumented)
-export class LocalBatch implements Batch {
-    constructor(input: {
+export class LocalBatch<C extends TokenCounter | undefined = TokenCounter | undefined> implements Batch {
+    constructor(options: {
         readonly provider: LanguageModelProvider;
-        readonly counter?: TokenCounter;
         readonly model: string;
         readonly providerOptions?: ProviderOptions;
         readonly concurrency: number;
-    });
+    } & (undefined extends C ? {
+        readonly counter?: C;
+    } : {
+        readonly counter: C;
+    }));
+    // (undocumented)
+    readonly concurrency: number;
+    // (undocumented)
+    readonly counter: C;
     // (undocumented)
     estimate(input: BatchOptions): Promise<BatchEstimate>;
+    // (undocumented)
+    readonly model: string;
+    // (undocumented)
+    readonly providerOptions: ProviderOptions | undefined;
     // (undocumented)
     send(input: BatchOptions): AsyncIterable<BatchResult>;
 }
@@ -225,17 +240,20 @@ export type Refusal = {
 export type RequestCounts = NonNullable<Experimental_BatchStatus['requestCounts']>;
 
 // @public (undocumented)
-export class Route {
-    constructor(input: {
+export class Route<C extends TokenCounter | undefined = TokenCounter | undefined> {
+    constructor(options: {
         readonly api: BatchApi;
         readonly model: string;
         readonly providerOptions?: ProviderOptions;
-        readonly counter?: TokenCounter;
-    });
+    } & (undefined extends C ? {
+        readonly counter?: C;
+    } : {
+        readonly counter: C;
+    }));
     // (undocumented)
     readonly api: BatchApi;
     // (undocumented)
-    readonly counter: TokenCounter | undefined;
+    readonly counter: C;
     // (undocumented)
     readonly model: string;
     // (undocumented)
@@ -366,12 +384,12 @@ export class UnknownStartError extends Error {
 }
 
 // @public (undocumented)
-export class WaitForEnd implements Sending {
-    constructor(route: Route);
+export class WaitForEnd<R extends Route = Route> implements Sending {
+    constructor(route: R);
     // (undocumented)
     refused(input: Refusal): Error;
     // (undocumented)
-    readonly routes: readonly [Route];
+    readonly routes: readonly [R];
     // (undocumented)
     stalled(): boolean;
 }

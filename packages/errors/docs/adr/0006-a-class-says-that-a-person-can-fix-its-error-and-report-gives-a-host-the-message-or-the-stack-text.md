@@ -2,6 +2,8 @@
 
 Amended on 2026-12-25 (#10935) for "`report` does not throw" and "A long text is cut in its middle" below: the text of an error with no readable stack is cut from its parts (the name, the message and the last line) before they are joined. Joined first, a message of 2^29 - 29 characters passed the longest string of V8 (2^29 - 24), and `report` threw `RangeError: Invalid string length`. Each text is now cut where it is read, once, and the line in its middle counts what is left out of the whole. The limits stay the same, and so does every text that printed before, with one exception: a back-reference to a cut text whose short first line holds half of a surrogate pair now prints U+FFFD for it, as the first mention does. 34 thrown values gave the same text before and after the change, and that message prints with `... 536860914 more characters ...` (probed on Node.js 26.15.0).
 
+Amended on 2026-12-26 (#11324) for "The writer of a class keeps its message safe" and the refused option "Redact the text in `report`": `report` replaces each secret of a known shape by `[redacted]`, in the stack text and in the message, before the text is cut. The refusal said that only the thrower knows which text is a secret. It was a session's reason, with no measurement. It does not hold for a key that a provider repeats: the thrower is the provider's SDK, or an error of the host around it, and neither says so. npm, LiteLLM and the GitHub Actions runner mask at the printer by default. The rule for the writer stays: a secret with no known shape prints. A run of letters and digits with no label or prefix is not redacted, as it is most often a hash or a name. A text with no secret of a known shape does not change. The shapes are those of `redactSecrets`, which `@zukhruf/model-middleware` uses too.
+
 Status: Accepted 2026-12-24 (backlog #10149).
 
 Decision-makers: the capricious session 769dd6c7, from the research and the design review of 2026-12-24. Ezz chose how far the redesign of failures a person can fix goes: "All six steps". This package is step 2.
@@ -36,7 +38,7 @@ The word is the one of Node practice, which divides operational errors from prog
 - **`unexpected` holds stack text only**, of each error below the thrown one, each once. An error whose `stack` is no string gives its name and its message. A thrown object that is no error gives its type, not its contents; a thrown primitive gives its text.
 - **A cause or a member that is no error gives its type only**, also a string. A `cause` is a field that the thrower fills, and a string there can be a response body.
 - **`report` does not throw, for a graph of any shape and size.** It runs in the last `catch` of a program. A field that throws when it is read counts as absent. The rules of the walk are below.
-- **The writer of a class keeps its message safe.** `report` cannot know which text is a secret, and both `message` and `stack` hold the message. `report` does not escape a newline: a secret prints with or without it.
+- **The writer of a class keeps its message safe.** `report` knows only a secret of a known shape (#11324), and both `message` and `stack` hold the message. `report` does not escape a newline: a secret prints with or without it.
 
 The second kind is `unexpected`, not `bug`: no mark means that no class spoke, as for a raw `ENOENT`. The type is `ErrorReport`, as the DOM has a global `Report`.
 
@@ -77,7 +79,7 @@ So `report` has Python's one seen set, Node's note at a repeat, and the limits o
 - **A mark on a family.** Only a leaf is thrown ([ADR 0005](./0005-a-class-with-subclasses-is-an-abstract-family-and-only-a-leaf-is-thrown.md)), and the siblings of a family differ in this.
 - **Mark the bugs, as cargo.** Rust returns a failure and panics on a bug. JavaScript throws both, so an unmarked `TypeError` must count as unexpected.
 - **Mark a class of another package.** It changes a foreign class for all its users. Wrap the error in a class you own.
-- **Redact the text in `report`.** Only the thrower knows which text is a secret.
+- **Redact the text in `report`.** Only the thrower knows which text is a secret. This refusal ended on 2026-12-26 for a secret of a known shape (#11324).
 - **Print with `util.inspect`.** It prints the own fields of an error, which this decision forbids, and the package imports nothing.
 - **Number the repeats, as `<ref *1>`.** It needs a mark at the first mention, in a line that a person reads. The name of the error says the same.
 - **A mark on the class, and one reader.** This option was selected.

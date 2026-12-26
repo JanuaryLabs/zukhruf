@@ -1632,6 +1632,7 @@ describe('A failed model call, as it leaves the package', () => {
         route: {
           api: new OpenRouterBatch({ apiKey: 'test-key' }),
           model: openRouterModel,
+          counter: undefined,
         },
       },
       {

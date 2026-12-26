@@ -237,6 +237,24 @@ test("snapshot gives Go's dirhash.HashDir h1 for every file under the root, in t
   assert.equal(snapshot, 'h1:xwA/8LnSM0BxzLPf3i97E/UlZdxHubfsUU8L4FoGnL8=');
 });
 
+test("snapshot gives Go's h1 for a hidden file, a file below a hidden folder and a file that is not hidden", async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('fs-dir-', {
+    files: {
+      '.gitattributes': '*.parquet filter=lfs\n',
+      '.cache/z.txt': 'cached\n',
+      'a.txt': 'lower\n',
+    },
+  });
+  const fileSystem = new DirFileSystem(folder.path);
+
+  // Act
+  const snapshot = await fileSystem.snapshot();
+
+  // Assert: dirhash.HashDir of golang.org/x/mod v0.43.0 on the same files.
+  assert.equal(snapshot, 'h1:Qn6NAVAYxhuabhTmfyz8KtCp+LPWDo50mCoWO0veNq0=');
+});
+
 test("snapshot gives Go's h1 for a file of 3 million bytes", async () => {
   // Arrange
   await using folder = await new TemporaryFiles().directory('fs-dir-', {
@@ -528,6 +546,63 @@ test(
   },
 );
 
+test(
+  'snapshot of a folder with two symbolic links to its parent rejects with EISDIR and the path of the first link',
+  {
+    skip:
+      process.platform === 'win32'
+        ? 'a symbolic link needs a privilege on Windows'
+        : false,
+  },
+  async () => {
+    // Arrange
+    await using folder = await new TemporaryFiles().directory('fs-dir-', {
+      files: { 'corpus/a.txt': 'a\n' },
+    });
+    const first = join(folder.path, 'corpus/first');
+    await symlink('..', first);
+    await symlink('..', join(folder.path, 'corpus/second'));
+    const fileSystem = new DirFileSystem(folder.path);
+
+    // Act
+    const snapshot = fileSystem.snapshot();
+
+    // Assert
+    await assert.rejects(snapshot, {
+      name: 'Error',
+      code: 'EISDIR',
+      path: first,
+      message: `EISDIR: illegal operation on a directory, read '${first}'`,
+    });
+  },
+);
+
+test(
+  'snapshot of a folder that holds an empty folder whose name is not UTF-8 rejects with FileNotFoundError and the name that Node gives it',
+  {
+    skip:
+      process.platform === 'linux'
+        ? false
+        : 'only Linux keeps a name that is not UTF-8',
+  },
+  async () => {
+    // Arrange
+    await using folder = await new TemporaryFiles().directory('fs-dir-', {
+      files: { 'a.txt': 'a\n' },
+    });
+    await mkdir(
+      Buffer.concat([Buffer.from(join(folder.path, 'f')), Buffer.of(0xe9)]),
+    );
+    const fileSystem = new DirFileSystem(folder.path);
+
+    // Act
+    const snapshot = fileSystem.snapshot();
+
+    // Assert
+    await assert.rejects(snapshot, missing('f\uFFFD', folder.path, 'ENOENT'));
+  },
+);
+
 test('snapshot rejects with NotReadableError and the path of a file that grows while the snapshot reads it', async () => {
   // Arrange: a read of 32 MiB takes much longer than one append.
   await using folder = await new TemporaryFiles().directory('fs-dir-', {
@@ -587,13 +662,13 @@ test('readDir lists the entries of a folder by their base names, in the byte ord
 
   // Assert
   assert.deepEqual(entries, [
-    { name: 'B.txt', isDirectory: false },
+    { name: 'B.txt', isDirectory: false, type: 'file' },
     { name: 'a', isDirectory: true },
-    { name: 'a-c.txt', isDirectory: false },
-    { name: 'a.txt', isDirectory: false },
+    { name: 'a-c.txt', isDirectory: false, type: 'file' },
+    { name: 'a.txt', isDirectory: false, type: 'file' },
     { name: 'hollow', isDirectory: true },
-    { name: '！.txt', isDirectory: false },
-    { name: '\u{1F600}.txt', isDirectory: false },
+    { name: '！.txt', isDirectory: false, type: 'file' },
+    { name: '\u{1F600}.txt', isDirectory: false, type: 'file' },
   ]);
 });
 
@@ -620,9 +695,9 @@ test(
     // Assert
     assert.deepEqual(entries, [
       { name: 'inner', isDirectory: true },
-      { name: 'shard.txt', isDirectory: false },
-      { name: 'to-file', isDirectory: false },
-      { name: 'to-folder', isDirectory: false },
+      { name: 'shard.txt', isDirectory: false, type: 'file' },
+      { name: 'to-file', isDirectory: false, type: 'symlink' },
+      { name: 'to-folder', isDirectory: false, type: 'symlink' },
     ]);
   },
 );
@@ -640,7 +715,7 @@ test('readDir of "." lists the root', async () => {
   // Assert
   assert.deepEqual(entries, [
     { name: 'qrels', isDirectory: true },
-    { name: 'queries.jsonl', isDirectory: false },
+    { name: 'queries.jsonl', isDirectory: false, type: 'file' },
   ]);
 });
 

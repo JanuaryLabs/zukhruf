@@ -39,30 +39,54 @@ type Arrival =
 // for. It leaves as every error of the package does (ADR 0015). Every answer
 // that waits is read before that error, and the reader's pace holds the calls
 // back (ADR 0017). counter, when given, counts the requests for an estimate
-// before a send (ADR 0010).
-export class LocalBatch implements Batch {
+// before a send (ADR 0010), and C is its type, as in a Route. A caller that
+// records what a local batch sends reads its model, providerOptions, counter
+// and concurrency from it (ADR 0018).
+export class LocalBatch<
+  C extends TokenCounter | undefined = TokenCounter | undefined,
+> implements Batch {
+  readonly model: string;
+  readonly providerOptions: ProviderOptions | undefined;
+  readonly counter: C;
+  readonly concurrency: number;
   readonly #provider: LanguageModelProvider;
-  readonly #counter: TokenCounter | undefined;
   readonly #defaults: BatchDefaults;
   readonly #prices = new ModelPrices({});
-  readonly #concurrency: number;
 
+  // Only a C with undefined in it lets the counter be left out, so no
+  // LocalBatch says that it counts and has none.
+  constructor(
+    options: {
+      readonly provider: LanguageModelProvider;
+      readonly model: string;
+      readonly providerOptions?: ProviderOptions;
+      readonly concurrency: number;
+    } & (undefined extends C
+      ? { readonly counter?: C }
+      : { readonly counter: C }),
+  );
   constructor({
     provider,
     counter,
+    model,
+    providerOptions,
     concurrency,
-    ...defaults
   }: {
     readonly provider: LanguageModelProvider;
-    readonly counter?: TokenCounter;
+    readonly counter: C;
     readonly model: string;
     readonly providerOptions?: ProviderOptions;
     readonly concurrency: number;
   }) {
+    this.model = model;
+    this.providerOptions = providerOptions;
+    this.counter = counter;
+    this.concurrency = concurrency;
     this.#provider = provider;
-    this.#counter = counter;
-    this.#defaults = new BatchDefaults(defaults);
-    this.#concurrency = concurrency;
+    this.#defaults = new BatchDefaults({
+      model,
+      ...(providerOptions === undefined ? {} : { providerOptions }),
+    });
   }
 
   // The calls start at the first read. Each one keeps its place until the reader
@@ -83,7 +107,7 @@ export class LocalBatch implements Batch {
     const calls = ErrGroup.map(
       requests,
       {
-        limit: this.#concurrency,
+        limit: this.concurrency,
         signal:
           signal === undefined
             ? left.signal
@@ -141,10 +165,10 @@ export class LocalBatch implements Batch {
     const priced = requests.flatMap((request) =>
       this.#priced(this.#defaults.request(request)),
     );
-    if (this.#counter === undefined)
+    if (this.counter === undefined)
       return { status: 'uncounted', requests: requests.length, attempts: 1 };
     return countedEstimate({
-      counter: this.#counter,
+      counter: this.counter,
       prices: this.#prices,
       requests: requests.length,
       priced,

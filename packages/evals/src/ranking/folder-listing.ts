@@ -1,7 +1,12 @@
-import { readdir, readlink, realpath, stat } from 'node:fs/promises';
+import { readlink, realpath, stat } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 
-import { DirFileSystem, FileNotFoundError, isErrno } from '@zukhruf/fs';
+import {
+  DirFileSystem,
+  FileNotFoundError,
+  isErrno,
+  walkDir,
+} from '@zukhruf/fs';
 
 /** The name as a disk that ignores case and Unicode forms compares it, such as the one of macOS. */
 export function folded(name: string): string {
@@ -99,39 +104,34 @@ export class FolderListing {
 /** Lists the folder; one that is not there holds nothing. */
 export async function listFolder(directory: string): Promise<FolderListing> {
   const names = new Set<string>();
+  const folders = new Set<string>();
   const files = new Set<string>();
   const links = new Set<string>();
-  // No recursive readdir: it goes into each link to a folder.
-  const folders = [directory];
-  for (const folder of folders)
-    for (const entry of await entries(folder)) {
-      const at = join(folder, entry.name);
-      const name = nameIn(directory, at);
+  const fileSystem = new DirFileSystem(directory);
+  try {
+    for await (const [name, entry] of walkDir(fileSystem, '.')) {
       names.add(name);
-      if (entry.isDirectory()) folders.push(at);
-      if (entry.isSymbolicLink()) links.add(name);
-      if (
-        entry.isFile() ||
-        (entry.isSymbolicLink() && (await isLinkToFile(at)))
-      )
-        files.add(name);
+      if (entry.isDirectory) folders.add(name);
+      else if (entry.type === 'file') files.add(name);
+      else if (entry.type === 'symlink') {
+        links.add(name);
+        if (await isLinkToFile(join(directory, name))) files.add(name);
+      }
     }
-  return new FolderListing(
-    directory,
-    names,
-    new Set(folders.map((folder) => nameIn(directory, folder))),
-    files,
-    links,
-  );
+  } catch (error) {
+    if (!isMissingRoot(error)) throw error;
+  }
+  return new FolderListing(directory, names, folders, files, links);
 }
 
-async function entries(folder: string) {
-  try {
-    return await readdir(folder, { withFileTypes: true });
-  } catch (error) {
-    if (isErrno(error, 'ENOENT')) return [];
-    throw error;
-  }
+// A folder below the root that goes away during the walk is no missing root:
+// the listing would miss names that the disk had.
+function isMissingRoot(error: unknown): boolean {
+  return (
+    error instanceof FileNotFoundError &&
+    error.path === '.' &&
+    isErrno(error.cause, 'ENOENT')
+  );
 }
 
 // What the system says of a link that leads nowhere: a name on the way is not

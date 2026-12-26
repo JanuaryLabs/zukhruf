@@ -1,7 +1,7 @@
 {
   "name": "@zukhruf/errors",
   "version": "0.8.70",
-  "description": "Makes error instanceof SomeError true across copies of a package, by a Symbol.for key (ErrorScope), lets a class say a person can fix its error, gives a host the message or stack text (report), and puts a caller's text of any size in a message (quote).",
+  "description": "Makes error instanceof SomeError true across copies of a package (ErrorScope), lets a class say a person can fix its error, gives a host the message or stack text with API keys redacted (report), and puts a caller's text of any size in a message (quote).",
   "license": "MIT",
   "repository": {
     "type": "git",

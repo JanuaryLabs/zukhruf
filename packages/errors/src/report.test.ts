@@ -5,7 +5,7 @@ import { Worker } from 'node:worker_threads';
 
 import { test } from '@zukhruf/parameterized-test';
 
-import { type ErrorReport, ErrorScope, report } from './index.ts';
+import { type ErrorReport, ErrorScope, quote, report } from './index.ts';
 
 const errors = new ErrorScope('@zukhruf/store');
 
@@ -1178,4 +1178,189 @@ void test('a text that is cut inside a surrogate pair stays well formed', () => 
     /errors printed above, from "x{79}\u{FFFD}\.\.\."$/u,
   );
   assert.ok(reported.message.isWellFormed());
+});
+
+/** Made up, in the shape that a provider gives. */
+const apiKey = `sk-proj-${'F'.repeat(24)}`;
+const keyRefused = `Incorrect API key provided: ${apiKey}.`;
+
+function withNoStack(error: Error): Error {
+  error.stack = '';
+  return error;
+}
+
+void test.each(
+  [
+    { where: 'the message', times: 1, thrown: () => new Error(keyRefused) },
+    {
+      where: 'the message of a cause',
+      times: 1,
+      thrown: () => new Error('load', { cause: new Error(keyRefused) }),
+    },
+    {
+      where: 'the message of each member of an AggregateError',
+      times: 2,
+      thrown: () =>
+        new AggregateError([new Error(keyRefused), new TypeError(keyRefused)]),
+    },
+    {
+      where: 'both errors of a SuppressedError',
+      times: 2,
+      thrown: () =>
+        new SuppressedError(new Error(keyRefused), new TypeError(keyRefused)),
+    },
+    {
+      where: 'an error in the errors array of another class',
+      times: 1,
+      thrown: () =>
+        Object.assign(new Error('load'), { errors: [new Error(keyRefused)] }),
+    },
+    {
+      where: 'an error that prints and that a back-reference names',
+      times: 2,
+      thrown: () => {
+        const shared = new Error(keyRefused);
+        return new AggregateError([shared, shared]);
+      },
+    },
+    {
+      where: 'the message of an error with no readable stack',
+      times: 1,
+      thrown: () => withNoStack(new Error(keyRefused)),
+    },
+    {
+      where: 'the name of an error with no readable stack',
+      times: 1,
+      thrown: () =>
+        withNoStack(Object.assign(new Error('refused'), { name: apiKey })),
+    },
+    { where: 'a thrown string', times: 1, thrown: () => keyRefused },
+  ],
+  ({ where, times, thrown }) =>
+    test(`a key in ${where} prints as [redacted] in the stack text`, () => {
+      const reported = report(thrown());
+
+      assert.equal(reported.kind, 'unexpected');
+      assert.equal(reported.stack.includes(apiKey), false, reported.stack);
+      assert.equal(reported.stack.split('[redacted]').length - 1, times);
+    }),
+);
+
+void test('a key after a newline that quote escaped, in the message of a cause, prints as [redacted]', () => {
+  const cause = new Error(`${quote(`\n${apiKey}`)} is no header value`);
+
+  const reported = report(new Error('cannot load', { cause }));
+
+  assert.equal(reported.kind, 'unexpected');
+  assert.equal(reported.stack.includes(apiKey), false, reported.stack);
+  assert.ok(reported.stack.includes(String.raw`"\n[redacted]" is no header`));
+});
+
+void test('a key in the message of a marked error, and of its wrapper, prints as [redacted]', () => {
+  const error = new Error(`cannot load with ${apiKey}`, {
+    cause: new KeyMissingError(keyRefused),
+  });
+
+  assert.deepEqual(report(error), {
+    kind: 'operational',
+    message:
+      'cannot load with [redacted]: Incorrect API key provided: [redacted].',
+  });
+});
+
+void test.each(
+  [
+    { length: 10_000, note: '' },
+    { length: 10_001, note: '\n... 1 more characters ...\n' },
+  ],
+  ({ length, note }) =>
+    test(`a key at the start of a message of ${length} characters prints as [redacted]`, () => {
+      const message = `${apiKey} `.padEnd(length, 'x');
+      const restOfHalf = 'x'.repeat(5000 - `${apiKey} `.length);
+
+      assert.deepEqual(report(new KeyMissingError(message)), {
+        kind: 'operational',
+        message: `[redacted] ${restOfHalf}${note}${'x'.repeat(5000)}`,
+      });
+    }),
+);
+
+void test.each(
+  [
+    { side: 'start', startOf: (place: number) => place },
+    { side: 'end', startOf: (place: number) => 15_000 - place },
+  ],
+  ({ side, startOf }) =>
+    test(`no part of a key prints at any of 201 places around 5000 characters from the ${side} of a message that is cut`, () => {
+      const places = Array.from({ length: 201 }, (_, index) => 4900 + index);
+
+      const leaking = places.filter((place) => {
+        const message = `${' '.repeat(startOf(place))}${apiKey}`.padEnd(15_000);
+        const reported = report(new KeyMissingError(message));
+        assert.equal(reported.kind, 'operational');
+        const rest = reported.message
+          .replaceAll('[redacted]', '')
+          .replace('... 5000 more characters ...', '');
+        return rest.trim() !== '';
+      });
+
+      assert.deepEqual(leaking, []);
+    }),
+);
+
+void test.each(
+  [
+    {
+      where: 'starts on the last character before the cut',
+      start: 4999,
+      first: `${' '.repeat(4999)}[redacted]`,
+      last: ' '.repeat(5000),
+    },
+    {
+      where: 'starts on the first character of the cut',
+      start: 5000,
+      first: ' '.repeat(5000),
+      last: ' '.repeat(5000),
+    },
+    {
+      where: 'ends on the last character of the cut',
+      start: 10_000 - apiKey.length,
+      first: ' '.repeat(5000),
+      last: ' '.repeat(5000),
+    },
+    {
+      where: 'ends on the first character after the cut',
+      start: 10_001 - apiKey.length,
+      first: ' '.repeat(5000),
+      last: `[redacted]${' '.repeat(4999)}`,
+    },
+  ],
+  ({ where, start, first, last }) =>
+    test(`a key that ${where} changes no other character`, () => {
+      const message = `${' '.repeat(start)}${apiKey}`.padEnd(15_000);
+
+      assert.deepEqual(report(new KeyMissingError(message)), {
+        kind: 'operational',
+        message: `${first}\n... 5000 more characters ...\n${last}`,
+      });
+    }),
+);
+
+void test('a text with no key prints as it was written, also with a hash, an id, base64 and a long name', () => {
+  const hex = '0f3a9c1b';
+  const message = [
+    `commit ${hex.repeat(5)}`,
+    `sha256:${hex.repeat(8)}`,
+    `${hex}-0f3a-4c1b-9c1b-0f3a9c1b0f3a`,
+    `sha512-${'Ab3+/f7h'.repeat(11)}==`,
+    `/nix/store/${hex.repeat(4)}-node/bin/node`,
+    'at new AeadAes256CbcHmac256EncryptionKey (file:///app/key.js:12:3)',
+  ].join('\n');
+  const error = new Error(message);
+
+  assert.deepEqual(report(error), { kind: 'unexpected', stack: error.stack });
+  assert.deepEqual(report(new KeyMissingError(message)), {
+    kind: 'operational',
+    message,
+  });
 });
