@@ -335,6 +335,45 @@ T
 """,
         {"m": {"data_files": [{"split": "train", "path": "m.parquet"}]}},
     ),
+    # What DatasetDict.push_to_hub merges: only the splits that it pushes
+    # (dataset_dict.py:2642, arrow_dataset.py:6993-7009).
+    "config-with-other-splits": (
+        """---
+configs:
+- config_name: x
+  data_files:
+  - split: train
+    path: old/train.parquet
+  - split: test
+    path: old/test.parquet
+- config_name: a
+  data_files: a.parquet
+---
+T
+""",
+        {
+            "x": {
+                "data_files": [
+                    {"split": "test", "path": ["b.parquet", "c.parquet"]},
+                    {"split": "dev", "path": "d.parquet"},
+                ]
+            }
+        },
+    ),
+    "config-with-other-keys": (
+        """---
+configs:
+- config_name: x
+  data_files: old.parquet
+  data_dir: v1
+  default: true
+  columns:
+  - text
+---
+T
+""",
+        {"x": {"data_files": [{"split": "dev", "path": "d.parquet"}]}},
+    ),
 }
 
 # Each pattern with paths to match. The patterns of the search are those of datasets itself.

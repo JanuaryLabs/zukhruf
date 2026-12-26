@@ -135,10 +135,13 @@ export class DatasetCard {
 
   /** As push_to_hub merges a config: the configs of the new card are sorted by name. A RangeError when parse would refuse the new card. */
   withSplit(config: string, split: string, path: string): DatasetCard {
+    const splits = new Map(this.config(config)?.patterns);
+    return this.withSplits(config, splits.set(split, [path]));
+  }
+
+  /** As push_to_hub of a DatasetDict writes a config: with these splits and no other. The other keys of the config stay. A RangeError when parse would refuse the new card, as it refuses a config with no split here. */
+  withSplits(config: string, splits: DataFilesPatterns): DatasetCard {
     const document = editable(this.#front);
-    const splits = new Map<string, readonly string[]>(
-      this.config(config)?.patterns,
-    ).set(split, [path]);
     const dataFiles = Array.from(splits, ([name, paths]) => ({
       split: name,
       path: paths.length === 1 ? paths[0] : paths,
@@ -167,7 +170,7 @@ export class DatasetCard {
     } catch (error) {
       if (!(error instanceof RefusedCardError)) throw error;
       throw new RangeError(
-        `withSplit would write a card that parse refuses: ${error.message}`,
+        `parse would refuse the new card: ${error.message}`,
         { cause: error },
       );
     }

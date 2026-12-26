@@ -4,7 +4,11 @@ import { test } from 'node:test';
 
 import { report } from '@zukhruf/errors';
 
-import { DatasetCard, RefusedCardError } from './index.ts';
+import {
+  type DataFilesPatterns,
+  DatasetCard,
+  RefusedCardError,
+} from './index.ts';
 
 type Splits = Readonly<Record<string, readonly string[]>>;
 
@@ -386,6 +390,83 @@ void test('withSplit throws a RangeError for a card that parse would refuse', ()
 
   const outcomes = refused.map(([config, split, path]) =>
     outcome(() => card.withSplit(config, split, path)),
+  );
+
+  assert.deepEqual(
+    outcomes,
+    refused.map(() => 'RangeError'),
+  );
+});
+
+void test('withSplits writes the text that datasets writes when a DatasetDict with these splits is pushed: the other splits of the config go, and the other configs stay', () => {
+  const recorded = readOracle().written['config-with-other-splits'];
+  assert.ok(recorded);
+  const card = DatasetCard.parse('README.md', recorded.text);
+
+  const written = card.withSplits(
+    'x',
+    new Map([
+      ['test', ['b.parquet', 'c.parquet']],
+      ['dev', ['d.parquet']],
+    ]),
+  );
+
+  assert.equal(written.toString(), recorded.written);
+  assert.equal(card.toString(), recorded.text);
+});
+
+void test('withSplits keeps the data_dir, the default and the other keys of the config, which datasets drops', () => {
+  const recorded = readOracle().written['config-with-other-keys'];
+  assert.ok(recorded);
+  const keys = '  data_dir: v1\n  default: true\n  columns:\n  - text\n';
+
+  const written = DatasetCard.parse('README.md', recorded.text).withSplits(
+    'x',
+    new Map([['dev', ['d.parquet']]]),
+  );
+
+  assert.ok(written.toString().includes(keys));
+  assert.equal(written.toString().replace(keys, ''), recorded.written);
+  assert.equal(written.defaultConfig?.name, 'x');
+  assert.equal(written.defaultConfig.dataDir, 'v1');
+});
+
+void test('withSplits adds a config that the card lacks, in the order of the names', () => {
+  const card = ['', '# T\n', oneConfig('data_files: a.parquet')].map((text) =>
+    DatasetCard.parse('README.md', text).withSplits(
+      'b',
+      new Map([
+        ['test', ['t.parquet']],
+        ['dev', ['d.parquet']],
+      ]),
+    ),
+  );
+
+  assert.deepEqual(
+    card.map((each) => each.configs.map(({ name }) => name)),
+    [['b'], ['b'], ['b', 'x']],
+  );
+  assert.deepEqual(
+    card.map((each) => declaredSplits(each, 'b')),
+    card.map(() => [
+      ['test', ['t.parquet']],
+      ['dev', ['d.parquet']],
+    ]),
+  );
+});
+
+void test('withSplits throws a RangeError for a card that parse would refuse, such as a config with no split', () => {
+  const card = DatasetCard.parse('README.md', oneConfig('data_files: a'));
+  const refused = [
+    ['x', new Map()],
+    ['new', new Map()],
+    ['a/b', new Map([['train', ['a']]])],
+    ['x', new Map([['a-b', ['a']]])],
+    ['x', new Map([['train', ['a', '../b']]])],
+  ] as const satisfies readonly (readonly [string, DataFilesPatterns])[];
+
+  const outcomes = refused.map(([config, splits]) =>
+    outcome(() => card.withSplits(config, splits)),
   );
 
   assert.deepEqual(

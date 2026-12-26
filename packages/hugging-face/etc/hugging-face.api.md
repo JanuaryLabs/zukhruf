@@ -63,6 +63,7 @@ export class DatasetCard {
     resolve(paths: Iterable<string>): DatasetFiles;
     toString(): string;
     withSplit(config: string, split: string, path: string): DatasetCard;
+    withSplits(config: string, splits: DataFilesPatterns): DatasetCard;
 }
 
 // @public

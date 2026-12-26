@@ -2544,6 +2544,38 @@
         }
       },
       "written": "---\nconfigs:\n- config_name: B\n  data_files: b.parquet\n- config_name: default\n  data_files: d.parquet\n- config_name: m\n  data_files:\n  - split: train\n    path: m.parquet\n- config_name: z\n  data_files: z.parquet\n---\nT\n"
+    },
+    "config-with-other-splits": {
+      "text": "---\nconfigs:\n- config_name: x\n  data_files:\n  - split: train\n    path: old/train.parquet\n  - split: test\n    path: old/test.parquet\n- config_name: a\n  data_files: a.parquet\n---\nT\n",
+      "merged": {
+        "x": {
+          "data_files": [
+            {
+              "split": "test",
+              "path": ["b.parquet", "c.parquet"]
+            },
+            {
+              "split": "dev",
+              "path": "d.parquet"
+            }
+          ]
+        }
+      },
+      "written": "---\nconfigs:\n- config_name: a\n  data_files: a.parquet\n- config_name: x\n  data_files:\n  - split: test\n    path:\n    - b.parquet\n    - c.parquet\n  - split: dev\n    path: d.parquet\n---\nT\n"
+    },
+    "config-with-other-keys": {
+      "text": "---\nconfigs:\n- config_name: x\n  data_files: old.parquet\n  data_dir: v1\n  default: true\n  columns:\n  - text\n---\nT\n",
+      "merged": {
+        "x": {
+          "data_files": [
+            {
+              "split": "dev",
+              "path": "d.parquet"
+            }
+          ]
+        }
+      },
+      "written": "---\nconfigs:\n- config_name: x\n  data_files:\n  - split: dev\n    path: d.parquet\n---\nT\n"
     }
   }
 }
