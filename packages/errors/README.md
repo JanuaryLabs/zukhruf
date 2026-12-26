@@ -485,6 +485,8 @@ The last two of `@zukhruf/process` are leaves of its family `StartError` (`brand
 
 `@zukhruf/mutex` uses `quote` for the key in the messages of `GrantFailedError` and `CoordinatorUnavailableError`, and in eight messages of a plain `Error` (#10914). The classes have no brand. The `cause` of a `GrantFailedError` is an `Error` with the message of the token source's error, so `report` prints it after `Caused by:` (#10937).
 
+`@zukhruf/schema-drift` uses `quote` for the refused name in the message of the `RangeError` of `new SqlServerDeclaration` (#10982). It is the `RangeError` of JavaScript, so it has no brand.
+
 Every other error class of zukhruf, about 150 classes in 31 packages, is backlog #6274, which Ezz parked on 2026-11-28. It is not part of this package's first release. Docker is the first tree among them: it throws `DockerError` and `DockerEngineError` themselves today (`container-process.ts`, `containers.ts` and `multiplexed-stream.ts` throw `DockerError`; `engine-client.ts`, `progress.ts` and `build-progress.ts` throw `DockerEngineError`). When docker moves, each becomes a family, and the cases it threw get a new leaf, such as `EngineRequestError`.
 
 ## Layer

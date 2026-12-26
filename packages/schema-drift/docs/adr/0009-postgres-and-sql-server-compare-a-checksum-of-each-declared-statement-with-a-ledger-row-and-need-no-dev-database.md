@@ -6,6 +6,8 @@ Amended on 2026-12-03 (#7069 S2): the ledger has a fifth column, `owner` (`text`
 
 Amended on 2026-12-04 (#7069 S3, #7155): `drift` and `check` read the owner now. The one query of `drift` also lists each row that the `name` owns, that no statement names and whose object the catalog stores, as a leftover. A ledger that a version before the owner wrote fails that query with `42703` (Postgres) or error 207 (SQL Server). `drift` catches only that error too, and reads the ledger without the owner: it gives no leftovers. The S2 sentence that `drift` and `check` catch only `42P01` and 208 no longer holds. A database that fits still takes one query.
 
+Amended on 2026-12-25 (#10982): the `owner` column is the reason for the limit of 400 characters on a `name`, so only `SqlServerDeclaration` has the limit. Its constructor refuses a longer `name` with a `RangeError`, the class that `quoteIdentifier` of `@zukhruf/sql` throws for a name that is too long. The message gives the start of the name (`quote` of `@zukhruf/errors`), the limit and the length. One constant gives the size of the column and the limit. The constructor checks, and does not leave it to the database, because the ledger takes the `name` late in `apply`, on the server. On Postgres the column is `text` and is in no index, so the `name` has no limit of this package. Before this, one check refused a `name` of more than 400 characters on each engine, with a `TypeError`.
+
 > **Design accepted 2026-12-01.** Built on Postgres and SQL Server.
 
 Status: Accepted 2026-12-01 (backlog #2625).

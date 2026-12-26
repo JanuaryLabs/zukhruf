@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 
+import { quote } from '@zukhruf/errors';
 import {
   SqlServerColumnNotFoundError,
   type SqlServerParameters,
@@ -29,6 +30,9 @@ import {
 type ObjectDrift = 'missing' | 'stale';
 
 const LEDGER = 'zukhruf_schema_drift';
+
+// The characters that the owner column of the ledger holds.
+const OWNER_CHARACTERS = 400;
 
 // The types of sys.objects that each kind of object has, between spaces.
 const TYPES: Readonly<Record<DeclaredStatement['kind'], string>> = {
@@ -227,7 +231,8 @@ export class SqlServerDeclaration {
    * gives it, '<npm package>/<declaration>', the same on every host. apply
    * refuses an object other than a schema that another name owns, and drops
    * each object that its name owns and no longer names; a schema only loses
-   * its ledger row (ADR 0002).
+   * its ledger row (ADR 0002). A name of more than 400 characters, the size
+   * of the owner column of the ledger, throws RangeError.
    * ledgerSchema is the schema of the ledger table. Default: 'dbo'.
    */
   constructor(
@@ -235,6 +240,12 @@ export class SqlServerDeclaration {
     options: { readonly name: string; readonly ledgerSchema?: string },
   ) {
     this.#name = declarationName(options);
+    // A check, not a trial: the ledger takes the name late in apply, on the
+    // server.
+    if (this.#name.length > OWNER_CHARACTERS)
+      throw new RangeError(
+        `The ledger of a SQL Server declaration keeps a name of at most ${OWNER_CHARACTERS} characters; ${quote(this.#name)} has ${this.#name.length}.`,
+      );
     this.statements = Object.freeze([...statements]);
     const read = this.statements.map(declared);
     const keys = new Set<string>();
@@ -322,7 +333,7 @@ SELECT CASE WHEN OBJECT_ID(@ledger, N'U') IS NULL THEN 0 ELSE 1 END AS ledger, C
       // read that names the column compiles after it, in its own batch.
       if (ledger && found.owner !== 1)
         await transaction.query(
-          `SET XACT_ABORT ON;\nALTER TABLE ${this.#ledger} ADD owner nvarchar(400) NULL;`,
+          `SET XACT_ABORT ON;\nALTER TABLE ${this.#ledger} ADD owner nvarchar(${OWNER_CHARACTERS}) NULL;`,
           {},
           queryOptions,
         );
@@ -391,7 +402,7 @@ SELECT CASE WHEN OBJECT_ID(@ledger, N'U') IS NULL THEN 0 ELSE 1 END AS ledger, C
       // ledger that the transaction makes.
       if (!ledger && drifts.size > 0)
         await application.query(
-          `CREATE TABLE ${this.#ledger} (name nvarchar(400) NOT NULL, kind nvarchar(20) NOT NULL, checksum char(64) NOT NULL, applied_at datetime2 NOT NULL DEFAULT SYSUTCDATETIME(), owner nvarchar(400) NULL, PRIMARY KEY (kind, name))`,
+          `CREATE TABLE ${this.#ledger} (name nvarchar(400) NOT NULL, kind nvarchar(20) NOT NULL, checksum char(64) NOT NULL, applied_at datetime2 NOT NULL DEFAULT SYSUTCDATETIME(), owner nvarchar(${OWNER_CHARACTERS}) NULL, PRIMARY KEY (kind, name))`,
         );
       const written = transactional.filter((statement) => made.has(statement));
       if (written.length > 0) {
@@ -598,7 +609,7 @@ END`,
     );
     const columns =
       '(position, kind, [schema], name, [table], qualified, types)';
-    const declared = `SELECT d.position, ${PRESENT} AS present, ${DISABLED} AS disabled, ${ledger === 'none' ? 'CAST(NULL AS char(64))' : 'l.checksum'} AS recorded, ${ledger === 'owner' ? 'l.owner' : 'CAST(NULL AS nvarchar(400))'} AS owner`;
+    const declared = `SELECT d.position, ${PRESENT} AS present, ${DISABLED} AS disabled, ${ledger === 'none' ? 'CAST(NULL AS char(64))' : 'l.checksum'} AS recorded, ${ledger === 'owner' ? 'l.owner' : `CAST(NULL AS nvarchar(${OWNER_CHARACTERS}))`} AS owner`;
     const join =
       ledger === 'none'
         ? ''

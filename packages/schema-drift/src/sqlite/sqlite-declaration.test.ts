@@ -2624,7 +2624,6 @@ void test.each(
     { given: 'no options', options: undefined },
     { given: 'no name', options: { devDatabase: () => open(':memory:') } },
     { given: 'an empty name', options: { name: '' } },
-    { given: 'a name of 401 characters', options: { name: 'a'.repeat(401) } },
   ],
   ({ given, options }) =>
     test(`the constructor throws TypeError for a declaration with ${given}`, () => {
@@ -2637,19 +2636,31 @@ void test.each(
         },
         {
           name: 'TypeError',
-          message: `A declaration needs a name of 1 to 400 characters: '<npm package>/<declaration>'. It got ${String(options && 'name' in options ? options.name : undefined)}.`,
+          message: `A declaration needs a name: '<npm package>/<declaration>'. It got ${String(options && 'name' in options ? options.name : undefined)}.`,
         },
       );
     }),
 );
 
-test('the constructor takes a name of 400 characters', () => {
-  const declaration = new SqliteDeclaration(
-    ['CREATE TABLE runs (id INTEGER PRIMARY KEY)'],
-    { name: 'a'.repeat(400) },
-  );
+test('apply and check take a name of 1,000 characters, and apply refuses a name that differs in its last letter', () => {
+  using database = open(':memory:');
+  const statements = ['CREATE TABLE runs (id INTEGER PRIMARY KEY)'];
+  const name = 'a'.repeat(1000);
+  const declaration = new SqliteDeclaration(statements, { name });
+  const other = new SqliteDeclaration(statements, {
+    name: `${'a'.repeat(999)}b`,
+  });
 
-  assert.equal(declaration.statements.length, 1);
+  declaration.apply(database, { rows: 'keep' });
+
+  declaration.check(database);
+  assert.throws(() => other.apply(database, { rows: 'keep' }), {
+    name: 'Error',
+    message: `An object of the declaration belongs to another declaration: runs (table) belongs to '${name}'.`,
+  });
+  assert.deepEqual(ledger(database), [
+    { kind: 'table', name: 'runs', owner: name },
+  ]);
 });
 
 // The ledger rows, as the declaration owns them.

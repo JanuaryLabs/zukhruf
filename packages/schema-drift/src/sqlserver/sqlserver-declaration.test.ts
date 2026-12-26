@@ -1552,7 +1552,6 @@ void test.each(
     { given: 'no options', options: undefined },
     { given: 'no name', options: { ledgerSchema: 'dbo' } },
     { given: 'an empty name', options: { name: '' } },
-    { given: 'a name of 401 characters', options: { name: 'a'.repeat(401) } },
   ],
   ({ given, options }) =>
     test(`the constructor throws TypeError for a declaration with ${given}`, () => {
@@ -1565,7 +1564,7 @@ void test.each(
         },
         {
           name: 'TypeError',
-          message: `A declaration needs a name of 1 to 400 characters: '<npm package>/<declaration>'. It got ${String(options?.name)}.`,
+          message: `A declaration needs a name: '<npm package>/<declaration>'. It got ${String(options?.name)}.`,
         },
       );
     }),
@@ -1580,6 +1579,18 @@ test('the constructor takes a name of 400 characters', () => {
   );
 
   assert.equal(declaration.statements.length, 1);
+});
+
+test('the constructor throws RangeError for a name of 401 characters, with the start of the name and the limit of the ledger', () => {
+  const statements = ['CREATE TABLE dbo.runs (id int PRIMARY KEY)'];
+
+  assert.throws(
+    () => new SqlServerDeclaration(statements, { name: 'a'.repeat(401) }),
+    {
+      name: 'RangeError',
+      message: `The ledger of a SQL Server declaration keeps a name of at most 400 characters; "${'a'.repeat(128)}"... has 401.`,
+    },
+  );
 });
 
 test('an apply adds the owner to a ledger that an older version wrote and claims its rows, though nothing drifted', async () => {

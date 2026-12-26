@@ -5,9 +5,9 @@ export function declarationName(
   options: { readonly name: string } | undefined,
 ): string {
   const name: unknown = options?.name;
-  if (typeof name !== 'string' || name.length === 0 || name.length > 400)
+  if (typeof name !== 'string' || name.length === 0)
     throw new TypeError(
-      `A declaration needs a name of 1 to 400 characters: '<npm package>/<declaration>'. It got ${String(name)}.`,
+      `A declaration needs a name: '<npm package>/<declaration>'. It got ${String(name)}.`,
     );
   return name;
 }

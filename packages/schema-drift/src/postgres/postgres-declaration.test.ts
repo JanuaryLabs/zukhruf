@@ -2174,7 +2174,6 @@ void test.each(
     { given: 'no options', options: undefined },
     { given: 'no name', options: { ledgerSchema: 'public' } },
     { given: 'an empty name', options: { name: '' } },
-    { given: 'a name of 401 characters', options: { name: 'a'.repeat(401) } },
   ],
   ({ given, options }) =>
     test(`the constructor throws TypeError for a declaration with ${given}`, () => {
@@ -2187,21 +2186,35 @@ void test.each(
         },
         {
           name: 'TypeError',
-          message: `A declaration needs a name of 1 to 400 characters: '<npm package>/<declaration>'. It got ${String(options?.name)}.`,
+          message: `A declaration needs a name: '<npm package>/<declaration>'. It got ${String(options?.name)}.`,
         },
       );
     }),
 );
 
-test('the constructor takes a name of 400 characters', () => {
-  const declaration = new PostgresDeclaration(
-    ['CREATE TABLE public.runs (id int PRIMARY KEY)'],
+test('apply and check take a name of 1,000 characters, and apply refuses a name that differs in its last letter', async () => {
+  await using db = await database();
+  const pool = db.pool();
+  const statements = ['CREATE TABLE public.runs (id int PRIMARY KEY)'];
+  const name = 'a'.repeat(1000);
+  const declaration = new PostgresDeclaration(statements, { name });
+  const other = new PostgresDeclaration(statements, {
+    name: `${'a'.repeat(999)}b`,
+  });
+
+  await declaration.apply(new NodePostgresQueryable(pool), { rows: 'keep' });
+
+  await declaration.check(new NodePostgresQueryable(pool));
+  await assert.rejects(
+    other.apply(new NodePostgresQueryable(pool), { rows: 'keep' }),
     {
-      name: 'a'.repeat(400),
+      name: 'Error',
+      message: `An object of the declaration belongs to another declaration: public.runs (table) belongs to '${name}'.`,
     },
   );
-
-  assert.equal(declaration.statements.length, 1);
+  assert.deepEqual(await ledger(pool), [
+    { kind: 'table', name: 'public.runs', owner: name },
+  ]);
 });
 
 test('an apply adds the owner to a ledger that an older version wrote and claims its rows, though nothing drifted', async () => {

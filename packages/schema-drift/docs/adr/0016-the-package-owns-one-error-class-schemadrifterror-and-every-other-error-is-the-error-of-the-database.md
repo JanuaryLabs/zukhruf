@@ -6,6 +6,8 @@ Amended on 2026-12-03 (#7069 S2): `apply` with `rows: 'keep'` throws `SchemaDrif
 
 Amended on 2026-12-04 (#7069 S3): `SchemaDriftError` never carries a leftover, and `check` does not throw for one: a leftover is a field of the drift report apart from `objects` ([ADR 0008](./0008-the-sqlite-path-keeps-the-design-of-sqlite-drift-and-adds-check-and-a-report-of-each-object.md)). SQLite throws the `TypeError` of a missing `name`, the refusal of another owner's object and the `SchemaDriftError` of a removed table with rows too. The two new refusals of a SQLite `apply` are `Error`: `<table> references <removed>, which the declaration no longer names.` and `The removal of <tables> breaks the view <view>.` They take the place of the error that Postgres and SQL Server give for the same drop, since SQLite gives none. Point 4 no longer holds as written: `drift` also catches the error of a ledger with no `owner` column (`42703` on Postgres, 207 on SQL Server), and reads the ledger again without the leftovers ([ADR 0009](./0009-postgres-and-sql-server-compare-a-checksum-of-each-declared-statement-with-a-ledger-row-and-need-no-dev-database.md)).
 
+Amended on 2026-12-25 (#10982): the `TypeError` for a `name` is now only for a missing or an empty one, on each engine. A `name` of more than 400 characters gets a `RangeError` from the SQL Server constructor. Postgres and SQLite take it ([ADR 0009](./0009-postgres-and-sql-server-compare-a-checksum-of-each-declared-statement-with-a-ledger-row-and-need-no-dev-database.md)).
+
 > **Design accepted 2026-12-01.** Built on Postgres and SQL Server.
 
 Status: Accepted 2026-12-01 (backlog #2625).
