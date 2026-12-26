@@ -46,6 +46,8 @@ import noUnnecessaryTypeParameters from '../language/no-unnecessary-type-paramet
 import noOfSuffix from '../naming/no-of-suffix.ts';
 import noReflectGetChain from '../payloads/no-reflect-get-chain.ts';
 import noProcessGlobalWrite from '../process-state/no-process-global-write.ts';
+import noNamespaceExport from '../public-types/no-namespace-export.ts';
+import noOwnSymbolKey from '../public-types/no-own-symbol-key.ts';
 import requireShadcnConfig from '../react/require-shadcn-config.ts';
 import { warningsAsErrors } from '../severity.ts';
 import noAllowDefaultProject from '../typed-lint/no-allow-default-project.ts';
@@ -87,6 +89,8 @@ const rules = {
   'one-error-scope': oneErrorScope,
   'no-foreign-error-scope': noForeignErrorScope,
   'unique-error-name': uniqueErrorName,
+  'no-own-symbol-key': noOwnSymbolKey,
+  'no-namespace-export': noNamespaceExport,
   'require-shadcn-config': requireShadcnConfig,
   'no-allow-default-project': noAllowDefaultProject,
   ...importBans,
@@ -411,6 +415,18 @@ export const base: Concept = {
           'zukhruf/one-error-scope': 'error',
           'zukhruf/no-foreign-error-scope': 'error',
           'zukhruf/unique-error-name': 'error',
+        },
+      },
+      {
+        // A consumer's .d.ts can hold neither a key that is a symbol of ours nor
+        // a type that is public only in a namespace, and API Extractor reports
+        // neither. The build ships no test, so tests are not checked (ADR 0035).
+        name: 'zukhruf/base/public-types',
+        files: TYPESCRIPT,
+        ignores: [...TESTS, ...TEST_SUPPORT, ...FIXTURES],
+        rules: {
+          'zukhruf/no-own-symbol-key': 'error',
+          'zukhruf/no-namespace-export': 'error',
         },
       },
       {
