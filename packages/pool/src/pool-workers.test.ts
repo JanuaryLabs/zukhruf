@@ -4636,10 +4636,11 @@ describe(
       // between the send and the notify.
       await using sending = await sender(store, clock);
       const id = present(await sending.jobs.send(queue, { input: 'missed' }));
-      // The Pool's clock runs from the date of the owner's clock: by the real
-      // date, the job would be past its retention.
+      // The Pool's timers are real, so it tells the owners again. Its date
+      // stands still with the owner's: by a later date, its store would find
+      // the heartbeat of the running job late, and fail the job.
       const running: WallClock = {
-        Date: { now: () => start + performance.now() },
+        Date: { now: () => start },
         performance,
         setTimeout: globalThis.setTimeout,
         clearTimeout,
