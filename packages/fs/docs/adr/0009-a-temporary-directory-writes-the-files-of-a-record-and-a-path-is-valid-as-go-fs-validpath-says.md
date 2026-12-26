@@ -1,5 +1,7 @@
 # A temporary directory writes the files of a record, and a path is valid as Go's fs.ValidPath says
 
+Amended on 2026-12-26 (#11001): the package exports the rule as `isValidName(name)`, because `@zukhruf/hugging-face` held a second copy of it. The export is the part that is the same on every system, as Go's `fs.ValidPath` is: a `\` and a `:` are valid. The Windows refusal of both stays with the callers that go to the disk, as Go keeps it in `filepath.Localize`. `.` stays not valid ([ADR 0017](./0017-a-file-system-lists-a-folder-and-matches-a-glob-as-go-io-fs-does.md)).
+
 Status: Accepted 2026-11-27 (backlog #6079).
 
 Decision-makers: Ezz, on 2026-11-27. Asked where a temporary folder made from a file tree lives, he chose "Fits @zukhruf/fs" over adopting fs-fixture and over a new package. Asked what a path that leaves the folder throws, he chose "TypeError ERR_INVALID_ARG_VALUE".

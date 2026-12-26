@@ -11,6 +11,7 @@ import {
 } from 'yaml';
 
 import { quote } from '@zukhruf/errors';
+import { isValidName } from '@zukhruf/fs';
 
 import { type DataFilesPatterns, DatasetConfig } from './dataset-config.ts';
 import { DatasetFiles } from './dataset-files.ts';
@@ -169,7 +170,7 @@ export class DatasetCard {
   /** The files of each config among these paths, relative to the root, files only. Reads no disk. A TypeError for a path that is not relative. */
   resolve(paths: Iterable<string>): DatasetFiles {
     const files = [...new Set(paths)];
-    const refused = files.find((path) => !isInside(path));
+    const refused = files.find((path) => !isValidName(path));
     if (refused !== undefined)
       throw new TypeError(
         `resolve got the path ${quote(refused)}: a path is relative to the root of the dataset, with no empty, "." or ".." part`,
@@ -362,15 +363,11 @@ function readPaths(label: string, paths: string | Texts): Texts {
 /** The path with no slash at its end. A `FileSystem` opens no name with an empty, `.` or `..` part (#10865). */
 function readPath(label: string, path: string): string {
   const relative = path.endsWith('/') ? path.slice(0, -1) : path;
-  if (!isInside(relative))
+  if (!isValidName(relative))
     throw new RefusedCardError(
       `${label} names ${quote(path)}: a path is relative to the root of the dataset, with no empty, "." or ".." part`,
     );
   return relative;
-}
-
-function isInside(path: string): boolean {
-  return path.split('/').every((part) => !['', '.', '..'].includes(part));
 }
 
 function dataFilesError(label: string, files: unknown): RefusedCardError {

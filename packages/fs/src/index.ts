@@ -28,4 +28,5 @@ export {
   type TemporaryDirectorySync,
   TemporaryFiles,
 } from './temporary-files.ts';
+export { isValidName } from './valid-name.ts';
 export { walkDir } from './walk-dir.ts';

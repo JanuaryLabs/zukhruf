@@ -93,7 +93,7 @@ A tree of files that only reads. It opens a file by its name, lists the entries 
 _Avoid_: Source (it names no kind of thing), provider, VFS (a VFS mounts files into the process)
 
 **Name**:
-The path of a file inside a file system: relative, with `/` between its folders, valid as `fs.ValidPath` of Go says.
+The path of a file inside a file system: relative, with `/` between its folders, valid as `fs.ValidPath` of Go says. `isValidName` tells it, with the same answer on every system.
 _Avoid_: Key, path (a path is a place on the disk)
 
 **Directory entry**:

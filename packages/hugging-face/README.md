@@ -381,7 +381,6 @@ export class RefusedCardError extends Error {}
 **Reference**
 
 - [Ported from `datasets`](./docs/ported-from-datasets.md): what is ported, what is left out, and each difference with its reason.
-- [Copied code](./docs/copied-code.md): the path rule of `@zukhruf/fs`.
 
 **Decisions**
 

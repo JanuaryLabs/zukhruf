@@ -295,7 +295,15 @@ void test('the order of the paths and a path given twice change nothing', () => 
 void test('a path that is not relative to the root is a TypeError', () => {
   const card = DatasetCard.parse('README.md', '');
 
-  const paths = ['', '/a.csv', './a.csv', 'd/../a.csv', 'd//a.csv', 'd/'];
+  const paths = [
+    '',
+    '/a.csv',
+    './a.csv',
+    '../a.csv',
+    'd/../a.csv',
+    'd//a.csv',
+    'd/',
+  ];
 
   const messages = paths.map((path) => {
     try {

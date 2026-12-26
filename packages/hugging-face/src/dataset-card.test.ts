@@ -390,7 +390,7 @@ void test('withSplit throws a RangeError for a card that parse would refuse', ()
     ['a/b', 'train', 'a'],
     ['x', 'a-b', 'a'],
     ['default', 'train', 'a'],
-    ...['', '/a', './a', '../a', 'a//b', 'a//'].map(
+    ...['', '/a', './a', '../a', 'a/../b', 'a//b', 'a//'].map(
       (path) => ['x', 'train', path] as const,
     ),
   ] as const;

@@ -8,20 +8,29 @@ import { invalidArgument } from './invalid-argument.ts';
  * the folder that it is joined to.
  */
 export function assertValidName(name: string): void {
-  if (!isValidName(name))
+  if (!isValidName(name) || isRefusedByWindows(name))
     throw invalidName(
       name,
       'is not valid as fs.ValidPath of Go says: a name is relative, with "/" between its folders and no empty, "." or ".." element',
     );
 }
 
-function isValidName(name: string): boolean {
-  return (
-    name
-      .split('/')
-      .every((part) => part !== '' && part !== '.' && part !== '..') &&
-    !(process.platform === 'win32' && /[\\:]/.test(name))
-  );
+/**
+ * Whether `name` is relative, with `/` between its folders, and has no empty,
+ * `.` or `..` element. This is the rule of `fs.ValidPath` of Go with two
+ * differences: `.` is not valid, and a lone surrogate is. The answer is the
+ * same on every system: a `\` and a `:` are valid. A file system can refuse
+ * more names, as `DirFileSystem` does on Windows.
+ */
+export function isValidName(name: string): boolean {
+  return name
+    .split('/')
+    .every((part) => part !== '' && part !== '.' && part !== '..');
+}
+
+/** Whether this system is Windows and `name` has a `\` or a `:`, which `filepath.Localize` of Go refuses there. */
+function isRefusedByWindows(name: string): boolean {
+  return process.platform === 'win32' && /[\\:]/.test(name);
 }
 
 /** The longest file name in bytes that ext4 accepts; APFS and NTFS accept each such name too. */
@@ -36,6 +45,7 @@ const longestFileName = 255;
 export function isValidFileName(name: string, suffix: string): boolean {
   return (
     isValidName(name) &&
+    !isRefusedByWindows(name) &&
     !/[/\0]/.test(name) &&
     name.isWellFormed() &&
     Buffer.byteLength(name + suffix) <= longestFileName &&

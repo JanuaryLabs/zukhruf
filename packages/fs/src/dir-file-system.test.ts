@@ -1,5 +1,12 @@
 import assert from 'node:assert/strict';
-import { appendFile, chmod, mkdir, open, symlink } from 'node:fs/promises';
+import {
+  appendFile,
+  chmod,
+  mkdir,
+  open,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { report } from '@zukhruf/errors';
@@ -75,6 +82,28 @@ test('open gives a handle that reads the bytes of a file in a folder of the root
     'query-id\tcorpus-id\tscore\nq1\td1\t1\n',
   );
 });
+
+test(
+  'open reads a file with a ":" in its name',
+  {
+    skip:
+      process.platform === 'win32'
+        ? 'Windows refuses a ":" in a file name'
+        : false,
+  },
+  async () => {
+    // Arrange
+    await using folder = await new TemporaryFiles().directory('fs-dir-');
+    await writeFile(join(folder.path, 'x:y'), 'colon\n');
+    const fileSystem = new DirFileSystem(folder.path);
+
+    // Act
+    await using file = await fileSystem.open('x:y');
+
+    // Assert
+    assert.equal(await file.readFile('utf8'), 'colon\n');
+  },
+);
 
 test('open of a name with no file rejects with FileNotFoundError, whose cause is ENOENT', async () => {
   // Arrange

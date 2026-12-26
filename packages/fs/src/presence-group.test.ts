@@ -360,6 +360,35 @@ describe('PresenceGroup', () => {
       }),
   );
 
+  void test.each([['a\\b'], ['a:b']] as const, ([name]) =>
+    test(
+      `on Windows the name ${JSON.stringify(name)} is refused with a TypeError before a file or the folder is made`,
+      {
+        skip:
+          process.platform === 'win32'
+            ? false
+            : 'only Windows refuses a "\\" or a ":" in a name',
+      },
+      async () => {
+        // Arrange
+        await using directory = await new TemporaryFiles().directory(
+          'zukhruf-fs-',
+        );
+        const group = new PresenceGroup(join(directory.path, 'members'));
+        const refusal = { name: 'TypeError', code: 'ERR_INVALID_ARG_VALUE' };
+
+        // Act
+        const joining = group.join(name, { clock: globalThis });
+        const asking = () => group.has(name);
+
+        // Assert
+        await assert.rejects(joining, refusal);
+        assert.throws(asking, refusal);
+        assert.deepEqual(await readdir(directory.path), []);
+      },
+    ),
+  );
+
   test('the longest name that fits its file, with dots, spaces and other scripts, joins and is listed as it was given', async () => {
     // Arrange
     await using directory = await new TemporaryFiles().directory('zukhruf-fs-');

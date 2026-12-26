@@ -12,7 +12,7 @@ The paired bootstrap, the shell of the report page and the verdicts of many scor
 
 ## Moved out with the dataset card
 
-`pathRefusal` of `src/hugging-face/path-refusal.ts`, a copy of the path rule of `@zukhruf/fs` (`isValidName`, `src/valid-name.ts`, #10865), left this package with the dataset card (#10632). `DatasetCard.parse` of `@zukhruf/hugging-face` holds the rule now (`isInside`, `src/dataset-card.ts`), and [its ledger](../../hugging-face/docs/copied-code.md) records the copy.
+`pathRefusal` of `src/hugging-face/path-refusal.ts`, a copy of the path rule of `@zukhruf/fs`, left this package with the dataset card (#10632). No copy is left: `@zukhruf/fs` exports the rule as `isValidName` (#11001), and `DatasetCard` of `@zukhruf/hugging-face` calls it.
 
 ## Extracted at their third place
 
