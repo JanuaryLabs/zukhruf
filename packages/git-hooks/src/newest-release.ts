@@ -19,8 +19,8 @@ export interface NewestReleaseOptions {
   readonly scopes: readonly [string, ...string[]];
 }
 
-// An exact, `^` or `~` pin of one version. A copy of PIN in
-// packages/nx/src/migrations/update-0-8-117/move-zukhruf-pins-in-project-manifests.ts
+// An exact, `^` or `~` pin of one version: the rule of parsePin in
+// packages/nx/src/migrations/pin.ts, as a regular expression
 // (docs/copied-from-nx.md).
 const PIN = /^(?<style>[\^~]?)(?<version>\d+\.\d+\.\d+(?:-[\w.]+)?)$/;
 
