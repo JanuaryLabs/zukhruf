@@ -1,5 +1,7 @@
 # The tests run a real systemd in a container that no `exec` enters before systemd is up
 
+Superseded in part on 2026-12-26 (#10186) for what CI has run, in the last item of "Consequences". CI has now run the whole suite, for commit 857eae69c, and all 2,303 tests passed ([run 51873239655](https://github.com/JanuaryLabs/zukhruf/actions/runs/51873239655)). The suite took 36 min 12 s on one GitHub runner with 4 CPUs. A run on a Mac with Docker Desktop is still not proved.
+
 Superseded in part on 2026-12-26 (#10186) for the umask of a program in the container, which this record left to the engine. Each program that a test starts in the container now has the umask 022. An `exec` takes the umask of the engine's own processes, which differs between machines. Ten tests passed on one machine, where that umask is 0, and failed on a GitHub runner. With the umask 022 they failed in the same way, with the same message, on the first machine. The umask of the runner itself was not read. `execIn()` in [`src/testing/machine.ts`](../../src/testing/machine.ts) sets the umask before each program. `src/testing/machine.test.ts` proves it for `root` and for `runner` on each systemd: "each program that a test starts as `<user>` has the umask 022, on systemd `<release>`".
 
 Status: Accepted 2026-12-25 (backlog #10186).
