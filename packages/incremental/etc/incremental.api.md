@@ -93,14 +93,6 @@ export type KeepGoingEvent = RunEvent | {
 };
 
 // @public (undocumented)
-export class LinkTextError extends Error {
-    constructor(path: string);
-    // (undocumented)
-    readonly name = "LinkTextError";
-    readonly path: string;
-}
-
-// @public (undocumented)
 export class LockFileError extends Error {
     constructor(path: string, problem: string, options?: ErrorOptions);
     // (undocumented)

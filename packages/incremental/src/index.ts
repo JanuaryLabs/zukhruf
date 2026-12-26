@@ -2,7 +2,6 @@ export { DiskNameError } from './disk-name-error.ts';
 export type { EventStream } from './event-stream.ts';
 export { FileIdentityError } from './file-identity-error.ts';
 export { InvalidPipelineError } from './invalid-pipeline-error.ts';
-export { LinkTextError } from './link-text-error.ts';
 export { LockFileError } from './lock-file-error.ts';
 export { MissingOutputError } from './missing-output-error.ts';
 export { Pipeline } from './pipeline.ts';

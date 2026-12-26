@@ -3,7 +3,7 @@ import { errors } from './errors.ts';
 // The lock and the plan name each file by a string, which cannot hold the bytes
 // of such a name. A string with U+FFFD in their place names another file, whose
 // bytes would then be recorded as those of this one. So the field is not a
-// `path`, as in LinkTextError and FileIdentityError: a host cannot open it.
+// `path`: a host must not open it.
 export class DiskNameError extends Error {
   override readonly name = 'DiskNameError';
   static {

@@ -1,5 +1,7 @@
 # A prune deletes the outputs of undeclared stages, only when the host asks
 
+Changed 2026-12-26 (#10686): the package no longer has the class `LinkTextError`, which nothing threw since #10574, below. What a prune does did not change.
+
 Changed 2026-12-25 (#10616): no prune starts for a root at or under a folder on the working path whose name is not UTF-8, because the constructor of `Pipeline` refuses the root with `DiskNameError` ([ADR 0002](./0002-a-pipeline-checks-its-stages-in-its-constructor.md), "Changed"). Before, the prune deleted the recorded files of another folder, the one with U+FFFD in place of the bytes.
 
 Changed 2026-12-25 (#10853, #10861): a use is each link and each file that the disk goes through when somebody opens its path, and for an output that is a folder, when somebody opens any path in it (point 9). A deletion still removes only the link, and not what it leads to (point 13). Three results changed:
@@ -14,7 +16,7 @@ Changed 2026-12-25 (#10673): a recorded link that leads to a folder, or to anoth
 
 Changed 2026-12-25 (#10574): the prune follows a use as bytes, and what the lock records, an event names or the prune deletes stays a string (point 9). Two results changed:
 
-- **A use through a link whose text is not UTF-8 keeps its file as `used`,** and the prune deletes each other file. Before, it ended with `LinkTextError` and deleted nothing (#10207, below). Nothing throws that class now, and the package still exports it.
+- **A use through a link whose text is not UTF-8 keeps its file as `used`,** and the prune deletes each other file. Before, it ended with `LinkTextError` and deleted nothing (#10207, below). Nothing throws that class now, and the package still exports it (no longer since #10686, above).
 - **A recorded link with such a text goes when this prune deleted its target,** as one with a UTF-8 text does. Before, it stayed as `modified`.
 
 Changed 2026-12-25 (#10703): the tests take their moment from the access time of the file, no longer from the `signal` (Confirmation), and a test of `find` and `remove` changes the file between the decision and the rename. The decision did not change.
