@@ -8,6 +8,7 @@ import type { Namespace } from '../presets.ts';
 import dependencyChecks from './dependency-checks.ts';
 import noGlobstarWorkspace from './no-globstar-workspace.ts';
 import noGrabBagPackage from './no-grab-bag-package.ts';
+import noOpentelemetryApiOverride from './no-opentelemetry-api-override.ts';
 import noOtherTestRunner from './no-other-test-runner.ts';
 import noRootScript from './no-root-script.ts';
 import noTruncatedDescription from './no-truncated-description.ts';
@@ -30,7 +31,7 @@ const configs: Record<string, Linter.Config<RulesConfig>[]> = {};
  * for the one concept it holds, never core, shared, utils or another
  * grab-bag. No manifest installs a test runner other than node:test and
  * Vitest, or a runner of TypeScript source, which Node's type stripping
- * replaces.
+ * replaces. `@opentelemetry/api` has a caret range and no `overrides` entry.
  */
 const plugin = {
   meta: {
@@ -41,6 +42,7 @@ const plugin = {
     'dependency-checks': dependencyChecks,
     'no-globstar-workspace': noGlobstarWorkspace,
     'no-grab-bag-package': noGrabBagPackage,
+    'no-opentelemetry-api-override': noOpentelemetryApiOverride,
     'no-other-test-runner': noOtherTestRunner,
     'no-root-script': noRootScript,
     'no-truncated-description': noTruncatedDescription,
@@ -64,6 +66,7 @@ configs['recommended'] = [
       'manifest/dependency-checks': 'error',
       'manifest/no-globstar-workspace': 'error',
       'manifest/no-grab-bag-package': 'error',
+      'manifest/no-opentelemetry-api-override': 'error',
       'manifest/no-other-test-runner': 'error',
       'manifest/no-root-script': 'error',
       'manifest/no-truncated-description': 'error',
@@ -75,6 +78,18 @@ configs['recommended'] = [
       // settings.packageJson.enforceForPrivate does not make a private
       // manifest, which npm does not publish, name a repository.
       'package-json/require-repository': ['error', { ignorePrivate: true }],
+      'package-json/restrict-dependency-ranges': [
+        'error',
+        {
+          forPackages: ['^@opentelemetry/api$'],
+          forDependencyTypes: [
+            'dependencies',
+            'devDependencies',
+            'optionalDependencies',
+          ],
+          rangeType: 'caret',
+        },
+      ],
       'package-json/valid-repository': 'error',
       'package-json/valid-repository-directory': 'error',
     },

@@ -65,6 +65,7 @@ export const manifest: {
         'dependency-checks': Rule.RuleModule;
         'no-globstar-workspace': Rule.RuleModule;
         'no-grab-bag-package': Rule.RuleModule;
+        'no-opentelemetry-api-override': Rule.RuleModule;
         'no-other-test-runner': Rule.RuleModule;
         'no-root-script': Rule.RuleModule;
         'no-truncated-description': Rule.RuleModule;
