@@ -24,10 +24,10 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 
 **A dialog that asks before an action.**
 
-- Places: `ConfirmDialog` in `src/confirm-dialog.tsx`, which is the home; text2sql `packages/stdlib/ui/src/lib/ConfirmDialog.tsx`; factory `apps/factory/web/src/components/ConfirmDialog.tsx`.
+- Places: `ConfirmDialog` in `src/confirm-dialog.tsx`, which is the home; text2sql `packages/stdlib/ui/src/lib/ConfirmDialog.tsx`. The copy of factory went on 2026-12-26 (factory 36d4e8b).
 - Same: a title, a description, Cancel and an action that is destructive by default. The user cannot close the dialog while the action runs, and an error shows in it.
-- Differs: both copies take the whole mutation object (`mutate`, `isPending`, `error`) and turn its error into a message with `errorToFormIssue`; the home takes `loading`, `error` and `onConfirm`. Both have the fixed text "Cancel", the default action text "Confirm" and a `pendingLabel` that replaces the text while the action runs. Both color the action with classes of their own, and not with the `destructive` variant of the kit. Neither sets the first focus, so a link in the description gets it. The description of text2sql is in a `<p>`; factory uses a `<div>`, as the home does.
-- Why they stay: each copy moves in its own repository. Backlog: #3197.
+- Differs: the copy takes the whole mutation object (`mutate`, `isPending`, `error`) and turns its error into a message with `errorToFormIssue`; the home takes `loading`, `error` and `onConfirm`. The copy has the fixed text "Cancel", the default action text "Confirm" and a `pendingLabel` that replaces the text while the action runs. It colors the action with classes of its own, and not with the `destructive` variant of the kit. It does not set the first focus, so a link in the description gets it. Its description is in a `<p>`; the home uses a `<div>`.
+- Why it stays: the copy moves in its own repository. Backlog: #3197.
 - Rule while they stay: add no new copy. A fix in `ConfirmDialog` that also applies to them is named in its commit, so the move has the list.
 
 **A mark that says the state of one thing.**
