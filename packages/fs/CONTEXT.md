@@ -93,12 +93,16 @@ The path of a file inside a file system: relative, with `/` between its folders,
 _Avoid_: Key, path (a path is a place on the disk)
 
 **Directory entry**:
-A file or a folder in a folder, as a listing gives it: its base name, and whether it is a folder. Go's `fs.DirEntry`.
+A file or a folder in a folder, as a listing gives it: its base name, whether it is a folder, and, for one that is no folder, its type. The type is `file`, `symlink`, or `other` for a named pipe, a socket or a device. Go's `fs.DirEntry`.
 _Avoid_: File info (Go's `FileInfo` also has the size and the times), stat, node
 
 **Listing**:
 The directory entries of one folder that `readDir` gives, sorted by the UTF-8 bytes of their names, as Go's `fs.ReadDir` sorts them. The root is `.`.
 _Avoid_: Tree (the Hub's word for a recursive listing), ls, scan
+
+**Walk**:
+Every directory entry below a folder, each with its path from the root of the file system, a folder before what it holds. `walkDir` gives it and goes into no symbolic link. Go's `fs.WalkDir` (ADR 0017).
+_Avoid_: Recursive listing (a listing is of one folder), crawl, traversal
 
 **Glob**:
 A pattern of paths that Node's `path.posix.matchesGlob` reads: `*` and `?` stay in one folder, `**` crosses folders, as fsspec's `glob` reads the `data_files` of a Hugging Face dataset. `glob(fileSystem, pattern)` lists the folders that the pattern can reach, a folder that starts with `.` only when the pattern names it there, and gives the paths that match (ADR 0017).

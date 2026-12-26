@@ -1,4 +1,9 @@
-import { FileNotFoundError, type FileSystem, readFile } from '@zukhruf/fs';
+import {
+  FileNotFoundError,
+  type FileSystem,
+  readFile,
+  walkDir,
+} from '@zukhruf/fs';
 
 import { DatasetCard } from './dataset-card.ts';
 import type { DatasetFiles } from './dataset-files.ts';
@@ -23,7 +28,7 @@ export class DatasetRepository {
     const [readme, yaml, paths] = await Promise.all([
       this.#readIfPresent(README),
       this.#readIfPresent(STANDALONE_YAML),
-      this.#list('.'),
+      this.#list(),
     ]);
     const readmeCard = DatasetCard.parse(README, readme ?? '');
     const card =
@@ -42,15 +47,10 @@ export class DatasetRepository {
     }
   }
 
-  /** The files of the folder and of each folder below it, relative to the root. */
-  async #list(folder: string): Promise<readonly string[]> {
-    const entries = await this.#fileSystem.readDir(folder);
-    const found = await Promise.all(
-      entries.map(async ({ name, isDirectory }) => {
-        const path = folder === '.' ? name : `${folder}/${name}`;
-        return isDirectory ? this.#list(path) : [path];
-      }),
-    );
-    return found.flat();
+  async #list(): Promise<readonly string[]> {
+    const paths: string[] = [];
+    for await (const [path, { isDirectory }] of walkDir(this.#fileSystem, '.'))
+      if (!isDirectory) paths.push(path);
+    return paths;
   }
 }

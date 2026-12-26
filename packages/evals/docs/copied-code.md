@@ -52,13 +52,6 @@ The paired bootstrap, the shell of the report page and the verdicts of many scor
 - Changed: `Drafts` streams each file from an `AsyncIterable` and moves every draft of one write after all are whole, with a plain `rename`; `atomicWrite` takes one whole `string` or `Uint8Array` and replaces with `replaceFile`, which retries a Windows rename by its clock. `Drafts` also makes the folder of a file and, when the write fails, removes each empty folder that it made, with no error when it cannot; `atomicWrite` makes no folder.
 - A fix to the draft and rename rules is made in both, and the commit names both files. Backlog #8995 waits for a third place, or a Windows evals write that fails on its rename, which moves both onto one streaming atomic write of `@zukhruf/fs`.
 
-**The files of a dataset folder, as a walk lists them (source code).**
-
-- Places: the private `#list` of `DatasetRepository` in `packages/hugging-face/src/dataset-repository.ts` (source, #10632) and `listFolder` of `packages/evals/src/ranking/folder-listing.ts` (copy, #9635, [ranking ADR 0027](adr/ranking/0027-a-hugging-face-dataset-layout-gives-a-split-a-queries-file-of-its-own-unless-its-qrels-judge-each-of-its-queries.md)).
-- Same: every entry of the folder and of each folder below it, hidden names too, by its path from the root; a symbolic link is an entry of its own, and the walk goes into no link to a folder. `HfDatasetLayout.read` finds its files by the first walk and `write` checks the folder by the second, so a difference lets `write` accept a folder that `read` cannot read.
-- Changed: the source gives one list of the entries that are no folder, through a `FileSystem`, and rejects when the folder is not there. The copy reads the disk, since a `FileSystem` does not say what is a link. It also keeps the names of the folders and which entries are links, and tells a file from a link that leads to none, a named pipe and other entries (a link that the process may not follow counts as a file, as in the source), since `write` must know what is at a path before it replaces it; a folder that is not there holds nothing.
-- A fix to one walk is made in both, and the commit names both files. Backlog #11307 waits for a third place.
-
 **The readers of a JSON result that name the path they refuse (source code).**
 
 - Places: `src/ranking/json-verdicts.ts` (source) and `src/ranking/json-decision.ts` (copy, capricious #8014, [ADR 0020](adr/0020-a-decision-ships-a-change-only-when-its-success-measures-win-and-its-guardrails-hold.md)).

@@ -17,7 +17,7 @@ import { dirname, join, posix } from 'node:path';
 import { parquetMetadata } from 'hyparquet';
 import { parquetWriteBuffer } from 'hyparquet-writer';
 
-import { DirFileSystem, TemporaryFiles } from '@zukhruf/fs';
+import { DirFileSystem, FileNotFoundError, TemporaryFiles } from '@zukhruf/fs';
 import { DatasetCard } from '@zukhruf/hugging-face';
 import { test } from '@zukhruf/parameterized-test';
 import { Command } from '@zukhruf/process';
@@ -1823,6 +1823,37 @@ void test.each(
         assert.deepEqual(await everyFile(root.path), before);
       },
     ),
+);
+
+void test(
+  'write refuses a folder that holds a folder whose name is not UTF-8 with the FileNotFoundError of a read, and changes nothing',
+  {
+    skip:
+      process.platform === 'linux'
+        ? false
+        : 'only Linux keeps a name that is not UTF-8',
+  },
+  async () => {
+    // Arrange
+    await using folder = await new TemporaryFiles().directory('named-', {
+      files: { 'README.md': '# Pets\n' },
+    });
+    await mkdir(
+      Buffer.concat([Buffer.from(join(folder.path, 'f')), Buffer.of(0xe9)]),
+    );
+    const before = await everyFile(folder.path);
+
+    // Act
+    const refused = write(topics('dev', 'q1'), folder.path);
+
+    // Assert
+    await assert.rejects(refused, (error: unknown) => {
+      assert.ok(error instanceof FileNotFoundError);
+      assert.equal(error.path, 'f\uFFFD');
+      return true;
+    });
+    assert.deepEqual(await everyFile(folder.path), before);
+  },
 );
 
 void test('write refuses a card that names the file of another split in another case than the disk has it, on a disk that ignores case, and changes nothing', async (t) => {

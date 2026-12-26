@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, symlink, writeFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -127,3 +127,70 @@ void test('a README.md that is there and cannot be read rejects, and is not a mi
     { code: 'EISDIR' },
   );
 });
+
+void test('a folder with the name of a data file is no data file, and the files in it are listed', async () => {
+  await using directory = await new TemporaryFiles().directory('dataset-', {
+    files: { 'test.csv': 'a\n', 'train.csv/notes.txt': 'x\n' },
+  });
+  const repository = new DatasetRepository(new DirFileSystem(directory.path));
+
+  const actual = await shown(() => repository.resolve());
+
+  const expected = await shown(() =>
+    DatasetCard.parse('README.md', '').resolve([
+      'test.csv',
+      'train.csv/notes.txt',
+    ]),
+  );
+  assert.deepEqual(actual, expected);
+});
+
+void test(
+  'a link to a folder outside the dataset gives no file of that folder',
+  {
+    skip:
+      process.platform === 'win32'
+        ? 'a symbolic link needs a privilege on Windows'
+        : false,
+  },
+  async () => {
+    await using directory = await new TemporaryFiles().directory('dataset-', {
+      files: { 'dataset/test.csv': 'a\n', 'outside/train.csv': 'a\n' },
+    });
+    const dataset = join(directory.path, 'dataset');
+    await symlink('../outside', join(dataset, 'data'));
+    const repository = new DatasetRepository(new DirFileSystem(dataset));
+
+    const actual = await shown(() => repository.resolve());
+
+    const expected = await shown(() =>
+      DatasetCard.parse('README.md', '').resolve(['test.csv']),
+    );
+    assert.deepEqual(actual, expected);
+  },
+);
+
+void test(
+  'a link to a file is a data file, as in a snapshot of the Hugging Face cache',
+  {
+    skip:
+      process.platform === 'win32'
+        ? 'a symbolic link needs a privilege on Windows'
+        : false,
+  },
+  async () => {
+    await using directory = await new TemporaryFiles().directory('dataset-', {
+      files: { 'dataset/README.md': '', 'blobs/1': 'a\n' },
+    });
+    const dataset = join(directory.path, 'dataset');
+    await symlink('../blobs/1', join(dataset, 'test.csv'));
+    const repository = new DatasetRepository(new DirFileSystem(dataset));
+
+    const actual = await shown(() => repository.resolve());
+
+    const expected = await shown(() =>
+      DatasetCard.parse('README.md', '').resolve(['README.md', 'test.csv']),
+    );
+    assert.deepEqual(actual, expected);
+  },
+);

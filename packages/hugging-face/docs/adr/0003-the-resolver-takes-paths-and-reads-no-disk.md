@@ -1,5 +1,7 @@
 # The resolver takes paths and reads no disk
 
+Changed in part on 2026-12-26 (backlog #11307): `@zukhruf/fs` has a walk of a whole tree now, `walkDir`, and `DatasetRepository` uses it. The option "Only `resolve(paths)`" still loses, because three callers would each read the two files.
+
 Changed in part on 2026-12-25 (backlog #10632): the reader of item 1 is `new DatasetRepository(fileSystem).resolve()`, not `DatasetFiles.from(fileSystem)`. `from` was an async static, which `zukhruf/no-static-method` reports: the act hangs on the object that owns the resource ([eslint ADR 0020](../../../eslint/docs/adr/0020-no-static-method-is-a-warning-until-the-packages-move-off-their-statics.md)). No new project may keep a warning ([root ADR 0017](../../../../docs/adr/0017-lint-fails-on-any-warning-unless-the-project-says-that-it-still-has-some.md)). What it reads and gives is as decided. `undeclared` of item 4 also leaves out the files that `datasets` skips by their names: hidden files, `__` folders and the six ignored names.
 
 Status: Accepted 2026-12-25 (backlog #10632).
