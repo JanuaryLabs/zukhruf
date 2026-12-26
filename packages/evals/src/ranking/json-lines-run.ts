@@ -1,6 +1,7 @@
+import { isJsonObject } from '../json/is-json-object.ts';
 import { RefusedDataError } from '../refused-data-error.ts';
-import { textRows } from './json-lines-file.ts';
 import { distinct } from './json-lines-qrels.ts';
+import { textRows } from './json-lines-rows.ts';
 import { Row } from './row.ts';
 import type { RunFormat } from './run-format.ts';
 import { Run } from './run.ts';
@@ -97,7 +98,7 @@ export class JsonLinesRun implements RunFormat {
     const { documents, document, score } = this.#keys;
     const ids = new Set<string>();
     return list.map((value, at) => {
-      if (typeof value !== 'object' || value === null || Array.isArray(value))
+      if (!isJsonObject(value))
         throw row.fieldError(
           `entry ${at + 1} of ${documents}`,
           'a JSON object',

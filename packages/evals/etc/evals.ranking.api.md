@@ -420,6 +420,9 @@ export type InferredAveragePrecisionOptions = {
     readonly relevanceLevel?: number;
 };
 
+// @public
+export function isJudged(grade: number | undefined): boolean;
+
 // @public (undocumented)
 export type JoinedParams<Params extends readonly string[]> = Params extends readonly [
 infer Head extends string,
@@ -683,6 +686,9 @@ export type PairVerdict = {
 export function parseMeasure(name: string): Measure;
 
 // @public
+export function parseRow(where: string, line: string): Row;
+
+// @public
 export class Pool {
     constructor(qrels: ReadonlyMap<string, ReadonlyMap<string, number>>);
     // (undocumented)
@@ -876,6 +882,16 @@ export class RelevanceEvaluator {
 
 // @public (undocumented)
 export type RelParam<L> = L extends number ? number extends L ? [] | [`rel=${number}`] : L extends 1 ? [] : [`rel=${L}`] : [];
+
+// @public
+export class Row {
+    constructor(where: string, fields: Readonly<Record<string, unknown>>);
+    field(name: string): unknown;
+    fieldError(name: string, expected: string, value: unknown): RefusedDataError;
+    readonly fields: Readonly<Record<string, unknown>>;
+    id(names: readonly string[]): string;
+    readonly where: string;
+}
 
 // @public
 export class Run {

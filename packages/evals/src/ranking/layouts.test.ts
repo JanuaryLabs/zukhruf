@@ -25,6 +25,7 @@ import {
   HfDatasetLayout,
   JsonQrelsLayout,
   MemoryCorpus,
+  RefusedDataError,
   Topics,
 } from './index.ts';
 
@@ -336,6 +337,35 @@ void test.each(
       );
     }),
 );
+
+void test('get of the corpus of a corpus.jsonl whose line is no JSON after the read rejects with a cause that names the byte of the line', async () => {
+  // Arrange
+  const first = '{"_id": "d1", "text": "first"}\n';
+  await using folder = await new TemporaryFiles().directory('damaged-', {
+    files: {
+      'corpus.jsonl': `${first}{"_id": "d2", "text": "second"}\n`,
+      'queries.jsonl': '{"_id": "q1", "text": "one"}\n',
+    },
+  });
+  const { corpus } = await new BeirLayout({ split: 'test' }).readTopics(
+    new DirFileSystem(folder.path),
+  );
+  await writeFile(join(folder.path, 'corpus.jsonl'), `${first}not json\n`);
+
+  // Act
+  const get = corpus.get('d2');
+
+  // Assert
+  await assert.rejects(get, (error: unknown) => {
+    assert.ok(Error.isError(error));
+    assert.ok(error.cause instanceof RefusedDataError);
+    assert.equal(
+      error.cause.message,
+      'the line at byte 31 is not JSON: "not json"',
+    );
+    return true;
+  });
+});
 
 void test('beirLayout.write streams the corpus into a draft beside corpus.jsonl', async () => {
   // Arrange

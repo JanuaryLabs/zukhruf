@@ -73,6 +73,7 @@ export {
 } from './inferred-average-precision.ts';
 export { JsonDecision } from './json-decision.ts';
 export { JsonLinesQrels, type JsonLinesQrelsKeys } from './json-lines-qrels.ts';
+export { parseRow } from './json-lines-rows.ts';
 export { JsonLinesRun, type JsonLinesRunKeys } from './json-lines-run.ts';
 export { JsonQrels } from './json-qrels.ts';
 export { JsonVerdicts } from './json-verdicts.ts';
@@ -107,13 +108,14 @@ export {
   type RankedPrecisionOptions,
 } from './ranked-precision.ts';
 export { RankedRecall, type RankedRecallOptions } from './ranked-recall.ts';
-export type { Ranking } from './ranking.ts';
+export { isJudged, type Ranking } from './ranking.ts';
 export { RankingComparer } from './ranking-comparer.ts';
 export {
   ReciprocalRank,
   type ReciprocalRankOptions,
 } from './reciprocal-rank.ts';
 export { RelevanceEvaluator } from './relevance-evaluator.ts';
+export { Row } from './row.ts';
 export { Run } from './run.ts';
 export { compareRuns } from './compare-runs.ts';
 export type { RunFormat } from './run-format.ts';

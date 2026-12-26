@@ -2,9 +2,9 @@ import type { FileHandle } from 'node:fs/promises';
 
 import type { FileSystem } from '@zukhruf/fs';
 
-import { parseJson } from '../json/parse-json.ts';
-import { RefusedDataError } from '../refused-data-error.ts';
-import { type Placed, Row, type RowFile } from './row.ts';
+import { parseRow } from './json-lines-rows.ts';
+import type { Placed, RowFile } from './row-file.ts';
+import type { Row } from './row.ts';
 
 // The bytes that one read takes: a pass reads the file in these steps, and a
 // row read takes more until its line ends.
@@ -46,7 +46,7 @@ export class JsonLinesFile implements RowFile {
       line = Buffer.concat([line, bytes.subarray(0, bytesRead)]);
     }
     if (line.length === 0) return undefined;
-    return parsed(this.place(at), line.toString('utf8'));
+    return parseRow(this.place(at), line.toString('utf8'));
   }
 
   place(at: number): string {
@@ -77,7 +77,7 @@ export async function* jsonLines(
       line += 1;
       yield {
         at: base + start,
-        row: parsed(
+        row: parseRow(
           `Line ${line} of ${name}`,
           bytes.toString('utf8', start, end),
         ),
@@ -91,30 +91,6 @@ export async function* jsonLines(
   if (carry.length > 0)
     yield {
       at: base,
-      row: parsed(`Line ${line + 1} of ${name}`, carry.toString('utf8')),
+      row: parseRow(`Line ${line + 1} of ${name}`, carry.toString('utf8')),
     };
-}
-
-/**
- * The rows of JSON Lines text, each named by its line, as `jsonLines` reads
- * a file: a newline ends the last line and starts no line of its own, and
- * any other line that is not a JSON object is refused.
- */
-export function* textRows(text: string, name: string): Generator<Row> {
-  const lines = text.split('\n');
-  if (lines.at(-1) === '') lines.pop();
-  for (const [index, line] of lines.entries())
-    yield parsed(`Line ${index + 1} of ${name}`, line);
-}
-
-function parsed(where: string, line: string): Row {
-  const value = parseJson(
-    line,
-    () => `${where} is not JSON: ${JSON.stringify(line)}`,
-  );
-  if (typeof value !== 'object' || value === null || Array.isArray(value))
-    throw new RefusedDataError(
-      `${where} is a JSON object, not ${JSON.stringify(value)}`,
-    );
-  return new Row(where, value);
 }

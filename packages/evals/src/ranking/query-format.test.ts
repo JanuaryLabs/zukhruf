@@ -69,6 +69,15 @@ const topicFormat: QueryFormat<Topic> = {
   stringify: ({ query, keywords }) => ({ text: query, keywords }),
 };
 
+// A host's query that is every field that its layout gives to parse.
+type Fields = Readonly<Record<string, unknown>>;
+
+const fieldsFormat: QueryFormat<Fields> = {
+  fields: topicFormat.fields,
+  parse: (fields) => fields,
+  stringify: (query) => query,
+};
+
 const topics = () =>
   new TestCollection<Topic>({
     corpus: new MemoryCorpus(
@@ -151,12 +160,16 @@ const layouts = [
     name: 'beirLayout',
     topic: (): Layout<Topic> =>
       new BeirLayout({ split: 'test', queries: topicFormat }),
+    fields: (): Layout<Fields> =>
+      new BeirLayout({ split: 'test', queries: fieldsFormat }),
     text: (): Layout => new BeirLayout({ split: 'test' }),
     queries: jsonLinesQueries,
   },
   {
     name: 'jsonQrelsLayout',
     topic: (): Layout<Topic> => new JsonQrelsLayout({ queries: topicFormat }),
+    fields: (): Layout<Fields> =>
+      new JsonQrelsLayout({ queries: fieldsFormat }),
     text: (): Layout => new JsonQrelsLayout(),
     queries: jsonLinesQueries,
   },
@@ -164,6 +177,8 @@ const layouts = [
     name: 'hfDatasetLayout',
     topic: (): Layout<Topic> =>
       new HfDatasetLayout({ split: 'test', queries: topicFormat }),
+    fields: (): Layout<Fields> =>
+      new HfDatasetLayout({ split: 'test', queries: fieldsFormat }),
     text: (): Layout => new HfDatasetLayout({ split: 'test' }),
     queries: parquetQueries,
   },
@@ -238,6 +253,58 @@ void test.each(layouts, ({ name, topic, text }) =>
     );
   }),
 );
+
+void test.each(layouts, ({ name, topic, fields }) =>
+  test(`${name}.read gives its QueryFormat the fields of the row without its _id`, async () => {
+    // Arrange
+    await using folder = await new TemporaryFiles().directory('fields-');
+    await topic().write(topics(), folder.path);
+
+    // Act
+    const read = await fields().read(new DirFileSystem(folder.path));
+
+    // Assert
+    assert.deepEqual(
+      read.queries,
+      new Map(QUERIES.map(({ _id, ...others }) => [_id, others])),
+    );
+  }),
+);
+
+void test('hfDatasetLayout.read gives its QueryFormat the fields of the row without its id, the other name of an id', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('id-');
+  await new HfDatasetLayout({ split: 'test', queries: topicFormat }).write(
+    topics(),
+    folder.path,
+  );
+  await writeFile(
+    join(folder.path, QUERIES_FILE),
+    new Uint8Array(
+      parquetWriteBuffer({
+        columnData: [
+          { name: 'id', data: ['q1', 'q2'], type: 'STRING' },
+          { name: 'text', data: ['one', 'two'], type: 'STRING' },
+        ],
+      }),
+    ),
+  );
+
+  // Act
+  const read = await new HfDatasetLayout({
+    split: 'test',
+    queries: fieldsFormat,
+  }).read(new DirFileSystem(folder.path));
+
+  // Assert
+  assert.deepEqual(
+    read.queries,
+    new Map([
+      ['q1', { text: 'one' }],
+      ['q2', { text: 'two' }],
+    ]),
+  );
+});
 
 void test('textQuery.parse reads text and ignores the other fields, and stringify writes text alone', () => {
   // Arrange

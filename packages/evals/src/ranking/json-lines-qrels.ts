@@ -1,4 +1,4 @@
-import { textRows } from './json-lines-file.ts';
+import { textRows } from './json-lines-rows.ts';
 import { Judgments, type QrelsFormat, gradeLines } from './qrels-format.ts';
 import type { Qrels } from './qrels.ts';
 

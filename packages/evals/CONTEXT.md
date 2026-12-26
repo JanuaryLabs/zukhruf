@@ -306,6 +306,10 @@ _Avoid_: corpus map (the corpus is no `Map`: its `get` is asynchronous, and it h
 The map in memory from each id of a corpus to the place of its row in the split: the byte offset of its line in JSON Lines files, or its row number in parquet files, counted on from one file to the next, so the place also names the file. A layout builds it in one pass over the files, the same pass that checks each row. It is the one part of a corpus that grows with the heap: 710 MB for the 8,841,823 passages of MS MARCO (ranking ADR 0022).
 _Avoid_: id map, offsets (a parquet index holds rows, not offsets)
 
+**Row**:
+One JSON object of a JSON Lines file, or one row of a parquet file, that `./ranking` reads: a document, a query, a grade or a ranked list. `Row` holds its fields and `where`, its place in words, such as `Line 2 of corpus.jsonl`, with which each refusal starts. `parseRow` reads one from a line. Its id is a string: a number id is its string, as BEIR's Hugging Face loader casts it, so the corpus and the qrels name a document alike.
+_Avoid_: record (a host's query, ranking ADR 0019)
+
 **Row group**:
 A block of rows of a parquet file, whose columns are compressed one by one, so a reader decodes one row group without the others. The footer of the file names the byte range of each. hyparquet reads a corpus one row group at a time, and `get` of a parquet corpus decodes the one row group that holds its row: 1,000 rows or fewer in each Hugging Face file measured (ranking ADR 0022).
 _Avoid_: page (a part of one column inside a row group), chunk, batch

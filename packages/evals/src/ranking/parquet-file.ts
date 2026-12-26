@@ -12,7 +12,8 @@ import { compressors } from 'hyparquet-compressors';
 import { type FileSystem, RandomAccessFile } from '@zukhruf/fs';
 
 import { RefusedDataError } from '../refused-data-error.ts';
-import { type Placed, Row, type RowFile } from './row.ts';
+import type { Placed, RowFile } from './row-file.ts';
+import { Row } from './row.ts';
 
 /**
  * A parquet file, which hyparquet reads one row group at a time, with every

@@ -1,8 +1,9 @@
 import type { FileSystem } from '@zukhruf/fs';
 
 import { RefusedDataError } from '../refused-data-error.ts';
+import { newId, parseDocument } from './collection-row.ts';
 import type { Corpus, Document } from './corpus.ts';
-import type { IdFields, RowFile } from './row.ts';
+import type { IdFields, RowFile } from './row-file.ts';
 
 // A file of the corpus and the place in the corpus where its places start:
 // the place of a row in the corpus is `start` and its place in the file.
@@ -55,7 +56,7 @@ class FileCorpus implements Corpus {
     try {
       const row = await file.row(this.#fileSystem, at);
       if (row?.id(this.#ids) !== id) throw changed();
-      return row.document();
+      return parseDocument(row);
     } catch (error) {
       if (error instanceof RefusedDataError) throw changed(error);
       throw error;
@@ -67,7 +68,7 @@ class FileCorpus implements Corpus {
   > {
     for (const { file } of this.#files)
       for await (const { row } of file.rows(this.#fileSystem))
-        yield [row.id(this.#ids), row.document()];
+        yield [row.id(this.#ids), parseDocument(row)];
   }
 }
 
@@ -87,8 +88,8 @@ export async function readCorpus(
   for (const file of files) {
     let end = start;
     for await (const { at, row } of file.rows(fileSystem)) {
-      index.set(row.newId(index, ids), start + at);
-      row.document();
+      index.set(newId(row, index, ids), start + at);
+      parseDocument(row);
       end = start + at + 1;
     }
     // A file with no row holds no place, so no get looks for one in it.

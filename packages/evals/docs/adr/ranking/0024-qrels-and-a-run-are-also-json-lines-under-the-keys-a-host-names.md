@@ -1,5 +1,7 @@
 # Qrels and a run are also JSON Lines, under the keys a host names
 
+Amended 2026-12-27 (#11270): `textRows` is in `src/ranking/json-lines-rows.ts`, with `parseRow`.
+
 Status: Accepted 2026-12-17 (backlog #8963).
 
 Amended 2026-12-25 (#10865): a refusal of what a file holds is a `RefusedDataError`; the checks of an argument keep their class.

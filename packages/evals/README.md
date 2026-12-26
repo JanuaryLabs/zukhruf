@@ -688,7 +688,7 @@ A list that holds a document twice is a `RangeError`, as trec_eval refuses it.
 These rules come from trec_eval:
 
 - A measure reads a grade at or above its relevance level as relevant. The level is 1 unless the measure says another, and nDCG reads the grade. A grade of 0 is judged nonrelevant, and a judged grade below the level is nonrelevant too.
-- A negative grade is in the pool but unjudged, such as a document that a sampled pool did not grade. A document that the qrels do not hold is not in the pool. Both are unjudged documents.
+- A negative grade is in the pool but unjudged, such as a document that a sampled pool did not grade. A document that the qrels do not hold is not in the pool. Both are unjudged documents, and `isJudged(grade)` is false for both: for a grade below 0 and for `undefined`.
 - Most measures read a grade of 0 and an unjudged document as not relevant. Such a document takes its rank, so it pushes the documents after it down. `Unjudged`, `BinaryPreference`, `InferredAveragePrecision` and the judged-only measures tell them apart.
 - A query with no relevant document gives a ratio with the whole 0. `new SampleAveraged(scorer, { whenEmpty })` says what it is worth. `whenEmpty: 0` is the rule of trec_eval and pytrec_eval.
 
@@ -828,6 +828,18 @@ A **test collection** is what a retrieval eval needs on disk: the **corpus** (th
 - **Hugging Face dataset repositories**, as MTEB's `RetrievalDatasetLoader` reads them ([ranking ADR 0015](docs/adr/ranking/0015-a-hugging-face-dataset-layout-reads-a-subset-and-split-by-mtebs-config-names-and-writes-as-push-to-hub-does.md)): `README.md` names the files of each split in its `configs`, `<subset>-corpus`, `<subset>-queries` and `<subset>-qrels`, or with no subset `corpus`, `queries` and `default`, as mteb/scifact does. The files are JSON Lines or parquet, named one by one or by a glob such as `corpus/test-*` ([ranking ADR 0022](docs/adr/ranking/0022-a-corpus-stays-on-disk-and-is-read-by-id-or-in-order.md)).
 
 A **format** parses the text of one file and stringifies a value back to it: `TrecQrels`, `BeirQrels`, `JsonQrels` and `JsonLinesQrels` for `Qrels`, `TrecRun` and `JsonLinesRun` for `Run`, `TrecRes` for `RunScores`. A **layout** reads the corpus, the queries and the qrels of a test collection through a `FileSystem` of `@zukhruf/fs`, as a `SplitData`, reads the corpus and every query of a folder with no qrels yet as a `TopicsData` (`readTopics`), and writes `Topics` to a folder, with the qrels only of a `TopicsWithQrels` (a `TestCollection` is one): `new BeirLayout({ split })`, `new JsonQrelsLayout()` and `new HfDatasetLayout({ subset, split })` ([ranking ADR 0013](docs/adr/ranking/0013-a-layout-reads-and-writes-a-test-collection-and-a-format-parses-and-stringifies-one-file.md), [ranking ADR 0021](docs/adr/ranking/0021-a-layout-writes-topics-and-the-qrels-only-of-topics-that-hold-qrels.md)). The files do not say whether the queries are documents of the corpus, so the host declares `ignoreIdenticalIds` when it builds the `Topics` or the `TestCollection`, with no default ([ranking ADR 0014](docs/adr/ranking/0014-a-test-collection-holds-ignore-identical-ids-and-refuses-a-judged-document-its-corpus-lacks-and-a-layout-reads-its-parts.md)). The values keep only their constructors.
+
+A reader of your own, such as a `Layout` of a host, reads each line of JSON Lines with `parseRow(where, line)` and makes a `new Row(where, fields)` of a row of another file, such as parquet. A null of parquet is a field that the row lacks, so leave it out of `fields`. `where` names the row in each refusal, as the readers of the package do:
+
+```ts
+import { parseRow } from '@zukhruf/evals/ranking';
+
+const row = parseRow('Line 2 of topics.jsonl', '{"_id": 7, "text": 5}');
+row.id(['_id', 'id']); // '7', the first of the fields that the row has
+const text = row.field('text');
+if (typeof text !== 'string') throw row.fieldError('text', 'a string', text);
+// RefusedDataError: Line 2 of topics.jsonl: text is a string, not 5
+```
 
 The **corpus** of the parts is a `Corpus`, not a `Map`: the documents stay in their files, and the corpus holds only an index from each id to the place of its row, as ir_datasets' `docs_store()` does ([ranking ADR 0022](docs/adr/ranking/0022-a-corpus-stays-on-disk-and-is-read-by-id-or-in-order.md)). `size` and `has(id)` read the index. `get(id)` gives a `Promise` of the document, and `for await` gives each document in the order of its file. A corpus opens its file for each `get` and each pass, and holds no open file, so the parts need no `close`. A host that builds topics in code gives a `new MemoryCorpus(map)`.
 
@@ -2052,6 +2064,8 @@ export class QrelsCase implements Weighted {
 /** Reads `vars.expected` (an object of document ids and grades) and `vars.weight` (1 when none). */
 export class QrelsVarsCase implements CaseReader<QrelsCase> {}
 
+/** Whether a grade is a judgment: 0 or more. A grade below 0 is pooled but unjudged, and undefined is a document that the qrels do not hold (trec_eval). */
+export function isJudged(grade: number | undefined): boolean;
 /** One ranked list against the qrels of its query. A negative grade is pooled but unjudged. */
 export class Ranking {
   constructor(ids: readonly string[], qrels: ReadonlyMap<string, number>);
@@ -2091,6 +2105,21 @@ export class TrecQrels implements QrelsFormat {}
 export class BeirQrels implements QrelsFormat {}
 /** ranx: { query: { document: grade } } */
 export class JsonQrels implements QrelsFormat {}
+/** One row of a file, a JSON object or a parquet row; each refusal names the row by where. */
+export class Row {
+  constructor(where: string, fields: Readonly<Record<string, unknown>>);
+  /** The row in words, such as "Line 2 of corpus.jsonl". */
+  readonly where: string;
+  readonly fields: Readonly<Record<string, unknown>>;
+  /** An own field, or undefined. */
+  field(name: string): unknown;
+  /** The id in the first of the fields that the row has; a number or a bigint is its string, and any other value is a RefusedDataError. */
+  id(names: readonly string[]): string;
+  /** The refusal of a field that holds value in place of what is expected. */
+  fieldError(name: string, expected: string, value: unknown): RefusedDataError;
+}
+/** The row of a line of JSON Lines; a line that is not a JSON object, a blank one too, is a RefusedDataError that starts with where. */
+export function parseRow(where: string, line: string): Row;
 export type JsonLinesQrelsKeys = {
   readonly query: string;
   readonly document: string;

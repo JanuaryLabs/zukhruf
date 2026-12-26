@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 
+import { DirFileSystem, TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 
 import {
+  BeirLayout,
   JsonLinesQrels,
   JsonLinesRun,
   JsonQrels,
@@ -45,6 +47,17 @@ test('jsonLinesQrels.parse reads the keys that the host names, and keeps the def
 
   assert.deepEqual(JSON.parse(new JsonQrels().stringify(qrels)), {
     q1: { 'doc-7': 2 },
+  });
+});
+
+test('jsonLinesQrels.parse reads a last line that no newline ends', () => {
+  const qrels = new JsonLinesQrels().parse(
+    '{"query-id": "q1", "corpus-id": "d1", "score": 2}\n{"query-id": "q2", "corpus-id": "d2", "score": 1}',
+  );
+
+  assert.deepEqual(JSON.parse(new JsonQrels().stringify(qrels)), {
+    q1: { d1: 2 },
+    q2: { d2: 1 },
   });
 });
 
@@ -149,6 +162,45 @@ test('jsonLinesRun.parse reads a line for each query under the keys of the host,
   assert.equal(
     new TrecRun().stringify(run),
     'q1 Q0 c 1 0.9 hybrid\nq1 Q0 b 2 0.5 hybrid\nq1 Q0 a 3 0.5 hybrid\n2 Q0 7 1 -1e-7 hybrid\n',
+  );
+});
+
+test('jsonLinesRun.parse reads a last line that no newline ends', () => {
+  const run = new JsonLinesRun(hostKeys).parse(
+    '{"query": "q1", "top": [{"ref": "a", "score": 1}]}\n{"query": "q2", "top": [{"ref": "b", "score": 2}]}',
+    { name: 'r' },
+  );
+
+  assert.deepEqual(
+    [run.ranked('q1'), run.ranked('q2')],
+    [[{ id: 'a', score: 1 }], [{ id: 'b', score: 2 }]],
+  );
+});
+
+test('beirLayout.readTopics reads the last line of corpus.jsonl and of queries.jsonl that no newline ends', async () => {
+  await using folder = await new TemporaryFiles().directory('unterminated-', {
+    files: {
+      'corpus.jsonl':
+        '{"_id": "d1", "text": "first"}\n{"_id": "d2", "text": "second"}',
+      'queries.jsonl':
+        '{"_id": "q1", "text": "one"}\n{"_id": "q2", "text": "two"}',
+    },
+  });
+
+  const { corpus, queries } = await new BeirLayout({
+    split: 'test',
+  }).readTopics(new DirFileSystem(folder.path));
+
+  assert.deepEqual(await Array.fromAsync(corpus), [
+    ['d1', { title: undefined, text: 'first' }],
+    ['d2', { title: undefined, text: 'second' }],
+  ]);
+  assert.deepEqual(
+    queries,
+    new Map([
+      ['q1', 'one'],
+      ['q2', 'two'],
+    ]),
   );
 });
 

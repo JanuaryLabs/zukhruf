@@ -2,7 +2,7 @@ import type { FileSystem } from '@zukhruf/fs';
 
 import { Judgments } from './qrels-format.ts';
 import type { Qrels } from './qrels.ts';
-import type { RowFile } from './row.ts';
+import type { RowFile } from './row-file.ts';
 
 /**
  * The qrels of a Hugging Face retrieval dataset from the rows of their files,

@@ -27,7 +27,7 @@ import {
 } from '@zukhruf/hugging-face';
 
 import { RefusedDataError } from '../refused-data-error.ts';
-import type { Document } from './corpus.ts';
+import { newId, parseDocument, parseQuery } from './collection-row.ts';
 import { Drafts } from './drafts.ts';
 import { type FolderListing, folded, listFolder } from './folder-listing.ts';
 import {
@@ -45,7 +45,8 @@ import { type Layout, fulfilled, splitData, topicsData } from './layout.ts';
 import { ParquetFile } from './parquet-file.ts';
 import type { Qrels } from './qrels.ts';
 import { type QueryFormat, type WhenText, orText } from './query-format.ts';
-import type { IdFields, Row, RowFile } from './row.ts';
+import type { IdFields, RowFile } from './row-file.ts';
+import type { Row } from './row.ts';
 import { TestCollection } from './test-collection.ts';
 import { type SplitData, TopicsWithQrels } from './topics-with-qrels.ts';
 import type { Topics, TopicsData } from './topics.ts';
@@ -257,7 +258,7 @@ export class HfDatasetLayout<Q = string> implements Layout<Q> {
         folder,
         { path: corpus, keeps: () => true },
         topics.corpus,
-        (row): Document => row.document(),
+        parseDocument,
         (one, other) => one.title === other.title && one.text === other.text,
         (_id, { title, text }) => ({ _id, title, text }),
       ),
@@ -269,7 +270,7 @@ export class HfDatasetLayout<Q = string> implements Layout<Q> {
         folder,
         { path: queries.from, keeps: (id) => queries.kept.has(id) },
         topics.queries,
-        (row) => row.query(this.#queryFormat, IDS),
+        (row) => parseQuery(row, this.#queryFormat, IDS),
         // Two queries are the same when they write the same fields.
         (one, other) =>
           JSON.stringify(this.#queryFormat.stringify(one)) ===
@@ -868,7 +869,7 @@ async function heldIds(
   const ids = new Set<string>();
   if (onDisk.has(path))
     for await (const { row } of new ParquetFile(path).rows(files))
-      ids.add(row.newId(ids, IDS));
+      ids.add(newId(row, ids, IDS));
   return ids;
 }
 
@@ -920,7 +921,7 @@ async function* merged<T>(
   const held = new Set<string>();
   try {
     for await (const { row } of new ParquetFile(path).rows(files)) {
-      const id = row.newId(held, IDS);
+      const id = newId(row, held, IDS);
       if (!keeps(id)) continue;
       held.add(id);
       const value = read(row);

@@ -61,6 +61,11 @@ export function isRelevant(grade: number | undefined, level: number): boolean {
   return grade !== undefined && grade >= level;
 }
 
+/**
+ * Whether a grade is a judgment: 0 or more. A grade below 0 is in the pool but
+ * unjudged, and undefined is a document that the qrels do not hold, as
+ * trec_eval reads them.
+ */
 export function isJudged(grade: number | undefined): boolean {
   return grade !== undefined && grade >= 0;
 }

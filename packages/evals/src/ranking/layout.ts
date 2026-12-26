@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import type { FileSystem } from '@zukhruf/fs';
 
 import { RefusedDataError } from '../refused-data-error.ts';
+import { newId, parseQuery } from './collection-row.ts';
 import type { Corpus, Document } from './corpus.ts';
 import { Drafts } from './drafts.ts';
 import { readCorpus } from './file-corpus.ts';
@@ -10,7 +11,7 @@ import { JsonLinesFile } from './json-lines-file.ts';
 import type { QrelsFormat } from './qrels-format.ts';
 import type { Qrels } from './qrels.ts';
 import type { QueryFormat } from './query-format.ts';
-import type { IdFields, RowFile } from './row.ts';
+import type { IdFields, RowFile } from './row-file.ts';
 import { type SplitData, TopicsWithQrels } from './topics-with-qrels.ts';
 import type { Topics, TopicsData } from './topics.ts';
 
@@ -158,7 +159,7 @@ async function readQueries<Q>(
   const queries = new Map<string, Q>();
   for (const file of files)
     for await (const { row } of file.rows(fileSystem))
-      queries.set(row.newId(queries, ids), row.query(format, ids));
+      queries.set(newId(row, queries, ids), parseQuery(row, format, ids));
   return queries;
 }
 
