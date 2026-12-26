@@ -5,6 +5,7 @@ import { type ProjectGraphProjectNode, workspaceRoot } from '@nx/devkit';
 import * as ts from 'typescript';
 
 import { isRecord, stringsAt } from '../unknown-values.ts';
+import { containsPath } from '../workspace/contains-path.ts';
 
 /** The sources that tsc writes each output extension from. */
 const SOURCES_OF: Record<string, readonly string[]> = {
@@ -147,8 +148,8 @@ export function builtFrom(
   const extension = posix.extname(file);
   for (const { outDir, rootDir } of tsconfigs) {
     if (outDir === undefined || rootDir === undefined) continue;
+    if (!containsPath(outDir, absolute)) continue;
     const inside = relative(outDir, absolute);
-    if (inside.startsWith('..')) continue;
     const stem = relative(workspaceRoot, join(rootDir, inside))
       .split(sep)
       .join(posix.sep)

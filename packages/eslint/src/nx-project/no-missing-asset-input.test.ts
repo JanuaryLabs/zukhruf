@@ -107,6 +107,34 @@ test('no-missing-asset-input', async () => {
   });
 });
 
+test('no-missing-asset-input: a folder of the workspace whose name starts with two dots (#10282)', async () => {
+  await using workspace = await fixtureWorkspace({
+    'nx.json': '{}',
+    '..assets/skills/.keep': '',
+  });
+  const filename = workspace.path('apps/backend/project.json');
+
+  ruleTester.run('no-missing-asset-input', rule, {
+    valid: [
+      { code: projectJson('["..assets/**/*.md"]'), filename },
+      {
+        code: projectJson(
+          '[{"input":"../../..assets/skills","glob":"**","output":"./assets/skills"}]',
+        ),
+        filename,
+      },
+    ],
+    invalid: [
+      // The folder exists, but above the workspace, where Nx never globs.
+      {
+        code: projectJson('[{"input":"..","glob":"**","output":"./x"}]'),
+        filename: workspace.path('project.json'),
+        errors: [{ messageId: 'missingInput' }],
+      },
+    ],
+  });
+});
+
 test('no-missing-asset-input: root-ignored assets', async () => {
   await using workspace = await fixtureWorkspace({
     'nx.json': '{}',

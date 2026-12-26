@@ -63,6 +63,22 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 - `src/manifest/npm-publishes.test.ts` fails when npm drops or changes a name. It does not see a name that npm adds, so compare the lists when npm-packlist gets a new version (backlog #10445).
 - Extraction waits for a third place.
 
+**The codes of a missing file (#10281).**
+
+- Places: `isMissingFileError` in `packages/fs/src/errno.ts`, the source; copied into `NO_FILE` of `src/manifest/module-imports.ts` and into `NOTHING_THERE` of `src/workspace/root-files.ts`.
+- Same: `ENOENT` and `ENOTDIR` say that no file is at the path ([its ADR 0020](../../fs/docs/adr/0020-one-predicate-says-that-no-file-is-at-a-path.md)).
+- Differs: `NO_FILE` also has `EISDIR`, because `readSource` reads a path that can be a folder. Both copies read the code with `isRecord`, the source with `isErrno`.
+- Why they stay: `@zukhruf/fs` is only a dev dependency here, and the root ESLint config runs `packages/eslint/src` before any `dist` exists ([ADR 0003](adr/0003-the-workspace-lints-with-source.md)).
+- A change to the codes of the source goes into each copy, and the commit names all the files.
+
+**Whether a path is a folder or lies below it (#10282).**
+
+- Places: `containsPath` in `packages/fs/src/contains-path.ts`, the source; copied into `src/workspace/contains-path.ts`, which `src/manifest/built-sources.ts`, `src/manifest/module-imports.ts` and `src/nx-project/no-missing-asset-input.ts` import.
+- Same: the body. The names are compared one at a time and the folder itself counts, so a folder named `..cache` is inside ([its ADR 0021](../../fs/docs/adr/0021-a-folder-contains-a-path-by-its-names-one-at-a-time-and-the-folder-counts.md)).
+- Differs: nothing.
+- Why it stays: as for the codes of a missing file above, and a tiny helper stays a copy when one home would give a package a dependency that it does not have ([root ADR 0001](../../../docs/adr/0001-zukhruf-is-a-layered-standard-library.md), rule 4).
+- A change to the body of the source goes into the copy, and the commit names both files.
+
 ## Found when copy-check began to read shipped code (2026-12-16)
 
 | Copy                                                                      | Source                                                  | What changed                                                                                                                                                 |

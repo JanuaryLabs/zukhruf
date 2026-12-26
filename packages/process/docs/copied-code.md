@@ -53,6 +53,14 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 - Differs: the template around the text. `ProcessEndedError` also names the wait, `before it was ready`.
 - A fix in one goes into the other, and the commit names both files. Extraction waits for a third place (backlog #10838).
 
+**The codes of a missing file (#10281).**
+
+- Places: `isMissingFileError` in `packages/fs/src/errno.ts`, the source; copied into the test of `code` for `kind: 'missing'` in `src/file.ts`.
+- Same: `ENOENT` and `ENOTDIR` say that no file is at the path ([its ADR 0020](../../fs/docs/adr/0020-one-predicate-says-that-no-file-is-at-a-path.md)).
+- Differs: the copy compares the code that `errorCode` read once, because the next test asks the same code about `EACCES`. The source takes the error.
+- Why it stays: `@zukhruf/process` has `@zukhruf/fs` only as a dev dependency, which its published code cannot import. A dependency would also bring `@zukhruf/sqlite-open`, for one test of two codes.
+- A change to the codes of the source goes into the copy, and the commit names both files.
+
 ## Extracted
 
 - **The start of a process under the keeper** (backlog #6166). Its third place was `NodeCommand`. `spawnTarget` of `src/launch.ts`, and `spawnUnderKeeper`, which it calls on macOS and Linux, hold what the copies shared: the environment without its `undefined` values, the folder, the file found before the start or a `StartError` that names the command, the `sleep` found on this process's `PATH` (passed by its absolute path, so a target env without `PATH` keeps its grace; else the one on the target's `PATH`, else none and no grace, never a `StartError`, #8033), and the arguments to the keeper of [ADR 0004](./adr/0004-a-started-process-ends-with-its-parent-also-when-the-parent-is-killed.md) with the variables of the caller that it holds back from the shell, started detached, and the close of the lifeline at the exit of the program. Since the keeper of 2026-11-27 (one `Keeper` for a run and a start), the execa options are the only difference and its only parameter: the stdio up to fd 3, the buffer, `input`, `ipc`. `runTarget` and `startTarget` call `spawnTarget`, and `Command` and `NodeCommand` call them.

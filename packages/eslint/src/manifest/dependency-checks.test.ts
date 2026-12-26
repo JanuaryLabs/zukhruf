@@ -2326,6 +2326,30 @@ describe('dependency checks', () => {
       }),
   );
 
+  test("a bundled app does not declare what an unloaded module of a package imports, when the package's built exports map back to a source folder whose name starts with two dots (#10282)", async () => {
+    // Arrange: heavy.ts imports left-pad, and nothing loads it.
+    await using workspace = await fixtureWorkspace({
+      ...workspaceFiles({
+        apps: { web: { build: VITE_BUILD } },
+        greetManifest: { exports: { '.': './dist/..cache/index.js' } },
+        greetSource: {
+          '..cache/index.ts': `export const greet = 'hi';\n`,
+          'heavy.ts': `import leftPad from 'left-pad';\nexport const heavy = () => leftPad('x', 2);\n`,
+        },
+      }),
+      'libs/greet/tsconfig.lib.json': JSON.stringify({
+        compilerOptions: { rootDir: 'src', outDir: 'dist' },
+      }),
+    });
+    await buildProjectGraph(workspace.root);
+
+    // Act
+    const findings = await lint(workspace.root, ['apps/web/package.json']);
+
+    // Assert
+    assert.deepEqual(findings, []);
+  });
+
   void test.each(
     [
       [
@@ -2827,6 +2851,29 @@ describe('dependency checks', () => {
       }),
       'apps/web/server.ts': `import './out/server.js';\n`,
       'apps/web/out/server.js': `import 'right-pad';\n`,
+      '.gitignore': 'out\n',
+    });
+    await buildProjectGraph(workspace.root);
+
+    // Act
+    const findings = await lint(workspace.root, ['apps/web/package.json']);
+
+    // Assert
+    assert.deepEqual(findings, []);
+  });
+
+  test('an app does not declare what only a module imports that a target writes into a folder of its output whose name starts with two dots (#10282)', async () => {
+    // Arrange
+    await using workspace = await fixtureWorkspace({
+      ...appWithoutBuild(`export const web = 'web';\n`, {
+        bundle: {
+          executor: 'nx:run-commands',
+          options: { command: 'true' },
+          outputs: ['{projectRoot}/out'],
+        },
+      }),
+      'apps/web/server.ts': `import './out/..cache/server.js';\n`,
+      'apps/web/out/..cache/server.js': `import 'right-pad';\n`,
       '.gitignore': 'out\n',
     });
     await buildProjectGraph(workspace.root);

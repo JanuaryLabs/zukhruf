@@ -15,6 +15,7 @@ import * as ts from 'typescript';
 import { NEVER_SHIPPED } from '../nx-policy/dependency-policy.ts';
 import { isRecord } from '../unknown-values.ts';
 import { workspacePackageName } from '../workspace/cached-project-graph.ts';
+import { containsPath } from '../workspace/contains-path.ts';
 import { type FileMapReader, fileMapReader } from '../workspace/nx-file-map.ts';
 import { readJson } from '../workspace/project-manifest.ts';
 import {
@@ -508,8 +509,7 @@ export class ModuleImports {
         // An output is a file, a folder or a glob.
         getOutputsForTargetAndConfiguration({ project, target }, {}, node).some(
           (output) =>
-            !posix.relative(output, file).startsWith('..') ||
-            posix.matchesGlob(file, output),
+            containsPath(output, file) || posix.matchesGlob(file, output),
         ) && this.readsModules(node, target),
     );
   }

@@ -6,6 +6,7 @@ import ignore, { type Ignore } from 'ignore';
 
 import { type AstNode, isType } from '../authoring/ast.ts';
 import { objectProperties, propertyKey } from '../authoring/json-ast.ts';
+import { containsPath } from '../workspace/contains-path.ts';
 import { workspaceRootOf } from '../workspace/workspace-root.ts';
 
 function stringValue(node: unknown): string | undefined {
@@ -100,10 +101,7 @@ const rule: Rule.RuleModule = {
     ): string | undefined =>
       roots.find((root) => {
         const absolute = resolve(root, path);
-        return (
-          !relative(workspaceRoot, absolute).startsWith('..') &&
-          exists(absolute)
-        );
+        return containsPath(workspaceRoot, absolute) && exists(absolute);
       });
 
     // A magic-free pattern names one path; a glob is probed at its static base
