@@ -1649,6 +1649,35 @@ test('an input that led through a held link still uses that link and the file th
   assert.equal(await text(root.path, 'out/x.txt'), 'x');
 });
 
+test('an input that led through a held link of a stage that is no target uses the file of the target that the link leads to', async () => {
+  // Arrange: the prune takes "link" first, so the killed one holds the link.
+  await using root = await new TemporaryFiles().directory('prune-', { files });
+  await run(root.path, [writer(root.path, 'target', 'delete', recorded)]);
+  await run(root.path, [
+    {
+      ...writer(root.path, 'link', 'delete', {}, { outputs: ['latest'] }),
+      run: () => symlink('out/x.txt', join(root.path, 'latest')),
+    },
+  ]);
+  const held = await heldByKilledPrune(root.path);
+  const declared = [
+    writer(root.path, 'b', 'delete', { b: 'b' }, { inputs: ['latest'] }),
+  ];
+
+  // Act
+  const events = await prune(root.path, declared, { targets: ['target'] });
+
+  // Assert
+  assert.deepEqual(events, [
+    {
+      type: 'file',
+      stage: 'target',
+      file: { action: 'leave', path: 'out/x.txt', why: 'used', by: 'b' },
+    },
+  ]);
+  assert.equal(await text(root.path, held), 'x');
+});
+
 test('an input whose way comes back to itself only through a held link uses that link', async () => {
   // Arrange
   await using root = await new TemporaryFiles().directory('prune-', { files });
@@ -2068,6 +2097,51 @@ test(
 );
 
 test(
+  'a recorded link to a folder is used when an input goes through it, also after an input through the folder beside it whose name is not UTF-8 and reads alike',
+  anyBytes,
+  async () => {
+    // Arrange
+    await using root = await new TemporaryFiles().directory('prune-', {
+      files: { ...files, 'v2/f': 'f' },
+    });
+    const decoded = latin1.toString();
+    await run(root.path, [
+      writer(root.path, 'a', 'delete', { [decoded]: 'old' }),
+    ]);
+    await rm(join(root.path, decoded));
+    await symlink('v2', join(root.path, decoded));
+    const inLatin1 = Buffer.concat([latin1, Buffer.from('/f')]);
+    await mkdir(latin1In(root.path));
+    await writeFile(
+      Buffer.concat([Buffer.from(join(root.path, '/')), inLatin1]),
+      'g',
+    );
+    await symlink(inLatin1, join(root.path, 'first'));
+
+    // Act
+    const events = await prune(root.path, [
+      writer(
+        root.path,
+        'b',
+        'delete',
+        { b: 'b' },
+        { inputs: ['first', `${decoded}/f`] },
+      ),
+    ]);
+
+    // Assert
+    assert.deepEqual(events, [
+      {
+        type: 'file',
+        stage: 'a',
+        file: { action: 'leave', path: decoded, why: 'used', by: 'b' },
+      },
+    ]);
+    assert.equal(await readlink(join(root.path, decoded)), 'v2');
+  },
+);
+
+test(
   'a recorded link whose text is not UTF-8 goes with its deleted target',
   anyBytes,
   async () => {
@@ -2331,6 +2405,37 @@ test('a held file stays as used when a stage has its path with a lone surrogate,
   assert.equal(await text(root.path, held), 'x');
 });
 
+test('a held file whose path was recorded with a lone surrogate stays on the disk when a declared stage has the output U+FFFD and another file has that name by now', async () => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('prune-', { files });
+  await run(root.path, [
+    writer(
+      root.path,
+      'a',
+      'delete',
+      { '\ufffd': 'x' },
+      { outputs: ['\ud800'] },
+    ),
+  ]);
+  const held = await heldByKilledPrune(root.path);
+  await writeFile(join(root.path, '\ufffd'), 'mine');
+  const declared = [writer(root.path, 'b', 'delete', { '\ufffd': 'b' })];
+
+  // Act
+  const events = await prune(root.path, declared);
+
+  // Assert: the other file is at the recorded path, so it is listed too.
+  assert.deepEqual(
+    events,
+    ['\ud800', held].map((path) => ({
+      type: 'file',
+      stage: 'a',
+      file: { action: 'leave', path, why: 'used', by: 'b' },
+    })),
+  );
+  assert.equal(await text(root.path, held), 'x');
+});
+
 test('a use whose folder does not exist keeps no held file', async () => {
   // Arrange
   await using root = await new TemporaryFiles().directory('prune-', { files });
@@ -2565,6 +2670,32 @@ test('a file that a declared stage still records stays while a dropped output of
   ]);
   // One file under two names: the listing goes through the link `out/sub`.
   assert.deepEqual(await written(root.path), ['moved/x.txt', 'out/sub/x.txt']);
+});
+
+test('a file that a declared stage still records and that is a loop of links by now ends a prune of a dropped output of that stage before it deletes anything', async () => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('prune-', { files });
+  await run(root.path, [
+    writer(
+      root.path,
+      'a',
+      'delete',
+      { ...recorded, 'y.txt': 'y' },
+      { outputs: ['out', 'y.txt'] },
+    ),
+  ]);
+  const before = await text(root.path, lockName);
+  await rm(join(root.path, 'out/x.txt'));
+  await symlink('x.txt', join(root.path, 'out/x.txt'));
+  const fewer = [
+    writer(root.path, 'a', 'delete', recorded, { outputs: ['out'] }),
+  ];
+
+  // Act, Assert
+  await assert.rejects(steps(root.path, fewer), { code: 'ELOOP' });
+  await assert.rejects(prune(root.path, fewer), { code: 'ELOOP' });
+  assert.equal(await text(root.path, 'y.txt'), 'y');
+  assert.equal(await text(root.path, lockName), before);
 });
 
 test(
@@ -4258,6 +4389,33 @@ void test.each(
       assert.deepEqual(Object.keys(await saved(root.path)), ['old']);
     }),
 );
+
+test('a held file whose folder is outside the root by now, behind a link, stays with its record', async () => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('prune-', { files });
+  await using outside = await new TemporaryFiles().directory('outside-');
+  await run(root.path, [writer(root.path, 'a', 'delete', recorded)]);
+  const path = await heldByKilledPrune(root.path);
+  const moved = join(outside.path, 'out');
+  await rename(join(root.path, 'out'), moved);
+  await symlink(moved, join(root.path, 'out'));
+
+  // Act
+  const planned = await over(root.path, []).planPrune();
+  const events = await prune(root.path, []);
+
+  // Assert
+  assert.equal(planned.toString(), `a: leave "${path}": outside the root`);
+  assert.deepEqual(events, [
+    {
+      type: 'file',
+      stage: 'a',
+      file: { action: 'leave', path, why: 'outside' },
+    },
+  ]);
+  assert.equal(await text(moved, basename(path)), 'x');
+  assert.deepEqual(Object.keys(await saved(root.path)), ['a']);
+});
 
 void test.each(
   [

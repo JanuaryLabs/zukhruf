@@ -17,7 +17,7 @@ import { join } from 'node:path';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
-import { Command } from '@zukhruf/process';
+import { Command, NodeCommand } from '@zukhruf/process';
 
 import { DanglingLink, find, removeIf } from './found.ts';
 
@@ -125,6 +125,51 @@ void test.each(
         }
       },
     ),
+);
+
+test(
+  'a named pipe that takes the place of a file between the look and the open is not found, and the open waits for no writer',
+  {
+    skip: process.platform === 'win32' ? 'Windows has no mkfifo' : false,
+  },
+  async (t) => {
+    // Arrange
+    await using root = await new TemporaryFiles().directory('found-', {
+      files: { 'x.txt': 'x' },
+    });
+    const folder = await realpath(root.path);
+    const file = join(folder, 'x.txt');
+    const pipe = join(folder, 'pipe');
+    await new Command('mkfifo', [pipe], {
+      env: process.env,
+      clock: globalThis,
+    }).run();
+    // Nothing tells the test of the moment before the open, so the process
+    // replaces its own open. One that waits for a writer ends at the signal.
+    const looking = new NodeCommand(
+      `
+      import fs from 'node:fs';
+      import { syncBuiltinESMExports } from 'node:module';
+      const { open } = fs.promises;
+      fs.promises.open = (path, flags) => {
+        fs.renameSync(${JSON.stringify(pipe)}, path);
+        return open(path, flags);
+      };
+      syncBuiltinESMExports();
+      const { find } = await import(${JSON.stringify(new URL('./found.ts', import.meta.url).href)});
+      const found = await find(${JSON.stringify(file)}, async () => undefined);
+      process.stdout.write(String(found));
+    `,
+      { name: 'look at a pipe', env: process.env, clock: globalThis },
+    );
+
+    // Act
+    const { stdout } = await looking.run({ signal: t.signal });
+
+    // Assert
+    assert.equal(stdout, 'undefined');
+    assert.deepEqual(await readdir(folder), ['x.txt']);
+  },
 );
 
 test('a folder that becomes a link out of the root between the check and the deletion costs no outside file', async () => {

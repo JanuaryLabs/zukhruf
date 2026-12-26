@@ -1,5 +1,7 @@
 # A prune deletes the outputs of undeclared stages, only when the host asks
 
+Changed 2026-12-26 (#10330): the consequence on a use that cannot be followed now says which recorded file is a use of its own stage, as point 9 decides. Before, it said that no recorded file of the stage that is being pruned is one, which is wrong for a declared stage that dropped one output and still records another. Six tests are new (Confirmation). What a prune does did not change.
+
 Changed 2026-12-26 (#10686): the package no longer has the class `LinkTextError`, which nothing threw since #10574, below. What a prune does did not change.
 
 Changed 2026-12-25 (#10616): no prune starts for a root at or under a folder on the working path whose name is not UTF-8, because the constructor of `Pipeline` refuses the root with `DiskNameError` ([ADR 0002](./0002-a-pipeline-checks-its-stages-in-its-constructor.md), "Changed"). Before, the prune deleted the recorded files of another folder, the one with U+FFFD in place of the bytes.
@@ -298,7 +300,7 @@ A modified file can be a person's edit, or the bytes of a run that failed after 
   - Two files with one number, which Microsoft does not rule out on ReFS, can only keep a file. A number that changes between two calls, as on some network disks and on FAT, can hide a use. A prune needs stable numbers.
 - **A prune reads each file twice** when its bytes decide its fate. A file of 512 MiB that was in the cache of the system took 0.9 s in place of 0.45 s (Linux, Node 26.15.0, 2026-12-25). An error that first appears after that, at the second look, ends the prune too, and then the files before it are gone; the stage it was at keeps its records. The first event comes when every file is decided. A `signal` that aborts before that ends the prune at the next file.
 - **A deletion that the system refuses ends the prune, and the files before it are gone,** such as `EACCES` for a file in a folder that the process may not write. The file was decided, and only the rename shows that it cannot go. It keeps its name and its record, and so does each file after it. A person gives the permission, and the next prune goes on.
-- **A use that cannot be followed ends the prune with the error of the system,** `ELOOP`, `ENAMETOOLONG` or `EACCES`, before it deletes anything. A person repairs the link. That includes a recorded link of a `retain` stage, when the prune has a file of a `delete` stage to decide. A recorded file is no use of the stage that is being pruned, so such a link there ends nothing, and stays as `modified`. When the folder of a recorded file cannot be followed, the prune cannot look for held files in it, and ends with the error before it deletes anything. A way that comes back to itself only through a held link is no loop on the disk: it ends there, and each file on it stays. A link that is only found in an output folder ends nothing when it cannot be followed: its way ends there, because no reader comes further.
+- **A use that cannot be followed ends the prune with the error of the system,** `ELOOP`, `ENAMETOOLONG` or `EACCES`, before it deletes anything. A person repairs the link. That includes a recorded link of a `retain` stage, when the prune has a file of a `delete` stage to decide. A file that the prune decides is no use of its own stage, so such a link there ends nothing, and stays as `modified`. A file that a declared stage still records is a use, also when the prune decides a dropped output of that stage, so a loop of links there ends the prune before it deletes anything. When the folder of a recorded file cannot be followed, the prune cannot look for held files in it, and ends with the error before it deletes anything. A way that comes back to itself only through a held link is no loop on the disk: it ends there, and each file on it stays. A link that is only found in an output folder ends nothing when it cannot be followed: its way ends there, because no reader comes further.
 - **A use through a name that is not UTF-8, on a disk that gives no inode number, ends the prune with a `DiskNameError`,** before it deletes anything. The `path` of a `FileIdentityError` is one that a host can open, and no string names a file there. Such a name comes from a program that writes another encoding, such as Latin-1, on Linux. When only the way of a recorded link to its deleted target goes there, the link stays as `modified`.
 - **On a disk that ignores letter case, `planPrune` can list a recorded link as `delete` that `prune` leaves as `modified`.** It happens when the text of the link and the recorded name of its target differ in letter case, such as a link to `X` beside a recorded `o/x`. The prune deletes the target first, and then looks up what the link led to by the exact letters. Only a link that leads to nothing stays, with its record, and a person deletes it. This is the price of the exact match: where letter case counts, a match that ignores it would delete a link to another file.
 - **A link that no stage declares or records is no use,** also when it leads to a held file, and neither is one that only a glob or an input folder of a declared stage finds (point 9). The file goes, and the link then leads to nothing. A link in an output folder of a declared stage is a use (#10853).
@@ -340,7 +342,7 @@ Sources, read on 2026-12-24:
 - Links in an output, read on 2026-12-25. Nix 2.24.0: [`gc.cc`](https://raw.githubusercontent.com/NixOS/nix/2.24.0/src/libstore/gc.cc) lines 214-257. Bazel 8.0.0: [`TreeArtifactValue.java`](https://raw.githubusercontent.com/bazelbuild/bazel/8.0.0/src/main/java/com/google/devtools/build/lib/skyframe/TreeArtifactValue.java) lines 493-497 and 554-585. Gradle 9.9.4: [`DirectorySnapshotter.java`](https://raw.githubusercontent.com/gradle/gradle/v9.9.4/platforms/core-execution/snapshots/src/main/java/org/gradle/internal/snapshot/impl/DirectorySnapshotter.java) lines 105, 391 and 416. Nx, commit 1678f26: `file_ops.rs` lines 101-104. Turborepo, commit ed7da3b: `create.rs` lines 578-581.
 - [CDK `RemovalPolicy`](https://docs.aws.amazon.com/cdk/api/v2/docs/aws-cdk-lib.RemovalPolicy.html), [CloudFormation `DeletionPolicy`](https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-attribute-deletionpolicy.html), [CloudFormation `UpdateReplacePolicy`](https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-attribute-updatereplacepolicy.html), [Kubernetes reclaim policies](https://kubernetes.io/docs/concepts/storage/persistent-volumes/#reclaiming), [Terraform, a resource removed from the configuration](https://developer.hashicorp.com/terraform/language/resources/destroy), [Terraform `prevent_destroy`](https://developer.hashicorp.com/terraform/language/block/resource) and its [`removed` block](https://developer.hashicorp.com/terraform/language/block/removed).
 
-The tests, through `Pipeline`, in `src/prune.test.ts`, and five of `src/found.ts` in `src/found.test.ts`:
+The tests, through `Pipeline`, in `src/prune.test.ts`, and six of `src/found.ts` in `src/found.test.ts`:
 
 - a run keeps the entry and the files of an undeclared stage, and the stage is up to date when it is declared again;
 - `planPrune` changes no byte of the lock or the files, and `prune` then does what it listed;
@@ -371,12 +373,14 @@ The tests, through `Pipeline`, in `src/prune.test.ts`, and five of `src/found.ts
 - a recorded file whose open is refused ends both calls with that error, and keeps its record;
 - a file that a killed prune held is listed and deleted by the next one, also when that one is killed too;
 - a held file, and a folder with a held name, is no input and no output of any stage;
+- a held file whose folder is outside the root by now, behind a link, stays as `outside` with its record;
 - a held file with other bytes, and a folder with a held name, stays as `modified` with its record until a person deletes it;
 - a dropped output that a killed prune held keeps its record when its stage runs;
 - a held file of a stage that is a `retain` stage by now stays with its record;
 - a held file stays as `used` when a `retain` stage records its path, declared or not;
 - a held file stays as `used` when a use reaches it: through a link to its recorded name, relative, absolute, or through a linked folder and then up; through a link to its held name, as an input or an output, declared or recorded; through a hard link; through an output folder; and by its recorded name in other letter case;
 - an input that led through a held link uses the link and the file that it leads to, and a way that comes back to itself through a held link ends;
+- an input that led through a held link of a stage that is no target uses the file of the target that the link leads to;
 - a loop of links in a use, a name in it that is too long, a use in a folder that the process may not enter, and a disk with no inode numbers each end a prune before it deletes anything;
 - on Linux only: a file, recorded or held, stays as `used` when an input leads to it through a name that is not UTF-8, and each other file goes; so does a file that a declared output, or a recorded output of an undeclared `retain` stage, leads to in that way;
 - on Linux only: a recorded link whose text is not UTF-8 goes with its deleted target, and stays as `modified` when its way crosses a folder with such a name and no inode number;
@@ -385,12 +389,14 @@ The tests, through `Pipeline`, in `src/prune.test.ts`, and five of `src/found.ts
 - on Linux only: a recorded file, or a held one, in a folder whose name is not UTF-8 stays as `modified`, and the file of a folder with the decoded name stays;
 - on Linux only: a run ends at a stage that imports, through a recorded link, a module whose name is not UTF-8, and records no entry of it;
 - a held file whose path a stage has with a lone surrogate is used;
+- a held file whose path was recorded with a lone surrogate is `used` by a declared stage that has the output U+FFFD, when another file has that name by now;
 - a use whose folder does not exist keeps no file, two held files that had one name are decided alike, and a person's file with the form of a held name stays unlisted;
 - a recorded link to a file that a declared stage reads is used, and a recorded link goes with its deleted target, also when its text goes through a linked folder and then up;
 - on Linux only: a way goes on through a link to a name in other letter case, a link stays when only a file in other letter case was deleted, and a hard link to a recorded link uses it;
 - a held file of a stage that is declared again, or whose path another stage took, is listed at each prune;
 - a recorded link to a held file goes with it;
 - a file that a declared stage still records stays while a dropped output of that stage is pruned;
+- a file that a declared stage still records and that is a loop of links by now ends a prune of a dropped output of that stage before it deletes anything;
 - a folder that refuses its listing ends a prune before it deletes anything, and a run in it is recorded;
 - a link that leads to nothing, leads to a folder, is in a loop of links, goes through a file, has a name that is too long, or goes into a folder that the process may not enter keeps the entry of a `retain` stage that a prune names, is a former output when its stage drops it, and stays as `modified` for a `delete` stage while the files before and after it go;
 - a recorded link stays with its record, under each policy, when a folder replaces the recorded file that it leads to;
@@ -399,6 +405,7 @@ The tests, through `Pipeline`, in `src/prune.test.ts`, and five of `src/found.ts
 - a declared stage that made such a link is up to date after the prune, and the link still reads;
 - on Linux only: the same through a link in a folder whose name is not UTF-8;
 - a recorded link to a folder is `used` when a use goes through it: an output, an input path, an output that is not there yet, a chain of two links, a link in an output folder, and a former output whose stage made it a link to its new folder;
+- on Linux only: the same for an input path, also after an input through the folder beside it whose name is not UTF-8 and reads alike;
 - a link that an output goes through uses no other file of the folder that it leads to, and no other link to that folder;
 - a recorded link to a file goes, also when a declared output has it in the place of a folder;
 - a loop of links, and two links to the folder itself, in an output folder end no prune and keep no other file;
@@ -422,6 +429,7 @@ The tests, through `Pipeline`, in `src/prune.test.ts`, and five of `src/found.ts
 - `find` and `remove`: a file that is replaced, edited in place, or replaced by a link to other bytes between its read and its deletion stays with its new bytes;
 - `find`: a folder at the path, which is no link, is not found;
 - `find`: a look at a named pipe, or at a link to one, takes no message of a program that waits to write there;
+- `find`: a named pipe that takes the place of a file between the look and the open is not found, and the open waits for no writer;
 - `removeIf`: a folder that becomes a link out of the root between the check and the deletion costs no outside file;
 - `DanglingLink`, on Linux only: a link that replaced the one that was read stays with its own bytes, also when both texts read alike as a string.
 
