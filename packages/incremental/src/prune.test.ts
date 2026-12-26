@@ -17,6 +17,7 @@ import {
   readFile,
   readdir,
   readlink,
+  realpath,
   rename,
   rm,
   stat,
@@ -1809,6 +1810,60 @@ const anyBytes = {
       ? false
       : 'the disk of macOS and of Windows holds no name that is not UTF-8',
 };
+
+// `at` is where the root leads to in the folder with the decoded name. The last
+// root names that folder itself, by the string that the other roots resolve to.
+void test.each(
+  [
+    { working: 'work', root: `'.'`, at: '' },
+    { working: 'work/sub', root: `'.'`, at: 'sub' },
+    { working: 'work/sub', root: `'out'`, at: 'sub/out' },
+    { working: 'work/sub', root: `'..'`, at: '' },
+    { working: 'work/sub', root: `'../plain'`, at: 'plain' },
+    { working: 'work/sub', root: 'decoded', at: '' },
+  ],
+  ({ working, root, at }) =>
+    test(
+      `a prune with the root ${root} from ${working}, at or under a folder whose name is not UTF-8, deletes nothing in the folder beside it with the decoded name`,
+      anyBytes,
+      async () => {
+        // Arrange
+        await using parent = await new TemporaryFiles().directory('prune-', {});
+        const decoded = join(await realpath(parent.path), latin1.toString());
+        const other = join(decoded, at);
+        await save(other, files);
+        await run(other, [writer(other, 'a', 'delete', recorded)]);
+        await mkdir(latin1In(parent.path));
+        await symlink(latin1, join(parent.path, 'work'));
+        await mkdir(join(parent.path, 'work/sub'));
+
+        // Act
+        const completed = await new NodeCommand(
+          `
+          import { Pipeline } from ${JSON.stringify(new URL('./index.ts', import.meta.url).href)};
+          const decoded = ${JSON.stringify(decoded)};
+          process.chdir(${JSON.stringify(join(parent.path, working))});
+          try {
+            await Array.fromAsync(new Pipeline({
+              root: ${root},
+              lock: ${JSON.stringify(lockName)},
+              stages: [],
+            }).prune());
+          } catch (error) {
+            process.stdout.write(error.name);
+          }
+        `,
+          { name: 'prune', env: process.env, clock: globalThis },
+        ).run();
+
+        // Assert
+        assert.equal(completed.exitCode, 0, completed.output);
+        assert.equal(completed.stdout, 'DiskNameError');
+        assert.equal(await text(other, 'out/x.txt'), 'x');
+        assert.deepEqual(Object.keys(await saved(other)), ['a']);
+      },
+    ),
+);
 
 void test.each(
   [

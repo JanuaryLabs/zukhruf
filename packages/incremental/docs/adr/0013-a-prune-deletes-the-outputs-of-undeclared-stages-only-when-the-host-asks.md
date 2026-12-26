@@ -1,5 +1,7 @@
 # A prune deletes the outputs of undeclared stages, only when the host asks
 
+Changed 2026-12-25 (#10616): no prune starts for a root at or under a folder on the working path whose name is not UTF-8, because the constructor of `Pipeline` refuses the root with `DiskNameError` ([ADR 0002](./0002-a-pipeline-checks-its-stages-in-its-constructor.md), "Changed"). Before, the prune deleted the recorded files of another folder, the one with U+FFFD in place of the bytes.
+
 Changed 2026-12-25 (#10853, #10861): a use is each link and each file that the disk goes through when somebody opens its path, and for an output that is a folder, when somebody opens any path in it (point 9). A deletion still removes only the link, and not what it leads to (point 13). Three results changed:
 
 - **A file that a link in an output folder of a declared stage leads to is `used`,** at any depth, also through a folder that such a link leads to, inside the root or not. Before, the prune deleted a file that only such a link reached, and the stage was up to date with a broken output.

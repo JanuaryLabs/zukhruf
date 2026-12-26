@@ -1,13 +1,16 @@
 import { isUtf8 } from 'node:buffer';
-import type { Dirent, GlobOptions } from 'node:fs';
+import { type Dirent, type GlobOptions, realpathSync } from 'node:fs';
 import { glob, readdir, readlink, realpath } from 'node:fs/promises';
 import {
   basename,
   dirname,
   isAbsolute as isAbsoluteText,
   join,
+  resolve,
   sep,
 } from 'node:path';
+
+import { containsPath, isErrno } from '@zukhruf/fs';
 
 import { DiskNameError } from './disk-name-error.ts';
 
@@ -83,6 +86,57 @@ export async function linkText(path: string | Buffer): Promise<DiskName> {
 /** The path with each symbolic link resolved. */
 export async function realPath(path: string): Promise<DiskName> {
   return diskName(await realpath(path, { encoding: 'buffer' }));
+}
+
+/**
+ * The absolute path of a folder that a host names. `resolve` starts a relative
+ * path with the string of the working folder, which leads to another folder
+ * when a name on the disk is not UTF-8. So each path at or under the outermost
+ * folder with such a name is refused: one that a host resolved itself, and one
+ * that really names the other folder, have the same string.
+ */
+export function absolutePath(path: string): string {
+  const absolute = resolve(path);
+  if (!absolute.includes('\ufffd') || !inDecodedFolder(absolute))
+    return absolute;
+  // Only `native` finds such a folder: the other form looks for the string.
+  const working = diskName(realpathSync.native('.', { encoding: 'buffer' }));
+  // Node keeps the string of the working folder when a folder on it is renamed.
+  // The path was resolved from that string, so it leads to another folder.
+  if (working.bytes.toString() !== process.cwd())
+    throw new DiskNameError(process.cwd());
+  const raw = outermostRaw(working);
+  if (raw !== undefined && containsPath(raw, absolute))
+    throw new DiskNameError(raw);
+  return absolute;
+}
+
+// Whether the path is at or under the first folder on the working path with
+// U+FFFD in its name. The bytes on the disk say if that character is real.
+function inDecodedFolder(absolute: string): boolean {
+  let working: string;
+  try {
+    working = process.cwd();
+  } catch (error) {
+    // The working folder was deleted, so no path was resolved from it.
+    if (isErrno(error, 'ENOENT')) return false;
+    throw error;
+  }
+  const parts = working.split(sep);
+  const first = parts.findIndex((part) => part.includes('\ufffd'));
+  if (first === -1) return false;
+  return containsPath(parts.slice(0, first + 1).join(sep), absolute);
+}
+
+// The first folder on a path whose name is not UTF-8, as a string.
+function outermostRaw(path: DiskName): string | undefined {
+  let raw: string | undefined;
+  let folder = path;
+  while (folder.kind === 'not-utf8') {
+    raw = folder.bytes.toString();
+    folder = folderOfPath(folder);
+  }
+  return raw;
 }
 
 /** The names of the entries of a folder. */

@@ -1,11 +1,12 @@
 import { stat } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inspect } from 'node:util';
 
 import { FileLock, isErrno } from '@zukhruf/fs';
 
 import { CodeReader, codeIdentity } from './code-identity.ts';
+import { absolutePath } from './disk-names.ts';
 import { type EventStream, eventStream } from './event-stream.ts';
 import {
   definitionFingerprint,
@@ -97,9 +98,16 @@ export class Pipeline {
   readonly #ordered: readonly Linked[];
   readonly #names: readonly string[];
 
-  /** Checks the list and builds the graph, with no I/O. Throws InvalidPipelineError. */
+  /**
+   * Checks the list and builds the graph. Opens no file and writes nothing.
+   * Throws InvalidPipelineError, or DiskNameError for a root at or under a folder
+   * on the working path whose name is not UTF-8.
+   */
   constructor(options: {
-    /** The folder that every path is relative to. */
+    /**
+     * The folder that every path is relative to. A relative root starts at the
+     * working folder.
+     */
     readonly root: string;
     /** The lock file; its file lock is `<lock>.lock`. */
     readonly lock: RelativePath;
@@ -120,7 +128,7 @@ export class Pipeline {
 
     this.#ordered = sorted(linked);
     this.#graph = graphOf(checked, this.#ordered);
-    this.#root = resolve(options.root);
+    this.#root = absolutePath(options.root);
     this.#lock = normalized(options.lock);
     this.#names = options.stages.map((stage) => stage.name);
   }
