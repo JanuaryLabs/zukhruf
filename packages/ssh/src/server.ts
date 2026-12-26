@@ -40,6 +40,7 @@ import {
   dropCommandChannel,
   exitCommandChannel,
   halfClosing,
+  hasLeft,
   openCommandChannel,
   parseTerminalModes,
   removeKeepalive,
@@ -156,7 +157,7 @@ export class ServerConn implements AsyncDisposable {
   readonly #connection: Connection;
   readonly #transport: Duplex;
   readonly #channels: Inbox<IncomingChannel>;
-  readonly #requests: Inbox<GlobalRequest>;
+  readonly #requests: AsyncIterable<GlobalRequest>;
   readonly #closed: Latch;
 
   private constructor(attached: Attached, user: string) {
@@ -231,9 +232,9 @@ export class ServerConn implements AsyncDisposable {
     return this.#channels.values;
   }
 
-  /** Go's <-chan *Request, for the global requests. */
+  /** Go's <-chan *Request, for the global requests. The end of the loop refuses each request that still waits for the loop, and each later one, as Go's DiscardRequests does for a host that starts it. */
   requests(): AsyncIterable<GlobalRequest> {
-    return this.#requests.values;
+    return this.#requests;
   }
 
   /** forwarded-tcpip, for a tcpip-forward that the server accepted: address is the listened address, origin host:port of the peer. */
@@ -288,7 +289,7 @@ interface Attached {
   readonly transport: Duplex;
   readonly clientVersion: string;
   readonly channels: Inbox<IncomingChannel>;
-  readonly requests: Inbox<GlobalRequest>;
+  readonly requests: AsyncIterable<GlobalRequest>;
   readonly closed: Latch;
 }
 
@@ -389,7 +390,9 @@ function attach(
       name: string,
       request: TcpipBindInfo | { socketPath: string },
     ) => {
-      const refuse = (): void => reject?.();
+      const refuse = (): void => {
+        if (!hasLeft(connection)) reject?.();
+      };
       const answer = {
         accept: (port?: number) => accept?.(port),
         reject: refuse,
@@ -440,7 +443,7 @@ function attach(
     transport,
     clientVersion: info.header.identRaw,
     channels,
-    requests,
+    requests: refusedAfterTheLoop(requests),
     closed,
   };
 }
@@ -615,6 +618,28 @@ class Inbox<T> {
       if (!isErrno(error, 'ERR_INVALID_STATE')) throw error;
     }
   }
+}
+
+/** Gives the requests of the inbox to one loop, each when the loop asks for it. The end of the loop refuses the rest: a request with no answer holds back the answer to each later one (RFC 4254 §4). */
+function refusedAfterTheLoop(
+  inbox: Inbox<GlobalRequest>,
+): AsyncIterable<GlobalRequest> {
+  const waiting = inbox.values.values();
+  return new ReadableStream<GlobalRequest>(
+    {
+      async pull(controller) {
+        const next = await waiting.next();
+        if (next.done === true) controller.close();
+        else controller.enqueue(next.value);
+      },
+      async cancel() {
+        inbox.end();
+        for await (const request of waiting) request.reject();
+      },
+    },
+    // A request in the buffer of this stream is lost when the loop ends.
+    { highWaterMark: 0 },
+  );
 }
 
 const sessions: {

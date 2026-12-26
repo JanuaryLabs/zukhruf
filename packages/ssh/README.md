@@ -468,6 +468,10 @@ A client that stays and does not read is no failure: the write waits until the c
 
 `exit()` rejects with the error of a `stdout` or `stderr` that failed, because the client left or because the server destroyed the stream. It then sends no status, and closes the channel. When the client left and there was no output left to take, `exit()` resolves, also when the client left before the server accepted its command: no one is there to get the status, and sshd drops the status of a closed channel too (`session_close_by_pid` in OpenSSH's `session.c`, lines 2424-2436 of 10.5p1). `stdin` still gives all the data that the client sent before it left, and then ends.
 
+`conn.requests()` gives the forwarding requests of the client, such as those of `ssh -R`. A request waits until the loop takes it, and then for its answer, which the host can also give after the loop went on or ended. The answers go out in the order of the requests (RFC 4254 §4), so a request with no answer holds back the answer to each later one, a keepalive too.
+
+The end of the loop refuses each forward that still waits for the loop, and each later one. This is true for a `break`, for an error in the body, and for a `return()` before the first request. `ssh` then warns that the remote port forwarding failed, and with `ExitOnForwardFailure=yes` it exits with 255. So keep the loop running while the server allows forwards ([ADR 0017](./docs/adr/0017-the-end-of-the-loop-over-requests-refuses-each-forward-that-still-waits-for-it.md)).
+
 An `error` event of `stdout`, `stderr`, an accepted channel or a channel of `forward()` does not end the server process when nothing listens for it. A promise that the package returns is the host's to handle, and Node ends the process at a rejection that nothing handles. `ServerConn.handshake` rejects when a client leaves before its login, as a port scan does, and `exit()` rejects when a client leaves before it took the output. So the example above gives each promise its `catch` at once. A `Promise.allSettled` after the loop is too late: the loop goes on while the connection is open.
 
 ## Errors
@@ -869,7 +873,7 @@ export class ServerConn implements AsyncDisposable {
   readonly clientVersion: string;
   /** Go's <-chan NewChannel. */
   channels(): AsyncIterable<IncomingChannel>;
-  /** Go's <-chan *Request, for the global requests. */
+  /** Go's <-chan *Request, for the global requests. The end of the loop refuses each request that still waits for the loop, and each later one, as Go's DiscardRequests does for a host that starts it. */
   requests(): AsyncIterable<GlobalRequest>;
   /** forwarded-tcpip, for a tcpip-forward that the server accepted: address is the listened address, origin host:port of the peer. */
   forward(network: 'tcp', address: string, origin: string): Promise<Duplex>;
@@ -1243,3 +1247,4 @@ The package leads. Each repository below changes to fit it, with no adapter, and
 - [ADR 0014](./docs/adr/0014-a-control-master-serves-a-channel-opener.md): a control master serves a channel opener (superseded in part by ADR 0015).
 - [ADR 0015](./docs/adr/0015-a-shared-connection-has-at-most-32-channel-opens-in-flight-and-a-permit-ends-with-its-open.md): a shared connection has at most 32 channel opens in flight, and a permit ends with its open.
 - [ADR 0016](./docs/adr/0016-a-shared-connection-connects-again-after-its-ssh-connection-is-lost-in-every-role.md): a shared connection connects again after its SSH connection is lost, in every role.
+- [ADR 0017](./docs/adr/0017-the-end-of-the-loop-over-requests-refuses-each-forward-that-still-waits-for-it.md): the end of the loop over `requests()` refuses each forward that still waits for it.

@@ -26,6 +26,9 @@
  *   message), which refuses a name outside RFC 4254 §6.10 (:1714).
  * - `connection._protocol`: the Protocol object of a server connection
  *   (lib/server.js:263).
+ * - lib/protocol/Protocol.js:293-310: cleanup() at the end of the socket. Then
+ *   `_destruct` is undefined, and a message throws when the client compresses:
+ *   its zlib is closed (lib/protocol/zlib.js:70-73).
  * - lib/protocol/Protocol.js:1699-1750: the packet of exitSignal, which this
  *   module writes itself to send a name such as SIG@openssh.com, through
  *   `_packetRW.write.{allocStart,alloc,finalize}` and utils.js:343
@@ -52,6 +55,7 @@ interface ChannelInfo {
 }
 
 interface Protocol {
+  readonly _destruct: (() => void) | undefined;
   channelSuccess(id: number): void;
   channelFailure(id: number): void;
   exitStatus(id: number, status: number): void;
@@ -319,6 +323,11 @@ export class SessionReplies {
       else protocol.channelFailure(id);
     }
   }
+}
+
+/** Whether the socket of the client ended. A message then reaches nobody, and throws when the client compresses, as `ssh -C` does. */
+export function hasLeft(connection: Connection): boolean {
+  return connection._protocol._destruct === undefined;
 }
 
 /** The channel of an exec or shell request, opened before the reply so that no data is lost. undefined when the session already has one. */

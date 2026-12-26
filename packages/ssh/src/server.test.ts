@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { readFile, writeFile } from 'node:fs/promises';
 import { type Socket, connect } from 'node:net';
 import { join } from 'node:path';
@@ -779,6 +780,35 @@ test(
     // Assert
     assert.equal(ssh.code, 255);
     assert.match(ssh.stderr, /remote port forwarding failed/);
+  },
+);
+
+test(
+  'a loop over requests() that ends after a client with compression left throws nothing, with a forward that still waited for it',
+  { skip: noSsh },
+  async () => {
+    // Arrange
+    const ended = Promise.withResolvers<unknown>();
+    await using rig = await startSshClientRig(async (socket) => {
+      const conn = await ServerConn.handshake(socket, {
+        hostKeys: [rig.hostKey],
+        publicKey: onlyKey(rig.userKey),
+      });
+      const requests = conn.requests()[Symbol.asyncIterator]();
+      // ssh opens its session after it asked for the forward.
+      await conn.channels()[Symbol.asyncIterator]().next();
+      const closed = once(socket, 'close');
+      socket.destroy();
+      await closed;
+
+      // Act
+      ended.resolve(await requests.return?.());
+    });
+    await rig.ssh(['-C', '-R', '0:127.0.0.1:9'], ['true']);
+    await rig.handled();
+
+    // Assert
+    assert.deepEqual(await ended.promise, { done: true, value: undefined });
   },
 );
 

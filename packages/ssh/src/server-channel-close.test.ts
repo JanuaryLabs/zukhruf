@@ -11,6 +11,7 @@ import { Server, TcpEndpoint } from '@zukhruf/net';
 import { test } from '@zukhruf/parameterized-test';
 
 import {
+  type GlobalRequest,
   type IncomingChannel,
   PrivateKey,
   ServerConn,
@@ -76,6 +77,28 @@ async function connected(): Promise<Rig> {
   };
 }
 
+/** Asks for a listen on a port that the server chooses, and gives that port. */
+function listenOnAnyPort(client: ssh2.Client): Promise<number> {
+  return new Promise((resolve, reject) => {
+    client.forwardIn('127.0.0.1', 0, (error, port) => {
+      if (error) reject(error);
+      else resolve(port);
+    });
+  });
+}
+
+/** The next request of a reader of requests(), which must be a tcpip-forward. */
+async function nextListen(
+  reader: AsyncIterator<GlobalRequest>,
+): Promise<Extract<GlobalRequest, { type: 'tcpip-forward' }>> {
+  const next = await reader.next();
+  if (next.done === true) throw new Error('the connection ended');
+  if (next.value.type !== 'tcpip-forward') {
+    throw new Error(`got ${next.value.type}`);
+  }
+  return next.value;
+}
+
 /** A session whose command the server accepted, and the client's side of its channel. */
 async function runningCommand(
   rig: Rig,
@@ -138,11 +161,7 @@ const streams: readonly StreamRow[] = [
     output: 'a channel of forward()',
     calls: ['waiting', 'buffered', 'end'],
     async open(rig) {
-      const listening = Promise.withResolvers<number>();
-      rig.client.forwardIn('127.0.0.1', 0, (error, port) => {
-        if (error) listening.reject(error);
-        else listening.resolve(port);
-      });
+      const listening = listenOnAnyPort(rig.client);
       for await (const request of rig.conn.requests()) {
         if (request.type !== 'tcpip-forward') {
           throw new Error(`got ${request.type}`);
@@ -150,7 +169,7 @@ const streams: readonly StreamRow[] = [
         request.accept(4242);
         break;
       }
-      const port = await listening.promise;
+      const port = await listening;
       const opened = Promise.withResolvers<ssh2.ClientChannel>();
       rig.client.once('tcp connection', (_details, accept) => {
         opened.resolve(accept());
@@ -668,6 +687,94 @@ void test('stdin ends, and exit() rejects, when the client leaves a session in w
     message:
       'ssh: exit() needs an exec or shell request that the server accepted',
   });
+});
+
+void test('a loop over requests() that ends refuses each forward that still waits for it, and each later one', async () => {
+  // Arrange
+  await using rig = await connected();
+  const requests = rig.conn.requests()[Symbol.asyncIterator]();
+  const taken = listenOnAnyPort(rig.client);
+  const waiting = [listenOnAnyPort(rig.client), listenOnAnyPort(rig.client)];
+  rig.client.exec('after the forwards', () => {});
+  const listen = await nextListen(requests);
+  await rig.nextChannel();
+
+  // Act
+  listen.accept(4242);
+  await requests.return?.();
+  const later = listenOnAnyPort(rig.client);
+
+  // Assert
+  assert.equal(await taken, 4242);
+  for (const refused of [...waiting, later]) {
+    await assert.rejects(refused, /Unable to bind/);
+  }
+});
+
+void test('a reader of requests() that ends before it took a request refuses the forward that waits, and each later one', async () => {
+  // Arrange
+  await using rig = await connected();
+  const waiting = listenOnAnyPort(rig.client);
+  rig.client.exec('after the forward', () => {});
+  await rig.nextChannel();
+  const requests = rig.conn.requests()[Symbol.asyncIterator]();
+
+  // Act
+  await requests.return?.();
+  const later = listenOnAnyPort(rig.client);
+
+  // Assert
+  await assert.rejects(waiting, /Unable to bind/);
+  await assert.rejects(later, /Unable to bind/);
+});
+
+void test('a tcpip-forward that the loop took waits for its answer after the loop went on and after it ended', async () => {
+  // Arrange
+  await using rig = await connected();
+  const requests = rig.conn.requests()[Symbol.asyncIterator]();
+  const first = listenOnAnyPort(rig.client);
+  const second = listenOnAnyPort(rig.client);
+
+  // Act
+  const early = await nextListen(requests);
+  const late = await nextListen(requests);
+  await requests.return?.();
+  early.accept(4242);
+  late.accept(4243);
+
+  // Assert
+  assert.deepEqual(await Promise.all([first, second]), [4242, 4243]);
+});
+
+void test('requests() gives a slow loop each forward that came before the client left, and then ends', async () => {
+  // Arrange
+  await using rig = await connected();
+  const requests = rig.conn.requests()[Symbol.asyncIterator]();
+  rig.client.forwardIn('127.0.0.1', 8080, () => {});
+  rig.client.exec('after the forward', () => {});
+  await rig.nextChannel();
+
+  // Act
+  rig.client.destroy();
+  await rig.ended();
+  const listen = await nextListen(requests);
+  const last = await requests.next();
+
+  // Assert
+  assert.equal(listen.address, '127.0.0.1:8080');
+  assert.equal(last.done, true);
+});
+
+void test('a loop over requests() that waits for a request ends when the client leaves', async () => {
+  // Arrange
+  await using rig = await connected();
+  const waiting = rig.conn.requests()[Symbol.asyncIterator]().next();
+
+  // Act
+  rig.client.destroy();
+
+  // Assert
+  assert.equal((await waiting).done, true);
 });
 
 void test('a client that holds eleven channels at once causes no MaxListenersExceededWarning', async () => {
