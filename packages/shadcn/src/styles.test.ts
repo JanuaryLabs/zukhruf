@@ -152,26 +152,39 @@ async function toggleGroupWidth(
 
 /**
  * A document with `markup` inside an element of the direction `page`, and the
- * utilities of the stylesheet. happy-dom drops each rule in a @layer (#5256) and
- * matches neither :dir() nor the rtl variant's [dir="rtl"] *, so the rules load
- * without their layer. `markup` has a dir of its own that differs from the
- * page's: the rtl variant then always matches, and :dir() reads that dir.
+ * component rules and the utilities of the stylesheet. happy-dom drops each rule
+ * in a @layer (#5256) and matches neither :dir() nor the rtl variant's
+ * [dir="rtl"] *, so the rules load without their layer. The page or `markup` is
+ * right to left, so the rtl variant always matches. Each element gets the dir it
+ * inherits as an attribute, which stands for :dir(). The :not(:where()) of a patch
+ * loads as :where(:not()), of the same specificity, because happy-dom counts each
+ * :not() as a class. The :is(.x .y) that Tailwind writes for a group-*
+ * variant loads as .x .y, of the same specificity, because happy-dom matches no
+ * descendant in the first.
  */
 async function openNested(page: string, markup: string) {
   const css = await buildAppStylesheet();
   const window = new Window();
   const style = window.document.createElement('style');
   style.textContent = rulesOf(css.replaceAll(/['"]/g, ''))
-    .filter(({ blocks }) => blocks.join() === '@layer utilities')
+    .filter(({ blocks }) =>
+      ['@layer components', '@layer utilities'].includes(blocks.join()),
+    )
     .map(
       ({ selectors, declarations }) =>
         `${selectors.join()} { ${declarations.join(';')} }`,
     )
     .join('\n')
     .replaceAll(':where(:dir(rtl), [dir=rtl], [dir=rtl] *)', '')
-    .replaceAll(':dir(ltr)', '[dir=ltr]');
+    .replaceAll(':not(:where(:dir(ltr)))', ':where(:not([dir=ltr]))')
+    .replaceAll(/^:is\((:where\(\S+\)\[\S+\] \S+)\) \{/gm, '$1 {');
   window.document.head.append(style);
   window.document.body.innerHTML = `<div dir="${page}">${markup}</div>`;
+  for (const element of window.document.querySelectorAll('[dir] :not([dir])')) {
+    const inherited = element.closest('[dir]');
+    assert.ok(inherited);
+    element.setAttribute('dir', inherited.matches('[dir=ltr]') ? 'ltr' : 'rtl');
+  }
   return window;
 }
 
@@ -830,6 +843,76 @@ describe('the stylesheet of @zukhruf/shadcn', () => {
               bar: grip.flexDirection,
             },
             { place: '0px', row, bar },
+          );
+        } finally {
+          await window.happyDOM.close();
+        }
+      }),
+  );
+
+  test('on a right-to-left page a closed Trace row turns its chevron around, in a layer that app utilities override', async () => {
+    // Act
+    const css = await buildAppStylesheet();
+
+    // Assert
+    assert.equal(
+      layerOf(
+        css,
+        /\.group-aria-expanded\\\/trace-collapsible-trigger\\:rotate-90:where\(:dir\(rtl\), \[dir=['"]?rtl['"]?\], \[dir=['"]?rtl['"]?\] \*\):not\(:where\(:dir\(ltr\)\)\)\s*\{\s*rotate:\s*180deg;?\s*\}/,
+      ),
+      'components',
+    );
+  });
+
+  void test.each(
+    [
+      {
+        row: 'a closed Trace row',
+        trace: { defaultOpen: false },
+        points: 'left',
+        turn: '180deg',
+      },
+      {
+        row: 'an open Trace row',
+        trace: { defaultOpen: true },
+        points: 'down',
+        turn: '90deg',
+      },
+      {
+        row: 'a closed Trace row with dir="ltr"',
+        trace: { defaultOpen: false, dir: 'ltr' },
+        points: 'right',
+        turn: '',
+      },
+    ],
+    ({ row, trace, points, turn }) =>
+      test(`on a right-to-left page the chevron of ${row} points ${points}`, async () => {
+        // Arrange
+        const { createElement: h } = await import('react');
+        const { renderToStaticMarkup } = await import('react-dom/server');
+        const kit = await import('@zukhruf/shadcn');
+        const window = await openNested(
+          'rtl',
+          renderToStaticMarkup(
+            h(kit.TraceCollapsible, trace, h(kit.TraceCollapsibleTrigger)),
+          ),
+        );
+        try {
+          const chevron = window.document.querySelector('svg');
+          const icon = window.document.querySelector('[data-slot=trace-icon]');
+          assert.ok(chevron);
+          assert.ok(icon);
+
+          // Act
+          const turns = [icon, chevron].map((element) =>
+            window.getComputedStyle(element).getPropertyValue('rotate'),
+          );
+
+          // Assert
+          assert.deepEqual(
+            turns,
+            [turn, ''],
+            'The chevron is drawn to the right, and a turn of its own would add to the turn of the icon',
           );
         } finally {
           await window.happyDOM.close();

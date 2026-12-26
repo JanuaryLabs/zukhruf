@@ -1,5 +1,12 @@
 # The stylesheet registers its own source and keeps its patches in layers
 
+Amended on 2026-12-25 (#6494): there is a fifteenth patch. On a right-to-left page it turns the chevron of a closed `Trace` row around. The RTL mode of the shadcn CLI writes `rtl:rotate-180` on the chevrons of the other components, and the registry item of `Trace` has none (read on 2026-12-25). The chevron is an svg in a `TraceIcon`, and nova turns the `TraceIcon` by 90 degrees in an open row:
+
+- **`rtl:rotate-180` on the svg**, as the RTL guide of shadcn/ui writes it for an icon that stands still. The two turns add up to 270 degrees, so an open row points up. The rule must then leave out an open row, and the chevron turns through two elements when the row opens.
+- **The half turn on the `TraceIcon`.** This option was selected. One element has one turn: 180 degrees closed and 90 degrees open. The RTL example of the sidebar of shadcn/ui (`sidebar-rtl.tsx`) has these two values on one element too. The turn from closed to open is then the mirror image of the turn on a left-to-right page.
+
+The patch is in `@layer components`, because no utility of the component sets the turn of a closed row. nova's class for an open row is in `@layer utilities`, so it wins, and so does a utility class of the app. The patch is keyed on that class, `group-aria-expanded/trace-collapsible-trigger:rotate-90`, so another `TraceIcon` does not turn. The `rtl` variant also matches a `Trace` with `dir="ltr"` inside a right-to-left page, so the rule leaves it out, as the rule for the swipe handle of the `Drawer` does.
+
 Amended on 2026-12-25 (#10122): there is a fourteenth patch. Under `prefers-reduced-motion: reduce` it gives the `Spinner` and the icon of a loading toast `--animate-pulse`, the animation of the `Skeleton`, where nova turns them with `animate-spin`. The leading kits do not agree on one form, so Ezz chose between them on 2026-12-25, and the standards support the choice:
 
 - **An icon that stands still** (the `motion-safe:animate-spin` example of Tailwind CSS, and Material UI when its theme sets `reducedMotion: 'system'`). It can look stuck. WCAG 2.2 lets a loading animation count as essential only "if interaction cannot occur during that phase for all users and if not indicating progress could confuse users or cause them to think that content was frozen or broken" (success criterion 2.2.2, note 4). A loading toast or one loading button blocks nothing else, so the note does not cover them, but it names the risk of a still icon.

@@ -119,7 +119,7 @@ Not fixed: the mobile sidebar has a hidden title and description in English (`Si
 
 ## What the stylesheet adds to stock shadcn/ui
 
-The stylesheet has fourteen patches:
+The stylesheet has fifteen patches:
 
 - **A pointer cursor on enabled buttons.** In Tailwind CSS 4, a button has the default cursor of the browser, not the pointer. The upgrade guide of Tailwind CSS gives a rule that sets the pointer again. The patch is that rule, in `@layer base`.
 - **A cap on the height of a dialog.** A dialog is never taller than the window minus `2rem`, and it scrolls when its content is taller. Thus the buttons at the bottom of a tall dialog stay on the screen. The rule is `max-height: calc(100dvh - 2rem); overflow-y: auto` on `[data-slot="dialog-content"]`. The patch is in `@layer components`.
@@ -144,7 +144,9 @@ The stylesheet has fourteen patches:
 
 - **A loading icon pulses in place of turning for people who ask for reduced motion.** nova turns the `Spinner` and the icon of a loading toast with `animate-spin`, also under `prefers-reduced-motion: reduce`. The patch gives both the pulse of the `Skeleton` there: the opacity goes from 100% to 50% and back in 2 seconds. WCAG 2.2 does not count a change of opacity as motion animation, and an icon that stands still can look stuck. A class of the app that tailwind-merge swaps in for `animate-spin` turns the patch off: `<Spinner className="animate-[spin_1s_linear_infinite]" />` turns for everyone, and `animate-none` stands still for everyone. A `motion-reduce:animate-*` class on the `Spinner` wins over the patch too: with `motion-reduce:animate-none` it stands still for people who ask for reduced motion, and with `motion-reduce:animate-spin` it turns for them. An icon of the app outside `[data-slot="toast-icon"]` does not get the patch: write `motion-safe:animate-spin motion-reduce:animate-pulse` in place of its `animate-spin`. An app's copy of the kit's `ToastIcon` has that `data-slot`, so its loading icon gets the patch. The patch is in `@layer utilities`.
 
-The cursor, the cap, the shortcut and the select popup are in layers before `utilities`. Thus a utility class of the app, for example `cursor-wait` or `max-h-none`, still changes them.
+- **The chevron of a closed `Trace` row points along the text, also right to left.** The RTL mode of the shadcn CLI writes `rtl:rotate-180` on the chevrons of the other components, but not on the chevron of `TraceCollapsibleTrigger`. Thus on a right-to-left page the chevron of a closed row pointed right, back at the text. The patch turns it around, so it points left. An open row points down in both directions. A class of the app on the trigger, for example `*:data-[slot=trace-icon]:rotate-0`, still changes it. The patch is in `@layer components`.
+
+The cursor, the cap, the shortcut, the select popup and the `Trace` chevron are in layers before `utilities`. Thus a utility class of the app, for example `cursor-wait` or `max-h-none`, still changes them.
 
 The width patch is in `@layer utilities`, because only a rule in that layer wins over a utility class. Its selector has three attributes, so it wins over the two parts of `data-[side=left]:w-3/4`. The sidebar does not give its `className` to the mobile `Sheet`, so a utility class of the app cannot get to that element. To change the mobile width, write a rule outside of a layer.
 

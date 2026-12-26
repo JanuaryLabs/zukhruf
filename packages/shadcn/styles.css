@@ -384,3 +384,22 @@
     }
   }
 }
+
+/*
+ * the chevron of a closed Trace row points along the text, also right to left. The
+ * RTL mode of the shadcn CLI writes rtl:rotate-180 on such an icon, but not on
+ * this one. The patch turns the TraceIcon around it, which nova turns by 90deg in
+ * an open row: a flip of the svg would add up with that turn and point an open
+ * row up. In this layer the patch loses to nova's turn, so an open row points down.
+ * The rtl variant also matches a dir="ltr" Trace inside a right-to-left page, so
+ * the rule leaves such a Trace out.
+ */
+@layer components {
+  .group-aria-expanded\/trace-collapsible-trigger\:rotate-90 {
+    @variant rtl {
+      &:not(:where(:dir(ltr))) {
+        @apply rotate-180;
+      }
+    }
+  }
+}
