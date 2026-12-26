@@ -2,7 +2,7 @@ import { constants } from 'node:fs';
 import { access, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { basename, delimiter, join } from 'node:path';
 
-import { TemporaryFiles, isErrno } from '@zukhruf/fs';
+import { TemporaryFiles, isErrno, isMissingFileError } from '@zukhruf/fs';
 import { Command, ProgramNotFoundError } from '@zukhruf/process';
 
 import type {
@@ -197,8 +197,7 @@ async function onPath(name: string): Promise<string | undefined> {
       await access(file, constants.X_OK);
       return file;
     } catch (error) {
-      if (!['ENOENT', 'ENOTDIR', 'EACCES'].some((code) => isErrno(error, code)))
-        throw error;
+      if (!isMissingFileError(error) && !isErrno(error, 'EACCES')) throw error;
     }
   }
   return undefined;
