@@ -7,7 +7,6 @@ import {
   visitNotIgnoredFiles,
 } from '@nx/devkit';
 
-import { rootToolVersions } from '../../generators/versions.ts';
 import { updateJsonIfChanged } from '../workspace.ts';
 
 const name = 'use-package-json-repository-rules';
@@ -16,25 +15,19 @@ const ESLINT_CONFIG = /^eslint\.config\.[cm]?[jt]s$/;
 const SUBPATH = /(['"])@zukhruf\/eslint\/nx\1/;
 const OLD_KEY = /(['"`])manifest\/provenance-repository\1/g;
 const NEW_KEY = 'manifest/require-repository-directory';
-const PLUGIN = 'eslint-plugin-package-json';
 
 interface Manifest {
-  dependencies?: Record<string, string>;
-  devDependencies?: Record<string, string>;
   repository?: unknown;
 }
 
 /**
  * manifest/recommended of @zukhruf/eslint/nx checks `repository` with
- * eslint-plugin-package-json, its optional peer: `require-repository`,
- * `valid-repository` and `valid-repository-directory`. Its own rule
+ * eslint-plugin-package-json: `require-repository`, `valid-repository` and `valid-repository-directory`. Its own rule
  * `manifest/provenance-repository` keeps only the case those miss, a missing
  * `directory` below the workspace root, as
  * `manifest/require-repository-directory`. In each eslint.config of the repo
  * the old key becomes the new one. In a repo whose eslint.config imports
- * `@zukhruf/eslint/nx`, each package.json that declares @zukhruf/eslint gets
- * the peer in devDependencies, at the version init installs, and a
- * `repository` that is a URL string, which `valid-repository` reads as bad npm
+ * `@zukhruf/eslint/nx`, a `repository` that is a URL string, which `valid-repository` reads as bad npm
  * shorthand, becomes `{ type: 'git', url }`, with the manifest's folder as
  * `directory` below the root. Each change is a next step.
  */
@@ -58,13 +51,12 @@ export default async function usePackageJsonRepositoryRules(
       `${name}: ${path} "manifest/provenance-repository" -> "${NEW_KEY}"`,
     );
   });
-  if (importsNx.length > 0) updateManifests(tree, nextSteps);
+  if (importsNx.length > 0) writeRepositoryObjects(tree, nextSteps);
   await formatFiles(tree);
   return { nextSteps };
 }
 
-function updateManifests(tree: Tree, nextSteps: string[]): void {
-  const version = rootToolVersions[PLUGIN];
+function writeRepositoryObjects(tree: Tree, nextSteps: string[]): void {
   visitNotIgnoredFiles(tree, '', (path) => {
     if (posix.basename(path) !== 'package.json') return;
     updateJsonIfChanged(
@@ -84,18 +76,6 @@ function updateManifests(tree: Tree, nextSteps: string[]): void {
             `${name}: ${path} repository ${JSON.stringify(repository)} -> ${JSON.stringify(manifest.repository)}`,
           );
         }
-        const declared = {
-          ...manifest.dependencies,
-          ...manifest.devDependencies,
-        };
-        if (!('@zukhruf/eslint' in declared) || PLUGIN in declared) return;
-        manifest.devDependencies = {
-          ...manifest.devDependencies,
-          [PLUGIN]: version,
-        };
-        nextSteps.push(
-          `${name}: ${path} devDependencies ${PLUGIN} ${version}; run npm install`,
-        );
       },
     );
   });

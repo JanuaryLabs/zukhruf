@@ -92,7 +92,19 @@ test('a fresh workspace gets each root file of the standard', async () => {
     packageJson.devDependencies['typescript'],
     'npm:@typescript/typescript6@6.0.2',
   );
-  assert.equal(packageJson.devDependencies['eslint-node-test'], '1.0.1');
+  assert.deepEqual(
+    Object.keys(packageJson.devDependencies).filter((name) =>
+      /eslint/.test(name),
+    ),
+    [
+      '@eslint/js',
+      '@nx/eslint',
+      '@nx/eslint-plugin',
+      '@zukhruf/eslint',
+      'eslint',
+      'typescript-eslint',
+    ],
+  );
   assert.partialDeepStrictEqual(packageJson.devDependencies, {
     '@zukhruf/eslint': zukhrufVersion,
     '@zukhruf/git-hooks': zukhrufVersion,

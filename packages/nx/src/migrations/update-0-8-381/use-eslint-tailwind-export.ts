@@ -6,42 +6,29 @@ import {
   type Tree,
   applyChangesToString,
   formatFiles,
-  readJson,
   visitNotIgnoredFiles,
 } from '@nx/devkit';
 import * as ts from 'typescript';
-
-import { appPackageVersions } from '../../generators/versions.ts';
-import { updateJsonIfChanged } from '../workspace.ts';
 
 const name = 'use-eslint-tailwind-export';
 
 const ESLINT_CONFIG = /^eslint\.config\.[cm]?[jt]s$/;
 const COMMONJS = /\.c[jt]s$/;
 const SUBPATH = '@zukhruf/eslint/tailwind';
-const PLUGIN = 'eslint-plugin-better-tailwindcss';
-
-interface Manifest {
-  dependencies?: Record<string, string>;
-  devDependencies?: Record<string, string>;
-}
 
 /**
  * #6226: @zukhruf/eslint moved its Tailwind config from `configs['tailwind']`
- * of the main entry to the export `@zukhruf/eslint/tailwind`, which loads
- * eslint-plugin-better-tailwindcss, its optional peer. In each eslint.config
- * of the repo, `configs['tailwind']` and `configs.tailwind` of the default
+ * of the main entry to the export `@zukhruf/eslint/tailwind`. In each
+ * eslint.config of the repo, `configs['tailwind']` and `configs.tailwind` of the default
  * import of `@zukhruf/eslint`, and `'zukhruf/tailwind'` in an `extends` array,
  * become the default import of the export; a default import of
- * `@zukhruf/eslint` that nothing reads then is removed. Each package.json that
- * declares @zukhruf/eslint gets the peer in devDependencies, at the version the
- * generators install. Each change is a next step.
+ * `@zukhruf/eslint` that nothing reads then is removed. Each change is a next
+ * step.
  */
 export default async function useEslintTailwindExport(
   tree: Tree,
 ): Promise<{ nextSteps: string[] }> {
   const nextSteps: string[] = [];
-  const moved: string[] = [];
   visitNotIgnoredFiles(tree, '', (path) => {
     if (!ESLINT_CONFIG.test(posix.basename(path))) return;
     const before = tree.read(path, 'utf8');
@@ -69,37 +56,9 @@ export default async function useEslintTailwindExport(
         `${name}: ${path}:${line} ${JSON.stringify(from)} -> ${JSON.stringify(to)}`,
       );
     }
-    moved.push(path);
   });
-  if (moved.length > 0) addPeer(tree, nextSteps);
   await formatFiles(tree);
   return { nextSteps };
-}
-
-function addPeer(tree: Tree, nextSteps: string[]): void {
-  const version = appPackageVersions[PLUGIN];
-  visitNotIgnoredFiles(tree, '', (path) => {
-    if (posix.basename(path) !== 'package.json') return;
-    updateJsonIfChanged(
-      tree,
-      path,
-      readJson<Manifest>(tree, path),
-      (manifest) => {
-        const declared = {
-          ...manifest.dependencies,
-          ...manifest.devDependencies,
-        };
-        if (!('@zukhruf/eslint' in declared) || PLUGIN in declared) return;
-        manifest.devDependencies = {
-          ...manifest.devDependencies,
-          [PLUGIN]: version,
-        };
-        nextSteps.push(
-          `${name}: ${path} devDependencies ${PLUGIN} ${version}; run npm install`,
-        );
-      },
-    );
-  });
 }
 
 /** One replacement: the text at `start` (on 1-based `line`) and what replaces it. */

@@ -158,9 +158,9 @@ function eslintPeersThatInitWritesWrong(
     return version === undefined ? [] : [{ name, version }];
   });
   // A check that compares no peer passes for any root package.json.
-  if (!peers.some(({ name }) => name === 'eslint-plugin-unicorn')) {
+  if (!peers.some(({ name }) => name === 'typescript-eslint')) {
     return [
-      `init writes no eslint-plugin-unicorn, a peer of @zukhruf/eslint, so this check compares the wrong peers: ${peers.map(({ name }) => name).join(', ')}`,
+      `init writes no typescript-eslint, a peer of @zukhruf/eslint, so this check compares the wrong peers: ${peers.map(({ name }) => name).join(', ')}`,
     ];
   }
   return [

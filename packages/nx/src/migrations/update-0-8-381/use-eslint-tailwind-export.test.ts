@@ -3,13 +3,11 @@ import { test } from 'node:test';
 
 import { writeJson } from '@nx/devkit';
 
-import { appPackageVersions } from '../../generators/versions.ts';
 import { readManifest } from '../../testing/generated-json.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
 import useEslintTailwindExport from './use-eslint-tailwind-export.ts';
 
 const path = 'apps/web/eslint.config.mjs';
-const version = appPackageVersions['eslint-plugin-better-tailwindcss'];
 
 test("configs['tailwind'] becomes the default import of @zukhruf/eslint/tailwind", async () => {
   const tree = generatorTree();
@@ -146,54 +144,11 @@ test('a file that binds tailwind already gets the import as zukhrufTailwind', as
   );
 });
 
-test('each package.json that declares @zukhruf/eslint gets eslint-plugin-better-tailwindcss in devDependencies', async () => {
-  const tree = generatorTree();
-  writeJson(tree, 'package.json', {
-    name: 'repo',
-    devDependencies: { '@zukhruf/eslint': '0.8.381' },
-  });
-  writeJson(tree, 'apps/web/package.json', {
-    name: 'web',
-    dependencies: { '@zukhruf/eslint': '0.8.381' },
-  });
-  writeJson(tree, 'apps/api/package.json', { name: 'api' });
-  tree.write(
-    path,
-    `import zukhruf from '@zukhruf/eslint';\nexport default [...zukhruf.configs['base'], ...zukhruf.configs['tailwind']];\n`,
-  );
-
-  const { nextSteps } = await useEslintTailwindExport(tree);
-
-  assert.deepEqual(readManifest(tree, 'package.json').devDependencies, {
-    '@zukhruf/eslint': '0.8.381',
-    'eslint-plugin-better-tailwindcss': version,
-  });
-  assert.deepEqual(
-    readManifest(tree, 'apps/web/package.json').devDependencies,
-    {
-      'eslint-plugin-better-tailwindcss': version,
-    },
-  );
-  assert.deepEqual(readManifest(tree, 'apps/api/package.json'), {
-    name: 'api',
-  });
-  assert.deepEqual(
-    nextSteps.filter((message) => message.includes('package.json')).toSorted(),
-    [
-      `use-eslint-tailwind-export: apps/web/package.json devDependencies eslint-plugin-better-tailwindcss ${version}; run npm install`,
-      `use-eslint-tailwind-export: package.json devDependencies eslint-plugin-better-tailwindcss ${version}; run npm install`,
-    ],
-  );
-});
-
-test('a package.json that declares eslint-plugin-better-tailwindcss keeps its version', async () => {
+test('no package.json changes, because @zukhruf/eslint brings the plugin of the export', async () => {
   const tree = generatorTree();
   const manifest = {
     name: 'repo',
-    devDependencies: {
-      '@zukhruf/eslint': '0.8.381',
-      'eslint-plugin-better-tailwindcss': '4.10.0',
-    },
+    devDependencies: { '@zukhruf/eslint': '0.8.381' },
   };
   writeJson(tree, 'package.json', manifest);
   tree.write(

@@ -79,12 +79,12 @@ const MANIFEST = z.looseObject({
   peerDependencies: z.record(z.string(), z.string()),
 });
 
-// @zukhruf/eslint with a range of eslint-plugin-unicorn that the newest
+// @zukhruf/eslint with a range of typescript-eslint that the newest
 // packageJsonUpdates entry of migrations.json does not reach.
-async function narrowUnicorn(root: string) {
+async function narrowTypescriptEslint(root: string) {
   const path = join(root, 'packages/eslint/package.json');
   const manifest = MANIFEST.parse(JSON.parse(await readFile(path, 'utf8')));
-  manifest.peerDependencies['eslint-plugin-unicorn'] = '^999.0.0';
+  manifest.peerDependencies['typescript-eslint'] = '^999.0.0';
   await writeFile(path, JSON.stringify(manifest, null, 2));
 }
 
@@ -137,7 +137,7 @@ test('the peer-dependencies step passes a commit whose staged peers are in the r
 test('the peer-dependencies step fails a commit that stages a peer range that nx migrate does not reach, and names the peer', async () => {
   // Arrange
   await using folder = await workspace();
-  await narrowUnicorn(folder.path);
+  await narrowTypescriptEslint(folder.path);
   await stage(folder.path, '.');
 
   // Act
@@ -151,7 +151,7 @@ test('the peer-dependencies step fails a commit that stages a peer range that nx
   assert.equal(outcome.kind, 'fail');
   assert.match(
     outcome.message,
-    /eslint-plugin-unicorn \^999\.0\.0 of @zukhruf\/eslint/,
+    /typescript-eslint \^999\.0\.0 of @zukhruf\/eslint/,
   );
 });
 
@@ -181,7 +181,7 @@ test('the peer-dependencies step checks the staged manifest, not the working cop
   await using folder = await workspace();
   const path = join(folder.path, 'packages/eslint/package.json');
   const inRange = await readFile(path, 'utf8');
-  await narrowUnicorn(folder.path);
+  await narrowTypescriptEslint(folder.path);
   await stage(folder.path, '.');
   await writeFile(path, inRange);
 

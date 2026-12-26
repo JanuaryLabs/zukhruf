@@ -86,18 +86,11 @@ test('a buildable React package with a development export of its source', async 
       '@swc/core',
       'ajv',
       'vite-plugin-dts',
+      'eslint-plugin-better-tailwindcss',
       'eslint-plugin-react',
+      'eslint-plugin-react-hooks',
     ].filter((name) => names.has(name)),
     [],
-  );
-  assert.partialDeepStrictEqual(
-    readManifest(tree, 'package.json').devDependencies,
-    {
-      'eslint-plugin-react-hooks':
-        appPackageVersions['eslint-plugin-react-hooks'],
-      'eslint-plugin-better-tailwindcss':
-        appPackageVersions['eslint-plugin-better-tailwindcss'],
-    },
   );
   assert.equal(readManifest(tree, 'package.json').allowScripts.fsevents, false);
 });

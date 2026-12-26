@@ -87,7 +87,7 @@
     },
     "use-eslint-tailwind-export": {
       "version": "0.8.381",
-      "description": "An eslint.config reads the Tailwind config of @zukhruf/eslint from its own export: zukhruf.configs['tailwind'] and zukhruf.configs.tailwind, whatever the default import is called, and 'zukhruf/tailwind' in an extends array become the default import of @zukhruf/eslint/tailwind, which the file gets; a default import of @zukhruf/eslint that nothing reads then goes; each package.json that declares @zukhruf/eslint gets eslint-plugin-better-tailwindcss, the export's peer, in devDependencies; a CommonJS config is logged for a hand edit, and each change is logged (#6226).",
+      "description": "An eslint.config reads the Tailwind config of @zukhruf/eslint from its own export: zukhruf.configs['tailwind'] and zukhruf.configs.tailwind, whatever the default import is called, and 'zukhruf/tailwind' in an extends array become the default import of @zukhruf/eslint/tailwind, which the file gets; a default import of @zukhruf/eslint that nothing reads then goes; a CommonJS config is logged for a hand edit, and each change is logged (#6226).",
       "implementation": "./dist/migrations/update-0-8-381/use-eslint-tailwind-export.js"
     },
     "use-erasable-syntax-only": {
@@ -97,7 +97,7 @@
     },
     "use-package-json-repository-rules": {
       "version": "0.8.383",
-      "description": "manifest/recommended of @zukhruf/eslint/nx checks repository with eslint-plugin-package-json (require-repository, valid-repository, valid-repository-directory), and its own rule keeps only a missing repository.directory below the workspace root, renamed from manifest/provenance-repository to manifest/require-repository-directory: each eslint.config gets the new key in place of the old one; in a repo whose eslint.config imports @zukhruf/eslint/nx, each package.json that declares @zukhruf/eslint gets eslint-plugin-package-json, the export's optional peer, in devDependencies, and a repository that is a URL string, which valid-repository reads as bad npm shorthand, becomes {type: git, url}, with the manifest's folder as directory below the root; each change is logged.",
+      "description": "manifest/recommended of @zukhruf/eslint/nx checks repository with eslint-plugin-package-json (require-repository, valid-repository, valid-repository-directory), and its own rule keeps only a missing repository.directory below the workspace root, renamed from manifest/provenance-repository to manifest/require-repository-directory: each eslint.config gets the new key in place of the old one; in a repo whose eslint.config imports @zukhruf/eslint/nx, a repository that is a URL string, which valid-repository reads as bad npm shorthand, becomes {type: git, url}, with the manifest's folder as directory below the root; each change is logged.",
       "implementation": "./dist/migrations/update-0-8-383/use-package-json-repository-rules.js"
     },
     "remove-vite-commonjs-options": {
@@ -299,52 +299,19 @@
       "version": "0.8.801",
       "description": "@zukhruf/docker has no namespace EngineApi: it exports each type of the Engine API by its name, and EngineApi.Volume is VolumeInspect (#10138). In each TypeScript file, an import of EngineApi, under its name or an alias, becomes an import of the types that the file reads through it, and each EngineApi.X becomes X. A type whose name the file has already is imported as ZukhrufX. docker.EngineApi.X of a namespace import or an import … = require(…), and import('@zukhruf/docker').EngineApi.X, lose the namespace in place. A re-export, an export or an import alias of a namespace import, an import of EngineApi inside declare module, typeof EngineApi, an import alias of it, a comment, a string and a Markdown or MDX file stay, and a next step names the file and the line of each.",
       "implementation": "./dist/migrations/update-0-8-801/name-docker-engine-api-types.js"
+    },
+    "drop-eslint-plugin-pins": {
+      "version": "0.8.803",
+      "description": "@zukhruf/eslint has its plugins and parsers as dependencies, so a repo no longer declares them (#3751, #7487, #10188). The root package.json loses each of the 17 packages that nothing else in the repo needs there. One stays, with a next step, when a source file, a package.json, a project.json or nx.json names it in a string, or when a package that the repo has without @zukhruf/eslint requires it as a peer. @eslint/js stays beside @nx/eslint-plugin, whose presets load it. A project's package.json keeps what it declares. A next step names each of the 17 packages there, but only when the root package.json declares one too; @eslint/js beside @nx/eslint-plugin counts in neither. In a repo with no package-lock.json, a next step says that the peers were not checked.",
+      "implementation": "./dist/migrations/update-0-8-803/drop-eslint-plugin-pins.js"
     }
   },
   "packageJsonUpdates": {
-    "0.8.383": {
-      "version": "0.8.383",
-      "packages": {
-        "eslint-plugin-package-json": {
-          "version": "1.15.0",
-          "alwaysAddToPackageJson": false
-        }
-      }
-    },
-    "0.8.381": {
-      "version": "0.8.381",
-      "packages": {
-        "eslint-plugin-better-tailwindcss": {
-          "version": "4.11.0",
-          "alwaysAddToPackageJson": false
-        }
-      }
-    },
     "0.8.378": {
       "version": "0.8.378",
       "packages": {
-        "@eslint-react/eslint-plugin": {
-          "version": "5.30.8",
-          "alwaysAddToPackageJson": false
-        },
         "eslint": {
           "version": "10.16.0",
-          "alwaysAddToPackageJson": false
-        },
-        "eslint-plugin-import-x": {
-          "version": "4.19.0",
-          "alwaysAddToPackageJson": false
-        },
-        "eslint-plugin-jsx-a11y-x": {
-          "version": "0.2.1",
-          "alwaysAddToPackageJson": false
-        },
-        "eslint-plugin-react-you-might-not-need-an-effect": {
-          "version": "1.4.0",
-          "alwaysAddToPackageJson": false
-        },
-        "jsonc-eslint-parser": {
-          "version": "3.3.2",
           "alwaysAddToPackageJson": false
         },
         "typescript-eslint": {
@@ -356,14 +323,6 @@
     "0.8.60": {
       "version": "0.8.60",
       "packages": {
-        "@e18e/eslint-plugin": {
-          "version": "0.8.1",
-          "alwaysAddToPackageJson": false
-        },
-        "@eslint-react/eslint-plugin": {
-          "version": "5.30.6",
-          "alwaysAddToPackageJson": false
-        },
         "@eslint/js": {
           "version": "10.0.1",
           "alwaysAddToPackageJson": false
@@ -372,36 +331,8 @@
           "version": "10.15.0",
           "alwaysAddToPackageJson": false
         },
-        "eslint-plugin-functional": {
-          "version": "10.0.1",
-          "alwaysAddToPackageJson": false
-        },
-        "eslint-plugin-import-x": {
-          "version": "4.18.1",
-          "alwaysAddToPackageJson": false
-        },
-        "eslint-plugin-jsx-a11y-x": {
-          "version": "0.2.0",
-          "alwaysAddToPackageJson": false
-        },
-        "eslint-plugin-react-hooks": {
-          "version": "7.1.1",
-          "alwaysAddToPackageJson": false
-        },
-        "eslint-plugin-react-you-might-not-need-an-effect": {
-          "version": "1.3.1",
-          "alwaysAddToPackageJson": false
-        },
-        "eslint-plugin-unicorn": {
-          "version": "80.0.0",
-          "alwaysAddToPackageJson": false
-        },
         "hono": {
           "version": "4.13.20",
-          "alwaysAddToPackageJson": false
-        },
-        "jsonc-eslint-parser": {
-          "version": "3.3.0",
           "alwaysAddToPackageJson": false
         },
         "pg": {
@@ -511,33 +442,6 @@
         },
         "@sdk-it/openapi": {
           "version": "0.53.43",
-          "alwaysAddToPackageJson": false
-        }
-      }
-    },
-    "0.8.728": {
-      "version": "0.8.728",
-      "packages": {
-        "eslint-node-test": {
-          "version": "1.0.1",
-          "alwaysAddToPackageJson": false
-        }
-      }
-    },
-    "0.8.729": {
-      "version": "0.8.729",
-      "packages": {
-        "yaml-eslint-parser": {
-          "version": "2.1.0",
-          "alwaysAddToPackageJson": false
-        }
-      }
-    },
-    "0.8.745": {
-      "version": "0.8.745",
-      "packages": {
-        "eslint-plugin-regexp": {
-          "version": "3.3.3",
           "alwaysAddToPackageJson": false
         }
       }

@@ -1,5 +1,7 @@
 # The kit rules are the shadcn config, and base guards them
 
+Superseded in part on 2026-12-25 (#3751, #7487, #10188) for the optional peer. `@shadcn/lint` is a dependency of the package, so a host that does not opt in installs it too ([ADR 0036](./0036-the-lint-plugins-and-parsers-are-dependencies-and-the-host-owns-seven-peers.md)). The strict rules stay an export, because a host opts in to them, and the main entry still does not load `@shadcn/lint`.
+
 Amended on 2026-12-25 (#5295) for the alias: the config has only the name `shadcn`. The getter `react` and its warning `ZUKHRUF_ESLINT_REACT_CONFIG` are gone, so `zukhruf.configs['react']` is `undefined`, and ESLint does not load a config with `extends: ['zukhruf/react']`. The migration `rename-eslint-react-config` of `@zukhruf/nx` (0.8.66) writes the new name in a host.
 
 Amended on 2026-12-07 (#3530): `zukhruf/base` turns inline config off (`linterOptions.noInlineConfig`), so ESLint ignores a disable comment on a flagged line, reports the rule again and warns that the comment has no effect. The rule of 2026-11-22 below is now a check.

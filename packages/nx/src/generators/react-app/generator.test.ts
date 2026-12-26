@@ -119,24 +119,17 @@ test('the project config loads the React, React Router and Tailwind lint configs
   assert.doesNotMatch(eslintConfig, /configs\['tailwind'\]/);
   assert.doesNotMatch(eslintConfig, /entryPoint/);
   assert.doesNotMatch(eslintConfig, /flat\/react/);
-  const rootPackageJson = readManifest(tree, 'package.json');
-  const plugins = [
-    '@eslint-react/eslint-plugin',
-    'eslint-plugin-better-tailwindcss',
-    'eslint-plugin-jsx-a11y-x',
-    'eslint-plugin-react-hooks',
-    'eslint-plugin-react-you-might-not-need-an-effect',
-  ] as const;
-  assert.deepEqual(
-    plugins.map((plugin) => rootPackageJson.devDependencies[plugin]),
-    plugins.map((plugin) => appPackageVersions[plugin]),
-  );
   const names = new Set(rootPackageNames(tree));
   assert.deepEqual(
     [
+      '@eslint-react/eslint-plugin',
+      'eslint-plugin-better-tailwindcss',
       'eslint-plugin-import',
       'eslint-plugin-jsx-a11y',
+      'eslint-plugin-jsx-a11y-x',
       'eslint-plugin-react',
+      'eslint-plugin-react-hooks',
+      'eslint-plugin-react-you-might-not-need-an-effect',
       '@swc/core',
       '@vitest/ui',
       'react',

@@ -2,7 +2,7 @@
 
 **Use case.** A workspace has Node projects and browser projects. The root `eslint.config.mjs` turns on `modern-node/recommended`, and its `ignores` names the browser projects. Some projects have their own `eslint.config.mjs`, which spreads the root config. The fixes of Modern Node, such as `Error.isError`, can throw in a browser, so the browser code must stay out of the config. In a project that spreads the root config, `ignores` in the root matches nothing, and Modern Node reports the browser code.
 
-**What you need.** `@zukhruf/eslint/modern-node`, ESLint 10, and its peers `@e18e/eslint-plugin` and `eslint-plugin-unicorn` (see [Modern Node](../../README.md#modern-node)).
+**What you need.** `@zukhruf/eslint/modern-node` and ESLint 10 (see [Modern Node](../../README.md#modern-node)).
 
 ## The steps
 

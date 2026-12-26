@@ -23,6 +23,8 @@ const EDGE_FIELDS = [
 interface Load {
   readonly url: string;
   readonly parentURL: string | null;
+  /** Each module that asked for this one, the first of them included. */
+  readonly importers: readonly string[];
 }
 
 // The child records loads, not resolutions: @nx/eslint-plugin resolves
@@ -31,11 +33,14 @@ interface Load {
 const recorder = `
 import { registerHooks } from 'node:module';
 const parents = new Map();
+const importers = new Map();
 const loads = new Map();
 registerHooks({
   resolve(specifier, context, nextResolve) {
     const result = nextResolve(specifier, context);
     if (!parents.has(result.url)) parents.set(result.url, context.parentURL ?? null);
+    if (context.parentURL !== undefined)
+      importers.set(result.url, (importers.get(result.url) ?? new Set()).add(context.parentURL));
     return result;
   },
   load(url, context, nextLoad) {
@@ -45,7 +50,7 @@ registerHooks({
 });
 await import(process.argv[1]);
 process.stdout.write(
-  JSON.stringify([...loads].map(([url, parentURL]) => ({ url, parentURL }))),
+  JSON.stringify([...loads].map(([url, parentURL]) => ({ url, parentURL, importers: [...(importers.get(url) ?? [])] }))),
 );
 `;
 
@@ -61,6 +66,9 @@ async function loadsOf(specifier: string): Promise<Load[]> {
   return loads.filter(isRecord).map((load) => ({
     url: String(load['url']),
     parentURL: typeof load['parentURL'] === 'string' ? load['parentURL'] : null,
+    importers: Array.isArray(load['importers'])
+      ? load['importers'].map(String)
+      : [],
   }));
 }
 
@@ -144,6 +152,19 @@ const workspaceRules = existsSync(workspaceRulesPath)
   ? realpathSync(workspaceRulesPath)
   : null;
 
+// The peers that the source imports. The host owns the one copy of each: it
+// runs ESLint, its compiler and its Nx, and Nx's own presets register the
+// plugin @typescript-eslint from the host's typescript-eslint. A plugin or a
+// parser is a dependency: as a peer, the host had to install it by hand
+// (ADR 0036).
+const HOST_OWNED = [
+  '@nx/devkit',
+  '@nx/eslint-plugin',
+  'eslint',
+  'typescript',
+  'typescript-eslint',
+];
+
 // Each test starts processes of its own over a workspace of its own, so the
 // tests run at the same time.
 describe('exports', () => {
@@ -174,7 +195,45 @@ describe('exports', () => {
     }),
   );
 
-  test('@zukhruf/eslint loads neither plugin of modern-node, so a repo that does not use it does not need them', async () => {
+  void test.each(specifiers, (specifier) =>
+    test(`each package that ${specifier} imports is a dependency or a peer that the host owns, so a host installs no lint plugin for it`, async () => {
+      // Arrange
+      const { dependencies } = readManifest(packageRoot);
+      const dependencyNames = isRecord(dependencies)
+        ? Object.keys(dependencies)
+        : [];
+      const brought = new Set(
+        [...dependencyNames, ...HOST_OWNED].map((name) =>
+          installedFolder(name, packageRoot),
+        ),
+      );
+
+      // Act
+      const loads = await loadsOf(specifier);
+
+      // Assert
+      const folders = new Map(
+        loads
+          .filter(({ url }) => url.startsWith('file:'))
+          .map(({ url }) => [url, packageFolderOf(url)]),
+      );
+      const imported = new Set(
+        loads
+          .filter(({ importers }) =>
+            importers.some((importer) => folders.get(importer) === packageRoot),
+          )
+          .flatMap(({ url }) => folders.get(url) ?? [])
+          .filter((folder) => folder !== packageRoot),
+      );
+      assert.ok(imported.size > 0, `${specifier} imported no package`);
+      assert.deepEqual(
+        [...imported].filter((folder) => !brought.has(folder)).map(nameOf),
+        [],
+      );
+    }),
+  );
+
+  test('@zukhruf/eslint loads neither plugin of modern-node, so a lint that does not use it does not load them', async () => {
     // Act
     const names = (await loadsOf('@zukhruf/eslint'))
       .filter(({ url }) => url.startsWith('file:'))
@@ -186,7 +245,7 @@ describe('exports', () => {
     assert.equal(names.includes('eslint-plugin-unicorn'), false);
   });
 
-  test('@zukhruf/eslint loads no @shadcn/lint, so a host that does not opt into shadcn-strict does not need it', async () => {
+  test('@zukhruf/eslint loads no @shadcn/lint, so a lint that does not opt into shadcn-strict does not load it', async () => {
     // Act
     const names = (await loadsOf('@zukhruf/eslint'))
       .filter(({ url }) => url.startsWith('file:'))
@@ -197,7 +256,7 @@ describe('exports', () => {
     assert.equal(names.includes('@shadcn/lint'), false);
   });
 
-  test('@zukhruf/eslint loads no eslint-plugin-better-tailwindcss, so a host that does not opt into tailwind does not need it', async () => {
+  test('@zukhruf/eslint loads no eslint-plugin-better-tailwindcss, so a lint that does not opt into tailwind does not load it', async () => {
     // Act
     const names = (await loadsOf('@zukhruf/eslint'))
       .filter(({ url }) => url.startsWith('file:'))

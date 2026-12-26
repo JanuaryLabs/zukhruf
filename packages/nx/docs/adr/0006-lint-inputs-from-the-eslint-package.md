@@ -1,5 +1,7 @@
 # The plugin adds the packages of @zukhruf/eslint to the inputs of lint
 
+Superseded in part on 2026-12-25 (#3751, #7487, #10188) for the home of the React plugins. Ezz reversed his decision of 2026-10-30: they are dependencies of `@zukhruf/eslint`, not optional peers, so a React workspace does not declare them ([`@zukhruf/eslint` ADR 0036](../../../eslint/docs/adr/0036-the-lint-plugins-and-parsers-are-dependencies-and-the-host-owns-seven-peers.md)). The inputs of `lint` do not change: npm's lockfile links dependencies as it links peers, so the one input on `@zukhruf/eslint` still hashes each plugin.
+
 Nx caches `lint`. Seven workspaces write the inputs of `lint` by hand in `targetDefaults.lint.inputs`: the root ESLint config and `externalDependencies` on the lint packages. The audit of 2026-10-29 found that the lists drift:
 
 | Workspace        | Packages | Defects                                                                                     |

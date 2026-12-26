@@ -21,28 +21,19 @@ export const nxFamily = [
 /**
  * The other root tools, at exact versions. A generator adds a missing one and
  * keeps a version that is there. TypeScript 7 compiles and TypeScript 6 gives
- * its API to typescript-eslint and `@nx/js` (README, monorepo standard). The ESLint
- * packages are the peers of @zukhruf/eslint that the root config loads, with
- * the 2 of `@zukhruf/eslint/modern-node`.
+ * its API to typescript-eslint and `@nx/js` (README, monorepo standard).
+ * @zukhruf/eslint brings its plugins and parsers, so only its peers are here.
  */
 export const rootToolVersions = {
-  '@e18e/eslint-plugin': '0.8.1',
+  // `flat/javascript` and `flat/typescript` of @nx/eslint-plugin load it, and
+  // Nx 24.1.1 declares it only as an optional peer, which npm does not install.
   '@eslint/js': '10.0.1',
   '@trivago/prettier-plugin-sort-imports': '6.0.2',
   '@typescript/native': 'npm:typescript@7.1.2',
   eslint: '10.16.0',
-  'eslint-node-test': '1.0.1',
-  'eslint-plugin-functional': '10.0.1',
-  'eslint-plugin-import-x': '4.19.0',
-  'eslint-plugin-package-json': '1.15.0',
-  'eslint-plugin-regexp': '3.3.3',
-  // @zukhruf/eslint peers on ^80.0.0.
-  'eslint-plugin-unicorn': '80.0.0',
-  'jsonc-eslint-parser': '3.3.2',
   prettier: '3.10.1',
   typescript: 'npm:@typescript/typescript6@6.0.2',
   'typescript-eslint': '8.74.0',
-  'yaml-eslint-parser': '2.1.0',
 } as const satisfies Record<string, string>;
 
 /**
@@ -68,10 +59,7 @@ export const appPackageVersions = {
   // pair: the generated client imports it. sdk-it 0.53.43 writes ^4.0.1 in
   // the client manifest, so the web app takes the same version.
   'fast-content-type-parse': '4.0.1',
-  // react-app and ui-package: React, Vite, Tailwind, the React lint plugins
-  // that @zukhruf/eslint/react loads and the Tailwind lint plugin that
-  // @zukhruf/eslint/tailwind loads.
-  '@eslint-react/eslint-plugin': '5.30.8',
+  // react-app and ui-package: React, Vite and Tailwind.
   '@juristr/nx-tailwind-sync': '0.0.9',
   '@rolldown/plugin-babel': '0.3.1',
   '@tailwindcss/vite': '4.3.5',
@@ -79,10 +67,6 @@ export const appPackageVersions = {
   '@types/react-dom': '19.3.0',
   '@vitejs/plugin-react': '6.3.0',
   'babel-plugin-react-compiler': '1.0.0',
-  'eslint-plugin-better-tailwindcss': '4.11.0',
-  'eslint-plugin-jsx-a11y-x': '0.2.1',
-  'eslint-plugin-react-hooks': '7.1.1',
-  'eslint-plugin-react-you-might-not-need-an-effect': '1.4.0',
   'prettier-plugin-tailwindcss': '0.8.1',
   react: '19.3.1',
   'react-dom': '19.3.1',

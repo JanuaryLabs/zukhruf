@@ -3,13 +3,11 @@ import { test } from 'node:test';
 
 import { writeJson } from '@nx/devkit';
 
-import { rootToolVersions } from '../../generators/versions.ts';
 import { readManifest } from '../../testing/generated-json.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
 import usePackageJsonRepositoryRules from './use-package-json-repository-rules.ts';
 
 const path = 'eslint.config.mjs';
-const version = rootToolVersions['eslint-plugin-package-json'];
 const nxConfig = `import { manifest } from '@zukhruf/eslint/nx';\nexport default [...manifest.configs.recommended];\n`;
 
 test('the old rule key in an eslint.config becomes manifest/require-repository-directory', async () => {
@@ -33,55 +31,19 @@ test('the old rule key in an eslint.config becomes manifest/require-repository-d
   );
 });
 
-test('each package.json that declares @zukhruf/eslint gets eslint-plugin-package-json in devDependencies, in a repo that imports @zukhruf/eslint/nx', async () => {
-  const tree = generatorTree();
-  writeJson(tree, 'package.json', {
-    name: 'repo',
-    devDependencies: { '@zukhruf/eslint': '0.8.382' },
-  });
-  writeJson(tree, 'apps/web/package.json', {
-    name: 'web',
-    dependencies: { '@zukhruf/eslint': '0.8.382' },
-  });
-  writeJson(tree, 'apps/api/package.json', { name: 'api' });
-  tree.write(path, nxConfig);
-
-  const { nextSteps } = await usePackageJsonRepositoryRules(tree);
-
-  assert.deepEqual(readManifest(tree, 'package.json').devDependencies, {
-    '@zukhruf/eslint': '0.8.382',
-    'eslint-plugin-package-json': version,
-  });
-  assert.deepEqual(
-    readManifest(tree, 'apps/web/package.json').devDependencies,
-    {
-      'eslint-plugin-package-json': version,
-    },
-  );
-  assert.deepEqual(readManifest(tree, 'apps/api/package.json'), {
-    name: 'api',
-  });
-  assert.deepEqual(nextSteps.toSorted(), [
-    `use-package-json-repository-rules: apps/web/package.json devDependencies eslint-plugin-package-json ${version}; run npm install`,
-    `use-package-json-repository-rules: package.json devDependencies eslint-plugin-package-json ${version}; run npm install`,
-  ]);
-});
-
-test('a package.json that declares eslint-plugin-package-json keeps its version', async () => {
+test('a package.json with no repository stays, because @zukhruf/eslint brings the plugin that checks it', async () => {
   const tree = generatorTree();
   const manifest = {
     name: 'repo',
-    devDependencies: {
-      '@zukhruf/eslint': '0.8.382',
-      'eslint-plugin-package-json': '1.14.0',
-    },
+    devDependencies: { '@zukhruf/eslint': '0.8.382' },
   };
   writeJson(tree, 'package.json', manifest);
   tree.write(path, nxConfig);
 
-  await usePackageJsonRepositoryRules(tree);
+  const { nextSteps } = await usePackageJsonRepositoryRules(tree);
 
   assert.deepEqual(readManifest(tree, 'package.json'), manifest);
+  assert.deepEqual(nextSteps, []);
 });
 
 test('a repository that is a URL string becomes an object, with the folder as directory below the root', async () => {

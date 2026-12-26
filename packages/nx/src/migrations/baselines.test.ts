@@ -112,17 +112,6 @@ function because(
   );
 }
 
-const eslintPeers = because(
-  'ADR 0017 decision 9: packageJsonUpdates adds a peer to no repo that does not declare it (alwaysAddToPackageJson: false)',
-  {
-    'package.json': {
-      'devDependencies.eslint-node-test': [undefined, 'a version'],
-      'devDependencies.eslint-plugin-regexp': [undefined, 'a version'],
-      'devDependencies.yaml-eslint-parser': [undefined, 'a version'],
-    },
-  },
-);
-
 const jobId =
   'backlog #10381: 771eb72d7 gave the job its new id; the 0.8.738 migration says "Job names stay" and not why';
 
@@ -147,7 +136,6 @@ const testOnARealServer =
 
 /** The rows that the app baselines below 0.8.736 share. */
 const olderApps: AcceptedDifference[] = [
-  ...eslintPeers,
   ...because(jobId, {
     '.github/workflows/check-and-test.yml': {
       'line "  ci:"': ['a line', undefined],
@@ -721,7 +709,6 @@ const app674: AcceptedDifference[] = [
 ];
 
 const library565: AcceptedDifference[] = [
-  ...eslintPeers,
   ...workflowsInPreCommitComment,
   ...because(jobId, {
     '.github/workflows/check-and-test.yml': {

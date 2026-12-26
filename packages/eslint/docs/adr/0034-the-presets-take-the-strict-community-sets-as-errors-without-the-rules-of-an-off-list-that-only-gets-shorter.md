@@ -1,5 +1,7 @@
 # The presets take the strict community sets as errors, without the rules of an off list that only gets shorter
 
+Superseded in part on 2026-12-25 (#3751, #7487, #10188) for the required peer. `eslint-plugin-regexp` is a dependency of the package, so `init` does not add it and `nx migrate` does not move it ([ADR 0036](./0036-the-lint-plugins-and-parsers-are-dependencies-and-the-host-owns-seven-peers.md)).
+
 Amendment of 2026-12-25 (#10189), with the go of Ezz of that day (asked which definition of a test file our repos hold, he chose "A: by name"): `no-import-test-files` of `eslint-node-test` stays off, and `zukhruf/no-test-file-import` of `base` alone reports the import of a test file (see [Decision](#decision)).
 
 Amended on 2026-12-24 (#9839): `no-unnecessary-type-parameters` of `typescript-eslint` left the off list and stays off. `zukhruf/no-unnecessary-type-parameters` is on in its place (see [Decision](#decision)).

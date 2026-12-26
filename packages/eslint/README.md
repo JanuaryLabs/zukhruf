@@ -22,7 +22,16 @@ You need ESLint 10.
 npm install --save-dev @zukhruf/eslint
 ```
 
-Its peers are `eslint`, `@eslint/js`, `typescript-eslint`, `typescript`, `eslint-node-test`, `eslint-plugin-import-x`, `eslint-plugin-functional`, `eslint-plugin-regexp`, `jsonc-eslint-parser` and `yaml-eslint-parser`. `@zukhruf/eslint/nx` also needs `@nx/eslint-plugin` and `eslint-plugin-package-json`, `@zukhruf/eslint/react` needs `react` and the 3 plugins in [React](#react), `@zukhruf/eslint/react-native` needs `eslint-plugin-es-x`, `@zukhruf/eslint/shadcn-strict` needs `@shadcn/lint`, and `@zukhruf/eslint/tailwind` needs `eslint-plugin-better-tailwindcss` and `tailwindcss`. npm installs the required peers for you; the ones a subpath needs are optional peers, which npm does not install, so add those to your devDependencies. With `legacy-peer-deps=true` in `.npmrc`, npm installs no peer, so add them all.
+npm installs the lint plugins and the parsers with the package, so a host declares none of them. Declare one only when your own `eslint.config` imports it. The host owns these peers ([ADR 0036](./docs/adr/0036-the-lint-plugins-and-parsers-are-dependencies-and-the-host-owns-seven-peers.md)):
+
+| Peer                                        | Needed by                  | Who installs it                                                                                     |
+| ------------------------------------------- | -------------------------- | --------------------------------------------------------------------------------------------------- |
+| `eslint`, `typescript`, `typescript-eslint` | the package                | npm; with `legacy-peer-deps=true` in `.npmrc`, npm installs no peer, so add them to devDependencies |
+| `@nx/devkit`, `@nx/eslint-plugin`           | `@zukhruf/eslint/nx`       | the workspace, at its version of Nx                                                                 |
+| `react`                                     | `@zukhruf/eslint/react`    | the React project                                                                                   |
+| `tailwindcss`                               | `@zukhruf/eslint/tailwind` | the Tailwind project                                                                                |
+
+Nx's own presets `flat/javascript` and `flat/typescript` load `@eslint/js` from the workspace. A repo that spreads them keeps `@eslint/js` in its devDependencies.
 
 ```js
 // eslint.config.mjs
@@ -269,7 +278,7 @@ React Router's loaders and actions throw `redirect()`, `replace()` (a `Response`
 
 ## Nx: islands and module boundaries
 
-`@zukhruf/eslint/nx` needs `@nx/eslint-plugin` and `eslint-plugin-package-json`.
+`@zukhruf/eslint/nx` needs `@nx/eslint-plugin`.
 
 ```js
 import nx from '@nx/eslint-plugin';
@@ -421,15 +430,9 @@ Thus `@eslint-react/eslint-plugin` owns the hook rules, for example `@eslint-rea
 
 The rules of zukhruf for the components of `@zukhruf/shadcn` are not in this export. They are in the config [`zukhruf/shadcn`](#shadcn).
 
-Install the 4 plugins in the React workspace:
+npm installs the 4 plugins with this package. They are lockfile edges from `@zukhruf/eslint`, so a lint input on `@zukhruf/eslint` also hashes the plugins.
 
-```sh
-npm install --save-dev @eslint-react/eslint-plugin eslint-plugin-jsx-a11y-x eslint-plugin-react-hooks eslint-plugin-react-you-might-not-need-an-effect
-```
-
-They are optional peers of this package. With the peers, npm writes the lockfile edges from `@zukhruf/eslint` to the 3 plugins, so a lint input on `@zukhruf/eslint` also hashes the plugins.
-
-`react` is also an optional peer, because the React version changes the lint result. `@eslint-react/eslint-plugin` reads the version of the `react` package that resolves from the folder where ESLint runs. `nx lint` runs ESLint in the project folder, and a hoisted `react` resolves from there. With the peer, a lint input on `@zukhruf/eslint` also hashes the React version.
+`react` is an optional peer, because the React version changes the lint result. `@eslint-react/eslint-plugin` reads the version of the `react` package that resolves from the folder where ESLint runs. `nx lint` runs ESLint in the project folder, and a hoisted `react` resolves from there. With the peer, a lint input on `@zukhruf/eslint` also hashes the React version.
 
 ## shadcn
 
@@ -456,10 +459,6 @@ The config also sets `settings.zukhruf.shadcn`, in a block with no `files`, so i
 
 `@zukhruf/eslint/shadcn-strict` holds the strict rules for a host of the kit: the kit is used as installed, and a look the kit lacks goes into the host's theme or stylesheet, keyed on the `data-slot` the component writes, not into `className`. A host spreads it after the `shadcn` config once it has fixed its hits, so an update of this package fails no host that has not opted in:
 
-```sh
-npm install --save-dev @shadcn/lint
-```
-
 ```js
 import zukhruf from '@zukhruf/eslint';
 import react from '@zukhruf/eslint/react';
@@ -474,8 +473,6 @@ export default [
   ...shadcnStrict,
 ];
 ```
-
-`@shadcn/lint` is an optional peer: only this export loads it, so a host that does not opt in does not install it.
 
 It turns on, at `error`, on `.tsx` and `.jsx`, `zukhruf/no-data-slot-restyle` and the six rules of shadcn's own linter, [`@shadcn/lint`](https://github.com/shadcn-ui/lint), under its `shadcn/` prefix:
 
@@ -507,10 +504,6 @@ The rule skips the classes that have no right-to-left counterpart and the classe
 - a class under the `rtl:` or `ltr:` variant, which already names its direction;
 - a class keyed to a physical side, `data-[side=left]:` or `data-[swipe-direction=right]:`, because Base UI's `side` and a drawer's swipe direction are physical.
 
-```sh
-npm install --save-dev eslint-plugin-better-tailwindcss
-```
-
 better-tailwindcss reads Tailwind's design system from a stylesheet. Both rules fix only to a class Tailwind knows, and Tailwind's own `tailwindcss/theme.css` holds every class they write, so the export names that file, resolved to the host's `tailwindcss`. A host with its own theme sets `settings: { 'better-tailwindcss': { entryPoint } }` in a config object after `...tailwind`, which replaces the export's.
 
 ```js
@@ -528,11 +521,11 @@ export default [
 ];
 ```
 
-`eslint-plugin-better-tailwindcss` is an optional peer: only this export loads it, so a host that does not opt in does not install it. Fix a flagged class with `eslint --fix`; do not disable the rule on the line, and add no exception in the config.
+Fix a flagged class with `eslint --fix`; do not disable the rule on the line, and add no exception in the config.
 
 ## React Native: Hermes
 
-`@zukhruf/eslint/react-native` needs `eslint-plugin-es-x`. es-x 10 needs ESLint 10.6 or later. `hermes/recommended` checks the code that ships in the app, and leaves tests, config files and scripts alone, because those run in Node:
+`hermes/recommended` checks the code that ships in the app, and leaves tests, config files and scripts alone, because those run in Node:
 
 - the `Intl` APIs Hermes does not have: es-x's `no-intl-displaynames`, `no-intl-durationformat`, `no-intl-listformat`, `no-intl-locale`, `no-intl-pluralrules`, `no-intl-relativetimeformat` and `no-intl-segmenter`;
 - Node's built-in modules: `import-x/no-nodejs-modules`;
@@ -555,8 +548,6 @@ If the app installs an npm polyfill that has a Node module's name, allow it: `'i
 Node and JavaScript add APIs that replace older code. `modern-node/recommended` reports the older code on each lint run, so a repo learns about a replacement and no person has to look for it.
 
 The config is for code that runs on Node. Keep a browser bundle out of it. When a project has its own `eslint.config` that spreads the root config, ESLint resolves each glob from the folder of the project, so `ignores` in the root does not apply there. In that repo, add this config to the config of each Node project. Check the result with `eslint --print-config` in a browser project. `Error.isError` and `Uint8Array.prototype.toHex` do not work in all the browsers that people use, so the fix can throw in a browser.
-
-`@zukhruf/eslint/modern-node` needs `@e18e/eslint-plugin` and `eslint-plugin-unicorn`. `eslint-plugin-unicorn` 80 needs ESLint 10.4 or later.
 
 ```js
 import modernNode from '@zukhruf/eslint/modern-node';
