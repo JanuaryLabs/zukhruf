@@ -546,7 +546,7 @@ import {
 await prePush([
   new MergeUpstream(),
   new NewestRelease({ scopes: ['@zukhruf'] }),
-  new Build(),
+  new Build({ targets: ['lint', 'typecheck', 'build', 'api-report'] }),
 ]);
 ```
 
@@ -639,7 +639,7 @@ Name in one step the scopes whose packages depend on each other, such as `@eltjs
 ```ts
 await prePush([
   new NewestRelease({ scopes: ['@zukhruf', '@eltjs'] }),
-  new Build(),
+  new Build({ targets: ['lint', 'typecheck', 'build', 'api-report'] }),
 ]);
 ```
 
