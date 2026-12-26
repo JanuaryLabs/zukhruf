@@ -289,6 +289,11 @@
       "version": "0.8.776",
       "description": "A workspace that ran the prisma generator before gets the two texts that it writes now (#5541). In .gitignore, the line <db package>/src/prisma of each db package (a project with a prisma.config.ts) moves under the heading \"# The Prisma clients that the generate targets write\", which all db packages share. It moves from under a heading that init wrote or from under no heading; under any other heading it stays, and a db package without the line gets none. In compose.dev.yml, the POSTGRES_DB of the service database gets the quotes that the generator writes in that repo (single ones, or double ones where its Prettier asks for them), so YAML reads a name such as null as a string; every other byte of the file stays, and a name that has quotes stays. A file that is not one valid YAML document, a service database that is missing or has another image than postgres:18-alpine, one with no plain POSTGRES_DB value in its environment map (no value, ~, an alias, a list) and one that takes it from a variable get no edit, and a next step names the file and why. A repo with no db package gets no change.",
       "implementation": "./dist/migrations/update-0-8-776/group-prisma-clients-and-quote-database.js"
+    },
+    "prove-lint-and-typecheck-before-push": {
+      "version": "0.8.798",
+      "description": "The pre-push Build proves the lint and the types of each pushed commit, as the hook of init does now (#8498): in .husky/pre-push.ts, 'lint' and 'typecheck' go first in the targets of the new Build(…) of @zukhruf/git-hooks that runs 'build' (a Build with no targets gets ['lint', 'typecheck', 'build']). Without them, a bump of NewestRelease that turns the lint or the typecheck of the repo red reached the remote. A target that one of the hook's Builds names already is not added. A Build whose targets are no array of strings, and a hook with no Build that runs 'build', stay, with a next step. After it, a push stops while the lint or the typecheck of a pushed commit fails.",
+      "implementation": "./dist/migrations/update-0-8-798/prove-lint-and-typecheck-before-push.js"
     }
   },
   "packageJsonUpdates": {

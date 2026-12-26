@@ -626,8 +626,13 @@ This step writes to the repo through `Push`, as an exception to the rule that a 
 ```ts
 import { Build, NewestRelease, prePush } from '@zukhruf/git-hooks';
 
-await prePush([new NewestRelease({ scopes: ['@zukhruf'] }), new Build()]);
+await prePush([
+  new NewestRelease({ scopes: ['@zukhruf'] }),
+  new Build({ targets: ['lint', 'typecheck', 'build'] }),
+]);
 ```
+
+`Build` proves only the targets that it names, and `['build']` when it names none. Name `lint` and `typecheck` too, or a release that breaks them reaches the remote with the bump (#8498).
 
 Name in one step the scopes whose packages depend on each other, such as `@eltjs`, whose packages ask for `@zukhruf` with `^` ranges. The step moves them in one move: one lockfile update and one install for each lockfile, one commit, and one stop of the push. A step for each scope moves one scope at a time, and the move of the first can break on the old release of the second: on 2026-12-18 agent-plugin's move to `@zukhruf` 0.8.661 failed the Codegen build of its pre-commit hook, because its `@eltjs/elt-sqlite` 0.13.43 imports `@zukhruf/checkpoint/sqlite`, which `@zukhruf/checkpoint` 0.8.661 no longer exports, and the `@eltjs` step after it never ran (#9300):
 

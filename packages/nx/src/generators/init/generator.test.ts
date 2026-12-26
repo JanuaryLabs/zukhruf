@@ -172,7 +172,7 @@ test('a fresh workspace gets each root file of the standard', async () => {
   assert.match(preCommit, /new DependencyChecks\(\),\n\]\);/);
   assert.match(
     tree.read('.husky/pre-push.ts', 'utf-8') ?? '',
-    /prePush\(\[\n {2}new MergeUpstream\(\),\n {2}new NewestRelease\(\{ scopes: \['@zukhruf'\] \}\),\n {2}new Build\(\{\n {4}targets: \['build', 'api-report'\],\n {4}env: \{ NODE_ENV: 'production' \},\n {2}\}\),\n\]\)/,
+    /prePush\(\[\n {2}new MergeUpstream\(\),\n {2}new NewestRelease\(\{ scopes: \['@zukhruf'\] \}\),\n {2}new Build\(\{\n {4}targets: \['lint', 'typecheck', 'build', 'api-report'\],\n {4}env: \{ NODE_ENV: 'production' \},\n {2}\}\),\n\]\)/,
   );
   assert.match(
     tree.read('.husky/commit-msg.ts', 'utf-8') ?? '',
