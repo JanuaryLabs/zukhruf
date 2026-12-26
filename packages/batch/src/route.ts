@@ -23,14 +23,28 @@ export type BatchApi = Extract<
 // with no counter cannot be estimated, and one with no providerOptions sends
 // a request with none of its own without any. providerOptions is public as the
 // model is: a caller that records what a route sends, such as a request hash,
-// reads it without sending a request.
-export class Route {
+// reads it without sending a request. C is the type of its counter, so a
+// caller can require a route that counts: Route<TokenCounter> (ADR 0018).
+export class Route<
+  C extends TokenCounter | undefined = TokenCounter | undefined,
+> {
   readonly api: BatchApi;
   readonly model: string;
   readonly providerOptions: ProviderOptions | undefined;
-  readonly counter: TokenCounter | undefined;
+  readonly counter: C;
   readonly #defaults: BatchDefaults;
 
+  // Only a C with undefined in it lets the counter be left out, so no Route
+  // says that it counts and has none.
+  constructor(
+    options: {
+      readonly api: BatchApi;
+      readonly model: string;
+      readonly providerOptions?: ProviderOptions;
+    } & (undefined extends C
+      ? { readonly counter?: C }
+      : { readonly counter: C }),
+  );
   constructor({
     api,
     model,
@@ -40,7 +54,7 @@ export class Route {
     readonly api: BatchApi;
     readonly model: string;
     readonly providerOptions?: ProviderOptions;
-    readonly counter?: TokenCounter;
+    readonly counter: C;
   }) {
     this.api = api;
     this.model = model;

@@ -21,7 +21,7 @@ A batch that the provider runs through its batch API, at its batch price, within
 _Avoid_: Async batch, offline batch
 
 **Route**:
-One batch API and the model it runs: the model and provider options that a request without its own goes to, and the token counter of that API. A provider batch sends through one route or more, which may be of other providers and other models.
+One batch API and the model it runs: the model and provider options that a request without its own goes to, and the token counter of that API. Its type says whether it has a counter: a `Route<TokenCounter>` counts ([ADR 0018](./docs/adr/0018-a-local-batch-shows-what-it-sends-and-a-route-keeps-the-type-of-its-counter.md)). A provider batch sends through one route or more, which may be of other providers and other models.
 _Avoid_: Provider (the AI SDK's provider id, which a route's API carries), endpoint, lane
 
 **Sending**:
@@ -57,7 +57,7 @@ The one step that each error of a send and of a token count passes when it leave
 _Avoid_: Error mapper, boundary, sanitizer
 
 **Local batch**:
-A batch that runs each request as its own call from this process, a limited number at once, at the full price.
+A batch that runs each request as its own call from this process, a limited number at once, at the full price. It shows what it sends as a route does: its model, its provider options and its token counter, and also its concurrency ([ADR 0018](./docs/adr/0018-a-local-batch-shows-what-it-sends-and-a-route-keeps-the-type-of-its-counter.md)).
 _Avoid_: Fallback, emulated batch, live batch
 
 **Reference**:

@@ -224,6 +224,8 @@ const batch = new LocalBatch({
 
 Each call is paid, so an answer reaches the reader before an error does. When a call fails with a defect or for a missing or refused key, or the signal aborts, no new call starts, the calls in flight are aborted, and the results that wait are read before the send rejects. A call that was cut this way has no answer and gives no result, but the provider may still bill it. The first read starts the calls, and a call keeps its place until the reader asks for the next result: at most `concurrency` requests are in flight or not yet read. The body of the loop also holds the place, so at a `concurrency` of 1 no call runs during it ([ADR 0017](./docs/adr/0017-a-local-batch-gives-every-answer-to-its-reader-before-its-error-and-the-readers-pace-holds-its-calls-back.md)).
 
+A caller that records what it sent reads it from the batch, as it does from a `Route`: `batch.model`, `batch.providerOptions`, `batch.counter` and `batch.concurrency` ([ADR 0018](./docs/adr/0018-a-local-batch-shows-what-it-sends-and-a-route-keeps-the-type-of-its-counter.md)). They are the values that the batch was built with: a request's own `model` or `providerOptions` still replaces them.
+
 To stop early and keep every paid answer, abort the signal and read on until the send rejects. A `break` or a throw in the loop also stops the calls, but up to `concurrency - 1` paid answers are then not read. A `break` after a defect, a missing or refused key, or an abort still throws that error.
 
 ### Resume after a crash
@@ -311,6 +313,25 @@ for await (const result of batch.send(options)) console.log(result.id);
 | `resumed`   | A `ProviderBatch` whose `reference` holds batches of the same requests on the same routes. A send attaches to them. | `requests`. Nothing new is paid for them, and nothing is counted.                                                                                                                                                                             |
 | `uncounted` | A route, or the `LocalBatch`, has no token counter.                                                                 | `requests` and `attempts`. The cost is not known.                                                                                                                                                                                             |
 
+A caller that must know the cost before it pays can require a counter in its types. A `Route`, a `LocalBatch`, a `WaitForEnd` and a `Failover` keep the type of the counter they were given ([ADR 0018](./docs/adr/0018-a-local-batch-shows-what-it-sends-and-a-route-keeps-the-type-of-its-counter.md)):
+
+```ts
+type CountedSending = Sending & {
+  readonly routes: readonly [Route<TokenCounter>, ...Route<TokenCounter>[]];
+};
+declare function sendWithin(
+  budget: number,
+  sending: CountedSending | LocalBatch<TokenCounter>,
+): void;
+
+const api = anthropic.experimental_batch();
+const counter = new AnthropicTokenCounter();
+sendWithin(5, new WaitForEnd(new Route({ api, model, counter })));
+sendWithin(5, new WaitForEnd(new Route({ api, model }))); // does not compile
+```
+
+A route whose counter may be missing takes `counter: undefined`, and is not counted in its type.
+
 A request with no `maxOutputTokens` gets the model's maximum output (for example 64,000 tokens), so set it to get a tight `cost.high`. The budget is the host's: the package gives the range, and the host compares it.
 
 ## What a call does underneath
@@ -328,7 +349,7 @@ A request with no `maxOutputTokens` gets the model's maximum output (for example
 | `OpenRouterBatch`, status                                                    | `GET …/batches/{id}`: `validating`, `in_progress` and `finalizing` are `pending`; `completed` is `completed`; `failed`, `expired` and `cancelled` are `failed`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `OpenRouterBatch`, results                                                   | `GET …/batches/{id}/results`, then each next page by its `next_cursor`. The AI SDK asks for a lost first page up to 3 times, and for a later page once: the send rejects, and the next one reads the results again. A row's `response.body` goes through the chat model's `doGenerate`, whose `fetch` answers with that body and its `status_code`; a row with an `error`, or a body the chat model refuses, is a `failed` item. An empty first page reads `GET …/batches/{id}`: a `completed` batch rejects with an `Error` that names it, and a `failed`, `expired` or `cancelled` one gives no item.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `ProviderBatch.send(...)`, a file at `reference`                             | After the same price lookup: an entry with no batch throws `UnknownStartError`, whatever the requests are. Else, when each attempt's route is one of the sending's and follows the route of the attempt before it (a refused route has none), its ids are these requests' (the first attempt's are all of them), and its `sha256` is that of those requests as its route fills them and the output's JSON schema, the same steps from the wait on, for every attempt. Else `BatchMismatchError`, and nothing is sent.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| `new LocalBatch({ provider, counter, model, providerOptions, concurrency })` | Keeps the inputs. Nothing is sent.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `new LocalBatch({ provider, counter, model, providerOptions, concurrency })` | Keeps the inputs, and shows each but `provider`. Nothing is sent.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `LocalBatch.send(...)`                                                       | The first read starts the calls. Each request without its own `model` or `providerOptions` takes the batch's, then `ErrGroup.map` of `@zukhruf/async` runs `generateText` for each request through `provider.languageModel(model)`, each as a `LocalCall`. A call keeps its place until the reader asks for the next result: at most `concurrency` requests are in flight or not yet read, and the body of the loop also holds a place. The call looks up the standard price of the language model's `provider` and `modelId` at zero usage before `generateText` (`UnknownPriceError` for a model genai-prices has no price for), and turns its reply, or its error other than a missing or refused key, into a result, a succeeded one with the `cost` or `costError` of its `usage`. The results come in the order in which their calls end. After a defect, a missing or refused key, or an abort no new call starts, the calls in flight are aborted, and the results that wait are read before the send rejects. No requests: no result, and no call.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 
 ## Results
@@ -491,18 +512,22 @@ interface TokenCounter {
 }
 
 // A batch API, such as anthropic.experimental_batch(), and the model that a
-// request without its own goes to.
-class Route {
-  constructor(options: {
-    readonly api: BatchApi; // Extract<Experimental_BatchProvider, { doStartBatch: unknown }>
-    readonly model: string;
-    readonly providerOptions?: ProviderOptions;
-    readonly counter?: TokenCounter;
-  });
+// request without its own goes to. C is the type of its counter: Route<TokenCounter>
+// is a route that counts, and Route one that may count or not.
+class Route<C extends TokenCounter | undefined = TokenCounter | undefined> {
+  constructor(
+    options: {
+      readonly api: BatchApi; // Extract<Experimental_BatchProvider, { doStartBatch: unknown }>
+      readonly model: string;
+      readonly providerOptions?: ProviderOptions;
+    } & (undefined extends C
+      ? { readonly counter?: C }
+      : { readonly counter: C }),
+  );
   readonly api: BatchApi;
   readonly model: string;
   readonly providerOptions: ProviderOptions | undefined; // read what the route sends, e.g. for a request hash
-  readonly counter: TokenCounter | undefined;
+  readonly counter: C;
 }
 
 interface Sending {
@@ -514,11 +539,19 @@ interface Sending {
 }
 // A start whose error proves that no batch exists.
 type Refusal = { readonly route: Route; readonly error: Error };
-class WaitForEnd implements Sending {
-  constructor(route: Route);
+class WaitForEnd<R extends Route = Route> implements Sending {
+  constructor(route: R);
+  readonly routes: readonly [R];
 }
-class Failover implements Sending {
-  constructor(routes: readonly [Route, Route, ...Route[]], stall: StallRule);
+class Failover<
+  Routes extends readonly [Route, Route, ...Route[]] = readonly [
+    Route,
+    Route,
+    ...Route[],
+  ],
+> implements Sending {
+  constructor(routes: Routes, stall: StallRule);
+  readonly routes: Readonly<Routes>;
 }
 
 interface StallRule {
@@ -586,14 +619,24 @@ class ProviderBatch implements Batch {
   send(options: BatchOptions): AsyncIterable<RoutedResult>;
 }
 
-class LocalBatch implements Batch {
-  constructor(options: {
-    readonly provider: LanguageModelProvider; // { languageModel(modelId: string): Exclude<LanguageModel, string> }
-    readonly counter?: TokenCounter;
-    readonly model: string;
-    readonly providerOptions?: ProviderOptions;
-    readonly concurrency: number;
-  });
+// C is the type of its counter, as in a Route.
+class LocalBatch<
+  C extends TokenCounter | undefined = TokenCounter | undefined,
+> implements Batch {
+  constructor(
+    options: {
+      readonly provider: LanguageModelProvider; // { languageModel(modelId: string): Exclude<LanguageModel, string> }
+      readonly model: string;
+      readonly providerOptions?: ProviderOptions;
+      readonly concurrency: number;
+    } & (undefined extends C
+      ? { readonly counter?: C }
+      : { readonly counter: C }),
+  );
+  readonly model: string;
+  readonly providerOptions: ProviderOptions | undefined;
+  readonly counter: C;
+  readonly concurrency: number;
 }
 
 // From @zukhruf/batch/anthropic. With no apiKey, createAnthropic reads

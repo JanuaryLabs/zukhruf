@@ -44,11 +44,12 @@ export interface Sending {
 
 // One route, and the provider's own end: within its window, the provider
 // ends every batch (ADR 0005). No second batch ever starts, and a refused
-// start rejects the send with the route's own error.
-export class WaitForEnd implements Sending {
-  readonly routes: readonly [Route];
+// start rejects the send with the route's own error. It keeps the type of its
+// route, so a caller can require a sending whose route counts (ADR 0018).
+export class WaitForEnd<R extends Route = Route> implements Sending {
+  readonly routes: readonly [R];
 
-  constructor(route: Route) {
+  constructor(route: R) {
     this.routes = [route];
   }
 
@@ -67,12 +68,20 @@ export class WaitForEnd implements Sending {
 // attempt, so one on the last route waits for its end. A route that refuses
 // to start a batch passes the same requests to the next route at once; once
 // the last route refused too, the send waits for its attempts that still
-// run, or, with none, rejects with every refusal (#9138).
-export class Failover implements Sending {
-  readonly routes: readonly [Route, Route, ...Route[]];
+// run, or, with none, rejects with every refusal (#9138). It keeps the type of
+// each route, because routes of two providers have counters of two types (ADR
+// 0018).
+export class Failover<
+  Routes extends readonly [Route, Route, ...Route[]] = readonly [
+    Route,
+    Route,
+    ...Route[],
+  ],
+> implements Sending {
+  readonly routes: Readonly<Routes>;
   readonly #stall: StallRule;
 
-  constructor(routes: readonly [Route, Route, ...Route[]], stall: StallRule) {
+  constructor(routes: Routes, stall: StallRule) {
     this.routes = routes;
     this.#stall = stall;
   }
