@@ -580,6 +580,7 @@ describe('The GrantFailedError of a client whose coordinator could not mint a to
             'The lock coordinator could not grant "product:42"',
           );
           assert.deepEqual(error.cause, new Error(thrown.message));
+          assert.equal(error.cause.stack, undefined);
           assert.ok('stack' in reported);
           assert.equal(reported.stack.split(printed).length, 2);
           assert.deepEqual(
