@@ -1,15 +1,5 @@
 # One class owns the end of a Postgres transaction, and COMMIT is judged by its command tag
 
-Superseded in part on 2026-12-25 (#10575, #10526) by [ADR 0022](./0022-a-postgres-transaction-whose-work-lost-a-part-of-itself-rejects.md), for three rules on Postgres:
-
-- The rule in "No write is lost in silence" that only a statement that nobody read counts, and that the rest commits when a helper read the failure. Now a statement that has not settled when the work resolves counts too, also when something reads it.
-- The last point of the consequences, that a `COMMIT` or `ROLLBACK` of the work is not caught, and with it "where Postgres resolves" in the SQL Server amendment below. Now Postgres rejects too.
-- The rule that the command tag of COMMIT decides alone. `COMMIT` is success only when the transaction that `transaction()` began was still open.
-
-The same ADR adds one exception to "An error that the work throws reaches the caller unchanged": an abort that fires before `transaction()` settled wins over it.
-
-The rules on SQL Server stand, and so does the rest.
-
 Status: Accepted 2026-12-25 (backlog #10511, #10512).
 
 Decision-makers: the main session of #10511 and #10512, on 2026-12-25, from the probes and the leaders in the triage of both items. Ezz has not ruled on it. The error of a rolled back COMMIT follows [ADR 0014](./0014-postgres-js-queryable-takes-a-reserved-connection-and-runs-each-statement-with-parameters-prepared.md).

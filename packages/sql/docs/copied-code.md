@@ -19,7 +19,6 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 - Places: `src/postgres/open-transaction.ts` (the source) and `src/mssql/sqlserver-transaction.ts` (the copy): the class `StatementCall`, the end of the work, and the refusal of a call after it, in the class `OpenTransaction` of each.
 - Extraction: backlog #10631, at a third engine whose driver has transactions of this kind.
 - Same: `reading` and `then`, the text of the refusal, the signal's reason before the refusal, and the late call after an abort that is no unhandled rejection.
-- Only in the source: a call that has not settled when the work resolves counts as unread, and a call that is refused before COMMIT rejects the transaction ([ADR 0022](./adr/0022-a-postgres-transaction-whose-work-lost-a-part-of-itself-rejects.md); zukhruf #10575, open for SQL Server).
 - Differs: which failure ends the transaction. Postgres aborts a transaction at any failed statement and says so only in the command tag of COMMIT, so its class keeps the failures. SQL Server says so by mssql's `rollback` event while the statement runs, and only for some failures, so its class keeps the one that doomed the transaction. SQL Server's calls run one at a time and the commit waits for them, so its class waits for the outcome of each unread statement, where the Postgres class records the outcomes in the order sent.
 - Rule: mirror every fix in both files and name both in the commit.
 

@@ -382,7 +382,7 @@ class WriterLockStore implements LockStore {
   ]);
 });
 
-const postgresStep = `build new PostgresStore(new PostgresDatabase(new NodePostgresQueryable(<its pool>, <its clock>), { schema: <its schema, 'public' if it named none> }), { heartbeatInterval, clock }) of '@zukhruf/mutex/postgres' and '@zukhruf/database/postgres'`;
+const postgresStep = `build new PostgresStore(new PostgresDatabase(new NodePostgresQueryable(<its pool>), { schema: <its schema, 'public' if it named none> }), { heartbeatInterval, clock }) of '@zukhruf/mutex/postgres' and '@zukhruf/database/postgres'`;
 const sqlServerStep = `build new SqlServerStore(new SqlServerDatabase(<its SqlServerQueryable>, { schema: <its schema, 'dbo' if it named none> }), { heartbeatInterval, leaseDuration, clock }) of '@zukhruf/mutex/sqlserver' and '@zukhruf/database/sqlserver'`;
 
 void test.each(
@@ -433,7 +433,7 @@ void test.each(
       engine: 'postgres',
       code: `const open = PostgresStore.open;`,
       what: 'reads PostgresStore.open, which @zukhruf/mutex no longer has',
-      step: 'build new PostgresStore(new PostgresDatabase(new NodePostgresQueryable(<its pool>, <its clock>), { schema }), { … }) in its place',
+      step: 'build new PostgresStore(new PostgresDatabase(new NodePostgresQueryable(<its pool>), { schema }), { … }) in its place',
     },
     {
       title: 'connects with an adapter whose close does something',
@@ -553,7 +553,7 @@ export const other = await PostgresStore.open({ connect: () => replica.connect()
     ),
     ...[3, 4].map(
       (line) =>
-        `${prefix} ${path}:${line} builds a PostgresDatabase over new NodePostgresQueryable(pool, <its clock>) in schema 'public', which this file does 2 times; one source and schema take one PostgresDatabase, which provisions once, so build it once and pass that one to each store by hand.`,
+        `${prefix} ${path}:${line} builds a PostgresDatabase over new NodePostgresQueryable(pool) in schema 'public', which this file does 2 times; one source and schema take one PostgresDatabase, which provisions once, so build it once and pass that one to each store by hand.`,
     ),
     `${prefix} package.json gets @zukhruf/database ^0.8.70 in dependencies, the range of its @zukhruf/mutex; run npm install`,
     `${prefix} package.json gets @zukhruf/sql ^0.8.70 in dependencies, the range of its @zukhruf/mutex; run npm install`,

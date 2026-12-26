@@ -77,7 +77,7 @@ const engines = [
       const server = await new Postgres({
         environment: process.env,
       }).database();
-      const queryable = new NodePostgresQueryable(server.pool(), globalThis);
+      const queryable = new NodePostgresQueryable(server.pool());
       return {
         database: (options) =>
           new PostgresDatabase(queryable, { schema: 'app', ...options }),
@@ -359,7 +359,7 @@ const servers = [
       const server = await new Postgres({
         environment: process.env,
       }).database();
-      const queryable = new NodePostgresQueryable(server.pool(), globalThis);
+      const queryable = new NodePostgresQueryable(server.pool());
       return {
         database: new PostgresDatabase(queryable, { schema: 'app' }),
         // A row lock does not block a read in Postgres; ACCESS EXCLUSIVE does.

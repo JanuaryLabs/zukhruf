@@ -87,7 +87,7 @@ const stores: Readonly<
     objects: 'sequence',
     kept: ['heartbeatInterval', 'clock'],
     connect: '() => <pool>.connect()',
-    source: clocked('<its pool>'),
+    source: 'new NodePostgresQueryable(<its pool>)',
   },
   SqlServerStore: {
     database: 'SqlServerDatabase',
@@ -384,7 +384,7 @@ class Rewrite {
       schema === undefined
         ? `'${fallback}'`
         : this.#file.text(initializer(schema));
-    const key = `${database} over ${store === 'PostgresStore' ? clocked(sourceText) : sourceText} in schema ${schemaText}`;
+    const key = `${database} over ${shownSource} in schema ${schemaText}`;
     const sites = this.#databases.get(key)?.sites ?? [];
     this.#databases.set(key, { database, sites: [...sites, call] });
     const lazy = enclosingFunction(call);
@@ -456,7 +456,7 @@ class Rewrite {
     const [pool] = source.arguments;
     return pool === undefined
       ? undefined
-      : `PostgresDatabase over ${clocked(this.#file.text(pool))} in schema ${schemaText}`;
+      : `PostgresDatabase over new NodePostgresQueryable(${this.#file.text(pool)}) in schema ${schemaText}`;
   }
 
   /** A member with the comments before it. */
@@ -542,14 +542,6 @@ class Rewrite {
       ? exported
       : undefined;
   }
-}
-
-/**
- * The data source over a pool that a next step tells a person to build, with
- * the clock that add-clock-to-node-postgres-queryable adds to the code later.
- */
-function clocked(pool: string): string {
-  return `new NodePostgresQueryable(${pool}, <its clock>)`;
 }
 
 function isRemoved(exported: Export): exported is Removed {

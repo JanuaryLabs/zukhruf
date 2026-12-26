@@ -3,14 +3,9 @@ import type postgres from 'postgres';
 import { untilAborted } from '@zukhruf/async';
 
 import { joinedSignal } from '../postgres/inner-transaction.ts';
-import {
-  OpenTransaction,
-  isOpen,
-  untilRolledBack,
-} from '../postgres/open-transaction.ts';
+import { OpenTransaction } from '../postgres/open-transaction.ts';
 import {
   PostgresConnectionClosedError,
-  PostgresError,
   mapDriverError,
 } from '../postgres/postgres-error.ts';
 import type {
@@ -125,7 +120,6 @@ export class PostgresJsReservedQueryable implements PostgresQueryable {
       work,
       options?.signal,
       options?.isolationLevel,
-      undefined,
     );
   }
 }
@@ -159,29 +153,21 @@ class PostgresJsConnection implements PostgresConnection {
     return this.#ended.signal;
   }
 
-  async query(
+  query(
     sql: string,
     parameters: readonly PostgresParameter[],
     options?: { readonly signal?: AbortSignal },
   ): Promise<readonly PostgresRow[]> {
     const signal = options?.signal;
-    // The borrower's `destroy()` cancels the statement on the server too.
-    const cancelled = joinedSignal(signal, this.#returned.signal);
-    const running = this.#counted(() =>
-      run(this.#sql, sql, parameters, cancelled),
+    return this.#call(
+      () => run(this.#sql, sql, parameters, this.#cancelled(signal)),
+      signal,
     );
-    try {
-      return await untilAborted(running, joinedSignal(signal, this.#lent));
-    } catch (error) {
-      this.#failed(error);
-      throw error;
-    }
   }
 
   /**
    * Commits when the work resolves and gives the work's value, and rolls back
-   * when it throws or the signal aborts, as `PostgresJsReservedQueryable`
-   * does.
+   * when it throws or the signal aborts, as `PostgresJsReservedQueryable` does.
    */
   transaction<T>(
     work: (transaction: PostgresQueryable) => Promise<T>,
@@ -190,17 +176,28 @@ class PostgresJsConnection implements PostgresConnection {
       readonly isolationLevel?: PostgresIsolationLevel;
     },
   ): Promise<T> {
-    return this.#counted(() =>
-      onReserved(this.#sql, work, options?.signal, options?.isolationLevel, {
-        returned: this.#returned.signal,
-        lent: this.#lent,
-        failed: (error) => this.#failed(error),
-      }),
+    const signal = options?.signal;
+    return this.#call(
+      () =>
+        onReserved(
+          this.#sql,
+          work,
+          this.#cancelled(signal),
+          options?.isolationLevel,
+        ),
+      signal,
     );
   }
 
-  /** Counts a call until it ended on the server, also when an abort rejected its caller before that. */
-  async #counted<T>(start: () => Promise<T>): Promise<T> {
+  /** The signal of a statement: the caller's, and the borrower's `destroy()`, which cancels it on the server. */
+  #cancelled(signal: AbortSignal | undefined): AbortSignal | undefined {
+    return joinedSignal(signal, this.#returned.signal);
+  }
+
+  async #call<T>(
+    start: () => Promise<T>,
+    signal: AbortSignal | undefined,
+  ): Promise<T> {
     this.#lent.throwIfAborted();
     this.#running += 1;
     const running = start();
@@ -208,16 +205,16 @@ class PostgresJsConnection implements PostgresConnection {
       this.#running -= 1;
     };
     running.then(end, end);
-    return running;
-  }
-
-  /** Tells `ended` of a connection that a call found closed. */
-  #failed(error: unknown): void {
-    if (
-      error instanceof PostgresConnectionClosedError &&
-      !this.#returned.signal.aborted
-    )
-      this.#ended.abort(error);
+    try {
+      return await untilAborted(running, joinedSignal(signal, this.#lent));
+    } catch (error) {
+      if (
+        error instanceof PostgresConnectionClosedError &&
+        !this.#returned.signal.aborted
+      )
+        this.#ended.abort(error);
+      throw error;
+    }
   }
 
   release(): void {
@@ -293,15 +290,8 @@ function hasCode(error: unknown, code: string): boolean {
  * item of an array that its body gives (`UnwrapPromiseArray`), and the port
  * gives the value as the work gave it. postgres.js throws an error of its own
  * for a COMMIT that Postgres answered with ROLLBACK (postgres/src/index.js:330).
- *
- * `sql.begin` sends COMMIT and ROLLBACK itself, and postgres.js closes a
- * connection that it gets back inside a transaction (postgres/src/pool.js:745).
- * So no later call can run in this one, and an abort rejects at once.
- *
- * The question whether the transaction is still open goes out as the body
- * settles, in the flight of the COMMIT or ROLLBACK that `sql.begin` then sends.
  */
-function inPool<T>(
+async function inPool<T>(
   sql: postgres.Sql,
   work: (transaction: PostgresQueryable) => Promise<T>,
   signal: AbortSignal | undefined,
@@ -310,60 +300,32 @@ function inPool<T>(
   // The pool until `sql.begin` gives the connection that it leased: the work
   // gets its transaction only then.
   let connection: postgres.ISql = sql;
-  const open: OpenTransaction = new OpenTransaction(
-    async (text, parameters, statementSignal) => {
-      const rows = await run(connection, text, parameters, statementSignal);
-      await open.answered(commands(rows), () => asked(connection));
-      return rows;
-    },
+  const open = new OpenTransaction((text, parameters, statementSignal) =>
+    run(connection, text, parameters, statementSignal),
   );
-  let wasOpen: Promise<boolean | undefined> = Promise.resolve(true);
   const body = async (transaction: postgres.TransactionSql) => {
     signal?.throwIfAborted();
     connection = transaction;
-    open.began();
-    try {
-      const value = await open.run(work, signal);
-      signal?.throwIfAborted();
-      return { value };
-    } finally {
-      wasOpen = asked(transaction);
-    }
+    const value = await open.run(work, signal);
+    return { value };
   };
-  const inBegin = async (): Promise<T> => {
-    const begun =
-      level === undefined
-        ? sql.begin(body)
-        : sql.begin(`isolation level ${level}`, body);
-    try {
-      const { value } = await begun.signal(signal);
-      return value;
-    } catch (error) {
-      if (hasCode(error, 'TRANSACTION_ROLLED_BACK'))
-        await open.committed('ROLLBACK');
-      throw mapDriverError(error);
-    }
-  };
-  const ended = open.end(
-    {
-      work: inBegin,
-      // `sql.begin` resolved, so Postgres answered its COMMIT with COMMIT.
-      commit: async () => ((await wasOpen) === true ? 'COMMIT' : undefined),
-      rollback: async () => (await wasOpen) !== false,
-    },
-    signal,
-  );
-  return untilAborted(ended, signal);
-}
-
-/** The lending of a connection to a borrower, which can end under a transaction. */
-interface Lending {
-  /** Aborts when the borrower gives the connection up. */
-  readonly returned: AbortSignal;
-  /** Aborts then too, and when a call found the connection closed. */
-  readonly lent: AbortSignal;
-  /** Takes the failure of the ROLLBACK, which the caller does not get. */
-  readonly failed: (error: unknown) => void;
+  const begun =
+    level === undefined
+      ? sql.begin(body)
+      : sql.begin(`isolation level ${level}`, body);
+  let value: T;
+  try {
+    ({ value } = await untilAborted(begun.signal(signal), signal));
+  } catch (error) {
+    if (hasCode(error, 'TRANSACTION_ROLLED_BACK'))
+      await open.committed('ROLLBACK');
+    throw await untilAborted(
+      open.rollbackFailure(mapDriverError(error)),
+      signal,
+    );
+  }
+  await open.committed('COMMIT');
+  return value;
 }
 
 /**
@@ -372,181 +334,57 @@ interface Lending {
  * work, as Npgsql prepends it to the next command (`NpgsqlTransaction.Init`).
  * postgres.js sends each statement without waiting for the one before it, so
  * COMMIT goes out right after the statements that the work left unawaited.
- * A statement that goes out before the answer to BEGIN runs only in a
- * transaction (`runInTransaction`), so a BEGIN that Postgres refuses stores
- * nothing.
- *
- * When a borrower holds the connection, each step ends when the lending does.
  */
 async function onReserved<T>(
   sql: postgres.ReservedSql,
   work: (transaction: PostgresQueryable) => Promise<T>,
   signal: AbortSignal | undefined,
   level: PostgresIsolationLevel | undefined,
-  lending: Lending | undefined,
 ): Promise<T> {
   signal?.throwIfAborted();
   // The outcome of BEGIN, once it went out.
-  const outcomes: Promise<void>[] = [];
+  const begun: Promise<unknown>[] = [];
   const begin = () => {
-    if (outcomes.length > 0) return;
+    if (begun.length > 0) return;
     const outcome = run(
       sql,
       level === undefined ? 'BEGIN' : `BEGIN ISOLATION LEVEL ${level}`,
       [],
       undefined,
-    ).then(() => open.began());
+    );
     outcome.catch(reported);
-    outcomes.push(outcome);
+    begun.push(outcome);
   };
-  const send = async (
-    text: string,
-    parameters: readonly PostgresParameter[],
-    statementSignal: AbortSignal | undefined,
-  ) => {
+  const open = new OpenTransaction((text, parameters, statementSignal) => {
     begin();
-    if (open.begun) return run(sql, text, parameters, statementSignal);
-    try {
-      return await runInTransaction(sql, text, parameters, statementSignal);
-    } catch (error) {
-      // Outside a transaction: Postgres refused BEGIN, and that is the cause.
-      // Any other failure goes out at once, in the order of the answers.
-      if (error instanceof PostgresError && error.sqlState === '25P01')
-        await Promise.all(outcomes);
-      throw error;
-    }
-  };
-  const open: OpenTransaction = new OpenTransaction(
-    async (text, parameters, statementSignal) => {
-      const rows = await send(text, parameters, statementSignal);
-      await open.answered(commands(rows), () => asked(sql));
-      return rows;
-    },
-  );
-  return open.end(
-    {
-      work: () =>
-        untilAborted(
-          open.run(work, joinedSignal(signal, lending?.returned)),
-          lending?.lent,
-        ),
-      commit: async () => {
-        begin();
-        // In the flight of the COMMIT, since postgres.js waits for no answer.
-        const wasOpen = asked(sql);
-        const [command = ''] = commands(
-          await untilAborted(run(sql, 'COMMIT', [], undefined), lending?.lent),
-        );
-        // Postgres answers the COMMIT after a BEGIN that it refused with COMMIT.
-        await Promise.all(outcomes);
-        // Outside a transaction too, so only a question that succeeded shows
-        // that one was open: a question that failed in one aborted it.
-        const open = await wasOpen;
-        return open === true || command !== 'COMMIT' ? command : undefined;
-      },
-      rollback: async () => {
-        if (outcomes.length === 0) return true;
-        try {
-          return await untilAborted(
-            untilRolledBack((text) => run(sql, text, [], undefined)),
-            lending?.lent,
-          );
-        } catch (error) {
-          // The borrower gave the connection up: that is the error. Any other
-          // failure is the end of the connection, and the error of the work
-          // stays the one that the caller gets.
-          lending?.returned.throwIfAborted();
-          lending?.failed(error);
-          return true;
-        }
-      },
-    },
-    signal,
-  );
-}
-
-/** Asks Postgres whether a transaction is open on the connection. */
-function asked(sql: postgres.ISql): Promise<boolean | undefined> {
-  return isOpen((text) => run(sql, text, [], undefined));
-}
-
-/** One result of a text of several statements: postgres.js gives an array of them where it gives the rows of one statement. */
-type Result = PostgresRow & readonly PostgresRow[];
-
-/** The command tags of an answer of postgres.js, one for each statement of the text. A COPY is answered with a stream, which has none. */
-function commands(answer: object): string[] {
-  if ('command' in answer)
-    return typeof answer.command === 'string' ? [answer.command] : [];
-  return Array.isArray(answer) ? answer.flatMap(commands) : [];
-}
-
-/** The failure of a BEGIN, which each statement after it rejects with, and the transaction too. */
-function reported(): void {}
-
-/**
- * Two statements that change nothing in a transaction, and that Postgres
- * refuses outside one: with 25P01, also in the implicit transaction of a
- * pipeline or of a text of several statements.
- */
-const ONLY_IN_TRANSACTION = [
-  'SAVEPOINT zukhruf_begun',
-  'RELEASE zukhruf_begun',
-] as const;
-
-/** A text that begins with a ROLLBACK TO SAVEPOINT. A comment in a comment hides it: the call then fails with 25P02. */
-const BEGINS_WITH_ROLLBACK_TO =
-  /^(?:[\s;]|--[^\n\r]*(?=[\n\r])|\/\*(?:[^*]+(?=\*)|\*(?!\/))*\*\/)*rollback\s+(?:(?:work|transaction)\s+)?to\b/i;
-
-/**
- * Sends one statement that Postgres runs only in a transaction, before the
- * client knows whether BEGIN succeeded. Postgres skips the rest of a pipeline
- * up to its Sync, and the rest of a simple query, after an error. A text
- * without parameters can hold several statements, which only the simple
- * protocol takes. A text that begins with `ROLLBACK TO` goes as it is:
- * Postgres refuses it outside a transaction, and it must reach a transaction
- * that a failure aborted, where a SAVEPOINT is refused.
- */
-function runInTransaction(
-  sql: postgres.ReservedSql,
-  text: string,
-  parameters: readonly PostgresParameter[],
-  signal: AbortSignal | undefined,
-): Promise<readonly PostgresRow[]> {
-  const [savepoint, release] = ONLY_IN_TRANSACTION;
-  if (parameters.length === 0) {
-    if (BEGINS_WITH_ROLLBACK_TO.test(text))
-      return run(sql, text, parameters, signal);
-    return sql
-      .unsafe<Result[]>(`${savepoint};${release};\n${text}`)
-      .signal(signal)
-      .then(
-        (answer) => {
-          // The stream of a COPY.
-          if (!Array.isArray(answer)) return answer;
-          const [, , ...results] = answer;
-          const [only] = results;
-          return only !== undefined && results.length === 1 ? only : results;
-        },
-        (error: unknown) => {
-          throw mapDriverError(error);
-        },
-      );
+    return run(sql, text, parameters, statementSignal);
+  });
+  let value: T;
+  try {
+    value = await open.run(work, signal);
+  } catch (error) {
+    if (begun.length > 0) await run(sql, 'ROLLBACK', [], undefined);
+    const failure = await open.rollbackFailure(error);
+    // After a BEGIN that Postgres refused, that refusal is the cause.
+    if (open.failedWith(failure)) await Promise.all(begun);
+    throw failure;
   }
-  const statement = sql.unsafe(text, [...parameters], { prepare: true });
-  const pipeline = sql.batch([
-    sql.unsafe(savepoint, [], { prepare: false }),
-    sql.unsafe(release, [], { prepare: false }),
-    statement,
-  ]);
-  // The batch takes the cancel of each of its statements.
-  void statement.signal(signal);
-  return pipeline.then(
-    ([, , rows]) => rows,
+  begin();
+  const command = await sql.unsafe('COMMIT').then(
+    (result) => result.command,
     (error: unknown) => {
       throw mapDriverError(error);
     },
   );
+  // The statements after a BEGIN that Postgres refused ran outside a
+  // transaction, and Postgres answers their COMMIT with COMMIT.
+  await Promise.all(begun);
+  await open.committed(command);
+  return value;
 }
+
+/** The failure of a BEGIN, which the transaction rejects with after its COMMIT, or after its ROLLBACK when a statement failed too. */
+function reported(): void {}
 
 /**
  * Sends one statement with its positional parameters, and gives the driver's

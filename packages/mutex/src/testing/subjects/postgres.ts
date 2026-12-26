@@ -52,7 +52,7 @@ export async function postgresFixture(
  * once its sessions are idle.
  */
 export const postgresStore = (pool: pg.Pool) =>
-  storeOn(new NodePostgresQueryable(pool, globalThis), 5_000, globalThis);
+  storeOn(new NodePostgresQueryable(pool), 5_000, globalThis);
 
 export const postgresPoolConfig = (
   location: string,
@@ -135,7 +135,7 @@ export const partitionable: Partitionable = {
     stack.use(hop);
     return {
       store: storeOn(
-        new NodePostgresQueryable(host.pool, globalThis),
+        new NodePostgresQueryable(host.pool),
         this.heartbeatInterval,
         clock,
       ),
@@ -158,7 +158,7 @@ export const sessionControl: SessionControl = {
     const admin = await adminOf(location);
     return {
       store: storeOn(
-        new NodePostgresQueryable(host.pool, globalThis),
+        new NodePostgresQueryable(host.pool),
         heartbeatInterval,
         globalThis,
       ),
@@ -206,7 +206,7 @@ export const sessionControl: SessionControl = {
     // The provision and isHeld run on a pool of their own: a statement of
     // theirs must not run on the connection that the test kills.
     const host = postgresPool({ connectionString: location });
-    const pooled = new NodePostgresQueryable(host.pool, globalThis);
+    const pooled = new NodePostgresQueryable(host.pool);
     const source: PostgresDataSource = {
       query: (text, parameters, options) =>
         pooled.query(text, parameters, options),
@@ -283,11 +283,7 @@ export const poolControl: PoolControl = {
   async pooled(location, size) {
     const host = postgresPool({ connectionString: location, max: size });
     return {
-      store: storeOn(
-        new NodePostgresQueryable(host.pool, globalThis),
-        200,
-        globalThis,
-      ),
+      store: storeOn(new NodePostgresQueryable(host.pool), 200, globalThis),
       async nextBorrowerHoldsALock() {
         const borrower = await host.pool.connect();
         try {

@@ -127,7 +127,7 @@ server: the client closed /news?q=rotate+key
 
 ## Example 2: a Postgres store over `NodePostgresQueryable`
 
-`NodePostgresQueryable` of `@zukhruf/sql` cancels the query on the server when its signal aborts. The second argument of `NodePostgresQueryable` is the clock, `globalThis` in an app. The program holds a lock on the table in another transaction, so the read of the store waits until the queryable cancels it. Start a server and give its URL:
+`NodePostgresQueryable` of `@zukhruf/sql` cancels the query on the server when its signal aborts. The program holds a lock on the table in another transaction, so the read of the store waits until the queryable cancels it. Start a server and give its URL:
 
 ```sh
 docker run -d --rm -p 5432:5432 -e POSTGRES_PASSWORD=recipe postgres:latest
@@ -151,7 +151,7 @@ await pool.query(`
 // The port of @zukhruf/sql over the pool: on the abort of a query's signal it
 // cancels the query on the server with pg_cancel_backend.
 const store = new PostgresPassageStore({
-  queryable: new NodePostgresQueryable(pool, globalThis),
+  queryable: new NodePostgresQueryable(pool),
   passages: 'docs_passages',
   metadata: (columns) => columns,
 });

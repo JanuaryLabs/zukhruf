@@ -23,9 +23,7 @@ import { SqlServerDatabase } from '@zukhruf/database/sqlserver';
 import { open } from '@zukhruf/sqlite-open';
 
 new SqliteDatabase(open(path));
-new PostgresDatabase(new NodePostgresQueryable(pool, globalThis), {
-  schema: 'app',
-});
+new PostgresDatabase(new NodePostgresQueryable(pool), { schema: 'app' });
 new SqlServerDatabase(new MssqlDataSource(login), { schema: 'dbo' });
 ```
 
@@ -79,12 +77,9 @@ const count = sqliteDatabase.transaction((transaction) => {
 A database over a data source of `@zukhruf/sql` (`NodePostgresQueryable`, `PostgresJsQueryable`, `MssqlDataSource`) lends one connection of its pool to one caller with `reserve`: its session keeps its settings, TEMP tables and session locks between calls until the caller releases or destroys it ([sql ADR 0019](../sql/docs/adr/0019-a-data-source-lends-one-connection-with-reserve-which-the-borrower-releases-or-destroys.md)). On a database over one connection (`PostgresJsReservedQueryable`) and on SQLite, `reserve` does not compile.
 
 ```ts
-const database = new PostgresDatabase(
-  new NodePostgresQueryable(pool, globalThis),
-  {
-    schema: 'app',
-  },
-);
+const database = new PostgresDatabase(new NodePostgresQueryable(pool), {
+  schema: 'app',
+});
 {
   await using connection = await database.reserve({ signal });
   await connection.query('SELECT pg_advisory_lock($1::bigint)', [lock]);

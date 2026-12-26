@@ -29,7 +29,7 @@ const servers = [
       const server = await new Postgres({
         environment: process.env,
       }).database();
-      const queryable = new NodePostgresQueryable(server.pool(), globalThis);
+      const queryable = new NodePostgresQueryable(server.pool());
       return {
         database: (options) =>
           new PostgresDatabase(queryable, { schema: 'app', ...options }),

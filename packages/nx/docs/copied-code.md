@@ -99,11 +99,6 @@ Both turn the `implementation` of an entry (`./dist/….js`) into its source (`.
 **`src/migrations/typescript-rewrite/import-adder.ts` (`ImportAdder.local`) → `src/migrations/update-0-8-801/name-docker-engine-api-types.ts` (`rewrite`, with `boundNames`).**
 Both import a name that the file has as `Zukhruf<Name>`. What differs: the source adds 2, 3, … when the alias is taken too, writes `zukhruf<Name>` for a name that starts with a small letter, and counts every identifier of the file as taken. The copy repeats the prefix, and counts only the names that clash with an imported type, because the `X` in `EngineApi.X` is an identifier too and would alias every type. Mirror every fix of the alias in both, and name both files in the commit. A third place that writes the alias extracts it (backlog #11197).
 
-## The files of a library that it does not ship
-
-**`packages/eslint/src/files.ts` (`TESTS`, `TEST_SUPPORT`, `SCRIPTS`, `CONFIG_FILES`, `EVALS`, `BENCHMARKS`, `E2E`, `IMAGES`, as `island/recommended/library` of `packages/eslint/src/island/plugin.ts` leaves them out) → `src/migrations/update-0-8-813/add-clock-to-node-postgres-queryable.ts` (`NOT_SHIPPED`).**
-Both say which files of a library run as programs of their own, so they may use `globalThis` as the clock (root ADR 0004). What differs: the globs of the copy name no extensions, because the migration reads only TypeScript files. @zukhruf/eslint does not export its lists. The copy says what was true at its release, so a later change of the lists does not reach it.
-
 ## Found when copy-check began to read shipped code (2026-12-16)
 
 | Copy                                                                                                                                       | Source                                                                      | What changed                                                                                                                                   |

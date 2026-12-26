@@ -25,19 +25,16 @@ const pool = new pg.Pool({
   keepAlive: true,
   keepAliveInitialDelayMillis: 10_000,
 });
-const database = new PostgresDatabase(
-  new NodePostgresQueryable(pool, globalThis),
-  {
-    schema: 'public',
-  },
-);
+const database = new PostgresDatabase(new NodePostgresQueryable(pool), {
+  schema: 'public',
+});
 
 const mutex = new Mutex(
   new PostgresStore(database, { heartbeatInterval: 5_000, clock: globalThis }),
 );
 ```
 
-The database must be a `PostgresDatabase<PostgresDataSource>`: its queryable is a pool that lends one connection with `reserve()`, such as `NodePostgresQueryable` of `@zukhruf/sql/pg` or `PostgresJsQueryable` of `@zukhruf/sql/postgres-js`. The second argument of `NodePostgresQueryable` is the clock, `globalThis` in an app. A database over one reserved connection has no second session to lend, and the database that a transaction's work gets (`PostgresDatabaseTransaction`) is another type: neither compiles as the store's database.
+The database must be a `PostgresDatabase<PostgresDataSource>`: its queryable is a pool that lends one connection with `reserve()`, such as `NodePostgresQueryable` of `@zukhruf/sql/pg` or `PostgresJsQueryable` of `@zukhruf/sql/postgres-js`. A database over one reserved connection has no second session to lend, and the database that a transaction's work gets (`PostgresDatabaseTransaction`) is another type: neither compiles as the store's database.
 
 ## Why
 

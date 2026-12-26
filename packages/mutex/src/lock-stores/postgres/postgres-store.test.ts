@@ -31,7 +31,7 @@ const storeOver = (
   database: { readonly schema: string; readonly migrate?: boolean },
 ) =>
   new PostgresStore(
-    new PostgresDatabase(new NodePostgresQueryable(pool, globalThis), database),
+    new PostgresDatabase(new NodePostgresQueryable(pool), database),
     { heartbeatInterval, clock: globalThis },
   );
 
