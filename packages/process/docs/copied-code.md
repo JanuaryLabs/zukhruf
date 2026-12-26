@@ -89,11 +89,9 @@ The Rule of Three counts places, not packages. Code that a second place needs is
 
 **A clock of `@sinonjs/fake-timers` that counts the waits that begin on it (tests) (#11069).**
 
-- Places: `CountedClock` in `src/testing/counted-clock.ts`, and the `clock` with its `started` count in one test of `packages/async/src/sliding-window-rate-limiter.test.ts` and in one of `packages/async/src/token-bucket-rate-limiter.test.ts`, each "on a chain of a few timers".
-- Same: `setTimeout` adds one to a count and passes the wait on to the clock of `createClock()`.
-- Differs: the two of `@zukhruf/async` are object literals inside their test. `CountedClock` is a class, because tests of three files use it, and it moves the time too.
-- `TestClock` of `@zukhruf/testing` counts only the armed timers, and `@zukhruf/testing` depends on this package.
-- Three places hold it, so its extraction is due.
+- Place: `CountedClock` in `src/testing/counted-clock.ts`, a class because tests of three files use it. No copy is left.
+- Its two copies were in `packages/async/src/sliding-window-rate-limiter.test.ts` and `packages/async/src/token-bucket-rate-limiter.test.ts`. They are gone since #11082: each only limited the number of timers of one long wait, so the test now fires at most 3 timers with `nextAsync()` of `createClock()` and checks the time of the grant.
+- Why it stays here: `TestClock` of `@zukhruf/testing` counts only the armed timers, and `@zukhruf/testing` depends on this package, so an import of it in a test here makes a build cycle, which the [root ADR 0001](../../../docs/adr/0001-zukhruf-is-a-layered-standard-library.md) forbids.
 
 ## Found when copy-check began to read shipped code (2026-12-16)
 
