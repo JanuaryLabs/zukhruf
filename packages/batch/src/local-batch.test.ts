@@ -463,6 +463,150 @@ describe('LocalBatch', () => {
     assert.equal(graded?.status, 'succeeded');
   });
 
+  test('a provider that refuses each request 4 times and then answers fails them all at the default maxRetries, and answers them all at a maxRetries of 4', async () => {
+    // Arrange
+    const recovering = () => {
+      const model: MockLanguageModelV4 = new MockLanguageModelV4({
+        provider: 'anthropic.messages',
+        modelId: 'claude-haiku-4-5',
+        doGenerate: async () => {
+          if (model.doGenerateCalls.length <= 4) throw rateLimited();
+          return reply('{"score":2}');
+        },
+      });
+      return model;
+    };
+    const byDefault = { first: recovering(), second: recovering() };
+    const patient = { first: recovering(), second: recovering() };
+    const options = { model: 'm', concurrency: 1 };
+    const send = {
+      requests: [
+        { id: 'q1', type: 'text', model: 'first', prompt: 'p' },
+        { id: 'q2', type: 'text', model: 'second', prompt: 'p' },
+      ],
+      output: Output.object({ schema: score }),
+      signal: undefined,
+    } as const;
+
+    // Act
+    const failed = await collect(
+      new LocalBatch({
+        ...options,
+        provider: new MockProviderV4({ languageModels: byDefault }),
+      }).send(send),
+    );
+    const answered = await collect(
+      new LocalBatch({
+        ...options,
+        provider: new MockProviderV4({ languageModels: patient }),
+        maxRetries: 4,
+      }).send(send),
+    );
+
+    // Assert
+    assert.deepEqual(
+      failed.map((result) =>
+        result.status === 'failed' ? result.error.statusCode : result.status,
+      ),
+      [429, 429],
+    );
+    assert.equal(byDefault.first.doGenerateCalls.length, 3);
+    assert.equal(byDefault.second.doGenerateCalls.length, 3);
+    assert.deepEqual(
+      answered.map((result) =>
+        result.status === 'succeeded' ? result.output : result.status,
+      ),
+      [{ score: 2 }, { score: 2 }],
+    );
+    assert.equal(patient.first.doGenerateCalls.length, 5);
+    assert.equal(patient.second.doGenerateCalls.length, 5);
+  });
+
+  test('a maxRetries of 0 gives a failed result after 1 call', async () => {
+    // Arrange
+    const busy = new MockLanguageModelV4({
+      provider: 'anthropic.messages',
+      modelId: 'claude-haiku-4-5',
+      doGenerate: async () => {
+        throw rateLimited();
+      },
+    });
+    const batch = new LocalBatch({
+      provider: new MockProviderV4({ languageModels: { m: busy } }),
+      model: 'm',
+      concurrency: 1,
+      maxRetries: 0,
+    });
+
+    // Act
+    const [result] = await collect(
+      batch.send({
+        requests: [{ id: 'q1', type: 'text', prompt: 'p' }],
+        output: Output.object({ schema: score }),
+        signal: undefined,
+      }),
+    );
+
+    // Assert
+    assert.equal(result?.status, 'failed');
+    assert.equal(result.error.statusCode, 429);
+    assert.equal(busy.doGenerateCalls.length, 1);
+  });
+
+  test('a LocalBatch with no maxRetries shows the number of retries that generateText makes by default', async () => {
+    // Arrange
+    const busy = new MockLanguageModelV4({
+      doGenerate: async () => {
+        throw rateLimited();
+      },
+    });
+    const batch = new LocalBatch({
+      provider: new MockProviderV4({ languageModels: {} }),
+      model: 'm',
+      concurrency: 1,
+    });
+
+    // Act
+    const generated = generateText({ model: busy, prompt: 'p' });
+
+    // Assert
+    await assert.rejects(generated, { name: 'AI_RetryError' });
+    assert.equal(batch.maxRetries, busy.doGenerateCalls.length - 1);
+  });
+
+  void parameterized.each([-1, 1.5, Number.NaN, Infinity], (maxRetries) =>
+    test(`a maxRetries of ${maxRetries} rejects the send, and no request leaves`, async () => {
+      // Arrange
+      const model = new MockLanguageModelV4({
+        provider: 'anthropic.messages',
+        modelId: 'claude-haiku-4-5',
+        doGenerate: async () => reply('{"score":2}'),
+      });
+      const batch = new LocalBatch({
+        provider: new MockProviderV4({ languageModels: { m: model } }),
+        model: 'm',
+        concurrency: 1,
+        maxRetries,
+      });
+
+      // Act
+      const sent = collect(
+        batch.send({
+          requests: [{ id: 'q1', type: 'text', prompt: 'p' }],
+          output: Output.object({ schema: score }),
+          signal: undefined,
+        }),
+      );
+
+      // Assert
+      await assert.rejects(sent, {
+        name: 'RangeError',
+        message: `maxRetries must be an integer of 0 or more, not ${maxRetries}`,
+      });
+      assert.equal(model.doGenerateCalls.length, 0);
+    }),
+  );
+
   test('a 401 after a 429 stops the batch with the status code of the 401, after 2 calls', async () => {
     // Arrange
     let calls = 0;
@@ -3157,23 +3301,28 @@ describe('A paid reply of a LocalBatch', () => {
 });
 
 describe('What a LocalBatch sends', () => {
-  test('is read from it: the model, provider options, counter and concurrency it was built with', () => {
+  test('is read from it: the model, provider options, counter, concurrency and maxRetries it was built with', () => {
     // Arrange
     const sent = {
       model: 'claude-haiku-4-5',
       providerOptions: { anthropic: { effort: 'low' } },
       counter: { count: async () => new Map() },
       concurrency: 8,
+      maxRetries: 10,
     };
 
     // Act
-    const { model, providerOptions, counter, concurrency } = new LocalBatch({
-      provider: new MockProviderV4({ languageModels: {} }),
-      ...sent,
-    });
+    const { model, providerOptions, counter, concurrency, maxRetries } =
+      new LocalBatch({
+        provider: new MockProviderV4({ languageModels: {} }),
+        ...sent,
+      });
 
     // Assert
-    assert.deepEqual({ model, providerOptions, counter, concurrency }, sent);
+    assert.deepEqual(
+      { model, providerOptions, counter, concurrency, maxRetries },
+      sent,
+    );
   });
 
   test('has no provider options and no counter when it was built without them', () => {

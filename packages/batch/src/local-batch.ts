@@ -27,6 +27,10 @@ import { ModelPrices, noUsage } from './model-prices.ts';
 type Arrival =
   { readonly result: BatchResult; readonly read: Latch } | 'settled';
 
+// The default of generateText, in prepareRetries of the ai package, which does
+// not export it.
+const sdkMaxRetries = 2;
+
 // Sends each request as its own generateText call through the provider, at
 // most concurrency at once, for a provider that has no batch API
 // (OpenRouter): full price, no wait. Each result comes as soon as its call
@@ -39,9 +43,10 @@ type Arrival =
 // for. It leaves as every error of the package does (ADR 0015). Every answer
 // that waits is read before that error, and the reader's pace holds the calls
 // back (ADR 0017). counter, when given, counts the requests for an estimate
-// before a send (ADR 0010), and C is its type, as in a Route. A caller that
-// records what a local batch sends reads its model, providerOptions, counter
-// and concurrency from it (ADR 0018).
+// before a send (ADR 0010), and C is its type, as in a Route. maxRetries is
+// here and not in a Route, because a provider's batch API waits for capacity
+// itself. A caller that records what a local batch sends reads its model,
+// providerOptions, counter, concurrency and maxRetries from it (ADR 0018).
 export class LocalBatch<
   C extends TokenCounter | undefined = TokenCounter | undefined,
 > implements Batch {
@@ -49,6 +54,7 @@ export class LocalBatch<
   readonly providerOptions: ProviderOptions | undefined;
   readonly counter: C;
   readonly concurrency: number;
+  readonly maxRetries: number;
   readonly #provider: LanguageModelProvider;
   readonly #defaults: BatchDefaults;
   readonly #prices = new ModelPrices({});
@@ -61,6 +67,7 @@ export class LocalBatch<
       readonly model: string;
       readonly providerOptions?: ProviderOptions;
       readonly concurrency: number;
+      readonly maxRetries?: number;
     } & (undefined extends C
       ? { readonly counter?: C }
       : { readonly counter: C }),
@@ -71,17 +78,20 @@ export class LocalBatch<
     model,
     providerOptions,
     concurrency,
+    maxRetries = sdkMaxRetries,
   }: {
     readonly provider: LanguageModelProvider;
     readonly counter: C;
     readonly model: string;
     readonly providerOptions?: ProviderOptions;
     readonly concurrency: number;
+    readonly maxRetries?: number;
   }) {
     this.model = model;
     this.providerOptions = providerOptions;
     this.counter = counter;
     this.concurrency = concurrency;
+    this.maxRetries = maxRetries;
     this.#provider = provider;
     this.#defaults = new BatchDefaults({
       model,
@@ -97,6 +107,12 @@ export class LocalBatch<
     output,
     signal,
   }: BatchOptions): AsyncIterable<BatchResult> {
+    // The AI SDK refuses such a number with an AISDKError in each call, which
+    // would make every request a failed result.
+    if (!(Number.isInteger(this.maxRetries) && this.maxRetries >= 0))
+      throw new RangeError(
+        `maxRetries must be an integer of 0 or more, not ${this.maxRetries}`,
+      );
     const left = new AbortController();
     const arrivals: Arrival[] = [];
     const arrived = new Cond();
@@ -119,6 +135,7 @@ export class LocalBatch<
           prices: this.#prices,
           request: this.#defaults.request(request),
           output,
+          maxRetries: this.maxRetries,
           signal: groupSignal,
         });
         const result = await call.result();

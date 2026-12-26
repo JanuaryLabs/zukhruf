@@ -42,6 +42,7 @@ export class LocalCall {
   readonly #prices: ModelPrices;
   readonly #request: ModelRequest;
   readonly #output: Output.Output<unknown>;
+  readonly #maxRetries: number;
   readonly #signal: AbortSignal;
 
   constructor({
@@ -49,18 +50,21 @@ export class LocalCall {
     prices,
     request,
     output,
+    maxRetries,
     signal,
   }: {
     readonly provider: LanguageModelProvider;
     readonly prices: ModelPrices;
     readonly request: ModelRequest;
     readonly output: Output.Output<unknown>;
+    readonly maxRetries: number;
     readonly signal: AbortSignal;
   }) {
     this.#provider = provider;
     this.#prices = prices;
     this.#request = request;
     this.#output = output;
+    this.#maxRetries = maxRetries;
     this.#signal = signal;
   }
 
@@ -140,6 +144,7 @@ export class LocalCall {
       ...options,
       model,
       output: settled(this.#output),
+      maxRetries: this.#maxRetries,
       abortSignal: this.#signal,
     });
     const { response, providerMetadata } = reply.finalStep;

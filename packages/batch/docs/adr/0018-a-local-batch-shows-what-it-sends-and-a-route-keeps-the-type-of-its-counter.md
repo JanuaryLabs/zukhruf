@@ -1,5 +1,7 @@
 # A local batch shows what it sends, and a route keeps the type of its counter
 
+Amended on 2026-12-26 (#11442): `LocalBatch` also has the readonly field `maxRetries`, the number of retries that it gives to each call of the AI SDK. A `Route` has no such field, because a provider's batch API waits for capacity itself.
+
 Status: Accepted 2026-12-26 (backlog #10287, #10291).
 
 Decision-makers: Ezz, on the public shape: that `LocalBatch` shows its model, provider options, counter and concurrency as readonly fields ("Yes, readonly", 2026-12-26, condition #5854), and that `Route` gets a type parameter for its counter ("Yes, with #10287", 2026-12-25). A subagent of the agent-backlog session b294ecac, from the probes below, on the rest: that the facts sit on the sender, the default of the type parameter, and that a sending keeps the type of its routes.

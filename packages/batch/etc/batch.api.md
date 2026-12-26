@@ -157,6 +157,7 @@ export class LocalBatch<C extends TokenCounter | undefined = TokenCounter | unde
         readonly model: string;
         readonly providerOptions?: ProviderOptions;
         readonly concurrency: number;
+        readonly maxRetries?: number;
     } & (undefined extends C ? {
         readonly counter?: C;
     } : {
@@ -168,6 +169,8 @@ export class LocalBatch<C extends TokenCounter | undefined = TokenCounter | unde
     readonly counter: C;
     // (undocumented)
     estimate(input: BatchOptions): Promise<BatchEstimate>;
+    // (undocumented)
+    readonly maxRetries: number;
     // (undocumented)
     readonly model: string;
     // (undocumented)

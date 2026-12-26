@@ -57,7 +57,7 @@ The one step that each error of a send and of a token count passes when it leave
 _Avoid_: Error mapper, boundary, sanitizer
 
 **Local batch**:
-A batch that runs each request as its own call from this process, a limited number at once, at the full price. It shows what it sends as a route does: its model, its provider options and its token counter, and also its concurrency ([ADR 0018](./docs/adr/0018-a-local-batch-shows-what-it-sends-and-a-route-keeps-the-type-of-its-counter.md)).
+A batch that runs each request as its own call from this process, a limited number at once, at the full price. It shows what it sends as a route does: its model, its provider options and its token counter, and also its concurrency and how many times it sends a failed request again ([ADR 0018](./docs/adr/0018-a-local-batch-shows-what-it-sends-and-a-route-keeps-the-type-of-its-counter.md)).
 _Avoid_: Fallback, emulated batch, live batch
 
 **Reference**:
