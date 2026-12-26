@@ -79,11 +79,6 @@ interface Front {
   readonly data: Mapping;
 }
 
-interface Configs {
-  readonly configs: readonly DatasetConfig[];
-  readonly defaultConfig: DatasetConfig | undefined;
-}
-
 /** README.md of a dataset repository: YAML front matter, then text. Immutable. */
 export class DatasetCard {
   readonly #name: string;
@@ -92,20 +87,17 @@ export class DatasetCard {
 
   /** In the order of the card. A name that is no text, or that datasets refuses, is a RefusedCardError. */
   readonly configs: readonly DatasetConfig[];
-  /** The only config, the one named `default`, or the one with `default: true`. */
-  readonly defaultConfig: DatasetConfig | undefined;
 
   private constructor(
     name: string,
     front: Front,
     body: string,
-    { configs, defaultConfig }: Configs,
+    configs: readonly DatasetConfig[],
   ) {
     this.#name = name;
     this.#front = front;
     this.#body = body;
     this.configs = configs;
-    this.defaultConfig = defaultConfig;
   }
 
   /** Text with no front matter is a card with no config that keeps the whole text. A missing README.md is parse(name, ''). Throws RefusedCardError. */
@@ -274,7 +266,7 @@ function createNode(document: Document, value: unknown): Node {
   return node;
 }
 
-function readConfigs(card: string, data: Mapping): Configs {
+function readConfigs(card: string, data: Mapping): readonly DatasetConfig[] {
   const items: unknown = data['configs'] ?? [];
   if (!isList(items))
     throw new RefusedCardError(
@@ -289,15 +281,14 @@ function readConfigs(card: string, data: Mapping): Configs {
         `${card} has the config ${quote(config.name)} twice`,
       );
     configs.set(config.name, config);
-    if (isDefault || config.name === 'default' || items.length === 1)
-      defaults.push(config);
+    if (isDefault || config.name === 'default') defaults.push(config);
   }
-  const [defaultConfig, second] = defaults;
-  if (defaultConfig !== undefined && second !== undefined)
+  const [first, second] = defaults;
+  if (first !== undefined && second !== undefined)
     throw new RefusedCardError(
-      `${card} has two default configs, ${quote(defaultConfig.name)} and ${quote(second.name)}`,
+      `${card} has two default configs, ${quote(first.name)} and ${quote(second.name)}`,
     );
-  return { configs: [...configs.values()], defaultConfig };
+  return [...configs.values()];
 }
 
 function readConfig(

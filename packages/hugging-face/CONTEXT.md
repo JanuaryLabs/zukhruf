@@ -15,7 +15,7 @@ A named table of a dataset: one item of `configs` in the card, with its `config_
 _Avoid_: subset (the word of the Hub's pages), configuration, table
 
 **Default config**:
-The config that a reader gets when it names none: the only one, the one named `default`, or the one with `default: true` (`datasets/utils/metadata.py:179-189`). A card with several configs can have none.
+The config that `datasets` gives a reader that names none: the only one, the one named `default`, or the one with `default: true` (`datasets/utils/metadata.py:179-189`). A card with several configs can have none, and a card with two is refused. The package does not say which config is the default one.
 _Avoid_: main config, first config
 
 **Split**:

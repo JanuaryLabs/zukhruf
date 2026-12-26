@@ -514,7 +514,6 @@ def case_json(root):
     except Exception as error:
         return {"error": error_json(error, root)}
     return {
-        "defaultConfig": parameters.default_config_name,
         "configs": [config_json(root, config.name) for config in parameters.builder_configs],
     }
 

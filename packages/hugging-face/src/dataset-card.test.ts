@@ -17,7 +17,6 @@ interface Answer {
   readonly rule?: number;
   readonly error?: object;
   readonly throws?: string;
-  readonly defaultConfig?: string | null;
   readonly configs?: readonly {
     readonly name: string;
     readonly splits?: Splits;
@@ -90,7 +89,7 @@ function outcome(call: () => unknown): string {
   }
 }
 
-void test('the card of each recorded case is refused, or has the config names and the default config that datasets gives', () => {
+void test('the card of each recorded case is refused, or has the config names that datasets gives', () => {
   const { cases, divergences } = readOracle();
   const expected = Object.entries(cases).map(([name, recorded]) => {
     const answer =
@@ -125,16 +124,6 @@ void test('the card of each recorded case is refused, or has the config names an
         ? wanted.map((config: { readonly name: string }) => config.name)
         : wanted,
     ]),
-  );
-  const defaults = Object.entries(cases).flatMap(([name, recorded]) => {
-    const card = readCase(name);
-    return card === 'refused' || recorded.defaultConfig === undefined
-      ? []
-      : [[name, card.defaultConfig?.name ?? null, recorded.defaultConfig]];
-  });
-  assert.deepEqual(
-    defaults.filter(([, given, recorded]) => given !== recorded),
-    [],
   );
 });
 
@@ -427,8 +416,7 @@ void test('withSplits keeps the data_dir, the default and the other keys of the 
 
   assert.ok(written.toString().includes(keys));
   assert.equal(written.toString().replace(keys, ''), recorded.written);
-  assert.equal(written.defaultConfig?.name, 'x');
-  assert.equal(written.defaultConfig.dataDir, 'v1');
+  assert.equal(written.config('x')?.dataDir, 'v1');
 });
 
 void test('withSplits adds a config that the card lacks, in the order of the names', () => {
@@ -532,7 +520,6 @@ void test('a card comes back from its own text, for every front matter, text, na
 
   const seen = (card: DatasetCard) => ({
     configs: card.configs,
-    defaultConfig: card.defaultConfig,
     text: card.toString(),
   });
 

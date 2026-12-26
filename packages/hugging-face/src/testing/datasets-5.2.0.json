@@ -7,7 +7,6 @@
   "cases": {
     "readme-absent": {
       "rule": 1,
-      "defaultConfig": null,
       "configs": [
         {
           "name": "default",
@@ -19,7 +18,6 @@
     },
     "front-matter-absent": {
       "rule": 1,
-      "defaultConfig": null,
       "configs": [
         {
           "name": "default",
@@ -31,7 +29,6 @@
     },
     "front-matter-after-a-blank-line": {
       "rule": 1,
-      "defaultConfig": "x",
       "configs": [
         {
           "name": "x",
@@ -43,7 +40,6 @@
     },
     "front-matter-with-crlf": {
       "rule": 1,
-      "defaultConfig": "x",
       "configs": [
         {
           "name": "x",
@@ -55,7 +51,6 @@
     },
     "front-matter-of-two-adjacent-lines": {
       "rule": 1,
-      "defaultConfig": null,
       "configs": [
         {
           "name": "default",
@@ -74,7 +69,6 @@
     },
     "front-matter-of-one-blank-line": {
       "rule": 1,
-      "defaultConfig": null,
       "configs": [
         {
           "name": "default",
@@ -100,7 +94,6 @@
     },
     "front-matter-with-a-key-twice": {
       "rule": 1,
-      "defaultConfig": "x",
       "configs": [
         {
           "name": "x",
@@ -112,7 +105,6 @@
     },
     "standalone-yaml-replaces-configs": {
       "rule": 1,
-      "defaultConfig": "over",
       "configs": [
         {
           "name": "over",
@@ -124,7 +116,6 @@
     },
     "standalone-yaml-without-a-readme": {
       "rule": 1,
-      "defaultConfig": "over",
       "configs": [
         {
           "name": "over",
@@ -136,7 +127,6 @@
     },
     "front-matter-between-cr-lines": {
       "rule": 1,
-      "defaultConfig": "x",
       "configs": [
         {
           "name": "x",
@@ -148,7 +138,6 @@
     },
     "front-matter-with-cr-inside": {
       "rule": 1,
-      "defaultConfig": "x",
       "configs": [
         {
           "name": "x",
@@ -160,7 +149,6 @@
     },
     "front-matter-with-spaces-at-its-end": {
       "rule": 1,
-      "defaultConfig": "x",
       "configs": [
         {
           "name": "x",
@@ -172,7 +160,6 @@
     },
     "front-matter-closed-by-a-longer-line": {
       "rule": 1,
-      "defaultConfig": null,
       "configs": [
         {
           "name": "default",
@@ -198,7 +185,6 @@
     },
     "configs-of-an-empty-list": {
       "rule": 2,
-      "defaultConfig": null,
       "configs": [
         {
           "name": "default",
@@ -217,7 +203,6 @@
     },
     "config-name-twice": {
       "rule": 2,
-      "defaultConfig": "x",
       "configs": [
         {
           "name": "x",
@@ -264,7 +249,6 @@
     },
     "configs-of-no-value": {
       "rule": 2,
-      "defaultConfig": null,
       "configs": [
         {
           "name": "default",
@@ -276,7 +260,6 @@
     },
     "default-config-is-the-only-one": {
       "rule": 3,
-      "defaultConfig": "x",
       "configs": [
         {
           "name": "x",
@@ -288,7 +271,6 @@
     },
     "default-config-by-its-name": {
       "rule": 3,
-      "defaultConfig": "default",
       "configs": [
         {
           "name": "x",
@@ -306,7 +288,6 @@
     },
     "default-config-by-its-key": {
       "rule": 3,
-      "defaultConfig": "y",
       "configs": [
         {
           "name": "x",
@@ -331,7 +312,6 @@
     },
     "default-config-of-none": {
       "rule": 3,
-      "defaultConfig": null,
       "configs": [
         {
           "name": "x",
@@ -349,7 +329,6 @@
     },
     "default-config-by-a-number": {
       "rule": 3,
-      "defaultConfig": "x",
       "configs": [
         {
           "name": "x",
@@ -367,7 +346,6 @@
     },
     "default-config-of-no-value": {
       "rule": 3,
-      "defaultConfig": null,
       "configs": [
         {
           "name": "x",
@@ -385,7 +363,6 @@
     },
     "data-files-as-a-string": {
       "rule": 4,
-      "defaultConfig": "x",
       "configs": [
         {
           "name": "x",
@@ -397,7 +374,6 @@
     },
     "data-files-as-a-list": {
       "rule": 4,
-      "defaultConfig": "x",
       "configs": [
         {
           "name": "x",
@@ -409,7 +385,6 @@
     },
     "data-files-of-splits": {
       "rule": 4,
-      "defaultConfig": "x",
       "configs": [
         {
           "name": "x",
@@ -443,7 +418,6 @@
     },
     "data-files-of-an-empty-list-in-a-later-config": {
       "rule": 4,
-      "defaultConfig": null,
       "configs": [
         {
           "name": "x",
@@ -468,7 +442,6 @@
     },
     "data-files-of-no-value-in-a-later-config": {
       "rule": 4,
-      "defaultConfig": null,
       "configs": [
         {
           "name": "x",
@@ -500,7 +473,6 @@
     },
     "split-with-a-dot": {
       "rule": 4,
-      "defaultConfig": "x",
       "configs": [
         {
           "name": "x",
@@ -519,7 +491,6 @@
     },
     "split-with-an-empty-list-beside-a-good-one": {
       "rule": 4,
-      "defaultConfig": null,
       "configs": [
         {
           "name": "x",
@@ -545,7 +516,6 @@
     },
     "data-dir-with-a-path": {
       "rule": 5,
-      "defaultConfig": null,
       "configs": [
         {
           "name": "x",
@@ -563,7 +533,6 @@
     },
     "data-dir-with-a-glob": {
       "rule": 5,
-      "defaultConfig": "x",
       "configs": [
         {
           "name": "x",
@@ -575,7 +544,6 @@
     },
     "data-dir-with-no-data-files": {
       "rule": 5,
-      "defaultConfig": "x",
       "configs": [
         {
           "name": "x",
@@ -595,7 +563,6 @@
     },
     "data-dir-with-a-slash-at-its-end": {
       "rule": 5,
-      "defaultConfig": "x",
       "configs": [
         {
           "name": "x",
@@ -607,7 +574,6 @@
     },
     "path-from-the-current-folder": {
       "rule": 5,
-      "defaultConfig": "x",
       "configs": [
         {
           "name": "x",
@@ -619,7 +585,6 @@
     },
     "path-from-the-parent-folder": {
       "rule": 5,
-      "defaultConfig": "x",
       "configs": [
         {
           "name": "x",
@@ -638,7 +603,6 @@
     },
     "path-with-an-empty-part": {
       "rule": 5,
-      "defaultConfig": "x",
       "configs": [
         {
           "name": "x",
@@ -650,7 +614,6 @@
     },
     "search-shards-of-any-split": {
       "rule": 6,
-      "defaultConfig": null,
       "configs": [
         {
           "name": "default",
@@ -669,7 +632,6 @@
     },
     "search-shards-beside-another-file": {
       "rule": 6,
-      "defaultConfig": null,
       "configs": [
         {
           "name": "default",
@@ -682,7 +644,6 @@
     },
     "search-shards-with-a-hash": {
       "rule": 6,
-      "defaultConfig": null,
       "configs": [
         {
           "name": "default",
@@ -694,7 +655,6 @@
     },
     "search-shards-of-a-split-with-dots": {
       "rule": 6,
-      "defaultConfig": null,
       "configs": [
         {
           "name": "default",
@@ -713,7 +673,6 @@
     },
     "search-split-folders": {
       "rule": 6,
-      "defaultConfig": null,
       "configs": [
         {
           "name": "default",
@@ -726,7 +685,6 @@
     },
     "search-split-folder-beside-a-split-file": {
       "rule": 6,
-      "defaultConfig": null,
       "configs": [
         {
           "name": "default",
@@ -738,7 +696,6 @@
     },
     "search-split-folder-in-a-split-folder": {
       "rule": 6,
-      "defaultConfig": null,
       "configs": [
         {
           "name": "default",
@@ -750,7 +707,6 @@
     },
     "search-split-folder-with-a-prefix": {
       "rule": 6,
-      "defaultConfig": null,
       "configs": [
         {
           "name": "default",
@@ -762,7 +718,6 @@
     },
     "search-split-folders-beside-another-folder": {
       "rule": 6,
-      "defaultConfig": null,
       "configs": [
         {
           "name": "default",
@@ -774,7 +729,6 @@
     },
     "search-split-files": {
       "rule": 6,
-      "defaultConfig": null,
       "configs": [
         {
           "name": "default",
@@ -787,7 +741,6 @@
     },
     "search-split-files-beside-another-file": {
       "rule": 6,
-      "defaultConfig": null,
       "configs": [
         {
           "name": "default",
@@ -800,7 +753,6 @@
     },
     "search-split-files-of-dev-and-val": {
       "rule": 6,
-      "defaultConfig": null,
       "configs": [
         {
           "name": "default",
@@ -812,7 +764,6 @@
     },
     "search-split-file-with-two-keywords": {
       "rule": 6,
-      "defaultConfig": null,
       "configs": [
         {
           "name": "default",
@@ -825,7 +776,6 @@
     },
     "search-split-files-in-capitals": {
       "rule": 6,
-      "defaultConfig": null,
       "configs": [
         {
           "name": "default",
@@ -837,7 +787,6 @@
     },
     "search-files-with-no-split": {
       "rule": 6,
-      "defaultConfig": null,
       "configs": [
         {
           "name": "default",
@@ -863,7 +812,6 @@
     },
     "search-eval-logs": {
       "rule": 6,
-      "defaultConfig": null,
       "configs": [
         {
           "name": "default",
@@ -875,7 +823,6 @@
     },
     "search-eval-log-beside-a-parquet-file": {
       "rule": 6,
-      "defaultConfig": null,
       "configs": [
         {
           "name": "default",
@@ -887,7 +834,6 @@
     },
     "search-harbor-task": {
       "rule": 6,
-      "defaultConfig": null,
       "configs": [
         {
           "name": "default",
@@ -906,7 +852,6 @@
     },
     "search-config-with-no-keys": {
       "rule": 6,
-      "defaultConfig": "x",
       "configs": [
         {
           "name": "x",
@@ -919,7 +864,6 @@
     },
     "search-split-folder-with-a-keyword-at-its-end": {
       "rule": 6,
-      "defaultConfig": null,
       "configs": [
         {
           "name": "default",
@@ -932,7 +876,6 @@
     },
     "search-split-files-by-a-dash-a-space-and-a-digit": {
       "rule": 6,
-      "defaultConfig": null,
       "configs": [
         {
           "name": "default",
@@ -946,7 +889,6 @@
     },
     "search-split-file-in-capitals-beside-a-split-file": {
       "rule": 6,
-      "defaultConfig": null,
       "configs": [
         {
           "name": "default",
@@ -958,7 +900,6 @@
     },
     "search-shards-outside-the-data-folder": {
       "rule": 6,
-      "defaultConfig": null,
       "configs": [
         {
           "name": "default",
@@ -977,7 +918,6 @@
     },
     "folders-are-no-configs": {
       "rule": 7,
-      "defaultConfig": null,
       "configs": [
         {
           "name": "default",
@@ -989,7 +929,6 @@
     },
     "glob-star": {
       "rule": 8,
-      "defaultConfig": "x",
       "configs": [
         {
           "name": "x",
@@ -1001,7 +940,6 @@
     },
     "glob-question-mark": {
       "rule": 8,
-      "defaultConfig": "x",
       "configs": [
         {
           "name": "x",
@@ -1013,7 +951,6 @@
     },
     "glob-question-mark-beyond-ascii": {
       "rule": 8,
-      "defaultConfig": "x",
       "configs": [
         {
           "name": "x",
@@ -1025,7 +962,6 @@
     },
     "glob-question-mark-beside-a-name-with-an-emoji": {
       "rule": 8,
-      "defaultConfig": "x",
       "configs": [
         {
           "name": "x",
@@ -1037,7 +973,6 @@
     },
     "glob-class": {
       "rule": 8,
-      "defaultConfig": "x",
       "configs": [
         {
           "name": "x",
@@ -1049,7 +984,6 @@
     },
     "glob-class-negated": {
       "rule": 8,
-      "defaultConfig": "x",
       "configs": [
         {
           "name": "x",
@@ -1061,7 +995,6 @@
     },
     "glob-class-negated-against-a-slash": {
       "rule": 8,
-      "defaultConfig": "x",
       "configs": [
         {
           "name": "x",
@@ -1073,7 +1006,6 @@
     },
     "glob-any-depth": {
       "rule": 8,
-      "defaultConfig": "x",
       "configs": [
         {
           "name": "x",
@@ -1085,7 +1017,6 @@
     },
     "glob-any-depth-below-a-folder": {
       "rule": 8,
-      "defaultConfig": "x",
       "configs": [
         {
           "name": "x",
@@ -1097,7 +1028,6 @@
     },
     "braces-in-a-path-are-text": {
       "rule": 8,
-      "defaultConfig": "x",
       "configs": [
         {
           "name": "x",
@@ -1109,7 +1039,6 @@
     },
     "braces-in-a-glob-are-text": {
       "rule": 8,
-      "defaultConfig": "x",
       "configs": [
         {
           "name": "x",
@@ -1121,7 +1050,6 @@
     },
     "parentheses-in-a-glob-are-text": {
       "rule": 8,
-      "defaultConfig": "x",
       "configs": [
         {
           "name": "x",
@@ -1133,7 +1061,6 @@
     },
     "glob-class-negated-with-a-caret": {
       "rule": 8,
-      "defaultConfig": "x",
       "configs": [
         {
           "name": "x",
@@ -1145,7 +1072,6 @@
     },
     "glob-class-by-its-posix-name": {
       "rule": 8,
-      "defaultConfig": "x",
       "configs": [
         {
           "name": "x",
@@ -1157,7 +1083,6 @@
     },
     "glob-with-a-backslash": {
       "rule": 8,
-      "defaultConfig": "x",
       "configs": [
         {
           "name": "x",
@@ -1176,7 +1101,6 @@
     },
     "hidden-files-are-skipped": {
       "rule": 8,
-      "defaultConfig": "x",
       "configs": [
         {
           "name": "x",
@@ -1188,7 +1112,6 @@
     },
     "hidden-file-by-its-name": {
       "rule": 8,
-      "defaultConfig": "x",
       "configs": [
         {
           "name": "x",
@@ -1200,7 +1123,6 @@
     },
     "hidden-file-by-a-glob": {
       "rule": 8,
-      "defaultConfig": "x",
       "configs": [
         {
           "name": "x",
@@ -1212,7 +1134,6 @@
     },
     "hidden-folder-by-its-name": {
       "rule": 8,
-      "defaultConfig": "x",
       "configs": [
         {
           "name": "x",
@@ -1224,7 +1145,6 @@
     },
     "underscore-folders-are-skipped": {
       "rule": 8,
-      "defaultConfig": "x",
       "configs": [
         {
           "name": "x",
@@ -1236,7 +1156,6 @@
     },
     "underscore-folder-by-its-name": {
       "rule": 8,
-      "defaultConfig": "x",
       "configs": [
         {
           "name": "x",
@@ -1248,7 +1167,6 @@
     },
     "underscore-folder-by-a-glob": {
       "rule": 8,
-      "defaultConfig": "x",
       "configs": [
         {
           "name": "x",
@@ -1260,7 +1178,6 @@
     },
     "ignored-names-are-skipped": {
       "rule": 8,
-      "defaultConfig": "x",
       "configs": [
         {
           "name": "x",
@@ -1272,7 +1189,6 @@
     },
     "ignored-name-by-its-name": {
       "rule": 8,
-      "defaultConfig": "x",
       "configs": [
         {
           "name": "x",
@@ -1299,7 +1215,6 @@
     },
     "folder-of-three-dots-is-not-hidden": {
       "rule": 8,
-      "defaultConfig": "x",
       "configs": [
         {
           "name": "x",
@@ -1311,7 +1226,6 @@
     },
     "folder-with-one-underscore-is-not-skipped": {
       "rule": 8,
-      "defaultConfig": "x",
       "configs": [
         {
           "name": "x",
@@ -1323,7 +1237,6 @@
     },
     "order-of-shards": {
       "rule": 9,
-      "defaultConfig": "x",
       "configs": [
         {
           "name": "x",
@@ -1339,7 +1252,6 @@
     },
     "order-is-by-bytes": {
       "rule": 9,
-      "defaultConfig": "x",
       "configs": [
         {
           "name": "x",
@@ -1357,7 +1269,6 @@
     },
     "order-is-by-bytes-beyond-ascii": {
       "rule": 9,
-      "defaultConfig": "x",
       "configs": [
         {
           "name": "x",
@@ -1369,7 +1280,6 @@
     },
     "file-of-two-patterns": {
       "rule": 9,
-      "defaultConfig": "x",
       "configs": [
         {
           "name": "x",
@@ -1381,7 +1291,6 @@
     },
     "file-of-two-splits": {
       "rule": 9,
-      "defaultConfig": "x",
       "configs": [
         {
           "name": "x",
@@ -1408,7 +1317,6 @@
     },
     "glob-with-no-file-beside-a-path": {
       "rule": 10,
-      "defaultConfig": "x",
       "configs": [
         {
           "name": "x",
@@ -1427,7 +1335,6 @@
     },
     "glob-with-no-file-after-a-good-config": {
       "rule": 10,
-      "defaultConfig": null,
       "configs": [
         {
           "name": "x",
@@ -1445,7 +1352,6 @@
     },
     "path-with-no-file-after-a-good-config": {
       "rule": 10,
-      "defaultConfig": null,
       "configs": [
         {
           "name": "x",
@@ -1471,7 +1377,6 @@
     },
     "license-is-no-data-file": {
       "rule": 11,
-      "defaultConfig": "x",
       "configs": [
         {
           "name": "x",
@@ -1483,7 +1388,6 @@
     },
     "markdown-is-no-data-file": {
       "rule": 11,
-      "defaultConfig": "x",
       "configs": [
         {
           "name": "x",
@@ -1495,7 +1399,6 @@
     },
     "picture-is-no-data-file": {
       "rule": 11,
-      "defaultConfig": "x",
       "configs": [
         {
           "name": "x",
@@ -1507,7 +1410,6 @@
     },
     "compressed-csv": {
       "rule": 11,
-      "defaultConfig": "x",
       "configs": [
         {
           "name": "x",
@@ -1526,7 +1428,6 @@
     },
     "two-csv-files-beside-a-parquet-file": {
       "rule": 11,
-      "defaultConfig": null,
       "configs": [
         {
           "name": "default",
@@ -1538,7 +1439,6 @@
     },
     "one-csv-file-beside-a-parquet-file": {
       "rule": 11,
-      "defaultConfig": null,
       "configs": [
         {
           "name": "default",
@@ -1550,7 +1450,6 @@
     },
     "csv-config-beside-a-parquet-config": {
       "rule": 11,
-      "defaultConfig": null,
       "configs": [
         {
           "name": "x",
@@ -1575,7 +1474,6 @@
     },
     "undeclared-file": {
       "rule": 12,
-      "defaultConfig": "x",
       "configs": [
         {
           "name": "x",
@@ -1590,7 +1488,6 @@
     {
       "case": "front-matter-with-a-key-twice",
       "datasets": {
-        "defaultConfig": "x",
         "configs": [
           {
             "name": "x",
@@ -1608,7 +1505,6 @@
     {
       "case": "config-name-twice",
       "datasets": {
-        "defaultConfig": "x",
         "configs": [
           {
             "name": "x",
@@ -1626,7 +1522,6 @@
     {
       "case": "default-config-by-a-number",
       "datasets": {
-        "defaultConfig": "x",
         "configs": [
           {
             "name": "x",
@@ -1650,7 +1545,6 @@
     {
       "case": "data-files-of-an-empty-list-in-a-later-config",
       "datasets": {
-        "defaultConfig": null,
         "configs": [
           {
             "name": "x",
@@ -1695,7 +1589,6 @@
     {
       "case": "split-with-an-empty-list-beside-a-good-one",
       "datasets": {
-        "defaultConfig": null,
         "configs": [
           {
             "name": "x",
@@ -1741,7 +1634,6 @@
     {
       "case": "path-from-the-current-folder",
       "datasets": {
-        "defaultConfig": "x",
         "configs": [
           {
             "name": "x",
@@ -1759,7 +1651,6 @@
     {
       "case": "path-from-the-parent-folder",
       "datasets": {
-        "defaultConfig": "x",
         "configs": [
           {
             "name": "x",
@@ -1790,7 +1681,6 @@
     {
       "case": "path-with-an-empty-part",
       "datasets": {
-        "defaultConfig": "x",
         "configs": [
           {
             "name": "x",
@@ -1808,7 +1698,6 @@
     {
       "case": "search-shards-beside-another-file",
       "datasets": {
-        "defaultConfig": null,
         "configs": [
           {
             "name": "default",
@@ -1839,7 +1728,6 @@
     {
       "case": "search-split-folder-beside-a-split-file",
       "datasets": {
-        "defaultConfig": null,
         "configs": [
           {
             "name": "default",
@@ -1869,7 +1757,6 @@
     {
       "case": "search-split-folders-beside-another-folder",
       "datasets": {
-        "defaultConfig": null,
         "configs": [
           {
             "name": "default",
@@ -1899,7 +1786,6 @@
     {
       "case": "search-split-files-beside-another-file",
       "datasets": {
-        "defaultConfig": null,
         "configs": [
           {
             "name": "default",
@@ -1930,7 +1816,6 @@
     {
       "case": "search-split-file-in-capitals-beside-a-split-file",
       "datasets": {
-        "defaultConfig": null,
         "configs": [
           {
             "name": "default",
@@ -1960,7 +1845,6 @@
     {
       "case": "search-eval-logs",
       "datasets": {
-        "defaultConfig": null,
         "configs": [
           {
             "name": "default",
@@ -1990,7 +1874,6 @@
     {
       "case": "search-eval-log-beside-a-parquet-file",
       "datasets": {
-        "defaultConfig": null,
         "configs": [
           {
             "name": "default",
@@ -2025,7 +1908,6 @@
     {
       "case": "search-harbor-task",
       "datasets": {
-        "defaultConfig": null,
         "configs": [
           {
             "name": "default",
@@ -2080,7 +1962,6 @@
     {
       "case": "glob-class-negated",
       "datasets": {
-        "defaultConfig": "x",
         "configs": [
           {
             "name": "x",
@@ -2111,7 +1992,6 @@
     {
       "case": "glob-class-negated-against-a-slash",
       "datasets": {
-        "defaultConfig": "x",
         "configs": [
           {
             "name": "x",
@@ -2142,7 +2022,6 @@
     {
       "case": "glob-class-negated-with-a-caret",
       "datasets": {
-        "defaultConfig": "x",
         "configs": [
           {
             "name": "x",
@@ -2173,7 +2052,6 @@
     {
       "case": "glob-class-by-its-posix-name",
       "datasets": {
-        "defaultConfig": "x",
         "configs": [
           {
             "name": "x",
@@ -2204,7 +2082,6 @@
     {
       "case": "glob-with-a-backslash",
       "datasets": {
-        "defaultConfig": "x",
         "configs": [
           {
             "name": "x",
@@ -2261,7 +2138,6 @@
     {
       "case": "glob-with-no-file-beside-a-path",
       "datasets": {
-        "defaultConfig": "x",
         "configs": [
           {
             "name": "x",
@@ -2292,7 +2168,6 @@
     {
       "case": "glob-with-no-file-after-a-good-config",
       "datasets": {
-        "defaultConfig": null,
         "configs": [
           {
             "name": "x",
@@ -2369,7 +2244,6 @@
     {
       "case": "markdown-is-no-data-file",
       "datasets": {
-        "defaultConfig": "x",
         "configs": [
           {
             "name": "x",
@@ -2395,7 +2269,6 @@
     {
       "case": "picture-is-no-data-file",
       "datasets": {
-        "defaultConfig": "x",
         "configs": [
           {
             "name": "x",
@@ -2426,7 +2299,6 @@
     {
       "case": "two-csv-files-beside-a-parquet-file",
       "datasets": {
-        "defaultConfig": null,
         "configs": [
           {
             "name": "default",
@@ -2452,7 +2324,6 @@
     {
       "case": "one-csv-file-beside-a-parquet-file",
       "datasets": {
-        "defaultConfig": null,
         "configs": [
           {
             "name": "default",
@@ -2500,7 +2371,6 @@
     {
       "case": "undeclared-file",
       "datasets": {
-        "defaultConfig": "x",
         "configs": [
           {
             "name": "x",

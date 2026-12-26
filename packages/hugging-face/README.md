@@ -30,7 +30,6 @@ configs:
 # Search queries
 `,
 );
-card.defaultConfig?.name; // 'search': the only config
 
 const dataset = card.resolve([
   'README.md',
@@ -138,7 +137,7 @@ The line numbers are those of `datasets` 5.2.0, `huggingface_hub` 2.8.0 (`repoca
 | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
 | `parse`                      | The front matter is what `REGEX_YAML_BLOCK` matches. No match gives a card with no config. The YAML is read as version 1.1, the version of PyYAML. Broken YAML, a key written twice and an alias inside its own anchor are refused                                                                                                                                                                                                                                                                                               | `repocard.py:34`                                     |
 |                              | `configs` is a list, and each item has a `config_name`. An empty list is as absent. One name twice is refused, and so is a name that is no text in YAML 1.1 (`yes`, a date) or that has one of `<`, `>`, `:`, `/`, `\`, `\|`, `?` and `*`                                                                                                                                                                                                                                                                                        | `utils/metadata.py:143-164`                          |
-|                              | The default config is the only one, the one named `default`, or the one with `default: true`. Two of them are refused, and so is a `default` that is no boolean, such as `1`                                                                                                                                                                                                                                                                                                                                                     | `utils/metadata.py:179-189`                          |
+|                              | A config is a default one by its name `default` or by `default: true`. Two default configs are refused, and so is a `default` that is no boolean, such as `1`                                                                                                                                                                                                                                                                                                                                                                    | `utils/metadata.py:179-189`                          |
 |                              | `data_files` is a string, a list of strings, or a list of `{ split, path }`. A string or a list of strings is the split `train`. A third key, a mix, a split twice, a dash in a split, `data_files: []` and `path: []` are refused in every config. `data_files` with no value is as absent                                                                                                                                                                                                                                      | `data_files.py:123-161`, `utils/metadata.py:52-100`  |
 |                              | The patterns are relative to `data_dir`, when the config has one. One slash at the end of `data_dir`, or of any path or glob, is dropped: `d/` is `d`, and `*.parquet/` is `*.parquet`. A path from the root of the disk, or with an empty, `.` or `..` part, is refused (#10865)                                                                                                                                                                                                                                                | `load.py:329-330`                                    |
 | `replacedBy`                 | Each top-level key of the YAML takes the place of the card's own                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | `load.py:424-432`                                    |
@@ -215,7 +214,7 @@ Later, each with its trigger:
 | Concept                                       | Other systems                                                                                                                                                                              |
 | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `DatasetCard`                                 | `DatasetCard` of `huggingface_hub` (`repocard.py:420`)                                                                                                                                     |
-| `card.configs`, `card.defaultConfig`          | `MetadataConfigs` and its `get_default_config_name` of `datasets` (`utils/metadata.py:46-189`); `get_dataset_config_names(folder)`                                                         |
+| `card.configs`                                | `MetadataConfigs` of `datasets` (`utils/metadata.py:46-189`); `get_dataset_config_names(folder)`                                                                                           |
 | `DatasetConfig.patterns`                      | `sanitize_patterns` (`data_files.py:123-161`) and `DataFilesPatternsDict` (`:796`)                                                                                                         |
 | `new DatasetRepository(fileSystem).resolve()` | `load_dataset_builder(folder)`                                                                                                                                                             |
 | `ConfigFiles.splits`                          | `builder.config.data_files`, a `DataFilesDict` (`data_files.py:650`)                                                                                                                       |
@@ -248,8 +247,6 @@ export class DatasetCard {
   /** In the order of the card. A name that is no text, or that datasets refuses, is a RefusedCardError. */
   readonly configs: readonly DatasetConfig[];
   config(name: string): DatasetConfig | undefined;
-  /** The only config, the one named `default`, or the one with `default: true`. */
-  readonly defaultConfig: DatasetConfig | undefined;
   /** As push_to_hub merges a config: the configs of the new card are sorted by name. A RangeError when parse would refuse the new card. */
   withSplit(config: string, split: string, path: string): DatasetCard;
   /** As push_to_hub of a DatasetDict writes a config: with these splits and no other. The other keys of the config stay. A RangeError when parse would refuse the new card, as it refuses a config with no split here. */
@@ -260,7 +257,7 @@ export class DatasetCard {
   toString(): string;
 }
 
-/** One entry of `configs`. */
+/** One entry of `configs`. Exported as a type: a DatasetCard makes it. */
 export class DatasetConfig {
   /** `config_name`. */
   readonly name: string;
@@ -283,7 +280,7 @@ export class DatasetRepository {
   resolve(): Promise<DatasetFiles>;
 }
 
-/** The files of each config of one repository, by the rules of datasets. */
+/** The files of each config of one repository, by the rules of datasets. Exported as a type: `resolve` makes it. */
 export class DatasetFiles {
   readonly card: DatasetCard;
   /** One for each config of the card, in its order; a card with no config gives the one config `default`. */
