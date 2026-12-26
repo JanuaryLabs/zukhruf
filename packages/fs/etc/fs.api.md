@@ -150,6 +150,27 @@ export function patiently<T>(operation: () => Promise<T>, input: {
 }): Promise<T>;
 
 // @public
+export class PendingFile implements AsyncDisposable {
+    [Symbol.asyncDispose](): Promise<void>;
+    constructor(path: string, input: {
+        readonly clock: Clock;
+    });
+    readonly draft: string;
+    replace(): Promise<void>;
+}
+
+// @public
+export class PendingFileWarning extends Error {
+    constructor(failure: unknown, input: {
+        draft: string;
+    });
+    // (undocumented)
+    readonly code = "ZUKHRUF_FS_PENDING_FILE_REMOVE_FAILED";
+    // (undocumented)
+    readonly detail: string;
+}
+
+// @public
 export class Presence implements Disposable {
     [Symbol.dispose](): void;
     static check(path: string): 'present' | 'ended' | 'missing';

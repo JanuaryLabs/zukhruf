@@ -1,9 +1,8 @@
-import { chmod, rm, writeFile } from 'node:fs/promises';
+import { chmod, writeFile } from 'node:fs/promises';
 
 import type { Clock } from '@zukhruf/async';
 
-import { draftOf } from './draft.ts';
-import { replaceFile } from './replace-file.ts';
+import { PendingFile } from './pending-file.ts';
 
 /**
  * Replaces `path` in one step, so readers see the old or the new content, never a partial write.
@@ -15,15 +14,9 @@ export async function atomicWrite(
   content: string | Uint8Array,
   { clock, mode }: { clock: Clock; mode?: number },
 ) {
-  const draft = draftOf(path);
-  try {
-    await writeFile(draft, content, { mode });
-    // The umask masks the mode of a new file; a chmod does not, as in write-file-atomic 5.0.1 (lib/index.js:134).
-    if (mode !== undefined) await chmod(draft, mode);
-    await replaceFile(draft, path, clock);
-  } catch (error) {
-    // A draft that never replaced `path` would only pile up, one per failed write.
-    await rm(draft, { force: true });
-    throw error;
-  }
+  await using pending = new PendingFile(path, { clock });
+  await writeFile(pending.draft, content, { mode });
+  // The umask masks the mode of a new file; a chmod does not, as in write-file-atomic 5.0.1 (lib/index.js:134).
+  if (mode !== undefined) await chmod(pending.draft, mode);
+  await pending.replace();
 }

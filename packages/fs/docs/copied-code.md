@@ -35,6 +35,14 @@ In this repository each target is in one place, except `rename` of `node:fs/prom
 - Copy: `src/file-system.ts` `byName` (the same compare on `DirEntry.name`), from #8975.
 - Rule until a third place: a change of the order changes both, and the commit names both files. A third place moves the compare into one internal function in `src/file-system.ts` that all three use.
 
+## Copied: the removal of a draft (#8995)
+
+- Source: `removeDraft` in `src/create-exclusive.ts`.
+- Copy: the disposal and `saysNoDraft` in `src/pending-file.ts`.
+- Same: `unlink` through `patiently` on the clock of the caller, and an error that says that no draft is there is no failure.
+- Differs: the disposal also takes `ELOOP` and a null byte as no draft, and looks the draft up after any other refusal. `createExclusive` does not yet (#11423). `createExclusive` rejects with the failure or warns; the disposal only warns.
+- Rule until a third place: a fix goes into both, and the commit names both files.
+
 ## Copied: the second-copy check of a test (#10165)
 
 - Source: `assertCopy` in `packages/errors/src/error-scope.test.ts`.

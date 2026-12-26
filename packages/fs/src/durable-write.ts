@@ -1,10 +1,9 @@
-import { open, rm } from 'node:fs/promises';
+import { open } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
 import type { Clock } from '@zukhruf/async';
 
-import { draftOf } from './draft.ts';
-import { replaceFile } from './replace-file.ts';
+import { PendingFile } from './pending-file.ts';
 import { syncDirectory } from './sync-directory.ts';
 
 /**
@@ -17,16 +16,10 @@ export async function durableWrite(
   content: string | Uint8Array,
   { clock, mode }: { clock: Clock; mode?: number },
 ) {
-  const draft = draftOf(path);
-  try {
-    // The rename keeps the draft's mode, so the draft gets `mode` before it.
-    await writeSynced(draft, content, mode);
-    await replaceFile(draft, path, clock);
-  } catch (error) {
-    // A draft that never replaced `path` would only pile up, one per failed write.
-    await rm(draft, { force: true });
-    throw error;
-  }
+  await using pending = new PendingFile(path, { clock });
+  // The rename keeps the draft's mode, so the draft gets `mode` before it.
+  await writeSynced(pending.draft, content, mode);
+  await pending.replace();
   // A rename lives in its directory, so the directory must reach the disk too.
   await syncDirectory(dirname(path));
 }

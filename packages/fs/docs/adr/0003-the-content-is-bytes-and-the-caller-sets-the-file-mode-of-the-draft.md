@@ -1,5 +1,7 @@
 # The content is bytes, and the caller sets the file mode of the draft
 
+Amended on 2026-12-26 (#8995), with the go of Ezz of that day, by [ADR 0024](./0024-a-pending-file-replaces-a-path-once-its-caller-wrote-the-draft.md), for the option that was deferred below: a write that replaces a path with a draft that another writer fills. That write is `PendingFile`. `atomicWrite` and `durableWrite` are built on it, and their content stays `string | Uint8Array`, because a stream has `PendingFile`.
+
 `atomicWrite` and `durableWrite` took only a string, and they had no file mode. No decision gave a reason for this. [ADR 0001](./0001-the-writes-through-a-draft-are-one-package.md) records only that the four first callers wrote strings from async code. The limits stayed from those callers.
 
 Other callers write bytes or need a file that only its owner can read. They wrote their own replacement in one step:

@@ -16,6 +16,8 @@ export { readFile } from './read-file.ts';
 export { assertLocalDirectory } from './local-directory.ts';
 export { NetworkDirectoryError } from './network-directory-error.ts';
 export { patiently } from './patiently.ts';
+export { PendingFile } from './pending-file.ts';
+export { PendingFileWarning } from './pending-file-warning.ts';
 export { Presence } from './presence.ts';
 export { PresenceGroup } from './presence-group.ts';
 export { safeFileName } from './safe-file-name.ts';

@@ -72,7 +72,7 @@ atomicWrite(path: string, content: string | Uint8Array, options: { clock: Clock;
 durableWrite(path: string, content: string | Uint8Array, options: { clock: Clock; mode?: number })
 ```
 
-`clock` is the clock that the waits of the write run on. Give `globalThis` in production, and a fake clock in a test. A write waits only on Windows, between two tries of a rename that Windows refuses for now (see "Try again while Windows refuses a file for a moment"). `Clock` is the type of `@zukhruf/async`.
+`clock` is the clock that the waits of the write run on. Give `globalThis` in production, and a fake clock in a test. A write waits only on Windows, between two tries of a rename, or of a removal of its draft, that Windows refuses for now (see "Try again while Windows refuses a file for a moment"). `Clock` is the type of `@zukhruf/async`.
 
 The content is a string or bytes. A `Buffer` is a `Uint8Array`, so a `Buffer` is bytes too. The write puts the bytes at the path with no change.
 
@@ -91,6 +91,39 @@ await atomicWrite('/var/lib/app/key', randomBytes(32), {
 
 On Windows, a file has no POSIX mode. Node.js uses only the write bit of `mode` there, to make the file read-only.
 
+## Replace a file with a stream, or with the output of another tool
+
+`atomicWrite` takes the whole content at once. A `PendingFile` gives you the path of the draft, and you write the draft yourself: with a stream, with a library that takes a file name, or with a child process. `replace()` then moves the draft over the path with one rename. Readers see the old file until then, so you can also write a file from the rows of the file that it replaces:
+
+```ts title="compact.ts"
+import { createReadStream } from 'node:fs';
+import { writeFile } from 'node:fs/promises';
+import { createInterface } from 'node:readline';
+
+import { PendingFile } from '@zukhruf/fs';
+
+const path = process.argv[2];
+
+async function* withoutEmptyLines() {
+  for await (const line of createInterface({ input: createReadStream(path) }))
+    if (line !== '') yield `${line}\n`;
+}
+
+await using pending = new PendingFile(path, { clock: globalThis });
+await writeFile(pending.draft, withoutEmptyLines());
+await pending.replace();
+```
+
+- When the write or `replace()` fails, the end of the `await using` block removes the draft, and the file at the path stays as it was. After `replace()`, the disposal leaves the new file.
+- The disposal never rejects, so the error of your write reaches you. When the removal fails too, for example in a folder that became read-only, the draft stays, and the process gets a `PendingFileWarning` that names it (see "Errors").
+- `replace()` rejects with the error of the rename: `ENOENT` when nobody wrote the draft, and on Linux and macOS `EISDIR` when a folder is at the path.
+- One `PendingFile` can replace its path again: write the draft again, then call `replace()` again. A second `replace()` with no new draft rejects with `ENOENT`.
+- `clock` runs the waits of `replace()` and of the disposal. They wait only on Windows, between two tries of a rename or a removal that Windows refuses for now.
+- To set the mode of the file, set it on the draft: the rename keeps it.
+- The new file does not survive a power loss: the rename can reach the disk before the content does. Use `durableWrite` for a value that must survive one. When the process stops before the disposal, the draft stays beside the path.
+
+See [ADR 0024](./docs/adr/0024-a-pending-file-replaces-a-path-once-its-caller-wrote-the-draft.md).
+
 ## Create a file only when it is absent
 
 `createExclusive` creates the file when no file is at the path, and returns `true`. When a file is there, it changes nothing and returns `false`. It fills a draft first and then links the draft to the path. Thus the file is never empty: a reader of the new file sees all of its content.
@@ -107,6 +140,8 @@ if (!created) console.log('Another process holds the job.');
 ## A failed write leaves no draft
 
 When a write fails, it removes its draft. Thus failed writes do not fill the directory with drafts. The file at the path keeps its old content.
+
+`atomicWrite` and `durableWrite` reject with the error of the write, also when the removal of the draft fails after it. Then the draft stays, and the process gets a `PendingFileWarning` (`src/pending-file.test.ts`).
 
 When `createExclusive` fails and the removal of its draft fails too, it rejects with a `SuppressedError`: `suppressed` is the failure of the create, and `error` is the failure of the removal. When the create succeeds or finds a file, a failed removal does not change its answer: the process gets a warning, and the draft stays. A draft has a unique name, so it never blocks a later create.
 
@@ -152,7 +187,7 @@ const content = await patiently(
 
 Each wait between two tries runs on the clock that you give. The 1 second is a time on that clock too. A test gives a fake clock and moves the time, so that the test does not wait. See [ADR 0005](./docs/adr/0005-a-write-waits-on-the-clock-that-the-caller-gives.md).
 
-Each write of this package uses `patiently` for its rename or link, with the clock of the write.
+Each write of this package, and `replace()` of a `PendingFile`, uses `patiently` for its rename or link, and for the removal of its draft, with the clock that you gave it.
 
 ## Lock a file
 
@@ -567,13 +602,16 @@ An **operational** error is one that a person can fix without a change of the pr
 | `DOMException` `NotReadableError`   | `snapshot` of a `DirFileSystem` rejects with it when the size or modification time of a file changes while the snapshot reads it. Its `path` is the path of the file. Take the snapshot again when nothing writes in the folder (`src/dir-file-system.test.ts`).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `NetworkDirectoryError`             | `assertLocalDirectory` rejects with it when the directory is on a network file system. Its `directory` is the directory that you gave, and its `fileSystem` names the file system, for example `'NFS'`. Operational: use a local directory.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `SuppressedError`                   | `createExclusive` rejects with it when the create fails and the removal of its draft fails too. Its `suppressed` is the failure of the create, and its `error` is the failure of the removal (`src/create-exclusive.test.ts`).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| `ENAMETOOLONG`                      | A write rejects with this error code when the name of its draft is too long for the file system (see "Keep room for the name of the draft", `src/draft.test.ts`). The removal of a draft that fails with `ENAMETOOLONG`, or with `ENOTDIR` for a parent that is a file, means that no draft is there. Thus `createExclusive` rejects with the error of its write, not with a `SuppressedError` (4494d9be).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `ENOENT`, `EISDIR`                  | `replace()` of a `PendingFile` rejects with the error of the rename: `ENOENT` when no draft is there, because nobody wrote it or an earlier `replace()` moved it, and on Linux and macOS `EISDIR` when a folder is at the path (`src/pending-file.test.ts`, `src/replace-in-one-step.test.ts`).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `EACCES`, `EPERM`, `EBUSY`          | `replace()` of a `PendingFile` rejects with one of these error codes when the system refuses the rename, for example in a folder that became read-only after the draft was written (`src/pending-file.test.ts`). `atomicWrite` and `durableWrite` do the same for their rename. On Windows, each tries a refused rename again for up to 1 second first. In a folder that the process may not write, `atomicWrite` and `durableWrite` do not reach the rename: they reject at once with the error of the `open` of their draft, `EACCES` on Linux and macOS, and Windows does not try it again.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `ENAMETOOLONG`                      | A write rejects with this error code when the name of its draft is too long for the file system (see "Keep room for the name of the draft", `src/draft.test.ts`). The removal of a draft that fails with `ENAMETOOLONG`, or with `ENOTDIR` for a parent that is a file, means that no draft is there. Thus `createExclusive` rejects with the error of its write, not with a `SuppressedError` (4494d9be), and a `PendingFile` emits no warning.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 
-A failure that no caller waits for is a process warning, in the shape of [root ADR 0010](../../docs/adr/0010-a-package-warning-names-its-type-code-and-subject-and-keeps-the-failure-as-its-cause.md). A `'warning'` listener reads its type as `name`, its `code`, and its subject in `detail`, one `<term>: <value>` line each. Its `cause` is the failure, and its message ends with the failure's message. `--disable-warning=<code or type>` stops the print. `CreateExclusiveWarning` is a class that the package exports, so a listener can test `warning instanceof` the class ([root ADR 0011](../../docs/adr/0011-a-package-warning-is-an-instance-of-its-own-class-which-the-package-exports.md)). With two installed copies of the package, `instanceof` fails across the copies, so compare `code`.
+A failure that no caller waits for is a process warning, in the shape of [root ADR 0010](../../docs/adr/0010-a-package-warning-names-its-type-code-and-subject-and-keeps-the-failure-as-its-cause.md). A `'warning'` listener reads its type as `name`, its `code`, and its subject in `detail`, one `<term>: <value>` line each. Its `cause` is the failure, and its message ends with the failure's message. `--disable-warning=<code or type>` stops the print. `CreateExclusiveWarning` and `PendingFileWarning` are classes that the package exports, so a listener can test `warning instanceof` the class ([root ADR 0011](../../docs/adr/0011-a-package-warning-is-an-instance-of-its-own-class-which-the-package-exports.md)). With two installed copies of the package, `instanceof` fails across the copies, so compare `code`.
 
-| Warning                  | Code                             | Detail          | When                                                                                   |
-| ------------------------ | -------------------------------- | --------------- | -------------------------------------------------------------------------------------- |
-| `CreateExclusiveWarning` | `ZUKHRUF_FS_DRAFT_REMOVE_FAILED` | `draft: <path>` | `createExclusive` has its answer, and the removal of its draft fails. The draft stays. |
+| Warning                  | Code                                    | Detail          | When                                                                                                                                                                                                                  |
+| ------------------------ | --------------------------------------- | --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `CreateExclusiveWarning` | `ZUKHRUF_FS_DRAFT_REMOVE_FAILED`        | `draft: <path>` | `createExclusive` has its answer, and the removal of its draft fails. The draft stays.                                                                                                                                |
+| `PendingFileWarning`     | `ZUKHRUF_FS_PENDING_FILE_REMOVE_FAILED` | `draft: <path>` | The disposal of a `PendingFile` cannot remove its draft, also in `atomicWrite` and `durableWrite`. The draft stays (`src/pending-file.test.ts`). A disposal that finds no draft, as after `replace()`, emits nothing. |
 
 ## API
 
@@ -590,6 +628,12 @@ function durableWrite(
   content: string | Uint8Array,
   options: { clock: Clock; mode?: number },
 ): Promise<void>;
+class PendingFile implements AsyncDisposable {
+  constructor(path: string, options: { readonly clock: Clock });
+  readonly draft: string; // the path of the draft, beside path, which the caller writes
+  replace(): Promise<void>; // moves the draft over path in one step; again, once the draft was written again
+  [Symbol.asyncDispose](): Promise<void>; // removes a draft that no replace moved; never rejects: a draft that stays gives a PendingFileWarning
+}
 function syncDirectory(path: string): Promise<void>;
 function createExclusive(
   path: string,
@@ -616,6 +660,12 @@ class NetworkDirectoryError extends Error {
 
 class CreateExclusiveWarning extends Error {
   readonly code: 'ZUKHRUF_FS_DRAFT_REMOVE_FAILED';
+  readonly detail: string; // draft: <path>
+  constructor(failure: unknown, subject: { draft: string });
+}
+
+class PendingFileWarning extends Error {
+  readonly code: 'ZUKHRUF_FS_PENDING_FILE_REMOVE_FAILED';
   readonly detail: string; // draft: <path>
   constructor(failure: unknown, subject: { draft: string });
 }
@@ -755,7 +805,7 @@ class FileNotFoundError extends Error {
 
 - [ADR 0001](./docs/adr/0001-the-writes-through-a-draft-are-one-package.md): the writes through a draft are one package.
 - [ADR 0002](./docs/adr/0002-a-file-lock-is-an-exclusive-sqlite-transaction.md): a file lock is an exclusive SQLite transaction.
-- [ADR 0003](./docs/adr/0003-the-content-is-bytes-and-the-caller-sets-the-file-mode-of-the-draft.md): the content is bytes, and the caller sets the file mode of the draft.
+- [ADR 0003](./docs/adr/0003-the-content-is-bytes-and-the-caller-sets-the-file-mode-of-the-draft.md): the content is bytes, and the caller sets the file mode of the draft (amended 2026-12-26 by ADR 0024: another writer can fill the draft, through a `PendingFile`).
 - [ADR 0004](./docs/adr/0004-a-file-stamp-is-the-stat-data-that-git-compares.md): a file stamp is the stat data that git compares.
 - [ADR 0005](./docs/adr/0005-a-write-waits-on-the-clock-that-the-caller-gives.md): a write waits on the clock that the caller gives.
 - [ADR 0006](./docs/adr/0006-a-temporary-directory-retries-its-removal-and-gives-its-real-path.md): a temporary directory retries its removal and gives its real path (superseded in part by [root ADR 0006](../../docs/adr/0006-production-code-and-tests-make-a-temporary-directory-with-temporaryfiles-of-zukhruf-fs.md)).
@@ -776,3 +826,4 @@ class FileNotFoundError extends Error {
 - [ADR 0021](./docs/adr/0021-a-folder-contains-a-path-by-its-names-one-at-a-time-and-the-folder-counts.md): a folder contains a path by its names, one at a time, and the folder counts (accepted).
 - [ADR 0022](./docs/adr/0022-the-reserved-lock-elects-one-of-the-handles-that-try-a-file-lock-at-one-instant.md): the reserved lock of SQLite elects one of the handles that try a file lock at one instant (accepted).
 - [ADR 0023](./docs/adr/0023-a-permission-error-is-eacces-or-eperm-and-not-a-read-only-file-system.md): a permission error is `EACCES` or `EPERM`, and not a read-only file system (accepted).
+- [ADR 0024](./docs/adr/0024-a-pending-file-replaces-a-path-once-its-caller-wrote-the-draft.md): a pending file replaces a path once its caller wrote the draft (accepted).
