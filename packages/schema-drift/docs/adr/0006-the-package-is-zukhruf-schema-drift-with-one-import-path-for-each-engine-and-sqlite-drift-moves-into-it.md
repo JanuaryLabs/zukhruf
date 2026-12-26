@@ -1,5 +1,7 @@
 # The package is @zukhruf/schema-drift, with one import path for each engine, and sqlite-drift moves into it
 
+Superseded in part on 2026-12-25 (#10982) for the imports of decision 5. The package also imports `@zukhruf/errors`, for `quote` in the message of a `RangeError`, and `@zukhruf/sql` ([ADR 0015](./0015-the-postgres-and-sql-server-paths-take-a-driver-free-session-a-fourth-copy-of-the-session-ports.md)).
+
 > **Design accepted 2026-12-01.**
 
 Status: Accepted 2026-12-01 (backlog #2625).
