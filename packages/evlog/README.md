@@ -177,6 +177,35 @@ Each sink:
 4. Reports each batch that its pipeline drops as a `LogsDroppedWarning` through `process.emitWarning`. A `RemoteSink` with `recordDropsIn` also writes the dropped batch as an event into that `FileSink` (`file.recordDrop()`).
 5. Flushes on `flush()` and on `[Symbol.asyncDispose]()`.
 
+An `AllowedFields` list decides two more things that are easy to miss:
+
+- **`path` is the raw request path.** `/patients/7f1f…` or `/reset-password/<token>` leaves with its id or token, although the event also has `route`. List `route`, and leave `path` out. The compact record of evlog's OTLP adapter builds its summary line, `GET /patients/7f1f… (200)`, from `path`. To keep that line with the route in it, list `path` too and give the adapter the route as the path. A request that no route answered then has no path:
+
+  ```ts
+  const adapter = createOTLPDrain({
+    recordShape: 'compact',
+    semanticConventions: false,
+  });
+  const otlp = new RemoteSink(
+    'otlp',
+    defineDrain({
+      name: 'otlp',
+      resolve: () => ({}),
+      send: (events) =>
+        adapter.raw(
+          events.map((event) => ({ event: { ...event, path: event.route } })),
+        ),
+    }),
+    {
+      allowedFields: new AllowedFields(['method', 'path', 'route', 'status']),
+    },
+  );
+  ```
+
+  `defineDrain` over the adapter's `raw()` keeps the report of a dropped batch. A plain function around the adapter loses it: the adapter swallows its own failure, and `raw()` is the call that rejects.
+
+- **`traceId`, `spanId`, `version` and `commitHash` leave only when the list has them.** evlog's OTLP adapter reads them from the event to link the log to its trace and to name the release.
+
 Flush each remote sink before the file sink, so the file also holds the record of a remote drop. In a server, the sinks live as long as the process. Call the flushes from the shutdown hook (the `onSignal` of terminus in the preset), and before `process.exit()` after a fatal boot error:
 
 ```ts
