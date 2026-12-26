@@ -58,6 +58,11 @@ const IGNORED = [
  * that the script runs, which also takes them from the environment that the
  * watcher gets. In the keeper, that `unset` would take them from the program.
  *
+ * The script runs no `[`. bash 3.2, the `/bin/sh` of macOS, takes a function of
+ * that name from its environment, but its `unset -f` refuses the name and says so
+ * on stderr, which is the stderr of the program (#11170). The watcher tests its
+ * `$3` with `case`, a reserved word, which no function replaces (POSIX XCU 2.4).
+ *
  * The watcher execs a shell of its own, with the pid of the group, the grace
  * and the path of `sleep` as its only arguments: a fork keeps the command
  * line of the keeper, which holds the program and its arguments, so until that
@@ -96,19 +101,17 @@ const IGNORED = [
  * `sleep` stay positional parameters, which no environment holds. The `_` of
  * `read` is in the watcher, not on the way to the program.
  *
- * Each line was probed on bash 3.2 as /bin/sh, dash, zsh and busybox ash
- * (2026-11-27 and, for the double fork, 2026-11-28, #6077), but these on bash
- * 5.3 in place of bash 3.2: the command substitution with the `exec >/dev/null`
- * that ends its wait, the list of ignored signals, the `"$1" "$2"` of the
- * watcher, the `shift 2` after its start, the `sleep` at `$3`, the `unset -f`, the
- * `case`, and the last line, with the env of GNU. Only `kill -SIG -N` reads the same in all four, and the
- * shell's own job notices ("Killed: 9") go to /dev/null, not to the program. A
- * stop empties the group in 1 to 5 ms, and a program that ignores SIGTERM, whose
- * parent is killed during a stop, ends at the grace.
+ * The whole script was probed on bash 3.2 as the /bin/sh of macOS, and on dash,
+ * bash 5.3, zsh and busybox ash as `sh` on Linux (2026-12-26, #11170). On each, a
+ * program that writes nothing to stderr has an empty one. Only `kill -SIG -N`
+ * reads the same in all of them, and the shell's own job notices ("Killed: 9") go
+ * to /dev/null, not to the program. A stop empties the group in 1 to 5 ms, and a
+ * program that ignores SIGTERM, whose parent is killed during a stop, ends at the
+ * grace.
  */
 const KEEPER = `
 case $(
-  unset -f kill echo read '['
+  unset -f kill echo read
   kill -0 -$$ 2>/dev/null || { echo 'keeper: start me detached' >&2; echo no; exit; }
   (
     trap '' ${IGNORED.join(' ')}
@@ -116,7 +119,7 @@ case $(
       exec >/dev/null
       while read -r _; do :; done <&3
       kill -0 "$1" 2>/dev/null || exit 0
-      kill -TERM -"$1"; [ -n "$3" ] && "$3" "$2"; kill -KILL -"$1"
+      kill -TERM -"$1"; case "$3" in ?*) "$3" "$2" ;; esac; kill -KILL -"$1"
     ' keeper-watcher "$$" "$1" "$2"
   ) </dev/null 2>/dev/null 4>&- &
 ) in no) exit 126 ;; esac

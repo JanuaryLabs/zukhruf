@@ -139,6 +139,23 @@ void test.each(READ_ON_THE_WAY, ([name, value]) =>
   }),
 );
 
+test('a program that writes nothing to its stderr has an empty stderr: the shell that starts it adds no line of its own', async () => {
+  // Arrange: bash 3.2, the /bin/sh of macOS, complains where the other shells do not.
+  const command = new Command(perl, ['-e', 'exit 0'], {
+    clock: globalThis,
+    env: {},
+  });
+
+  // Act
+  const run = await command.run();
+
+  // Assert
+  assert.deepEqual(
+    { exitCode: run.exitCode, stderr: run.stderr },
+    { exitCode: 0, stderr: '' },
+  );
+});
+
 test('the variables KEEPER_0 and KEEPER_2 of the caller reach the program next to two that the shell does not get, though the keeper carries those under such names', async () => {
   // Act
   const run = await new Command('/usr/bin/env', [], {
@@ -512,7 +529,10 @@ test('a sleep and a nice on the PATH of the caller do not run when this program 
   );
 });
 
-/** Each command that the script of the keeper runs, and `command` itself. */
+/**
+ * Each command that the script of the keeper runs, `command` itself, and `[`,
+ * which it must not run: bash 3.2 cannot unset a function of that name.
+ */
 const RUN_BY_THE_KEEPER = [
   '[',
   'command',
