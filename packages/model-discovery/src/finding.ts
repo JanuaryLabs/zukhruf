@@ -1,3 +1,5 @@
+import { z } from 'zod';
+
 export interface Discoverer {
   /** Fixed per class: 'hugging-face-cache', 'ollama', 'disk-walk'… */
   readonly name: string;
@@ -7,8 +9,16 @@ export interface Discoverer {
 
 export type Finding = Stored | Served | DiscoveryProblem;
 
+export const role = z.enum([
+  'model',
+  'projector',
+  'adapter',
+  'tokenizer',
+  'vocoder',
+]);
+
 /** Ollama's layer media types, mmproj, and the LFM2.5-Audio bundle (glossary, "Role"). */
-export type Role = 'model' | 'projector' | 'adapter' | 'tokenizer' | 'vocoder';
+export type Role = z.infer<typeof role>;
 
 export interface Part {
   readonly path: string;
@@ -25,67 +35,99 @@ export interface Stored {
   readonly parts: readonly [Part, ...Part[]];
 }
 
+const status = z.enum([
+  'loaded',
+  'loading',
+  'unloaded',
+  'sleeping',
+  'failed',
+  'unreported',
+]);
+
 /** `unreported`: the server's list gives no state, as oMLX's, or one outside the others. */
-export type Status =
-  'loaded' | 'loading' | 'unloaded' | 'sleeping' | 'failed' | 'unreported';
+export type Status = z.infer<typeof status>;
 
-export type Runs =
-  | { readonly kind: 'file'; readonly path: string }
-  /** A model folder, as an oMLX id: the model one of whose files lies in it. */
-  | { readonly kind: 'folder'; readonly path: string }
-  | { readonly kind: 'stored'; readonly source: string; readonly id: string }
-  | { readonly kind: 'unknown' };
+const runs = z
+  .discriminatedUnion('kind', [
+    z.object({ kind: z.literal('file'), path: z.string() }),
+    /** A model folder, as an oMLX id: the model one of whose files lies in it. */
+    z.object({ kind: z.literal('folder'), path: z.string() }),
+    z.object({
+      kind: z.literal('stored'),
+      source: z.string(),
+      id: z.string(),
+    }),
+    z.object({ kind: z.literal('unknown') }),
+  ])
+  .readonly();
 
-export interface Served {
-  readonly kind: 'served';
-  readonly source: string;
-  /** 'http://127.0.0.1:9931' */
-  readonly origin: string;
-  readonly name: string;
-  readonly status: Status;
-  readonly runs: Runs;
-}
+export type Runs = z.infer<typeof runs>;
 
-export type DiscoveryProblem =
-  | {
-      readonly kind: 'folder-blocked';
-      readonly discoverer: string;
-      readonly path: string;
-      /** Since its last progress. */
-      readonly seconds: number;
-    }
-  | {
-      readonly kind: 'folder-unreadable';
-      readonly discoverer: string;
-      readonly path: string;
-      readonly code: 'EACCES' | 'EPERM' | 'EDEADLK';
-    }
-  | {
-      /** A file that may be a model refused the `stat` that tells whether it is one. */
-      readonly kind: 'file-unreadable';
-      readonly discoverer: string;
-      readonly path: string;
-      readonly code: 'EACCES' | 'EPERM' | 'EDEADLK';
-    }
-  | {
-      /** macOS: EPERM from TCC or SIP, on a folder or a file. */
-      readonly kind: 'folder-protected';
-      readonly discoverer: string;
-      readonly path: string;
-      /** The sentence of @zukhruf/tcc FullDiskAccess.remedy. */
-      readonly remedy: string;
-    }
-  | {
-      /** `mdutil -s` says that Spotlight does not index the volume of the home folder, so `mdfind` would find nothing. */
-      readonly kind: 'spotlight-off';
-      readonly discoverer: string;
-      /** The mount point, as `mdutil -s` names it: '/System/Volumes/Data'. */
-      readonly volume: string;
-    }
-  | {
-      readonly kind: 'server-unreachable';
-      readonly discoverer: string;
-      readonly origin: string;
-      /** 'ECONNREFUSED', 'ECONNRESET', 'TimeoutError'… */
-      readonly code: string;
-    };
+export const served = z
+  .object({
+    kind: z.literal('served'),
+    source: z.string(),
+    /** 'http://127.0.0.1:9931' */
+    origin: z.string(),
+    name: z.string(),
+    status,
+    runs,
+  })
+  .readonly();
+
+export type Served = z.infer<typeof served>;
+
+/** Why a folder or a file refused its read. */
+export const refusalCode = z.enum(['EACCES', 'EPERM', 'EDEADLK']);
+
+/** The problems that only a discoverer finds. */
+export const discovererProblem = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('folder-blocked'),
+    discoverer: z.string(),
+    path: z.string(),
+    /** Since its last progress. */
+    seconds: z.number(),
+  }),
+  z.object({
+    kind: z.literal('folder-unreadable'),
+    discoverer: z.string(),
+    path: z.string(),
+    code: refusalCode,
+  }),
+  /** macOS: EPERM from TCC or SIP, on a folder or a file. */
+  z.object({
+    kind: z.literal('folder-protected'),
+    discoverer: z.string(),
+    path: z.string(),
+    /** The sentence of @zukhruf/tcc FullDiskAccess.remedy. */
+    remedy: z.string(),
+  }),
+  /** `mdutil -s` says that Spotlight does not index the volume of the home folder, so `mdfind` would find nothing. */
+  z.object({
+    kind: z.literal('spotlight-off'),
+    discoverer: z.string(),
+    /** The mount point, as `mdutil -s` names it: '/System/Volumes/Data'. */
+    volume: z.string(),
+  }),
+  z.object({
+    kind: z.literal('server-unreachable'),
+    discoverer: z.string(),
+    origin: z.string(),
+    /** 'ECONNREFUSED', 'ECONNRESET', 'TimeoutError'… */
+    code: z.string(),
+  }),
+]);
+
+/** A file that may be a model refused the `stat` that tells whether it is one, or the read of its format. */
+export const fileUnreadable = z.object({
+  kind: z.literal('file-unreadable'),
+  /** Absent when the inventory asked for the file, not a discoverer. */
+  discoverer: z.string().exactOptional(),
+  path: z.string(),
+  code: refusalCode,
+});
+
+export type DiscoveryProblem = Readonly<
+  z.infer<typeof discovererProblem> | Required<z.infer<typeof fileUnreadable>>
+>;

@@ -9,17 +9,18 @@ export type {
   Status,
   Stored,
 } from './finding.ts';
-export type {
-  Format,
-  GgufFile,
-  Inventory,
-  InventoryProblem,
-  Model,
-  ModelFile,
-  ModelFileBase,
-  Name,
-  OtherFile,
-  Problem,
+export {
+  type Format,
+  type GgufFile,
+  type Inventory,
+  type InventoryProblem,
+  type Model,
+  type ModelFile,
+  type ModelFileBase,
+  type Name,
+  type OtherFile,
+  type Problem,
+  inventory,
 } from './inventory.ts';
 export { ModelInventory } from './model-inventory.ts';
 export { AppFolders } from './app-folders.ts';

@@ -6,6 +6,7 @@
 
 import type { Clock } from '@zukhruf/async';
 import { Environment } from '@zukhruf/process';
+import { z } from 'zod';
 
 // @public
 export class AppFolders implements Discoverer {
@@ -28,37 +29,11 @@ export interface Discoverer {
     readonly name: string;
 }
 
+// Warning: (ae-forgotten-export) The symbol "discovererProblem" needs to be exported by the entry point index.d.ts
+// Warning: (ae-forgotten-export) The symbol "fileUnreadable" needs to be exported by the entry point index.d.ts
+//
 // @public (undocumented)
-export type DiscoveryProblem = {
-    readonly kind: 'folder-blocked';
-    readonly discoverer: string;
-    readonly path: string;
-    readonly seconds: number;
-} | {
-    readonly kind: 'folder-unreadable';
-    readonly discoverer: string;
-    readonly path: string;
-    readonly code: 'EACCES' | 'EPERM' | 'EDEADLK';
-} | {
-    readonly kind: 'file-unreadable';
-    readonly discoverer: string;
-    readonly path: string;
-    readonly code: 'EACCES' | 'EPERM' | 'EDEADLK';
-} | {
-    readonly kind: 'folder-protected';
-    readonly discoverer: string;
-    readonly path: string;
-    readonly remedy: string;
-} | {
-    readonly kind: 'spotlight-off';
-    readonly discoverer: string;
-    readonly volume: string;
-} | {
-    readonly kind: 'server-unreachable';
-    readonly discoverer: string;
-    readonly origin: string;
-    readonly code: string;
-};
+export type DiscoveryProblem = Readonly<z.infer<typeof discovererProblem> | Required<z.infer<typeof fileUnreadable>>>;
 
 // @public
 export class DiskWalk implements Discoverer {
@@ -85,17 +60,15 @@ export type Endpoint = {
 // @public (undocumented)
 export type Finding = Stored | Served | DiscoveryProblem;
 
+// Warning: (ae-forgotten-export) The symbol "format" needs to be exported by the entry point index.d.ts
+//
 // @public (undocumented)
-export type Format = 'gguf' | 'ggml' | 'safetensors' | 'onnx' | 'pytorch' | 'tflite' | 'litertlm' | 'keras' | 'coreml';
+export type Format = z.infer<typeof format>;
 
+// Warning: (ae-forgotten-export) The symbol "ggufFile" needs to be exported by the entry point index.d.ts
+//
 // @public (undocumented)
-export interface GgufFile extends ModelFileBase {
-    readonly architecture: string;
-    // (undocumented)
-    readonly format: 'gguf';
-    readonly name?: string;
-    readonly quantization?: string;
-}
+export type GgufFile = Readonly<z.infer<typeof ggufFile>>;
 
 // @public
 export class HuggingFaceCache implements Discoverer {
@@ -109,27 +82,233 @@ export class HuggingFaceCache implements Discoverer {
 }
 
 // @public (undocumented)
-export interface Inventory {
-    // (undocumented)
-    readonly models: readonly Model[];
-    // (undocumented)
-    readonly problems: readonly Problem[];
-    readonly unattached: readonly Served[];
-}
+export type Inventory = Readonly<z.infer<typeof inventory>>;
 
+// @public
+export const inventory: z.ZodObject<{
+    models: z.ZodReadonly<z.ZodArray<z.ZodReadonly<z.ZodObject<{
+        names: z.ZodReadonly<z.ZodTuple<[z.ZodReadonly<z.ZodObject<{
+            source: z.ZodString;
+            id: z.ZodString;
+            claim: z.ZodEnum<{
+                loose: "loose";
+                owner: "owner";
+            }>;
+        }, z.core.$strip>>], z.ZodReadonly<z.ZodObject<{
+            source: z.ZodString;
+            id: z.ZodString;
+            claim: z.ZodEnum<{
+                loose: "loose";
+                owner: "owner";
+            }>;
+        }, z.core.$strip>>>>;
+        files: z.ZodReadonly<z.ZodTuple<[z.ZodReadonly<z.ZodDiscriminatedUnion<[z.ZodObject<{
+            path: z.ZodString;
+            realPath: z.ZodString;
+            role: z.ZodEnum<{
+                adapter: "adapter";
+                model: "model";
+                projector: "projector";
+                tokenizer: "tokenizer";
+                vocoder: "vocoder";
+            }>;
+            bytes: z.ZodNumber;
+            format: z.ZodLiteral<"gguf">;
+            architecture: z.ZodString;
+            quantization: z.ZodExactOptional<z.ZodString>;
+            name: z.ZodExactOptional<z.ZodString>;
+        }, z.core.$strip>, z.ZodObject<{
+            path: z.ZodString;
+            realPath: z.ZodString;
+            role: z.ZodEnum<{
+                adapter: "adapter";
+                model: "model";
+                projector: "projector";
+                tokenizer: "tokenizer";
+                vocoder: "vocoder";
+            }>;
+            format: z.ZodEnum<{
+                coreml: "coreml";
+                ggml: "ggml";
+                keras: "keras";
+                litertlm: "litertlm";
+                onnx: "onnx";
+                pytorch: "pytorch";
+                safetensors: "safetensors";
+                tflite: "tflite";
+            }>;
+            bytes: z.ZodNumber;
+        }, z.core.$strip>], "format">>], z.ZodReadonly<z.ZodDiscriminatedUnion<[z.ZodObject<{
+            path: z.ZodString;
+            realPath: z.ZodString;
+            role: z.ZodEnum<{
+                adapter: "adapter";
+                model: "model";
+                projector: "projector";
+                tokenizer: "tokenizer";
+                vocoder: "vocoder";
+            }>;
+            bytes: z.ZodNumber;
+            format: z.ZodLiteral<"gguf">;
+            architecture: z.ZodString;
+            quantization: z.ZodExactOptional<z.ZodString>;
+            name: z.ZodExactOptional<z.ZodString>;
+        }, z.core.$strip>, z.ZodObject<{
+            path: z.ZodString;
+            realPath: z.ZodString;
+            role: z.ZodEnum<{
+                adapter: "adapter";
+                model: "model";
+                projector: "projector";
+                tokenizer: "tokenizer";
+                vocoder: "vocoder";
+            }>;
+            format: z.ZodEnum<{
+                coreml: "coreml";
+                ggml: "ggml";
+                keras: "keras";
+                litertlm: "litertlm";
+                onnx: "onnx";
+                pytorch: "pytorch";
+                safetensors: "safetensors";
+                tflite: "tflite";
+            }>;
+            bytes: z.ZodNumber;
+        }, z.core.$strip>], "format">>>>;
+        bytes: z.ZodNumber;
+        servedBy: z.ZodReadonly<z.ZodArray<z.ZodReadonly<z.ZodObject<{
+            kind: z.ZodLiteral<"served">;
+            source: z.ZodString;
+            origin: z.ZodString;
+            name: z.ZodString;
+            status: z.ZodEnum<{
+                failed: "failed";
+                loaded: "loaded";
+                loading: "loading";
+                sleeping: "sleeping";
+                unloaded: "unloaded";
+                unreported: "unreported";
+            }>;
+            runs: z.ZodReadonly<z.ZodDiscriminatedUnion<[z.ZodObject<{
+                kind: z.ZodLiteral<"file">;
+                path: z.ZodString;
+            }, z.core.$strip>, z.ZodObject<{
+                kind: z.ZodLiteral<"folder">;
+                path: z.ZodString;
+            }, z.core.$strip>, z.ZodObject<{
+                kind: z.ZodLiteral<"stored">;
+                source: z.ZodString;
+                id: z.ZodString;
+            }, z.core.$strip>, z.ZodObject<{
+                kind: z.ZodLiteral<"unknown">;
+            }, z.core.$strip>], "kind">>;
+        }, z.core.$strip>>>>;
+    }, z.core.$strip>>>>;
+    unattached: z.ZodReadonly<z.ZodArray<z.ZodReadonly<z.ZodObject<{
+        kind: z.ZodLiteral<"served">;
+        source: z.ZodString;
+        origin: z.ZodString;
+        name: z.ZodString;
+        status: z.ZodEnum<{
+            failed: "failed";
+            loaded: "loaded";
+            loading: "loading";
+            sleeping: "sleeping";
+            unloaded: "unloaded";
+            unreported: "unreported";
+        }>;
+        runs: z.ZodReadonly<z.ZodDiscriminatedUnion<[z.ZodObject<{
+            kind: z.ZodLiteral<"file">;
+            path: z.ZodString;
+        }, z.core.$strip>, z.ZodObject<{
+            kind: z.ZodLiteral<"folder">;
+            path: z.ZodString;
+        }, z.core.$strip>, z.ZodObject<{
+            kind: z.ZodLiteral<"stored">;
+            source: z.ZodString;
+            id: z.ZodString;
+        }, z.core.$strip>, z.ZodObject<{
+            kind: z.ZodLiteral<"unknown">;
+        }, z.core.$strip>], "kind">>;
+    }, z.core.$strip>>>>;
+    problems: z.ZodReadonly<z.ZodArray<z.ZodReadonly<z.ZodDiscriminatedUnion<[z.ZodDiscriminatedUnion<[z.ZodObject<{
+        kind: z.ZodLiteral<"folder-blocked">;
+        discoverer: z.ZodString;
+        path: z.ZodString;
+        seconds: z.ZodNumber;
+    }, z.core.$strip>, z.ZodObject<{
+        kind: z.ZodLiteral<"folder-unreadable">;
+        discoverer: z.ZodString;
+        path: z.ZodString;
+        code: z.ZodEnum<{
+            EACCES: "EACCES";
+            EDEADLK: "EDEADLK";
+            EPERM: "EPERM";
+        }>;
+    }, z.core.$strip>, z.ZodObject<{
+        kind: z.ZodLiteral<"folder-protected">;
+        discoverer: z.ZodString;
+        path: z.ZodString;
+        remedy: z.ZodString;
+    }, z.core.$strip>, z.ZodObject<{
+        kind: z.ZodLiteral<"spotlight-off">;
+        discoverer: z.ZodString;
+        volume: z.ZodString;
+    }, z.core.$strip>, z.ZodObject<{
+        kind: z.ZodLiteral<"server-unreachable">;
+        discoverer: z.ZodString;
+        origin: z.ZodString;
+        code: z.ZodString;
+    }, z.core.$strip>], "kind">, z.ZodObject<{
+        kind: z.ZodLiteral<"file-unreadable">;
+        discoverer: z.ZodExactOptional<z.ZodString>;
+        path: z.ZodString;
+        code: z.ZodEnum<{
+            EACCES: "EACCES";
+            EDEADLK: "EDEADLK";
+            EPERM: "EPERM";
+        }>;
+    }, z.core.$strip>, z.ZodObject<{
+        kind: z.ZodLiteral<"gguf-unparsed">;
+        path: z.ZodString;
+        message: z.ZodString;
+    }, z.core.$strip>, z.ZodObject<{
+        kind: z.ZodLiteral<"runs-unresolved">;
+        served: z.ZodReadonly<z.ZodObject<{
+            kind: z.ZodLiteral<"served">;
+            source: z.ZodString;
+            origin: z.ZodString;
+            name: z.ZodString;
+            status: z.ZodEnum<{
+                failed: "failed";
+                loaded: "loaded";
+                loading: "loading";
+                sleeping: "sleeping";
+                unloaded: "unloaded";
+                unreported: "unreported";
+            }>;
+            runs: z.ZodReadonly<z.ZodDiscriminatedUnion<[z.ZodObject<{
+                kind: z.ZodLiteral<"file">;
+                path: z.ZodString;
+            }, z.core.$strip>, z.ZodObject<{
+                kind: z.ZodLiteral<"folder">;
+                path: z.ZodString;
+            }, z.core.$strip>, z.ZodObject<{
+                kind: z.ZodLiteral<"stored">;
+                source: z.ZodString;
+                id: z.ZodString;
+            }, z.core.$strip>, z.ZodObject<{
+                kind: z.ZodLiteral<"unknown">;
+            }, z.core.$strip>], "kind">>;
+        }, z.core.$strip>>;
+    }, z.core.$strip>], "kind">>>>;
+}, z.core.$strip>;
+
+// Warning: (ae-forgotten-export) The symbol "ggufUnparsed" needs to be exported by the entry point index.d.ts
+// Warning: (ae-forgotten-export) The symbol "runsUnresolved" needs to be exported by the entry point index.d.ts
+//
 // @public (undocumented)
-export type InventoryProblem = {
-    readonly kind: 'file-unreadable';
-    readonly path: string;
-    readonly code: 'EACCES' | 'EPERM' | 'EDEADLK';
-} | {
-    readonly kind: 'gguf-unparsed';
-    readonly path: string;
-    readonly message: string;
-} | {
-    readonly kind: 'runs-unresolved';
-    readonly served: Served;
-};
+export type InventoryProblem = Readonly<Omit<z.infer<typeof fileUnreadable>, 'discoverer'> | z.infer<typeof ggufUnparsed> | z.infer<typeof runsUnresolved>>;
 
 // @public
 export interface Listener {
@@ -167,28 +346,18 @@ export class LmStudio implements Discoverer {
     readonly name = "lm-studio";
 }
 
+// Warning: (ae-forgotten-export) The symbol "model" needs to be exported by the entry point index.d.ts
+//
 // @public (undocumented)
-export interface Model {
-    // (undocumented)
-    readonly bytes: number;
-    // (undocumented)
-    readonly files: readonly [ModelFile, ...ModelFile[]];
-    // (undocumented)
-    readonly names: readonly [Name, ...Name[]];
-    readonly servedBy: readonly Served[];
-}
+export type Model = z.infer<typeof model>;
+
+// Warning: (ae-forgotten-export) The symbol "modelFile" needs to be exported by the entry point index.d.ts
+//
+// @public (undocumented)
+export type ModelFile = z.infer<typeof modelFile>;
 
 // @public (undocumented)
-export type ModelFile = GgufFile | OtherFile;
-
-// @public (undocumented)
-export interface ModelFileBase {
-    readonly bytes: number;
-    readonly path: string;
-    readonly realPath: string;
-    // (undocumented)
-    readonly role: Role;
-}
+export type ModelFileBase = Omit<OtherFile, 'format'>;
 
 // @public
 export class ModelInventory {
@@ -196,15 +365,10 @@ export class ModelInventory {
     list(signal: AbortSignal): Promise<Inventory>;
 }
 
+// Warning: (ae-forgotten-export) The symbol "name" needs to be exported by the entry point index.d.ts
+//
 // @public (undocumented)
-export interface Name {
-    // (undocumented)
-    readonly claim: 'owner' | 'loose';
-    // (undocumented)
-    readonly id: string;
-    // (undocumented)
-    readonly source: string;
-}
+export type Name = z.infer<typeof name>;
 
 // @public
 export class Ollama implements Discoverer {
@@ -231,11 +395,10 @@ export class Omlx implements Discoverer {
     readonly name = "omlx";
 }
 
+// Warning: (ae-forgotten-export) The symbol "otherFile" needs to be exported by the entry point index.d.ts
+//
 // @public (undocumented)
-export interface OtherFile extends ModelFileBase {
-    // (undocumented)
-    readonly format: Exclude<Format, 'gguf'>;
-}
+export type OtherFile = Readonly<z.infer<typeof otherFile>>;
 
 // @public (undocumented)
 export interface Part {
@@ -248,8 +411,10 @@ export interface Part {
 // @public (undocumented)
 export type Platform = 'darwin' | 'linux';
 
-// @public (undocumented)
-export type Problem = DiscoveryProblem | InventoryProblem;
+// Warning: (ae-forgotten-export) The symbol "problem" needs to be exported by the entry point index.d.ts
+//
+// @public
+export type Problem = z.infer<typeof problem>;
 
 // @public
 export class ProcessListeners {
@@ -261,40 +426,20 @@ export class ProcessListeners {
     list(programs: ReadonlySet<string>, signal: AbortSignal): Promise<Listener[]>;
 }
 
+// Warning: (ae-forgotten-export) The symbol "role" needs to be exported by the entry point index.d.ts
+//
 // @public
-export type Role = 'model' | 'projector' | 'adapter' | 'tokenizer' | 'vocoder';
+export type Role = z.infer<typeof role>;
 
+// Warning: (ae-forgotten-export) The symbol "runs" needs to be exported by the entry point index.d.ts
+//
 // @public (undocumented)
-export type Runs = {
-    readonly kind: 'file';
-    readonly path: string;
-}
-/** A model folder, as an oMLX id: the model one of whose files lies in it. */
-| {
-    readonly kind: 'folder';
-    readonly path: string;
-} | {
-    readonly kind: 'stored';
-    readonly source: string;
-    readonly id: string;
-} | {
-    readonly kind: 'unknown';
-};
+export type Runs = z.infer<typeof runs>;
 
+// Warning: (ae-forgotten-export) The symbol "served" needs to be exported by the entry point index.d.ts
+//
 // @public (undocumented)
-export interface Served {
-    // (undocumented)
-    readonly kind: 'served';
-    // (undocumented)
-    readonly name: string;
-    readonly origin: string;
-    // (undocumented)
-    readonly runs: Runs;
-    // (undocumented)
-    readonly source: string;
-    // (undocumented)
-    readonly status: Status;
-}
+export type Served = z.infer<typeof served>;
 
 // @public
 export class Spotlight implements Discoverer {
@@ -309,8 +454,10 @@ export class Spotlight implements Discoverer {
     readonly name = "spotlight";
 }
 
+// Warning: (ae-forgotten-export) The symbol "status" needs to be exported by the entry point index.d.ts
+//
 // @public
-export type Status = 'loaded' | 'loading' | 'unloaded' | 'sleeping' | 'failed' | 'unreported';
+export type Status = z.infer<typeof status>;
 
 // @public (undocumented)
 export interface Stored {

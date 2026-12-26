@@ -1,7 +1,6 @@
 import { z } from 'zod';
 
-/** Why a folder or a file refused its read (`Refusal` of `folder-problem.ts`). */
-const refusalCode = z.enum(['EACCES', 'EPERM', 'EDEADLK']);
+import { refusalCode } from './finding.ts';
 
 /** One JSON line that the walker writes to its stdout. */
 export const walkEvent = z.discriminatedUnion('type', [

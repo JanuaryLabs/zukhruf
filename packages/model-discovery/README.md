@@ -144,6 +144,26 @@ const speech = inventory.models.filter((model) =>
 );
 ```
 
+## Read an inventory from another process
+
+An inventory is plain JSON, so a program can print it and another can read it. `inventory` is the [zod](https://zod.dev) schema of `Inventory`, and the types are inferred from it ([ADR 0011](./docs/adr/0011-the-inventory-is-defined-by-one-zod-schema-which-the-package-exports.md)):
+
+```ts
+import { inventory } from '@zukhruf/model-discovery';
+
+const read = inventory.safeParse(JSON.parse(stdout));
+if (read.success) console.log(read.data.models.length);
+else console.error(read.error.issues.map(({ path }) => path.join('.')));
+```
+
+A host that prints more beside the inventory spreads its keys: `z.object({ host: z.string(), ...inventory.shape })`.
+
+- The keys keep the order that `ModelInventory.list` gives them, so an inventory that is read and printed again is the same JSON, byte for byte.
+- A key that the reader's release does not know is dropped: a later release can add a key.
+- A value outside a closed set is refused: a new `kind` of problem, `format`, `role` or `status`. The two processes then need releases that know it.
+- Each issue names the path of the fault and what the schema expects there, and no value: `Invalid discriminator value. Expected 'folder-blocked' | …` at `problems.0.kind`. The error of `JSON.parse` is not the schema's: V8 quotes a piece of the text in it.
+- The models, the served models, the problems and their lists are frozen, as their types are `readonly`.
+
 ## Call → what happens underneath
 
 | Call                                                    | What happens underneath                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
@@ -184,12 +204,12 @@ A folder that refuses a read, a blocked folder, Spotlight that does not index th
 
 ## Now, later, never
 
-| Now (first release)                                                                                                                            | Later (when a consumer needs it, and the leaders show the shape)                                       | Never                                   |
-| ---------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | --------------------------------------- |
-| `Discoverer`, the eight discoverers, `ProcessListeners`, `defaultRoots`, `ModelInventory`, the finding and inventory types                     | `scanCacheDir` of `@huggingface/hub` in `HuggingFaceCache`, when huggingface.js PR #2989 ships (#8807) | Watch mode                              |
-| The eight formats of the former `formats/`, `litertlm` (since #9930), and GGUF architecture, quantization and name through `@huggingface/gguf` | Discoverers for Jan (`model.yml`), GPT4All, Msty, llamafile, Llama.app (port 9931)                     | SSH fan-out, a fleet report, a table    |
-| `darwin` and `linux`                                                                                                                           | Windows (`netstat -ano` in place of `lsof`/`ss`)                                                       | A remote host as a source               |
-| The `AppFolders` table above                                                                                                                   | A FUSE or network volume rule, after a measurement of its inode numbers                                | Downloading, loading or deleting models |
+| Now (first release)                                                                                                                                | Later (when a consumer needs it, and the leaders show the shape)                                       | Never                                   |
+| -------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | --------------------------------------- |
+| `Discoverer`, the eight discoverers, `ProcessListeners`, `defaultRoots`, `ModelInventory`, the finding and inventory types, the schema `inventory` | `scanCacheDir` of `@huggingface/hub` in `HuggingFaceCache`, when huggingface.js PR #2989 ships (#8807) | Watch mode                              |
+| The eight formats of the former `formats/`, `litertlm` (since #9930), and GGUF architecture, quantization and name through `@huggingface/gguf`     | Discoverers for Jan (`model.yml`), GPT4All, Msty, llamafile, Llama.app (port 9931)                     | SSH fan-out, a fleet report, a table    |
+| `darwin` and `linux`                                                                                                                               | Windows (`netstat -ano` in place of `lsof`/`ss`)                                                       | A remote host as a source               |
+| The `AppFolders` table above                                                                                                                       | A FUSE or network volume rule, after a measurement of its inode numbers                                | Downloading, loading or deleting models |
 
 ## Departures from #8876
 
@@ -296,6 +316,8 @@ No Node built-in lists models, the listening sockets of other processes or Spotl
 ## API
 
 ```ts
+import type { z } from 'zod';
+
 import type { Clock } from '@zukhruf/async';
 import type { Environment } from '@zukhruf/process';
 
@@ -533,7 +555,16 @@ export type InventoryProblem =
       readonly served: Served;
     };
 
-export type Problem = DiscoveryProblem | InventoryProblem;
+/** A `DiscoveryProblem` or an `InventoryProblem`; `file-unreadable` has no `discoverer` when the inventory found it. */
+export type Problem =
+  | Exclude<DiscoveryProblem, { readonly kind: 'file-unreadable' }>
+  | {
+      readonly kind: 'file-unreadable';
+      readonly discoverer?: string;
+      readonly path: string;
+      readonly code: 'EACCES' | 'EPERM' | 'EDEADLK';
+    }
+  | Exclude<InventoryProblem, { readonly kind: 'file-unreadable' }>;
 
 export interface Inventory {
   readonly models: readonly Model[];
@@ -541,6 +572,13 @@ export interface Inventory {
   readonly unattached: readonly Served[];
   readonly problems: readonly Problem[];
 }
+
+/** The zod schema that `Inventory` and the types inside it are inferred from: a `z.ZodObject` with these three keys. */
+export const inventory: z.ZodObject<{
+  models: z.ZodType<readonly Model[]>;
+  unattached: z.ZodType<readonly Served[]>;
+  problems: z.ZodType<readonly Problem[]>;
+}>;
 
 export class ModelInventory {
   constructor(discoverers: readonly Discoverer[]);
@@ -563,6 +601,7 @@ export class ModelInventory {
 - [ADR 0008](./docs/adr/0008-listening-servers-are-found-by-the-package-with-its-own-lsof-and-ss-parse.md): listening servers are found by the package with its own lsof and ss parse.
 - [ADR 0009](./docs/adr/0009-the-clock-the-environment-the-folders-and-the-platform-are-inputs-with-no-default.md): the clock, the environment, the folders and the platform are inputs with no default.
 - [ADR 0010](./docs/adr/0010-when-two-folders-would-give-two-models-one-name-the-models-add-the-folders-above-them.md): when two folders would give two models one name, the models add the folders above them.
+- [ADR 0011](./docs/adr/0011-the-inventory-is-defined-by-one-zod-schema-which-the-package-exports.md): the inventory is defined by one zod schema, which the package exports.
 
 ## Layers
 

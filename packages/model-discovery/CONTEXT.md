@@ -65,7 +65,7 @@ _Avoid_: Private folder, denied folder
 ### The inventory
 
 **Inventory**:
-What `ModelInventory.list` gives: the models, the served models that run nothing the server names, and the problems. Ansible's word for the result of many ordered sources.
+What `ModelInventory.list` gives: the models, the served models that run nothing the server names, and the problems. Ansible's word for the result of many ordered sources. It is plain JSON, and the schema `inventory` reads it in another process.
 _Avoid_: Catalog (Foundry Local's word for what can be downloaded), registry (MLflow's word for explicit registration), report
 
 **Model**:
