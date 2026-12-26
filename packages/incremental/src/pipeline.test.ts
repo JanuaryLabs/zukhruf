@@ -623,6 +623,20 @@ void test.each(
       written: 'real\ufffd/x.txt',
     },
     {
+      accepted:
+        'an absolute root beside a folder that is not UTF-8, whose name starts with the decoded name, after the working folder below that folder was deleted',
+      enter: `process.chdir('work/sub'); process.cwd(); rmdirSync(join(folder, 'work/sub'));`,
+      root: `join(folder, 'caf\ufffd-plain')`,
+      written: 'caf\ufffd-plain/x.txt',
+    },
+    {
+      accepted:
+        'a relative root beside a working folder that is not UTF-8, whose name starts with the decoded name, in a folder with a real U+FFFD in its name',
+      enter: `process.chdir('real\ufffd/work');`,
+      root: `'../caf\ufffd-plain'`,
+      written: 'real\ufffd/caf\ufffd-plain/x.txt',
+    },
+    {
       accepted: 'a relative root in a working folder with a UTF-8 name',
       enter: '',
       root: `'./plain'`,
@@ -651,6 +665,7 @@ void test.each(
       await mkdir(real);
       await mkdir(Buffer.concat([Buffer.from(`${real}/`), latin1]));
       await symlink(latin1, join(real, 'work'));
+      await mkdir(join(real, 'caf\ufffd-plain'));
       await mkdir(join(parent.path, 'gone'));
 
       // Act
