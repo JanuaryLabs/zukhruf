@@ -776,6 +776,1014 @@ void test.each(
     }),
 );
 
+// Schemas whose stale table gets, in the same apply, the key that it refers to,
+// and what SQLite gives for each in a transaction of the caller.
+const lateKeys = [
+  {
+    name: 'the UNIQUE index of the parent is stale',
+    refusal: 'foreign key mismatch - "cases" referencing "runs"',
+    declared: [
+      'CREATE TABLE runs (name TEXT)',
+      'CREATE UNIQUE INDEX runs_name ON runs (name COLLATE BINARY)',
+      'CREATE TABLE cases (run TEXT REFERENCES runs (name), label TEXT)',
+    ],
+  },
+  {
+    name: 'the UNIQUE index is stale, and the declaration names the child first',
+    refusal: 'foreign key mismatch - "cases" referencing "runs"',
+    declared: [
+      'CREATE TABLE cases (run TEXT REFERENCES runs (name), label TEXT)',
+      'CREATE TABLE runs (name TEXT)',
+      'CREATE UNIQUE INDEX runs_name ON runs (name COLLATE BINARY)',
+    ],
+  },
+  {
+    name: 'the UNIQUE index has a new name',
+    refusal: 'foreign key mismatch - "cases" referencing "runs"',
+    declared: [
+      'CREATE TABLE runs (name TEXT)',
+      'CREATE UNIQUE INDEX by_name ON runs (name)',
+      'CREATE TABLE cases (run TEXT REFERENCES runs (name), label TEXT)',
+    ],
+  },
+  {
+    name: 'the parent is a new table',
+    refusal: 'no such table: main.labels',
+    declared: [
+      'CREATE TABLE cases (run TEXT, label TEXT REFERENCES labels (name))',
+      'CREATE TABLE labels (name TEXT PRIMARY KEY)',
+    ],
+  },
+  {
+    name: 'the parent is a new table with a UNIQUE index of its own',
+    refusal: 'no such table: main.labels',
+    declared: [
+      'CREATE TABLE cases (run TEXT, label TEXT REFERENCES labels (name))',
+      'CREATE TABLE labels (name TEXT)',
+      'CREATE UNIQUE INDEX labels_name ON labels (name)',
+    ],
+  },
+  {
+    name: 'the table refers to itself, by a new UNIQUE index',
+    refusal: 'foreign key mismatch - "cases" referencing "cases"',
+    declared: [
+      'CREATE TABLE cases (run TEXT, label TEXT REFERENCES cases (run))',
+      'CREATE UNIQUE INDEX cases_run ON cases (run)',
+    ],
+  },
+  {
+    name: 'two stale tables get references to each other',
+    refusal:
+      /^(?:FOREIGN KEY constraint failed$|The kept rows break a foreign key: row 1 of plans )/,
+    declared: [
+      'CREATE TABLE plans (id INTEGER PRIMARY KEY, best INTEGER REFERENCES steps (id))',
+      'CREATE TABLE steps (id INTEGER PRIMARY KEY, plan INTEGER REFERENCES plans (id) ON DELETE CASCADE)',
+    ],
+  },
+];
+const lateKeysStored = `CREATE TABLE runs (name TEXT);
+  CREATE UNIQUE INDEX runs_name ON runs (name);
+  CREATE TABLE cases (run TEXT REFERENCES runs (name));
+  CREATE TABLE plans (id INTEGER PRIMARY KEY, best INTEGER);
+  CREATE TABLE steps (id INTEGER PRIMARY KEY, plan INTEGER);
+  INSERT INTO runs VALUES ('a');
+  INSERT INTO cases VALUES ('a');
+  INSERT INTO plans VALUES (1, 2);
+  INSERT INTO steps VALUES (2, 1), (3, 1)`;
+const lateKeysKept = (database: DatabaseSync) => [
+  rows(database, 'SELECT name FROM runs'),
+  rows(database, 'SELECT run FROM cases'),
+  rows(database, 'SELECT * FROM plans'),
+  rows(database, 'SELECT * FROM steps'),
+];
+
+void test.each(lateKeys, ({ name, declared }) =>
+  test(`with rows keep and foreign keys on, a stale table keeps its rows when the key that it refers to is made in the same apply: ${name}`, async () => {
+    await using scratch = await new TemporaryFiles().directory('drift-');
+    using database = open(join(scratch.path, 'data.sqlite'));
+    database.exec(lateKeysStored);
+    const kept = lateKeysKept(database);
+    const declaration = new SqliteDeclaration(declared, { name: 'test' });
+
+    declaration.apply(database, { rows: 'keep' });
+
+    assert.equal(declaration.drift(database).drift, 'fits');
+    assert.deepEqual(lateKeysKept(database), kept);
+    assert.deepEqual(rows(database, 'PRAGMA foreign_key_check'), []);
+    assert.equal(pragma(database, 'foreign_keys'), 1);
+    assert.equal(pragma(database, 'legacy_alter_table'), 0);
+  }),
+);
+
+// A row of the caller waits for its parent in a database that apply does not
+// change: TEMP, or an attached one.
+void test.each(
+  lateKeys.flatMap((entry) => [
+    { ...entry, schema: 'temp', deferred: 0 },
+    { ...entry, schema: 'temp', deferred: 1 },
+    { ...entry, schema: 'other', deferred: 0 },
+    { ...entry, schema: 'other', deferred: 1 },
+  ]),
+  ({ name, declared, refusal, schema, deferred }) =>
+    test(`with rows keep, foreign keys on and defer_foreign_keys ${deferred}, apply refuses a key of the same apply in a transaction of the caller, a row that waits in ${schema} still waits, and apply fits after COMMIT: ${name}`, async () => {
+      await using scratch = await new TemporaryFiles().directory('drift-');
+      using database = open(join(scratch.path, 'data.sqlite'));
+      database.exec(`${lateKeysStored};
+        ATTACH ':memory:' AS other;
+        CREATE TABLE ${schema}.owners (id INTEGER PRIMARY KEY);
+        CREATE TABLE ${schema}.notes (owner INTEGER REFERENCES owners (id) DEFERRABLE INITIALLY DEFERRED)`);
+      const before = stored(database);
+      const kept = lateKeysKept(database);
+      const declaration = new SqliteDeclaration(declared, { name: 'test' });
+
+      database.exec(`BEGIN IMMEDIATE; PRAGMA defer_foreign_keys = ${deferred};
+        INSERT INTO ${schema}.notes VALUES (5)`);
+      assert.throws(() => declaration.apply(database, { rows: 'keep' }), {
+        message: refusal,
+      });
+
+      assert.deepEqual(stored(database), before);
+      assert.deepEqual(lateKeysKept(database), kept);
+      assert.equal(pragma(database, 'defer_foreign_keys'), deferred);
+      assert.throws(() => database.exec('COMMIT'), {
+        message: 'FOREIGN KEY constraint failed',
+      });
+      database.exec(`INSERT INTO ${schema}.owners VALUES (5); COMMIT`);
+      declaration.apply(database, { rows: 'keep' });
+      assert.equal(declaration.drift(database).drift, 'fits');
+      assert.deepEqual(lateKeysKept(database), kept);
+      assert.equal(count(database, `${schema}.notes`), 1);
+    }),
+);
+
+void test.each(lateKeys, ({ name, declared }) =>
+  test(`with rows keep, a caller that turned foreign keys off before its transaction gets a key of the same apply in it: ${name}`, async () => {
+    await using scratch = await new TemporaryFiles().directory('drift-');
+    using database = open(join(scratch.path, 'data.sqlite'));
+    database.exec(lateKeysStored);
+    const kept = lateKeysKept(database);
+    const declaration = new SqliteDeclaration(declared, { name: 'test' });
+
+    database.exec('PRAGMA foreign_keys = OFF; BEGIN IMMEDIATE');
+    declaration.apply(database, { rows: 'keep' });
+    database.exec('COMMIT');
+
+    assert.equal(declaration.drift(database).drift, 'fits');
+    assert.deepEqual(lateKeysKept(database), kept);
+    assert.equal(pragma(database, 'foreign_keys'), 0);
+  }),
+);
+
+test('with rows keep and foreign keys on, a caller gets a reference between two stale tables in its transaction when the declaration names the parent first and its key is in the table', async () => {
+  await using scratch = await new TemporaryFiles().directory('drift-');
+  using database = open(join(scratch.path, 'data.sqlite'));
+  database.exec(lateKeysStored);
+  const declaration = new SqliteDeclaration(
+    [
+      'CREATE TABLE plans (id INTEGER PRIMARY KEY, best INTEGER, at TEXT)',
+      'CREATE TABLE steps (id INTEGER PRIMARY KEY, plan INTEGER REFERENCES plans (id))',
+    ],
+    { name: 'test' },
+  );
+
+  database.exec('BEGIN IMMEDIATE');
+  declaration.apply(database, { rows: 'keep' });
+  database.exec('COMMIT');
+
+  assert.equal(declaration.drift(database).drift, 'fits');
+  assert.equal(count(database, 'plans'), 1);
+  assert.equal(count(database, 'steps'), 2);
+});
+
+test('with rows keep, the refusal of a referenced table comes before the copy, so a declared ON CONFLICT ROLLBACK does not end the transaction of the caller', async () => {
+  await using scratch = await new TemporaryFiles().directory('drift-');
+  using database = open(join(scratch.path, 'data.sqlite'));
+  database.exec(`CREATE TABLE notes (body TEXT);
+    CREATE TABLE runs (id INTEGER PRIMARY KEY, name TEXT);
+    CREATE TABLE cases (run INTEGER REFERENCES runs (id));
+    INSERT INTO runs VALUES (1, NULL)`);
+  const declaration = new SqliteDeclaration(
+    [
+      'CREATE TABLE runs (id INTEGER PRIMARY KEY, name TEXT NOT NULL ON CONFLICT ROLLBACK)',
+    ],
+    { name: 'test' },
+  );
+
+  database.exec("BEGIN IMMEDIATE; INSERT INTO notes VALUES ('kept')");
+  assert.throws(() => declaration.apply(database, { rows: 'keep' }), {
+    message:
+      'Keeping the rows of a table that other tables reference needs foreign keys off, which SQLite cannot change inside a transaction. Call apply outside a transaction, or turn foreign keys off before it.',
+  });
+  database.exec('COMMIT');
+
+  assert.equal(count(database, 'notes'), 1);
+  assert.equal(count(database, 'runs'), 1);
+});
+
+test('with rows keep, a copy in a transaction of the caller uses the ON CONFLICT clause of the declared column, and one in a transaction of its own fails', async () => {
+  await using scratch = await new TemporaryFiles().directory('drift-');
+  using database = open(join(scratch.path, 'data.sqlite'));
+  database.exec(`CREATE TABLE runs (at TEXT);
+    INSERT INTO runs VALUES (NULL)`);
+  const declaration = new SqliteDeclaration(
+    ["CREATE TABLE runs (at TEXT NOT NULL ON CONFLICT REPLACE DEFAULT 'now')"],
+    { name: 'test' },
+  );
+
+  assert.throws(() => declaration.apply(database, { rows: 'keep' }), {
+    message: 'NOT NULL constraint failed: runs.at',
+  });
+  assert.deepEqual(rows(database, 'SELECT * FROM runs'), [{ at: null }]);
+  database.exec('BEGIN IMMEDIATE');
+  declaration.apply(database, { rows: 'keep' });
+  database.exec('COMMIT');
+
+  assert.deepEqual(rows(database, 'SELECT * FROM runs'), [{ at: 'now' }]);
+});
+
+test('with rows replace and foreign keys on, apply fails when a row of another table refers to a row of a replaced table', async () => {
+  await using scratch = await new TemporaryFiles().directory('drift-');
+  using database = open(join(scratch.path, 'data.sqlite'));
+  database.exec(`CREATE TABLE runs (id INTEGER PRIMARY KEY);
+    CREATE TABLE cases (run INTEGER REFERENCES runs (id));
+    INSERT INTO runs VALUES (1);
+    INSERT INTO cases VALUES (1)`);
+  const declaration = new SqliteDeclaration(
+    ['CREATE TABLE runs (id INTEGER PRIMARY KEY, name TEXT)'],
+    { name: 'test' },
+  );
+
+  assert.throws(() => declaration.apply(database, { rows: 'replace' }), {
+    message: 'FOREIGN KEY constraint failed',
+  });
+
+  assert.equal(count(database, 'runs'), 1);
+  assert.equal(count(database, 'cases'), 1);
+});
+
+test('with rows keep and foreign keys on, two stale tables that get references to each other, and one to a third stale table, keep their rows, also when one drops a broken reference', async () => {
+  await using scratch = await new TemporaryFiles().directory('drift-');
+  using database = open(join(scratch.path, 'data.sqlite'));
+  database.exec(`PRAGMA foreign_keys = OFF;
+    CREATE TABLE suites (id INTEGER PRIMARY KEY);
+    CREATE TABLE runs (id INTEGER PRIMARY KEY, best INTEGER, suite INTEGER);
+    CREATE TABLE cases (id INTEGER PRIMARY KEY, run INTEGER, suite INTEGER REFERENCES suites (id));
+    INSERT INTO suites VALUES (1);
+    INSERT INTO runs VALUES (1, 2, 1);
+    INSERT INTO cases VALUES (2, 1, 9), (3, 1, NULL);
+    PRAGMA foreign_keys = ON`);
+  const declaration = new SqliteDeclaration(
+    [
+      'CREATE TABLE suites (id INTEGER PRIMARY KEY, at TEXT)',
+      'CREATE TABLE runs (id INTEGER PRIMARY KEY, best INTEGER REFERENCES cases (id), suite INTEGER REFERENCES suites (id))',
+      'CREATE TABLE cases (id INTEGER PRIMARY KEY, run INTEGER REFERENCES runs (id), suite INTEGER)',
+    ],
+    { name: 'test' },
+  );
+
+  declaration.apply(database, { rows: 'keep' });
+
+  assert.equal(declaration.drift(database).drift, 'fits');
+  assert.deepEqual(rows(database, 'SELECT * FROM suites'), [
+    { id: 1, at: null },
+  ]);
+  assert.deepEqual(rows(database, 'SELECT * FROM runs'), [
+    { id: 1, best: 2, suite: 1 },
+  ]);
+  assert.deepEqual(rows(database, 'SELECT * FROM cases'), [
+    { id: 2, run: 1, suite: 9 },
+    { id: 3, run: 1, suite: null },
+  ]);
+  assert.deepEqual(rows(database, 'PRAGMA foreign_key_check'), []);
+});
+
+void test.each(['CASCADE', 'SET NULL'] as const, (action) =>
+  test(`with rows keep and foreign keys on, a stale table that gets a UNIQUE ON CONFLICT REPLACE column with equal values fails the apply, and the table that refers to it ON DELETE ${action} keeps its rows too`, async () => {
+    await using scratch = await new TemporaryFiles().directory('drift-');
+    using database = open(join(scratch.path, 'data.sqlite'));
+    database.exec(`CREATE TABLE runs (id INTEGER PRIMARY KEY, name TEXT, best INTEGER);
+      CREATE TABLE cases (id INTEGER PRIMARY KEY, run INTEGER);
+      INSERT INTO runs VALUES (1, 'a', NULL), (2, 'a', NULL);
+      INSERT INTO cases VALUES (1, 1), (2, 2)`);
+    const declaration = new SqliteDeclaration(
+      [
+        'CREATE TABLE runs (id INTEGER PRIMARY KEY, name TEXT UNIQUE ON CONFLICT REPLACE, best INTEGER REFERENCES cases (id))',
+        `CREATE TABLE cases (id INTEGER PRIMARY KEY, run INTEGER REFERENCES runs (id) ON DELETE ${action})`,
+      ],
+      { name: 'test' },
+    );
+
+    assert.throws(() => declaration.apply(database, { rows: 'keep' }), {
+      message: 'UNIQUE constraint failed: runs.name',
+    });
+
+    assert.deepEqual(rows(database, 'SELECT * FROM runs'), [
+      { id: 1, name: 'a', best: null },
+      { id: 2, name: 'a', best: null },
+    ]);
+    assert.deepEqual(rows(database, 'SELECT * FROM cases'), [
+      { id: 1, run: 1 },
+      { id: 2, run: 2 },
+    ]);
+  }),
+);
+
+void test.each(
+  [
+    {
+      column: 'name TEXT UNIQUE ON CONFLICT REPLACE',
+      message: 'UNIQUE constraint failed: runs.name',
+    },
+    {
+      column: 'name TEXT UNIQUE ON CONFLICT IGNORE',
+      message: 'UNIQUE constraint failed: runs.name',
+    },
+    {
+      column: 'name TEXT UNIQUE ON CONFLICT ROLLBACK',
+      message: 'UNIQUE constraint failed: runs.name',
+    },
+    {
+      column: 'at TEXT NOT NULL ON CONFLICT IGNORE',
+      message: 'NOT NULL constraint failed: runs.at',
+    },
+    {
+      column: "at TEXT NOT NULL ON CONFLICT REPLACE DEFAULT 'now'",
+      message: 'NOT NULL constraint failed: runs.at',
+    },
+  ],
+  ({ column, message }) =>
+    test(`with rows keep, a stored row that does not fit the declared column "${column}" fails the apply, and the rows stay`, async () => {
+      await using scratch = await new TemporaryFiles().directory('drift-');
+      using database = open(join(scratch.path, 'data.sqlite'));
+      database.exec(`CREATE TABLE runs (name TEXT, at TEXT);
+        INSERT INTO runs VALUES ('a', NULL), ('a', 'today')`);
+      const declaration = new SqliteDeclaration(
+        [`CREATE TABLE runs (${column})`],
+        { name: 'test' },
+      );
+
+      assert.throws(() => declaration.apply(database, { rows: 'keep' }), {
+        message,
+      });
+
+      assert.deepEqual(rows(database, 'SELECT * FROM runs'), [
+        { name: 'a', at: null },
+        { name: 'a', at: 'today' },
+      ]);
+    }),
+);
+
+void test.each(
+  [
+    { name: 'a new view', before: '' },
+    { name: 'a stale view', before: 'CREATE VIEW live AS SELECT 1 AS body' },
+  ],
+  ({ name, before }) =>
+    test(`with rows keep, a stale table is rebuilt with its rows beside a new virtual table that reads the columns of ${name} when it is made`, async () => {
+      await using scratch = await new TemporaryFiles().directory('drift-');
+      using database = open(join(scratch.path, 'data.sqlite'));
+      database.exec(`CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT);
+        INSERT INTO notes VALUES (1, 'red fox'), (2, 'blue fox');
+        ${before}`);
+      const declaration = new SqliteDeclaration(
+        [
+          'CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT, at TEXT)',
+          'CREATE VIEW live AS SELECT id AS rowid, body FROM notes',
+          'CREATE VIRTUAL TABLE search USING fts4(content="live")',
+        ],
+        { name: 'test' },
+      );
+
+      declaration.apply(database, { rows: 'keep' });
+
+      assert.equal(declaration.drift(database).drift, 'fits');
+      assert.equal(count(database, 'notes'), 2);
+      database.exec(
+        'INSERT INTO search (docid, body) SELECT id, body FROM notes',
+      );
+      assert.deepEqual(
+        rows(database, "SELECT docid FROM search WHERE search MATCH 'blue'"),
+        [{ docid: 2 }],
+      );
+    }),
+);
+
+test('with rows keep and foreign keys on, a new table that refers to a stale table keeps the reference to its name', async () => {
+  await using scratch = await new TemporaryFiles().directory('drift-');
+  using database = open(join(scratch.path, 'data.sqlite'));
+  database.exec(`CREATE TABLE runs (id INTEGER PRIMARY KEY);
+    INSERT INTO runs VALUES (1)`);
+  const declaration = new SqliteDeclaration(
+    [
+      'CREATE TABLE cases (run INTEGER REFERENCES runs (id))',
+      'CREATE TABLE runs (id INTEGER PRIMARY KEY, at TEXT)',
+    ],
+    { name: 'test' },
+  );
+
+  declaration.apply(database, { rows: 'keep' });
+
+  assert.equal(declaration.drift(database).drift, 'fits');
+  database.exec('INSERT INTO cases VALUES (1)');
+  assert.equal(count(database, 'runs'), 1);
+});
+
+void test.each(
+  [
+    {
+      name: 'the new index has another collation, so it is no key',
+      index: 'CREATE UNIQUE INDEX runs_name ON runs (name COLLATE NOCASE)',
+      kept: 'a',
+      message: 'foreign key mismatch - "cases" referencing "runs"',
+    },
+    {
+      name: 'a kept row refers to no row',
+      index: 'CREATE UNIQUE INDEX runs_name ON runs (name COLLATE BINARY)',
+      kept: 'gone',
+      message:
+        'The kept rows break a foreign key: row 1 of cases refers to a row of runs that does not exist.',
+    },
+  ],
+  ({ name, index, kept, message }) =>
+    test(`with rows keep and foreign keys on, apply refuses a stale child of a stale UNIQUE index, and changes nothing: ${name}`, async () => {
+      await using scratch = await new TemporaryFiles().directory('drift-');
+      using database = open(join(scratch.path, 'data.sqlite'));
+      new SqliteDeclaration(
+        [
+          'CREATE TABLE runs (name TEXT)',
+          'CREATE UNIQUE INDEX runs_name ON runs (name)',
+          'CREATE TABLE cases (run TEXT REFERENCES runs (name))',
+        ],
+        { name: 'test' },
+      ).apply(database, { rows: 'keep' });
+      database.exec(`PRAGMA foreign_keys = OFF;
+        INSERT INTO runs VALUES ('a');
+        INSERT INTO cases VALUES ('${kept}');
+        PRAGMA foreign_keys = ON`);
+      const before = stored(database);
+      const claimed = ledger(database);
+      const declaration = new SqliteDeclaration(
+        [
+          'CREATE TABLE runs (name TEXT)',
+          index,
+          'CREATE TABLE cases (run TEXT REFERENCES runs (name), label TEXT)',
+        ],
+        { name: 'test' },
+      );
+
+      assert.throws(() => declaration.apply(database, { rows: 'keep' }), {
+        message,
+      });
+
+      assert.deepEqual(stored(database), before);
+      assert.deepEqual(ledger(database), claimed);
+      assert.deepEqual(rows(database, 'SELECT * FROM runs'), [{ name: 'a' }]);
+      assert.deepEqual(rows(database, 'SELECT * FROM cases'), [{ run: kept }]);
+      assert.equal(pragma(database, 'foreign_keys'), 1);
+      assert.equal(pragma(database, 'legacy_alter_table'), 0);
+    }),
+);
+
+// Each change leaves a table with a write that SQLite does not compile with
+// foreign keys on. use is a write to that table.
+void test.each(
+  [
+    {
+      name: 'the declaration drops the UNIQUE index that a table with a trigger refers to, and no table is stale',
+      made: `CREATE TABLE runs (name TEXT);
+        CREATE UNIQUE INDEX runs_name ON runs (name);
+        CREATE TABLE cases (run TEXT REFERENCES runs (name));
+        CREATE TRIGGER cases_added AFTER INSERT ON cases BEGIN SELECT 1; END;
+        INSERT INTO runs VALUES ('a')`,
+      declared: ['CREATE TABLE runs (name TEXT)'],
+      use: 'INSERT INTO cases VALUES (NULL)',
+      message: 'foreign key mismatch - "cases" referencing "runs"',
+    },
+    {
+      name: 'a stale table gets a reference to a table that nobody makes',
+      made: 'CREATE TABLE cases (run TEXT)',
+      declared: [
+        'CREATE TABLE cases (run TEXT, label TEXT REFERENCES lables (name))',
+      ],
+      use: 'INSERT INTO cases VALUES (NULL)',
+      message: 'no such table: main.lables',
+    },
+    ...[
+      'INSERT INTO notes (label) VALUES (NULL)',
+      'UPDATE notes SET label = NULL',
+      'DELETE FROM notes',
+    ].map((write) => ({
+      name: `a new trigger of a stale table does "${write}", and that table refers to a table that nobody makes`,
+      made: 'CREATE TABLE cases (run TEXT)',
+      declared: [
+        'CREATE TABLE cases (run TEXT, at TEXT)',
+        'CREATE TABLE notes (label TEXT REFERENCES lables (name))',
+        `CREATE TRIGGER cases_added AFTER INSERT ON cases BEGIN ${write}; END`,
+      ],
+      use: 'INSERT INTO cases VALUES (NULL)',
+      message: 'no such table: main.lables',
+    })),
+    {
+      name: 'a stale trigger gets such a write, and only another table is stale',
+      made: `CREATE TABLE cases (run TEXT);
+        CREATE TRIGGER cases_added AFTER INSERT ON cases BEGIN SELECT 1; END;
+        CREATE TABLE runs (name TEXT)`,
+      declared: [
+        'CREATE TABLE cases (run TEXT)',
+        'CREATE TABLE runs (name TEXT, at TEXT)',
+        'CREATE TABLE notes (label TEXT REFERENCES lables (name))',
+        'CREATE TRIGGER cases_added AFTER INSERT ON cases BEGIN DELETE FROM notes; END',
+      ],
+      use: 'INSERT INTO cases VALUES (NULL)',
+      message: 'no such table: main.lables',
+    },
+    ...['ON DELETE CASCADE', 'ON UPDATE CASCADE', 'ON DELETE SET NULL'].map(
+      (action) => ({
+        name: `a new table refers to the stale table ${action} and to a table that nobody makes`,
+        made: 'CREATE TABLE plans (id INTEGER PRIMARY KEY); INSERT INTO plans VALUES (1), (2)',
+        declared: [
+          'CREATE TABLE plans (id INTEGER PRIMARY KEY, title TEXT REFERENCES titles (name))',
+          'CREATE TABLE titles (name TEXT PRIMARY KEY)',
+          `CREATE TABLE steps (plan INTEGER REFERENCES plans (id) ${action}, label TEXT REFERENCES lables (name))`,
+        ],
+        use: 'DELETE FROM plans',
+        message: 'no such table: main.lables',
+      }),
+    ),
+    {
+      name: 'a new table refers to the stale table ON DELETE CASCADE and to a table that nobody makes, and no key is late',
+      made: 'CREATE TABLE plans (id INTEGER PRIMARY KEY); INSERT INTO plans VALUES (1), (2)',
+      declared: [
+        'CREATE TABLE plans (id INTEGER PRIMARY KEY, title TEXT)',
+        'CREATE TABLE steps (plan INTEGER REFERENCES plans (id) ON DELETE CASCADE, label TEXT REFERENCES lables (name))',
+      ],
+      use: 'DELETE FROM plans',
+      message: 'no such table: main.lables',
+    },
+    {
+      name: 'the same for a table with a trigger, and only another table is stale',
+      made: `CREATE TABLE plans (id INTEGER PRIMARY KEY); INSERT INTO plans VALUES (1), (2);
+        CREATE TRIGGER plans_added AFTER INSERT ON plans BEGIN SELECT 1; END;
+        CREATE TABLE runs (name TEXT)`,
+      declared: [
+        'CREATE TABLE runs (name TEXT, at TEXT)',
+        'CREATE TABLE steps (plan INTEGER REFERENCES plans (id) ON DELETE CASCADE, label TEXT REFERENCES lables (name))',
+      ],
+      use: 'DELETE FROM plans',
+      message: 'no such table: main.lables',
+    },
+    {
+      name: 'a new trigger of the stale table deletes from the parent of such a table',
+      made: `CREATE TABLE plans (id INTEGER PRIMARY KEY); INSERT INTO plans VALUES (1), (2);
+        CREATE TABLE steps (plan INTEGER REFERENCES plans (id) ON DELETE CASCADE, label TEXT REFERENCES lables (name));
+        CREATE TABLE runs (name TEXT)`,
+      declared: [
+        'CREATE TABLE runs (name TEXT, at TEXT)',
+        'CREATE TRIGGER runs_added AFTER INSERT ON runs BEGIN DELETE FROM plans; END',
+      ],
+      use: "INSERT INTO runs (name) VALUES ('a')",
+      message: 'no such table: main.lables',
+    },
+    {
+      name: 'the action of a foreign key fires a new trigger that names a column that is not there',
+      made: `CREATE TABLE plans (id INTEGER PRIMARY KEY); INSERT INTO plans VALUES (1), (2);
+        CREATE TRIGGER plans_added AFTER INSERT ON plans BEGIN SELECT 1; END;
+        CREATE TABLE steps (plan INTEGER REFERENCES plans (id) ON DELETE CASCADE);
+        CREATE TABLE runs (name TEXT)`,
+      declared: [
+        'CREATE TABLE runs (name TEXT, at TEXT)',
+        'CREATE TABLE steps (plan INTEGER REFERENCES plans (id) ON DELETE CASCADE)',
+        'CREATE TRIGGER steps_gone AFTER DELETE ON steps BEGIN INSERT INTO runs (gone) VALUES (1); END',
+      ],
+      use: 'DELETE FROM plans',
+      message: 'table runs has no column named gone',
+    },
+    {
+      name: 'the key of the stale table is made in the same apply, beside a table whose parent was missing before',
+      made: `CREATE TABLE cases (run TEXT);
+        CREATE TABLE notes (label TEXT REFERENCES lables (name))`,
+      declared: [
+        'CREATE TABLE cases (run TEXT, label TEXT REFERENCES labels (name))',
+        'CREATE TABLE labels (name TEXT PRIMARY KEY)',
+      ],
+      use: "INSERT INTO cases VALUES ('a')",
+      message: 'no such table: main.lables',
+    },
+  ],
+  ({ name, made, declared, use, message }) =>
+    test(`with rows keep and foreign keys on, apply refuses a change after which SQLite does not compile a write to a table, and the table stays usable: ${name}`, async () => {
+      await using scratch = await new TemporaryFiles().directory('drift-');
+      using database = open(join(scratch.path, 'data.sqlite'));
+      database.exec(made);
+      const before = stored(database);
+      const declaration = new SqliteDeclaration(declared, { name: 'test' });
+
+      assert.throws(() => declaration.apply(database, { rows: 'keep' }), {
+        message,
+      });
+
+      assert.deepEqual(stored(database), before);
+      assert.equal(pragma(database, 'foreign_keys'), 1);
+      database.exec(use);
+    }),
+);
+
+// Each change leaves a DELETE that only the connection of the host cannot
+// compile, behind a foreign key action: a dev database with the defaults of
+// SQLite and the function takes it.
+void test.each(
+  [
+    {
+      name: 'the trigger calls a function that only the dev database has',
+      prepare: () => undefined,
+      declared: [
+        'CREATE TABLE plans (id INTEGER PRIMARY KEY, title TEXT)',
+        'CREATE TABLE steps (plan INTEGER REFERENCES plans (id) ON DELETE CASCADE)',
+        'CREATE TRIGGER steps_gone AFTER DELETE ON steps BEGIN SELECT host(); END',
+      ],
+      message: 'no such function: host',
+    },
+    {
+      name: 'the trigger calls a function, and the connection has trusted_schema off',
+      prepare: (database: DatabaseSync) => {
+        database.function('host', () => 1);
+        database.exec('PRAGMA trusted_schema = OFF');
+      },
+      declared: [
+        'CREATE TABLE plans (id INTEGER PRIMARY KEY, title TEXT)',
+        'CREATE TABLE steps (plan INTEGER REFERENCES plans (id) ON DELETE CASCADE)',
+        'CREATE TRIGGER steps_gone AFTER DELETE ON steps BEGIN SELECT host(); END',
+      ],
+      message: 'unsafe use of host()',
+    },
+    {
+      name: 'the trigger calls a function that the connection has with directOnly',
+      prepare: (database: DatabaseSync) => {
+        database.function('host', { directOnly: true }, () => 1);
+      },
+      declared: [
+        'CREATE TABLE plans (id INTEGER PRIMARY KEY, title TEXT)',
+        'CREATE TABLE steps (plan INTEGER REFERENCES plans (id) ON DELETE CASCADE)',
+        'CREATE TRIGGER steps_gone AFTER DELETE ON steps BEGIN SELECT host(); END',
+      ],
+      message: 'unsafe use of host()',
+    },
+    {
+      name: 'ON DELETE SET DEFAULT uses a DEFAULT with a function that only the dev database has',
+      prepare: () => undefined,
+      declared: [
+        'CREATE TABLE plans (id INTEGER PRIMARY KEY, title TEXT)',
+        'CREATE TABLE steps (plan INTEGER DEFAULT (host()) REFERENCES plans (id) ON DELETE SET DEFAULT)',
+      ],
+      message: 'unknown function: host()',
+    },
+    {
+      name: 'ON DELETE SET DEFAULT uses a DEFAULT with a function, and the connection has trusted_schema off',
+      prepare: (database: DatabaseSync) => {
+        database.function('host', () => 1);
+        database.exec('PRAGMA trusted_schema = OFF');
+      },
+      declared: [
+        'CREATE TABLE plans (id INTEGER PRIMARY KEY, title TEXT)',
+        'CREATE TABLE steps (plan INTEGER DEFAULT (host()) REFERENCES plans (id) ON DELETE SET DEFAULT)',
+      ],
+      message: 'unsafe use of host()',
+    },
+    {
+      name: 'a TEMP trigger that only ON DELETE CASCADE between TEMP tables fires writes a dropped column',
+      prepare: (database: DatabaseSync) => {
+        database.exec(`CREATE TABLE log (id INTEGER PRIMARY KEY, note TEXT);
+          CREATE TRIGGER plans_gone AFTER DELETE ON plans BEGIN SELECT 1; END;
+          CREATE TEMP TABLE open_plans (id INTEGER PRIMARY KEY);
+          CREATE TEMP TABLE open_steps (plan INTEGER REFERENCES open_plans (id) ON DELETE CASCADE);
+          CREATE TEMP TRIGGER plans_closed AFTER DELETE ON main.plans BEGIN DELETE FROM open_plans; END;
+          CREATE TEMP TRIGGER steps_closed AFTER DELETE ON open_steps BEGIN INSERT INTO log (note) VALUES (old.plan); END`);
+      },
+      declared: ['CREATE TABLE log (id INTEGER PRIMARY KEY)'],
+      message: 'table log has no column named note',
+    },
+    {
+      name: 'a TEMP trigger that only ON DELETE SET NULL between TEMP tables fires writes a dropped column',
+      prepare: (database: DatabaseSync) => {
+        database.exec(`CREATE TABLE log (id INTEGER PRIMARY KEY, note TEXT);
+          CREATE TRIGGER plans_gone AFTER DELETE ON plans BEGIN SELECT 1; END;
+          CREATE TEMP TABLE open_plans (id INTEGER PRIMARY KEY);
+          CREATE TEMP TABLE open_steps (plan INTEGER REFERENCES open_plans (id) ON DELETE SET NULL);
+          CREATE TEMP TRIGGER plans_closed AFTER DELETE ON main.plans BEGIN DELETE FROM open_plans; END;
+          CREATE TEMP TRIGGER steps_closed AFTER UPDATE ON open_steps BEGIN INSERT INTO log (note) VALUES (old.plan); END`);
+      },
+      declared: ['CREATE TABLE log (id INTEGER PRIMARY KEY)'],
+      message: 'table log has no column named note',
+    },
+    {
+      name: 'a chain of ON DELETE CASCADE is deeper than the triggerDepth limit of the connection',
+      prepare: (database: DatabaseSync) => {
+        database.limits.triggerDepth = 3;
+      },
+      declared: [
+        'CREATE TABLE plans (id INTEGER PRIMARY KEY, title TEXT)',
+        'CREATE TABLE steps (id INTEGER PRIMARY KEY REFERENCES plans (id) ON DELETE CASCADE)',
+        'CREATE TABLE tasks (id INTEGER PRIMARY KEY REFERENCES steps (id) ON DELETE CASCADE)',
+        'CREATE TABLE notes (id INTEGER PRIMARY KEY REFERENCES tasks (id) ON DELETE CASCADE)',
+        'CREATE TABLE marks (id INTEGER PRIMARY KEY REFERENCES notes (id) ON DELETE CASCADE)',
+      ],
+      message: 'triggers nested too deep',
+    },
+  ],
+  ({ name, prepare, declared, message }) =>
+    test(`with rows keep and foreign keys on, apply refuses a change after which the connection does not compile a DELETE with its foreign key action, and the table stays usable: ${name}`, async () => {
+      await using scratch = await new TemporaryFiles().directory('drift-');
+      using database = open(join(scratch.path, 'data.sqlite'));
+      database.exec(`CREATE TABLE plans (id INTEGER PRIMARY KEY);
+        INSERT INTO plans VALUES (1), (2)`);
+      prepare(database);
+      const before = stored(database);
+      const declaration = new SqliteDeclaration(declared, {
+        name: 'test',
+        devDatabase: () => {
+          const dev = open(':memory:');
+          dev.function('host', () => 1);
+          return dev;
+        },
+      });
+
+      assert.throws(() => declaration.apply(database, { rows: 'keep' }), {
+        message,
+      });
+
+      assert.deepEqual(stored(database), before);
+      assert.equal(pragma(database, 'foreign_keys'), 1);
+      database.exec('DELETE FROM plans WHERE id = 1');
+      assert.equal(count(database, 'plans'), 1);
+    }),
+);
+
+// SQLite refuses each write to a shadow table of the TEMP index.
+test('with rows keep and foreign keys on, a stale table whose key the same apply makes keeps its rows when the connection has a TEMP full-text index', async () => {
+  await using scratch = await new TemporaryFiles().directory('drift-');
+  using database = open(join(scratch.path, 'data.sqlite'));
+  database.exec(`CREATE TABLE cases (id INTEGER PRIMARY KEY, label TEXT);
+    CREATE VIRTUAL TABLE temp.found USING fts5(label);
+    INSERT INTO cases VALUES (1, NULL)`);
+  const declaration = new SqliteDeclaration(
+    [
+      'CREATE TABLE cases (id INTEGER PRIMARY KEY, label TEXT REFERENCES labels (name))',
+      'CREATE TABLE labels (name TEXT PRIMARY KEY)',
+    ],
+    { name: 'test' },
+  );
+
+  declaration.apply(database, { rows: 'keep' });
+
+  assert.equal(declaration.drift(database).drift, 'fits');
+  assert.deepEqual(rows(database, 'SELECT * FROM cases'), [
+    { id: 1, label: null },
+  ]);
+});
+
+test('with rows keep and foreign keys on, apply refuses a change that drops a column which a TEMP trigger writes, when only ON DELETE CASCADE fires that trigger, and the table stays usable', async () => {
+  await using scratch = await new TemporaryFiles().directory('drift-');
+  using database = open(join(scratch.path, 'data.sqlite'));
+  database.exec(`CREATE TABLE plans (id INTEGER PRIMARY KEY);
+    CREATE TABLE steps (plan INTEGER REFERENCES plans (id) ON DELETE CASCADE);
+    CREATE TABLE log (id INTEGER PRIMARY KEY, note TEXT);
+    CREATE TRIGGER plans_gone AFTER DELETE ON plans BEGIN SELECT 1; END;
+    CREATE TEMP TRIGGER steps_gone AFTER DELETE ON main.steps BEGIN INSERT INTO log (note) VALUES (old.plan); END;
+    INSERT INTO plans VALUES (1), (2);
+    INSERT INTO steps VALUES (1)`);
+  const before = stored(database);
+  const declaration = new SqliteDeclaration(
+    ['CREATE TABLE log (id INTEGER PRIMARY KEY)'],
+    { name: 'test' },
+  );
+
+  assert.throws(() => declaration.apply(database, { rows: 'keep' }), {
+    message: 'table log has no column named note',
+  });
+
+  assert.deepEqual(stored(database), before);
+  assert.equal(pragma(database, 'foreign_keys'), 1);
+  database.exec('DELETE FROM plans WHERE id = 1');
+  assert.deepEqual(rows(database, 'SELECT note FROM log'), [{ note: '1' }]);
+});
+
+// The drop of an old table runs the action of the other one, so SQLite refuses
+// the first try with a constraint that is not SQLITE_CONSTRAINT_FOREIGNKEY.
+void test.each(
+  [
+    'INTEGER REFERENCES target (id) ON DELETE RESTRICT',
+    'INTEGER NOT NULL REFERENCES target (id) ON DELETE SET NULL',
+  ],
+  (column) =>
+    test(`with rows keep and foreign keys on, two stale tables that get references to each other keep their rows: ${column}`, async () => {
+      await using scratch = await new TemporaryFiles().directory('drift-');
+      using database = open(join(scratch.path, 'data.sqlite'));
+      database.exec(`CREATE TABLE runs (id INTEGER PRIMARY KEY, other INTEGER);
+        CREATE TABLE cases (id INTEGER PRIMARY KEY, other INTEGER);
+        INSERT INTO runs VALUES (1, 1);
+        INSERT INTO cases VALUES (1, 1)`);
+      const declaration = new SqliteDeclaration(
+        [
+          `CREATE TABLE runs (id INTEGER PRIMARY KEY, other ${column.replace('target', 'cases')})`,
+          `CREATE TABLE cases (id INTEGER PRIMARY KEY, other ${column.replace('target', 'runs')})`,
+        ],
+        { name: 'test' },
+      );
+
+      declaration.apply(database, { rows: 'keep' });
+
+      assert.equal(declaration.drift(database).drift, 'fits');
+      assert.deepEqual(rows(database, 'SELECT * FROM runs'), [
+        { id: 1, other: 1 },
+      ]);
+      assert.deepEqual(rows(database, 'SELECT * FROM cases'), [
+        { id: 1, other: 1 },
+      ]);
+    }),
+);
+
+void test.each(
+  [
+    {
+      name: 'a trigger only reads that table',
+      trigger:
+        'CREATE TRIGGER cases_added AFTER INSERT ON cases BEGIN SELECT * FROM notes; END',
+    },
+    {
+      name: 'a trigger updates a column of it that is no key',
+      trigger:
+        "CREATE TRIGGER cases_added AFTER INSERT ON cases BEGIN UPDATE notes SET body = 'b'; END",
+    },
+    {
+      name: 'that table has a trigger of its own',
+      trigger:
+        'CREATE TRIGGER notes_added AFTER INSERT ON notes BEGIN SELECT 1; END',
+    },
+  ],
+  ({ name, trigger }) =>
+    test(`with rows keep and foreign keys on, a stale table is rebuilt beside a table whose parent was missing before: ${name}`, async () => {
+      await using scratch = await new TemporaryFiles().directory('drift-');
+      using database = open(join(scratch.path, 'data.sqlite'));
+      database.exec(`CREATE TABLE cases (run TEXT);
+        CREATE TABLE notes (label TEXT REFERENCES lables (name), body TEXT);
+        ${trigger};
+        INSERT INTO cases VALUES ('a')`);
+      const declaration = new SqliteDeclaration(
+        [
+          'CREATE TABLE cases (run TEXT, at TEXT)',
+          'CREATE TABLE notes (label TEXT REFERENCES lables (name), body TEXT)',
+          trigger,
+        ],
+        { name: 'test' },
+      );
+
+      declaration.apply(database, { rows: 'keep' });
+
+      assert.equal(declaration.drift(database).drift, 'fits');
+      database.exec("INSERT INTO cases VALUES ('b', NULL)");
+      assert.equal(count(database, 'cases'), 2);
+    }),
+);
+
+test('with rows keep, a copy that ends the transaction of the caller by ON CONFLICT ROLLBACK fails the apply, and apply does not begin a transaction of its own', async () => {
+  await using scratch = await new TemporaryFiles().directory('drift-');
+  using database = open(join(scratch.path, 'data.sqlite'));
+  database.exec(`CREATE TABLE runs (name TEXT);
+    INSERT INTO runs VALUES ('a')`);
+  const before = stored(database);
+  const declaration = new SqliteDeclaration(
+    ['CREATE TABLE runs (name TEXT UNIQUE ON CONFLICT ROLLBACK)'],
+    { name: 'test' },
+  );
+
+  database.exec("BEGIN IMMEDIATE; INSERT INTO runs VALUES ('a')");
+  assert.throws(() => declaration.apply(database, { rows: 'keep' }), {
+    message: 'UNIQUE constraint failed: runs.name',
+  });
+
+  assert.deepEqual(stored(database), before);
+  assert.equal(count(database, 'runs'), 1);
+});
+
+void test.each([['a', 'b'] as const, ['b', 'a'] as const], (order) =>
+  test(`with rows keep and foreign keys on, two declarations whose stale table refers to a new table of the other apply one after the other: ${order.join(' then ')}`, async () => {
+    await using scratch = await new TemporaryFiles().directory('drift-');
+    using database = open(join(scratch.path, 'data.sqlite'));
+    database.exec(`CREATE TABLE a (id INTEGER PRIMARY KEY);
+      CREATE TABLE b (id INTEGER PRIMARY KEY);
+      CREATE TABLE of_a (a INTEGER REFERENCES a (id));
+      CREATE TABLE of_b (b INTEGER REFERENCES b (id));
+      INSERT INTO a VALUES (1);
+      INSERT INTO b VALUES (1)`);
+    const declarations = {
+      a: new SqliteDeclaration(
+        [
+          'CREATE TABLE a (id INTEGER PRIMARY KEY, other INTEGER REFERENCES new_b (id))',
+          'CREATE TABLE new_a (id INTEGER PRIMARY KEY)',
+        ],
+        { name: 'a' },
+      ),
+      b: new SqliteDeclaration(
+        [
+          'CREATE TABLE b (id INTEGER PRIMARY KEY, other INTEGER REFERENCES new_a (id))',
+          'CREATE TABLE new_b (id INTEGER PRIMARY KEY)',
+        ],
+        { name: 'b' },
+      ),
+    };
+
+    for (const name of order)
+      declarations[name].apply(database, { rows: 'keep' });
+
+    assert.equal(declarations.a.drift(database).drift, 'fits');
+    assert.equal(declarations.b.drift(database).drift, 'fits');
+    database.exec(
+      'INSERT INTO a VALUES (2, NULL); INSERT INTO b VALUES (2, NULL)',
+    );
+    assert.equal(count(database, 'a'), 2);
+    assert.equal(count(database, 'b'), 2);
+  }),
+);
+
+test('with rows keep and foreign keys on, a stale table gets a key of the same apply beside a full-text index that a trigger fills, a view, a virtual table that reads it, and an AUTOINCREMENT table', async () => {
+  await using scratch = await new TemporaryFiles().directory('drift-');
+  using database = open(join(scratch.path, 'data.sqlite'));
+  database.exec(`CREATE VIRTUAL TABLE search USING fts5(body);
+    CREATE TABLE notes (id INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT);
+    CREATE TRIGGER notes_gone AFTER DELETE ON notes BEGIN INSERT INTO search (search, rowid, body) VALUES ('delete', old.id, old.body); END;
+    CREATE VIEW live AS SELECT id AS rowid, body FROM notes;
+    CREATE VIRTUAL TABLE reads USING fts4(content="live");
+    CREATE TABLE cases (run TEXT);
+    INSERT INTO notes (body) VALUES ('red fox');
+    INSERT INTO cases VALUES ('a')`);
+  const declaration = new SqliteDeclaration(
+    [
+      'CREATE TABLE cases (run TEXT, label TEXT REFERENCES labels (name))',
+      'CREATE TABLE labels (name TEXT PRIMARY KEY)',
+    ],
+    { name: 'test' },
+  );
+
+  declaration.apply(database, { rows: 'keep' });
+
+  assert.equal(declaration.drift(database).drift, 'fits');
+  assert.deepEqual(rows(database, 'SELECT * FROM cases'), [
+    { run: 'a', label: null },
+  ]);
+});
+
+test('with rows keep and foreign keys on, a key of the same apply needs a dev database that can make each object of the database, and apply says so', async () => {
+  await using scratch = await new TemporaryFiles().directory('drift-');
+  using database = open(join(scratch.path, 'data.sqlite'));
+  database.function('host', { deterministic: true }, () => 'here');
+  database.exec(`CREATE TABLE notes (body TEXT);
+    CREATE INDEX notes_host ON notes (host());
+    CREATE TABLE cases (run TEXT);
+    INSERT INTO cases VALUES ('a')`);
+  const before = stored(database);
+  const statements = [
+    'CREATE TABLE cases (run TEXT, label TEXT REFERENCES labels (name))',
+    'CREATE TABLE labels (name TEXT PRIMARY KEY)',
+  ];
+  const opened: DatabaseSync[] = [];
+  const complete = new SqliteDeclaration(statements, {
+    name: 'test',
+    devDatabase: () => {
+      const dev = open(':memory:');
+      dev.function('host', { deterministic: true }, () => 'dev');
+      opened.push(dev);
+      return dev;
+    },
+  });
+
+  assert.throws(
+    () =>
+      new SqliteDeclaration(statements, { name: 'test' }).apply(database, {
+        rows: 'keep',
+      }),
+    (error: unknown) => {
+      assert.ok(Error.isError(error));
+      assert.equal(
+        error.message,
+        'The dev database cannot make notes_host, so apply cannot try its writes with foreign keys on. Give a devDatabase that has the modules, functions and collations of the database. The first try failed with: no such table: main.labels',
+      );
+      assert.ok(Error.isError(error.cause));
+      assert.equal(error.cause.message, 'no such function: host');
+      return true;
+    },
+  );
+  assert.deepEqual(stored(database), before);
+  assert.equal(pragma(database, 'foreign_keys'), 1);
+  complete.apply(database, { rows: 'keep' });
+
+  assert.equal(complete.drift(database).drift, 'fits');
+  assert.equal(count(database, 'cases'), 1);
+  assert.deepEqual(
+    opened.map((dev) => dev.isOpen),
+    [false, false],
+  );
+});
+
 test('with rows keep, a stale index is replaced when no table is stale, also when a stored row already breaks a foreign key', async () => {
   await using scratch = await new TemporaryFiles().directory('drift-');
   using database = open(join(scratch.path, 'data.sqlite'));

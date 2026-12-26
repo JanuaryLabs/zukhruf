@@ -47,6 +47,11 @@ type Removed = {
 // whose tokens differ.
 type Stale = { readonly object: SchemaObject; readonly found: SchemaObject };
 
+// How the copy of a stale table writes its rows. OR ABORT wins over each ON
+// CONFLICT clause of the declared table, so REPLACE and IGNORE remove no kept
+// row. A copy in a transaction of the caller leaves the clause in force.
+type Insert = 'INSERT' | 'INSERT OR ABORT';
+
 // What a ledger row says of the object that it names.
 type LedgerRow = { readonly kind: string; readonly owner: string };
 
@@ -64,13 +69,14 @@ export class SqliteDeclaration {
   readonly statements: readonly string[];
   readonly #name: string;
   readonly #objects: readonly SchemaObject[];
+  readonly #devDatabase: () => DatabaseSync;
 
   // name owns each object of the declaration: the package gives it,
   // '<npm package>/<declaration>', the same on every host (ADR 0002).
   // devDatabase opens the empty database in memory. SQLite keeps modules,
   // functions and collations on the connection, so the connection that makes
-  // the objects must have those that the statements use (ADR 0005). The
-  // declaration closes it.
+  // the objects must have those that the statements use (ADR 0005). apply can
+  // open it again. The declaration closes it each time.
   constructor(
     statements: readonly string[],
     options: {
@@ -79,7 +85,8 @@ export class SqliteDeclaration {
     },
   ) {
     this.#name = declarationName(options);
-    using blank = (options.devDatabase ?? (() => open(':memory:')))();
+    this.#devDatabase = options.devDatabase ?? (() => open(':memory:'));
+    using blank = this.#devDatabase();
     empty(blank);
     this.statements = Object.freeze([...statements]);
     this.#objects = this.statements.map((statement) =>
@@ -151,14 +158,12 @@ export class SqliteDeclaration {
     // table, and its drop then deletes the rows that refer to it.
     const unchecked =
       rows === 'keep' && this.#keepNeedsForeignKeysOff(database);
-    if (unchecked) {
-      if (database.isTransaction)
-        throw new Error(
-          'Keeping the rows of a table that other tables reference needs foreign keys off, which SQLite cannot change inside a transaction. Call apply outside a transaction, or turn foreign keys off before it.',
-        );
-      database.exec('PRAGMA foreign_keys = OFF');
-    }
-    try {
+    const owns = !database.isTransaction;
+    if (unchecked && !owns)
+      throw new Error(
+        'Keeping the rows of a table that other tables reference needs foreign keys off, which SQLite cannot change inside a transaction. Call apply outside a transaction, or turn foreign keys off before it.',
+      );
+    const change = (accept: () => void): void =>
       transaction(
         database,
         () => {
@@ -241,7 +246,11 @@ export class SqliteDeclaration {
             if (found.type === 'view' && object.type !== 'view')
               views.delete(found.name);
           if (rows === 'keep') {
-            const rebuilt = this.#keep(database, stale);
+            const rebuilt = this.#keep(
+              database,
+              stale,
+              owns ? 'INSERT OR ABORT' : 'INSERT',
+            );
             this.#create(database);
             verify(database, rebuilt, views);
           } else {
@@ -286,12 +295,87 @@ export class SqliteDeclaration {
           for (const table of triggers(database))
             if (triggered.has(table)) write(database, table);
           this.#record(database);
+          accept();
         },
         { mode: 'immediate' },
       );
-    } finally {
-      if (unchecked) database.exec('PRAGMA foreign_keys = ON');
+    if (unchecked) {
+      withoutForeignKeys(database, () => change(() => undefined));
+      return;
     }
+    try {
+      change(() => undefined);
+    } catch (error) {
+      // With foreign keys on, SQLite also refuses a rebuild whose key the same
+      // apply makes after the copy. A second try tells whether that is the
+      // reason: with foreign keys off, and it commits only when SQLite then
+      // takes each write to the new schema with foreign keys on (ADR 0003).
+      if (
+        !owns ||
+        rows !== 'keep' ||
+        !foreignKeysOn(database) ||
+        !refused(error)
+      )
+        throw error;
+      withoutForeignKeys(database, () =>
+        change(() => this.#tryWrites(database, error)),
+      );
+    }
+  }
+
+  // Compiles the writes of each table that the database stores, with foreign
+  // keys on. SQLite then looks for each parent table and its key, compiles the
+  // triggers and the actions of the foreign keys, and gives an error for what
+  // is not there (https://sqlite.org/foreignkeys.html#fk_indexes). It cannot
+  // turn foreign keys on in the transaction of apply, so the writes compile in
+  // a dev database that has the stored objects and no row. They compile in the
+  // database too: only it has its own functions, settings and TEMP triggers.
+  // Foreign keys are off there, but a table that only the action of a foreign
+  // key writes gets a write of its own, a TEMP table too, and an INSERT of the
+  // defaults, which only SET DEFAULT compiles. What else only the connection
+  // has, the two cannot see (ADR 0003).
+  #tryWrites(database: DatabaseSync, firstTry: Error): void {
+    using dev = this.#devDatabase();
+    // SQLite makes a shadow table with its virtual table.
+    const objects = database
+      .prepare(
+        `SELECT "type", "name", "sql" FROM sqlite_schema WHERE "name" NOT GLOB 'sqlite_*' AND "name" NOT IN (SELECT "name" FROM pragma_table_list WHERE "schema" = '${SCHEMA}' AND "type" = 'shadow') ORDER BY rowid`,
+      )
+      .all()
+      .map(({ type, name, sql }) => ({
+        type: String(type),
+        name: String(name),
+        sql: String(sql),
+      }));
+    // A virtual table can read a table or a view when it is made.
+    for (const next of ['table', 'index', 'view', 'virtual table', 'trigger'])
+      for (const object of objects)
+        if (kind(object) === next)
+          try {
+            create(dev, object.sql);
+          } catch (error) {
+            throw new Error(
+              `The dev database cannot make ${object.name}, so apply cannot try its writes with foreign keys on. Give a devDatabase that has the modules, functions and collations of the database. The first try failed with: ${firstTry.message}`,
+              { cause: error },
+            );
+          }
+    dev.exec('PRAGMA foreign_keys = ON');
+    // The depth of triggers counts the actions, which compile only here.
+    Object.assign(dev.limits, database.limits);
+    for (const { name } of database
+      .prepare(
+        `SELECT "name" FROM pragma_table_list WHERE "schema" = 'temp' AND "type" = 'table' AND "name" NOT GLOB 'sqlite_*'`,
+      )
+      .all())
+      write(database, String(name), 'temp');
+    for (const object of objects)
+      if (kind(object) === 'table') {
+        write(database, object.name);
+        database.prepare(
+          `INSERT INTO ${qualified(object.name)} DEFAULT VALUES`,
+        );
+        write(dev, object.name);
+      }
   }
 
   // The objects that the ledger says this name owns and that the declaration
@@ -370,10 +454,8 @@ export class SqliteDeclaration {
   }
 
   #keepNeedsForeignKeysOff(database: DatabaseSync): boolean {
-    const foreignKeysOn =
-      Number(database.prepare('PRAGMA foreign_keys').get()?.foreign_keys) === 1;
     return (
-      foreignKeysOn &&
+      foreignKeysOn(database) &&
       this.#stale(database).some(
         ({ object, found }) =>
           object.type === 'table' &&
@@ -431,7 +513,11 @@ export class SqliteDeclaration {
   // tables. SQLite keeps PRAGMA
   // legacy_alter_table after a rollback, so the old value comes back in any
   // case.
-  #keep(database: DatabaseSync, stale: readonly Stale[]): string[] {
+  #keep(
+    database: DatabaseSync,
+    stale: readonly Stale[],
+    insert: Insert,
+  ): string[] {
     const tables = stale.filter(
       ({ object, found }) => object.type === 'table' && found.type === 'table',
     );
@@ -459,7 +545,7 @@ export class SqliteDeclaration {
     database.exec('PRAGMA legacy_alter_table = ON');
     try {
       for (const { object, found } of tables)
-        this.#rebuild(database, object, found);
+        this.#rebuild(database, object, found, insert);
     } finally {
       database.exec(`PRAGMA legacy_alter_table = ${legacy}`);
     }
@@ -477,6 +563,7 @@ export class SqliteDeclaration {
     database: DatabaseSync,
     object: SchemaObject,
     found: SchemaObject,
+    insert: Insert,
   ): void {
     const old = `${found.name}_${randomUUID().replaceAll('-', '')}`;
     database.exec(
@@ -504,7 +591,7 @@ export class SqliteDeclaration {
     }
     if (into.length > 0)
       database.exec(
-        `INSERT INTO ${qualified(object.name)} (${into.join(', ')}) SELECT ${from.join(', ')} FROM ${qualified(old)}`,
+        `${insert} INTO ${qualified(object.name)} (${into.join(', ')}) SELECT ${from.join(', ')} FROM ${qualified(old)}`,
       );
     // AUTOINCREMENT gives no id that the table gave before, also when its row
     // is gone. sqlite_sequence keeps the largest such id. The copy gives no
@@ -713,8 +800,8 @@ function stored(
     : { type: String(row.type), name: String(row.name), sql: String(row.sql) };
 }
 
-function qualified(name: string): string {
-  return `${SCHEMA}.${quoteIdentifier(name)}`;
+function qualified(name: string, schema = SCHEMA): string {
+  return `${schema}.${quoteIdentifier(name)}`;
 }
 
 // The CREATE text of sqlite_schema has no schema and one space between its
@@ -737,10 +824,14 @@ function drop(
   database.exec(`DROP ${object.type.toUpperCase()} ${qualified(object.name)}`);
 }
 
-function names(database: DatabaseSync, table: string): string[] {
+function names(
+  database: DatabaseSync,
+  table: string,
+  schema = SCHEMA,
+): string[] {
   return database
-    .prepare(`SELECT "name" FROM pragma_table_info(?, '${SCHEMA}')`)
-    .all(table)
+    .prepare(`SELECT "name" FROM pragma_table_info(?, ?)`)
+    .all(table, schema)
     .map(({ name }) => String(name));
 }
 
@@ -767,9 +858,9 @@ function compiled(database: DatabaseSync): Set<string> {
 // statement that uses it, not at CREATE. Each statement here compiles every
 // trigger on the table for its event, and runs no row: an UPDATE trigger OF a
 // column compiles only when SET names that column.
-function write(database: DatabaseSync, table: string): void {
-  const columns = names(database, table).map(quoteIdentifier);
-  const name = qualified(table);
+function write(database: DatabaseSync, table: string, schema = SCHEMA): void {
+  const columns = names(database, table, schema).map(quoteIdentifier);
+  const name = qualified(table, schema);
   database.prepare(`DELETE FROM ${name} WHERE 0`);
   database.prepare(
     `INSERT INTO ${name} (${columns.join(', ')}) SELECT ${columns.join(', ')} FROM ${name} WHERE 0`,
@@ -845,6 +936,36 @@ function referenced(database: DatabaseSync, table: string): boolean {
         `SELECT 1 FROM sqlite_schema AS "s", pragma_foreign_key_list("s"."name", '${SCHEMA}') AS "f" WHERE "s"."type" = 'table' AND lower("f"."table") = lower(?)`,
       )
       .get(table) !== undefined
+  );
+}
+
+function foreignKeysOn(database: DatabaseSync): boolean {
+  return (
+    Number(database.prepare('PRAGMA foreign_keys').get()?.foreign_keys) === 1
+  );
+}
+
+function withoutForeignKeys(database: DatabaseSync, work: () => void): void {
+  database.exec('PRAGMA foreign_keys = OFF');
+  try {
+    work();
+  } finally {
+    database.exec('PRAGMA foreign_keys = ON');
+  }
+}
+
+// Whether SQLite refused a statement or a row, by the primary result code:
+// SQLITE_ERROR, which it also gives for a missing parent key, or
+// SQLITE_CONSTRAINT (https://sqlite.org/rescode.html). The extended code does
+// not tell whether a foreign key is the reason: the drop of an old table runs
+// the actions, and RESTRICT then gives SQLITE_CONSTRAINT_TRIGGER, and SET NULL
+// on a NOT NULL column gives SQLITE_CONSTRAINT_NOTNULL. A busy database gives
+// neither primary code, so apply does not wait for it twice.
+function refused(error: unknown): error is Error {
+  return (
+    Error.isError(error) &&
+    'errcode' in error &&
+    [1, 19].includes(Number(error.errcode) % 256)
   );
 }
 
