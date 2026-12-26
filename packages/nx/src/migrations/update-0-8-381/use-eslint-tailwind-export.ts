@@ -10,6 +10,8 @@ import {
 } from '@nx/devkit';
 import * as ts from 'typescript';
 
+import { freeName } from '../typescript-rewrite/free-name.ts';
+
 const name = 'use-eslint-tailwind-export';
 
 const ESLINT_CONFIG = /^eslint\.config\.[cm]?[jt]s$/;
@@ -81,8 +83,7 @@ function rewrites(
   const plugin = defaultImportOf(source, '@zukhruf/eslint');
   const imported = defaultImportOf(source, SUBPATH);
   const local =
-    imported?.name.text ??
-    (declares(source, 'tailwind') ? 'zukhrufTailwind' : 'tailwind');
+    imported?.name.text ?? freeName('tailwind', 'Zukhruf', boundNames(source));
   const edits: Edit[] = [];
   const replaced: ts.Node[] = [];
   const edit = (start: number, from: string, to: string) => {
@@ -162,13 +163,13 @@ function defaultImportOf(
   return undefined;
 }
 
-/** Whether the file binds `name`: an import, a variable, a function, a class or a parameter. */
-function declares(source: ts.SourceFile, name: string): boolean {
-  const binds = (node: ts.Node): boolean => {
+/** The names that the file binds: an import, a variable, a function, a class or a parameter. */
+function boundNames(source: ts.SourceFile): Set<string> {
+  const names = new Set<string>();
+  const visit = (node: ts.Node): void => {
     const { parent } = node;
-    return (
+    if (
       ts.isIdentifier(node) &&
-      node.text === name &&
       (ts.isImportClause(parent) ||
         ts.isImportSpecifier(parent) ||
         ts.isNamespaceImport(parent) ||
@@ -178,11 +179,12 @@ function declares(source: ts.SourceFile, name: string): boolean {
         ts.isParameter(parent) ||
         ts.isBindingElement(parent)) &&
       parent.name === node
-    );
+    )
+      names.add(node.text);
+    ts.forEachChild(node, visit);
   };
-  const visit = (node: ts.Node): boolean =>
-    binds(node) || (ts.forEachChild(node, visit) ?? false);
-  return visit(source);
+  visit(source);
+  return names;
 }
 
 /** Whether the plugin's name is read outside its import and the replaced accesses. */

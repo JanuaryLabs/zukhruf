@@ -258,6 +258,23 @@ export interface Own extends HostConfig {
         `1 imports HostConfig as ZukhrufHostConfig from '@zukhruf/docker' in place of EngineApi, and renames its 1 use in the file`,
       ],
     },
+    {
+      title:
+        'a type whose name and alias the file has is imported under an alias with a number',
+      before: `import type { EngineApi } from '@zukhruf/docker';
+import type { HostConfig, ZukhrufHostConfig } from './host.ts';
+
+export type Hosts = [HostConfig, ZukhrufHostConfig, EngineApi.HostConfig];
+`,
+      after: `import type { HostConfig as ZukhrufHostConfig2 } from '@zukhruf/docker';
+import type { HostConfig, ZukhrufHostConfig } from './host.ts';
+
+export type Hosts = [HostConfig, ZukhrufHostConfig, ZukhrufHostConfig2];
+`,
+      info: [
+        `1 imports HostConfig as ZukhrufHostConfig2 from '@zukhruf/docker' in place of EngineApi, and renames its 1 use in the file`,
+      ],
+    },
   ],
   ({ title, before, after, info }) =>
     test(`${title}, and a second run changes nothing`, async () => {

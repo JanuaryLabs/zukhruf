@@ -1,6 +1,7 @@
 import { ChangeType, type StringChange } from '@nx/devkit';
 import * as ts from 'typescript';
 
+import { freeName, identifierNames } from './free-name.ts';
 import { deleteLines, moduleName, replaceNode } from './syntax.ts';
 
 /** Whether the new code reads a name as a value or only as a type. */
@@ -20,10 +21,7 @@ export interface Alias {
  *
  * Each name gets the name that cannot clash with a binding of the file
  * (#9212): the name the file imports it under from its module already; else
- * the name itself, when no identifier of the file reads so; else an alias,
- * the name after the scope of its module (ZukhrufSqliteDatabase,
- * zukhrufOpen), with 2, 3, … after it until no identifier of the file reads
- * so.
+ * the freeName among the identifiers of the file and the names given before.
  */
 export class ImportAdder<Name extends string> {
   readonly #modules: Readonly<Record<Name, string>>;
@@ -31,7 +29,7 @@ export class ImportAdder<Name extends string> {
   readonly #needed = new Map<Name, Use>();
   readonly #aliases = new Map<Name, string>();
   readonly #locals = new Map<Name, string>();
-  readonly #taken = new Set<string>();
+  readonly #taken: Set<string>;
   readonly #imported = new Map<Name, string>();
 
   /**
@@ -46,11 +44,7 @@ export class ImportAdder<Name extends string> {
   ) {
     this.#modules = modules;
     this.#removed = removed;
-    const collect = (node: ts.Node): void => {
-      if (ts.isIdentifier(node)) this.#taken.add(node.text);
-      ts.forEachChild(node, collect);
-    };
-    collect(source);
+    this.#taken = identifierNames(source);
     for (const statement of source.statements) {
       if (!ts.isImportDeclaration(statement)) continue;
       const named = statement.importClause?.namedBindings;
@@ -73,16 +67,9 @@ export class ImportAdder<Name extends string> {
     const known = this.#locals.get(name);
     if (known !== undefined) return known;
     const imported = this.#imported.get(name);
-    let local = imported ?? name;
-    if (imported === undefined && this.#taken.has(name)) {
-      const alias = /^[a-z]/.test(name)
-        ? `zukhruf${name.charAt(0).toUpperCase()}${name.slice(1)}`
-        : `Zukhruf${name}`;
-      local = alias;
-      for (let suffix = 2; this.#taken.has(local); suffix += 1)
-        local = `${alias}${suffix}`;
+    const local = imported ?? freeName(name, 'Zukhruf', this.#taken);
+    if (imported === undefined && local !== name)
       this.#aliases.set(name, local);
-    }
     this.#taken.add(local);
     this.#locals.set(name, local);
     return local;

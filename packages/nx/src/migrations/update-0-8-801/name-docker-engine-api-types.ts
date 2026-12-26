@@ -2,6 +2,7 @@ import { ChangeType, type Tree, visitNotIgnoredFiles } from '@nx/devkit';
 import * as ts from 'typescript';
 
 import type { FileRewrite } from '../typescript-rewrite/file-rewrite.ts';
+import { freeName } from '../typescript-rewrite/free-name.ts';
 import { rewriteTypeScript } from '../typescript-rewrite/rewrite-typescript.ts';
 import {
   deleteLines,
@@ -253,12 +254,11 @@ function rewrite(file: FileRewrite<never>): void {
   visit(source);
 
   const bound = boundNames(source);
-  const localOf = new Map<string, string>();
-  for (const type of [...new Set(uses.map((use) => use.type))].toSorted()) {
-    let local = type;
-    while (bound.has(local)) local = `Zukhruf${local}`;
-    localOf.set(type, local);
-  }
+  const localOf = new Map(
+    [...new Set(uses.map((use) => use.type))]
+      .toSorted()
+      .map((type) => [type, freeName(type, 'Zukhruf', bound)]),
+  );
   for (const { node, type } of uses)
     file.replace(node, String(localOf.get(type)));
   renameImports(file, imports, localOf, kept, uses.length);

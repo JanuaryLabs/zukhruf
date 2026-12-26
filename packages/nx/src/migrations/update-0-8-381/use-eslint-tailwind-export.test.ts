@@ -144,6 +144,21 @@ test('a file that binds tailwind already gets the import as zukhrufTailwind', as
   );
 });
 
+test('a file that binds tailwind and zukhrufTailwind already gets the import as zukhrufTailwind2', async () => {
+  const tree = generatorTree();
+  tree.write(
+    path,
+    `import zukhruf from '@zukhruf/eslint';\nimport tailwind from 'eslint-plugin-tailwindcss';\nconst zukhrufTailwind = [];\nexport default [...zukhruf.configs['base'], ...zukhruf.configs.tailwind, ...zukhrufTailwind, tailwind];\n`,
+  );
+
+  await useEslintTailwindExport(tree);
+
+  assert.equal(
+    tree.read(path, 'utf8'),
+    `import zukhruf from '@zukhruf/eslint';\nimport tailwind from 'eslint-plugin-tailwindcss';\nimport zukhrufTailwind2 from '@zukhruf/eslint/tailwind';\nconst zukhrufTailwind = [];\nexport default [...zukhruf.configs['base'], ...zukhrufTailwind2, ...zukhrufTailwind, tailwind];\n`,
+  );
+});
+
 test('no package.json changes, because @zukhruf/eslint brings the plugin of the export', async () => {
   const tree = generatorTree();
   const manifest = {
