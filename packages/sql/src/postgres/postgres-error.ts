@@ -56,7 +56,7 @@ export class PostgresConnectionClosedError extends Error {
   }
 }
 
-/** A call of a transaction after it committed or rolled back (Prisma kind TransactionAlreadyClosed): nothing went to the server. */
+/** A call of a transaction after its end (Prisma kind TransactionAlreadyClosed): the server got nothing. Also `transaction()` itself, after the work's own COMMIT or ROLLBACK (rows can be stored then), or when a helper that the work did not wait for sent another statement. */
 export class PostgresTransactionAlreadyClosedError extends Error {
   override readonly cause: unknown;
 
