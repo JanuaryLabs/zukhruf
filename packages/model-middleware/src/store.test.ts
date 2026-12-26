@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { setImmediate } from 'node:timers/promises';
 
 import { embedMany, wrapEmbeddingModel } from 'ai';
 import { MockEmbeddingModelV4 } from 'ai/test';
@@ -712,6 +713,127 @@ test('sqlite: a store whose table the host names in another case reads and write
   // Assert
   assert.deepEqual(found, new Map([[k, new Uint8Array([1])]]));
 });
+
+test('sqlite: a table name of 368 letters works, and a store of a new database over the same connection reads what an earlier one wrote', async () => {
+  // Arrange: with this length the name of the declaration has 401 characters,
+  // one more than its limit on SQL Server.
+  await using connection = await engines[0].connect();
+  const table = 't'.repeat(368);
+  await new ModelCacheStore(connection.database({ migrate: true }), {
+    table,
+  }).set(new Map([[k, new Uint8Array([1])]]));
+
+  // Act
+  const found = await new ModelCacheStore(
+    connection.database({ migrate: true }),
+    { table },
+  ).get([k]);
+
+  // Assert
+  assert.deepEqual(found, new Map([[k, new Uint8Array([1])]]));
+  assert.deepEqual(await connection.tables(), [table, 'zukhruf_schema_drift']);
+});
+
+// The longest table or schema name of each engine that has a limit, and a
+// database whose queryable reaches no server and records each call.
+const limits = [
+  {
+    engine: 'postgres',
+    longest: 63,
+    message: 'A Postgres identifier has at most 63 bytes; this name has 64.',
+    databaseThatRecords: (calls: string[], schema: string) =>
+      new PostgresDatabase(
+        {
+          query: async (sql) => {
+            calls.push(sql);
+            return [];
+          },
+          transaction: async () => {
+            calls.push('transaction');
+            throw new Error('The test has no server for a transaction');
+          },
+        },
+        { schema },
+      ),
+  },
+  {
+    engine: 'sqlserver',
+    longest: 128,
+    message:
+      'A SQL Server identifier has at most 128 characters; this name has 129.',
+    databaseThatRecords: (calls: string[], schema: string) =>
+      new SqlServerDatabase(
+        {
+          query: async (sql) => {
+            calls.push(sql);
+            return [];
+          },
+          transaction: async () => {
+            calls.push('transaction');
+            throw new Error('The test has no server for a transaction');
+          },
+        },
+        { schema },
+      ),
+  },
+] as const;
+
+void test.each(limits, ({ engine, longest, databaseThatRecords }) =>
+  test(`${engine}: the store takes a table name of ${longest} characters, the longest of the engine, and sends no SQL when it is built`, async () => {
+    // Arrange
+    const calls: string[] = [];
+    const database = databaseThatRecords(calls, 'app');
+
+    // Act
+    const store = new ModelCacheStore(database, { table: 't'.repeat(longest) });
+
+    // Assert
+    assert.ok(store instanceof ModelCacheStore);
+    // SQL that the constructor starts reaches the queryable after this tick.
+    await setImmediate();
+    assert.deepEqual(calls, []);
+  }),
+);
+
+void test.each(limits, ({ engine, longest, message, databaseThatRecords }) =>
+  test(`${engine}: the store refuses a table name of ${longest + 1} characters with a RangeError when it is built, and sends no SQL`, () => {
+    // Arrange
+    const calls: string[] = [];
+    const database = databaseThatRecords(calls, 'app');
+
+    // Act
+    const create = () =>
+      new ModelCacheStore(database, { table: 't'.repeat(longest + 1) });
+
+    // Assert
+    assert.throws(create, (error) => {
+      assert.ok(error instanceof RangeError);
+      assert.equal(error.message, message);
+      return true;
+    });
+    assert.deepEqual(calls, []);
+  }),
+);
+
+void test.each(limits, ({ engine, longest, message, databaseThatRecords }) =>
+  test(`${engine}: the store refuses a schema of ${longest + 1} characters with a RangeError when it is built, and sends no SQL`, () => {
+    // Arrange
+    const calls: string[] = [];
+    const database = databaseThatRecords(calls, 's'.repeat(longest + 1));
+
+    // Act
+    const create = () =>
+      new ModelCacheStore(database, { table: 'model_cache' });
+
+    // Assert
+    assert.throws(create, (error) => {
+      assert.ok(error instanceof RangeError);
+      assert.equal(error.message, message);
+      return true;
+    });
+    assert.deepEqual(calls, []);
+  }),
+);
 
 // `nx run model-middleware:typecheck` proves each line under
 // `@ts-expect-error`: it fails when such a line compiles. The function never

@@ -1,5 +1,7 @@
 # A store has `get` and `set`, and three stores ship
 
+Amended on 2026-12-26 (#10982, #10972) for the table name, the last point of the Decision: its length has the limit of the engine. `ModelCacheStore` takes at most 63 characters on Postgres and 128 on SQL Server. Its constructor refuses a longer name with the `RangeError` of `quoteIdentifier` of `@zukhruf/sql`, and sends no query. SQLite sets no limit on it. Before, a SQLite table name of 368 letters failed at the first `get` or `set`, because `@zukhruf/schema-drift` applied the size of a SQL Server column to the declaration name on every engine ([schema-drift ADR 0002](../../../schema-drift/docs/adr/0002-a-stale-object-replaces-the-whole-declaration.md)).
+
 Superseded on 2026-12-17 (#9063) by root [ADR 0016](../../../../docs/adr/0016-a-store-is-one-class-for-each-concept-over-a-database-that-the-host-builds-once.md): one class, `ModelCacheStore(database, { table })`, keeps the cache in SQLite, Postgres or SQL Server over a database of `@zukhruf/database`. The memory store and the interface are gone: a store is a table, and a test uses a SQLite database in memory.
 
 Superseded in part on 2026-12-13 (#8012) for the values and the options of a store. `ModelCacheStore` keeps a `Uint8Array` under each key, the column is `value`, and `get` and `set` take an optional signal ([ADR 0008](./0008-one-store-of-bytes-serves-every-middleware-and-the-key-is-the-sha256-of-the-kind-the-format-the-model-and-the-input.md)). The text below keeps the names of its day.
