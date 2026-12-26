@@ -8,7 +8,7 @@ import {
 } from 'hyparquet';
 import { compressors } from 'hyparquet-compressors';
 
-import type { FileSystem } from '@zukhruf/fs';
+import { type FileSystem, RandomAccessFile } from '@zukhruf/fs';
 
 import { RefusedDataError } from '../refused-data-error.ts';
 import { type Placed, Row, type RowFile } from './row.ts';
@@ -28,7 +28,7 @@ export class ParquetFile implements RowFile {
 
   async *rows(fileSystem: FileSystem): AsyncGenerator<Placed> {
     await using handle = await fileSystem.open(this.name);
-    const file = new Decoder(await asyncBuffer(handle, this.name), this.name);
+    const file = new Decoder(await this.#file(handle), this.name);
     const metadata = await file.metadata();
     let rowStart = 0;
     for (const group of metadata.row_groups) {
@@ -45,13 +45,22 @@ export class ParquetFile implements RowFile {
 
   async row(fileSystem: FileSystem, at: number): Promise<Row | undefined> {
     await using handle = await fileSystem.open(this.name);
-    const file = new Decoder(await asyncBuffer(handle, this.name), this.name);
+    const file = new Decoder(await this.#file(handle), this.name);
     const [fields] = await file.rows(await file.metadata(), at, at + 1);
     return fields === undefined ? undefined : this.#row(at, fields);
   }
 
   place(at: number): string {
     return `row ${at + 1}`;
+  }
+
+  async #file(handle: FileHandle): Promise<RandomAccessFile> {
+    const { size } = await handle.stat();
+    return new RandomAccessFile(handle, {
+      path: this.name,
+      byteLength: size,
+      signal: undefined,
+    });
   }
 
   // A null of parquet is a value that the row lacks, as datasets reads it as
@@ -133,40 +142,4 @@ class Decoder {
       });
     }
   }
-}
-
-// The most bytes that one read asks for: Node cuts the length of a read to 32
-// bits, so it refuses 2 GiB, and Linux gives less than that.
-const READ_LENGTH = 2 ** 30;
-
-// hyparquet reads a file through an AsyncBuffer: each slice is positional reads
-// of the open file until it is full, since a read may give fewer bytes than it
-// was asked for, and a slice that the file cannot fill is refused. A copy; see
-// docs/copied-code.md.
-async function asyncBuffer(
-  handle: FileHandle,
-  name: string,
-): Promise<AsyncBuffer> {
-  const { size } = await handle.stat();
-  return {
-    byteLength: size,
-    async slice(start, end = size) {
-      const bytes = new Uint8Array(end - start);
-      let filled = 0;
-      while (filled < bytes.length) {
-        const { bytesRead } = await handle.read(
-          bytes,
-          filled,
-          Math.min(bytes.length - filled, READ_LENGTH),
-          start + filled,
-        );
-        if (bytesRead === 0)
-          throw new Error(
-            `${name} gave ${filled} of the ${bytes.length} bytes at ${start}`,
-          );
-        filled += bytesRead;
-      }
-      return bytes.buffer;
-    },
-  };
 }

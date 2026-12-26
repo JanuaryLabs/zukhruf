@@ -425,7 +425,7 @@ console.log(await backlog.snapshot());
 // h1:<base64 of Go's directory hash of every file of the folder>
 ```
 
-- `open(name)` gives Node's `FileHandle`, opened for reading. It reads a whole file (`readFile('utf8')`), its lines (`readLines()`), a stream (`readableWebStream()`), or bytes at a position (`read`), as a parquet reader needs. Close it with `await using` ([ADR 0012](./docs/adr/0012-a-file-system-opens-a-file-by-its-name-and-gives-nodes-filehandle-as-gos-fs-fs-opens-an-fs-file.md)).
+- `open(name)` gives Node's `FileHandle`, opened for reading. It reads a whole file (`readFile('utf8')`), its lines (`readLines()`), a stream (`readableWebStream()`), or bytes at a position (`read`); a parquet reader takes a `RandomAccessFile` over it (see "Read ranges of an open file"). Close it with `await using` ([ADR 0012](./docs/adr/0012-a-file-system-opens-a-file-by-its-name-and-gives-nodes-filehandle-as-gos-fs-fs-opens-an-fs-file.md)).
 - `readFile(fileSystem, name)` gives the bytes of a whole file as a `Buffer`, and `readFile(fileSystem, name, encoding)` its text, as `readFile` of `node:fs/promises` does. It opens the file with `open`, reads it to the end and closes it, as Go's `fs.ReadFile` does. It rejects as `open` does.
 - The root is the path of a folder, and `.` is the working directory. `new DirFileSystem('')` throws a `TypeError`, so a download that printed no folder never reads the working directory.
 - A name is relative, with `/` between its folders, and valid as `fs.ValidPath` of Go says, as a path of `TemporaryFiles` is. Thus no name leaves the root. `isValidName` gives the part of this rule that is the same on every system (see "Check a name").
@@ -472,6 +472,8 @@ await using queries = await scifact.open('queries.jsonl');
 | A listing of a folder                    | Go [`fs.ReadDirFS`](https://pkg.go.dev/io/fs#ReadDirFS) `ReadDir(name) ([]DirEntry, error)`; fsspec `AbstractFileSystem.ls`; `listFiles` of `@huggingface/hub`                                                                                                                                                                                                 |
 | A group whose members others can list    | Erlang [`pg`](https://www.erlang.org/doc/apps/kernel/pg.html) `join` and `get_members`; Curator [`GroupMember`](https://github.com/apache/curator/blob/0d09f025051f3a4def75bdeb472b0e7a20a0b12b/curator-recipes/src/main/java/org/apache/curator/framework/recipes/nodes/GroupMember.java#L43-L132) `getCurrentMembers`, over the ephemeral nodes of ZooKeeper |
 | A walk of a folder                       | Go [`fs.WalkDir`](https://pkg.go.dev/io/fs#WalkDir), which also gives the folder itself and lets the caller skip a folder; fsspec `AbstractFileSystem.walk`; Node `fs.readdir` with `recursive`, which goes into each link to a folder                                                                                                                         |
+| A reader of ranges of an open file       | hyparquet [`AsyncBuffer`](https://github.com/hyparam/hyparquet/blob/v1.35.2/src/types.d.ts#L134-L137); Go [`io.SectionReader`](https://pkg.go.dev/io#SectionReader); .NET [`RandomAccess.Read`](https://learn.microsoft.com/dotnet/api/system.io.randomaccess.read)                                                                                            |
+| A file that ends before a range          | Go [`io.ErrUnexpectedEOF`](https://pkg.go.dev/io#ErrUnexpectedEOF); .NET `EndOfStreamException`                                                                                                                                                                                                                                                                |
 | A glob over a file system                | fsspec `AbstractFileSystem.glob`, which Hugging Face `datasets` resolves `data_files` with; Go [`fs.Glob`](https://pkg.go.dev/io/fs#Glob); Node [`path.matchesGlob`](https://nodejs.org/api/path.html#pathmatchesglobpath-pattern)                                                                                                                             |
 
 ## List a folder, and find the files of a glob
@@ -517,6 +519,39 @@ for await (const [path, entry] of walkDir(msmarco, '.'))
 - `walkDir` gives each entry with its path, hidden names too, a folder before what it holds, and each folder's entries in the byte order of their names. A path starts at the root of the file system, also for a walk of a folder below it: `walkDir(files, 'data')` gives `data/a.parquet`, which `open` takes. It goes into no symbolic link that it finds; the folder that you give can be one, as in Go. The folder itself is no entry.
 - A folder that `walkDir` cannot list ends the walk with the error of `readDir`: `FileNotFoundError` for a folder that is not there, whose `path` names the folder, also one below that went away during the walk, or `EACCES` for one that the process may not read ([ADR 0017](./docs/adr/0017-a-file-system-lists-a-folder-and-matches-a-glob-as-go-io-fs-does.md)).
 - `DirFileSystem.readDir` reads the folder each time: a folder on the disk changes. A symbolic link is no directory, as Go reports it.
+
+## Read ranges of an open file
+
+A reader of Parquet needs a few ranges of a large file, not all of it. One `read` of a `FileHandle` can give fewer bytes than you ask for, and Node refuses a read of 2 GiB. `RandomAccessFile` reads a range from an open handle until the range is full. It has the members of an `AsyncBuffer` of [hyparquet](https://github.com/hyparam/hyparquet), so hyparquet takes it, and this package does not depend on hyparquet:
+
+```ts title="first-rows.ts"
+import { parquetReadObjects } from 'hyparquet';
+
+import { DirFileSystem, RandomAccessFile } from '@zukhruf/fs';
+
+const [root, name] = process.argv.slice(2);
+await using handle = await new DirFileSystem(root).open(name);
+const { size } = await handle.stat();
+const file = new RandomAccessFile(handle, {
+  path: name,
+  byteLength: size,
+  signal: undefined,
+});
+
+// For queries/test-00000-of-00001.parquet of mteb/MSMARCO_test_top_250_only_w_correct-v2:
+console.log(Buffer.from(await file.slice(0, 4)).toString());
+// PAR1
+console.log(await parquetReadObjects({ file, rowEnd: 1 }));
+// [ { _id: '19335', text: 'anthropological definition of environment' } ]
+```
+
+- You keep the handle, and you close it.
+- `slice(start, end)` gives the bytes from `start` to `end`, without the one at `end`. With no `end` it goes to `byteLength`.
+- One read asks for at most 1 GiB, so a range can be larger than Node reads at once. The range must fit in memory.
+- `byteLength` is how far the ranges may go. Give the size of the file, or less for a section from its start.
+- A range that the file cannot fill rejects with `UnexpectedEndOfFileError`: its `end` is past `byteLength`, its `start` is past `byteLength` and it has no `end`, or the file became shorter after the open. No range comes back with a part missing.
+- `signal` has no default, because hyparquet gives `slice` only a start and an end. An aborted signal stops a range before its first read and after each one, with the reason of the signal.
+- An error of the disk reaches you as Node gives it. A decoder that calls bad data by a name of its own keeps these errors apart itself ([ADR 0025](./docs/adr/0025-a-random-access-file-fills-each-range-and-each-decoder-keeps-its-own-set-of-read-errors.md)).
 
 ## Check a name
 
@@ -610,13 +645,14 @@ Root may read every file, and Windows has no file modes, so there the example pr
 
 ## Errors
 
-An **operational** error is one that a person can fix without a change of the program. `report` of [@zukhruf/errors](../errors/README.md) gives a host its message, and the stack text of any other error. Of the classes of this package, `FileNotFoundError` and `NetworkDirectoryError` are operational.
+An **operational** error is one that a person can fix without a change of the program. `report` of [@zukhruf/errors](../errors/README.md) gives a host its message, and the stack text of any other error. Of the classes of this package, `FileNotFoundError`, `NetworkDirectoryError` and `UnexpectedEndOfFileError` are operational.
 
 | Error                               | When                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `DeniedError`                       | The `DeniedError` of `@zukhruf/sqlite-open`. `tryLock()` throws it when the process can read the file but not write it, and `Presence.tryOpen` and `Presence.removeIfEnded` throw it at once for such a file. `FileLock.check` and `Presence.check` throw it when the process cannot read the file. Its `path` is the path of the lock, and its `cause` is the error of SQLite. Give the process access to the file.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `FileNotFoundError`                 | `open` of a file system rejects with it when the file system has no file at the name: `ENOENT` or `ENOTDIR` on the disk. `readDir` rejects with it when the file system has no folder at the name, also for the name of a file: `ENOENT` or `ENOTDIR` on the disk. `glob` catches it, and gives no match for that folder. `walkDir` rejects with it, as `readDir` does. `snapshot` rejects with it for a root that is no folder, whose name is `.`, and for a symbolic link that points at no file. Its `path` is the name, its `root` the root, and its `cause` the error underneath (`src/dir-file-system.test.ts`). Every other error of Node reaches the caller with its code and the path of the file: for a file that the process may not read, `open` and `snapshot` reject with `EACCES`. For a symbolic link to a folder, `snapshot` rejects with `EISDIR` and does not go into it, as `dirhash.HashDir` of Go does. Operational, and the message says what was looked for: `<root> has no file "corpus.jsonl": put it there, or correct the name` from `open`, `<root> has no folder "x.lock": put it there, or correct the name` from `readDir`, and `There is no folder <root>: make it, or correct the path` for the root. |
-| `TypeError` `ERR_INVALID_ARG_VALUE` | `directory` rejects with it, and `directorySync` throws it, when a path of `files` is not valid as `fs.ValidPath` of Go says, before anything is made (`src/temporary-files.files.test.ts`). `PresenceGroup.join` rejects with it, and `has` throws it, for a name that cannot be the name of one file, before anything is made (`src/presence-group.test.ts`). `open` and `readDir` of a file system reject with it for such a name, before any read or request (`readDir` takes `.` for the root). `glob` rejects with it for a folder of the pattern that is no valid name, such as `./corpus/*`. `DirFileSystem.snapshot` rejects with it for a file name with a newline, as `dirhash.Hash1` of Go refuses one. `new DirFileSystem('')` throws it, as `os.DirFS` of Go refuses an empty root (`src/dir-file-system.test.ts`). Fix the path or the name.                                                                                                                                                                                                                                                                                                                                                                             |
+| `UnexpectedEndOfFileError`          | `slice` of a `RandomAccessFile` rejects with it when the file has fewer bytes than the range names: `end` is past `byteLength`, or `start` is and `end` is left out, before any read, or a read gives 0 bytes before the range is full, as for a file that is cut after the open. Its `path` is the path that the `RandomAccessFile` was given. Operational, and the message says how many of the bytes the file has: get the whole file again (`src/random-access-file.test.ts`).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `TypeError` `ERR_INVALID_ARG_VALUE` | `directory` rejects with it, and `directorySync` throws it, when a path of `files` is not valid as `fs.ValidPath` of Go says, before anything is made (`src/temporary-files.files.test.ts`). `PresenceGroup.join` rejects with it, and `has` throws it, for a name that cannot be the name of one file, before anything is made (`src/presence-group.test.ts`). `open` and `readDir` of a file system reject with it for such a name, before any read or request (`readDir` takes `.` for the root). `glob` rejects with it for a folder of the pattern that is no valid name, such as `./corpus/*`. `DirFileSystem.snapshot` rejects with it for a file name with a newline, as `dirhash.Hash1` of Go refuses one. `new DirFileSystem('')` throws it, as `os.DirFS` of Go refuses an empty root (`src/dir-file-system.test.ts`). `new RandomAccessFile` throws it for a `byteLength` that is no whole number of 0 or more, and `slice` rejects with it for a `start` below 0 or an `end` before `start` (`src/random-access-file.test.ts`). Fix the path or the name.                                                                                                                                                                  |
 | `DOMException` `NotReadableError`   | `snapshot` of a `DirFileSystem` rejects with it when the size or modification time of a file changes while the snapshot reads it. Its `path` is the path of the file. Take the snapshot again when nothing writes in the folder (`src/dir-file-system.test.ts`).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `NetworkDirectoryError`             | `assertLocalDirectory` rejects with it when the directory is on a network file system. Its `directory` is the directory that you gave, and its `fileSystem` names the file system, for example `'NFS'`. Operational: use a local directory.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `SuppressedError`                   | `createExclusive` rejects with it when the create fails and the removal of its draft fails too. Its `suppressed` is the failure of the create, and its `error` is the failure of the removal (`src/create-exclusive.test.ts`).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
@@ -793,6 +829,33 @@ function readFile(
   encoding: BufferEncoding,
 ): Promise<string>;
 
+class RandomAccessFile {
+  constructor(
+    handle: import('node:fs/promises').FileHandle, // the caller closes it
+    options: {
+      readonly path: string; // the name for an error
+      readonly byteLength: number; // how far the ranges may go; no whole number of 0 or more throws a TypeError
+      readonly signal: AbortSignal | undefined;
+    },
+  );
+  readonly byteLength: number;
+  slice(start: number, end?: number): Promise<ArrayBuffer>; // end: default byteLength
+}
+
+class UnexpectedEndOfFileError extends Error {
+  readonly name: 'UnexpectedEndOfFileError'; // operational
+  readonly path: string; // the path that the RandomAccessFile was given
+  // available: how many bytes of the range, from start, the file has
+  constructor(
+    path: string,
+    range: {
+      readonly start: number;
+      readonly end: number;
+      readonly available: number;
+    },
+  );
+}
+
 class FileNotFoundError extends Error {
   readonly name: 'FileNotFoundError'; // operational
   readonly path: string; // the name that open or readDir was given, or that snapshot read
@@ -846,3 +909,4 @@ class FileNotFoundError extends Error {
 - [ADR 0022](./docs/adr/0022-the-reserved-lock-elects-one-of-the-handles-that-try-a-file-lock-at-one-instant.md): the reserved lock of SQLite elects one of the handles that try a file lock at one instant (accepted).
 - [ADR 0023](./docs/adr/0023-a-permission-error-is-eacces-or-eperm-and-not-a-read-only-file-system.md): a permission error is `EACCES` or `EPERM`, and not a read-only file system (accepted).
 - [ADR 0024](./docs/adr/0024-a-pending-file-replaces-a-path-once-its-caller-wrote-the-draft.md): a pending file replaces a path once its caller wrote the draft (accepted).
+- [ADR 0025](./docs/adr/0025-a-random-access-file-fills-each-range-and-each-decoder-keeps-its-own-set-of-read-errors.md): a random access file fills each range, and each decoder keeps its own set of read errors (accepted).

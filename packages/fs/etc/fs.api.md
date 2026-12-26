@@ -204,6 +204,17 @@ export class PresenceGroup {
 }
 
 // @public
+export class RandomAccessFile {
+    constructor(handle: FileHandle, input: {
+        readonly path: string;
+        readonly byteLength: number;
+        readonly signal: AbortSignal | undefined;
+    });
+    readonly byteLength: number;
+    slice(start: number, end?: number): Promise<ArrayBuffer>;
+}
+
+// @public
 export function readFile(fileSystem: FileSystem, name: string): Promise<Buffer>;
 
 // @public
@@ -238,6 +249,18 @@ export class TemporaryFiles {
     // (undocumented)
     directory(prefix: string, input?: TemporaryDirectoryOptions): Promise<TemporaryDirectory>;
     directorySync(prefix: string, input?: TemporaryDirectoryOptions): TemporaryDirectorySync;
+}
+
+// @public
+export class UnexpectedEndOfFileError extends Error {
+    constructor(path: string, range: {
+        readonly start: number;
+        readonly end: number;
+        readonly available: number;
+    });
+    // (undocumented)
+    readonly name = "UnexpectedEndOfFileError";
+    readonly path: string;
 }
 
 // @public

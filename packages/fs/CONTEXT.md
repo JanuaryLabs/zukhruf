@@ -100,6 +100,14 @@ _Avoid_: Key, path (a path is a place on the disk)
 A file or a folder in a folder, as a listing gives it: its base name, whether it is a folder, and, for one that is no folder, its type. The type is `file`, `symlink`, or `other` for a named pipe, a socket or a device. Go's `fs.DirEntry`.
 _Avoid_: File info (Go's `FileInfo` also has the size and the times), stat, node
 
+**Random access file**:
+An open file whose bytes are read by ranges, each from a start to an end (`RandomAccessFile`, ADR 0025). A range comes back full or not at all. The caller keeps the handle. The name comes from `RandomAccess` of .NET.
+_Avoid_: Buffer (hyparquet's `AsyncBuffer` holds no bytes), stream (it goes from the start to the end), slice (the method that reads one range)
+
+**Unexpected end of file**:
+The file has fewer bytes than the range names (`UnexpectedEndOfFileError`), for example because it was cut after the open. Go's `io.ErrUnexpectedEOF`.
+_Avoid_: Short read (one read that gives fewer bytes than it was asked for, which is normal), truncated file (one cause of it)
+
 **Listing**:
 The directory entries of one folder that `readDir` gives, sorted by the UTF-8 bytes of their names, as Go's `fs.ReadDir` sorts them. The root is `.`.
 _Avoid_: Tree (the Hub's word for a recursive listing), ls, scan

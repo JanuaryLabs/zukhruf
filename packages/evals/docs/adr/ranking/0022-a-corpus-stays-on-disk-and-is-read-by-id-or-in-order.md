@@ -1,5 +1,7 @@
 # A corpus stays on disk and is read by id or in order
 
+Amended on 2026-12-26 (#8994) for decision 7: the reader of the ranges is RandomAccessFile of @zukhruf/fs ([fs ADR 0025](../../../../fs/docs/adr/0025-a-random-access-file-fills-each-range-and-each-decoder-keeps-its-own-set-of-read-errors.md)), so the entry of the copy ledger for the AsyncBuffer is gone. The text of decision 7 below is kept.
+
 Amended on 2026-12-25 (#10162) for decision 7: the `AsyncBuffer` continues a short read and does not refuse it. It fills each range with reads of at most 1 GiB, and refuses only a range that the file cannot fill. One read can return fewer bytes than asked, and Node cuts the length of a read to a signed 32-bit number, so one read of 2 GiB is refused. The text of decision 7 below is kept.
 
 Superseded in part on 2026-12-17 (#9032) for "A glob needs the Hub API". The Hugging Face file system of `@zukhruf/fs` is removed: a host reads a Hub dataset from the folder of a commit that `hf download` prints, so `readDir` reads the disk and a glob reads offline ([fs ADR 0018](../../../../fs/docs/adr/0018-a-hugging-face-repository-is-read-through-the-hf-cli-into-a-folder.md)).

@@ -1,5 +1,7 @@
 # A file system opens a file by its name and gives Node's FileHandle, as Go's fs.FS opens an fs.File
 
+Amended on 2026-12-26 (#8994): a parquet reader takes a RandomAccessFile over the handle, and no host builds hyparquet's AsyncBuffer itself ([ADR 0025](./0025-a-random-access-file-fills-each-range-and-each-decoder-keeps-its-own-set-of-read-errors.md)). The text below is kept.
+
 Status: Accepted 2026-12-11 (backlog #7891).
 
 Decision-makers: the zukhruf session e4889382, from the leaders below. Ezz, on 2026-12-11: asked what `open` gives and what a missing file does, he chose "FileHandle + error" over "Text or undefined".

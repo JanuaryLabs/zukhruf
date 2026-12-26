@@ -300,7 +300,7 @@ void test('readTopics of parquet shards from a file system whose reads give fewe
   );
 });
 
-void test('a pass over a parquet corpus whose shard is cut short while the pass has it open gives the row group it read and rejects with an Error that names the shard and the bytes it lacks', async () => {
+void test('a pass over a parquet corpus whose shard is cut short while the pass has it open gives the row group it read and rejects with an UnexpectedEndOfFileError that names the shard and the bytes it lacks', async () => {
   // Arrange
   await using folder = await new TemporaryFiles().directory('cut-', {
     files: SHARDS,
@@ -324,7 +324,7 @@ void test('a pass over a parquet corpus whose shard is cut short while the pass 
   // Assert
   await assert.rejects(
     pass,
-    /^Error: corpus\/test-00000-of-00002\.parquet gave 0 of the \d+ bytes at \d+$/,
+    /^UnexpectedEndOfFileError: corpus\/test-00000-of-00002\.parquet gave 0 of the \d+ bytes at \d+: the file ends there, so get the whole file again$/,
   );
   assert.deepEqual(ids, ['d1', 'd2']);
 });

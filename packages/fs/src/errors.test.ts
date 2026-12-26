@@ -4,7 +4,11 @@ import { report } from '@zukhruf/errors';
 import { test } from '@zukhruf/parameterized-test';
 
 import * as own from './file-not-found-error.ts';
-import { FileNotFoundError, NetworkDirectoryError } from './index.ts';
+import {
+  FileNotFoundError,
+  NetworkDirectoryError,
+  UnexpectedEndOfFileError,
+} from './index.ts';
 
 /** `module` is a second evaluation of `original`, so it exports the same names. */
 function assertCopy<T extends object>(
@@ -22,6 +26,11 @@ void test.each(
       cause: new Error('ENOENT'),
     }),
     new NetworkDirectoryError('/mnt/share', 'NFS'),
+    new UnexpectedEndOfFileError('corpus/test.parquet', {
+      start: 4,
+      end: 1200,
+      available: 96,
+    }),
   ],
   (error) =>
     test(`report gives the message of a ${error.name}, as a person can fix it`, () => {

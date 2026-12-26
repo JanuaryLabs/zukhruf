@@ -20,6 +20,7 @@ export { PendingFile } from './pending-file.ts';
 export { PendingFileWarning } from './pending-file-warning.ts';
 export { Presence } from './presence.ts';
 export { PresenceGroup } from './presence-group.ts';
+export { RandomAccessFile } from './random-access-file.ts';
 export { safeFileName } from './safe-file-name.ts';
 export { syncDirectory } from './sync-directory.ts';
 export {
@@ -28,5 +29,6 @@ export {
   type TemporaryDirectorySync,
   TemporaryFiles,
 } from './temporary-files.ts';
+export { UnexpectedEndOfFileError } from './unexpected-end-of-file-error.ts';
 export { isValidName } from './valid-name.ts';
 export { walkDir } from './walk-dir.ts';
