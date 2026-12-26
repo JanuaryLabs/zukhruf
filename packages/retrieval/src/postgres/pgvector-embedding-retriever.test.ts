@@ -95,7 +95,8 @@ async function contract(pool: pg.Pool, rows: readonly Row[]): Promise<void> {
 }
 
 // The port over the pg pool of the host.
-const queryableOver = (pool: pg.Pool) => new NodePostgresQueryable(pool);
+const queryableOver = (pool: pg.Pool) =>
+  new NodePostgresQueryable(pool, globalThis);
 
 test('the passages come best first, each with 1 - <=> as its score, and a tie goes to the smaller id in byte order', async () => {
   // Arrange

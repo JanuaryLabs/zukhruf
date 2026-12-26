@@ -55,7 +55,7 @@ const adapters = [
         max,
       });
       return {
-        source: new NodePostgresQueryable(owned.pool),
+        source: new NodePostgresQueryable(owned.pool, globalThis),
         [Symbol.asyncDispose]: () => owned[Symbol.asyncDispose](),
       };
     },
@@ -80,6 +80,25 @@ async function seen(
     backends: Number(row?.['backends']),
     locks: Number(row?.['locks']),
   };
+}
+
+/**
+ * Waits until a pool of 3, whose blocker holds one client, has the two others
+ * back. A cancel or an end of a backend gives its client back only after its
+ * answer, and another session can see the backend end before that. A host
+ * meets the same: on pg, the client of a `pg_terminate_backend` is still out
+ * after `destroy()` (#9384), and so is that of a cancel (#7969). Their fix
+ * removes this wait.
+ */
+async function othersBack(
+  source: PostgresDataSource,
+  signal: AbortSignal,
+): Promise<void> {
+  const lent = await Promise.all([
+    source.reserve({ signal }),
+    source.reserve({ signal }),
+  ]);
+  for (const connection of lent) connection.release();
 }
 
 void suite.each(adapters, (adapter) =>
@@ -160,46 +179,63 @@ void suite.each(adapters, (adapter) =>
       );
     });
 
-    test('release while a statement runs destroys the connection: its backend ends, the server frees its lock, and the call rejects with PostgresConnectionClosedError', async (t) => {
-      // Arrange
-      await using database = await new Postgres({
-        environment: process.env,
-      }).database();
-      // A pool of 3: the connection, one that holds lock 43, and the calls that look.
-      await using opened = adapter.open(database, 3);
-      await using blocker = await opened.source.reserve();
-      await blocker.query('SELECT pg_advisory_lock(43)', []);
-      await using connection = await opened.source.reserve();
-      const pid = await backendPid(connection);
-      await connection.query('SELECT pg_advisory_lock(42)', []);
-      // It waits for lock 43 as long as the blocker holds it: its statement never ends by itself.
-      const running = connection.query('SELECT pg_advisory_lock(43)', []);
-      running.catch(() => {});
-      await waitFor(
-        async () => {
-          const [row] = await opened.source.query(
-            "SELECT count(*)::int AS n FROM pg_stat_activity WHERE pid = $1 AND wait_event_type = 'Lock'",
-            [pid],
-          );
-          assert.equal(row?.['n'], 1);
+    void test.each(
+      [
+        {
+          runs: 'a statement',
+          run: (connection: PostgresQueryable, text: string) =>
+            connection.query(text, []),
         },
-        { signal: t.signal },
-      );
+        {
+          runs: 'a statement of a transaction',
+          run: (connection: PostgresQueryable, text: string) =>
+            connection.transaction((open) => open.query(text, [])),
+        },
+      ],
+      ({ runs, run }) =>
+        test(`release while ${runs} runs destroys the connection: its backend ends, the server frees its lock, the call rejects with PostgresConnectionClosedError, and \`ended\` does not abort`, async (t) => {
+          // Arrange
+          await using database = await new Postgres({
+            environment: process.env,
+          }).database();
+          // A pool of 3: the connection, one that holds lock 43, and the calls that look.
+          await using opened = adapter.open(database, 3);
+          await using blocker = await opened.source.reserve();
+          await blocker.query('SELECT pg_advisory_lock(43)', []);
+          await using connection = await opened.source.reserve();
+          const pid = await backendPid(connection);
+          await connection.query('SELECT pg_advisory_lock(42)', []);
+          // It waits for lock 43 as long as the blocker holds it: its statement never ends by itself.
+          const running = run(connection, 'SELECT pg_advisory_xact_lock(43)');
+          running.catch(() => {});
+          await waitFor(
+            async () => {
+              const [row] = await opened.source.query(
+                "SELECT count(*)::int AS n FROM pg_stat_activity WHERE pid = $1 AND wait_event_type = 'Lock'",
+                [pid],
+              );
+              assert.equal(row?.['n'], 1);
+            },
+            { signal: t.signal },
+          );
 
-      // Act
-      connection.release();
+          // Act
+          connection.release();
 
-      // Assert
-      await waitFor(
-        async () =>
-          assert.deepEqual(await seen(opened.source, pid), {
-            backends: 0,
-            locks: 0,
-          }),
-        { signal: t.signal },
-      );
-      await assert.rejects(running, PostgresConnectionClosedError);
-    });
+          // Assert
+          await waitFor(
+            async () =>
+              assert.deepEqual(await seen(opened.source, pid), {
+                backends: 0,
+                locks: 0,
+              }),
+            { signal: t.signal },
+          );
+          await assert.rejects(running, PostgresConnectionClosedError);
+          assert.equal(connection.ended.aborted, false);
+          await othersBack(opened.source, t.signal);
+        }),
+    );
 
     test('release while a transaction is open destroys the connection: its backend ends, the server frees its lock, and the transaction rejects with PostgresConnectionClosedError', async (t) => {
       // Arrange
@@ -239,6 +275,144 @@ void suite.each(adapters, (adapter) =>
       }
       await assert.rejects(transaction, PostgresConnectionClosedError);
     });
+
+    test('destroy after an abort of a transaction, whose statement still runs, rejects the transaction with the reason of the abort', async (t) => {
+      // Arrange
+      await using database = await new Postgres({
+        environment: process.env,
+      }).database();
+      // A pool of 3: the connection, one that holds lock 43, and the calls that look.
+      await using opened = adapter.open(database, 3);
+      await using blocker = await opened.source.reserve();
+      await blocker.query('SELECT pg_advisory_lock(43)', []);
+      await using connection = await opened.source.reserve();
+      const pid = await backendPid(connection);
+      const controller = new AbortController();
+      const reason = new Error('the caller left');
+      // A cancel does not end the statement, so the ROLLBACK waits for it.
+      const transaction = connection.transaction(
+        (open) =>
+          open.query(
+            'DO $$ BEGIN LOOP BEGIN PERFORM pg_advisory_xact_lock(43); EXIT; EXCEPTION WHEN query_canceled THEN NULL; END; END LOOP; END $$',
+            [],
+          ),
+        { signal: controller.signal },
+      );
+      transaction.catch(() => {});
+      await waitFor(
+        async () => {
+          const [row] = await opened.source.query(
+            "SELECT count(*)::int AS n FROM pg_stat_activity WHERE pid = $1 AND wait_event_type = 'Lock'",
+            [pid],
+          );
+          assert.equal(row?.['n'], 1);
+        },
+        { signal: t.signal },
+      );
+
+      // Act
+      controller.abort(reason);
+      connection.destroy();
+
+      // Assert
+      await assert.rejects(transaction, (error) => error === reason);
+      await blocker.query('SELECT pg_advisory_unlock(43)', []);
+      await waitFor(
+        async () => assert.equal((await seen(opened.source, pid)).backends, 0),
+        { signal: t.signal },
+      );
+      await othersBack(opened.source, t.signal);
+    });
+
+    void test.each(
+      [
+        {
+          waiting: 'whose work waits for something else than a statement',
+          text: 'SELECT 1',
+          work: () => new Latch().wait(),
+          abort: () => {},
+        },
+        {
+          waiting: 'whose ROLLBACK waits for a statement that the work left',
+          text: 'SELECT 1',
+          work: async (open: PostgresQueryable) => {
+            void open.query('SELECT pg_advisory_xact_lock(43)', []);
+            throw new Error('out of stock');
+          },
+          abort: () => {},
+        },
+        {
+          waiting: 'whose COMMIT Postgres has not answered',
+          text: 'INSERT INTO held VALUES (1)',
+          work: async () => {},
+          abort: () => {},
+        },
+        {
+          waiting: 'whose COMMIT Postgres has not answered, after an abort',
+          text: 'INSERT INTO held VALUES (1)',
+          work: async () => {},
+          abort: (controller: AbortController) => {
+            controller.abort(new Error('the caller left'));
+          },
+        },
+      ],
+      ({ waiting, text, work, abort }) =>
+        test(`destroy during a transaction ${waiting} rejects the transaction with PostgresConnectionClosedError of the borrower`, async (t) => {
+          // Arrange
+          await using database = await new Postgres({
+            environment: process.env,
+          }).database();
+          // A pool of 3: the connection, one that holds lock 43, and the calls that look.
+          await using opened = adapter.open(database, 3);
+          await using blocker = await opened.source.reserve();
+          await blocker.query('SELECT pg_advisory_lock(43)', []);
+          await blocker.query(
+            `CREATE TABLE held (id int);
+             CREATE FUNCTION wait_for_lock() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_xact_lock(43); RETURN NULL; END $$;
+             CREATE CONSTRAINT TRIGGER at_commit AFTER INSERT ON held DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION wait_for_lock()`,
+            [],
+          );
+          await using connection = await opened.source.reserve();
+          const pid = await backendPid(connection);
+          const controller = new AbortController();
+          const transaction = connection.transaction(
+            async (open) => {
+              await open.query(text, []);
+              await work(open);
+            },
+            { signal: controller.signal },
+          );
+          transaction.catch(() => {});
+          await waitFor(
+            async () => {
+              const [row] = await opened.source.query(
+                "SELECT count(*)::int AS n FROM pg_stat_activity WHERE pid = $1 AND (state = 'idle in transaction' AND query LIKE '%SELECT 1' OR wait_event_type = 'Lock')",
+                [pid],
+              );
+              assert.equal(row?.['n'], 1);
+            },
+            { signal: t.signal },
+          );
+
+          abort(controller);
+
+          // Act
+          connection.destroy();
+
+          // Assert
+          await assert.rejects(untilAborted(transaction, t.signal), {
+            name: 'PostgresConnectionClosedError',
+            message: 'The borrower destroyed the connection.',
+          });
+          await blocker.query('SELECT pg_advisory_unlock(43)', []);
+          await waitFor(
+            async () =>
+              assert.equal((await seen(opened.source, pid)).backends, 0),
+            { signal: t.signal },
+          );
+          await othersBack(opened.source, t.signal);
+        }),
+    );
 
     test('an abort while reserve waits for the only connection rejects with the reason, and the connection that comes later goes back to the pool', async (t) => {
       // Arrange
@@ -309,7 +483,7 @@ test('ended of a NodePostgresQueryable connection aborts with PostgresConnection
     database: database.database,
     max: 2,
   });
-  const source = new NodePostgresQueryable(owned.pool);
+  const source = new NodePostgresQueryable(owned.pool, globalThis);
   await using connection = await source.reserve();
   const pid = await backendPid(connection);
   const ended = once(connection.ended, 'abort', { signal: t.signal });

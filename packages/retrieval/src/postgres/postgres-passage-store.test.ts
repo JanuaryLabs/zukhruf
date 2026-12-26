@@ -34,7 +34,8 @@ async function contract(
 }
 
 // The port over the pg pool of the host.
-const queryableOver = (pool: pg.Pool) => new NodePostgresQueryable(pool);
+const queryableOver = (pool: pg.Pool) =>
+  new NodePostgresQueryable(pool, globalThis);
 
 test('get gives each passage it holds by id, with its metadata and without the keyword index, and leaves out an id it does not hold', async () => {
   // Arrange

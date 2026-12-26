@@ -66,7 +66,8 @@ async function contract(
 }
 
 // The port over the pg pool of the host.
-const queryableOver = (pool: pg.Pool) => new NodePostgresQueryable(pool);
+const queryableOver = (pool: pg.Pool) =>
+  new NodePostgresQueryable(pool, globalThis);
 
 test("under matching { strategy: 'all' } the passages come best first with ts_rank_cd as the score, so a better match has a higher score, and a tie goes to the smaller id in byte order", async () => {
   // Arrange: `K` sorts before `k` in byte order, and after it in the en_US

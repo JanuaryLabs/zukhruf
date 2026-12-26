@@ -15,7 +15,7 @@ test('postgres: reserve on a database over a data source lends one connection, w
     environment: process.env,
   }).database();
   const database = new PostgresDatabase(
-    new NodePostgresQueryable(server.pool()),
+    new NodePostgresQueryable(server.pool(), globalThis),
     { schema: 'app' },
   );
 
@@ -39,7 +39,7 @@ test('postgres: reserve with an aborted signal rejects with the reason of the si
     environment: process.env,
   }).database();
   const database = new PostgresDatabase(
-    new NodePostgresQueryable(server.pool()),
+    new NodePostgresQueryable(server.pool(), globalThis),
     { schema: 'app' },
   );
   const reason = new Error('stop');

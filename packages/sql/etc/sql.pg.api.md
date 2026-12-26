@@ -4,11 +4,12 @@
 
 ```ts
 
+import { Clock } from '@zukhruf/async';
 import type pg from 'pg';
 
 // @public
 export class NodePostgresQueryable implements PostgresDataSource {
-    constructor(pool: pg.Pool);
+    constructor(pool: pg.Pool, clock: Clock);
     // (undocumented)
     query(sql: string, parameters: readonly PostgresParameter[], options?: {
         readonly signal?: AbortSignal;

@@ -304,6 +304,11 @@
       "version": "0.8.803",
       "description": "@zukhruf/eslint has its plugins and parsers as dependencies, so a repo no longer declares them (#3751, #7487, #10188). The root package.json loses each of the 17 packages that nothing else in the repo needs there. One stays, with a next step, when a source file, a package.json, a project.json or nx.json names it in a string, or when a package that the repo has without @zukhruf/eslint requires it as a peer. @eslint/js stays beside @nx/eslint-plugin, whose presets load it. A project's package.json keeps what it declares. A next step names each of the 17 packages there, but only when the root package.json declares one too; @eslint/js beside @nx/eslint-plugin counts in neither. In a repo with no package-lock.json, a next step says that the peers were not checked.",
       "implementation": "./dist/migrations/update-0-8-803/drop-eslint-plugin-pins.js"
+    },
+    "add-clock-to-node-postgres-queryable": {
+      "version": "0.8.813",
+      "description": "NodePostgresQueryable of @zukhruf/sql/pg takes the clock that its waits run on as a required second argument (#7969). In each TypeScript file, new NodePostgresQueryable(pool), also under an import alias, becomes new NodePostgresQueryable(pool, globalThis) in an app, in a file of no project, and in a file that a library does not ship (a test, src/testing, scripts, a config file, eval, bench, e2e). Shipped code of a library stays, because it takes a Clock of @zukhruf/async from its caller (zukhruf root ADR 0004), and so does code of a project that declares no projectType. A spread argument, a subclass, a namespace import, import(), a re-export, the class as a value, and a file that binds globalThis or the name of the class again stay too. A next step names the file and the line of each change and of each use that stays.",
+      "implementation": "./dist/migrations/update-0-8-813/add-clock-to-node-postgres-queryable.js"
     }
   },
   "packageJsonUpdates": {

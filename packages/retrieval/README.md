@@ -201,7 +201,7 @@ Output:
 The query model openai/text-embedding-3-small is not the model of the stored vectors, toy/three-words
 ```
 
-On Postgres, the store takes a queryable: `Pick<PostgresQueryable, 'query'>` of `@zukhruf/sql/postgres`, one `query(sql, parameters, { signal })` method with positional parameters, `$1` for the first. `NodePostgresQueryable` gives it over a pg pool of the host, and `PostgresJsQueryable` over postgres.js, so the package imports no driver. Each cancels its query on the server when the signal aborts ("Cancel a search").
+On Postgres, the store takes a queryable: `Pick<PostgresQueryable, 'query'>` of `@zukhruf/sql/postgres`, one `query(sql, parameters, { signal })` method with positional parameters, `$1` for the first. `NodePostgresQueryable` gives it over a pg pool of the host, and `PostgresJsQueryable` over postgres.js, so the package imports no driver. The second argument of `NodePostgresQueryable` is the clock, `globalThis` in an app. Each queryable cancels its query on the server when the signal aborts ("Cancel a search").
 
 The vector search is a strategy that the retriever holds, as on SQL Server. `PgvectorExactSearch` compares the query with every vector of its model identity and gives the exact nearest passages, also when the passage vectors have an HNSW index: it orders by `(vector <=> query) + 0`, which no index serves. `HnswSearch` sends `ORDER BY vector <=> query LIMIT topK`, which an HNSW index serves, and the planner walks the index when that is cheaper than reading every vector. It filters as it walks, with pgvector's iterative index scan in strict order, so `topK` passages come back until the walk has visited `hnsw.max_scan_tuples` vectors, 20,000 by default; past that budget it gives fewer, with no error. Two retrievers over one `PostgresPassageVectors` read the same relation ([ADR 0028](./docs/adr/0028-field-collapsing-runs-in-the-sql-of-the-engine-and-topk-counts-groups.md)).
 
@@ -218,7 +218,7 @@ import { NodePostgresQueryable } from '@zukhruf/sql/pg';
 
 const pool = new pg.Pool({ connectionString: process.env['DATABASE_URL'] });
 const pgStore = new PostgresPassageStore({
-  queryable: new NodePostgresQueryable(pool),
+  queryable: new NodePostgresQueryable(pool, globalThis),
   schema: 'rag', // the search_path of the session finds the relations when absent
   passages: 'docs_passages',
   metadata: Doc.parse,

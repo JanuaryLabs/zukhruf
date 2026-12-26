@@ -265,7 +265,7 @@ export const warehouse = new PostgresDeclaration(
 
 ## Work on Postgres
 
-`@zukhruf/schema-drift/postgres` imports no driver. The host gives a `PostgresQueryable` of `@zukhruf/sql/postgres` over its own driver. The work that `apply` gives to `transaction(work)` never goes on after a failed query: it asks the catalog whether the ledger exists, and does not try it. Thus a driver may end the transaction on any failed query, as the `fromPglite` adapter of pg-boss and `sql.begin` of postgres.js do. The example gives a `NodePostgresQueryable` over a pg pool, makes the table as an older elt did, and repairs it.
+`@zukhruf/schema-drift/postgres` imports no driver. The host gives a `PostgresQueryable` of `@zukhruf/sql/postgres` over its own driver. The work that `apply` gives to `transaction(work)` never goes on after a failed query: it asks the catalog whether the ledger exists, and does not try it. Thus a driver may end the transaction on any failed query, as the `fromPglite` adapter of pg-boss and `sql.begin` of postgres.js do. The example gives a `NodePostgresQueryable` over a pg pool, makes the table as an older elt did, and repairs it. The second argument of `NodePostgresQueryable` is the clock, `globalThis` in an app.
 
 ```ts
 import pg from 'pg';
@@ -274,7 +274,7 @@ import { PostgresDeclaration } from '@zukhruf/schema-drift/postgres';
 import { NodePostgresQueryable } from '@zukhruf/sql/pg';
 
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
-const queryable = new NodePostgresQueryable(pool);
+const queryable = new NodePostgresQueryable(pool, globalThis);
 // An older elt made the table with IF NOT EXISTS, without reloading.
 await pool.query(`CREATE SCHEMA _warehouse;
   CREATE TABLE IF NOT EXISTS _warehouse.extraction_coverage (stream text PRIMARY KEY, target_schema text NOT NULL);
