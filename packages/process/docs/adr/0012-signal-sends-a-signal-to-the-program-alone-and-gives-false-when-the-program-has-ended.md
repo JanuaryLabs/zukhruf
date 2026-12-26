@@ -2,6 +2,8 @@
 
 Changed in part on 2026-12-25 (#10741) for Windows, which has no signal that a program can handle. `signal(name)` ends the program alone there, whatever the name, and SIGWINCH, SIGSTOP and SIGCONT throw. So the runner of `nx test` passes no SIGINT on there ([ADR 0021](./0021-on-windows-a-run-and-a-start-share-one-start-with-no-keeper-and-a-stop-kills-the-process-tree-at-once.md)).
 
+Changed in part on 2026-12-26 (#10240): the runner of `nx test` sends SIGINT, SIGTERM and SIGHUP to its process group, with `signal(name, { to: 'group' })`, so that a program that a test started ends with the run ([nx ADR 0041](../../../nx/docs/adr/0041-a-named-test-file-narrows-test-bun-through-a-runner-that-node-starts.md)). The consequence below that names `started.signal('SIGINT')` describes the runner before that day.
+
 Status: Accepted 2026-11-28 (backlog #6077).
 
 Decision-makers: Ezz, on 2026-11-28. Asked whether to add `started.signal(name)`, he answered "learn from top leaders", so the session decided it from the probes of the leaders below.

@@ -2172,8 +2172,11 @@ It runs `init` first, which registers the dataset area in `nx.json`. A second ru
 - [ADR 0034](./docs/adr/0034-api-extractor-writes-one-committed-api-report-for-each-types-entry-of-a-published-package.md): API Extractor writes one committed API report for each types entry of a published package.
 - [ADR 0035](./docs/adr/0035-the-workspace-root-is-a-project-that-lints-the-files-no-other-project-holds.md): the workspace root is a project that lints the files no other project holds.
 - [ADR 0036](./docs/adr/0036-a-claude-code-mod-project-gets-generate-typecheck-and-test-and-generate-asks-no-model.md): a Claude Code mod project gets `generate`, `typecheck` and `test`, and `generate` asks no model.
+- [ADR 0037](./docs/adr/0037-a-dataset-project-gets-a-dataset-target-that-checks-its-folder-against-its-card.md): a dataset project gets a `dataset` target that checks its folder against its card.
+- [ADR 0038](./docs/adr/0038-the-option-bun-of-the-test-area-gives-each-project-test-bun.md): the option `bun` of the test area gives each project `test-bun`.
 - [ADR 0039](./docs/adr/0039-node-app-runs-a-bundle-or-the-source-in-the-image-by-the-option-bundler.md): node-app runs a bundle or the source in the image, by the option `bundler`.
 - [ADR 0040](./docs/adr/0040-a-test-compares-the-migrated-workspace-of-an-old-release-with-a-fresh-one-and-the-generators-keep-one-order-of-plugins.md): a test compares the migrated workspace of an old release with a fresh one, and the generators keep one order of plugins.
+- [ADR 0041](./docs/adr/0041-a-named-test-file-narrows-test-bun-through-a-runner-that-node-starts.md): a named test file narrows `test-bun`, through a runner that Node starts; it supersedes ADR 0038 in part.
 
 **Copied code**
 
