@@ -76,6 +76,8 @@ When the `using` scope of a `Shutdown` ends, the package removes its listeners a
 
 A stop request that came before the end of the scope stays. Then the end of the scope removes no listener, and the process still ends by its cause.
 
+Write `const shutdown = new Shutdown();` when the work goes on after the end of the module, as a server does that the program starts and does not wait for. With `using`, the end of the module aborts the signal, so the server stops at once and the process ends with exit code 0. With `const`, the scope does not end: the signal aborts only at a stop request, and the process ends by its cause. The listeners do not keep the process alive, so a program with no more work still ends.
+
 ## Run in a container
 
 When the image starts the program with `CMD ["node", "main.js"]`, Node.js is PID 1. The kernel does not apply the default action of a signal to PID 1, so the process cannot die by the termination signal. Then the package sets the exit code to 128 + the number of the signal. Docker reports `Exited (143)` for SIGTERM.
