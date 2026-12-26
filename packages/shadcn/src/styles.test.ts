@@ -316,6 +316,21 @@ describe('the stylesheet of @zukhruf/shadcn', () => {
     );
   });
 
+  test('a disabled button that stays focusable looks disabled, in a layer that app utilities override', async () => {
+    // Act
+    const css = await buildAppStylesheet();
+
+    // Assert
+    assert.equal(
+      layerOf(
+        css,
+        /\.group\\\/button\[data-disabled\]\s*\{\s*pointer-events:\s*none;\s*opacity:\s*0?\.5;?\s*\}/,
+      ),
+      'components',
+      'Base UI writes data-disabled and no disabled attribute for focusableWhenDisabled, so the disabled: classes of the button do not apply',
+    );
+  });
+
   test('a menu shortcut takes its direction from its own text, in a layer that app utilities override', async () => {
     // Act
     const css = await buildAppStylesheet();

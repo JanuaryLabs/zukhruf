@@ -119,9 +119,10 @@ Not fixed: the mobile sidebar has a hidden title and description in English (`Si
 
 ## What the stylesheet adds to stock shadcn/ui
 
-The stylesheet has fifteen patches:
+The stylesheet has sixteen patches:
 
 - **A pointer cursor on enabled buttons.** In Tailwind CSS 4, a button has the default cursor of the browser, not the pointer. The upgrade guide of Tailwind CSS gives a rule that sets the pointer again. The patch is that rule, in `@layer base`.
+- **A disabled button that stays focusable looks disabled.** With `focusableWhenDisabled`, Base UI writes `data-disabled` and `aria-disabled` on the button, and not the `disabled` attribute. The classes `disabled:opacity-50` and `disabled:pointer-events-none` of `Button` then do not apply, so the button looked enabled. The patch gives `.group/button[data-disabled]` the same two values, in `@layer components`.
 - **A cap on the height of a dialog.** A dialog is never taller than the window minus `2rem`, and it scrolls when its content is taller. Thus the buttons at the bottom of a tall dialog stay on the screen. The rule is `max-height: calc(100dvh - 2rem); overflow-y: auto` on `[data-slot="dialog-content"]`. The patch is in `@layer components`.
 - **The width of the mobile sidebar.** On a small screen, the sidebar is in a `Sheet`. The class `data-[side=left]:w-3/4` of the `Sheet` wins over the class `w-(--sidebar-width)` of the sidebar. Thus the sidebar was 3/4 of the window: 292.5px, not 288px, in a window of 390px. The patch sets `width: var(--sidebar-width)` on `[data-slot="sidebar"][data-mobile="true"][data-side]`.
 - **A keyboard shortcut reads left to right.** In Arabic, the direction of the page shows the shortcut `⌘P` of a menu item as `P⌘`. The rule `unicode-bidi: plaintext` on `[data-slot="dropdown-menu-shortcut"]` takes the direction of the shortcut from its own text. The element stays right to left, so its `ms-auto` still puts it at the far end of the item. `direction: ltr` would turn `ms-auto` into a left margin, and the shortcut would move next to the label. The patch is in `@layer components`.
@@ -146,7 +147,7 @@ The stylesheet has fifteen patches:
 
 - **The chevron of a closed `Trace` row points along the text, also right to left.** The RTL mode of the shadcn CLI writes `rtl:rotate-180` on the chevrons of the other components, but not on the chevron of `TraceCollapsibleTrigger`. Thus on a right-to-left page the chevron of a closed row pointed right, back at the text. The patch turns it around, so it points left. An open row points down in both directions. A class of the app on the trigger, for example `*:data-[slot=trace-icon]:rotate-0`, still changes it. The patch is in `@layer components`.
 
-The cursor, the cap, the shortcut, the select popup and the `Trace` chevron are in layers before `utilities`. Thus a utility class of the app, for example `cursor-wait` or `max-h-none`, still changes them.
+The cursor, the disabled button, the cap, the shortcut, the select popup and the `Trace` chevron are in layers before `utilities`. Thus a utility class of the app, for example `cursor-wait` or `max-h-none`, still changes them.
 
 The width patch is in `@layer utilities`, because only a rule in that layer wins over a utility class. Its selector has three attributes, so it wins over the two parts of `data-[side=left]:w-3/4`. The sidebar does not give its `className` to the mobile `Sheet`, so a utility class of the app cannot get to that element. To change the mobile width, write a rule outside of a layer.
 

@@ -33,7 +33,7 @@ Obey two rules:
 
 | Prop      | Type                         | Default       | What it does                                                                                                                           |
 | --------- | ---------------------------- | ------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `loading` | `boolean`                    |               | Disables the button. After `delay`, it shows a spinner in place of the icon.                                                           |
+| `loading` | `boolean`                    |               | Disables the button, which keeps the keyboard focus. After `delay`, it shows a spinner in place of the icon.                           |
 | `delay`   | `number`                     | `300`         | The time in milliseconds from the start of `loading` to the spinner. A short load ends before the spinner shows, so it does not flash. |
 | `icon`    | `ReactNode` or a Lucide icon |               | The icon before the text. Give an element, for example `<Save />`, or a Lucide component, for example `Save`.                          |
 | `tooltip` | `string`                     |               | The text of a tooltip that shows when the user hovers over or focuses the button.                                                      |
@@ -73,6 +73,8 @@ export function Toolbar({
 ```
 
 With `size="icon"` (or another `icon-*` size), the button shows only the icon, and the spinner takes its place while loading. Give a `tooltip` to an icon button, so the user can know what it does.
+
+While loading, the button looks disabled and ignores a click, Enter and Space, but it keeps the keyboard focus. A user who starts a command from the keyboard stays on the button, also when the command fails. The button then has `aria-disabled` and not the `disabled` attribute, because a browser takes the focus away from an element that gets that attribute. For this, give `loading` without `disabled`: with `disabled`, the button has the attribute and loses the focus. To choose yourself, give `focusableWhenDisabled`, a prop of the Base UI `Button`; your value replaces the one of `loading`.
 
 While loading, the name of the button stays its label, for example "Save", and a screen reader reads the button as disabled. The spinner is hidden from screen readers (`aria-hidden`), also when you give your own `spinner`, so its label does not join the name of the button. MUI, Mantine and Radix Themes name a disabled loading button the same way.
 

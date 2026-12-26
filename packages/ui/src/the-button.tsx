@@ -15,7 +15,9 @@ import { useClock } from './clock.tsx';
 export interface TheButtonProps extends React.ComponentProps<typeof Button> {
   /**
    * Shows a loading spinner after the delay period.
-   * Disables the button while loading.
+   * Disables the button while loading: it ignores clicks, Enter and Space, and
+   * it keeps the keyboard focus. With `disabled` also true, the button loses
+   * the focus, as each disabled button does.
    */
   loading?: boolean;
   /**
@@ -44,13 +46,12 @@ export interface TheButtonProps extends React.ComponentProps<typeof Button> {
 
 // --- Internal Components ---
 
-function useDelayedLoading(loading: boolean | undefined, delay: number) {
+function useDelayedLoading(loading: boolean, delay: number) {
   const clock = useClock();
-  const isLoading = !!loading;
   const [delayPassed, setDelayPassed] = useState(false);
 
   useEffect(() => {
-    if (!isLoading) {
+    if (!loading) {
       return;
     }
 
@@ -62,9 +63,9 @@ function useDelayedLoading(loading: boolean | undefined, delay: number) {
       clock.clearTimeout(timerId);
       queueMicrotask(() => setDelayPassed(false));
     };
-  }, [clock, isLoading, delay]);
+  }, [clock, loading, delay]);
 
-  return isLoading && delayPassed;
+  return loading && delayPassed;
 }
 
 /** The time of the spinner's slide, the `duration-300` of its classes. */
@@ -304,8 +305,9 @@ function WithTooltip({
  * </TheButton>
  */
 export function TheButton({
-  loading,
-  disabled,
+  loading = false,
+  disabled = false,
+  focusableWhenDisabled = loading && !disabled,
   children,
   delay = 300,
   icon,
@@ -322,7 +324,8 @@ export function TheButton({
   return (
     <WithTooltip tooltip={tooltip}>
       <Button
-        disabled={disabled === true || loading === true}
+        disabled={disabled || loading}
+        focusableWhenDisabled={focusableWhenDisabled}
         size={size}
         {...props}
         className={cn('cursor-pointer', props.className)}

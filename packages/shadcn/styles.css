@@ -9,6 +9,19 @@
   }
 }
 
+/*
+ * a disabled button that stays focusable looks disabled. For
+ * focusableWhenDisabled Base UI writes data-disabled and no disabled
+ * attribute, so the kit's disabled: classes do not apply; these are the same
+ * two. Keyed on group/button, which every buttonVariants() carries.
+ */
+@layer components {
+  .group\/button[data-disabled] {
+    pointer-events: none;
+    opacity: 0.5;
+  }
+}
+
 /* footer actions stay reachable on short windows */
 @layer components {
   [data-slot='dialog-content'] {
