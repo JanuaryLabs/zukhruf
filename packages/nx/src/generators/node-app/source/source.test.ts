@@ -21,20 +21,22 @@ test('writes the Hono boot files and removes the scaffolding of @nx/node', async
   const server = tree.read('apps/backend/src/server.ts', 'utf-8') ?? '';
   assert.match(
     server,
-    /^#!\/usr\/bin\/env node\n\/\/ @nx-target-name: serve\nimport '\.\/startup\.ts';/,
+    /^#!.*\n\/\/ @nx-target-name: serve\nimport '\.\/startup\.ts';/,
   );
   assert.match(server, /createTerminus\(/);
   assert.match(server, /await flushLogs\(\)/);
-  assert.match(
-    tree.read('apps/backend/src/startup.ts', 'utf-8') ?? '',
-    /^import '\.\/env\.ts';/,
+  // --import loads env.ts before each other module.
+  assert.doesNotMatch(server, /env\.ts';/);
+  assert.doesNotMatch(
+    generatedFile(tree, 'apps/backend/src/startup.ts'),
+    /env\.ts';/,
   );
   const app = tree.read('apps/backend/src/app.ts', 'utf-8') ?? '';
   assert.match(app, /app\.route\('\/api', api\);/);
   assert.match(app, /import\('\.\/routes\/healthz\.route\.ts'\)/);
   assert.doesNotMatch(app, /ui\.route\.ts/);
   const logging = tree.read('apps/backend/src/logging.ts', 'utf-8') ?? '';
-  assert.match(logging, /service: 'backend'/);
+  assert.match(logging, /^export const service = 'backend';$/m);
   assert.ok(!tree.exists('apps/backend/src/main.ts'), 'main.ts of @nx/node');
   assert.ok(!tree.exists('apps/backend/src/assets/.gitkeep'));
   assert.ok(!tree.exists('.vscode/launch.json'), 'launch.json of @nx/node');
@@ -47,7 +49,20 @@ test('writes the Hono boot files and removes the scaffolding of @nx/node', async
 test('the app, env and logging modules that node-app writes type-check against @zukhruf/evlog', async () => {
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
-  const files: Record<string, string> = {};
+  const files: Record<string, string> = {
+    // zukhruf does not install @hono/otel. The e2e:smoke target type-checks a
+    // new app against the real one.
+    'node_modules/@hono/otel/package.json':
+      '{ "name": "@hono/otel", "type": "module", "types": "./index.d.ts" }',
+    'node_modules/@hono/otel/index.d.ts': `import type { Context, MiddlewareHandler } from 'hono';
+
+export declare function httpInstrumentationMiddleware(config: {
+  getRoute: (c: Context) => string | undefined;
+  getUrlFull: (c: Context) => string | undefined;
+  spanNameFactory: (c: Context) => string;
+}): MiddlewareHandler;
+`,
+  };
   for (const path of [
     'tsconfig.base.json',
     'apps/backend/tsconfig.app.json',
@@ -63,6 +78,7 @@ test('the app, env and logging modules that node-app writes type-check against @
   });
   await linkPackages(folder.path, [
     '@zukhruf/evlog',
+    '@opentelemetry/api',
     'evlog',
     'hono',
     '@sdk-it/hono',
@@ -76,10 +92,10 @@ test('the app, env and logging modules that node-app writes type-check against @
     { ...ts.sys, onUnRecoverableConfigFileDiagnostic: () => {} },
   );
   assert.ok(config, `${configPath} does not parse`);
-  // server.ts imports @godaddy/terminus, which zukhruf does not install, and
-  // startup.ts only server.ts imports.
+  // server.ts and instrumentation.ts import packages that zukhruf does not
+  // install, and startup.ts only server.ts imports.
   const roots = config.fileNames.filter(
-    (file) => !/\/src\/(?:server|startup)\.ts$/.test(file),
+    (file) => !/\/src\/(?:server|startup|instrumentation)\.ts$/.test(file),
   );
 
   const program = ts.createProgram(roots, config.options);

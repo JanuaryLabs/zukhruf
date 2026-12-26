@@ -6,10 +6,16 @@ import { test } from '@zukhruf/parameterized-test';
 
 import nodeAppGenerator from '../../generators/node-app/generator.ts';
 import prismaGenerator from '../../generators/prisma/generator.ts';
-import { type Stack, backendToday } from '../../testing/backend-today.ts';
+import {
+  type Stack,
+  backendAlone,
+  backendToday,
+} from '../../testing/backend-today.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
+import { removeOpentelemetry } from '../../testing/remove-opentelemetry.ts';
 import serveBackendsOnNode from '../update-0-8-730/serve-backends-on-node.ts';
 import correctStrictLintFindings from '../update-0-8-759/correct-strict-lint-findings.ts';
+import startBackendsWithOpentelemetry from '../update-0-8-817/start-backends-with-opentelemetry.ts';
 import exit1AfterACrash from './exit-1-after-a-crash.ts';
 
 const serverPath = 'apps/backend/src/server.ts';
@@ -61,8 +67,6 @@ process.on('unhandledRejection', (reason) => {
 });
 `;
 
-const backendAlone: Stack = async () => {};
-
 const withPrisma: Stack = async (tree) => {
   await prismaGenerator(tree, {
     directory: 'packages/db',
@@ -74,6 +78,7 @@ const withPrisma: Stack = async (tree) => {
 async function beforeTheCrashRecord(stack: Stack): Promise<Tree> {
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  removeOpentelemetry(tree);
   tree.write(serverPath, serverTsBefore);
   await stack(tree);
   return tree;
@@ -90,10 +95,12 @@ void test.each(
       const tree = await beforeTheCrashRecord(stack);
 
       const { nextSteps } = await exit1AfterACrash(tree);
-      // The migration of 0.8.730 then brings the node header of server.ts, and
-      // that of 0.8.759 the port with no fallback.
+      // The migration of 0.8.730 then brings the node header of server.ts, that
+      // of 0.8.759 the port with no fallback, and that of 0.8.817 the
+      // OpenTelemetry start.
       await serveBackendsOnNode(tree);
       await correctStrictLintFindings(tree);
+      await startBackendsWithOpentelemetry(tree);
 
       assert.equal(
         tree.read(serverPath, 'utf-8'),

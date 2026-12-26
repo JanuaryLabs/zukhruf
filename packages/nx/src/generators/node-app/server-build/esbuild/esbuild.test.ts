@@ -8,7 +8,7 @@ import {
 import { generatorTree } from '../../../../testing/generator-tree.ts';
 import nodeAppGenerator from '../../generator.ts';
 
-test('the build is one ESM esbuild bundle with each npm package external', async () => {
+test('the build is an ESM esbuild bundle with each npm package external, whose three entries share their modules', async () => {
   const tree = generatorTree();
 
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
@@ -21,6 +21,10 @@ test('the build is one ESM esbuild bundle with each npm package external', async
     bundle: true,
     format: ['esm'],
     main: 'apps/backend/src/server.ts',
+    additionalEntryPoints: [
+      'apps/backend/src/env.ts',
+      'apps/backend/src/instrumentation.ts',
+    ],
     tsConfig: 'apps/backend/tsconfig.app.json',
     outputPath: 'apps/backend/dist',
     assets: [],
@@ -30,12 +34,19 @@ test('the build is one ESM esbuild bundle with each npm package external', async
       banner: {
         js: "import { createRequire as nodeCreateRequire } from 'node:module'; const require = nodeCreateRequire(import.meta.url);",
       },
+      splitting: true,
     },
   });
   assert.equal(targets.build.configurations.development.skipTypeCheck, true);
   assert.deepEqual(targets.serve, {
     dependsOn: ['^build'],
-    options: { env: { NODE_ENV: 'production', NODE_NO_WARNINGS: '1' } },
+    options: {
+      env: {
+        NODE_ENV: 'production',
+        NODE_NO_WARNINGS: '1',
+        OTEL_LOG_LEVEL: 'warn',
+      },
+    },
   });
   assert.equal(targets['prune-lockfile'], undefined);
   assert.equal(targets['copy-workspace-modules'], undefined);

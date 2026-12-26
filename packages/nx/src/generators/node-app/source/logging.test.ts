@@ -31,6 +31,12 @@ async function wideEventOfThrow(
   const written = (path: string) => generatedFile(tree, `apps/backend/${path}`);
   const files = {
     'package.json': written('package.json'),
+    // zukhruf does not install @hono/otel, so a middleware that makes no span
+    // takes its place. The e2e:image target runs the real one.
+    'node_modules/@hono/otel/package.json':
+      '{ "name": "@hono/otel", "type": "module", "exports": "./index.js" }',
+    'node_modules/@hono/otel/index.js':
+      'export const httpInstrumentationMiddleware = () => (c, next) => next();\n',
     'src/app.ts': written('src/app.ts'),
     'src/logging.ts': written('src/logging.ts'),
     'src/routes/healthz.route.ts': written('src/routes/healthz.route.ts'),
@@ -52,6 +58,7 @@ process.stdout.write(response.headers.get('x-request-id') ?? '');
   });
   await linkPackages(folder.path, [
     '@zukhruf/evlog',
+    '@opentelemetry/api',
     'evlog',
     'hono',
     '@sdk-it/hono',
@@ -177,7 +184,12 @@ await flushLogs();
 `,
     },
   });
-  await linkPackages(folder.path, ['@zukhruf/evlog', 'evlog', 'hono']);
+  await linkPackages(folder.path, [
+    '@zukhruf/evlog',
+    '@opentelemetry/api',
+    'evlog',
+    'hono',
+  ]);
   const logDir = join(folder.path, 'logs');
   const { serve } = readManifest(tree, 'apps/backend/package.json').nx.targets;
 
@@ -210,7 +222,7 @@ await flushLogs();
   const dockerfile = written('Dockerfile');
   assert.match(
     dockerfile.slice(dockerfile.indexOf('AS runtime')),
-    /^ENV NODE_NO_WARNINGS=1$/m,
+    /^ENV NODE_NO_WARNINGS=1 OTEL_LOG_LEVEL=warn$/m,
   );
 });
 
@@ -261,7 +273,7 @@ test('logging.ts writes only the facts of the app: the level, the request id, th
   const app = tree.read('apps/backend/src/app.ts', 'utf-8') ?? '';
   assert.match(
     app,
-    /app\.use\(\n(?:\s+\/\/.*\n)*\s+contextStorage\(\),\n\s+requestLogging\(config\),/,
+    /app\.use\(\n(?:\s+\/\/.*\n)*\s+contextStorage\(\),\n[\s\S]*\n {2}requestLogging\(config\),/,
   );
 });
 

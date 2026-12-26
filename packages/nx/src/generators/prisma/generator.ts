@@ -699,7 +699,7 @@ function wireBackend(
     tree.write(
       startupPath,
       startup === startupTs
-        ? `import './env.ts';\n\n${startupClientTs(packageName)}`
+        ? startupClientTs(packageName)
         : `${startup}\n${startupClientTs(packageName)}`,
     );
   }

@@ -102,7 +102,7 @@ void test.each(
         server,
         generatedFile(tree, server)
           .replace(`  ${onShutdownOption}`, '')
-          .replace('#!/usr/bin/env node\n', '#!/usr/bin/env tsx\n'),
+          .replace(/^#!.*\n/, '#!/usr/bin/env tsx\n'),
       );
       const before = fileContents(tree);
 

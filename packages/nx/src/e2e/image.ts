@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setInterval, setTimeout } from 'node:timers/promises';
 
-import { type Tree, readJsonFile, updateJson } from '@nx/devkit';
+import { type Tree, parseJson, readJsonFile, updateJson } from '@nx/devkit';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
@@ -129,6 +129,77 @@ function lockedVersions(root: string, name: string): string[] {
       : [],
   );
 }
+
+/** A receiver of OTLP over HTTP on port 4318: it prints the body of each request as one line, and answers each with STATUS. */
+const receiverSource = `
+require('node:http').createServer(async (request, response) => {
+  console.log(Buffer.concat(await request.toArray()).toString());
+  response.writeHead(Number(process.env.STATUS), { 'content-type': 'application/json' }).end('{}');
+}).listen(4318, () => console.log('receiver.started'));
+`;
+
+/** A server that sends its spans to a receiver, which answers each batch with `status`. */
+async function serveTraced(image: string, status: number) {
+  await using resources = new AsyncDisposableStack();
+  const network = resources.use(
+    await docker.networks.create({
+      Name: `zukhruf-nx-image-${randomUUID()}`,
+      ...(await testbed.defaults()),
+    }),
+  );
+  const receiver = resources.use(
+    await testbed.start(
+      {
+        Image: 'node:lts-alpine',
+        Cmd: ['node', '--eval', receiverSource],
+        Env: [`STATUS=${status}`],
+      },
+      { wait: { until: forLogMessage('receiver.started'), timeout: 60_000 } },
+    ),
+  );
+  await network.connect(receiver, { Aliases: ['collector'] });
+  const server = resources.use(
+    await testbed.serve(
+      {
+        Image: image,
+        Env: [
+          'DEPLOYMENT_ENVIRONMENT=test',
+          'OTEL_EXPORTER_OTLP_ENDPOINT=http://collector:4318',
+          // The receiver reads no protobuf.
+          'OTEL_EXPORTER_OTLP_PROTOCOL=http/json',
+        ],
+        HostConfig: { NetworkMode: network.id },
+      },
+      { internalPort: port, wait: started },
+    ),
+  );
+  const owned = resources.move();
+  return {
+    server,
+    receiver,
+    origin: `http://${server.host}:${server.port}`,
+    [Symbol.asyncDispose]: () => owned.disposeAsync(),
+  };
+}
+
+/** The parts of an OTLP trace request that the tests read. */
+interface TraceRequest {
+  resourceSpans: {
+    scopeSpans: {
+      spans: {
+        name: string;
+        kind: number;
+        traceId: string;
+        spanId: string;
+        attributes: { key: string; value: { stringValue?: string } }[];
+      }[];
+    }[];
+  }[];
+}
+
+/** The lines of a log that are a JSON object. */
+const jsonLines = (output: string) =>
+  output.split('\n').filter((line) => line.startsWith('{'));
 
 void test.each(serverBuilds, ({ bundler, runs, hasNot, images }) =>
   test(`--bundler=${bundler}: the image of a node-app that imports a workspace library, whose npm package has another version at the root`, async (t) => {
@@ -322,6 +393,67 @@ export default function (router: Hono): void {
             const { State } = await server.container.inspect();
             const { output } = await server.container.logs();
             // 137 is the SIGKILL of Docker after the grace time.
+            assert.equal(State?.ExitCode, 0, output);
+          },
+        );
+
+        await t.test(
+          'a request gives one server span with the name of its route and no query, whose ids its log event holds, and the health route gives none',
+          async () => {
+            await using traced = await serveTraced(image.tag, 200);
+
+            await fetch(`${traced.origin}/api/healthz`);
+            await fetch(`${traced.origin}/api/duration?token=secret`);
+
+            // A stopped server has sent all of its spans.
+            await traced.server.container.stop();
+            const received = await traced.receiver.logs();
+            const { output } = await traced.server.container.logs();
+            const spans = jsonLines(received.output)
+              .map((line) => parseJson<TraceRequest>(line))
+              .flatMap(({ resourceSpans }) => resourceSpans)
+              .flatMap(({ scopeSpans }) => scopeSpans)
+              .flatMap(({ spans }) => spans);
+            assert.deepEqual(
+              spans.map(({ name }) => name),
+              ['GET /api/duration'],
+              output,
+            );
+            const [span] = spans;
+            assert.ok(span);
+            // 2 is SPAN_KIND_SERVER.
+            assert.equal(span.kind, 2);
+            assert.equal(
+              span.attributes.find(({ key }) => key === 'url.full')?.value
+                .stringValue,
+              traced.origin,
+            );
+            assert.doesNotMatch(received.output, /secret/);
+            const events = jsonLines(output)
+              .map((line) =>
+                parseJson<{ path?: string; traceId?: string; spanId?: string }>(
+                  line,
+                ),
+              )
+              .filter(({ path }) => path === '/api/duration')
+              .map(({ traceId, spanId }) => ({ traceId, spanId }));
+            assert.deepEqual(events, [
+              { traceId: span.traceId, spanId: span.spanId },
+            ]);
+          },
+        );
+
+        await t.test(
+          'docker stop ends the server with exit code 0 when the receiver refuses its spans with 401',
+          async () => {
+            await using traced = await serveTraced(image.tag, 401);
+            await fetch(`${traced.origin}/api/duration`);
+
+            await traced.server.container.stop();
+
+            const { State } = await traced.server.container.inspect();
+            const { output } = await traced.server.container.logs();
+            assert.match(output, /"event":"telemetry\.shutdown\.failed"/);
             assert.equal(State?.ExitCode, 0, output);
           },
         );

@@ -20,6 +20,11 @@ test('the manifest and the portless domain come from the app and the workspace s
   assert.deepEqual(packageJson.dependencies, {
     '@godaddy/terminus': appPackageVersions['@godaddy/terminus'],
     '@hono/node-server': appPackageVersions['@hono/node-server'],
+    '@hono/otel': appPackageVersions['@hono/otel'],
+    '@opentelemetry/api': appPackageVersions['@opentelemetry/api'],
+    '@opentelemetry/sdk-node': appPackageVersions['@opentelemetry/sdk-node'],
+    '@opentelemetry/semantic-conventions':
+      appPackageVersions['@opentelemetry/semantic-conventions'],
     '@sdk-it/hono': appPackageVersions['@sdk-it/hono'],
     '@zukhruf/evlog': zukhrufVersion,
     evlog: appPackageVersions.evlog,
@@ -61,7 +66,13 @@ test('node-app run again on a backend that prisma wired keeps the ^up of its ser
     readManifest(tree, 'apps/backend/package.json').nx.targets.serve,
     {
       dependsOn: ['^build', '^up'],
-      options: { env: { NODE_ENV: 'production', NODE_NO_WARNINGS: '1' } },
+      options: {
+        env: {
+          NODE_ENV: 'production',
+          NODE_NO_WARNINGS: '1',
+          OTEL_LOG_LEVEL: 'warn',
+        },
+      },
     },
   );
 });

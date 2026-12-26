@@ -1,5 +1,6 @@
 export function loggingTs(name: string): string {
   return `import { FileSink, serverPreset } from '@zukhruf/evlog';
+import { traceContext } from '@zukhruf/evlog/opentelemetry';
 import { defineEvlog, initLogger, log, toLoggerConfig } from 'evlog';
 
 // This module is imported by env.ts (to report validation failures), so it
@@ -15,10 +16,12 @@ const file =
         maxBytesPerFile: 10 * 1024 * 1024,
       });
 
+export const service = '${name}';
+
 // serverPreset() sets the level from the status and redacts secrets.
 export const config = defineEvlog({
   extends: serverPreset(),
-  service: '${name}',
+  service,
   env: {
     environment: process.env.DEPLOYMENT_ENVIRONMENT,
     commitHash: process.env.BUILD_SHA,
@@ -27,7 +30,7 @@ export const config = defineEvlog({
   },
   // Readable logs when LOG_PRETTY is true, JSON lines otherwise.
   pretty: process.env.LOG_PRETTY === 'true',
-  plugins: file === undefined ? [] : [file.plugin()],
+  plugins: [traceContext(), ...(file === undefined ? [] : [file.plugin()])],
   // evlog globs: \`*\` stops at \`/\`, \`**\` crosses it.
   exclude: ['/api/healthz', '/assets/**'],
 });

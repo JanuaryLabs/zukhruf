@@ -41,7 +41,7 @@
       "implementation": "./dist/migrations/update-0-8-66/rename-eslint-react-config.js"
     },
     "move-peers-in-project-manifests": {
-      "version": "0.8.745",
+      "version": "0.8.817",
       "description": "A package that packageJsonUpdates moves in the root package.json moves in each project's package.json that declares it too, in the section that declares it, never down and never into a project that does not declare it, so the root and the apps install one copy, one React; each move is logged (#5296).",
       "implementation": "./dist/migrations/update-0-8-70/move-peers-in-project-manifests.js"
     },
@@ -162,7 +162,7 @@
     },
     "move-backends-to-zukhruf-evlog": {
       "version": "0.8.639",
-      "description": "node-app's logging.ts imports @zukhruf/evlog in place of the evlog setup it wrote (#6701): serverPreset() sets the level from the status and redacts secrets, and requestLogging() of @zukhruf/evlog/hono stamps the request id and the route that answered. In each backend that node-app wrote (a project whose src/server.ts has the line // @nx-target-name: serve), src/logging.ts, src/app.ts, src/env.ts, src/server.ts and pair's src/routes/ui.route.ts get what the generators write now: logging.ts exports config, flushLogs and log, and stamps DEPLOYMENT_ENVIRONMENT and BUILD_SHA on each event; app.ts registers contextStorage() then requestLogging(config); env.ts requires DEPLOYMENT_ENVIRONMENT (local, test or production) and logs a failed check with log.error and flushes it; server.ts logs an uncaught error with log.error. The backend's package.json gets @zukhruf/evlog, and its .env.example and .env get DEPLOYMENT_ENVIRONMENT=local. The new logging.ts logs each warning of the process, so the env of the serve target and the Dockerfile get NODE_NO_WARNINGS=1, which stops Node's own line (#10171); a value that is there stays, and a backend with no Dockerfile gets it in serve only; a Dockerfile that already names the variable in any stage, other than in node-app's own lines in the last one, or whose last stage has not one whole ENV line of node-app, or a package.json with no serve target, does not hold the move back: that file gets no line, and a next step names what to check or add. A logging.ts that is not the one node-app wrote, an app.ts, env.ts or server.ts that lost the lines node-app wrote, or another module that imports logError, evlogMiddlewareOptions or evlogRequestContext from logging.ts, leaves the whole backend as it is, each file logged. A deployment of a moved backend must set DEPLOYMENT_ENVIRONMENT: add-deployment-environment-to-dokploy-stack sets it in the main.tf of the dokploy generator.",
+      "description": "node-app's logging.ts imports @zukhruf/evlog in place of the evlog setup it wrote (#6701): serverPreset() sets the level from the status and redacts secrets, and requestLogging() of @zukhruf/evlog/hono stamps the request id and the route that answered. In each backend that node-app wrote (a project whose src/server.ts has the line // @nx-target-name: serve), src/logging.ts, src/app.ts, src/env.ts, src/server.ts and pair's src/routes/ui.route.ts get what the generators write now: logging.ts exports config, flushLogs and log, and stamps DEPLOYMENT_ENVIRONMENT and BUILD_SHA on each event; app.ts registers contextStorage() then requestLogging(config); env.ts requires DEPLOYMENT_ENVIRONMENT (local, test or production) and logs a failed check with log.error and flushes it; server.ts logs an uncaught error with log.error. The backend's package.json gets @zukhruf/evlog and @opentelemetry/api, which that logging.ts needs, and its .env.example and .env get DEPLOYMENT_ENVIRONMENT=local. The new logging.ts logs each warning of the process, so the env of the serve target and the Dockerfile get NODE_NO_WARNINGS=1, which stops Node's own line (#10171); a value that is there stays, and a backend with no Dockerfile gets it in serve only; a Dockerfile that already names the variable in any stage, other than in node-app's own lines in the last one, or whose last stage has not one whole ENV line of node-app, or a package.json with no serve target, does not hold the move back: that file gets no line, and a next step names what to check or add. A logging.ts that is not the one node-app wrote, an app.ts, env.ts or server.ts that lost the lines node-app wrote, or another module that imports logError, evlogMiddlewareOptions or evlogRequestContext from logging.ts, leaves the whole backend as it is, each file logged. A deployment of a moved backend must set DEPLOYMENT_ENVIRONMENT: add-deployment-environment-to-dokploy-stack sets it in the main.tf of the dokploy generator.",
       "implementation": "./dist/migrations/update-0-8-639/move-backends-to-zukhruf-evlog.js"
     },
     "add-deployment-environment-to-dokploy-stack": {
@@ -309,6 +309,16 @@
       "version": "0.8.813",
       "description": "Fixes what four new rules of @zukhruf/eslint report in a repo whose root package.json declares it (#11279). The fixers of the installed rules delete each region marker and make main() at the end of a module await main(), with a try and a catch in place of .catch(…). Each rule has the files that its preset gives it. A const controller of a TypeScript module that only listeners for SIGINT, SIGTERM or SIGHUP abort becomes a Shutdown of @zukhruf/shutdown under the same name, one for a file; the listeners go, and the package.json of the project gets the package. A next step names the file and the line of each new catch block that reads a member of the error, and of what stays: a main() with no safe fix, a listener of another shape, and each HTTPException with no cause. Code that a tool wrote stays. A repo that has not installed a version with the rules gets one next step.",
       "implementation": "./dist/migrations/update-0-8-813/fix-new-eslint-reports.js"
+    },
+    "open-opentelemetry-api-range": {
+      "version": "0.8.817",
+      "description": "A host pins @opentelemetry/api to no exact version (#9833, ADR 0042): the API is one copy that the OpenTelemetry SDK and each traced library share, and some of them pin it exactly, so an exact pin or an override of the host stops npm from choosing a version that they all take. In each package.json of the workspace, an exact version in dependencies or devDependencies becomes the caret range of that version, and an @opentelemetry/api entry with a version in the root overrides is removed. A range stays. Any other override that names the package stays, with one next step that names each. Each change is logged.",
+      "implementation": "./dist/migrations/update-0-8-817/open-opentelemetry-api-range.js"
+    },
+    "start-backends-with-opentelemetry": {
+      "version": "0.8.817",
+      "description": "Each backend that node-app wrote gets the OpenTelemetry start that node-app writes now (#9833, ADR 0042), as a whole or not at all: src/instrumentation.ts, which starts the SDK when OTEL_EXPORTER_OTLP_ENDPOINT is set; node --import of src/env.ts and src/instrumentation.ts in the first line of src/server.ts, in the CMD of the Dockerfile and in src/testing/server.ts; the edits of src/server.ts, src/app.ts, src/logging.ts, src/env.ts and src/startup.ts; the entries and splitting of an esbuild build target; OTEL_LOG_LEVEL=warn in serve and in the image; four dependencies, where a version that is there stays; protobufjs: false in the root allowScripts; and two commented lines in .env.example and .env. A backend with a src/instrumentation.ts of its own stays, with one next step. A backend with a file that lost the lines of node-app stays as a whole, with a next step for each such file and one that names the start command.",
+      "implementation": "./dist/migrations/update-0-8-817/start-backends-with-opentelemetry.js"
     }
   },
   "packageJsonUpdates": {
@@ -447,6 +457,15 @@
         },
         "@sdk-it/openapi": {
           "version": "0.53.43",
+          "alwaysAddToPackageJson": false
+        }
+      }
+    },
+    "0.8.817": {
+      "version": "0.8.817",
+      "packages": {
+        "@opentelemetry/api": {
+          "version": "1.9.0",
           "alwaysAddToPackageJson": false
         }
       }

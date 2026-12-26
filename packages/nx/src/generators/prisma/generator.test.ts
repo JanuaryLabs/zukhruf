@@ -1452,7 +1452,7 @@ test('a backend connects to the database before it serves and disconnects on SIG
     );
   }
   const startup = tree.read('apps/backend/src/startup.ts', 'utf-8') ?? '';
-  assert.match(startup, /^import '\.\/env\.ts';/);
+  assert.doesNotMatch(startup, /env\.ts'/);
   assert.match(startup, /import \{ createPrisma \} from '@acme\/db';/);
   assert.match(
     startup,
@@ -1463,7 +1463,7 @@ test('a backend connects to the database before it serves and disconnects on SIG
   assert.match(server, /import \{ prisma \} from '\.\/startup\.ts';/);
   assert.match(
     server,
-    /async onSignal\(\) \{[\s\S]*await prisma\.\$disconnect\(\);\n\s+await flushLogs\(\);/,
+    /async onSignal\(\) \{[\s\S]*await prisma\.\$disconnect\(\);\n\s+await flushLogs\(\);\n.*\n\s+await shutdownTelemetry\(\);/,
   );
   const manifest = readManifest(tree, 'apps/backend/package.json');
   assert.ok(!('@acme/db' in manifest.dependencies), 'the bundle inlines it');
@@ -1533,7 +1533,13 @@ test("the backend's serve runs the up target of the db package it imports first"
     readManifest(tree, 'apps/backend/package.json').nx.targets.serve,
     {
       dependsOn: ['^build', '^up'],
-      options: { env: { NODE_ENV: 'production', NODE_NO_WARNINGS: '1' } },
+      options: {
+        env: {
+          NODE_ENV: 'production',
+          NODE_NO_WARNINGS: '1',
+          OTEL_LOG_LEVEL: 'warn',
+        },
+      },
     },
   );
 });

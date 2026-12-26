@@ -1,14 +1,13 @@
-import { silencedWarningsEnv } from '../project/package-json.ts';
+import { jsonOnlyEnv } from '../project/package-json.ts';
 import type { Image } from './contract.ts';
 
-/** The lines of the stage `runtime` that stop Node's own line for a warning, which logging.ts logs. */
-export const silencedWarnings = {
-  comment:
-    '# logging.ts logs each warning as JSON; Node prints no line of its own.',
-  instruction: `ENV ${Object.entries(silencedWarningsEnv)
-    .map(([variable, value]) => `${variable}=${value}`)
-    .join(' ')}`,
-};
+/** The lines of the stage `runtime` that keep a line that is not JSON out of the log. */
+export const jsonOnlyLines = `# Every line of the log is JSON: logging.ts logs each warning of Node, and the
+# OpenTelemetry SDK prints a refused batch as JSON at error.
+ENV ${Object.entries(jsonOnlyEnv)
+  .map(([variable, value]) => `${variable}=${value}`)
+  .join(' ')}
+`;
 
 /** The first lines of the Dockerfile. A build argument for a `FROM` goes after them, before the first stage. */
 export function header(projectName: Image['projectName']): string {
@@ -16,6 +15,12 @@ export function header(projectName: Image['projectName']): string {
 # @zukhruf/nx:node-app writes this file, and @zukhruf/nx:pair writes it again.
 # Build from the workspace root: \`nx run ${projectName}:docker:build\`.
 `;
+}
+
+/** The last line of the Dockerfile, in the exec form: `node` with the arguments. */
+export function startCommand(args: string[]): string {
+  const words = ['node', ...args].map((word) => JSON.stringify(word));
+  return `CMD [${words.join(', ')}]`;
 }
 
 /** From the stage `manifests`: the stage that installs what the image runs, and the head of the one that builds it. */

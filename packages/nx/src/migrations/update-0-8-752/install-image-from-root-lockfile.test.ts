@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 
-import { type Tree, readJsonFile, updateJson } from '@nx/devkit';
+import { type Tree, readJson, readJsonFile, updateJson } from '@nx/devkit';
 
 import { test } from '@zukhruf/parameterized-test';
 
@@ -10,6 +10,8 @@ import reactAppGenerator from '../../generators/react-app/generator.ts';
 import { backendToday } from '../../testing/backend-today.ts';
 import { readManifest } from '../../testing/generated-json.ts';
 import { changes, generatedFile } from '../../testing/generator-tree.ts';
+import { removeOpentelemetry } from '../../testing/remove-opentelemetry.ts';
+import startBackendsWithOpentelemetry from '../update-0-8-817/start-backends-with-opentelemetry.ts';
 import installImageFromRootLockfile from './install-image-from-root-lockfile.ts';
 
 const dockerfilePath = 'apps/backend/Dockerfile';
@@ -258,24 +260,25 @@ function writeBefore(
 test('a paired backend gets the Dockerfile and the package.json that node-app and pair write now, and a second run changes nothing', async () => {
   const today = await backendToday(pairedWithWeb);
   const tree = await backendToday(pairedWithWeb);
+  removeOpentelemetry(tree);
   writeBefore(tree, dockerfileBefore);
 
   const { nextSteps } = await installImageFromRootLockfile(tree);
+  const migrated = changes(tree);
+  const { nextSteps: again } = await installImageFromRootLockfile(tree);
+  const afterTwoRuns = changes(tree);
+  // The migration of 0.8.817 then brings the OpenTelemetry start.
+  await startBackendsWithOpentelemetry(tree);
 
   assert.equal(
     generatedFile(tree, dockerfilePath),
     generatedFile(today, dockerfilePath),
   );
-  assert.equal(
-    generatedFile(tree, manifestPath),
-    generatedFile(today, manifestPath),
-  );
+  assert.deepEqual(readJson(tree, manifestPath), readJson(today, manifestPath));
   assert.deepEqual(nextSteps, [
     'install-image-from-root-lockfile: apps/backend/Dockerfile installs the packages of the backend from the root lockfile',
   ]);
-  const migrated = changes(tree);
-  const { nextSteps: again } = await installImageFromRootLockfile(tree);
-  assert.deepEqual(changes(tree), migrated);
+  assert.deepEqual(afterTwoRuns, migrated);
   assert.deepEqual(again, []);
 });
 

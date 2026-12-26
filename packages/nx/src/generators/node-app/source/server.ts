@@ -1,4 +1,5 @@
 import { serveHeader } from '../node-app.ts';
+import { preloadArguments } from '../start-command.ts';
 
 /**
  * The lines of server.ts that record a crash, above createTerminus. The
@@ -23,10 +24,10 @@ export const portTs = 'const port = Number.parseInt(process.env.PORT, 10);';
 
 /**
  * The entry of the backend. Its header names the serve target that
- * @nx/js/node infers, `node --watch src/server.ts`: Node runs the TypeScript
- * itself, so serve needs no tsx (#9834).
+ * @nx/js/node infers, `node --watch --import … src/server.ts`: Node runs the
+ * TypeScript itself, so serve needs no tsx (#9834).
  */
-export const serverTs = `#!/usr/bin/env node
+export const serverTs = `#!/usr/bin/env -S node ${preloadArguments('src', 'ts').join(' ')}
 ${serveHeader}
 import './startup.ts';
 
@@ -34,6 +35,7 @@ import { createTerminus } from '@godaddy/terminus';
 import { serve } from '@hono/node-server';
 
 import app from './app.ts';
+import { shutdownTelemetry } from './instrumentation.ts';
 import { flushLogs, log } from './logging.ts';
 
 ${portTs}
@@ -58,6 +60,8 @@ createTerminus(server, {
   async onSignal() {
     log.info({ event: 'server.shutdown.started' });
     await flushLogs();
+    // After the logs: a collector that is down holds this line for seconds.
+    await shutdownTelemetry();
   },
   ${onShutdownOption}  useExit0: true,
 });

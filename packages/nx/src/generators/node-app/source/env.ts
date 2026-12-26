@@ -25,6 +25,10 @@ ${envSchemaMarker}  PORT: z.string().optional().default('${port}'),
   DEPLOYMENT_ENVIRONMENT: z.enum(['local', 'test', 'production']),
   LOG_DIR: z.string().min(1).optional(),
   LOG_PRETTY: z.enum(['true', 'false']).optional(),
+  // The OTLP collector of the spans (unset: no tracing). instrumentation.ts
+  // reads it, and so does the OpenTelemetry SDK, which reads each other OTEL_*
+  // variable itself.
+  OTEL_EXPORTER_OTLP_ENDPOINT: z.url().optional(),
 });
 
 const parsed = env.safeParse(process.env);

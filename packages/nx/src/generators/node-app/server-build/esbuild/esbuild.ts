@@ -3,6 +3,7 @@ import { type NxJsonConfiguration, type Tree, updateJson } from '@nx/devkit';
 import { unique, updateTargetDefault } from '../../../init/nx-json.ts';
 import { appPackageVersions as versions } from '../../../versions.ts';
 import { writeBuildTarget } from '../../project/package-json.ts';
+import { preloads } from '../../start-command.ts';
 import type { ServerBuild } from '../contract.ts';
 import { dockerfile } from './dockerfile.ts';
 
@@ -17,15 +18,17 @@ const tsSolutionTsconfigInput = {
 };
 
 /**
- * One ESM bundle in place of the CommonJS build of @nx/node. With `thirdParty`
- * unset, @nx/esbuild leaves each npm package external, also one that a bundled
- * workspace library imports, and inlines the workspace libraries.
- * `declaration: false` stops the executor from taking `declaration` from the
- * `composite` of the base tsconfig. The development configuration skips the
- * type check; typecheck and the production build keep it. The banner gives
- * the ESM bundle a `require` for an external CommonJS package.
+ * An ESM bundle in place of the CommonJS build of @nx/node. The server and
+ * each module that Node loads before it are an entry of their own, and
+ * `splitting` gives them one copy of what they share, such as logging.ts.
+ * With `thirdParty` unset, @nx/esbuild leaves each npm package external, also
+ * one that a bundled workspace library imports, and inlines the workspace
+ * libraries. `declaration: false` stops the executor from taking `declaration`
+ * from the `composite` of the base tsconfig. The development configuration
+ * skips the type check; typecheck and the production build keep it. The banner
+ * gives the ESM bundle a `require` for an external CommonJS package.
  */
-function buildTarget(projectRoot: string) {
+export function buildTarget(projectRoot: string) {
   return {
     executor,
     outputs: ['{options.outputPath}'],
@@ -36,12 +39,18 @@ function buildTarget(projectRoot: string) {
       bundle: true,
       format: ['esm'],
       main: `${projectRoot}/src/server.ts`,
+      additionalEntryPoints: preloads.map(
+        (module) => `${projectRoot}/src/${module}.ts`,
+      ),
       tsConfig: `${projectRoot}/tsconfig.app.json`,
       outputPath: `${projectRoot}/dist`,
       assets: [],
       declaration: false,
       sourcemap: true,
-      esbuildOptions: { banner: { js: createRequireBanner } },
+      esbuildOptions: {
+        banner: { js: createRequireBanner },
+        splitting: true,
+      },
     },
     configurations: {
       development: { skipTypeCheck: true },
@@ -73,7 +82,7 @@ function configure(tree: Tree, projectRoot: string): void {
   });
 }
 
-/** The image runs one bundle that esbuild makes of the server and the workspace packages it imports. */
+/** The image runs the bundle that esbuild makes of the server and the workspace packages it imports. */
 export const esbuild: ServerBuild = {
   executor,
   nxBundler: 'esbuild',

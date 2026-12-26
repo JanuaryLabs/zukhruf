@@ -1,3 +1,5 @@
+import { preloadArguments } from '../start-command.ts';
+
 /** The line of the harness above which a generator starts a service that the server needs. */
 export const harnessServerMarker = `  const server = resources.use(\n`;
 
@@ -25,6 +27,10 @@ export async function startServer({ signal }: { signal: AbortSignal }) {
 ${harnessServerMarker}    await new NodeCommand("import './src/server.ts';", {
       name: 'server',
       cwd: join(import.meta.dirname, '../..'),
+      nodeOptions: [
+${preloadArguments('src', 'ts')
+  .map((argument) => `        '${argument}',\n`)
+  .join('')}      ],
       // The process gets only these values: no .env and no shell variable.
       env: {
         NODE_ENV: 'production',

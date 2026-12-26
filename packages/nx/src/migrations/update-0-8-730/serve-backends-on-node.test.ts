@@ -9,6 +9,8 @@ import reactAppGenerator from '../../generators/react-app/generator.ts';
 import { type Stack, backendToday } from '../../testing/backend-today.ts';
 import { readManifest, readNxJson } from '../../testing/generated-json.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
+import { removeOpentelemetry } from '../../testing/remove-opentelemetry.ts';
+import startBackendsWithOpentelemetry from '../update-0-8-817/start-backends-with-opentelemetry.ts';
 import serveBackendsOnNode from './serve-backends-on-node.ts';
 
 const serverPath = 'apps/backend/src/server.ts';
@@ -49,6 +51,7 @@ interface LaterGenerators {
 /** A workspace as node-app wrote it before #9834: a tsx header, @nx/js/tsx and the root tsx. */
 async function servedByTsx(later?: LaterGenerators): Promise<Tree> {
   const tree = await backendToday(later?.stack);
+  removeOpentelemetry(tree);
   const server = tree.read(serverPath, 'utf-8') ?? '';
   tree.write(
     serverPath,
@@ -71,6 +74,8 @@ test('a backend that tsx served gets the server.ts, nx.json and root package.jso
   const tree = await servedByTsx();
 
   const { nextSteps } = await serveBackendsOnNode(tree);
+  // The migration of 0.8.817 then brings the OpenTelemetry start.
+  await startBackendsWithOpentelemetry(tree);
 
   assert.equal(
     tree.read(serverPath, 'utf-8'),
@@ -80,9 +85,9 @@ test('a backend that tsx served gets the server.ts, nx.json and root package.jso
     tree.read('nx.json', 'utf-8'),
     expected.read('nx.json', 'utf-8'),
   );
-  assert.equal(
-    tree.read('package.json', 'utf-8'),
-    expected.read('package.json', 'utf-8'),
+  assert.deepEqual(
+    readManifest(tree, 'package.json'),
+    readManifest(expected, 'package.json'),
   );
   assert.deepEqual(nextSteps, [
     `serve-backends-on-node: ${serverPath} serves on node`,

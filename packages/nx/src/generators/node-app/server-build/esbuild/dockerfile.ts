@@ -1,5 +1,20 @@
-import { buildStages, header, silencedWarnings } from '../build-stages.ts';
+import { preloadArguments } from '../../start-command.ts';
+import {
+  buildStages,
+  header,
+  jsonOnlyLines,
+  startCommand,
+} from '../build-stages.ts';
 import type { Image } from '../contract.ts';
+
+/** The command of the image. */
+export function start(projectRoot: string): string {
+  return startCommand([
+    '--enable-source-maps',
+    ...preloadArguments(`${projectRoot}/dist`, 'js'),
+    `${projectRoot}/dist/server.js`,
+  ]);
+}
 
 export function dockerfile(image: Image): string {
   const { projectRoot, projectName, port, spa } = image;
@@ -15,9 +30,7 @@ FROM node:lts-alpine AS runtime
 # passes it, and an image built without it does not start (env.ts).
 ARG BUILD_SHA
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=${port} BUILD_SHA=$BUILD_SHA${uiRoot}
-${silencedWarnings.comment}
-${silencedWarnings.instruction}
-WORKDIR /app
+${jsonOnlyLines}WORKDIR /app
 COPY --from=dependencies /workspace ./
 COPY --from=build /workspace/${projectRoot}/dist ./${projectRoot}/dist
 ${spaCopy}USER node
@@ -25,6 +38,6 @@ EXPOSE ${port}
 # No \`\${}\` so /bin/sh never sees a substitution; terminus answers /healthz.
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \\
   CMD node -e "fetch('http://127.0.0.1:' + process.env.PORT + '/healthz').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
-CMD ["node", "--enable-source-maps", "${projectRoot}/dist/server.js"]
+${start(projectRoot)}
 `;
 }

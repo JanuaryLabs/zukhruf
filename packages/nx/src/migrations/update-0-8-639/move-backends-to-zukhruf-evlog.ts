@@ -6,12 +6,13 @@ import {
 } from '@nx/devkit';
 
 import { addMissingKeys } from '../../generators/add-keys.ts';
-import { silencedWarningsEnv } from '../../generators/node-app/project/package-json.ts';
-import { silencedWarnings } from '../../generators/node-app/server-build/build-stages.ts';
 import { deploymentEnvironmentEntry } from '../../generators/node-app/source/env-example.ts';
 import { loggingTs } from '../../generators/node-app/source/logging.ts';
 import { uiRouteTs } from '../../generators/pair/files.ts';
-import { zukhrufVersion } from '../../generators/versions.ts';
+import {
+  appPackageVersions as versions,
+  zukhrufVersion,
+} from '../../generators/versions.ts';
 import {
   type ProjectManifest,
   nodeAppRoots,
@@ -25,6 +26,14 @@ import {
 import { loggingTsBefore, uiRouteTsBefore } from './written-before-evlog.ts';
 
 const name = 'move-backends-to-zukhruf-evlog';
+
+/** What node-app wrote in serve and in the image to stop Node's own line for a warning, before #9833. */
+const silencedWarningsEnv = { NODE_NO_WARNINGS: '1' };
+export const silencedWarnings = {
+  comment:
+    '# logging.ts logs each warning as JSON; Node prints no line of its own.',
+  instruction: 'ENV NODE_NO_WARNINGS=1',
+};
 
 /** The exports of the logging.ts that node-app wrote, which the new one has not. */
 const removedExports = [
@@ -133,8 +142,9 @@ const serverEdits: Edits = [
  * the request id and the route, in place of the copy it wrote. In each backend
  * that node-app wrote, logging.ts, app.ts, env.ts, server.ts and the
  * ui.route.ts of pair get what the generators write now, the package.json gets
- * @zukhruf/evlog, and .env.example and .env get DEPLOYMENT_ENVIRONMENT, which
- * env.ts now requires. A file that lost the shape a generator wrote, or another
+ * @zukhruf/evlog and @opentelemetry/api, which logging.ts imports through it,
+ * and .env.example and .env get DEPLOYMENT_ENVIRONMENT, which env.ts now
+ * requires. A file that lost the shape a generator wrote, or another
  * module that imports an export that logging.ts loses, leaves the whole backend
  * as it is, each file a next step (ADR 0017 decision 5). The new logging.ts
  * logs each warning of the process, so a backend that moves also gets the
@@ -223,11 +233,10 @@ function moveBackend(tree: Tree, root: string): string[] {
       path('package.json'),
     ),
     (manifest) => {
-      manifest.dependencies = {
-        ...manifest.dependencies,
-        '@zukhruf/evlog':
-          manifest.dependencies?.['@zukhruf/evlog'] ?? zukhrufVersion,
-      };
+      manifest.dependencies = addMissingKeys(manifest.dependencies, {
+        '@zukhruf/evlog': zukhrufVersion,
+        '@opentelemetry/api': versions['@opentelemetry/api'],
+      });
     },
   );
   for (const file of ['.env.example', '.env']) {
@@ -280,9 +289,7 @@ function silenceWarningsInServe(tree: Tree, path: string): string[] {
   return [];
 }
 
-const silencedWarningsVariable = new RegExp(
-  String.raw`\b(?:${Object.keys(silencedWarningsEnv).join('|')})\b`,
-);
+const silencedWarningsVariable = /\bNODE_NO_WARNINGS\b/;
 
 /**
  * The ENV line of node-app that ends on its own line. Docker continues a line

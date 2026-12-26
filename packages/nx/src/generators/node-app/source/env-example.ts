@@ -30,6 +30,10 @@ ALLOWED_ORIGINS=
 LOG_DIR=.evlog/logs/${name}
 # true prints readable logs; unset prints JSON lines.
 LOG_PRETTY=true
+# The OTLP collector that gets the spans. Unset sends none.
+# OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
+# The headers that it asks for, such as its token, as name=value,name=value.
+# OTEL_EXPORTER_OTLP_HEADERS=
 ${deploymentEnvironmentEntry}`;
 }
 

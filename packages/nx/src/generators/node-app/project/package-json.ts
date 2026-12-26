@@ -37,13 +37,18 @@ function imageTagFor(projectName: string): string {
     .replace(/^-|-$/g, '');
 }
 
-/** Stops Node's own line for a warning of the process, which logging.ts logs. */
-export const silencedWarningsEnv = { NODE_NO_WARNINGS: '1' };
+/**
+ * Keeps a line that is not JSON out of the log: Node's own line for a warning
+ * of the process, which logging.ts logs, and the plain line that the
+ * OpenTelemetry SDK prints at info when a collector refuses a batch, beside
+ * its JSON line at error.
+ */
+export const jsonOnlyEnv = { NODE_NO_WARNINGS: '1', OTEL_LOG_LEVEL: 'warn' };
 
 /**
  * The serve of a backend. @nx/js/node infers its command, `node --watch
- * src/server.ts` in the project root, from the header of src/server.ts; Nx
- * loads the project's .env into it. @nx/node writes serve as continuous,
+ * --import … src/server.ts` in the project root, from the header of
+ * src/server.ts; Nx loads the project's .env into it. @nx/node writes serve as continuous,
  * which a project value overrides over the discrete target default. NODE_ENV
  * is production, as in every setup (ADR 0016). The serve that an app has keeps
  * what other generators added to it, such as the `^up` of prisma (#4868).
@@ -56,7 +61,7 @@ function serveTarget(own: ProjectTargets['serve']) {
       ...own?.options,
       env: addMissingKeys(own?.options?.env, {
         NODE_ENV: 'production',
-        ...silencedWarningsEnv,
+        ...jsonOnlyEnv,
       }),
     },
   };
@@ -84,6 +89,11 @@ export function writeProjectPackageJson(tree: Tree, app: App): void {
         ...packageJson.dependencies,
         '@godaddy/terminus': versions['@godaddy/terminus'],
         '@hono/node-server': versions['@hono/node-server'],
+        '@hono/otel': versions['@hono/otel'],
+        '@opentelemetry/api': versions['@opentelemetry/api'],
+        '@opentelemetry/sdk-node': versions['@opentelemetry/sdk-node'],
+        '@opentelemetry/semantic-conventions':
+          versions['@opentelemetry/semantic-conventions'],
         '@sdk-it/hono': versions['@sdk-it/hono'],
         '@zukhruf/evlog': zukhrufVersion,
         evlog: versions.evlog,

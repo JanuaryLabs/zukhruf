@@ -58,6 +58,7 @@ test('the root gets the build tools at their versions, one Nx version and no swc
     appPackageVersions['@sdk-it/cli'],
   );
   assert.equal(allowScripts.esbuild, true);
+  assert.equal(allowScripts['protobufjs'], false);
   const names = rootPackageNames(tree);
   assert.deepEqual(
     names.filter(
@@ -434,7 +435,10 @@ test('an app whose image runs its source keeps it when pair, prisma and auth wri
   const written = fileContents(tree);
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
 
-  assert.equal(command(tree), '["node", "apps/backend/src/server.ts"]');
+  assert.equal(
+    command(tree),
+    '["node", "--import", "./apps/backend/src/env.ts", "--import", "./apps/backend/src/instrumentation.ts", "apps/backend/src/server.ts"]',
+  );
   assert.equal(build.executor, 'nx:noop');
   assert.deepEqual(
     readManifest(tree, 'apps/backend/package.json').nx.targets.build,

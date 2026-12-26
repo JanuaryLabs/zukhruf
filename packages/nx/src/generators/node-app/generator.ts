@@ -178,6 +178,9 @@ export default async function nodeAppGenerator(
     allowScripts: {
       ...serverBuild.root.allowScripts,
       '@parcel/watcher': false,
+      // The gRPC exporter of @opentelemetry/sdk-node brings protobufjs, whose
+      // script only warns about its version scheme.
+      protobufjs: false,
       ...fseventsScript,
     },
   });

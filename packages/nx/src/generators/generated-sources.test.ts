@@ -73,7 +73,10 @@ interface ProjectGraph {
       string,
       {
         data: {
-          targets: Record<string, { inputs?: unknown[] }>;
+          targets: Record<
+            string,
+            { inputs?: unknown[]; options?: { command?: string; cwd?: string } }
+          >;
         };
       }
     >;
@@ -298,6 +301,18 @@ test('each task that reads generated code runs its generator first', async (t) =
   ]) {
     assert.ok(checked.has(reads), reads);
   }
+});
+
+test('serve of a backend is the start command that the header of src/server.ts names, in the project root', async (t) => {
+  await using generated = await generatedWorkspace(t.signal);
+
+  const serve = generated.graph.nodes['@acme/backend']?.data.targets['serve'];
+
+  assert.equal(
+    serve?.options?.command,
+    'node --watch --import ./src/env.ts --import ./src/instrumentation.ts src/server.ts',
+  );
+  assert.equal(serve.options.cwd, 'apps/backend');
 });
 
 test('the sdk-it client runs after the db generator and hashes its output', async (t) => {

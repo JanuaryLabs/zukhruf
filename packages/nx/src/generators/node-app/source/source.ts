@@ -7,6 +7,7 @@ import { envExample } from './env-example.ts';
 import { envTs } from './env.ts';
 import { testingServerTs } from './harness.ts';
 import { healthzRouteTs } from './healthz-route.ts';
+import { instrumentationTs } from './instrumentation.ts';
 import { loggingTs } from './logging.ts';
 import { serverTs } from './server.ts';
 import { startupTs } from './startup.ts';
@@ -23,6 +24,7 @@ export function writeSource(
   tree.write(`${projectRoot}/src/app.test.ts`, appTestTs);
   tree.write(`${projectRoot}/src/testing/server.ts`, testingServerTs);
   tree.write(`${projectRoot}/src/env.ts`, envTs(port));
+  tree.write(`${projectRoot}/src/instrumentation.ts`, instrumentationTs);
   tree.write(`${projectRoot}/src/logging.ts`, loggingTs(name));
   tree.write(`${projectRoot}/src/routes/healthz.route.ts`, healthzRouteTs);
   tree.write(`${projectRoot}/src/server.ts`, serverTs);

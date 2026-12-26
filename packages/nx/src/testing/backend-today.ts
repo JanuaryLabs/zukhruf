@@ -6,6 +6,9 @@ import { generatorTree } from './generator-tree.ts';
 /** The other generators of a workspace, which add files and lines to the backend's. */
 export type Stack = (tree: Tree) => Promise<void>;
 
+/** No other generator. */
+export const backendAlone: Stack = async () => {};
+
 /**
  * A workspace as today's generators write it: node-app's backend in
  * `apps/backend`, then `stack` over it. With no `stack`, the backend is alone.

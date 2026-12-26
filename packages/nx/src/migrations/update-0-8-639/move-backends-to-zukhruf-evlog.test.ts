@@ -10,11 +10,18 @@ import { deploymentEnvironmentEntry } from '../../generators/node-app/source/env
 import pairGenerator from '../../generators/pair/generator.ts';
 import prismaGenerator from '../../generators/prisma/generator.ts';
 import reactAppGenerator from '../../generators/react-app/generator.ts';
-import { type Stack, backendToday } from '../../testing/backend-today.ts';
+import { appPackageVersions } from '../../generators/versions.ts';
+import {
+  type Stack,
+  backendAlone,
+  backendToday,
+} from '../../testing/backend-today.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
+import { removeOpentelemetry } from '../../testing/remove-opentelemetry.ts';
 import exit1AfterACrash from '../update-0-8-680/exit-1-after-a-crash.ts';
 import serveBackendsOnNode from '../update-0-8-730/serve-backends-on-node.ts';
 import correctStrictLintFindings from '../update-0-8-759/correct-strict-lint-findings.ts';
+import startBackendsWithOpentelemetry from '../update-0-8-817/start-backends-with-opentelemetry.ts';
 import type { ProjectManifest } from '../workspace.ts';
 import {
   answeringRouteImport,
@@ -43,8 +50,6 @@ interface Manifest {
   dependencies?: Record<string, string>;
 }
 
-const backendAlone: Stack = async () => {};
-
 const fullStack: Stack = async (tree) => {
   await reactAppGenerator(tree, { directory: 'apps/web' });
   await pairGenerator(tree, { api: 'apps/backend', web: 'apps/web' });
@@ -66,6 +71,7 @@ const fullStack: Stack = async (tree) => {
 async function beforeEvlog(stack: Stack): Promise<Tree> {
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  removeOpentelemetry(tree);
   tree.write('apps/backend/src/app.ts', appTsBefore);
   tree.write('apps/backend/src/env.ts', envTsBefore(3000));
   tree.write('apps/backend/src/logging.ts', loggingTsBefore('backend'));
@@ -171,8 +177,7 @@ function read(tree: Tree, path: string): string | null {
   return tree.read(path, 'utf-8');
 }
 
-test('a backend that gets the listener for process warnings also gets NODE_NO_WARNINGS in serve and in the image, as node-app writes them now, and a second run changes nothing', async () => {
-  const expected = await backendToday(backendAlone);
+test('a backend that gets the listener for process warnings also gets NODE_NO_WARNINGS in serve and in the image, and the @opentelemetry/api that logging.ts needs, and a second run changes nothing', async () => {
   const tree = backendOf638({
     dockerfile: dockerfileOf638,
     logging: loggingTsBefore('backend'),
@@ -190,7 +195,12 @@ test('a backend that gets the listener for process warnings also gets NODE_NO_WA
     dependsOn: ['^build'],
     options: { env: { NODE_ENV: 'production', NODE_NO_WARNINGS: '1' } },
   });
-  assert.deepEqual(serveOf(tree), serveOf(expected));
+  assert.equal(
+    readJson<Manifest>(tree, 'apps/backend/package.json').dependencies?.[
+      '@opentelemetry/api'
+    ],
+    appPackageVersions['@opentelemetry/api'],
+  );
   assert.equal(
     read(tree, 'apps/backend/Dockerfile'),
     dockerfileOf638.replace(
@@ -553,11 +563,12 @@ test('a backend that node-app wrote before @zukhruf/evlog gets the files, the de
 
   const { nextSteps } = await moveBackendsToZukhrufEvlog(tree);
   // The migration of 0.8.680 then brings the crash record of server.ts, that
-  // of 0.8.730 its node header, and that of 0.8.759 the lines that the strict
-  // lint allows.
+  // of 0.8.730 its node header, that of 0.8.759 the lines that the strict lint
+  // allows, and that of 0.8.817 the OpenTelemetry start.
   await exit1AfterACrash(tree);
   await serveBackendsOnNode(tree);
   await correctStrictLintFindings(tree);
+  await startBackendsWithOpentelemetry(tree);
 
   const paths = [...sources, 'apps/backend/.env.example', 'apps/backend/.env'];
   assert.deepEqual(
@@ -577,11 +588,12 @@ test('the lines that pair, prisma and auth added stay, and the ui route of pair 
 
   await moveBackendsToZukhrufEvlog(tree);
   // The migration of 0.8.680 then brings the crash record of server.ts, that
-  // of 0.8.730 its node header, and that of 0.8.759 the lines that the strict
-  // lint allows.
+  // of 0.8.730 its node header, that of 0.8.759 the lines that the strict lint
+  // allows, and that of 0.8.817 the OpenTelemetry start.
   await exit1AfterACrash(tree);
   await serveBackendsOnNode(tree);
   await correctStrictLintFindings(tree);
+  await startBackendsWithOpentelemetry(tree);
 
   const paths = [...sources, uiRoutePath];
   assert.deepEqual(

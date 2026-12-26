@@ -33,6 +33,21 @@ export function defineConfig(config: {
   },
 ): void;
 `,
+  'stubs/hono-otel.d.ts': `import type { Context, MiddlewareHandler } from 'hono';
+
+export function httpInstrumentationMiddleware(config: {
+  getRoute: (c: Context) => string | undefined;
+  getUrlFull: (c: Context) => string | undefined;
+  spanNameFactory: (c: Context) => string;
+}): MiddlewareHandler;
+`,
+  'stubs/sdk-node.d.ts': `export function startNodeSdk(config: {
+  resourceAttributes: Record<string, string | undefined>;
+  instrumentations: object[];
+  metricReaders: object[];
+  logRecordProcessors: object[];
+}): { shutdown: () => Promise<void> };
+`,
   'packages/db/src/prisma/client.ts': `export declare class PrismaClient {
   constructor(options: { adapter: object });
   $queryRaw(query: TemplateStringsArray): Promise<unknown>;
@@ -81,6 +96,8 @@ export async function lintGeneratedSource(
             'prisma/config': ['./stubs/prisma-config.d.ts'],
             '@prisma/adapter-pg': ['./stubs/adapter-pg.d.ts'],
             '@godaddy/terminus': ['./stubs/terminus.d.ts'],
+            '@hono/otel': ['./stubs/hono-otel.d.ts'],
+            '@opentelemetry/sdk-node': ['./stubs/sdk-node.d.ts'],
             '@acme/db': ['./packages/db/src/index.ts'],
             '@acme/db/testing': ['./packages/db/src/testing.ts'],
           },
