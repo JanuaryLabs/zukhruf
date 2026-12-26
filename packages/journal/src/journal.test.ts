@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { hash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { mkdir, readFile, rmdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rmdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import { setImmediate as nextTurn } from 'node:timers/promises';
@@ -520,6 +520,21 @@ describe('append', () => {
     assert.deepEqual(outcomes, [refusal, refusal, refusal, refusal]);
     assert.deepEqual(await journal.read(), [{ query: 'q1' }]);
     assert.equal(await readFile(path, 'utf8'), before);
+  });
+
+  test('makes no file and no folder for an entry that has no JSON text', async () => {
+    // Arrange
+    await using scratch = await new TemporaryFiles().directory('journal-');
+    const path = join(scratch.path, 'folder', 'run.jsonl');
+    const journal = new Journal(path, (value) => value);
+
+    // Act
+    const refused = journal.append(undefined);
+
+    // Assert
+    await assert.rejects(refused, TypeError);
+    assert.deepEqual(await journal.read(), []);
+    assert.deepEqual(await readdir(scratch.path), []);
   });
 
   test('rejects only the entries with no JSON text among appends that are written together', async () => {
