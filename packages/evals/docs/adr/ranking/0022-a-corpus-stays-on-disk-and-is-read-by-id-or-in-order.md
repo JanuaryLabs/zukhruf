@@ -1,5 +1,7 @@
 # A corpus stays on disk and is read by id or in order
 
+Amended on 2026-12-26 (#11465) for decision 7: the layout checks the footer before it reads a row. Each column chunk has an offset and a size that are whole numbers of 0 or more, and it ends before the footer, or the file is a `RefusedDataError` that names it, also when hyparquet could read its rows. hyparquet does not check this: it gave the rows without the column, or a read that it did not await ended the process. The Parquet codec of elt has the same check. The text of decision 7 below is kept.
+
 Amended on 2026-12-26 (#8994) for decision 7: the reader of the ranges is RandomAccessFile of @zukhruf/fs ([fs ADR 0025](../../../../fs/docs/adr/0025-a-random-access-file-fills-each-range-and-each-decoder-keeps-its-own-set-of-read-errors.md)), so the entry of the copy ledger for the AsyncBuffer is gone. The text of decision 7 below is kept.
 
 Amended on 2026-12-25 (#10162) for decision 7: the `AsyncBuffer` continues a short read and does not refuse it. It fills each range with reads of at most 1 GiB, and refuses only a range that the file cannot fill. One read can return fewer bytes than asked, and Node cuts the length of a read to a signed 32-bit number, so one read of 2 GiB is refused. The text of decision 7 below is kept.

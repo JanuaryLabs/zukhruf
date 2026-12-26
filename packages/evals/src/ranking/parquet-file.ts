@@ -2,6 +2,7 @@ import type { FileHandle } from 'node:fs/promises';
 
 import {
   type AsyncBuffer,
+  type ColumnMetaData,
   type FileMetaData,
   parquetMetadataAsync,
   parquetReadObjects,
@@ -80,6 +81,42 @@ export class ParquetFile implements RowFile {
 const NOT_PARQUET =
   /^parquet (?:file invalid|file is too short|metadata length)/;
 
+// hyparquet does not check the place of a column chunk: for one that lacks its
+// offset and its size it asks for the bytes at NaN.
+function assertChunksBeforeFooter(
+  { row_groups }: FileMetaData,
+  footerStart: bigint,
+): void {
+  for (const [group, { columns }] of row_groups.entries())
+    for (const [place, { file_path, meta_data }] of columns.entries()) {
+      // hyparquet refuses both when it plans the read of the row group.
+      const inAnotherFile = file_path !== undefined && file_path !== '';
+      if (inAnotherFile || meta_data === undefined) continue;
+      if (!endsBefore(footerStart, meta_data))
+        throw new Error(
+          `column chunk ${place} of row group ${group} is not in the bytes before the footer`,
+        );
+    }
+}
+
+function endsBefore(
+  footerStart: bigint,
+  {
+    data_page_offset: data,
+    dictionary_page_offset: dictionary = 0n,
+    total_compressed_size: size,
+  }: ColumnMetaData,
+): boolean {
+  if (!isCount(data) || !isCount(dictionary) || !isCount(size)) return false;
+  // Some writers give the offset 0 for no dictionary.
+  return data <= footerStart && (dictionary || data) + size <= footerStart;
+}
+
+// hyparquet types a field that damaged metadata lacks as if it were there.
+function isCount(field: unknown): field is bigint {
+  return typeof field === 'bigint' && field >= 0n;
+}
+
 // What hyparquet decodes of one open file. hyparquet throws an Error, a
 // TypeError or a RangeError for damaged bytes, by where they stop it, so each
 // error of a decode is a refusal of what the file holds, but for the errors
@@ -93,24 +130,26 @@ class Decoder {
     this.#name = name;
     this.#file = {
       byteLength: file.byteLength,
-      slice: async (start, end = file.byteLength) => {
-        // Damaged metadata names bytes that the file does not have.
-        if (start < 0 || end < start || end > file.byteLength)
-          throw new Error(
-            `the bytes ${start} to ${end} are not in its ${file.byteLength} bytes`,
-          );
-        try {
-          return await file.slice(start, end);
-        } catch (error) {
-          this.#readErrors.add(error);
-          throw error;
-        }
+      slice: (start, end) => {
+        const bytes = this.#slice(file, start, end);
+        // hyparquet starts the reads of a row group at once and, after an error,
+        // awaits no more of them. Without a handler, the rejection of such a
+        // read ends the process.
+        bytes.catch(() => {});
+        return bytes;
       },
     };
   }
 
   metadata(): Promise<FileMetaData> {
-    return this.#decoded(() => parquetMetadataAsync(this.#file));
+    return this.#decoded(async () => {
+      const metadata = await parquetMetadataAsync(this.#file);
+      assertChunksBeforeFooter(
+        metadata,
+        BigInt(this.#file.byteLength - 8 - metadata.metadata_length),
+      );
+      return metadata;
+    });
   }
 
   rows(
@@ -127,6 +166,19 @@ class Decoder {
         compressors,
       }),
     );
+  }
+
+  async #slice(
+    file: AsyncBuffer,
+    start: number,
+    end: number | undefined,
+  ): Promise<ArrayBuffer> {
+    try {
+      return await file.slice(start, end);
+    } catch (error) {
+      this.#readErrors.add(error);
+      throw error;
+    }
   }
 
   async #decoded<T>(decode: () => Promise<T>): Promise<T> {

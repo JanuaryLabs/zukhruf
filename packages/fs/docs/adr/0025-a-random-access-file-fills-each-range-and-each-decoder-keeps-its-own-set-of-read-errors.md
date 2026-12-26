@@ -1,5 +1,7 @@
 # A random access file fills each range, and each decoder keeps its own set of read errors
 
+Amended on 2026-12-26 (#11465): `slice` also refuses a `start` or an `end` that is no whole number, with the same `TypeError`, where `NaN` gave an empty range with no error. The first version left this out, because the refusal alone made `@zukhruf/evals` end the process for more damaged Parquet files: hyparquet does not await every read that it starts. It ships with the check of the footer in `@zukhruf/evals`, which refuses such a file before the first read of a column. The text below is kept.
+
 Status: Accepted 2026-12-26 (backlog #8994, #10586).
 
 Decision-makers: Ezz, on 2026-12-26, on the public surface: "fs gets three public parts: a folder walk, a file that replaces a path when whole, a range reader. Go?" He chose "All three". The zukhruf sessions of #11270 decided the shape from the leaders, and that the set of read errors stays in each decoder.

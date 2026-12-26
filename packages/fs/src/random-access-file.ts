@@ -52,12 +52,17 @@ export class RandomAccessFile {
    * The bytes from `start` to `end`, without the one at `end`. It rejects with
    * an `UnexpectedEndOfFileError` when the file does not have them all, also for
    * a `start` past `byteLength` with no `end`, and with a `TypeError` when
-   * `start` is below 0 or the `end` that you give is before `start`.
+   * `start` or `end` is no whole number, `start` is below 0 or the `end` that
+   * you give is before `start`.
    */
   async slice(
     start: number,
     end = Math.max(start, this.byteLength),
   ): Promise<ArrayBuffer> {
+    if (!Number.isInteger(start) || !Number.isInteger(end))
+      throw invalidArgument(
+        `The range ${start} to ${end} of ${this.#path} must start and end at a whole number`,
+      );
     if (start < 0 || end < start)
       throw invalidArgument(
         `The range ${start} to ${end} of ${this.#path} must start at 0 or more and end at its start or after it`,

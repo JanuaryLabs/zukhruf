@@ -2,9 +2,20 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { type FileHandle, truncate, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { setImmediate } from 'node:timers/promises';
 import { gzipSync, zstdCompressSync } from 'node:zlib';
 
-import { type ColumnSource, parquetWriteBuffer } from 'hyparquet-writer';
+import {
+  type ColumnMetaData,
+  type FileMetaData,
+  parquetMetadata,
+} from 'hyparquet';
+import {
+  ByteWriter,
+  type ColumnSource,
+  parquetWriteBuffer,
+} from 'hyparquet-writer';
+import { writeMetadata } from 'hyparquet-writer/src/metadata.js';
 
 import {
   type DirEntry,
@@ -526,6 +537,275 @@ void test('read of the parquet files that pyarrow wrote for a Hub dataset gives 
     },
   );
 });
+
+// The first column chunk of the queries starts at byte 4 and has 433 bytes, and
+// the footer starts at byte 2085. Each case changes one bit of the footer.
+void test.each(
+  [
+    { damage: 'has no offset and no size', byte: 2153, bit: 4, chunk: 0 },
+    { damage: 'has an offset below 0', byte: 2169, bit: 0, chunk: 0 },
+    { damage: 'has a size below 0', byte: 2166, bit: 0, chunk: 0 },
+    { damage: 'ends in the footer', byte: 2167, bit: 5, chunk: 0 },
+    { damage: 'has its data after the footer', byte: 2242, bit: 5, chunk: 1 },
+  ],
+  ({ damage, byte, bit, chunk }) =>
+    test(`read refuses a parquet file with a column chunk that ${damage} with a RefusedDataError that names the file and the chunk`, async () => {
+      // Arrange
+      await using folder = await new TemporaryFiles().directory('footer-', {
+        files: {
+          ...SHARDS,
+          'queries/test-00000-of-00001.parquet': HUB_QUERIES.with(
+            byte,
+            HUB_QUERIES.readUInt8(byte) ^ (1 << bit),
+          ),
+        },
+      });
+
+      // Act
+      const read = new HfDatasetLayout({ split: 'test' }).read(
+        new DirFileSystem(folder.path),
+      );
+
+      // Assert
+      await assert.rejects(read, (error: unknown) => {
+        assert.ok(error instanceof RefusedDataError);
+        assert.equal(
+          error.message,
+          `queries/test-00000-of-00001.parquet cannot be decoded as parquet: column chunk ${chunk} of row group 0 is not in the bytes before the footer`,
+        );
+        return true;
+      });
+    }),
+);
+
+// The parquet file with the same pages and a footer that `change` changed. It
+// also gets the byte where the footer starts.
+function withFooter(
+  file: Uint8Array,
+  change: (metadata: FileMetaData, footerStart: bigint) => void,
+): Uint8Array {
+  const metadata = parquetMetadata(file);
+  const footerStart = file.length - 8 - metadata.metadata_length;
+  change(metadata, BigInt(footerStart));
+  const writer = new ByteWriter();
+  writer.appendBytes(file.subarray(0, footerStart));
+  writeMetadata(writer, metadata);
+  writer.appendBytes(Buffer.from('PAR1'));
+  return writer.getBytes();
+}
+
+// The metadata of one column chunk of a footer.
+function chunkOf(
+  { row_groups }: FileMetaData,
+  group: number,
+  column: number,
+): ColumnMetaData {
+  const chunk = row_groups[group]?.columns[column]?.meta_data;
+  assert.ok(chunk);
+  return chunk;
+}
+
+// Each chunk of the qrels has a dictionary, which starts before its data.
+void test.each(
+  [
+    {
+      damage: 'is in the second row group and has an offset below 0',
+      group: 1,
+      change: (chunk: ColumnMetaData) => {
+        chunk.data_page_offset = -1n;
+      },
+    },
+    {
+      damage: 'has an offset of another type than its dictionary offset',
+      group: 0,
+      change: (chunk: ColumnMetaData) => {
+        Object.assign(chunk, {
+          data_page_offset: Number(chunk.data_page_offset),
+        });
+      },
+    },
+    {
+      damage: 'lacks only its size',
+      group: 0,
+      change: (chunk: ColumnMetaData) => {
+        Reflect.deleteProperty(chunk, 'total_compressed_size');
+      },
+    },
+    {
+      damage: 'has a dictionary offset below 0',
+      group: 0,
+      change: (chunk: ColumnMetaData) => {
+        chunk.dictionary_page_offset = -1n;
+      },
+    },
+    {
+      damage: 'has the dictionary offset 0 and ends in the footer by its data',
+      group: 0,
+      change: (chunk: ColumnMetaData, footerStart: bigint) => {
+        chunk.dictionary_page_offset = 0n;
+        chunk.total_compressed_size = footerStart - chunk.data_page_offset + 1n;
+      },
+    },
+    {
+      damage: 'ends 1 byte past the start of the footer',
+      group: 0,
+      change: (chunk: ColumnMetaData, footerStart: bigint) => {
+        const start = chunk.dictionary_page_offset ?? chunk.data_page_offset;
+        chunk.total_compressed_size = footerStart - start + 1n;
+      },
+    },
+  ],
+  ({ damage, group, change }) =>
+    test(`read refuses a parquet file with a column chunk that ${damage} with a RefusedDataError that names the file, the chunk and its row group`, async () => {
+      // Arrange
+      await using folder = await new TemporaryFiles().directory('footer-', {
+        files: {
+          ...SHARDS,
+          'data/test-00000-of-00001.parquet': withFooter(
+            HUB_QRELS,
+            (metadata, footerStart) => {
+              change(chunkOf(metadata, group, 0), footerStart);
+            },
+          ),
+        },
+      });
+
+      // Act
+      const read = new HfDatasetLayout({ split: 'test' }).read(
+        new DirFileSystem(folder.path),
+      );
+
+      // Assert
+      await assert.rejects(read, (error: unknown) => {
+        assert.ok(error instanceof RefusedDataError);
+        assert.equal(
+          error.message,
+          `data/test-00000-of-00001.parquet cannot be decoded as parquet: column chunk 0 of row group ${group} is not in the bytes before the footer`,
+        );
+        return true;
+      });
+    }),
+);
+
+// The queries that the writer makes: one row group, and no dictionary.
+void test.each(
+  [
+    {
+      name: 'gives the dictionary offset 0 for a column with no dictionary',
+      change: (metadata: FileMetaData) => {
+        const chunk = chunkOf(metadata, 0, 0);
+        assert.equal(chunk.dictionary_page_offset, undefined);
+        chunk.dictionary_page_offset = 0n;
+      },
+    },
+    {
+      name: 'ends its last column chunk where the footer starts',
+      change: (metadata: FileMetaData, footerStart: bigint) => {
+        const chunk = chunkOf(metadata, 0, 1);
+        chunk.total_compressed_size = footerStart - chunk.data_page_offset;
+      },
+    },
+    {
+      name: 'has a last row group of no rows, whose chunks have no bytes and start where the footer starts',
+      change: (metadata: FileMetaData, footerStart: bigint) => {
+        const empty = structuredClone(metadata.row_groups[0]);
+        assert.ok(empty);
+        empty.num_rows = 0n;
+        for (const { meta_data } of empty.columns)
+          Object.assign(meta_data ?? {}, {
+            num_values: 0n,
+            data_page_offset: footerStart,
+            total_compressed_size: 0n,
+          });
+        metadata.row_groups.push(empty);
+      },
+    },
+  ],
+  ({ name, change }) =>
+    test(`read gives every row of a parquet file whose footer ${name}`, async () => {
+      // Arrange
+      await using folder = await new TemporaryFiles().directory('footer-', {
+        files: {
+          ...SHARDS,
+          'queries/test-00000-of-00001.parquet': withFooter(
+            SHARDS['queries/test-00000-of-00001.parquet'],
+            change,
+          ),
+        },
+      });
+
+      // Act
+      const { queries } = await new HfDatasetLayout({ split: 'test' }).read(
+        new DirFileSystem(folder.path),
+      );
+
+      // Assert
+      assert.deepEqual(
+        queries,
+        new Map([
+          ['q1', 'one'],
+          ['q2', 'two'],
+        ]),
+      );
+    }),
+);
+
+// The changed byte of the second case moves a column within the bytes before the
+// footer, so the check of the footer lets it through. One read of its row group
+// then fails while the decode of other bytes fails first.
+void test.each(
+  [
+    {
+      damage: 'whose footer places a column out of the file',
+      byte: 80_493,
+      flip: 0xff,
+    },
+    {
+      damage: 'whose footer moves a column to the bytes of another one',
+      byte: 79_078,
+      flip: 0b100,
+    },
+  ],
+  ({ damage, byte, flip }) =>
+    test(`read refuses a parquet file ${damage} with a RefusedDataError that names it, and leaves no unhandled rejection, which would end the process`, async () => {
+      // Arrange
+      await using folder = await new TemporaryFiles().directory('unhandled-', {
+        files: {
+          ...SHARDS,
+          'data/test-00000-of-00001.parquet': HUB_QRELS.with(
+            byte,
+            HUB_QRELS.readUInt8(byte) ^ flip,
+          ),
+        },
+      });
+      const unhandled: unknown[] = [];
+      const keep = (reason: unknown) => {
+        unhandled.push(reason);
+      };
+      process.on('unhandledRejection', keep);
+
+      try {
+        // Act
+        const read = new HfDatasetLayout({ split: 'test' }).read(
+          new DirFileSystem(folder.path),
+        );
+
+        // Assert
+        await assert.rejects(read, (error: unknown) => {
+          assert.ok(error instanceof RefusedDataError);
+          assert.match(
+            error.message,
+            /^data\/test-00000-of-00001\.parquet cannot be decoded as parquet: /,
+          );
+          return true;
+        });
+        await setImmediate();
+        assert.deepEqual(unhandled, []);
+      } finally {
+        process.off('unhandledRejection', keep);
+      }
+    }),
+);
 
 // A corpus shard of five rows in three row groups, with the codec of the
 // writer's compressor: SNAPPY, which hyparquet decodes alone, or ZSTD and

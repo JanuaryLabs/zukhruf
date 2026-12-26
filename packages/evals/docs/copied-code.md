@@ -45,6 +45,13 @@ The paired bootstrap, the shell of the report page and the verdicts of many scor
 - The pair stays in two places on purpose: the two decoders give a lack of memory another meaning, and one class of `@zukhruf/fs` around each failed read would hide the code of the disk's error ([fs ADR 0025](../../fs/docs/adr/0025-a-random-access-file-fills-each-range-and-each-decoder-keeps-its-own-set-of-read-errors.md)). The reader of the ranges itself is `RandomAccessFile` of `@zukhruf/fs` (#8994).
 - A fix to one copy is made in both, and the commit names both files.
 
+**The check that each column chunk of a Parquet file is in the bytes before the footer (source code).**
+
+- Places: `assertChunksBeforeFooter`, `endsBefore` and `isCount` in `src/ranking/parquet-file.ts` (copy, #11465) and `endsBeforeFooter` and `isCount` in elt's `packages/codecs/parquet/src/parquet-file.ts` (source, elt codec ADR 0002).
+- Same: the offset, the dictionary offset if there is one, and the size are whole numbers of 0 or more, the data starts at or before the footer, and the chunk ends at or before it. A dictionary offset of 0 means no dictionary.
+- Changed: elt throws its `DamagedParquetError`, and also checks the count of rows, of chunks and of values; here the refusal is a `RefusedDataError`, and a chunk with no metadata or in another file is left to hyparquet, which refuses it.
+- A fix to one copy is made in both, and the commit names both files.
+
 **The readers of a JSON result that name the path they refuse (source code).**
 
 - Places: `src/ranking/json-verdicts.ts` (source) and `src/ranking/json-decision.ts` (copy, capricious #8014, [ADR 0020](adr/0020-a-decision-ships-a-change-only-when-its-success-measures-win-and-its-guardrails-hold.md)).

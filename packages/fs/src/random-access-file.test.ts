@@ -100,22 +100,27 @@ void test.each(
     {
       where: 'that the file has after the byteLength',
       range: [4, 10],
-      gave: '4 of the 6 bytes at 4',
+      gave: '4 of the 6 bytes at 4: the file ends there, so get the whole file again',
     },
     {
       where: 'too long for the memory',
       range: [4, Number.MAX_SAFE_INTEGER],
-      gave: '4 of the 9007199254740987 bytes at 4',
+      gave: '4 of the 9007199254740987 bytes at 4: the file ends there, so get the whole file again',
     },
     {
       where: 'that starts after the byteLength',
       range: [9, 10],
-      gave: '0 of the 1 bytes at 9',
+      gave: '0 of the 1 bytes at 9: the file ends there, so get the whole file again',
     },
     {
       where: 'that starts after the byteLength and has no end',
       range: [9],
-      gave: '0 of the 0 bytes at 9',
+      gave: 'no bytes at 9: the range starts past the end that the reader was given, so if the file was cut, get the whole file again',
+    },
+    {
+      where: 'that is empty and starts after the byteLength',
+      range: [9, 9],
+      gave: 'no bytes at 9: the range starts past the end that the reader was given, so if the file was cut, get the whole file again',
     },
   ] as const,
   ({ where, range: [start, end], gave }) =>
@@ -141,15 +146,35 @@ void test.each(
       await assert.rejects(reading, (error) => {
         assert.ok(error instanceof UnexpectedEndOfFileError);
         assert.equal(error.path, 'digits.txt');
-        assert.equal(
-          error.message,
-          `digits.txt gave ${gave}: the file ends there, so get the whole file again`,
-        );
+        assert.equal(error.message, `digits.txt gave ${gave}`);
         return true;
       });
       assert.equal(reads, 0);
     }),
 );
+
+void test('slice at a byte that the file has after the end of a section says that the range starts past the end that the reader was given, and not past the end of the file', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('ranges-', {
+    files: { 'digits.txt': '0123456789' },
+  });
+  await using handle = await open(join(folder.path, 'digits.txt'));
+  const options = { path: 'digits.txt', signal: undefined };
+  const section = new RandomAccessFile(handle, { ...options, byteLength: 8 });
+  const whole = new RandomAccessFile(handle, { ...options, byteLength: 10 });
+
+  // Act
+  const ofWhole = await whole.slice(9);
+  const ofSection = section.slice(9);
+
+  // Assert
+  assert.equal(Buffer.from(ofWhole).toString(), '9');
+  await assert.rejects(ofSection, {
+    name: 'UnexpectedEndOfFileError',
+    message:
+      'digits.txt gave no bytes at 9: the range starts past the end that the reader was given, so if the file was cut, get the whole file again',
+  });
+});
 
 void test.each(
   [
@@ -178,6 +203,42 @@ void test.each(
         name: 'TypeError',
         code: 'ERR_INVALID_ARG_VALUE',
         message: `The range ${start} to ${end} of digits.txt must start at 0 or more and end at its start or after it`,
+      });
+    }),
+);
+
+void test.each(
+  [
+    { range: [Number.NaN], says: 'NaN to NaN' },
+    { range: [1.5], says: '1.5 to 10' },
+    { range: [Number.POSITIVE_INFINITY], says: 'Infinity to Infinity' },
+    { range: [Number.NaN, 3], says: 'NaN to 3' },
+    { range: [Number.POSITIVE_INFINITY, 3], says: 'Infinity to 3' },
+    { range: [0, Number.NaN], says: '0 to NaN' },
+    { range: [0, 1.5], says: '0 to 1.5' },
+    { range: [0, Number.POSITIVE_INFINITY], says: '0 to Infinity' },
+  ] as const,
+  ({ range: [start, end], says }) =>
+    test(`slice of the range ${says} rejects with a TypeError that names the file, since a range is of whole numbers`, async () => {
+      // Arrange
+      await using folder = await new TemporaryFiles().directory('ranges-', {
+        files: { 'digits.txt': '0123456789' },
+      });
+      await using handle = await open(join(folder.path, 'digits.txt'));
+      const file = new RandomAccessFile(handle, {
+        path: 'digits.txt',
+        byteLength: 10,
+        signal: undefined,
+      });
+
+      // Act
+      const reading = file.slice(start, end);
+
+      // Assert
+      await assert.rejects(reading, {
+        name: 'TypeError',
+        code: 'ERR_INVALID_ARG_VALUE',
+        message: `The range ${says} of digits.txt must start and end at a whole number`,
       });
     }),
 );
@@ -270,6 +331,30 @@ void test('slice with a signal that is aborted rejects with its reason and reads
   // Assert
   await assert.rejects(reading, (error) => error === reason);
   assert.equal(reads, 0);
+});
+
+void test('slice of a range of no whole numbers with a signal that is aborted rejects with the TypeError, since the range is checked first', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('ranges-', {
+    files: { 'digits.txt': '0123456789' },
+  });
+  await using handle = await open(join(folder.path, 'digits.txt'));
+  const file = new RandomAccessFile(handle, {
+    path: 'digits.txt',
+    byteLength: 10,
+    signal: AbortSignal.abort(new Error('the caller stopped')),
+  });
+
+  // Act
+  const reading = file.slice(Number.NaN, 3);
+
+  // Assert
+  await assert.rejects(reading, {
+    name: 'TypeError',
+    code: 'ERR_INVALID_ARG_VALUE',
+    message:
+      'The range NaN to 3 of digits.txt must start and end at a whole number',
+  });
 });
 
 void test.each(
