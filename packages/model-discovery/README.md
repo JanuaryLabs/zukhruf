@@ -359,7 +359,7 @@ export type Runs =
   | { readonly kind: 'stored'; readonly source: string; readonly id: string }
   | { readonly kind: 'unknown' };
 
-export interface Served {
+export type Served = {
   readonly kind: 'served';
   readonly source: string;
   /** 'http://127.0.0.1:9931' */
@@ -367,7 +367,7 @@ export interface Served {
   readonly name: string;
   readonly status: Status;
   readonly runs: Runs;
-}
+};
 
 export type DiscoveryProblem =
   | {
@@ -497,7 +497,7 @@ export type Format =
   | 'keras'
   | 'coreml';
 
-export interface ModelFileBase {
+export type ModelFileBase = {
   /** As the first name names it: owners first, then by source and id. */
   readonly path: string;
   /** For display; the identity is (dev, ino). */
@@ -505,8 +505,8 @@ export interface ModelFileBase {
   readonly role: Role;
   /** A Core ML folder: the bytes of everything in it. */
   readonly bytes: number;
-}
-export interface GgufFile extends ModelFileBase {
+};
+export type GgufFile = ModelFileBase & {
   readonly format: 'gguf';
   /** general.architecture */
   readonly architecture: string;
@@ -514,25 +514,25 @@ export interface GgufFile extends ModelFileBase {
   readonly quantization?: string;
   /** general.name: 'Parakeet Arabic'; absent when the file does not say. */
   readonly name?: string;
-}
-export interface OtherFile extends ModelFileBase {
+};
+export type OtherFile = ModelFileBase & {
   readonly format: Exclude<Format, 'gguf'>;
-}
+};
 export type ModelFile = GgufFile | OtherFile;
 
-export interface Name {
+export type Name = {
   readonly source: string;
   readonly id: string;
   readonly claim: 'owner' | 'loose';
-}
+};
 
-export interface Model {
+export type Model = {
   readonly names: readonly [Name, ...Name[]];
   readonly files: readonly [ModelFile, ...ModelFile[]];
   readonly bytes: number;
   /** Each Served whose runs names a file of this model, a folder that holds one, or a name of it. */
   readonly servedBy: readonly Served[];
-}
+};
 
 export type InventoryProblem =
   | {
@@ -566,12 +566,12 @@ export type Problem =
     }
   | Exclude<InventoryProblem, { readonly kind: 'file-unreadable' }>;
 
-export interface Inventory {
+export type Inventory = {
   readonly models: readonly Model[];
   /** Served models whose runs is unknown. */
   readonly unattached: readonly Served[];
   readonly problems: readonly Problem[];
-}
+};
 
 /** The zod schema that `Inventory` and the types inside it are inferred from: a `z.ZodObject` with these three keys. */
 export const inventory: z.ZodObject<{
