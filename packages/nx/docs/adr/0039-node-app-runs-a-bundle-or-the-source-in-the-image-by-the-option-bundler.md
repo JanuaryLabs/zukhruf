@@ -1,5 +1,7 @@
 # node-app runs a bundle or the source in the image, by the option bundler
 
+Amended on 2026-12-26 (#10195) for one reason in the considered option "A switch that moves the dependencies, or logs `lint --fix` as the whole step": since d2c054570, `--fix` writes the range that the bundled library declares, so for `pretty-ms` in the measurement of 2026-12-24 it writes 10.0.0 and not 9.3.1. When it finds no version that every bundled library accepts, it writes nothing and the rule names them. The option stays rejected for its other reasons: `--fix` removes nothing, and the generator cannot know which npm packages were there only for a library (decision 4).
+
 Status: Accepted 2026-12-24 (backlog #10000).
 
 Decision-makers: Ezz, who chose `--bundler=esbuild|none` with `esbuild` as the default (2026-12-24); the session of #10000, on the switch, the Dockerfile of `none` and what `@nx/node` gets.
