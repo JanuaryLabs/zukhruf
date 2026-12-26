@@ -167,13 +167,13 @@ export class DatasetCard {
     }
   }
 
-  /** The files of each config among these paths, relative to the root, files only. Reads no disk. A TypeError for a path that is not relative. */
+  /** The files of each config among these paths, relative to the root, files only. Reads no disk. A TypeError for a path that `isValidName` of `@zukhruf/fs` refuses. */
   resolve(paths: Iterable<string>): DatasetFiles {
     const files = [...new Set(paths)];
     const refused = files.find((path) => !isValidName(path));
     if (refused !== undefined)
       throw new TypeError(
-        `resolve got the path ${quote(refused)}: a path is relative to the root of the dataset, with no empty, "." or ".." part`,
+        `resolve got the path ${quote(refused)}: a path is relative to the root of the dataset, with no empty, "." or ".." part and no lone surrogate`,
       );
     return new DatasetFiles(this, files);
   }
@@ -365,7 +365,7 @@ function readPath(label: string, path: string): string {
   const relative = path.endsWith('/') ? path.slice(0, -1) : path;
   if (!isValidName(relative))
     throw new RefusedCardError(
-      `${label} names ${quote(path)}: a path is relative to the root of the dataset, with no empty, "." or ".." part`,
+      `${label} names ${quote(path)}: a path is relative to the root of the dataset, with no empty, "." or ".." part and no lone surrogate`,
     );
   return relative;
 }

@@ -303,6 +303,7 @@ void test('a path that is not relative to the root is a TypeError', () => {
     'd/../a.csv',
     'd//a.csv',
     'd/',
+    'a\uD800b.csv',
   ];
 
   const messages = paths.map((path) => {
@@ -317,7 +318,7 @@ void test('a path that is not relative to the root is a TypeError', () => {
     messages,
     paths.map(
       (path) =>
-        `resolve got the path ${JSON.stringify(path)}: a path is relative to the root of the dataset, with no empty, "." or ".." part`,
+        `resolve got the path ${JSON.stringify(path)}: a path is relative to the root of the dataset, with no empty, "." or ".." part and no lone surrogate`,
     ),
   );
 });

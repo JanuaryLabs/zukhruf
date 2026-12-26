@@ -36,6 +36,16 @@ void test.each(
     ['...', true],
     ['.x', true],
     ['..x', true],
+
+    // Not in Go's table: a lone surrogate has no UTF-8, and Go refuses a name that is not valid UTF-8.
+    ['a\uD800b', false],
+    ['a\uDC00b', false],
+    ['a\uDC00\uD800b', false],
+    ['x/a\uD800', false],
+    ['a\uD800/x', false],
+    ['a\uD83D\uDE00b', true],
+    ['a\u{20000}b', true],
+    ['a\uFFFDb', true],
   ] as const,
   ([name, valid]) =>
     test(`the name ${JSON.stringify(name)} is ${valid ? 'valid' : 'not valid'}`, () => {

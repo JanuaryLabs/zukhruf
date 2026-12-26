@@ -290,7 +290,7 @@ configs:
         assert.ok(error instanceof RefusedDataError);
         assert.equal(
           error.message,
-          `The config "corpus" of README.md names "${path}": a path is relative to the root of the dataset, with no empty, "." or ".." part`,
+          `The config "corpus" of README.md names "${path}": a path is relative to the root of the dataset, with no empty, "." or ".." part and no lone surrogate`,
         );
         assert.ok(error.cause instanceof RefusedCardError);
         return true;

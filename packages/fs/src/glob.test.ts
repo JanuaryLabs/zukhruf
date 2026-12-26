@@ -144,6 +144,7 @@ void test.each(
   [
     ['./corpus/*', './corpus'],
     ['corpus//*', 'corpus/'],
+    ['a\uD800/*', 'a\uD800'],
   ] as const,
   ([pattern, folder]) =>
     test(`glob of ${JSON.stringify(pattern)}, whose folder ${JSON.stringify(folder)} is no valid name, rejects with ERR_INVALID_ARG_VALUE`, async () => {

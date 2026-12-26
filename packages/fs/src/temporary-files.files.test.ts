@@ -75,6 +75,7 @@ void test.each(
     ['a//b'],
     ['a/'],
     [''],
+    ['a\uD800'],
   ] as const,
   ([path]) =>
     test(`the path ${JSON.stringify(path)} is refused with ERR_INVALID_ARG_VALUE, and no folder is left`, async () => {

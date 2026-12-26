@@ -172,6 +172,7 @@ void test.each(
     ['inside//inner.txt'],
     ['inside/'],
     [''],
+    ['a\uD800b'],
   ] as const,
   ([name]) =>
     test(`open of the name ${JSON.stringify(name)} rejects with ERR_INVALID_ARG_VALUE, though a file is at its path`, async () => {
@@ -181,6 +182,8 @@ void test.each(
           'outside.txt': 'outside\n',
           'root/inside.txt': 'inside\n',
           'root/inside/inner.txt': 'inner\n',
+          // The file that Node opens for the name with a lone surrogate.
+          'root/a\uFFFDb': 'replaced\n',
         },
       });
       const fileSystem = new DirFileSystem(join(folder.path, 'root'));
@@ -206,6 +209,20 @@ test('open of an absolute name rejects with ERR_INVALID_ARG_VALUE, though the fi
 
   // Assert
   await assert.rejects(opened, refused(name));
+});
+
+test('readDir of a name with a lone surrogate rejects with ERR_INVALID_ARG_VALUE, though Node finds a folder for it', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('fs-dir-', {
+    files: { 'root/a\uFFFDb/inner.txt': 'inner\n' },
+  });
+  const fileSystem = new DirFileSystem(join(folder.path, 'root'));
+
+  // Act
+  const listed = fileSystem.readDir('a\uD800b');
+
+  // Assert
+  await assert.rejects(listed, refused('a\uD800b'));
 });
 
 test('report of an open of a name with no file says that the root has no file, and the remedy', async () => {

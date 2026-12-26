@@ -405,7 +405,7 @@ await using workspace = await new TemporaryFiles().directory('lint-', {
 });
 ```
 
-- A path is valid as `fs.ValidPath` of Go says: relative, with no empty, `.` or `..` element. Thus `../x`, `/x`, `./a`, `a//b` and `a/` are refused, and two paths never name one file. On Windows a `\\` or a `:` is refused too, as `filepath.Localize` of Go does.
+- A path is valid as `fs.ValidPath` of Go says: relative, with no empty, `.` or `..` element and no lone surrogate. Only `.` differs: Go accepts it, and it is no file. Thus `../x`, `/x`, `./a`, `a//b`, `a/` and `a\uD800` are refused. On Windows a `\\` or a `:` is refused too, as `filepath.Localize` of Go does.
 - A refused path rejects (`directorySync` throws) a `TypeError` with the code `ERR_INVALID_ARG_VALUE` that names the path, before anything is made, also in `parent`.
 - A write that fails removes the directory with the same retries as disposal, so nothing is left.
 - The record holds files. A folder is made for each file; an empty folder and a symbolic link are not in the record.
@@ -428,7 +428,7 @@ console.log(await backlog.snapshot());
 - `open(name)` gives Node's `FileHandle`, opened for reading. It reads a whole file (`readFile('utf8')`), its lines (`readLines()`), a stream (`readableWebStream()`), or bytes at a position (`read`); a parquet reader takes a `RandomAccessFile` over it (see "Read ranges of an open file"). Close it with `await using` ([ADR 0012](./docs/adr/0012-a-file-system-opens-a-file-by-its-name-and-gives-nodes-filehandle-as-gos-fs-fs-opens-an-fs-file.md)).
 - `readFile(fileSystem, name)` gives the bytes of a whole file as a `Buffer`, and `readFile(fileSystem, name, encoding)` its text, as `readFile` of `node:fs/promises` does. It opens the file with `open`, reads it to the end and closes it, as Go's `fs.ReadFile` does. It rejects as `open` does.
 - The root is the path of a folder, and `.` is the working directory. `new DirFileSystem('')` throws a `TypeError`, so a download that printed no folder never reads the working directory.
-- A name is relative, with `/` between its folders, and valid as `fs.ValidPath` of Go says, as a path of `TemporaryFiles` is. Thus no name leaves the root. `isValidName` gives the part of this rule that is the same on every system (see "Check a name").
+- A name is relative, with `/` between its folders, and valid as `fs.ValidPath` of Go says, except that `.`, the root, is no name of a file. A path of `TemporaryFiles` has the same rule. Thus no name leaves the root. `isValidName` gives the part of this rule that is the same on every system (see "Check a name").
 - A name with no file rejects with `FileNotFoundError`. A snapshot rejects with it too: its `path` is `.` when the root is no folder, and the name of the link when a symbolic link under the root points at no file. Catch the class; no method asks first whether a file exists ([ADR 0013](./docs/adr/0013-a-missing-file-is-a-filenotfounderror-that-open-rejects-with.md)).
 - The snapshot of a `DirFileSystem` is `dirhash.HashDir(root, "", dirhash.Hash1)` of Go, the `h1:` of `go.sum`: the base64 of the sha256 of the lines `<sha256 hex>  <name>\n`, one for each file under the root, in the byte order of the names. A file that no reader opens, such as a README, changes it too. The snapshot reads every file again, so a write between a read and the snapshot goes unseen. A file whose size or modification time changes while the snapshot reads it makes `snapshot` reject with a `DOMException` whose name is `NotReadableError` and whose `path` is the path of the file: take the snapshot again when nothing writes in the folder ([ADR 0015](./docs/adr/0015-a-snapshot-names-the-bytes-of-a-whole-file-system.md)).
 - A host that keeps results keys them by the snapshot and by the part of the tree that it declares, such as the split of a test collection. Another split of the same tree is then another key.
@@ -556,7 +556,7 @@ console.log(await parquetReadObjects({ file, rowEnd: 1 }));
 
 ## Check a name
 
-A program can hold a name before it has a file system, for example a path in a file that it parses. `isValidName(name)` tells if the name is relative, with `/` between its folders, and has no empty, `.` or `..` element. It is the rule of `fs.ValidPath` of Go, with the two differences below.
+A program can hold a name before it has a file system, for example a path in a file that it parses. `isValidName(name)` tells if the name is relative, with `/` between its folders, and has no empty, `.` or `..` element and no lone surrogate. It is the rule of `fs.ValidPath` of Go, with one difference: `.` is not valid.
 
 ```ts
 import { isValidName } from '@zukhruf/fs';
@@ -569,8 +569,7 @@ isValidName('a:b.csv'); // true, also on Windows
 
 - The answer is the same on every system, it reads nothing from the disk, and it never throws.
 - A file system adds its own refusals. On Windows, `DirFileSystem` also refuses a name with a `\` or a `:`, as `filepath.Localize` of Go does. Thus `open` can refuse a name that `isValidName` accepts. Do not join such a name to a folder yourself: on Windows `..\x` is a valid name, and `path.join` reads its `..` as the parent folder.
-- `.` is not valid, although Go's `fs.ValidPath` accepts it: it names the root, which is no file. `readDir` and `walkDir` take `.` for the root.
-- A name with a lone surrogate is valid. Go's `fs.ValidPath` refuses a name that is not valid UTF-8.
+- Go's `fs.ValidPath` accepts `.`: it names the root, which is no file. `readDir` and `walkDir` take `.` for the root.
 
 ## Tell whether a path is in a folder
 
@@ -894,7 +893,7 @@ class FileNotFoundError extends Error {
 - [ADR 0006](./docs/adr/0006-a-temporary-directory-retries-its-removal-and-gives-its-real-path.md): a temporary directory retries its removal and gives its real path (superseded in part by [root ADR 0006](../../docs/adr/0006-production-code-and-tests-make-a-temporary-directory-with-temporaryfiles-of-zukhruf-fs.md)).
 - [ADR 0007](./docs/adr/0007-a-presence-is-a-file-lock-that-its-owner-holds-while-it-lives.md): a presence is a file lock that its owner holds while it lives.
 - [ADR 0008](./docs/adr/0008-a-file-lock-refuses-a-file-that-its-process-cannot-write.md): a file lock refuses a file that its process cannot write.
-- [ADR 0009](./docs/adr/0009-a-temporary-directory-writes-the-files-of-a-record-and-a-path-is-valid-as-go-fs-validpath-says.md): a temporary directory writes the files of a record, and a path is valid as Go's `fs.ValidPath` says (amended 2026-12-26: `isValidName` exports the part that is the same on every system).
+- [ADR 0009](./docs/adr/0009-a-temporary-directory-writes-the-files-of-a-record-and-a-path-is-valid-as-go-fs-validpath-says.md): a temporary directory writes the files of a record, and a path is valid as Go's `fs.ValidPath` says (amended 2026-12-26: `isValidName` exports the part that is the same on every system; amended 2026-12-27: a name with a lone surrogate is refused).
 - [ADR 0010](./docs/adr/0010-a-presence-opens-through-a-moment-that-another-handle-holds-its-lock.md): a presence opens through a moment that another handle holds its lock.
 - [ADR 0011](./docs/adr/0011-read-only-file-systems-are-part-of-zukhruf-fs-and-the-hugging-face-one-is-a-subpath-with-an-optional-peer.md): read-only file systems are part of `@zukhruf/fs`, and the Hugging Face one is a subpath with an optional peer (accepted; superseded in part by ADR 0018).
 - [ADR 0012](./docs/adr/0012-a-file-system-opens-a-file-by-its-name-and-gives-nodes-filehandle-as-gos-fs-fs-opens-an-fs-file.md): a file system opens a file by its name and gives Node's `FileHandle`, as Go's `fs.FS` opens an `fs.File` (accepted; amended 2026-12-26 by ADR 0025: a parquet reader takes a `RandomAccessFile` over the handle).

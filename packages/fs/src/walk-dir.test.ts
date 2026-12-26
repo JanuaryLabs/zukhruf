@@ -179,7 +179,7 @@ test('walkDir of a name that is not valid rejects with ERR_INVALID_ARG_VALUE, th
     name: 'TypeError',
     code: 'ERR_INVALID_ARG_VALUE',
     message:
-      'The name "./data" is not valid as fs.ValidPath of Go says: a name is relative, with "/" between its folders and no empty, "." or ".." element',
+      'The name "./data" is not valid as fs.ValidPath of Go says: a name is relative, with "/" between its folders, no empty, "." or ".." element and no lone surrogate',
   });
 });
 

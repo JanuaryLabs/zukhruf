@@ -2,30 +2,33 @@ import { invalidArgument } from './invalid-argument.ts';
 
 /**
  * Throws a `TypeError` with the code `ERR_INVALID_ARG_VALUE` when `name` is
- * not valid as `fs.ValidPath` of Go says: relative, with `/` between its
- * folders, and no empty, `.` or `..` element. On Windows a `\\` or a `:` is
- * refused too, as `filepath.Localize` of Go does. Thus no valid name leaves
- * the folder that it is joined to.
+ * not valid as `isValidName` says. On Windows a `\` or a `:` is refused too,
+ * as `filepath.Localize` of Go does. Thus no valid name leaves the folder that
+ * it is joined to.
  */
 export function assertValidName(name: string): void {
   if (!isValidName(name) || isRefusedByWindows(name))
     throw invalidName(
       name,
-      'is not valid as fs.ValidPath of Go says: a name is relative, with "/" between its folders and no empty, "." or ".." element',
+      'is not valid as fs.ValidPath of Go says: a name is relative, with "/" between its folders, no empty, "." or ".." element and no lone surrogate',
     );
 }
 
 /**
  * Whether `name` is relative, with `/` between its folders, and has no empty,
- * `.` or `..` element. This is the rule of `fs.ValidPath` of Go with two
- * differences: `.` is not valid, and a lone surrogate is. The answer is the
+ * `.` or `..` element and no lone surrogate, which has no UTF-8: Node writes
+ * U+FFFD for each one, so two names would be one file. This is the rule of
+ * `fs.ValidPath` of Go with one difference: `.` is not valid. The answer is the
  * same on every system: a `\` and a `:` are valid. A file system can refuse
  * more names, as `DirFileSystem` does on Windows.
  */
 export function isValidName(name: string): boolean {
-  return name
-    .split('/')
-    .every((part) => part !== '' && part !== '.' && part !== '..');
+  return (
+    name.isWellFormed() &&
+    name
+      .split('/')
+      .every((part) => part !== '' && part !== '.' && part !== '..')
+  );
 }
 
 /** Whether this system is Windows and `name` has a `\` or a `:`, which `filepath.Localize` of Go refuses there. */
@@ -38,16 +41,14 @@ const longestFileName = 255;
 
 /**
  * Whether `name` plus `suffix` can be the name of one file in a folder: the
- * name is valid, has no `/`, no NUL and no lone surrogate, which would give
- * two names one file, and is not too long. On Windows the other characters
- * that it refuses in a file name are not valid either.
+ * name is valid, has no `/` and no NUL, and is not too long. On Windows the
+ * other characters that it refuses in a file name are not valid either.
  */
 export function isValidFileName(name: string, suffix: string): boolean {
   return (
     isValidName(name) &&
     !isRefusedByWindows(name) &&
     !/[/\0]/.test(name) &&
-    name.isWellFormed() &&
     Buffer.byteLength(name + suffix) <= longestFileName &&
     !(process.platform === 'win32' && /[<>"|?*\p{Cc}]/u.test(name))
   );

@@ -280,7 +280,7 @@ void test.each(
       assert.deepEqual(check, {
         exitCode: 1,
         lines: [
-          `The config "pages" of README.md names "${path}": a path is relative to the root of the dataset, with no empty, "." or ".." part`,
+          `The config "pages" of README.md names "${path}": a path is relative to the root of the dataset, with no empty, "." or ".." part and no lone surrogate`,
         ],
       });
     }),

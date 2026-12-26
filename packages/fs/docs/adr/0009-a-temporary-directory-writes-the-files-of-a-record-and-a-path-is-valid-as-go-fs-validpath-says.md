@@ -1,5 +1,7 @@
 # A temporary directory writes the files of a record, and a path is valid as Go's fs.ValidPath says
 
+Amended on 2026-12-27 (#11407): a name with a lone surrogate, such as `a\uD800b`, is not valid. Go's `fs.ValidPath` refuses a name that is not valid UTF-8, and `isValidFileName` already refused a lone surrogate, "which would give two names one file": Node writes U+FFFD for each one, so the files `a\uD800` and `a\uDC00` of one record were one file on the disk (probed on Linux, Node.js 26.15.0). Asked whether to refuse such a name or to write down the difference from Go, Ezz chose "Refuse it (Recommended)". The rule now differs from `fs.ValidPath` in one point: `.` is not valid.
+
 Amended on 2026-12-26 (#11001): the package exports the rule as `isValidName(name)`, because `@zukhruf/hugging-face` held a second copy of it. The export is the part that is the same on every system, as Go's `fs.ValidPath` is: a `\` and a `:` are valid. The Windows refusal of both stays with the callers that go to the disk, as Go keeps it in `filepath.Localize`. `.` stays not valid ([ADR 0017](./0017-a-file-system-lists-a-folder-and-matches-a-glob-as-go-io-fs-does.md)).
 
 Status: Accepted 2026-11-27 (backlog #6079).
