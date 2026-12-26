@@ -81,7 +81,7 @@ _Avoid_: Validate (Flyway's word for a compare of checksums), verify, assert
 ### How the engines compare
 
 **Dev database**:
-On SQLite only: the empty database in memory where a declaration runs its statements once, to read the text that SQLite stores. The term comes from Atlas. Postgres and SQL Server have none.
+On SQLite only: an empty database in memory where a declaration runs its statements once, to read the text that SQLite stores, or where the second try of `apply` compiles the writes of each table with foreign keys on, before it commits. The term comes from Atlas. Postgres and SQL Server have none.
 _Avoid_: Shadow database (the Prisma term), blank database, scratch database
 
 **Token**:
