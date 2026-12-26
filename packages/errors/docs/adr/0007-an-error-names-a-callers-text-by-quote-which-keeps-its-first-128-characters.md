@@ -60,7 +60,7 @@ The bound of a foreign failure text, such as the message of an error that a mess
 - A person who needs the whole text of a long key reads the property of the error. A class that calls `quote` must have that property, or the caller must hold the text already, as the argument of its own call.
 - Two long keys with the same first 128 characters give the same message. The property tells them apart.
 - `quote` hides no secret: a short text is in the message whole.
-- The 13 places do not call `quote` yet. That is the next step of #10914. Note of 2026-12-25: the place in `@zukhruf/lease` and the two in `@zukhruf/single-flight` call it now; the 10 in `@zukhruf/mutex` do not yet.
+- The 13 places do not call `quote` yet. That is the next step of #10914. Note of 2026-12-25: all 13 call it now: the place in `@zukhruf/lease`, the two in `@zukhruf/single-flight` and the 10 in `@zukhruf/mutex`.
 
 ## Confirmation
 

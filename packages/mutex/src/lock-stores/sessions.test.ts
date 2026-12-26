@@ -142,7 +142,8 @@ function sessions<H extends Host>(
         3000,
       );
       await using other = await store.open(fixture.location);
-      const key = uniqueKey();
+      // Longer than the 128 characters that a message keeps of a key.
+      const key = `${uniqueKey()}${'k'.repeat(128)}`;
       const handle = await reconnecting.store.acquire(key);
       await using taken = new AsyncDisposableStack();
       try {
@@ -175,7 +176,11 @@ function sessions<H extends Host>(
         await untilAborted(lost, t.signal);
         const reason: unknown = handle.signal.reason;
         assert.ok(reason instanceof LeaseLostError);
-        assert.match(String(reason.cause), /no longer holds the lock/);
+        assert.ok(Error.isError(reason.cause));
+        assert.equal(
+          reason.cause.message,
+          `The session no longer holds the lock of "${key.slice(0, 128)}"....`,
+        );
       } finally {
         reconnecting.resume();
         await handle[Symbol.asyncDispose]();

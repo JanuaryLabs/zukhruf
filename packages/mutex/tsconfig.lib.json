@@ -36,6 +36,9 @@
       "path": "../fencing/tsconfig.lib.json"
     },
     {
+      "path": "../errors/tsconfig.lib.json"
+    },
+    {
       "path": "../election/tsconfig.lib.json"
     },
     {

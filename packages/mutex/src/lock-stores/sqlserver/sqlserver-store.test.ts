@@ -90,7 +90,8 @@ const queryableAround = (
  */
 async function takenOver(server: Server, signal: AbortSignal) {
   const clock = createClock();
-  const key = uniqueKey();
+  // Longer than the 128 characters that a message keeps of a key.
+  const key = `${uniqueKey()}${'k'.repeat(128)}`;
   const held = await storeOver(server, clock).acquire(key);
   const taken = await storeOver(server, globalThis, lastingLease).acquire(key, {
     signal,
@@ -504,7 +505,7 @@ test('a holder that stops renewing loses its key to a waiter leaseDuration after
 test('a holder whose key another store took loses its lease at its next renewal', async (t) => {
   // Arrange
   await using fixture = await sqlServerFixture(process.env);
-  const { clock, held, taken } = await takenOver(
+  const { key, clock, held, taken } = await takenOver(
     serverAt(fixture.location),
     t.signal,
   );
@@ -517,7 +518,11 @@ test('a holder whose key another store took loses its lease at its next renewal'
   await waitFor(() => assert.ok(held.signal.aborted), { signal: t.signal });
   const reason: unknown = held.signal.reason;
   assert.ok(reason instanceof LeaseLostError);
-  assert.match(String(reason.cause), /Another store took the key/);
+  assert.ok(Error.isError(reason.cause));
+  assert.equal(
+    reason.cause.message,
+    `Another store took the key "${key.slice(0, 128)}"....`,
+  );
   await held[Symbol.asyncDispose]();
 });
 
@@ -543,7 +548,11 @@ test('the release of a holder whose key another store took leaves the key with t
   );
   const reason: unknown = held.signal.reason;
   assert.ok(reason instanceof LeaseLostError);
-  assert.match(String(reason.cause), /before the release/);
+  assert.ok(Error.isError(reason.cause));
+  assert.equal(
+    reason.cause.message,
+    `Another store took the key "${key.slice(0, 128)}"... before the release.`,
+  );
 });
 
 /** Sets read committed snapshot, the default of Azure SQL Database, on the database of `server`. */
@@ -861,7 +870,9 @@ test('a holder whose renewals keep failing with an error keeps its lease until l
     ),
     { heartbeatInterval, leaseDuration, clock },
   );
-  await using held = await store.acquire(uniqueKey());
+  // Longer than the 128 characters that a message keeps of a key.
+  const key = `${uniqueKey()}${'k'.repeat(128)}`;
+  await using held = await store.acquire(key);
   const grantedAnswers = answered;
   await clock.tickAsync(heartbeatInterval);
   await waitFor(() => assert.equal(answered, grantedAnswers + 1), {
@@ -889,9 +900,9 @@ test('a holder whose renewals keep failing with an error keeps its lease until l
   const reason: unknown = held.signal.reason;
   assert.ok(reason instanceof LeaseLostError);
   assert.ok(Error.isError(reason.cause));
-  assert.match(
+  assert.equal(
     reason.cause.message,
-    new RegExp(`succeeded within the lease of ${leaseDuration} ms`),
+    `No renewal of "${key.slice(0, 128)}"... succeeded within the lease of ${leaseDuration} ms.`,
   );
   assert.equal(reason.cause.cause, refused);
   const triesAtTheLoss = refusals;

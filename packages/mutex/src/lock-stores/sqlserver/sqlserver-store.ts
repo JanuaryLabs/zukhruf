@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import { type Clock, delay, timeout, untilAborted } from '@zukhruf/async';
 import type { SqlServerDatabase } from '@zukhruf/database/sqlserver';
+import { quote } from '@zukhruf/errors';
 import { FencingToken } from '@zukhruf/fencing';
 import { LeaseController } from '@zukhruf/lease';
 import {
@@ -278,9 +279,7 @@ class KeyLease {
     );
     if (row === undefined) return undefined;
     if (typeof row.token !== 'string') {
-      throw new Error(
-        `The grant of ${JSON.stringify(this.#key)} gave no token.`,
-      );
+      throw new Error(`The grant of ${quote(this.#key)} gave no token.`);
     }
     return new FencingToken(BigInt(row.token));
   }
@@ -335,7 +334,7 @@ class KeyLease {
         const left = deadline - start;
         if (left <= 0) {
           throw new Error(
-            `No renewal of ${JSON.stringify(this.#key)} succeeded within the lease of ${this.#leaseDuration} ms.`,
+            `No renewal of ${quote(this.#key)} succeeded within the lease of ${this.#leaseDuration} ms.`,
             failure,
           );
         }
@@ -356,9 +355,7 @@ class KeyLease {
           continue;
         }
         if (row?.count !== 1) {
-          throw new Error(
-            `Another store took the key ${JSON.stringify(this.#key)}.`,
-          );
+          throw new Error(`Another store took the key ${quote(this.#key)}.`);
         }
         renewed = sent;
         next = renewed + interval;
@@ -382,7 +379,7 @@ class KeyLease {
       const [row] = await this.#run(this.#statements.release, this.#row);
       if (row?.count !== 1) {
         throw new Error(
-          `Another store took the key ${JSON.stringify(this.#key)} before the release.`,
+          `Another store took the key ${quote(this.#key)} before the release.`,
         );
       }
     } catch (cause) {

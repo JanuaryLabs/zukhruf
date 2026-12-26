@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { getTestContext, test } from 'node:test';
+import { getTestContext } from 'node:test';
 
 import { createClock } from '@sinonjs/fake-timers';
 
 import { Latch } from '@zukhruf/async';
-import { describe } from '@zukhruf/parameterized-test';
+import { describe, test } from '@zukhruf/parameterized-test';
 import { waitFor } from '@zukhruf/testing/async';
 import { TestClock } from '@zukhruf/testing/clock';
 
@@ -409,6 +409,45 @@ describe('Acquire mode result types', () => {
     );
     assert.equal(ran, false, 'The task must not run without the key');
   });
+
+  void test.each(
+    [
+      {
+        kind: 'with a quote and a backslash',
+        key: 'say "hi" \\',
+        quoted: String.raw`"say \"hi\" \\"`,
+      },
+      {
+        kind: 'of 128 characters',
+        key: 'k'.repeat(128),
+        quoted: `"${'k'.repeat(128)}"`,
+      },
+      {
+        kind: 'of 129 characters',
+        key: `${'k'.repeat(128)}z`,
+        quoted: `"${'k'.repeat(128)}"...`,
+      },
+    ],
+    ({ kind, key, quoted }) =>
+      test(`the error of a mode that breaks its contract quotes a key ${kind} and keeps at most 128 characters of it`, async () => {
+        // Arrange: a custom mode that breaks its contract.
+        const mutex = new Mutex(new MemoryStore());
+        const brokenWait: AcquireMode<'always'> = {
+          outcome: 'always',
+          acquire: async () => undefined,
+        };
+
+        // Act
+        const call = mutex.acquire(key, async () => 'ran', {
+          mode: brokenWait,
+        });
+
+        // Assert
+        await assert.rejects(call, {
+          message: `An acquire mode whose outcome is 'always' gave up on key ${quoted}.`,
+        });
+      }),
+  );
 
   test('the result type follows the acquire mode', async () => {
     const mutex = new Mutex(new MemoryStore());

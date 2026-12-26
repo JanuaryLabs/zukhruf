@@ -293,7 +293,7 @@ describe('A worker or child whose token cannot be minted', () => {
             .acquire('product:42', async () => 'granted', { mode: Modes.skipIfBusy() })
             .then(
               (result) => JSON.stringify(result),
-              (error) => error.name + ': ' + error.message,
+              (error) => ({ error: error.name + ': ' + error.message, cause: error.cause?.message }),
             );
           setInterval(() => {}, 1000);
           await mutex.acquire('product:43', async () => {
@@ -316,9 +316,13 @@ describe('A worker or child whose token cannot be minted', () => {
     );
 
     // Assert
-    assert.equal(
+    assert.deepEqual(
       child.messages.find((message) => message.type === 'holding')?.failure,
-      'GrantFailedError: The lock coordinator could not grant "product:42": The token file could not be written.',
+      {
+        error:
+          'GrantFailedError: The lock coordinator could not grant "product:42"',
+        cause: 'The token file could not be written.',
+      },
     );
     assert.equal(
       next,

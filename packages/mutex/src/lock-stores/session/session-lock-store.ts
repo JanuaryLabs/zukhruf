@@ -1,4 +1,5 @@
 import { type Clock, delay, timeout, untilAborted } from '@zukhruf/async';
+import { quote } from '@zukhruf/errors';
 import { FencingToken } from '@zukhruf/fencing';
 import { LeaseController } from '@zukhruf/lease';
 
@@ -306,7 +307,7 @@ class KeySession<Session> {
         );
         if (!holds) {
           throw new Error(
-            `The session no longer holds the lock of ${JSON.stringify(this.#lock.key)}.`,
+            `The session no longer holds the lock of ${quote(this.#lock.key)}.`,
           );
         }
       }
@@ -329,7 +330,7 @@ class KeySession<Session> {
     try {
       if (!(await this.#dialect.release(this.#owned.session, this.#lock))) {
         throw new Error(
-          `The session did not hold the lock of ${JSON.stringify(this.#lock.key)}.`,
+          `The session did not hold the lock of ${quote(this.#lock.key)}.`,
         );
       }
     } catch (cause) {

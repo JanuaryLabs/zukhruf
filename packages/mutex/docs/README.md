@@ -55,7 +55,7 @@ Start with the [project README](../README.md). The glossary is in [CONTEXT.md](.
 16. [A leader lists the requests that it added](./adr/0016-a-leader-lists-the-requests-that-it-added.md) (superseded by ADR 0014)
 17. [A connection closes only when its framing breaks](./adr/0017-a-connection-closes-only-when-its-framing-breaks.md)
 18. [The next leader skips the grace window after a clean shutdown](./adr/0018-the-next-leader-skips-the-grace-window-after-a-clean-shutdown.md) (superseded in part by ADR 0033)
-19. [A failed token mint answers the request, and an exhausted epoch ends the term](./adr/0019-a-failed-token-mint-answers-the-request-and-an-exhausted-epoch-ends-the-term.md)
+19. [A failed token mint answers the request, and an exhausted epoch ends the term](./adr/0019-a-failed-token-mint-answers-the-request-and-an-exhausted-epoch-ends-the-term.md) (amended by ADR 0053)
 20. [Each family of lock stores has its own import path](./adr/0020-each-store-family-has-its-own-import-path.md)
 21. [A lock store can reach every machine that reaches one server](./adr/0021-a-lock-store-can-reach-every-machine-that-reaches-one-server.md)
 22. [A database lock store takes its session from the caller](./adr/0022-a-database-lock-store-takes-its-session-from-the-caller.md) (superseded in part by ADRs 0043, 0049 and 0050)
@@ -89,6 +89,7 @@ Start with the [project README](../README.md). The glossary is in [CONTEXT.md](.
 50. [A SQL Server lock store runs each statement on the queryable of its database](./adr/0050-a-sql-server-lock-store-runs-each-statement-on-the-queryable-of-its-database.md)
 51. [MysqlStore, MariadbStore and SqliteStore stay outside @zukhruf/database](./adr/0051-mysqlstore-mariadbstore-and-sqlitestore-stay-outside-zukhruf-database.md)
 52. [Hosts move with a migration of @zukhruf/nx that rewrites each call it can prove, and logs the rest](./adr/0052-hosts-move-with-a-migration-of-zukhruf-nx-that-rewrites-each-call-it-can-prove-and-logs-the-rest.md)
+53. [A failed grant has its own words, and the error of the token source is its cause](./adr/0053-a-failed-grant-has-its-own-words-and-the-error-of-the-token-source-is-its-cause.md)
 
 ## API papers
 

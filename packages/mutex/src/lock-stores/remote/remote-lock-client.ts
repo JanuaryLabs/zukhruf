@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
 
 import { untilAborted } from '@zukhruf/async';
+import { quote } from '@zukhruf/errors';
 import { FencingToken } from '@zukhruf/fencing';
 import { LeaseController } from '@zukhruf/lease';
 import {
   type ConnectionSupervisor,
+  ErrorCodec,
   type LostCallPolicy,
   PendingCalls,
 } from '@zukhruf/rpc';
@@ -20,6 +22,9 @@ import {
 } from './protocol.ts';
 
 type Grant = FencingToken | undefined;
+
+/** Makes the error of the token source again for a request that failed. */
+const errorCodec = new ErrorCodec([]);
 
 /** An acquire or a try: a request that waits for a grant. */
 type KeyRequest = Extract<LockRequest, { op: 'acquire' | 'try' }>;
@@ -94,7 +99,7 @@ export class RemoteLockClient implements FifoOperations {
       // The coordinator answers 'busy' only to a try; an acquire waits for its grant.
       if (!token) {
         throw new Error(
-          `The lock coordinator answered 'busy' to an acquire of key "${key}".`,
+          `The lock coordinator answered 'busy' to an acquire of key ${quote(key)}.`,
         );
       }
       return this.#hold(id, key, token);
@@ -195,7 +200,17 @@ export class RemoteLockClient implements FifoOperations {
       case 'failed': {
         const request = this.#requests.take(response.id);
         request?.reject(
-          new GrantFailedError(request.request.key, response.message),
+          new GrantFailedError(
+            request.request.key,
+            errorCodec.decode({
+              // Only the message crosses: not the class, the name or the code.
+              name: 'Error',
+              message: response.message,
+              // The stack does not cross, and one made here would blame this file.
+              stack: undefined,
+              fields: {},
+            }),
+          ),
         );
         return;
       }

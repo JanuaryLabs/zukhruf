@@ -45,7 +45,9 @@ export type FifoOperations = Omit<FifoLockStore, 'order'>;
 
 // @public
 export class GrantFailedError extends Error {
-    constructor(key: string, reason: string);
+    constructor(key: string, cause: Error);
+    // (undocumented)
+    readonly cause: Error;
     // (undocumented)
     readonly key: string;
 }

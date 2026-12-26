@@ -399,7 +399,7 @@ describe('A worker or child whose token cannot be minted', () => {
             const mutex = new Mutex(new ThreadStore());
             const failure = await mutex.acquire('product:42', async () => 'granted').then(
               (result) => result,
-              (error) => error.name + ': ' + error.message,
+              (error) => ({ error: error.name + ': ' + error.message, cause: error.cause?.message }),
             );
             setInterval(() => {}, 1000);
             await mutex.acquire('product:43', async () => {
@@ -430,10 +430,11 @@ describe('A worker or child whose token cannot be minted', () => {
       );
 
       // Assert
-      assert.equal(
-        failure,
-        'GrantFailedError: The lock coordinator could not grant "product:42": The token file could not be written.',
-      );
+      assert.deepEqual(failure, {
+        error:
+          'GrantFailedError: The lock coordinator could not grant "product:42"',
+        cause: 'The token file could not be written.',
+      });
       assert.equal(
         next,
         'granted',

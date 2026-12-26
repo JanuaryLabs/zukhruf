@@ -1,4 +1,5 @@
 import { untilAborted } from '@zukhruf/async';
+import { quote } from '@zukhruf/errors';
 import type { FencedLease } from '@zukhruf/fencing';
 import { LeaseLostError } from '@zukhruf/lease';
 
@@ -21,7 +22,7 @@ const ran = <T>(value: T): OutcomeResults<T> => ({
 const gaveUp = <T>(key: string): OutcomeResults<T> => ({
   get always(): T {
     throw new Error(
-      `An acquire mode whose outcome is 'always' gave up on key "${key}".`,
+      `An acquire mode whose outcome is 'always' gave up on key ${quote(key)}.`,
     );
   },
   maybe: { acquired: false },

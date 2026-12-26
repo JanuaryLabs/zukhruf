@@ -1,5 +1,7 @@
 # A failed token mint answers the request, and an exhausted epoch ends the term
 
+Amended on 2026-12-25 (#10937) for what the caller of a failed request gets. The answer `failed` does not change. `GrantFailedError` no longer repeats the `message` of that answer in its own message: its `cause` is an `Error` with that `message` ([ADR 0053](./0053-a-failed-grant-has-its-own-words-and-the-error-of-the-token-source-is-its-cause.md)).
+
 A coordinator gives a fencing token with each grant ([ADR 0003](./0003-a-fencing-token-on-every-lease.md)). It gets the token from its token source. The token source can fail. For example, a `FileTokenSource` cannot write its file when the disk is full. Then the acquire, the try or the reassert of that key fails. The key is free again, because `leaseFor` gives it back.
 
 Before this decision, `LockCoordinator` closed the connection of the process that sent the request. On a worker port or an IPC channel, `close()` removes the listeners of this side, but it does not emit `close` ([ADR 0017](./0017-a-connection-closes-only-when-its-framing-breaks.md)). Thus the session did not end. The worker or the child waited for its answer forever. The coordinator did not hear its later requests. It also kept the keys of that worker or child, also after it stopped. No other holder could get those keys again.

@@ -1,16 +1,17 @@
 import assert from 'node:assert/strict';
-import { describe, test } from 'node:test';
 
 import { createClock } from '@sinonjs/fake-timers';
 
 import type { Clock } from '@zukhruf/async';
 import { untilAborted } from '@zukhruf/async';
+import { report } from '@zukhruf/errors';
 import {
   CounterTokenSource,
   EpochExhaustedError,
   EpochTokenSource,
   type TokenSource,
 } from '@zukhruf/fencing';
+import { describe, test } from '@zukhruf/parameterized-test';
 import { ConnectionSupervisor } from '@zukhruf/rpc';
 import { waitFor } from '@zukhruf/testing/async';
 import { TestClock } from '@zukhruf/testing/clock';
@@ -21,6 +22,7 @@ import {
 } from '../../testing/scripted-peer.ts';
 import { tokensThatFailOnce } from '../../testing/tokens-that-fail-once.ts';
 import { watch } from '../../testing/watch.ts';
+import { GrantFailedError } from './grant-failed-error.ts';
 import { LockCoordinator } from './lock-coordinator.ts';
 import type { ClientConnector, LockRequest, LockResponse } from './protocol.ts';
 import { RemoteLockClient } from './remote-lock-client.ts';
@@ -504,6 +506,138 @@ describe('A request whose token cannot be minted', () => {
       'The key must pass on once the later claim releases it',
     );
   });
+});
+
+describe('The GrantFailedError of a client whose coordinator could not mint a token', () => {
+  void test.each(
+    [
+      {
+        failure: 'an error',
+        thrown: new Error('The token file could not be written.'),
+        printed: 'Caused by: Error: The token file could not be written.\n',
+        notes: [],
+      },
+      {
+        failure: 'an error of a native class with a code',
+        thrown: Object.assign(new TypeError('The disk is full'), {
+          code: 'ENOSPC',
+        }),
+        printed: 'Caused by: Error: The disk is full\n',
+        notes: [],
+      },
+      {
+        failure: 'an error whose name is not native',
+        thrown: Object.assign(new Error('no quota'), { name: 'QuotaError' }),
+        printed: 'Caused by: Error: no quota\n',
+        notes: [],
+      },
+      {
+        failure: 'an error with a message of 1,000,000 characters',
+        thrown: new Error('x'.repeat(1_000_000)),
+        printed: `Caused by: Error: ${'x'.repeat(4_993)}\n`,
+        // The cause prints as 1,000,031 characters with its name and its last line, and report keeps 10,000 of them.
+        notes: ['... 990031 more characters ...'],
+      },
+    ],
+    ({ failure, thrown, printed, notes }) =>
+      test(`when the token source throws ${failure}, the message says only which key failed, the cause is an Error with the whole message, and report prints the cause once`, async () => {
+        // Arrange: a client and a coordinator, each the peer of the other. Only the message of the failure crosses.
+        const coordinator = new LockCoordinator({
+          tokens: tokensThatFailOnce(thrown),
+        });
+        const clientEnd = scriptedPeer<LockRequest, LockResponse>(
+          async (request) => {
+            queueMicrotask(() => {
+              coordinatorEnd.deliver(request);
+            });
+          },
+        );
+        const coordinatorEnd = scriptedPeer<LockResponse, LockRequest>(
+          async (response) => {
+            queueMicrotask(() => {
+              clientEnd.deliver(response);
+            });
+          },
+        );
+        coordinator.serve(coordinatorEnd.connection);
+        const client = clientOver({
+          connect: async () => clientEnd.connection,
+        });
+
+        try {
+          // Act
+          const error = await client.acquire('product:42').then(
+            () => 'The key was granted',
+            (reason: unknown) => reason,
+          );
+          const reported = report(error);
+
+          // Assert
+          assert.ok(error instanceof GrantFailedError);
+          assert.equal(error.key, 'product:42');
+          assert.equal(
+            error.message,
+            'The lock coordinator could not grant "product:42"',
+          );
+          assert.deepEqual(error.cause, new Error(thrown.message));
+          assert.ok('stack' in reported);
+          assert.equal(reported.stack.split(printed).length, 2);
+          assert.deepEqual(
+            reported.stack.match(/\.{3} \d+ more characters \.{3}/g) ?? [],
+            notes,
+          );
+        } finally {
+          await client.close();
+        }
+      }),
+  );
+});
+
+describe("An acquire that a coordinator answers 'busy' against the protocol", () => {
+  void test.each(
+    [
+      {
+        kind: 'with a quote and a backslash',
+        key: 'say "hi" \\',
+        quoted: String.raw`"say \"hi\" \\"`,
+      },
+      {
+        kind: 'of 128 characters',
+        key: 'k'.repeat(128),
+        quoted: `"${'k'.repeat(128)}"`,
+      },
+      {
+        kind: 'of 129 characters',
+        key: `${'k'.repeat(128)}z`,
+        quoted: `"${'k'.repeat(128)}"...`,
+      },
+    ],
+    ({ kind, key, quoted }) =>
+      test(`the message quotes a key ${kind} and keeps at most 128 characters of it`, async () => {
+        // Arrange
+        const peer = scriptedPeer<LockRequest, LockResponse>(
+          async (request) => {
+            if (request.op !== 'acquire') return;
+            queueMicrotask(() => {
+              peer.deliver({ op: 'busy', id: request.id });
+            });
+          },
+        );
+        const client = clientOver({ connect: async () => peer.connection });
+
+        try {
+          // Act
+          const acquiring = client.acquire(key);
+
+          // Assert
+          await assert.rejects(acquiring, {
+            message: `The lock coordinator answered 'busy' to an acquire of key ${quoted}.`,
+          });
+        } finally {
+          await client.close();
+        }
+      }),
+  );
 });
 
 describe('A request whose epoch has no tokens left', () => {
