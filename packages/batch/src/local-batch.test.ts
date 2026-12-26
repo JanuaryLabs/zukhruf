@@ -1539,6 +1539,67 @@ describe('A LocalBatch that stops', () => {
     );
   });
 
+  test("an unfit reply that a model throws when the abort ends the model's own check is still read, with its text, usage and cost", async () => {
+    // Arrange
+    const controller = new AbortController();
+    const reason = new Error('the caller stopped');
+    const checking = haiku(async ({ abortSignal }) => {
+      assert.ok(abortSignal);
+      await once(abortSignal, 'abort');
+      throw new NoObjectGeneratedError({
+        message: 'the check was ended',
+        cause: reason,
+        text: '{"sco',
+        response: {
+          id: 'r1',
+          timestamp: new Date(0),
+          modelId: 'claude-haiku-4-5',
+        },
+        usage: asLanguageModelUsage(reply('').usage),
+        finishReason: 'stop',
+      });
+    });
+    const batch = new LocalBatch({
+      provider: new MockProviderV4({
+        languageModels: {
+          ok: haiku(async () => reply('{"score":2}')),
+          checking,
+        },
+      }),
+      model: 'ok',
+      concurrency: 2,
+    });
+    const read: BatchResult[] = [];
+
+    // Act
+    const reading = (async () => {
+      for await (const result of batch.send({
+        requests: [
+          { id: 'q1', type: 'text', model: 'checking', prompt: 'p' },
+          ...textRequests(['q2']),
+        ],
+        output: Output.object({ schema: score }),
+        signal: controller.signal,
+      })) {
+        read.push(result);
+        controller.abort(reason);
+      }
+    })();
+
+    // Assert
+    await assert.rejects(reading, (error) => error === reason);
+    assert.deepEqual(
+      read.map(({ id }) => id),
+      ['q2', 'q1'],
+    );
+    const unfit = read.find(({ id }) => id === 'q1');
+    assert.equal(unfit?.status, 'succeeded');
+    assert.equal(unfit.outputError?.type, 'AI_NoObjectGeneratedError');
+    assert.equal(unfit.text, '{"sco');
+    assert.equal(unfit.usage.inputTokens, 10);
+    assert.deepEqual(unfit.cost, standardCost());
+  });
+
   test('a refusal that arrives after the abort is still a failed result with its status code', async () => {
     // Arrange
     const controller = new AbortController();
