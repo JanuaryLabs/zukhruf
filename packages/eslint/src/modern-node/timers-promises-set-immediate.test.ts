@@ -4,9 +4,8 @@ import { describe, test } from 'node:test';
 import { Linter } from 'eslint';
 import tseslint from 'typescript-eslint';
 
-import { Command } from '@zukhruf/process';
-
 import { typescriptRuleTester } from '../testing/rule-tester.ts';
+import { moduleOutput } from '../testing/run-module.ts';
 import rule from './timers-promises-set-immediate.ts';
 
 const oneTurn = [{ messageId: 'oneTurn' }];
@@ -30,16 +29,6 @@ function fixAllPasses(code: string): string {
     ],
     { filename: 'file.ts' },
   ).output;
-}
-
-async function outputOfProgram(code: string): Promise<string> {
-  const run = await new Command(
-    process.execPath,
-    ['--input-type=module', '--eval', code],
-    { env: process.env, clock: globalThis },
-  ).run();
-  assert.equal(run.exitCode, 0, run.stderr);
-  return run.stdout;
 }
 
 // Each test starts processes of its own over a workspace of its own, so the
@@ -67,7 +56,7 @@ describe('timers-promises-set-immediate', () => {
 
     // Assert
     assert.doesNotMatch(fixed, /new Promise/u);
-    assert.equal(await outputOfProgram(fixed), await outputOfProgram(code));
+    assert.equal(await moduleOutput(fixed), await moduleOutput(code));
   });
 
   test('eslint --fix on three sites adds one import and replaces each site', () => {

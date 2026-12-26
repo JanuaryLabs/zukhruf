@@ -6,11 +6,14 @@ import noRawDatabaseSync from '../imports/no-raw-database-sync.ts';
 import noRawTempDirectory from '../imports/no-raw-temp-directory.ts';
 import noTedious from '../imports/no-tedious.ts';
 import island from '../island/plugin.ts';
+import noAbortOnlySignalListener from '../process-state/no-abort-only-signal-listener.ts';
 import { fixtureWorkspace } from '../testing/fixture-workspace.ts';
 import {
   typedRuleTester,
   typescriptRuleTester,
 } from '../testing/rule-tester.ts';
+
+const signalListener = `const work = new AbortController();\nprocess.once('SIGINT', () => work.abort());`;
 
 const ddl = `export const make = 'CREATE TABLE jobs (id INTEGER PRIMARY KEY)';`;
 
@@ -41,6 +44,15 @@ describe('a rule is silent in what owns the remedy it sends code to', () => {
         code: `import { DatabaseSync } from 'node:sqlite';\nexport const database = new DatabaseSync(':memory:');`,
         owned: 'src/open.ts',
         reported: ['packages/other/src/open.ts'],
+      },
+      {
+        label:
+          'no-abort-only-signal-listener in each file of @zukhruf/shutdown',
+        rule: noAbortOnlySignalListener,
+        owner: '@zukhruf/shutdown',
+        code: signalListener,
+        owned: 'src/shutdown.ts',
+        reported: ['packages/other/src/shutdown.ts'],
       },
       {
         label: 'no-raw-temp-directory in TemporaryFiles of @zukhruf/fs only',
@@ -149,6 +161,12 @@ describe('a rule is silent in each package that its owner depends on', () => {
         rule: noTedious,
         owner: '@zukhruf/sql',
         code: sqlServer,
+      },
+      {
+        label: 'no-abort-only-signal-listener below @zukhruf/shutdown',
+        rule: noAbortOnlySignalListener,
+        owner: '@zukhruf/shutdown',
+        code: signalListener,
       },
     ],
     ({ label, rule, owner, code }) =>

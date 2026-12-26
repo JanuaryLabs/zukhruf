@@ -46,6 +46,7 @@ import noTsBesideDts from '../language/no-ts-beside-dts.ts';
 import noUnnecessaryTypeParameters from '../language/no-unnecessary-type-parameters.ts';
 import noOfSuffix from '../naming/no-of-suffix.ts';
 import noReflectGetChain from '../payloads/no-reflect-get-chain.ts';
+import noAbortOnlySignalListener from '../process-state/no-abort-only-signal-listener.ts';
 import noProcessGlobalWrite from '../process-state/no-process-global-write.ts';
 import noNamespaceExport from '../public-types/no-namespace-export.ts';
 import noOwnSymbolKey from '../public-types/no-own-symbol-key.ts';
@@ -83,6 +84,7 @@ const rules = {
   'no-static-method': noStaticMethod,
   'no-reflect-get-chain': noReflectGetChain,
   'no-process-global-write': noProcessGlobalWrite,
+  'no-abort-only-signal-listener': noAbortOnlySignalListener,
   'no-add-issue-string': noAddIssueString,
   'no-silent-catch': noSilentCatch,
   'no-unhandled-readline-error': noUnhandledReadlineError,
@@ -452,6 +454,13 @@ export const base: Concept = {
         name: 'zukhruf/base/process-state',
         files: SOURCE,
         rules: { 'zukhruf/no-process-global-write': 'error' },
+      },
+      {
+        // A program that only aborts its work at Ctrl-C ends with exit code 0,
+        // so its parent sees a process that completed its work.
+        name: 'zukhruf/base/termination-signals',
+        files: SOURCE,
+        rules: { 'zukhruf/no-abort-only-signal-listener': 'error' },
       },
       {
         // A module-scope `let` is a global, and the functions that read it

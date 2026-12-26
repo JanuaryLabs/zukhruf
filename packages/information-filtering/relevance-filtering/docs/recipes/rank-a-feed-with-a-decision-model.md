@@ -21,7 +21,7 @@ llama serve -hf LiquidAI/d1-2B-GGUF:Q8_0
 ```
 
 ```sh
-npm install @zukhruf/relevance-filtering @zukhruf/model-middleware @zukhruf/async ai @ai-sdk/typesafe-ai zod
+npm install @zukhruf/relevance-filtering @zukhruf/model-middleware @zukhruf/async @zukhruf/shutdown ai @ai-sdk/typesafe-ai zod
 ```
 
 ```ts title="rank-with-a-decision-model.ts"
@@ -34,6 +34,7 @@ import {
   wrapDecisionModel,
 } from '@zukhruf/model-middleware';
 import { DecisionScorer, UtilityThreshold } from '@zukhruf/relevance-filtering';
+import { Shutdown } from '@zukhruf/shutdown';
 
 // One call for each article asks the questions of all the interests, and at
 // most 8 calls reach the server at once: two times its 4 slots.
@@ -122,14 +123,13 @@ const interests = [
 // A missed article costs three times as much as a false notification.
 const notify = new UtilityThreshold({ falseAlarm: 1, miss: 3 });
 // Ctrl-C stops the questions to the model.
-const stop = new AbortController();
-process.once('SIGINT', () => stop.abort());
+using shutdown = new Shutdown();
 
 const scored = await Promise.all(
   interests.map(async ({ name, description }) => ({
     name,
     scores: await new DecisionScorer({ model, description }).score(stream, {
-      signal: stop.signal,
+      signal: shutdown.signal,
     }),
   })),
 );

@@ -4,10 +4,9 @@ import { describe, test } from 'node:test';
 import { Linter } from 'eslint';
 import tseslint from 'typescript-eslint';
 
-import { Command } from '@zukhruf/process';
-
 import { fixtureWorkspace } from '../testing/fixture-workspace.ts';
 import { typescriptRuleTester } from '../testing/rule-tester.ts';
+import { runModule } from '../testing/run-module.ts';
 import rule from './top-level-await.ts';
 
 const awaitMain = [{ messageId: 'awaitMain' }];
@@ -28,14 +27,9 @@ function fixed(code: string): string {
   ).output;
 }
 
-async function runProgram(
-  code: string,
-): Promise<{ stdout: string; exitCode: number | undefined }> {
-  const { stdout, exitCode } = await new Command(
-    process.execPath,
-    ['--input-type=module', '--eval', code],
-    { env: process.env, clock: globalThis },
-  ).run();
+/** What a parent sees of a program: what it prints and how it ends. */
+async function seenByParent(code: string) {
+  const { stdout, exitCode } = await runModule(code);
   return { stdout, exitCode };
 }
 
@@ -57,8 +51,8 @@ describe('top-level-await', () => {
     // Act
     const runs = await Promise.all(
       programs.map(async (code) => ({
-        before: await runProgram(code),
-        after: await runProgram(fixed(code)),
+        before: await seenByParent(code),
+        after: await seenByParent(fixed(code)),
       })),
     );
 
