@@ -36,6 +36,7 @@ const run = join(
   'scripts',
   `run${extname(import.meta.filename)}`,
 );
+const runBun = join(dirname(run), `run-bun${extname(run)}`);
 const node =
   extname(run) === '.ts' ? 'node --conditions=@zukhruf/source' : 'node';
 
@@ -46,12 +47,14 @@ const dockerEngine: TargetConfiguration['inputs'] = [
   { env: 'DOCKER_CONTEXT' },
   { env: 'DOCKER_HOST' },
 ];
-const machine: TargetConfiguration['inputs'] = [
-  { runtime: 'node -p process.version+process.platform+process.arch' },
-  ...dockerEngine,
-];
+const nodeRuntime = {
+  runtime: 'node -p process.version+process.platform+process.arch',
+};
+const machine: TargetConfiguration['inputs'] = [nodeRuntime, ...dockerEngine];
 // `bun --revision` names neither the platform nor the CPU type.
+// Node starts `bun test` (ADR 0041), so its version is in the key too.
 const bunMachine: TargetConfiguration['inputs'] = [
+  nodeRuntime,
   { runtime: 'bun --revision' },
   { runtime: 'bun -p process.platform+process.arch' },
   ...dockerEngine,
@@ -96,6 +99,11 @@ const runnerFiles = [
   ),
   join(import.meta.dirname, '..', '..', 'test.json'),
 ] as const;
+const bunRunnerFiles = [
+  runBun,
+  join(import.meta.dirname, `test-file${extname(import.meta.filename)}`),
+  join(import.meta.dirname, '..', '..', 'test.json'),
+] as const;
 
 /**
  * Gives the `test` target, a `node --test` run, to each project root that
@@ -111,7 +119,8 @@ const runnerFiles = [
  * and runs the tests of a file at the same time, so `flags` takes no
  * `--test-concurrency` and no `--test-isolation=none` (ADR 0026). With the
  * option `bun`, each of these projects also gets `test-bun`, the same test
- * files on `bun test` (ADR 0038).
+ * files on `bun test` (ADR 0038), and a file after `--` narrows it too (ADR
+ * 0041).
  */
 export const createNodes: CreateNodes<TestOptions> = [
   `{package.json,**/package.json,project.json,**/project.json,**/*.test.{ts,mts,cts,js,mjs},**/{vite,vitest}.config.{js,ts,mjs,mts,cjs,cts},${modFiles}}`,
@@ -216,17 +225,25 @@ export const createNodes: CreateNodes<TestOptions> = [
           executor: 'nx:run-commands',
           options: {
             command: [
-              `bun test --parallel --concurrent --timeout=${timeout}`,
+              `${node} "${normalizePath(relative(projectRoot, runBun))}" --parallel --concurrent --timeout=${timeout}`,
               ...notTestFiles.map(
                 (pattern) => `--path-ignore-patterns="${pattern}"`,
               ),
+              ...bunSelection(tests),
               '{args}',
-              ...bunPaths(tests),
             ].join(' '),
             cwd: '{projectRoot}',
           },
           cache: true,
-          inputs: [...projectFiles, ...bunMachine, ...bunInstrumentation],
+          inputs: [
+            ...projectFiles,
+            ...bunMachine,
+            ...instrumentation,
+            ...bunInstrumentation,
+            ...scriptInputs(context.workspaceRoot, bunRunnerFiles).filter(
+              (input) => typeof input === 'string',
+            ),
+          ],
           dependsOn: ['^build'],
         };
         return {
@@ -266,10 +283,11 @@ function selection(tests: string[]) {
 
 // Each top-level folder with test files, and each test file directly in the
 // root, as `.` would run every folder. Without `./`, Bun takes a word as a part
-// of any path: `src` also runs `fixtures/inner/src`.
-function bunPaths(tests: string[]) {
+// of any path: `src` also runs `fixtures/inner/src`. Each is marked for
+// `run-bun.ts`, which drops them when the run names its own test files.
+function bunSelection(tests: string[]) {
   const paths = new Set(tests.map((test) => `./${test.replace(/\/.*$/s, '')}`));
-  return [...paths].toSorted().map((path) => `"${path}"`);
+  return [...paths].toSorted().map((path) => `--selection="${path}"`);
 }
 
 function isVite(module: unknown): module is typeof import('vite') {

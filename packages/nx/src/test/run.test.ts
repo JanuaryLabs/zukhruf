@@ -10,6 +10,7 @@ import { parseJson } from '@nx/devkit';
 import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 import { Command } from '@zukhruf/process';
+import { waitFor } from '@zukhruf/testing/async';
 
 const pluginEntry = fileURLToPath(import.meta.resolve('@zukhruf/nx/test'));
 // The script that the test target runs, in `scripts/` next to the plugin.
@@ -66,6 +67,54 @@ void test.each(
         lines.join('\n'),
       );
     }),
+);
+
+void test.each(['SIGINT', 'SIGTERM', 'SIGHUP'] as const, (signal) =>
+  test(`a ${signal} to the runner ends a program that a test started`, async (t) => {
+    await using folder = await new TemporaryFiles().directory('zukhruf-nx-');
+    await mkdir(join(folder.path, 'src'));
+    // The program ends by itself after 30 s, so a run that leaves it fails and
+    // leaves nothing on the machine; `ran-on` tells that end from a signal.
+    await writeFile(
+      join(folder.path, 'src/starts.test.mjs'),
+      [
+        "import { spawn } from 'node:child_process';",
+        "import { test } from 'node:test';",
+        "test('starts a program', async () => {",
+        "  const program = spawn('sh', ['-c', 'sleep 30; echo > ran-on'], { stdio: 'ignore' });",
+        '  console.log(`program ${program.pid}`);',
+        '  await new Promise((resolve) => setTimeout(resolve, 60_000));',
+        '});',
+        '',
+      ].join('\n'),
+    );
+    await using run = await new Command(
+      process.execPath,
+      [
+        runner,
+        '--test',
+        '--test-reporter=spec',
+        '--selection=src/**/*.test.mjs',
+      ],
+      {
+        cwd: folder.path,
+        env: { ...process.env, NODE_TEST_CONTEXT: undefined },
+        clock: globalThis,
+      },
+    ).start({ ready: { line: /^program \d+$/ }, signal: t.signal });
+    const program = Number(run.readyLine.slice('program '.length));
+
+    run.signal(signal);
+    await run.ended;
+    await waitFor(
+      () => {
+        assert.throws(() => process.kill(program, 0), { code: 'ESRCH' });
+      },
+      { signal: t.signal },
+    );
+
+    assert.deepEqual(await readdir(folder.path), ['src']);
+  }),
 );
 
 // A test file whose tests each record their start in `starts` and then wait

@@ -40,39 +40,21 @@ import { SocketStore } from '@zukhruf/mutex/socket';
 import { PipeEndpoint } from '@zukhruf/pipes';
 import { Command, type End } from '@zukhruf/process';
 
-import { testFile } from '../test-file.ts';
+import { runWords } from '../test-file.ts';
 
 // A URL, since Node reads a Windows path in `--import` as a URL scheme.
 const concurrentTests = pathToFileURL(
   join(import.meta.dirname, `concurrent-tests${extname(import.meta.filename)}`),
 ).href;
 
-const selectionMarker = '--selection=';
-const stateMarker = '--failed-first=';
-const namesTestFile = (word: string) =>
-  !word.startsWith('-') && testFile.test(word);
-
-// The words are Node's own flags with the runner's two markers among them,
+// The words are Node's own flags with the markers of the target among them,
 // which parseArgs cannot read without a definition of each flag of Node.
-function runOf(words: readonly string[]) {
-  const forwarded = words.filter(
-    (word) =>
-      !word.startsWith(selectionMarker) && !word.startsWith(stateMarker),
-  );
-  const selection = words
-    .filter((word) => word.startsWith(selectionMarker))
-    .map((word) => word.slice(selectionMarker.length));
-  const named = forwarded.filter(namesTestFile);
-  return {
-    state: words
-      .findLast((word) => word.startsWith(stateMarker))
-      ?.slice(stateMarker.length),
-    others: forwarded.filter((word) => !namesTestFile(word)),
-    files: named.length > 0 ? named : selection,
-  };
-}
-
-const { state, others, files } = runOf(process.argv.slice(2));
+const stateMarker = '--failed-first=';
+const { others: flags, files } = runWords(process.argv.slice(2));
+const state = flags
+  .findLast((word) => word.startsWith(stateMarker))
+  ?.slice(stateMarker.length);
+const others = flags.filter((word) => !word.startsWith(stateMarker));
 
 // One entry of Node's rerun state: a test or a suite that passed, keyed by
 // its file, line and column (doc/api/test.md, "Rerunning failed tests").
@@ -129,7 +111,8 @@ const asFirstAttempt = (entries: [string, Passed][]) => [
 // node --test reads no stdin. On POSIX the test process starts in its own
 // session (process ADR 0004), so the Ctrl-C of a terminal reaches only this
 // process, which passes it on, as it passes on SIGTERM and SIGHUP (process
-// ADR 0011).
+// ADR 0011). It passes each on to the group, as a terminal does, so a program
+// that a test started ends too.
 const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
 // A run that the runner passed a signal on to ends the runner's work: no
 // second run starts after it.
@@ -238,7 +221,7 @@ async function nodeTest(rerun: readonly string[]): Promise<End> {
     interrupted.abort(signal);
     // On Windows the console gives a Ctrl-C to the test process too, and
     // node.signal() ends that process at once, before it can report.
-    if (process.platform !== 'win32') node.signal(signal);
+    if (process.platform !== 'win32') node.signal(signal, { to: 'group' });
   };
   for (const signal of signals) process.on(signal, forward);
   try {
