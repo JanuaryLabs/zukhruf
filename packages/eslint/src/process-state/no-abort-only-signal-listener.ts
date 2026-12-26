@@ -86,7 +86,7 @@ const rule: Rule.RuleModule = {
     schema: [],
     messages: {
       onlyAborts:
-        'This listener only aborts, so after Ctrl-C the process ends with exit code 0, as a process that completed its work does: `node app.js && next` runs `next`, and a container reports a success. Write `using shutdown = new Shutdown();` of @zukhruf/shutdown and give `shutdown.signal` to the work: the process then dies by the termination signal, and its parent sees an interrupted process.',
+        'This listener only aborts, so after Ctrl-C the process ends with exit code 0, as a process that completed its work does: `node app.js && next` runs `next`, and a container reports a success. Write `using shutdown = new Shutdown();` of @zukhruf/shutdown and give `shutdown.signal` to the work: the process then dies by the termination signal, and its parent sees an interrupted process. Write `const` in place of `using` when the work goes on after the end of the scope, as a server does, because `using` aborts the signal there.',
     },
   },
   create(context) {
