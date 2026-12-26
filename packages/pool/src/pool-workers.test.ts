@@ -2347,6 +2347,44 @@ describe(
       assert.deepEqual([stored?.state, stored?.retryCount], ['failed', 1]);
       assert.equal(workers.runs, 2);
     });
+
+    test('a worker whose run throws a plain error stays: the next job runs on the same process, and no other worker starts', async (t) => {
+      // Each run gives the id of the worker's process: "throw" as the message
+      // of its error, "pid" as its output.
+      class Throwing extends Pid {
+        override async run(text: string): Promise<string> {
+          if (text === 'throw') throw new Error(String(await this.pid()));
+          return super.run(text);
+        }
+      }
+      await using folder = await new TemporaryFiles().directory('pool-');
+      const store = join(folder.path, 'store.sqlite');
+      await using clock = new TestClock(t, start);
+      let created = 0;
+      await using _owner = lendingOn(clock, store, {
+        size: new Fixed(1),
+        startup: new OnDemand(),
+        eviction: new NoEviction(),
+        create: () => {
+          created++;
+          const worker = new Throwing({});
+          worker.release();
+          return worker;
+        },
+      });
+      await using pool = new Pool({ kind: echo(), store, clock });
+      const thrown = await pool.start('throw');
+      const failure: unknown = await thrown
+        .result({ signal: t.signal })
+        .catch((error: unknown) => error);
+
+      const next = await pool.start('pid');
+      const pid = await next.result({ signal: t.signal });
+
+      assert.ok(failure instanceof JobFailedError);
+      assert.deepEqual(failure.cause, new Error(pid));
+      assert.equal(created, 1);
+    });
   },
 );
 
