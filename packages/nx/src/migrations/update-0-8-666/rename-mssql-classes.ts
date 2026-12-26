@@ -8,6 +8,16 @@ import {
 } from '@nx/devkit';
 import * as ts from 'typescript';
 
+import {
+  type Declaration,
+  type Specifier,
+  type UnfollowedUse,
+  exportedName,
+  quoted,
+  readDeclaration,
+  unfollowedUses,
+} from '../typescript-rewrite/module-uses.ts';
+
 const name = 'rename-mssql-classes';
 
 const SOURCE = /\.[cm]?tsx?$/;
@@ -24,25 +34,11 @@ const renamed: ReadonlyMap<string, string> = new Map([
 /** The type of @zukhruf/sql/mssql that is now a port of @zukhruf/sql/sqlserver. */
 const MOVED = 'SqlServerConnection';
 
-/** MSSQL in any text: `@zukhruf/sql/mssql-x` does not name it. */
-const NAMED = new RegExp(`${RegExp.escape(MSSQL)}(?![\\w-])`);
+/** The names that @zukhruf/sql/mssql no longer exports. */
+const old = [...renamed.keys(), MOVED];
 
 const and = new Intl.ListFormat('en-GB', { type: 'conjunction' });
 const or = new Intl.ListFormat('en-GB', { type: 'disjunction' });
-
-type Specifier = ts.ImportSpecifier | ts.ExportSpecifier;
-
-/** A named import or re-export of a module at the top level of a file. */
-interface Declaration {
-  readonly form: 'import' | 'export';
-  readonly node: ts.ImportDeclaration | ts.ExportDeclaration;
-  readonly module: ts.StringLiteral;
-  /** `import type { … }` or `export type { … }`. */
-  readonly typeOnly: boolean;
-  readonly elements: ts.NodeArray<Specifier>;
-  /** The last name, after which a moved name joins. */
-  readonly last: Specifier;
-}
 
 /** A specifier of SqlServerConnection that moves to @zukhruf/sql/sqlserver. */
 interface Move {
@@ -62,8 +58,9 @@ interface Move {
  * stays, and a re-export keeps the name that the file exported. An import or
  * a re-export of SqlServerConnection moves to @zukhruf/sql/sqlserver. A use
  * of @zukhruf/sql/mssql whose names this cannot know (import(), a type
- * import(), a namespace import, export *, a string) stays, and is a next step with
- * its file, its line and the step to take by hand. Each change is a next step.
+ * import(), a namespace import, export *, a string, a declare module block, a
+ * JSDoc @import, a reference directive) stays, and is a next step with its
+ * file, its line and the step to take by hand. Each change is a next step.
  */
 export default async function renameMssqlClasses(
   tree: Tree,
@@ -73,7 +70,7 @@ export default async function renameMssqlClasses(
     if (!SOURCE.test(path)) return;
     if (path.split('/').includes('dist')) return;
     const before = tree.read(path, 'utf8');
-    if (before === null || !NAMED.test(before)) return;
+    if (!before?.includes(MSSQL)) return;
     const after = renameFile(path, before, nextSteps);
     if (after !== before) tree.write(path, after);
   });
@@ -88,10 +85,15 @@ function renameFile(path: string, text: string, nextSteps: string[]): string {
     ts.ScriptTarget.Latest,
     true,
   );
-  const where = (node: ts.Node): string =>
-    `${path}:${source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1}`;
-  warnUnfollowed(source, where, nextSteps);
-  const declarations = source.statements.flatMap(readDeclaration);
+  const lineAt = (start: number): string =>
+    `${path}:${source.getLineAndCharacterOfPosition(start).line + 1}`;
+  const where = (node: ts.Node): string => lineAt(node.getStart(source));
+  for (const use of unfollowedUses(source, new Set([MSSQL])))
+    for (const step of stepsByHand(use))
+      nextSteps.push(`${name}: ${lineAt(use.start)} ${step}`);
+  const declarations = source.statements.flatMap(
+    (statement) => readDeclaration(statement) ?? [],
+  );
   const checker = bindFile(source);
   const changes: StringChange[] = [];
   const replace = (node: ts.Node, replacement: string): void => {
@@ -105,7 +107,7 @@ function renameFile(path: string, text: string, nextSteps: string[]): string {
   for (const declaration of declarations) {
     if (declaration.module.text !== MSSQL) continue;
     for (const element of declaration.elements) {
-      const imported = (element.propertyName ?? element.name).text;
+      const imported = exportedName(element);
       if (imported === MOVED) {
         moves.push({ from: declaration, element });
         continue;
@@ -151,49 +153,6 @@ function renameFile(path: string, text: string, nextSteps: string[]): string {
   }
   changes.push(...moveChanges(source, declarations, moves, where, nextSteps));
   return applyChangesToString(text, changes);
-}
-
-function readDeclaration(statement: ts.Statement): Declaration[] {
-  const found = readNamed(statement);
-  if (found === undefined) return [];
-  const last = found.elements.at(-1);
-  // `import {} from '…'` names nothing to rename or move, and nothing joins it.
-  if (last === undefined) return [];
-  return [{ ...found, last }];
-}
-
-function readNamed(
-  statement: ts.Statement,
-): Omit<Declaration, 'last'> | undefined {
-  if (
-    ts.isImportDeclaration(statement) &&
-    ts.isStringLiteral(statement.moduleSpecifier) &&
-    statement.importClause?.namedBindings !== undefined &&
-    ts.isNamedImports(statement.importClause.namedBindings)
-  )
-    return {
-      form: 'import',
-      node: statement,
-      module: statement.moduleSpecifier,
-      typeOnly:
-        statement.importClause.phaseModifier === ts.SyntaxKind.TypeKeyword,
-      elements: statement.importClause.namedBindings.elements,
-    };
-  if (
-    ts.isExportDeclaration(statement) &&
-    statement.moduleSpecifier !== undefined &&
-    ts.isStringLiteral(statement.moduleSpecifier) &&
-    statement.exportClause !== undefined &&
-    ts.isNamedExports(statement.exportClause)
-  )
-    return {
-      form: 'export',
-      node: statement,
-      module: statement.moduleSpecifier,
-      typeOnly: statement.isTypeOnly,
-      elements: statement.exportClause.elements,
-    };
-  return undefined;
 }
 
 /**
@@ -309,7 +268,11 @@ function moveChanges(
           start,
           length: target.module.getEnd() - start,
         },
-        { type: ChangeType.Insert, index: start, text: quoted(target.module) },
+        {
+          type: ChangeType.Insert,
+          index: start,
+          text: quoted(target.module, SQLSERVER),
+        },
       );
     }
     if (joining.length === 0) continue;
@@ -327,7 +290,7 @@ function moveChanges(
     changes.push({
       type: ChangeType.Insert,
       index: first.node.getEnd(),
-      text: `\n${form} type { ${joining.map(({ element }) => moved(element, true)).join(', ')} } from ${quoted(first.module)};`,
+      text: `\n${form} type { ${joining.map(({ element }) => moved(element, true)).join(', ')} } from ${quoted(first.module, SQLSERVER)};`,
     });
   }
   return changes;
@@ -342,19 +305,14 @@ function moved(element: Specifier, typeOnly: boolean): string {
   return typeOnly ? text : `type ${text}`;
 }
 
-/** SQLSERVER in the quotes of `module`. */
-function quoted(module: ts.StringLiteral): string {
-  const quote = module.getText().startsWith("'") ? "'" : '"';
-  return `${quote}${SQLSERVER}${quote}`;
-}
-
 /** The removal of one specifier from a declaration that keeps others, with the comma that joins it. */
 function removal(
   source: ts.SourceFile,
   declaration: Declaration,
   element: Specifier,
 ): StringChange {
-  const next = declaration.elements[declaration.elements.indexOf(element) + 1];
+  const elements: readonly Specifier[] = declaration.elements;
+  const next = elements[elements.indexOf(element) + 1];
   if (next !== undefined) {
     const start = element.getStart(source);
     return {
@@ -371,112 +329,63 @@ function removal(
   };
 }
 
-/**
- * Adds a next step for each use of @zukhruf/sql/mssql whose names this cannot know: an
- * import() of it, a type import() of the module or of a changed name, a
- * changed name read through a namespace import, an export *, and a string
- * that names it.
- */
-function warnUnfollowed(
-  source: ts.SourceFile,
-  where: (node: ts.Node) => string,
-  nextSteps: string[],
-): void {
-  const warn = (node: ts.Node, message: string): void => {
-    nextSteps.push(`${name}: ${where(node)} ${message}`);
-  };
-  const old = [...renamed.keys(), MOVED];
+/** What a use of @zukhruf/sql/mssql that stays does, and the step to take by hand; none when it reads no changed name. */
+function stepsByHand(use: UnfollowedUse): string[] {
   const steps = `${and.format([...renamed].map(([from, to]) => `${to} in place of ${from}`))}, and ${MOVED} from '${SQLSERVER}'`;
-  const namespaces = new Set<string>();
-  for (const statement of source.statements.filter(ts.isImportDeclaration)) {
-    const bindings = statement.importClause?.namedBindings;
-    if (
-      bindings !== undefined &&
-      ts.isNamespaceImport(bindings) &&
-      isMssql(statement.moduleSpecifier)
-    )
-      namespaces.add(bindings.name.text);
-  }
-  const fix = (read: string): string =>
-    read === MOVED
-      ? `import ${MOVED} from '${SQLSERVER}'`
-      : `read ${String(renamed.get(read))} of '${MSSQL}'`;
-  const visit = (node: ts.Node): void => {
-    if (ts.isImportDeclaration(node)) return;
-    if (ts.isExportDeclaration(node)) {
-      if (
-        isMssql(node.moduleSpecifier) &&
-        (node.exportClause === undefined ||
-          ts.isNamespaceExport(node.exportClause))
-      )
-        warn(
-          node,
-          `re-exports every name of '${MSSQL}', which no longer exports ${and.format(old)}, so it stays; where a module reads them through this file, read ${steps} by hand.`,
-        );
-      return;
-    }
-    if (
-      ts.isCallExpression(node) &&
-      node.expression.kind === ts.SyntaxKind.ImportKeyword &&
-      isMssql(node.arguments[0])
-    ) {
-      warn(
-        node,
+  switch (use.kind) {
+    case 'import-call':
+      return [
         `loads '${MSSQL}' with import(), so it stays; where it reads ${or.format(old)}, read ${steps} by hand.`,
-      );
-      return;
-    }
-    if (
-      ts.isImportTypeNode(node) &&
-      ts.isLiteralTypeNode(node.argument) &&
-      isMssql(node.argument.literal)
-    ) {
-      if (node.qualifier === undefined) {
-        warn(
-          node,
-          `names the module '${MSSQL}' in a type, so it stays; where it reads ${or.format(old)}, name ${steps} by hand.`,
-        );
-        return;
-      }
-      const read = leftmost(node.qualifier);
-      if (old.includes(read))
-        warn(
-          node,
-          `names ${read} as import('${MSSQL}').${read}, which '${MSSQL}' no longer exports, so it stays; ${fix(read)} by hand.`,
-        );
-      return;
-    }
-    if (ts.isPropertyAccessExpression(node) || ts.isQualifiedName(node)) {
-      const [namespace, read] = ts.isPropertyAccessExpression(node)
-        ? [node.expression, node.name]
-        : [node.left, node.right];
-      if (
-        ts.isIdentifier(namespace) &&
-        namespaces.has(namespace.text) &&
-        old.includes(read.text)
-      )
-        warn(
-          node,
-          `reads ${read.text} through a namespace import of '${MSSQL}', which no longer exports it, so it stays; ${fix(read.text)} by hand.`,
-        );
-    }
-    if (
-      (ts.isStringLiteral(node) || ts.isTemplateLiteralToken(node)) &&
-      NAMED.test(node.text)
-    )
-      warn(
-        node,
+      ];
+    case 'namespace-import':
+      // Each `binding.name` read has a step of its own; other reads have none.
+      return [];
+    case 'namespace-read':
+      return old.includes(use.name)
+        ? [
+            `reads ${use.name} through a namespace import of '${MSSQL}', which no longer exports it, so it stays; ${fix(use.name)} by hand.`,
+          ]
+        : [];
+    case 'export-star':
+      return [
+        `re-exports every name of '${MSSQL}', which no longer exports ${and.format(old)}, so it stays; where a module reads them through this file, read ${steps} by hand.`,
+      ];
+    case 'import-type':
+      return [
+        `names the module '${MSSQL}' in a type, so it stays; where it reads ${or.format(old)}, name ${steps} by hand.`,
+      ];
+    case 'import-type-read':
+      return old.includes(use.name)
+        ? [
+            `names ${use.name} as import('${MSSQL}').${use.name}, which '${MSSQL}' no longer exports, so it stays; ${fix(use.name)} by hand.`,
+          ]
+        : [];
+    case 'string':
+      return [
         `names '${MSSQL}' in a string, so it stays; where it imports ${or.format(old)}, import ${steps} by hand.`,
-      );
-    ts.forEachChild(node, visit);
-  };
-  visit(source);
+      ];
+    case 'nested-declaration':
+    case 'jsdoc-import': {
+      const read = use.names.filter((each) => old.includes(each));
+      const place =
+        use.kind === 'jsdoc-import'
+          ? 'a JSDoc @import'
+          : 'a declare module block';
+      return read.length === 0
+        ? []
+        : [
+            `names ${and.format(read)} of '${MSSQL}' in ${place}, so it stays; ${and.format(read.map(fix))} by hand.`,
+          ];
+    }
+    case 'types-reference':
+      return [
+        `loads the types of '${MSSQL}' with a reference directive, so it stays; where the file reads ${or.format(old)}, read ${steps} by hand.`,
+      ];
+  }
 }
 
-function isMssql(node: ts.Node | undefined): boolean {
-  return node !== undefined && ts.isStringLiteral(node) && node.text === MSSQL;
-}
-
-function leftmost(name: ts.EntityName): string {
-  return ts.isQualifiedName(name) ? leftmost(name.left) : name.text;
+function fix(read: string): string {
+  return read === MOVED
+    ? `import ${MOVED} from '${SQLSERVER}'`
+    : `read ${String(renamed.get(read))} of '${MSSQL}'`;
 }

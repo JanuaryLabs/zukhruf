@@ -255,6 +255,25 @@ export type Borrowed = sql.SqlServerConnection;
 `,
       warning: `1 re-exports every name of '@zukhruf/sql/mssql', which no longer exports SqlServerDataSource, SqlServerTransaction and SqlServerConnection, so it stays; where a module reads them through this file, read ${steps} by hand.`,
     },
+    {
+      code: `declare module '@acme/app' {
+  import { SqlServerDataSource, type SqlServerConnection, SqlServerDataSourceOptions } from '@zukhruf/sql/mssql';
+}
+`,
+      warning: `2 names SqlServerDataSource and SqlServerConnection of '@zukhruf/sql/mssql' in a declare module block, so it stays; read MssqlDataSource of '@zukhruf/sql/mssql' and import SqlServerConnection from '@zukhruf/sql/sqlserver' by hand.`,
+    },
+    {
+      code: `/** @import { SqlServerTransaction, SqlServerDataSourceOptions } from '@zukhruf/sql/mssql' */
+export const port = 1433;
+`,
+      warning: `1 names SqlServerTransaction of '@zukhruf/sql/mssql' in a JSDoc @import, so it stays; read MssqlTransaction of '@zukhruf/sql/mssql' by hand.`,
+    },
+    {
+      code: `/// <reference types="@zukhruf/sql/mssql" />
+export const port = 1433;
+`,
+      warning: `1 loads the types of '@zukhruf/sql/mssql' with a reference directive, so it stays; where the file reads ${names}, read ${steps} by hand.`,
+    },
   ],
   ({ code, warning }) =>
     test(`${warning.slice(2, 90)}… stays, and a next step says what to do by hand`, async () => {
@@ -282,6 +301,14 @@ import * as mssql from '@zukhruf/sql/mssql';
 export type Ports = [SqlServerConnection, SqlServerDataSource, SqlServerTransaction, Other];
 export const build = (options: SqlServerDataSourceOptions) => new MssqlDataSource(options);
 export const Transaction = mssql.MssqlTransaction;
+`,
+    ],
+    [
+      'libs/store/src/source.ts',
+      `/** @import { MssqlDataSource } from '@zukhruf/sql/mssql' */
+declare module '@acme/app' {
+  import { MssqlDataSource } from '@zukhruf/sql/mssql';
+}
 `,
     ],
     [

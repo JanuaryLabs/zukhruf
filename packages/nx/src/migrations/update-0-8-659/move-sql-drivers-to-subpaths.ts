@@ -8,6 +8,16 @@ import {
 } from '@nx/devkit';
 import * as ts from 'typescript';
 
+import {
+  type Declaration,
+  type Specifier,
+  type UnfollowedUse,
+  exportedName,
+  quoted,
+  readDeclaration,
+  unfollowedUses,
+} from '../typescript-rewrite/module-uses.ts';
+
 const name = 'move-sql-drivers-to-subpaths';
 
 const SOURCE = /\.[cm]?tsx?$/;
@@ -19,19 +29,10 @@ type Driver =
 interface Port {
   readonly path: string;
   readonly drivers: ReadonlyMap<string, Driver>;
-  /** The path in any text: `@zukhruf/sql/postgres-js` does not name `@zukhruf/sql/postgres`. */
-  readonly named: RegExp;
 }
 
 function port(path: string, drivers: [string, Driver][]): [string, Port] {
-  return [
-    path,
-    {
-      path,
-      drivers: new Map(drivers),
-      named: new RegExp(`${RegExp.escape(path)}(?![\\w-])`),
-    },
-  ];
+  return [path, { path, drivers: new Map(drivers) }];
 }
 
 /** The names of each port entry that moved to a driver entry (sql ADR 0020). */
@@ -50,24 +51,6 @@ const ports: ReadonlyMap<string, Port> = new Map([
 
 const and = new Intl.ListFormat('en-GB', { type: 'conjunction' });
 const or = new Intl.ListFormat('en-GB', { type: 'disjunction' });
-
-type Specifier = ts.ImportSpecifier | ts.ExportSpecifier;
-
-/** A named import or re-export of a module at the top level of a file. */
-type Declaration =
-  | {
-      readonly form: 'import';
-      readonly node: ts.ImportDeclaration;
-      readonly clause: ts.ImportClause;
-      readonly module: ts.StringLiteral;
-      readonly elements: readonly ts.ImportSpecifier[];
-    }
-  | {
-      readonly form: 'export';
-      readonly node: ts.ExportDeclaration;
-      readonly module: ts.StringLiteral;
-      readonly elements: readonly ts.ExportSpecifier[];
-    };
 
 /** The names of a file that move to one driver entry, as imports or as re-exports. */
 interface Group {
@@ -89,8 +72,9 @@ interface Group {
  * entry, into the import or re-export of that entry the file has, and a
  * declaration left with no name goes. A use of a port entry whose names this
  * cannot know (import(), a type import(), a namespace import, export *, a
- * string) stays, and is a next step with its file, its line and the step to
- * take by hand. Each move is a next step.
+ * string, a declare module block, a JSDoc @import, a reference directive)
+ * stays, and is a next step with its file, its line and the step to take by
+ * hand. Each move is a next step.
  */
 export default async function moveSqlDriversToSubpaths(
   tree: Tree,
@@ -110,10 +94,14 @@ export default async function moveSqlDriversToSubpaths(
 
 function moveFile(path: string, text: string, nextSteps: string[]): string {
   const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
-  const where = (node: ts.Node): string =>
-    `${path}:${source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1}`;
-  warnUnfollowed(source, where, nextSteps);
-  const declarations = source.statements.flatMap(readDeclarations);
+  const lineAt = (start: number): string =>
+    `${path}:${source.getLineAndCharacterOfPosition(start).line + 1}`;
+  for (const use of unfollowedUses(source, new Set(ports.keys())))
+    for (const step of stepsByHand(use))
+      nextSteps.push(`${name}: ${lineAt(use.start)} ${step}`);
+  const declarations = source.statements.flatMap(
+    (statement) => readDeclaration(statement) ?? [],
+  );
   const groups = new Map<string, Group>();
   /** The new text of each statement that changes; an empty list deletes it. */
   const parts = new Map<ts.Statement, string[]>();
@@ -125,18 +113,19 @@ function moveFile(path: string, text: string, nextSteps: string[]): string {
   for (const declaration of declarations) {
     const from = ports.get(declaration.module.text);
     if (from === undefined) continue;
-    const kept = declaration.elements.filter(
+    const elements: readonly Specifier[] = declaration.elements;
+    const kept = elements.filter(
       (element) => !from.drivers.has(exportedName(element)),
     );
-    if (kept.length === declaration.elements.length) continue;
+    if (kept.length === elements.length) continue;
     const byDriver = Map.groupBy<Driver | undefined, Specifier>(
-      declaration.elements,
+      elements,
       (element) => from.drivers.get(exportedName(element)),
     );
     for (const [driver, moved] of byDriver) {
       if (driver === undefined) continue;
       nextSteps.push(
-        `${name}: ${where(declaration.node)} ${declaration.form === 'import' ? 'imports' : 're-exports'} ${and.format(moved.map(exportedName))} from '${driver}', no longer from '${from.path}'`,
+        `${name}: ${lineAt(declaration.node.getStart(source))} ${declaration.form === 'import' ? 'imports' : 're-exports'} ${and.format(moved.map(exportedName))} from '${driver}', no longer from '${from.path}'`,
       );
       const key = `${declaration.form} ${driver}`;
       const group = groups.get(key);
@@ -165,8 +154,7 @@ function moveFile(path: string, text: string, nextSteps: string[]): string {
         declaration.module.text === group.driver,
     );
     if (target === undefined) {
-      const created = fresh(group.form, group.driver, first.module);
-      append(first.node, print(source, created, group.moved));
+      append(first.node, printNew(source, group));
       continue;
     }
     const bound = new Set(target.elements.map((element) => element.name.text));
@@ -203,80 +191,23 @@ function moveFile(path: string, text: string, nextSteps: string[]): string {
   return applyChangesToString(text, changes);
 }
 
-/** The name a specifier takes from its module. */
-function exportedName(element: Specifier): string {
-  return (element.propertyName ?? element.name).text;
-}
-
-function readDeclarations(statement: ts.Statement): Declaration[] {
-  if (
-    ts.isImportDeclaration(statement) &&
-    ts.isStringLiteral(statement.moduleSpecifier) &&
-    statement.importClause?.namedBindings !== undefined &&
-    ts.isNamedImports(statement.importClause.namedBindings)
-  )
-    return [
-      {
-        form: 'import',
-        node: statement,
-        clause: statement.importClause,
-        module: statement.moduleSpecifier,
-        elements: statement.importClause.namedBindings.elements,
-      },
-    ];
-  if (
-    ts.isExportDeclaration(statement) &&
-    statement.moduleSpecifier !== undefined &&
-    ts.isStringLiteral(statement.moduleSpecifier) &&
-    statement.exportClause !== undefined &&
-    ts.isNamedExports(statement.exportClause)
-  )
-    return [
-      {
-        form: 'export',
-        node: statement,
-        module: statement.moduleSpecifier,
-        elements: statement.exportClause.elements,
-      },
-    ];
-  return [];
-}
-
-/** An empty declaration of `form` from a driver entry, in the quotes of `quoted`. */
-function fresh(
-  form: Declaration['form'],
-  driver: Driver,
-  quoted: ts.StringLiteral,
-): Declaration {
-  const { factory } = ts;
-  const module = factory.createStringLiteral(
-    driver,
-    quoted.getText().startsWith("'"),
+/** The text of a new declaration of the moved names from their driver entry, in the quotes of the declaration they leave. */
+function printNew(source: ts.SourceFile, group: Group): string {
+  const typeOnly = group.moved.every((element) =>
+    ts.isTypeOnlyImportOrExportDeclaration(element),
   );
-  if (form === 'export')
-    return {
-      form,
-      node: factory.createExportDeclaration(
-        undefined,
-        false,
-        factory.createNamedExports([]),
-        module,
-      ),
-      module,
-      elements: [],
-    };
-  const clause = factory.createImportClause(
-    undefined,
-    undefined,
-    factory.createNamedImports([]),
-  );
-  return {
-    form,
-    node: factory.createImportDeclaration(undefined, clause, module),
-    clause,
-    module,
-    elements: [],
-  };
+  const names = group.moved.map((element) => {
+    const marker =
+      !typeOnly && ts.isTypeOnlyImportOrExportDeclaration(element)
+        ? 'type '
+        : '';
+    const alias =
+      element.propertyName === undefined
+        ? ''
+        : `${element.propertyName.getText(source)} as `;
+    return `${marker}${alias}${element.name.getText(source)}`;
+  });
+  return `${group.form}${typeOnly ? ' type' : ''} { ${names.join(', ')} } from ${quoted(group.from[0].module, group.driver)};`;
 }
 
 /**
@@ -346,123 +277,72 @@ function print(
     .printNode(ts.EmitHint.Unspecified, node, source);
 }
 
-/**
- * Adds a next step for each use of a port entry whose names this cannot know: an import()
- * of it, a type import() of the module or of a moved name, a moved name read
- * through a namespace import, an export *, and a string that names it.
- */
-function warnUnfollowed(
-  source: ts.SourceFile,
-  where: (node: ts.Node) => string,
-  nextSteps: string[],
-): void {
-  const warn = (node: ts.Node, message: string): void => {
-    nextSteps.push(`${name}: ${where(node)} ${message}`);
-  };
-  const namespaces = new Map<string, Port>();
-  for (const statement of source.statements.filter(ts.isImportDeclaration)) {
-    const bindings = statement.importClause?.namedBindings;
-    const from = findPort(statement.moduleSpecifier);
-    if (
-      bindings !== undefined &&
-      ts.isNamespaceImport(bindings) &&
-      from !== undefined
-    )
-      namespaces.set(bindings.name.text, from);
-  }
-  const visit = (node: ts.Node): void => {
-    if (ts.isImportDeclaration(node)) return;
-    if (ts.isExportDeclaration(node)) {
-      const from = findPort(node.moduleSpecifier);
-      if (
-        from !== undefined &&
-        (node.exportClause === undefined ||
-          ts.isNamespaceExport(node.exportClause))
-      )
-        warn(
-          node,
-          `re-exports every name of '${from.path}', which no longer exports ${and.format(from.drivers.keys())}, so it stays; re-export ${homes(from)} by hand.`,
-        );
-      return;
+/** What a use of a port entry that stays does, and the step to take by hand; none when it reads no moved name. */
+function stepsByHand(use: UnfollowedUse): string[] {
+  const from = ports.get(use.module);
+  if (from === undefined) return [];
+  switch (use.kind) {
+    case 'import-call':
+      return [
+        `loads '${from.path}' with import(), so it stays; where it reads ${or.format(from.drivers.keys())}, import ${homes(from.drivers)} by hand.`,
+      ];
+    case 'namespace-import':
+      // Each `binding.name` read has a step of its own; other reads have none.
+      return [];
+    case 'namespace-read': {
+      const driver = from.drivers.get(use.name);
+      return driver === undefined
+        ? []
+        : [
+            `reads ${use.name} through a namespace import of '${from.path}', which no longer exports it, so it stays; import ${use.name} from '${driver}' by hand.`,
+          ];
     }
-    if (
-      ts.isCallExpression(node) &&
-      node.expression.kind === ts.SyntaxKind.ImportKeyword
-    ) {
-      const from = findPort(node.arguments[0]);
-      if (from !== undefined) {
-        warn(
-          node,
-          `loads '${from.path}' with import(), so it stays; where it reads ${or.format(from.drivers.keys())}, import ${homes(from)} by hand.`,
-        );
-        return;
-      }
+    case 'export-star':
+      return [
+        `re-exports every name of '${from.path}', which no longer exports ${and.format(from.drivers.keys())}, so it stays; re-export ${homes(from.drivers)} by hand.`,
+      ];
+    case 'import-type':
+      return [
+        `names the module '${from.path}' in a type, so it stays; where it reads ${or.format(from.drivers.keys())}, name ${homes(from.drivers)} by hand.`,
+      ];
+    case 'import-type-read': {
+      const driver = from.drivers.get(use.name);
+      return driver === undefined
+        ? []
+        : [
+            `names ${use.name} as import('${from.path}').${use.name}, which '${from.path}' no longer exports, so it stays; write import('${driver}').${use.name} by hand.`,
+          ];
     }
-    if (ts.isImportTypeNode(node)) {
-      const from = ts.isLiteralTypeNode(node.argument)
-        ? findPort(node.argument.literal)
-        : undefined;
-      if (from === undefined) return;
-      if (node.qualifier === undefined) {
-        warn(
-          node,
-          `names the module '${from.path}' in a type, so it stays; where it reads ${or.format(from.drivers.keys())}, name ${homes(from)} by hand.`,
-        );
-        return;
-      }
-      const read = leftmost(node.qualifier);
-      const driver = from.drivers.get(read);
-      if (driver !== undefined)
-        warn(
-          node,
-          `names ${read} as import('${from.path}').${read}, which '${from.path}' no longer exports, so it stays; write import('${driver}').${read} by hand.`,
-        );
-      return;
-    }
-    if (ts.isPropertyAccessExpression(node) || ts.isQualifiedName(node))
-      warnNamespaceRead(node);
-    if (ts.isStringLiteral(node) || ts.isTemplateLiteralToken(node))
-      for (const from of ports.values())
-        if (from.named.test(node.text))
-          warn(
-            node,
-            `names '${from.path}' in a string, so it stays; where it imports ${or.format(from.drivers.keys())}, import ${homes(from)} by hand.`,
-          );
-    ts.forEachChild(node, visit);
-  };
-  const warnNamespaceRead = (
-    node: ts.PropertyAccessExpression | ts.QualifiedName,
-  ): void => {
-    const [namespace, read] = ts.isPropertyAccessExpression(node)
-      ? [node.expression, node.name]
-      : [node.left, node.right];
-    if (!ts.isIdentifier(namespace)) return;
-    const from = namespaces.get(namespace.text);
-    const driver = from?.drivers.get(read.text);
-    if (from !== undefined && driver !== undefined)
-      warn(
-        node,
-        `reads ${read.text} through a namespace import of '${from.path}', which no longer exports it, so it stays; import ${read.text} from '${driver}' by hand.`,
+    case 'string':
+      return [
+        `names '${from.path}' in a string, so it stays; where it imports ${or.format(from.drivers.keys())}, import ${homes(from.drivers)} by hand.`,
+      ];
+    case 'nested-declaration':
+    case 'jsdoc-import': {
+      const moved = new Map(
+        [...from.drivers].filter(([each]) => use.names.includes(each)),
       );
-  };
-  visit(source);
+      const place =
+        use.kind === 'jsdoc-import'
+          ? 'a JSDoc @import'
+          : 'a declare module block';
+      return moved.size === 0
+        ? []
+        : [
+            `names ${and.format(moved.keys())} of '${from.path}' in ${place}, so it stays; name ${homes(moved)} by hand.`,
+          ];
+    }
+    case 'types-reference':
+      return [
+        `loads the types of '${from.path}' with a reference directive, so it stays; where the file reads ${or.format(from.drivers.keys())}, import ${homes(from.drivers)} by hand.`,
+      ];
+  }
 }
 
-/** The port entry a module specifier names, if it names one. */
-function findPort(node: ts.Node | undefined): Port | undefined {
-  return node !== undefined && ts.isStringLiteral(node)
-    ? ports.get(node.text)
-    : undefined;
-}
-
-function leftmost(name: ts.EntityName): string {
-  return ts.isQualifiedName(name) ? leftmost(name.left) : name.text;
-}
-
-/** The moved names of a port entry, each after the driver entry that has it. */
-function homes(from: Port): string {
+/** Moved names, each before the driver entry that has it. */
+function homes(drivers: Port['drivers']): string {
   return and.format(
-    Map.groupBy(from.drivers, ([, driver]) => driver)
+    Map.groupBy(drivers, ([, driver]) => driver)
       .entries()
       .map(
         ([driver, names]) =>

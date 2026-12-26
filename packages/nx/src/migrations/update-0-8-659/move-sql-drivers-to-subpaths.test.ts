@@ -182,6 +182,19 @@ export { quoteIdentifier, NodePostgresQueryable as Queryable } from '@zukhruf/sq
         `2 re-exports NodePostgresQueryable from '@zukhruf/sql/pg', no longer from '@zukhruf/sql/postgres'`,
       ],
     },
+    {
+      title:
+        'an import of a driver entry that names nothing stays, and a moved name gets an import of its own beside it',
+      before: `import {} from '@zukhruf/sql/mssql';
+import { SqlServerDataSource } from '@zukhruf/sql/sqlserver';
+`,
+      after: `import {} from '@zukhruf/sql/mssql';
+import { SqlServerDataSource } from '@zukhruf/sql/mssql';
+`,
+      info: [
+        `2 imports SqlServerDataSource from '@zukhruf/sql/mssql', no longer from '@zukhruf/sql/sqlserver'`,
+      ],
+    },
   ],
   ({ title, before, after, info }) =>
     test(`${title}, and a second run changes nothing`, async () => {
@@ -267,6 +280,25 @@ export type Queryable = postgres.PostgresJsQueryable;
 `,
       warning: `1 re-exports every name of '@zukhruf/sql/sqlserver', which no longer exports SqlServerDataSource, SqlServerTransaction, SqlServerDataSourceOptions and SqlServerConnectionStringOptions, so it stays; re-export ${sqlServerHomes} by hand.`,
     },
+    {
+      code: `declare module '@acme/app' {
+  export { NodePostgresQueryable, PostgresJsQueryable, PostgresError } from '@zukhruf/sql/postgres';
+}
+`,
+      warning: `2 names NodePostgresQueryable and PostgresJsQueryable of '@zukhruf/sql/postgres' in a declare module block, so it stays; name ${postgresHomes} by hand.`,
+    },
+    {
+      code: `/** @import { SqlServerTransaction, SqlServerError } from '@zukhruf/sql/sqlserver' */
+export const port = 1433;
+`,
+      warning: `1 names SqlServerTransaction of '@zukhruf/sql/sqlserver' in a JSDoc @import, so it stays; name SqlServerTransaction from '@zukhruf/sql/mssql' by hand.`,
+    },
+    {
+      code: `/// <reference types="@zukhruf/sql/sqlserver" />
+export const port = 1433;
+`,
+      warning: `1 loads the types of '@zukhruf/sql/sqlserver' with a reference directive, so it stays; where the file reads ${sqlServerNames}, import ${sqlServerHomes} by hand.`,
+    },
   ],
   ({ code, warning }) =>
     test(`${warning.slice(2, 90)}… stays, and a next step says what to do by hand`, async () => {
@@ -293,6 +325,14 @@ export type { PostgresQueryable } from '@zukhruf/sql/postgres';
 
 export const quote = postgres.quoteIdentifier;
 export const entry = '@zukhruf/sql/postgres-js';
+`,
+    ],
+    [
+      'libs/store/src/errors.ts',
+      `/** @import { SqlServerError } from '@zukhruf/sql/sqlserver' */
+declare module '@acme/app' {
+  import { SqlServerError } from '@zukhruf/sql/sqlserver';
+}
 `,
     ],
     [

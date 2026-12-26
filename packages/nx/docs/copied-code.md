@@ -17,11 +17,6 @@ Both run on `rewriteTypeScript` of `src/migrations/typescript-rewrite/` (#9154),
 **`src/migrations/update-0-8-642/move-model-cache-to-database.test.ts` → `src/migrations/update-0-8-649/move-checkpoint-stores-to-database.test.ts`: the body of the `test.each` 'in a file with …, the new code names the import that cannot clash, and a second run changes nothing' (test).**
 Both write one file, run their migration twice, and check the text after the first run, the alias lines it logs and a second run that logs nothing (#9212). Each runs its own migration in its own workspace (the second declares `@zukhruf/checkpoint` in the root package.json), so each proves that its own rewrites ask `ImportAdder` of `src/migrations/typescript-rewrite/` for the names they write. The code they test is no copy since #9154: both migrations run on `rewriteTypeScript` of that module.
 
-## The log of a use of a module that a rewrite of its imports cannot follow (migration)
-
-**`src/migrations/update-0-8-659/move-sql-drivers-to-subpaths.ts` → `src/migrations/update-0-8-666/rename-mssql-classes.ts`: `leftmost`, and the walk of `warnUnfollowed`.**
-Both rewrite the named imports of `@zukhruf/sql` entries, and log, with the file, the line and the step by hand, each use whose names a rewrite of the imports cannot know: an `import()` of the entry, a type `import()` of it or of a changed name, a changed name read through a namespace import, an `export *` of it and a string that names it. `leftmost` is the same code. The second walk reads one entry, `@zukhruf/sql/mssql`, where the first reads two port entries through a map, and its messages name the new names and `@zukhruf/sql/sqlserver`. Mirror each fix of the walk in both files and name both in the commit; extract at a third migration that logs the uses of an entry it cannot follow.
-
 ## Whether the arguments of a call run code of the host (migration)
 
 **`src/migrations/update-0-8-670/move-mutex-database-stores-to-database.ts` → `src/migrations/update-0-8-673/move-sqlite-queue-and-notify-to-database.ts`: `effectFree`, `isStableRead`, `outer` and `Rewrite.#memberText`.**
@@ -82,7 +77,7 @@ Both copy the generated `infra/` to a temp root beside the checkout's `dokploy-s
 ## The runtime stage of the image of a node-app
 
 **`src/generators/node-app/server-build/esbuild/dockerfile.ts` → `src/generators/node-app/server-build/none/dockerfile.ts`.**
-Both write `BUILD_SHA`, the `ENV` line with `UI_ROOT`, `EXPOSE` and the health check. What differs: the image of the stage (`RUNTIME` in `none`), what is copied from the build, the user, and the command. The stages before it are one text, `server-build/build-stages.ts`, which also holds the lines that set `NODE_NO_WARNINGS` (`silencedWarnings`), as the migration `move-backends-to-zukhruf-evlog` writes them too. Mirror a fix in both, and name both files in the commit. A third server build takes these lines out (ADR 0039, #10194).
+Both write `BUILD_SHA`, the `ENV` line with `UI_ROOT`, `EXPOSE` and the health check. What differs: the image of the stage (`RUNTIME` in `none`), what is copied from the build, the user, and the command. The stages before it are one text, `server-build/build-stages.ts`, which also holds the lines that set `NODE_NO_WARNINGS` and `OTEL_LOG_LEVEL` (`jsonOnlyLines`), as the migration `start-backends-with-opentelemetry` writes them too. Mirror a fix in both, and name both files in the commit. A third server build takes these lines out (ADR 0039, #10194).
 
 ## The leaves of a JSON value, without the commands (test helper)
 
