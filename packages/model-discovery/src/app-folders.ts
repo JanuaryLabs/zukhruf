@@ -98,6 +98,7 @@ export class AppFolders implements Discoverer {
           yield* this.#file(
             folder,
             'source' in row ? row.source : basename(dirname(folder)),
+            signal,
           );
           continue;
         }
@@ -131,7 +132,11 @@ export class AppFolders implements Discoverer {
   }
 
   /** A match that is a file: a model of its own when it is a candidate of a folder read. */
-  async *#file(path: string, source: string): AsyncGenerator<Finding> {
+  async *#file(
+    path: string,
+    source: string,
+    signal: AbortSignal,
+  ): AsyncGenerator<Finding> {
     let candidate;
     try {
       candidate = await isCandidate(path, basename(path));
@@ -148,7 +153,7 @@ export class AppFolders implements Discoverer {
       onlyFolders: new Set<string>(),
       problems: [],
     };
-    for (const { id, parts } of groupTree(tree))
+    for (const { id, parts } of await groupTree(tree, signal))
       yield { kind: 'stored', source, id, claim: 'owner', parts };
   }
 
@@ -159,7 +164,7 @@ export class AppFolders implements Discoverer {
   ): AsyncGenerator<Finding> {
     const tree = await readTree(folder, this.name, signal);
     yield* tree.problems;
-    for (const { id, parts } of groupTree(tree))
+    for (const { id, parts } of await groupTree(tree, signal))
       yield { kind: 'stored', source, id, claim: 'owner', parts };
   }
 }

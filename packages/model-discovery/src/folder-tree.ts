@@ -1,7 +1,8 @@
 import type { Dirent } from 'node:fs';
 import { lstat, opendir, readdir, stat } from 'node:fs/promises';
-import { basename, dirname, extname, join, matchesGlob } from 'node:path';
+import { basename, dirname, extname, join, matchesGlob, sep } from 'node:path';
 
+import { untilAborted } from '@zukhruf/async';
 import { isErrno, isMissingFileError } from '@zukhruf/fs';
 
 import type { Part } from './finding.ts';
@@ -27,6 +28,15 @@ export interface FolderTree {
 export interface Group {
   readonly id: string;
   readonly parts: readonly [Part, ...Part[]];
+}
+
+/** A model that has the name of its folder. */
+interface FolderModel {
+  readonly folder: string;
+  readonly name: string;
+  /** What the model adds to the name in a folder of several transducers, else empty. */
+  readonly training: string;
+  readonly parts: Group['parts'];
 }
 
 /** Extensions that make a file a candidate at any size. */
@@ -346,7 +356,10 @@ function add<K, V>(map: Map<K, V[]>, key: K, value: V): void {
  * transducer are one model; each other file is a model of its own, and an
  * ONNX external-data file joins its graph.
  */
-export function groupTree(tree: FolderTree): Group[] {
+export async function groupTree(
+  tree: FolderTree,
+  signal: AbortSignal,
+): Promise<Group[]> {
   const byConfig = new Map<string, string[]>();
   const byShards = new Map<string, Map<string, string[]>>();
   const single: string[] = [];
@@ -367,17 +380,110 @@ export function groupTree(tree: FolderTree): Group[] {
     byShards.set(folder, sets);
   }
 
+  const inFolders: FolderModel[] = [];
   const groups: Group[] = [];
   for (const [folder, paths] of byConfig)
-    groups.push({ id: folderId(folder, paths, tree), parts: parts(paths) });
+    inFolders.push({
+      folder,
+      name: folderId(folder, paths, tree),
+      training: '',
+      parts: parts(paths),
+    });
   for (const [folder, sets] of byShards) {
     for (const [prefix, paths] of sets) {
-      const id = sets.size === 1 ? repoId(basename(folder)) : prefix;
-      groups.push({ id, parts: parts(paths) });
+      if (sets.size === 1)
+        inFolders.push({
+          folder,
+          name: repoId(basename(folder)),
+          training: '',
+          parts: parts(paths),
+        });
+      else groups.push({ id: prefix, parts: parts(paths) });
     }
   }
-  groups.push(...singleFiles(single));
-  return groups;
+  const { transducers, files } = singleFiles(single);
+  inFolders.push(...transducers);
+  return [...(await distinctNames(inFolders, signal)), ...groups, ...files];
+}
+
+/**
+ * The models with their ids. When two folders would give two models one name,
+ * as icefall's `a/zipformer/exp` and `b/zipformer/exp`, the models of each
+ * add the folders above it, as they are on the disk, until the names differ.
+ */
+async function distinctNames(
+  models: readonly FolderModel[],
+  signal: AbortSignal,
+): Promise<Group[]> {
+  let named = models;
+  for (let depth = 2; ; depth += 1) {
+    const clashing = await clashingFolders(named, signal);
+    if (clashing.size === 0) break;
+    named = named.map((model) => {
+      const folder = clashing.get(model);
+      return folder === undefined
+        ? model
+        : {
+            ...model,
+            folder,
+            name: folder.split(sep).slice(-depth).join('/'),
+          };
+    });
+  }
+  return named.map(({ name, training, parts }) => ({
+    id: `${name}${training}`,
+    parts,
+  }));
+}
+
+/**
+ * The models whose name another folder gives to other files, each with the
+ * folder to name it after. Folders that reach the same files (hard links,
+ * links, a second mount) hold one model, which goes by the first of them. Only
+ * models that share a name are looked up on the disk; an abort leaves a lookup
+ * that does not return, as on a hung network mount, behind.
+ */
+async function clashingFolders(
+  models: readonly FolderModel[],
+  signal: AbortSignal,
+): Promise<ReadonlyMap<FolderModel, string>> {
+  const clashing = new Map<FolderModel, string>();
+  for (const same of Map.groupBy(models, ({ name }) => name).values()) {
+    if (new Set(same.map(({ folder }) => folder)).size === 1) continue;
+    const found = await untilAborted(
+      Promise.all(
+        same.map(async (model) => ({
+          model,
+          files: await fileIdentities(model.parts),
+        })),
+      ),
+      signal,
+    );
+    const firstFolder = new Map(
+      found.toReversed().map(({ model, files }) => [files, model.folder]),
+    );
+    if (new Set(firstFolder.values()).size === 1) continue;
+    for (const { model, files } of found)
+      clashing.set(model, firstFolder.get(files) ?? model.folder);
+  }
+  return clashing;
+}
+
+/** The set of files that the parts reach, as one key: each `(dev, ino)` once, as the inventory knows a file. */
+async function fileIdentities(parts: Group['parts']): Promise<string> {
+  const identities = await Promise.all(
+    parts.map(async ({ path }) => {
+      try {
+        const { dev, ino } = await stat(path, { bigint: true });
+        return `${dev}:${ino}`;
+      } catch (error) {
+        // A link loop, a file that went away and one that refuses are no file here; the inventory reports them.
+        if (!isErrno(error, 'ELOOP')) folderRefusal(error);
+        return '';
+      }
+    }),
+  );
+  return [...new Set(identities)].toSorted().join('\n');
 }
 
 /** The folder with `config.json` that owns files in `folder`: itself, else its parent. */
@@ -411,9 +517,11 @@ function folderId(
  * transducer without all three. The only one of a folder has the folder's
  * name, as a set of shards has; of several, each adds its training to it.
  */
-function transducers(
-  graphs: readonly string[],
-): { readonly id: string; readonly graphs: ReadonlySet<string> }[] {
+function transducerSets(graphs: readonly string[]): {
+  readonly folder: string;
+  readonly training: string;
+  readonly graphs: ReadonlySet<string>;
+}[] {
   return [...Map.groupBy(graphs, (path) => dirname(path))].flatMap(
     ([folder, inFolder]) => {
       const matches = inFolder.flatMap((path) => {
@@ -427,17 +535,20 @@ function transducers(
         ([, set]) =>
           new Set(set.map(({ role }) => role)).size === transducerRoles,
       );
-      const name = repoId(basename(folder));
       return sets.map(([training, set]) => ({
-        id: sets.length === 1 ? name : `${name}${training}`,
+        folder,
+        training: sets.length === 1 ? '' : training,
         graphs: new Set(set.map(({ path }) => path)),
       }));
     },
   );
 }
 
-/** The transducers, then each other file as a model named after it; an ONNX external-data file joins the graph of its stem, else the only graph of its folder. */
-function singleFiles(paths: readonly string[]): Group[] {
+/** The transducers, and each other file as a model named after it; an ONNX external-data file joins the graph of its stem, else the only graph of its folder. */
+function singleFiles(paths: readonly string[]): {
+  readonly transducers: readonly FolderModel[];
+  readonly files: readonly Group[];
+} {
   const graphs = paths.filter((path) => !isOnnxExternalData(basename(path)));
   const joined = new Map<string, string[]>(graphs.map((path) => [path, []]));
   for (const data of paths.filter((path) =>
@@ -453,18 +564,21 @@ function singleFiles(paths: readonly string[]): Group[] {
     if (graph === undefined) joined.set(data, []);
     else joined.get(graph)?.push(data);
   }
-  const sets = transducers(graphs);
-  const groups = sets.map(({ id, graphs: inSet }) => ({
-    id,
+  const sets = transducerSets(graphs);
+  const transducers = sets.map(({ folder, training, graphs: inSet }) => ({
+    folder,
+    name: repoId(basename(folder)),
+    training,
     parts: parts([...joined].filter(([path]) => inSet.has(path)).flat(2)),
   }));
+  const files: Group[] = [];
   for (const [path, data] of joined) {
     if (sets.some(({ graphs: inSet }) => inSet.has(path))) continue;
     const name = basename(path);
-    groups.push({
+    files.push({
       id: name.slice(0, name.length - extname(name).length),
       parts: parts([path, ...data]),
     });
   }
-  return groups;
+  return { transducers, files };
 }

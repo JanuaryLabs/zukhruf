@@ -117,7 +117,7 @@ export class Spotlight implements Discoverer {
       onlyFolders,
       problems,
     };
-    for (const { id, parts } of groupTree(tree))
+    for (const { id, parts } of await groupTree(tree, signal))
       yield { kind: 'stored', source: 'Spotlight', id, claim: 'loose', parts };
   }
 

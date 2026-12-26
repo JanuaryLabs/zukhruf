@@ -1119,6 +1119,350 @@ void test.each(
       ],
     },
     {
+      name: 'two transducers in folders of one name each add the folder above it',
+      files: {
+        'a/exp/decoder.onnx': 'x',
+        'a/exp/encoder.onnx': 'x',
+        'a/exp/joiner.onnx': 'x',
+        'b/exp/decoder.onnx': 'x',
+        'b/exp/encoder.onnx': 'x',
+        'b/exp/joiner.onnx': 'x',
+      },
+      links: {},
+      models: [
+        {
+          id: 'a/exp',
+          parts: [
+            'a/exp/decoder.onnx',
+            'a/exp/encoder.onnx',
+            'a/exp/joiner.onnx',
+          ],
+        },
+        {
+          id: 'b/exp',
+          parts: [
+            'b/exp/decoder.onnx',
+            'b/exp/encoder.onnx',
+            'b/exp/joiner.onnx',
+          ],
+        },
+      ],
+    },
+    {
+      name: 'two shard sets in folders of one name each add the folder above it',
+      files: {
+        'a/checkpoints/model-00001-of-00002.gguf': 'x',
+        'a/checkpoints/model-00002-of-00002.gguf': 'x',
+        'b/checkpoints/model-00001-of-00002.gguf': 'x',
+        'b/checkpoints/model-00002-of-00002.gguf': 'x',
+      },
+      links: {},
+      models: [
+        {
+          id: 'a/checkpoints',
+          parts: [
+            'a/checkpoints/model-00001-of-00002.gguf',
+            'a/checkpoints/model-00002-of-00002.gguf',
+          ],
+        },
+        {
+          id: 'b/checkpoints',
+          parts: [
+            'b/checkpoints/model-00001-of-00002.gguf',
+            'b/checkpoints/model-00002-of-00002.gguf',
+          ],
+        },
+      ],
+    },
+    {
+      name: 'two model folders with config.json of one name each add the folder above it',
+      files: {
+        'sd/unet/model.safetensors': 'x',
+        'sdxl/unet/model.safetensors': 'x',
+        'sd/unet/config.json': '{}',
+        'sdxl/unet/config.json': '{}',
+      },
+      links: {},
+      models: [
+        { id: 'sd/unet', parts: ['sd/unet/model.safetensors'] },
+        { id: 'sdxl/unet', parts: ['sdxl/unet/model.safetensors'] },
+      ],
+    },
+    {
+      name: 'folders of one name add as many folders above them as they need to differ, and no more',
+      files: {
+        'a/zipformer/exp/decoder.onnx': 'x',
+        'a/zipformer/exp/encoder.onnx': 'x',
+        'a/zipformer/exp/joiner.onnx': 'x',
+        'b/zipformer/exp/decoder.onnx': 'x',
+        'b/zipformer/exp/encoder.onnx': 'x',
+        'b/zipformer/exp/joiner.onnx': 'x',
+        'c/exp/decoder.onnx': 'x',
+        'c/exp/encoder.onnx': 'x',
+        'c/exp/joiner.onnx': 'x',
+      },
+      links: {},
+      models: [
+        {
+          id: 'a/zipformer/exp',
+          parts: [
+            'a/zipformer/exp/decoder.onnx',
+            'a/zipformer/exp/encoder.onnx',
+            'a/zipformer/exp/joiner.onnx',
+          ],
+        },
+        {
+          id: 'b/zipformer/exp',
+          parts: [
+            'b/zipformer/exp/decoder.onnx',
+            'b/zipformer/exp/encoder.onnx',
+            'b/zipformer/exp/joiner.onnx',
+          ],
+        },
+        {
+          id: 'c/exp',
+          parts: [
+            'c/exp/decoder.onnx',
+            'c/exp/encoder.onnx',
+            'c/exp/joiner.onnx',
+          ],
+        },
+      ],
+    },
+    {
+      name: 'a shard set and a transducer in folders of one name each add the folder above it',
+      files: {
+        'a/exp/model-00001-of-00002.gguf': 'x',
+        'a/exp/model-00002-of-00002.gguf': 'x',
+        'b/exp/decoder.onnx': 'x',
+        'b/exp/encoder.onnx': 'x',
+        'b/exp/joiner.onnx': 'x',
+      },
+      links: {},
+      models: [
+        {
+          id: 'a/exp',
+          parts: [
+            'a/exp/model-00001-of-00002.gguf',
+            'a/exp/model-00002-of-00002.gguf',
+          ],
+        },
+        {
+          id: 'b/exp',
+          parts: [
+            'b/exp/decoder.onnx',
+            'b/exp/encoder.onnx',
+            'b/exp/joiner.onnx',
+          ],
+        },
+      ],
+    },
+    {
+      name: 'the only model in a folder exp keeps the name of its folder',
+      files: {
+        'icefall/exp/decoder.onnx': 'x',
+        'icefall/exp/encoder.onnx': 'x',
+        'icefall/exp/joiner.onnx': 'x',
+      },
+      links: {},
+      models: [
+        {
+          id: 'exp',
+          parts: [
+            'icefall/exp/decoder.onnx',
+            'icefall/exp/encoder.onnx',
+            'icefall/exp/joiner.onnx',
+          ],
+        },
+      ],
+    },
+    {
+      name: 'transducers in a folder and in its folder exp keep both names',
+      files: {
+        'a/decoder.onnx': 'x',
+        'a/encoder.onnx': 'x',
+        'a/joiner.onnx': 'x',
+        'a/exp/decoder.onnx': 'x',
+        'a/exp/encoder.onnx': 'x',
+        'a/exp/joiner.onnx': 'x',
+      },
+      links: {},
+      models: [
+        {
+          id: 'a',
+          parts: ['a/decoder.onnx', 'a/encoder.onnx', 'a/joiner.onnx'],
+        },
+        {
+          id: 'exp',
+          parts: [
+            'a/exp/decoder.onnx',
+            'a/exp/encoder.onnx',
+            'a/exp/joiner.onnx',
+          ],
+        },
+      ],
+    },
+    {
+      name: 'each training of a folder adds the folder above it where another folder has its name',
+      files: {
+        'a/exp/decoder-epoch-30.onnx': 'x',
+        'a/exp/encoder-epoch-30.onnx': 'x',
+        'a/exp/joiner-epoch-30.onnx': 'x',
+        'a/exp/decoder-epoch-9.onnx': 'x',
+        'a/exp/encoder-epoch-9.onnx': 'x',
+        'a/exp/joiner-epoch-9.onnx': 'x',
+        'b/exp/decoder-epoch-9.onnx': 'x',
+        'b/exp/encoder-epoch-9.onnx': 'x',
+        'b/exp/joiner-epoch-9.onnx': 'x',
+      },
+      links: {},
+      models: [
+        {
+          id: 'a/exp-epoch-30',
+          parts: [
+            'a/exp/decoder-epoch-30.onnx',
+            'a/exp/encoder-epoch-30.onnx',
+            'a/exp/joiner-epoch-30.onnx',
+          ],
+        },
+        {
+          id: 'a/exp-epoch-9',
+          parts: [
+            'a/exp/decoder-epoch-9.onnx',
+            'a/exp/encoder-epoch-9.onnx',
+            'a/exp/joiner-epoch-9.onnx',
+          ],
+        },
+        {
+          id: 'b/exp',
+          parts: [
+            'b/exp/decoder-epoch-9.onnx',
+            'b/exp/encoder-epoch-9.onnx',
+            'b/exp/joiner-epoch-9.onnx',
+          ],
+        },
+      ],
+    },
+    {
+      name: 'two copies of an org--repo folder each add the folder above it, with the name of the folder as it is on the disk',
+      files: {
+        'a/org--repo/model.safetensors': 'x',
+        'b/org--repo/model.safetensors': 'x',
+        'a/org--repo/config.json': '{}',
+        'b/org--repo/config.json': '{}',
+      },
+      links: {},
+      models: [
+        { id: 'a/org--repo', parts: ['a/org--repo/model.safetensors'] },
+        { id: 'b/org--repo', parts: ['b/org--repo/model.safetensors'] },
+      ],
+    },
+    {
+      name: 'a folder above that gives the name of a third model adds one more to both',
+      files: {
+        'a--exp/decoder.onnx': 'x',
+        'a--exp/encoder.onnx': 'x',
+        'a--exp/joiner.onnx': 'x',
+        'a/exp/decoder.onnx': 'x',
+        'a/exp/encoder.onnx': 'x',
+        'a/exp/joiner.onnx': 'x',
+        'b/exp/decoder.onnx': 'x',
+        'b/exp/encoder.onnx': 'x',
+        'b/exp/joiner.onnx': 'x',
+      },
+      links: {},
+      models: [
+        {
+          id: 'Application Support/Dia/a--exp',
+          parts: [
+            'a--exp/decoder.onnx',
+            'a--exp/encoder.onnx',
+            'a--exp/joiner.onnx',
+          ],
+        },
+        {
+          id: 'Dia/a/exp',
+          parts: [
+            'a/exp/decoder.onnx',
+            'a/exp/encoder.onnx',
+            'a/exp/joiner.onnx',
+          ],
+        },
+        {
+          id: 'b/exp',
+          parts: [
+            'b/exp/decoder.onnx',
+            'b/exp/encoder.onnx',
+            'b/exp/joiner.onnx',
+          ],
+        },
+      ],
+    },
+    {
+      name: 'two shard sets in one folder exp stay two models, each named after its files',
+      files: {
+        'a/exp/lm-00001-of-00001.gguf': 'x',
+        'a/exp/model-00001-of-00002.gguf': 'x',
+        'a/exp/model-00002-of-00002.gguf': 'x',
+      },
+      links: {},
+      models: [
+        { id: 'lm', parts: ['a/exp/lm-00001-of-00001.gguf'] },
+        {
+          id: 'model',
+          parts: [
+            'a/exp/model-00001-of-00002.gguf',
+            'a/exp/model-00002-of-00002.gguf',
+          ],
+        },
+      ],
+    },
+    {
+      name: 'the only shard set of an org--repo folder is named org/repo',
+      files: {
+        'org--repo/model-00001-of-00002.gguf': 'x',
+        'org--repo/model-00002-of-00002.gguf': 'x',
+      },
+      links: {},
+      models: [
+        {
+          id: 'org/repo',
+          parts: [
+            'org--repo/model-00001-of-00002.gguf',
+            'org--repo/model-00002-of-00002.gguf',
+          ],
+        },
+      ],
+    },
+    {
+      name: 'a shard set and a transducer in one folder keep the name of the folder',
+      files: {
+        'voice/model-00001-of-00002.gguf': 'x',
+        'voice/model-00002-of-00002.gguf': 'x',
+        'voice/decoder.onnx': 'x',
+        'voice/encoder.onnx': 'x',
+        'voice/joiner.onnx': 'x',
+      },
+      links: {},
+      models: [
+        {
+          id: 'voice',
+          parts: [
+            'voice/model-00001-of-00002.gguf',
+            'voice/model-00002-of-00002.gguf',
+          ],
+        },
+        {
+          id: 'voice',
+          parts: [
+            'voice/decoder.onnx',
+            'voice/encoder.onnx',
+            'voice/joiner.onnx',
+          ],
+        },
+      ],
+    },
+    {
       name: 'the external data of a transducer joins it, each file after its graph',
       files: {
         'parakeet/encoder.onnx': 'x',

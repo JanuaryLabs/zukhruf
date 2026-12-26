@@ -154,7 +154,7 @@ export class DiskWalk implements Discoverer {
       onlyFolders,
       problems: [],
     };
-    for (const { id, parts } of groupTree(tree))
+    for (const { id, parts } of await groupTree(tree, signal))
       yield { kind: 'stored', source: 'disk walk', id, claim: 'loose', parts };
   }
 }

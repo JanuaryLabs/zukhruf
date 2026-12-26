@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { chmod, readdir } from 'node:fs/promises';
-import { join } from 'node:path';
+import { readFileSync, rmSync, symlinkSync } from 'node:fs';
+import {
+  chmod,
+  link,
+  mkdir,
+  readdir,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 
 import { type Clock, poll } from '@zukhruf/async';
 import { TemporaryFiles, isErrno } from '@zukhruf/fs';
@@ -22,6 +29,22 @@ function walk(roots: readonly string[]): DiskWalk {
 
 /** The first bytes of a legacy llama.cpp file: the magic `ggml` as a little-endian u32. */
 const ggml = 'lmgg0000';
+
+const graphs = ['encoder.onnx', 'decoder.onnx', 'joiner.onnx'];
+
+/** The three graphs of a transducer in `folder`, each with the first bytes of an ONNX file. */
+function transducer(folder: string): Record<string, string> {
+  return Object.fromEntries(
+    graphs.map((graph) => [`${folder}/${graph}`, '\b\b\x12\0']),
+  );
+}
+
+/** Each graph in `folder`, to the same graph in `target`. */
+function copied(target: string, folder: string): Record<string, string> {
+  return Object.fromEntries(
+    graphs.map((graph) => [`${folder}/${graph}`, `${target}/${graph}`]),
+  );
+}
 
 /** The pid of a running walker whose arguments hold `marker`, from `ps`, or undefined when none runs yet. */
 async function walkerPid(marker: string): Promise<number | undefined> {
@@ -303,6 +326,175 @@ test('a walk gives its single files in sorted order, whatever order the folder l
     findings.map((finding) => finding.kind === 'stored' && finding.id),
     ['a', 'b', 'c', 'd'],
   );
+});
+
+test('a folder that the walk reaches from two roots, one of them a link, has one name', async (t) => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('walk-', {
+    files: {
+      'home/one/exp/config.json': '{}',
+      'home/one/exp/model.gguf': 'x',
+      'home/two/exp/config.json': '{}',
+      'home/two/exp/model.gguf': 'x',
+      'home/repo/config.json': '{}',
+      'home/repo/model.gguf': 'x',
+    },
+  });
+  const home = join(root.path, 'home');
+  const link = join(root.path, 'link');
+  await symlink(home, link);
+
+  // Act
+  const findings = await Array.fromAsync(walk([home, link]).discover(t.signal));
+
+  // Assert
+  assert.deepEqual(
+    findings.map((finding) => finding.kind === 'stored' && finding.id),
+    ['one/exp', 'repo', 'two/exp', 'one/exp', 'repo', 'two/exp'],
+  );
+});
+
+void test.each(
+  [
+    {
+      name: 'hard links in a second folder',
+      files: transducer('daily.0/voice'),
+      hardLinks: copied('daily.0/voice', 'daily.1/voice'),
+      links: {},
+      names: [['voice']],
+    },
+    {
+      name: 'a second folder of links',
+      files: transducer('kept/voice'),
+      hardLinks: {},
+      links: copied('kept/voice', 'linked/voice'),
+      names: [['voice']],
+    },
+    {
+      name: 'a second folder whose links have other names and lead to one file twice',
+      files: {
+        'kept/voice/config.json': '{}',
+        'kept/voice/one.ggml': ggml,
+        'kept/voice/two.ggml': ggml,
+        'linked/voice/config.json': '{}',
+      },
+      hardLinks: {},
+      links: {
+        'linked/voice/a.ggml': 'kept/voice/two.ggml',
+        'linked/voice/b.ggml': 'kept/voice/one.ggml',
+        'linked/voice/c.ggml': 'kept/voice/one.ggml',
+      },
+      names: [['voice']],
+    },
+    {
+      name: 'hard links in a second folder, beside another model of that name',
+      files: { ...transducer('daily.0/voice'), ...transducer('other/voice') },
+      hardLinks: copied('daily.0/voice', 'daily.1/voice'),
+      links: {},
+      names: [['daily.0/voice'], ['other/voice']],
+    },
+  ],
+  ({ name, files, hardLinks, links, names }) =>
+    test(`a model that a walk reaches in two folders has one name: ${name}`, async (t) => {
+      // Arrange
+      await using root = await new TemporaryFiles().directory('walk-', {
+        files,
+      });
+      const at = (path: string) => join(root.path, path);
+      for (const path of [...Object.keys(hardLinks), ...Object.keys(links)])
+        await mkdir(dirname(at(path)), { recursive: true });
+      for (const [path, target] of Object.entries(hardLinks))
+        await link(at(target), at(path));
+      for (const [path, target] of Object.entries(links))
+        await symlink(at(target), at(path));
+
+      // Act
+      const { models } = await new ModelInventory([walk([root.path])]).list(
+        t.signal,
+      );
+
+      // Assert
+      assert.deepEqual(
+        models.map((model) => model.names.map(({ id }) => id)),
+        names,
+      );
+    }),
+);
+
+/** The clock of a walk that runs `change` each time a timer stops: first when the walk has read every folder, before it names the models, and again when the walker is closed. */
+function afterTheRead(change: () => void): Clock {
+  return {
+    setTimeout: globalThis.setTimeout,
+    clearTimeout: (timer: NodeJS.Timeout) => {
+      globalThis.clearTimeout(timer);
+      change();
+    },
+    performance: globalThis.performance,
+  };
+}
+
+void test.each(
+  [
+    { name: 'goes away', replace: () => undefined },
+    {
+      name: 'becomes a link loop',
+      replace: (folder: string) => symlinkSync(folder, folder),
+    },
+  ],
+  ({ name, replace }) =>
+    test(`a model whose folder ${name} after the walk read it from two roots keeps its name`, async (t) => {
+      // Arrange
+      await using root = await new TemporaryFiles().directory('walk-', {
+        files: { 'home/voice/config.json': '{}', 'home/voice/model.gguf': 'x' },
+      });
+      const home = join(root.path, 'home');
+      const linked = join(root.path, 'linked');
+      await symlink(home, linked);
+      const folder = join(home, 'voice');
+      const clock = afterTheRead(() => {
+        rmSync(folder, { recursive: true, force: true });
+        replace(folder);
+      });
+
+      // Act
+      const findings = await Array.fromAsync(
+        new DiskWalk({
+          roots: [home, linked],
+          clock,
+          env: process.env,
+        }).discover(t.signal),
+      );
+
+      // Assert
+      assert.deepEqual(
+        findings.map((finding) => finding.kind === 'stored' && finding.id),
+        ['voice', 'voice'],
+      );
+    }),
+);
+
+test('a file that fails its lookup for a reason with no meaning of its own rejects the walk', async (t) => {
+  // Arrange
+  await using root = await new TemporaryFiles().directory('walk-', {
+    files: { 'a/voice/config.json': '{}', 'b/voice/config.json': '{}' },
+  });
+  const file = join(root.path, 'a/voice/model.gguf');
+  await writeFile(file, 'x');
+  await writeFile(join(root.path, 'b/voice/model.gguf'), 'x');
+  const clock = afterTheRead(() => {
+    rmSync(file, { force: true });
+    symlinkSync('x'.repeat(300), file);
+  });
+
+  // Act
+  const settled = Array.fromAsync(
+    new DiskWalk({ roots: [root.path], clock, env: process.env }).discover(
+      t.signal,
+    ),
+  );
+
+  // Assert
+  await assert.rejects(settled, { code: 'ENAMETOOLONG' });
 });
 
 test('a root that is not there gives no finding', async (t) => {
