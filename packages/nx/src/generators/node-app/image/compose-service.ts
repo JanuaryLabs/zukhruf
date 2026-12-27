@@ -36,6 +36,11 @@ export const pulledKeys = {
 /** The HEALTHCHECK of the image has no start interval, so Docker would ask for the first time after 5 s. */
 export const healthcheck = { start_period: '60s', start_interval: '250ms' };
 
+/** The service of an app always has its two parts. */
+export interface AppServiceKeys extends ServiceKeys {
+  parts: NonNullable<ServiceKeys['parts']>;
+}
+
 /** The service that the one of an app extends: its name has the variable of the image. */
 function baseService(name: string): string {
   return `${name}-build\${${variablePrefix(name)}_IMAGE:+-off}`;
@@ -53,7 +58,7 @@ export const pulledPart = (name: string) => `${name}-build-off`;
 export function appService(
   app: Pick<App, 'projectRoot' | 'name' | 'projectName' | 'port'>,
   { watchStage }: Pick<ServerBuild, 'watchStage'>,
-): ServiceKeys {
+): AppServiceKeys {
   const { projectRoot, name, projectName, port } = app;
   const variable = variablePrefix(name);
   // A tag of its own, so the tag of the image never names the stage of a laptop.
@@ -119,8 +124,8 @@ export function appService(
 export function withAdditions(
   tree: Tree,
   name: string,
-  { definition, parts }: ServiceKeys,
-): ServiceKeys {
+  { definition, parts }: AppServiceKeys,
+): AppServiceKeys {
   const services = readComposeServices(tree);
   const { depends_on } = asRecord(services[name]) ?? {};
   return {
@@ -129,7 +134,7 @@ export function withAdditions(
       ...(depends_on === undefined ? {} : { depends_on }),
     },
     parts: Object.fromEntries(
-      Object.entries(parts ?? {}).map(([part, own]) => {
+      Object.entries(parts).map(([part, own]) => {
         const { environment, networks, labels } =
           asRecord(services[part]) ?? {};
         const { CONNECTION_STRING } = asRecord(environment) ?? {};

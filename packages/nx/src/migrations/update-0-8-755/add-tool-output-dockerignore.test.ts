@@ -10,8 +10,7 @@ import {
 } from '../../testing/generator-tree.ts';
 import addToolOutputDockerignore from './add-tool-output-dockerignore.ts';
 
-const added =
-  '**/test-results.xml\n**/test-cpu.jsonl\n**/.evlog\n**/*.tsbuildinfo\n';
+const added = '**/test-results.xml\n**/test-cpu.jsonl\n**/*.tsbuildinfo\n';
 
 test('a repo that node-app set up before 0.8.755 gets the .dockerignore that node-app writes now', async () => {
   const tree = generatorTree();

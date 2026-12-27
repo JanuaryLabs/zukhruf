@@ -41,9 +41,6 @@ export interface ComposeService extends ServiceKeys {
   configs?: Record<string, string>;
 }
 
-/** `${NAME:?…}` or `${NAME?…}`, also inside the default of another variable; `$${` is Compose's escape of a literal `${`. */
-const requiredVariable = /(?<!\$)\$\{\w+:?\?[^}]*\}/;
-
 /** Docker Compose also reads these names at the root, and it reads one file only. */
 const otherNames = [
   'compose.yaml',
@@ -124,7 +121,8 @@ export function addComposeService(
   };
   for (const [added, words] of Object.entries(comments)) {
     const node = nodes.get(added);
-    if (node === undefined || document.hasIn(['services', added])) continue;
+    if (node === undefined) throw new Error(`${added} has no node.`);
+    if (document.hasIn(['services', added])) continue;
     const pair = servicePair(document, added, words, node);
     pair.key.spaceBefore = isMap(services) || added !== name;
     document.addIn(['services'], pair);
@@ -307,16 +305,16 @@ export function moveComposeService(
   if (!nodes.keys().every((part) => isAs(written, part))) return false;
 
   const own = services.get(name, true);
-  const next = nodes.get(name);
-  if (!isMap(own) || next === undefined) return false;
+  if (!isMap(own)) return false;
   let position = services.items.findIndex(({ value }) => value === own);
-  for (const [part, { comment }] of Object.entries(parts)) {
-    const node = nodes.get(part);
-    if (node === undefined || services.has(part)) continue;
+  for (const [part, { comment, definition }] of Object.entries(parts)) {
+    if (services.has(part)) continue;
     // The keys that the service gives up take their comments with them.
     const moved = new YAMLMap(document.schema);
     moved.items = own.items.filter(
-      ({ key }) => !next.has(key) && node.has(key),
+      ({ key }) =>
+        !Object.hasOwn(service.definition, String(key)) &&
+        Object.hasOwn(definition, String(key)),
     );
     own.items = own.items.filter((item) => !moved.items.includes(item));
     const pair = servicePair(document, part, comment, moved);
@@ -388,29 +386,17 @@ function serviceNodes(name: string, keys: ServiceKeys): Map<string, YAMLMap> {
   return new Map(
     Object.entries(composeEntries(name, keys)).map(([part, entry]) => [
       part,
-      serviceNode(part, entry),
+      valueNode(entry),
     ]),
   );
 }
 
-function serviceNode(name: string, entry: Definition): YAMLMap {
-  const placeholder = requiredVariable.exec(JSON.stringify(entry))?.[0];
-  if (placeholder !== undefined) {
-    throw new Error(
-      `The service ${name} has ${placeholder}. Compose refuses the whole ${composePath} when a required variable is missing, also when the profile of the service is off. Give the variable a default, or name it with no value under environment.`,
-    );
-  }
-  return valueNode(entry);
-}
-
 function valueNode(keys: Definition): YAMLMap {
   // Printed with the types of YAML first, so a string such as '3000' gets its quotes.
-  const { contents } = parseDocument<YAMLMap>(
+  return parseDocument<YAMLMap, false>(
     stringify(keys, { lineWidth: 0 }),
     asWritten,
-  );
-  if (contents === null) throw new Error('A service with no keys.');
-  return contents;
+  ).contents;
 }
 
 function serviceValues(document: Document, name: string): unknown {

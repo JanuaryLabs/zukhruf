@@ -1550,17 +1550,21 @@ test('the test harness of the backend starts the server on a database of its own
   );
 });
 
-test('a backend with no test harness, as an older node-app wrote it, gets none', async () => {
+test('a backend with no test harness stops the generator', async () => {
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
   tree.delete('apps/backend/src/testing/stack.ts');
 
-  await prismaGenerator(tree, {
-    directory: 'packages/db',
-    backend: 'apps/backend',
-  });
-
-  assert.ok(!tree.exists('apps/backend/src/testing/stack.ts'));
+  await assert.rejects(
+    prismaGenerator(tree, {
+      directory: 'packages/db',
+      backend: 'apps/backend',
+    }),
+    {
+      message:
+        'apps/backend has no src/testing/stack.ts, so its tests start no stack. Run @zukhruf/nx:node-app apps/backend first.',
+    },
+  );
 });
 
 test("the backend's serve runs the up target of the db package it imports first", async () => {

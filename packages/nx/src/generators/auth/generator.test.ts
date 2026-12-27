@@ -87,6 +87,21 @@ test('a backend that the db package is not wired into stops the generator', asyn
   });
 });
 
+test('a backend with no test harness stops the generator', async () => {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  await prismaGenerator(tree, {
+    directory: 'packages/db',
+    backend: 'apps/backend',
+  });
+  tree.delete('apps/backend/src/testing/stack.ts');
+
+  await assert.rejects(authGenerator(tree, options), {
+    message:
+      'apps/backend has no src/testing/stack.ts, so its tests start no stack. Run @zukhruf/nx:node-app apps/backend first.',
+  });
+});
+
 void test.each(
   [
     ['src/app.ts', '\napp.notFound((c) =>'],

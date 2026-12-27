@@ -113,16 +113,30 @@ function folder(title: string): string {
 `;
 }
 
-/** Adds lines to the settings of each test, unless the file has `key`. A backend that an older node-app wrote has no such file. */
+function readHarness(tree: Tree, projectRoot: string): string {
+  const harness = tree.read(testingStackPath(projectRoot), 'utf-8');
+  if (harness === null) {
+    throw new Error(
+      `${projectRoot} has no src/testing/stack.ts, so its tests start no stack. Run @zukhruf/nx:node-app ${projectRoot} first.`,
+    );
+  }
+  return harness;
+}
+
+/** Adds lines to the settings of each test, unless the file has `key`. */
 export function addTestSettings(
   tree: Tree,
   projectRoot: string,
   { key, lines, purpose }: { key: string; lines: string; purpose: string },
 ): void {
-  const path = testingStackPath(projectRoot);
-  const harness = tree.read(path, 'utf-8');
-  if (harness === null || harness.includes(`${key}:`)) return;
-  insertAt(tree, path, lastSetting, `${lastSetting}${lines}`, purpose);
+  if (readHarness(tree, projectRoot).includes(`${key}:`)) return;
+  insertAt(
+    tree,
+    testingStackPath(projectRoot),
+    lastSetting,
+    `${lastSetting}${lines}`,
+    purpose,
+  );
 }
 
 /** Gives each test a database of its own, from `migrated` of the db package. */
@@ -131,10 +145,8 @@ export function connectTestDatabase(
   { projectRoot, name }: Pick<App, 'projectRoot' | 'name'>,
   { packageName, purpose }: { packageName: string; purpose: string },
 ): void {
-  const path = testingStackPath(projectRoot);
-  const harness = tree.read(path, 'utf-8');
   const variable = `${variablePrefix(name)}_CONNECTION_STRING`;
-  if (harness === null || harness.includes(`${variable}:`)) return;
+  if (readHarness(tree, projectRoot).includes(`${variable}:`)) return;
   const additions: [marker: string, replacement: string][] = [
     [
       fsImport,
@@ -157,5 +169,5 @@ ${stackStart}`,
     ],
   ];
   for (const [marker, replacement] of additions)
-    insertAt(tree, path, marker, replacement, purpose);
+    insertAt(tree, testingStackPath(projectRoot), marker, replacement, purpose);
 }

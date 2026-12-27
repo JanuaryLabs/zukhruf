@@ -3,7 +3,11 @@ import assert from 'node:assert/strict';
 import { test } from '@zukhruf/parameterized-test';
 
 import { generatedFile, generatorTree } from '../testing/generator-tree.ts';
-import { addComposeService } from './compose.ts';
+import authGenerator from './auth/generator.ts';
+import { addComposeService, moveComposeService } from './compose.ts';
+import dokployGenerator from './dokploy/generator.ts';
+import nodeAppGenerator from './node-app/generator.ts';
+import prismaGenerator from './prisma/generator.ts';
 
 const cache = {
   name: 'cache',
@@ -11,51 +15,47 @@ const cache = {
   definition: { image: 'redis:8' },
 };
 
-void test.each(
-  [
-    ['${CACHE_PASSWORD:?set it}', '${CACHE_PASSWORD:?set it}'],
-    ['${CACHE_PASSWORD?}', '${CACHE_PASSWORD?}'],
-    [
-      'redis://:${CACHE_PASSWORD:-${PASSWORD:?set it}}@cache',
-      '${PASSWORD:?set it}',
-    ],
-  ] as const,
-  ([value, placeholder]) =>
-    test(`a service with ${value} is refused, and nothing is written`, () => {
-      const tree = generatorTree();
+test('a required variable that a person gave a service stays when the service moves', () => {
+  const tree = generatorTree();
+  tree.write(
+    'compose.yml',
+    'services:\n  cache:\n    profiles:\n      - cache\n    image: redis:8\n    environment:\n      API_KEY: ${API_KEY:?set it}\n',
+  );
+  const definition = {
+    image: 'redis:8',
+    environment: { API_KEY: '${API_KEY:?set it}' },
+  };
 
-      assert.throws(
-        () => {
-          addComposeService(tree, {
-            ...cache,
-            definition: { environment: { PASSWORD: value } },
-          });
-        },
-        {
-          message: `The service cache has ${placeholder}. Compose refuses the whole compose.yml when a required variable is missing, also when the profile of the service is off. Give the variable a default, or name it with no value under environment.`,
-        },
-      );
+  const isMoved = moveComposeService(
+    tree,
+    { name: 'cache', definition: { ...definition, restart: 'always' } },
+    { definition },
+  );
 
-      assert.equal(tree.exists('compose.yml'), false);
-    }),
-);
+  assert.equal(isMoved, true);
+  assert.equal(
+    generatedFile(tree, 'compose.yml'),
+    'services:\n  cache:\n    profiles:\n      - cache\n    image: redis:8\n    environment:\n      API_KEY: ${API_KEY:?set it}\n    restart: always\n',
+  );
+});
 
-test('a default, a bare name and an escaped dollar sign are no required variable', () => {
+test('the generated compose.yml has no required variable, which fails the whole file while the profile of its service is off', async () => {
   const tree = generatorTree();
 
-  addComposeService(tree, {
-    ...cache,
-    definition: {
-      image: '${CACHE_IMAGE:-redis:8}',
-      environment: ['CACHE_PASSWORD'],
-      command: 'echo $${CACHE_PASSWORD:?}',
-    },
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  await prismaGenerator(tree, {
+    directory: 'packages/db',
+    backend: 'apps/backend',
+  });
+  await authGenerator(tree, { backend: 'apps/backend', db: 'packages/db' });
+  await dokployGenerator(tree, {
+    api: 'apps/backend',
+    owner: 'acme',
+    name: 'acme',
+    database: 'packages/db',
   });
 
-  assert.match(
-    generatedFile(tree, 'compose.yml'),
-    /command: echo \$\$\{CACHE_PASSWORD:\?\}/,
-  );
+  assert.doesNotMatch(generatedFile(tree, 'compose.yml'), /(?<!\$)\$\{\w+:?\?/);
 });
 
 void test.each(

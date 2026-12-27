@@ -11,12 +11,7 @@ import {
 } from '@nx/devkit';
 
 import { appDirectory, projectNameOf } from '../app-directory.ts';
-import {
-  type ServiceKeys,
-  composeEntries,
-  composePath,
-  moveComposeService,
-} from '../compose.ts';
+import { composeEntries, composePath, moveComposeService } from '../compose.ts';
 import initGenerator from '../init/generator.ts';
 import { nxPlugin } from '../nx-plugin.ts';
 import {
@@ -29,6 +24,7 @@ import { appPackageVersions as versions } from '../versions.ts';
 import { workspaceScope } from '../workspace-scope.ts';
 import { wireSdk } from './client/sdk-it.ts';
 import {
+  type AppServiceKeys,
   addAppService,
   appService,
   withAdditions,
@@ -77,7 +73,7 @@ function ownFiles(tree: Tree, projectRoot: string): Map<string, Buffer> {
 }
 
 /** Gives the service of an app that takes another server build the keys of that build. */
-function moveService(tree: Tree, app: App, keys: ServiceKeys): void {
+function moveService(tree: Tree, app: App, keys: AppServiceKeys): void {
   const moved = Object.values(serverBuilds).some((serverBuild) =>
     moveComposeService(
       tree,

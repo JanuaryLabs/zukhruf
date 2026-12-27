@@ -258,9 +258,10 @@ test('a new app names no log file', async () => {
 
   const naming = tree
     .listChanges()
-    .filter(({ content }) => /LOG_DIR|FileSink/.test(content?.toString() ?? ''))
+    .filter(({ content }) =>
+      /LOG_DIR|FileSink|\.evlog/.test(content?.toString() ?? ''),
+    )
     .map(({ path }) => path);
-  // .dockerignore keeps .evlog, but names neither.
   assert.deepEqual(naming, []);
 });
 

@@ -843,6 +843,16 @@ const app674: AcceptedDifference[] = [
   ),
 ];
 
+const app762: AcceptedDifference[] = [
+  ...productionFiles,
+  ...because(
+    'the 0.8.842 migration keeps the line, because log files of the FileSink up to 0.8.840 can still be on the disk',
+    {
+      '.dockerignore': { 'line "**/.evlog"': ['a line', undefined] },
+    },
+  ),
+];
+
 const library565: AcceptedDifference[] = [
   ...workflowsInPreCommitComment,
   ...because(jobId, {
@@ -860,7 +870,7 @@ const baselines: {
 }[] = [
   { shape: 'app', release: '0.8.142', accepted: app142 },
   { shape: 'app', release: '0.8.674', accepted: app674 },
-  { shape: 'app', release: '0.8.762', accepted: productionFiles },
+  { shape: 'app', release: '0.8.762', accepted: app762 },
   { shape: 'library', release: '0.8.565', accepted: library565 },
   { shape: 'library', release: '0.8.757', accepted: [] },
 ];
