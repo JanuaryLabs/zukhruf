@@ -57,7 +57,7 @@ The file where the test target keeps, for one project, the tests that passed in 
 _Avoid_: Rerun state (Node's word for the file of its own `--test-rerun-failures`), cache (a cache gives a result without a run)
 
 **Docker test**:
-A test that starts containers through `@zukhruf/testing`. Its project gets the same test target as each other project, with no tag, no global setup and no `--test-force-exit`, cached with the Docker engine in its key.
+A test that starts containers, through `@zukhruf/testing` or, as the tests of each generated backend do, through `@zukhruf/compose-stack`. Its project gets the same test target as each other project, with no tag, no global setup and no `--test-force-exit`, cached with the Docker engine in its key.
 _Avoid_: Integration test (not all integration tests use Docker), container test
 
 **API report**:
