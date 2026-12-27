@@ -80,6 +80,20 @@ The paired bootstrap, the shell of the report page and the verdicts of many scor
 - Changed: this package adds the weight of each answer into a map of maps, row by row, has no matrix for answers with a set of classes (multilabel), and leaves out a pair with a label outside its class set, as scikit-learn does. The copy keeps a flat array of whole counts and throws a `RangeError` for a label outside `labels` (statistics ADR 0008). This package depends on `@zukhruf/statistics`, so the copy cannot import this matrix.
 - A fix to one copy is made in both, and the commit names both files. A third place moves the confusion matrix into `@zukhruf/statistics`, designed from scikit-learn's `confusion_matrix`, and this package and `CohenKappa` import it.
 
+**What the test-collection code of `@capricious/collections` needs of the code that stays here (source code, test code and test data).**
+
+- Places: each source is in this package, and each copy is in `packages/collections` of the [capricious repo](https://github.com/ezzabuzaid/capricious) since capricious 341362f (#11270), whose `docs/copied-code.md` records the same five:
+  - `emptyId` of `src/ranking/empty-id.ts`; the copy is in `src/empty-id.ts` there.
+  - `valueText` of `src/ranking/row.ts`, with the private `bigints` and `json` that it needs; the copy is in `src/value-text.ts` there.
+  - `lines` of `src/testing/lines.ts`; the copy is in `src/testing/lines.ts` there.
+  - `Parts`, `idsIn`, `LATER`, `KEPT` and the ids of `src/ranking/empty-id.test.ts`; the copy is in `src/empty-id.test.ts` there, since the tests of that file are split between the two packages.
+  - The folder `src/fixtures/test-collections`; the copy is in `src/fixtures/test-collections` there.
+- Same: the whole of `emptyId`, so that both packages refuse an empty id with one sentence; `valueText`, `bigints` and `json` with their comments; the whole file of `lines`; `ids`, `judged` and `qrels` of `Parts`, and `idsIn`, `LATER` and `KEPT`; and the data of each fixture.
+- Changed: the comment of the copy of `emptyId` says that ranking ADR 0029 is one of `@zukhruf/evals`. The copy of `Parts` has no `case`, `run` and `scores`, which only the tests that stay here use, and its comment names a collection and not `./ranking`. Prettier formats `expected.json` and `ranx/qrels.json` there, and the comments of `generate.py` name its path there, no `./ranking`, the golden tests that are here, and ranking ADR 0010 as one of `@zukhruf/evals`.
+- `./ranking` exports neither `emptyId` nor `valueText`: an export would serve that package alone.
+- A fix to one copy is made in both, and the commit names both files. A change to `generate.py` is made in both, and each `expected.json` is made again by its script.
+- Step 13 of #11270 deletes from this package what only the moved code needs, such as the fixtures that no test here reads. `emptyId` and `valueText` stay copied: a third place moves `emptyId` into one package (#11561), and the copy of `valueText` goes when both places use the public function of `@zukhruf/errors` that #10963 asks for. A test helper stays copied across packages.
+
 ## Copies in test files
 
 **A sample of a structured answer against its case (test data).**
