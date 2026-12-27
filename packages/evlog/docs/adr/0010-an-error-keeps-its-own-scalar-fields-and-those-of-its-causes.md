@@ -1,5 +1,7 @@
 # An error keeps its own scalar fields and those of its causes
 
+The file sink that this record names left the package on 2026-12-27 (#11645; [ADR 0009](./0009-each-sink-is-its-own-drain-plugin-and-the-fields-of-every-event-are-their-own-plugin.md), its first paragraph). The decision stays true.
+
 Status: Accepted 2026-12-21 (backlog #9489).
 
 Decision-makers: the zukhruf session of 2026-12-21 on #9489, from the error serializers of pino, winston and Sentry and from evlog's extension points.

@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 
@@ -11,16 +10,12 @@ import {
   toLoggerConfig,
   toMiddlewareOptions,
 } from 'evlog';
-import { readFsLogs } from 'evlog/fs';
 import { type EvlogVariables, evlog } from 'evlog/hono';
 import { DrainDeliveryError, defineDrain } from 'evlog/toolkit';
 import { Hono } from 'hono';
 
-import { TemporaryFiles } from '@zukhruf/fs';
-
 import {
   AllowedFields,
-  FileSink,
   LogsDroppedWarning,
   RemoteSink,
   serverPreset,
@@ -103,69 +98,29 @@ describe('RemoteSink', () => {
     }
   });
 
-  test('a refused batch of a sink that records its drops in a file sink is one event in that file', async () => {
-    await using root = await new TemporaryFiles().directory('evlog-remote-');
+  test('await using a sink sends the events that wait in its batch when the scope ends', async () => {
+    const sent: WideEvent[] = [];
     try {
-      const directory = join(root.path, 'logs');
-      const file = new FileSink({
-        directory,
-        maxFiles: 7,
-        maxBytesPerFile: 2 ** 20,
-      });
-      const remote = new RemoteSink('otlp', refusingStore(), {
-        recordDropsIn: file,
-      });
-      const app = serve([remote.plugin()], (app) => {
-        app.get('/', (c) => c.text('ok'));
-      });
-      await app.request('/');
-
-      await remote.flush();
-      await file.flush();
-
-      assert.partialDeepStrictEqual(
-        await Array.fromAsync(readFsLogs({ dir: directory })),
-        [
-          {
-            level: 'error',
-            service: 'api',
-            sink: 'otlp',
-            count: 1,
-            reason: 'rejected',
-            error: { message: '400 Bad Request' },
-          },
-        ],
-      );
-    } finally {
-      initLogger();
-    }
-  });
-
-  test('await using a file sink declared before a remote sink flushes the remote first, so the file holds its drop', async () => {
-    await using root = await new TemporaryFiles().directory('evlog-remote-');
-    try {
-      const directory = join(root.path, 'logs');
       {
-        await using file = new FileSink({
-          directory,
-          maxFiles: 7,
-          maxBytesPerFile: 2 ** 20,
-        });
-        await using remote = new RemoteSink('otlp', refusingStore(), {
-          recordDropsIn: file,
-        });
-        const app = serve([file.plugin(), remote.plugin()], (app) => {
+        await using remote = new RemoteSink(
+          'otlp',
+          defineDrain({
+            name: 'store',
+            resolve: () => ({}),
+            send: (events) => {
+              sent.push(...events);
+              return Promise.resolve();
+            },
+          }),
+        );
+        const app = serve([remote.plugin()], (app) => {
           app.get('/', (c) => c.text('ok'));
         });
         await app.request('/');
+        assert.deepEqual(sent, []);
       }
 
-      const events = await Array.fromAsync(readFsLogs({ dir: directory }));
-
-      assert.deepEqual(
-        events.map((event) => event.sink ?? event.path),
-        ['/', 'otlp'],
-      );
+      assert.partialDeepStrictEqual(sent, [{ path: '/', method: 'GET' }]);
     } finally {
       initLogger();
     }

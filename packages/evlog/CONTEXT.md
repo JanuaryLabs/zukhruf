@@ -51,7 +51,7 @@ _Avoid_: Base fields (pino's word), global fields
 ### The sinks
 
 **Sink**:
-A destination of wide events: a file, an OTLP collector, Better Stack, Sentry, Cloud Logging. Each sink is one evlog drain plugin: `FileSink` for the file on the machine, `RemoteSink` for an evlog adapter. evlog calls the function a drain.
+A destination of wide events: an OTLP collector, Better Stack, Sentry, Cloud Logging. Each sink is one evlog drain plugin: a `RemoteSink` over an evlog adapter. evlog calls the function a drain.
 _Avoid_: Transport (pino's word), exporter (OpenTelemetry's word for traces)
 
 **Remote sink**:
@@ -67,7 +67,7 @@ An `error` or `fatal` wide event without a 4xx status, sent to a Sentry-protocol
 _Avoid_: Error log (the event is not a log line), exception (Sentry's word for the error inside the event)
 
 **Dropped batch**:
-A batch of events that a sink's pipeline did not deliver: the store refused it, or the buffer was full. Each sink reports its own with `LogsDroppedWarning`. A `RemoteSink` with `recordDropsIn` also writes it into a `FileSink` (`recordDrop()`).
+A batch of events that a sink's pipeline did not deliver: the store refused it, or the buffer was full. Each sink reports its own with `LogsDroppedWarning`.
 _Avoid_: Lost logs, undelivered
 
 ### The places

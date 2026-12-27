@@ -14,14 +14,14 @@ npm install @zukhruf/evlog evlog hono
 
 ```ts title="src/logging.ts"
 import { defineEvlog, initLogger, log, toLoggerConfig } from 'evlog';
+import { createOTLPDrain } from 'evlog/otlp';
 
-import { FileSink, serverPreset } from '@zukhruf/evlog';
+import { LogsDroppedWarning, RemoteSink, serverPreset } from '@zukhruf/evlog';
 
-const file = new FileSink({
-  directory: '.evlog/logs/api',
-  maxFiles: 7,
-  maxBytesPerFile: 10 * 2 ** 20,
-});
+const otlp = new RemoteSink(
+  'otlp',
+  createOTLPDrain({ recordShape: 'json', semanticConventions: false }),
+);
 
 export const config = defineEvlog({
   extends: serverPreset(),
@@ -31,15 +31,28 @@ export const config = defineEvlog({
     commitHash: process.env.BUILD_SHA,
     version: process.env.BUILD_SHA,
   },
-  plugins: [file.plugin()],
+  plugins: [otlp.plugin()],
   exclude: ['/api/healthz', '/assets/**'],
 });
 
 initLogger(toLoggerConfig(config));
 process.on('warning', (warning) => {
+  // Not through log: the sink would drop that event too, and warn without end.
+  if (warning instanceof LogsDroppedWarning) {
+    console.error(
+      JSON.stringify({
+        timestamp: new Date().toISOString(),
+        level: 'warn',
+        service: 'api',
+        event: 'process.warning',
+        message: warning.message,
+      }),
+    );
+    return;
+  }
   log.warn({ event: 'process.warning', error: warning });
 });
-export { file };
+export { otlp };
 export { log } from 'evlog';
 ```
 
@@ -55,7 +68,7 @@ const app = new Hono();
 app.use(contextStorage(), requestLogging(config));
 ```
 
-The `@zukhruf/nx` node-app generator writes both files, with OpenTelemetry in them: `traceContext()` is the first of `plugins` ([Link logs to traces](#link-logs-to-traces)), and the middleware of `@hono/otel` stands between `contextStorage()` and `requestLogging(config)`. The app owns them after that.
+The `@zukhruf/nx` node-app generator writes a fuller form of both files, with the sink only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set, and with OpenTelemetry in them: `traceContext()` is the first of `plugins` ([Link logs to traces](#link-logs-to-traces)), and the middleware of `@hono/otel` stands between `contextStorage()` and `requestLogging(config)`. The app owns them after that.
 
 ## Set up logging in a Hono server
 
@@ -107,7 +120,7 @@ An app adds its own paths in its config. evlog concatenates `redact.paths` and `
 
 ## Send events to a log store
 
-Each sink is one evlog drain plugin: `FileSink` for the file on the machine, and `RemoteSink` for one of evlog's own adapters. The package writes no adapter of its own, except where evlog has none or its own cannot do the job ([ADR 0009](./docs/adr/0009-each-sink-is-its-own-drain-plugin-and-the-fields-of-every-event-are-their-own-plugin.md)).
+Each sink is one evlog drain plugin: a `RemoteSink` over one of evlog's own adapters. The package writes no adapter of its own, except where evlog has none or its own cannot do the job ([ADR 0009](./docs/adr/0009-each-sink-is-its-own-drain-plugin-and-the-fields-of-every-event-are-their-own-plugin.md)).
 
 ```ts
 import { createBetterStackDrain } from 'evlog/better-stack';
@@ -115,18 +128,8 @@ import { createOTLPDrain } from 'evlog/otlp';
 import { sendBatchToSentry } from 'evlog/sentry';
 import { defineDrain, isErrorWideEvent } from 'evlog/toolkit';
 
-import {
-  AllowedFields,
-  FileSink,
-  RemoteSink,
-  eventFields,
-} from '@zukhruf/evlog';
+import { AllowedFields, RemoteSink, eventFields } from '@zukhruf/evlog';
 
-const file = new FileSink({
-  directory: process.env.LOG_DIR,
-  maxFiles: 7,
-  maxBytesPerFile: 10 * 2 ** 20,
-});
 const otlp = new RemoteSink(
   'otlp',
   createOTLPDrain({ recordShape: 'compact', semanticConventions: false }),
@@ -137,7 +140,6 @@ const otlp = new RemoteSink(
       'error.name',
       'error.code',
     ]),
-    recordDropsIn: file,
   },
 );
 const betterStack = new RemoteSink('better-stack', createBetterStackDrain());
@@ -158,7 +160,6 @@ const sentry = new RemoteSink(
 
 const plugins = [
   eventFields({ component: 'api' }),
-  file.plugin(),
   otlp.plugin(),
   betterStack.plugin(),
   sentry.plugin(),
@@ -171,11 +172,10 @@ The logs go to Better Stack through `evlog/better-stack`, and the issues to a Se
 
 Each sink:
 
-1. Wraps its adapter in evlog's `createDrainPipeline`, and gives it as `drainPlugin(<name>)` from `plugin()`. `FileSink`'s adapter is evlog's `createFsDrain`, its name is `file`, and it writes one event at a time, so a crash loses no event that waited in a batch. A `RemoteSink` keeps evlog's batching.
-2. `RemoteSink` gives its adapter the event projected to its `allowedFields`, when it has them: an error and any other object leave only through their listed keys whose values are scalars or arrays of scalars, and `timestamp`, `level`, `service` and `environment` always leave. `FileSink` keeps the whole event: it stays on the machine.
-3. `FileSink` creates its folder with mode 0700 (owner only), because a log can hold secrets that redaction missed.
-4. Reports each batch that its pipeline drops as a `LogsDroppedWarning` through `process.emitWarning`. A `RemoteSink` with `recordDropsIn` also writes the dropped batch as an event into that `FileSink` (`file.recordDrop()`).
-5. Flushes on `flush()` and on `[Symbol.asyncDispose]()`.
+1. Wraps its adapter in evlog's `createDrainPipeline`, and gives it as `drainPlugin(<name>)` from `plugin()`. It keeps evlog's batching.
+2. Gives its adapter the event projected to its `allowedFields`, when it has them: an error and any other object leave only through their listed keys whose values are scalars or arrays of scalars, and `timestamp`, `level`, `service` and `environment` always leave.
+3. Reports each batch that its pipeline drops as a `LogsDroppedWarning` through `process.emitWarning`. A listener that logs warnings writes this one elsewhere, as [Use it](#use-it) does.
+4. Flushes on `flush()` and on `[Symbol.asyncDispose]()`.
 
 An `AllowedFields` list decides two more things that are easy to miss:
 
@@ -206,11 +206,10 @@ An `AllowedFields` list decides two more things that are easy to miss:
 
 - **`traceId`, `spanId`, `version` and `commitHash` leave only when the list has them.** evlog's OTLP adapter reads them from the event to link the log to its trace and to name the release.
 
-Flush each remote sink before the file sink, so the file also holds the record of a remote drop. In a server, the sinks live as long as the process. Call the flushes from the shutdown hook (the `onSignal` of terminus in the preset), and before `process.exit()` after a fatal boot error:
+In a server, the sinks live as long as the process. Call their flushes from the shutdown hook (the `onSignal` of terminus in the preset), and before `process.exit()` after a fatal boot error:
 
 ```ts
 await Promise.all([otlp.flush(), betterStack.flush(), sentry.flush()]);
-await file.flush();
 ```
 
 Do not declare a sink with `await using` at the top level of a module: it is disposed when the module finishes its evaluation.
@@ -253,19 +252,12 @@ better-auth answers every auth call under one catch-all route (`/api/auth/*`). C
 
 ## Log from a CLI or a daemon
 
-The root export imports neither Hono nor a Hono part. A process with no Hono server, such as the claude-pool daemon of agent-plugin, uses `serverPreset()`, `eventFields()`, `FileSink`, `RemoteSink` and `withWideEvent()` only.
+The root export imports neither Hono nor a Hono part. A process with no Hono server, such as the claude-pool daemon of agent-plugin, uses `serverPreset()`, `eventFields()`, `RemoteSink` and `withWideEvent()` only.
 
-In a scope that ends, such as a CLI run, a job or a test, declare the sinks with `await using`, the file sink first. Explicit resource management disposes in the reverse order, so the remote sink is flushed before the file sink:
+In a scope that ends, such as a CLI run, a job or a test, declare each sink with `await using`, which flushes it when the scope ends:
 
 ```ts
-await using file = new FileSink({
-  directory: '.evlog/logs/cli',
-  maxFiles: 7,
-  maxBytesPerFile: 10 * 2 ** 20,
-});
-await using otlp = new RemoteSink('otlp', createOTLPDrain(), {
-  recordDropsIn: file,
-});
+await using otlp = new RemoteSink('otlp', createOTLPDrain());
 ```
 
 ## Log from a library
@@ -299,15 +291,15 @@ Ezz ruled on 2026-12-17 that the package works around the gaps of evlog 2.40.1 u
 
 ## Who uses it
 
-| Consumer                                                      | How                                                                                                           | Record                            |
-| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- | --------------------------------- |
-| `@zukhruf/nx` node-app                                        | The generated `logging.ts` and `app.ts` import the package instead of writing ~130 lines                      | #6701                             |
-| Meddit backend                                                | Every part: `FileSink`, an OTLP `RemoteSink`, `traceContext()`, `nameAuthOperation()`                         | meddit #9017                      |
-| text2sql (`@stdlib/logging`)                                  | `eventFields()`, an OTLP `RemoteSink`, `clientLogs()`, `betterAuthLogger()`                                   | text2sql #6707                    |
-| semantic-layer server                                         | `serverPreset()`, `requestLogging()`, `FileSink`, a Better Stack `RemoteSink`, a Sentry-protocol `RemoteSink` | semantic-layer #9836              |
-| virtual-care                                                  | `createCloudLoggingDrain()`, `clientLogs()`                                                                   | virtual-care #6713                |
-| factory, blackboard, education, cold-ambulance, whatisgoingon | `serverPreset()`, `requestLogging()`, file sink; education and cold-ambulance also `withWideEvent()`          | #6702, #6704, #6714, #6715, #6703 |
-| agent-plugin claude-pool                                      | Root export only: `serverPreset()`, `FileSink`                                                                | agent-plugin #9019                |
+| Consumer                                                      | How                                                                                               | Record                            |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- | --------------------------------- |
+| `@zukhruf/nx` node-app                                        | The generated `logging.ts` and `app.ts` import the package instead of writing ~130 lines          | #6701                             |
+| Meddit backend                                                | An OTLP `RemoteSink`, `traceContext()`, `nameAuthOperation()`                                     | meddit #9017                      |
+| text2sql (`@stdlib/logging`)                                  | `eventFields()`, an OTLP `RemoteSink`, `clientLogs()`, `betterAuthLogger()`                       | text2sql #6707                    |
+| semantic-layer server                                         | `serverPreset()`, `requestLogging()`, a Better Stack `RemoteSink`, a Sentry-protocol `RemoteSink` | semantic-layer #9836              |
+| virtual-care                                                  | `createCloudLoggingDrain()`, `clientLogs()`                                                       | virtual-care #6713                |
+| factory, blackboard, education, cold-ambulance, whatisgoingon | `serverPreset()`, `requestLogging()`; education and cold-ambulance also `withWideEvent()`         | #6702, #6704, #6714, #6715, #6703 |
+| agent-plugin claude-pool                                      | Root export only                                                                                  | agent-plugin #9019                |
 
 datahub and gi-backend keep their Winston and Logtail logging (Ezz, 2026-12-17).
 
@@ -337,23 +329,11 @@ export function eventFields(
   fields: Readonly<Record<string, string>>,
 ): EvlogPlugin;
 
-export class FileSink implements AsyncDisposable {
-  constructor(options: {
-    directory: string;
-    maxFiles: number;
-    maxBytesPerFile: number;
-  });
-  plugin(): EvlogPlugin;
-  recordDrop(drop: LogsDroppedWarning): void;
-  flush(): Promise<void>;
-  [Symbol.asyncDispose](): Promise<void>;
-}
-
 export class RemoteSink implements AsyncDisposable {
   constructor(
     name: string,
     send: DrainFn, // evlog/toolkit: the type evlog's adapters return
-    options?: { allowedFields?: AllowedFields; recordDropsIn?: FileSink },
+    options?: { allowedFields?: AllowedFields },
   );
   plugin(): EvlogPlugin;
   flush(): Promise<void>;
@@ -429,7 +409,7 @@ export function createCloudLoggingDrain(options: {
 - [ADR 0006](./docs/adr/0006-three-gaps-of-evlog-are-worked-around-here-until-evlog-fixes-them.md): three gaps of evlog are worked around here until evlog fixes them.
 - [ADR 0007](./docs/adr/0007-evlogs-default-enrichers-are-on-in-every-app.md): evlog's default enrichers are on in every app (superseded in part by ADR 0013).
 - [ADR 0008](./docs/adr/0008-the-fields-on-every-event-live-on-log-sinks.md): the fields on every event live on `LogSinks` (superseded by ADR 0009).
-- [ADR 0009](./docs/adr/0009-each-sink-is-its-own-drain-plugin-and-the-fields-of-every-event-are-their-own-plugin.md): each sink is its own drain plugin, and the fields of every event are their own plugin.
+- [ADR 0009](./docs/adr/0009-each-sink-is-its-own-drain-plugin-and-the-fields-of-every-event-are-their-own-plugin.md): each sink is its own drain plugin, and the fields of every event are their own plugin (superseded in part on 2026-12-27: the file sink left).
 - [ADR 0010](./docs/adr/0010-an-error-keeps-its-own-scalar-fields-and-those-of-its-causes.md): an error keeps its own scalar fields and those of its causes.
 - [ADR 0011](./docs/adr/0011-errors-go-to-a-sentry-protocol-tracker-as-issues-only-until-evlog-has-the-option.md): errors go to a Sentry-protocol tracker as issues only, until evlog has the option (superseded by ADR 0012).
 - [ADR 0012](./docs/adr/0012-errors-reach-a-sentry-protocol-tracker-through-evlogs-own-sender-given-the-errors-only.md): errors reach a Sentry-protocol tracker through evlog's own sender, given the errors only.

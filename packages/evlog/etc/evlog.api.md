@@ -19,23 +19,6 @@ export class AllowedFields {
 export function eventFields(fields: Readonly<Record<string, string>>): EvlogPlugin;
 
 // @public (undocumented)
-export class FileSink implements AsyncDisposable {
-    // (undocumented)
-    [Symbol.asyncDispose](): Promise<void>;
-    constructor(options: {
-        directory: string;
-        maxFiles: number;
-        maxBytesPerFile: number;
-    });
-    // (undocumented)
-    flush(): Promise<void>;
-    // (undocumented)
-    plugin(): EvlogPlugin;
-    // (undocumented)
-    recordDrop(drop: LogsDroppedWarning): void;
-}
-
-// @public (undocumented)
 export class LogsDroppedWarning extends Error {
     constructor(sink: string, count: number, reason: DrainDropReason, options?: ErrorOptions);
     // (undocumented)
@@ -56,7 +39,6 @@ export class RemoteSink implements AsyncDisposable {
     [Symbol.asyncDispose](): Promise<void>;
     constructor(name: string, send: DrainFn, options?: {
         allowedFields?: AllowedFields;
-        recordDropsIn?: FileSink;
     });
     // (undocumented)
     flush(): Promise<void>;

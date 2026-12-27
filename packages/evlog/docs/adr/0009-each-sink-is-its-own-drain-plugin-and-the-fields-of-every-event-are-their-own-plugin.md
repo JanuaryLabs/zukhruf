@@ -1,5 +1,7 @@
 # Each sink is its own drain plugin, and the fields of every event are their own plugin
 
+Superseded in part on 2026-12-27 (#11645) for the file sink: `FileSink`, its `recordDrop()` and the option `recordDropsIn` of `RemoteSink` left the package, as a backend sends its logs by OTLP and writes no log file ([ADR 0043](../../../nx/docs/adr/0043-one-compose-file-is-the-stack-of-a-workspace-and-an-environment-is-a-configuration-of-it.md) of `@zukhruf/nx`, decision 9). `RemoteSink` is the one sink class. A dropped batch is reported only as a `LogsDroppedWarning`, and no flush has an order. The rest stays true.
+
 Status: Accepted 2026-12-17 (backlog #6717).
 
 Decision-makers: Ezz on the split of `LogSinks` ("Split", 2026-12-17) and on the home of the fields ("eventFields() plugin", 2026-12-17); the zukhruf session of 2026-12-17 on the rest, from evlog's plugin model.

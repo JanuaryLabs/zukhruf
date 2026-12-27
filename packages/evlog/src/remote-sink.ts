@@ -3,7 +3,6 @@ import { type PipelineDrainFn, createDrainPipeline } from 'evlog/pipeline';
 import type { DrainFn } from 'evlog/toolkit';
 
 import { type AllowedFields, projectEvent } from './allowed-fields.ts';
-import type { FileSink } from './file-sink.ts';
 import { LogsDroppedWarning } from './logs-dropped-warning.ts';
 
 // A sink that sends events off the machine through one of evlog's adapters
@@ -16,18 +15,17 @@ export class RemoteSink implements AsyncDisposable {
   constructor(
     name: string,
     send: DrainFn,
-    options?: { allowedFields?: AllowedFields; recordDropsIn?: FileSink },
+    options?: { allowedFields?: AllowedFields },
   ) {
     this.#name = name;
     this.#allowedFields = options?.allowedFields;
-    const file = options?.recordDropsIn;
     this.#drain = createDrainPipeline<DrainContext>({
       onDropped: (events, error, reason) => {
-        const warning = new LogsDroppedWarning(name, events.length, reason, {
-          cause: error,
-        });
-        process.emitWarning(warning);
-        file?.recordDrop(warning);
+        process.emitWarning(
+          new LogsDroppedWarning(name, events.length, reason, {
+            cause: error,
+          }),
+        );
       },
     })(send);
   }
