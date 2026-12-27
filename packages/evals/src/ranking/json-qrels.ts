@@ -4,6 +4,7 @@ import { RefusedDataError } from '../refused-data-error.ts';
 import type { QrelsFormat } from './qrels-format.ts';
 import { Qrels } from './qrels.ts';
 import { valueText } from './row.ts';
+import { WHOLE_GRADE } from './whole-grade.ts';
 
 /** ranx's qrels JSON, `{ query: { document: grade } }`. */
 export class JsonQrels implements QrelsFormat {
@@ -23,7 +24,7 @@ export class JsonQrels implements QrelsFormat {
       for (const [document, grade] of Object.entries(documents)) {
         if (typeof grade !== 'number')
           throw new RefusedDataError(
-            `the grade of "${document}" for the query "${query}" is a whole number, not ${valueText(grade)}`,
+            `the grade of "${document}" for the query "${query}" is ${WHOLE_GRADE}, not ${valueText(grade)}`,
           );
         judged.set(document, grade);
       }

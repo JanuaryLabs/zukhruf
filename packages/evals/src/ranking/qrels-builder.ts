@@ -1,6 +1,7 @@
 import { Judgments } from './qrels-format.ts';
 import type { Qrels } from './qrels.ts';
 import type { Row } from './row.ts';
+import { WHOLE_GRADE } from './whole-grade.ts';
 
 /** The names of the columns. The default is MTEB's: `query-id`, `corpus-id`, `score`. */
 export type QrelsKeys = {
@@ -12,8 +13,8 @@ export type QrelsKeys = {
 /**
  * Builds `Qrels` from the rows of their files, a row for each grade, as
  * MTEB's RetrievalDatasetLoader reads them (retrieval_dataset_loaders.py:203-211):
- * an id that is a number is its string, and a grade is a whole number or its
- * string, as mteb/scifact writes "1", or a whole parquet `DOUBLE` or `INT64`.
+ * an id that is a number is its string, and a grade is a safe integer or its
+ * string, as mteb/scifact writes "1", also from a parquet `DOUBLE` or `INT64`.
  * The other fields of a row are ignored. It takes one row at a time, so a
  * reader that waits for its rows and one that does not both use it (ranking
  * ADR 0028).
@@ -29,7 +30,7 @@ export class QrelsBuilder {
 
   /**
    * Adds the grade of the row. An id or a grade of another type, an empty id, a
-   * grade that is no whole number and a pair graded twice are each a
+   * grade that is no safe integer and a pair graded twice are each a
    * `RefusedDataError` that names the row.
    */
   add(row: Row): void {
@@ -40,7 +41,7 @@ export class QrelsBuilder {
       typeof value !== 'string' &&
       typeof value !== 'bigint'
     )
-      throw row.fieldError(grade, 'a whole number or its string', value);
+      throw row.fieldError(grade, `${WHOLE_GRADE} or its string`, value);
     this.#grades.add(row.where, row.id([query]), row.id([document]), value);
   }
 

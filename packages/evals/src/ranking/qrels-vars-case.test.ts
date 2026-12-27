@@ -47,12 +47,20 @@ void test.each(
     {
       name: 'is not a whole number',
       expected: { d1: 1, d2: 1.5 },
-      message: 'the grade of "d2" is a whole number, not 1.5',
+      message:
+        'the grade of "d2" is a whole number from -9007199254740991 to 9007199254740991, not 1.5',
+    },
+    {
+      name: 'is 1e21',
+      expected: { d1: 1e21 },
+      message:
+        'the grade of "d1" is a whole number from -9007199254740991 to 9007199254740991, not 1e+21',
     },
     {
       name: 'is text',
       expected: { d1: '2' },
-      message: 'the grade of "d1" is a whole number, not "2"',
+      message:
+        'the grade of "d1" is a whole number from -9007199254740991 to 9007199254740991, not "2"',
     },
   ],
   ({ name, expected, message }) =>

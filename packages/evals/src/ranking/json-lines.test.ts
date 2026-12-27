@@ -111,12 +111,20 @@ void test.each(
     {
       refusal: 'a grade that is not a whole number',
       text: '{"query-id": "q1", "corpus-id": "d1", "score": 1.5}\n',
-      message: /^line 1: the grade of "d1" is a whole number, not 1\.5$/,
+      message:
+        /^line 1: the grade of "d1" is a whole number from -9007199254740991 to 9007199254740991, not 1\.5$/,
+    },
+    {
+      refusal: 'the grade 1e21',
+      text: '{"query-id": "q1", "corpus-id": "d1", "score": 1e21}\n',
+      message:
+        /^line 1: the grade of "d1" is a whole number from -9007199254740991 to 9007199254740991, not 1e\+21$/,
     },
     {
       refusal: 'a grade that is a JSON boolean',
       text: '{"query-id": "q1", "corpus-id": "d1", "score": true}\n',
-      message: /score is a whole number or its string, not true/,
+      message:
+        /^line 1: score is a whole number from -9007199254740991 to 9007199254740991 or its string, not true$/,
     },
     {
       refusal: 'a pair graded twice',

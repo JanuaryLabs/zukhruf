@@ -2,6 +2,7 @@ import { RefusedDataError } from '../refused-data-error.ts';
 import { emptyId } from './empty-id.ts';
 import { Qrels } from './qrels.ts';
 import { valueText } from './row.ts';
+import { WHOLE_GRADE } from './whole-grade.ts';
 
 /** A file format of qrels: `parse` reads its text, and `stringify` writes the text that `parse` reads back to the same qrels. */
 export interface QrelsFormat {
@@ -35,10 +36,11 @@ export class Judgments {
       );
     const digits = String(grade);
     const value = Number(digits);
-    // Digits beyond the doubles read as Infinity, which no Qrels holds.
-    if (!WHOLE_NUMBER.test(digits) || !Number.isFinite(value))
+    // Digits beyond the safe integers round to a number of 2^53 or more in
+    // size, which no Qrels holds.
+    if (!WHOLE_NUMBER.test(digits) || !Number.isSafeInteger(value))
       throw new RefusedDataError(
-        `${where}: the grade of "${document}" is a whole number, not ${valueText(grade)}`,
+        `${where}: the grade of "${document}" is ${WHOLE_GRADE}, not ${valueText(grade)}`,
       );
     const judged = this.#grades.get(query) ?? new Map<string, number>();
     // pytrec_eval refuses a pair listed twice (pytrec_eval/__init__.py:75).

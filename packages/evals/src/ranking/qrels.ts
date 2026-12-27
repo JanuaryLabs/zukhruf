@@ -2,11 +2,13 @@ import { RefusedDataError } from '../refused-data-error.ts';
 import { emptyId } from './empty-id.ts';
 import { QrelsCase } from './qrels-case.ts';
 import { valueText } from './row.ts';
+import { WHOLE_GRADE } from './whole-grade.ts';
 
 /**
- * Query relevance judgments: for each query, the whole-number grade of each
- * judged document (trec_eval get_qrels.c, ranx Qrels). A grade below 0 is in
- * the pool but unjudged. An id is never the empty string (ranking ADR 0029).
+ * Query relevance judgments: for each query, the grade of each judged document
+ * (trec_eval get_qrels.c, ranx Qrels). A grade is a safe integer (ranking ADR
+ * 0007), and one below 0 is in the pool but unjudged. An id is never the empty
+ * string (ranking ADR 0029).
  */
 export class Qrels {
   readonly queries: ReadonlySet<string>;
@@ -28,9 +30,9 @@ export class Qrels {
           emptyId(`a document id of the query "${query}" of the qrels`),
         );
       for (const [document, grade] of documents)
-        if (!Number.isInteger(grade))
+        if (!Number.isSafeInteger(grade))
           throw new RefusedDataError(
-            `the grade of "${document}" for the query "${query}" is a whole number, not ${valueText(grade)}`,
+            `the grade of "${document}" for the query "${query}" is ${WHOLE_GRADE}, not ${valueText(grade)}`,
           );
       cases.set(
         query,

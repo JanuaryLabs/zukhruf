@@ -4,6 +4,7 @@ import { test } from '@zukhruf/parameterized-test';
 
 import {
   BeirQrels,
+  JsonLinesQrels,
   JsonQrels,
   Qrels,
   QrelsCase,
@@ -121,65 +122,165 @@ void test.each(
 
 void test.each(
   [
+    { name: '0', grade: 0, answer: 0 },
+    { name: '-0', grade: -0, answer: 0 },
+    { name: '1', grade: 1, answer: 1 },
+    { name: '-1', grade: -1, answer: -1 },
+    { name: '2^31', grade: 2 ** 31, answer: 2147483648 },
+    { name: '2^53 - 1', grade: 2 ** 53 - 1, answer: 9007199254740991 },
+    { name: '-(2^53 - 1)', grade: -(2 ** 53 - 1), answer: -9007199254740991 },
+    {
+      name: '2^53',
+      grade: 2 ** 53,
+      answer:
+        'the grade of "d1" for the query "q1" is a whole number from -9007199254740991 to 9007199254740991, not 9007199254740992',
+    },
+    {
+      name: '2^53 + 2',
+      grade: 2 ** 53 + 2,
+      answer:
+        'the grade of "d1" for the query "q1" is a whole number from -9007199254740991 to 9007199254740991, not 9007199254740994',
+    },
+    {
+      name: '1e21',
+      grade: 1e21,
+      answer:
+        'the grade of "d1" for the query "q1" is a whole number from -9007199254740991 to 9007199254740991, not 1e+21',
+    },
+    {
+      name: '1e308',
+      grade: 1e308,
+      answer:
+        'the grade of "d1" for the query "q1" is a whole number from -9007199254740991 to 9007199254740991, not 1e+308',
+    },
+  ],
+  ({ name, grade, answer }) =>
+    test(`Qrels with the grade ${name} get one answer from the round trip of each of the four formats`, () => {
+      const formats = [
+        new JsonQrels(),
+        new JsonLinesQrels(),
+        new BeirQrels(),
+        new TrecQrels(),
+      ];
+
+      const answers = formats.map((format) => {
+        try {
+          const text = format.stringify(
+            new Qrels(judged({ q1: { d1: grade } })),
+          );
+          return format.parse(text).case('q1').expected.get('d1');
+        } catch (error) {
+          if (error instanceof RefusedDataError) return error.message;
+          throw error;
+        }
+      });
+
+      assert.deepEqual(answers, [answer, answer, answer, answer]);
+    }),
+);
+
+void test.each(
+  [
     {
       reader: 'trecQrels.parse',
       read: () => new TrecQrels().parse('q1 0 d1 1.5\n'),
-      message: 'line 1: the grade of "d1" is a whole number, not "1.5"',
+      message:
+        'line 1: the grade of "d1" is a whole number from -9007199254740991 to 9007199254740991, not "1.5"',
     },
     {
       reader: 'trecQrels.parse',
       read: () => new TrecQrels().parse('q1 0 d1 1e2\n'),
-      message: 'line 1: the grade of "d1" is a whole number, not "1e2"',
+      message:
+        'line 1: the grade of "d1" is a whole number from -9007199254740991 to 9007199254740991, not "1e2"',
+    },
+    {
+      reader: 'trecQrels.parse',
+      read: () => new TrecQrels().parse('q1 0 d1 0x10\n'),
+      message:
+        'line 1: the grade of "d1" is a whole number from -9007199254740991 to 9007199254740991, not "0x10"',
+    },
+    {
+      reader: 'trecQrels.parse',
+      read: () => new TrecQrels().parse('q1 0 d1 1e+21\n'),
+      message:
+        'line 1: the grade of "d1" is a whole number from -9007199254740991 to 9007199254740991, not "1e+21"',
+    },
+    {
+      reader: 'trecQrels.parse',
+      read: () => new TrecQrels().parse('q1 0 d1 9007199254740993\n'),
+      message:
+        'line 1: the grade of "d1" is a whole number from -9007199254740991 to 9007199254740991, not "9007199254740993"',
+    },
+    {
+      reader: 'trecQrels.parse',
+      read: () => new TrecQrels().parse('q1 0 d1 -9007199254740993\n'),
+      message:
+        'line 1: the grade of "d1" is a whole number from -9007199254740991 to 9007199254740991, not "-9007199254740993"',
     },
     {
       reader: 'trecQrels.parse',
       read: () => new TrecQrels().parse('q1 0 d1 two\n'),
-      message: 'line 1: the grade of "d1" is a whole number, not "two"',
+      message:
+        'line 1: the grade of "d1" is a whole number from -9007199254740991 to 9007199254740991, not "two"',
     },
     {
       reader: 'beirQrels.parse',
       read: () => new BeirQrels().parse('h\nq1\td1\t1.5\n'),
-      message: 'line 2: the grade of "d1" is a whole number, not "1.5"',
+      message:
+        'line 2: the grade of "d1" is a whole number from -9007199254740991 to 9007199254740991, not "1.5"',
     },
     {
       reader: 'beirQrels.parse',
       read: () => new BeirQrels().parse('h\nq1\td1\t\n'),
-      message: 'line 2: the grade of "d1" is a whole number, not ""',
+      message:
+        'line 2: the grade of "d1" is a whole number from -9007199254740991 to 9007199254740991, not ""',
+    },
+    {
+      reader: 'beirQrels.parse',
+      read: () => new BeirQrels().parse('h\nq1\td1\t9007199254740993\n'),
+      message:
+        'line 2: the grade of "d1" is a whole number from -9007199254740991 to 9007199254740991, not "9007199254740993"',
+    },
+    {
+      reader: 'jsonQrels.parse',
+      read: () => new JsonQrels().parse('{"q1": {"d1": 1e21}}'),
+      message:
+        'the grade of "d1" for the query "q1" is a whole number from -9007199254740991 to 9007199254740991, not 1e+21',
     },
     {
       reader: 'jsonQrels.parse',
       read: () => new JsonQrels().parse('{"q1": {"d1": 1.5}}'),
       message:
-        'the grade of "d1" for the query "q1" is a whole number, not 1.5',
+        'the grade of "d1" for the query "q1" is a whole number from -9007199254740991 to 9007199254740991, not 1.5',
     },
     {
       reader: 'jsonQrels.parse',
       read: () => new JsonQrels().parse('{"q1": {"d1": "1"}}'),
       message:
-        'the grade of "d1" for the query "q1" is a whole number, not "1"',
+        'the grade of "d1" for the query "q1" is a whole number from -9007199254740991 to 9007199254740991, not "1"',
     },
     {
       reader: 'jsonQrels.parse',
       read: () => new JsonQrels().parse('{"q1": {"d1": null}}'),
       message:
-        'the grade of "d1" for the query "q1" is a whole number, not null',
+        'the grade of "d1" for the query "q1" is a whole number from -9007199254740991 to 9007199254740991, not null',
     },
     {
       reader: 'jsonQrels.parse',
       read: () =>
         new JsonQrels().parse('{"q1": {"d1": 1}, "q2": {"d1": 1e400}}'),
       message:
-        'the grade of "d1" for the query "q2" is a whole number, not Infinity',
+        'the grade of "d1" for the query "q2" is a whole number from -9007199254740991 to 9007199254740991, not Infinity',
     },
     {
       reader: 'new Qrels',
       read: () => new Qrels(judged({ q1: { d1: 1 }, q2: { d1: 1.5 } })),
       message:
-        'the grade of "d1" for the query "q2" is a whole number, not 1.5',
+        'the grade of "d1" for the query "q2" is a whole number from -9007199254740991 to 9007199254740991, not 1.5',
     },
   ],
   ({ reader, read, message }, index) =>
-    test(`${reader} refuses a grade that is not a whole number with a RefusedDataError (${index})`, () => {
+    test(`${reader} refuses a value that is no grade with a RefusedDataError (${index})`, () => {
       assert.throws(read, new RefusedDataError(message));
     }),
 );
@@ -251,6 +352,9 @@ void test.each(
     { name: 'NaN', grade: Number.NaN, shown: 'NaN' },
     { name: 'Infinity', grade: Infinity, shown: 'Infinity' },
     { name: 'a bigint', grade: parsed('7', () => 7n), shown: '7' },
+    { name: '2^53', grade: 2 ** 53, shown: '9007199254740992' },
+    { name: '-(2^53)', grade: -(2 ** 53), shown: '-9007199254740992' },
+    { name: '1e21', grade: 1e21, shown: '1e+21' },
   ],
   ({ name, grade, shown }) =>
     test(`new Qrels and new QrelsCase refuse the grade ${name} with a RefusedDataError that shows it`, () => {
@@ -259,13 +363,13 @@ void test.each(
       assert.throws(
         () => new Qrels(new Map([['q1', expected]])),
         new RefusedDataError(
-          `the grade of "d1" for the query "q1" is a whole number, not ${shown}`,
+          `the grade of "d1" for the query "q1" is a whole number from -9007199254740991 to 9007199254740991, not ${shown}`,
         ),
       );
       assert.throws(
         () => new QrelsCase({ expected, weight: 1 }),
         new RefusedDataError(
-          `the grade of "d1" is a whole number, not ${shown}`,
+          `the grade of "d1" is a whole number from -9007199254740991 to 9007199254740991, not ${shown}`,
         ),
       );
     }),

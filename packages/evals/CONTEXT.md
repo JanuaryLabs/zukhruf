@@ -282,7 +282,7 @@ The answer of one query: the ids of documents in the order of their rank, or sco
 _Avoid_: run (the ranked lists of all queries), results
 
 **Qrels**:
-Query relevance judgments: for each query, the grade of each judged document, by its id. The word is trec_eval's (`get_qrels.c`). A grade is a whole number. `Qrels` holds the judgments of every query; a format reads and writes them as TREC qrels lines, BEIR's qrels TSV or ranx's qrels JSON, the on-disk qrels of an eval (ranking ADR 0010). `QrelsBuilder` builds them from rows, one grade a row, for a file that has no text, such as parquet (ranking ADR 0028). `QrelsCase` holds the judgments of one query, and `QrelsVarsCase` reads them from `vars.expected` of a test.
+Query relevance judgments: for each query, the grade of each judged document, by its id. The word is trec_eval's (`get_qrels.c`). A grade is a safe integer, a whole number from -9007199254740991 to 9007199254740991 (`Number.isSafeInteger`): the part of the 64 bits of trec_eval, pytrec_eval and ranx that a JavaScript number holds with no rounding (ranking ADR 0007). `Qrels` holds the judgments of every query; a format reads and writes them as TREC qrels lines, BEIR's qrels TSV or ranx's qrels JSON, the on-disk qrels of an eval (ranking ADR 0010). `QrelsBuilder` builds them from rows, one grade a row, for a file that has no text, such as parquet (ranking ADR 0028). `QrelsCase` holds the judgments of one query, and `QrelsVarsCase` reads them from `vars.expected` of a test.
 _Avoid_: ground truth, labels (a label is a class of `./classification`)
 
 **Run**:

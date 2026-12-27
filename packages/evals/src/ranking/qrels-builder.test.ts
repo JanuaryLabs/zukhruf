@@ -10,6 +10,11 @@ void test.each(
     { type: 'a number below 0', score: -1, grade: -1 },
     { type: 'the string of a number', score: '1', grade: 1 },
     { type: 'a bigint', score: 3n, grade: 3 },
+    {
+      type: 'the bigint 2^53 - 1',
+      score: 2n ** 53n - 1n,
+      grade: 9007199254740991,
+    },
   ],
   ({ type, score, grade }) =>
     test(`qrelsBuilder.add reads a grade that is ${type}`, () => {
@@ -152,18 +157,30 @@ void test.each(
       refusal: 'a grade of 1.5',
       fields: { 'query-id': 'q1', 'corpus-id': 'd2', score: 1.5 },
       message:
-        'qrels.parquet: row 2: the grade of "d2" is a whole number, not 1.5',
+        'qrels.parquet: row 2: the grade of "d2" is a whole number from -9007199254740991 to 9007199254740991, not 1.5',
     },
     {
       refusal: 'a grade that is the string of no whole number',
       fields: { 'query-id': 'q1', 'corpus-id': 'd2', score: 'high' },
       message:
-        'qrels.parquet: row 2: the grade of "d2" is a whole number, not "high"',
+        'qrels.parquet: row 2: the grade of "d2" is a whole number from -9007199254740991 to 9007199254740991, not "high"',
+    },
+    {
+      refusal: 'the grade 2^53',
+      fields: { 'query-id': 'q1', 'corpus-id': 'd2', score: 2 ** 53 },
+      message:
+        'qrels.parquet: row 2: the grade of "d2" is a whole number from -9007199254740991 to 9007199254740991, not 9007199254740992',
+    },
+    {
+      refusal: 'the grade bigint 2^53 + 1, which no double holds',
+      fields: { 'query-id': 'q1', 'corpus-id': 'd2', score: 2n ** 53n + 1n },
+      message:
+        'qrels.parquet: row 2: the grade of "d2" is a whole number from -9007199254740991 to 9007199254740991, not 9007199254740993',
     },
     {
       refusal: 'a grade string of 309 digits, which no double holds',
       fields: { 'query-id': 'q1', 'corpus-id': 'd2', score: '9'.repeat(309) },
-      message: `qrels.parquet: row 2: the grade of "d2" is a whole number, not "${'9'.repeat(309)}"`,
+      message: `qrels.parquet: row 2: the grade of "d2" is a whole number from -9007199254740991 to 9007199254740991, not "${'9'.repeat(309)}"`,
     },
     {
       refusal: 'a grade bigint of 309 digits, which no double holds',
@@ -172,19 +189,19 @@ void test.each(
         'corpus-id': 'd2',
         score: BigInt('9'.repeat(309)),
       },
-      message: `qrels.parquet: row 2: the grade of "d2" is a whole number, not ${'9'.repeat(309)}`,
+      message: `qrels.parquet: row 2: the grade of "d2" is a whole number from -9007199254740991 to 9007199254740991, not ${'9'.repeat(309)}`,
     },
     {
       refusal: 'a grade that is a boolean',
       fields: { 'query-id': 'q1', 'corpus-id': 'd2', score: true },
       message:
-        'qrels.parquet: row 2: score is a whole number or its string, not true',
+        'qrels.parquet: row 2: score is a whole number from -9007199254740991 to 9007199254740991 or its string, not true',
     },
     {
       refusal: 'a row with no grade',
       fields: { 'query-id': 'q1', 'corpus-id': 'd2' },
       message:
-        'qrels.parquet: row 2: score is a whole number or its string, not undefined',
+        'qrels.parquet: row 2: score is a whole number from -9007199254740991 to 9007199254740991 or its string, not undefined',
     },
     {
       refusal: 'a row with no query id',
@@ -214,19 +231,19 @@ void test.each(
       refusal: 'a grade that is null',
       fields: { 'query-id': 'q1', 'corpus-id': 'd2', score: null },
       message:
-        'qrels.parquet: row 2: score is a whole number or its string, not null',
+        'qrels.parquet: row 2: score is a whole number from -9007199254740991 to 9007199254740991 or its string, not null',
     },
     {
       refusal: 'a grade that is a list of one number',
       fields: { 'query-id': 'q1', 'corpus-id': 'd2', score: [1] },
       message:
-        'qrels.parquet: row 2: score is a whole number or its string, not [1]',
+        'qrels.parquet: row 2: score is a whole number from -9007199254740991 to 9007199254740991 or its string, not [1]',
     },
     {
       refusal: 'a grade that only the prototype has',
       fields: { __proto__: { score: 1 }, 'query-id': 'q1', 'corpus-id': 'd2' },
       message:
-        'qrels.parquet: row 2: score is a whole number or its string, not undefined',
+        'qrels.parquet: row 2: score is a whole number from -9007199254740991 to 9007199254740991 or its string, not undefined',
     },
     {
       refusal: 'a query id that only the prototype has',
