@@ -28,15 +28,19 @@ export class Row {
 
   /**
    * The id in the first of the fields `names` that the row has. A number or a
-   * bigint is its string; any other value is a RefusedDataError.
+   * bigint is its string; the empty string and any other value are each a
+   * RefusedDataError.
    */
   id(names: readonly string[]): string {
     // BEIR's Hugging Face loader (beir/datasets/data_loader_hf.py:119, :142)
     // and mteb's beir.ts:35 cast a number id; BEIR's generic loader keeps the
     // number, which no qrels line matches. A bigint is a parquet INT64, which
-    // datasets casts the same way.
+    // datasets casts the same way. The empty string names nothing, and no line
+    // of a TREC file can hold it (ranking ADR 0029).
     const name = names.find((each) => this.field(each) !== undefined);
     const value = name === undefined ? undefined : this.field(name);
+    if (name !== undefined && value === '')
+      throw this.fieldError(name, 'a non-empty string or a number', value);
     if (
       typeof value !== 'string' &&
       typeof value !== 'number' &&

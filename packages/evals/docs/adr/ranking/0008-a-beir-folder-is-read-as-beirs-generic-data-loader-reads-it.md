@@ -1,5 +1,7 @@
 # A BEIR folder is read as BEIR's GenericDataLoader reads it
 
+Amended on 2026-12-27 (#11495) for rule 5: an `_id` that is the empty string is a `RefusedDataError` that names its line, `corpus.jsonl: line 2: _id is a non-empty string or a number, not ""`. An empty id of `qrels/<split>.tsv` is one too, `qrels/test.tsv: line 2: a query id is a non-empty string, not ""`. The rules here did not say so, and both were read as the id `''`. The number `0` is still the id `"0"` ([ranking ADR 0029](./0029-an-id-is-never-the-empty-string.md)).
+
 Superseded in part on 2026-12-14 (#8168) for rule 2: a layout reads a row of `queries.jsonl` with its `QueryFormat`, so a query may be a host's record. The default, `TextQuery`, still reads `text` and ignores the other fields, as rule 2 says ([ranking ADR 0019](./0019-a-query-is-a-string-or-a-hosts-record-and-a-query-format-reads-and-writes-its-row.md)).
 
 Superseded in part on 2026-12-11 (#7891) for the API shape: `TestCollection.read(directory, layout)` and `write` become the layout object `new BeirLayout({ split })`, with `read(fileSystem)` and `write(collection, directory)`. How a BEIR folder is read stays as this record says ([ranking ADR 0013](./0013-a-layout-reads-and-writes-a-test-collection-and-a-format-parses-and-stringifies-one-file.md)).

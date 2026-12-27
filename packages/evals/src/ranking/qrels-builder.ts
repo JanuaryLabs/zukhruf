@@ -28,9 +28,9 @@ export class QrelsBuilder {
   }
 
   /**
-   * Adds the grade of the row. An id or a grade of another type, a grade that
-   * is no whole number and a pair graded twice are each a `RefusedDataError`
-   * that names the row.
+   * Adds the grade of the row. An id or a grade of another type, an empty id, a
+   * grade that is no whole number and a pair graded twice are each a
+   * `RefusedDataError` that names the row.
    */
   add(row: Row): void {
     const { query, document, grade } = this.#keys;

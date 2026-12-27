@@ -1,5 +1,7 @@
 # A corpus stays on disk and is read by id or in order
 
+Amended on 2026-12-27 (#11495) for decision 2: `new MemoryCorpus` refuses an empty id with a `RefusedDataError`, and the `has('')` of a `Corpus` is false ([ranking ADR 0029](./0029-an-id-is-never-the-empty-string.md)).
+
 Amended on 2026-12-26 (#11465) for decision 7: the layout checks the footer before it reads a row. Each column chunk has an offset and a size that are whole numbers of 0 or more, and it ends before the footer, or the file is a `RefusedDataError` that names it, also when hyparquet could read its rows. hyparquet does not check this: it gave the rows without the column, or a read that it did not await ended the process. The Parquet codec of elt has the same check. The text of decision 7 below is kept.
 
 Amended on 2026-12-26 (#8994) for decision 7: the reader of the ranges is RandomAccessFile of @zukhruf/fs ([fs ADR 0025](../../../../fs/docs/adr/0025-a-random-access-file-fills-each-range-and-each-decoder-keeps-its-own-set-of-read-errors.md)), so the entry of the copy ledger for the AsyncBuffer is gone. The text of decision 7 below is kept.

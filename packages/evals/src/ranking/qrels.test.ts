@@ -431,7 +431,6 @@ void test.each(
       name: 'U+0085, which Python splits on',
       id: `d${String.fromCodePoint(0x85)}1`,
     },
-    { name: 'no character', id: '' },
   ],
   ({ name, id }) =>
     test(`trecQrels.stringify refuses an id with ${name} with a RangeError`, () => {

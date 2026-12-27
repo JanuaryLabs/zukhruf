@@ -3,6 +3,7 @@ import { Experiment } from '../scoring/experiment.ts';
 import type { Sample } from '../scoring/run-log.ts';
 import type { Weighted } from '../scoring/scorecard-scorer.ts';
 import type { Scorecard } from '../scoring/scorecard.ts';
+import { emptyId } from './empty-id.ts';
 import type { RunScores } from './run-scores.ts';
 import type { Run } from './run.ts';
 import type { ScoredDocument } from './scored-document.ts';
@@ -13,7 +14,8 @@ import type { ScoredDocument } from './scored-document.ts';
  * measure is `Ratio(value, 1)`. So the ratio of sums of a measure is its mean
  * over the queries, and each query is a test of weight 1, as trec_eval weighs
  * each query the same. The comparison reads them as an `Experiment`, and a
- * report as the samples of a `RunLog`.
+ * report as the samples of a `RunLog`. An empty query id is a `RangeError`
+ * (ranking ADR 0029).
  */
 export class RunScorecards {
   readonly #run: string;
@@ -26,6 +28,8 @@ export class RunScorecards {
         ratios
           .getOrInsertComputed(query, () => new Map<string, Ratio>())
           .set(measure, new Ratio(value, 1));
+    if (ratios.has(''))
+      throw new RangeError(emptyId(`A query id of the scores of ${run}`));
     this.#run = run;
     this.#scorecards = new Map(
       [...ratios].map(([query, scorecard]) => [query, { ratios: scorecard }]),

@@ -45,7 +45,8 @@ import type { RunScores } from './run-scores.ts';
  * no coverage, a design's measure that no score of `measures` names or that a
  * run's scores lack, and a query that one run holds for a measure and another
  * does not, are each a TypeError that names them; `measures` naming one score
- * twice is a RangeError.
+ * twice and an empty query id of a compared run and measure are each a
+ * RangeError.
  */
 export function compareRuns(
   declared: Declared & { readonly design: ManyToOneDesign | AllPairsDesign },

@@ -5,7 +5,13 @@ import { join } from 'node:path';
 import { DirFileSystem, TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 
-import { BeirLayout, MemoryCorpus } from './index.ts';
+import {
+  BeirLayout,
+  MemoryCorpus,
+  RefusedDataError,
+  Topics,
+  type TopicsData,
+} from './index.ts';
 
 // A text longer than one read of a line, so a get reads its line in steps.
 const LONG = `first, with a long text: ${'x'.repeat(40_000)}`;
@@ -122,3 +128,59 @@ test('get of the corpus of a corpus.jsonl that changed after the read rejects wi
       ),
   );
 });
+
+void test.each(
+  [
+    {
+      name: 'for await over',
+      use: ({ corpus }: TopicsData): Promise<unknown> =>
+        Array.fromAsync(corpus),
+      refusal: new RefusedDataError(
+        'corpus.jsonl: line 1: _id is a non-empty string or a number, not ""',
+      ),
+    },
+    {
+      name: 'beirLayout.write of',
+      use: async (topics: TopicsData): Promise<void> => {
+        await using copy = await new TemporaryFiles().directory('copy-');
+        await new BeirLayout({ split: 'test' }).write(
+          new Topics({ ...topics, ignoreIdenticalIds: false }),
+          copy.path,
+        );
+      },
+      refusal: new RefusedDataError(
+        'corpus.jsonl: line 1: _id is a non-empty string or a number, not ""',
+      ),
+    },
+    {
+      name: 'get of',
+      use: ({ corpus }: TopicsData): Promise<unknown> => corpus.get('d1'),
+      refusal: new Error(
+        'corpus.jsonl: line at byte 0: the file changed after the read and no longer holds the row of "d1" here',
+      ),
+    },
+  ],
+  ({ name, use, refusal }) =>
+    test(`${name} a corpus whose row got an empty id after the read rejects, and names the file`, async () => {
+      // Arrange
+      await using folder = await new TemporaryFiles().directory('emptied-', {
+        files: {
+          'corpus.jsonl': '{"_id": "d1", "text": "first"}\n',
+          'queries.jsonl': '{"_id": "q1", "text": "one"}\n',
+        },
+      });
+      const topics = await new BeirLayout({ split: 'test' }).readTopics(
+        new DirFileSystem(folder.path),
+      );
+      await writeFile(
+        join(folder.path, 'corpus.jsonl'),
+        '{"_id": "", "text": "first"}\n',
+      );
+
+      // Act
+      const used = use(topics);
+
+      // Assert
+      await assert.rejects(used, refusal);
+    }),
+);

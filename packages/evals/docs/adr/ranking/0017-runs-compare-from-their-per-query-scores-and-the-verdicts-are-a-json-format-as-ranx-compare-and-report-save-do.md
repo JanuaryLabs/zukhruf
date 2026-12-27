@@ -1,5 +1,7 @@
 # Runs compare from their per-query scores, and the verdicts are a JSON format, as ranx's compare and Report.save do
 
+Amended on 2026-12-27 (#11495) for decision 1: `new RunScorecards` refuses scores with an empty query id with a `RangeError`, so `compareRuns` and `decideRuns` do too ([ranking ADR 0029](./0029-an-id-is-never-the-empty-string.md)).
+
 Status: Accepted 2026-12-13 (backlog #8072).
 
 Changed 2026-12-18 (#8365) for point 4: the result's `test` is `ComparisonTest`, the declared test plus `interval: { method: 'percentile', level, quantile }`, where it echoed `Declared['test']` ([core ADR 0022](../0022-a-verdicts-record-carries-its-means-its-effect-size-and-its-intervals-method.md)).

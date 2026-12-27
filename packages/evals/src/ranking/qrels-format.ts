@@ -1,4 +1,5 @@
 import { RefusedDataError } from '../refused-data-error.ts';
+import { emptyId } from './empty-id.ts';
 import { Qrels } from './qrels.ts';
 import { valueText } from './row.ts';
 
@@ -18,13 +19,20 @@ export class Judgments {
   readonly #grades = new Map<string, Map<string, number>>();
 
   // The grade as the row holds it, so that a refusal shows a string in quotes
-  // and a number with none.
+  // and a number with none. A line of BEIR's TSV can hold an empty id, which
+  // Qrels refuses too, but with no line.
   add(
     where: string,
     query: string,
     document: string,
     grade: string | number | bigint,
   ): void {
+    if (query === '')
+      throw new RefusedDataError(`${where}: ${emptyId('a query id')}`);
+    if (document === '')
+      throw new RefusedDataError(
+        `${where}: ${emptyId(`a document id of the query "${query}"`)}`,
+      );
     const digits = String(grade);
     const value = Number(digits);
     // Digits beyond the doubles read as Infinity, which no Qrels holds.

@@ -1,3 +1,4 @@
+import { emptyId } from './empty-id.ts';
 import { type ScoredDocument, inTrecOrder } from './scored-document.ts';
 import { holdsTrecSpace } from './trec-lines.ts';
 
@@ -5,8 +6,8 @@ import { holdsTrecSpace } from './trec-lines.ts';
  * One system's scored documents for each query, and the run's name (ranx
  * Run, trec_eval's run_id). A run may answer no query, as pytrec_eval and
  * trec_eval score an empty run. Each query holds one document or more, each
- * document once, with a finite score, so a run can always be written to a
- * TREC file and read back the same.
+ * document once, with a finite score, and no id is the empty string (ranking
+ * ADR 0029). An id with white space is an id, which no TREC file can hold.
  */
 export class Run {
   readonly name: string;
@@ -23,12 +24,17 @@ export class Run {
       );
     const ranked = new Map<string, readonly ScoredDocument[]>();
     for (const [query, scored] of documents) {
+      if (query === '') throw new RangeError(emptyId('A query id of the run'));
       if (scored.length === 0)
         throw new RangeError(
           `The query "${query}" of the run has one document or more, not none`,
         );
       const seen = new Set<string>();
       for (const { id, score } of scored) {
+        if (id === '')
+          throw new RangeError(
+            emptyId(`A document id of the query "${query}" of the run`),
+          );
         if (seen.has(id))
           throw new RangeError(
             `The run lists the document "${id}" of the query "${query}" twice`,

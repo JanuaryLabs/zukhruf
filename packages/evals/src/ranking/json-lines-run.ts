@@ -50,9 +50,9 @@ export class JsonLinesRun implements RunFormat {
    * leaves it out, and trec_eval's `-c` scores it as a query that the run
    * lacks. The other fields are ignored. Text with no line is the run that
    * answered no query. A line that is not a JSON object, a field of another
-   * type, a query listed twice, a document listed twice for a query and a
-   * score that is not finite are each a RefusedDataError that starts with its
-   * line, such as `line 2: `.
+   * type, an empty id, a query listed twice, a document listed twice for a
+   * query and a score that is not finite are each a RefusedDataError that
+   * starts with its line, such as `line 2: `.
    */
   parse(text: string, { name }: { readonly name: string }): Run {
     const { query, documents } = this.#keys;

@@ -163,6 +163,27 @@ void test.each(
       queries: new Map([['q\t1', 0.5]]),
       message: /cannot hold the id "q\\t1"/,
     },
+    {
+      refusal: 'an empty run name',
+      run: '',
+      measure: 'MRR',
+      queries: new Map([['q1', 0.5]]),
+      message: /cannot hold the id ""/,
+    },
+    {
+      refusal: 'an empty measure name',
+      run: 'bm25',
+      measure: '',
+      queries: new Map([['q1', 0.5]]),
+      message: /cannot hold the id ""/,
+    },
+    {
+      refusal: 'an empty query id',
+      run: 'bm25',
+      measure: 'MRR',
+      queries: new Map([['', 0.5]]),
+      message: /cannot hold the id ""/,
+    },
   ],
   ({ refusal, run, measure, queries, message }) =>
     test(`trecRes.stringify refuses ${refusal} with a RangeError, as parse could not read it back`, () => {

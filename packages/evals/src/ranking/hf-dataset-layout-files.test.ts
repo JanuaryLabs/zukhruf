@@ -252,6 +252,15 @@ void test.each(
         /^RefusedDataError: corpus\/test-00001-of-00002\.parquet: row 2: the _id or id "d2" is listed a second time$/,
     },
     {
+      name: 'an empty _id',
+      shard: parquet([
+        strings('_id', ['d6', '']),
+        strings('text', ['sixth', 'seventh']),
+      ]),
+      error:
+        /^RefusedDataError: corpus\/test-00001-of-00002\.parquet: row 2: _id is a non-empty string or a number, not ""$/,
+    },
+    {
       name: 'a text that is missing',
       shard: parquet([
         strings('_id', ['d6', 'd7']),
@@ -351,6 +360,13 @@ void test.each(
       ]),
       message:
         'data/test-00001-of-00002.parquet: row 2: the document "d4" of the query "q1" is graded a second time',
+    },
+    {
+      name: 'an empty query id, with its row',
+      first: qrelsShard([['q1', 'd4', 1n]]),
+      second: qrelsShard([['', 'd2', 1n]]),
+      message:
+        'data/test-00001-of-00002.parquet: row 1: query-id is a non-empty string or a number, not ""',
     },
     {
       name: 'no row in either, with the names of both',

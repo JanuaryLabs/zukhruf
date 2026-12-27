@@ -160,6 +160,18 @@ void test.each(
         'qrels.parquet: row 2: corpus-id is a string or a number, not undefined',
     },
     {
+      refusal: 'an empty query id',
+      fields: { 'query-id': '', 'corpus-id': 'd2', score: 1 },
+      message:
+        'qrels.parquet: row 2: query-id is a non-empty string or a number, not ""',
+    },
+    {
+      refusal: 'an empty document id',
+      fields: { 'query-id': 'q1', 'corpus-id': '', score: 1 },
+      message:
+        'qrels.parquet: row 2: corpus-id is a non-empty string or a number, not ""',
+    },
+    {
       refusal: 'a grade that is null',
       fields: { 'query-id': 'q1', 'corpus-id': 'd2', score: null },
       message:

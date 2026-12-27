@@ -1,5 +1,7 @@
 # Topics are the corpus and the queries with no grades yet, and a depth pool pools from them, as trectools does
 
+Amended on 2026-12-27 (#11495) for decision 1: `Topics` also refuses an empty query id, and a `Corpus` whose `has('')` is true, each with a `RefusedDataError` ([ranking ADR 0029](./0029-an-id-is-never-the-empty-string.md)).
+
 Status: Accepted 2026-12-14 (backlog #8128). Decisions 2 and 3 amended the same day (backlog #8260, approved by Ezz): `TopicsWithQrels`, topics with the qrels made so far for some of their queries, sits between `Topics` and `TestCollection`, and `pool` keeps its grades, so topics after a first judging pool once, with the grades so far, as TREC keeps the judgments of earlier rounds when it pools again.
 
 Amended 2026-12-25 (#9635) for decision 1: `Topics` also refuses an empty list of queries, with the same `RefusedDataError` as an empty corpus and for the same reason. The `load()` of BEIR reads the first query as it reads the first document (`beir/datasets/data_loader.py:89` and `:79`), so it fails on a folder with none. Hugging Face datasets loads no split with no rows either ([ranking ADR 0027](./0027-a-hugging-face-dataset-layout-gives-a-split-a-queries-file-of-its-own-unless-its-qrels-judge-each-of-its-queries.md)). "Refuses no query" still holds for each query of the list: one that nobody graded is taken.

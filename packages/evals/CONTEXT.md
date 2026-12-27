@@ -273,6 +273,10 @@ The mean squared difference between the probability of each class in the answer 
 
 ### Ranking
 
+**Id**:
+The string that names one document or one query, the same in the corpus, the queries, the qrels and a run: ir_datasets' `doc_id` and `query_id`. It is never the empty string, which names nothing and which no line of a TREC file can hold, so each part of `./ranking` that takes ids refuses it (ranking ADR 0029). A string of white space only is an id, which the TREC formats cannot write.
+_Avoid_: key, docno (trec_eval's word)
+
 **Ranked list**:
 The answer of one query: the ids of documents in the order of their rank, or scored ids that trec_eval 10.0's order ranks (the score as a double from the highest, then the greater id by code points). A ranked list holds each document once.
 _Avoid_: run (the ranked lists of all queries), results
@@ -307,7 +311,7 @@ The map in memory from each id of a corpus to the place of its row in the split:
 _Avoid_: id map, offsets (a parquet index holds rows, not offsets)
 
 **Row**:
-One JSON object of a JSON Lines file, or one row of a parquet file, that `./ranking` reads: a document, a query, a grade or a ranked list. `Row` holds its fields and `where`, its place, such as `corpus.jsonl: line 2`, or `line 2` for text with no file, with which each refusal starts. `parseRow` reads one from a line. Its id is a string: a number id is its string, as BEIR's Hugging Face loader casts it, so the corpus and the qrels name a document alike.
+One JSON object of a JSON Lines file, or one row of a parquet file, that `./ranking` reads: a document, a query, a grade or a ranked list. `Row` holds its fields and `where`, its place, such as `corpus.jsonl: line 2`, or `line 2` for text with no file, with which each refusal starts. `parseRow` reads one from a line. Its id is a string: a number id is its string, as BEIR's Hugging Face loader casts it, so the corpus and the qrels name a document alike. The empty string is no id, and its row is refused (ranking ADR 0029).
 _Avoid_: record (a host's query, ranking ADR 0019)
 
 **Row group**:

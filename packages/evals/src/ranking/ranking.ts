@@ -1,3 +1,5 @@
+import { emptyId } from './empty-id.ts';
+
 // One ranked list compared with the qrels of its query: the id and the grade
 // of the document at each rank (ids[i] has grades[i]), the qrels, the relevant
 // and the judged nonrelevant documents of the qrels at a relevance level, and
@@ -10,7 +12,8 @@
 // nonrelevant; nDCG reads the grade. A measure of a host reads the ids for a
 // fact of a document beside its grade, such as the source of a passage, as
 // ir_measures' custom measures read doc_id. A list holds each id once, as
-// trec_eval refuses a document twice in one query.
+// trec_eval refuses a document twice in one query, and no empty id (ranking ADR
+// 0029).
 export class Ranking {
   readonly ids: readonly string[];
   readonly grades: readonly (number | undefined)[];
@@ -21,6 +24,8 @@ export class Ranking {
     const seen = new Set<string>();
     const twice = new Set<string>();
     for (const id of ids) (seen.has(id) ? twice : seen).add(id);
+    if (seen.has(''))
+      throw new RangeError(emptyId('A document id of a ranked list'));
     if (twice.size > 0)
       throw new RangeError(
         `A ranked list holds each document once. Twice: ${[...twice].join(', ')}`,

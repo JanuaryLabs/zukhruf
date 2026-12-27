@@ -64,6 +64,9 @@ void test.each(
     { type: 'a string', value: 'd7', id: 'd7' },
     { type: 'a number', value: 7, id: '7' },
     { type: 'a bigint', value: 9007199254740993n, id: '9007199254740993' },
+    { type: 'the number 0', value: 0, id: '0' },
+    { type: 'the bigint 0', value: 0n, id: '0' },
+    { type: 'a string of one space', value: ' ', id: ' ' },
   ],
   ({ type, value, id }) =>
     test(`row.id gives ${type} as its string`, () => {
@@ -98,6 +101,23 @@ test('row.id refuses a value of another type and a row with none of the names, a
     ),
   );
 });
+
+void test.each(
+  [
+    { fields: { _id: '' }, name: '_id' },
+    { fields: { id: '' }, name: 'id' },
+    { fields: { _id: '', id: 'd1' }, name: '_id' },
+  ],
+  ({ fields, name }) =>
+    test(`row.id refuses the empty string of ${JSON.stringify(fields)} with a RefusedDataError that names the row and the field`, () => {
+      assert.throws(
+        () => new Row('corpus.parquet: row 1', fields).id(['_id', 'id']),
+        new RefusedDataError(
+          `corpus.parquet: row 1: ${name} is a non-empty string or a number, not ""`,
+        ),
+      );
+    }),
+);
 
 test('row.id refuses an object with a RefusedDataError that shows it', () => {
   assert.throws(

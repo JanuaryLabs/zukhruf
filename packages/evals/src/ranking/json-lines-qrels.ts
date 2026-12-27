@@ -21,9 +21,9 @@ export class JsonLinesQrels implements QrelsFormat {
    * Reads each line as MTEB reads a row of its qrels: an id that is a number
    * is its string, and a grade is a whole number or its string, as
    * mteb/scifact writes "1". The other fields of a line are ignored. A line
-   * that is not a JSON object, an id or a grade of another type and a pair
-   * graded twice are each a RefusedDataError that starts with the line, such
-   * as `line 2: `, and text with no line is one too.
+   * that is not a JSON object, an id or a grade of another type, an empty id
+   * and a pair graded twice are each a RefusedDataError that starts with the
+   * line, such as `line 2: `, and text with no line is one too.
    */
   parse(text: string): Qrels {
     const qrels = new QrelsBuilder(this.#keys);

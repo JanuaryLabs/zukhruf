@@ -279,6 +279,17 @@ void test.each(
       message: /^line 1: entry 1 of top: ref is a string or a number/,
     },
     {
+      refusal: 'an empty query id',
+      text: '{"query": "", "top": [{"ref": "a", "score": 1}]}\n',
+      message: /^line 1: query is a non-empty string or a number, not ""$/,
+    },
+    {
+      refusal: 'an entry with an empty document id',
+      text: '{"query": "q1", "top": [{"ref": "a", "score": 1}, {"ref": "", "score": 0}]}\n',
+      message:
+        /^line 1: entry 2 of top: ref is a non-empty string or a number, not ""$/,
+    },
+    {
       refusal: 'a score that is a string',
       text: '{"query": "q1", "top": [{"ref": "a", "score": "0.5"}]}\n',
       message: /entry 1 of top: score is a number, not "0.5"/,

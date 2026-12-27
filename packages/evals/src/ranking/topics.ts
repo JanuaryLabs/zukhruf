@@ -1,5 +1,6 @@
 import { RefusedDataError } from '../refused-data-error.ts';
 import type { Corpus } from './corpus.ts';
+import { emptyId } from './empty-id.ts';
 
 /**
  * The corpus and the queries of a collection, as a `Layout` reads them from a
@@ -13,7 +14,9 @@ export type TopicsData<Q = string> = {
 /**
  * The corpus and the queries of a collection, with no grades yet: "topics", as
  * trectools and PyTerrier's `get_topics()` name them. A depth pool pools runs
- * from them before any judgment, as trectools' `make_pool(runs)` does.
+ * from them before any judgment, as trectools' `make_pool(runs)` does. An
+ * empty id of a query, or of a document of a host's own `Corpus`, is a
+ * `RefusedDataError` (ranking ADR 0029).
  */
 export class Topics<Q = string> {
   readonly corpus: Corpus;
@@ -45,6 +48,14 @@ export class Topics<Q = string> {
       throw new RefusedDataError(
         'a test collection holds one query or more, not none',
       );
+    // MemoryCorpus and the corpus of a layout hold no empty id, but a host may
+    // give a Corpus of its own.
+    if (corpus.has(''))
+      throw new RefusedDataError(
+        emptyId('a document id of the corpus of a test collection'),
+      );
+    if (queries.has(''))
+      throw new RefusedDataError(emptyId('a query id of a test collection'));
     this.corpus = corpus;
     this.queries = new Map(queries);
     this.ignoreIdenticalIds = ignoreIdenticalIds;

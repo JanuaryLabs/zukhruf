@@ -75,6 +75,12 @@ const refusals = [
     message: /^corpus\.jsonl: line 1: text is a string, not 7$/,
   },
   {
+    refusal: 'an empty id',
+    corpus: lines({ _id: 'd1', text: 'x' }, { _id: '', text: 'y' }),
+    message:
+      /^corpus\.jsonl: line 2: _id is a non-empty string or a number, not ""$/,
+  },
+  {
     refusal: 'an id listed twice',
     corpus: lines({ _id: 'd1', text: 'x' }, { _id: 'd1', text: 'y' }),
     message: /^corpus\.jsonl: line 2: the .* "d1" is listed a second time$/,
@@ -119,6 +125,32 @@ void test.each(
         return true;
       });
     }),
+);
+
+void test.each(layouts, ({ name, layout, files }) =>
+  test(`${name}.read refuses a query with an empty id with a RefusedDataError that names the line`, async () => {
+    // Arrange
+    await using folder = await new TemporaryFiles().directory('refused-', {
+      files: {
+        ...files,
+        'queries.jsonl': lines(
+          { _id: 'q1', text: 'one' },
+          { _id: '', text: 'two' },
+        ),
+      },
+    });
+
+    // Act
+    const read = layout.read(new DirFileSystem(folder.path));
+
+    // Assert
+    await assert.rejects(
+      read,
+      new RefusedDataError(
+        'queries.jsonl: line 2: _id is a non-empty string or a number, not ""',
+      ),
+    );
+  }),
 );
 
 const [beir, json, huggingFace] = layouts;
@@ -182,6 +214,15 @@ void test.each(
       },
       message:
         'qrels.jsonl: line 1: the grade of "d1" is a whole number, not "high"',
+    },
+    {
+      ...huggingFace,
+      refusal: 'an empty document id',
+      qrels: {
+        'qrels.jsonl': lines({ 'query-id': 'q1', 'corpus-id': '', score: 1 }),
+      },
+      message:
+        'qrels.jsonl: line 1: corpus-id is a non-empty string or a number, not ""',
     },
   ],
   ({ name, layout, files, refusal, qrels, message }) =>

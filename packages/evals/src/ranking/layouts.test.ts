@@ -275,7 +275,7 @@ const failingTopics = (before: () => Promise<void>) => {
   const document = { title: 'One', text: 'x'.repeat(200_000) };
   const corpus: Corpus = {
     size: 2,
-    has: () => true,
+    has: (id) => ['d1', 'd2'].includes(id),
     get: () => Promise.resolve(document),
     async *[Symbol.asyncIterator]() {
       yield ['d1', document];
