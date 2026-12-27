@@ -40,6 +40,60 @@ function texts(
 void test.each(
   [
     {
+      title:
+        'an import of a renamed name, a moved name and a name that stays is written once, each use beside it gets the new name, and so do a second import and a re-export',
+      before: `import { HfDatasetLayout, Topics, Qrels } from '@zukhruf/evals/ranking'; export const first = [HfDatasetLayout, Topics, Qrels];
+import { type HfDatasetSplitOptions } from '@zukhruf/evals/ranking'; export const second = (options: HfDatasetSplitOptions) => new HfDatasetLayout(options);
+export { HfDatasetLayout as Layout, TrecRun } from '@zukhruf/evals/ranking'; export const third = HfDatasetLayout;
+`,
+      after: `import { Qrels } from '@zukhruf/evals/ranking';
+import { MtebLayout, Topics } from '@capricious/collections'; export const first = [MtebLayout, Topics, Qrels];
+import { type MtebSplitOptions } from '@capricious/collections'; export const second = (options: MtebSplitOptions) => new MtebLayout(options);
+export { TrecRun } from '@zukhruf/evals/ranking';
+export { MtebLayout as Layout } from '@capricious/collections'; export const third = MtebLayout;
+`,
+      moves: [
+        `1 imports MtebLayout (the new name of HfDatasetLayout) and Topics from '@capricious/collections', no longer from '@zukhruf/evals/ranking'`,
+        `2 imports MtebSplitOptions (the new name of HfDatasetSplitOptions) from '@capricious/collections', no longer from '@zukhruf/evals/ranking'`,
+        `3 re-exports MtebLayout (the new name of HfDatasetLayout) from '@capricious/collections', no longer from '@zukhruf/evals/ranking'`,
+      ],
+    },
+    {
+      title:
+        'a parameter that shadows the import of a renamed class stays with its uses, and the uses outside it get the new name',
+      before: `import { HfDatasetLayout } from '@zukhruf/evals/ranking';
+
+export const splits = [{ split: 'test' }].map((HfDatasetLayout) => HfDatasetLayout.split);
+export const layouts = splits.map((split) => new HfDatasetLayout({ split }));
+`,
+      after: `import { MtebLayout } from '@capricious/collections';
+
+export const splits = [{ split: 'test' }].map((HfDatasetLayout) => HfDatasetLayout.split);
+export const layouts = splits.map((split) => new MtebLayout({ split }));
+`,
+      moves: [
+        `1 imports MtebLayout (the new name of HfDatasetLayout) from '@capricious/collections', no longer from '@zukhruf/evals/ranking'`,
+      ],
+    },
+    {
+      title:
+        'a re-export of renamed names keeps the names that the file exported, beside an import of one of them that gets the new name',
+      before: `export { HfDatasetLayout, type HfDatasetSplitOptions } from '@zukhruf/evals/ranking';
+import { HfDatasetLayout } from '@zukhruf/evals/ranking';
+
+export const layout = new HfDatasetLayout({ split: 'test' });
+`,
+      after: `export { MtebLayout as HfDatasetLayout, type MtebSplitOptions as HfDatasetSplitOptions } from '@capricious/collections';
+import { MtebLayout } from '@capricious/collections';
+
+export const layout = new MtebLayout({ split: 'test' });
+`,
+      moves: [
+        `1 re-exports MtebLayout (the new name of HfDatasetLayout) and MtebSplitOptions (the new name of HfDatasetSplitOptions) from '@capricious/collections', no longer from '@zukhruf/evals/ranking'`,
+        `2 imports MtebLayout (the new name of HfDatasetLayout) from '@capricious/collections', no longer from '@zukhruf/evals/ranking'`,
+      ],
+    },
+    {
       title: 'an import of moved names alone names @capricious/collections',
       before: `import { MemoryCorpus, Topics } from '@zukhruf/evals/ranking';
 
@@ -202,7 +256,7 @@ export type { Corpus, MtebSplitOptions as Options } from '@capricious/collection
     },
     {
       title:
-        'the names join the import of @capricious/collections that the file has already, once each',
+        'the names join the import of @capricious/collections that the file has already, where a renamed class whose new name it has keeps the old one',
       before: `import { MtebLayout, RetrievalEvaluator } from '@capricious/collections';
 import { HfDatasetLayout, type Pair, Topics } from '@zukhruf/evals/ranking';
 import { open } from 'node:fs/promises';
@@ -210,14 +264,15 @@ import { open } from 'node:fs/promises';
 export const parts = [new HfDatasetLayout({ split: 'test' }), MtebLayout, RetrievalEvaluator, Topics, open];
 export type Pairs = Pair[];
 `,
-      after: `import { MtebLayout, RetrievalEvaluator, type Pair, Topics } from '@capricious/collections';
+      after: `import { MtebLayout, RetrievalEvaluator, MtebLayout as HfDatasetLayout, type Pair, Topics } from '@capricious/collections';
 import { open } from 'node:fs/promises';
 
-export const parts = [new MtebLayout({ split: 'test' }), MtebLayout, RetrievalEvaluator, Topics, open];
+export const parts = [new HfDatasetLayout({ split: 'test' }), MtebLayout, RetrievalEvaluator, Topics, open];
 export type Pairs = Pair[];
 `,
       moves: [
         `2 imports MtebLayout (the new name of HfDatasetLayout), Pair and Topics from '@capricious/collections', no longer from '@zukhruf/evals/ranking'`,
+        `2 imports MtebLayout of '@capricious/collections' as HfDatasetLayout, since the file names MtebLayout already`,
       ],
     },
     {
@@ -279,160 +334,166 @@ export const parts = [Qrels, Topics, MtebLayout];
     },
     {
       title:
-        'where a parameter has the new name, the import binds an alias, and each use of the class reads the alias',
+        'where a parameter has the new name, the import keeps the old name, and no use changes',
       before: `import { HfDatasetLayout } from '@zukhruf/evals/ranking';
 export function f(MtebLayout: new (o: object) => { read(): void }) {
   return [new HfDatasetLayout({ split: 'test' }), new MtebLayout({ split: 'x' })];
 }
 `,
-      after: `import { MtebLayout as CapriciousMtebLayout } from '@capricious/collections';
+      after: `import { MtebLayout as HfDatasetLayout } from '@capricious/collections';
 export function f(MtebLayout: new (o: object) => { read(): void }) {
-  return [new CapriciousMtebLayout({ split: 'test' }), new MtebLayout({ split: 'x' })];
+  return [new HfDatasetLayout({ split: 'test' }), new MtebLayout({ split: 'x' })];
 }
 `,
       moves: [
         `1 imports MtebLayout (the new name of HfDatasetLayout) from '@capricious/collections', no longer from '@zukhruf/evals/ranking'`,
-        `1 imports MtebLayout of '@capricious/collections' as CapriciousMtebLayout, since the file names MtebLayout already`,
+        `1 imports MtebLayout of '@capricious/collections' as HfDatasetLayout, since the file names MtebLayout already`,
       ],
     },
     {
       title:
-        'where the file imports the new name from another module, the import binds an alias',
+        'where the file imports the new name from another module, the import keeps the old name',
       before: `import { MtebLayout } from './mteb.ts';
 import { HfDatasetLayout } from '@zukhruf/evals/ranking';
 export const a = [MtebLayout, HfDatasetLayout];
 `,
       after: `import { MtebLayout } from './mteb.ts';
-import { MtebLayout as CapriciousMtebLayout } from '@capricious/collections';
-export const a = [MtebLayout, CapriciousMtebLayout];
+import { MtebLayout as HfDatasetLayout } from '@capricious/collections';
+export const a = [MtebLayout, HfDatasetLayout];
 `,
       moves: [
         `2 imports MtebLayout (the new name of HfDatasetLayout) from '@capricious/collections', no longer from '@zukhruf/evals/ranking'`,
-        `2 imports MtebLayout of '@capricious/collections' as CapriciousMtebLayout, since the file names MtebLayout already`,
+        `2 imports MtebLayout of '@capricious/collections' as HfDatasetLayout, since the file names MtebLayout already`,
       ],
     },
     {
       title:
-        'the alias of a type gets a number when the file names the alias too',
+        'where the file declares the new name of a type, the import keeps the old name',
       before: `import type { HfDatasetSplitOptions } from '@zukhruf/evals/ranking';
 
 export interface MtebSplitOptions extends HfDatasetSplitOptions {}
 export type CapriciousMtebSplitOptions = MtebSplitOptions;
 `,
-      after: `import type { MtebSplitOptions as CapriciousMtebSplitOptions2 } from '@capricious/collections';
+      after: `import type { MtebSplitOptions as HfDatasetSplitOptions } from '@capricious/collections';
 
-export interface MtebSplitOptions extends CapriciousMtebSplitOptions2 {}
+export interface MtebSplitOptions extends HfDatasetSplitOptions {}
 export type CapriciousMtebSplitOptions = MtebSplitOptions;
 `,
       moves: [
         `1 imports MtebSplitOptions (the new name of HfDatasetSplitOptions) from '@capricious/collections', no longer from '@zukhruf/evals/ranking'`,
-        `1 imports MtebSplitOptions of '@capricious/collections' as CapriciousMtebSplitOptions2, since the file names MtebSplitOptions already`,
+        `1 imports MtebSplitOptions of '@capricious/collections' as HfDatasetSplitOptions, since the file names MtebSplitOptions already`,
       ],
     },
     {
       title:
-        'where a parameter shadows the import of the new name that the file has, the old class gets an alias beside it',
+        'where a parameter shadows the import of the new name that the file has, the import of the old class keeps the old name beside it',
       before: `import { MtebLayout } from '@capricious/collections';
 import { HfDatasetLayout } from '@zukhruf/evals/ranking';
 
 export const first = MtebLayout;
 export const pair = (MtebLayout: unknown) => [MtebLayout, HfDatasetLayout];
 `,
-      after: `import { MtebLayout, MtebLayout as CapriciousMtebLayout } from '@capricious/collections';
+      after: `import { MtebLayout, MtebLayout as HfDatasetLayout } from '@capricious/collections';
 
 export const first = MtebLayout;
-export const pair = (MtebLayout: unknown) => [MtebLayout, CapriciousMtebLayout];
+export const pair = (MtebLayout: unknown) => [MtebLayout, HfDatasetLayout];
 `,
       moves: [
         `2 imports MtebLayout (the new name of HfDatasetLayout) from '@capricious/collections', no longer from '@zukhruf/evals/ranking'`,
-        `2 imports MtebLayout of '@capricious/collections' as CapriciousMtebLayout, since the file names MtebLayout already`,
+        `2 imports MtebLayout of '@capricious/collections' as HfDatasetLayout, since the file names MtebLayout already`,
       ],
     },
     {
       title:
-        'the uses read the alias under which the file imports the new name already',
+        'where the file imports the new name under an alias already, the import of the old class keeps the old name beside it',
       before: `import { MtebLayout as Mteb } from '@capricious/collections';
 import { HfDatasetLayout } from '@zukhruf/evals/ranking';
 
 export const layouts = [Mteb, HfDatasetLayout];
 `,
-      after: `import { MtebLayout as Mteb } from '@capricious/collections';
+      after: `import { MtebLayout as Mteb, MtebLayout as HfDatasetLayout } from '@capricious/collections';
 
-export const layouts = [Mteb, Mteb];
+export const layouts = [Mteb, HfDatasetLayout];
 `,
       moves: [
         `2 imports MtebLayout (the new name of HfDatasetLayout) from '@capricious/collections', no longer from '@zukhruf/evals/ranking'`,
+        `2 imports MtebLayout of '@capricious/collections' as HfDatasetLayout, since the file names MtebLayout already`,
       ],
     },
     {
       title:
-        'where the file re-exports the new name of another module, the import binds an alias',
+        'where the file re-exports the new name of another module, the import keeps the old name',
       before: `import { HfDatasetLayout } from '@zukhruf/evals/ranking';
 export { MtebLayout } from './mteb.ts';
 
 export const layout = new HfDatasetLayout({ split: 'test' });
 `,
-      after: `import { MtebLayout as CapriciousMtebLayout } from '@capricious/collections';
+      after: `import { MtebLayout as HfDatasetLayout } from '@capricious/collections';
 export { MtebLayout } from './mteb.ts';
 
-export const layout = new CapriciousMtebLayout({ split: 'test' });
+export const layout = new HfDatasetLayout({ split: 'test' });
 `,
       moves: [
         `1 imports MtebLayout (the new name of HfDatasetLayout) from '@capricious/collections', no longer from '@zukhruf/evals/ranking'`,
-        `1 imports MtebLayout of '@capricious/collections' as CapriciousMtebLayout, since the file names MtebLayout already`,
+        `1 imports MtebLayout of '@capricious/collections' as HfDatasetLayout, since the file names MtebLayout already`,
       ],
     },
     {
       title:
-        'a value whose new name the file imports as a type makes that import one of a value',
+        'a value whose new name the file imports as a type keeps the old name in an import of its own',
       before: `import type { MtebLayout } from '@capricious/collections';
 import { HfDatasetLayout } from '@zukhruf/evals/ranking';
 export const a = (x: MtebLayout) => new HfDatasetLayout(x);
 `,
-      after: `import { MtebLayout } from '@capricious/collections';
-export const a = (x: MtebLayout) => new MtebLayout(x);
+      after: `import type { MtebLayout } from '@capricious/collections';
+import { MtebLayout as HfDatasetLayout } from '@capricious/collections';
+export const a = (x: MtebLayout) => new HfDatasetLayout(x);
 `,
       moves: [
         `2 imports MtebLayout (the new name of HfDatasetLayout) from '@capricious/collections', no longer from '@zukhruf/evals/ranking'`,
+        `2 imports MtebLayout of '@capricious/collections' as HfDatasetLayout, since the file names MtebLayout already`,
       ],
     },
     {
       title:
-        'the other names of an import type that becomes an import of a value each read type, and moved names join it',
+        'a moved type joins an import type that has the new name of a moved value, and the moved values get an import of their own',
       before: `import type { Corpus, MtebLayout } from '@capricious/collections';
 import { HfDatasetLayout, Topics } from '@zukhruf/evals/ranking';
 import type { Pair } from '@zukhruf/evals/ranking';
 
 export const a = (x: MtebLayout, y: Corpus, z: Pair) => [new HfDatasetLayout(x), Topics, y, z];
 `,
-      after: `import { type Corpus, MtebLayout, Topics, type Pair } from '@capricious/collections';
+      after: `import type { Corpus, MtebLayout, Pair } from '@capricious/collections';
+import { MtebLayout as HfDatasetLayout, Topics } from '@capricious/collections';
 
-export const a = (x: MtebLayout, y: Corpus, z: Pair) => [new MtebLayout(x), Topics, y, z];
+export const a = (x: MtebLayout, y: Corpus, z: Pair) => [new HfDatasetLayout(x), Topics, y, z];
 `,
       moves: [
         `2 imports MtebLayout (the new name of HfDatasetLayout) and Topics from '@capricious/collections', no longer from '@zukhruf/evals/ranking'`,
         `3 imports Pair from '@capricious/collections', no longer from '@zukhruf/evals/ranking'`,
+        `2 imports MtebLayout of '@capricious/collections' as HfDatasetLayout, since the file names MtebLayout already`,
       ],
     },
     {
       title:
-        'a value takes the word type from the new name in an import of values',
+        'a value joins an import of values that has its new name as a type, and keeps the old name there',
       before: `import { type MtebLayout, RetrievalEvaluator } from '@capricious/collections';
 import { HfDatasetLayout } from '@zukhruf/evals/ranking';
 
 export const a = (x: MtebLayout) => [new HfDatasetLayout(x), RetrievalEvaluator];
 `,
-      after: `import { MtebLayout, RetrievalEvaluator } from '@capricious/collections';
+      after: `import { type MtebLayout, RetrievalEvaluator, MtebLayout as HfDatasetLayout } from '@capricious/collections';
 
-export const a = (x: MtebLayout) => [new MtebLayout(x), RetrievalEvaluator];
+export const a = (x: MtebLayout) => [new HfDatasetLayout(x), RetrievalEvaluator];
 `,
       moves: [
         `2 imports MtebLayout (the new name of HfDatasetLayout) from '@capricious/collections', no longer from '@zukhruf/evals/ranking'`,
+        `2 imports MtebLayout of '@capricious/collections' as HfDatasetLayout, since the file names MtebLayout already`,
       ],
     },
     {
       title:
-        'where the file imports the new name of another module under an alias, and re-exports the new name as a type, the import binds an alias',
+        'where the file imports the new name of another module under an alias, and re-exports the new name as a type, the import keeps the old name',
       before: `export type { MtebLayout } from '@capricious/collections';
 import { MtebLayout as Other } from './mteb.ts';
 import { HfDatasetLayout } from '@zukhruf/evals/ranking';
@@ -441,13 +502,13 @@ export const layouts = [Other, HfDatasetLayout];
 `,
       after: `export type { MtebLayout } from '@capricious/collections';
 import { MtebLayout as Other } from './mteb.ts';
-import { MtebLayout as CapriciousMtebLayout } from '@capricious/collections';
+import { MtebLayout as HfDatasetLayout } from '@capricious/collections';
 
-export const layouts = [Other, CapriciousMtebLayout];
+export const layouts = [Other, HfDatasetLayout];
 `,
       moves: [
         `3 imports MtebLayout (the new name of HfDatasetLayout) from '@capricious/collections', no longer from '@zukhruf/evals/ranking'`,
-        `3 imports MtebLayout of '@capricious/collections' as CapriciousMtebLayout, since the file names MtebLayout already`,
+        `3 imports MtebLayout of '@capricious/collections' as HfDatasetLayout, since the file names MtebLayout already`,
       ],
     },
     {
@@ -531,26 +592,26 @@ export const a = [Qrels, Pool];
     },
     {
       title:
-        'where a @typedef of a JavaScript file declares the new name, the import binds an alias',
+        'where a @typedef of a JavaScript file declares the new name, the import keeps the old name',
       path: 'apps/search/src/layout.js',
       before: `import { HfDatasetLayout } from '@zukhruf/evals/ranking';
 /** @typedef {{ a: 1 }} MtebLayout */
 /** @param {MtebLayout} p */
 export const x = (p) => [p.a, new HfDatasetLayout({ split: 't' })];
 `,
-      after: `import { MtebLayout as CapriciousMtebLayout } from '@capricious/collections';
+      after: `import { MtebLayout as HfDatasetLayout } from '@capricious/collections';
 /** @typedef {{ a: 1 }} MtebLayout */
 /** @param {MtebLayout} p */
-export const x = (p) => [p.a, new CapriciousMtebLayout({ split: 't' })];
+export const x = (p) => [p.a, new HfDatasetLayout({ split: 't' })];
 `,
       moves: [
         `1 imports MtebLayout (the new name of HfDatasetLayout) from '@capricious/collections', no longer from '@zukhruf/evals/ranking'`,
-        `1 imports MtebLayout of '@capricious/collections' as CapriciousMtebLayout, since the file names MtebLayout already`,
+        `1 imports MtebLayout of '@capricious/collections' as HfDatasetLayout, since the file names MtebLayout already`,
       ],
     },
     {
       title:
-        'where a @callback of a JavaScript file declares the new name, the import binds an alias',
+        'where a @callback of a JavaScript file declares the new name, the import keeps the old name',
       path: 'apps/search/src/layout.js',
       before: `import { HfDatasetLayout } from '@zukhruf/evals/ranking';
 /**
@@ -562,7 +623,7 @@ export const x = (p) => [p.a, new CapriciousMtebLayout({ split: 't' })];
 export const x = (a) => a;
 export const y = new HfDatasetLayout({ split: 't' });
 `,
-      after: `import { MtebLayout as CapriciousMtebLayout } from '@capricious/collections';
+      after: `import { MtebLayout as HfDatasetLayout } from '@capricious/collections';
 /**
  * @callback MtebLayout
  * @param {number} a
@@ -570,16 +631,16 @@ export const y = new HfDatasetLayout({ split: 't' });
  */
 /** @type {MtebLayout} */
 export const x = (a) => a;
-export const y = new CapriciousMtebLayout({ split: 't' });
+export const y = new HfDatasetLayout({ split: 't' });
 `,
       moves: [
         `1 imports MtebLayout (the new name of HfDatasetLayout) from '@capricious/collections', no longer from '@zukhruf/evals/ranking'`,
-        `1 imports MtebLayout of '@capricious/collections' as CapriciousMtebLayout, since the file names MtebLayout already`,
+        `1 imports MtebLayout of '@capricious/collections' as HfDatasetLayout, since the file names MtebLayout already`,
       ],
     },
     {
       title:
-        'where a JSDoc @import of a JavaScript file gives the new name of another module, the import binds an alias',
+        'where a JSDoc @import of a JavaScript file gives the new name of another module, the import keeps the old name',
       path: 'apps/search/src/layout.js',
       before: `/** @import { MtebLayout } from './mteb.ts' */
 import { HfDatasetLayout } from '@zukhruf/evals/ranking';
@@ -587,18 +648,18 @@ import { HfDatasetLayout } from '@zukhruf/evals/ranking';
 export const x = (p) => [p.other, new HfDatasetLayout({ split: 't' })];
 `,
       after: `/** @import { MtebLayout } from './mteb.ts' */
-import { MtebLayout as CapriciousMtebLayout } from '@capricious/collections';
+import { MtebLayout as HfDatasetLayout } from '@capricious/collections';
 /** @param {MtebLayout} p */
-export const x = (p) => [p.other, new CapriciousMtebLayout({ split: 't' })];
+export const x = (p) => [p.other, new HfDatasetLayout({ split: 't' })];
 `,
       moves: [
         `2 imports MtebLayout (the new name of HfDatasetLayout) from '@capricious/collections', no longer from '@zukhruf/evals/ranking'`,
-        `2 imports MtebLayout of '@capricious/collections' as CapriciousMtebLayout, since the file names MtebLayout already`,
+        `2 imports MtebLayout of '@capricious/collections' as HfDatasetLayout, since the file names MtebLayout already`,
       ],
     },
     {
       title:
-        'where a @template of a JavaScript file has the new name, the import binds an alias, and a JSDoc type reads the alias',
+        'where a @template of a JavaScript file has the new name, the import keeps the old name, and so does a JSDoc type',
       path: 'apps/search/src/layout.js',
       before: `import { HfDatasetLayout } from '@zukhruf/evals/ranking';
 /**
@@ -608,22 +669,22 @@ export const x = (p) => [p.other, new CapriciousMtebLayout({ split: 't' })];
  */
 export const x = (a, b) => [a, b.read(), new HfDatasetLayout({ split: 't' })];
 `,
-      after: `import { MtebLayout as CapriciousMtebLayout } from '@capricious/collections';
+      after: `import { MtebLayout as HfDatasetLayout } from '@capricious/collections';
 /**
  * @template MtebLayout
  * @param {MtebLayout} a
- * @param {CapriciousMtebLayout} b
+ * @param {HfDatasetLayout} b
  */
-export const x = (a, b) => [a, b.read(), new CapriciousMtebLayout({ split: 't' })];
+export const x = (a, b) => [a, b.read(), new HfDatasetLayout({ split: 't' })];
 `,
       moves: [
         `1 imports MtebLayout (the new name of HfDatasetLayout) from '@capricious/collections', no longer from '@zukhruf/evals/ranking'`,
-        `1 imports MtebLayout of '@capricious/collections' as CapriciousMtebLayout, since the file names MtebLayout already`,
+        `1 imports MtebLayout of '@capricious/collections' as HfDatasetLayout, since the file names MtebLayout already`,
       ],
     },
     {
       title:
-        'where a @template of a JavaScript file has the new name of a type that only JSDoc reads, the type gets an alias',
+        'where a @template of a JavaScript file has the new name of a type that only JSDoc reads, the import keeps the old name',
       path: 'apps/search/src/layout.js',
       before: `import { HfDatasetSplitOptions } from '@zukhruf/evals/ranking';
 /** @template MtebSplitOptions
@@ -631,20 +692,20 @@ export const x = (a, b) => [a, b.read(), new CapriciousMtebLayout({ split: 't' }
  * @param {HfDatasetSplitOptions} b */
 export const x = (a, b) => [a, b.hf];
 `,
-      after: `import { MtebSplitOptions as CapriciousMtebSplitOptions } from '@capricious/collections';
+      after: `import { MtebSplitOptions as HfDatasetSplitOptions } from '@capricious/collections';
 /** @template MtebSplitOptions
  * @param {MtebSplitOptions} a
- * @param {CapriciousMtebSplitOptions} b */
+ * @param {HfDatasetSplitOptions} b */
 export const x = (a, b) => [a, b.hf];
 `,
       moves: [
         `1 imports MtebSplitOptions (the new name of HfDatasetSplitOptions) from '@capricious/collections', no longer from '@zukhruf/evals/ranking'`,
-        `1 imports MtebSplitOptions of '@capricious/collections' as CapriciousMtebSplitOptions, since the file names MtebSplitOptions already`,
+        `1 imports MtebSplitOptions of '@capricious/collections' as HfDatasetSplitOptions, since the file names MtebSplitOptions already`,
       ],
     },
     {
       title:
-        'where a @template of a JavaScript file shadows the import of the new name that the file has, the old class gets an alias beside it',
+        'where a @template of a JavaScript file shadows the import of the new name that the file has, the import of the old class keeps the old name beside it',
       path: 'apps/search/src/layout.js',
       before: `import { MtebLayout } from '@capricious/collections';
 import { HfDatasetLayout } from '@zukhruf/evals/ranking';
@@ -656,18 +717,18 @@ import { HfDatasetLayout } from '@zukhruf/evals/ranking';
 export const x = (a, b) => [a, b.read(), new HfDatasetLayout({ split: 't' })];
 export const z = new MtebLayout({ split: 'z' });
 `,
-      after: `import { MtebLayout, MtebLayout as CapriciousMtebLayout } from '@capricious/collections';
+      after: `import { MtebLayout, MtebLayout as HfDatasetLayout } from '@capricious/collections';
 /**
  * @template MtebLayout
  * @param {MtebLayout} a
- * @param {CapriciousMtebLayout} b
+ * @param {HfDatasetLayout} b
  */
-export const x = (a, b) => [a, b.read(), new CapriciousMtebLayout({ split: 't' })];
+export const x = (a, b) => [a, b.read(), new HfDatasetLayout({ split: 't' })];
 export const z = new MtebLayout({ split: 'z' });
 `,
       moves: [
         `2 imports MtebLayout (the new name of HfDatasetLayout) from '@capricious/collections', no longer from '@zukhruf/evals/ranking'`,
-        `2 imports MtebLayout of '@capricious/collections' as CapriciousMtebLayout, since the file names MtebLayout already`,
+        `2 imports MtebLayout of '@capricious/collections' as HfDatasetLayout, since the file names MtebLayout already`,
       ],
     },
   ],
@@ -765,6 +826,31 @@ export const score = (qrels: ranking.Qrels) => new ranking.RelevanceEvaluator(qr
 `,
       warnings: [
         `1 imports '@zukhruf/evals/ranking' as a namespace, so it stays; ${every}`,
+      ],
+    },
+    {
+      title:
+        'each read of a renamed name through a namespace import, and not one of a parameter that shadows it,',
+      code: `import * as ranking from '@zukhruf/evals/ranking';
+
+export const layout = new ranking.HfDatasetLayout({ split: 'test' });
+export const read = (ranking: { HfDatasetLayout: string }) => ranking.HfDatasetLayout;
+export type Options = ranking.HfDatasetSplitOptions;
+`,
+      warnings: [
+        `1 imports '@zukhruf/evals/ranking' as a namespace, so it stays; ${every}`,
+        `3 reads HfDatasetLayout as a member of '@zukhruf/evals/ranking', so it stays; import MtebLayout (the new name of HfDatasetLayout) from '@capricious/collections' by hand.`,
+        `5 reads HfDatasetSplitOptions as a member of '@zukhruf/evals/ranking', so it stays; import MtebSplitOptions (the new name of HfDatasetSplitOptions) from '@capricious/collections' by hand.`,
+      ],
+    },
+    {
+      title: 'a read of a renamed name of the module that an import() gives',
+      code: `const ranking = await import('@zukhruf/evals/ranking');
+const { HfDatasetLayout: Layout } = ranking;
+`,
+      warnings: [
+        `1 loads '@zukhruf/evals/ranking' with import(), so it stays; ${every}`,
+        `2 reads HfDatasetLayout as a member of '@zukhruf/evals/ranking', so it stays; import MtebLayout (the new name of HfDatasetLayout) from '@capricious/collections' by hand.`,
       ],
     },
     {

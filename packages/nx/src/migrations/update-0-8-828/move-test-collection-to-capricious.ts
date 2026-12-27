@@ -11,7 +11,10 @@ import { intersects, satisfies, validRange } from 'semver';
 import * as ts from 'typescript';
 
 import { parsePin } from '../pin.ts';
-import { freeName, identifierNames } from '../typescript-rewrite/free-name.ts';
+import {
+  ExportRename,
+  type Renamed,
+} from '../typescript-rewrite/export-rename.ts';
 import { addImported } from '../typescript-rewrite/manifest-dependencies.ts';
 import {
   type Declaration,
@@ -89,6 +92,8 @@ const renamed: ReadonlyMap<string, string> = new Map([
   ['HfDatasetSplitOptions', 'MtebSplitOptions'],
 ]);
 
+const rename = new ExportRename({ module: RANKING, names: renamed });
+
 /** The sections of a package.json that install a package: a pin there rises. */
 const installing = ['dependencies', 'devDependencies'] as const;
 /** The sections whose range is a contract of the package: it stays, and only has to admit the release. */
@@ -107,9 +112,6 @@ const QUOTED = new RegExp(
 
 /** Why a RelevanceEvaluator needs a look, and the step to take by hand. */
 const EVALUATOR = `which no longer takes a TestCollection, so it stays; where it gets one, make a RetrievalEvaluator from '${COLLECTIONS}' by hand.`;
-
-/** What comes before the new name of a class or type in a file that holds that name already. */
-const ALIAS = 'Capricious';
 
 const and = new Intl.ListFormat('en-GB', { type: 'conjunction' });
 
@@ -133,8 +135,8 @@ interface PlaceByHand {
  * In each source file of the repo, an import or a re-export of a moved name
  * names @capricious/collections, and HfDatasetLayout and
  * HfDatasetSplitOptions become MtebLayout and MtebSplitOptions with each use
- * in the file, or CapriciousMtebLayout and CapriciousMtebSplitOptions where
- * the file holds the new name already; an alias stays, and a
+ * in the file. Where the file holds the new name already, the import reads
+ * `MtebLayout as HfDatasetLayout` and no use changes. An alias stays, and a
  * re-export keeps the name that the file exported. Then each
  * `@capricious/*` pin below COLLECTIONS_RELEASE in dependencies and
  * devDependencies rises to it in its own style, but for a package that the
@@ -167,6 +169,10 @@ export default async function moveTestCollectionToCapricious(
   await formatFiles(tree);
   return { nextSteps: [...steps.moves, ...steps.byHand, ...raised, ...added] };
 }
+
+// raisePins, raiseManifestPins and startsAtRelease are copied to
+// ../update-0-8-831/rename-query-format-to-row-format.ts
+// (docs/copied-code.md): mirror each fix in both files.
 
 /** Raises the `@capricious/*` pins of each package.json of the repo that Git does not ignore, and gives a next step for each, and for each range that it cannot raise. */
 function raisePins(tree: Tree, held: ReadonlySet<string>): string[] {
@@ -339,20 +345,34 @@ function moveFile(path: string, text: string, steps: SourceSteps): string {
     (declaration) =>
       declaration.module.text === RANKING && movedNames(declaration).length > 0,
   );
-  using service = languageService(source);
-  const locals = localNames(source, service, declarations, leaving);
+  const facts = rename.in(source).renamed;
+  const specifiers = new Map(
+    facts.flatMap((fact) =>
+      'specifier' in fact ? [[fact.specifier.start, fact] as const] : [],
+    ),
+  );
+  // An import in a declare module block and a JSDoc @import have facts too, and both stay.
+  const own = leaving
+    .flatMap(movedNames)
+    .flatMap((element) => specifiers.get(element.getStart(source)) ?? []);
+  const followed = own.filter((fact) => fact.form === 'import');
   for (const declaration of leaving)
     steps.moves.push(
       `${where(declaration.node.getStart(source))} ${declaration.form === 'import' ? 'imports' : 're-exports'} ${homes(movedNames(declaration).map(exportedName))}, no longer from '${RANKING}'`,
     );
-  for (const [old, { local, start, clashes }] of locals)
-    if (clashes)
+  for (const fact of own)
+    if (fact.form === 'kept-import')
       steps.moves.push(
-        `${where(start)} imports ${newName(old)} of '${COLLECTIONS}' as ${local}, since the file names ${newName(old)} already`,
+        `${where(fact.specifier.start)} imports ${fact.newName} of '${COLLECTIONS}' as ${fact.oldName}, since the file names ${fact.newName} already`,
       );
-  const moves = moveChanges(source, declarations, leaving, locals);
+  const moves = moveChanges(
+    source,
+    declarations,
+    leaving,
+    new Set(followed.map(({ oldName }) => oldName)),
+  );
   const byHand = [
-    ...placesByHand(source),
+    ...placesByHand(source, facts),
     ...lostComments(source, moves),
   ].toSorted((a, b) => a.start - b.start);
   steps.byHand.push(
@@ -360,91 +380,8 @@ function moveFile(path: string, text: string, steps: SourceSteps): string {
   );
   return applyChangesToString(text, [
     ...moves,
-    ...renameUses(service, source, locals),
+    ...followed.flatMap(({ uses }) => uses.flatMap(({ changes }) => changes)),
   ]);
-}
-
-/** The binding of a renamed class or type that a file imports under no alias. */
-interface Renamed {
-  /** Where the import binds the old name. */
-  readonly start: number;
-  /** The name that the file gives it after the migration. */
-  readonly local: string;
-  /** Whether that name is an alias, since the file holds the other already. */
-  readonly clashes: boolean;
-}
-
-/**
- * The name of each renamed import after the migration, by its old name: the
- * name that the file imports it under from COLLECTIONS already, else its new
- * name; and an alias where the file holds the new name already, or where
- * something in the file shadows the import of it.
- */
-function localNames(
-  source: ts.SourceFile,
-  service: ts.LanguageService,
-  declarations: readonly Declaration[],
-  leaving: readonly Declaration[],
-): ReadonlyMap<string, Renamed> {
-  const locals = new Map<string, Renamed>();
-  const taken = identifierNames(source);
-  const read = identifiers(source);
-  const present = declarations
-    .filter(
-      ({ form, module }) => form === 'import' && module.text === COLLECTIONS,
-    )
-    .flatMap(names);
-  const isShadowed = ({ name: imported }: Specifier): boolean => {
-    const own = new Set(
-      bindingUses(service, source, imported.getStart(source)).map(
-        ({ textSpan }) => textSpan.start,
-      ),
-    );
-    return read.get(imported.text)?.isSubsetOf(own) === false;
-  };
-  for (const { name: binding, propertyName } of leaving
-    .filter(({ form }) => form === 'import')
-    .flatMap(names)) {
-    const to = renamed.get(binding.text);
-    if (to === undefined || propertyName !== undefined) continue;
-    const imported = present.find((element) => exportedName(element) === to);
-    const local =
-      imported === undefined || isShadowed(imported)
-        ? freeName(to, ALIAS, taken)
-        : imported.name.text;
-    locals.set(binding.text, {
-      start: binding.getStart(source),
-      local,
-      clashes: local !== (imported?.name.text ?? to),
-    });
-  }
-  return locals;
-}
-
-/** Where each name stands as an identifier of the file, and in a JavaScript file also of its JSDoc, as identifierNames reads it. The names that another module gives (`{ here as … }` and a re-export) bind nothing in the file. */
-function identifiers(
-  source: ts.SourceFile,
-): ReadonlyMap<string, ReadonlySet<number>> {
-  const found = new Map<string, Set<number>>();
-  const inJavaScript = (source.flags & ts.NodeFlags.JavaScriptFile) !== 0;
-  const visit = (node: ts.Node): void => {
-    if (ts.isExportDeclaration(node) && node.moduleSpecifier !== undefined)
-      return;
-    if (ts.isImportSpecifier(node)) {
-      visit(node.name);
-      return;
-    }
-    if (ts.isIdentifier(node)) {
-      const starts = found.get(node.text) ?? new Set<number>();
-      found.set(node.text, starts.add(node.getStart(source)));
-    }
-    // getChildren gives the JSDoc of a node, and forEachChild leaves it out.
-    if (inJavaScript)
-      for (const child of node.getChildren(source)) visit(child);
-    else ts.forEachChild(node, visit);
-  };
-  visit(source);
-  return found;
 }
 
 function names({ elements }: Declaration): readonly Specifier[] {
@@ -471,31 +408,19 @@ function movesTypes(declaration: Declaration): boolean {
  * only types apart from the others, into the declaration of COLLECTIONS of
  * their form that the file has; else into the first of them that holds only
  * moved names, which then names COLLECTIONS; else into a new declaration
- * after the first of them.
+ * after the first of them. An import binds the new name of each old one in
+ * `followed`, whose uses the caller renames.
  */
 function moveChanges(
   source: ts.SourceFile,
   declarations: readonly Declaration[],
   leaving: readonly Declaration[],
-  locals: ReadonlyMap<string, Renamed>,
+  followed: ReadonlySet<string>,
 ): StringChange[] {
   const changes: StringChange[] = [];
-  const values = new Set(
-    leaving
-      .filter(({ form }) => form === 'import')
-      .flatMap(movedNames)
-      .filter((element) => !ts.isTypeOnlyImportOrExportDeclaration(element))
-      .map((element) => boundName(element, locals)),
+  const collections = declarations.filter(
+    ({ module }) => module.text === COLLECTIONS,
   );
-  const collections = declarations
-    .filter(({ module }) => module.text === COLLECTIONS)
-    .map((declaration) => {
-      const marked = importAsValues(source, declaration, values);
-      changes.push(...marked);
-      return marked.length === 0
-        ? declaration
-        : { ...declaration, typeOnly: false };
-    });
   const groups = Map.groupBy(
     leaving,
     (declaration) =>
@@ -526,16 +451,14 @@ function moveChanges(
             changes,
             source,
             element,
-            specifier(element, target.typeOnly, locals),
+            specifier(element, target.typeOnly, followed),
           );
     }
-    const bound = new Set(
-      present.flatMap(names).map((element) => element.name.text),
-    );
     const joined = joining
       .flatMap(movedNames)
-      .filter((element) => !bound.has(boundName(element, locals)))
-      .map((element) => specifier(element, target?.typeOnly ?? types, locals));
+      .map((element) =>
+        specifier(element, target?.typeOnly ?? types, followed),
+      );
     if (target === undefined)
       changes.push({
         type: ChangeType.Insert,
@@ -550,42 +473,6 @@ function moveChanges(
       });
   }
   return changes;
-}
-
-/**
- * Makes an import that binds one of `values` only as a type bind it as a
- * value, since a second import would bind its name twice: an `import type`
- * becomes an import whose other names each read `type`.
- */
-function importAsValues(
-  source: ts.SourceFile,
-  declaration: Declaration,
-  values: ReadonlySet<string>,
-): StringChange[] {
-  if (declaration.form !== 'import') return [];
-  const { clause, typeOnly, elements } = declaration;
-  const isValue = (element: ts.ImportSpecifier): boolean =>
-    values.has(element.name.text);
-  if (!typeOnly)
-    return elements
-      .filter((element) => element.isTypeOnly && isValue(element))
-      .map((element) => removeMarker(source, element));
-  if (!elements.some(isValue)) return [];
-  const start = clause.getStart(source);
-  return [
-    {
-      type: ChangeType.Delete,
-      start,
-      length: source.text.indexOf('{', start) - start,
-    },
-    ...elements
-      .filter((element) => !isValue(element))
-      .map((element) => ({
-        type: ChangeType.Insert as const,
-        index: element.getStart(source),
-        text: 'type ',
-      })),
-  ];
 }
 
 /** Takes the word `type` from the start of a specifier. */
@@ -691,13 +578,12 @@ function lostComments(
 }
 
 /** The name a moved specifier binds, or exports from the file, after the migration. */
-function boundName(
-  element: Specifier,
-  locals: ReadonlyMap<string, Renamed>,
-): string {
+function boundName(element: Specifier, followed: ReadonlySet<string>): string {
   const { text } = element.name;
-  return ts.isImportSpecifier(element) && element.propertyName === undefined
-    ? (locals.get(text)?.local ?? text)
+  return ts.isImportSpecifier(element) &&
+    element.propertyName === undefined &&
+    followed.has(text)
+    ? newName(text)
     : text;
 }
 
@@ -705,10 +591,10 @@ function boundName(
 function specifier(
   element: Specifier,
   typeOnly: boolean,
-  locals: ReadonlyMap<string, Renamed>,
+  followed: ReadonlySet<string>,
 ): string {
   const imported = newName(exportedName(element));
-  const bound = boundName(element, locals);
+  const bound = boundName(element, followed);
   const text = imported === bound ? imported : `${imported} as ${bound}`;
   return !typeOnly && ts.isTypeOnlyImportOrExportDeclaration(element)
     ? `type ${text}`
@@ -719,78 +605,16 @@ function newName(old: string): string {
   return renamed.get(old) ?? old;
 }
 
-/** Gives each use in the file of a renamed class or type the name that its import binds after the migration. */
-function renameUses(
-  service: ts.LanguageService,
-  source: ts.SourceFile,
-  locals: ReadonlyMap<string, Renamed>,
-): StringChange[] {
-  return [...locals.values()].flatMap(({ start, local }) =>
-    bindingUses(service, source, start)
-      .filter(({ textSpan }) => textSpan.start !== start)
-      .flatMap(({ textSpan, prefixText = '', suffixText = '' }) => [
-        { type: ChangeType.Delete as const, ...textSpan },
-        {
-          type: ChangeType.Insert as const,
-          index: textSpan.start,
-          text: `${prefixText}${local}${suffixText}`,
-        },
-      ]),
-  );
-}
-
 /**
- * The binding that an import makes at `start`, and each use of it in the
- * file. TypeScript's own rename finds them: it leaves a local that shadows
- * the import, and keeps the key of a shorthand property and the name of a
- * local export.
+ * Each use of RANKING that the move of the named imports cannot follow, each
+ * read of a renamed name as a member of the module, and each
+ * RelevanceEvaluator of a file that reads TestCollection, since it no longer
+ * takes one.
  */
-function bindingUses(
-  service: ts.LanguageService,
+function placesByHand(
   source: ts.SourceFile,
-  start: number,
-): readonly ts.RenameLocation[] {
-  return (
-    service.findRenameLocations(source.fileName, start, false, false, {
-      providePrefixAndSuffixTextForRename: true,
-    }) ?? []
-  );
-}
-
-/** TypeScript's language service over the one file, whose imports are not followed. */
-function languageService(
-  source: ts.SourceFile,
-): ts.LanguageService & Disposable {
-  const own = (file: string): boolean => file === source.fileName;
-  const service = ts.createLanguageService({
-    getCompilationSettings: () => ({
-      allowJs: true,
-      noLib: true,
-      noResolve: true,
-      types: [],
-    }),
-    getCurrentDirectory: () => '/',
-    getDefaultLibFileName: ts.getDefaultLibFileName,
-    getScriptFileNames: () => [source.fileName],
-    getScriptVersion: () => '1',
-    getScriptSnapshot: (file) =>
-      own(file) ? ts.ScriptSnapshot.fromString(source.text) : undefined,
-    fileExists: own,
-    readFile: (file) => (own(file) ? source.text : undefined),
-  });
-  return Object.assign(service, {
-    [Symbol.dispose]: () => {
-      service.dispose();
-    },
-  });
-}
-
-/**
- * Each use of RANKING that the move of the named imports cannot follow, and
- * each RelevanceEvaluator of a file that reads TestCollection, since it no
- * longer takes one.
- */
-function placesByHand(source: ts.SourceFile): PlaceByHand[] {
+  facts: readonly Renamed[],
+): PlaceByHand[] {
   const uses = unfollowedUses(source, new Set([RANKING]));
   const bindings = importBindings(
     source,
@@ -804,7 +628,10 @@ function placesByHand(source: ts.SourceFile): PlaceByHand[] {
     uses.some(
       (use) => use.kind === 'namespace-read' && use.name === 'TestCollection',
     );
-  const places = uses.flatMap((use) => stepsByHand(use, collects));
+  const places = [
+    ...uses.flatMap((use) => stepsByHand(use, collects)),
+    ...memberReads(source, uses, facts),
+  ];
   if (!collects) return places;
   const visit = (node: ts.Node): void => {
     if (
@@ -822,6 +649,31 @@ function placesByHand(source: ts.SourceFile): PlaceByHand[] {
   return places;
 }
 
+/** A step for each read of a renamed name as a member of the module, except in a type import(), which stepsByHand gives. */
+function memberReads(
+  source: ts.SourceFile,
+  uses: readonly UnfollowedUse[],
+  facts: readonly Renamed[],
+): PlaceByHand[] {
+  const inTypes = new Set(
+    uses.flatMap((use) =>
+      use.kind === 'import-type-read'
+        ? [source.text.indexOf(use.name, use.start)]
+        : [],
+    ),
+  );
+  return facts
+    .filter((fact) => fact.form === 'namespace-read')
+    .flatMap(({ oldName, uses: reads }) =>
+      reads
+        .filter(({ start }) => !inTypes.has(start))
+        .map(({ start }) => ({
+          start,
+          step: `reads ${oldName} as a member of '${RANKING}', so it stays; import ${homes([oldName])} by hand.`,
+        })),
+    );
+}
+
 /** What a use of RANKING that stays does, and the step to take by hand; none when it reads no moved name. */
 function stepsByHand(use: UnfollowedUse, collects: boolean): PlaceByHand[] {
   const { start } = use;
@@ -837,7 +689,7 @@ function stepsByHand(use: UnfollowedUse, collects: boolean): PlaceByHand[] {
     case 'namespace-import':
       return unknown(`imports '${RANKING}' as a namespace`);
     case 'namespace-read':
-      // The step of the namespace import covers each moved name.
+      // The step of the namespace import covers each moved name, and memberReads gives each read of a renamed one.
       return collects && use.name === 'RelevanceEvaluator'
         ? [
             {
