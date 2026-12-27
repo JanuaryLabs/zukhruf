@@ -134,7 +134,7 @@ const created = DatasetCard.parse('README.md', '# Search queries\n').withSplit(
 
 ## Check a split name before you write files
 
-`isSplitName` says whether `datasets` takes a name for a split: words of letters, digits and underscores, joined by dots. The letters can be of any script, as `\w` of Python takes them. A builder of a dataset asks it before it writes the files of the split.
+`isSplitName` says whether `datasets` takes a name for a split: words of letters, digits and underscores, joined by dots. The letters can be of any script, as `\w` of Python takes them. They are those of the Unicode version of the running Node.js, so a name with a character that a newer Unicode version added can pass here and fail in a `datasets` that runs on an older Python. A builder of a dataset asks it before it writes the files of the split.
 
 ```ts
 import { isSplitName } from '@zukhruf/hugging-face';
