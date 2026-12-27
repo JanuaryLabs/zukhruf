@@ -119,6 +119,26 @@ async function buildImage(root: string, ...options: string[]) {
   };
 }
 
+/** Pushes an image to a registry of its own, because production pulls the image on each start. Disposal removes the registry and the new tag. */
+async function publishImage(image: string) {
+  await using resources = new AsyncDisposableStack();
+  const registry = resources.use(
+    await testbed.serve(
+      { Image: 'registry:3' },
+      {
+        internalPort: 5000,
+        wait: { until: forLogMessage('listening on'), timeout: 60_000 },
+      },
+    ),
+  );
+  const tag = `${registry.host}:${registry.port}/${image}`;
+  await step('Name the image', 'docker', ['tag', image, tag], tmpdir());
+  resources.defer(() => docker.images.remove(tag, { force: true }));
+  await step('Push the image', 'docker', ['push', tag], tmpdir());
+  const owned = resources.move();
+  return { tag, [Symbol.asyncDispose]: () => owned.disposeAsync() };
+}
+
 /** Starts the service `backend` of the compose.yml in `folder`, with the command of Dokploy. Disposal removes the stack. */
 async function startService(folder: string, ...down: string[]) {
   const compose = ['compose', `--project-name=zukhruf-nx-${randomUUID()}`];
@@ -448,15 +468,16 @@ export default function (router: Hono): void {
         );
 
         await t.test(
-          'its service starts from the image in a folder that has only compose.yml and .env',
+          'its service pulls the image and starts in a folder that has only compose.yml and .env',
           async () => {
+            await using published = await publishImage(image.tag);
             await using folder = await new TemporaryFiles().directory(
               'zukhruf-nx-image-',
               {
                 files: {
                   'compose.yml': tree.read('compose.yml', 'utf-8') ?? '',
                   '.env': `COMPOSE_PROFILES=backend
-BACKEND_IMAGE=${image.tag}
+BACKEND_IMAGE=${published.tag}
 BACKEND_ENV_FILE=.env
 DEPLOYMENT_ENVIRONMENT=test
 `,

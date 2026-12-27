@@ -82,7 +82,6 @@ async function appOnDisk({
     '@sdk-it/hono',
     '@zukhruf/async',
     '@zukhruf/evlog',
-    '@zukhruf/process',
     'evlog',
     'hono',
     'zod',
@@ -96,31 +95,6 @@ async function appOnDisk({
     [Symbol.asyncDispose]: () => owned.disposeAsync(),
   };
 }
-
-test('the tests of a new app pass against its server on a free port, the server gets no variable of the test process, and with no endpoint it starts no OpenTelemetry SDK', async () => {
-  await using app = await appOnDisk();
-
-  const run = await new Command(
-    process.execPath,
-    ['--test', '--test-reporter=tap', 'src/app.test.ts'],
-    {
-      // Nx loads the .env of the project into its test target. The build sha
-      // would fail the health check, the host would stop the server, and the
-      // endpoint would start the SDK.
-      env: {
-        BUILD_SHA: 'c0ffee',
-        HOST: 'not-a-host',
-        PORT: '3000',
-        OTEL_EXPORTER_OTLP_ENDPOINT: 'http://127.0.0.1:4318',
-      },
-      clock: globalThis,
-      cwd: app.root,
-    },
-  ).run();
-
-  assert.equal(run.exitCode, 0, `${run.stdout}\n${run.stderr}`);
-  assert.match(run.stdout, /^# pass 2$/m);
-});
 
 test('a start with no HOST logs one event, sends it and exits 1, before the SDK and the server load', async () => {
   await using app = await appOnDisk();

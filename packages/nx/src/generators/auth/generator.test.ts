@@ -91,7 +91,7 @@ void test.each(
   [
     ['src/app.ts', '\napp.notFound((c) =>'],
     ['src/env.ts', 'const env = z.object({\n'],
-    ['src/testing/server.ts', "        HOST: '127.0.0.1',\n"],
+    ['src/testing/stack.ts', "  ALLOWED_ORIGINS: 'http://localhost',\n"],
   ] as const,
   ([path, marker]) =>
     test(`a backend whose ${path} has no ${JSON.stringify(marker)} stops the generator, which names both`, async () => {
@@ -123,7 +123,7 @@ test('a second run adds nothing twice and keeps the secret of .env', async () =>
     'apps/backend/src/env.ts',
     'apps/backend/src/startup.ts',
     'apps/backend/src/session.ts',
-    'apps/backend/src/testing/server.ts',
+    'apps/backend/src/testing/stack.ts',
     'apps/backend/.env',
     'apps/backend/.env.example',
     'apps/backend/package.json',
@@ -297,11 +297,10 @@ test('the test harness of the backend gives the server a secret and a URL of its
 
   await authGenerator(tree, options);
 
-  const harness =
-    tree.read('apps/backend/src/testing/server.ts', 'utf-8') ?? '';
-  assert.match(harness, /^ {8}BETTER_AUTH_SECRET: '.{32,}',$/m);
-  assert.match(harness, /^ {8}BETTER_AUTH_URL: 'http:\/\/localhost',$/m);
-  assert.match(harness, /^ {8}CONNECTION_STRING: /m);
+  assert.match(
+    tree.read('apps/backend/src/testing/stack.ts', 'utf-8') ?? '',
+    /^const settings = \{\n {2}DEPLOYMENT_ENVIRONMENT: 'test',\n {2}ALLOWED_ORIGINS: 'http:\/\/localhost',\n {2}BETTER_AUTH_SECRET: '.{32,}',\n {2}BETTER_AUTH_URL: 'http:\/\/localhost',\n\};$/m,
+  );
 });
 
 test('the tests of a backend with a database, sign-in and a paired web import no code of the app and no backing service', async () => {

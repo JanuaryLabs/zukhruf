@@ -35,7 +35,10 @@ test('the manifest and the portless domain come from the app and the workspace s
     zod: appPackageVersions.zod,
   });
   assert.deepEqual(packageJson.devDependencies, {
-    '@zukhruf/process': zukhrufVersion,
+    '@zukhruf/compose-stack': zukhrufVersion,
+    '@zukhruf/docker': zukhrufVersion,
+    '@zukhruf/docker-reaper': zukhrufVersion,
+    '@zukhruf/fs': zukhrufVersion,
   });
   assert.equal(
     packageJson.nx.targets.portless.command,

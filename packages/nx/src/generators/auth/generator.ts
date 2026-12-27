@@ -22,7 +22,7 @@ import { insertAt } from '../insert-at.ts';
 import { nodeAppDirectory, portOf } from '../node-app/node-app.ts';
 import { notFoundMarker } from '../node-app/source/app.ts';
 import { envSchemaMarker } from '../node-app/source/env.ts';
-import { harnessEnvMarker } from '../node-app/source/harness.ts';
+import { addTestSettings } from '../node-app/source/stack.ts';
 import { uiMountComment, uiRouteImport } from '../pair/files.ts';
 import {
   rootDependencyNames,
@@ -41,8 +41,8 @@ import {
   authTf,
   authTs,
   backendSessionTs,
-  harnessAuthTs,
   startupAuthTs,
+  testSettingsTs,
   webSessionTs,
 } from './files.ts';
 
@@ -216,18 +216,11 @@ function wireEnvironment(tree: Tree, backendRoot: string): void {
       purpose,
     );
   }
-  // A backend that an older node-app wrote has no harness.
-  const harnessPath = `${backendRoot}/src/testing/server.ts`;
-  const harness = tree.read(harnessPath, 'utf-8');
-  if (harness !== null && !harness.includes('BETTER_AUTH_SECRET:')) {
-    insertAt(
-      tree,
-      harnessPath,
-      harnessEnvMarker,
-      `${harnessEnvMarker}${harnessAuthTs}`,
-      purpose,
-    );
-  }
+  addTestSettings(tree, backendRoot, {
+    key: 'BETTER_AUTH_SECRET',
+    lines: testSettingsTs,
+    purpose,
+  });
   const url = `http://localhost:${portOf(tree, backendRoot)}`;
   const examplePath = `${backendRoot}/.env.example`;
   addEnvEntry(tree, examplePath, 'BETTER_AUTH_SECRET', '');

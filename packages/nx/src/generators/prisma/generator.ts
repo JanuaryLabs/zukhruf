@@ -36,14 +36,12 @@ import { laptopSwitches } from '../node-app/image/stack-switches.ts';
 import { nodeAppDirectory } from '../node-app/node-app.ts';
 import { serverBuildOf } from '../node-app/server-build/server-builds.ts';
 import { envSchemaMarker } from '../node-app/source/env.ts';
-import {
-  harnessEnvMarker,
-  harnessServerMarker,
-} from '../node-app/source/harness.ts';
+import { connectTestDatabase } from '../node-app/source/stack.ts';
 import { startupTs } from '../node-app/source/startup.ts';
 import {
   rootDependencyNames,
   settleRootDependencies,
+  ssh2Scripts,
 } from '../root-dependencies.ts';
 import { appPackageVersions as versions, zukhrufVersion } from '../versions.ts';
 import { workspaceScope } from '../workspace-scope.ts';
@@ -53,8 +51,6 @@ import {
   dbScripts,
   envExample,
   eslintConfig,
-  harnessConnectionTs,
-  harnessDatabaseTs,
   indexTs,
   localConnectionString,
   migrationDockerfile,
@@ -261,14 +257,11 @@ export default async function prismaGenerator(
     // The tests of a db package and of its backend take a database from it.
     devDependencies: { '@zukhruf/testing': zukhrufVersion },
     // @prisma/engines downloads the schema engine that migrate deploy runs.
-    // The preinstall of prisma only checks the Node version. @zukhruf/testing
-    // brings ssh2, whose native crypto binding and cpu-features are optional:
-    // ssh2 falls back to JavaScript, as in zukhruf, factory and text2sql.
+    // The preinstall of prisma only checks the Node version.
     allowScripts: {
       '@prisma/engines': true,
       prisma: false,
-      ssh2: false,
-      'cpu-features': false,
+      ...ssh2Scripts,
     },
   });
 
@@ -725,34 +718,10 @@ function wireBackend(
     );
   }
 
-  // The server queries the database before it listens, so the harness of its
-  // tests starts it on one. A backend that an older node-app wrote has none.
-  const harnessPath = `${backendRoot}/src/testing/server.ts`;
-  const harness = tree.read(harnessPath, 'utf-8');
-  if (harness !== null && !harness.includes('CONNECTION_STRING:')) {
-    const processImport = "import { NodeCommand } from '@zukhruf/process';";
-    insertAt(
-      tree,
-      harnessPath,
-      processImport,
-      `import { migrated } from '${packageName}/testing';\n${processImport}`,
-      purpose,
-    );
-    insertAt(
-      tree,
-      harnessPath,
-      harnessServerMarker,
-      `${harnessDatabaseTs}${harnessServerMarker}`,
-      purpose,
-    );
-    insertAt(
-      tree,
-      harnessPath,
-      harnessEnvMarker,
-      `${harnessEnvMarker}${harnessConnectionTs}`,
-      purpose,
-    );
-  }
+  connectTestDatabase(tree, appDirectory(backendRoot), {
+    packageName,
+    purpose,
+  });
 
   const serverPath = `${backendRoot}/src/server.ts`;
   if (!tree.read(serverPath, 'utf-8')?.includes('prisma.$disconnect()')) {

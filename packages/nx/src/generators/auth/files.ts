@@ -90,9 +90,9 @@ export const authEnvTs = `  // better-auth signs the session cookies with the se
   BETTER_AUTH_URL: z.url(),
 `;
 
-/** The lines of the backend's test harness that give the server the environment of better-auth. */
-export const harnessAuthTs = `        BETTER_AUTH_SECRET: 'a-secret-that-signs-only-the-cookies-of-a-test',
-        BETTER_AUTH_URL: 'http://localhost',
+/** The settings of src/testing/stack.ts that env.ts asks for with better-auth. */
+export const testSettingsTs = `  BETTER_AUTH_SECRET: 'a-secret-that-signs-only-the-cookies-of-a-test',
+  BETTER_AUTH_URL: 'http://localhost',
 `;
 
 /** The lines that startup.ts gets: the auth, on the app's client and validated environment. */

@@ -23,6 +23,7 @@ import {
   fseventsScript,
   rootDependencyNames,
   settleRootDependencies,
+  ssh2Scripts,
 } from '../root-dependencies.ts';
 import { appPackageVersions as versions } from '../versions.ts';
 import { workspaceScope } from '../workspace-scope.ts';
@@ -32,7 +33,7 @@ import {
   appService,
   withAdditions,
 } from './image/compose-service.ts';
-import { dockerignore } from './image/dockerignore.ts';
+import { dockerignore, ignoreTests } from './image/dockerignore.ts';
 import { pairedWeb, writeDockerfile } from './image/image.ts';
 import { addStackSwitches } from './image/stack-switches.ts';
 import { addTelemetry, connectTelemetry } from './image/telemetry.ts';
@@ -167,6 +168,7 @@ export default async function nodeAppGenerator(
   if (!tree.exists('.dockerignore')) {
     tree.write('.dockerignore', dockerignore);
   }
+  ignoreTests(tree, projectRoot);
   serverBuild.configure(tree, projectRoot);
   // After configure: it adds the generated-source rule to the default that configure writes (ADR 0019).
   mergeNodeNxJson(tree, plugins, serverBuild.nxBundler);
@@ -226,6 +228,7 @@ export default async function nodeAppGenerator(
       // script only warns about its version scheme.
       protobufjs: false,
       ...fseventsScript,
+      ...ssh2Scripts,
     },
   });
 

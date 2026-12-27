@@ -25,6 +25,9 @@ const firstPort = 28500;
 /** The OTLP endpoint of the collector for a container of the stack. */
 export const collectorEndpoint = `http://${collector}:4318`;
 
+/** The names by which a laptop and a test reach the MCP server. */
+export const allowedHosts = `127.0.0.1:*,localhost:*,${mcp}:*`;
+
 const credentials = { CLICKHOUSE_USER: 'otel', CLICKHOUSE_PASSWORD: 'otel' };
 
 /** The tables in which ClickHouse logs its own work. */
@@ -154,7 +157,7 @@ const services: ComposeService[] = [
         CLICKHOUSE_MCP_SERVER_TRANSPORT: 'http',
         CLICKHOUSE_MCP_BIND_HOST: '0.0.0.0',
         CLICKHOUSE_MCP_AUTH_DISABLED: 'true',
-        CLICKHOUSE_MCP_ALLOWED_HOSTS: '127.0.0.1:*,localhost:*',
+        CLICKHOUSE_MCP_ALLOWED_HOSTS: allowedHosts,
         CLICKHOUSE_MCP_MAX_RESULT_BYTES: '65536',
       },
       ports: [`127.0.0.1:\${${portVariable}:-0}:8000`],

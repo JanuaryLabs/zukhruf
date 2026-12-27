@@ -8,6 +8,7 @@ import {
   updateJson,
 } from '@nx/devkit';
 
+import { updateTargetDefault } from '../../generators/init/nx-json.ts';
 import nodeAppGenerator from '../../generators/node-app/generator.ts';
 import prismaGenerator from '../../generators/prisma/generator.ts';
 import reactAppGenerator from '../../generators/react-app/generator.ts';
@@ -16,7 +17,7 @@ import { changes, generatorTree } from '../../testing/generator-tree.ts';
 import type { ProjectManifest } from '../workspace.ts';
 import addGeneratedSourceDefaults from './add-generated-source-defaults.ts';
 
-/** A backend, a web and a db package, as today's generators write them. */
+/** A backend, a web and a db package, as today's generators write them, without the test inputs that test-backends-in-stack adds. */
 async function workspace(): Promise<Tree> {
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
@@ -24,6 +25,10 @@ async function workspace(): Promise<Tree> {
   await prismaGenerator(tree, {
     directory: 'packages/db',
     backend: 'apps/backend',
+  });
+  updateJson(tree, 'nx.json', (nxJson: NxJsonConfiguration) => {
+    updateTargetDefault(nxJson, 'test', ({ inputs: _, ...entry }) => entry);
+    return nxJson;
   });
   return tree;
 }

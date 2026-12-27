@@ -33,6 +33,9 @@ export const pulledKeys = {
   logging,
 };
 
+/** The HEALTHCHECK of the image has no start interval, so Docker would ask for the first time after 5 s. */
+export const healthcheck = { start_period: '60s', start_interval: '250ms' };
+
 /** The service that the one of an app extends: its name has the variable of the image. */
 function baseService(name: string): string {
   return `${name}-build\${${variablePrefix(name)}_IMAGE:+-off}`;
@@ -61,6 +64,7 @@ export function appService(
     definition: {
       extends: { service: baseService(name) },
       image,
+      healthcheck,
       env_file: [
         {
           path: `\${${variable}_ENV_FILE:-${projectRoot}/.env}`,

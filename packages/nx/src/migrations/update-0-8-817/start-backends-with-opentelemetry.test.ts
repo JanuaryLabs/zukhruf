@@ -25,6 +25,7 @@ import {
 } from '../../testing/remove-opentelemetry.ts';
 import { replaceIn } from '../../testing/replace-in.ts';
 import { restoreLogFile } from '../../testing/restore-log-file.ts';
+import { restoreProcessHarness } from '../../testing/restore-process-harness.ts';
 import openOpentelemetryApiRange from './open-opentelemetry-api-range.ts';
 import startBackendsWithOpentelemetry from './start-backends-with-opentelemetry.ts';
 
@@ -40,6 +41,8 @@ const today = async (stack: Stack, bundler: Bundler) => {
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: root, bundler });
   await stack(tree);
+  // test-backends-in-stack then replaces it.
+  restoreProcessHarness(tree);
   return tree;
 };
 
@@ -61,6 +64,18 @@ async function before(
 ): Promise<Tree> {
   const tree = await today(stack, bundler);
   removeOpentelemetry(tree, bundler);
+  replaceIn(tree, 'src/testing/server.ts', [
+    [
+      `      nodeOptions: [
+        '--import',
+        './src/env.ts',
+        '--import',
+        './src/instrumentation.ts',
+      ],
+`,
+      '',
+    ],
+  ]);
   const startup = `${root}/src/startup.ts`;
   tree.write(startup, `import './env.ts';\n\n${generatedFile(tree, startup)}`);
   return tree;

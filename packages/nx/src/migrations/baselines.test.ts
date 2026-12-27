@@ -288,13 +288,16 @@ const olderApps: AcceptedDifference[] = [
   ),
   {
     kind: 'file',
-    file: 'apps/backend/src/testing/server.ts',
+    file: 'apps/backend/src/testing/stack.ts',
     onlyIn: 'fresh',
     why: testOnARealServer,
   },
   ...because(testOnARealServer, {
     'apps/backend/package.json': {
-      'devDependencies.@zukhruf/process': [undefined, 'a version'],
+      'devDependencies.@zukhruf/compose-stack': [undefined, 'a version'],
+      'devDependencies.@zukhruf/docker': [undefined, 'a version'],
+      'devDependencies.@zukhruf/docker-reaper': [undefined, 'a version'],
+      'devDependencies.@zukhruf/fs': [undefined, 'a version'],
     },
     'apps/backend/tsconfig.app.json': {
       'exclude[1]': [undefined, '"src/testing/**"'],
@@ -316,24 +319,50 @@ const olderApps: AcceptedDifference[] = [
         'a line',
         undefined,
       ],
-      'line "import { startServer } from \'./testing/server.ts\';"': [
-        undefined,
-        'a line',
-      ],
-      'line "test(\'answers the health check on the API base path, with no build sha outside an image\', async (t) => {"':
+      'line "  assert.deepEqual(await response.json(), { status: \'ok\', sha: null });"':
+        ['a line', undefined],
+      'line "import { ComposeStackStartError, startServer } from \'./testing/stack.ts\';"':
         [undefined, 'a line'],
-      'line "  await using server = await startServer({ signal: t.signal });"':
-        [undefined, '2 lines'],
-      'line "  const response = await fetch(`${server.url}/api/healthz`);"': [
+      'line "test(\'answers the health check on the API base path with the commit of the image\', async (t) => {"':
+        [undefined, 'a line'],
+      'line "  await using server = await startServer(t);"': [
         undefined,
-        'a line',
+        '3 lines',
       ],
+      'line "  const response = await server.fetch(`${server.url}/api/healthz`);"':
+        [undefined, 'a line'],
+      "line \"  assert.deepEqual(await response.json(), { status: 'ok', sha: 'test' });\"":
+        [undefined, 'a line'],
       'line "test(\'rejects unknown API routes with a JSON cause\', async (t) => {"':
         [undefined, 'a line'],
-      'line "  const response = await fetch(`${server.url}/api/nope`);"': [
+      'line "  const response = await server.fetch(`${server.url}/api/nope`);"':
+        [undefined, 'a line'],
+      'line "test(\'ends with exit code 0 when it is stopped\', async (t) => {"':
+        [undefined, 'a line'],
+      'line "  assert.equal(await server.stop(), 0);"': [undefined, 'a line'],
+      'line "});"': [undefined, '2 lines'],
+      'line "test(\'does not start with a variable that env.ts refuses\', async (t) => {"':
+        [undefined, 'a line'],
+      'line "  await assert.rejects("': [undefined, 'a line'],
+      'line "    startServer(t, { variables: { DEPLOYMENT_ENVIRONMENT: \'laptop\' } }),"':
+        [undefined, 'a line'],
+      'line "    (error) => {"': [undefined, 'a line'],
+      'line "      assert.ok(error instanceof ComposeStackStartError);"': [
         undefined,
         'a line',
       ],
+      'line "      assert.partialDeepStrictEqual(error.services, ["': [
+        undefined,
+        'a line',
+      ],
+      "line \"        { name: 'backend', state: 'exited', exitCode: 1 },\"": [
+        undefined,
+        'a line',
+      ],
+      'line "      ]);"': [undefined, 'a line'],
+      'line "      return true;"': [undefined, 'a line'],
+      'line "    },"': [undefined, 'a line'],
+      'line "  );"': [undefined, 'a line'],
     },
     'apps/backend/src/routes/auth.route.ts': {
       'line "// startup.ts at the first request, not at import: server.ts has loaded it"':

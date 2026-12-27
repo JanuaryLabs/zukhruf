@@ -59,6 +59,9 @@ test('the root gets the build tools at their versions, one Nx version and no swc
   );
   assert.equal(allowScripts.esbuild, true);
   assert.equal(allowScripts['protobufjs'], false);
+  // @zukhruf/docker, which the tests use, brings both.
+  assert.equal(allowScripts['ssh2'], false);
+  assert.equal(allowScripts['cpu-features'], false);
   const names = rootPackageNames(tree);
   assert.deepEqual(
     names.filter(

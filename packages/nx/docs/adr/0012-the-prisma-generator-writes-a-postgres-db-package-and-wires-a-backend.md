@@ -18,6 +18,8 @@ Amended on 2026-12-24 (#10017) for decision 13: `node-app` has no `prune-lockfil
 
 Status, 2026-12-24: the decision holds, and the generator also wires the test harness of the backend. `app.test.ts` starts the real server ([ADR 0033 of @zukhruf/eslint](../../../eslint/docs/adr/0033-the-black-box-tests-of-a-server-import-no-code-of-the-app-and-no-backing-service.md)), which queries the database before it listens, so `src/testing/server.ts` takes a clone of `migrated` for each server.
 
+Status, 2026-12-27 (#11416): the test harness is `src/testing/stack.ts`, which starts the service of `compose.yml` ([ADR 0043](./0043-one-compose-file-is-the-stack-of-a-workspace-and-an-environment-is-a-configuration-of-it.md), decision 12). The generator still gives each test a clone of `migrated`: its server joins the stack as `postgres`.
+
 Superseded in part on 2026-12-06 (#7229) for items 7 and 8: the db package and the backend get no tag `test:docker`. A Docker test needs no tag, because the test target of `@zukhruf/nx/test` is the same for every project (ADR 0005).
 
 Superseded in part on 2026-11-25 (#5649) for decision 14. `prisma` writes `tsconfig.scripts.json` for `prisma.config.ts`, and no `allowDefaultProject` ([ADR 0022](./0022-a-tsconfig-type-checks-every-generated-ts-file-and-typed-lint-has-no-default-project.md)).

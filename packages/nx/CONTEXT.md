@@ -101,7 +101,7 @@ The file `tfplan` that `preview` writes in an environment, with `tofu plan -out 
 _Avoid_: Plan file, plan output
 
 **Freshness check**:
-The Node script of the `opentofu` area that `show` runs first. It stops when the environment has no saved plan, or when a file of the project changed after the plan. A file of the project is one that Git tracks or does not ignore.
+The Node script of the `opentofu` area that `show` runs first. It stops when the environment has no saved plan, when a file of the project changed after the plan, or when the root `compose.yml` did and a `.tf` file of the project reads it. A file of the project is one that Git tracks or does not ignore.
 _Avoid_: Stale check, plan guard
 
 **Passphrase guard**:

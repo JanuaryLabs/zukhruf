@@ -63,18 +63,6 @@ const replaced = {
       '',
     ],
   ],
-  'src/testing/server.ts': [
-    [
-      `      nodeOptions: [
-        '--import',
-        './src/env.ts',
-        '--import',
-        './src/instrumentation.ts',
-      ],
-`,
-      '',
-    ],
-  ],
   '.env.example': [
     [
       `# The OTLP collector that gets the spans. Unset sends none.

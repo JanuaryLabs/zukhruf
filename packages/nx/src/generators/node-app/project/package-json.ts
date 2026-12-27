@@ -45,6 +45,14 @@ export function imageTagFor(projectName: string): string {
  */
 export const jsonOnlyEnv = { NODE_NO_WARNINGS: '1', OTEL_LOG_LEVEL: 'warn' };
 
+/** What src/testing/stack.ts imports. */
+export const testDependencies = {
+  '@zukhruf/compose-stack': zukhrufVersion,
+  '@zukhruf/docker': zukhrufVersion,
+  '@zukhruf/docker-reaper': zukhrufVersion,
+  '@zukhruf/fs': zukhrufVersion,
+};
+
 /** The command of `serve`. It names the service, so its end stops no other service of the stack. */
 export function serveCommand(service: string): string {
   return `docker compose up --build --watch ${service}`;
@@ -83,11 +91,9 @@ export function writeProjectPackageJson(tree: Tree, app: App): void {
         hono: versions.hono,
         zod: versions.zod,
       };
-      // The harness of the tests starts the server with it. The image installs
-      // no devDependencies.
       packageJson.devDependencies = {
         ...packageJson.devDependencies,
-        '@zukhruf/process': zukhrufVersion,
+        ...testDependencies,
       };
       packageJson.nx = {
         ...packageJson.nx,

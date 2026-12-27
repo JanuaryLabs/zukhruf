@@ -4,6 +4,8 @@ Superseded in part on 2026-12-27 (#11645, #11497) for the order and the time of 
 
 Superseded in part on 2026-12-27 (#11645) by [ADR 0043](./0043-one-compose-file-is-the-stack-of-a-workspace-and-an-environment-is-a-configuration-of-it.md) for `serve` (decisions 2 and 11): it runs the app in the stack. The `command` of the service in `compose.yml` takes the flags from `start-command.ts` too, and the service sets the two variables of the log where the stage does not.
 
+Superseded in part on 2026-12-27 (#11416) by [ADR 0043](./0043-one-compose-file-is-the-stack-of-a-workspace-and-an-environment-is-a-configuration-of-it.md) for the test harness (decision 2): a test runs the image, so its start is the `CMD` of the image, with `OTEL_LOG_LEVEL=warn`, and the harness holds no flags. The file that the Confirmation names `harness.test.ts` is `server-start.test.ts` now.
+
 Status: Accepted 2026-12-26 (backlog #9833).
 
 Decision-makers: Ezz, on the design, on `node --import` for `env.ts` and `instrumentation.ts` in place of side-effect imports, on `startNodeSdk` although it is marked experimental, and on the newest version of each package (2026-12-26); the session of #9833, on the rest.

@@ -187,7 +187,7 @@ test('component tests run with Vitest once, in testMode run', async () => {
   );
 });
 
-test('after node-app, the test default stays the one of init, with no ^build of @nx/vitest', async () => {
+test('after node-app, the test default has the files of the stack, and no ^build of @nx/vitest', async () => {
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
 
@@ -196,6 +196,11 @@ test('after node-app, the test default stays the one of init, with no ^build of 
   assert.deepEqual(readNxJson(tree).targetDefaults.test, {
     options: { env: { NODE_ENV: 'production' } },
     dependsOn: ['generate', '^sdk', '...'],
+    inputs: [
+      '...',
+      '{workspaceRoot}/compose.yml',
+      '{workspaceRoot}/.dockerignore',
+    ],
   });
 });
 

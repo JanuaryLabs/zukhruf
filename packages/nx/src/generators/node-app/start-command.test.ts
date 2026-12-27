@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { generatedFile, generatorTree } from '../../testing/generator-tree.ts';
 import nodeAppGenerator from './generator.ts';
 
-test('src/server.ts, the watch command of compose.yml and the harness of the tests load env.ts and then instrumentation.ts before the server', async () => {
+test('src/server.ts and the watch command of compose.yml load env.ts and then instrumentation.ts before the server', async () => {
   const tree = generatorTree();
 
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
@@ -16,10 +16,6 @@ test('src/server.ts, the watch command of compose.yml and the harness of the tes
   assert.match(
     generatedFile(tree, 'compose.yml'),
     /:\+node --watch --import \.\/apps\/backend\/src\/env\.ts --import \.\/apps\/backend\/src\/instrumentation\.ts apps\/backend\/src\/server\.ts\}$/m,
-  );
-  assert.match(
-    generatedFile(tree, 'apps/backend/src/testing/server.ts'),
-    /nodeOptions: \[\n\s+'--import',\n\s+'\.\/src\/env\.ts',\n\s+'--import',\n\s+'\.\/src\/instrumentation\.ts',\n\s+\],/,
   );
 });
 

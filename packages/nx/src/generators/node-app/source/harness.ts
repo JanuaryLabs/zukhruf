@@ -1,17 +1,6 @@
 import { preloadArguments } from '../start-command.ts';
 
-/** The line of the harness above which a generator starts a service that the server needs. */
-export const harnessServerMarker = `  const server = resources.use(\n`;
-
-/** The line of the harness below which a generator adds a value that env.ts requires. */
-export const harnessEnvMarker = `        HOST: '127.0.0.1',\n`;
-
-/**
- * The harness of the black-box tests: they reach the app only over HTTP, as
- * tests/no-app-code-import and tests/no-backing-service-import of
- * @zukhruf/eslint ask. The prisma and auth generators add what they make
- * env.ts require.
- */
+/** The harness of node-app up to 0.8.846, which the migrations start-backends-with-opentelemetry and test-backends-in-stack read. */
 export const testingServerTs = `import { join } from 'node:path';
 
 import { NodeCommand } from '@zukhruf/process';
@@ -24,7 +13,8 @@ const startedEvent = z.object({ port: z.number() });
 /** Starts src/server.ts in a process of its own, on a free port of 127.0.0.1. */
 export async function startServer({ signal }: { signal: AbortSignal }) {
   await using resources = new AsyncDisposableStack();
-${harnessServerMarker}    await new NodeCommand("import './src/server.ts';", {
+  const server = resources.use(
+    await new NodeCommand("import './src/server.ts';", {
       name: 'server',
       cwd: join(import.meta.dirname, '../..'),
       nodeOptions: [
@@ -37,7 +27,8 @@ ${preloadArguments('src', 'ts')
         DEPLOYMENT_ENVIRONMENT: 'test',
         ALLOWED_ORIGINS: 'http://localhost',
         PORT: '0',
-${harnessEnvMarker}      },
+        HOST: '127.0.0.1',
+      },
       clock: globalThis,
     }).start({ ready: { line: STARTED }, signal }),
   );

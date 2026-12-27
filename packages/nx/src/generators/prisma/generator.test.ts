@@ -1533,31 +1533,34 @@ test('the test harness of the backend starts the server on a database of its own
     backend: 'apps/backend',
   });
 
-  const harness =
-    tree.read('apps/backend/src/testing/server.ts', 'utf-8') ?? '';
+  const harness = tree.read('apps/backend/src/testing/stack.ts', 'utf-8') ?? '';
   assert.match(harness, /^import \{ migrated \} from '@acme\/db\/testing';$/m);
   // The stack disposes the last resource first.
   assert.match(
     harness,
-    /resources\.use\(await migrated\.database\(\)\);\n\s+const server = resources\.use\(/,
+    /resources\.use\(await migrated\.database\(\{ signal \}\)\);\n.*\n.*\.host = 'postgres:5432';\n\s+const stack = resources\.use\(/,
   );
   assert.match(
     harness,
-    /^ {8}CONNECTION_STRING: database\.connectionString,$/m,
+    /^ {8}containers: \{ postgres: database\.containerId \},$/m,
+  );
+  assert.match(
+    harness,
+    /^ {10}BACKEND_CONNECTION_STRING: connectionString\.href,$/m,
   );
 });
 
 test('a backend with no test harness, as an older node-app wrote it, gets none', async () => {
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
-  tree.delete('apps/backend/src/testing/server.ts');
+  tree.delete('apps/backend/src/testing/stack.ts');
 
   await prismaGenerator(tree, {
     directory: 'packages/db',
     backend: 'apps/backend',
   });
 
-  assert.ok(!tree.exists('apps/backend/src/testing/server.ts'));
+  assert.ok(!tree.exists('apps/backend/src/testing/stack.ts'));
 });
 
 test("the backend's serve runs the up target of the db package it imports first", async () => {
@@ -1761,12 +1764,13 @@ test('a backend whose build has an executor of no server build stops the generat
 void test.each(
   [
     ['src/env.ts', 'const env = z.object({\n'],
+    ['src/testing/stack.ts', "import { TemporaryFiles } from '@zukhruf/fs';\n"],
+    ['src/testing/stack.ts', '  const stack = resources.use(\n'],
+    ['src/testing/stack.ts', '        variables: {\n'],
     [
-      'src/testing/server.ts',
-      "import { NodeCommand } from '@zukhruf/process';",
+      'src/testing/stack.ts',
+      "          BACKEND_ENV_FILE: join(envFile.path, '.env'),\n",
     ],
-    ['src/testing/server.ts', '  const server = resources.use(\n'],
-    ['src/testing/server.ts', "        HOST: '127.0.0.1',\n"],
     ['src/server.ts', "import './startup.ts';"],
     ['src/server.ts', "    log.info({ event: 'server.shutdown.started' });\n"],
   ] as const,

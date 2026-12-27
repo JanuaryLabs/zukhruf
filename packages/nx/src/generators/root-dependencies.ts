@@ -27,6 +27,13 @@ export function rootDependencyNames(tree: Tree): Set<string> {
  */
 export const fseventsScript = { fsevents: false };
 
+/**
+ * @zukhruf/docker, which the tests of an app and of a db package use, brings
+ * ssh2. Its native crypto binding and cpu-features are optional: ssh2 falls
+ * back to JavaScript.
+ */
+export const ssh2Scripts = { ssh2: false, 'cpu-features': false };
+
 export interface RootDependencies {
   /** The packages of the app. A package that was there before keeps its version. */
   devDependencies: Record<string, string>;

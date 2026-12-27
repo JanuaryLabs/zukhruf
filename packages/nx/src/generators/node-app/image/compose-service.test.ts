@@ -23,6 +23,9 @@ const service = `  # @zukhruf/nx:node-app adds this service when it is missing, 
     extends:
       service: backend-build\${BACKEND_IMAGE:+-off}
     image: \${BACKEND_IMAGE:-acme-backend\${BACKEND_WATCH:+-watch}}
+    healthcheck:
+      start_period: 60s
+      start_interval: 250ms
     env_file:
       - path: \${BACKEND_ENV_FILE:-apps/backend/.env}
         required: false

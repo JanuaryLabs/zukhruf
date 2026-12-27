@@ -19,7 +19,7 @@ test('the health route reports the commit of the image from BUILD_SHA', async ()
   );
   assert.match(
     tree.read('apps/backend/src/app.test.ts', 'utf-8') ?? '',
-    /\{ status: 'ok', sha: null \}/,
+    /\{ status: 'ok', sha: 'test' \}/,
   );
   const dockerfile = tree.read('apps/backend/Dockerfile', 'utf-8') ?? '';
   const runtime = dockerfile.slice(
