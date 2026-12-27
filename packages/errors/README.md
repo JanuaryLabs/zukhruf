@@ -512,6 +512,10 @@ The last two of `@zukhruf/process` are leaves of its family `StartError` (`brand
 
 `@zukhruf/schema-drift` uses `quote` for the refused name in the message of the `RangeError` of `new SqlServerDeclaration` (#10982). It is the `RangeError` of JavaScript, so it has no brand.
 
+`@zukhruf/hugging-face` brands `RefusedCardError`, which is operational (e114b9c96), and uses `quote` for each name that a card or a folder gives it (#11604): a config, a split, a path and the name of an alias in the message of a `RefusedCardError`, and a config, a split, a pattern, a `data_dir` and each file in the `message` of a `DataFilesProblem`, which is a value and no error.
+
+`@zukhruf/nx` uses `quote` in the two lines that the script of its `dataset` target writes itself, on stderr: for a config that declares no `data_files`, and for a data file that no split names (#11604). They are lines of a check and no errors.
+
 Every other error class of zukhruf, about 150 classes in 31 packages, is backlog #6274, which Ezz parked on 2026-11-28. It is not part of this package's first release. Docker is the first tree among them: it throws `DockerError` and `DockerEngineError` themselves today (`container-process.ts`, `containers.ts` and `multiplexed-stream.ts` throw `DockerError`; `engine-client.ts`, `progress.ts` and `build-progress.ts` throw `DockerEngineError`). When docker moves, each becomes a family, and the cases it threw get a new leaf, such as `EngineRequestError`.
 
 ## Layer
