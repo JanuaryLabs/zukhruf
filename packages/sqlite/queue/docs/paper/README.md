@@ -202,7 +202,7 @@ elt depends on `@zukhruf/pool` in 5 manifests (`packages/sdks/macos/speech-model
 
 ## The map of the migration
 
-`move-sqlite-queue-and-notify-to-database`, the one migration of `@zukhruf/nx` for this package and `@zukhruf/sqlite-notify` (ADR 0015; notify's half is in [its paper](../../../notify/docs/paper/README.md#the-map-of-the-migration)), built on `src/migrations/typescript-rewrite` (ad9b4545). It reads each `.ts`, `.mts` and `.tsx` file that imports `@zukhruf/sqlite-queue`.
+`move-sqlite-queue-and-notify-to-database`, the one migration of `@zukhruf/nx` for this package and `@zukhruf/sqlite-notify` (ADR 0015; notify's half is in [its paper](../../../notify/docs/paper/README.md#the-map-of-the-migration)), built on `src/migrations/typescript-rewrite` (ad9b4545). It renames the type `SqliteJobQueueSettings` in each TypeScript and JavaScript file that names `@zukhruf/sqlite-queue`. For each other rewrite it reads each `.ts`, `.mts` and `.tsx` file that imports `@zukhruf/sqlite-queue`.
 
 | Form in the host's code                                                          | Rewritten to                                                                | Imports it adds                                  |
 | -------------------------------------------------------------------------------- | --------------------------------------------------------------------------- | ------------------------------------------------ |
@@ -210,6 +210,8 @@ elt depends on `@zukhruf/pool` in 5 manifests (`packages/sdks/macos/speech-model
 | A block `{ using X = open(…); }` left with only that declaration, and `X` unused | Removed                                                                     | —                                                |
 | `new SqliteJobQueue({ database: E, ...S })`                                      | `new SqliteJobQueue(new SqliteDatabase(E), { ...S })`; no `S`: one argument | `SqliteDatabase` from `@zukhruf/database/sqlite` |
 | The type name `SqliteJobQueueSettings`                                           | `SqliteJobQueueOptions`                                                     | —                                                |
+| An import of that type in a file that has a `SqliteJobQueueOptions` already      | `SqliteJobQueueOptions as SqliteJobQueueSettings`, and no use changes       | —                                                |
+| An export of that type under its own name                                        | `SqliteJobQueueOptions as SqliteJobQueueSettings`: the exported name stays  | —                                                |
 | An import of `SqliteJobQueue` or `open` left with no use                         | Removed                                                                     | —                                                |
 
 It logs, with the file and the line, and does not change:
@@ -218,9 +220,10 @@ It logs, with the file and the line, and does not change:
 - an `install` with `rows: 'replace'`: the queue now keeps the rows, so a host that wanted them gone deletes its file;
 - an `install` inside a transaction of the host;
 - a use of the type `SqliteJobQueueOptions` that reads `path` or `database`;
-- a file that wraps the same expression in `new SqliteDatabase(…)` twice: one connection takes one `SqliteDatabase`.
+- a file that wraps the same expression in `new SqliteDatabase(…)` twice: one connection takes one `SqliteDatabase`;
+- a place that can read `SqliteJobQueueSettings` where the rename cannot follow it: an `export *`, a `require()`, a cast, a computed key, the whole module exported or passed on, a string that names the module, code in a string or a comment, a `declare module` block, or a reference directive.
 
-It adds `@zukhruf/database`, at the range of the host's `@zukhruf/sqlite-queue`, to the `dependencies` of each project whose files it rewrites, and runs `formatFiles` once. `SqliteJobQueueThread` needs no rewrite.
+It adds `@zukhruf/database`, at the range of the host's `@zukhruf/sqlite-queue`, to the `dependencies` of each project where a rewrite adds an import of it, and runs `formatFiles` once. `SqliteJobQueueThread` needs no rewrite.
 
 ## Decided
 
