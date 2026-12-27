@@ -16,8 +16,14 @@ interface ResolvedPort {
   readonly protocol: string;
 }
 
-type ResolvedService = Service &
+type ResolvedDependencies = Exclude<
+  NonNullable<Service['depends_on']>,
+  readonly string[]
+>;
+
+type ResolvedService = Omit<Service, 'depends_on'> &
   Labelled & {
+    readonly depends_on?: ResolvedDependencies;
     readonly build?: ResolvedBuild;
     readonly ports?: readonly ResolvedPort[];
   };
@@ -39,6 +45,21 @@ export function isResolvedModel(model: unknown): model is ResolvedModel {
     isObject(model.services) &&
     Object.values(model.services).every(isObject)
   );
+}
+
+/** Compose 5.6.1 leaves out a service whose profile is off but keeps each `depends_on` that names it, and then refuses that model. */
+export function withoutAbsentDependencies(model: ResolvedModel): ResolvedModel {
+  return {
+    ...model,
+    services: mapEntries(model.services, (service) => {
+      if (service.depends_on === undefined) return service;
+      const present = Object.entries(service.depends_on).filter(
+        ([name, { required }]) =>
+          required !== false || Object.hasOwn(model.services, name),
+      );
+      return { ...service, depends_on: Object.fromEntries(present) };
+    }),
+  };
 }
 
 function isObject(value: unknown): value is object {

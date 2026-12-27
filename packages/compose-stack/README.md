@@ -64,6 +64,20 @@ The Compose files do not publish port 9090 of "api", so the stack does not reach
 
 `stack.proxy` is for a client that takes an HTTP proxy, such as a browser. It answers 403 to what the files do not publish. A tool that cannot use an HTTP proxy, such as mcp-fuzzer or Specmatic, runs as a service in a Compose file of its own, beside the files of the app.
 
+## Leave a service out with its profile
+
+A service with `profiles` runs only when `COMPOSE_PROFILES` names one of them. It is a variable of `start()` as the others are, and a name in `start` alone does not turn a profile on:
+
+```ts
+await using stack = await stacks.start({
+  logDirectory,
+  start: ['api'],
+  variables: { COMPOSE_PROFILES: 'api' },
+});
+```
+
+A `depends_on` with `required: false` to a service whose profile is off does not count. Without `required: false`, Compose refuses the files, and the start rejects with a `ComposeCommandError` ([ADR 0003](./docs/adr/0003-a-stack-runs-the-apps-own-compose-files-changed-as-data.md)).
+
 ## Join a container that runs outside the stack
 
 A stack can use a server that many stacks share, such as one database server for a whole test run. Name the container, and the services reach it under that name:
@@ -121,8 +135,9 @@ An abort of the `signal` ends the wait and rejects with its reason. The engine g
 
 - A start in which a service fails rejects with `ComposeStackStartError`. A service failed when it exited with a code that is not 0, or when it is unhealthy or dead. The message has the last lines of each failed service, for a person to read.
 - A start that fails with no failed service rejects with `ComposeCommandError`, which has the arguments, the exit code and the stderr of the Compose command. Examples: files that do not resolve, a build that fails, a name in `start` that is no service, and a program that the engine cannot start.
+- A stack whose end fails after a failed start still rejects with the error of the start. A `ComposeStackStartError` or a `ComposeCommandError` then has both failures in its `cause`, a `SuppressedError`.
 - The disposal stops each service and writes its whole output, stdout and stderr, to `<logDirectory>/<service>.log`. A service that wrote nothing has an empty file. `ingress.log` shows each request that came to the ingress, also the ones that it refused. A start that fails after the containers exist writes the same files, because its error has only the last lines.
-- A log that cannot be written rejects the disposal, after the stack is down. A start that failed with a `ComposeStackStartError` still rejects with one, and its message has both failures.
+- A log that cannot be written rejects the disposal, after the stack is down. After a start that failed with a `ComposeStackStartError`, the message of that error has both failures.
 - Name the directory after the test, so that the log of a failed test is easy to find. The disposal makes the directory. Keep it out of the build context of your images, or each run builds them again. A running test has no log to assert on ([ADR 0008](./docs/adr/0008-the-output-of-the-services-goes-to-a-directory-at-the-disposal.md)).
 
 ## API

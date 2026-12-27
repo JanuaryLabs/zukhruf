@@ -6,6 +6,7 @@ import { test } from '@zukhruf/parameterized-test';
 
 import { ComposeCommandError, ComposeStack } from './index.ts';
 import { app } from './testing/app.ts';
+import { ECHO_CONFIGS, echoService } from './testing/echo-service.ts';
 import { IMAGE, engine } from './testing/engine.ts';
 import { stackProcess } from './testing/stack-process.ts';
 
@@ -309,6 +310,93 @@ test('`start` names what runs: a service it does not name, and that no named one
   );
 });
 
+test('a service starts without a dependency that is not required and whose profile is off', async (t) => {
+  // Arrange
+  await using scene = await engine(t.signal);
+  await using shop = await app({
+    services: {
+      app: {
+        ...echoService([8080]),
+        profiles: ['app'],
+        ports: ['8080'],
+        depends_on: { db: { condition: 'service_started', required: false } },
+      },
+      db: { ...SLEEP, profiles: ['db'] },
+    },
+    configs: ECHO_CONFIGS,
+  });
+  const stacks = new ComposeStack({
+    owner: scene.owner,
+    environment: process.env,
+    clock: globalThis,
+    name: 'shop',
+    files: [shop.file],
+  });
+
+  // Act
+  await using stack = await stacks.start(
+    {
+      logDirectory: shop.logDirectory,
+      start: ['app'],
+      variables: { COMPOSE_PROFILES: 'app' },
+    },
+    { signal: t.signal },
+  );
+
+  // Assert
+  const response = await stack.fetch('http://app:8080/', { signal: t.signal });
+  assert.equal(response.status, 200);
+  assert.deepEqual(
+    (await scene.containers()).map(({ service }) => service),
+    ['app'],
+  );
+});
+
+test('a required dependency whose profile is off rejects the start with the ComposeCommandError that names it', async (t) => {
+  // Arrange
+  await using scene = await engine(t.signal);
+  await using shop = await app({
+    services: {
+      app: {
+        ...echoService([8080]),
+        profiles: ['app'],
+        ports: ['8080'],
+        depends_on: { db: { condition: 'service_started', required: true } },
+      },
+      db: { ...SLEEP, profiles: ['db'] },
+    },
+    configs: ECHO_CONFIGS,
+  });
+  const stacks = new ComposeStack({
+    owner: scene.owner,
+    environment: process.env,
+    clock: globalThis,
+    name: 'shop',
+    files: [shop.file],
+  });
+
+  // Act
+  const starting = stacks.start(
+    {
+      logDirectory: shop.logDirectory,
+      start: ['app'],
+      variables: { COMPOSE_PROFILES: 'app' },
+    },
+    { signal: t.signal },
+  );
+
+  // Assert
+  await assert.rejects(starting, (error) => {
+    assert.ok(error instanceof ComposeCommandError, String(error));
+    assert.match(
+      error.message,
+      /service "app" depends on undefined service "db"/,
+    );
+    return true;
+  });
+  assert.deepEqual(await scene.left(), []);
+});
+
 test('a variable reaches the files character for character, and neither a .env file, the environment that the caller gives nor the one of the process does', async (t) => {
   // Arrange
   await using scene = await engine(t.signal);
@@ -515,6 +603,57 @@ test('a Docker CLI whose `compose config` gives no services rejects the start wi
     name: 'Error',
     message: '`docker compose config` gave a model with no `services`.',
   });
+});
+
+test('a model that Compose refuses rejects the start with the ComposeCommandError of the create, also when the end of the stack fails on it too', async (t) => {
+  // Arrange: a model that the real CLI refuses is a defect of this package, so a program in its place refuses each one.
+  await using scene = await engine(t.signal);
+  await using shop = await app(
+    { services: { web: SLEEP } },
+    {
+      'bin/docker': `#!/bin/sh
+PATH=\${PATH#*:}
+case " $* " in
+  *' -f - '*) echo 'service "web" is refused: invalid compose project' >&2; exit 15 ;;
+  *) exec docker "$@" ;;
+esac
+`,
+    },
+  );
+  const bin = join(shop.path, 'bin');
+  await chmod(join(bin, 'docker'), 0o755);
+  const stacks = new ComposeStack({
+    owner: scene.owner,
+    environment: {
+      ...process.env,
+      PATH: [bin, process.env['PATH']].join(delimiter),
+    },
+    clock: globalThis,
+    name: 'shop',
+    files: [shop.file],
+  });
+
+  // Act
+  const starting = stacks.start(
+    { logDirectory: shop.logDirectory },
+    { signal: t.signal },
+  );
+
+  // Assert
+  await assert.rejects(starting, (error) => {
+    assert.ok(error instanceof ComposeCommandError, String(error));
+    assert.ok(error.args.includes('create'), error.message);
+    assert.equal(error.exitCode, 15);
+    assert.match(error.message, /service "web" is refused/);
+    assert.ok(error.cause instanceof SuppressedError);
+    assert.ok(error.cause.error instanceof ComposeCommandError);
+    assert.ok(
+      error.cause.error.args.includes('down'),
+      error.cause.error.message,
+    );
+    return true;
+  });
+  assert.deepEqual(await scene.left(), []);
 });
 
 test('a create that the engine refuses rejects the start and leaves no container, network or volume', async (t) => {

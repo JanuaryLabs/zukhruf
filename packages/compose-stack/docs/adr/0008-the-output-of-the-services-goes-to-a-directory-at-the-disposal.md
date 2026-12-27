@@ -1,6 +1,6 @@
 # The output of the services goes to a directory at the disposal
 
-Status: Accepted 2026-12-24 (backlog #6585).
+Status: Accepted 2026-12-24 (backlog #6585). Amended 2026-12-27 (#11676): in item 3, each failed start rejects with its own error. Before, one that was no `ComposeStackStartError` rejected with the `SuppressedError`, which hid why the start failed.
 
 Decision-makers: Ezz, on 2026-12-24, who ruled that the stack has no `logs()` and then chose that the stack always writes the output to a directory, and that each start names its own. The rest is the zukhruf session of that day. This record is about the person who looks for the cause of a failed test.
 
@@ -10,7 +10,7 @@ A test fails with "expected 200, got 500". The cause is in the log of the app. T
 
 1. `logDirectory` is a required setting of `start()`. The disposal writes the output of each service, stdout and stderr in the order of the engine, to `<logDirectory>/<service>.log`, before `docker compose down`. The containers of one service follow each other in one file. The ingress is written too, as `ingress.log`, because its access log shows each request that it refused. A URL that `stack.fetch` refuses itself does not come to it. A start that fails after the create writes the same files.
 2. The stack gives neither the path nor the text to the caller.
-3. A log that cannot be written does not stop the other logs or the `down`. The disposal then rejects with the error. A start that failed with a `ComposeStackStartError` still rejects with one: its message has both failures, and its `cause` is the `SuppressedError` of the platform. Any other failed start rejects with that `SuppressedError`, whose `suppressed` is the error of the start.
+3. A log that cannot be written does not stop the other logs or the `down`. The disposal then rejects with the error. A start that failed with a `ComposeStackStartError` still rejects with one: its message has both failures, and its `cause` is the `SuppressedError` of the platform. A `ComposeCommandError` stays one too, with its own message and the same `cause`. Any other error of the start, such as the reason of an abort, reaches the caller as it is, without the failure of the disposal. All of this holds for each failure of the disposal, also one of the `down`.
 4. The disposal stops each service at once, with no grace, before it reads the output, because the engine holds an unfinished line until the container ends. The joined containers leave after that, so no service logs that one went.
 5. The bytes go to the file as a stream, because an app can log more than fits in memory.
 

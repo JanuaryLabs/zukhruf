@@ -1,5 +1,6 @@
 import type { ContainerState } from '@zukhruf/docker';
 
+import { ComposeCommandError } from './compose-command-error.ts';
 import { errors } from './errors.ts';
 
 /** What the engine said about a service when the start failed. */
@@ -34,16 +35,20 @@ export class ComposeStackStartError extends Error {
 
 /**
  * What a start rejects with. When its disposal fails too, `await using` gives
- * a SuppressedError, which says neither. A ComposeStackStartError then stays
- * one, with the second failure in its message and both in its cause.
+ * a SuppressedError, which says neither. The first failure then stays the one
+ * that the caller gets. An error of this package has both in its cause, and a
+ * ComposeStackStartError has the second one in its message too.
  */
 export function startFailure(error: unknown): unknown {
-  if (
-    !(error instanceof SuppressedError) ||
-    !(error.suppressed instanceof ComposeStackStartError)
-  )
-    return error;
-  const { message, services } = error.suppressed;
+  if (!(error instanceof SuppressedError)) return error;
+  const first = startFailure(error.suppressed);
+  if (first instanceof ComposeCommandError)
+    return Object.assign(
+      new ComposeCommandError(first.args, first.exitCode, first.stderr),
+      { cause: error },
+    );
+  if (!(first instanceof ComposeStackStartError)) return first;
+  const { message, services } = first;
   return new ComposeStackStartError(
     `${message}\nThe end of the stack failed too: ${String(error.error)}`,
     services,

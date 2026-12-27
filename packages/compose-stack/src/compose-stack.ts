@@ -35,6 +35,7 @@ import {
   publishedPorts,
   stackModel,
   withSubnet,
+  withoutAbsentDependencies,
 } from './model.ts';
 import { writeOutput } from './service-output.ts';
 import { failureMessage, readReports } from './service-reports.ts';
@@ -143,17 +144,18 @@ export class ComposeStack {
     );
     const project = `${this.#name}-${randomBytes(4).toHex()}`;
     const cli = this.#cli(directory.path, project, given);
-    const resolved: unknown = JSON.parse(
+    const config: unknown = JSON.parse(
       await cli.run(
         { files: this.#files },
         ['config', '--format', 'json'],
         signal,
       ),
     );
-    if (!isResolvedModel(resolved))
+    if (!isResolvedModel(config))
       throw new Error(
         '`docker compose config` gave a model with no `services`.',
       );
+    const resolved = withoutAbsentDependencies(config);
     refuseTakenNames(Object.keys(resolved.services), Object.keys(containers));
     const { docker } = this.#owner;
     const outsiders = await findContainers(docker, containers, cancel);
