@@ -4,7 +4,12 @@ import { ChangeType, type StringChange } from '@nx/devkit';
 import * as ts from 'typescript';
 
 import { identifierNames } from './free-name.ts';
-import { unfollowedUses } from './module-uses.ts';
+import {
+  type UnfollowedUse,
+  exportedName,
+  readDeclaration,
+  unfollowedUses,
+} from './module-uses.ts';
 import { loadedModule, moduleName } from './syntax.ts';
 
 /** A part of the text of the file as the caller gives it, from `start` up to `end`. */
@@ -93,9 +98,15 @@ type UnfollowedKind =
   | 'passed-on'
   /** The name of the module as a text, such as a mock takes it. */
   | 'module-string'
-  /** A text that holds the module and an old name, such as the code that a generator writes. */
+  /** A string or a comment that holds the module and an old name, such as the code that a generator writes, or a JSDoc `@import` in a TypeScript file. */
   | 'code-text'
-  /** `declare module '…' { interface Old {} }` in a file that has the new name already, or that declares the module itself. */
+  /**
+   * `declare module '…' { interface Old {} }` in a file that has the new name
+   * already, or that declares the module itself. Or an import or a re-export
+   * of an old name where TypeScript permits none and binds none: in an
+   * augmentation of another module, a `declare global`, a namespace or a
+   * function.
+   */
   | 'module-declaration'
   /** `/// <reference types="…" />`, whose place is the name in it. */
   | 'types-reference';
@@ -188,7 +199,7 @@ export class ExportRename {
     return new FileRename(renames.renamed, [
       ...renames.unfollowed,
       ...new WholeModule(file, renames.reads).unfollowed(),
-      ...new OtherReads(file).unfollowed(),
+      ...new OtherReads(file, renames.renamed.flatMap(edits)).unfollowed(),
     ]);
   }
 }
@@ -351,6 +362,40 @@ class TypedFile extends HostFile implements Disposable {
         ])
         .flatMap(([, name]) => name ?? []),
     );
+  }
+
+  /** Whether TypeScript finds a declaration of the name at `position`, in a JSDoc comment too. */
+  binds(position: number): boolean {
+    const node = this.nodeAt(position);
+    return (
+      ts.isIdentifier(node) &&
+      node.getStart() === position &&
+      this.#checker.getSymbolAtLocation(node)?.declarations !== undefined
+    );
+  }
+
+  /** The comment that holds `position`. Line comments under each other are one. */
+  commentAt(position: number): Place | undefined {
+    const { fileName, text } = this.source;
+    const span = this.#service.getSpanOfEnclosingComment(
+      fileName,
+      position,
+      false,
+    );
+    if (span === undefined) return undefined;
+    const { start, length } = span;
+    const lines = [
+      ...text.matchAll(/(?<=^[ \t]*)\/\/.*(?:\r?\n[ \t]*\/\/.*)*/gm),
+    ]
+      .map(({ index, 0: block }) => ({
+        start: index,
+        end: index + block.length,
+      }))
+      .find((block) => contains(block, start));
+    return {
+      start: lines?.start ?? start,
+      end: Math.min(lines?.end ?? start + length, this.end),
+    };
   }
 
   /** By its members, so what is left of the module after `const { open, ...rest } = ns`, and `{ ...ns }`, are the module too. */
@@ -902,15 +947,21 @@ class WholeModule {
 /** The places, other than those of the whole module, that keep an old name or can read one. */
 class OtherReads {
   readonly #file: TypedFile;
+  /** Each place that the rename changes. */
+  readonly #edited: readonly Place[];
 
-  constructor(file: TypedFile) {
+  constructor(file: TypedFile, edited: readonly Place[]) {
     this.#file = file;
+    this.#edited = edited;
   }
 
   unfollowed(): Unfollowed[] {
+    const { module, source } = this.#file;
+    const uses = unfollowedUses(source, new Set([module]));
     return [
       ...this.#file.nodes.flatMap((node) => this.#at(node) ?? []),
-      ...this.#codeTexts(),
+      ...this.#codeTexts(uses),
+      ...this.#comments(uses),
     ];
   }
 
@@ -926,6 +977,8 @@ class OtherReads {
       return ts.isExternalModule(source)
         ? undefined
         : this.#file.unfollowed('module-declaration', node);
+    if (this.#isPassedOver(node))
+      return this.#file.unfollowed('module-declaration', node);
     const computed = computedRead(node);
     if (computed !== undefined && this.#file.isWholeModule(computed.of))
       return this.#file.unfollowed('computed-read', computed.read);
@@ -948,22 +1001,93 @@ class OtherReads {
     return this.#file.names.includes(key.text) ? value.parent : undefined;
   }
 
-  #codeTexts(): Unfollowed[] {
-    const { module, names, source } = this.#file;
+  #codeTexts(uses: readonly UnfollowedUse[]): Unfollowed[] {
     const texts = new Map(
-      unfollowedUses(source, new Set([module])).flatMap((use) =>
+      uses.flatMap((use) =>
         use.kind === 'string' ? [readText(use.node)] : [],
       ),
     );
-    return [...texts].flatMap(([node, text]) => {
-      const words = new Set(
-        text.replaceAll(module, ' ').split(/[^\p{ID_Continue}$]+/u),
-      );
-      return this.#file.holds(node) && names.some((name) => words.has(name))
+    return [...texts].flatMap(([node, text]) =>
+      this.#file.holds(node) && this.#oldNames(text).length > 0
         ? [this.#file.unfollowed('code-text', node)]
-        : [];
-    });
+        : [],
+    );
   }
+
+  /** Each comment that names the module, or a JSDoc `@import` of it, and an old name that has no edit and no declaration. */
+  #comments(uses: readonly UnfollowedUse[]): Unfollowed[] {
+    const { module, source } = this.#file;
+    const { text } = source;
+    const comments = [
+      ...[...text.matchAll(new RegExp(RegExp.escape(module), 'g'))]
+        .flatMap(({ index }) => this.#file.commentAt(index) ?? [])
+        .filter(({ start, end }) =>
+          namesModule(text.slice(start, end), module),
+        ),
+      ...uses.flatMap(({ kind, start }) =>
+        kind === 'namespace-read' ? (this.#file.commentAt(start) ?? []) : [],
+      ),
+    ].filter(({ start, end }) =>
+      this.#oldNames(text.slice(start, end)).some(
+        (index) =>
+          !this.#isEdited(start + index) && !this.#file.binds(start + index),
+      ),
+    );
+    return [
+      ...new Map(comments.map((place) => [place.start, place])).values(),
+    ].map((place) => ({ kind: 'code-text', ...place }));
+  }
+
+  /** Where each old name starts in `text`, other than in the name of the module. */
+  #oldNames(text: string): number[] {
+    const { module, names } = this.#file;
+    return [
+      ...text
+        .replaceAll(module, ' '.repeat(module.length))
+        .matchAll(/[\p{ID_Continue}$]+/gu),
+    ].flatMap(({ index, 0: word }) => (names.includes(word) ? [index] : []));
+  }
+
+  #isEdited(position: number): boolean {
+    return this.#edited.some((place) => contains(place, position));
+  }
+
+  /** Whether `node` is an import or a re-export of an old name, or of the whole module, that TypeScript does not bind. */
+  #isPassedOver(node: ts.Node): boolean {
+    const { module, names } = this.#file;
+    if (ts.isImportEqualsDeclaration(node))
+      return (
+        importsModule(node, module) &&
+        !isExported(node) &&
+        !this.#file.isWholeModule(node.name)
+      );
+    if (!ts.isImportDeclaration(node) && !ts.isExportDeclaration(node))
+      return false;
+    const declaration = readDeclaration(node);
+    return (
+      declaration?.module.text === module &&
+      [...declaration.elements].some(
+        (element) =>
+          names.includes(exportedName(element)) &&
+          !this.#isEdited(element.getStart()),
+      )
+    );
+  }
+}
+
+function contains({ start, end }: Place, position: number): boolean {
+  return start <= position && position < end;
+}
+
+/** Whether a comment names `module`, by the rule that unfollowedUses has for a string. */
+function namesModule(comment: string, module: string): boolean {
+  const literal = ts.createSourceFile(
+    'comment.ts',
+    JSON.stringify(comment),
+    ts.ScriptTarget.Latest,
+    true,
+  );
+  return unfollowedUses(literal, new Set([module])).length > 0;
 }
 
 /** The literal that `part` is in, which can be a template, and its text without the values in it. */
@@ -1081,7 +1205,10 @@ function isModuleSpecifier(text: ts.StringLiteralLike): boolean {
     ts.isExportDeclaration(parent) ||
     ts.isExternalModuleReference(parent) ||
     ts.isModuleDeclaration(parent) ||
-    (ts.isLiteralTypeNode(parent) && ts.isImportTypeNode(parent.parent)) ||
+    // TypeScript follows a type import() of a plain string only.
+    (ts.isStringLiteral(text) &&
+      ts.isLiteralTypeNode(parent) &&
+      ts.isImportTypeNode(parent.parent)) ||
     loadedModule(parent) !== undefined
   );
 }

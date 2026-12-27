@@ -1175,6 +1175,145 @@ export type Row = Layout;
 export const name = \`Layout`,
       unfollowed: [{ kind: 'star-export', at: `export * from '@acme/rows';` }],
     },
+    {
+      title: 'a read through a JSDoc @import * as in a TypeScript file',
+      code: `/** @import * as rows from '@acme/rows' */
+/** @type {rows.Layout} */
+export const row: unknown = undefined;
+`,
+      unfollowed: [{ kind: 'code-text', at: '/** @type {rows.Layout} */' }],
+    },
+    {
+      title: 'a type import() of a template, which TypeScript does not follow',
+      code: `export type Row = import(\`@acme/rows\`).Layout;
+`,
+      unfollowed: [{ kind: 'module-string', at: '`@acme/rows`' }],
+    },
+    {
+      title: 'code in a JSDoc @example and in a {@link}',
+      path: 'store.js',
+      code: `/**
+ * @example
+ * import { Layout } from '@acme/rows';
+ */
+export const rows = open();
+/** See {@link import('@acme/rows').Layout}. */
+export const row = open();
+`,
+      unfollowed: [
+        {
+          kind: 'code-text',
+          at: `/**
+ * @example
+ * import { Layout } from '@acme/rows';
+ */`,
+        },
+        {
+          kind: 'code-text',
+          at: `/** See {@link import('@acme/rows').Layout}. */`,
+        },
+      ],
+    },
+    {
+      title: 'code in a comment, over lines too, and not a longer name',
+      code: `open(); // import('@acme/rows').Layout
+// import { LayoutRow } from '@acme/rows';
+
+// import { Layout } from '@acme/rows-next';
+
+  // import {
+  //   Layout,
+  // } from '@acme/rows';
+open({ /* new Layout() of '@acme/rows' */ });
+`,
+      unfollowed: [
+        { kind: 'code-text', at: `// import('@acme/rows').Layout` },
+        {
+          kind: 'code-text',
+          at: `// import {
+  //   Layout,
+  // } from '@acme/rows';`,
+        },
+        { kind: 'code-text', at: `/* new Layout() of '@acme/rows' */` },
+      ],
+    },
+    {
+      title: 'a comment that does not end',
+      code: `open(); /* new Layout() of '@acme/rows'`,
+      unfollowed: [
+        { kind: 'code-text', at: `/* new Layout() of '@acme/rows'` },
+      ],
+    },
+    {
+      title: 'an import and a re-export in an augmentation of another module',
+      code: `declare module '@acme/app' {
+  import { open, type Layout } from '@acme/rows';
+  import { Layout as Row } from '@acme/rows';
+  import { open as start } from '@acme/rows';
+  export { Layout } from '@acme/rows';
+  interface App { rows: Layout }
+}
+export {};
+`,
+      unfollowed: [
+        {
+          kind: 'module-declaration',
+          at: `import { open, type Layout } from '@acme/rows';`,
+        },
+        {
+          kind: 'module-declaration',
+          at: `import { Layout as Row } from '@acme/rows';`,
+        },
+        {
+          kind: 'module-declaration',
+          at: `export { Layout } from '@acme/rows';`,
+        },
+      ],
+    },
+    {
+      title: 'an import = require() in an augmentation of another module',
+      path: 'store.cts',
+      code: `declare module '@acme/app' {
+  import rows = require('@acme/rows');
+  interface App { rows: rows.Layout }
+}
+export {};
+`,
+      unfollowed: [
+        {
+          kind: 'module-declaration',
+          at: `import rows = require('@acme/rows');`,
+        },
+      ],
+    },
+    {
+      title: 'an import in a global, a namespace or a function',
+      code: `declare global {
+  import type { Layout } from '@acme/rows';
+}
+namespace Rows {
+  import { Layout } from '@acme/rows';
+}
+function open() {
+  import { Layout } from '@acme/rows';
+}
+export {};
+`,
+      unfollowed: [
+        {
+          kind: 'module-declaration',
+          at: `import type { Layout } from '@acme/rows';`,
+        },
+        {
+          kind: 'module-declaration',
+          at: `import { Layout } from '@acme/rows';`,
+        },
+        {
+          kind: 'module-declaration',
+          at: `import { Layout } from '@acme/rows';`,
+        },
+      ],
+    },
   ],
   ({ title, path, code, unfollowed }) =>
     test(`leaves ${title}, and names it`, () => {
@@ -1293,6 +1432,88 @@ export = rows;
       assert.deepEqual(result, { text: code, renamed: [], unfollowed });
     }),
 );
+
+void test.each(
+  ['store.ts', 'store.tsx', 'store.mts', 'store.cts', 'store.d.ts'],
+  (path) =>
+    test(`leaves a JSDoc @import in ${path}, where TypeScript binds none, and names it`, () => {
+      const code = `/** @import { Layout } from '@acme/rows' */
+/** @type {Layout} */
+export declare const rows: unknown;
+`;
+
+      const result = renameIn(code, path);
+
+      assert.deepEqual(result, {
+        text: code,
+        renamed: [],
+        unfollowed: [
+          {
+            kind: 'code-text',
+            at: `/** @import { Layout } from '@acme/rows' */`,
+          },
+        ],
+      });
+    }),
+);
+
+void test('renames an import and what TypeScript binds to it, and names the comment and the augmentation that it does not bind', () => {
+  const code = `import { Layout } from '@acme/rows';
+/** Opens a {@link Layout} of @acme/rows. */
+export const open = () => new Layout();
+/** @import { Layout } from '@acme/rows' */
+declare module '@acme/app' {
+  import { Layout } from '@acme/rows';
+}
+`;
+
+  const result = renameIn(code);
+
+  assert.deepEqual(result, {
+    text: `import { Frame } from '@acme/rows';
+/** Opens a {@link Frame} of @acme/rows. */
+export const open = () => new Frame();
+/** @import { Layout } from '@acme/rows' */
+declare module '@acme/app' {
+  import { Layout } from '@acme/rows';
+}
+`,
+    renamed: [
+      { form: 'import', specifier: 'Layout', uses: ['Layout', 'Layout'] },
+    ],
+    unfollowed: [
+      { kind: 'code-text', at: `/** @import { Layout } from '@acme/rows' */` },
+      {
+        kind: 'module-declaration',
+        at: `import { Layout } from '@acme/rows';`,
+      },
+    ],
+  });
+  assertSettled(code, result);
+});
+
+void test('keeps the uses of a JSDoc @import in the comment that holds it, and does not name it', () => {
+  const code = `/**
+ * @import { Layout } from '@acme/rows'
+ * @typedef {Layout} Row
+ */
+class Frame {}
+`;
+
+  const result = renameIn(code, 'store.js');
+
+  assert.deepEqual(result, {
+    text: `/**
+ * @import { Frame as Layout } from '@acme/rows'
+ * @typedef {Layout} Row
+ */
+class Frame {}
+`,
+    renamed: [{ form: 'kept-import', specifier: 'Layout' }],
+    unfollowed: [],
+  });
+  assertSettled(code, result, 'store.js');
+});
 
 void test('gives each place at its line in the file', () => {
   const source = ts.createSourceFile(
