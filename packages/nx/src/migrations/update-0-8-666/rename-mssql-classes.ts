@@ -9,6 +9,11 @@ import {
 import * as ts from 'typescript';
 
 import {
+  ExportRename,
+  type Renamed,
+  type Unfollowed,
+} from '../typescript-rewrite/export-rename.ts';
+import {
   type Declaration,
   type Specifier,
   type UnfollowedUse,
@@ -17,6 +22,7 @@ import {
   readDeclaration,
   unfollowedUses,
 } from '../typescript-rewrite/module-uses.ts';
+import { StaySteps } from '../typescript-rewrite/stay-steps.ts';
 
 const name = 'rename-mssql-classes';
 
@@ -34,11 +40,23 @@ const renamed: ReadonlyMap<string, string> = new Map([
 /** The type of @zukhruf/sql/mssql that is now a port of @zukhruf/sql/sqlserver. */
 const MOVED = 'SqlServerConnection';
 
-/** The names that @zukhruf/sql/mssql no longer exports. */
-const old = [...renamed.keys(), MOVED];
+const rename = new ExportRename({ module: MSSQL, names: renamed });
+const stays = new StaySteps({ module: MSSQL, names: renamed });
 
 const and = new Intl.ListFormat('en-GB', { type: 'conjunction' });
 const or = new Intl.ListFormat('en-GB', { type: 'disjunction' });
+
+const anyOld = or.format([...renamed.keys(), MOVED]);
+const newClasses = and.format(
+  [...renamed].map(([from, to]) => `${to} in place of ${from}`),
+);
+const importMoved = `import ${MOVED} from '${SQLSERVER}' by hand.`;
+
+/** A next step, and the line of the file that it is about. */
+interface Step {
+  readonly line: number;
+  readonly text: string;
+}
 
 /** A specifier of SqlServerConnection that moves to @zukhruf/sql/sqlserver. */
 interface Move {
@@ -54,13 +72,15 @@ interface Move {
  * SqlServerTransaction becomes MssqlTransaction, and the type
  * SqlServerConnection moves to @zukhruf/sql/sqlserver. In each TypeScript
  * file of the repo, an import of a class from @zukhruf/sql/mssql takes its
- * new name, and so does each use of the name it bound in the file; an alias
- * stays, and a re-export keeps the name that the file exported. An import or
- * a re-export of SqlServerConnection moves to @zukhruf/sql/sqlserver. A use
- * of @zukhruf/sql/mssql whose names this cannot know (import(), a type
- * import(), a namespace import, export *, a string, a declare module block, a
- * JSDoc @import, a reference directive) stays, and is a next step with its
- * file, its line and the step to take by hand. Each change is a next step.
+ * new name, and so does each use of the name it bound in the file; when the
+ * file has the new name already, the import keeps the old one as an alias. An
+ * alias stays, and a re-export keeps the name that the file exported. A class
+ * read through a namespace import, an import() or a type import() is read by
+ * its new name. An import or a re-export of SqlServerConnection at the top
+ * level moves to @zukhruf/sql/sqlserver. Each other place that names an old
+ * name, or that gives the module to code this cannot follow (export *, a
+ * string, a cast), stays, and is a next step with its file, its line and the
+ * step to take by hand. Each change is a next step.
  */
 export default async function renameMssqlClasses(
   tree: Tree,
@@ -79,137 +99,99 @@ export default async function renameMssqlClasses(
 }
 
 function renameFile(path: string, text: string, nextSteps: string[]): string {
-  const source = ts.createSourceFile(
-    `/${path}`,
-    text,
-    ts.ScriptTarget.Latest,
-    true,
-  );
-  const lineAt = (start: number): string =>
-    `${path}:${source.getLineAndCharacterOfPosition(start).line + 1}`;
-  const where = (node: ts.Node): string => lineAt(node.getStart(source));
-  for (const use of unfollowedUses(source, new Set([MSSQL])))
-    for (const step of stepsByHand(use))
-      nextSteps.push(`${name}: ${lineAt(use.start)} ${step}`);
-  const declarations = source.statements.flatMap(
+  const source = parse(path, text);
+  const result = rename.in(source);
+  // Has the lines of `text`: an edit of the rename stays in its line.
+  const after = parse(path, applyChangesToString(text, result.changes()));
+  for (const step of [
+    ...stepsByHand(source, result.unfollowed),
+    ...result.renamed.flatMap((fact) => renameSteps(source, fact)),
+  ])
+    nextSteps.push(`${name}: ${path}:${step.line} ${step.text}`);
+  const declarations = after.statements.flatMap(
     (statement) => readDeclaration(statement) ?? [],
   );
-  const checker = bindFile(source);
-  const changes: StringChange[] = [];
-  const replace = (node: ts.Node, replacement: string): void => {
-    const start = node.getStart(source);
-    changes.push(
-      { type: ChangeType.Delete, start, length: node.getEnd() - start },
-      { type: ChangeType.Insert, index: start, text: replacement },
+  const moves = declarations
+    .filter((declaration) => declaration.module.text === MSSQL)
+    .flatMap((from): Move[] =>
+      [...from.elements]
+        .filter((element) => exportedName(element) === MOVED)
+        .map((element) => ({ from, element })),
     );
-  };
-  const moves: Move[] = [];
-  for (const declaration of declarations) {
-    if (declaration.module.text !== MSSQL) continue;
-    for (const element of declaration.elements) {
-      const imported = exportedName(element);
-      if (imported === MOVED) {
-        moves.push({ from: declaration, element });
-        continue;
-      }
-      const to = renamed.get(imported);
-      if (to === undefined) continue;
-      if (element.propertyName !== undefined) {
-        replace(element.propertyName, to);
-        nextSteps.push(
-          `${name}: ${where(element)} ${declaration.form === 'import' ? 'imports' : 're-exports'} ${to} as ${element.name.text} from '${MSSQL}' in place of ${imported}`,
-        );
-        continue;
-      }
-      if (!ts.isImportSpecifier(element)) {
-        replace(element.name, `${to} as ${imported}`);
-        nextSteps.push(
-          `${name}: ${where(element)} re-exports ${to} of '${MSSQL}' as ${imported}, the name the file exported`,
-        );
-        continue;
-      }
-      const uses = findUses(checker, source, element.name);
-      for (const use of uses) {
-        const { parent } = use;
-        if (ts.isShorthandPropertyAssignment(parent))
-          replace(use, `${imported}: ${to}`);
-        else if (
-          ts.isExportSpecifier(parent) &&
-          parent.propertyName === undefined
-        )
-          replace(use, `${to} as ${imported}`);
-        else replace(use, to);
-      }
-      replace(element.name, to);
-      let renamedUses = '';
-      if (uses.length === 1)
-        renamedUses = ', and renames its 1 use in the file';
-      else if (uses.length > 1)
-        renamedUses = `, and renames its ${uses.length} uses in the file`;
-      nextSteps.push(
-        `${name}: ${where(element)} imports ${to} from '${MSSQL}' in place of ${imported}${renamedUses}`,
-      );
+  const where = (node: ts.Node): string =>
+    `${path}:${lineAt(after, node.getStart(after))}`;
+  return applyChangesToString(
+    after.text,
+    moveChanges(after, declarations, moves, where, nextSteps),
+  );
+}
+
+function parse(path: string, text: string): ts.SourceFile {
+  return ts.createSourceFile(`/${path}`, text, ts.ScriptTarget.Latest, true);
+}
+
+function lineAt(source: ts.SourceFile, position: number): number {
+  return source.getLineAndCharacterOfPosition(position).line + 1;
+}
+
+/** What the file now reads in place of an old name. */
+function renameSteps(source: ts.SourceFile, fact: Renamed): Step[] {
+  const { oldName, newName } = fact;
+  const inPlace = `in place of ${oldName}`;
+  switch (fact.form) {
+    case 'import': {
+      const count = fact.uses.length;
+      const uses =
+        count === 0
+          ? ''
+          : `, and renames its ${count} ${count === 1 ? 'use' : 'uses'} in the file`;
+      return [
+        {
+          line: lineAt(source, fact.specifier.start),
+          text: `imports ${newName} from '${MSSQL}' ${inPlace}${uses}`,
+        },
+      ];
     }
+    case 'aliased-import':
+      return [
+        {
+          line: lineAt(source, fact.specifier.start),
+          text: `imports ${specifier(newName, fact.alias)} from '${MSSQL}' ${inPlace}`,
+        },
+      ];
+    case 'kept-import':
+      return [
+        {
+          line: lineAt(source, fact.specifier.start),
+          text: `imports ${newName} as ${oldName} from '${MSSQL}' ${inPlace}, and its uses in the file keep that name`,
+        },
+      ];
+    case 're-export':
+      return [
+        {
+          line: lineAt(source, fact.specifier.start),
+          text:
+            fact.exported === oldName
+              ? `re-exports ${newName} of '${MSSQL}' as ${oldName}, the name the file exported`
+              : `re-exports ${specifier(newName, fact.exported)} from '${MSSQL}' ${inPlace}`,
+        },
+      ];
+    case 'namespace-read':
+      return fact.uses.map(({ start }) => ({
+        line: lineAt(source, start),
+        text: `reads ${newName} of '${MSSQL}' ${inPlace}`,
+      }));
+    case 'augmentation':
+      return fact.uses.map(({ start }) => ({
+        line: lineAt(source, start),
+        text: `declares ${newName} of '${MSSQL}' ${inPlace}`,
+      }));
   }
-  changes.push(...moveChanges(source, declarations, moves, where, nextSteps));
-  return applyChangesToString(text, changes);
 }
 
-/**
- * TypeScript's binder over the one file: it knows which identifier names the
- * binding of an import, and which names a local of the same name that
- * shadows it. The file's imports are not followed.
- */
-function bindFile(source: ts.SourceFile): ts.TypeChecker {
-  const options: ts.CompilerOptions = {
-    noLib: true,
-    noResolve: true,
-    allowJs: true,
-    types: [],
-  };
-  const host = ts.createCompilerHost(options);
-  host.getSourceFile = (file) =>
-    file === source.fileName ? source : undefined;
-  return ts.createProgram([source.fileName], options, host).getTypeChecker();
-}
-
-/** Each identifier of the file, other than the binding itself, that names the binding of an import. */
-function findUses(
-  checker: ts.TypeChecker,
-  source: ts.SourceFile,
-  binding: ts.Identifier,
-): ts.Identifier[] {
-  const symbol = checker.getSymbolAtLocation(binding);
-  const uses: ts.Identifier[] = [];
-  const visit = (node: ts.Node): void => {
-    if (
-      ts.isIdentifier(node) &&
-      node !== binding &&
-      node.text === binding.text &&
-      named(checker, node) === symbol
-    )
-      uses.push(node);
-    ts.forEachChild(node, visit);
-  };
-  visit(source);
-  return uses;
-}
-
-/** The symbol whose value an identifier reads: a shorthand property and a local export name the local they read. */
-function named(
-  checker: ts.TypeChecker,
-  node: ts.Identifier,
-): ts.Symbol | undefined {
-  const { parent } = node;
-  if (ts.isShorthandPropertyAssignment(parent) && parent.name === node)
-    return checker.getShorthandAssignmentValueSymbol(parent);
-  if (
-    ts.isExportSpecifier(parent) &&
-    parent.parent.parent.moduleSpecifier === undefined &&
-    (parent.propertyName ?? parent.name) === node
-  )
-    return checker.getExportSpecifierLocalTargetSymbol(parent);
-  return checker.getSymbolAtLocation(node);
+/** A specifier that gives `local` to the export `exported`. */
+function specifier(exported: string, local: string): string {
+  return exported === local ? exported : `${exported} as ${local}`;
 }
 
 /**
@@ -329,63 +311,75 @@ function removal(
   };
 }
 
-/** What a use of @zukhruf/sql/mssql that stays does, and the step to take by hand; none when it reads no changed name. */
-function stepsByHand(use: UnfollowedUse): string[] {
-  const steps = `${and.format([...renamed].map(([from, to]) => `${to} in place of ${from}`))}, and ${MOVED} from '${SQLSERVER}'`;
-  switch (use.kind) {
-    case 'import-call':
-      return [
-        `loads '${MSSQL}' with import(), so it stays; where it reads ${or.format(old)}, read ${steps} by hand.`,
-      ];
-    case 'namespace-import':
-      // Each `binding.name` read has a step of its own; other reads have none.
-      return [];
-    case 'namespace-read':
-      return old.includes(use.name)
-        ? [
-            `reads ${use.name} through a namespace import of '${MSSQL}', which no longer exports it, so it stays; ${fix(use.name)} by hand.`,
-          ]
-        : [];
-    case 'export-star':
-      return [
-        `re-exports every name of '${MSSQL}', which no longer exports ${and.format(old)}, so it stays; where a module reads them through this file, read ${steps} by hand.`,
-      ];
-    case 'import-type':
-      return [
-        `names the module '${MSSQL}' in a type, so it stays; where it reads ${or.format(old)}, name ${steps} by hand.`,
-      ];
-    case 'import-type-read':
-      return old.includes(use.name)
-        ? [
-            `names ${use.name} as import('${MSSQL}').${use.name}, which '${MSSQL}' no longer exports, so it stays; ${fix(use.name)} by hand.`,
-          ]
-        : [];
-    case 'string':
-      return [
-        `names '${MSSQL}' in a string, so it stays; where it imports ${or.format(old)}, import ${steps} by hand.`,
-      ];
-    case 'nested-declaration':
-    case 'jsdoc-import': {
-      const read = use.names.filter((each) => old.includes(each));
-      const place =
-        use.kind === 'jsdoc-import'
-          ? 'a JSDoc @import'
-          : 'a declare module block';
-      return read.length === 0
+/**
+ * The step to take by hand for each place that stays, in the order of the
+ * file: what the rename leaves, and each other use of the module that can
+ * read SqlServerConnection.
+ */
+function stepsByHand(
+  source: ts.SourceFile,
+  unfollowed: readonly Unfollowed[],
+): Step[] {
+  const uses = unfollowedUses(source, new Set([MSSQL])).filter(
+    (use) =>
+      !unfollowed.some(
+        ({ start, end }) => start <= use.start && use.start < end,
+      ),
+  );
+  return [
+    ...unfollowed.map((place) => ({
+      line: lineAt(source, place.start),
+      text: stayStep(place),
+    })),
+    ...uses.flatMap((use) => {
+      const text = useStep(use);
+      return text === undefined
         ? []
-        : [
-            `names ${and.format(read)} of '${MSSQL}' in ${place}, so it stays; ${and.format(read.map(fix))} by hand.`,
-          ];
-    }
-    case 'types-reference':
-      return [
-        `loads the types of '${MSSQL}' with a reference directive, so it stays; where the file reads ${or.format(old)}, read ${steps} by hand.`,
-      ];
-  }
+        : [{ line: lineAt(source, use.start), text }];
+    }),
+  ].toSorted((a, b) => a.line - b.line);
 }
 
-function fix(read: string): string {
-  return read === MOVED
-    ? `import ${MOVED} from '${SQLSERVER}'`
-    : `read ${String(renamed.get(read))} of '${MSSQL}'`;
+/** The step for a place that can read a renamed class, and SqlServerConnection too. */
+function stayStep(place: Unfollowed): string {
+  const { what, step } = stays.for(place);
+  return `${what}, so it stays; ${step}, and take ${MOVED} from '${SQLSERVER}', by hand.`;
+}
+
+/** The step for a use that is in no place that the rename leaves; undefined when the use reads no SqlServerConnection. */
+function useStep(use: UnfollowedUse): string | undefined {
+  switch (use.kind) {
+    case 'string': {
+      const { node, start } = use;
+      if (!ts.isModuleDeclaration(node.parent))
+        return stayStep({ kind: 'module-string', start, end: node.getEnd() });
+      return node.parent.getText().includes(MOVED)
+        ? `names ${MOVED} in a declare module block of '${MSSQL}', so it stays; where it declares ${MOVED}, declare it in '${SQLSERVER}' by hand.`
+        : undefined;
+    }
+    case 'import-type':
+      return `names the module '${MSSQL}' in a type, so it stays; where it reads ${anyOld}, name ${newClasses}, and ${MOVED} from '${SQLSERVER}' by hand.`;
+    case 'namespace-read':
+      return use.name === MOVED
+        ? `reads ${MOVED} through a namespace import of '${MSSQL}', which no longer exports it, so it stays; ${importMoved}`
+        : undefined;
+    case 'import-type-read':
+      return use.name === MOVED
+        ? `names ${MOVED} as import('${MSSQL}').${MOVED}, which '${MSSQL}' no longer exports, so it stays; ${importMoved}`
+        : undefined;
+    case 'nested-declaration':
+      return use.names.includes(MOVED)
+        ? `names ${MOVED} of '${MSSQL}' in a declare module block, so it stays; ${importMoved}`
+        : undefined;
+    case 'jsdoc-import':
+      return use.names.includes(MOVED)
+        ? `names ${MOVED} of '${MSSQL}' in a JSDoc @import, so it stays; ${importMoved}`
+        : undefined;
+    // The rename gives each of them that it does not follow.
+    case 'import-call':
+    case 'namespace-import':
+    case 'export-star':
+    case 'types-reference':
+      return undefined;
+  }
 }
