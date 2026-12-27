@@ -21,3 +21,15 @@ test('RUNTIME names the image of the last stage only, and the installs and the b
     'FROM ${RUNTIME} AS runtime',
   ]);
 });
+
+test('the image gives src to the user that runs it, and nothing else', async () => {
+  const tree = generatorTree();
+
+  await nodeAppGenerator(tree, { directory: 'apps/backend', bundler: 'none' });
+
+  const dockerfile = generatedFile(tree, 'apps/backend/Dockerfile');
+  assert.deepEqual(dockerfile.match(/^.*--chown.*$|^USER .*$/gm), [
+    'COPY --from=build --chown=1000:1000 /workspace/apps/backend/src ./apps/backend/src',
+    'USER 1000',
+  ]);
+});

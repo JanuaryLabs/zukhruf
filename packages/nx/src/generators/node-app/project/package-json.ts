@@ -28,7 +28,7 @@ type ProjectTargets = Record<string, unknown> & {
 };
 
 /** The image tag of a project name, as @nx/node sanitizes it: `@acme/backend` gives `acme-backend`. */
-function imageTagFor(projectName: string): string {
+export function imageTagFor(projectName: string): string {
   return projectName
     .toLowerCase()
     .replace(/[@/]/g, '-')

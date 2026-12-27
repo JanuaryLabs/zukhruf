@@ -334,6 +334,11 @@
       "version": "0.8.831",
       "description": "QueryFormat of @capricious/collections is RowFormat from 0.1.105, with no alias (#11571). In each TypeScript and JavaScript file, an import of it takes the new name with each use in the file; where the file has the new name already, the import keeps the old one (RowFormat as QueryFormat) and no use changes; an alias stays, a re-export keeps the name that the file exported, and each read through a namespace, an import() or a type import(), and an augmentation of the module, takes the new name. In each package.json, a @capricious/* pin below 0.1.105 in dependencies or devDependencies rises to it in its own style, except that of a package that the workspace holds itself. Each change is a next step, and so is each place that stays, with the step to take by hand: an export *, a require() that the rename cannot follow, a cast, a computed key, the whole module exported or passed on, a string that names the module, code in a string or a comment, a declare module block that keeps the old name, a reference directive, a range that it cannot raise, and a peer or optional range that does not admit 0.1.105.",
       "implementation": "./dist/migrations/update-0-8-831/rename-query-format-to-row-format.js"
+    },
+    "run-backends-in-compose": {
+      "version": "0.8.841",
+      "description": "Each backend that node-app wrote gets its service in compose.yml at the workspace root, as node-app writes it now (#11645, ADR 0043). The file is written when it is missing. In one that is there, a service with the name of the backend's folder stays, and so do the other services, keys and comments. A backend with no Dockerfile, or with no line PORT=<number> in its .env.example, gets no service and one next step. The Dockerfile of a backend whose image runs the source (--bundler=none) copies src with --chown=1000:1000, because Compose watch deletes a file as the user of the container; one that lost the lines of node-app stays, with a next step.",
+      "implementation": "./dist/migrations/update-0-8-841/run-backends-in-compose.js"
     }
   },
   "packageJsonUpdates": {

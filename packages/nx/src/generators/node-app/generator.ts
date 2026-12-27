@@ -21,6 +21,7 @@ import {
 import { appPackageVersions as versions } from '../versions.ts';
 import { workspaceScope } from '../workspace-scope.ts';
 import { wireSdk } from './client/sdk-it.ts';
+import { addAppService } from './image/compose-service.ts';
 import { dockerignore } from './image/dockerignore.ts';
 import { pairedWeb, writeDockerfile } from './image/image.ts';
 import { type App, declaredPort, isNodeApp } from './node-app.ts';
@@ -64,11 +65,12 @@ function ownFiles(tree: Tree, projectRoot: string): Map<string, Buffer> {
 
 /**
  * A Hono backend on @hono/node-server: evlog, terminus, a zod env, a
- * Dockerfile whose image reports its commit at /api/healthz, and a generated
- * sdk-it client. It runs `init` first. A second run adds what is missing and
- * keeps what is there (ADR 0017, decision 4); only the Dockerfile is written
- * again, with the web app that pair put in it. With another `bundler` than the
- * app has, it replaces the `build` target too (ADR 0039).
+ * Dockerfile whose image reports its commit at /api/healthz, its service in the
+ * compose.yml of the workspace, and a generated sdk-it client. It runs `init`
+ * first. A second run adds what is missing and keeps what is there (ADR 0017,
+ * decision 4); only the Dockerfile is written again, with the web app that pair
+ * put in it. With another `bundler` than the app has, it replaces the `build`
+ * target too (ADR 0039).
  */
 export default async function nodeAppGenerator(
   tree: Tree,
@@ -86,7 +88,7 @@ export default async function nodeAppGenerator(
   const port = ownPort ?? options.port ?? 3000;
   if (options.port !== undefined && options.port !== port) {
     logger.warn(
-      `${projectRoot} keeps its port ${port}, because a second run changes no value that is there. For ${options.port}, change PORT in .env.example, .env and src/env.ts, and the port in the portless and docker:run targets of package.json. Then run node-app again: it writes the Dockerfile with the port of .env.example.`,
+      `${projectRoot} keeps its port ${port}, because a second run changes no value that is there. For ${options.port}, change PORT in .env.example, .env and src/env.ts, the port in the portless and docker:run targets of package.json, and the container port of the service in compose.yml. Then run node-app again: it writes the Dockerfile with the port of .env.example.`,
     );
   }
   const bundler =
@@ -156,6 +158,8 @@ export default async function nodeAppGenerator(
     port,
     spa: pairedWeb(tree, projectRoot, projectName),
   });
+  const nameTaken = addAppService(tree, app);
+  if (nameTaken !== undefined) logger.warn(nameTaken);
 
   settleRootDependencies(tree, before, {
     devDependencies: {
