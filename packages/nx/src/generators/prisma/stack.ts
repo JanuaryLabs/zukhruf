@@ -12,6 +12,8 @@ import { postgresImage } from '../dokploy/files.ts';
 import {
   buildsApp,
   builtDockerfile,
+  logging,
+  pulledPart,
   variablePrefix,
 } from '../node-app/image/compose-service.ts';
 import { addSwitches } from '../node-app/image/stack-switches.ts';
@@ -63,15 +65,20 @@ function databaseService(name: string): ComposeService {
         retries: 15,
       },
       restart: 'unless-stopped',
+      logging,
     },
   };
 }
 
 /** The one-shot migrations, from the image of Dockerfile.migration. Its parts are those of the service of an app. */
-function migrateService(
-  { projectRoot, packageName }: DbPackage,
-  connectionString: string,
-): ComposeService {
+function migrateService({
+  projectRoot,
+  packageName,
+  connectionString,
+}: DbPackage): ComposeService {
+  const environment = {
+    CONNECTION_STRING: migrateConnectionString(connectionString),
+  };
   const image = `\${MIGRATE_IMAGE:-${imageTagFor(packageName)}-migrate}`;
   return {
     name: 'migrate',
@@ -92,13 +99,13 @@ function migrateService(
             context: '.',
             dockerfile: `${projectRoot}/Dockerfile.migration`,
           },
-          environment: { CONNECTION_STRING: connectionString },
+          environment,
         },
       },
       'migrate-build-off': {
         comment:
-          'Part of migrate while MIGRATE_IMAGE names an image: with no build, up --build pulls it. The environment gives CONNECTION_STRING.',
-        definition: { image, environment: ['CONNECTION_STRING'] },
+          'Part of migrate while MIGRATE_IMAGE names an image: with no build, up --build pulls it.',
+        definition: { image, environment, pull_policy: 'always', logging },
       },
     },
   };
@@ -112,7 +119,7 @@ export interface DbPackage {
   connectionString: string;
 }
 
-/** The URL of the same database for a container, which reaches the server by the name of its service. */
+/** The URL that prisma wrote into the stack up to 0.8.844, with the password in it: the migrations look for it. */
 export function connectionStringInStack(connectionString: string): string {
   const url = new URL(connectionString);
   url.hostname = 'database';
@@ -120,12 +127,32 @@ export function connectionStringInStack(connectionString: string): string {
   return literal(url.href);
 }
 
-/** The URL that a laptop gives a backend, unless the environment names another database, as a test on a shared server does. */
+/**
+ * The URL of a container, with the password that the service `database` gets.
+ * An environment can name another database by the variable, as a test on a
+ * shared server does. A user or a password that the URL leaves out is the one
+ * of the service.
+ */
+function urlInStack(variable: string, connectionString: string): string {
+  const { protocol, username, password, pathname, search } = new URL(
+    connectionString,
+  );
+  const user = literal(username || 'postgres');
+  const secret = `\${POSTGRES_PASSWORD:-${literal(password || 'postgres')}}`;
+  return `\${${variable}_CONNECTION_STRING:-${protocol}//${user}:${secret}@database:5432${literal(pathname + search)}}`;
+}
+
+/** The URL that the stack gives a backend. */
 export function backendConnectionString(
   service: string,
   connectionString: string,
 ): string {
-  return `\${${variablePrefix(service)}_CONNECTION_STRING:-${connectionStringInStack(connectionString)}}`;
+  return urlInStack(variablePrefix(service), connectionString);
+}
+
+/** The URL that the stack gives the migrations. */
+export function migrateConnectionString(connectionString: string): string {
+  return urlInStack('MIGRATE', connectionString);
 }
 
 /** Compose refuses a required dependency whose profile is off, so only an environment that runs migrate sets it. */
@@ -139,10 +166,7 @@ export function addDatabaseServices(
   addComposeService(tree, databaseService(db.database.name));
   addSwitches(tree, 'database', `${portVariable}=${db.database.port}\n`);
   if (!tree.exists(`${db.projectRoot}/Dockerfile.migration`)) return undefined;
-  addComposeService(
-    tree,
-    migrateService(db, connectionStringInStack(db.connectionString)),
-  );
+  addComposeService(tree, migrateService(db));
   const built = migrateDockerfile(tree);
   return built === `${db.projectRoot}/Dockerfile.migration` ? undefined : built;
 }
@@ -155,9 +179,9 @@ function migrateDockerfile(tree: Tree): string | undefined {
  * Lets the service of a backend reach the database by its name, and wait for
  * it. Returns what to do by hand when compose.yml has no place for it.
  *
- * The URL is in the part that a laptop builds: the container reads the app's
- * .env, whose URL is for this machine, and `environment` wins over it. An image
- * has no such part, so production keeps the URL of its env file.
+ * Both parts have the URL, because `environment` wins over the env file: the
+ * .env of a laptop names this machine, and the one that Dokploy writes names a
+ * host that the stack does not have.
  */
 export function connectService(
   tree: Tree,
@@ -167,6 +191,9 @@ export function connectService(
   const app = appDirectory(backendRoot);
   const isMigrated =
     migrateDockerfile(tree) === `${db.projectRoot}/Dockerfile.migration`;
+  const environment = {
+    CONNECTION_STRING: backendConnectionString(app.name, db.connectionString),
+  };
   const additions = {
     [app.name]: {
       depends_on: {
@@ -181,14 +208,8 @@ export function connectService(
           : {}),
       },
     },
-    [`${app.name}-build`]: {
-      environment: {
-        CONNECTION_STRING: backendConnectionString(
-          app.name,
-          db.connectionString,
-        ),
-      },
-    },
+    [`${app.name}-build`]: { environment },
+    [pulledPart(app.name)]: { environment },
   };
   if (buildsApp(tree, app) && addToComposeServices(tree, additions)) {
     return undefined;

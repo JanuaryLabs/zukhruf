@@ -2,6 +2,7 @@ import {
   type NxJsonConfiguration,
   type Tree,
   formatFiles,
+  logger,
   updateJson,
   writeJson,
 } from '@nx/devkit';
@@ -9,14 +10,15 @@ import {
 import { addLines } from '../add-lines.ts';
 import { appDirectory, projectNameOf } from '../app-directory.ts';
 import { placePlugin } from '../init/nx-json.ts';
+import { variablePrefix } from '../node-app/image/compose-service.ts';
 import { builtProjects } from '../node-app/image/image.ts';
 import { portOf } from '../node-app/node-app.ts';
 import { workspaceScope } from '../workspace-scope.ts';
+import { addRoute, needsDatabase } from './compose.ts';
 import {
   appCheckAndTestYml,
   backendTf,
   checkAndTestPath,
-  composeYml,
   deployYml,
   dnsTf,
   dockerignore,
@@ -50,7 +52,7 @@ export interface DokployOptions {
   host?: string;
   /** The Hetzner zone of `host`. The host without its first label by default. */
   zone?: string;
-  /** The project root of a Prisma package with a `Dockerfile.migration`, for example `packages/db`. It adds Postgres and the migrate service. */
+  /** The project root of a Prisma package with a `Dockerfile.migration`, for example `packages/db`. Production then runs the services `database` and `migrate` that prisma wrote into compose.yml. */
   database?: string;
   /** The GitHub user whose classic token with read:packages is the GHCR_PULL_TOKEN secret. It adds a Dokploy registry, so the server pulls private images. */
   registryUser?: string;
@@ -70,11 +72,11 @@ export interface SslipHost {
   kind: 'sslip';
 }
 
-/** Postgres and the one-shot migrate service of a Prisma package. */
+/** The Prisma package whose migrations production applies. */
 export interface Database {
   root: string;
   projectName: string;
-  /** The Postgres user and database. */
+  /** The input of the module, which makes the password of Postgres for it. */
   role: string;
 }
 
@@ -91,7 +93,7 @@ export interface Stack {
   /** The GitHub owner in lowercase: GHCR refuses an upper-case name. */
   owner: string;
   app: {
-    /** The last segment of the project root: the compose and the image name. */
+    /** The last segment of the project root: the service in compose.yml and the image name. */
     name: string;
     root: string;
     port: number;
@@ -211,16 +213,18 @@ function addOpentofuPlugin(tree: Tree): void {
 /**
  * The GitOps delivery of a node-app on Dokploy: an OpenTofu project in
  * `infra/` whose main.tf calls zukhruf's dokploy-stack module to store the
- * compose in Dokploy, and the CI and deploy workflows that build the images,
+ * compose.yml of the workspace in Dokploy, the route of the app in that file,
+ * and the CI and deploy workflows that build the images,
  * apply the stack through zukhruf's tofu-apply workflow and roll it out with
- * its dokploy-deploy and wait-for-health actions. Each file is written once:
- * a second run changes nothing and keeps the repo's edits.
+ * its dokploy-deploy and wait-for-health actions. Each other file is written
+ * once: a second run changes nothing and keeps the repo's edits.
  */
 export default async function dokployGenerator(
   tree: Tree,
   options: DokployOptions,
 ): Promise<void> {
   const stack = stackOf(tree, options);
+  addRoute(tree, stack);
 
   // Once written, each file of infra/ and each workflow is the repo's: a run
   // writes a file only when it is missing, and never deletes one (ADR 0015).
@@ -235,7 +239,6 @@ export default async function dokployGenerator(
   for (const [path, content] of [
     [`${infraRoot}/.gitignore`, gitignore],
     [`${infraRoot}/.env.example`, envExample(stack)],
-    [`${infraRoot}/compose.dokploy.yml`, composeYml(stack)],
     [`${environment}/versions.tf`, versionsTf],
     [`${environment}/backend.tf`, backendTf],
     [`${environment}/encryption.tf`, encryptionTf(stack)],
@@ -259,4 +262,16 @@ export default async function dokployGenerator(
   addOpentofuPlugin(tree);
 
   await formatFiles(tree);
+
+  const main = `${environment}/main.tf`;
+  const urlVariable = `${variablePrefix(stack.app.name)}_CONNECTION_STRING`;
+  const hasDatabase = new RegExp(`^\\s*(?:database|${urlVariable})\\s*=`, 'm');
+  if (
+    needsDatabase(tree, stack.app.name) &&
+    !hasDatabase.test(tree.read(main, 'utf-8') ?? '')
+  ) {
+    logger.warn(
+      `The service ${stack.app.name} of compose.yml needs a database, and this production runs none: for a database that runs elsewhere, add ${urlVariable} to env in ${main}, or, to run the services database and migrate, delete ${main} and .github/workflows/deploy.yml and run @zukhruf/nx:dokploy again with --database <root of the db package>.`,
+    );
+  }
 }

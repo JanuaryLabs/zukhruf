@@ -1,6 +1,7 @@
 // The content of each file that dokploy writes. Each is a string in a .ts
 // module, so tsc puts it in dist with no copy step (ADR 0009). A `${...}` of
 // OpenTofu, Compose or GitHub Actions is escaped as `\${...}`.
+import { variablePrefix } from '../node-app/image/compose-service.ts';
 import type { Stack } from './generator.ts';
 import {
   type Provider,
@@ -31,10 +32,7 @@ export const deploymentEnvironmentStackEnv = [
   'DEPLOYMENT_ENVIRONMENT = "production"',
 ] as const;
 
-/**
- * The Postgres of the deployed stack. The service database of the prisma
- * generator runs the same image, so development and production run one major version.
- */
+/** The image of the service `database`, on a laptop and in production. */
 export const postgresImage = 'postgres:18-alpine';
 
 // The module requires random even without a database, so the lock always has it.
@@ -141,113 +139,6 @@ ${registry}
 # Min 16 chars. BACK IT UP: losing it makes the committed state unrecoverable.
 TF_ENCRYPTION_PASSPHRASE=
 `;
-}
-
-const logging = `    logging:
-      driver: json-file
-      options:
-        max-size: 10m
-        max-file: '3'
-`;
-
-export function composeYml(stack: Stack): string {
-  const { name, app, database } = stack;
-  const pull = stack.registry
-    ? `# The images are private GHCR packages: OpenTofu stores a Dokploy registry,
-# which logs the server in to GHCR, and the compose pulls with that login.`
-    : `# The images are public GHCR packages, so the server needs no registry login.
-# They hold the compiled app, never a secret; those come from the environment.`;
-  const postgres = database
-    ? `  postgres:
-    image: ${postgresImage}
-${logging}    environment:
-      POSTGRES_DB: ${database.role}
-      POSTGRES_USER: ${database.role}
-      POSTGRES_PASSWORD: \${POSTGRES_PASSWORD}
-    # Postgres 18 keeps its data in a folder of its major version under
-    # /var/lib/postgresql (PGDATA=/var/lib/postgresql/18/docker), so the volume
-    # holds the parent folder and a major upgrade finds the old data beside it.
-    volumes:
-      - pgdata:/var/lib/postgresql
-    healthcheck:
-      test: ['CMD-SHELL', 'pg_isready -h 127.0.0.1 -U ${database.role} -d ${database.role}']
-      interval: 5s
-      timeout: 5s
-      retries: 10
-    restart: unless-stopped
-
-  # One-shot: applies the Prisma migrations of ${database.root} before the
-  # backend starts (${database.root}/Dockerfile.migration).
-  migrate:
-    image: ${image(stack, 'migrate')}
-    pull_policy: always
-    environment:
-      CONNECTION_STRING: \${CONNECTION_STRING}
-    depends_on:
-      postgres:
-        condition: service_healthy
-    restart: 'no'
-
-`
-    : '';
-  const backendDatabase = database
-    ? `    depends_on:
-      postgres:
-        condition: service_healthy
-      migrate:
-        condition: service_completed_successfully
-`
-    : '';
-  const networks = database
-    ? `    networks:
-      default: {}
-      dokploy-network: {}
-`
-    : `    networks:
-      dokploy-network: {}
-`;
-  const volumes = database
-    ? `
-volumes:
-  pgdata: {}
-`
-    : '';
-  return `# ${name} Dokploy compose template (raw), production only: the ${app.name}
-# image${database ? ', Postgres and the one-shot migrate service' : ''}.
-#
-# The repo owns this compose. OpenTofu stores it in Dokploy with its env, the
-# env map of module "stack" in infra/src/environments/production/main.tf. Do
-# not edit them in the Dokploy panel. Dokploy writes the env to .env next to
-# the compose: the ${app.name} reads every key of it through env_file, and each
-# placeholder must be a key of it (the module refuses a plan otherwise). Write
-# a literal dollar sign as $$.
-#
-${pull}
-
-services:
-${postgres}  ${app.name}:
-    image: ${image(stack, app.name)}
-    # A compose deploy reuses the cached image unless told to pull.
-    pull_policy: always
-    restart: unless-stopped
-${logging}    env_file: .env
-${backendDatabase}${networks}    labels:
-      - 'traefik.enable=true'
-      - 'traefik.docker.network=dokploy-network'
-      - 'traefik.http.routers.${name}-web.rule=Host(\`\${PUBLIC_HOST}\`)'
-      - 'traefik.http.routers.${name}-web.entrypoints=web'
-      - 'traefik.http.routers.${name}-web.middlewares=redirect-to-https@file'
-      - 'traefik.http.routers.${name}-web.service=${name}'
-      - 'traefik.http.routers.${name}-websecure.rule=Host(\`\${PUBLIC_HOST}\`)'
-      - 'traefik.http.routers.${name}-websecure.entrypoints=websecure'
-      - 'traefik.http.routers.${name}-websecure.tls.certresolver=letsencrypt'
-      - 'traefik.http.routers.${name}-websecure.service=${name}'
-      - 'traefik.http.services.${name}.loadbalancer.server.port=${app.port}'
-
-networks:
-  dokploy-network:
-    external: true
-${volumes}`;
 }
 
 export const versionsTf = `terraform {
@@ -375,6 +266,32 @@ resource "hcloud_zone_rrset" "${stack.name}" {
 `;
 }
 
+/** The switches of compose.yml in production, aligned as tofu fmt aligns them. */
+function stackEnv(stack: Stack): string[] {
+  const { app, database } = stack;
+  const variable = variablePrefix(app.name);
+  const profiles = [app.name, ...(database ? ['database', 'migrate'] : [])];
+  const values = {
+    COMPOSE_PROFILES: `"${profiles.join(',')}"`,
+    [`${variable}_IMAGE`]: `"${image(stack, app.name)}"`,
+    [`${variable}_ENV_FILE`]: '".env"',
+    ...(database
+      ? {
+          MIGRATE_IMAGE: `"${image(stack, 'migrate')}"`,
+          MIGRATE_REQUIRED: '"true"',
+        }
+      : {}),
+    TRAEFIK_NETWORK: '"dokploy-network"',
+    TRAEFIK_NETWORK_EXTERNAL: '"true"',
+    PUBLIC_HOST: 'local.host',
+    ALLOWED_ORIGINS: '"https://${local.host}"',
+  };
+  const width = Math.max(...Object.keys(values).map((key) => key.length));
+  return Object.entries(values).map(
+    ([key, value]) => `${key.padEnd(width)} = ${value}`,
+  );
+}
+
 export function mainTf(stack: Stack): string {
   const { name, app, database, registry } = stack;
   const databaseInput = database
@@ -384,15 +301,16 @@ export function mainTf(stack: Stack): string {
     ? `  registry     = { username = "${registry.username}", password = var.ghcr_pull_token }\n`
     : '';
   return `# zukhruf's dokploy-stack module stores the stack in Dokploy: the project, its
-# adopted production environment and the raw compose with its env, and, when
-# given, the Postgres password and the GHCR registry. It follows zukhruf's
-# main, as the actions of the workflows do.
+# adopted production environment and the compose.yml of the workspace with its
+# env, and, when given, the Postgres password and the GHCR registry. It follows
+# zukhruf's main, as the actions of the workflows do.
 #
 # The description is required in practice: the provider writes the API's
 # description into state even when it is unset. Keep it stable: a change
 # replaces the environment.
 #
-# Each key of env reaches the ${app.name} through env_file: .env of the compose.
+# env is the configuration of compose.yml in production: Dokploy writes it to
+# .env beside the file. The ${app.name} gets each key too, as its env file is .env.
 # ALLOWED_ORIGINS is the public origin: CORS and better-auth trust it.
 module "stack" {
   source = "${stackModuleSource}"
@@ -400,11 +318,10 @@ module "stack" {
   name         = "${name}"
   description  = "${name} at ${hostDescription(stack)} - managed by OpenTofu"
   app          = "${app.name}"
-  compose_file = file("\${path.module}/../../../compose.dokploy.yml")
+  compose_file = file("\${path.module}/../../../../compose.yml")
 ${databaseInput}${registryInput}
   env = {
-    PUBLIC_HOST     = local.host
-    ALLOWED_ORIGINS = "https://\${local.host}"
+    ${stackEnv(stack).join('\n    ')}
     ${deploymentEnvironmentStackEnv.join('\n    ')}
     ${envMarker}
   }

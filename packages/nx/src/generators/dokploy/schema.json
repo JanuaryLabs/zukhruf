@@ -36,7 +36,7 @@
     },
     "database": {
       "type": "string",
-      "description": "The project root of a Prisma package with a Dockerfile.migration, for example packages/db. It adds Postgres and the one-shot migrate service."
+      "description": "The project root of a Prisma package with a Dockerfile.migration, for example packages/db. Production then runs the services database and migrate that prisma wrote into compose.yml."
     },
     "registryUser": {
       "type": "string",

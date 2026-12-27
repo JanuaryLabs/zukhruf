@@ -134,6 +134,133 @@ const workflowsInPreCommitComment = because(
 const testOnARealServer =
   'backlog #10381: 27861a8b0 (the test of a node-app starts the real server) shipped no migration';
 
+const productionStep =
+  'backlog #11645 step 7: production moves onto compose.yml in each repo by hand, because the three repos edited infra/compose.dokploy.yml';
+
+/** What dokploy wrote before production ran compose.yml. */
+const productionFiles: AcceptedDifference[] = [
+  {
+    kind: 'file',
+    file: 'infra/compose.dokploy.yml',
+    onlyIn: 'migrated',
+    why: productionStep,
+  },
+  ...because(productionStep, {
+    'infra/src/environments/production/main.tf': {
+      'line "# adopted production environment and the raw compose with its env, and, when"':
+        ['a line', undefined],
+      'line "# given, the Postgres password and the GHCR registry. It follows zukhruf\'s"':
+        ['a line', undefined],
+      'line "# main, as the actions of the workflows do."': [
+        'a line',
+        undefined,
+      ],
+      'line "# Each key of env reaches the backend through env_file: .env of the compose."':
+        ['a line', undefined],
+      'line "  compose_file = file(\\"${path.module}/../../../compose.dokploy.yml\\")"':
+        ['a line', undefined],
+      'line "    PUBLIC_HOST     = local.host"': ['a line', undefined],
+      'line "    ALLOWED_ORIGINS = \\"https://${local.host}\\""': [
+        'a line',
+        undefined,
+      ],
+      'line "# adopted production environment and the compose.yml of the workspace with its"':
+        [undefined, 'a line'],
+      'line "# env, and, when given, the Postgres password and the GHCR registry. It follows"':
+        [undefined, 'a line'],
+      'line "# zukhruf\'s main, as the actions of the workflows do."': [
+        undefined,
+        'a line',
+      ],
+      'line "# env is the configuration of compose.yml in production: Dokploy writes it to"':
+        [undefined, 'a line'],
+      'line "# .env beside the file. The backend gets each key too, as its env file is .env."':
+        [undefined, 'a line'],
+      'line "  compose_file = file(\\"${path.module}/../../../../compose.yml\\")"':
+        [undefined, 'a line'],
+      'line "    COMPOSE_PROFILES         = \\"backend\\""': [
+        undefined,
+        'a line',
+      ],
+      'line "    BACKEND_IMAGE            = \\"ghcr.io/acme/acme-backend:latest\\""':
+        [undefined, 'a line'],
+      'line "    BACKEND_ENV_FILE         = \\".env\\""': [undefined, 'a line'],
+      'line "    TRAEFIK_NETWORK          = \\"dokploy-network\\""': [
+        undefined,
+        'a line',
+      ],
+      'line "    TRAEFIK_NETWORK_EXTERNAL = \\"true\\""': [undefined, 'a line'],
+      'line "    PUBLIC_HOST              = local.host"': [undefined, 'a line'],
+      'line "    ALLOWED_ORIGINS          = \\"https://${local.host}\\""': [
+        undefined,
+        'a line',
+      ],
+    },
+    'compose.yml': {
+      'compose.services.backend-build-off.networks[0]': [
+        undefined,
+        '"default"',
+      ],
+      'compose.services.backend-build-off.networks[1]': [
+        undefined,
+        '"traefik"',
+      ],
+      'compose.services.backend-build-off.labels[0]': [
+        undefined,
+        '"traefik.enable=true"',
+      ],
+      'compose.services.backend-build-off.labels[1]': [
+        undefined,
+        '"traefik.docker.network=${TRAEFIK_NETWORK:-${COMPOSE_PROJECT_NAME}_traefik}"',
+      ],
+      'compose.services.backend-build-off.labels[2]': [
+        undefined,
+        '"traefik.http.routers.acme-web.rule=Host(`${PUBLIC_HOST:-}`)"',
+      ],
+      'compose.services.backend-build-off.labels[3]': [
+        undefined,
+        '"traefik.http.routers.acme-web.entrypoints=web"',
+      ],
+      'compose.services.backend-build-off.labels[4]': [
+        undefined,
+        '"traefik.http.routers.acme-web.middlewares=redirect-to-https@file"',
+      ],
+      'compose.services.backend-build-off.labels[5]': [
+        undefined,
+        '"traefik.http.routers.acme-web.service=acme"',
+      ],
+      'compose.services.backend-build-off.labels[6]': [
+        undefined,
+        '"traefik.http.routers.acme-websecure.rule=Host(`${PUBLIC_HOST:-}`)"',
+      ],
+      'compose.services.backend-build-off.labels[7]': [
+        undefined,
+        '"traefik.http.routers.acme-websecure.entrypoints=websecure"',
+      ],
+      'compose.services.backend-build-off.labels[8]': [
+        undefined,
+        '"traefik.http.routers.acme-websecure.tls.certresolver=letsencrypt"',
+      ],
+      'compose.services.backend-build-off.labels[9]': [
+        undefined,
+        '"traefik.http.routers.acme-websecure.service=acme"',
+      ],
+      'compose.services.backend-build-off.labels[10]': [
+        undefined,
+        '"traefik.http.services.acme.loadbalancer.server.port=3000"',
+      ],
+      'compose.networks.traefik.external': [
+        undefined,
+        '"${TRAEFIK_NETWORK_EXTERNAL:-false}"',
+      ],
+      'compose.networks.traefik.name': [
+        undefined,
+        '"${TRAEFIK_NETWORK:-${COMPOSE_PROJECT_NAME}_traefik}"',
+      ],
+    },
+  }),
+];
+
 /** The rows that the app baselines below 0.8.736 share. */
 const olderApps: AcceptedDifference[] = [
   ...because(jobId, {
@@ -237,6 +364,7 @@ const sdkItSetup =
   'a known break, not an accepted difference: #7763. The 0.8.682 migration moves @sdk-it to 0.53.43 and sdk-it.config.ts keeps the form of 0.46, so the sdk target stops (d65e76dc2 shipped no migration)';
 
 const app142: AcceptedDifference[] = [
+  ...productionFiles,
   ...olderApps,
   ...workflowsInPreCommitComment,
   ...because(
@@ -670,6 +798,7 @@ const app142: AcceptedDifference[] = [
 ];
 
 const app674: AcceptedDifference[] = [
+  ...productionFiles,
   ...olderApps,
   ...because(
     'backlog #9850: no migration for an existing app, because what it has works; the 0.8.639 migration writes it only for an app below that release (#10171)',
@@ -702,7 +831,7 @@ const baselines: {
 }[] = [
   { shape: 'app', release: '0.8.142', accepted: app142 },
   { shape: 'app', release: '0.8.674', accepted: app674 },
-  { shape: 'app', release: '0.8.762', accepted: [] },
+  { shape: 'app', release: '0.8.762', accepted: productionFiles },
   { shape: 'library', release: '0.8.565', accepted: library565 },
   { shape: 'library', release: '0.8.757', accepted: [] },
 ];

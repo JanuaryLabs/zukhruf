@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import {
   type NxJsonConfiguration,
   type Tree,
+  parseJson,
   readJson,
   writeJson,
 } from '@nx/devkit';
@@ -16,9 +17,11 @@ import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 import { Command } from '@zukhruf/process';
 
+import { readComposeConfig } from '../../testing/compose-config.ts';
 import { readKeys, readWorkflow } from '../../testing/generated-json.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
 import { lintManifests } from '../../testing/lint-manifests.ts';
+import { captureLogs } from '../../testing/logger.ts';
 import { tofuOnPath } from '../../testing/tofu.ts';
 import nodeAppGenerator from '../node-app/generator.ts';
 import pairGenerator from '../pair/generator.ts';
@@ -37,13 +40,51 @@ async function workspace(database?: string): Promise<Tree> {
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
   if (database !== undefined) {
-    writeJson(tree, `${database}/package.json`, { name: '@acme/db' });
-    tree.write(`${database}/Dockerfile.migration`, 'FROM node:lts-alpine\n');
+    await prismaGenerator(tree, {
+      directory: database,
+      backend: 'apps/backend',
+    });
   }
   return tree;
 }
 
 const read = (tree: Tree, path: string) => tree.read(path, 'utf-8') ?? '';
+
+/** The env map of the module call, with acme.example.com as the host. */
+function productionEnv(tree: Tree): Record<string, string> {
+  const [, map = ''] =
+    /^ {2}env = \{\n([\s\S]*?)^ {2}\}/m.exec(
+      read(tree, `${production}/main.tf`),
+    ) ?? [];
+  return Object.fromEntries(
+    map
+      .replaceAll('= local.host', '= "${local.host}"')
+      .replaceAll('${local.host}', 'acme.example.com')
+      .matchAll(/^ {4}(\w+) += "(.*)"$/gm)
+      .map(([, key = '', value = '']) => [key, value]),
+  );
+}
+
+interface ComposeConfig {
+  services?: Record<string, Record<string, unknown>>;
+  networks?: Record<string, { name: string; external?: boolean }>;
+}
+
+/** What Docker Compose reads from the compose.yml of the tree, beside a .env of its own. */
+async function composeConfig(
+  tree: Tree,
+  env: string,
+  signal: AbortSignal,
+): Promise<{ config: ComposeConfig; stderr: string }> {
+  const { root, json, stderr } = await readComposeConfig(
+    { 'compose.yml': read(tree, 'compose.yml'), '.env': env },
+    signal,
+  );
+  return {
+    config: parseJson<ComposeConfig>(json.replaceAll(root, '<root>')),
+    stderr,
+  };
+}
 
 const hosts = {
   dns: { host: 'acme.example.com' },
@@ -87,31 +128,31 @@ void test.each(Object.entries(hosts), ([hostMode, hostOptions]) =>
           /provider "registry\.opentofu\.org\/hetznercloud\/hcloud"/,
         );
 
-        const compose = read(tree, 'infra/compose.dokploy.yml');
-        assert.match(compose, /image: ghcr\.io\/acme-org\/acme-backend:latest/);
-        assert.equal(/^ {2}postgres:$/m.test(compose), postgres);
-        assert.equal(
-          /image: ghcr\.io\/acme-org\/acme-migrate:latest/.test(compose),
-          postgres,
-        );
-        assert.equal(
-          /condition: service_completed_successfully/.test(compose),
-          postgres,
-        );
-        assert.match(compose, /Host\(`\$\{PUBLIC_HOST\}`\)/);
-        assert.match(
-          compose,
-          /^ {2}backend:\n(?: {4}.*\n)*? {4}env_file: \.env\n/m,
-        );
+        assert.ok(!tree.exists('infra/compose.dokploy.yml'));
 
         const main = read(tree, `${production}/main.tf`);
         assert.match(main, /^module "stack" \{$/m);
-        assert.match(main, /PUBLIC_HOST {5}= local\.host/);
-        // CORS and better-auth trust the public origin in production.
         assert.match(
           main,
-          /^ {4}ALLOWED_ORIGINS = "https:\/\/\$\{local\.host\}"$/m,
+          /^ {2}compose_file = file\("\$\{path\.module\}\/\.\.\/\.\.\/\.\.\/\.\.\/compose\.yml"\)$/m,
         );
+        assert.deepEqual(productionEnv(tree), {
+          COMPOSE_PROFILES: postgres ? 'backend,database,migrate' : 'backend',
+          BACKEND_IMAGE: 'ghcr.io/acme-org/acme-backend:latest',
+          BACKEND_ENV_FILE: '.env',
+          ...(postgres
+            ? {
+                MIGRATE_IMAGE: 'ghcr.io/acme-org/acme-migrate:latest',
+                MIGRATE_REQUIRED: 'true',
+              }
+            : {}),
+          TRAEFIK_NETWORK: 'dokploy-network',
+          TRAEFIK_NETWORK_EXTERNAL: 'true',
+          PUBLIC_HOST: 'acme.example.com',
+          // CORS and better-auth trust the public origin in production.
+          ALLOWED_ORIGINS: 'https://acme.example.com',
+          DEPLOYMENT_ENVIRONMENT: 'production',
+        });
         assert.equal(
           /^ {2}database {5}= \{ role = "acme" \}$/m.test(main),
           postgres,
@@ -285,7 +326,7 @@ test('a new image follows a change of each project that the Dockerfile builds an
   );
 });
 
-test('Postgres 18 keeps its data under /var/lib/postgresql and answers its health check on 127.0.0.1', async () => {
+test('the role of the module is the name, as Postgres takes it', async () => {
   const tree = await workspace('packages/db');
 
   await dokployGenerator(tree, {
@@ -295,57 +336,27 @@ test('Postgres 18 keeps its data under /var/lib/postgresql and answers its healt
     database: 'packages/db',
   });
 
-  const compose = read(tree, 'infra/compose.dokploy.yml');
-  assert.match(compose, /image: postgres:18-alpine/);
-  assert.match(compose, /- pgdata:\/var\/lib\/postgresql\n/);
-  assert.doesNotMatch(compose, /PGDATA:/);
-  assert.match(compose, /pg_isready -h 127\.0\.0\.1 -U my_app -d my_app/);
-  assert.match(compose, /POSTGRES_USER: my_app/);
-  assert.match(
-    compose,
-    /networks:\n {6}default: \{\}\n {6}dokploy-network: \{\}/,
-  );
-  assert.match(compose, /^ {6}CONNECTION_STRING: \$\{CONNECTION_STRING\}$/m);
   assert.match(
     read(tree, `${production}/main.tf`),
     /^ {2}database {5}= \{ role = "my_app" \}$/m,
   );
 });
 
-// The module refuses a plan whose compose names a key that the env file does
-// not have; this catches the generator's compose before any host plans it.
-test('each $ of the raw compose is a ${VAR} of the env of the module call, a key of the database, or an escaped $$', async () => {
+// The module refuses a plan whose compose has a ${NAME} that the env lacks.
+test('compose.yml has no ${NAME} with no default that Dokploy does not write', async () => {
   const tree = await workspace('packages/db');
 
   await dokployGenerator(tree, {
     api: 'apps/backend',
     owner: 'acme',
     database: 'packages/db',
-    registryUser: 'octocat',
   });
 
-  const compose = read(tree, 'infra/compose.dokploy.yml');
-  const unescaped = compose.replaceAll('$$', '');
-  const placeholders = [...unescaped.matchAll(/\$(\{[A-Z_]+\})?/g)];
-  assert.ok(placeholders.length > 0);
-  assert.deepEqual(
-    placeholders
-      .filter(([, name]) => name === undefined)
-      .map(({ index }) => unescaped.slice(index, index + 40)),
-    [],
-    'a bare $ in the compose',
-  );
-  const env = /^ {2}env = \{\n([\s\S]*?)^ {2}\}/m.exec(
-    read(tree, `${production}/main.tf`),
-  )?.[1];
-  const keys = new Set([
-    ...(env ?? '').matchAll(/^ {4}([A-Z_]+) +=/gm).map(([, key]) => key),
-    'POSTGRES_PASSWORD',
-    'CONNECTION_STRING',
-  ]);
-  for (const name of new Set(compose.match(/(?<=\$\{)[A-Z_]+(?=\})/g))) {
-    assert.ok(keys.has(name), `${name} is not a key of the env file`);
-  }
+  const names = read(tree, 'compose.yml')
+    .replaceAll('$$', '')
+    .matchAll(/\$\{(\w+)\}/g)
+    .map(([, name]) => name);
+  assert.deepEqual([...new Set(names)], ['COMPOSE_PROJECT_NAME']);
 });
 
 test('each variable of the stack refuses an empty value', async () => {
@@ -384,8 +395,8 @@ test('the GHCR owner is lowercase', async () => {
   await dokployGenerator(tree, { api: 'apps/backend', owner: 'Phi-Science' });
 
   assert.match(
-    read(tree, 'infra/compose.dokploy.yml'),
-    /image: ghcr\.io\/phi-science\/acme-backend:latest/,
+    read(tree, `${production}/main.tf`),
+    /"ghcr\.io\/phi-science\/acme-backend:latest"/,
   );
 });
 
@@ -421,8 +432,12 @@ test('the dokploy host, the server and the name are options', async () => {
   assert.match(read(tree, `${production}/dns.tf`), /name = "box-1"/);
   assert.match(read(tree, `${production}/main.tf`), /^ {2}name {9}= "shop"$/m);
   assert.match(
-    read(tree, 'infra/compose.dokploy.yml'),
-    /image: ghcr\.io\/acme\/shop-backend:latest[\s\S]*traefik\.http\.routers\.shop-websecure/,
+    read(tree, `${production}/main.tf`),
+    /"ghcr\.io\/acme\/shop-backend:latest"/,
+  );
+  assert.match(
+    read(tree, 'compose.yml'),
+    /traefik\.http\.routers\.shop-websecure/,
   );
   assert.match(
     read(tree, `${production}/encryption.tf`),
@@ -512,7 +527,7 @@ test('a first run writes main.tf as a call of the dokploy-stack module at ref=ma
 
   assert.match(
     read(tree, `${production}/main.tf`),
-    /^module "stack" \{\n {2}source = "git::https:\/\/github\.com\/JanuaryLabs\/zukhruf\.git\/\/packages\/nx\/opentofu\/dokploy-stack\?ref=main"\n[\s\S]*\n {2}env = \{\n {4}PUBLIC_HOST {5}= local\.host\n {4}ALLOWED_ORIGINS = "https:\/\/\$\{local\.host\}"\n {4}# The environment on each log event of the app\.\n {4}DEPLOYMENT_ENVIRONMENT = "production"\n {4}# Generators add env keys above this line\.\n {2}\}\n\}\n/m,
+    /^module "stack" \{\n {2}source = "git::https:\/\/github\.com\/JanuaryLabs\/zukhruf\.git\/\/packages\/nx\/opentofu\/dokploy-stack\?ref=main"\n[\s\S]*\n {2}env = \{\n {4}COMPOSE_PROFILES {9}= "backend"\n(?: {4}[A-Z_]+ += .*\n)+ {4}# The environment on each log event of the app\.\n {4}DEPLOYMENT_ENVIRONMENT = "production"\n {4}# Generators add env keys above this line\.\n {2}\}\n\}\n/m,
   );
   assert.match(
     read(tree, `${production}/outputs.tf`),
@@ -533,7 +548,6 @@ test('a second run keeps each file of infra/ that the repo edited, and deletes n
     [`${production}/main.tf`]: 'module "stack" {}\n',
     [`${production}/variables.tf`]: 'variable "resend_api_key" {}\n',
     [`${production}/registry.tf`]: '# the repo kept a file of an older run\n',
-    'infra/compose.dokploy.yml': 'services: {}\n',
     'infra/project.json': '{ "name": "@acme/delivery" }\n',
   };
   for (const [path, content] of Object.entries(edited)) {
@@ -546,6 +560,384 @@ test('a second run keeps each file of infra/ that the repo edited, and deletes n
     assert.equal(read(tree, path), content, `${path} was rewritten`);
   }
 });
+
+void test.each([true, false], (postgres) =>
+  test(`on a laptop ${postgres ? 'with' : 'without'} prisma Compose reads the same service of the app as before dokploy ran, with no warning`, async (t) => {
+    const tree = await workspace(postgres ? 'packages/db' : undefined);
+    const laptop = `${read(tree, '.env')}COMPOSE_PROJECT_NAME=acme\n`;
+    const before = await composeConfig(tree, laptop, t.signal);
+
+    await dokployGenerator(tree, {
+      api: 'apps/backend',
+      owner: 'acme',
+      ...(postgres ? { database: 'packages/db' } : {}),
+    });
+    const after = await composeConfig(tree, laptop, t.signal);
+
+    assert.match(read(tree, 'compose.yml'), /traefik\.enable=true/);
+    assert.deepEqual(after.config, before.config);
+    assert.ok(after.config.services?.['backend']);
+    assert.equal(after.stderr, '');
+  }),
+);
+
+void test.each([true, false], (postgres) =>
+  test(`with the env of production ${postgres ? 'and prisma' : 'and no prisma'} Compose pulls the images, joins the network of Traefik and routes the public host to the app`, async (t) => {
+    const tree = await workspace(postgres ? 'packages/db' : undefined);
+    await dokployGenerator(tree, {
+      api: 'apps/backend',
+      owner: 'acme',
+      ...(postgres ? { database: 'packages/db' } : {}),
+    });
+    // The last two are the ones that the module writes for a database.
+    const env = {
+      ...productionEnv(tree),
+      ...(postgres
+        ? {
+            POSTGRES_PASSWORD: 's3cret',
+            CONNECTION_STRING: 'postgresql://acme:s3cret@postgres:5432/acme',
+          }
+        : {}),
+    };
+
+    const { config, stderr } = await composeConfig(
+      tree,
+      Object.entries(env)
+        .map(([key, value]) => `${key}=${value}\n`)
+        .join(''),
+      t.signal,
+    );
+
+    assert.equal(stderr, '');
+    const services = config.services ?? {};
+    assert.deepEqual(
+      Object.keys(services).toSorted(),
+      postgres ? ['backend', 'database', 'migrate'] : ['backend'],
+    );
+    const { backend = {}, migrate } = services;
+    assert.equal(backend['build'], undefined);
+    assert.equal(backend['image'], 'ghcr.io/acme/acme-backend:latest');
+    assert.equal(backend['pull_policy'], 'always');
+    assert.deepEqual(backend['networks'], { default: null, traefik: null });
+    assert.deepEqual(backend['labels'], {
+      'traefik.enable': 'true',
+      'traefik.docker.network': 'dokploy-network',
+      'traefik.http.routers.acme-web.rule': 'Host(`acme.example.com`)',
+      'traefik.http.routers.acme-web.entrypoints': 'web',
+      'traefik.http.routers.acme-web.middlewares': 'redirect-to-https@file',
+      'traefik.http.routers.acme-web.service': 'acme',
+      'traefik.http.routers.acme-websecure.rule': 'Host(`acme.example.com`)',
+      'traefik.http.routers.acme-websecure.entrypoints': 'websecure',
+      'traefik.http.routers.acme-websecure.tls.certresolver': 'letsencrypt',
+      'traefik.http.routers.acme-websecure.service': 'acme',
+      'traefik.http.services.acme.loadbalancer.server.port': '3000',
+    });
+    assert.partialDeepStrictEqual(config.networks?.['traefik'], {
+      name: 'dokploy-network',
+      external: true,
+    });
+    assert.partialDeepStrictEqual(backend['environment'], {
+      ALLOWED_ORIGINS: 'https://acme.example.com',
+      DEPLOYMENT_ENVIRONMENT: 'production',
+    });
+    if (!postgres) return;
+    const url = 'postgresql://postgres:s3cret@database:5432/acme';
+    assert.partialDeepStrictEqual(backend, {
+      environment: { CONNECTION_STRING: url },
+      depends_on: {
+        migrate: {
+          condition: 'service_completed_successfully',
+          required: true,
+        },
+      },
+    });
+    assert.partialDeepStrictEqual(migrate, {
+      image: 'ghcr.io/acme/acme-migrate:latest',
+      pull_policy: 'always',
+      environment: { CONNECTION_STRING: url },
+    });
+    assert.equal(migrate?.['build'], undefined);
+  }),
+);
+
+test('the route goes into the compose.yml of a person, whose comments, networks and labels of the app stay, and a second run changes nothing', async (t) => {
+  const tree = await workspace();
+  tree.write(
+    'compose.yml',
+    `${read(tree, 'compose.yml').replace(
+      '\n  backend:\n',
+      '\n  backend: # ours\n    labels:\n      - team=core\n    networks: [edge]\n',
+    )}
+# Our networks.
+networks:
+  edge: {}
+`,
+  );
+  const options: DokployOptions = { api: 'apps/backend', owner: 'acme' };
+
+  await dokployGenerator(tree, options);
+  const written = read(tree, 'compose.yml');
+  await dokployGenerator(tree, options);
+
+  assert.match(written, /^ {2}backend:\s+# ours$/m);
+  assert.match(
+    written,
+    /^# Our networks\.\nnetworks:\n {2}edge: \{\}\n {2}traefik:\n {4}external: \$\{TRAEFIK_NETWORK_EXTERNAL:-false\}\n {4}name: \$\{TRAEFIK_NETWORK:-\$\{COMPOSE_PROJECT_NAME\}_traefik\}$/m,
+  );
+  assert.equal(read(tree, 'compose.yml'), written);
+  const { config } = await composeConfig(
+    tree,
+    'COMPOSE_PROFILES=backend\nBACKEND_IMAGE=app\n',
+    t.signal,
+  );
+  assert.partialDeepStrictEqual(config.services?.['backend'], {
+    labels: { team: 'core', 'traefik.enable': 'true' },
+    networks: { edge: null, traefik: null },
+  });
+});
+
+test('a switch of --bundler keeps the route of the app', async () => {
+  const tree = await workspace();
+  await dokployGenerator(tree, { api: 'apps/backend', owner: 'acme' });
+  const expected = generatorTree();
+  await nodeAppGenerator(expected, {
+    directory: 'apps/backend',
+    bundler: 'none',
+  });
+  await dokployGenerator(expected, { api: 'apps/backend', owner: 'acme' });
+
+  await nodeAppGenerator(tree, { directory: 'apps/backend', bundler: 'none' });
+
+  assert.match(read(tree, 'compose.yml'), /traefik\.enable=true/);
+  assert.equal(read(tree, 'compose.yml'), read(expected, 'compose.yml'));
+});
+
+void test.each(
+  [
+    ['no compose.yml', () => undefined],
+    [
+      'a service of the app that a person wrote',
+      () => 'services:\n  backend:\n    image: ours\n',
+    ],
+    [
+      'no part for an image',
+      (compose: string) =>
+        compose.replace(
+          / {2}# Part of backend while BACKEND_IMAGE names[\s\S]*?\n(?=\n)/,
+          '',
+        ),
+    ],
+  ] as const,
+  ([state, make]) =>
+    test(`a workspace with ${state} stops the generator, and nothing is written`, async () => {
+      const tree = await workspace();
+      const own = make(read(tree, 'compose.yml'));
+      if (own === undefined) tree.delete('compose.yml');
+      else tree.write('compose.yml', own);
+
+      await assert.rejects(
+        dokployGenerator(tree, { api: 'apps/backend', owner: 'acme' }),
+        {
+          message:
+            'compose.yml has no service backend with the part backend-build-off, as node-app writes it for apps/backend, so production has nothing to run. Run @zukhruf/nx:node-app apps/backend first. It keeps a service backend that is there, so give one of your own another name before.',
+        },
+      );
+
+      assert.ok(!tree.exists('infra/project.json'));
+    }),
+);
+
+test('a db package that the backend does not wait for stops the generator', async () => {
+  const tree = await workspace();
+  await prismaGenerator(tree, { directory: 'packages/db' });
+  const options: DokployOptions = {
+    api: 'apps/backend',
+    owner: 'acme',
+    database: 'packages/db',
+  };
+
+  await assert.rejects(dokployGenerator(tree, options), {
+    message:
+      'The service backend of compose.yml does not wait for a service migrate that builds packages/db/Dockerfile.migration, as prisma writes it. Run @zukhruf/nx:prisma packages/db --backend apps/backend first.',
+  });
+
+  await prismaGenerator(tree, {
+    directory: 'packages/db',
+    backend: 'apps/backend',
+  });
+  await dokployGenerator(tree, options);
+});
+
+void test.each(
+  [
+    ['labels', '    labels:\n      - team=core\n'],
+    ['networks', '    networks: [edge]\n'],
+  ] as const,
+  ([key, own]) =>
+    test(`${key} that a person gave the part of production stop the generator`, async () => {
+      const tree = await workspace();
+      const compose = read(tree, 'compose.yml').replace(
+        / {4}pull_policy: always\n/,
+        (line) => `${line}${own}`,
+      );
+      tree.write('compose.yml', compose);
+
+      await assert.rejects(
+        dokployGenerator(tree, { api: 'apps/backend', owner: 'acme' }),
+        {
+          message: `The ${key} of the service backend-build-off in compose.yml are not the ones that dokploy writes. Delete those that an earlier run wrote, with another --name or port, move only your own to the service backend, where Compose adds them to those of the part, and run @zukhruf/nx:dokploy again.`,
+        },
+      );
+
+      assert.equal(read(tree, 'compose.yml'), compose);
+    }),
+);
+
+test('labels of an earlier run with another port stop the generator, and deleting them gives the new port', async () => {
+  const tree = await workspace();
+  const options: DokployOptions = { api: 'apps/backend', owner: 'acme' };
+  await dokployGenerator(tree, options);
+  tree.write(
+    'apps/backend/.env.example',
+    read(tree, 'apps/backend/.env.example').replace('PORT=3000', 'PORT=4555'),
+  );
+
+  await assert.rejects(
+    dokployGenerator(tree, options),
+    /Delete those that an earlier run wrote, with another --name or port/,
+  );
+  tree.write(
+    'compose.yml',
+    read(tree, 'compose.yml').replace(/ {4}labels:\n(?: {6}- .*\n)+/, ''),
+  );
+  await dokployGenerator(tree, options);
+
+  assert.deepEqual(
+    read(tree, 'compose.yml').match(/loadbalancer\.server\.port=\d+/g),
+    ['loadbalancer.server.port=4555'],
+  );
+});
+
+test('a second app stops the generator, because the routers of the stack are those of the first', async () => {
+  const tree = await workspace();
+  await nodeAppGenerator(tree, { directory: 'apps/admin' });
+  await dokployGenerator(tree, { api: 'apps/backend', owner: 'acme' });
+  const compose = read(tree, 'compose.yml');
+
+  await assert.rejects(
+    dokployGenerator(tree, { api: 'apps/admin', owner: 'acme' }),
+    {
+      message:
+        'The service backend-build-off in compose.yml already has the Traefik routers of the stack acme, and one stack has one public app. To make admin the public one, delete the labels of backend-build-off, and infra/src/environments/production/main.tf and .github/workflows/deploy.yml, which name the first app, then run @zukhruf/nx:dokploy again.',
+    },
+  );
+
+  assert.equal(read(tree, 'compose.yml'), compose);
+});
+
+test('the routers of a stack whose name only starts the same do not stop the generator', async () => {
+  const tree = await workspace();
+  tree.write(
+    'compose.yml',
+    read(tree, 'compose.yml').replace(
+      'services:\n',
+      'services:\n  shop:\n    image: ours\n    labels:\n      traefik.http.routers.acme-web-web.rule: Host(`shop`)\n',
+    ),
+  );
+
+  await dokployGenerator(tree, { api: 'apps/backend', owner: 'acme' });
+
+  assert.match(read(tree, 'compose.yml'), /routers\.acme-web\.rule/);
+});
+
+test('an app of a database with no --database gets one next step, until its URL is in the env of production', async () => {
+  const tree = await workspace('packages/db');
+  const options: DokployOptions = { api: 'apps/backend', owner: 'acme' };
+
+  const { warn } = await captureLogs(() => dokployGenerator(tree, options));
+  tree.write(
+    `${production}/main.tf`,
+    read(tree, `${production}/main.tf`).replace(
+      '  env = {\n',
+      '  env = {\n    BACKEND_CONNECTION_STRING = var.database_url\n',
+    ),
+  );
+  const second = await captureLogs(() => dokployGenerator(tree, options));
+
+  assert.deepEqual(warn, [
+    [
+      `The service backend of compose.yml needs a database, and this production runs none: for a database that runs elsewhere, add BACKEND_CONNECTION_STRING to env in ${production}/main.tf, or, to run the services database and migrate, delete ${production}/main.tf and .github/workflows/deploy.yml and run @zukhruf/nx:dokploy again with --database <root of the db package>.`,
+    ],
+  ]);
+  assert.deepEqual(second.warn, []);
+});
+
+void test.each([true, false], (postgres) =>
+  test(`an app ${postgres ? 'with its --database' : 'with no database'} gets no next step`, async () => {
+    const tree = await workspace(postgres ? 'packages/db' : undefined);
+
+    const { warn } = await captureLogs(() =>
+      dokployGenerator(tree, {
+        api: 'apps/backend',
+        owner: 'acme',
+        ...(postgres ? { database: 'packages/db' } : {}),
+      }),
+    );
+
+    assert.deepEqual(warn, []);
+  }),
+);
+
+test('a rerun with no --database keeps a production that has one, with no next step', async () => {
+  const tree = await workspace('packages/db');
+  const options: DokployOptions = { api: 'apps/backend', owner: 'acme' };
+  await dokployGenerator(tree, { ...options, database: 'packages/db' });
+
+  const { warn } = await captureLogs(() => dokployGenerator(tree, options));
+
+  assert.deepEqual(warn, []);
+});
+
+void test.each(
+  [
+    ['backend', '', undefined],
+    ['migrate', '', undefined],
+    // The text of 0.8.844: the value of the env file.
+    ['migrate', '    environment:\n      - CONNECTION_STRING\n', undefined],
+    [
+      'migrate',
+      '    environment:\n      - CONNECTION_STRING=postgresql://ours\n',
+      'passes',
+    ],
+  ] as const,
+  ([service, environment, passes]) =>
+    test(`--database ${passes ?? 'stops'} when ${service}-build-off has ${environment === '' ? 'no environment' : environment.trim().replaceAll(/\s+/g, ' ')}`, async () => {
+      const tree = await workspace('packages/db');
+      const compose = read(tree, 'compose.yml').replace(
+        new RegExp(
+          `(\\n {2}${service}-build-off:\\n(?: {4}.*\\n)*?) {4}environment:\\n {6}CONNECTION_STRING: .*\\n`,
+        ),
+        (_, start: string) => `${start}${environment}`,
+      );
+      assert.notEqual(compose, read(tree, 'compose.yml'));
+      tree.write('compose.yml', compose);
+
+      const run = dokployGenerator(tree, {
+        api: 'apps/backend',
+        owner: 'acme',
+        database: 'packages/db',
+      });
+
+      if (passes !== undefined) {
+        await run;
+        return;
+      }
+      await assert.rejects(run, {
+        message: `The service ${service}-build-off in compose.yml has no environment.CONNECTION_STRING of its own, so production would give it a URL whose host is not in compose.yml. Give it the one of ${service}-build, then run @zukhruf/nx:dokploy again.`,
+      });
+      assert.equal(read(tree, 'compose.yml'), compose);
+    }),
+);
 
 test('a CI workflow that is there stays', async () => {
   const tree = await workspace();
@@ -775,7 +1167,7 @@ void describe(
               for (const change of tree.listChanges()) {
                 if (
                   change.type === 'DELETE' ||
-                  !change.path.startsWith('infra/')
+                  !/^(?:infra\/|compose\.yml$)/.test(change.path)
                 ) {
                   continue;
                 }

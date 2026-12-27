@@ -70,6 +70,13 @@ const service = `  # @zukhruf/nx:node-app adds this service when it is missing, 
     profiles:
       - backend-build-off
     image: \${BACKEND_IMAGE:-acme-backend\${BACKEND_WATCH:+-watch}}
+    pull_policy: always
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: '3'
 `;
 
 /** The service of an app of --bundler=none, whose image has the source. */
@@ -142,7 +149,7 @@ void test.each(
       (compose: string) =>
         compose.replace(
           '\n  # @zukhruf/nx:node-app adds this service when it is missing, and keeps the one that is here.\n  # Never',
-          (next) => `    restart: always\n${next}`,
+          (next) => `    privileged: true\n${next}`,
         ),
     ],
     [
@@ -369,6 +376,9 @@ test('Docker Compose builds the app on a free port when .env names its profile',
 
   const { backend } = config.services ?? {};
   assert.equal(backend?.['image'], 'acme-backend');
+  assert.equal(backend['pull_policy'], undefined);
+  assert.equal(backend['restart'], undefined);
+  assert.equal(backend['logging'], undefined);
   assert.deepEqual(backend['build'], {
     context: root,
     dockerfile: 'apps/backend/Dockerfile',
@@ -446,6 +456,12 @@ void test.each(['', 'BACKEND_WATCH=true\n'], (watch) =>
     assert.equal(backend['image'], 'ghcr.io/acme/backend:1');
     assert.equal(backend['build'], undefined);
     assert.equal(backend['develop'], undefined);
+    assert.equal(backend['pull_policy'], 'always');
+    assert.equal(backend['restart'], 'unless-stopped');
+    assert.deepEqual(backend['logging'], {
+      driver: 'json-file',
+      options: { 'max-file': '3', 'max-size': '10m' },
+    });
     // Docker runs the CMD of the image.
     assert.equal(backend['command'], null);
   }),

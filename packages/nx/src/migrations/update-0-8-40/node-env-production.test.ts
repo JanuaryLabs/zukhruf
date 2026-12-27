@@ -180,7 +180,7 @@ test('a repo of the old shape gets the NODE_ENV configuration that the generator
   );
   assert.match(
     tree.read('infra/src/environments/production/main.tf', 'utf-8') ?? '',
-    /^ +ALLOWED_ORIGINS = "https:\/\/\$\{local\.host\}"$/m,
+    /^ +ALLOWED_ORIGINS += "https:\/\/\$\{local\.host\}"$/m,
   );
 });
 

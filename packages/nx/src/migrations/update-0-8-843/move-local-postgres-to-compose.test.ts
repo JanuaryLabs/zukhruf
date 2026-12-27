@@ -404,7 +404,7 @@ test('a backend whose service a person changed gets a next step with the keys, a
   assert.equal(nextSteps.length, 1);
   assert.match(
     nextSteps[0] ?? '',
-    /^move-local-postgres-to-compose: compose\.yml has no service backend as node-app writes it .*"CONNECTION_STRING":"\$\{BACKEND_CONNECTION_STRING:-postgresql:\/\/postgres:postgres@database:5432\/acme\}"/,
+    /^move-local-postgres-to-compose: compose\.yml has no service backend as node-app writes it .*"CONNECTION_STRING":"\$\{BACKEND_CONNECTION_STRING:-postgresql:\/\/postgres:\$\{POSTGRES_PASSWORD:-postgres\}@database:5432\/acme\}"/,
   );
 });
 

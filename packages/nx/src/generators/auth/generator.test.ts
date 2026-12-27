@@ -715,7 +715,7 @@ test('with the infra of the dokploy generator, the module call gets the secret a
 
   assert.match(
     tree.read(`${production}/main.tf`, 'utf-8') ?? '',
-    /\n {2}env = \{\n {4}PUBLIC_HOST {5}= local\.host\n {4}ALLOWED_ORIGINS = "https:\/\/\$\{local\.host\}"\n {4}# The environment on each log event of the app\.\n {4}DEPLOYMENT_ENVIRONMENT = "production"\n {4}# better-auth signs the session cookies with the secret, and builds its links on the URL\.\n {4}BETTER_AUTH_SECRET = random_password\.better_auth\.result\n {4}BETTER_AUTH_URL {4}= "https:\/\/\$\{local\.host\}"\n {4}# Generators add env keys above this line\.\n {2}\}\n\}\n/,
+    /\n {2}env = \{\n(?: {4}[A-Z_]+ += .*\n)+ {4}# The environment on each log event of the app\.\n {4}DEPLOYMENT_ENVIRONMENT = "production"\n {4}# better-auth signs the session cookies with the secret, and builds its links on the URL\.\n {4}BETTER_AUTH_SECRET = random_password\.better_auth\.result\n {4}BETTER_AUTH_URL {4}= "https:\/\/\$\{local\.host\}"\n {4}# Generators add env keys above this line\.\n {2}\}\n\}\n/,
   );
   assert.match(
     tree.read(`${production}/auth.tf`, 'utf-8') ?? '',
@@ -821,7 +821,10 @@ test(
       { recursive: true, filter: (source) => !source.includes('.terraform') },
     );
     for (const change of tree.listChanges()) {
-      if (change.type === 'DELETE' || !change.path.startsWith('infra/')) {
+      if (
+        change.type === 'DELETE' ||
+        !/^(?:infra\/|compose\.yml$)/.test(change.path)
+      ) {
         continue;
       }
       const path = join(folder.path, change.path);

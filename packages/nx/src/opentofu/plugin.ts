@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { basename, dirname, extname, join, relative } from 'node:path';
 
 import {
@@ -8,6 +9,9 @@ import {
 } from '@nx/devkit';
 
 import { nearestRoot, projectRootFiles } from '../project-roots.ts';
+
+/** A path to a compose.yml above the folder that it starts from: `path.module` is the one of the file, and each other path starts in the environment. */
+const composeAbove = /"(?:\$\{path\.(\w+)\}\/)?((?:\.\.\/)+compose\.yml)"/g;
 
 const environmentFile = /^src\/environments\/([^/]+)\/[^/]+\.tf$/;
 
@@ -32,7 +36,7 @@ const passphrase =
  * applies.
  */
 export const createNodes: CreateNodes = [
-  '{package.json,**/package.json,project.json,**/project.json,**/src/environments/*/*.tf}',
+  '{package.json,**/package.json,project.json,**/project.json,**/src/**/*.tf}',
   (files, options, context) => {
     const rootFiles = projectRootFiles(
       files.filter((file) =>
@@ -42,8 +46,14 @@ export const createNodes: CreateNodes = [
     );
     const roots = new Set(rootFiles.map((file) => dirname(file)));
     const environments = new Map<string, Set<string>>();
+    const readers = new Set<string>();
     for (const file of files.filter((file) => file.endsWith('.tf'))) {
       const root = nearestRoot(roots, dirname(file));
+      if (
+        root !== undefined &&
+        readsRootCompose(context.workspaceRoot, root, file)
+      )
+        readers.add(root);
       const name =
         root === undefined
           ? undefined
@@ -65,6 +75,7 @@ export const createNodes: CreateNodes = [
                     root,
                     [first, ...rest],
                     context.workspaceRoot,
+                    readers.has(root),
                   ),
                 },
               },
@@ -77,10 +88,27 @@ export const createNodes: CreateNodes = [
   },
 ];
 
+function readsRootCompose(
+  workspaceRoot: string,
+  root: string,
+  file: string,
+): boolean {
+  return readFileSync(join(workspaceRoot, file), 'utf-8')
+    .matchAll(composeAbove)
+    .some(([, start, path = '']) => {
+      const folder =
+        start === 'module'
+          ? dirname(file)
+          : join(root, 'src/environments/name');
+      return normalizePath(join(folder, path)) === 'compose.yml';
+    });
+}
+
 function targets(
   root: string,
   environments: [string, ...string[]],
   workspaceRoot: string,
+  readsCompose: boolean,
 ): Record<string, TargetConfiguration> {
   const inputs = [
     '{projectRoot}/src/**/*.tf',
@@ -118,6 +146,9 @@ function targets(
   const projectRoot = normalizePath(
     relative(environmentFolder, join(workspaceRoot, root)),
   );
+  const compose = readsCompose
+    ? ` "${normalizePath(relative(environmentFolder, join(workspaceRoot, 'compose.yml')))}"`
+    : '';
   return {
     format: {
       executor: 'nx:run-commands',
@@ -148,7 +179,10 @@ function targets(
         env: { TF_DATA_DIR: '.terraform/validate' },
       },
       cache: true,
-      inputs,
+      inputs: [
+        ...inputs,
+        ...(readsCompose ? ['{workspaceRoot}/compose.yml'] : []),
+      ],
     },
     init: inEnvironment(`${passphrase} tofu init -input=false`),
     preview: inEnvironment(
@@ -156,7 +190,7 @@ function targets(
       ['init'],
     ),
     show: inEnvironment(
-      `node "${check}" "${projectRoot}" && ${passphrase} tofu show tfplan`,
+      `node "${check}" "${projectRoot}"${compose} && ${passphrase} tofu show tfplan`,
     ),
     output: inEnvironment(`${passphrase} tofu output`),
   };

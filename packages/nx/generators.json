@@ -43,7 +43,7 @@
     "dokploy": {
       "implementation": "./dist/generators/dokploy/generator.js",
       "schema": "./src/generators/dokploy/schema.json",
-      "description": "Deliver a node-app to Dokploy by GitOps: an OpenTofu project in infra/ with the compose, optional Postgres and a private registry, and the CI and deploy workflows that call zukhruf's tofu-apply, dokploy-deploy and wait-for-health."
+      "description": "Deliver a node-app to Dokploy by GitOps: an OpenTofu project in infra/ that stores the root compose.yml with the env of production, optional Postgres and a private registry, the route of the app in that file, and the CI and deploy workflows that call zukhruf's tofu-apply, dokploy-deploy and wait-for-health."
     },
     "auth": {
       "implementation": "./dist/generators/auth/generator.js",

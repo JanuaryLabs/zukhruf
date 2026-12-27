@@ -11,14 +11,20 @@ module "stack" {
   name         = "meddit"
   description  = "meddit at meddit.<server ipv4>.sslip.io - managed by OpenTofu"
   app          = "backend"
-  compose_file = file("${path.module}/../../../compose.dokploy.yml")
+  compose_file = file("${path.module}/../../../../compose.yml")
   database     = { role = "meddit" }
   registry     = { username = "ezzabuzaid", password = var.ghcr_pull_token }
 
   env = {
-    PUBLIC_HOST    = local.host
-    MAIL_FROM      = "onboarding@resend.dev"
-    RESEND_API_KEY = var.resend_api_key
+    COMPOSE_PROFILES         = "backend,database,migrate"
+    BACKEND_IMAGE            = "ghcr.io/ezzabuzaid/meddit-backend:latest"
+    BACKEND_ENV_FILE         = ".env"
+    MIGRATE_IMAGE            = "ghcr.io/ezzabuzaid/meddit-migrate:latest"
+    MIGRATE_REQUIRED         = "true"
+    TRAEFIK_NETWORK          = "dokploy-network"
+    TRAEFIK_NETWORK_EXTERNAL = "true"
+    PUBLIC_HOST              = local.host
+    RESEND_API_KEY           = var.resend_api_key
     # Generators add env keys above this line.
   }
 }
@@ -35,7 +41,7 @@ The ref is `main`, as zukhruf's actions are called. A change to the module reach
 | `name`         | `string`                                           | none    | `^[a-z][a-z0-9-]*$`. The Dokploy project; the registry is `<name>-ghcr`.                                                                                                                                                              |
 | `description`  | `string`                                           | none    | Not empty. Keep it as it is: a change replaces the environment.                                                                                                                                                                       |
 | `app`          | `string`                                           | none    | `^[a-z][a-z0-9-]*$`. The name of the compose.                                                                                                                                                                                         |
-| `compose_file` | `string`                                           | none    | YAML. Each `${NAME}` in it is a key of the env file.                                                                                                                                                                                  |
+| `compose_file` | `string`                                           | none    | YAML. Each `${NAME}` with no default in it is a key of the env file.                                                                                                                                                                  |
 | `env`          | `map(string)`                                      | `{}`    | Env names as keys; no empty value; no newline or `#` in a value (Dokploy cuts a value at its first `#`); not `APP_NAME`, `COMPOSE_PROJECT_NAME` or `DOCKER_CONFIG`, nor, with `database`, `POSTGRES_PASSWORD` or `CONNECTION_STRING`. |
 | `database`     | `object({ role = string })`                        | `null`  | `role` matches `^[a-z_][a-z0-9_]*$`.                                                                                                                                                                                                  |
 | `registry`     | `object({ username = string, password = string })` | `null`  | `password` is not empty.                                                                                                                                                                                                              |
@@ -48,11 +54,11 @@ The ref is `main`, as zukhruf's actions are called. A change to the module reach
 
 ## The compose
 
-The compose is the host's file. It meets this contract:
+The compose is the host's file: the root `compose.yml` of the workspace, whose services `COMPOSE_PROFILES` turns on ([ADR 0043](../../docs/adr/0043-one-compose-file-is-the-stack-of-a-workspace-and-an-environment-is-a-configuration-of-it.md)), or the `infra/compose.dokploy.yml` that the generator wrote up to 0.8.844. It meets this contract:
 
-- The app service reads its keys with `env_file: .env`. Dokploy writes that file next to the compose.
-- With `database`, the Postgres service is `postgres` on port 5432, with `POSTGRES_DB` and `POSTGRES_USER` set to the role and `POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}`.
-- Each `${NAME}` is a key of `env`, a key that `database` adds, or `APP_NAME`, `COMPOSE_PROJECT_NAME` or `DOCKER_CONFIG`, which Dokploy writes. A plan refuses any other name. A literal dollar sign is `$$`.
+- The app service reads its keys from `.env`, which Dokploy writes next to the compose.
+- With `database`, the Postgres service takes `POSTGRES_PASSWORD`. A service that uses the `CONNECTION_STRING` of the module needs a Postgres service `postgres` on port 5432, with `POSTGRES_DB` and `POSTGRES_USER` set to the role; `compose.yml` uses a URL of its own.
+- Each `${NAME}` with no default is a key of `env`, a key that `database` adds, or `APP_NAME`, `COMPOSE_PROJECT_NAME` or `DOCKER_CONFIG`, which Dokploy writes. A plan refuses any other name. A literal dollar sign is `$$`.
 
 ## The env
 

@@ -1,5 +1,7 @@
 # An OpenTofu module of zukhruf holds the Dokploy delivery, and the dokploy generator writes infra once
 
+Superseded in part on 2026-12-27 (#11645) by [ADR 0043](./0043-one-compose-file-is-the-stack-of-a-workspace-and-an-environment-is-a-configuration-of-it.md) decision 11, for decision 3 in a repo that the generator writes now: `compose_file` is the root `compose.yml`, and the app reads the env by `<NAME>_ENV_FILE`. The module did not change.
+
 Status: Accepted 2026-11-19 by Ezz (backlog #4733), with one change to the proposal: the module call follows `ref=main`, as the actions do, not a release tag (decision 1). It supersedes the ownership rule of [ADR 0011](./0011-the-dokploy-generator-writes-the-gitops-delivery-of-a-node-app.md) decision 17 for the files of `infra/`. The other decisions of ADR 0011 stay.
 
 ADR 0011 decision 17 says that the dokploy generator owns every file of `infra/` and writes them again on each run. A host therefore cannot add a key to the env of `dokploy_compose` in `main.tf` or to the compose by hand: the next run deletes it. Two places need that now. The auth generator must give the backend `BETTER_AUTH_SECRET` and `BETTER_AUTH_URL` ([ADR 0014](./0014-the-auth-generator-adds-better-auth-to-a-backend-and-its-db-package.md), part B, #4719). meddit's mailer needs `RESEND_API_KEY` and `MAIL_FROM`, and meddit's backend does not boot without them since 030176e, so meddit's deploy is blocked (#4725).

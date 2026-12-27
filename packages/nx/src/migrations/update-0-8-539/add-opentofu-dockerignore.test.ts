@@ -17,6 +17,7 @@ test('a repo that dokploy set up before 0.8.539 gets the state, tfvars and plan 
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
   await dokployGenerator(tree, { api: 'apps/backend', owner: 'acme' });
+  tree.write('infra/compose.dokploy.yml', 'services: {}\n');
   const before = read(tree).replace(added, '');
   tree.write('.dockerignore', before);
   assert.match(before, /\*\*\/\.terraform\n$/);
@@ -30,6 +31,7 @@ test('a second run writes nothing', async () => {
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
   await dokployGenerator(tree, { api: 'apps/backend', owner: 'acme' });
+  tree.write('infra/compose.dokploy.yml', 'services: {}\n');
   tree.write('.dockerignore', 'node_modules\n**/.terraform\n');
   addOpentofuDockerignore(tree);
   const first = read(tree);

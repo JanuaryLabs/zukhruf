@@ -19,10 +19,27 @@ export function variablePrefix(name: string): string {
   return name.toUpperCase().replace(/[^A-Z0-9]/g, '_');
 }
 
+/** Bounds the log of a container, which Docker keeps whole by default. */
+export const logging = {
+  driver: 'json-file',
+  options: { 'max-size': '10m', 'max-file': '3' },
+};
+
+/** What an app needs in production, where it runs the image of a registry. */
+export const pulledKeys = {
+  // A new image has the tag of the one before it.
+  pull_policy: 'always',
+  restart: 'unless-stopped',
+  logging,
+};
+
 /** The service that the one of an app extends: its name has the variable of the image. */
 function baseService(name: string): string {
   return `${name}-build\${${variablePrefix(name)}_IMAGE:+-off}`;
 }
+
+/** The part that the service of an app extends in production, where an image is named. */
+export const pulledPart = (name: string) => `${name}-build-off`;
 
 /**
  * The service of an app. What builds it and runs its source is in a part that
@@ -86,48 +103,46 @@ export function appService(
           },
         },
       },
-      [`${name}-build-off`]: {
+      [pulledPart(name)]: {
         comment: `Part of ${name} while ${variable}_IMAGE names an image: with no build, up --build pulls it. Compose refuses a service with no image.`,
-        definition: { image },
+        definition: { image, ...pulledKeys },
       },
     },
   };
 }
 
-/** The keys with what prisma and the telemetry added to the service that is there, so a move of the service keeps it. */
+/** The keys with what prisma, dokploy and the telemetry added to the service that is there, so a move of the service keeps it. */
 export function withAdditions(
   tree: Tree,
   name: string,
   { definition, parts }: ServiceKeys,
 ): ServiceKeys {
-  const part = `${name}-build`;
-  const { [name]: service, [part]: built } = readComposeServices(tree);
-  const { depends_on } = asRecord(service) ?? {};
-  const { CONNECTION_STRING } =
-    asRecord(asRecord(built)?.['environment']) ?? {};
-  const own = parts?.[part];
+  const services = readComposeServices(tree);
+  const { depends_on } = asRecord(services[name]) ?? {};
   return {
     definition: {
       ...definition,
       ...(depends_on === undefined ? {} : { depends_on }),
     },
-    parts: {
-      ...parts,
-      ...(own === undefined || CONNECTION_STRING === undefined
-        ? {}
-        : {
-            [part]: {
-              ...own,
-              definition: {
-                ...own.definition,
-                environment: {
-                  ...asRecord(own.definition['environment']),
-                  CONNECTION_STRING,
-                },
-              },
-            },
-          }),
-    },
+    parts: Object.fromEntries(
+      Object.entries(parts ?? {}).map(([part, own]) => {
+        const { environment, networks, labels } =
+          asRecord(services[part]) ?? {};
+        const { CONNECTION_STRING } = asRecord(environment) ?? {};
+        const added: Record<string, unknown> = {};
+        if (CONNECTION_STRING !== undefined) {
+          added['environment'] = {
+            ...asRecord(own.definition['environment']),
+            CONNECTION_STRING,
+          };
+        }
+        if (part === pulledPart(name)) {
+          if (networks !== undefined) added['networks'] = networks;
+          if (labels !== undefined) added['labels'] = labels;
+        }
+        return [part, { ...own, definition: { ...own.definition, ...added } }];
+      }),
+    ),
   };
 }
 

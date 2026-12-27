@@ -8,7 +8,7 @@ export async function readComposeConfig(
   files: Record<string, string>,
   signal: AbortSignal,
   shell: Record<string, string> = {},
-): Promise<{ root: string; json: string }> {
+): Promise<{ root: string; json: string; stderr: string }> {
   await using folder = await new TemporaryFiles().directory('zukhruf-nx-', {
     files,
   });
@@ -20,5 +20,5 @@ export async function readComposeConfig(
     { cwd: folder.path, env: { PATH, HOME, ...shell }, clock: globalThis },
   ).run({ signal });
   assert.equal(run.exitCode, 0, run.stderr);
-  return { root: folder.path, json: run.stdout };
+  return { root: folder.path, json: run.stdout, stderr: run.stderr };
 }

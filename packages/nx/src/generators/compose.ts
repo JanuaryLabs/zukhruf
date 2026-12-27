@@ -4,7 +4,7 @@ import type { Tree } from '@nx/devkit';
 import {
   type Document,
   type Node,
-  type Pair,
+  Pair,
   YAMLMap,
   isAlias,
   isMap,
@@ -192,7 +192,26 @@ export function addToComposeServices(
   return true;
 }
 
-/** Gives a value of a service, at `path` from its name, the text `after` when it has the text `before`. */
+/** Adds the networks that the root of the file does not have. Returns false, and writes nothing, when the file has no place for them. */
+export function addComposeNetworks(
+  tree: Tree,
+  networks: Record<string, Definition>,
+): boolean {
+  const text = tree.read(composePath, 'utf-8') ?? '';
+  const document = parseDocument(text, asWritten);
+  if (
+    whyNotEditable(document, text) !== undefined ||
+    !isMapOrEmpty(document.get('networks', true))
+  )
+    return false;
+  const isMissing = (name: string) => !document.hasIn(['networks', name]);
+  if (!Object.keys(networks).some(isMissing)) return true;
+  addResources(document, 'networks', networks);
+  writeDocument(tree, document);
+  return true;
+}
+
+/** Gives a value of a service, at `path` from its name, the text `after` when it has the text `before` and no anchor, on it or above it, shares it with another service. */
 export function replaceComposeValue(
   tree: Tree,
   path: string[],
@@ -206,6 +225,11 @@ export function replaceComposeValue(
   if (document.errors.length > 0) return;
   const node = document.getIn(['services', ...path], true);
   if (!isScalar(node) || node.value !== before) return;
+  const isShared = path.some((_, index) => {
+    const own = document.getIn(['services', ...path.slice(0, index + 1)], true);
+    return isNode(own) && !isAlias(own) && own.anchor !== undefined;
+  });
+  if (isShared) return;
   node.value = after;
   writeDocument(tree, document);
 }
@@ -331,6 +355,11 @@ function merge(document: Document, own: Node, next: Node): boolean {
   own.items = own.items.filter((item) => !gone.includes(item));
   return next.items.every((item, index) => {
     const current = own.get(item.key, true);
+    if (isSeq(current) && isMap(item.value)) {
+      if (holdsText(new Pair(item.key, current))) return false;
+      own.set(item.key, item.value);
+      return true;
+    }
     if (isNode(current) && isNode(item.value)) {
       return merge(document, current, item.value);
     }

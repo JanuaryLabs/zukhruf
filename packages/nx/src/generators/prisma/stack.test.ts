@@ -35,6 +35,8 @@ const servicesIn = (compose: string) =>
 interface Service {
   build?: { dockerfile: string };
   image: string;
+  pull_policy?: string;
+  logging?: unknown;
   environment: Record<string, string | null>;
   depends_on?: Record<string, { condition: string; required: boolean }>;
   ports?: { host_ip: string; published: string }[];
@@ -86,7 +88,7 @@ test('on a laptop the backend reaches the database by its name, although its .en
   ]);
 });
 
-test('with images of a registry the backend and the migrations take the URL of the env file, and nothing is built', async (t) => {
+test('with images of a registry the backend and the migrations reach the database with its password, whatever URL the env file has, and nothing is built', async (t) => {
   const tree = await wiredTree();
   const url = 'postgresql://postgres:secret@database:5432/acme';
 
@@ -98,7 +100,7 @@ BACKEND_IMAGE=ghcr.io/acme/backend:1
 MIGRATE_IMAGE=ghcr.io/acme/migrate:1
 BACKEND_ENV_FILE=.env
 POSTGRES_PASSWORD=secret
-CONNECTION_STRING=${url}
+CONNECTION_STRING=postgresql://acme:secret@postgres:5432/acme
 `,
     },
     {},
@@ -113,6 +115,17 @@ CONNECTION_STRING=${url}
   for (const name of ['backend', 'migrate']) {
     assert.equal(services[name]?.environment['CONNECTION_STRING'], url, name);
     assert.equal(services[name].build, undefined, name);
+    assert.equal(services[name].pull_policy, 'always', name);
+  }
+  for (const name of ['backend', 'migrate', 'database']) {
+    assert.deepEqual(
+      services[name]?.logging,
+      {
+        driver: 'json-file',
+        options: { 'max-file': '3', 'max-size': '10m' },
+      },
+      name,
+    );
   }
   assert.equal(services['migrate']?.image, 'ghcr.io/acme/migrate:1');
   assert.equal(
@@ -255,7 +268,7 @@ test('the backend of a second db package waits for the database only, because th
   assert.equal(waits['migrate'], undefined);
   assert.match(
     compose,
-    /CONNECTION_STRING: \$\{EVIDENCE_CONNECTION_STRING:-postgresql:\/\/postgres:postgres@database:5432\/evidence\}$/m,
+    /CONNECTION_STRING: \$\{EVIDENCE_CONNECTION_STRING:-postgresql:\/\/postgres:\$\{POSTGRES_PASSWORD:-postgres\}@database:5432\/evidence\}$/m,
   );
   assert.match(
     info.flat().join('\n'),
@@ -351,10 +364,70 @@ void test.each(
       );
       assert.match(
         warn.flat().join('\n'),
-        /^compose\.yml has no service backend as node-app writes it for apps\/backend, so .* By hand: give the service these keys: \{"backend":\{"depends_on":.*"backend-build":\{"environment":\{"CONNECTION_STRING":"\$\{BACKEND_CONNECTION_STRING:-postgresql:\/\/postgres:postgres@database:5432\/acme\}"\}\}\}$/m,
+        /^compose\.yml has no service backend as node-app writes it for apps\/backend, so .* By hand: give the service these keys: \{"backend":\{"depends_on":.*"backend-build":\{"environment":\{"CONNECTION_STRING":"(.*)"\}\},"backend-build-off":\{"environment":\{"CONNECTION_STRING":"\1"\}\}\}$/m,
       );
     }),
 );
+
+void test.each(
+  [
+    { shell: {}, password: 'postgres' },
+    { shell: { BACKEND_IMAGE: 'app', MIGRATE_IMAGE: 'job' }, password: 'pw1' },
+    { shell: {}, password: 'pw1' },
+  ],
+  ({ shell, password }) =>
+    test(`the containers of ${JSON.stringify(shell)} reach the database with the password ${password}`, async (t) => {
+      const tree = await wiredTree();
+
+      const services = await startedServices(
+        {
+          'compose.yml': generatedFile(tree, 'compose.yml'),
+          '.env': 'COMPOSE_PROFILES=backend,database,migrate\n',
+        },
+        {
+          ...shell,
+          ...(password === 'pw1' ? { POSTGRES_PASSWORD: 'pw1' } : {}),
+        },
+        t.signal,
+      );
+
+      const url = `postgresql://postgres:${password}@database:5432/acme`;
+      assert.equal(services['backend']?.environment['CONNECTION_STRING'], url);
+      assert.equal(services['migrate']?.environment['CONNECTION_STRING'], url);
+      assert.equal(
+        services['database']?.environment['POSTGRES_PASSWORD'],
+        password,
+      );
+    }),
+);
+
+test('the URL of the stack keeps a user, a password with a $ and the query of the URL of the db package', async (t) => {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: backend });
+  await prismaGenerator(tree, { directory: 'packages/db' });
+  tree.write(
+    'packages/db/package.json',
+    generatedFile(tree, 'packages/db/package.json').replaceAll(
+      /postgresql:[^"]*/g,
+      'postgresql://app:p$$ss@127.0.0.1:5432/acme?schema=ours',
+    ),
+  );
+  await prismaGenerator(tree, { directory: 'packages/db', backend });
+
+  const services = await startedServices(
+    {
+      'compose.yml': generatedFile(tree, 'compose.yml'),
+      '.env': 'COMPOSE_PROFILES=backend\n',
+    },
+    {},
+    t.signal,
+  );
+
+  assert.equal(
+    services['backend']?.environment['CONNECTION_STRING'],
+    'postgresql://app:p%24ss@database:5432/acme?schema=ours',
+  );
+});
 
 test('a CONNECTION_STRING that a person gave the service stays', async () => {
   const tree = generatorTree();

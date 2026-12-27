@@ -1,6 +1,7 @@
 // The freshness check that the `show` target of `@zukhruf/nx/opentofu` runs
-// in an environment folder: `node check-plan-fresh.js <project root>`. It
-// stops when the environment has no `tfplan`, or when a file of the project
+// in an environment folder: `node check-plan-fresh.js <project root> [file…]`,
+// with each file outside the project that its plan reads. It stops when the
+// environment has no `tfplan`, or when a file of the project or a given file
 // changed after `preview` wrote the plan. A file of the project is one that
 // Git tracks or does not ignore, so `.terraform`, `.env` and the other plans
 // do not count.
@@ -10,9 +11,10 @@ import { parseArgs } from 'node:util';
 
 import { Command, ExitError } from '@zukhruf/process';
 
-const {
-  positionals: [projectRoot = '.'],
-} = parseArgs({ args: process.argv.slice(2), allowPositionals: true });
+const { positionals: paths } = parseArgs({
+  args: process.argv.slice(2),
+  allowPositionals: true,
+});
 
 async function modified(path: string) {
   try {
@@ -44,7 +46,7 @@ const listed = await new Command(
     '--others',
     '--exclude-standard',
     '--',
-    projectRoot,
+    ...paths,
   ],
   { env: process.env, clock: globalThis },
 ).run();

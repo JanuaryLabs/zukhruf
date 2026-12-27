@@ -5,6 +5,7 @@ import { type NxJsonConfiguration, readJson, writeJson } from '@nx/devkit';
 import { test } from '@zukhruf/parameterized-test';
 
 import { generatorTree } from '../../testing/generator-tree.ts';
+import nodeAppGenerator from '../node-app/generator.ts';
 import dokployGenerator from './generator.ts';
 
 void test.each(
@@ -53,10 +54,8 @@ void test.each(
   ({ state, before, after }) =>
     test(`an nx.json with ${state} gets the opentofu plugin at its place in the order`, async () => {
       const tree = generatorTree();
+      await nodeAppGenerator(tree, { directory: 'apps/backend' });
       writeJson(tree, 'nx.json', { plugins: before });
-      writeJson(tree, 'apps/backend/package.json', { name: '@acme/backend' });
-      tree.write('apps/backend/Dockerfile', 'FROM node:lts-alpine\n');
-      tree.write('apps/backend/.env.example', 'PORT=3000\n');
 
       await dokployGenerator(tree, { api: 'apps/backend', owner: 'acme' });
 

@@ -59,6 +59,10 @@ async function workspace(
 }
 
 const config = 'output "name" {\n  value = "probe"\n}\n';
+const readsRootCompose = `locals {
+  compose = file("\${path.module}/../../../../../compose.yml")
+}
+`;
 const guard =
   ': "${TF_ENCRYPTION_PASSPHRASE:?TF_ENCRYPTION_PASSPHRASE missing: set it in the environment or in the .env file of the project}" && TF_VAR_tf_encryption_passphrase="$TF_ENCRYPTION_PASSPHRASE"';
 
@@ -279,12 +283,45 @@ test('typecheck needs no secret, keeps its data folder apart, and replays from t
   );
 });
 
-test('show stops with no plan, shows a fresh plan, and stops when a file of the project changed after preview', async (t) => {
+test('a change of only the compose.yml of the root makes each OpenTofu project affected that reads it, in an environment or in a module', async (t) => {
+  await using probe = await workspace(t.signal, {
+    'compose.yml': 'services: {}\n',
+    'packages/infra/project.json': projectJson('infra'),
+    'packages/infra/src/environments/production/main.tf': readsRootCompose,
+    'packages/module/project.json': projectJson('module'),
+    'packages/module/src/environments/production/main.tf': config,
+    'packages/module/src/modules/stack/main.tf': readsRootCompose,
+    'packages/own/project.json': projectJson('own'),
+    'packages/own/compose.yml': 'services: {}\n',
+    'packages/own/compose.dokploy.yml': 'services: {}\n',
+    'packages/own/src/environments/production/main.tf': `locals {
+  own     = file("\${path.module}/../../../compose.yml")
+  dokploy = file("\${path.module}/../../../compose.dokploy.yml")
+}
+`,
+  });
+
+  const affected = await probe.nx(
+    'show',
+    'projects',
+    '--affected',
+    '--files=compose.yml',
+  );
+
+  assert.equal(affected.exitCode, 0, affected.output);
+  assert.deepEqual(affected.stdout.trim().split('\n').toSorted(), [
+    'infra',
+    'module',
+  ]);
+});
+
+test('show stops with no plan, shows a fresh plan, and stops when a file of the project or the compose.yml of the root changed after preview', async (t) => {
   await using probe = await workspace(t.signal, {
     'packages/infra/project.json': projectJson('infra'),
     'packages/infra/.env': 'TF_ENCRYPTION_PASSPHRASE=secret\n',
+    'compose.yml': 'services: {}\n',
     'packages/infra/compose.dokploy.yml': 'services: {}\n',
-    'packages/infra/src/environments/production/main.tf': config,
+    'packages/infra/src/environments/production/main.tf': readsRootCompose,
     'packages/infra/src/environments/staging/main.tf': config,
   });
   const init = await new Command('git', ['init', '--quiet'], {
@@ -305,6 +342,7 @@ test('show stops with no plan, shows a fresh plan, and stops when a file of the 
 
   await writeFile(join(production, 'tfplan'), 'plan\n');
   for (const file of [
+    'compose.yml',
     'packages/infra/project.json',
     'packages/infra/compose.dokploy.yml',
     'packages/infra/src/environments/production/main.tf',
@@ -326,6 +364,16 @@ test('show stops with no plan, shows a fresh plan, and stops when a file of the 
     'production: tofu show tfplan passphrase=secret data=',
   ]);
 
+  const compose = join(probe.path, 'compose.yml');
+  await utimes(compose, at(20), at(20));
+  const staleByRoot = await probe.nx('run', 'infra:show');
+  assert.notEqual(staleByRoot.exitCode, 0);
+  assert.match(
+    staleByRoot.output,
+    /tfplan is stale: \.\.\/\.\.\/\.\.\/\.\.\/\.\.\/compose\.yml changed after preview wrote the plan/,
+  );
+
+  await utimes(compose, at(0), at(0));
   await utimes(
     join(probe.path, 'packages/infra/compose.dokploy.yml'),
     at(20),
@@ -337,6 +385,31 @@ test('show stops with no plan, shows a fresh plan, and stops when a file of the 
     stale.output,
     /tfplan is stale: \.\.\/\.\.\/\.\.\/compose\.dokploy\.yml changed after preview wrote the plan/,
   );
+});
+
+test('show takes a plan of a project that does not read the compose.yml of the root as fresh after that file changed', async (t) => {
+  await using probe = await workspace(t.signal, {
+    'packages/infra/project.json': projectJson('infra'),
+    'packages/infra/.env': 'TF_ENCRYPTION_PASSPHRASE=secret\n',
+    'packages/infra/src/environments/production/main.tf': config,
+    'compose.yml': 'services: {}\n',
+  });
+  const init = await new Command('git', ['init', '--quiet'], {
+    env: process.env,
+    clock: globalThis,
+    cwd: probe.path,
+  }).run({ signal: t.signal });
+  if (init.exitCode !== 0) throw new ExitError('git init', init);
+  await writeFile(
+    join(probe.path, 'packages/infra/src/environments/production/tfplan'),
+    'plan\n',
+  );
+  const later = new Date(Date.now() + 60_000);
+  await utimes(join(probe.path, 'compose.yml'), later, later);
+
+  const run = await probe.nx('run', 'infra:show');
+
+  assert.equal(run.exitCode, 0, run.output);
 });
 
 test('after @zukhruf/nx/format, an OpenTofu project gets the tofu format targets and another project keeps Prettier', async (t) => {

@@ -92,7 +92,7 @@ copy-check's near-copy check finds these pairs alike (#6122). Each builds the wo
 ## The tofu check of generated infra against the dokploy-stack module of the checkout (test)
 
 **`src/generators/dokploy/generator.test.ts` 'the generated infra validates against the dokploy-stack module of the checkout' → `src/generators/auth/generator.test.ts` 'the infra with the auth lines is formatted and validates against the dokploy-stack module of the checkout'.**
-Both copy the generated `infra/` to a temp root beside the checkout's `dokploy-stack` module, point the module call at it, and run `tofu init -backend=false -input=false -lockfile=readonly` and `tofu validate` with OpenTofu's plugin cache `join(tmpdir(), 'zukhruf-nx-tofu-plugins')`, so the providers download once per machine (#6062, #7877). The auth copy checks one generator combination and runs `tofu fmt -check` first. A third test that needs it extracts a test helper (#4753).
+Both copy the generated `infra/` and `compose.yml` to a temp root beside the checkout's `dokploy-stack` module, point the module call at it, and run `tofu init -backend=false -input=false -lockfile=readonly` and `tofu validate` with OpenTofu's plugin cache `join(tmpdir(), 'zukhruf-nx-tofu-plugins')`, so the providers download once per machine (#6062, #7877). The auth copy checks one generator combination and runs `tofu fmt -check` first. A third test that needs it extracts a test helper (#4753).
 
 ## The runtime stage of the image of a node-app
 
@@ -108,6 +108,16 @@ Both list each leaf of a JSON value at its path (`plugins[8]`, `targets.serve.ca
 
 **`src/migrations/migrations.test.ts` (the test 'each migration points at a module that exports a generator') → `src/testing/baseline.ts` (`migrated`, `exportsGenerator`).**
 Both turn the `implementation` of an entry (`./dist/….js`) into its source (`./src/….ts`), import it, and check that its default export is a function. What differs: the test collects each broken entry, and `migrated` throws at the first one and runs the function. Mirror every fix in both copies and name both files in the commit; a third place that loads a migration by its entry extracts it (backlog #10380).
+
+## The services of a compose.yml that can be no YAML (migrations)
+
+**`src/migrations/update-0-8-844/complete-database-in-compose.ts` (`readServices`) → `src/migrations/update-0-8-846/run-production-from-compose.ts` (`readServices`).**
+Both give the services of `compose.yml`, or `undefined` for a file that is no YAML, which a migration of 0.8.843 has named already. What differs: nothing. The source is a released migration, which stays as it is, so the third migration that needs it moves it to `src/migrations/workspace.ts`.
+
+## The CONNECTION_STRING of an `environment` (migration)
+
+**`src/migrations/update-0-8-844/complete-database-in-compose.ts` (`environmentUrl`) → `src/generators/dokploy/compose.ts` (`hasOwnUrl`).**
+Both read `CONNECTION_STRING` from an `environment`, which Compose takes as a map or as a list. What differs: the first gives the value, and the second only whether there is one. The source is a released migration, which stays as it is. A third reader extracts the rule into `src/generators/compose.ts`.
 
 ## Found when copy-check began to read shipped code (2026-12-16)
 
