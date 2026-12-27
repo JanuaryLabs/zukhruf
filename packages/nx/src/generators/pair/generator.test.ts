@@ -7,7 +7,11 @@ import {
   type GeneratedManifest,
   readManifest,
 } from '../../testing/generated-json.ts';
-import { changes, generatorTree } from '../../testing/generator-tree.ts';
+import {
+  changes,
+  generatedFile,
+  generatorTree,
+} from '../../testing/generator-tree.ts';
 import { lintManifests } from '../../testing/lint-manifests.ts';
 import { lintNodeEnv } from '../../testing/lint-node-env.ts';
 import nodeAppGenerator from '../node-app/generator.ts';
@@ -246,7 +250,12 @@ test('an api whose env.ts has no schema that the generator knows stops the gener
 
 test('the port of the api goes into the image', async () => {
   const tree = generatorTree();
-  await nodeAppGenerator(tree, { directory: 'apps/backend', port: 8080 });
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  const example = 'apps/backend/.env.example';
+  tree.write(
+    example,
+    generatedFile(tree, example).replace(/^PORT=3000$/m, 'PORT=8080'),
+  );
   await reactAppGenerator(tree, { directory: 'apps/web' });
 
   await pairGenerator(tree, { api: 'apps/backend', web: 'apps/web' });

@@ -30,17 +30,22 @@ void test.each(['esbuild', 'none'] as const, (bundler) =>
     const migrated = fileContents(tree);
     const second = await addLocalTelemetry(tree);
 
-    assert.deepEqual(
-      migrated,
-      fileContents(await backendToday(backendAlone, bundler)),
-    );
+    // The migration draw-host-ports then gives the MCP server its port.
+    const fresh = await backendToday(backendAlone, bundler);
+    fresh.delete('.mcp.json');
+    for (const path of ['.env.example', '.env'])
+      fresh.write(
+        path,
+        generatedFile(fresh, path).replace(/^TELEMETRY_MCP_PORT=.*\n/m, ''),
+      );
+    assert.deepEqual(migrated, fileContents(fresh));
     assert.deepEqual(first, { nextSteps: [] });
     assert.deepEqual(second, { nextSteps: [] });
     assert.deepEqual(fileContents(tree), migrated);
   }),
 );
 
-test('an endpoint, a port and an MCP server that a person set stay', async () => {
+test('an endpoint, a port and the MCP servers that a person set stay', async () => {
   const tree = await before();
   const own = `${endpoint}=https://otlp.example.com\n`;
   tree.write(`${root}/.env`, own);
@@ -56,10 +61,7 @@ test('an endpoint, a port and an MCP server that a person set stay', async () =>
     'COMPOSE_PROFILES=backend,telemetry\nTELEMETRY_MCP_PORT=29000\n',
   );
   assert.deepEqual(parseJson(generatedFile(tree, '.mcp.json')), {
-    mcpServers: {
-      docs: { command: 'x' },
-      telemetry: { type: 'http', url: 'http://127.0.0.1:29000/mcp' },
-    },
+    mcpServers: { docs: { command: 'x' } },
   });
 });
 

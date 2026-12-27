@@ -17,6 +17,7 @@ import {
 import { generatedFile } from './generator-tree.ts';
 import { removeCollector } from './remove-telemetry.ts';
 import { replaceIn } from './replace-in.ts';
+import { restoreDefaultPorts } from './restore-default-ports.ts';
 
 const app = {
   projectRoot: 'apps/backend',
@@ -31,6 +32,7 @@ const app = {
  * watch. What prisma added to serve stays.
  */
 export function restoreHostServe(tree: Tree): void {
+  restoreDefaultPorts(tree);
   removeCollector(tree);
   updateJson(
     tree,

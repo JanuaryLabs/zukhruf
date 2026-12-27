@@ -4,7 +4,11 @@ import { test } from '@zukhruf/parameterized-test';
 
 import { generatedFile, generatorTree } from '../testing/generator-tree.ts';
 import authGenerator from './auth/generator.ts';
-import { addComposeService, moveComposeService } from './compose.ts';
+import {
+  addComposeService,
+  moveComposeService,
+  replaceComposeValue,
+} from './compose.ts';
 import dokployGenerator from './dokploy/generator.ts';
 import nodeAppGenerator from './node-app/generator.ts';
 import prismaGenerator from './prisma/generator.ts';
@@ -71,6 +75,34 @@ void test.each(
         generatedFile(tree, 'compose.yml'),
         /^services:\n {2}# .+\n {2}cache:\n {4}profiles:\n {6}- cache\n {4}image: redis:8\n$/m,
       );
+    }),
+);
+
+void test.each(
+  [
+    {
+      form: 'plain',
+      before: 'redis:8 # the cache',
+      after: 'redis:9 # the cache',
+    },
+    { form: 'double quotes', before: '"redis:8"', after: '"redis:9"' },
+    { form: 'single quotes', before: "'redis:8'", after: "'redis:9'" },
+    {
+      form: 'a block',
+      before: '>-\n      redis:8',
+      after: '>-\n      redis:9',
+    },
+  ],
+  ({ form, before, after }) =>
+    test(`a value in ${form} that is replaced leaves each other byte of the file as it is`, () => {
+      const tree = generatorTree();
+      const compose = (image: string) =>
+        `services:\n  # Mine.\n  cache:\n    image:   ${image}\n    command: [ redis-server,  --save, '' ]\n    healthcheck:\n      test:\n        redis-cli ping\n        && redis-cli get ready\n        || exit 1\n\n\n  other: {image: redis:8}\n`;
+      tree.write('compose.yml', compose(before));
+
+      replaceComposeValue(tree, ['cache', 'image'], 'redis:8', 'redis:9');
+
+      assert.equal(generatedFile(tree, 'compose.yml'), compose(after));
     }),
 );
 

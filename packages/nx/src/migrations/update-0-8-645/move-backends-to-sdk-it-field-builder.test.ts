@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { readJson, updateJson } from '@nx/devkit';
 
 import nodeAppGenerator from '../../generators/node-app/generator.ts';
+import { backendToday } from '../../testing/backend-today.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
 import moveBackendsToSdkItFieldBuilder from './move-backends-to-sdk-it-field-builder.ts';
 
@@ -17,10 +18,8 @@ interface Manifest {
 const fieldBuilderStep = `move-backends-to-sdk-it-field-builder: apps/backend rewrite each { select: payload.<source>.<name>, against: schema } field of validate() in its routes as payload.<source>('<name>', schema), and { select: payload.body, against: schema } as payload.body(schema): sdk-it's analysis fails on the old form since @sdk-it/hono 0.53.15 (its README, "Migrating to the field builder")`;
 
 test('a backend that node-app wrote with @sdk-it/hono 0.53.14 gets the manifest node-app writes now, and the next steps name the move and the rewrite its routes need', async () => {
-  const today = generatorTree();
-  await nodeAppGenerator(today, { directory: 'apps/backend' });
-  const tree = generatorTree();
-  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  const today = await backendToday();
+  const tree = await backendToday();
   updateJson(tree, manifestPath, (manifest: Manifest) => ({
     ...manifest,
     dependencies: { ...manifest.dependencies, '@sdk-it/hono': '0.53.14' },

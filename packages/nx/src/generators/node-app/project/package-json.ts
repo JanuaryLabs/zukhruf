@@ -1,4 +1,4 @@
-import { type Tree, updateJson } from '@nx/devkit';
+import { type Tree, readJson, updateJson } from '@nx/devkit';
 
 import { addMissingKeys } from '../../add-keys.ts';
 import {
@@ -18,13 +18,14 @@ export interface ProjectPackageJson {
   nx?: { projectType?: string; targets?: ProjectTargets };
 }
 
-/** The targets of a project, with the fields of `serve` that the migrations read. */
+/** The targets of a project, with the fields that the generators and the migrations read. */
 type ProjectTargets = Record<string, unknown> & {
   serve?: {
     command?: string;
     dependsOn?: string[];
     options?: { env?: Record<string, string> };
   };
+  portless?: { command?: string };
 };
 
 /** The image tag of a project name, as @nx/node sanitizes it: `@acme/backend` gives `acme-backend`. */
@@ -106,13 +107,27 @@ export function writeProjectPackageJson(tree: Tree, app: App): void {
           'build-deps': buildDepsTarget,
           serve: { command: serveCommand(app.name) },
           portless: {
-            command: `portless --name ${app.name}.${app.scope} --app-port ${app.port} -- nx run ${app.projectName}:serve --output-style=stream-without-prefixes`,
+            command: `portless --name ${app.name}.${app.scope} --app-port ${app.hostPort} -- nx run ${app.projectName}:serve --output-style=stream-without-prefixes`,
           },
         },
       };
       return packageJson;
     },
   );
+}
+
+/** The port of this machine that the portless target of an app names, or undefined when it has none. */
+export function portlessPort(
+  tree: Tree,
+  projectRoot: string,
+): number | undefined {
+  const path = `${projectRoot}/package.json`;
+  if (!tree.exists(path)) return undefined;
+  const { nx } = readJson<ProjectPackageJson>(tree, path);
+  const port = / --app-port[= ](\d+) /.exec(
+    nx?.targets?.portless?.command ?? '',
+  );
+  return port ? Number(port[1]) : undefined;
 }
 
 /** Writes the `build` target of an app, as a whole. */

@@ -4,7 +4,9 @@ import { test } from 'node:test';
 import { type Tree, readJson, updateJson } from '@nx/devkit';
 
 import nodeAppGenerator from '../../generators/node-app/generator.ts';
+import { backendToday } from '../../testing/backend-today.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
+import { restoreDefaultPorts } from '../../testing/restore-default-ports.ts';
 import moveBackendsToHono5, {
   answeringRouteImport,
   answeringRouteStep,
@@ -58,12 +60,12 @@ async function hono4Backend(): Promise<Tree> {
       .replace(answeringRouteImport, hono4Import)
       .replace(hono5Step, hono4Step),
   );
+  restoreDefaultPorts(tree);
   return tree;
 }
 
 test('a backend that node-app wrote for hono 4 gets the pins and the route step that node-app writes now', async () => {
-  const today = generatorTree();
-  await nodeAppGenerator(today, { directory: 'apps/backend' });
+  const today = await backendToday();
   const tree = await hono4Backend();
 
   const { nextSteps } = await moveBackendsToHono5(tree);

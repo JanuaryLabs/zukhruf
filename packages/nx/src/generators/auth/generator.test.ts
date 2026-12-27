@@ -14,7 +14,11 @@ import {
   type GeneratedManifest,
   readManifest,
 } from '../../testing/generated-json.ts';
-import { changes, generatorTree } from '../../testing/generator-tree.ts';
+import {
+  changes,
+  generatedFile,
+  generatorTree,
+} from '../../testing/generator-tree.ts';
 import { lintBlackBoxTests } from '../../testing/lint-black-box-tests.ts';
 import { lintManifests } from '../../testing/lint-manifests.ts';
 import { lintNodeEnv } from '../../testing/lint-node-env.ts';
@@ -44,22 +48,22 @@ test('a backend that is not a node-app stops the generator', async () => {
   );
 });
 
-test('a backend whose .env.example has no PORT stops the generator', async () => {
+test('a backend whose port on this machine is in no root env file stops the generator', async () => {
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
   await prismaGenerator(tree, {
     directory: 'packages/db',
     backend: 'apps/backend',
   });
-  const example = 'apps/backend/.env.example';
-  tree.write(
-    example,
-    (tree.read(example, 'utf-8') ?? '').replace(/^PORT=\d+\n/m, ''),
-  );
+  for (const path of ['.env.example', '.env'])
+    tree.write(
+      path,
+      generatedFile(tree, path).replace(/^BACKEND_PORT=\d+\n/m, ''),
+    );
 
   await assert.rejects(authGenerator(tree, options), {
     message:
-      'apps/backend/.env.example has no line PORT=<number>, so the port of the server is not known. Add the line with the port that the server listens on.',
+      'The root .env.example has no line BACKEND_PORT=<number>, so the port of this machine that reaches apps/backend is not known. Run @zukhruf/nx:node-app apps/backend first, which writes it.',
   });
 });
 

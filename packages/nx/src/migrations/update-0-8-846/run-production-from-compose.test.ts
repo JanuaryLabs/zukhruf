@@ -12,6 +12,8 @@ import {
   generatedFile,
   generatorTree,
 } from '../../testing/generator-tree.ts';
+import { restoreDefaultPorts } from '../../testing/restore-default-ports.ts';
+import { restoreSharedImages } from '../../testing/restore-shared-images.ts';
 import runProductionFromCompose from './run-production-from-compose.ts';
 
 const name = 'run-production-from-compose';
@@ -27,6 +29,8 @@ async function today({ bundler, hasDatabase }: Shape): Promise<Tree> {
   await nodeAppGenerator(tree, { directory: backend, bundler });
   if (hasDatabase)
     await prismaGenerator(tree, { directory: 'packages/db', backend });
+  restoreDefaultPorts(tree);
+  restoreSharedImages(tree);
   return tree;
 }
 

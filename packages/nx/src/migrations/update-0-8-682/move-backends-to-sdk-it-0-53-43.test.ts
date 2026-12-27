@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { readJson, updateJson } from '@nx/devkit';
 
 import nodeAppGenerator from '../../generators/node-app/generator.ts';
+import { backendToday } from '../../testing/backend-today.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
 import moveBackendsToSdkIt05343 from './move-backends-to-sdk-it-0-53-43.ts';
 
@@ -14,10 +15,8 @@ interface Manifest {
 }
 
 test('a backend that node-app wrote with @sdk-it/hono 0.53.17 gets the manifest node-app writes now, and the next step names the move', async () => {
-  const today = generatorTree();
-  await nodeAppGenerator(today, { directory: 'apps/backend' });
-  const tree = generatorTree();
-  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  const today = await backendToday();
+  const tree = await backendToday();
   updateJson(tree, manifestPath, (manifest: Manifest) => ({
     ...manifest,
     dependencies: { ...manifest.dependencies, '@sdk-it/hono': '0.53.17' },

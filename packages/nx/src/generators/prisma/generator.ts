@@ -22,6 +22,7 @@ import { addLines } from '../add-lines.ts';
 import { appDirectory } from '../app-directory.ts';
 import { asRecord, composePath, readComposeServices } from '../compose.ts';
 import { addEnvEntry } from '../env-file.ts';
+import { hostPort } from '../host-port.ts';
 import { scriptsTsconfig } from '../init/files.ts';
 import initGenerator from '../init/generator.ts';
 import {
@@ -64,6 +65,7 @@ import {
   addDatabaseServices,
   connectService,
   namesPort,
+  portVariable,
   publishedPort,
 } from './stack.ts';
 
@@ -72,7 +74,7 @@ export interface PrismaOptions {
   directory: string;
   /** The project root of a node-app that connects to the database before it serves, for example `apps/backend`. */
   backend?: string;
-  /** The port of this machine that the service database of compose.yml publishes: DATABASE_PORT in the root .env.example and .env. Two repos whose stacks run at once need two ports. The db packages of one repo share the server, so a new package gets the port of the service that is there, and 5432 when there is none. A package that is there keeps its port. */
+  /** The port of this machine that the service database of compose.yml publishes: DATABASE_PORT in the root .env.example and .env. The db packages of one repo share the server, so a new package gets the port of the service that is there, and a free one from 20000 to 29999 when there is none. A package that is there keeps its port. */
   port?: number;
   /** The database of the package on the local Postgres. A new package gets the workspace scope when it is unset, so a second db package needs a name of its own. A package that is there keeps its database. */
   database?: string;
@@ -174,7 +176,7 @@ export default async function prismaGenerator(
     );
   }
   const created = isNew
-    ? newDatabase(tree, projectRoot, {
+    ? await newDatabase(tree, projectRoot, {
         name: options.database ?? scope,
         port: options.port,
       })
@@ -390,11 +392,11 @@ function missingServiceMessage(
 }
 
 /** The database of a new package, on the one server of the workspace. */
-function newDatabase(
+async function newDatabase(
   tree: Tree,
   projectRoot: string,
   option: { name: string; port: number | undefined },
-): LocalAddress {
+): Promise<LocalAddress> {
   const server = serverPort(tree);
   if (
     server !== undefined &&
@@ -407,7 +409,13 @@ function newDatabase(
   }
   stopOnSharedDatabase(tree, projectRoot, option.name);
   const database = {
-    port: server ?? option.port ?? 5432,
+    port:
+      server ??
+      (await hostPort(tree, {
+        variable: portVariable,
+        asked: option.port,
+        project: projectRoot,
+      })),
     name: option.name,
   };
   return {

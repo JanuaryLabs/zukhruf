@@ -23,7 +23,6 @@ void test.each(['esbuild', 'none'] as const, (bundler) =>
 
     await nodeAppGenerator(tree, {
       directory: 'services/mail/my-api',
-      port: 4100,
       bundler,
     });
 
@@ -35,7 +34,7 @@ void test.each(['esbuild', 'none'] as const, (bundler) =>
       "        start: ['my-api'],",
       "          COMPOSE_PROFILES: ['my-api', ...profiles].join(','),",
       "          MY_API_ENV_FILE: join(envFile.path, '.env'),",
-      "    url: 'http://my-api:4100',",
+      "    url: 'http://my-api:3000',",
     ])
       assert.ok(harness.split('\n').includes(line), `${line}\n${harness}`);
     assert.doesNotMatch(harness, /CONNECTION_STRING|migrated/);

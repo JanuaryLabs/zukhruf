@@ -6,6 +6,7 @@ import { type Tree, readJson, updateJson } from '@nx/devkit';
 import nodeAppGenerator from '../../generators/node-app/generator.ts';
 import { appPackageVersions } from '../../generators/versions.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
+import { restoreDefaultPorts } from '../../testing/restore-default-ports.ts';
 import moveBackendsToNewestHonoAndEvlog from './move-backends-to-newest-hono-and-evlog.ts';
 
 const manifestPath = 'apps/backend/package.json';
@@ -21,6 +22,7 @@ async function backendWith(pins: Record<string, string>): Promise<Tree> {
     ...manifest,
     dependencies: { ...manifest.dependencies, ...pins },
   }));
+  restoreDefaultPorts(tree);
   return tree;
 }
 

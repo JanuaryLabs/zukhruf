@@ -89,6 +89,8 @@ async function beforeEvlog(stack: Stack): Promise<Tree> {
     assert.ok(content.endsWith(deploymentEnvironmentEntry), path);
     tree.write(path, content.slice(0, -deploymentEnvironmentEntry.length));
   }
+  // pair and auth of today read it.
+  tree.write('.env.example', 'BACKEND_PORT=3000\n');
   await stack(tree);
   if (tree.exists(uiRoutePath)) tree.write(uiRoutePath, uiRouteTsBefore);
   return tree;

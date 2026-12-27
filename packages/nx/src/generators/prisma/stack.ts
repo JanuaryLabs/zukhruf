@@ -12,15 +12,15 @@ import { postgresImage } from '../dokploy/files.ts';
 import {
   buildsApp,
   builtDockerfile,
+  localImage,
   logging,
   pulledPart,
   variablePrefix,
 } from '../node-app/image/compose-service.ts';
 import { addSwitches } from '../node-app/image/stack-switches.ts';
-import { imageTagFor } from '../node-app/project/package-json.ts';
 import type { LocalDatabase } from './files.ts';
 
-const portVariable = 'DATABASE_PORT';
+export const portVariable = 'DATABASE_PORT';
 
 /** What the service publishes. A laptop sets the variable; without it Docker takes a free port. */
 export const publishedPort = `127.0.0.1:\${${portVariable}:-0}:5432`;
@@ -73,13 +73,12 @@ function databaseService(name: string): ComposeService {
 /** The one-shot migrations, from the image of Dockerfile.migration. Its parts are those of the service of an app. */
 function migrateService({
   projectRoot,
-  packageName,
   connectionString,
 }: DbPackage): ComposeService {
   const environment = {
     CONNECTION_STRING: migrateConnectionString(connectionString),
   };
-  const image = `\${MIGRATE_IMAGE:-${imageTagFor(packageName)}-migrate}`;
+  const image = `\${MIGRATE_IMAGE:-${localImage('migrate')}}`;
   return {
     name: 'migrate',
     generator: 'prisma',

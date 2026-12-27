@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 
 import type { Tree } from '@nx/devkit';
 import {
+  CST,
   type Document,
   type Node,
   Pair,
@@ -209,17 +210,18 @@ export function addComposeNetworks(
   return true;
 }
 
-/** Gives a value of a service, at `path` from its name, the text `after` when it has the text `before` and no anchor, on it or above it, shares it with another service. */
+/** Gives a value of a service, at `path` from its name, the text `after` when it has the text `before` and no anchor, on it or above it, shares it with another service. The rest of the file stays as it is. */
 export function replaceComposeValue(
   tree: Tree,
   path: string[],
   before: string,
   after: string,
 ): void {
-  const document = parseDocument(
-    tree.read(composePath, 'utf-8') ?? '',
-    asWritten,
-  );
+  const text = tree.read(composePath, 'utf-8') ?? '';
+  const document = parseDocument(text, {
+    ...asWritten,
+    keepSourceTokens: true,
+  });
   if (document.errors.length > 0) return;
   const node = document.getIn(['services', ...path], true);
   if (!isScalar(node) || node.value !== before) return;
@@ -228,8 +230,16 @@ export function replaceComposeValue(
     return isNode(own) && !isAlias(own) && own.anchor !== undefined;
   });
   if (isShared) return;
-  node.value = after;
-  writeDocument(tree, document);
+  const token = node.srcToken;
+  if (token === undefined)
+    throw new Error(`${path.join('.')} has no source token.`);
+  const start = token.offset;
+  const end = start + CST.stringify(token).length;
+  CST.setScalarValue(token, after, { afterKey: true });
+  tree.write(
+    composePath,
+    text.slice(0, start) + CST.stringify(token) + text.slice(end),
+  );
 }
 
 function addMissing(own: YAMLMap, next: YAMLMap): boolean {

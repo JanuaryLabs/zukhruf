@@ -10,7 +10,6 @@ import {
   readComposeServices,
 } from '../../compose.ts';
 import type { App } from '../node-app.ts';
-import { imageTagFor } from '../project/package-json.ts';
 import type { ServerBuild } from '../server-build/contract.ts';
 import { sourceArguments } from '../start-command.ts';
 
@@ -24,6 +23,10 @@ export const logging = {
   driver: 'json-file',
   options: { 'max-size': '10m', 'max-file': '3' },
 };
+
+/** The image that a laptop builds for a service. Two workspaces of one scope are two projects of Compose. */
+export const localImage = (service: string) =>
+  `\${COMPOSE_PROJECT_NAME}-${service}`;
 
 /** What an app needs in production, where it runs the image of a registry. */
 export const pulledKeys = {
@@ -56,15 +59,15 @@ export const pulledPart = (name: string) => `${name}-build-off`;
  * its `pull_policy`.
  */
 export function appService(
-  app: Pick<App, 'projectRoot' | 'name' | 'projectName' | 'port'>,
+  app: Pick<App, 'projectRoot' | 'name' | 'port'>,
   { watchStage }: Pick<ServerBuild, 'watchStage'>,
 ): AppServiceKeys {
-  const { projectRoot, name, projectName, port } = app;
+  const { projectRoot, name, port } = app;
   const variable = variablePrefix(name);
   // A tag of its own, so the tag of the image never names the stage of a laptop.
   const watchTag =
     watchStage.name === 'runtime' ? '' : `\${${variable}_WATCH:+-watch}`;
-  const image = `\${${variable}_IMAGE:-${imageTagFor(projectName)}${watchTag}}`;
+  const image = `\${${variable}_IMAGE:-${localImage(name)}${watchTag}}`;
   return {
     definition: {
       extends: { service: baseService(name) },

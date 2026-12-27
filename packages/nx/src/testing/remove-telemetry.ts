@@ -6,6 +6,7 @@ import { collectorEntry } from '../generators/node-app/source/env-example.ts';
 import { collectorEntryBefore } from '../migrations/update-0-8-844/written-before-telemetry.ts';
 import { generatedFile } from './generator-tree.ts';
 import { replaceIn } from './replace-in.ts';
+import { restoreDefaultPorts } from './restore-default-ports.ts';
 
 const services = [
   'telemetry-clickhouse',
@@ -18,6 +19,7 @@ const services = [
  * back to the one of 0.8.843, which had no local telemetry.
  */
 export function removeTelemetry(tree: Tree): void {
+  restoreDefaultPorts(tree);
   const document = parseDocument(generatedFile(tree, composePath));
   for (const service of services) {
     document.deleteIn(['services', service]);

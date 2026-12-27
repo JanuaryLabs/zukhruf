@@ -20,6 +20,7 @@ import {
   generatorTree,
 } from '../../testing/generator-tree.ts';
 import { replaceIn } from '../../testing/replace-in.ts';
+import { restoreDefaultPorts } from '../../testing/restore-default-ports.ts';
 import { restoreProcessHarness } from '../../testing/restore-process-harness.ts';
 import testBackendsInStack from './test-backends-in-stack.ts';
 
@@ -40,6 +41,7 @@ async function today({ bundler, wired }: Shape): Promise<Tree> {
     await prismaGenerator(tree, { directory: 'packages/db', backend });
   if (wired === 'with prisma and auth')
     await authGenerator(tree, { backend, db: 'packages/db' });
+  restoreDefaultPorts(tree);
   return tree;
 }
 

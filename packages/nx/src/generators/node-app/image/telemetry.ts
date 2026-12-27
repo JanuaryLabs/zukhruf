@@ -1,6 +1,4 @@
-import { hash } from 'node:crypto';
-
-import { type Tree, parseJson, readJson } from '@nx/devkit';
+import { type Tree, parseJson } from '@nx/devkit';
 import { applyEdits, modify } from 'jsonc-parser';
 
 import {
@@ -10,17 +8,17 @@ import {
   asRecord,
   composePath,
 } from '../../compose.ts';
+import { hostPort } from '../../host-port.ts';
 import type { App } from '../node-app.ts';
 import { isWrittenService } from './compose-service.ts';
-import { addSwitches, laptopSwitches } from './stack-switches.ts';
+import { addSwitches } from './stack-switches.ts';
 
 const profile = 'telemetry';
 const database = 'telemetry-clickhouse';
 const collector = 'telemetry-collector';
 const mcp = 'telemetry-mcp';
 
-const portVariable = 'TELEMETRY_MCP_PORT';
-const firstPort = 28500;
+export const mcpPortVariable = 'TELEMETRY_MCP_PORT';
 
 /** The OTLP endpoint of the collector for a container of the stack. */
 export const collectorEndpoint = `http://${collector}:4318`;
@@ -160,7 +158,7 @@ const services: ComposeService[] = [
         CLICKHOUSE_MCP_ALLOWED_HOSTS: allowedHosts,
         CLICKHOUSE_MCP_MAX_RESULT_BYTES: '65536',
       },
-      ports: [`127.0.0.1:\${${portVariable}:-0}:8000`],
+      ports: [`127.0.0.1:\${${mcpPortVariable}:-0}:8000`],
       ...afterDatabase,
       healthcheck: healthcheck(
         [
@@ -174,29 +172,37 @@ const services: ComposeService[] = [
   },
 ];
 
-/** Adds the telemetry of the workspace, its switches and the MCP entry of an agent. Returns what to do by hand. */
+/** Adds the services of the telemetry and turns them on. The list is empty: the released migration add-local-telemetry spreads it. */
 export function addTelemetry(tree: Tree): string[] {
   for (const service of services) addComposeService(tree, service);
-  const port = mcpPort(tree);
-  addSwitches(tree, profile, `${portVariable}=${port}\n`);
-  return addMcpEntry(tree, port);
+  addSwitches(tree, profile, '');
+  return [];
 }
 
-/**
- * The port that the root env files have, or a first one from the name of the
- * root package, which every clone has: two workspaces can run at once.
- */
-function mcpPort(tree: Tree): string {
-  const { [portVariable]: port = '' } = laptopSwitches(tree);
-  if (port !== '') return port;
-  const { name = '' } = readJson<{ name?: string }>(tree, 'package.json');
-  const number = Number.parseInt(hash('sha256', name).slice(0, 8), 16);
-  return String(firstPort + (number % 1000));
+/** Gives the MCP server its port of this machine, and an agent the entry that names it. Returns what to do by hand. */
+export async function publishTelemetry(tree: Tree): Promise<string[]> {
+  const port = await hostPort(tree, {
+    variable: mcpPortVariable,
+    written: mcpEntryPort(tree),
+    project: 'the MCP server of the telemetry',
+  });
+  addSwitches(tree, profile, `${mcpPortVariable}=${port}\n`);
+  return addMcpEntry(tree, port);
 }
 
 const mcpPath = '.mcp.json';
 
-function addMcpEntry(tree: Tree, port: string): string[] {
+/** The port of this machine that the entry of an agent names, or undefined when it names none. */
+function mcpEntryPort(tree: Tree): number | undefined {
+  const { url } =
+    asRecord(asRecord(readMcpConfig(tree)?.['mcpServers'])?.[profile]) ?? {};
+  const port = /^http:\/\/(?:127\.0\.0\.1|localhost):(\d+)\/mcp$/.exec(
+    String(url),
+  );
+  return port ? Number(port[1]) : undefined;
+}
+
+function addMcpEntry(tree: Tree, port: number): string[] {
   const entry = { type: 'http', url: `http://127.0.0.1:${port}/mcp` };
   const config = readMcpConfig(tree);
   const { mcpServers = {} } = config ?? {};

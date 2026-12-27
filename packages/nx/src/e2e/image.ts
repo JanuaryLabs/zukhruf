@@ -36,8 +36,8 @@ const version = await latestVersion(tmpdir());
 
 /** The commit that a build names in BUILD_SHA. One value, so a second run finds the layers of the first. */
 const commit = 'c0ffee254729296a45a3885639ac7e10f9d54979';
-/** Not the default of node-app, so an image that ignores the option fails. */
-const port = 4100;
+/** The port of the container, which --port of node-app does not move. */
+const port = 3000;
 
 const started = {
   until: forLogMessage('"event":"server.started"'),
@@ -278,7 +278,7 @@ const jsonLines = (output: string) =>
 void test.each(serverBuilds, ({ bundler, runs, hasNot, images }) =>
   test(`--bundler=${bundler}: the image of a node-app that imports a workspace library, whose npm package has another version at the root`, async (t) => {
     const tree = generatorTree();
-    await nodeAppGenerator(tree, { directory: 'apps/backend', port, bundler });
+    await nodeAppGenerator(tree, { directory: 'apps/backend', bundler });
     await libraryGenerator(tree, {
       importPath: '@acme/durations',
       visibility: 'private',
@@ -347,9 +347,11 @@ export default function (router: Hono): void {
     );
 
     const switches = tree.read('.env', 'utf-8') ?? '';
-    assert.match(switches, /^BACKEND_PORT=4100$/m);
     // Any free port, so the test runs beside another stack.
-    tree.write('.env', switches.replace('BACKEND_PORT=4100', 'BACKEND_PORT=0'));
+    tree.write(
+      '.env',
+      switches.replace(/^BACKEND_PORT=\d+$/m, 'BACKEND_PORT=0'),
+    );
 
     await using workspace = await writeWorkspace(tree);
     const versions = lockedVersions(workspace.root, 'pretty-ms');
@@ -415,7 +417,7 @@ export default function (router: Hono): void {
           );
 
         await t.test(
-          'GET /api/healthz on the port given to node-app answers 200 with the commit of the build',
+          'GET /api/healthz on the port of the container answers 200 with the commit of the build',
           async () => {
             await using server = await serve();
 
@@ -607,7 +609,7 @@ DEPLOYMENT_ENVIRONMENT=test
 void test.each(serverBuilds, ({ bundler, images }) =>
   test(`--bundler=${bundler}: the image of a node-app with a web app, a database and sign-in`, async (t) => {
     const tree = generatorTree();
-    await nodeAppGenerator(tree, { directory: 'apps/backend', port, bundler });
+    await nodeAppGenerator(tree, { directory: 'apps/backend', bundler });
     await reactAppGenerator(tree, { directory: 'apps/web' });
     await pairGenerator(tree, { api: 'apps/backend', web: 'apps/web' });
     await prismaGenerator(tree, {

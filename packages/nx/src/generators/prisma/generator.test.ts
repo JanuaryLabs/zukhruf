@@ -576,7 +576,7 @@ void test.each(
     test(`a later run with another --port wires the backend and says what the new port needs when compose.yml ${state}`, async () => {
       const tree = generatorTree('@meddit/source');
       await nodeAppGenerator(tree, { directory: 'apps/backend' });
-      await prismaGenerator(tree, { directory: 'packages/db' });
+      await prismaGenerator(tree, { directory: 'packages/db', port: 5432 });
       tree.write(
         'compose.yml',
         generatedFile(tree, 'compose.yml').replace(publishedPort, () => entry),
@@ -923,7 +923,7 @@ test('a backend that names a database does not stop a new db package with that d
   const url = 'postgresql://postgres:postgres@127.0.0.1:5432/meddit';
   tree.write('apps/backend/.env.example', `CONNECTION_STRING=${url}\n`);
 
-  await prismaGenerator(tree, { directory: 'packages/db' });
+  await prismaGenerator(tree, { directory: 'packages/db', port: 5432 });
 
   assert.ok(
     generatedFile(tree, 'packages/db/.env.example')
@@ -953,7 +953,7 @@ void test.each(
         },
       });
 
-      await prismaGenerator(tree, { directory: 'packages/db' });
+      await prismaGenerator(tree, { directory: 'packages/db', port: 5432 });
 
       assert.match(
         generatedFile(tree, 'packages/db/.env.example'),
@@ -1053,18 +1053,6 @@ test('a new db package with another --port than compose.yml stops, and writes no
   );
 
   assert.deepEqual(changes(tree), before);
-});
-
-test('the first db package with no --port gets 5432, in its files and in the root .env.example', async () => {
-  const tree = generatorTree();
-
-  await prismaGenerator(tree, { directory: 'packages/db' });
-
-  assert.match(
-    generatedFile(tree, 'packages/db/.env.example'),
-    /^CONNECTION_STRING=postgresql:\/\/postgres:postgres@127\.0\.0\.1:5432\/acme$/m,
-  );
-  assert.match(generatedFile(tree, '.env.example'), /^DATABASE_PORT=5432$/m);
 });
 
 test('.gitignore gets one heading for the clients of all db packages, and a second run adds nothing', async () => {
@@ -1479,6 +1467,7 @@ test('a backend connects to the database before it serves and disconnects on SIG
   await prismaGenerator(tree, {
     directory: 'packages/db',
     backend: 'apps/backend',
+    port: 5432,
   });
 
   assert.match(

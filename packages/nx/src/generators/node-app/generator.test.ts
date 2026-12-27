@@ -374,7 +374,7 @@ test('node-app run again with no --port keeps the port of the app', async () => 
 
 test('node-app run again with another --port keeps the port of the app, and says where to change it', async () => {
   const tree = generatorTree();
-  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  await nodeAppGenerator(tree, { directory: 'apps/backend', port: 4100 });
   const before = fileContents(tree);
 
   const { warn } = await captureLogs(() =>
@@ -384,7 +384,37 @@ test('node-app run again with another --port keeps the port of the app, and says
   assert.deepEqual(fileContents(tree), before);
   assert.deepEqual(warn, [
     [
-      'apps/backend keeps its port 3000, because a second run changes no value that is there. For 8080, change PORT in .env.example, .env and src/env.ts, the port in the portless target of package.json, the container port of the service in compose.yml, and its published port in the root .env.example and .env. Then run node-app again: it writes the Dockerfile with the port of .env.example.',
+      'apps/backend keeps its port 4100, because a second run changes no value that is there. For 8080, change BACKEND_PORT in the root .env.example and .env, the port in the portless target of apps/backend/package.json, and each URL with http://localhost:4100 or http://127.0.0.1:4100, such as BETTER_AUTH_URL in its .env.example and .env and the proxy in the vite.config.ts of its web app.',
+    ],
+  ]);
+});
+
+test('node-app run again for an app that lost its port draws one, and says which URLs still have the old one', async () => {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: 'apps/backend', port: 4100 });
+  for (const path of ['.env', '.env.example'])
+    tree.write(
+      path,
+      generatedFile(tree, path).replace('BACKEND_PORT=4100\n', ''),
+    );
+  updateJson(
+    tree,
+    'apps/backend/package.json',
+    (manifest: GeneratedManifest) => {
+      Reflect.deleteProperty(manifest.nx.targets, 'portless');
+      return manifest;
+    },
+  );
+
+  const { warn } = await captureLogs(() =>
+    nodeAppGenerator(tree, { directory: 'apps/backend' }),
+  );
+
+  const [, port = ''] =
+    /^BACKEND_PORT=(\d+)$/m.exec(generatedFile(tree, '.env.example')) ?? [];
+  assert.deepEqual(warn, [
+    [
+      `apps/backend gets the new port ${port}, because neither BACKEND_PORT in the root .env.example and .env nor its portless target has one. Write it into each URL of the app on localhost, such as BETTER_AUTH_URL in its .env.example and .env and the proxy in the vite.config.ts of its web app.`,
     ],
   ]);
 });
@@ -453,10 +483,13 @@ test('an app whose image runs its source keeps it when pair, prisma and auth wri
 test('--bundler=esbuild gives the files that no option gives', async () => {
   const tree = generatorTree();
   const other = generatorTree();
+  for (const each of [tree, other])
+    each.write('.env.example', 'TELEMETRY_MCP_PORT=29000\n');
 
-  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  await nodeAppGenerator(tree, { directory: 'apps/backend', port: 4100 });
   await nodeAppGenerator(other, {
     directory: 'apps/backend',
+    port: 4100,
     bundler: 'esbuild',
   });
 
@@ -472,7 +505,11 @@ void test.each(
     test(`--bundler=${to} on an app of ${from} gives it the build target and the Dockerfile of a new app, and keeps the rest of the app`, async () => {
       const app = async (bundler: 'esbuild' | 'none') => {
         const tree = generatorTree();
-        await nodeAppGenerator(tree, { directory: 'apps/backend', bundler });
+        await nodeAppGenerator(tree, {
+          directory: 'apps/backend',
+          port: 4100,
+          bundler,
+        });
         await reactAppGenerator(tree, { directory: 'apps/web' });
         await pairGenerator(tree, { api: 'apps/backend', web: 'apps/web' });
         tree.write('apps/backend/src/app.ts', '// Mine.\n');

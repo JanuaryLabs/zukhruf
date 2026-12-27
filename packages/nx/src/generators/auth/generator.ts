@@ -19,7 +19,7 @@ import { envMarker, infraRoot } from '../dokploy/files.ts';
 import { addEnvEntry } from '../env-file.ts';
 import initGenerator from '../init/generator.ts';
 import { insertAt } from '../insert-at.ts';
-import { nodeAppDirectory, portOf } from '../node-app/node-app.ts';
+import { hostPortOf, nodeAppDirectory } from '../node-app/node-app.ts';
 import { notFoundMarker } from '../node-app/source/app.ts';
 import { envSchemaMarker } from '../node-app/source/env.ts';
 import { addTestSettings } from '../node-app/source/stack.ts';
@@ -221,7 +221,7 @@ function wireEnvironment(tree: Tree, backendRoot: string): void {
     lines: testSettingsTs,
     purpose,
   });
-  const url = `http://localhost:${portOf(tree, backendRoot)}`;
+  const url = `http://localhost:${hostPortOf(tree, appDirectory(backendRoot))}`;
   const examplePath = `${backendRoot}/.env.example`;
   addEnvEntry(tree, examplePath, 'BETTER_AUTH_SECRET', '');
   addEnvEntry(tree, examplePath, 'BETTER_AUTH_URL', url);

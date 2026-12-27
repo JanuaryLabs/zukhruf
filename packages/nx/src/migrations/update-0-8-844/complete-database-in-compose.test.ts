@@ -11,6 +11,7 @@ import {
   generatedFile,
   generatorTree,
 } from '../../testing/generator-tree.ts';
+import { restoreDefaultPorts } from '../../testing/restore-default-ports.ts';
 import completeDatabaseInCompose from './complete-database-in-compose.ts';
 
 const name = 'complete-database-in-compose';
@@ -22,6 +23,7 @@ async function today(): Promise<Tree> {
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: backend });
   await prismaGenerator(tree, { directory: db, backend, port: 5435 });
+  restoreDefaultPorts(tree);
   return tree;
 }
 

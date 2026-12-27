@@ -10,6 +10,7 @@ import {
   rootToolVersions,
 } from '../../generators/versions.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
+import { restoreDefaultPorts } from '../../testing/restore-default-ports.ts';
 import movePeersInProjectManifests from './move-peers-in-project-manifests.ts';
 
 const rootPath = 'package.json';
@@ -39,6 +40,7 @@ async function workspace(): Promise<Tree> {
   const tree = generatorTree();
   await reactAppGenerator(tree, { directory: 'apps/web' });
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  restoreDefaultPorts(tree);
   return tree;
 }
 

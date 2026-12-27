@@ -7,13 +7,18 @@ import {
 } from '@nx/devkit';
 
 import { addMissingKeys } from '../add-keys.ts';
-import { appDirectory, projectNameOf } from '../app-directory.ts';
+import {
+  type AppDirectory,
+  appDirectory,
+  projectNameOf,
+} from '../app-directory.ts';
 import { insertAt } from '../insert-at.ts';
 import { writeDockerfile } from '../node-app/image/image.ts';
-import { nodeAppDirectory, portOf } from '../node-app/node-app.ts';
+import { hostPortOf, nodeAppDirectory, portOf } from '../node-app/node-app.ts';
 import { serverBuildOf } from '../node-app/server-build/server-builds.ts';
 import { notFoundMarker } from '../node-app/source/app.ts';
 import { envSchemaMarker } from '../node-app/source/env.ts';
+import { apiProxyTarget, unpairedPort } from '../react-app/files.ts';
 import { appPackageVersions as versions } from '../versions.ts';
 import {
   apiTs,
@@ -65,6 +70,17 @@ function mountUi(tree: Tree, apiRoot: string): void {
   tree.write(`${apiRoot}/src/routes/ui.route.ts`, uiRouteTs);
 }
 
+/** The dev server of a web app that is new sends /api to the paired backend. A target that a person wrote stays. */
+function proxyToApi(tree: Tree, path: string, api: AppDirectory): void {
+  const config = tree.read(path, 'utf-8') ?? '';
+  const alone = apiProxyTarget(unpairedPort);
+  if (!config.includes(alone)) return;
+  tree.write(
+    path,
+    config.replace(alone, () => apiProxyTarget(hostPortOf(tree, api))),
+  );
+}
+
 /**
  * Pairs a react-app with a node-app: the web gets the generated client, and
  * the api serves the web build and puts it in its image. The app generators
@@ -77,10 +93,8 @@ export default async function pairGenerator(
   tree: Tree,
   options: PairOptions,
 ): Promise<void> {
-  const { projectRoot: apiRoot, name: apiDirectory } = nodeAppDirectory(
-    tree,
-    options.api,
-  );
+  const api = nodeAppDirectory(tree, options.api);
+  const { projectRoot: apiRoot, name: apiDirectory } = api;
   const webRoot = appDirectory(options.web).projectRoot;
   if (!tree.exists(`${webRoot}/vite.config.ts`)) {
     throw new Error(
@@ -116,6 +130,7 @@ export default async function pairGenerator(
     `${webRoot}/src/api.ts`,
     apiTs(client.name, `create${names(apiDirectory).className}`),
   );
+  proxyToApi(tree, `${webRoot}/vite.config.ts`, api);
   mountUi(tree, apiRoot);
   writeDockerfile(tree, serverBuild, {
     projectRoot: apiRoot,

@@ -8,6 +8,7 @@ import authGenerator from '../../generators/auth/generator.ts';
 import prismaGenerator from '../../generators/prisma/generator.ts';
 import { backendToday } from '../../testing/backend-today.ts';
 import { changes, generatedFile } from '../../testing/generator-tree.ts';
+import { replaceText } from '../../testing/replace-in.ts';
 import correctStrictLintFindings from './correct-strict-lint-findings.ts';
 
 const appPath = 'apps/backend/src/app.ts';
@@ -79,17 +80,6 @@ function workspaceToday(): Promise<Tree> {
     });
     await authGenerator(tree, { backend: 'apps/backend', db: 'packages/db' });
   });
-}
-
-function replaceText(
-  tree: Tree,
-  path: string,
-  text: string,
-  replacement: string,
-): void {
-  const content = generatedFile(tree, path);
-  assert.ok(content.includes(text), `${path} has no ${text}`);
-  tree.write(path, content.replace(text, replacement));
 }
 
 /** A workspace as the generators wrote it before #10109. */

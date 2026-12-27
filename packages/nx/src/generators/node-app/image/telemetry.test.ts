@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-import { parseJson, updateJson } from '@nx/devkit';
+import { parseJson } from '@nx/devkit';
 import { parse } from 'yaml';
 
 import { test } from '@zukhruf/parameterized-test';
@@ -47,6 +47,7 @@ async function composeConfig(
 
 test('a laptop starts the telemetry, and the backend sends to its collector', async (t) => {
   const tree = generatorTree();
+  tree.write('.env.example', 'TELEMETRY_MCP_PORT=29000\n');
   await nodeAppGenerator(tree, { directory });
 
   const { services, configs } = await composeConfig(
@@ -89,7 +90,7 @@ test('a laptop starts the telemetry, and the backend sends to its collector', as
   assert.equal(services['telemetry-collector']?.ports, undefined);
   const mcp = services['telemetry-mcp'];
   assert.partialDeepStrictEqual(mcp?.ports, [
-    { host_ip: '127.0.0.1', published: '28766', target: 8000 },
+    { host_ip: '127.0.0.1', published: '29000', target: 8000 },
   ]);
   assert.equal(mcp?.environment['CLICKHOUSE_MCP_MAX_RESULT_BYTES'], '65536');
   // The server reads only, unless this variable is there.
@@ -179,44 +180,16 @@ test('the telemetry that a person changed stays, and a service that he removed c
 
 test('a new workspace gets the MCP server of the telemetry for an agent', async () => {
   const tree = generatorTree();
+  tree.write('.env.example', 'TELEMETRY_MCP_PORT=29000\n');
 
   await nodeAppGenerator(tree, { directory });
 
   assert.deepEqual(parseJson(generatedFile(tree, '.mcp.json')), {
     mcpServers: {
-      telemetry: { type: 'http', url: 'http://127.0.0.1:28766/mcp' },
+      telemetry: { type: 'http', url: 'http://127.0.0.1:29000/mcp' },
     },
   });
 });
-
-void test.each(
-  [
-    ['@acme/source', '28766'],
-    ['@globex/source', '29052'],
-  ] as const,
-  ([name, port]) =>
-    test(`the workspace ${name} gets the MCP port ${port}, and keeps it under another name`, async () => {
-      const tree = generatorTree(name);
-
-      await nodeAppGenerator(tree, { directory });
-      updateJson(tree, 'package.json', (manifest: { name: string }) => ({
-        ...manifest,
-        name: '@renamed/source',
-      }));
-      await nodeAppGenerator(tree, { directory: 'apps/worker' });
-
-      for (const path of ['.env.example', '.env'])
-        assert.match(
-          generatedFile(tree, path),
-          new RegExp(`^TELEMETRY_MCP_PORT=${port}$`, 'm'),
-        );
-      assert.deepEqual(parseJson(generatedFile(tree, '.mcp.json')), {
-        mcpServers: {
-          telemetry: { type: 'http', url: `http://127.0.0.1:${port}/mcp` },
-        },
-      });
-    }),
-);
 
 void test.each(
   [
@@ -247,6 +220,7 @@ void test.each(
 
 test('the comments of an .mcp.json stay with their servers', async () => {
   const tree = generatorTree();
+  tree.write('.env.example', 'TELEMETRY_MCP_PORT=29000\n');
   tree.write(
     '.mcp.json',
     '{\n  // Our servers.\n  "mcpServers": {\n    "docs": { "command": "docs-mcp" } // Read only.\n  }\n}\n',
@@ -260,7 +234,7 @@ test('the comments of an .mcp.json stay with their servers', async () => {
   assert.deepEqual(parseJson(config), {
     mcpServers: {
       docs: { command: 'docs-mcp' },
-      telemetry: { type: 'http', url: 'http://127.0.0.1:28766/mcp' },
+      telemetry: { type: 'http', url: 'http://127.0.0.1:29000/mcp' },
     },
   });
 });
@@ -298,6 +272,7 @@ test('a server telemetry that a person wrote in .mcp.json stays', async () => {
 void test.each(['{ "mcpServers": ', '[]', '{ "mcpServers": [] }'], (own) =>
   test(`an .mcp.json with ${own} stays, and a warning has the entry`, async () => {
     const tree = generatorTree();
+    tree.write('.env.example', 'TELEMETRY_MCP_PORT=29000\n');
     tree.write('.mcp.json', own);
 
     const { warn } = await captureLogs(() =>
@@ -306,7 +281,7 @@ void test.each(['{ "mcpServers": ', '[]', '{ "mcpServers": [] }'], (own) =>
 
     assert.equal(generatedFile(tree, '.mcp.json').trim(), own.trim());
     assert.deepEqual(warn.flat(), [
-      '.mcp.json is no JSON object with a map of mcpServers, so it stays. By hand: give its mcpServers {"telemetry":{"type":"http","url":"http://127.0.0.1:28766/mcp"}}',
+      '.mcp.json is no JSON object with a map of mcpServers, so it stays. By hand: give its mcpServers {"telemetry":{"type":"http","url":"http://127.0.0.1:29000/mcp"}}',
     ]);
   }),
 );

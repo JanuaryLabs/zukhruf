@@ -97,6 +97,13 @@ createRoot(rootElement).render(
 );
 `;
 
+/** A web app alone has no API: pair replaces it by the port of the backend. */
+export const unpairedPort = 3000;
+
+/** Where the dev server of a web app sends /api. */
+export const apiProxyTarget = (port: number) =>
+  `process.env.API_PROXY_TARGET ?? 'http://127.0.0.1:${port}'`;
+
 /** The lines of vite.config.ts that take the port from portless. An empty PORT means not set. */
 export function devPortTs(port: number): string {
   return `      port:
@@ -151,7 +158,7 @@ ${devPortTs(5173)}      // portless dials 127.0.0.1; 'localhost' binds ::1-only 
       // elsewhere.
       proxy: {
         '/api': {
-          target: process.env.API_PROXY_TARGET ?? 'http://127.0.0.1:3000',
+          target: ${apiProxyTarget(unpairedPort)},
           changeOrigin: false,
           ws: true,
         },

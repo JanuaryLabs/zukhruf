@@ -1,8 +1,7 @@
-import { parseEnv } from 'node:util';
-
-import { type Tree, getProjects } from '@nx/devkit';
+import type { Tree } from '@nx/devkit';
 
 import { type AppDirectory, appDirectory } from '../app-directory.ts';
+import { declaredHostPort } from '../host-port.ts';
 import { variablePrefix } from './image/compose-service.ts';
 
 /** The backend that node-app writes. */
@@ -16,8 +15,10 @@ export interface App {
   rootOffset: string;
   /** The scope of the workspace, with no `@`. */
   scope: string;
-  /** The port of the server in development. */
+  /** The port that the server listens on in its container. */
   port: number;
+  /** The port of this machine that reaches it. */
+  hostPort: number;
 }
 
 /**
@@ -44,6 +45,9 @@ export function nodeAppDirectory(tree: Tree, directory: string): AppDirectory {
   return app;
 }
 
+/** The port of the container of a new app: only the one of this machine can be taken by another stack. */
+export const containerPort = 3000;
+
 /** PORT is the generator's line in .env.example, so it is the one line worth reading. */
 export function declaredPort(
   tree: Tree,
@@ -54,54 +58,27 @@ export function declaredPort(
   return match ? Number(match[1]) : undefined;
 }
 
-/** The port of a new app: the one asked for, or the first from 3000 that is free. Stops when the workspace has given the asked one to another service. */
-export function freePort(
+/** The variable of the root env files with the port of this machine that reaches an app. */
+export function hostPortVariable(name: string): string {
+  return `${variablePrefix(name)}_PORT`;
+}
+
+/** Reads the port of this machine that reaches a node-app, or stops when the root env files do not say it. */
+export function hostPortOf(
   tree: Tree,
-  app: Pick<App, 'projectRoot' | 'name'>,
-  asked: number | undefined,
+  { projectRoot, name }: Pick<AppDirectory, 'projectRoot' | 'name'>,
 ): number {
-  const taken = takenPorts(tree, app);
-  if (asked === undefined) {
-    return (
-      Array.from({ length: taken.size + 1 }, (_, index) => 3000 + index).find(
-        (port) => !taken.has(port),
-      ) ?? 3000
-    );
-  }
-  const owner = taken.get(asked);
-  if (owner !== undefined) {
+  const variable = hostPortVariable(name);
+  const port = declaredHostPort(tree, variable);
+  if (port === undefined) {
     throw new Error(
-      `${owner} has the port ${asked}, and two servers cannot listen on one port of this machine. Give ${app.projectRoot} another --port, or leave it out to get a free one.`,
+      `The root .env.example has no line ${variable}=<number>, so the port of this machine that reaches ${projectRoot} is not known. Run @zukhruf/nx:node-app ${projectRoot} first, which writes it.`,
     );
   }
-  return asked;
+  return port;
 }
 
-/** Who has each port of this machine that the workspace gives out, without the app itself. */
-function takenPorts(
-  tree: Tree,
-  { projectRoot, name }: Pick<App, 'projectRoot' | 'name'>,
-): Map<number, string> {
-  const apps = [...getProjects(tree).values()]
-    .map(({ root }) => root)
-    .filter((root) => root !== projectRoot && isNodeApp(tree, root))
-    .map((root) => [declaredPort(tree, root), root] as const);
-  const published = ['.env.example', '.env'].flatMap((path) =>
-    Object.entries(parseEnv(tree.read(path, 'utf-8') ?? ''))
-      .filter(
-        ([key]) =>
-          key.endsWith('_PORT') && key !== `${variablePrefix(name)}_PORT`,
-      )
-      .map(([key, value]) => [Number(value), `${key} of ${path}`] as const),
-  );
-  return new Map(
-    [...published, ...apps].flatMap(([port, owner]) =>
-      port === undefined ? [] : [[port, owner] as const],
-    ),
-  );
-}
-
-/** Reads the port of a node-app, or stops when its .env.example does not say it. */
+/** Reads the port that a node-app listens on in its container, or stops when its .env.example does not say it. */
 export function portOf(tree: Tree, projectRoot: string): number {
   const port = declaredPort(tree, projectRoot);
   if (port === undefined) {

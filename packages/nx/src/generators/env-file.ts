@@ -23,3 +23,13 @@ export function addEnvEntry(
   const separator = content === '' || content.endsWith('\n') ? '' : '\n';
   tree.write(path, `${content}${separator}${key}=${value}\n`);
 }
+
+/** The value of the last line of the key, which is the one that Docker Compose takes, or undefined when there is no line. */
+export function envEntry(content: string, key: string): string | undefined {
+  const line = new RegExp(
+    `${entryStart(key)}${blank}*(?:"([^"]*)"|'([^']*)'|([^#\\r\\n]*))`,
+    'gm',
+  );
+  const last = [...content.matchAll(line)].at(-1);
+  return last && (last[1] ?? last[2] ?? last[3] ?? '').trim();
+}

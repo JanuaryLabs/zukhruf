@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { basename } from 'node:path';
 
 import { parseJson } from '@nx/devkit';
 import { parse } from 'yaml';
@@ -22,7 +23,7 @@ const service = `  # @zukhruf/nx:node-app adds this service when it is missing, 
       - backend
     extends:
       service: backend-build\${BACKEND_IMAGE:+-off}
-    image: \${BACKEND_IMAGE:-acme-backend\${BACKEND_WATCH:+-watch}}
+    image: \${BACKEND_IMAGE:-\${COMPOSE_PROJECT_NAME}-backend\${BACKEND_WATCH:+-watch}}
     healthcheck:
       start_period: 60s
       start_interval: 250ms
@@ -72,7 +73,7 @@ const service = `  # @zukhruf/nx:node-app adds this service when it is missing, 
   backend-build-off:
     profiles:
       - backend-build-off
-    image: \${BACKEND_IMAGE:-acme-backend\${BACKEND_WATCH:+-watch}}
+    image: \${BACKEND_IMAGE:-\${COMPOSE_PROJECT_NAME}-backend\${BACKEND_WATCH:+-watch}}
     pull_policy: always
     restart: unless-stopped
     logging:
@@ -216,25 +217,24 @@ test('a backend whose service name another node-app has gets a warning', async (
   );
 });
 
-test('a second app gets a service with its own port and variables beside the first', async () => {
+test('a second app gets a service with its own variables beside the first', async () => {
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
 
-  await nodeAppGenerator(tree, { directory: 'apps/mail-worker', port: 4000 });
+  await nodeAppGenerator(tree, { directory: 'apps/mail-worker' });
 
   const compose = generatedFile(tree, 'compose.yml');
   assert.ok(compose.startsWith(`services:\n${service}`));
   assert.match(compose, /^ {2}mail-worker:$/m);
   assert.match(
     compose,
-    /image: \$\{MAIL_WORKER_IMAGE:-acme-mail-worker\$\{MAIL_WORKER_WATCH:\+-watch\}\}$/m,
+    /image: \$\{MAIL_WORKER_IMAGE:-\$\{COMPOSE_PROJECT_NAME\}-mail-worker\$\{MAIL_WORKER_WATCH:\+-watch\}\}$/m,
   );
-  assert.match(compose, /- 127\.0\.0\.1:\$\{MAIL_WORKER_PORT:-0\}:4000$/m);
+  assert.match(compose, /- 127\.0\.0\.1:\$\{MAIL_WORKER_PORT:-0\}:3000$/m);
   assert.match(
     compose,
     /- path: \$\{MAIL_WORKER_ENV_FILE:-apps\/mail-worker\/\.env\}$/m,
   );
-  assert.match(compose, /^ {6}PORT: 4000$/m);
 });
 
 test('a compose.yml that a person wrote gets the service, and keeps its services, keys and comments', async () => {
@@ -363,6 +363,12 @@ async function composeConfig(
   );
 }
 
+/** The name that Compose gives the project of a folder. */
+const projectName = (root: string) =>
+  basename(root)
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, '');
+
 async function readConfig(
   files: Record<string, string>,
   signal: AbortSignal,
@@ -378,7 +384,7 @@ test('Docker Compose builds the app on a free port when .env names its profile',
   );
 
   const { backend } = config.services ?? {};
-  assert.equal(backend?.['image'], 'acme-backend');
+  assert.equal(backend?.['image'], `${projectName(root)}-backend`);
   assert.equal(backend['pull_policy'], undefined);
   assert.equal(backend['restart'], undefined);
   assert.equal(backend['logging'], undefined);
@@ -403,7 +409,11 @@ test('Docker Compose builds the app on a free port when .env names its profile',
 void test.each(['esbuild', 'none'] as const, (bundler) =>
   test(`Docker Compose reads from the generated .env of a laptop how to watch an app of --bundler=${bundler}`, async (t) => {
     const tree = generatorTree();
-    await nodeAppGenerator(tree, { directory: 'apps/backend', bundler });
+    await nodeAppGenerator(tree, {
+      directory: 'apps/backend',
+      port: 4100,
+      bundler,
+    });
 
     const { root, config } = await readConfig(
       {
@@ -416,7 +426,7 @@ void test.each(['esbuild', 'none'] as const, (bundler) =>
     const { backend } = config.services ?? {};
     assert.equal(
       backend?.['image'],
-      bundler === 'esbuild' ? 'acme-backend-watch' : 'acme-backend',
+      `${projectName(root)}-backend${bundler === 'esbuild' ? '-watch' : ''}`,
     );
     assert.deepEqual(backend['command'], [
       'node',
@@ -438,7 +448,7 @@ void test.each(['esbuild', 'none'] as const, (bundler) =>
         mode: 'ingress',
         host_ip: '127.0.0.1',
         target: 3000,
-        published: '3000',
+        published: '4100',
         protocol: 'tcp',
       },
     ]);

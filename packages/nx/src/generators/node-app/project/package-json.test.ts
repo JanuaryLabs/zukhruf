@@ -46,15 +46,15 @@ test('the manifest and the portless domain come from the app and the workspace s
   );
   assert.match(
     tree.read('apps/backend/.env.example', 'utf-8') ?? '',
-    /^PORT=8080$/m,
+    /^PORT=3000$/m,
   );
   assert.match(
     tree.read('apps/backend/src/env.ts', 'utf-8') ?? '',
-    /default\('8080'\)/,
+    /default\('3000'\)/,
   );
   assert.match(
     tree.read('apps/backend/Dockerfile', 'utf-8') ?? '',
-    /^EXPOSE 8080$/m,
+    /^EXPOSE 3000$/m,
   );
 });
 

@@ -3,7 +3,6 @@ import { parseEnv } from 'node:util';
 import type { Tree } from '@nx/devkit';
 
 import { addEnvEntry, entryStart } from '../../env-file.ts';
-import type { App } from '../node-app.ts';
 import { variablePrefix } from './compose-service.ts';
 
 /** The start of the line up to the value, and the value up to a quote or a comment. */
@@ -12,10 +11,10 @@ const profilesLine = new RegExp(
   'gm',
 );
 
-/** Adds what makes a laptop run the app from its source to the root .env.example and .env. */
+/** Adds what makes a laptop run the app from its source to the root .env.example and .env. `port` is the one of this machine. */
 export function addStackSwitches(
   tree: Tree,
-  { name, port }: Pick<App, 'name' | 'port'>,
+  { name, port }: { name: string; port: number },
 ): void {
   const variable = variablePrefix(name);
   addSwitches(

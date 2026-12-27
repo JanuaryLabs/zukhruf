@@ -12,6 +12,7 @@ import { parse } from 'yaml';
 
 import { composePath } from '../generators/compose.ts';
 import { changes, generatorTree } from './generator-tree.ts';
+import { restoreDefaultPorts } from './restore-default-ports.ts';
 
 const packageRoot = resolve(import.meta.dirname, '..', '..');
 
@@ -97,7 +98,7 @@ function readFiles(tree: Tree): Files {
 }
 
 /**
- * The files that `generate` writes now in a new workspace. The install that a
+ * The files that `generate` writes now in a new workspace, with no drawn port. The install that a
  * generator returns as its callback never runs.
  */
 export async function fresh(
@@ -105,6 +106,7 @@ export async function fresh(
 ): Promise<Files> {
   const tree = generatorTree();
   await generate(tree);
+  restoreDefaultPorts(tree);
   return readFiles(tree);
 }
 
@@ -131,7 +133,7 @@ function exportsGenerator(
 }
 
 /**
- * The files of `baseline` after each migration above its release. The
+ * The files of `baseline` after each migration above its release, with no drawn port. The
  * packageJsonUpdates of migrations.json do not run: they move only versions,
  * which `differences` leaves out.
  */
@@ -150,11 +152,12 @@ export async function migrated(baseline: Baseline): Promise<Files> {
     // Nx gives a migration no options (execute-migration.js `fn(host, {})`).
     await module.default(tree, {});
   }
+  restoreDefaultPorts(tree);
   return readFiles(tree);
 }
 
-// A command is the repo's to change after the generator wrote it, and no
-// migration rewrites one (ADR 0017 decision 4). These files hold targets.
+// A command is the repo's to change after the generator wrote it (ADR 0017
+// decision 4), and a migration that rewrites one has its own test. These files hold targets.
 const targetFiles = new Set(['nx.json', 'package.json', 'project.json']);
 const commandKeys = new Set(['command', 'commands']);
 
