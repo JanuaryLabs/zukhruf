@@ -294,9 +294,7 @@ function stackEnv(stack: Stack): string[] {
 
 export function mainTf(stack: Stack): string {
   const { name, app, database, registry } = stack;
-  const databaseInput = database
-    ? `  database     = { role = "${database.role}" }\n`
-    : '';
+  const databaseInput = database ? '\n  postgres_password = true\n' : '';
   const registryInput = registry
     ? `  registry     = { username = "${registry.username}", password = var.ghcr_pull_token }\n`
     : '';
@@ -319,7 +317,7 @@ module "stack" {
   description  = "${name} at ${hostDescription(stack)} - managed by OpenTofu"
   app          = "${app.name}"
   compose_file = file("\${path.module}/../../../../compose.yml")
-${databaseInput}${registryInput}
+${registryInput}${databaseInput}
   env = {
     ${stackEnv(stack).join('\n    ')}
     ${deploymentEnvironmentStackEnv.join('\n    ')}

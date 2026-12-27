@@ -116,7 +116,7 @@ export function addRoute(tree: Tree, stack: Stack): void {
   );
   if (withoutUrl !== undefined) {
     throw new ComposeFileError(
-      `The service ${pulledPart(withoutUrl)} in ${composePath} has no environment.CONNECTION_STRING of its own, so production would give it a URL whose host is not in ${composePath}. Give it the one of ${withoutUrl}-build, then run @zukhruf/nx:dokploy again.`,
+      `The service ${pulledPart(withoutUrl)} in ${composePath} has no environment.CONNECTION_STRING with a value of its own, and the env of production has none, so the service would start with no URL. Give it the one of ${withoutUrl}-build, then run @zukhruf/nx:dokploy again.`,
     );
   }
   const other = otherWithRouters(services, stack);

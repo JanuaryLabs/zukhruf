@@ -1,20 +1,13 @@
 locals {
-  # The host's keys in sorted order, then the keys of the database, each line
-  # ending with a newline: the string of the hosts' env heredoc before the
-  # module, byte for byte.
   env_lines = concat(
     [for key in sort(keys(var.env)) : "${key}=${var.env[key]}"],
-    var.database == null ? [] : [
-      "POSTGRES_PASSWORD=${random_password.postgres[0].result}",
-      "CONNECTION_STRING=postgresql://${var.database.role}:${random_password.postgres[0].result}@postgres:5432/${var.database.role}",
-    ],
+    [for password in random_password.postgres : "POSTGRES_PASSWORD=${password.result}"],
   )
   env = length(local.env_lines) == 0 ? null : join("", [for line in local.env_lines : "${line}\n"])
 
-  # Each key of the env file: the host's, the database's and Dokploy's own.
   env_keys = concat(
-    keys(var.env),
-    var.database == null ? [] : ["POSTGRES_PASSWORD", "CONNECTION_STRING"],
+    nonsensitive(keys(var.env)),
+    var.postgres_password ? ["POSTGRES_PASSWORD"] : [],
     ["APP_NAME", "COMPOSE_PROJECT_NAME", "DOCKER_CONFIG"],
   )
   # Each ${NAME} of the compose; $$ is a literal dollar sign.
@@ -51,7 +44,7 @@ resource "dokploy_environment" "production" {
 # Postgres reads POSTGRES_PASSWORD only when it creates its volume, so a new
 # password would lock the app out of its data.
 resource "random_password" "postgres" {
-  count = var.database == null ? 0 : 1
+  count = var.postgres_password ? 1 : 0
 
   length  = 32
   special = false

@@ -76,8 +76,6 @@ export interface SslipHost {
 export interface Database {
   root: string;
   projectName: string;
-  /** The input of the module, which makes the password of Postgres for it. */
-  role: string;
 }
 
 /** The Dokploy registry that logs the server in to GHCR. */
@@ -131,7 +129,7 @@ function hostOf(options: DokployOptions): DnsHost | SslipHost {
   return { kind: 'dns', host, zone, record: host.slice(0, -zone.length - 1) };
 }
 
-function databaseOf(tree: Tree, root: string, name: string): Database {
+function databaseOf(tree: Tree, root: string): Database {
   const projectRoot = appDirectory(root).projectRoot;
   if (!tree.exists(`${projectRoot}/Dockerfile.migration`)) {
     throw new Error(
@@ -141,7 +139,6 @@ function databaseOf(tree: Tree, root: string, name: string): Database {
   return {
     root: projectRoot,
     projectName: projectNameOf(tree, projectRoot),
-    role: name.replaceAll('-', '_'),
   };
 }
 
@@ -174,7 +171,7 @@ function stackOf(tree: Tree, options: DokployOptions): Stack {
   const database =
     options.database === undefined
       ? undefined
-      : databaseOf(tree, options.database, name);
+      : databaseOf(tree, options.database);
   return {
     name,
     projectName: `@${scope}/${infraRoot}`,
@@ -265,11 +262,13 @@ export default async function dokployGenerator(
 
   const main = `${environment}/main.tf`;
   const urlVariable = `${variablePrefix(stack.app.name)}_CONNECTION_STRING`;
-  const hasDatabase = new RegExp(`^\\s*(?:database|${urlVariable})\\s*=`, 'm');
-  if (
-    needsDatabase(tree, stack.app.name) &&
-    !hasDatabase.test(tree.read(main, 'utf-8') ?? '')
-  ) {
+  const hasDatabase = new RegExp(
+    `^\\s*(?:postgres_password\\s*=\\s*true$|${urlVariable}\\s*=)`,
+    'm',
+  );
+  const mainTfText = tree.read(main, 'utf-8');
+  if (mainTfText === null) throw new Error(`${main} was not written.`);
+  if (needsDatabase(tree, stack.app.name) && !hasDatabase.test(mainTfText)) {
     logger.warn(
       `The service ${stack.app.name} of compose.yml needs a database, and this production runs none: for a database that runs elsewhere, add ${urlVariable} to env in ${main}, or, to run the services database and migrate, delete ${main} and .github/workflows/deploy.yml and run @zukhruf/nx:dokploy again with --database <root of the db package>.`,
     );

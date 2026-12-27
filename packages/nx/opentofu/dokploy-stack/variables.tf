@@ -29,7 +29,7 @@ variable "app" {
 }
 
 variable "compose_file" {
-  description = "The content of the host's raw compose, for example file(\"$${path.module}/../../../compose.dokploy.yml\")."
+  description = "The content of the compose.yml of the workspace, for example file(\"$${path.module}/../../../../compose.yml\")."
   type        = string
 
   validation {
@@ -72,22 +72,15 @@ variable "env" {
   }
 
   validation {
-    condition     = var.database == null || length(setintersection(keys(var.env), ["POSTGRES_PASSWORD", "CONNECTION_STRING"])) == 0
-    error_message = "env names POSTGRES_PASSWORD or CONNECTION_STRING, which the module writes with database."
+    condition     = !(var.postgres_password && contains(keys(var.env), "POSTGRES_PASSWORD"))
+    error_message = "env names POSTGRES_PASSWORD, which the module writes with postgres_password."
   }
 }
 
-variable "database" {
-  description = "Postgres: the module adds POSTGRES_PASSWORD and CONNECTION_STRING for the role, which is the user and the database. null for none."
-  type = object({
-    role = string
-  })
-  default = null
-
-  validation {
-    condition     = var.database == null ? true : can(regex("^[a-z_][a-z0-9_]*$", var.database.role))
-    error_message = "The database role is not a lowercase Postgres name."
-  }
+variable "postgres_password" {
+  description = "Whether the stack has a Postgres: the module makes its password and adds POSTGRES_PASSWORD to the env."
+  type        = bool
+  default     = false
 }
 
 variable "registry" {

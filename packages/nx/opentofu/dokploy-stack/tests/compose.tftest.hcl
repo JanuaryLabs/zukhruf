@@ -54,9 +54,9 @@ run "each_name_of_the_compose_that_a_key_gives_passes" {
   command = plan
 
   variables {
-    compose_file = "services:\n  backend:\n    labels:\n      - 'Host(`$${PUBLIC_HOST}`)'\n      - 'project=$${COMPOSE_PROJECT_NAME}'\n  postgres:\n    environment:\n      POSTGRES_PASSWORD: $${POSTGRES_PASSWORD}\n"
-    env          = { PUBLIC_HOST = "acme.example.com" }
-    database     = { role = "acme" }
+    compose_file      = "services:\n  backend:\n    labels:\n      - 'Host(`$${PUBLIC_HOST}`)'\n      - 'project=$${COMPOSE_PROJECT_NAME}'\n  postgres:\n    environment:\n      POSTGRES_PASSWORD: $${POSTGRES_PASSWORD}\n"
+    env               = { PUBLIC_HOST = "acme.example.com" }
+    postgres_password = true
   }
 
   assert {

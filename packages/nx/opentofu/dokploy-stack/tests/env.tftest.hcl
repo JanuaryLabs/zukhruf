@@ -49,36 +49,22 @@ run "the_env_is_null_with_no_key" {
   }
 }
 
-run "database_adds_the_postgres_password_and_connection_string_after_the_host_keys" {
+run "postgres_password_adds_one_line_after_the_host_keys" {
   command = plan
 
   variables {
-    env      = { PUBLIC_HOST = "meddit.1.2.3.4.sslip.io" }
-    database = { role = "meddit" }
+    env               = { PUBLIC_HOST = "acme.example.com", Z_KEY = "last" }
+    postgres_password = true
   }
 
-  # The string of meddit's env heredoc before the module, byte for byte.
   assert {
-    condition     = dokploy_compose.this.env == "PUBLIC_HOST=meddit.1.2.3.4.sslip.io\nPOSTGRES_PASSWORD=s3cret\nCONNECTION_STRING=postgresql://meddit:s3cret@postgres:5432/meddit\n"
-    error_message = "The env is not the host's keys, then POSTGRES_PASSWORD and CONNECTION_STRING with the role."
+    condition     = dokploy_compose.this.env == "PUBLIC_HOST=acme.example.com\nZ_KEY=last\nPOSTGRES_PASSWORD=s3cret\n"
+    error_message = "The env is not the host's keys, then POSTGRES_PASSWORD."
   }
 
   assert {
     condition     = length(random_password.postgres) == 1 && random_password.postgres[0].length == 32 && random_password.postgres[0].special == false
     error_message = "The Postgres password is not 32 characters without special characters."
-  }
-}
-
-run "database_alone_gives_its_two_keys" {
-  command = plan
-
-  variables {
-    database = { role = "my_app" }
-  }
-
-  assert {
-    condition     = dokploy_compose.this.env == "POSTGRES_PASSWORD=s3cret\nCONNECTION_STRING=postgresql://my_app:s3cret@postgres:5432/my_app\n"
-    error_message = "The env of a database with no host key is not its two keys."
   }
 }
 
@@ -92,27 +78,27 @@ run "a_key_that_dokploy_writes_is_refused" {
   expect_failures = [var.env]
 }
 
-run "a_key_that_the_database_writes_is_refused_with_database" {
+run "a_password_of_the_host_is_refused_with_postgres_password" {
   command = plan
 
   variables {
-    env      = { CONNECTION_STRING = "postgresql://elsewhere" }
-    database = { role = "acme" }
+    env               = { POSTGRES_PASSWORD = "elsewhere" }
+    postgres_password = true
   }
 
   expect_failures = [var.env]
 }
 
-run "a_key_that_the_database_writes_is_a_host_key_without_database" {
+run "a_password_of_the_host_is_its_own_key_without_postgres_password" {
   command = plan
 
   variables {
-    env = { CONNECTION_STRING = "postgresql://elsewhere" }
+    env = { POSTGRES_PASSWORD = "elsewhere" }
   }
 
   assert {
-    condition     = dokploy_compose.this.env == "CONNECTION_STRING=postgresql://elsewhere\n"
-    error_message = "A host's CONNECTION_STRING without database is not its own key."
+    condition     = dokploy_compose.this.env == "POSTGRES_PASSWORD=elsewhere\n"
+    error_message = "A host's POSTGRES_PASSWORD without postgres_password is not its own key."
   }
 }
 
@@ -154,14 +140,4 @@ run "a_key_that_is_not_an_env_name_is_refused" {
   }
 
   expect_failures = [var.env]
-}
-
-run "a_role_that_is_not_a_postgres_name_is_refused" {
-  command = plan
-
-  variables {
-    database = { role = "my-app" }
-  }
-
-  expect_failures = [var.database]
 }

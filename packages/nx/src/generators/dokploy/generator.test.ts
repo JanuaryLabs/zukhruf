@@ -153,10 +153,7 @@ void test.each(Object.entries(hosts), ([hostMode, hostOptions]) =>
           ALLOWED_ORIGINS: 'https://acme.example.com',
           DEPLOYMENT_ENVIRONMENT: 'production',
         });
-        assert.equal(
-          /^ {2}database {5}= \{ role = "acme" \}$/m.test(main),
-          postgres,
-        );
+        assert.equal(/^ {2}postgres_password = true$/m.test(main), postgres);
         assert.equal(
           /^ {2}registry {5}= \{ username = "octocat", password = var\.ghcr_pull_token \}$/m.test(
             main,
@@ -323,22 +320,6 @@ test('a new image follows a change of each project that the Dockerfile builds an
   assert.match(
     read(tree, '.github/workflows/deploy.yml'),
     /id: image\n {8}uses: JanuaryLabs\/zukhruf\/\.github\/actions\/affected-projects@main\n {8}with:\n {10}projects: '@acme\/backend @acme\/web @acme\/db'/,
-  );
-});
-
-test('the role of the module is the name, as Postgres takes it', async () => {
-  const tree = await workspace('packages/db');
-
-  await dokployGenerator(tree, {
-    api: 'apps/backend',
-    owner: 'acme',
-    name: 'my-app',
-    database: 'packages/db',
-  });
-
-  assert.match(
-    read(tree, `${production}/main.tf`),
-    /^ {2}database {5}= \{ role = "my_app" \}$/m,
   );
 });
 
@@ -589,15 +570,10 @@ void test.each([true, false], (postgres) =>
       owner: 'acme',
       ...(postgres ? { database: 'packages/db' } : {}),
     });
-    // The last two are the ones that the module writes for a database.
+    // The module writes the password.
     const env = {
       ...productionEnv(tree),
-      ...(postgres
-        ? {
-            POSTGRES_PASSWORD: 's3cret',
-            CONNECTION_STRING: 'postgresql://acme:s3cret@postgres:5432/acme',
-          }
-        : {}),
+      ...(postgres ? { POSTGRES_PASSWORD: 's3cret' } : {}),
     };
 
     const { config, stderr } = await composeConfig(
@@ -902,7 +878,7 @@ void test.each(
   [
     ['backend', '', undefined],
     ['migrate', '', undefined],
-    // The text of 0.8.844: the value of the env file.
+    ['backend', '    environment:\n      CONNECTION_STRING:\n', undefined],
     ['migrate', '    environment:\n      - CONNECTION_STRING\n', undefined],
     [
       'migrate',
@@ -933,7 +909,7 @@ void test.each(
         return;
       }
       await assert.rejects(run, {
-        message: `The service ${service}-build-off in compose.yml has no environment.CONNECTION_STRING of its own, so production would give it a URL whose host is not in compose.yml. Give it the one of ${service}-build, then run @zukhruf/nx:dokploy again.`,
+        message: `The service ${service}-build-off in compose.yml has no environment.CONNECTION_STRING with a value of its own, and the env of production has none, so the service would start with no URL. Give it the one of ${service}-build, then run @zukhruf/nx:dokploy again.`,
       });
       assert.equal(read(tree, 'compose.yml'), compose);
     }),

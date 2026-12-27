@@ -8,7 +8,7 @@ const generatedLine = '**/.sdk-it/.project-hash';
 
 /**
  * #9894: a repo with the .dockerignore of node-app and prisma keeps the output
- * of its tests, its type check and its server out of the image's build
+ * of its tests and its type check out of the image's build
  * context, as that file does now. The file itself is the mark, because a repo
  * can have it with no sdk-it.config.ts. Only these lines are added, so another
  * line that the repo removed stays away.

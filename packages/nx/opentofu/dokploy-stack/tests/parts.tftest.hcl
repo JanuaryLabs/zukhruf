@@ -35,7 +35,7 @@ run "registry_adds_one_ghcr_registry_named_after_the_stack" {
   }
 }
 
-run "no_registry_and_no_database_add_no_registry_and_no_password" {
+run "no_registry_and_no_postgres_password_add_no_registry_and_no_password" {
   command = plan
 
   assert {
@@ -45,7 +45,7 @@ run "no_registry_and_no_database_add_no_registry_and_no_password" {
 
   assert {
     condition     = length(random_password.postgres) == 0
-    error_message = "database = null added a password."
+    error_message = "postgres_password = false added a password."
   }
 }
 

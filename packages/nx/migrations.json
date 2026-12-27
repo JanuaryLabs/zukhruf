@@ -262,7 +262,7 @@
     },
     "add-tool-output-dockerignore": {
       "version": "0.8.755",
-      "description": "The root .dockerignore that node-app or prisma wrote (it has the line **/.sdk-it/.project-hash) gets the lines **/test-results.xml, **/test-cpu.jsonl, **/.evlog and **/*.tsbuildinfo that are missing, as both write them now (#9894). The tests, the type check and the server write these files beside the source, so each run changed the build context and the next image build started again at COPY . . with nothing changed. Every other line stays, another generated line that the repo removed stays away, and a repo with no .dockerignore, or with one of its own, gets no change.",
+      "description": "The root .dockerignore that node-app or prisma wrote (it has the line **/.sdk-it/.project-hash) gets the lines **/test-results.xml, **/test-cpu.jsonl and **/*.tsbuildinfo that are missing, as both write them now (#9894; up to 0.8.848 also **/.evlog, the folder of a log file that no backend writes any more). The tests and the type check write these files beside the source, so each run changed the build context and the next image build started again at COPY . . with nothing changed. Every other line stays, another generated line that the repo removed stays away, and a repo with no .dockerignore, or with one of its own, gets no change.",
       "implementation": "./dist/migrations/update-0-8-755/add-tool-output-dockerignore.js"
     },
     "correct-strict-lint-findings": {
@@ -374,6 +374,11 @@
       "version": "0.8.847",
       "description": "A test of each backend that node-app wrote starts the service of compose.yml in a stack of its own, and no process (#11416, ADR 0043 decision 12). When src/testing/server.ts and src/app.test.ts are as the generators wrote them, src/testing/stack.ts and the new test replace them, with the database of prisma, the settings of auth and each plain value that you added to env, package.json of the backend gets the packages of the harness in place of @zukhruf/process, and allowScripts of the root package.json gets ssh2: false and cpu-features: false where they are missing. Else both stay, with one next step. Each service of an app gets a health check that starts at once, the telemetry MCP server answers to its service name, .gitignore and .dockerignore leave out the logs of the stacks, .dockerignore leaves out the tests and compose.yml too, and the cache key of test, and of test-bun where the workspace has it, has compose.yml and .dockerignore. A .dockerignore or allowed hosts of your own stay, with one next step for each that says what to add.",
       "implementation": "./dist/migrations/update-0-8-847/test-backends-in-stack.js"
+    },
+    "name-dokploy-stack-password": {
+      "version": "0.8.850",
+      "description": "The OpenTofu module dokploy-stack, which each host calls at main, has the input postgres_password (true or false) in place of database, and writes no CONNECTION_STRING into the env of the stack (#11645, ADR 0043 decision 13). No file changes. Each infra project with a main.tf that passes database to the module gets one next step with three edits: replace the argument by postgres_password = true, build the URL of each service that names ${CONNECTION_STRING} from POSTGRES_PASSWORD, and give the same line to each service that took CONNECTION_STRING from env_file. No plan reports a missing third edit: the deploy then starts that service with no CONNECTION_STRING. The password in the state stays.",
+      "implementation": "./dist/migrations/update-0-8-850/name-dokploy-stack-password.js"
     }
   },
   "packageJsonUpdates": {

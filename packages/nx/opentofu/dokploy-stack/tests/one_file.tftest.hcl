@@ -11,10 +11,10 @@ mock_provider "random" {
 }
 
 variables {
-  name         = "acme"
-  description  = "acme at acme.example.com - managed by OpenTofu"
-  app          = "backend"
-  compose_file = <<-EOT
+  name              = "acme"
+  description       = "acme at acme.example.com - managed by OpenTofu"
+  app               = "backend"
+  compose_file      = <<-EOT
     services:
       backend:
         extends:
@@ -31,7 +31,7 @@ variables {
         external: $${TRAEFIK_NETWORK_EXTERNAL:-false}
         name: $${TRAEFIK_NETWORK:-$${COMPOSE_PROJECT_NAME}_traefik}
   EOT
-  database     = { role = "acme" }
+  postgres_password = true
   env = {
     COMPOSE_PROFILES         = "backend,database,migrate"
     BACKEND_IMAGE            = "ghcr.io/acme/acme-backend:latest"
