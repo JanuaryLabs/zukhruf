@@ -1622,6 +1622,34 @@ void test.each([poolOfPostgresJs, ...savepointPaths], (path) =>
   }),
 );
 
+void test.each([poolOfPostgresJs, ...savepointPaths], (path) =>
+  test(`an inner transaction that asks for an isolation level, in a transaction of ${path.name}, which nobody reads, rolls the transaction back, which rejects with the TypeError`, async () => {
+    // Arrange
+    await using database = await new Postgres({
+      environment: process.env,
+    }).database();
+    await using opened = await openMessages(path, database);
+    const { queryable } = opened;
+
+    // Act
+    const outcome = queryable.transaction(async (transaction) => {
+      await transaction.query(insert, [1]);
+      void transaction.transaction((inner) => inner.query(insert, [2]), {
+        isolationLevel: 'serializable',
+      });
+      await transaction.query(insert, [3]);
+    });
+
+    // Assert
+    await assert.rejects(outcome, {
+      name: 'TypeError',
+      message:
+        "A transaction that runs cannot change its isolation level, and an inner transaction joins the outer one; it got 'serializable'.",
+    });
+    assert.deepEqual(await storedIds(queryable), []);
+  }),
+);
+
 const connectionRuns = {
   name: 'TypeError',
   message:

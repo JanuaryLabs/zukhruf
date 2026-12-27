@@ -1,5 +1,7 @@
 # Of a Postgres transaction and its inner ones, only the innermost that runs takes a call
 
+Superseded in part on 2026-12-27 (#11570) for the exception of an inner `transaction()` that is refused for its `isolationLevel`, and for the place of that check, which came before the check of the caller. That refusal now ends as each other refused call does: when nobody reads it, the outer transaction rolls back and rejects with it. Its check now comes last, after the aborted signal, the ended transaction and the running inner one ([ADR 0025](./0025-every-call-that-a-postgres-transaction-refuses-ends-the-same-way-and-the-checks-have-one-order.md)).
+
 Status: Accepted 2026-12-27 (backlog #11570).
 
 Decision-makers: Ezz, on 2026-12-27, for who refuses a statement beside an inner transaction. Asked "A plain statement on a transaction while an inner transaction of it runs: who refuses it?", he chose "@zukhruf/sql refuses". What a caller gets for a statement beside an inner transaction, and for one on an inner transaction that ended, was in the question. The main session of the item decided the rest from the records of this package: a `transaction()` on an inner transaction that ended, and how a refused `transaction()` ends when nobody reads it.

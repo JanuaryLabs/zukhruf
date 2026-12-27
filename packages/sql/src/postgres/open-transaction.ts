@@ -3,8 +3,8 @@ import { setImmediate as afterPendingReactions } from 'node:timers/promises';
 import { Lock, untilAborted } from '@zukhruf/async';
 
 import {
+  innerIsolationLevelRefused,
   joinedSignal,
-  refuseInnerIsolationLevel,
 } from './inner-transaction.ts';
 import {
   PostgresError,
@@ -424,19 +424,25 @@ export class OpenTransaction {
 
   /**
    * Runs the work of an inner `transaction()` of `outer` in this one: no
-   * savepoint, as on SQL Server (ADR 0013). A call that is barred runs no
-   * work, and ends as a barred statement does.
+   * savepoint, as on SQL Server (ADR 0013). A call that is refused, for its
+   * place or for its isolation level, runs no work, and ends as a refused
+   * statement does. When both hold, the place gives the error (ADR 0025).
    */
   join<T>(
     outer: TransactionView,
     work: (transaction: PostgresQueryable) => Promise<T>,
+    isolationLevel: PostgresIsolationLevel | undefined,
     signal: AbortSignal | undefined,
   ): Promise<T> {
     if (this.#phase !== 'open') return this.#refuse(signal);
-    const barred = this.#barred(outer);
-    if (barred === undefined) return this.#inner(work, signal);
+    const refused =
+      this.#barred(outer) ??
+      (isolationLevel === undefined
+        ? undefined
+        : { error: innerIsolationLevelRefused(isolationLevel) });
+    if (refused === undefined) return this.#inner(work, signal);
     return this.#unsent(
-      signal?.aborted === true ? { error: signal.reason } : barred,
+      signal?.aborted === true ? { error: signal.reason } : refused,
       signal,
     );
   }
@@ -702,11 +708,10 @@ class TransactionView implements PostgresQueryable {
       readonly isolationLevel?: PostgresIsolationLevel;
     },
   ): Promise<T> {
-    if (options?.isolationLevel !== undefined)
-      return refuseInnerIsolationLevel(options.isolationLevel);
     return this.#open.join(
       this,
       work,
+      options?.isolationLevel,
       joinedSignal(this.#signal, options?.signal),
     );
   }

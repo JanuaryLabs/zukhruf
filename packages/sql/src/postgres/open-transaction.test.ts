@@ -662,6 +662,30 @@ test('after the signal of the transaction aborted, the failures of a statement i
   }
 });
 
+test('after the signal of the transaction aborted, a late inner transaction with an isolation level rejects with the reason', async () => {
+  // Arrange
+  const { open } = transaction();
+  const reason = new Error('the caller left');
+  const isReason = (error: unknown) => error === reason;
+  const controller = new AbortController();
+  const opened = Promise.withResolvers<PostgresQueryable>();
+  const outcome = open.run(async (view) => {
+    opened.resolve(view);
+    await new Latch().wait();
+  }, controller.signal);
+  const view = await opened.promise;
+  controller.abort(reason);
+  await assert.rejects(outcome, isReason);
+
+  // Act
+  const late = view.transaction(async () => {}, {
+    isolationLevel: 'serializable',
+  });
+
+  // Assert
+  await assert.rejects(late, isReason);
+});
+
 /** The error of an ErrorResponse, whose severity both drivers give in `severity`. */
 const answer = (sqlState: string, message: string, severity = 'ERROR') =>
   new PostgresError(sqlState, message, { severity });
@@ -1257,14 +1281,32 @@ void test.each(
     }),
 );
 
-/** The two calls that a transaction can refuse. */
+/** The calls that a transaction can refuse. */
 const calls = {
-  'a statement': (at: PostgresQueryable) => at.query('refused', []),
-  'an inner transaction': (at: PostgresQueryable) =>
-    at.transaction((inner) => inner.query('refused', [])),
+  'a statement': (at: PostgresQueryable, options?: { signal: AbortSignal }) =>
+    at.query('refused', [], options),
+  'an inner transaction': (
+    at: PostgresQueryable,
+    options?: { signal: AbortSignal },
+  ) => at.transaction((inner) => inner.query('refused', []), options),
+  'an inner transaction with an isolation level': (
+    at: PostgresQueryable,
+    options?: { signal: AbortSignal },
+  ) =>
+    at.transaction((inner) => inner.query('refused', []), {
+      ...options,
+      isolationLevel: 'serializable',
+    }),
+};
+
+const levelRefused = {
+  name: 'TypeError',
+  message:
+    "A transaction that runs cannot change its isolation level, and an inner transaction joins the outer one; it got 'serializable'.",
 };
 
 const refusalOf = {
+  'on the transaction': levelRefused,
   'beside an inner transaction': innerRuns,
   'on an inner transaction that ended': closed,
 };
@@ -1274,6 +1316,18 @@ const refusals = [
   { call: 'an inner transaction', at: 'beside an inner transaction' },
   { call: 'a statement', at: 'on an inner transaction that ended' },
   { call: 'an inner transaction', at: 'on an inner transaction that ended' },
+  {
+    call: 'an inner transaction with an isolation level',
+    at: 'on the transaction',
+  },
+  {
+    call: 'an inner transaction with an isolation level',
+    at: 'beside an inner transaction',
+  },
+  {
+    call: 'an inner transaction with an isolation level',
+    at: 'on an inner transaction that ended',
+  },
 ] as const;
 
 /** Makes the refused call, and lets `settle` read it or leave it. */
@@ -1281,15 +1335,20 @@ async function refuse(
   outer: PostgresQueryable,
   { call, at }: (typeof refusals)[number],
   settle: (refused: Promise<unknown>) => Promise<void>,
+  options?: { signal: AbortSignal },
 ): Promise<void> {
+  if (at === 'on the transaction') {
+    await settle(calls[call](outer, options));
+    return;
+  }
   if (at === 'on an inner transaction that ended') {
     const ended = await outer.transaction(async (inner) => inner);
-    await settle(calls[call](ended));
+    await settle(calls[call](ended, options));
     return;
   }
   const gate = new Latch();
   const running = outer.transaction(() => gate.wait());
-  await settle(calls[call](outer));
+  await settle(calls[call](outer, options));
   gate.open();
   await running;
 }
@@ -1360,27 +1419,114 @@ void test.each(refusals, (refusal) =>
   }),
 );
 
-test('an inner transaction that a helper opens after the work resolved, and that nobody reads, rejects the transaction and is no unhandled rejection', async () => {
-  // Arrange
-  const { open, sent } = transaction();
-  const helpers: Promise<void>[] = [];
+void test.each(refusals, (refusal) =>
+  test(`${refusal.call} ${refusal.at}, with a signal that already aborted, which nobody reads, rejects the transaction with the reason and is no unhandled rejection`, async () => {
+    // Arrange
+    const { open, sent } = transaction();
+    const reason = new Error('the caller left');
 
-  // Act: the runner fails a test that has an unhandled rejection.
-  const outcome = open.run(async (view) => {
-    const help = async () => {
-      for (let reaction = 0; reaction < 100; reaction += 1)
-        await Promise.resolve();
-      void view.transaction((inner) => inner.query('late', []));
-    };
-    helpers.push(help());
+    // Act: the runner fails a test that has an unhandled rejection.
+    const outcome = open.run(async (outer) => {
+      await refuse(
+        outer,
+        refusal,
+        async (refused) => {
+          void refused;
+        },
+        { signal: AbortSignal.abort(reason) },
+      );
+      await outer.query('after', []);
+    }, undefined);
+
+    // Assert
+    await assert.rejects(outcome, (error) => error === reason);
+    await afterPendingReactions();
+    assert.deepEqual(sent, ['after']);
+  }),
+);
+
+void test.each(
+  [
+    {
+      first: 'on an inner transaction that ended',
+      then: 'beside an inner transaction',
+    },
+    {
+      first: 'beside an inner transaction',
+      then: 'on an inner transaction that ended',
+    },
+  ] as const,
+  ({ first, then }) =>
+    test(`of two refused statements that nobody reads, one ${first} and then one ${then}, the first rejects the transaction`, async () => {
+      // Arrange
+      const { open } = transaction();
+      const unread = async (refused: Promise<unknown>) => {
+        void refused;
+      };
+
+      // Act
+      const outcome = open.run(async (outer) => {
+        await refuse(outer, { call: 'a statement', at: first }, unread);
+        await refuse(outer, { call: 'a statement', at: then }, unread);
+      }, undefined);
+
+      // Assert
+      await assert.rejects(outcome, refusalOf[first]);
+    }),
+);
+
+test('a refusal that the work caught does not show that a statement before it was answered: the failure that a helper then reads after the work resolved rejects the transaction', async () => {
+  // Arrange
+  const answer = Promise.withResolvers<readonly PostgresRow[]>();
+  const open = new OpenTransaction(() => answer.promise);
+  const helpers: Promise<void>[] = [];
+  const outcome = open.run(async (outer) => {
+    helpers.push(
+      assert.rejects(outer.query('insert', []), { message: 'not sent' }),
+    );
+    await assert.rejects(
+      calls['an inner transaction with an isolation level'](outer),
+      levelRefused,
+    );
   }, undefined);
+  await afterPendingReactions();
+
+  // Act
+  answer.reject(new TypeError('not sent'));
 
   // Assert
-  await assert.rejects(outcome, closed);
+  await assert.rejects(outcome, { message: 'not sent' });
   await Promise.all(helpers);
-  await afterPendingReactions();
-  assert.deepEqual(sent, []);
 });
+
+void test.each(
+  [
+    'an inner transaction',
+    'an inner transaction with an isolation level',
+  ] as const,
+  (call) =>
+    test(`${call} that a helper opens after the work resolved, and that nobody reads, rejects the transaction and is no unhandled rejection`, async () => {
+      // Arrange
+      const { open, sent } = transaction();
+      const helpers: Promise<void>[] = [];
+
+      // Act: the runner fails a test that has an unhandled rejection.
+      const outcome = open.run(async (view) => {
+        const help = async () => {
+          for (let reaction = 0; reaction < 100; reaction += 1)
+            await Promise.resolve();
+          void calls[call](view);
+        };
+        helpers.push(help());
+      }, undefined);
+
+      // Assert
+      await assert.rejects(outcome, closed);
+      await Promise.all(helpers);
+      await afterPendingReactions();
+      assert.deepEqual(sent, []);
+    }),
+);
 
 test('a statement and a second inner transaction beside an inner one, with a signal that already aborted, reject with its reason', async () => {
   // Arrange
@@ -1439,6 +1585,15 @@ void test.each(
         const views = [];
         await open.run(async (view) => { views.push(view); }, undefined);
         void views[0].transaction(async () => {});`,
+    },
+    {
+      call: 'an inner transaction with an isolation level after the end',
+      message: closed.message,
+      script: `
+        const open = new OpenTransaction(async () => []);
+        const views = [];
+        await open.run(async (view) => { views.push(view); }, undefined);
+        void views[0].transaction(async () => {}, { isolationLevel: 'serializable' });`,
     },
     {
       call: 'a statement that its own signal withdrew after the decision to commit',
