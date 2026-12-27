@@ -8,6 +8,7 @@ import { gzipSync, zstdCompressSync } from 'node:zlib';
 import {
   type ColumnMetaData,
   type FileMetaData,
+  type RowGroup,
   parquetMetadata,
 } from 'hyparquet';
 import {
@@ -28,6 +29,7 @@ import { test } from '@zukhruf/parameterized-test';
 import {
   HfDatasetLayout,
   JsonQrels,
+  type QueryFormat,
   RefusedDataError,
   Topics,
 } from './index.ts';
@@ -808,6 +810,404 @@ void test.each(
     }),
 );
 
+// The row group `group` of a footer.
+function rowGroup({ row_groups }: FileMetaData, group: number): RowGroup {
+  const found = row_groups[group];
+  assert.ok(found);
+  return found;
+}
+
+// The qrels have 1,000 rows in each row group but the last, which has 260. No
+// column of theirs is a list, so each column chunk counts a value for each row.
+void test.each(
+  [
+    {
+      damage: 'a row group whose row count is below 0',
+      change: (metadata: FileMetaData) => {
+        rowGroup(metadata, 3).num_rows = -1n;
+      },
+      says: 'the row count of row group 3 is a whole number of 0 or more, not -1',
+    },
+    {
+      damage: 'a row group that lacks its row count',
+      change: (metadata: FileMetaData) => {
+        Reflect.deleteProperty(rowGroup(metadata, 0), 'num_rows');
+      },
+      says: 'the row count of row group 0 is a whole number of 0 or more, not undefined',
+    },
+    ...[2, 2.5, NaN].map((count) => ({
+      damage: `the row count ${count} as a DOUBLE`,
+      change: (metadata: FileMetaData) => {
+        Object.assign(rowGroup(metadata, 0), { num_rows: count });
+      },
+      says: `the row count of row group 0 is a whole number of 0 or more, not ${count}`,
+    })),
+    {
+      damage: 'a last row group that lacks a column chunk',
+      change: (metadata: FileMetaData) => {
+        rowGroup(metadata, 9).columns.pop();
+      },
+      says: 'row group 9 has 3 column chunks, one for each column of the schema, not 2',
+    },
+    {
+      damage: 'a first row group that lacks a column chunk',
+      change: (metadata: FileMetaData) => {
+        rowGroup(metadata, 0).columns.pop();
+      },
+      says: 'row group 0 has 3 column chunks, one for each column of the schema, not 2',
+    },
+    {
+      // hyparquet itself refuses one that has statistics, as it decodes them.
+      damage: 'a column chunk too many, which has no statistics',
+      change: (metadata: FileMetaData) => {
+        const { columns } = rowGroup(metadata, 0);
+        const extra = structuredClone(columns[2]);
+        assert.ok(extra?.meta_data);
+        delete extra.meta_data.statistics;
+        columns.push(extra);
+      },
+      says: 'row group 0 has 3 column chunks, one for each column of the schema, not 4',
+    },
+    {
+      damage: 'a column chunk that counts a value less than its rows',
+      change: (metadata: FileMetaData) => {
+        chunkOf(metadata, 0, 0).num_values = 999n;
+      },
+      says: 'column chunk 0 of row group 0, "query-id", counts 1000 values or more, at least one for each row, not 999',
+    },
+    {
+      damage: 'a column chunk that lacks its count of values',
+      change: (metadata: FileMetaData) => {
+        Reflect.deleteProperty(chunkOf(metadata, 1, 1), 'num_values');
+      },
+      says: 'column chunk 1 of row group 1, "corpus-id", counts 1000 values or more, at least one for each row, not undefined',
+    },
+    {
+      damage: 'a column chunk that counts a value more than its rows',
+      change: (metadata: FileMetaData) => {
+        chunkOf(metadata, 9, 2).num_values = 261n;
+      },
+      says: 'column chunk 2 of row group 9, "score", counts 260 values, one for each row, not 261',
+    },
+    {
+      damage: 'a row group that counts fewer rows than it has',
+      change: (metadata: FileMetaData) => {
+        rowGroup(metadata, 0).num_rows = 0n;
+      },
+      says: 'column chunk 0 of row group 0, "query-id", counts 0 values, one for each row, not 1000',
+    },
+    {
+      // An array cannot have so many rows, so without the check the read fails
+      // at once. A count that an array can have, such as 2^28, would end the
+      // process of the tests by memory.
+      damage: 'a row group that counts 2^60 rows',
+      change: (metadata: FileMetaData) => {
+        rowGroup(metadata, 0).num_rows = 2n ** 60n;
+      },
+      says: 'column chunk 0 of row group 0, "query-id", counts 1152921504606846976 values or more, at least one for each row, not 1000',
+    },
+    {
+      damage: 'a row group that counts 2^53 + 1 rows and 2^53 values',
+      change: (metadata: FileMetaData) => {
+        rowGroup(metadata, 0).num_rows = 2n ** 53n + 1n;
+        for (const column of [0, 1, 2])
+          chunkOf(metadata, 0, column).num_values = 2n ** 53n;
+      },
+      says: 'column chunk 0 of row group 0, "query-id", counts 9007199254740993 values or more, at least one for each row, not 9007199254740992',
+    },
+    {
+      // The words of hyparquet, which refuses it.
+      damage: 'a column chunk with no metadata',
+      change: (metadata: FileMetaData) => {
+        const chunk = rowGroup(metadata, 0).columns[1];
+        assert.ok(chunk);
+        delete chunk.meta_data;
+      },
+      says: 'parquet column metadata is undefined',
+    },
+  ],
+  ({ damage, change, says }) =>
+    test(`read refuses a parquet file whose footer has ${damage} with a RefusedDataError that names the file and shows the count`, async () => {
+      // Arrange
+      await using folder = await new TemporaryFiles().directory('counts-', {
+        files: {
+          ...SHARDS,
+          'data/test-00000-of-00001.parquet': withFooter(HUB_QRELS, change),
+        },
+      });
+
+      // Act
+      const read = new HfDatasetLayout({ split: 'test' }).read(
+        new DirFileSystem(folder.path),
+      );
+
+      // Assert
+      await assert.rejects(read, (error: unknown) => {
+        assert.ok(error instanceof RefusedDataError);
+        assert.equal(
+          error.message,
+          `data/test-00000-of-00001.parquet: cannot be decoded as parquet: ${says}`,
+        );
+        return true;
+      });
+    }),
+);
+
+const textColumn = (
+  name: string,
+  repetition_type: 'REQUIRED' | 'OPTIONAL' = 'OPTIONAL',
+) => ({
+  name,
+  type: 'BYTE_ARRAY' as const,
+  converted_type: 'UTF8' as const,
+  repetition_type,
+});
+
+// Three queries in two row groups. `tags` is a list, whose column chunk counts
+// each tag, and one value for a null and for an empty list: 3 values for the
+// two rows of the first row group.
+const LISTS = new Uint8Array(
+  parquetWriteBuffer({
+    columnData: [
+      { name: '_id', data: ['q1', 'q2', 'q3'] },
+      { name: 'tags', data: [['a', 'b'], [], null] },
+    ],
+    schema: [
+      { name: 'root', num_children: 2 },
+      textColumn('_id', 'REQUIRED'),
+      {
+        name: 'tags',
+        converted_type: 'LIST',
+        repetition_type: 'OPTIONAL',
+        num_children: 1,
+      },
+      { name: 'list', repetition_type: 'REPEATED', num_children: 1 },
+      textColumn('element'),
+    ],
+    rowGroupSize: 2,
+  }),
+);
+
+// The query is every field of its row.
+const EVERY_FIELD: QueryFormat<Readonly<Record<string, unknown>>> = {
+  fields: [],
+  parse: (fields) => fields,
+  stringify: (query) => query,
+};
+
+void test.each(
+  [
+    {
+      name: 'a column of lists, whose column chunk counts more values than rows',
+      file: LISTS,
+      queries: [
+        ['q1', { tags: ['a', 'b'] }],
+        ['q2', { tags: [] }],
+        ['q3', {}],
+      ],
+    },
+    {
+      // The writer cannot write one. The levels of its values are those of the
+      // list, whose repetition moves from the group to its field.
+      name: 'a field that is repeated in no repeated group, whose column chunk counts more values than rows',
+      file: withFooter(LISTS, ({ schema }) => {
+        const [, , tags, list, element] = schema;
+        assert.ok(tags);
+        assert.ok(list);
+        assert.ok(element);
+        delete tags.converted_type;
+        list.repetition_type = 'OPTIONAL';
+        element.repetition_type = 'REPEATED';
+      }),
+      queries: [
+        ['q1', { tags: { list: { element: ['a', 'b'] } } }],
+        ['q2', { tags: { list: null } }],
+        ['q3', {}],
+      ],
+    },
+    {
+      name: 'a column of lists of structs, whose column chunk counts more values than rows',
+      file: new Uint8Array(
+        parquetWriteBuffer({
+          columnData: [
+            { name: '_id', data: ['q1', 'q2'] },
+            { name: 'tags', data: [[{ a: 'x' }, { a: 'y' }], [{ a: 'z' }]] },
+          ],
+          schema: [
+            { name: 'root', num_children: 2 },
+            textColumn('_id', 'REQUIRED'),
+            {
+              name: 'tags',
+              converted_type: 'LIST',
+              repetition_type: 'OPTIONAL',
+              num_children: 1,
+            },
+            { name: 'list', repetition_type: 'REPEATED', num_children: 1 },
+            { name: 'element', repetition_type: 'OPTIONAL', num_children: 1 },
+            textColumn('a'),
+          ],
+        }),
+      ),
+      queries: [
+        ['q1', { tags: [{ a: 'x' }, { a: 'y' }] }],
+        ['q2', { tags: [{ a: 'z' }] }],
+      ],
+    },
+    {
+      name: 'a struct column of two fields, which has two column chunks',
+      file: new Uint8Array(
+        parquetWriteBuffer({
+          columnData: [
+            { name: '_id', data: ['q1', 'q2'] },
+            {
+              name: 'source',
+              data: [
+                { site: 'x', page: 'y' },
+                { site: 'z', page: 'w' },
+              ],
+            },
+          ],
+          schema: [
+            { name: 'root', num_children: 2 },
+            textColumn('_id', 'REQUIRED'),
+            { name: 'source', repetition_type: 'OPTIONAL', num_children: 2 },
+            textColumn('site'),
+            textColumn('page'),
+          ],
+        }),
+      ),
+      queries: [
+        ['q1', { source: { site: 'x', page: 'y' } }],
+        ['q2', { source: { site: 'z', page: 'w' } }],
+      ],
+    },
+  ] satisfies {
+    name: string;
+    file: Uint8Array;
+    queries: [string, Record<string, unknown>][];
+  }[],
+  ({ name, file, queries }) =>
+    test(`readTopics gives every row of a parquet file with ${name}`, async () => {
+      // Arrange
+      await using folder = await new TemporaryFiles().directory('nested-', {
+        files: { ...SHARDS, 'queries/test-00000-of-00001.parquet': file },
+      });
+
+      // Act
+      const read = await new HfDatasetLayout({
+        split: 'test',
+        queries: EVERY_FIELD,
+      }).readTopics(new DirFileSystem(folder.path));
+
+      // Assert
+      assert.deepEqual(read.queries, new Map<string, unknown>(queries));
+    }),
+);
+
+void test.each(
+  [
+    {
+      damage: 'whose column of lists counts fewer values than rows',
+      column: 1,
+      values: 1n,
+      says: 'column chunk 1 of row group 0, "tags.list.element", counts 2 values or more, at least one for each row, not 1',
+    },
+    {
+      damage:
+        'whose column beside a column of lists counts a value more than its rows',
+      column: 0,
+      values: 3n,
+      says: 'column chunk 0 of row group 0, "_id", counts 2 values, one for each row, not 3',
+    },
+  ],
+  ({ damage, column, values, says }) =>
+    test(`readTopics refuses a parquet file ${damage} with a RefusedDataError that names the file and the column`, async () => {
+      // Arrange
+      await using folder = await new TemporaryFiles().directory('lists-', {
+        files: {
+          ...SHARDS,
+          'queries/test-00000-of-00001.parquet': withFooter(
+            LISTS,
+            (metadata) => {
+              chunkOf(metadata, 0, column).num_values = values;
+            },
+          ),
+        },
+      });
+
+      // Act
+      const read = new HfDatasetLayout({
+        split: 'test',
+        queries: EVERY_FIELD,
+      }).readTopics(new DirFileSystem(folder.path));
+
+      // Assert
+      await assert.rejects(read, (error: unknown) => {
+        assert.ok(error instanceof RefusedDataError);
+        assert.equal(
+          error.message,
+          `queries/test-00000-of-00001.parquet: cannot be decoded as parquet: ${says}`,
+        );
+        return true;
+      });
+    }),
+);
+
+void test('readTopics refuses a parquet file for the false row count of its second row group before it reads the first, whose first row has an empty _id', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('order-', {
+    files: {
+      ...SHARDS,
+      'queries/test-00000-of-00001.parquet': withFooter(
+        parquet([
+          strings('_id', ['', 'q2', 'q3']),
+          strings('text', ['one', 'two', 'three']),
+        ]),
+        (metadata) => {
+          rowGroup(metadata, 1).num_rows = -1n;
+        },
+      ),
+    },
+  });
+
+  // Act
+  const read = new HfDatasetLayout({ split: 'test' }).readTopics(
+    new DirFileSystem(folder.path),
+  );
+
+  // Assert
+  await assert.rejects(read, (error: unknown) => {
+    assert.ok(error instanceof RefusedDataError);
+    assert.equal(
+      error.message,
+      'queries/test-00000-of-00001.parquet: cannot be decoded as parquet: the row count of row group 1 is a whole number of 0 or more, not -1',
+    );
+    return true;
+  });
+});
+
+void test('readTopics reads a parquet shard of 0 rows as no documents', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('no-rows-', {
+    files: {
+      ...SHARDS,
+      'corpus/test-00001-of-00002.parquet': parquet([
+        strings('_id', []),
+        strings('text', []),
+      ]),
+    },
+  });
+
+  // Act
+  const { corpus } = await new HfDatasetLayout({ split: 'test' }).readTopics(
+    new DirFileSystem(folder.path),
+  );
+
+  // Assert
+  const ids = (await Array.fromAsync(corpus)).map(([id]) => id);
+  assert.deepEqual(ids, ['d1', 'd2', 'd3']);
+});
+
 // The queries that the writer makes: one row group, and no dictionary.
 void test.each(
   [
@@ -824,6 +1224,25 @@ void test.each(
       change: (metadata: FileMetaData, footerStart: bigint) => {
         const chunk = chunkOf(metadata, 0, 1);
         chunk.total_compressed_size = footerStart - chunk.data_page_offset;
+      },
+    },
+    {
+      name: 'counts 0 rows for the whole file, as some writers do',
+      change: (metadata: FileMetaData) => {
+        metadata.num_rows = 0n;
+      },
+    },
+    {
+      name: 'has a group with no children, which has no column chunk',
+      change: ({ schema }: FileMetaData) => {
+        const [root] = schema;
+        assert.ok(root);
+        root.num_children = 3;
+        schema.push({
+          name: 'empty',
+          repetition_type: 'OPTIONAL',
+          num_children: 0,
+        });
       },
     },
     {

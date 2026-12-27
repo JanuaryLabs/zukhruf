@@ -4,8 +4,10 @@ import {
   type AsyncBuffer,
   type ColumnMetaData,
   type FileMetaData,
+  type SchemaTree,
   parquetMetadataAsync,
   parquetReadObjects,
+  parquetSchema,
 } from 'hyparquet';
 import { compressors } from 'hyparquet-compressors';
 
@@ -13,7 +15,7 @@ import { type FileSystem, RandomAccessFile } from '@zukhruf/fs';
 
 import { RefusedDataError } from '../refused-data-error.ts';
 import type { Placed, RowFile } from './row-file.ts';
-import { Row } from './row.ts';
+import { Row, valueText } from './row.ts';
 
 /**
  * A parquet file, which hyparquet reads one row group at a time, with every
@@ -113,6 +115,63 @@ function endsBefore(
   return data <= footerStart && (dictionary || data) + size <= footerStart;
 }
 
+// hyparquet does not check the counts either: it builds as many rows as a row
+// group counts, so a count that is far too high ends the process by memory.
+// The row count of the whole file is not checked: some writers leave it at 0.
+function assertCounts(metadata: FileMetaData): void {
+  const leaves = parquetSchema(metadata).children.flatMap((column) =>
+    leavesIn(column, false),
+  );
+  for (const [group, { num_rows, columns }] of metadata.row_groups.entries()) {
+    if (!isCount(num_rows))
+      throw new Error(
+        `the row count of row group ${group} is a whole number of 0 or more, not ${valueText(num_rows)}`,
+      );
+    if (columns.length !== leaves.length)
+      throw new Error(
+        `row group ${group} has ${leaves.length} column chunks, one for each column of the schema, not ${columns.length}`,
+      );
+    for (const [place, { name, repeated }] of leaves.entries()) {
+      const chunk = columns[place]?.meta_data;
+      // hyparquet refuses it when it plans the read of the row group.
+      if (chunk === undefined) continue;
+      const { num_values } = chunk;
+      // A function, since the text of each good chunk costs far more than its
+      // checks.
+      const counts = () =>
+        `column chunk ${place} of row group ${group}, ${valueText(name)}, counts ${num_rows} values`;
+      // A null counts as a value, and so does an empty list.
+      if (!isCount(num_values) || num_values < num_rows)
+        throw new Error(
+          `${counts()} or more, at least one for each row, not ${valueText(num_values)}`,
+        );
+      if (!repeated && num_values !== num_rows)
+        throw new Error(
+          `${counts()}, one for each row, not ${valueText(num_values)}`,
+        );
+    }
+  }
+}
+
+// A column of the schema that has a column chunk of its own.
+interface Leaf {
+  readonly name: string;
+  // Whether one row can hold several of its values, as a list does.
+  readonly repeated: boolean;
+}
+
+// The format gives the column chunks of a row group in the order of the leaves.
+function leavesIn(
+  { path, element, children }: SchemaTree,
+  inRepeated: boolean,
+): Leaf[] {
+  const repeated = inRepeated || element.repetition_type === 'REPEATED';
+  if (children.length > 0)
+    return children.flatMap((child) => leavesIn(child, repeated));
+  // Only a group has no type, and a group with no children has no chunk.
+  return element.type === undefined ? [] : [{ name: path.join('.'), repeated }];
+}
+
 // hyparquet types a field that damaged metadata lacks as if it were there.
 function isCount(field: unknown): field is bigint {
   return typeof field === 'bigint' && field >= 0n;
@@ -149,6 +208,7 @@ class Decoder {
         metadata,
         BigInt(this.#file.byteLength - 8 - metadata.metadata_length),
       );
+      assertCounts(metadata);
       return metadata;
     });
   }

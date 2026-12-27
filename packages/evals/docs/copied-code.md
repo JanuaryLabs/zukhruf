@@ -45,11 +45,11 @@ The paired bootstrap, the shell of the report page and the verdicts of many scor
 - The pair stays in two places on purpose: the two decoders give a lack of memory another meaning, and one class of `@zukhruf/fs` around each failed read would hide the code of the disk's error ([fs ADR 0025](../../fs/docs/adr/0025-a-random-access-file-fills-each-range-and-each-decoder-keeps-its-own-set-of-read-errors.md)). The reader of the ranges itself is `RandomAccessFile` of `@zukhruf/fs` (#8994).
 - A fix to one copy is made in both, and the commit names both files.
 
-**The check that each column chunk of a Parquet file is in the bytes before the footer (source code).**
+**The check that each column chunk of a Parquet file is in the bytes before the footer, and the checks of the counts of the footer (source code).**
 
-- Places: `assertChunksBeforeFooter`, `endsBefore` and `isCount` in `src/ranking/parquet-file.ts` (copy, #11465) and `endsBeforeFooter` and `isCount` in elt's `packages/codecs/parquet/src/parquet-file.ts` (source, elt codec ADR 0002).
-- Same: the offset, the dictionary offset if there is one, and the size are whole numbers of 0 or more, the data starts at or before the footer, and the chunk ends at or before it. A dictionary offset of 0 means no dictionary.
-- Changed: elt throws its `DamagedParquetError`, and also checks the count of rows, of chunks and of values; here the refusal is a `RefusedDataError`, and a chunk with no metadata or in another file is left to hyparquet, which refuses it.
+- Places: `assertChunksBeforeFooter`, `endsBefore`, `assertCounts`, `leavesIn` and `isCount` in `src/ranking/parquet-file.ts` (copy, #11465 and #11477) and `endsBeforeFooter`, `rowGroups`, `withLeaves`, `leavesIn` and `isCount` in elt's `packages/codecs/parquet/src/parquet-file.ts` (source, elt codec ADR 0002).
+- Same: the offset, the dictionary offset if there is one, and the size are whole numbers of 0 or more, the data starts at or before the footer, and the chunk ends at or before it. A dictionary offset of 0 means no dictionary. The row count of a row group is a whole number of 0 or more, a row group has one column chunk for each leaf of the schema, and a column chunk counts at least as many values as rows.
+- Changed: elt throws its `DamagedParquetError`; here the refusal is a `RefusedDataError` that shows the count, and a chunk with no metadata or in another file is left to hyparquet, which refuses it. Only here does a leaf that is not in a repeated field have exactly as many values as rows (#11477). `leavesIn` gives the name of a leaf and whether it is repeated here, and its schema tree and its repetitions in elt. Only here is a group with no children no leaf (#11477): elt counts it as one, so it refuses a file that holds such a group.
 - A fix to one copy is made in both, and the commit names both files.
 
 **The readers of a JSON result that name the path they refuse (source code).**

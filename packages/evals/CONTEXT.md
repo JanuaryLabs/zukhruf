@@ -315,7 +315,7 @@ One JSON object of a JSON Lines file, or one row of a parquet file, that `./rank
 _Avoid_: record (a host's query, ranking ADR 0019)
 
 **Row group**:
-A block of rows of a parquet file, whose columns are compressed one by one, so a reader decodes one row group without the others. The footer of the file names the byte range of each. hyparquet reads a corpus one row group at a time, and `get` of a parquet corpus decodes the one row group that holds its row: 1,000 rows or fewer in each Hugging Face file measured (ranking ADR 0022).
+A block of rows of a parquet file, whose columns are compressed one by one, so a reader decodes one row group without the others. The footer of the file counts the rows of each, and names the byte range and the number of values of each of its column chunks, one chunk for each leaf of the schema. A layout refuses a file whose byte ranges or counts do not fit. hyparquet reads a corpus one row group at a time, and `get` of a parquet corpus decodes the one row group that holds its row: 1,000 rows or fewer in each Hugging Face file measured (ranking ADR 0022).
 _Avoid_: page (a part of one column inside a row group), chunk, batch
 
 **Split files**:
