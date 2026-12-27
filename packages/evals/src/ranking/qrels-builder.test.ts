@@ -109,6 +109,32 @@ void test.each(
 
 void test.each(
   [
+    { keys: { query: '' }, role: 'query' },
+    { keys: { document: '' }, role: 'document' },
+    { keys: { grade: '' }, role: 'grade' },
+  ],
+  ({ keys, role }) =>
+    test(`new QrelsBuilder refuses an empty ${role} key with a RangeError`, () => {
+      assert.throws(
+        () => new QrelsBuilder(keys),
+        new RangeError(
+          `The ${role} key of the rows of qrels is a non-empty string, not ""`,
+        ),
+      );
+    }),
+);
+
+test('new QrelsBuilder takes only the query, the document and the grade of its argument as keys, not an empty title', () => {
+  const columns = { query: 'q', document: 'd', grade: 'g', title: '' };
+
+  const builder = new QrelsBuilder(columns);
+
+  builder.add(new Row('qrels.parquet: row 1', { q: 'q1', d: 'd1', g: 2 }));
+  assert.deepEqual(builder.build().case('q1').expected, new Map([['d1', 2]]));
+});
+
+void test.each(
+  [
     {
       refusal: 'a grade of 1.5',
       fields: { 'query-id': 'q1', 'corpus-id': 'd2', score: 1.5 },

@@ -149,6 +149,51 @@ test('new JsonLinesQrels refuses one key for two roles with a RangeError', () =>
   );
 });
 
+void test.each(
+  [
+    { keys: { query: '' }, role: 'query' },
+    { keys: { document: '' }, role: 'document' },
+    { keys: { grade: '' }, role: 'grade' },
+  ],
+  ({ keys, role }) =>
+    test(`new JsonLinesQrels refuses an empty ${role} key with a RangeError`, () => {
+      assert.throws(
+        () => new JsonLinesQrels(keys),
+        new RangeError(
+          `The ${role} key of the JSON Lines qrels is a non-empty string, not ""`,
+        ),
+      );
+    }),
+);
+
+test('new JsonLinesQrels refuses two empty keys as an empty key, not as one key for two roles', () => {
+  assert.throws(
+    () => new JsonLinesQrels({ document: '', grade: '' }),
+    new RangeError(
+      'The document key of the JSON Lines qrels is a non-empty string, not ""',
+    ),
+  );
+});
+
+test('jsonLinesQrels.parse reads a key of spaces, as only the empty string is no key', () => {
+  const qrels = new JsonLinesQrels({ query: '  ' }).parse(
+    '{"  ": "q1", "corpus-id": "d1", "score": 1}\n',
+  );
+
+  assert.deepEqual(qrels.case('q1').expected, new Map([['d1', 1]]));
+});
+
+test('a file of qrels whose query key is the empty string has no format that reads it, by decision (ranking ADR 0028): the host renames the key first', () => {
+  const text = '{"": "q1", "corpus-id": "d1", "score": 1}\n';
+
+  assert.throws(
+    () => new JsonLinesQrels({ query: '' }).parse(text),
+    new RangeError(
+      'The query key of the JSON Lines qrels is a non-empty string, not ""',
+    ),
+  );
+});
+
 test('jsonLinesRun.parse reads a line for each query under the keys of the host, ranks the documents by score as trec_eval does, and names the run as it is told', () => {
   const text = [
     '{"query": "q1", "top": [{"ref": "a", "score": 0.5}, {"ref": "c", "score": 0.9}, {"ref": "b", "score": 0.5}], "latency": 12}',
@@ -301,6 +346,24 @@ void test.each(
   ({ keys, message }) =>
     test(`new JsonLinesRun refuses one key for two roles of a line or of an entry: ${JSON.stringify(keys)}`, () => {
       assert.throws(() => new JsonLinesRun(keys), message);
+    }),
+);
+
+void test.each(
+  [
+    { role: 'query', holder: 'lines' },
+    { role: 'documents', holder: 'lines' },
+    { role: 'document', holder: 'entries' },
+    { role: 'score', holder: 'entries' },
+  ],
+  ({ role, holder }) =>
+    test(`new JsonLinesRun refuses an empty ${role} key with a RangeError`, () => {
+      assert.throws(
+        () => new JsonLinesRun({ ...hostKeys, [role]: '' }),
+        new RangeError(
+          `The ${role} key of the ${holder} of a JSON Lines run is a non-empty string, not ""`,
+        ),
+      );
     }),
 );
 

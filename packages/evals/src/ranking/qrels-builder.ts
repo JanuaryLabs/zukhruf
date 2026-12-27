@@ -22,7 +22,7 @@ export class QrelsBuilder {
   readonly #keys: QrelsKeys;
   readonly #grades = new Judgments();
 
-  /** A key that two roles take is a `RangeError`, as in `JsonLinesQrels`. */
+  /** An empty key and a key that two roles take are each a `RangeError`, as in `JsonLinesQrels`. */
   constructor(keys?: Partial<QrelsKeys>) {
     this.#keys = qrelsKeys(keys, 'rows of qrels');
   }
@@ -66,17 +66,24 @@ export function qrelsKeys(
     grade: 'score',
     ...keys,
   };
-  distinct(all, rows);
+  checkKeys(
+    { query: all.query, document: all.document, grade: all.grade },
+    rows,
+  );
   return all;
 }
 
-/** Refuses keys of which two roles take one. */
-export function distinct(
+/** Refuses an empty key, and a key that two roles take. */
+export function checkKeys(
   keys: Readonly<Record<string, string>>,
   format: string,
 ): void {
   const roles = Object.entries(keys);
   for (const [at, [role, key]] of roles.entries()) {
+    if (key === '')
+      throw new RangeError(
+        `The ${role} key of the ${format} is a non-empty string, not ""`,
+      );
     const other = roles.slice(0, at).find(([, each]) => each === key);
     if (other !== undefined)
       throw new RangeError(

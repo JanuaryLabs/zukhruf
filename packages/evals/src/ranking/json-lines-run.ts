@@ -1,7 +1,7 @@
 import { isJsonObject } from '../json/is-json-object.ts';
 import { RefusedDataError } from '../refused-data-error.ts';
 import { textRows } from './json-lines-rows.ts';
-import { distinct } from './qrels-builder.ts';
+import { checkKeys } from './qrels-builder.ts';
 import { Row } from './row.ts';
 import type { RunFormat } from './run-format.ts';
 import { Run } from './run.ts';
@@ -28,13 +28,13 @@ export type JsonLinesRunKeys = {
 export class JsonLinesRun implements RunFormat {
   readonly #keys: JsonLinesRunKeys;
 
-  /** A key that another role of a line, or of an entry, also takes is a RangeError. */
+  /** An empty key, and a key that another role of a line, or of an entry, also takes, are each a RangeError. */
   constructor(keys: JsonLinesRunKeys) {
-    distinct(
+    checkKeys(
       { query: keys.query, documents: keys.documents },
       'lines of a JSON Lines run',
     );
-    distinct(
+    checkKeys(
       { document: keys.document, score: keys.score },
       'entries of a JSON Lines run',
     );
