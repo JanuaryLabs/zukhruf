@@ -27,16 +27,18 @@ test('the .env.example is the generator’s, and a .env that is there stays', as
   assert.equal(tree.read('apps/backend/.env', 'utf-8'), 'PORT=1\n');
 });
 
-test('the example names the variables of the collector and sets none, also after a second run', async () => {
+test('the example names the collector of the stack and the variable of its headers, also after a second run', async () => {
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
   const first = generatedFile(tree, 'apps/backend/.env.example');
 
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
 
-  assert.match(first, /^# OTEL_EXPORTER_OTLP_ENDPOINT=/m);
+  assert.match(
+    first,
+    /^OTEL_EXPORTER_OTLP_ENDPOINT=http:\/\/telemetry-collector:4318$/m,
+  );
   assert.match(first, /^# OTEL_EXPORTER_OTLP_HEADERS=/m);
-  assert.doesNotMatch(first, /^OTEL_/m);
   assert.equal(generatedFile(tree, 'apps/backend/.env.example'), first);
 });
 

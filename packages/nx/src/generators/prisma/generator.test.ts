@@ -193,6 +193,7 @@ test('the up target starts the local Postgres, waits for it, and migrates only i
         NODE_ENV: 'production',
         CONNECTION_STRING:
           'postgresql://postgres:postgres@127.0.0.1:5435/meddit',
+        DATABASE_PORT: '5435',
       },
     },
   });

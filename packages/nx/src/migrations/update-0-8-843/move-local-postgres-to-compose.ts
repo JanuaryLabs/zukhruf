@@ -15,6 +15,7 @@ import {
   ComposeFileError,
   asRecord,
   composePath,
+  readComposeRoot,
   readComposeServices,
 } from '../../generators/compose.ts';
 import {
@@ -39,7 +40,13 @@ import {
 } from './written-before-stack-database.ts';
 
 const name = 'move-local-postgres-to-compose';
-const composeDevPath = 'compose.dev.yml';
+export const composeDevPath = 'compose.dev.yml';
+
+/** The second of the steps by hand, for a target that names compose.dev.yml. */
+export const targetsByHand = `(2) In each target that names ${composeDevPath}, name ${composePath}, end the command of down with "down database", and give the env of up DATABASE_PORT with the port of its CONNECTION_STRING.`;
+
+/** What a person does while the database is still in compose.dev.yml. */
+export const stepsByHand = `serve runs a backend in a container, which cannot reach a Postgres on 127.0.0.1. By hand: (1) move the service database and its volume from ${composeDevPath} into ${composePath}, and give the service profiles: [database]. When ${composePath} already has a volume database, give the moved one another key. When one of the two files has a name, the volume has one, or its key is another one now, give the volume in ${composePath} the name that docker volume ls prints, so the data stays. ${targetsByHand} (3) Delete ${composeDevPath} when nothing else is in it. (4) Run npx nx g @zukhruf/nx:prisma <db package> --backend <backend> for each pair: it writes the rest`;
 
 /**
  * #11645, ADR 0043 decisions 10 and 13: the Postgres of compose.dev.yml becomes
@@ -61,9 +68,7 @@ export default async function moveLocalPostgresToCompose(
   );
   const manifests = movedManifests(tree);
   const stays = (why: string) => ({
-    nextSteps: [
-      `${name}: ${why}, so nothing changed. serve runs a backend in a container, which cannot reach a Postgres on 127.0.0.1. By hand: move the service database of ${composeDevPath} to ${composePath}, delete ${composeDevPath} with the targets that name it, and run npx nx g @zukhruf/nx:prisma <db package> --backend <backend> for each pair: it writes the rest`,
-    ],
+    nextSteps: [`${name}: ${why}, so nothing changed. ${stepsByHand}`],
   });
   if (own === undefined)
     return stays(
@@ -78,6 +83,17 @@ export default async function moveLocalPostgresToCompose(
     (path) => [path, tree.read(path)] as const,
   );
   try {
+    const { name: project, volumes } = readComposeRoot(tree);
+    // The name of the project is in the name of the volume.
+    if (project !== undefined)
+      return stays(
+        `${composePath} has a name of its own, so its volume would be a new and empty one`,
+      );
+    const volume = asRecord(asRecord(volumes)?.['database']) ?? {};
+    if (Object.keys(volume).length > 0)
+      return stays(
+        `${composePath} has a volume database with keys of its own, so the Postgres would start on that one`,
+      );
     if (readComposeServices(tree)['database'] !== undefined)
       return stays(`${composePath} already has a service database`);
     // The database of the file comes first: the server starts with it.
@@ -133,7 +149,12 @@ function readDevDatabase(
   const document = parseDocument(text);
   if (document.errors.length > 0) return undefined;
   const file = asRecord(document.toJS());
-  const { database: service, ...others } = asRecord(file?.['services']) ?? {};
+  const { name, services, volumes, ...rootKeys } = file ?? {};
+  const { database: volume, ...otherVolumes } = asRecord(volumes) ?? {};
+  const { database: service, ...others } = asRecord(services) ?? {};
+  // Another name of the project or of the volume is another volume in Docker.
+  if (name !== undefined || Object.keys(asRecord(volume) ?? {}).length > 0)
+    return undefined;
   const { ports, environment } = asRecord(service) ?? {};
   const [entry = ''] = Array.isArray(ports) ? ports.map(String) : [];
   const port = /^127\.0\.0\.1:(\d+):5432$/.exec(entry)?.[1];
@@ -147,10 +168,10 @@ function readDevDatabase(
   const [first = ''] = written;
   if (!isDeepStrictEqual(service, readDatabase(parse(first)))) return undefined;
   const known = new Set(written.flatMap(comments));
-  const rest =
-    Object.keys(others).length === 0
-      ? undefined
-      : withoutDatabase(document, known);
+  const hasOthers = Object.keys(others).length > 0;
+  if (!hasOthers && Object.keys({ ...otherVolumes, ...rootKeys }).length > 0)
+    return undefined;
+  const rest = hasOthers ? withoutDatabase(document, known) : undefined;
   const isNeeded = /\bdatabase\b/.test(JSON.stringify(others));
   const kept = new Set(comments(rest ?? ''));
   const losesComment = comments(text).some(
@@ -182,7 +203,7 @@ const comments = (text: string) =>
     .filter((line) => line.startsWith('#'));
 
 /** The db packages whose database is on the Postgres of this machine. */
-function localPackages(tree: Tree, roots: string[]): DbPackage[] {
+export function localPackages(tree: Tree, roots: string[]): DbPackage[] {
   const projects = [...getProjects(tree).values()];
   return roots.flatMap((projectRoot) => {
     const { name: packageName } = readJson<ProjectManifest>(

@@ -32,6 +32,7 @@ import {
 } from '../init/nx-json.ts';
 import { insertAt } from '../insert-at.ts';
 import { dockerignore } from '../node-app/image/dockerignore.ts';
+import { laptopSwitches } from '../node-app/image/stack-switches.ts';
 import { nodeAppDirectory } from '../node-app/node-app.ts';
 import { serverBuildOf } from '../node-app/server-build/server-builds.ts';
 import { envSchemaMarker } from '../node-app/source/env.ts';
@@ -66,7 +67,6 @@ import {
 import {
   addDatabaseServices,
   connectService,
-  laptopSwitches,
   namesPort,
   publishedPort,
 } from './stack.ts';
@@ -279,7 +279,8 @@ export default async function prismaGenerator(
 /**
  * The targets of the Postgres of compose.yml. up starts it, waits for its
  * healthcheck and applies the migrations; its env names the local database, so
- * a CONNECTION_STRING in the shell never gets them. down stops it, with the
+ * a CONNECTION_STRING in the shell never gets them, and Compose publishes the
+ * port of that URL. down stops it, with the
  * services that need it, and keeps the volume. `rootOffset` leads from the db
  * package to the workspace root.
  */
@@ -301,6 +302,8 @@ export function localDatabaseTargets(
         env: {
           NODE_ENV: 'production',
           CONNECTION_STRING: localConnectionString(database),
+          // The shell wins over the root .env, which Git ignores.
+          DATABASE_PORT: String(database.port),
         },
       },
     },
@@ -312,7 +315,7 @@ export function localDatabaseTargets(
 }
 
 /** A Postgres URL that names a database, as an address. Any other value is none. */
-function parseAddress(
+export function parseAddress(
   connectionString: string | undefined,
 ): DatabaseAddress | undefined {
   if (connectionString === undefined) return undefined;
@@ -460,7 +463,10 @@ function serverPort(tree: Tree): number | undefined {
 }
 
 /** The text with its variables filled in, as Compose does it. */
-function withValues(text: string, switches: NodeJS.Dict<string>): string {
+export function withValues(
+  text: string,
+  switches: NodeJS.Dict<string>,
+): string {
   return text.replaceAll(
     /\$\{(\w+)(?::?-([^}]*))?\}/g,
     (_, name: string, fallback: string | undefined) => {

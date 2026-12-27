@@ -6,14 +6,11 @@ import { parse } from 'yaml';
 import { test } from '@zukhruf/parameterized-test';
 
 import { asRecord } from '../../generators/compose.ts';
-import nodeAppGenerator from '../../generators/node-app/generator.ts';
 import prismaGenerator from '../../generators/prisma/generator.ts';
+import { backendAlone, backendToday } from '../../testing/backend-today.ts';
 import { readManifest } from '../../testing/generated-json.ts';
-import {
-  fileContents,
-  generatedFile,
-  generatorTree,
-} from '../../testing/generator-tree.ts';
+import { fileContents, generatedFile } from '../../testing/generator-tree.ts';
+import { removeTelemetry } from '../../testing/remove-telemetry.ts';
 import { replaceIn } from '../../testing/replace-in.ts';
 import { restoreHostServe } from '../../testing/restore-host-serve.ts';
 import serveBackendsInCompose from './serve-backends-in-compose.ts';
@@ -22,15 +19,16 @@ const name = 'serve-backends-in-compose';
 const root = 'apps/backend';
 const manifestPath = `${root}/package.json`;
 
-const today = async (bundler: 'esbuild' | 'none' = 'esbuild') => {
-  const tree = generatorTree();
-  await nodeAppGenerator(tree, { directory: root, bundler });
+/** The workspace of `backendToday` as node-app 0.8.843 wrote it. */
+async function release(bundler?: 'esbuild' | 'none'): Promise<Tree> {
+  const tree = await backendToday(backendAlone, bundler);
+  removeTelemetry(tree);
   return tree;
-};
+}
 
-/** The workspace of `today` as node-app 0.8.841 wrote it. */
+/** The workspace of `backendToday` as node-app 0.8.841 wrote it. */
 async function before(bundler?: 'esbuild' | 'none'): Promise<Tree> {
-  const tree = await today(bundler);
+  const tree = await backendToday(backendAlone, bundler);
   restoreHostServe(tree);
   return tree;
 }
@@ -51,7 +49,7 @@ void test.each(['esbuild', 'none'] as const, (bundler) =>
     const migrated = fileContents(tree);
     const second = await serveBackendsInCompose(tree);
 
-    assert.deepEqual(migrated, fileContents(await today(bundler)));
+    assert.deepEqual(migrated, fileContents(await release(bundler)));
     assert.deepEqual(first, { nextSteps: [] });
     assert.deepEqual(second, { nextSteps: [] });
     assert.deepEqual(fileContents(tree), migrated);
@@ -59,7 +57,7 @@ void test.each(['esbuild', 'none'] as const, (bundler) =>
 );
 
 test('the serve of a backend that prisma wired keeps its ^up', async () => {
-  const tree = await today();
+  const tree = await backendToday();
   await prismaGenerator(tree, { directory: 'packages/db', backend: root });
   restoreHostServe(tree);
 
@@ -95,7 +93,7 @@ test('the root env files and compose.yml keep the values, services and comments 
   );
   assert.equal(
     generatedFile(tree, 'compose.yml'),
-    generatedFile(await today(), 'compose.yml')
+    generatedFile(await release(), 'compose.yml')
       .replace('    ports:\n', '    # Ours.\n    ports:\n')
       .replace('    build:\n', '    # The image.\n    build:\n')
       .replace('      args:\n', '      # Its commit.\n      args:\n')
@@ -105,7 +103,7 @@ test('the root env files and compose.yml keep the values, services and comments 
 });
 
 const services = async () => {
-  const text = generatedFile(await today(), 'compose.yml');
+  const text = generatedFile(await release(), 'compose.yml');
   return `, ${JSON.stringify(asRecord(parse(text))?.['services'])}`;
 };
 const twoTargets = `${name}: ${manifestPath} keeps docker:build and docker:run, because no service backend of compose.yml builds ${root}/Dockerfile. Remove them when one does`;
@@ -236,7 +234,7 @@ test('a line that a person added before the build stays in the source that both 
   const added = [['\nCOPY . .\n', '\nCOPY . .\nRUN ./ours.sh\n']] as const;
   const tree = await before();
   replaceIn(tree, 'Dockerfile', added);
-  const fresh = await today();
+  const fresh = await release();
   replaceIn(fresh, 'Dockerfile', added);
 
   const { nextSteps } = await serveBackendsInCompose(tree);

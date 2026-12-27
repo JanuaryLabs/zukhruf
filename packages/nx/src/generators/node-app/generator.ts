@@ -30,11 +30,12 @@ import { wireSdk } from './client/sdk-it.ts';
 import {
   addAppService,
   appService,
-  withDatabase,
+  withAdditions,
 } from './image/compose-service.ts';
 import { dockerignore } from './image/dockerignore.ts';
 import { pairedWeb, writeDockerfile } from './image/image.ts';
 import { addStackSwitches } from './image/stack-switches.ts';
+import { addTelemetry, connectTelemetry } from './image/telemetry.ts';
 import { type App, declaredPort, freePort, isNodeApp } from './node-app.ts';
 import { eslintConfig } from './project/eslint-config.ts';
 import { mergeNodeNxJson } from './project/nx-json.ts';
@@ -79,24 +80,24 @@ function moveService(tree: Tree, app: App, keys: ServiceKeys): void {
   const moved = Object.values(serverBuilds).some((serverBuild) =>
     moveComposeService(
       tree,
-      { name: app.name, ...withDatabase(tree, app.name, keys) },
-      withDatabase(tree, app.name, appService(app, serverBuild)),
+      { name: app.name, ...withAdditions(tree, app.name, keys) },
+      withAdditions(tree, app.name, appService(app, serverBuild)),
     ),
   );
   if (moved) return;
   logger.warn(
-    `The service ${app.name} in ${composePath} is not the one that node-app wrote, so it stays. serve of ${app.projectRoot} needs the services that a new app of this --bundler gets: ${JSON.stringify(composeEntries(app.name, keys))}`,
+    `The service ${app.name} in ${composePath} is not the one that node-app wrote, so it stays. serve of ${app.projectRoot} needs the services that a new app of this --bundler gets. Give them these keys, and keep the keys that are your own: ${JSON.stringify(composeEntries(app.name, withAdditions(tree, app.name, keys)))}`,
   );
 }
 
 /**
  * A Hono backend on @hono/node-server: evlog, terminus, a zod env, a
  * Dockerfile whose image reports its commit at /api/healthz, its service in the
- * compose.yml of the workspace, and a generated sdk-it client. It runs `init`
- * first. A second run adds what is missing and keeps what is there (ADR 0017,
- * decision 4); only the Dockerfile is written again, with the web app that pair
- * put in it. With another `bundler` than the app has, it replaces the `build`
- * target and the service too (ADR 0039).
+ * compose.yml of the workspace beside the local telemetry, and a generated
+ * sdk-it client. It runs `init` first. A second run adds what is missing and
+ * keeps what is there (ADR 0017, decision 4); only the Dockerfile is written
+ * again, with the web app that pair put in it. With another `bundler` than the
+ * app has, it replaces the `build` target and the service too (ADR 0039).
  */
 export default async function nodeAppGenerator(
   tree: Tree,
@@ -196,6 +197,9 @@ export default async function nodeAppGenerator(
   }
   if (switches) moveService(tree, app, service);
   addStackSwitches(tree, app);
+  for (const step of addTelemetry(tree)) logger.warn(step);
+  const byHand = connectTelemetry(tree, app);
+  if (byHand !== undefined) logger.info(byHand);
 
   settleRootDependencies(tree, before, {
     devDependencies: {

@@ -586,6 +586,52 @@ test('source files that Prettier gives one layout pass, also when .prettierrc na
   );
 });
 
+test('the services of compose.yml, and the profiles of an env file, in another order pass', async () => {
+  await check(
+    {
+      'compose.yml':
+        'services:\n  # A.\n  a:\n    image: a\n  b:\n    image: b\n',
+      '.env': 'COMPOSE_PROFILES=a,b\n',
+    },
+    {
+      'compose.yml':
+        'services:\n  b:\n    image: b\n  # A.\n  a:\n    image: a\n',
+      '.env': 'COMPOSE_PROFILES=b,a\n',
+    },
+    [],
+  );
+});
+
+test('a value and a comment that compose.yml lacks, and a profile that an env file lacks, fail', async () => {
+  await assert.rejects(
+    check(
+      {
+        'compose.yml': 'services:\n  a:\n    image: a\n',
+        '.env': 'COMPOSE_PROFILES=a\n',
+      },
+      {
+        'compose.yml': 'services:\n  # A.\n  a:\n    image: b\n',
+        '.env': 'COMPOSE_PROFILES=a,b\n',
+      },
+      [],
+    ),
+    {
+      message: `compose.yml compose.services.a.image
+  migrated from 0.8.674: "a"
+  fresh: "b"
+compose.yml line "# A."
+  migrated from 0.8.674: (none)
+  fresh: a line
+.env line "COMPOSE_PROFILES=a"
+  migrated from 0.8.674: a line
+  fresh: (none)
+.env line "COMPOSE_PROFILES=a,b"
+  migrated from 0.8.674: (none)
+  fresh: a line`,
+    },
+  );
+});
+
 test('the subpaths of exports in another order pass', async () => {
   await check(
     { 'package.json': '{ "exports": { ".": "./a.js", "./b": "./b.js" } }' },

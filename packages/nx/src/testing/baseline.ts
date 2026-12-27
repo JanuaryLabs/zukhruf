@@ -8,7 +8,9 @@ import { diff } from 'node:util';
 import { type Tree, parseJson, readJsonFile } from '@nx/devkit';
 import { type Options, format, getFileInfo } from 'prettier';
 import { compare, gt, validRange } from 'semver';
+import { parse } from 'yaml';
 
+import { composePath } from '../generators/compose.ts';
 import { changes, generatorTree } from './generator-tree.ts';
 
 const packageRoot = resolve(import.meta.dirname, '..', '..');
@@ -246,8 +248,9 @@ const lineCount = (lines: readonly unknown[]) =>
   lines.length === 1 ? 'a line' : `${lines.length} lines`;
 
 /**
- * How often an ignore or env file holds each line, without the random secret and
- * the empty lines, which mean nothing in either. The order is left out, so one
+ * How often an ignore or env file holds each line, without the random secret, the
+ * order of the profiles of Compose and the empty lines, which mean nothing in
+ * either. The order is left out, so one
  * that has a meaning is not compared: `!.env.example` before or after `.env*`
  * in an ignore file, and two values of one key in an env file. The order of the
  * conditions in `exports` is the third such order, and it is compared
@@ -258,7 +261,13 @@ function lineSetFacts(text: string): Facts {
     .split('\n')
     .filter((line) => line !== '')
     .map((line) =>
-      line.replace(/^BETTER_AUTH_SECRET=.+$/, 'BETTER_AUTH_SECRET=<generated>'),
+      line
+        .replace(/^BETTER_AUTH_SECRET=.+$/, 'BETTER_AUTH_SECRET=<generated>')
+        .replace(
+          /^(COMPOSE_PROFILES=)(.+)$/,
+          (_, key: string, profiles: string) =>
+            `${key}${profiles.split(',').toSorted().join(',')}`,
+        ),
     );
   return plainFacts(
     Array.from(Map.groupBy(lines, linePlace), ([place, same]) => [
@@ -266,6 +275,24 @@ function lineSetFacts(text: string): Facts {
       lineCount(same),
     ]),
   );
+}
+
+/**
+ * The values of compose.yml, and how often it has each comment. The order of
+ * its services and keys has no meaning, and it is the order in which the
+ * generators and the migrations ran.
+ */
+function composeFacts(text: string): Facts {
+  const comments = text
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.startsWith('#'));
+  return plainFacts([
+    ...leaves(parse(text), 'compose', new Set(), new Map()),
+    ...Map.groupBy(comments, linePlace)
+      .entries()
+      .map(([place, same]) => [place, lineCount(same)] as const),
+  ]);
 }
 
 interface NumberedLine {
@@ -444,6 +471,8 @@ function compareLines(
   if (/^\.(?:\w+ignore|env(?:\..+)?)$/.test(name)) {
     return [lineSetFacts(migratedText), lineSetFacts(freshText)];
   }
+  if (name === composePath)
+    return [composeFacts(migratedText), composeFacts(freshText)];
   const lines = (text: string) => {
     const all = numberedLines(name === 'LICENSE' ? withoutYear(text) : text);
     return file.endsWith('.md') ? all : all.filter((line) => line.text !== '');
@@ -475,8 +504,8 @@ function compareFile(
 
 /**
  * Where a migrated workspace is not what the generators write now. JSON is
- * compared by its values, and a list keeps its order; an ignore or env file by
- * its lines in no order; any other file by its lines, after Prettier. The final
+ * compared by its values, and a list keeps its order; compose.yml by its values
+ * and its comments; an ignore or env file by its lines in no order; any other file by its lines, after Prettier. The final
  * newline of a file that is not JSON is compared as it was written. Left out are
  * the commands of the targets, the versions in a package.json, the secret that
  * auth generates, the copyright year of a LICENSE and, outside Markdown, the

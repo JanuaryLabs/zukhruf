@@ -3,13 +3,16 @@ import assert from 'node:assert/strict';
 import { type Tree, parseJson, updateJson } from '@nx/devkit';
 import { parse } from 'yaml';
 
-import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
-import { Command } from '@zukhruf/process';
 
-import type { GeneratedManifest } from '../../testing/generated-json.ts';
+import { readComposeConfig } from '../../testing/compose-config.ts';
+import {
+  type GeneratedManifest,
+  readManifest,
+} from '../../testing/generated-json.ts';
 import { generatedFile, generatorTree } from '../../testing/generator-tree.ts';
 import { captureLogs } from '../../testing/logger.ts';
+import { asRecord } from '../compose.ts';
 import nodeAppGenerator from '../node-app/generator.ts';
 import prismaGenerator from './generator.ts';
 
@@ -26,6 +29,9 @@ async function wiredTree(): Promise<Tree> {
   return tree;
 }
 
+const servicesIn = (compose: string) =>
+  asRecord(asRecord(parse(compose))?.['services']) ?? {};
+
 interface Service {
   build?: { dockerfile: string };
   image: string;
@@ -40,20 +46,8 @@ async function startedServices(
   shell: Record<string, string>,
   signal: AbortSignal,
 ): Promise<Record<string, Service>> {
-  await using folder = await new TemporaryFiles().directory('zukhruf-nx-', {
-    files,
-  });
-  const run = await new Command(
-    'docker',
-    ['compose', 'config', '--format', 'json'],
-    {
-      cwd: folder.path,
-      env: { PATH: process.env.PATH, HOME: process.env.HOME, ...shell },
-      clock: globalThis,
-    },
-  ).run({ signal });
-  assert.equal(run.exitCode, 0, run.stderr);
-  return parseJson<{ services: Record<string, Service> }>(run.stdout).services;
+  const { json } = await readComposeConfig(files, signal, shell);
+  return parseJson<{ services: Record<string, Service> }>(json).services;
 }
 
 test('on a laptop the backend reaches the database by its name, although its .env and the shell of an Nx task have the address of this machine', async (t) => {
@@ -72,7 +66,13 @@ test('on a laptop the backend reaches the database by its name, although its .en
     t.signal,
   );
 
-  assert.deepEqual(Object.keys(services).toSorted(), ['backend', 'database']);
+  assert.deepEqual(Object.keys(services).toSorted(), [
+    'backend',
+    'database',
+    'telemetry-clickhouse',
+    'telemetry-collector',
+    'telemetry-mcp',
+  ]);
   assert.equal(
     services['backend']?.environment['CONNECTION_STRING'],
     'postgresql://postgres:postgres@database:5432/acme',
@@ -119,10 +119,98 @@ CONNECTION_STRING=${url}
     services['database']?.environment['POSTGRES_PASSWORD'],
     'secret',
   );
-  assert.deepEqual(services['backend']?.depends_on, {
+  assert.partialDeepStrictEqual(services['backend']?.depends_on, {
     database: { condition: 'service_healthy', required: false },
     migrate: { condition: 'service_completed_successfully', required: false },
   });
+});
+
+test('a test that builds the backend from the source gives it the database of a shared server', async (t) => {
+  const tree = await wiredTree();
+  const url = 'postgresql://postgres:postgres@172.17.0.1:49153/clone';
+
+  const services = await startedServices(
+    {
+      'compose.yml': generatedFile(tree, 'compose.yml'),
+      '.env': 'COMPOSE_PROFILES=backend\n',
+    },
+    { BACKEND_CONNECTION_STRING: url },
+    t.signal,
+  );
+
+  assert.deepEqual(Object.keys(services), ['backend']);
+  assert.ok(services['backend']?.build);
+  assert.equal(services['backend'].environment['CONNECTION_STRING'], url);
+});
+
+test('production can require that the migrations end well before the backend starts', async (t) => {
+  const tree = await wiredTree();
+
+  const { backend } = await startedServices(
+    {
+      'compose.yml': generatedFile(tree, 'compose.yml'),
+      '.env': 'COMPOSE_PROFILES=backend,migrate\nMIGRATE_REQUIRED=true\n',
+    },
+    {},
+    t.signal,
+  );
+
+  assert.deepEqual(backend?.depends_on?.['migrate'], {
+    condition: 'service_completed_successfully',
+    required: true,
+  });
+});
+
+test('up of the db package publishes the port of its own URL, also when no root env file names one', async (t) => {
+  const tree = await wiredTree();
+  const { up } = readManifest(tree, 'packages/db/package.json').nx.targets;
+  const { env } = asRecord(asRecord(up)?.['options']) ?? {};
+  const shell = Object.fromEntries(
+    Object.entries(asRecord(env) ?? {}).map(([key, value]) => [
+      key,
+      String(value),
+    ]),
+  );
+  const run = { ...shell, COMPOSE_PROFILES: 'database' };
+  const compose = generatedFile(tree, 'compose.yml');
+
+  const clone = await startedServices(
+    { 'compose.yml': compose },
+    run,
+    t.signal,
+  );
+  const other = await startedServices(
+    { 'compose.yml': compose, '.env': 'DATABASE_PORT=5999\n' },
+    run,
+    t.signal,
+  );
+
+  assert.equal(
+    shell['CONNECTION_STRING'],
+    'postgresql://postgres:postgres@127.0.0.1:5435/acme',
+  );
+  assert.equal(clone['database']?.ports?.[0]?.published, '5435');
+  assert.equal(other['database']?.ports?.[0]?.published, '5435');
+});
+
+test('the warning of a refused --bundler switch has the keys of prisma, and says to keep the ones of a person', async () => {
+  const tree = await wiredTree();
+  tree.write(
+    'compose.yml',
+    generatedFile(tree, 'compose.yml').replace(
+      '      HOST: 0.0.0.0\n',
+      '      HOST: 0.0.0.0\n      FOO: bar\n',
+    ),
+  );
+
+  const { warn } = await captureLogs(() =>
+    nodeAppGenerator(tree, { directory: backend, bundler: 'none' }),
+  );
+
+  assert.match(
+    warn.flat().join('\n'),
+    /keep the keys that are your own: \{"backend":\{.*"depends_on":\{.*"database":.*"backend-build":\{.*"CONNECTION_STRING":"\$\{BACKEND_CONNECTION_STRING:-/,
+  );
 });
 
 test('with no image the migrations run from the Dockerfile of the db package, against the database of the stack', async (t) => {
@@ -157,13 +245,17 @@ test('the backend of a second db package waits for the database only, because th
   );
 
   const compose = generatedFile(tree, 'compose.yml');
-  assert.match(
-    compose,
-    /- 127\.0\.0\.1:\$\{EVIDENCE_PORT:-0\}:\d+\n {4}depends_on:\n {6}database:\n {8}condition: service_healthy\n {8}required: false\n\n/,
+  const waits = asRecord(
+    asRecord(servicesIn(compose)['evidence'])?.['depends_on'],
   );
+  assert.deepEqual(waits?.['database'], {
+    condition: 'service_healthy',
+    required: false,
+  });
+  assert.equal(waits['migrate'], undefined);
   assert.match(
     compose,
-    /CONNECTION_STRING: postgresql:\/\/postgres:postgres@database:5432\/evidence$/m,
+    /CONNECTION_STRING: \$\{EVIDENCE_CONNECTION_STRING:-postgresql:\/\/postgres:postgres@database:5432\/evidence\}$/m,
   );
   assert.match(
     info.flat().join('\n'),
@@ -232,8 +324,8 @@ void test.each(
       change: 'depends_on as a list',
       make: (compose: string) =>
         compose.replace(
-          '\n\n  # Part of backend while BACKEND_IMAGE is empty',
-          '\n    depends_on: [redis]\n\n  # Part of backend while BACKEND_IMAGE is empty',
+          / {4}depends_on:\n(?: {6}.*\n)+/,
+          '    depends_on: [redis]\n',
         ),
     },
     {
@@ -253,10 +345,13 @@ void test.each(
         prismaGenerator(tree, { directory: 'packages/db', backend }),
       );
 
-      assert.ok(generatedFile(tree, 'compose.yml').startsWith(own.trimEnd()));
+      assert.partialDeepStrictEqual(
+        servicesIn(generatedFile(tree, 'compose.yml')),
+        servicesIn(own),
+      );
       assert.match(
         warn.flat().join('\n'),
-        /^compose\.yml has no service backend as node-app writes it for apps\/backend, so .* By hand: give the service these keys: \{"backend":\{"depends_on":.*"backend-build":\{"environment":\{"CONNECTION_STRING":"postgresql:\/\/postgres:postgres@database:5432\/acme"\}\}\}$/m,
+        /^compose\.yml has no service backend as node-app writes it for apps\/backend, so .* By hand: give the service these keys: \{"backend":\{"depends_on":.*"backend-build":\{"environment":\{"CONNECTION_STRING":"\$\{BACKEND_CONNECTION_STRING:-postgresql:\/\/postgres:postgres@database:5432\/acme\}"\}\}\}$/m,
       );
     }),
 );
@@ -276,5 +371,5 @@ test('a CONNECTION_STRING that a person gave the service stays', async () => {
 
   const compose = generatedFile(tree, 'compose.yml');
   assert.match(compose, /^ {6}CONNECTION_STRING: ours # by hand$/m);
-  assert.match(compose, /^ {4}depends_on:\n {6}database:$/m);
+  assert.match(compose, /^ {6}database:\n {8}condition: service_healthy$/m);
 });

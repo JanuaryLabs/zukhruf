@@ -1,17 +1,18 @@
 import assert from 'node:assert/strict';
 
 import { parseJson } from '@nx/devkit';
+import { parse } from 'yaml';
 
-import { TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
-import { Command } from '@zukhruf/process';
 
+import { readComposeConfig } from '../../../testing/compose-config.ts';
 import {
   fileContents,
   generatedFile,
   generatorTree,
 } from '../../../testing/generator-tree.ts';
 import { captureLogs } from '../../../testing/logger.ts';
+import { asRecord } from '../../compose.ts';
 import nodeAppGenerator from '../generator.ts';
 
 /** The service of an app of --bundler=esbuild, and its two parts. */
@@ -30,6 +31,13 @@ const service = `  # @zukhruf/nx:node-app adds this service when it is missing, 
       PORT: 3000
     ports:
       - 127.0.0.1:\${BACKEND_PORT:-0}:3000
+    depends_on:
+      telemetry-collector:
+        condition: service_healthy
+        required: false
+      telemetry-mcp:
+        condition: service_started
+        required: false
 
   # Part of backend while BACKEND_IMAGE is empty. It never starts by itself: put its profile in no .env.
   backend-build:
@@ -71,6 +79,9 @@ const sourceService = service
   .replaceAll('${BACKEND_WATCH:+-watch}', '')
   .replace('target: /workspace/', 'target: /app/');
 
+const servicesIn = (compose: string) =>
+  asRecord(asRecord(parse(compose))?.['services']) ?? {};
+
 test('a new app gets its service in a new compose.yml, and a second run changes nothing', async () => {
   const tree = generatorTree();
 
@@ -78,7 +89,9 @@ test('a new app gets its service in a new compose.yml, and a second run changes 
   const written = fileContents(tree);
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
 
-  assert.equal(generatedFile(tree, 'compose.yml'), `services:\n${service}`);
+  assert.ok(
+    generatedFile(tree, 'compose.yml').startsWith(`services:\n${service}`),
+  );
   assert.deepEqual(fileContents(tree), written);
 });
 
@@ -87,9 +100,10 @@ test('the service of --bundler=none runs the source in the image itself', async 
 
   await nodeAppGenerator(tree, { directory: 'apps/backend', bundler: 'none' });
 
-  assert.equal(
-    generatedFile(tree, 'compose.yml'),
-    `services:\n${sourceService}`,
+  assert.ok(
+    generatedFile(tree, 'compose.yml').startsWith(
+      `services:\n${sourceService}`,
+    ),
   );
 });
 
@@ -114,15 +128,23 @@ test('a switch of --bundler gives the service the keys of the other one, and kee
 
   await nodeAppGenerator(tree, { directory: 'apps/backend', bundler: 'none' });
 
-  assert.equal(
-    generatedFile(tree, 'compose.yml'),
-    commented(`services:\n${sourceService}`),
+  assert.ok(
+    generatedFile(tree, 'compose.yml').startsWith(
+      commented(`services:\n${sourceService}`),
+    ),
   );
 });
 
 void test.each(
   [
-    ['a key', (compose: string) => `${compose}    restart: always\n`],
+    [
+      'a key',
+      (compose: string) =>
+        compose.replace(
+          '\n  # @zukhruf/nx:node-app adds this service when it is missing, and keeps the one that is here.\n  # Never',
+          (next) => `    restart: always\n${next}`,
+        ),
+    ],
     [
       'a comment in a key that goes',
       (compose: string) =>
@@ -131,7 +153,9 @@ void test.each(
     [
       'an anchor in a key that changes',
       (compose: string) =>
-        `${compose.replace('    build:\n', '    build: &image\n')}  worker:\n    build: *image\n`,
+        compose
+          .replace('    build:\n', '    build: &image\n')
+          .replace('\nvolumes:\n', '\n  worker:\n    build: *image\n$&'),
     ],
   ] as const,
   ([change, make]) =>
@@ -227,7 +251,8 @@ volumes:
   const written = generatedFile(tree, 'compose.yml');
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
 
-  assert.equal(written, `${own}${service}\n${volumes}`);
+  assert.ok(written.startsWith(`${own}${service}`));
+  assert.ok(written.includes(`\n${volumes}  telemetry-clickhouse: {}\n`));
   assert.equal(generatedFile(tree, 'compose.yml'), written);
 });
 
@@ -242,7 +267,12 @@ test('the service of the app that a person edited stays', async () => {
 
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
 
-  assert.equal(generatedFile(tree, 'compose.yml'), edited);
+  const compose = generatedFile(tree, 'compose.yml');
+  assert.deepEqual(
+    servicesIn(compose)['backend'],
+    servicesIn(edited)['backend'],
+  );
+  assert.match(compose, /^ {2}backend:\s+# ours$/m);
 });
 
 /** A workspace whose compose.yml has the service `api` with this build, and what node-app of `services/api` warns. */
@@ -280,7 +310,7 @@ void test.each(
     test(`an app whose service name another app has gets a warning beside ${build.trim()}`, async () => {
       const { warnings, compose, own } = await warningsBeside(build);
 
-      assert.equal(compose, own);
+      assert.ok(compose.startsWith(own));
       assert.deepEqual(warnings, [
         `services/api gets no service in compose.yml: the service api is there and builds ${dockerfile}, not services/api/Dockerfile. Add a service of another name by hand. The serve target of services/api must name it too.`,
       ]);
@@ -301,7 +331,7 @@ void test.each(
     test(`an app gets no warning beside its own service with ${JSON.stringify(build.trim())}`, async () => {
       const { warnings, compose, own } = await warningsBeside(build);
 
-      assert.equal(compose, own);
+      assert.ok(compose.startsWith(own));
       assert.deepEqual(warnings, []);
     }),
 );
@@ -327,21 +357,8 @@ async function readConfig(
   files: Record<string, string>,
   signal: AbortSignal,
 ): Promise<{ root: string; config: ComposeConfig }> {
-  await using folder = await new TemporaryFiles().directory('zukhruf-nx-', {
-    files,
-  });
-  // Only these two, so a COMPOSE_PROFILES of the machine does not win over .env.
-  const { PATH, HOME } = process.env;
-  const run = await new Command(
-    'docker',
-    ['compose', 'config', '--format', 'json'],
-    { cwd: folder.path, env: { PATH, HOME }, clock: globalThis },
-  ).run({ signal });
-  assert.equal(run.exitCode, 0, run.stderr);
-  return {
-    root: folder.path,
-    config: parseJson<ComposeConfig>(run.stdout),
-  };
+  const { root, json } = await readComposeConfig(files, signal);
+  return { root, config: parseJson<ComposeConfig>(json) };
 }
 
 test('Docker Compose builds the app on a free port when .env names its profile', async (t) => {

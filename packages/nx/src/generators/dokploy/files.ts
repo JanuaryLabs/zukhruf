@@ -32,8 +32,8 @@ export const deploymentEnvironmentStackEnv = [
 ] as const;
 
 /**
- * The Postgres of the deployed stack. The prisma generator's compose.dev.yml
- * runs the same image, so development and production run one major version.
+ * The Postgres of the deployed stack. The service database of the prisma
+ * generator runs the same image, so development and production run one major version.
  */
 export const postgresImage = 'postgres:18-alpine';
 

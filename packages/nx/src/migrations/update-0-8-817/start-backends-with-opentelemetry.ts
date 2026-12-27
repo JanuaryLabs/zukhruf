@@ -1,11 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 
-import {
-  type Tree,
-  formatFiles,
-  joinPathFragments,
-  readJson,
-} from '@nx/devkit';
+import { type Tree, joinPathFragments, readJson } from '@nx/devkit';
 
 import { addMissingKeys } from '../../generators/add-keys.ts';
 import { jsonOnlyEnv } from '../../generators/node-app/project/package-json.ts';
@@ -33,7 +28,7 @@ import {
   stopWithLogsFirst,
   tracingEntry,
 } from '../update-0-8-842/written-before-otlp-logs.ts';
-import { nodeAppRoots, updateJsonIfChanged } from '../workspace.ts';
+import { migrateBackends, updateJsonIfChanged } from '../workspace.ts';
 
 const name = 'start-backends-with-opentelemetry';
 
@@ -168,11 +163,7 @@ function dockerfileEdits(
 export default async function startBackendsWithOpentelemetry(
   tree: Tree,
 ): Promise<{ nextSteps: string[] }> {
-  const nextSteps = nodeAppRoots(tree)
-    .flatMap((root) => moveBackend(tree, root))
-    .map((step) => `${name}: ${step}`);
-  await formatFiles(tree);
-  return { nextSteps };
+  return migrateBackends(tree, name, (root) => moveBackend(tree, root));
 }
 
 function moveBackend(tree: Tree, root: string): string[] {

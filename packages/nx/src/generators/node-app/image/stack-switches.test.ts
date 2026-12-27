@@ -13,10 +13,11 @@ const files = ['.env.example', '.env'];
 
 const common = `# The switches of compose.yml on a laptop. Copy to \`.env\` (gitignored), which
 # Docker Compose reads. The settings of an app are in the \`.env\` of the app.
-COMPOSE_PROFILES=backend
+COMPOSE_PROFILES=backend,telemetry
 BACKEND_PORT=8080
 # Any value, also false, runs the source and restarts it at each save.
 BACKEND_WATCH=true
+TELEMETRY_MCP_PORT=28766
 `;
 
 void test.each(['esbuild', 'none'] as const, (bundler) =>
@@ -51,7 +52,7 @@ test('a second app adds its switches and its profile beside those of the first',
   for (const path of files)
     assert.equal(
       generatedFile(tree, path),
-      `${common.replace('=backend\n', '=backend,mail-worker\n')}MAIL_WORKER_PORT=4000
+      `${common.replace('=backend,telemetry\n', '=backend,telemetry,mail-worker\n')}MAIL_WORKER_PORT=4000
 MAIL_WORKER_WATCH=true
 `,
       path,
@@ -60,31 +61,46 @@ MAIL_WORKER_WATCH=true
 
 void test.each(
   [
-    ['COMPOSE_PROFILES=database', 'COMPOSE_PROFILES=database,backend'],
+    [
+      'COMPOSE_PROFILES=database',
+      'COMPOSE_PROFILES=database,backend,telemetry',
+    ],
     [
       'COMPOSE_PROFILES="database, mail" # ours',
-      'COMPOSE_PROFILES="database, mail,backend" # ours',
+      'COMPOSE_PROFILES="database, mail,backend,telemetry" # ours',
     ],
     [
       'COMPOSE_PROFILES=database # ours',
-      'COMPOSE_PROFILES=database,backend # ours',
+      'COMPOSE_PROFILES=database,backend,telemetry # ours',
     ],
-    ['COMPOSE_PROFILES=', 'COMPOSE_PROFILES=backend'],
-    ['COMPOSE_PROFILES=backend,database', 'COMPOSE_PROFILES=backend,database'],
+    ['COMPOSE_PROFILES=', 'COMPOSE_PROFILES=backend,telemetry'],
+    [
+      'COMPOSE_PROFILES=backend,telemetry,database',
+      'COMPOSE_PROFILES=backend,telemetry,database',
+    ],
     ['COMPOSE_PROFILES=*', 'COMPOSE_PROFILES=*'],
-    ['COMPOSE_PROFILES= # none', 'COMPOSE_PROFILES=backend # none'],
+    ['COMPOSE_PROFILES= # none', 'COMPOSE_PROFILES=backend,telemetry # none'],
     [
       'export COMPOSE_PROFILES=database',
-      'export COMPOSE_PROFILES=database,backend',
+      'export COMPOSE_PROFILES=database,backend,telemetry',
     ],
-    ['COMPOSE_PROFILES = database', 'COMPOSE_PROFILES = database,backend'],
-    ['COMPOSE_PROFILES: "database"', 'COMPOSE_PROFILES: "database,backend"'],
-    ['  COMPOSE_PROFILES=database', '  COMPOSE_PROFILES=database,backend'],
+    [
+      'COMPOSE_PROFILES = database',
+      'COMPOSE_PROFILES = database,backend,telemetry',
+    ],
+    [
+      'COMPOSE_PROFILES: "database"',
+      'COMPOSE_PROFILES: "database,backend,telemetry"',
+    ],
+    [
+      '  COMPOSE_PROFILES=database',
+      '  COMPOSE_PROFILES=database,backend,telemetry',
+    ],
     [
       'COMPOSE_PROFILES=mail\nCOMPOSE_PROFILES=database',
-      'COMPOSE_PROFILES=mail\nCOMPOSE_PROFILES=database,backend',
+      'COMPOSE_PROFILES=mail\nCOMPOSE_PROFILES=database,backend,telemetry',
     ],
-    ['TOKEN=1', 'TOKEN=1\nCOMPOSE_PROFILES=backend'],
+    ['TOKEN=1', 'TOKEN=1\nCOMPOSE_PROFILES=backend,telemetry'],
   ] as const,
   ([own, expected]) =>
     test(`a root .env with ${own} gets what it lacks and keeps its values`, async () => {
@@ -96,7 +112,10 @@ void test.each(
       const first = generatedFile(tree, '.env');
       await nodeAppGenerator(tree, { directory: 'apps/backend' });
 
-      assert.equal(first, `BACKEND_PORT=9999\nBACKEND_WATCH=\n${expected}\n`);
+      assert.equal(
+        first,
+        `BACKEND_PORT=9999\nBACKEND_WATCH=\n${expected}\nTELEMETRY_MCP_PORT=28766\n`,
+      );
       assert.equal(generatedFile(tree, '.env'), first);
     }),
 );
@@ -118,7 +137,7 @@ void test.each(
 
       assert.equal(
         generatedFile(tree, '.env'),
-        `${own}COMPOSE_PROFILES=backend\n`,
+        `${own}COMPOSE_PROFILES=backend,telemetry\nTELEMETRY_MCP_PORT=28766\n`,
       );
     }),
 );
@@ -131,7 +150,7 @@ test('a byte order mark before COMPOSE_PROFILES does not hide its value', async 
 
   assert.equal(
     generatedFile(tree, '.env'),
-    '\uFEFFCOMPOSE_PROFILES=database,backend\nBACKEND_PORT=3000\nBACKEND_WATCH=true\n',
+    '\uFEFFCOMPOSE_PROFILES=database,backend,telemetry\nBACKEND_PORT=3000\nBACKEND_WATCH=true\nTELEMETRY_MCP_PORT=28766\n',
   );
 });
 

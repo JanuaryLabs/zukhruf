@@ -55,7 +55,7 @@ Both turn each name that `ExportRename` changed into a next step, by its form: o
 ## The entry of a migration over the backends (migration)
 
 **`src/migrations/update-0-8-817/start-backends-with-opentelemetry.ts` → `src/migrations/update-0-8-842/send-backend-logs-over-otlp.ts`: the default export.**
-Both walk `nodeAppRoots`, put the name of the migration before each next step, format the files and return the steps. `moveBackend`, which each one calls for a backend, is its own. A fix of the walk is made in both, and the commit names both files.
+Both only give their name and their own `moveBackend` to `migrateBackends` of `src/migrations/workspace.ts`, which holds the walk, the name before each next step and the formatting, also for `src/migrations/update-0-8-843/serve-backends-in-compose.ts`. Nothing is left to extract, because Nx needs one exported function for each migration.
 
 ## The manifest of an app project
 
@@ -65,7 +65,7 @@ Both update the `package.json` that the Nx generator of the app wrote: `type: mo
 ## The host port of the `database` service
 
 **`src/migrations/update-0-8-40/add-local-postgres.ts` (`localDatabase`) → `src/generators/prisma/generator.ts` (`serverPort`, `withValues`, `shortSyntax`).**
-Both read the port of this machine that the service `database` publishes for 5432, so that a db package connects to the server that is there: the migration from the root `compose.dev.yml` that prisma wrote up to 0.8.842, and the generator from `compose.yml`. What differs: the migration reads the text with regular expressions, takes only `127.0.0.1:<port>:5432`, reads `POSTGRES_DB` and checks the login too, and gives a next step for any other file. The generator reads the file with the `yaml` package, fills in the variables from the root env files, takes the short and the long form of a `ports` entry that answers on 127.0.0.1 (no host address, `0.0.0.0` or `127.0.0.1`), and stops a run for a new db package with an error for any other file (#5541). Mirror every fix in both copies and name both files in the commit; a third place that reads the port extracts it (backlog #10595).
+Both read the port of this machine that the service `database` publishes for 5432, so that a db package connects to the server that is there: the migration from the root `compose.dev.yml` that prisma wrote up to 0.8.842, and the generator from `compose.yml`. What differs: the migration reads the text with regular expressions, takes only `127.0.0.1:<port>:5432`, reads `POSTGRES_DB` and checks the login too, and gives a next step for any other file. The generator reads the file with the `yaml` package, fills in the variables from the root env files, takes the short and the long form of a `ports` entry that answers on 127.0.0.1 (no host address, `0.0.0.0` or `127.0.0.1`), and stops a run for a new db package with an error for any other file (#5541). `readDevDatabase` of `src/migrations/update-0-8-843/move-local-postgres-to-compose.ts` is no third place: it takes the port of `compose.dev.yml` only while the service `database` there is exactly what prisma wrote, so it decides nothing about the forms that a port can have. Mirror every fix in both copies and name both files in the commit; a third place that reads the port of a file that a person can change extracts it (backlog #10595).
 
 ## Copies shared with other packages
 

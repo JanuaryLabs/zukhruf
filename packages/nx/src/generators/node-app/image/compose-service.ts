@@ -19,6 +19,11 @@ export function variablePrefix(name: string): string {
   return name.toUpperCase().replace(/[^A-Z0-9]/g, '_');
 }
 
+/** The service that the one of an app extends: its name has the variable of the image. */
+function baseService(name: string): string {
+  return `${name}-build\${${variablePrefix(name)}_IMAGE:+-off}`;
+}
+
 /**
  * The service of an app. What builds it and runs its source is in a part that
  * it extends while `<NAME>_IMAGE` is empty. With an image it extends the other
@@ -37,7 +42,7 @@ export function appService(
   const image = `\${${variable}_IMAGE:-${imageTagFor(projectName)}${watchTag}}`;
   return {
     definition: {
-      extends: { service: `${name}-build\${${variable}_IMAGE:+-off}` },
+      extends: { service: baseService(name) },
       image,
       env_file: [
         {
@@ -89,8 +94,8 @@ export function appService(
   };
 }
 
-/** The keys with what prisma added to the service that is there, so a move of the service keeps it. */
-export function withDatabase(
+/** The keys with what prisma and the telemetry added to the service that is there, so a move of the service keeps it. */
+export function withAdditions(
   tree: Tree,
   name: string,
   { definition, parts }: ServiceKeys,
@@ -151,6 +156,18 @@ export function buildsApp(
 ): boolean {
   const built = builtDockerfile(readComposeServices(tree), name);
   return built?.startsWith(`${projectRoot}/`) === true;
+}
+
+/** Whether the service of the app in compose.yml is the one of node-app, with or without edits of a person. */
+export function isWrittenService(
+  tree: Tree,
+  app: Pick<App, 'projectRoot' | 'name'>,
+): boolean {
+  const service = asRecord(readComposeServices(tree)[app.name]);
+  return (
+    buildsApp(tree, app) &&
+    asRecord(service?.['extends'])?.['service'] === baseService(app.name)
+  );
 }
 
 /** The Dockerfile that a service builds, or undefined when the file does not say it as a path of the workspace. */

@@ -3,6 +3,7 @@ import { parseEnv } from 'node:util';
 import type { Tree } from '@nx/devkit';
 
 import { addEnvEntry } from '../../env-file.ts';
+import { collectorEndpoint } from '../image/telemetry.ts';
 import type { App } from '../node-app.ts';
 
 /**
@@ -24,6 +25,12 @@ export const envComments = [
 `,
 ] as const;
 
+/** The lines of .env.example that send the logs and the spans to the telemetry of compose.yml. */
+export const collectorEntry = `# The OTLP collector that gets the logs and the spans. Unset sends neither.
+# This one is a service of compose.yml: a process of the host does not reach it.
+OTEL_EXPORTER_OTLP_ENDPOINT=${collectorEndpoint}
+`;
+
 export function envExample(port: number): string {
   return `${envComments[0]}# Every setup runs under production; no code reads NODE_ENV (ADR 0016).
 NODE_ENV=production
@@ -33,9 +40,7 @@ ${envComments[1]}HOST=127.0.0.1
 ALLOWED_ORIGINS=
 # true prints readable logs; unset prints JSON lines.
 LOG_PRETTY=true
-# The OTLP collector that gets the logs and the spans. Unset sends neither.
-# OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
-# The headers that it asks for, such as its token, as name=value,name=value.
+${collectorEntry}# The headers that it asks for, such as its token, as name=value,name=value.
 # OTEL_EXPORTER_OTLP_HEADERS=
 ${deploymentEnvironmentEntry}`;
 }

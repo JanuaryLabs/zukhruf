@@ -28,6 +28,14 @@ ${variable}_WATCH=true
   );
 }
 
+/** The switches of a laptop. The committed file wins, because what a generator writes from them is committed too. */
+export function laptopSwitches(tree: Tree): NodeJS.Dict<string> {
+  const [own, committed] = ['.env', '.env.example'].map((path) =>
+    parseEnv(tree.read(path, 'utf-8') ?? ''),
+  );
+  return { ...own, ...committed };
+}
+
 /** Turns a profile of compose.yml on in the root .env.example and .env, adds the variables of `lines`, and changes no value that is there. */
 export function addSwitches(tree: Tree, profile: string, lines: string): void {
   const text = `# The switches of compose.yml on a laptop. Copy to \`.env\` (gitignored), which
@@ -36,7 +44,8 @@ COMPOSE_PROFILES=${profile}
 ${lines}`;
   for (const path of ['.env.example', '.env']) {
     if (!tree.exists(path)) {
-      tree.write(path, text);
+      // A .env with some of the switches only would hide the missing ones.
+      tree.write(path, tree.read('.env.example', 'utf-8') ?? text);
       continue;
     }
     addProfile(tree, path, profile);

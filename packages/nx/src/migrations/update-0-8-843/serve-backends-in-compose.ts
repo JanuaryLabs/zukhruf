@@ -1,11 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 
-import {
-  type Tree,
-  formatFiles,
-  joinPathFragments,
-  readJson,
-} from '@nx/devkit';
+import { type Tree, joinPathFragments, readJson } from '@nx/devkit';
 
 import { appDirectory, projectNameOf } from '../../generators/app-directory.ts';
 import {
@@ -38,7 +33,7 @@ import {
 import { envComments } from '../../generators/node-app/source/env-example.ts';
 import { uiComment, uiMountComment } from '../../generators/pair/files.ts';
 import { part } from '../update-0-8-817/start-backends-with-opentelemetry.ts';
-import { nodeAppRoots, updateJsonIfChanged } from '../workspace.ts';
+import { migrateBackends, updateJsonIfChanged } from '../workspace.ts';
 import {
   buildLineBefore,
   buildShaLinesBefore,
@@ -63,15 +58,11 @@ type Targets = NonNullable<NonNullable<ProjectPackageJson['nx']>['targets']>;
 export default async function serveBackendsInCompose(
   tree: Tree,
 ): Promise<{ nextSteps: string[] }> {
-  const nextSteps = nodeAppRoots(tree)
-    .flatMap((root) => {
-      shortenUiComment(tree, root);
-      addLogsProtocol(tree, root);
-      return [...moveServe(tree, root), ...removeDockerTargets(tree, root)];
-    })
-    .map((step) => `${name}: ${step}`);
-  await formatFiles(tree);
-  return { nextSteps };
+  return migrateBackends(tree, name, (root) => {
+    shortenUiComment(tree, root);
+    addLogsProtocol(tree, root);
+    return [...moveServe(tree, root), ...removeDockerTargets(tree, root)];
+  });
 }
 
 function moveServe(tree: Tree, root: string): string[] {

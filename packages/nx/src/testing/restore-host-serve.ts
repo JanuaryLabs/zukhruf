@@ -15,6 +15,7 @@ import {
   uiCommentBefore,
 } from '../migrations/update-0-8-843/written-before-watch.ts';
 import { generatedFile } from './generator-tree.ts';
+import { removeCollector } from './remove-telemetry.ts';
 import { replaceIn } from './replace-in.ts';
 
 const app = {
@@ -30,6 +31,7 @@ const app = {
  * watch. What prisma added to serve stays.
  */
 export function restoreHostServe(tree: Tree): void {
+  removeCollector(tree);
   updateJson(
     tree,
     `${app.projectRoot}/package.json`,

@@ -1,5 +1,7 @@
 # A test compares the migrated workspace of an old release with a fresh one, and the generators keep one order of plugins
 
+Amended on 2026-12-27 (#11629) for decision 3: `compose.yml` is compared by its values, and by how often it has each comment, and `COMPOSE_PROFILES` of an env file as a set. The services stand in the order in which the generators and the migrations ran, and that order means nothing to Compose. So a comment that moves to another service passes; the test of each migration compares the whole text.
+
 Status: Accepted 2026-12-25 (backlog #10171).
 
 Decision-makers: Ezz, who chose one order of the plugins (2026-12-25: "every order of adding apps gives the same plugins list"); the session of #10171, on the comparison, its limits, the accepted rows and the rule that places a plugin.

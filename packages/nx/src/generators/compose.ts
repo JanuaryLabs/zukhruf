@@ -23,6 +23,8 @@ type Definition = Record<string, unknown>;
 
 /** The keys of a service and of its parts, without `profiles`. */
 export interface ServiceKeys {
+  /** The profile that the service shares with others. Without it, the profile is the name of the service. */
+  profile?: string;
   definition: Definition;
   /** The services that `definition` extends, by name. */
   parts?: Record<string, { comment: string; definition: Definition }>;
@@ -31,8 +33,12 @@ export interface ServiceKeys {
 export interface ComposeService extends ServiceKeys {
   name: string;
   generator: string;
+  /** What a person must know before an edit of the service. */
+  comment?: string;
   /** The named volumes that the service mounts. */
   volumes?: string[];
+  /** The text of each named config that the service mounts. */
+  configs?: Record<string, string>;
 }
 
 /** `${NAME:?…}` or `${NAME?…}`, also inside the default of another variable; `$${` is Compose's escape of a literal `${`. */
@@ -56,9 +62,17 @@ export function addComposeService(
   tree: Tree,
   service: ComposeService,
 ): { existing?: Record<string, unknown> } {
-  const { name, generator, parts = {}, volumes = [] } = service;
+  const { name, generator, comment, parts = {} } = service;
+  const { volumes = [], configs = {} } = service;
+  const resources: Record<string, Definition> = {
+    volumes: Object.fromEntries(volumes.map((volume) => [volume, {}])),
+    configs: Object.fromEntries(
+      Object.entries(configs).map(([config, content]) => [config, { content }]),
+    ),
+  };
   refuseOtherNames(tree, generator);
   const text = tree.read(composePath, 'utf-8') ?? '';
+  const files = readDocuments(text);
   const existing = readServices(text).find((services) =>
     Object.hasOwn(services, name),
   );
@@ -71,17 +85,25 @@ export function addComposeService(
       document.hasIn(['services', part]) &&
       !isDeepStrictEqual(serviceValues(document, part), node.toJS(document)),
   );
+  const noMap = Object.entries(resources).find(
+    ([key, entries]) =>
+      Object.keys(entries).length > 0 && !isMapOrEmpty(document.get(key, true)),
+  );
+  const claimed = volumes.find((volume) =>
+    files.some((file) => isOwnVolume(file, volume)),
+  );
   const cause =
     whyNotEditable(document, text) ??
     (taken === undefined
       ? undefined
       : `it has a service ${taken[0]} that ${generator} did not write`) ??
-    (volumes.length === 0 || isMapOrEmpty(document.get('volumes', true))
+    (noMap === undefined ? undefined : `its ${noMap[0]} are no map`) ??
+    (claimed === undefined
       ? undefined
-      : 'its volumes are no map');
+      : `it has a volume ${claimed} that ${generator} did not write`);
   if (cause !== undefined) {
     throw new ComposeFileError(
-      `${composePath} cannot get the service ${name}, because ${cause}. Add the service by hand.`,
+      `${composePath} cannot get the service ${name}, because ${cause}. Add the service by hand${claimed === undefined ? '' : ', with a volume of another name'}.`,
     );
   }
 
@@ -92,34 +114,58 @@ export function addComposeService(
     document.set('services', empty);
   }
   const comments = {
-    [name]: `@zukhruf/nx:${generator} adds this service when it is missing, and keeps the one that is here.`,
+    [name]: [
+      `@zukhruf/nx:${generator} adds this service when it is missing, and keeps the one that is here.`,
+      ...(comment === undefined ? [] : [comment]),
+    ].join('\n '),
     ...Object.fromEntries(
-      Object.entries(parts).map(([part, { comment }]) => [part, comment]),
+      Object.entries(parts).map(([part, keys]) => [part, keys.comment]),
     ),
   };
-  for (const [added, comment] of Object.entries(comments)) {
+  for (const [added, words] of Object.entries(comments)) {
     const node = nodes.get(added);
     if (node === undefined || document.hasIn(['services', added])) continue;
-    const pair = servicePair(document, added, comment, node);
+    const pair = servicePair(document, added, words, node);
     pair.key.spaceBefore = isMap(services) || added !== name;
     document.addIn(['services'], pair);
   }
-  addVolumes(document, volumes);
+  for (const [key, entries] of Object.entries(resources))
+    addResources(document, key, entries);
   writeDocument(tree, document);
   return {};
 }
 
-function addVolumes(document: Document, volumes: string[]): void {
-  if (volumes.length === 0) return;
-  if (!isMap(document.get('volumes', true))) {
-    const key = document.createNode('volumes');
-    key.spaceBefore = true;
-    document.delete('volumes');
-    document.add(document.createPair(key, new YAMLMap(document.schema)));
+/** Whether a person gave the volume keys of its own, or mounts it in another service: two servers on one volume lose its data. */
+function isOwnVolume(file: Definition, volume: string): boolean {
+  const own = asRecord(asRecord(file['volumes'])?.[volume]) ?? {};
+  const mounts = Object.values(asRecord(file['services']) ?? {}).flatMap(
+    (service) => asRecord(service)?.['volumes'] ?? [],
+  );
+  return (
+    Object.keys(own).length > 0 ||
+    mounts.some((mount) =>
+      typeof mount === 'string'
+        ? mount.startsWith(`${volume}:`)
+        : asRecord(mount)?.['source'] === volume,
+    )
+  );
+}
+
+/** Adds the entries that a root key, such as `volumes`, does not have. */
+function addResources(
+  document: Document,
+  key: string,
+  entries: Definition,
+): void {
+  if (Object.keys(entries).length === 0) return;
+  if (!isMap(document.get(key, true))) {
+    const node = document.createNode(key);
+    node.spaceBefore = true;
+    document.delete(key);
+    document.add(document.createPair(node, new YAMLMap(document.schema)));
   }
-  for (const volume of volumes) {
-    if (document.hasIn(['volumes', volume])) continue;
-    document.setIn(['volumes', volume], document.createNode({}));
+  for (const { key: name, value } of valueNode(entries).items) {
+    if (!document.hasIn([key, name])) document.setIn([key, name], value);
   }
 }
 
@@ -146,6 +192,24 @@ export function addToComposeServices(
   return true;
 }
 
+/** Gives a value of a service, at `path` from its name, the text `after` when it has the text `before`. */
+export function replaceComposeValue(
+  tree: Tree,
+  path: string[],
+  before: string,
+  after: string,
+): void {
+  const document = parseDocument(
+    tree.read(composePath, 'utf-8') ?? '',
+    asWritten,
+  );
+  if (document.errors.length > 0) return;
+  const node = document.getIn(['services', ...path], true);
+  if (!isScalar(node) || node.value !== before) return;
+  node.value = after;
+  writeDocument(tree, document);
+}
+
 function addMissing(own: YAMLMap, next: YAMLMap): boolean {
   return next.items.every((item) => {
     const current = own.get(item.key, true);
@@ -166,20 +230,26 @@ export function readComposeServices(tree: Tree): Record<string, unknown> {
   return Object.fromEntries(readServices(text).flatMap(Object.entries));
 }
 
+/** The root keys of compose.yml, such as `name` and `volumes`. */
+export function readComposeRoot(tree: Tree): Record<string, unknown> {
+  const text = tree.read(composePath, 'utf-8') ?? '';
+  return Object.fromEntries(readDocuments(text).flatMap(Object.entries));
+}
+
 /** The service and its parts as entries of `services`, for a person to paste. */
 export function composeEntries(
   name: string,
-  { definition, parts = {} }: ServiceKeys,
+  { profile = name, definition, parts = {} }: ServiceKeys,
 ): Record<string, Definition> {
-  const services = [
-    [name, definition] as const,
-    ...Object.entries(parts).map(
-      ([part, { definition: keys }]) => [part, keys] as const,
+  return {
+    [name]: { profiles: [profile], ...definition },
+    ...Object.fromEntries(
+      Object.entries(parts).map(([part, { definition: keys }]) => [
+        part,
+        { profiles: [part], ...keys },
+      ]),
     ),
-  ];
-  return Object.fromEntries(
-    services.map(([key, keys]) => [key, { profiles: [key], ...keys }]),
-  );
+  };
 }
 
 /**
@@ -353,6 +423,12 @@ function refuseOtherNames(tree: Tree, generator: string): void {
 
 /** The services of each YAML document, with those that an alias or a merge key brings. */
 function readServices(text: string): Record<string, unknown>[] {
+  return readDocuments(text)
+    .map((stack) => asRecord(stack['services']))
+    .filter((services) => services !== undefined);
+}
+
+function readDocuments(text: string): Record<string, unknown>[] {
   try {
     const [error] = parseAllDocuments(text, asWritten).flatMap(
       (document) => document.errors,
@@ -360,8 +436,7 @@ function readServices(text: string): Record<string, unknown>[] {
     if (error !== undefined) throw error;
     return parseAllDocuments(text, { ...asWritten, merge: true })
       .map((document) => asRecord(document.toJS({ maxAliasCount: -1 })))
-      .map((stack) => asRecord(stack?.['services']))
-      .filter((services) => services !== undefined);
+      .filter((stack) => stack !== undefined);
   } catch (error) {
     throw new ComposeFileError(
       `${composePath} is not valid YAML: ${Error.isError(error) ? error.message : String(error)}`,

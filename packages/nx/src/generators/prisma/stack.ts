@@ -1,5 +1,3 @@
-import { parseEnv } from 'node:util';
-
 import type { Tree } from '@nx/devkit';
 
 import { appDirectory } from '../app-directory.ts';
@@ -14,6 +12,7 @@ import { postgresImage } from '../dokploy/files.ts';
 import {
   buildsApp,
   builtDockerfile,
+  variablePrefix,
 } from '../node-app/image/compose-service.ts';
 import { addSwitches } from '../node-app/image/stack-switches.ts';
 import { imageTagFor } from '../node-app/project/package-json.ts';
@@ -23,14 +22,6 @@ const portVariable = 'DATABASE_PORT';
 
 /** What the service publishes. A laptop sets the variable; without it Docker takes a free port. */
 export const publishedPort = `127.0.0.1:\${${portVariable}:-0}:5432`;
-
-/** The switches of a laptop. The committed file wins, because a new package writes the port into files that are committed. */
-export function laptopSwitches(tree: Tree): NodeJS.Dict<string> {
-  const [own, committed] = ['.env', '.env.example'].map((path) =>
-    parseEnv(tree.read(path, 'utf-8') ?? ''),
-  );
-  return { ...own, ...committed };
-}
 
 /** Whether the root env files name the port of the server, also when no service is there. */
 export function namesPort(switches: NodeJS.Dict<string>): boolean {
@@ -122,12 +113,23 @@ export interface DbPackage {
 }
 
 /** The URL of the same database for a container, which reaches the server by the name of its service. */
-function connectionStringInStack(connectionString: string): string {
+export function connectionStringInStack(connectionString: string): string {
   const url = new URL(connectionString);
   url.hostname = 'database';
   url.port = '5432';
   return literal(url.href);
 }
+
+/** The URL that a laptop gives a backend, unless the environment names another database, as a test on a shared server does. */
+export function backendConnectionString(
+  service: string,
+  connectionString: string,
+): string {
+  return `\${${variablePrefix(service)}_CONNECTION_STRING:-${connectionStringInStack(connectionString)}}`;
+}
+
+/** Compose refuses a required dependency whose profile is off, so only an environment that runs migrate sets it. */
+export const migrateRequired = '${MIGRATE_REQUIRED:-false}';
 
 /** Adds the services of a db package and the switches of a laptop. Returns the Dockerfile that another db package has in the service migrate. */
 export function addDatabaseServices(
@@ -173,7 +175,7 @@ export function connectService(
           ? {
               migrate: {
                 condition: 'service_completed_successfully',
-                required: false,
+                required: migrateRequired,
               },
             }
           : {}),
@@ -181,7 +183,10 @@ export function connectService(
     },
     [`${app.name}-build`]: {
       environment: {
-        CONNECTION_STRING: connectionStringInStack(db.connectionString),
+        CONNECTION_STRING: backendConnectionString(
+          app.name,
+          db.connectionString,
+        ),
       },
     },
   };

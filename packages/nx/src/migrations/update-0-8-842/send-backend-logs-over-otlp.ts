@@ -1,9 +1,4 @@
-import {
-  type Tree,
-  formatFiles,
-  joinPathFragments,
-  readJson,
-} from '@nx/devkit';
+import { type Tree, joinPathFragments, readJson } from '@nx/devkit';
 
 import { addMissingKeys } from '../../generators/add-keys.ts';
 import { appDirectory } from '../../generators/app-directory.ts';
@@ -27,7 +22,8 @@ import {
   edit,
   part,
 } from '../update-0-8-817/start-backends-with-opentelemetry.ts';
-import { nodeAppRoots, updateJsonIfChanged } from '../workspace.ts';
+import { collectorEntryBefore } from '../update-0-8-844/written-before-telemetry.ts';
+import { migrateBackends, updateJsonIfChanged } from '../workspace.ts';
 import {
   endpointOfSpans,
   instrumentationTsWithResource,
@@ -56,11 +52,7 @@ const logFile = /\b(?:LOG_DIR|FileSink)\b/;
 export default async function sendBackendLogsOverOtlp(
   tree: Tree,
 ): Promise<{ nextSteps: string[] }> {
-  const nextSteps = nodeAppRoots(tree)
-    .flatMap((root) => moveBackend(tree, root))
-    .map((step) => `${name}: ${step}`);
-  await formatFiles(tree);
-  return { nextSteps };
+  return migrateBackends(tree, name, (root) => moveBackend(tree, root));
 }
 
 function moveBackend(tree: Tree, root: string): string[] {
@@ -273,7 +265,7 @@ function removeLogDir(tree: Tree, root: string): string[] {
     logDir: { before: logDirEntry(appDirectory(root).name), today: '' },
     endpoint: {
       before: tracingEntry,
-      today: part(envExample(3000), '# The OTLP collector', '_HEADERS=\n'),
+      today: `${collectorEntryBefore}${part(envExample(3000), '# The headers', '_HEADERS=\n')}`,
     },
   };
   return [

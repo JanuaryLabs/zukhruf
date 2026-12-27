@@ -5,6 +5,7 @@ import {
   type NxJsonConfiguration,
   type TargetConfiguration,
   type Tree,
+  formatFiles,
   getProjects,
   joinPathFragments,
   readJson,
@@ -13,8 +14,10 @@ import {
 } from '@nx/devkit';
 import { type SemVer, coerce, lt } from 'semver';
 
+import type { AppDirectory } from '../generators/app-directory.ts';
 import { type TargetOptions, pluginName } from '../generators/init/nx-json.ts';
 import { isNodeApp } from '../generators/node-app/node-app.ts';
+import { serveCommand } from '../generators/node-app/project/package-json.ts';
 
 /** The package.json of a generated project: its targets are in its `nx` key. */
 export interface ProjectManifest {
@@ -112,6 +115,31 @@ export function projectRootsWith(tree: Tree, marker: string): string[] {
 /** The root of each backend that node-app wrote, with a generated client or without. */
 export function nodeAppRoots(tree: Tree): string[] {
   return manifestRoots(tree).filter((root) => isNodeApp(tree, root));
+}
+
+/** Whether the serve of a backend is the one of node-app, which runs the server in a container. */
+export function isServedInStack(
+  tree: Tree,
+  { projectRoot, name }: Pick<AppDirectory, 'projectRoot' | 'name'>,
+): boolean {
+  const { nx } = readJson<ProjectManifest>(
+    tree,
+    joinPathFragments(projectRoot, 'package.json'),
+  );
+  return nx?.targets?.['serve']?.command === serveCommand(name);
+}
+
+/** Runs `move` on each backend that node-app wrote, formats the files, and gives the next steps of `move` with the name of the migration before each. */
+export async function migrateBackends(
+  tree: Tree,
+  name: string,
+  move: (root: string) => string[],
+): Promise<{ nextSteps: string[] }> {
+  const nextSteps = nodeAppRoots(tree)
+    .flatMap((root) => move(root))
+    .map((step) => `${name}: ${step}`);
+  await formatFiles(tree);
+  return { nextSteps };
 }
 
 /** Each project root with a package.json: the generators write their targets there. */
