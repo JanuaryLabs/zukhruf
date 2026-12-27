@@ -358,8 +358,7 @@ export class Push {
     // (undocumented)
     commitToBranch(branch: Branch, options: {
         readonly paths: readonly string[];
-        readonly message: string;
-        readonly work: (snapshot: PrivateSnapshot) => Promise<void>;
+        readonly work: (snapshot: PrivateSnapshot) => Promise<string>;
     }): Promise<BranchCommit>;
     // (undocumented)
     distanceFromUpstream(branch: Branch): Promise<{

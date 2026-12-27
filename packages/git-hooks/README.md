@@ -674,6 +674,30 @@ bump      @zukhruf packages moved to 0.8.348 in 1 lockfile as a1b2c3d; push agai
           ran the @zukhruf/nx migrations after 0.8.346 up to 0.8.348 in .
 ```
 
+A migration that keeps a file of yours returns next steps: what it leaves for a person to do. The push prints the next steps of each folder below its line, in the order of the migrations:
+
+```text
+bump      @zukhruf packages moved to 0.8.846 in 2 lockfiles as a1b2c3d; push again
+          ran the @zukhruf/nx migrations after 0.8.843 up to 0.8.846 in .
+            - add-local-telemetry: …
+          ran the @zukhruf/nx migrations after 0.8.843 up to 0.8.846 in tools/scripts
+            - run-production-from-compose: …
+```
+
+The body of the commit holds them too, so `git log` gives them to every clone. A commit whose migrations return no next step has no body:
+
+```text
+chore(deps): @zukhruf packages move to 0.8.846
+
+Next steps of the Nx migrations, by folder:
+  .
+    - add-local-telemetry: …
+  tools/scripts
+    - run-production-from-compose: …
+```
+
+Nx gives no name of a migration with a next step, so a step has one only when its own text does, as those of `@zukhruf/nx` do. The body has `BREAKING CHANGE` without its colon, because nx release reads `BREAKING CHANGE:` anywhere in a body as a major release.
+
 A file that a migration writes must have no changes that are not committed, as for the files of the move. When a migration throws, the push stops with the output of nx, and nothing is committed: nothing goes out until a release fixes the migration. Any other failure of `nx migrate` stops the push too, except a package of the scopes that is still reaching npm, which skips the step (below).
 
 ```text
@@ -1224,8 +1248,7 @@ interface Push {
     branch: Branch,
     options: {
       readonly paths: readonly string[]; // files that work writes, checked before it; each other path it writes is checked after it
-      readonly message: string;
-      readonly work: (snapshot: PrivateSnapshot) => Promise<void>; // then the repo's pre-commit hook runs on what it wrote; every new, changed or deleted file of both is committed
+      readonly work: (snapshot: PrivateSnapshot) => Promise<string>; // gives the message of the commit; then the repo's pre-commit hook runs on what it wrote; every new, changed or deleted file of both is committed
     },
   ): Promise<BranchCommit>;
   distanceFromUpstream(

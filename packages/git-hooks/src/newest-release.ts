@@ -179,8 +179,9 @@ class MigrationError extends Error {
 // a new release asks for above its version moves in the same commit, to the newest
 // version in the peer range. Where the move takes @zukhruf/nx from A to B in a
 // folder with an nx.json, the same commit holds what its Nx
-// migrations of the versions in (A, B] wrote, and a migration that throws
-// stops the push. The repo's pre-commit hook runs on the move, as on any
+// migrations of the versions in (A, B] wrote, and its body the next steps that
+// they return, which the push prints too; a migration that throws stops the
+// push. The repo's pre-commit hook runs on the move, as on any
 // commit, so the same commit holds what its steps staged, such as the output
 // of Sync and Codegen, and a hook that fails stops the push with its output.
 // Apart from a migration or the hook, the step never stops a push for a reason
@@ -355,12 +356,11 @@ export class NewestRelease extends Step<Push> {
     const lockfiles = behind.map((folder) =>
       posix.join(folder, 'package-lock.json'),
     );
-    const migrated: string[] = [];
+    const migrated: Migrated[] = [];
     let result;
     try {
       result = await push.commitToBranch(branch, {
         paths: [...lockfiles, ...manifests.keys()],
-        message: `chore(deps): ${each('move to')}`,
         work: async (bump) => {
           for (const [path, text] of manifests)
             await writeFile(join(bump.folder, path), text);
@@ -378,6 +378,10 @@ export class NewestRelease extends Step<Push> {
           migrated.push(...(await migrate(bump, snapshot.folder, behind)));
           await keptOutsideLinks(snapshot.folder, bump.folder, behind);
           await installMoved(bump);
+          return [
+            `chore(deps): ${each('move to')}`,
+            ...nextStepsBody(migrated),
+          ].join('\n\n');
         },
       });
     } catch (error) {
@@ -460,7 +464,10 @@ export class NewestRelease extends Step<Push> {
                   ]
                 : [],
             ),
-            ...migrated,
+            ...migrated.flatMap(({ folder, from, to, nextSteps }) => [
+              `ran the ${MIGRATING} migrations after ${from} up to ${to} in ${folder}`,
+              ...nextSteps.map((line) => `  ${line}`),
+            ]),
             ...result.notices,
             ...failedInstalls,
           ].join('\n'),
@@ -669,6 +676,65 @@ async function npmOnLockfile(
   return npm.stdout;
 }
 
+// A folder where the migrations of the versions in (from, to] ran.
+interface Migrated {
+  readonly folder: string;
+  readonly from: string;
+  readonly to: string;
+  // The lines of what the migrations leave for a person to do.
+  readonly nextSteps: readonly string[];
+}
+
+// The next steps in the output of `nx migrate --run-migrations`, which nx
+// 24.1.1 only prints (`migrate.js`): one form for a person, and one for an AI
+// agent (`migrate-output.js`), which nx detects by the environment, also with
+// `--agentic=false`.
+const NEXT_STEPS = [
+  {
+    block:
+      /Some migrations have additional information, see below\.\r?\n(?<steps>.+)$/s,
+    bullet: '- ',
+  },
+  {
+    block:
+      /(?:Relay|Then relay) these migration-emitted notes to the user:\r?\n(?<steps>.+)\n(?:Then|Finally,) summarize what was done across the run/s,
+    bullet: '  - ',
+  },
+];
+
+// The lines of the next steps that nx printed, without the empty ones: `- `
+// before the first line of a step, and each other line of it below that text.
+function printedNextSteps(stdout: string): readonly string[] {
+  return NEXT_STEPS.flatMap(({ block, bullet }) =>
+    (block.exec(stdout)?.groups?.['steps'] ?? '')
+      .split(/\r?\n/)
+      .filter((line) => line.trim() !== '')
+      .map((line) =>
+        line.startsWith(bullet)
+          ? `- ${line.slice(bullet.length)}`
+          : `  ${line}`,
+      ),
+  );
+}
+
+// The paragraph of the commit message that holds the next steps of each
+// folder, or none when no migration gave one. Each line below the heading is
+// indented, so git reads none as a trailer.
+function nextStepsBody(migrated: readonly Migrated[]): readonly string[] {
+  const lines = migrated.flatMap(({ folder, nextSteps }) =>
+    nextSteps.length === 0
+      ? []
+      : [`  ${folder}`, ...nextSteps.map((line) => `    ${line}`)],
+  );
+  if (lines.length === 0) return [];
+  return [
+    ['Next steps of the Nx migrations, by folder:', ...lines]
+      .join('\n')
+      // nx release reads `BREAKING CHANGE:` anywhere in a body as a major.
+      .replaceAll('BREAKING CHANGE:', 'BREAKING CHANGE'),
+  ];
+}
+
 // Runs the Nx migrations of @zukhruf/nx in each folder with an nx.json whose
 // lockfile moved it, after the lockfiles moved: those of the versions above
 // the one that the lockfile of `before` installs, up to the one that the
@@ -679,14 +745,14 @@ async function npmOnLockfile(
 // Only then does the snapshot
 // link the packages of the moved lockfiles, so the second phase loads the
 // migrations of the new version. It installs nothing and commits nothing:
-// the bump commits what the migrations wrote. Gives a line for each folder
-// where migrations ran.
+// the bump commits what the migrations wrote. Gives each folder where
+// migrations ran.
 async function migrate(
   bump: PrivateSnapshot,
   before: string,
   folders: readonly string[],
-): Promise<string[]> {
-  const ran: string[] = [];
+): Promise<readonly Migrated[]> {
+  const ran: Migrated[] = [];
   let relinked = false;
   for (const folder of folders) {
     if (!existsSync(join(bump.folder, folder, 'nx.json'))) continue;
@@ -697,6 +763,7 @@ async function migrate(
       const run = await bump.bin('nx', args, { project: folder });
       if (run.status !== 0)
         throw new MigrationError(folder, `${run.stdout}${run.stderr}`.trim());
+      return run.stdout;
     };
     await nx([
       'migrate',
@@ -714,7 +781,7 @@ async function migrate(
     if (!existsSync(plan)) continue;
     if (!relinked) await installMoved(bump);
     relinked = true;
-    await nx([
+    const stdout = await nx([
       'migrate',
       '--run-migrations=migrations.json',
       '--skip-install',
@@ -725,9 +792,7 @@ async function migrate(
     // A migration can change a package.json; nx installs nothing under
     // --skip-install, so the lockfile takes the change here.
     await npmOnLockfile(bump, folder, ['install']);
-    ran.push(
-      `ran the ${MIGRATING} migrations after ${from} up to ${to} in ${folder}`,
-    );
+    ran.push({ folder, from, to, nextSteps: printedNextSteps(stdout) });
   }
   return ran;
 }

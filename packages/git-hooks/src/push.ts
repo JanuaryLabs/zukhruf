@@ -123,14 +123,14 @@ export class Push {
 
   // Runs `work` in a private snapshot of the commit of `branch`, then the
   // repo's pre-commit hook there on what it changed, and commits the paths
-  // that both changed there as a commit of their own on the branch, without
-  // the index or the working tree. See `commitToBranch`.
+  // that both changed there as a commit of their own on the branch, with the
+  // message that `work` gives, without the index or the working tree. See
+  // `commitToBranch`.
   commitToBranch(
     branch: Branch,
     options: {
       readonly paths: readonly string[];
-      readonly message: string;
-      readonly work: (snapshot: PrivateSnapshot) => Promise<void>;
+      readonly work: (snapshot: PrivateSnapshot) => Promise<string>;
     },
   ): Promise<BranchCommit> {
     return commitToBranch({

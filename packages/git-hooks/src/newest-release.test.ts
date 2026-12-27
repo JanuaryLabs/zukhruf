@@ -2047,6 +2047,11 @@ type Migrations = 'applies' | 'throws' | 'none';
 // 0.8.639 moved @sdk-it/hono in deepagents (#9149). With `grouped`, the root
 // also installs that package at 1.0.0, and the packageGroup of @zukhruf/nx
 // 1.1.0 names it, so nx asks for its 1.1.0, which the registry does not have.
+// The migration of 1.1.0 returns `nextSteps`, each after the name of the
+// project that it ran in. With `nested`, the project `tool` has an nx.json and
+// a lockfile of its own and installs the same as the root. With `insideAgent`,
+// the push runs in the environment of an AI agent, where nx prints the next
+// steps in another form.
 async function migratingRepository(
   top: string,
   migrations: Migrations,
@@ -2054,10 +2059,16 @@ async function migratingRepository(
     nxJson = true,
     movesPin = false,
     grouped,
+    nextSteps = [],
+    nested = false,
+    insideAgent = false,
   }: {
     readonly nxJson?: boolean;
     readonly movesPin?: boolean;
     readonly grouped?: string;
+    readonly nextSteps?: readonly string[];
+    readonly nested?: boolean;
+    readonly insideAgent?: boolean;
   } = {},
 ) {
   const packHome = join(top, 'pack-home');
@@ -2117,6 +2128,8 @@ async function migratingRepository(
                 "  const nx = JSON.parse(tree.read('nx.json', 'utf-8'));",
                 "  tree.write('nx.json', `${JSON.stringify({ ...nx, migrated: true }, null, 2)}\\n`);",
                 "  tree.delete('legacy.txt');",
+                "  const { name } = JSON.parse(tree.read('package.json', 'utf-8'));",
+                `  return { nextSteps: ${JSON.stringify(nextSteps)}.map((step) => \`\${name}: \${step}\`) };`,
                 '};',
                 '',
               ].join('\n'),
@@ -2181,34 +2194,44 @@ async function migratingRepository(
     // temp directory that other users can write (Linux's /tmp, mode 1777),
     // which macOS's per-user temp directory is not.
     NX_ALLOW_INSECURE_DIRECTORIES: 'true',
+    ...(insideAgent ? { CLAUDECODE: '1' } : {}),
   });
   await repo.write('.gitignore', 'node_modules\n.nx\n');
-  if (nxJson) await repo.write('nx.json', '{}\n');
-  await repo.write('legacy.txt', 'legacy\n');
   const nx = packages.find(({ name }) => name === 'nx');
-  await repo.write(
-    'package.json',
-    `${JSON.stringify(
-      {
-        name: 'probe',
-        private: true,
-        devDependencies: {
-          '@zukhruf/nx': '1.0.0',
-          nx: nx?.version,
-          ...(movesPin ? { pinned: '1.0.0' } : {}),
-          ...(grouped === undefined ? {} : { [grouped]: '1.0.0' }),
+  for (const { name, folder } of [
+    { name: 'probe', folder: '.' },
+    ...(nested ? [{ name: 'tool', folder: 'tool' }] : []),
+  ]) {
+    if (nxJson) await repo.write(join(folder, 'nx.json'), '{}\n');
+    await repo.write(join(folder, 'legacy.txt'), 'legacy\n');
+    await repo.write(
+      join(folder, 'package.json'),
+      `${JSON.stringify(
+        {
+          name,
+          private: true,
+          devDependencies: {
+            '@zukhruf/nx': '1.0.0',
+            nx: nx?.version,
+            ...(movesPin ? { pinned: '1.0.0' } : {}),
+            ...(grouped === undefined ? {} : { [grouped]: '1.0.0' }),
+          },
         },
+        null,
+        2,
+      )}\n`,
+    );
+    const install = await new Command(
+      'npm',
+      ['install', '--no-audit', '--no-fund'],
+      {
+        env: repo.environment,
+        clock: globalThis,
+        cwd: join(repo.root, folder),
       },
-      null,
-      2,
-    )}\n`,
-  );
-  const install = await new Command(
-    'npm',
-    ['install', '--no-audit', '--no-fund'],
-    { env: repo.environment, clock: globalThis, cwd: repo.root },
-  ).run();
-  if (install.exitCode !== 0) throw new ExitError('npm', install);
+    ).run();
+    if (install.exitCode !== 0) throw new ExitError('npm', install);
+  }
   await repo.commit('first');
   await repo.git('push', '--quiet', 'origin', 'main');
   await repo.write('a.txt', 'a\n');
@@ -2232,7 +2255,17 @@ async function migratingRepository(
       (await repo.git('diff', '--name-status', `${commit}^`, commit))
         .trim()
         .split('\n'),
+    message: (commit: string) =>
+      repo.git('log', '-1', '--format=%B%(trailers)', commit),
   };
+}
+
+// The message of the step that moved the release, in the output of a push: its
+// first line and the indented ones after it.
+function moveMessage(stderr: string): string | undefined {
+  return /^bump +@zukhruf packages moved to .*(?:\n {10}.*)*/m.exec(
+    stderr,
+  )?.[0];
 }
 
 test('a push that moves @zukhruf/nx from 1.0.0 to 1.1.0 in a repo with an nx.json commits what its migrations of 1.1.0 wrote, added, changed and deleted files, in the bump commit, and the next push passes', async () => {
@@ -2248,11 +2281,18 @@ test('a push that moves @zukhruf/nx from 1.0.0 to 1.1.0 in a repo with an nx.jso
 
   // Assert
   assert.notEqual(stopped.code, 0, stopped.stderr);
-  assert.match(
-    stopped.stderr,
-    /^bump\s+@zukhruf packages moved to 1\.1\.0 in 1 lockfile as [0-9a-f]{7}; push again\n\s+ran the @zukhruf\/nx migrations after 1\.0\.0 up to 1\.1\.0 in \.$/m,
-  );
   const bump = await repo.head();
+  assert.equal(
+    moveMessage(stopped.stderr),
+    [
+      `bump      @zukhruf packages moved to 1.1.0 in 1 lockfile as ${bump.slice(0, 7)}; push again`,
+      '          ran the @zukhruf/nx migrations after 1.0.0 up to 1.1.0 in .',
+    ].join('\n'),
+  );
+  assert.equal(
+    await repo.message(bump),
+    'chore(deps): @zukhruf packages move to 1.1.0\n\n',
+  );
   assert.equal((await repo.git('rev-parse', `${bump}^`)).trim(), repo.local);
   assert.deepEqual(await repo.changed(bump), [
     'A\tdocs/migrated.md',
@@ -2272,6 +2312,154 @@ test('a push that moves @zukhruf/nx from 1.0.0 to 1.1.0 in a repo with an nx.jso
   assert.equal(existsSync(join(repo.root, 'legacy.txt')), false);
   assert.equal(again.code, 0, again.stderr);
   assert.equal(await repo.remoteHead(), bump);
+});
+
+test('a push whose migration returns next steps prints them after the line of the migrations, and the body of the bump commit holds them, with no trailer and no mark of a breaking change', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await migratingRepository(folder.path, 'applies', {
+    nextSteps: [
+      'add PORT to .env',
+      'change these files:\nsrc/a.ts\n\nBREAKING CHANGE: src/b.ts',
+      'Signed-off-by: nobody',
+    ],
+  });
+  await using _ = repo.registry;
+  repo.registry.release('@zukhruf/nx@1.1.0');
+
+  // Act
+  const stopped = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  const bump = await repo.head();
+  assert.equal(
+    moveMessage(stopped.stderr),
+    [
+      `bump      @zukhruf packages moved to 1.1.0 in 1 lockfile as ${bump.slice(0, 7)}; push again`,
+      '          ran the @zukhruf/nx migrations after 1.0.0 up to 1.1.0 in .',
+      '            - probe: add PORT to .env',
+      '            - probe: change these files:',
+      '              src/a.ts',
+      '              BREAKING CHANGE: src/b.ts',
+      '            - probe: Signed-off-by: nobody',
+    ].join('\n'),
+  );
+  assert.equal(
+    await repo.message(bump),
+    [
+      'chore(deps): @zukhruf packages move to 1.1.0',
+      '',
+      'Next steps of the Nx migrations, by folder:',
+      '  .',
+      '    - probe: add PORT to .env',
+      '    - probe: change these files:',
+      '      src/a.ts',
+      '      BREAKING CHANGE src/b.ts',
+      '    - probe: Signed-off-by: nobody',
+      '',
+      '',
+    ].join('\n'),
+  );
+});
+
+test('a push whose next steps are longer than one argument of a command on Linux still commits the move, with the whole step in its body', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const step = 'x'.repeat(140_000);
+  const repo = await migratingRepository(folder.path, 'applies', {
+    nextSteps: [step],
+  });
+  await using _ = repo.registry;
+  repo.registry.release('@zukhruf/nx@1.1.0');
+
+  // Act
+  await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  const message = await repo.message(await repo.head());
+  assert.ok(message.includes(`    - probe: ${step}`), message.slice(0, 200));
+});
+
+test('a push from an AI agent, to which nx prints the next steps in another form, prints the next steps and has them in the body of the bump commit', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await migratingRepository(folder.path, 'applies', {
+    insideAgent: true,
+    nextSteps: ['add PORT to .env', 'change these files:\nsrc/a.ts'],
+  });
+  await using _ = repo.registry;
+  repo.registry.release('@zukhruf/nx@1.1.0');
+
+  // Act
+  const stopped = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  const bump = await repo.head();
+  assert.equal(
+    moveMessage(stopped.stderr),
+    [
+      `bump      @zukhruf packages moved to 1.1.0 in 1 lockfile as ${bump.slice(0, 7)}; push again`,
+      '          ran the @zukhruf/nx migrations after 1.0.0 up to 1.1.0 in .',
+      '            - probe: add PORT to .env',
+      '            - probe: change these files:',
+      '              src/a.ts',
+    ].join('\n'),
+  );
+  assert.equal(
+    await repo.message(bump),
+    [
+      'chore(deps): @zukhruf packages move to 1.1.0',
+      '',
+      'Next steps of the Nx migrations, by folder:',
+      '  .',
+      '    - probe: add PORT to .env',
+      '    - probe: change these files:',
+      '      src/a.ts',
+      '',
+      '',
+    ].join('\n'),
+  );
+});
+
+test('a push whose migrations return next steps in two folders keeps the steps of each folder apart, in the output and in the body of the bump commit', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('git-hooks-');
+  const repo = await migratingRepository(folder.path, 'applies', {
+    nested: true,
+    nextSteps: ['add PORT to .env'],
+  });
+  await using _ = repo.registry;
+  repo.registry.release('@zukhruf/nx@1.1.0');
+
+  // Act
+  const stopped = await repo.push('--quiet', 'origin', 'main');
+
+  // Assert
+  const bump = await repo.head();
+  assert.equal(
+    moveMessage(stopped.stderr),
+    [
+      `bump      @zukhruf packages moved to 1.1.0 in 2 lockfiles as ${bump.slice(0, 7)}; push again`,
+      '          ran the @zukhruf/nx migrations after 1.0.0 up to 1.1.0 in .',
+      '            - probe: add PORT to .env',
+      '          ran the @zukhruf/nx migrations after 1.0.0 up to 1.1.0 in tool',
+      '            - tool: add PORT to .env',
+    ].join('\n'),
+  );
+  assert.equal(
+    await repo.message(bump),
+    [
+      'chore(deps): @zukhruf packages move to 1.1.0',
+      '',
+      'Next steps of the Nx migrations, by folder:',
+      '  .',
+      '    - probe: add PORT to .env',
+      '  tool',
+      '    - tool: add PORT to .env',
+      '',
+      '',
+    ].join('\n'),
+  );
 });
 
 test('a move of @zukhruf/nx whose release moves a third-party pin in its packageJsonUpdates commits the pin and a lockfile that installs it, and the next push passes', async () => {

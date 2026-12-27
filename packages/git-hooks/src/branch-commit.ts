@@ -61,8 +61,8 @@ export interface BranchCommitOptions {
   // The paths that `work` writes, each a file of the commit. They are
   // checked before the work; each other path that it writes, after it.
   readonly paths: readonly string[];
-  readonly message: string;
-  readonly work: (snapshot: PrivateSnapshot) => Promise<void>;
+  // Gives the message of the commit.
+  readonly work: (snapshot: PrivateSnapshot) => Promise<string>;
 }
 
 // Runs `work` in a private snapshot of the commit of `branch`, then the
@@ -84,7 +84,6 @@ export async function commitToBranch({
   snapshots,
   branch,
   paths,
-  message,
   work,
 }: BranchCommitOptions): Promise<BranchCommit> {
   const git = gitIn(root, environment);
@@ -96,7 +95,7 @@ export async function commitToBranch({
     branch.sha,
     branch.sha.slice(0, 7),
   );
-  await work(new PrivateSnapshot(clone));
+  const message = await work(new PrivateSnapshot(clone));
   // The snapshot links its packages in node_modules folders, which the
   // .gitignore of a repo that does not name node_modules would not hide.
   const changes = async () =>
@@ -148,7 +147,6 @@ export async function commitToBranch({
     placements.push({ path: entry.path, source });
   }
   const commit = await commitOf(
-    git,
     root,
     environment,
     branch,
@@ -158,7 +156,8 @@ export async function commitToBranch({
   const advanced = await advance(git, root, environment, {
     branch,
     commit,
-    message,
+    // git joins the lines of a reflog message, so it gets the subject alone.
+    message: message.replace(/\n.*/s, ''),
     changed,
     copies: after.copies,
     placements,
@@ -873,7 +872,6 @@ async function changedFrom(
 // <path>`) in it, with the commit of `branch` as its parent. The tree is
 // written from a private index, so the index of the repo does not change.
 async function commitOf(
-  git: RunGit,
   root: string,
   environment: NodeJS.ProcessEnv,
   branch: Branch,
@@ -889,7 +887,15 @@ async function commitOf(
     `${lines.join('\n')}\n`,
   )('update-index', '--index-info');
   const tree = (await gitIn(root, index)('write-tree')).trim();
+  // On standard input: the next steps of many releases can pass the size that Linux gives one argument.
   return (
-    await git('commit-tree', tree, '-p', branch.sha, '-m', message)
+    await gitIn(root, environment, `${message}\n`)(
+      'commit-tree',
+      tree,
+      '-p',
+      branch.sha,
+      '-F',
+      '-',
+    )
   ).trim();
 }
