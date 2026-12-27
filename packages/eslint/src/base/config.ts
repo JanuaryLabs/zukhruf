@@ -51,6 +51,7 @@ import noProcessGlobalWrite from '../process-state/no-process-global-write.ts';
 import noNamespaceExport from '../public-types/no-namespace-export.ts';
 import noOwnSymbolKey from '../public-types/no-own-symbol-key.ts';
 import requireShadcnConfig from '../react/require-shadcn-config.ts';
+import requirePayloadSelect from '../sdk-it/require-payload-select.ts';
 import { warningsAsErrors } from '../severity.ts';
 import noAllowDefaultProject from '../typed-lint/no-allow-default-project.ts';
 import { workspaceRootOf } from '../workspace/workspace-root.ts';
@@ -85,6 +86,7 @@ const rules = {
   'no-reflect-get-chain': noReflectGetChain,
   'no-process-global-write': noProcessGlobalWrite,
   'no-abort-only-signal-listener': noAbortOnlySignalListener,
+  'require-payload-select': requirePayloadSelect,
   'no-add-issue-string': noAddIssueString,
   'no-silent-catch': noSilentCatch,
   'no-unhandled-readline-error': noUnhandledReadlineError,
@@ -461,6 +463,16 @@ export const base: Concept = {
         name: 'zukhruf/base/termination-signals',
         files: SOURCE,
         rules: { 'zukhruf/no-abort-only-signal-listener': 'error' },
+      },
+      {
+        // sdk-it refuses such a field only when it generates the OpenAPI
+        // document; the import of validate() gates the rule, so a repo needs
+        // no hono config for it. A test of the validator writes the selects
+        // that it refuses, so tests are not checked.
+        name: 'zukhruf/base/sdk-it',
+        files: SOURCE,
+        ignores: [...TESTS, ...TEST_SUPPORT, ...FIXTURES],
+        rules: { 'zukhruf/require-payload-select': 'error' },
       },
       {
         // A module-scope `let` is a global, and the functions that read it
