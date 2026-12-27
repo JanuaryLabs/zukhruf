@@ -1,10 +1,16 @@
+import assert from 'node:assert/strict';
 import { inspect } from 'node:util';
 
 import {
   Document,
+  LineCounter,
   type Node,
+  type Scalar,
   type Tags,
+  isAlias,
+  isMap,
   isNode,
+  isScalar,
   isSeq,
   parseDocument,
   visit,
@@ -21,7 +27,10 @@ import { isSplitName } from './split-name.ts';
 // REGEX_YAML_BLOCK (huggingface_hub/repocard.py:34). Its \s is Python's: a
 // byte-order mark, which \s of JavaScript holds, is no space.
 const FRONT_MATTER =
-  /^\p{White_Space}*---(?:\r\n|\r|\n)([\s\S]*?)(?:\r\n|\r|\n)---[ \t]*(?:\r\n|\n|$)/u;
+  /^(\p{White_Space}*---(?:\r\n|\r|\n))([\s\S]*?)(?:\r\n|\r|\n)---[ \t]*(?:\r\n|\n|$)/u;
+
+// \r alone ends a line in YAML, and `yaml` does not read it so.
+const LINE_BREAK = /\r\n?|\n/g;
 
 // INVALID_WINDOWS_CHARACTERS_IN_PATH, which datasets/builder.py:125-133 refuses in the name of a config.
 const REFUSED_IN_CONFIG_NAME = /[<>:/\\|?*]/;
@@ -66,6 +75,11 @@ const pyYamlTags = (tags: Tags): Tags =>
     };
   });
 
+// The errors of `yaml` for a text that it parses and cannot read as a value. They
+// have no class or code of their own, and no position.
+const UNREADABLE =
+  /^(?:Merge sources must be maps or map aliases|Excessive alias count|Ordered maps must not include duplicate keys|Anchor must not contain whitespace or control characters)/;
+
 const YAML = { version: '1.1', customTags: pyYamlTags } as const;
 
 type Mapping = Readonly<Record<string, unknown>>;
@@ -84,6 +98,8 @@ export class DatasetCard {
   readonly #front: Front;
   readonly #body: string;
 
+  /** The name of the file whose `configs` this card holds: that of `parse`, or that of `replacedBy` when its YAML has the key `configs`. A line about a problem is `${card.configsFile}: ${message}`. */
+  readonly configsFile: string;
   /** In the order of the card. A name that is no text, or that datasets refuses, is a RefusedCardError. */
   readonly configs: readonly DatasetConfig[];
 
@@ -91,33 +107,49 @@ export class DatasetCard {
     name: string,
     front: Front,
     body: string,
+    configsFile: string,
     configs: readonly DatasetConfig[],
   ) {
     this.#name = name;
     this.#front = front;
     this.#body = body;
+    this.configsFile = configsFile;
     this.configs = configs;
   }
 
   /** Text with no front matter is a card with no config that keeps the whole text. A missing README.md is parse(name, ''). Throws RefusedCardError. */
   static parse(name: string, text: string): DatasetCard {
-    const [block = '', yaml = ''] = FRONT_MATTER.exec(text) ?? [];
-    const front = parseFront(name, yaml);
+    const [block = '', opening = '', yaml = ''] = FRONT_MATTER.exec(text) ?? [];
+    const linesBefore = opening.split(LINE_BREAK).length - 1;
+    const front = parseFront(name, yaml, linesBefore);
     const body = text.slice(block.length);
-    return new DatasetCard(name, front, body, readConfigs(name, front.data));
+    return new DatasetCard(
+      name,
+      front,
+      body,
+      name,
+      readConfigs(name, front.data),
+    );
   }
 
   /** The card with each top-level key of this YAML in place of its own, as datasets applies `.huggingface.yaml`. Throws RefusedCardError. */
   replacedBy(name: string, yaml: string): DatasetCard {
-    const replacement = parseFront(name, yaml);
+    const replacement = parseFront(name, yaml, 0);
     const values = editable(replacement);
     const document = editable(this.#front);
     for (const [key, value] of Object.entries(replacement.data))
       document.set(key, values.get(key, true) ?? document.createNode(value));
-    const front = readFront(name, document);
-    // This card has no refused config, so one that the new card has is of the YAML.
-    const configs = readConfigs(name, front.data);
-    return new DatasetCard(this.#name, front, this.#body, configs);
+    const data = { ...this.#front.data, ...replacement.data };
+    const configsFile = Object.hasOwn(replacement.data, 'configs')
+      ? name
+      : this.configsFile;
+    return new DatasetCard(
+      this.#name,
+      { document, data },
+      this.#body,
+      configsFile,
+      readConfigs(configsFile, data),
+    );
   }
 
   config(name: string): DatasetConfig | undefined {
@@ -193,40 +225,97 @@ function write(document: Document, body: string): string {
   return `---\n${document.toString({ indentSeq: false })}---\n${body}`;
 }
 
-function parseFront(name: string, yaml: string): Front {
-  // \r alone ends a line in YAML, and `yaml` does not read it so.
-  const document: Document = parseDocument(
-    yaml.replaceAll(/\r\n?/g, '\n'),
-    YAML,
-  );
+/** `linesBefore` is the number of lines that the file has before the YAML. */
+function parseFront(name: string, yaml: string, linesBefore: number): Front {
+  const lineCounter = new LineCounter();
+  const document: Document = parseDocument(yaml.replaceAll(LINE_BREAK, '\n'), {
+    ...YAML,
+    prettyErrors: false,
+    lineCounter,
+  });
+  const place = (offset: number) =>
+    `${name}: line ${linesBefore + lineCounter.linePos(offset).line}`;
   const [error] = document.errors;
-  if (error !== undefined) throw notYaml(name, error);
-  return readFront(name, document);
-}
-
-function readFront(name: string, document: Document): Front {
+  if (error !== undefined) throw notYaml(place(error.pos[0]), error);
+  const anchors = new Map<string, Node>();
+  const targets = new Map<Node, Node>();
   visit(document, {
-    Alias: (_key, { source }, path) => {
+    Value: (_key, node) => {
+      if (node.anchor !== undefined) anchors.set(node.anchor, node);
+    },
+    Alias: (_key, alias, path) => {
+      const { source, range } = alias;
+      assert.ok(range, 'yaml gives each node that it parsed a range');
       if (path.some((node) => isNode(node) && node.anchor === source))
         throw new RefusedCardError(
-          `The YAML of ${name} has the alias *${source} inside its own anchor`,
+          `${place(range[0])}: the alias ${quote(source)} is inside its own anchor`,
         );
+      const target = anchors.get(source);
+      // The words of yaml, whose own error has no position.
+      if (target === undefined)
+        throw new RefusedCardError(
+          `${place(range[0])}: the YAML cannot be read: Unresolved alias (the anchor must be set before the alias): ${quote(source)}`,
+        );
+      targets.set(alias, target);
     },
   });
   let data: unknown;
   try {
     data = document.toJS();
   } catch (error) {
-    // yaml throws a ReferenceError for an alias with no anchor before it, and for too many aliases.
-    if (!(error instanceof ReferenceError)) throw error;
-    throw notYaml(name, error);
+    if (!Error.isError(error) || !UNREADABLE.test(error.message)) throw error;
+    let at = name;
+    // `yaml` decides what a wrong merge is, and this walk only finds its line.
+    if (error.message.startsWith('Merge sources'))
+      visit(document, {
+        Pair: (_key, { key, value }, path) => {
+          if (!isMergeKey(document, key) || isOrderedMap(path.at(-1))) return;
+          if (isMergeSource(targets, value)) return;
+          assert.ok(key.range, 'yaml gives each node that it parsed a range');
+          at = place(key.range[0]);
+          return visit.BREAK;
+        },
+      });
+    throw notYaml(at, error);
   }
   if (data === null) return { document, data: {} };
   if (!isMapping(data))
     throw new RefusedCardError(
-      `The YAML of ${name} is a mapping, not ${shown(data)}`,
+      `${name}: the YAML is a mapping, not ${shown(data)}`,
     );
   return { document, data };
+}
+
+/** A key that `yaml` merges: with the tag !!merge, whose value is a symbol, or `<<` with no quotes, which YAML 1.2 reads as a key as any other. */
+function isMergeKey(document: Document, key: unknown): key is Scalar {
+  return (
+    isScalar(key) &&
+    (typeof key.value === 'symbol' ||
+      (key.value === '<<' &&
+        key.type === 'PLAIN' &&
+        document.schema.tags.some(
+          (tag) =>
+            tag.tag === 'tag:yaml.org,2002:merge' && tag.default === 'key',
+        )))
+  );
+}
+
+/** In an !!omap, `<<` is a key as any other. */
+function isOrderedMap(parent: unknown): boolean {
+  return isSeq(parent) && parent.tag === 'tag:yaml.org,2002:omap';
+}
+
+/** A mapping or a list of mappings, each of them itself or by an alias. */
+function isMergeSource(
+  targets: ReadonlyMap<Node, Node>,
+  value: unknown,
+): boolean {
+  const resolved = (node: unknown) =>
+    isAlias(node) ? targets.get(node) : node;
+  const source = resolved(value);
+  return isSeq(source)
+    ? source.items.every((item) => isMap(resolved(item)))
+    : isMap(source);
 }
 
 /**
@@ -265,19 +354,19 @@ function createNode(document: Document, value: unknown): Node {
   return node;
 }
 
-function readConfigs(card: string, data: Mapping): readonly DatasetConfig[] {
+function readConfigs(file: string, data: Mapping): readonly DatasetConfig[] {
   const items: unknown = data['configs'] ?? [];
   if (!isList(items))
     throw new RefusedCardError(
-      `The configs of ${card} are a list, not ${shown(items)}`,
+      `${file}: the configs are a list, not ${shown(items)}`,
     );
   const configs = new Map<string, DatasetConfig>();
   const defaults: DatasetConfig[] = [];
   for (const item of items) {
-    const { config, isDefault } = readConfig(card, item);
+    const { config, isDefault } = readConfig(file, item);
     if (configs.has(config.name))
       throw new RefusedCardError(
-        `${card} has the config ${quote(config.name)} twice`,
+        `${file}: the config ${quote(config.name)} is declared twice`,
       );
     configs.set(config.name, config);
     if (isDefault || config.name === 'default') defaults.push(config);
@@ -285,21 +374,21 @@ function readConfigs(card: string, data: Mapping): readonly DatasetConfig[] {
   const [first, second] = defaults;
   if (first !== undefined && second !== undefined)
     throw new RefusedCardError(
-      `${card} has two default configs, ${quote(first.name)} and ${quote(second.name)}`,
+      `${file}: two configs are the default, ${quote(first.name)} and ${quote(second.name)}`,
     );
   return [...configs.values()];
 }
 
 function readConfig(
-  card: string,
+  file: string,
   item: unknown,
 ): { readonly config: DatasetConfig; readonly isDefault: boolean } {
   const name = isMapping(item) ? item['config_name'] : undefined;
   if (!isMapping(item) || typeof name !== 'string')
     throw new RefusedCardError(
-      `Each config of ${card} has a config_name that is a text, not ${shown(item)}`,
+      `${file}: each config has a config_name that is a text, not ${shown(item)}`,
     );
-  const label = `The config ${quote(name)} of ${card}`;
+  const label = `${file}: the config ${quote(name)}`;
   if (REFUSED_IN_CONFIG_NAME.test(name))
     throw new RefusedCardError(
       `${label} has one of < > : / \\ | ? * in its name, which Hugging Face datasets refuses`,
@@ -349,7 +438,9 @@ function readPatterns(
         `${label} has the split ${shown(split)}, which datasets does not take as the name of a split: a name is words of letters, digits and underscores, joined by dots`,
       );
     if (splits.has(split))
-      throw new RefusedCardError(`${label} has the split "${split}" twice`);
+      throw new RefusedCardError(
+        `${label} has the split ${quote(split)} twice`,
+      );
     splits.set(split, readPaths(label, path));
   }
   return splits;
@@ -376,11 +467,12 @@ function dataFilesError(label: string, files: unknown): RefusedCardError {
   );
 }
 
-function notYaml(name: string, error: Error): RefusedCardError {
-  return new RefusedCardError(
-    `The YAML of ${name} cannot be read: ${error.message}`,
-    { cause: error },
-  );
+/** On one line: a message of `yaml` can quote a line break of the card. */
+function notYaml(place: string, error: Error): RefusedCardError {
+  const reason = error.message.replaceAll(LINE_BREAK, String.raw`\n`);
+  return new RefusedCardError(`${place}: the YAML cannot be read: ${reason}`, {
+    cause: error,
+  });
 }
 
 /** One path, or a list of at least one. */
@@ -406,6 +498,11 @@ function isMapping(value: unknown): value is Mapping {
   );
 }
 
+/** On one line: with `compact: true` and an infinite `breakLength`, `inspect` breaks no list. */
 function shown(value: unknown): string {
-  return inspect(value, { breakLength: Infinity, maxStringLength: 128 });
+  return inspect(value, {
+    breakLength: Infinity,
+    compact: true,
+    maxStringLength: 128,
+  });
 }

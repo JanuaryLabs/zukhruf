@@ -99,6 +99,6 @@ test('the dataset target fails on a data file that no split names, and names the
   assert.notEqual(run.exitCode, 0, run.output);
   assert.match(
     run.output,
-    /data\/dev\.jsonl: no split of any config in README\.md names this data file\./,
+    /"data\/dev\.jsonl": no split of any config in README\.md names this data file\./,
   );
 });

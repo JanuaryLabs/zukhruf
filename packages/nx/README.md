@@ -1078,8 +1078,8 @@ You need Nx 24.0.6 or later. `init` writes the plugin into `plugins` in `nx.json
 Then `npx nx run dataset:dataset` exits 0 and prints nothing when the card names every data file, and fails with one line for each problem:
 
 ```
-README.md: The split "test" of the config "pages" names "data/test.jsonl", which matches no data file.
-data/dev.jsonl: no split of any config in README.md names this data file.
+README.md: the split "test" of the config "pages" names "data/test.jsonl", which matches no data file.
+"data/dev.jsonl": no split of any config in README.md names this data file.
 ```
 
 ### Signature of the dataset area
@@ -1099,7 +1099,7 @@ A project root gets the target when the `tags` of its `project.json` or the `nx.
 | --------- | ----------------------------------------- | --------------- | ------ | ------- |
 | `dataset` | `node <package>/dataset/scripts/check.js` | `{projectRoot}` | yes    | nothing |
 
-- The script prints, on stderr, a line for each problem: no `README.md` or a card that names no config, a card that `DatasetCard` refuses, a config that declares no `data_files`, a split path that matches no data file, each other [problem of `@zukhruf/hugging-face`](../hugging-face/README.md#errors), and a data file that no split names. The line of a problem of `@zukhruf/hugging-face` is `README.md: `, its `message` and a full stop. The `message` is one sentence that names each file of the problem. The line of an undeclared data file starts with that file. The line of a refused card is the message of the error, which names the file, and no other line comes with it.
+- The script prints, on stderr, a line for each problem: no `README.md` or a card that names no config, a card that `DatasetCard` refuses, a config that declares no `data_files`, a split path that matches no data file, each other [problem of `@zukhruf/hugging-face`](../hugging-face/README.md#errors), and a data file that no split names. The line of a problem of `@zukhruf/hugging-face` is the file of the configs, the `message` of the problem and a full stop. The `message` names each data file of the problem, and gives each name in quote marks, with its escapes and cut after 128 characters. The file of the configs is `README.md`, or `.huggingface.yaml` when that file has the key `configs`. The line of an undeclared data file starts with that data file, in the same quote marks. The line of a refused card is the message of the error, which starts with the file and has the line of the file when the fault has a place in the YAML, and a full stop. No other line comes with it.
 - A config must declare its `data_files`, also when the search of datasets finds them, because the search guesses from names.
 - A dataset project also holds code, so these are no data: each `node_modules`, and at the root `src`, `dist`, `package.json`, `project.json` and `tsconfig*.json`. `@zukhruf/hugging-face` says which of the other files are data.
 - The plugin does not import `@zukhruf/hugging-face`: Nx loads a plugin while it builds the graph, before any build, so only the script imports it, when the task runs.

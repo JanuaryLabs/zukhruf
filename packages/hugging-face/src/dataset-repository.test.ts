@@ -113,9 +113,32 @@ void test('a refused .huggingface.yaml rejects with a RefusedCardError that name
     new DatasetRepository(new DirFileSystem(directory.path)).resolve(),
     {
       name: 'RefusedCardError',
-      message: 'The configs of .huggingface.yaml are a list, not 1',
+      message: '.huggingface.yaml: the configs are a list, not 1',
     },
   );
+});
+
+void test('the card of a folder names .huggingface.yaml as the file of its configs when that file has the key, and README.md when it has not', async () => {
+  await using directory = await new TemporaryFiles().directory('dataset-', {
+    files: {
+      'replaced/README.md': '---\nconfigs:\n- config_name: default\n---\n',
+      'replaced/.huggingface.yaml': 'configs:\n- config_name: corpus\n',
+      'kept/README.md': '---\nconfigs:\n- config_name: default\n---\n',
+      'kept/.huggingface.yaml': 'license: mit\n',
+      'bare/a.csv': 'a\n',
+    },
+  });
+
+  const files = await Promise.all(
+    ['replaced', 'kept', 'bare'].map(async (folder) => {
+      const { card } = await new DatasetRepository(
+        new DirFileSystem(join(directory.path, folder)),
+      ).resolve();
+      return card.configsFile;
+    }),
+  );
+
+  assert.deepEqual(files, ['.huggingface.yaml', 'README.md', 'README.md']);
 });
 
 void test('a README.md that is there and cannot be read rejects, and is not a missing card', async () => {

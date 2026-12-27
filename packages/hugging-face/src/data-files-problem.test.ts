@@ -19,7 +19,7 @@ void test('the message of unmatched-pattern names the split, the config and the 
   assert.deepEqual(
     problems.map(({ message }) => message),
     [
-      'The split "test" of the config "pages" names "data/test-*", which matches no data file',
+      'the split "test" of the config "pages" names "data/test-*", which matches no data file',
     ],
   );
 });
@@ -33,7 +33,7 @@ void test('the message of unsupported-pattern says which features a glob may not
   assert.deepEqual(
     problems.map(({ message }) => message),
     [
-      'The split "test" of the config "pages" names the glob "data/[!t]*.csv", which holds [^x], [!x], [[:class:]], a backslash or a ** inside a part, and is not supported',
+      'the split "test" of the config "pages" names the glob "data/[!t]*.csv", which holds [^x], [!x], [[:class:]], a backslash or a ** inside a part, and is not supported',
     ],
   );
 });
@@ -51,7 +51,7 @@ void test('a problem of a declared pattern below a data_dir names the pattern as
       split: 'train',
       pattern: 'no.csv',
       message:
-        'The split "train" of the config "pages" names "no.csv", which matches no data file',
+        'the split "train" of the config "pages" names "no.csv", which matches no data file',
     },
     {
       kind: 'unsupported-pattern',
@@ -59,7 +59,7 @@ void test('a problem of a declared pattern below a data_dir names the pattern as
       split: 'train',
       pattern: '[!a]',
       message:
-        'The split "train" of the config "pages" names the glob "[!a]", which holds [^x], [!x], [[:class:]], a backslash or a ** inside a part, and is not supported',
+        'the split "train" of the config "pages" names the glob "[!a]", which holds [^x], [!x], [[:class:]], a backslash or a ** inside a part, and is not supported',
     },
   ]);
 });
@@ -76,7 +76,7 @@ void test('a declared pattern that is no supported pattern is the one problem be
       split: 'train',
       pattern: '[!a]',
       message:
-        'The split "train" of the config "pages" names the glob "[!a]", which holds [^x], [!x], [[:class:]], a backslash or a ** inside a part, and is not supported',
+        'the split "train" of the config "pages" names the glob "[!a]", which holds [^x], [!x], [[:class:]], a backslash or a ** inside a part, and is not supported',
     },
   ]);
 });
@@ -90,7 +90,7 @@ void test('a problem of a data_dir that is no supported pattern has the data_dir
       config: 'pages',
       dataDir: '[!a]',
       message:
-        'The config "pages" has the data_dir "[!a]", which holds [^x], [!x], [[:class:]], a backslash or a ** inside a part, and is not supported',
+        'the config "pages" has the data_dir "[!a]", which holds [^x], [!x], [[:class:]], a backslash or a ** inside a part, and is not supported',
     },
   ]);
 });
@@ -107,7 +107,7 @@ void test('a declared path below a data_dir that is no supported pattern is a pr
       config: 'pages',
       dataDir: '[!a]',
       message:
-        'The config "pages" has the data_dir "[!a]", which holds [^x], [!x], [[:class:]], a backslash or a ** inside a part, and is not supported',
+        'the config "pages" has the data_dir "[!a]", which holds [^x], [!x], [[:class:]], a backslash or a ** inside a part, and is not supported',
     },
   ]);
 });
@@ -124,7 +124,7 @@ void test('a data_dir that is no supported pattern is one problem of the config,
       config: 'pages',
       dataDir: '[!a]',
       message:
-        'The config "pages" has the data_dir "[!a]", which holds [^x], [!x], [[:class:]], a backslash or a ** inside a part, and is not supported',
+        'the config "pages" has the data_dir "[!a]", which holds [^x], [!x], [[:class:]], a backslash or a ** inside a part, and is not supported',
     },
   ]);
 });
@@ -140,7 +140,7 @@ void test('a data_dir and a declared pattern that are both no supported pattern 
       config: 'pages',
       dataDir: '[!a]',
       message:
-        'The config "pages" has the data_dir "[!a]", which holds [^x], [!x], [[:class:]], a backslash or a ** inside a part, and is not supported',
+        'the config "pages" has the data_dir "[!a]", which holds [^x], [!x], [[:class:]], a backslash or a ** inside a part, and is not supported',
     },
     {
       kind: 'unsupported-pattern',
@@ -148,12 +148,12 @@ void test('a data_dir and a declared pattern that are both no supported pattern 
       split: 'train',
       pattern: '[!b]',
       message:
-        'The split "train" of the config "pages" names the glob "[!b]", which holds [^x], [!x], [[:class:]], a backslash or a ** inside a part, and is not supported',
+        'the split "train" of the config "pages" names the glob "[!b]", which holds [^x], [!x], [[:class:]], a backslash or a ** inside a part, and is not supported',
     },
   ]);
 });
 
-void test('the message of unplaced-files is one sentence that names each file', () => {
+void test('the message of unplaced-files is one reason that names each file', () => {
   const { problems } = resolvePages('data_dir: d', [
     'd/train.csv',
     'd/b.csv',
@@ -163,18 +163,18 @@ void test('the message of unplaced-files is one sentence that names each file', 
   assert.deepEqual(
     problems.map(({ message }) => message),
     [
-      'The config "pages" names no data_files, and the search of datasets leaves out d/a.csv, d/b.csv',
+      'the config "pages" names no data_files, and the search of datasets leaves out "d/a.csv", "d/b.csv"',
     ],
   );
 });
 
-void test('the message of unsupported-files is one sentence that names each log and agent task', () => {
+void test('the message of unsupported-files is one reason that names each log and agent task', () => {
   const { problems } = resolvePages('data_dir: d', ['d/b.eval', 'd/a.eval']);
 
   assert.deepEqual(
     problems.map(({ message }) => message),
     [
-      'The config "pages" names no data_files, and the search of datasets finds logs or agent tasks, which are no tables: d/a.eval, d/b.eval',
+      'the config "pages" names no data_files, and the search of datasets finds logs or agent tasks, which are no tables: "d/a.eval", "d/b.eval"',
     ],
   );
 });
@@ -188,8 +188,8 @@ void test('the message of refused-split-name names the file and the split, and b
   assert.deepEqual(
     problems.map(({ message }) => message),
     [
-      'The config "pages" names no data_files, and the name of data/held-out-00000-of-00001.parquet gives the split "held-out", which datasets does not take as the name of a split',
-      'The config "pages" names no data_files, and the name of data/my split-00000-of-00001.parquet gives the split "my split", which datasets does not take as the name of a split',
+      'the config "pages" names no data_files, and the name of "data/held-out-00000-of-00001.parquet" gives the split "held-out", which datasets does not take as the name of a split',
+      'the config "pages" names no data_files, and the name of "data/my split-00000-of-00001.parquet" gives the split "my split", which datasets does not take as the name of a split',
     ],
   );
 });
@@ -200,7 +200,103 @@ void test('the message of no-data-files says that the search found none', () => 
   assert.deepEqual(
     problems.map(({ message }) => message),
     [
-      'The config "pages" names no data_files, and the search of datasets finds no data file',
+      'the config "pages" names no data_files, and the search of datasets finds no data file',
     ],
+  );
+});
+
+void test('each kind names a pattern, a data_dir, a file and a split by quote: a name with a line break, a colon or 300 characters leaves one line', () => {
+  // A dash at the end, so that datasets takes none of them as the name of a split.
+  const quoted = {
+    'a\nb-': (before: string, after: string) => `"${before}a\\nb-${after}"`,
+    'a: b-': (before: string, after: string) => `"${before}a: b-${after}"`,
+    ['x-'.repeat(150)]: (before: string) =>
+      `"${before}${'x-'.repeat(75).slice(0, 128 - before.length)}"...`,
+  };
+  const messages = (keys: string, paths: readonly string[]) =>
+    resolvePages(keys, paths).problems.map(({ message }) => message);
+
+  const actual = Object.keys(quoted).map((name) => [
+    messages(`data_files: ${JSON.stringify(name)}`, []),
+    messages(`data_files: ${JSON.stringify(`[!a]${name}`)}`, []),
+    messages(`data_dir: ${JSON.stringify(`[!a]${name}`)}`, []),
+    messages('data_dir: d', ['d/train.csv', `d/${name}.csv`]),
+    messages('data_dir: d', [`d/${name}.eval`]),
+    messages('data_files:', [`data/${name}-00000-of-00001.parquet`]),
+  ]);
+
+  assert.deepEqual(
+    actual,
+    Object.values(quoted).map((quote) => [
+      [
+        `the split "train" of the config "pages" names ${quote('', '')}, which matches no data file`,
+      ],
+      [
+        `the split "train" of the config "pages" names the glob ${quote('[!a]', '')}, which holds [^x], [!x], [[:class:]], a backslash or a ** inside a part, and is not supported`,
+      ],
+      [
+        `the config "pages" has the data_dir ${quote('[!a]', '')}, which holds [^x], [!x], [[:class:]], a backslash or a ** inside a part, and is not supported`,
+      ],
+      [
+        `the config "pages" names no data_files, and the search of datasets leaves out ${quote('d/', '.csv')}`,
+      ],
+      [
+        `the config "pages" names no data_files, and the search of datasets finds logs or agent tasks, which are no tables: ${quote('d/', '.eval')}`,
+      ],
+      [
+        `the config "pages" names no data_files, and the name of ${quote('data/', '-00000-of-00001.parquet')} gives the split ${quote('', '')}, which datasets does not take as the name of a split`,
+      ],
+    ]),
+  );
+});
+
+void test('each kind names the config by quote, and a declared split too: a name with a line break or 300 characters leaves one line', () => {
+  // A card refuses a config name with a colon, and a declared split with a colon or a line break.
+  const long = 'x'.repeat(300);
+  const quotedLong = `"${'x'.repeat(128)}"...`;
+  const quoted = { 'a\nb': '"a\\nb"', [long]: quotedLong };
+  const messages = (config: string, keys: string, paths: readonly string[]) =>
+    DatasetCard.parse(
+      'README.md',
+      `---\nconfigs:\n- config_name: ${JSON.stringify(config)}\n  ${keys}\n---\n`,
+    )
+      .resolve(paths)
+      .problems.map(({ message }) => message);
+
+  const actual = Object.keys(quoted).map((config) => [
+    messages(config, `data_files: [{ split: ${long}, path: a }]`, []),
+    messages(config, `data_files: [{ split: ${long}, path: "[!a]" }]`, []),
+    messages(config, 'data_dir: "[!a]"', []),
+    messages(config, 'data_dir: d', ['d/train.csv', 'd/b.csv']),
+    messages(config, 'data_dir: d', ['d/a.eval']),
+    messages(config, 'data_files:', ['data/a-b-00000-of-00001.parquet']),
+    messages(config, 'data_files:', []),
+  ]);
+
+  assert.deepEqual(
+    actual,
+    Object.values(quoted).map((config) => [
+      [
+        `the split ${quotedLong} of the config ${config} names "a", which matches no data file`,
+      ],
+      [
+        `the split ${quotedLong} of the config ${config} names the glob "[!a]", which holds [^x], [!x], [[:class:]], a backslash or a ** inside a part, and is not supported`,
+      ],
+      [
+        `the config ${config} has the data_dir "[!a]", which holds [^x], [!x], [[:class:]], a backslash or a ** inside a part, and is not supported`,
+      ],
+      [
+        `the config ${config} names no data_files, and the search of datasets leaves out "d/b.csv"`,
+      ],
+      [
+        `the config ${config} names no data_files, and the search of datasets finds logs or agent tasks, which are no tables: "d/a.eval"`,
+      ],
+      [
+        `the config ${config} names no data_files, and the name of "data/a-b-00000-of-00001.parquet" gives the split "a-b", which datasets does not take as the name of a split`,
+      ],
+      [
+        `the config ${config} names no data_files, and the search of datasets finds no data file`,
+      ],
+    ]),
   );
 });

@@ -2,6 +2,7 @@
 // `node check.js` prints each reason that the folder is not a Hugging Face
 // dataset whose card names every data file, and exits 1 when there is one
 // (ADR 0037).
+import { quote } from '@zukhruf/errors';
 import { type DirEntry, DirFileSystem } from '@zukhruf/fs';
 import {
   type DatasetFiles,
@@ -33,25 +34,25 @@ async function check(repository: DatasetRepository): Promise<string[]> {
     dataset = await repository.resolve();
   } catch (error) {
     if (!(error instanceof RefusedCardError)) throw error;
-    // The message names the file, README.md or .huggingface.yaml.
-    return [error.message];
+    return [`${error.message}.`];
   }
   const { card, problems, undeclared } = dataset;
   return [
     ...(card.configs.length === 0
       ? [
-          'README.md names no config. A Hugging Face dataset has a card in README.md whose configs name the data files of each split.',
+          `${card.configsFile}: names no config. The configs of a Hugging Face dataset name the data files of each split.`,
         ]
       : []),
     ...card.configs
       .filter(({ patterns }) => patterns === undefined)
       .map(
-        ({ name }) => `README.md: the config ${name} declares no data_files.`,
+        ({ name }) =>
+          `${card.configsFile}: the config ${quote(name)} declares no data_files.`,
       ),
-    ...problems.map(({ message }) => `README.md: ${message}.`),
+    ...problems.map(({ message }) => `${card.configsFile}: ${message}.`),
     ...undeclared.map(
       (file) =>
-        `${file}: no split of any config in README.md names this data file.`,
+        `${quote(file)}: no split of any config in ${card.configsFile} names this data file.`,
     ),
   ];
 }

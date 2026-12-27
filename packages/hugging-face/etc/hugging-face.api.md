@@ -63,6 +63,7 @@ export class DatasetCard {
     // (undocumented)
     config(name: string): DatasetConfig | undefined;
     readonly configs: readonly DatasetConfig[];
+    readonly configsFile: string;
     static parse(name: string, text: string): DatasetCard;
     replacedBy(name: string, yaml: string): DatasetCard;
     resolve(paths: Iterable<string>): DatasetFiles;

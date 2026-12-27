@@ -18,6 +18,10 @@ _Avoid_: subset (the word of the Hub's pages), configuration, table
 The config that `datasets` gives a reader that names none: the only one, the one named `default`, or the one with `default: true` (`datasets/utils/metadata.py:179-189`). A card with several configs can have none, and a card with two is refused. The package does not say which config is the default one.
 _Avoid_: main config, first config
 
+**File of the configs**:
+The file whose `configs` a card holds (`configsFile` of `DatasetCard`): `.huggingface.yaml` when that file has the key `configs`, or else `README.md`. A line about a problem starts with it.
+_Avoid_: origin, source
+
 **Split**:
 A named part of the rows of a config, such as `train` or `test`. Its name is words joined by dots, and a word has letters and digits of any script and underscores (`_split_re`, `datasets/naming.py:29`). So `données` and `train.clean` are names, and `held-out`, `my split` and `a..b` are none.
 _Avoid_: partition, fold
@@ -55,5 +59,5 @@ Said of a config with one problem or more, which gives no files. Also said of a 
 _Avoid_: invalid, failed
 
 **Problem**:
-One reason that a config is refused, as a value with a `kind`, the names that it is about and a `message`, which says the reason in one sentence. The caller decides what to do with it.
+One reason that a config is refused, as a value with a `kind`, the names that it is about and a `message`, the reason with no file name. The `configsFile` of the card goes in front of it. The caller decides what to do with it.
 _Avoid_: error (that is thrown), warning, issue

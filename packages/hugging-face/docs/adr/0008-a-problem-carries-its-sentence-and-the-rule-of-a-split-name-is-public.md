@@ -1,5 +1,7 @@
 # A problem carries its sentence, and the rule of a split name is public
 
+Superseded in part on 2026-12-27 (#11534, #11542) for the form of the texts in decisions 1, 3 and 5 and for the line of the dataset check in the consequences. The `message` of a problem is a reason: it starts in lower case and names no file, and `configsFile` of the card is the file to put before it. The error of a refused card is one line that starts with its file ([ADR 0009](./0009-the-card-names-the-file-of-its-configs-and-a-message-is-a-reason-with-no-file.md)).
+
 Status: Accepted 2026-12-26 (backlog #11001).
 
 Decision-makers: Ezz, on 2026-12-26, who approved both additions to the API ("Both (Recommended)"), the words of the errors in decision 5 ("All three now (Recommended)") and the line of the dataset check ("File, then sentence (Recommended)"), gave a `data_dir` that is not supported a kind of its own ("Its own kind (Recommended)"), and said why the additions do not wait for a third consumer ("third consumer doesn't apply here since this is stdpackage"). The zukhruf session of that day, on the sentences and on one line for each problem, from the sources below.

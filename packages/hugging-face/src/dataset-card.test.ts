@@ -89,6 +89,17 @@ function outcome(call: () => unknown): string {
   }
 }
 
+/** The message of the RefusedCardError that the call throws. */
+function refusal(call: () => unknown): string {
+  try {
+    call();
+  } catch (error) {
+    if (error instanceof RefusedCardError) return error.message;
+    throw error;
+  }
+  return 'accepted';
+}
+
 void test('the card of each recorded case is refused, or has the config names that datasets gives', () => {
   const { cases, divergences } = readOracle();
   const expected = Object.entries(cases).map(([name, recorded]) => {
@@ -245,7 +256,7 @@ void test('a refusal names the file, and a host may print it', () => {
       assert.ok(error instanceof RefusedCardError);
       assert.deepEqual(report(error), {
         kind: 'operational',
-        message: 'The configs of .huggingface.yaml are a list, not 1',
+        message: '.huggingface.yaml: the configs are a list, not 1',
       });
       return true;
     },
@@ -263,7 +274,7 @@ void test('the refusal of a split name names the config, the file and the split,
       assert.ok(error instanceof RefusedCardError);
       assert.equal(
         error.message,
-        `The config "pages" of README.md has the split 'held-out', which datasets does not take as the name of a split: a name is words of letters, digits and underscores, joined by dots`,
+        `README.md: the config "pages" has the split 'held-out', which datasets does not take as the name of a split: a name is words of letters, digits and underscores, joined by dots`,
       );
       return true;
     },
@@ -275,6 +286,190 @@ void test('an alias inside its own anchor is refused', () => {
     () => DatasetCard.parse('README.md', '---\na: &a [*a]\n---\n'),
     RefusedCardError,
   );
+});
+
+void test('the refusal of each rule is one line that starts with the file, and names the config that breaks it', () => {
+  const refusals = {
+    'configs: 1': 'README.md: the configs are a list, not 1',
+    'configs: [{ config_name: a }, { config_name: a }]':
+      'README.md: the config "a" is declared twice',
+    'configs: [{ config_name: default }, { config_name: b, default: true }]':
+      'README.md: two configs are the default, "default" and "b"',
+    'configs: [{ data_files: a }]':
+      "README.md: each config has a config_name that is a text, not { data_files: 'a' }",
+    'configs: [{ config_name: a/b }]':
+      'README.md: the config "a/b" has one of < > : / \\ | ? * in its name, which Hugging Face datasets refuses',
+    'configs: [{ config_name: a, default: 1 }]':
+      'README.md: the config "a" has a default that is true or false, not 1',
+    'configs: [{ config_name: a, data_dir: 1 }]':
+      'README.md: the config "a" has a data_dir that is a text, not 1',
+    'configs: [{ config_name: a, data_files: ./a }]':
+      'README.md: the config "a" names "./a": a path is relative to the root of the dataset, with no empty, "." or ".." part and no lone surrogate',
+    'configs: [{ config_name: a, data_files: [{ split: t, path: a }, { split: t, path: b }] }]':
+      'README.md: the config "a" has the split "t" twice',
+    'configs: [{ config_name: a, data_files: [] }]':
+      'README.md: the config "a" has data_files that are a path, a list of paths or a list of { split, path }, and no list is empty, not []',
+    '- 1': 'README.md: the YAML is a mapping, not [ 1 ]',
+    '[1, 2, 3, 4, 5, 6, 7, 8]':
+      'README.md: the YAML is a mapping, not [ 1, 2, 3, 4, 5, 6, 7, 8 ]',
+  };
+
+  const messages = Object.keys(refusals).map((yaml) =>
+    refusal(() => DatasetCard.parse('README.md', `---\n${yaml}\n---\n`)),
+  );
+
+  assert.deepEqual(messages, Object.values(refusals));
+});
+
+void test('the refusal of YAML that cannot be read is one line, with the line of README.md and not of its front matter', () => {
+  const refusals = {
+    '---\nlicense: mit\na: 1\na: 2\n---\n':
+      'README.md: line 4: the YAML cannot be read: Map keys must be unique',
+    '\n\n---\na: 1\na: 2\n---\n':
+      'README.md: line 5: the YAML cannot be read: Map keys must be unique',
+    '\r\n\r\n---\r\na: 1\r\na: 2\r\n---\r\n':
+      'README.md: line 5: the YAML cannot be read: Map keys must be unique',
+    '---\ra: 1\ra: 2\r---\n':
+      'README.md: line 3: the YAML cannot be read: Map keys must be unique',
+    '---\nlicense: mit\na: *nope\n---\n':
+      'README.md: line 3: the YAML cannot be read: Unresolved alias (the anchor must be set before the alias): "nope"',
+    '---\na: *late\nb: &late 1\n---\n':
+      'README.md: line 2: the YAML cannot be read: Unresolved alias (the anchor must be set before the alias): "late"',
+    '---\nlicense: mit\na: &a [*a]\n---\n':
+      'README.md: line 3: the alias "a" is inside its own anchor',
+    '---\na: 1\nhello\nb: 2\n---\n':
+      'README.md: line 3: the YAML cannot be read: Implicit keys need to be on a single line',
+    '---\nlicense: "\\x4\n  1"\n---\n':
+      'README.md: line 2: the YAML cannot be read: Invalid escape sequence \\x4\\n',
+    '---\na: !!omap [ "x\\ny": 1, "x\\ny": 2 ]\n---\n':
+      'README.md: line 2: the YAML cannot be read: Ordered maps must not include duplicate keys: x\\ny',
+    '---\na: !!omap [ "x\\ry": 1, "x\\ry": 2 ]\n---\n':
+      'README.md: line 2: the YAML cannot be read: Ordered maps must not include duplicate keys: x\\ny',
+    [`---\na: &a 1\nb: [${'*a, '.repeat(200)}]\n---\n`]:
+      'README.md: the YAML cannot be read: Excessive alias count indicates a resource exhaustion attack',
+  };
+
+  const messages = Object.keys(refusals).map((text) =>
+    refusal(() => DatasetCard.parse('README.md', text)),
+  );
+
+  assert.deepEqual(messages, Object.values(refusals));
+});
+
+void test('a merge key whose value is no mapping and no list of mappings is refused with its line', () => {
+  const merge =
+    'the YAML cannot be read: Merge sources must be maps or map aliases';
+  const refusals = {
+    'a: { <<: 1 }': `README.md: line 2: ${merge}`,
+    'b: &b 1\n<<: *b': `README.md: line 3: ${merge}`,
+    '<<:': `README.md: line 2: ${merge}`,
+    'b: &b { x: 1 }\nc:\n  <<: [*b, 1]': `README.md: line 4: ${merge}`,
+    'b: &b { x: 1 }\nc: { <<: *b }\nd: { <<: [*b] }\ne: { <<: 1 }': `README.md: line 5: ${merge}`,
+    '!!str <<: 1': `README.md: line 2: ${merge}`,
+    '%YAML 1.2\n--- # c\na: { <<: 1 }\nb: { !!merge <<: 1 }': `README.md: line 5: ${merge}`,
+    'a: 1\n<<: *nope':
+      'README.md: line 3: the YAML cannot be read: Unresolved alias (the anchor must be set before the alias): "nope"',
+  };
+
+  const messages = Object.keys(refusals).map((yaml) =>
+    refusal(() => DatasetCard.parse('README.md', `---\n${yaml}\n---\n`)),
+  );
+
+  assert.deepEqual(messages, Object.values(refusals));
+});
+
+void test('a merge of a mapping, of a list of mappings or of an alias of either is read, and so is << where it is a key as any other', () => {
+  const yamls = [
+    '<<: { x: 1 }',
+    'b: &b { x: 1 }\n<<: *b',
+    'b: &b { x: 1 }\n<<: [*b, { y: 1 }]',
+    'b: &b [{ x: 1 }]\n<<: *b',
+    '<<: []',
+    '"<<": 1',
+    'a: !!omap [ <<: 1 ]',
+    '%YAML 1.2\n--- # c\na: { <<: 1 }\nconfigs: [{ config_name: x, data_files: a.csv }]',
+  ];
+
+  const outcomes = yamls.map((yaml) =>
+    outcome(() => DatasetCard.parse('README.md', `---\n${yaml}\n---\n`)),
+  );
+
+  assert.deepEqual(
+    outcomes,
+    yamls.map(() => 'accepted'),
+  );
+});
+
+void test('a YAML that is parsed and has no value is refused with no line, since the fault has none', () => {
+  const refusals = {
+    'a: !!omap [ &x k: 1, *x : 2 ]':
+      'README.md: the YAML cannot be read: Ordered maps must not include duplicate keys',
+    'a: { ? [ &c\u0001 v ] : 1 }':
+      'README.md: the YAML cannot be read: Anchor must not contain whitespace or control characters: "c\\u0001"',
+  };
+
+  const messages = Object.keys(refusals).map((yaml) =>
+    refusal(() => DatasetCard.parse('README.md', `---\n${yaml}\n---\n`)),
+  );
+
+  assert.deepEqual(messages, Object.values(refusals));
+});
+
+void test('the refusal of a .huggingface.yaml has the line of that file', () => {
+  const card = DatasetCard.parse('README.md', '\n\n---\nlicense: mit\n---\n');
+
+  const messages = ['a: 1\na: 2\n', '\na: 1\nb: *nope\n'].map((yaml) =>
+    refusal(() => card.replacedBy('.huggingface.yaml', yaml)),
+  );
+
+  assert.deepEqual(messages, [
+    '.huggingface.yaml: line 2: the YAML cannot be read: Map keys must be unique',
+    '.huggingface.yaml: line 3: the YAML cannot be read: Unresolved alias (the anchor must be set before the alias): "nope"',
+  ]);
+});
+
+void test('configsFile is the file of replacedBy when its YAML has the key configs, also with no config in it', () => {
+  const card = DatasetCard.parse('README.md', oneConfig('data_files: a'));
+
+  const files = [
+    'configs:\n- config_name: corpus\n',
+    'configs: []\n',
+    'configs:\n',
+  ].map((yaml) => card.replacedBy('.huggingface.yaml', yaml).configsFile);
+
+  assert.deepEqual(
+    files,
+    files.map(() => '.huggingface.yaml'),
+  );
+  assert.equal(files.length, 3);
+});
+
+void test('configsFile stays the file that gave the configs when the YAML of replacedBy has other keys only', () => {
+  const card = DatasetCard.parse('repo', oneConfig('data_files: a'));
+
+  const untouched = card.replacedBy('.huggingface.yaml', 'license: mit\n');
+  const twice = card
+    .replacedBy('first.yaml', 'configs: []\n')
+    .replacedBy('second.yaml', 'license: mit\n');
+
+  assert.equal(card.configsFile, 'repo');
+  assert.equal(untouched.configsFile, 'repo');
+  assert.equal(twice.configsFile, 'first.yaml');
+});
+
+void test('configsFile of a card that withSplit or withSplits gives is the file of the card, whose text has every config', () => {
+  const card = DatasetCard.parse('README.md', '').replacedBy(
+    '.huggingface.yaml',
+    'configs:\n- config_name: corpus\n',
+  );
+
+  const files = [
+    card.withSplit('corpus', 'train', 'a'),
+    card.withSplits('corpus', new Map([['train', ['a']]])),
+  ].map(({ configsFile }) => configsFile);
+
+  assert.equal(card.configsFile, '.huggingface.yaml');
+  assert.deepEqual(files, ['README.md', 'README.md']);
 });
 
 void test('replacedBy takes the place of the keys that the YAML has, and keeps the others and the text', () => {

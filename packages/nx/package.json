@@ -206,6 +206,7 @@
   "dependencies": {
     "@eslint/config-helpers": "^0.7.0",
     "@microsoft/api-extractor": "7.61.0",
+    "@zukhruf/errors": "^0.8.70",
     "@zukhruf/fs": "^0.8.70",
     "@zukhruf/hugging-face": "^0.8.70",
     "@zukhruf/mutex": "^0.8.70",

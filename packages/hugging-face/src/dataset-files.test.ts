@@ -69,7 +69,7 @@ async function resolveCase(name: string): Promise<DatasetFiles | 'refused'> {
   }
 }
 
-/** A problem without its sentence, which data-files-problem.test.ts proves for each kind. */
+/** A problem without its message, which data-files-problem.test.ts proves for each kind. */
 const facts = ({ message: _message, ...rest }: DataFilesProblem) => rest;
 
 /** The splits as entries, whose order counts. */
