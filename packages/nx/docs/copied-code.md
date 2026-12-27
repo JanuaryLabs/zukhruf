@@ -52,6 +52,16 @@ Both raise each `@capricious/*` pin of `dependencies` and `devDependencies` that
 **`src/migrations/update-0-8-666/rename-mssql-classes.ts` (`renameSteps`) → `src/migrations/update-0-8-831/rename-query-format-to-row-format.ts` (`renameSteps`, `renamedUses`).**
 Both turn each name that `ExportRename` changed into a next step, by its form: one for each specifier, with the number of uses that it renamed, and one for each read and each augmentation. What differs: the source gives a line and the copy a position, and the two word a kept import and a re-export in other words. The step for a place that the rename cannot follow is no copy: `StaySteps` of `src/migrations/typescript-rewrite/stay-steps.ts` gives it to both, and to `src/migrations/update-0-8-673/move-sqlite-queue-and-notify-to-database.ts`. That migration is no third place of the renamed facts: it logs one sentence for every form, at each use. Mirror every fix in both files and name both in the commit; a third migration that logs each fact by its form extracts it (backlog #11591).
 
+## The entry of a migration over the backends (migration)
+
+**`src/migrations/update-0-8-817/start-backends-with-opentelemetry.ts` → `src/migrations/update-0-8-842/send-backend-logs-over-otlp.ts`: the default export.**
+Both walk `nodeAppRoots`, put the name of the migration before each next step, format the files and return the steps. `moveBackend`, which each one calls for a backend, is its own. A fix of the walk is made in both, and the commit names both files.
+
+## The manifest of an app project
+
+**`src/generators/react-app/generator.ts` (`writeProjectPackageJson`) → `src/generators/node-app/project/package-json.ts` (`writeProjectPackageJson`).**
+Both update the `package.json` that the Nx generator of the app wrote: `type: module`, no scripts, the dependencies of the kind of app, and the targets in its `nx` key. The dependencies and the targets are each generator's own, and `node-app` also deletes three targets of `@nx/node`. The two are 0.90 alike since the `serve` of a backend is one Compose command (#11645, step 2).
+
 ## The host port of the `database` service in compose.dev.yml
 
 **`src/migrations/update-0-8-40/add-local-postgres.ts` (`localDatabase`) → `src/generators/prisma/generator.ts` (`serverPort`, `databasePorts`, `shortSyntax`).**
@@ -87,7 +97,7 @@ Both copy the generated `infra/` to a temp root beside the checkout's `dokploy-s
 ## The runtime stage of the image of a node-app
 
 **`src/generators/node-app/server-build/esbuild/dockerfile.ts` → `src/generators/node-app/server-build/none/dockerfile.ts`.**
-Both write `BUILD_SHA`, the `ENV` line with `UI_ROOT`, `EXPOSE` and the health check. What differs: the image of the stage (`RUNTIME` in `none`), what is copied from the build, the user, and the command. The stages before it are one text, `server-build/build-stages.ts`, which also holds the lines that set `NODE_NO_WARNINGS` and `OTEL_LOG_LEVEL` (`jsonOnlyLines`), as the migration `start-backends-with-opentelemetry` writes them too. Mirror a fix in both, and name both files in the commit. A third server build takes these lines out (ADR 0039, #10194).
+Both write `BUILD_SHA`, the `ENV` line with `UI_ROOT`, `EXPOSE` and the health check. What differs: the image of the stage (`RUNTIME` in `none`), what is copied from the build, the user, and the command. The stages before it are one text, `server-build/build-stages.ts`, which also holds the lines that set `NODE_NO_WARNINGS` and `OTEL_LOG_LEVEL` (`jsonOnlyLines`), as the migrations `start-backends-with-opentelemetry` and `send-backend-logs-over-otlp` write them too. Mirror a fix in both, and name both files in the commit. A third server build takes these lines out (ADR 0039, #10194).
 
 ## The leaves of a JSON value, without the commands (test helper)
 
