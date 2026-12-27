@@ -1,7 +1,7 @@
 {
   "name": "@zukhruf/evals",
   "version": "0.8.70",
-  "description": "Scores the answers of an eval against their labels and shows runs on pages: a core of ratios and totals, ./structured, ./classification as scikit-learn, ./ranking as trec_eval with TREC, BEIR, ranx and Hugging Face dataset files, ./promptfoo, ./report.",
+  "description": "Scores the answers of an eval against their labels and shows runs on pages: a core of ratios and totals, ./structured, ./classification as scikit-learn, ./ranking as trec_eval with TREC, BEIR and ranx files, ./promptfoo, ./report.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -24,7 +24,6 @@
     "trec_eval",
     "qrels",
     "beir",
-    "hugging-face",
     "ndcg",
     "precision",
     "recall",
@@ -83,14 +82,9 @@
   },
   "dependencies": {
     "@zukhruf/errors": "^0.8.70",
-    "@zukhruf/fs": "^0.8.70",
-    "@zukhruf/hugging-face": "^0.8.70",
     "@zukhruf/python": "^0.8.70",
     "@zukhruf/random": "^0.8.70",
-    "@zukhruf/statistics": "^0.8.70",
-    "hyparquet": "^1.35.2",
-    "hyparquet-compressors": "^1.1.5",
-    "hyparquet-writer": "^0.18.10"
+    "@zukhruf/statistics": "^0.8.70"
   },
   "peerDependencies": {
     "@cfworker/json-schema": "4.1.6",
@@ -110,6 +104,7 @@
   "devDependencies": {
     "@cfworker/json-schema": "4.1.6",
     "@types/mdast": "^4.0.4",
+    "@zukhruf/fs": "^0.8.70",
     "@zukhruf/parameterized-test": "^0.8.70",
     "@zukhruf/process": "^0.8.70",
     "@zukhruf/testing": "^0.8.70",
@@ -121,7 +116,6 @@
     "munkres": "^2.1.1",
     "promptfoo": "0.126.0",
     "python-random": "1.0.0",
-    "yaml": "^2.9.1",
     "zod": "4.6.7"
   }
 }

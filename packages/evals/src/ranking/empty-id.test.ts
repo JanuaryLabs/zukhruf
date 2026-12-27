@@ -1,20 +1,12 @@
 import assert from 'node:assert/strict';
 
-import { DirFileSystem, TemporaryFiles } from '@zukhruf/fs';
 import { test } from '@zukhruf/parameterized-test';
 
 import {
-  BeirLayout,
   BeirQrels,
-  type Corpus,
-  type Document,
-  HfDatasetLayout,
   JsonLinesQrels,
   JsonLinesRun,
   JsonQrels,
-  JsonQrelsLayout,
-  MemoryCorpus,
-  Pool,
   Qrels,
   QrelsCase,
   type QrelsFormat,
@@ -25,9 +17,6 @@ import {
   type RunFormat,
   RunScorecards,
   type RunScores,
-  TestCollection,
-  Topics,
-  TopicsWithQrels,
   TrecQrels,
   TrecRun,
   compareRuns,
@@ -72,43 +61,6 @@ class Parts {
       scores: new Map([['MRR', new Map([[this.ids.query, 1]])]]),
     };
   }
-
-  corpus(): Corpus {
-    return new MemoryCorpus(
-      new Map([[this.ids.document, { title: undefined, text: 'x' }]]),
-    );
-  }
-
-  // A corpus of a host's own class, which no constructor of the package checks.
-  hostCorpus(): Corpus {
-    const { document } = this.ids;
-    const held: Document = { title: undefined, text: 'x' };
-    return {
-      size: 1,
-      has: (id) => id === document,
-      get: (id) => Promise.resolve(id === document ? held : undefined),
-      async *[Symbol.asyncIterator]() {
-        yield [document, await Promise.resolve(held)];
-      },
-    };
-  }
-
-  topics(corpus = this.corpus()): Topics {
-    return new Topics({
-      corpus,
-      queries: new Map([[this.ids.query, 'one']]),
-      ignoreIdenticalIds: false,
-    });
-  }
-
-  collection(): TestCollection {
-    return new TestCollection({
-      corpus: this.corpus(),
-      queries: new Map([[this.ids.query, 'one']]),
-      qrels: this.qrels(),
-      ignoreIdenticalIds: false,
-    });
-  }
 }
 
 const GOOD = new Parts('q1', 'd1');
@@ -132,10 +84,6 @@ const EMPTY_IN_RUN = {
   document:
     'A document id of the query "q1" of the run is a non-empty string, not ""',
 };
-const EMPTY_IN_CORPUS =
-  'a document id of the corpus is a non-empty string, not ""';
-const EMPTY_IN_QUERIES =
-  'a query id of a test collection is a non-empty string, not ""';
 
 void test.each(
   [
@@ -172,51 +120,6 @@ void test.each(
       name: 'new Run, a document id',
       build: () => EMPTY_DOCUMENT.run(),
       refusal: new RangeError(EMPTY_IN_RUN.document),
-    },
-    {
-      name: 'new MemoryCorpus, a document id',
-      build: () => EMPTY_DOCUMENT.corpus(),
-      refusal: new RefusedDataError(EMPTY_IN_CORPUS),
-    },
-    {
-      name: 'new Topics, a query id',
-      build: () => EMPTY_QUERY.topics(),
-      refusal: new RefusedDataError(EMPTY_IN_QUERIES),
-    },
-    {
-      name: "new Topics, a document id of a host's own Corpus",
-      build: () => EMPTY_DOCUMENT.topics(EMPTY_DOCUMENT.hostCorpus()),
-      refusal: new RefusedDataError(
-        'a document id of the corpus of a test collection is a non-empty string, not ""',
-      ),
-    },
-    {
-      name: 'new TopicsWithQrels, a query id that its qrels do not judge',
-      build: () =>
-        new TopicsWithQrels({
-          corpus: GOOD.corpus(),
-          queries: new Map([
-            ['q1', 'one'],
-            ['', 'none'],
-          ]),
-          qrels: GOOD.qrels(),
-          ignoreIdenticalIds: false,
-        }),
-      refusal: new RefusedDataError(EMPTY_IN_QUERIES),
-    },
-    {
-      name: 'new Pool, a query id',
-      build: () => new Pool(EMPTY_QUERY.judged()),
-      refusal: new RefusedDataError(
-        'a query id of the pool is a non-empty string, not ""',
-      ),
-    },
-    {
-      name: 'new Pool, a document id',
-      build: () => new Pool(EMPTY_DOCUMENT.judged()),
-      refusal: new RefusedDataError(
-        'a document id of the query "q1" of the pool is a non-empty string, not ""',
-      ),
     },
     {
       name: 'rankingComparer.compare, an id',
@@ -259,17 +162,6 @@ void test.each(
       refusal: new RefusedDataError(
         'a document id of the qrels is a non-empty string, not ""',
       ),
-    },
-    {
-      name: 'new MemoryCorpus, a second document id',
-      build: () =>
-        new MemoryCorpus(
-          new Map([
-            ['d1', { title: undefined, text: 'x' }],
-            ['', { title: undefined, text: 'x' }],
-          ]),
-        ),
-      refusal: new RefusedDataError(EMPTY_IN_CORPUS),
     },
   ],
   ({ name, build, refusal }) =>
@@ -322,14 +214,6 @@ void test.each(
         build: () => new Qrels(judged),
         refusal: new RefusedDataError(
           `a ${which} of the qrels is a non-empty string, not ""`,
-        ),
-      },
-      {
-        name: 'new Pool',
-        place,
-        build: () => new Pool(judged),
-        refusal: new RefusedDataError(
-          `a ${which} of the pool is a non-empty string, not ""`,
         ),
       },
       {
@@ -465,22 +349,6 @@ test('a Qrels keeps its ids when the host then sets an empty id in the map that 
   assert.deepEqual(idsIn(qrels), [GOOD.ids]);
 });
 
-test('a Topics keeps its queries when the host then sets an empty id in the map that it was built from', () => {
-  // Arrange
-  const queries = new Map([['q1', 'one']]);
-  const topics = new Topics({
-    corpus: GOOD.corpus(),
-    queries,
-    ignoreIdenticalIds: false,
-  });
-
-  // Act
-  queries.set('', 'none');
-
-  // Assert
-  assert.deepEqual([...topics.queries.keys()], ['q1']);
-});
-
 // The types that the writers take. Only the scores of TrecRes are plain data,
 // so TrecRes checks them itself (trec-res.test.ts).
 void test.each(
@@ -499,22 +367,6 @@ void test.each(
       refusals: {
         query: new RangeError(EMPTY_IN_RUN.query),
         document: new RangeError(EMPTY_IN_RUN.document),
-      },
-    },
-    {
-      name: 'the write of a layout, a TestCollection,',
-      build: (parts: Parts) => parts.collection(),
-      refusals: {
-        query: new RefusedDataError(EMPTY_IN_QRELS.query),
-        document: new RefusedDataError(EMPTY_IN_CORPUS),
-      },
-    },
-    {
-      name: 'the write of a layout, a Topics,',
-      build: (parts: Parts) => parts.topics(),
-      refusals: {
-        query: new RefusedDataError(EMPTY_IN_QUERIES),
-        document: new RefusedDataError(EMPTY_IN_CORPUS),
       },
     },
   ].flatMap(({ name, build, refusals }) => [
@@ -554,15 +406,6 @@ const runWriter = (format: RunFormat) => ({
     }),
 });
 
-const layouts = [
-  { name: 'beirLayout.write', layout: new BeirLayout({ split: 'test' }) },
-  { name: 'jsonQrelsLayout.write', layout: new JsonQrelsLayout() },
-  {
-    name: 'hfDatasetLayout.write',
-    layout: new HfDatasetLayout({ split: 'test' }),
-  },
-];
-
 const writers = [
   { name: 'jsonLinesQrels.stringify', ...qrelsWriter(new JsonLinesQrels()) },
   { name: 'jsonQrels.stringify', ...qrelsWriter(new JsonQrels()) },
@@ -578,29 +421,6 @@ const writers = [
       }),
     ),
   },
-  ...layouts.map(({ name, layout }) => ({
-    name: `${name} of a TestCollection`,
-    writeAndRead: async (parts: Parts) => {
-      await using folder = await new TemporaryFiles().directory('empty-id-');
-      await layout.write(parts.collection(), folder.path);
-      const { qrels } = await layout.read(new DirFileSystem(folder.path));
-      return idsIn(qrels);
-    },
-  })),
-  ...layouts.map(({ name, layout }) => ({
-    name: `${name} of Topics`,
-    writeAndRead: async (parts: Parts) => {
-      await using folder = await new TemporaryFiles().directory('empty-id-');
-      await layout.write(parts.topics(), folder.path);
-      const { corpus, queries } = await layout.readTopics(
-        new DirFileSystem(folder.path),
-      );
-      const documents = await Array.fromAsync(corpus);
-      return [...queries.keys()].flatMap((query) =>
-        documents.map(([document]) => ({ query, document })),
-      );
-    },
-  })),
 ];
 
 // A reader of a TREC file splits a line on white space, so these write no id
@@ -640,10 +460,6 @@ void test.each(trecWriters, ({ name, writeAndRead }) =>
 
 void test.each(
   [
-    {
-      name: 'new Pool',
-      takenIds: (parts: Parts) => [...new Pool(parts.judged()).qrels.keys()],
-    },
     {
       name: 'rankingComparer.compare',
       takenIds: (parts: Parts) =>

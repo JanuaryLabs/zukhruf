@@ -7,9 +7,7 @@
 import { BcaInterval } from '@zukhruf/statistics';
 import { ConfidenceInterval } from '@zukhruf/statistics';
 import { DifferenceInterval } from '@zukhruf/statistics';
-import { FileSystem } from '@zukhruf/fs';
 import type { QuantileMethodName } from '@zukhruf/statistics';
-import type { SchemaElement } from 'hyparquet';
 
 // @public (undocumented)
 export type AdjustedVerdict<R extends TestedResult = TestedResult> = R extends TestedResult ? {
@@ -62,36 +60,11 @@ export type AveragePrecisionOptions = {
 };
 
 // @public
-export class BeirLayout<Q = string> implements Layout<Q> {
-    constructor(options: (BeirSplitOptions & {
-        readonly queries: QueryFormat<Q>;
-    }) | WhenText<Q, BeirSplitOptions & {
-        readonly queries?: never;
-    }>);
-    // (undocumented)
-    read(fileSystem: FileSystem): Promise<SplitData<Q>>;
-    // (undocumented)
-    readTopics(fileSystem: FileSystem): Promise<TopicsData<Q>>;
-    // (undocumented)
-    toJSON(): {
-        readonly format: 'beir';
-        readonly split: string;
-    };
-    // (undocumented)
-    write(topics: Topics<Q>, directory: string): Promise<void>;
-}
-
-// @public
 export class BeirQrels implements QrelsFormat {
     // (undocumented)
     parse(tsv: string): Qrels;
     stringify(qrels: Qrels): string;
 }
-
-// @public (undocumented)
-export type BeirSplitOptions = {
-    readonly split: string;
-};
 
 // @public (undocumented)
 export class BinaryPreference<const O extends BinaryPreferenceOptions = NoOptions<BinaryPreferenceOptions>> implements Measure<MeasureName<'Bpref', O, 'relevanceLevel'>> {
@@ -181,16 +154,6 @@ export function confidenceScores(scores: readonly number[]): {
     readonly diff1: number;
 };
 
-// @public
-export interface Corpus {
-    // (undocumented)
-    [Symbol.asyncIterator](): AsyncIterator<[id: string, document: Document_2]>;
-    get(id: string): Promise<Document_2 | undefined>;
-    // (undocumented)
-    has(id: string): boolean;
-    readonly size: number;
-}
-
 // @public (undocumented)
 export class Counts {
     constructor(input: {
@@ -274,21 +237,6 @@ export type DeclaredDecision<Measure extends string = string> = {
     readonly test: Declared['test'];
 };
 
-// @public
-export class DepthPool {
-    constructor(input: {
-        readonly depth: number;
-    });
-    pool(topics: Topics<unknown>, runs: readonly Run[]): Pool;
-}
-
-// @public
-type Document_2 = {
-    readonly title: string | undefined;
-    readonly text: string;
-};
-export { Document_2 as Document }
-
 // @public (undocumented)
 export type Drawn = {
     readonly verdict: TestedVerdict;
@@ -353,31 +301,6 @@ export type HalfLineInterval = {
 } | {
     readonly bounds: 'high';
     readonly high: 0;
-};
-
-// @public
-export class HfDatasetLayout<Q = string> implements Layout<Q> {
-    constructor(options: (HfDatasetSplitOptions & {
-        readonly queries: QueryFormat<Q>;
-    }) | WhenText<Q, HfDatasetSplitOptions & {
-        readonly queries?: never;
-    }>);
-    // (undocumented)
-    read(fileSystem: FileSystem): Promise<SplitData<Q>>;
-    readTopics(fileSystem: FileSystem): Promise<TopicsData<Q>>;
-    // (undocumented)
-    toJSON(): {
-        readonly format: 'hf';
-        readonly subset?: string;
-        readonly split: string;
-    };
-    write(topics: Topics<Q>, directory: string): Promise<void>;
-}
-
-// @public (undocumented)
-export type HfDatasetSplitOptions = {
-    readonly subset?: string;
-    readonly split: string;
 };
 
 // @public (undocumented)
@@ -467,24 +390,6 @@ export class JsonQrels implements QrelsFormat {
 }
 
 // @public
-export class JsonQrelsLayout<Q = string> implements Layout<Q> {
-    constructor(options: {
-        readonly queries: QueryFormat<Q>;
-    });
-    constructor(...none: WhenText<Q, []>);
-    // (undocumented)
-    read(fileSystem: FileSystem): Promise<SplitData<Q>>;
-    // (undocumented)
-    readTopics(fileSystem: FileSystem): Promise<TopicsData<Q>>;
-    // (undocumented)
-    toJSON(): {
-        readonly format: 'json';
-    };
-    // (undocumented)
-    write(topics: Topics<Q>, directory: string): Promise<void>;
-}
-
-// @public
 export class JsonVerdicts {
     parse(text: string): ComparisonResult;
     stringify(result: ComparisonResult): string;
@@ -492,19 +397,6 @@ export class JsonVerdicts {
 
 // @public (undocumented)
 export type JudgedOnlyParam<J> = J extends true ? ['judged_only=True'] : [];
-
-// @public
-export interface Layout<Q = string> {
-    // (undocumented)
-    read(fileSystem: FileSystem): Promise<SplitData<Q>>;
-    // (undocumented)
-    readTopics(fileSystem: FileSystem): Promise<TopicsData<Q>>;
-    toJSON(): {
-        readonly format: string;
-    };
-    // (undocumented)
-    write(topics: Topics<Q>, directory: string): Promise<void>;
-}
 
 // @public
 export type ManyToOneDesign<System = string, Measure extends string = string> = {
@@ -574,22 +466,6 @@ export type MeasureOptions = {
 export type MeasureOutcome = SuccessOutcome | GuardrailOutcome | SecondaryOutcome;
 
 // @public
-export class MemoryCorpus implements Corpus {
-    // (undocumented)
-    [Symbol.asyncIterator](): AsyncGenerator<[
-    id: string,
-    document: Document_2
-    ]>;
-    constructor(documents: ReadonlyMap<string, Document_2>);
-    // (undocumented)
-    get(id: string): Promise<Document_2 | undefined>;
-    // (undocumented)
-    has(id: string): boolean;
-    // (undocumented)
-    get size(): number;
-}
-
-// @public
 export type NoOptions<Allowed> = {
     readonly [Key in keyof Allowed]?: never;
 };
@@ -646,12 +522,6 @@ export type OutcomeMeans = {
     readonly difference: number;
 };
 
-// @public
-export type Pair = {
-    readonly query: string;
-    readonly document: string;
-};
-
 // @public (undocumented)
 export class PairedComparison {
     constructor(input: {
@@ -680,20 +550,6 @@ export function parseMeasure(name: string): Measure;
 
 // @public
 export function parseRow(where: string, line: string): Row;
-
-// @public
-export class Pool {
-    constructor(qrels: ReadonlyMap<string, ReadonlyMap<string, number>>);
-    // (undocumented)
-    get judged(): number;
-    // (undocumented)
-    get pairs(): number;
-    // (undocumented)
-    readonly qrels: ReadonlyMap<string, ReadonlyMap<string, number>>;
-    select(which: 'to-grade' | 'graded' | readonly Pair[]): Pair[];
-    // (undocumented)
-    get toGrade(): number;
-}
 
 // @public (undocumented)
 export type PrintedName<Base extends string, Params extends readonly string[], K> = `${Base}${Params extends readonly [] ? '' : `(${JoinedParams<Params>})`}${CutoffSuffix<K>}`;
@@ -744,13 +600,6 @@ export type QrelsKeys = {
 export class QrelsVarsCase implements CaseReader<QrelsCase> {
     // (undocumented)
     from(vars: Readonly<Record<string, unknown>>): QrelsCase;
-}
-
-// @public
-export interface QueryFormat<Q> {
-    readonly fields: ReadonlyArray<readonly [SchemaElement, ...SchemaElement[]]>;
-    parse(fields: Readonly<Record<string, unknown>>): Q;
-    stringify(query: Q): Readonly<Record<string, unknown>>;
 }
 
 // @public (undocumented)
@@ -883,7 +732,7 @@ export class RefusedDataError extends Error {
 
 // @public
 export class RelevanceEvaluator {
-    constructor(judged: Qrels | TestCollection<unknown>, measures: readonly Measure[]);
+    constructor(qrels: Qrels, measures: readonly Measure[]);
     evaluate(run: Run): RunEvaluation;
 }
 
@@ -1021,11 +870,6 @@ export type SecondaryOutcome = DecisionMeasure & {
 export type SecondaryVerdict = AdjustedVerdict | UntestedScore;
 
 // @public
-export type SplitData<Q = string> = TopicsData<Q> & {
-    readonly qrels: Qrels;
-};
-
-// @public
 export type SuccessOutcome = DecisionMeasure & {
     readonly role: 'success';
 } & ((OutcomeMeans & {
@@ -1033,13 +877,6 @@ export type SuccessOutcome = DecisionMeasure & {
     readonly superiority: OneSidedBound;
     readonly deterioration: OneSidedBound;
 }) | UntestedOutcome);
-
-// @public
-export class TestCollection<Q = string> extends TopicsWithQrels<Q> {
-    constructor(input: SplitData<Q> & {
-        readonly ignoreIdenticalIds: boolean;
-    });
-}
 
 // @public (undocumented)
 export type TestCounts = {
@@ -1067,42 +904,6 @@ export type TestedVerdict = TestCounts & {
     };
     readonly effectSize: EffectSize;
 };
-
-// @public
-export class TextQuery implements QueryFormat<string> {
-    // (undocumented)
-    readonly fields: ReadonlyArray<readonly [SchemaElement, ...SchemaElement[]]>;
-    // (undocumented)
-    parse(fields: Readonly<Record<string, unknown>>): string;
-    // (undocumented)
-    stringify(text: string): Readonly<Record<string, unknown>>;
-}
-
-// @public
-export class Topics<Q = string> {
-    constructor(input: TopicsData<Q> & {
-        readonly ignoreIdenticalIds: boolean;
-    });
-    // (undocumented)
-    readonly corpus: Corpus;
-    readonly ignoreIdenticalIds: boolean;
-    readonly queries: ReadonlyMap<string, Q>;
-}
-
-// @public
-export type TopicsData<Q = string> = {
-    readonly corpus: Corpus;
-    readonly queries: ReadonlyMap<string, Q>;
-};
-
-// @public
-export class TopicsWithQrels<Q = string> extends Topics<Q> {
-    constructor(input: SplitData<Q> & {
-        readonly ignoreIdenticalIds: boolean;
-    });
-    // (undocumented)
-    readonly qrels: Qrels;
-}
 
 // @public
 export class TrecQrels implements QrelsFormat {
@@ -1174,9 +975,6 @@ export type Verdict = TestedVerdict | UntestedVerdict;
 export type Weighted = {
     readonly weight: number;
 };
-
-// @public
-export type WhenText<Q, T> = [Q] extends [string] ? [string] extends [Q] ? T : never : never;
 
 // (No @packageDocumentation comment for this package)
 

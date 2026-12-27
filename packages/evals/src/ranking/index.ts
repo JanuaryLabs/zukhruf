@@ -34,7 +34,6 @@ export {
   AveragePrecision,
   type AveragePrecisionOptions,
 } from './average-precision.ts';
-export { BeirLayout, type BeirSplitOptions } from './beir-layout.ts';
 export { BeirQrels } from './beir-qrels.ts';
 export {
   BinaryPreference,
@@ -52,7 +51,6 @@ export type {
   MarginalInterval,
 } from './comparison-result.ts';
 export { confidenceScores } from './confidence-scores.ts';
-export { type Corpus, type Document, MemoryCorpus } from './corpus.ts';
 export {
   type AllPairsResultPart,
   ComparisonDesign,
@@ -61,11 +59,6 @@ export {
 } from './designs.ts';
 export { decideRuns } from './decide-runs.ts';
 export type { DecisionResult, DeclaredDecision } from './decision-result.ts';
-export { DepthPool } from './depth-pool.ts';
-export {
-  HfDatasetLayout,
-  type HfDatasetSplitOptions,
-} from './hf-dataset-layout.ts';
 export { HitRate, type HitRateOptions } from './hit-rate.ts';
 export {
   InferredAveragePrecision,
@@ -77,8 +70,6 @@ export { parseRow } from './json-lines-rows.ts';
 export { JsonLinesRun, type JsonLinesRunKeys } from './json-lines-run.ts';
 export { JsonQrels } from './json-qrels.ts';
 export { JsonVerdicts } from './json-verdicts.ts';
-export { JsonQrelsLayout } from './json-qrels-layout.ts';
-export type { Layout } from './layout.ts';
 export type {
   CutoffSuffix,
   EveryOption,
@@ -96,12 +87,10 @@ export type {
 } from './measure.ts';
 export { NormalizedDcg, type NormalizedDcgOptions } from './normalized-dcg.ts';
 export { parseMeasure } from './parse-measure.ts';
-export { type Pair, Pool } from './pool.ts';
 export { Qrels } from './qrels.ts';
 export { QrelsBuilder, type QrelsKeys } from './qrels-builder.ts';
 export { QrelsCase } from './qrels-case.ts';
 export type { QrelsFormat } from './qrels-format.ts';
-export { type QueryFormat, TextQuery, type WhenText } from './query-format.ts';
 export { QrelsVarsCase } from './qrels-vars-case.ts';
 export { RankedMatches } from './ranked-matches.ts';
 export {
@@ -124,10 +113,6 @@ export { RunSamples } from './run-samples.ts';
 export { RunScorecards } from './run-scorecards.ts';
 export type { RunEvaluation, RunScores } from './run-scores.ts';
 export type { ScoredDocument } from './scored-document.ts';
-export type { SplitData } from './topics-with-qrels.ts';
-export { TestCollection } from './test-collection.ts';
-export { Topics, type TopicsData } from './topics.ts';
-export { TopicsWithQrels } from './topics-with-qrels.ts';
 export { TrecQrels } from './trec-qrels.ts';
 export { TrecRes } from './trec-res.ts';
 export { TrecRun } from './trec-run.ts';

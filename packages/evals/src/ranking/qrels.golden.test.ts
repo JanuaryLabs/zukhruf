@@ -7,13 +7,14 @@ import { z } from 'zod';
 import { test } from '@zukhruf/parameterized-test';
 
 import { pairs } from '../testing/pairs.ts';
-import { JsonQrels, type Qrels, TrecQrels } from './index.ts';
+import { BeirQrels, JsonQrels, type Qrels, TrecQrels } from './index.ts';
 
 // ../fixtures/test-collections/expected.json holds what pytrec_eval 0.5.11's
-// parse_qrel and ranx 0.3.21's Qrels.from_file read from the files of the
-// fixture folder; generate.py makes it. A mapping is a list of [key, value]
-// pairs, so its order survives. ranx sorts the documents of a query by their
-// grade, so only pytrec_eval keeps the order of the file.
+// parse_qrel, ranx 0.3.21's Qrels.from_file and BEIR 2.2.0's GenericDataLoader
+// read from the files of the fixture folder; generate.py makes it. A mapping is
+// a list of [key, value] pairs, so its order survives. ranx sorts the documents
+// of a query by their grade, so only pytrec_eval and BEIR keep the order of the
+// file.
 const grades = pairs(pairs(z.number()));
 type Grades = z.infer<typeof grades>;
 
@@ -25,6 +26,8 @@ const expected = z
     'ranx/qrels.json': grades,
     'written/qrels.txt': z.strictObject({ pytrec_eval: grades, ranx: grades }),
     'written/qrels.json': grades,
+    'inputs/beir': z.object({ qrels: grades }),
+    'written/beir': z.object({ qrels: grades }),
   })
   .parse(JSON.parse(readFileSync(join(folder, 'expected.json'), 'utf8')));
 const file = (path: string) => readFileSync(join(folder, path), 'utf8');
@@ -61,6 +64,28 @@ test('jsonQrels.parse reads the qrels JSON that ranx Qrels.save wrote as ranx re
   assert.deepEqual(
     JSON.parse(new JsonQrels().stringify(qrels)),
     asJson(expected['ranx/qrels.json']),
+  );
+});
+
+test("beirQrels.parse reads the qrels of a BEIR folder as BEIR's GenericDataLoader reads them", () => {
+  const qrels = new BeirQrels().parse(file('inputs/beir/qrels/test.tsv'));
+
+  const loaded = expected['inputs/beir'].qrels;
+  assert.deepEqual(
+    [...qrels.queries].map((query) => [query, [...qrels.case(query).expected]]),
+    loaded,
+  );
+});
+
+test("beirQrels.stringify writes text that BEIR's GenericDataLoader reads back to the same grades", () => {
+  const qrels = new BeirQrels().parse(file('inputs/beir/qrels/test.tsv'));
+
+  const text = new BeirQrels().stringify(qrels);
+
+  assert.equal(text, file('written/beir/qrels/test.tsv'));
+  assert.deepEqual(
+    asJson(expected['written/beir'].qrels),
+    JSON.parse(new JsonQrels().stringify(qrels)),
   );
 });
 

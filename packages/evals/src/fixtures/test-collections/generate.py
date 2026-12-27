@@ -8,8 +8,8 @@
 # [tool.uv]
 # exclude-newer = "2026-12-10T00:00:00Z"
 # ///
-# Makes the fixture of the golden tests of Qrels, Run, RunSamples and
-# TestCollection in ./ranking with the readers of the leaders:
+# Makes the fixture of the golden tests of Qrels, Run and RunSamples in
+# ./ranking with the readers of the leaders:
 # uv run packages/evals/src/fixtures/test-collections/generate.py
 #
 # The leaders read each file of inputs/ and written/, and expected.json holds
@@ -20,10 +20,8 @@
 #   it, and Qrels.from_file reads it back.
 # - a qrels JSON file: ranx's Qrels.from_file.
 # - a BEIR folder: BEIR 2.2.0's GenericDataLoader(folder).load("test"): its
-#   corpus, its queries and its qrels.
-# - a folder with qrels.json: GenericDataLoader's corpus and queries readers
-#   and ranx's Qrels.from_file of qrels.json, the TestCollection layout of
-#   ranking ADR 0010.
+#   corpus, its queries and its qrels. The golden tests read the qrels; the
+#   loader needs all three files.
 # - a TREC run file: trec_eval at TREC_EVAL_COMMIT, which this script
 #   downloads with curl, checks against TREC_EVAL_SHA256 and builds with
 #   make (a C compiler is needed). trec_eval prints no order, so its order comes from
@@ -37,11 +35,11 @@
 #   the mean ("all") of each measure of SET_MEASURES, as trec_eval prints
 #   them, to 4 decimals.
 # written/ holds the files that the TypeScript writers of ./ranking write from
-# the inputs (Qrels.toTrec and toJson of inputs/qrels.txt, TestCollection.write
-# of inputs/beir in both layouts, Run.toTrec of inputs/run.txt), and the
-# golden tests assert their bytes. A
-# change of a writer changes those files: copy the new bytes there and run
-# this script again.
+# the inputs (TrecQrels.stringify and JsonQrels.stringify of inputs/qrels.txt,
+# BeirQrels.stringify of the qrels of inputs/beir, TrecRun.stringify of
+# inputs/run.txt), and the golden tests assert their bytes. A change of a
+# writer changes those files: copy the new bytes there and run this script
+# again.
 #
 # A mapping is a list of [key, value] pairs, so its order and the JSON type of
 # each key survive: BEIR's generic loader keeps a number _id as a number. A
@@ -100,17 +98,6 @@ def trec(path: Path):
 def beir(folder: Path):
     corpus, queries, qrels = GenericDataLoader(data_folder=str(folder)).load(split="test")
     return {"corpus": list(corpus.items()), "queries": pairs(queries), "qrels": pairs(qrels)}
-
-
-def json_layout(folder: Path):
-    loader = GenericDataLoader(data_folder=str(folder))
-    loader._load_corpus()
-    loader._load_queries()
-    return {
-        "corpus": list(loader.corpus.items()),
-        "queries": pairs(loader.queries),
-        "qrels": ranx_pairs(Qrels.from_file(str(folder / "qrels.json"), kind="json")),
-    }
 
 
 def build_trec_eval(folder: Path) -> Path:
@@ -197,7 +184,6 @@ expected = {
     "written/qrels.txt": trec(HERE / "written" / "qrels.txt"),
     "written/qrels.json": ranx_pairs(Qrels.from_file(str(HERE / "written" / "qrels.json"), kind="json")),
     "written/beir": beir(HERE / "written" / "beir"),
-    "written/json": json_layout(HERE / "written" / "json"),
     "inputs/run.txt": {"trec_eval": trec_eval_run(binary, HERE / "inputs" / "run.txt", Path(build.name))},
     "written/run.txt": {
         "trec_eval": trec_eval_run(binary, HERE / "written" / "run.txt", Path(build.name)),
