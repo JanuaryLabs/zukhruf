@@ -628,7 +628,7 @@ void test.each(
     }),
 );
 
-test('after the signal of the transaction aborted, the failures of a statement in flight and of a late one, which nobody reads, are no unhandled rejections', async () => {
+test('after the signal of the transaction aborted, the failures of a statement in flight, of a late one and of a late inner transaction, which nobody reads, are no unhandled rejections', async () => {
   // Arrange
   const unhandled: unknown[] = [];
   const record = (error: unknown) => {
@@ -651,6 +651,7 @@ test('after the signal of the transaction aborted, the failures of a statement i
     controller.abort(reason);
     await assert.rejects(outcome, (error) => error === reason);
     void views[0]?.query('late', []);
+    void views[0]?.transaction(async () => {});
     answer.reject(new Error('canceled'));
     await afterPendingReactions();
 
@@ -1011,28 +1012,21 @@ void test.each(
       },
       held: 1,
     },
-    {
-      second: 'on an inner transaction that ended, beside another one',
-      place: async (outer: PostgresQueryable, hold: Hold) => {
-        const ended = await outer.transaction(async (inner) => inner);
-        await hold(outer);
-        return ended;
-      },
-      held: 1,
-    },
   ],
   ({ second, place, held }) =>
-    test(`a second inner transaction, ${second}, rejects with a TypeError, runs no work and sends nothing, and the others go on`, async () => {
+    test(`a statement and a second inner transaction, ${second}, reject with a TypeError, run no work and send nothing, and the others go on`, async () => {
       // Arrange
       const { open, sent } = transaction();
       const gate = new Latch();
       const running: Promise<unknown>[] = [];
       const hold: Hold = async (outer) => {
         const started = Promise.withResolvers<PostgresQueryable>();
+        const own = running.length;
         running.push(
           outer.transaction(async (inner) => {
             started.resolve(inner);
             await gate.wait();
+            await Promise.all(running.slice(own + 1));
             await inner.query('held', []);
           }),
         );
@@ -1042,6 +1036,7 @@ void test.each(
       // Act
       const value = await open.run(async (outer) => {
         const at = await place(outer, hold);
+        await assert.rejects(at.query('beside', []), innerRuns);
         await assert.rejects(
           at.transaction((inner) => inner.query('second', [])),
           innerRuns,
@@ -1133,7 +1128,261 @@ void test.each(
     }),
 );
 
-test('a second inner transaction with a signal that already aborted rejects with its reason', async () => {
+void test.each(
+  [
+    {
+      ended: 'resolved',
+      place: (outer: PostgresQueryable) =>
+        outer.transaction(async (inner) => inner),
+    },
+    {
+      ended: 'rejected',
+      place: async (outer: PostgresQueryable) => {
+        const opened = Promise.withResolvers<PostgresQueryable>();
+        await assert.rejects(
+          outer.transaction(async (inner) => {
+            opened.resolve(inner);
+            throw new Error('the inner work failed');
+          }),
+          { message: 'the inner work failed' },
+        );
+        return opened.promise;
+      },
+    },
+    {
+      ended: 'resolved, beside another one that runs',
+      place: async (
+        outer: PostgresQueryable,
+        hold: (outer: PostgresQueryable) => void,
+      ) => {
+        const ended = await outer.transaction(async (inner) => inner);
+        hold(outer);
+        return ended;
+      },
+    },
+  ],
+  ({ ended, place }) =>
+    test(`on an inner transaction that ${ended}, a statement and an inner transaction reject with PostgresTransactionAlreadyClosedError, run no work and send nothing, and the outer one goes on`, async () => {
+      // Arrange
+      const { open, sent } = transaction();
+      const gate = new Latch();
+      const running: Promise<unknown>[] = [];
+      const hold = (outer: PostgresQueryable) => {
+        running.push(outer.transaction(() => gate.wait()));
+      };
+
+      // Act
+      await open.run(async (outer) => {
+        const at = await place(outer, hold);
+        await assert.rejects(at.query('late', []), closed);
+        await assert.rejects(
+          at.transaction((inner) => inner.query('late', [])),
+          closed,
+        );
+        gate.open();
+        await Promise.all(running);
+        await outer.query('after', []);
+      }, undefined);
+
+      // Assert
+      assert.deepEqual(sent, ['after']);
+    }),
+);
+
+test('on an inner transaction whose own signal aborted, a statement rejects with the reason and sends nothing, and the outer one goes on', async () => {
+  // Arrange
+  const { open, sent } = transaction();
+  const controller = new AbortController();
+  const reason = new Error('the caller left');
+  const isReason = (error: unknown) => error === reason;
+
+  // Act
+  await open.run(async (outer) => {
+    const opened = Promise.withResolvers<PostgresQueryable>();
+    const aborted = outer.transaction(
+      async (inner) => {
+        opened.resolve(inner);
+        controller.abort(reason);
+        await new Latch().wait();
+      },
+      { signal: controller.signal },
+    );
+    await assert.rejects(aborted, isReason);
+    const inner = await opened.promise;
+    await assert.rejects(inner.query('late', []), isReason);
+    await outer.query('after', []);
+  }, undefined);
+
+  // Assert
+  assert.deepEqual(sent, ['after']);
+});
+
+void test.each(
+  [
+    {
+      on: 'a transaction',
+      place: (
+        outer: PostgresQueryable,
+        work: (at: PostgresQueryable) => Promise<unknown>,
+      ) => work(outer),
+    },
+    {
+      on: 'an inner transaction',
+      place: (
+        outer: PostgresQueryable,
+        work: (at: PostgresQueryable) => Promise<unknown>,
+      ) => outer.transaction(work),
+    },
+  ],
+  ({ on, place }) =>
+    test(`statements at once on ${on}, with no inner transaction of it running, run in the order sent`, async () => {
+      // Arrange
+      const { open, sent } = transaction();
+
+      // Act
+      await open.run(
+        (outer) =>
+          place(outer, (at) =>
+            Promise.all([
+              at.query('first', []),
+              at.query('second', []),
+              at.query('third', []),
+            ]),
+          ),
+        undefined,
+      );
+
+      // Assert
+      assert.deepEqual(sent, ['first', 'second', 'third']);
+    }),
+);
+
+/** The two calls that a transaction can refuse. */
+const calls = {
+  'a statement': (at: PostgresQueryable) => at.query('refused', []),
+  'an inner transaction': (at: PostgresQueryable) =>
+    at.transaction((inner) => inner.query('refused', [])),
+};
+
+const refusalOf = {
+  'beside an inner transaction': innerRuns,
+  'on an inner transaction that ended': closed,
+};
+
+const refusals = [
+  { call: 'a statement', at: 'beside an inner transaction' },
+  { call: 'an inner transaction', at: 'beside an inner transaction' },
+  { call: 'a statement', at: 'on an inner transaction that ended' },
+  { call: 'an inner transaction', at: 'on an inner transaction that ended' },
+] as const;
+
+/** Makes the refused call, and lets `settle` read it or leave it. */
+async function refuse(
+  outer: PostgresQueryable,
+  { call, at }: (typeof refusals)[number],
+  settle: (refused: Promise<unknown>) => Promise<void>,
+): Promise<void> {
+  if (at === 'on an inner transaction that ended') {
+    const ended = await outer.transaction(async (inner) => inner);
+    await settle(calls[call](ended));
+    return;
+  }
+  const gate = new Latch();
+  const running = outer.transaction(() => gate.wait());
+  await settle(calls[call](outer));
+  gate.open();
+  await running;
+}
+
+void test.each(refusals, (refusal) =>
+  test(`${refusal.call} ${refusal.at}, which nobody reads, lets the work go on, and its failure rejects the transaction and is no unhandled rejection`, async () => {
+    // Arrange
+    const { open, sent } = transaction();
+
+    // Act: the runner fails a test that has an unhandled rejection.
+    const outcome = open.run(async (outer) => {
+      await refuse(outer, refusal, async (refused) => {
+        void refused;
+      });
+      await outer.query('after', []);
+    }, undefined);
+
+    // Assert
+    await assert.rejects(outcome, refusalOf[refusal.at]);
+    await afterPendingReactions();
+    assert.deepEqual(sent, ['after']);
+  }),
+);
+
+void test.each(refusals, (refusal) =>
+  test(`a work that catches the refusal of ${refusal.call} ${refusal.at} commits`, async () => {
+    // Arrange
+    const { open, sent } = transaction();
+
+    // Act
+    const value = await open.run(async (outer) => {
+      await refuse(outer, refusal, (refused) =>
+        assert.rejects(refused, refusalOf[refusal.at]),
+      );
+      await outer.query('after', []);
+      return 'the value of the work';
+    }, undefined);
+    await open.settled();
+    await open.committed('COMMIT');
+
+    // Assert
+    assert.equal(value, 'the value of the work');
+    assert.deepEqual(sent, ['after']);
+  }),
+);
+
+void test.each(refusals, (refusal) =>
+  test(`the refusal of ${refusal.call} ${refusal.at}, which the work caught, is not the cause of a rollback: a COMMIT answered with ROLLBACK rejects with PostgresError 25P02`, async () => {
+    // Arrange
+    const { open } = transaction();
+    await open.run(
+      (outer) =>
+        refuse(outer, refusal, (refused) =>
+          assert.rejects(refused, refusalOf[refusal.at]),
+        ),
+      undefined,
+    );
+
+    // Act
+    const outcome = open.committed('ROLLBACK');
+
+    // Assert
+    await assert.rejects(outcome, (error) => {
+      assert.ok(error instanceof PostgresError);
+      assert.equal(error.sqlState, '25P02');
+      return true;
+    });
+  }),
+);
+
+test('an inner transaction that a helper opens after the work resolved, and that nobody reads, rejects the transaction and is no unhandled rejection', async () => {
+  // Arrange
+  const { open, sent } = transaction();
+  const helpers: Promise<void>[] = [];
+
+  // Act: the runner fails a test that has an unhandled rejection.
+  const outcome = open.run(async (view) => {
+    const help = async () => {
+      for (let reaction = 0; reaction < 100; reaction += 1)
+        await Promise.resolve();
+      void view.transaction((inner) => inner.query('late', []));
+    };
+    helpers.push(help());
+  }, undefined);
+
+  // Assert
+  await assert.rejects(outcome, closed);
+  await Promise.all(helpers);
+  await afterPendingReactions();
+  assert.deepEqual(sent, []);
+});
+
+test('a statement and a second inner transaction beside an inner one, with a signal that already aborted, reject with its reason', async () => {
   // Arrange
   const { open } = transaction();
   const reason = new Error('the caller left');
@@ -1142,6 +1391,10 @@ test('a second inner transaction with a signal that already aborted rejects with
   // Act and assert
   await open.run(async (outer) => {
     const first = outer.transaction(() => gate.wait());
+    await assert.rejects(
+      outer.query('beside', [], { signal: AbortSignal.abort(reason) }),
+      (error) => error === reason,
+    );
     await assert.rejects(
       outer.transaction(async () => {}, {
         signal: AbortSignal.abort(reason),
@@ -1177,6 +1430,15 @@ void test.each(
         const views = [];
         await open.run(async (view) => { views.push(view); }, undefined);
         void views[0].query('late', []);`,
+    },
+    {
+      call: 'an inner transaction after the end',
+      message: closed.message,
+      script: `
+        const open = new OpenTransaction(async () => []);
+        const views = [];
+        await open.run(async (view) => { views.push(view); }, undefined);
+        void views[0].transaction(async () => {});`,
     },
     {
       call: 'a statement that its own signal withdrew after the decision to commit',

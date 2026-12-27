@@ -37,19 +37,18 @@ async function unhandled(error: unknown): Promise<never> {
 }
 
 /**
- * The promise of a statement, which knows whether the work reads its outcome:
- * an `await`, a `catch` and a `Promise.all` each call `then`.
+ * The promise of a statement, or of an inner `transaction()` that is refused,
+ * which knows whether the work reads its outcome: an `await`, a `catch` and a
+ * `Promise.all` each call `then`.
  *
  * Copy ledger: copied to `StatementCall` of ../mssql/sqlserver-transaction.ts.
  * Mirror each fix in both classes until a third engine extracts them.
  */
-class StatementCall extends Promise<readonly PostgresRow[]> {
+class StatementCall<T> extends Promise<T> {
   readonly reading = { read: false };
 
-  override then<Fulfilled = readonly PostgresRow[], Rejected = never>(
-    onFulfilled?:
-      | ((rows: readonly PostgresRow[]) => Fulfilled | PromiseLike<Fulfilled>)
-      | null,
+  override then<Fulfilled = T, Rejected = never>(
+    onFulfilled?: ((value: T) => Fulfilled | PromiseLike<Fulfilled>) | null,
     onRejected?: ((error: unknown) => Rejected | PromiseLike<Rejected>) | null,
   ): Promise<Fulfilled | Rejected> {
     this.reading.read = true;
@@ -62,7 +61,7 @@ class StatementCall extends Promise<readonly PostgresRow[]> {
   }
 }
 
-/** A statement of the work that has not succeeded. */
+/** A statement of the work that has not succeeded, or an inner `transaction()` that is refused. */
 interface Statement {
   /** Its place in the order called. */
   readonly place: number;
@@ -239,8 +238,8 @@ export class OpenTransaction {
   #failures: unknown[] = [];
   /** The statements that have not succeeded, in the order called: the failure of one that nobody reads fails the transaction. */
   readonly #unfinished = new Set<Statement>();
-  /** The inner transactions that run, each opened on the one before it. */
-  readonly #inner = new Set<TransactionView>();
+  /** The transactions that run: the outermost one, then each inner one, opened on the one before it. */
+  readonly #running = new Set<TransactionView>();
   #calls = 0;
   /** The place of the last statement whose success the work could see. */
   #lastSeen = 0;
@@ -357,7 +356,9 @@ export class OpenTransaction {
   ): Promise<T> {
     try {
       const resolved = async () => {
-        const result = await work(new TransactionView(this, signal));
+        const outermost = new TransactionView(this, signal);
+        this.#running.add(outermost);
+        const result = await work(outermost);
         this.#workResolved();
         return result;
       };
@@ -423,63 +424,115 @@ export class OpenTransaction {
 
   /**
    * Runs the work of an inner `transaction()` of `outer` in this one: no
-   * savepoint, as on SQL Server (ADR 0013). While an inner transaction runs,
-   * only its own work can open another: a second one beside it would read and
-   * write between its statements, and no lock of Postgres separates two units
-   * of one transaction (ADR 0023).
+   * savepoint, as on SQL Server (ADR 0013). A call that is barred runs no
+   * work, and ends as a barred statement does.
    */
-  async join<T>(
+  join<T>(
     outer: TransactionView,
     work: (transaction: PostgresQueryable) => Promise<T>,
     signal: AbortSignal | undefined,
   ): Promise<T> {
     if (this.#phase !== 'open') return this.#refuse(signal);
-    const innermost = [...this.#inner].at(-1);
-    if (innermost !== undefined && innermost !== outer) {
-      signal?.throwIfAborted();
-      throw new TypeError(
-        'An inner transaction of the transaction runs: wait for its end, or run the call on the transaction that its work gets.',
-      );
-    }
+    const barred = this.#barred(outer);
+    if (barred === undefined) return this.#inner(work, signal);
+    return this.#unsent(
+      signal?.aborted === true ? { error: signal.reason } : barred,
+      signal,
+    );
+  }
+
+  async #inner<T>(
+    work: (transaction: PostgresQueryable) => Promise<T>,
+    signal: AbortSignal | undefined,
+  ): Promise<T> {
     const inner = new TransactionView(this, signal);
-    this.#inner.add(inner);
+    this.#running.add(inner);
     try {
       return await untilAborted(work(inner), signal);
     } finally {
-      this.#inner.delete(inner);
+      this.#running.delete(inner);
     }
   }
 
   /**
-   * Sends one statement. The work may leave the call unread: its failure then
-   * rejects the transaction, so it is no unhandled rejection. A call refused
-   * after the end is one, since nothing else reports it.
+   * Why a call of `caller` cannot run, when it cannot. Only the innermost
+   * transaction that runs can send a statement or open another one: a call
+   * beside it would read and write between its statements, and no lock of
+   * Postgres separates two units of one transaction (ADR 0024). The object of
+   * an inner transaction that ended gives the error of a finished transaction,
+   * also while another one runs: it has no end to wait for.
+   */
+  #barred(caller: TransactionView): { readonly error: Error } | undefined {
+    if (!this.#running.has(caller)) return { error: alreadyClosed() };
+    if ([...this.#running].at(-1) === caller) return undefined;
+    return {
+      error: new TypeError(
+        'An inner transaction of the transaction runs: wait for its end, or run the call on the transaction that its work gets.',
+      ),
+    };
+  }
+
+  /**
+   * Sends one statement of `caller`. The work may leave the call unread: its
+   * failure then rejects the transaction, so it is no unhandled rejection. A
+   * call refused after the end is one, since nothing else reports it.
    *
    * A signal that already aborted rejects with its reason and sends nothing:
    * the statement could commit, or its cancel could fail the transaction,
-   * after the call rejected.
+   * after the call rejected. A call that is barred sends nothing either.
    */
   query(
+    caller: TransactionView,
     sql: string,
     parameters: readonly PostgresParameter[],
     signal: AbortSignal | undefined,
   ): Promise<readonly PostgresRow[]> {
     if (this.#phase !== 'open') return this.#refuse(signal);
-    const outcome =
+    const unsent: Statement['failure'] =
       signal?.aborted === true
-        ? undefined
-        : this.#send(sql, parameters, signal);
-    const call = new StatementCall((resolve) => {
-      signal?.throwIfAborted();
-      if (outcome !== undefined) resolve(untilAborted(outcome, signal));
+        ? { error: signal.reason }
+        : this.#barred(caller);
+    if (unsent !== undefined) return this.#unsent(unsent, signal);
+    const outcome = this.#send(sql, parameters, signal);
+    const call = new StatementCall<readonly PostgresRow[]>((resolve) => {
+      resolve(untilAborted(outcome, signal));
     });
+    const statement = this.#track(call, signal, undefined);
+    void this.#line.run(() => this.#record(statement, outcome), {
+      signal: undefined,
+    });
+    return call;
+  }
+
+  /**
+   * Rejects a call that sends nothing. It counts as a statement that failed
+   * (ADR 0022): when the work reads the failure, the transaction stays as it
+   * is, and when nobody reads it, the transaction rejects with it.
+   */
+  #unsent(
+    failure: { readonly error: unknown },
+    signal: AbortSignal | undefined,
+  ): Promise<never> {
+    const call = new StatementCall<never>(() => {
+      throw failure.error;
+    });
+    this.#track(call, signal, failure);
+    return call;
+  }
+
+  /** Keeps a call in its place among the calls, until it succeeds. */
+  #track(
+    call: StatementCall<unknown>,
+    signal: AbortSignal | undefined,
+    failure: Statement['failure'],
+  ): Statement {
     this.#calls += 1;
     const statement: Statement = {
       place: this.#calls,
       reading: call.reading,
       signal,
       state: 'running',
-      failure: undefined,
+      failure,
     };
     const settle = () => {
       if (statement.state === 'running') statement.state = 'settled';
@@ -489,11 +542,7 @@ export class OpenTransaction {
       settle();
     }, settle);
     this.#unfinished.add(statement);
-    if (outcome !== undefined)
-      void this.#line.run(() => this.#record(statement, outcome), {
-        signal: undefined,
-      });
-    return call;
+    return statement;
   }
 
   /**
@@ -639,20 +688,22 @@ class TransactionView implements PostgresQueryable {
     options?: { readonly signal?: AbortSignal },
   ): Promise<readonly PostgresRow[]> {
     return this.#open.query(
+      this,
       sql,
       parameters,
       joinedSignal(this.#signal, options?.signal),
     );
   }
 
-  async transaction<T>(
+  transaction<T>(
     work: (transaction: PostgresQueryable) => Promise<T>,
     options?: {
       readonly signal?: AbortSignal;
       readonly isolationLevel?: PostgresIsolationLevel;
     },
   ): Promise<T> {
-    refuseInnerIsolationLevel(options?.isolationLevel);
+    if (options?.isolationLevel !== undefined)
+      return refuseInnerIsolationLevel(options.isolationLevel);
     return this.#open.join(
       this,
       work,

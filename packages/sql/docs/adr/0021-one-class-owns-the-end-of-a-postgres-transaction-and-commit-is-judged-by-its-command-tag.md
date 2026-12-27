@@ -1,5 +1,7 @@
 # One class owns the end of a Postgres transaction, and COMMIT is judged by its command tag
 
+Superseded in part on 2026-12-27 (#11570) for "An inner `transaction()` that nobody reads is an unhandled rejection too", on Postgres. That stays true after the end of the transaction. Before COMMIT went out and after an abort, such a late call is now no unhandled rejection, as a late statement is none: the transaction rejects ([ADR 0024](./0024-of-a-postgres-transaction-and-its-inner-ones-only-the-innermost-that-runs-takes-a-call.md)).
+
 Superseded in part on 2026-12-25 (#10575, #10526) by [ADR 0022](./0022-a-postgres-transaction-whose-work-lost-a-part-of-itself-rejects.md), for three rules on Postgres:
 
 - The rule in "No write is lost in silence" that only a statement that nobody read counts, and that the rest commits when a helper read the failure. Now a statement that has not settled when the work resolves counts too, also when something reads it.

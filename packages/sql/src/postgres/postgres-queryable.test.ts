@@ -1514,6 +1514,114 @@ void test.each([poolOfPostgresJs, ...savepointPaths], (path) =>
   }),
 );
 
+void test.each([poolOfPostgresJs, ...savepointPaths], (path) =>
+  test(`a statement on a transaction of ${path.name}, while an inner transaction of it runs, rejects with a TypeError and changes no row, so no update of one counter is lost`, async () => {
+    // Arrange: the counter is the row below 100.
+    await using database = await new Postgres({
+      environment: process.env,
+    }).database();
+    await using opened = await openMessages(path, database);
+    const { queryable } = opened;
+    await queryable.query(insert, [0]);
+    await queryable.query(insert, [100]);
+
+    // Act
+    const outcomes = await queryable.transaction(async (transaction) => {
+      const read = new Latch();
+      const called = new Latch();
+      const inner = transaction.transaction(async (own) => {
+        const [row] = await own.query(
+          'SELECT id FROM messages WHERE id < 100 FOR UPDATE',
+          [],
+        );
+        read.open();
+        await called.wait();
+        await own.query('UPDATE messages SET id = $1 WHERE id < 100', [
+          Number(row?.['id']) + 1,
+        ]);
+      });
+      await read.wait();
+      const beside = await Promise.allSettled([
+        transaction.query('UPDATE messages SET id = id + 1', []),
+      ]);
+      called.open();
+      return [...beside, ...(await Promise.allSettled([inner]))];
+    });
+
+    // Assert
+    const [counter, other] = await storedIds(queryable);
+    const accepted = outcomes.filter(({ status }) => status === 'fulfilled');
+    assert.equal(counter, accepted.length, 'an accepted update is lost');
+    assert.equal(other, 100);
+    assert.deepEqual(outcomes, [
+      {
+        status: 'rejected',
+        reason: new TypeError(
+          'An inner transaction of the transaction runs: wait for its end, or run the call on the transaction that its work gets.',
+        ),
+      },
+      { status: 'fulfilled', value: undefined },
+    ]);
+  }),
+);
+
+void test.each([poolOfPostgresJs, ...savepointPaths], (path) =>
+  test(`a statement on an inner transaction that ended, in a transaction of ${path.name}, rejects with PostgresTransactionAlreadyClosedError and stores nothing, and the outer one commits`, async () => {
+    // Arrange
+    await using database = await new Postgres({
+      environment: process.env,
+    }).database();
+    await using opened = await openMessages(path, database);
+    const { queryable } = opened;
+
+    // Act
+    const late = await queryable.transaction(async (transaction) => {
+      const ended = await transaction.transaction(async (inner) => {
+        await inner.query(insert, [1]);
+        return inner;
+      });
+      const [outcome] = await Promise.allSettled([ended.query(insert, [2])]);
+      await transaction.query(insert, [3]);
+      return outcome;
+    });
+
+    // Assert
+    assert.deepEqual(late, {
+      status: 'rejected',
+      reason: new PostgresTransactionAlreadyClosedError(
+        'The transaction has already been committed or rolled back.',
+        undefined,
+      ),
+    });
+    assert.deepEqual(await storedIds(queryable), [1, 3]);
+  }),
+);
+
+void test.each([poolOfPostgresJs, ...savepointPaths], (path) =>
+  test(`an inner transaction on one that ended, in a transaction of ${path.name}, which nobody reads, rolls the transaction back, which rejects with PostgresTransactionAlreadyClosedError`, async () => {
+    // Arrange
+    await using database = await new Postgres({
+      environment: process.env,
+    }).database();
+    await using opened = await openMessages(path, database);
+    const { queryable } = opened;
+
+    // Act
+    const outcome = queryable.transaction(async (transaction) => {
+      await transaction.query(insert, [1]);
+      const ended = await transaction.transaction(async (inner) => inner);
+      void ended.transaction((inner) => inner.query(insert, [2]));
+      await transaction.query(insert, [3]);
+    });
+
+    // Assert
+    await assert.rejects(outcome, {
+      name: 'PostgresTransactionAlreadyClosedError',
+    });
+    assert.deepEqual(await storedIds(queryable), []);
+  }),
+);
+
 const connectionRuns = {
   name: 'TypeError',
   message:

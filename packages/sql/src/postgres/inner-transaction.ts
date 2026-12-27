@@ -9,9 +9,8 @@ export function joinedSignal(
 }
 
 /** A running transaction cannot change its isolation level, and an inner transaction joins the outer one. */
-export function refuseInnerIsolationLevel(level: string | undefined): void {
-  if (level !== undefined)
-    throw new TypeError(
-      `A transaction that runs cannot change its isolation level, and an inner transaction joins the outer one; it got '${level}'.`,
-    );
+export async function refuseInnerIsolationLevel(level: string): Promise<never> {
+  throw new TypeError(
+    `A transaction that runs cannot change its isolation level, and an inner transaction joins the outer one; it got '${level}'.`,
+  );
 }

@@ -16,8 +16,9 @@ export type PostgresIsolationLevel =
 /**
  * The port that a store calls: each adapter and the transaction that it gives
  * implement it (ADR 0002, ADR 0012). While an inner transaction of a
- * transaction runs, a second one beside it rejects with a TypeError
- * (ADR 0023).
+ * transaction runs, a statement or a second inner transaction beside it
+ * rejects with a TypeError. A call on the transaction of an inner one that
+ * ended rejects with PostgresTransactionAlreadyClosedError (ADR 0024).
  */
 export interface PostgresQueryable {
   query(

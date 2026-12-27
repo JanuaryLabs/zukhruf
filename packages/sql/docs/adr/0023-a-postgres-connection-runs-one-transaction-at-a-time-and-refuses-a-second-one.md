@@ -1,5 +1,7 @@
 # A Postgres connection runs one transaction at a time, and refuses a second one
 
+Superseded in part on 2026-12-27 (#11570) for "Statements at once on one transaction stay allowed" beside a running inner transaction, and for what a call on an inner transaction that ended gives. A statement beside a running inner transaction is now refused with the `TypeError` of a second inner transaction, and a call on an inner transaction that ended rejects with `PostgresTransactionAlreadyClosedError` ([ADR 0024](./0024-of-a-postgres-transaction-and-its-inner-ones-only-the-innermost-that-runs-takes-a-call.md)).
+
 Status: Accepted 2026-12-27 (backlog #11395).
 
 Decision-makers: Ezz, on 2026-12-27, for what a caller gets. Asked whether a second `transaction()` on one lent connection, while the first runs, is refused or waits for the first, he chose "Refuse at once (Recommended)", and the answer covers a second one on one transaction too. The class and the text of the error follow the SQL Server path of this package.
