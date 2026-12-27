@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { readdir } from 'node:fs/promises';
 import { test } from 'node:test';
+import { parseEnv } from 'node:util';
 
 import { parseJson } from '@nx/devkit';
 
 import { TemporaryFiles } from '@zukhruf/fs';
 import { Command } from '@zukhruf/process';
 
-import { readManifest } from '../../../testing/generated-json.ts';
 import {
   generatedFile,
   generatorTree,
@@ -32,7 +32,7 @@ const standIn = (name: string, source: string) => ({
 /**
  * Runs `probe` beside the modules that node-app writes, in a child process on
  * the packages they import, @zukhruf/evlog from its source. The environment is
- * the one that the generated serve sets, with `env`. NODE_ENV is production
+ * the one that the generated image sets, with `env`. NODE_ENV is production
  * there (ADR 0016), so evlog keeps whole stacks. The middleware of @hono/otel
  * makes no span and the SDK prints its resource: the e2e:image target runs the
  * real ones. `written` has each file that the run left in the folder.
@@ -72,14 +72,18 @@ async function runProbe(probe: string, env: NodeJS.ProcessEnv) {
     '@sdk-it/hono',
   ]);
   const before = await readdir(folder.path, { recursive: true });
-  const { serve } = readManifest(tree, 'apps/backend/package.json').nx.targets;
+  const [, imageEnv = ''] =
+    /^ENV (NODE_NO_WARNINGS=.*)$/m.exec(
+      generatedFile(tree, 'apps/backend/Dockerfile'),
+    ) ?? [];
 
   const run = await new Command(
     process.execPath,
     ['--conditions=@zukhruf/source', 'probe.ts'],
     {
       env: {
-        ...serve.options.env,
+        NODE_ENV: 'production',
+        ...parseEnv(imageEnv.replaceAll(' ', '\n')),
         DEPLOYMENT_ENVIRONMENT: 'test',
         BUILD_SHA: 'c0ffee',
         ...env,
@@ -319,7 +323,7 @@ test('each wide event has the commit as its version, which evlog gives an error 
   assert.equal(event['version'], 'c0ffee');
 });
 
-test('a warning of the process is an event of the log with its code, and with NODE_NO_WARNINGS, which serve and the image set, the only line on stderr', async () => {
+test('a warning of the process is an event of the log with its code, and with NODE_NO_WARNINGS, which the service and the image set, the only line on stderr', async () => {
   await using receiver = await otlpReceiver();
 
   const { stderr } = await runProbe(

@@ -20,7 +20,6 @@ export interface GeneratedTarget {
 type ReadTarget =
   | 'build'
   | 'dev'
-  | 'docker:build'
   | 'lint'
   | 'portless'
   | 'sdk'

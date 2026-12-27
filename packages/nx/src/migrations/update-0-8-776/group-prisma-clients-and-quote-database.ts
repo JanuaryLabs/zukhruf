@@ -2,8 +2,8 @@ import { type Tree, formatFiles } from '@nx/devkit';
 import { isScalar, parseDocument } from 'yaml';
 
 import { gitignore } from '../../generators/init/files.ts';
-import { composeDevYml } from '../../generators/prisma/files.ts';
 import { ignoreClient } from '../../generators/prisma/generator.ts';
+import { composeDevYml } from '../update-0-8-843/written-before-stack-database.ts';
 import { projectRootsWith } from '../workspace.ts';
 
 const composePath = 'compose.dev.yml';

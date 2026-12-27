@@ -16,6 +16,7 @@ import {
   generatorTree,
 } from '../../testing/generator-tree.ts';
 import { replaceIn } from '../../testing/replace-in.ts';
+import { restoreHostServe } from '../../testing/restore-host-serve.ts';
 import { restoreLogFile } from '../../testing/restore-log-file.ts';
 import sendBackendLogsOverOtlp from './send-backend-logs-over-otlp.ts';
 
@@ -23,9 +24,11 @@ const name = 'send-backend-logs-over-otlp';
 const root = 'apps/backend';
 const conventions = '@opentelemetry/semantic-conventions';
 
+/** The backend that node-app writes now, on the host serve that serve-backends-in-compose then moves. */
 const today = async () => {
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: root });
+  restoreHostServe(tree);
   return tree;
 };
 
@@ -43,7 +46,8 @@ const contents = (tree: Tree) =>
 
 /** The workspace of `today` as node-app 0.8.840 wrote it. */
 async function before(): Promise<Tree> {
-  const tree = await today();
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: root });
   restoreLogFile(tree);
   return tree;
 }

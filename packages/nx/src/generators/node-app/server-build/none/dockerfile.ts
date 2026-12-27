@@ -1,5 +1,6 @@
-import { preloadArguments } from '../../start-command.ts';
+import { sourceArguments } from '../../start-command.ts';
 import {
+  buildShaLines,
   buildStages,
   header,
   jsonOnlyLines,
@@ -9,10 +10,7 @@ import type { Image } from '../contract.ts';
 
 /** The command of the image. */
 export function start(projectRoot: string): string {
-  return startCommand([
-    ...preloadArguments(`${projectRoot}/src`, 'ts'),
-    `${projectRoot}/src/server.ts`,
-  ]);
+  return startCommand(sourceArguments(projectRoot));
 }
 
 export function copyRuntime(projectRoot: string): string {
@@ -24,20 +22,17 @@ COPY --from=build --chown=1000:1000 /workspace/${projectRoot}/src ./${projectRoo
 }
 
 export function dockerfile(image: Image): string {
-  const { projectRoot, projectName, port, spa } = image;
+  const { projectRoot, port, spa } = image;
   // The backend serves the web build that UI_ROOT names (pair).
   const uiRoot = spa ? ` UI_ROOT=/app/${spa.projectRoot}/dist` : '';
-  return `${header(projectName)}
+  return `${header(projectRoot)}
 # The image that runs the server: any with a \`node\` command and a user 1000,
 # for example oven/bun:alpine.
 ARG RUNTIME=node:lts-alpine
 
-${buildStages(image)}
+${buildStages(image, { watch: false })}
 FROM \${RUNTIME} AS runtime
-# The commit this image is built from; /api/healthz reports it. docker:build
-# passes it, and an image built without it does not start (env.ts).
-ARG BUILD_SHA
-ENV NODE_ENV=production HOST=0.0.0.0 PORT=${port} BUILD_SHA=$BUILD_SHA${uiRoot}
+${buildShaLines}ENV NODE_ENV=production HOST=0.0.0.0 PORT=${port} BUILD_SHA=$BUILD_SHA${uiRoot}
 ${jsonOnlyLines}WORKDIR /app
 COPY --from=dependencies /workspace ./
 ${copyRuntime(projectRoot)}USER 1000

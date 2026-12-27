@@ -6,15 +6,17 @@ import {
   stopWithLogsFirst,
 } from '../migrations/update-0-8-842/written-before-otlp-logs.ts';
 import { replaceIn } from './replace-in.ts';
+import { restoreHostServe } from './restore-host-serve.ts';
 
 const root = 'apps/backend';
 
 /**
  * Brings the backend that today's node-app wrote in `apps/backend` back to the
- * one of 0.8.840, which wrote its log to a file in LOG_DIR and sent only its
- * spans.
+ * one of 0.8.840, which wrote its log to a file in LOG_DIR, sent only its
+ * spans, and served on the host.
  */
 export function restoreLogFile(tree: Tree): void {
+  restoreHostServe(tree);
   tree.write(`${root}/src/logging.ts`, loggingTsWithFile('backend'));
   tree.write(`${root}/src/instrumentation.ts`, instrumentationTsWithResource);
   replaceIn(tree, 'src/server.ts', [

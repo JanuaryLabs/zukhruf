@@ -327,9 +327,8 @@ test('the web dev servers run under development and its component tests under te
     [{ NODE_ENV: 'production' }, { NODE_ENV: 'production' }],
   );
   assert.deepEqual(
-    readManifest(tree, 'apps/backend/package.json').nx.targets.serve.options
-      .env,
-    { NODE_ENV: 'production', NODE_NO_WARNINGS: '1', OTEL_LOG_LEVEL: 'warn' },
+    readManifest(tree, 'apps/backend/package.json').nx.targets.serve,
+    { command: 'docker compose up --build --watch backend' },
   );
 });
 

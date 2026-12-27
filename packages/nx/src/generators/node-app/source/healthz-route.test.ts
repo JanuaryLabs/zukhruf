@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { readManifest } from '../../../testing/generated-json.ts';
 import { generatorTree } from '../../../testing/generator-tree.ts';
 import nodeAppGenerator from '../generator.ts';
 
@@ -29,10 +28,5 @@ test('the health route reports the commit of the image from BUILD_SHA', async ()
   assert.match(
     runtime,
     /^ENV NODE_ENV=production HOST=0\.0\.0\.0 PORT=3000 BUILD_SHA=\$BUILD_SHA$/m,
-  );
-  assert.equal(
-    readManifest(tree, 'apps/backend/package.json').nx.targets['docker:build']
-      .command,
-    'docker build --file apps/backend/Dockerfile --build-arg BUILD_SHA=$(git rev-parse HEAD) --tag acme-backend .',
   );
 });

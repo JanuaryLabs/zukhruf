@@ -43,10 +43,9 @@ const nonReaders = new Map([
   ['up', 'docker compose starts the local Postgres'],
   ['down', 'docker compose stops the local Postgres'],
   [
-    'docker:build',
-    'docker build runs nx build in the image, whose graph runs the generator',
+    '@acme/backend:serve',
+    'docker compose runs nx build in the image, whose graph runs the generator',
   ],
-  ['docker:run', 'docker run starts the image of docker:build'],
   [
     'portless',
     'it runs nx run <project>:dev or :serve, whose graph runs the generator',
@@ -303,16 +302,17 @@ test('each task that reads generated code runs its generator first', async (t) =
   }
 });
 
-test('serve of a backend is the start command that the header of src/server.ts names, in the project root', async (t) => {
+test('serve of a backend runs its service of compose.yml, and not the command that @nx/js/node infers from the header of src/server.ts', async (t) => {
   await using generated = await generatedWorkspace(t.signal);
 
   const serve = generated.graph.nodes['@acme/backend']?.data.targets['serve'];
 
   assert.equal(
     serve?.options?.command,
-    'node --watch --import ./src/env.ts --import ./src/instrumentation.ts src/server.ts',
+    'docker compose up --build --watch backend',
   );
-  assert.equal(serve.options.cwd, 'apps/backend');
+  // Compose looks for compose.yml in the workspace root.
+  assert.equal(serve.options.cwd, undefined);
 });
 
 test('the sdk-it client runs after the db generator and hashes its output', async (t) => {

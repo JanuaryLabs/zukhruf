@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { updateJson } from '@nx/devkit';
+
 import { readManifest } from '../../../testing/generated-json.ts';
 import { generatorTree } from '../../../testing/generator-tree.ts';
 import prismaGenerator from '../../prisma/generator.ts';
@@ -66,14 +68,37 @@ test('node-app run again on a backend that prisma wired keeps the ^up of its ser
   assert.deepEqual(
     readManifest(tree, 'apps/backend/package.json').nx.targets.serve,
     {
-      dependsOn: ['^build', '^up'],
-      options: {
-        env: {
-          NODE_ENV: 'production',
-          NODE_NO_WARNINGS: '1',
-          OTEL_LOG_LEVEL: 'warn',
-        },
-      },
+      command: 'docker compose up --build --watch backend',
+      dependsOn: ['^up'],
     },
   );
+});
+
+test('node-app run again keeps the serve that a person changed', async () => {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  const path = 'apps/backend/package.json';
+  const serve = { command: 'node src/server.ts' };
+  updateJson(tree, path, (manifest: { nx: { targets: object } }) => {
+    Object.assign(manifest.nx.targets, { serve });
+    return manifest;
+  });
+
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+
+  assert.deepEqual(readManifest(tree, path).nx.targets.serve, serve);
+});
+
+test('a new app has no target that builds or starts its image with docker', async () => {
+  const tree = generatorTree();
+
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+
+  const { targets } = readManifest(tree, 'apps/backend/package.json').nx;
+  assert.deepEqual(Object.keys(targets).toSorted(), [
+    'build',
+    'build-deps',
+    'portless',
+    'serve',
+  ]);
 });

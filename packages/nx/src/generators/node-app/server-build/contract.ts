@@ -16,6 +16,15 @@ export interface Image extends Pick<
   spa: { projectName: string; projectRoot: string } | undefined;
 }
 
+/** The stage of the Dockerfile in which `node --watch` runs the source on a laptop. */
+export interface WatchStage {
+  name: 'runtime' | 'watch';
+  /** Its WORKDIR, where the workspace root is. */
+  folder: string;
+  /** What the server needs of the `ENV` of `runtime`, when the stage does not set it. */
+  environment?: Record<string, string>;
+}
+
 /** How the image gets the server's code. */
 export interface ServerBuild {
   /** The executor of the app's `build` target. It says which server build an app has. */
@@ -33,4 +42,5 @@ export interface ServerBuild {
   }): Record<string, string>;
   /** The Dockerfile of the app. node-app and the dokploy generator read the projects that it builds, the app first, from its `--projects` list. */
   dockerfile(image: Image): string;
+  watchStage: WatchStage;
 }

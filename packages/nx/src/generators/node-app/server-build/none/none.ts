@@ -8,7 +8,7 @@ const buildTarget = {
   // The image installs without devDependencies, and @zukhruf/eslint refuses a
   // package that only they list in no app without a build target.
   executor,
-  // docker:build and the Dockerfile build the workspace packages through it.
+  // The Dockerfile builds the workspace packages through it.
   dependsOn: ['^build'],
   inputs: ['production', '^production'],
   // The Tailwind sync that react-app puts on the `build` default is for a web build.
@@ -26,4 +26,5 @@ export const none: ServerBuild = {
   },
   dependenciesOn: (library) => ({ [library.name]: '*' }),
   dockerfile,
+  watchStage: { name: 'runtime', folder: '/app' },
 };

@@ -1,6 +1,9 @@
-import type { Tree } from '@nx/devkit';
+import { parseEnv } from 'node:util';
+
+import { type Tree, getProjects } from '@nx/devkit';
 
 import { type AppDirectory, appDirectory } from '../app-directory.ts';
+import { variablePrefix } from './image/compose-service.ts';
 
 /** The backend that node-app writes. */
 export interface App {
@@ -18,9 +21,9 @@ export interface App {
 }
 
 /**
- * The line of src/server.ts from which @nx/js/node infers `serve`, and the mark
- * of a node-app: a backend can drop sdk-it.config.ts with its generated client,
- * but it needs this line to serve (#10124).
+ * The line of src/server.ts that marks a node-app: a backend can drop
+ * sdk-it.config.ts with its generated client (#10124). @nx/js/node infers a
+ * `serve` from it, which the one of package.json replaces.
  */
 export const serveHeader = '// @nx-target-name: serve';
 
@@ -49,6 +52,53 @@ export function declaredPort(
   const example = tree.read(`${projectRoot}/.env.example`, 'utf-8') ?? '';
   const match = /^PORT=(\d+)$/m.exec(example);
   return match ? Number(match[1]) : undefined;
+}
+
+/** The port of a new app: the one asked for, or the first from 3000 that is free. Stops when the workspace has given the asked one to another service. */
+export function freePort(
+  tree: Tree,
+  app: Pick<App, 'projectRoot' | 'name'>,
+  asked: number | undefined,
+): number {
+  const taken = takenPorts(tree, app);
+  if (asked === undefined) {
+    return (
+      Array.from({ length: taken.size + 1 }, (_, index) => 3000 + index).find(
+        (port) => !taken.has(port),
+      ) ?? 3000
+    );
+  }
+  const owner = taken.get(asked);
+  if (owner !== undefined) {
+    throw new Error(
+      `${owner} has the port ${asked}, and two servers cannot listen on one port of this machine. Give ${app.projectRoot} another --port, or leave it out to get a free one.`,
+    );
+  }
+  return asked;
+}
+
+/** Who has each port of this machine that the workspace gives out, without the app itself. */
+function takenPorts(
+  tree: Tree,
+  { projectRoot, name }: Pick<App, 'projectRoot' | 'name'>,
+): Map<number, string> {
+  const apps = [...getProjects(tree).values()]
+    .map(({ root }) => root)
+    .filter((root) => root !== projectRoot && isNodeApp(tree, root))
+    .map((root) => [declaredPort(tree, root), root] as const);
+  const published = ['.env.example', '.env'].flatMap((path) =>
+    Object.entries(parseEnv(tree.read(path, 'utf-8') ?? ''))
+      .filter(
+        ([key]) =>
+          key.endsWith('_PORT') && key !== `${variablePrefix(name)}_PORT`,
+      )
+      .map(([key, value]) => [Number(value), `${key} of ${path}`] as const),
+  );
+  return new Map(
+    [...published, ...apps].flatMap(([port, owner]) =>
+      port === undefined ? [] : [[port, owner] as const],
+    ),
+  );
 }
 
 /** Reads the port of a node-app, or stops when its .env.example does not say it. */

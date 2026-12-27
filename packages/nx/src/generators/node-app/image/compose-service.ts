@@ -2,27 +2,43 @@ import { posix } from 'node:path';
 
 import type { Tree } from '@nx/devkit';
 
-import { addComposeService, asRecord, composePath } from '../../compose.ts';
+import {
+  type ServiceKeys,
+  addComposeService,
+  asRecord,
+  composePath,
+  readComposeServices,
+} from '../../compose.ts';
 import type { App } from '../node-app.ts';
 import { imageTagFor } from '../project/package-json.ts';
+import type { ServerBuild } from '../server-build/contract.ts';
+import { sourceArguments } from '../start-command.ts';
 
-/** Returns what to tell the person when the service of that name is of another app. */
-export function addAppService(
-  tree: Tree,
+/** The start of each variable that configures the service of an app. */
+export function variablePrefix(name: string): string {
+  return name.toUpperCase().replace(/[^A-Z0-9]/g, '_');
+}
+
+/**
+ * The service of an app. What builds it and runs its source is in a part that
+ * it extends while `<NAME>_IMAGE` is empty. With an image it extends the other
+ * part, because `up --build` builds each service that has a `build`, whatever
+ * its `pull_policy`.
+ */
+export function appService(
   app: Pick<App, 'projectRoot' | 'name' | 'projectName' | 'port'>,
-): string | undefined {
+  { watchStage }: Pick<ServerBuild, 'watchStage'>,
+): ServiceKeys {
   const { projectRoot, name, projectName, port } = app;
-  const variable = name.toUpperCase().replace(/[^A-Z0-9]/g, '_');
-  const { existing } = addComposeService(tree, {
-    name,
-    generator: 'node-app',
+  const variable = variablePrefix(name);
+  // A tag of its own, so the tag of the image never names the stage of a laptop.
+  const watchTag =
+    watchStage.name === 'runtime' ? '' : `\${${variable}_WATCH:+-watch}`;
+  const image = `\${${variable}_IMAGE:-${imageTagFor(projectName)}${watchTag}}`;
+  return {
     definition: {
-      image: `\${${variable}_IMAGE:-${imageTagFor(projectName)}}`,
-      build: {
-        context: '.',
-        dockerfile: `${projectRoot}/Dockerfile`,
-        args: { BUILD_SHA: '${BUILD_SHA:-local}' },
-      },
+      extends: { service: `${name}-build\${${variable}_IMAGE:+-off}` },
+      image,
       env_file: [
         {
           path: `\${${variable}_ENV_FILE:-${projectRoot}/.env}`,
@@ -33,17 +49,123 @@ export function addAppService(
       environment: { HOST: '0.0.0.0', PORT: port },
       ports: [`127.0.0.1:\${${variable}_PORT:-0}:${port}`],
     },
+    parts: {
+      [`${name}-build`]: {
+        comment: `Part of ${name} while ${variable}_IMAGE is empty. It never starts by itself: put its profile in no .env.`,
+        definition: {
+          build: {
+            context: '.',
+            dockerfile: `${projectRoot}/Dockerfile`,
+            args: { BUILD_SHA: '${BUILD_SHA:-local}' },
+            // Unset, the variable leaves it empty, which is the last stage.
+            ...(watchStage.name === 'runtime'
+              ? {}
+              : { target: `\${${variable}_WATCH:+${watchStage.name}}` }),
+          },
+          ...(watchStage.environment === undefined
+            ? {}
+            : { environment: watchStage.environment }),
+          // Unset, the variable leaves it empty, and Docker then runs the CMD of the image.
+          command: `\${${variable}_WATCH:+node --watch ${sourceArguments(projectRoot).join(' ')}}`,
+          develop: {
+            watch: [
+              {
+                action: 'sync',
+                path: `${projectRoot}/src`,
+                target: `${watchStage.folder}/${projectRoot}/src`,
+                initial_sync: true,
+              },
+              { action: 'rebuild', path: `${projectRoot}/package.json` },
+              { action: 'rebuild', path: 'package-lock.json' },
+            ],
+          },
+        },
+      },
+      [`${name}-build-off`]: {
+        comment: `Part of ${name} while ${variable}_IMAGE names an image: with no build, up --build pulls it. Compose refuses a service with no image.`,
+        definition: { image },
+      },
+    },
+  };
+}
+
+/** The keys with what prisma added to the service that is there, so a move of the service keeps it. */
+export function withDatabase(
+  tree: Tree,
+  name: string,
+  { definition, parts }: ServiceKeys,
+): ServiceKeys {
+  const part = `${name}-build`;
+  const { [name]: service, [part]: built } = readComposeServices(tree);
+  const { depends_on } = asRecord(service) ?? {};
+  const { CONNECTION_STRING } =
+    asRecord(asRecord(built)?.['environment']) ?? {};
+  const own = parts?.[part];
+  return {
+    definition: {
+      ...definition,
+      ...(depends_on === undefined ? {} : { depends_on }),
+    },
+    parts: {
+      ...parts,
+      ...(own === undefined || CONNECTION_STRING === undefined
+        ? {}
+        : {
+            [part]: {
+              ...own,
+              definition: {
+                ...own.definition,
+                environment: {
+                  ...asRecord(own.definition['environment']),
+                  CONNECTION_STRING,
+                },
+              },
+            },
+          }),
+    },
+  };
+}
+
+/** Returns what to tell the person when the service of that name is of another app. */
+export function addAppService(
+  tree: Tree,
+  { projectRoot, name }: Pick<App, 'projectRoot' | 'name'>,
+  keys: ServiceKeys,
+): string | undefined {
+  const { existing } = addComposeService(tree, {
+    name,
+    generator: 'node-app',
+    ...keys,
   });
-  const built = builtDockerfile(existing);
+  const built = builtDockerfile(existing, name);
   if (built === undefined || built.startsWith(`${projectRoot}/`)) {
     return undefined;
   }
   return `${projectRoot} gets no service in ${composePath}: the service ${name} is there and builds ${built}, not ${projectRoot}/Dockerfile. Add a service of another name by hand.`;
 }
 
+/** Whether compose.yml has a service for the app that builds its Dockerfile. */
+export function buildsApp(
+  tree: Tree,
+  { projectRoot, name }: Pick<App, 'projectRoot' | 'name'>,
+): boolean {
+  const built = builtDockerfile(readComposeServices(tree), name);
+  return built?.startsWith(`${projectRoot}/`) === true;
+}
+
 /** The Dockerfile that a service builds, or undefined when the file does not say it as a path of the workspace. */
-function builtDockerfile(service: unknown): string | undefined {
-  const build = asRecord(service)?.['build'];
+export function builtDockerfile(
+  services: Record<string, unknown> | undefined,
+  name: string,
+): string | undefined {
+  const service = asRecord(services?.[name]);
+  const base = asRecord(service?.['extends'])?.['service'];
+  // The base while each variable of its name is empty.
+  const part =
+    typeof base === 'string'
+      ? asRecord(services?.[base.replaceAll(/\$\{[^}]*\}/g, '')])
+      : undefined;
+  const build = service?.['build'] ?? part?.['build'];
   const {
     context = '.',
     dockerfile = 'Dockerfile',

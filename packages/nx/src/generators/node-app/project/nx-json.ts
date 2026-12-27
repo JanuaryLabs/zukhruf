@@ -27,8 +27,8 @@ export function mergeNodeNxJson(
   bundler: ServerBuild['nxBundler'],
 ): void {
   updateJson(tree, 'nx.json', (nxJson: NxJsonConfiguration) => {
-    // @nx/js/node infers serve from the `#!/usr/bin/env` header of
-    // src/server.ts. Where a dokploy before #10171 left @zukhruf/nx/opentofu
+    // @nx/js/node infers a target from the `#!/usr/bin/env` header of a script.
+    // Where a dokploy before #10171 left @zukhruf/nx/opentofu
     // last in a repo without init, it goes after that, behind the web plugins.
     nxJson.plugins = placePlugin(plugins, '@nx/js/node');
     addGeneratedSourceDefaults(nxJson);

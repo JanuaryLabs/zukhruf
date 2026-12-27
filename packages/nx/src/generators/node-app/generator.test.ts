@@ -381,7 +381,7 @@ test('node-app run again with another --port keeps the port of the app, and says
   assert.deepEqual(fileContents(tree), before);
   assert.deepEqual(warn, [
     [
-      'apps/backend keeps its port 3000, because a second run changes no value that is there. For 8080, change PORT in .env.example, .env and src/env.ts, the port in the portless and docker:run targets of package.json, and the container port of the service in compose.yml. Then run node-app again: it writes the Dockerfile with the port of .env.example.',
+      'apps/backend keeps its port 3000, because a second run changes no value that is there. For 8080, change PORT in .env.example, .env and src/env.ts, the port in the portless target of package.json, the container port of the service in compose.yml, and its published port in the root .env.example and .env. Then run node-app again: it writes the Dockerfile with the port of .env.example.',
     ],
   ]);
 });

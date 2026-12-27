@@ -15,3 +15,11 @@ export function preloadArguments(
     `./${folder}/${module}.${extension}`,
   ]);
 }
+
+/** The arguments of `node` that run the TypeScript source of an app, from the workspace root. */
+export function sourceArguments(projectRoot: string): string[] {
+  return [
+    ...preloadArguments(`${projectRoot}/src`, 'ts'),
+    `${projectRoot}/src/server.ts`,
+  ];
+}

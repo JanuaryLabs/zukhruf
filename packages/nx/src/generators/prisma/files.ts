@@ -1,9 +1,5 @@
 // The content of each file that prisma writes. Each is a string in a .ts
 // module, so tsc puts it in dist with no copy step (ADR 0009).
-import { stringify } from 'yaml';
-
-import { postgresImage } from '../dokploy/files.ts';
-
 export const schemaPrisma = `// The models go in models/*.prisma. The generate target writes the client into
 // src/prisma, which is not committed.
 generator client {
@@ -153,7 +149,7 @@ export default [
 /** The files of a db package outside src that its tsconfig.scripts.json type-checks. */
 export const dbScripts = ['prisma.config.ts'];
 
-/** The local Postgres of compose.dev.yml: what the db package and a wired backend connect to in development. */
+/** A database of the Postgres of compose.yml, as a process of this machine reaches it. */
 export interface LocalDatabase {
   /** The host port, on 127.0.0.1. */
   port: number;
@@ -165,57 +161,18 @@ export function localConnectionString(database: LocalDatabase): string {
   return `postgresql://postgres:postgres@127.0.0.1:${database.port}/${database.name}`;
 }
 
+/** The migration of 0.8.843 writes it too. */
+export const envComment = `The URL is the
+# Postgres of compose.yml, which the up target starts.`;
+
 export function envExample(database: LocalDatabase): string {
   return `# Copy to \`.env\` (gitignored). Nx loads it into each task of this project, so
-# \`nx run <project>:migrate\` and \`deploy\` need no dotenv. The URL is the local
-# Postgres of compose.dev.yml, which the up target starts.
+# \`nx run <project>:migrate\` and \`deploy\` need no dotenv. ${envComment}
 # Every setup runs under production; no code reads NODE_ENV (ADR 0016).
 NODE_ENV=production
 CONNECTION_STRING=${localConnectionString(database)}
 # Optional: the shadow database of \`prisma migrate dev\`.
 SHADOW_CONNECTION_STRING=
-`;
-}
-
-export function composeDevYml(
-  database: LocalDatabase,
-  packageName: string,
-): string {
-  // Compose reads $$ as one $. The quotes let YAML read the name null as a string.
-  const name = stringify(
-    database.name.replaceAll('$', () => '$$'),
-    {
-      defaultStringType: 'QUOTE_SINGLE',
-      lineWidth: 0,
-    },
-  ).trimEnd();
-  return `# The local Postgres of development, which @zukhruf/nx:prisma writes. \`nx run
-# ${packageName}:up\` starts it and applies the migrations, and the serve
-# target of a wired backend runs up first. It listens on 127.0.0.1 only; the
-# deployed stack runs its own Postgres, of the same image.
-services:
-  database:
-    image: ${postgresImage}
-    ports:
-      - '127.0.0.1:${database.port}:5432'
-    environment:
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
-      POSTGRES_DB: ${name}
-    # Postgres 18 keeps its data in a folder of its major version under
-    # /var/lib/postgresql, so the volume holds the parent folder.
-    volumes:
-      - database:/var/lib/postgresql
-    # up waits for this check before it applies the migrations.
-    healthcheck:
-      test: ['CMD', 'pg_isready', '-U', 'postgres', '-d', ${name}]
-      interval: 2s
-      timeout: 5s
-      retries: 15
-    restart: unless-stopped
-
-volumes:
-  database:
 `;
 }
 

@@ -6,6 +6,8 @@ Superseded in part on 2026-12-17 (#6701) for decision 4: the environment label i
 
 Amended on 2026-12-24 (#9896, #9902) for part (d) on CI: the dokploy workflows set `NODE_ENV: production` with no `npm_config_include: dev`, because `setup-workspace` installs the devDependencies whatever NODE_ENV is. The CI workflow is `check-and-test.yml`.
 
+Superseded in part on 2026-12-27 (#11645) by [ADR 0043](./0043-one-compose-file-is-the-stack-of-a-workspace-and-an-environment-is-a-configuration-of-it.md) for rule (b): the `serve` of a backend runs Docker Compose and sets no `NODE_ENV`; the image or its service in `compose.yml` does. `docker:build` and `docker:run` are gone.
+
 Status: Accepted 2026-11-19 by Ezz (backlog #4825, step #4833). It supersedes in part [ADR 0014](./0014-the-auth-generator-adds-better-auth-to-a-backend-and-its-db-package.md) decisions 7 and 17.
 
 NODE_ENV is `production` on a laptop, in CI, in tests and in production, and code never decides anything on it (https://ezz.sh/posts/nodeenv-does-not-mean-what-you-think-it-means). A behavior that differs between setups reads its own setting, and fails loudly when that setting points at nothing. Tools may read NODE_ENV, and a target may set it for them. `zukhruf/no-node-env` of @zukhruf/eslint (#4832) refuses every read of NODE_ENV in code, so the code that the generators write must pass it.

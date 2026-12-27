@@ -1,3 +1,5 @@
+import { posix } from 'node:path';
+
 import { jsonOnlyEnv } from '../project/package-json.ts';
 import type { Image } from './contract.ts';
 
@@ -10,12 +12,18 @@ ENV ${Object.entries(jsonOnlyEnv)
 `;
 
 /** The first lines of the Dockerfile. A build argument for a `FROM` goes after them, before the first stage. */
-export function header(projectName: Image['projectName']): string {
+export function header(projectRoot: string): string {
   return `# syntax=docker/dockerfile:1
 # @zukhruf/nx:node-app writes this file, and @zukhruf/nx:pair writes it again.
-# Build from the workspace root: \`nx run ${projectName}:docker:build\`.
+# Build from the workspace root: \`docker compose build ${posix.basename(projectRoot)}\`.
 `;
 }
+
+/** The build argument of the stage `runtime`. */
+export const buildShaLines = `# The commit this image is built from; /api/healthz reports it. An image built
+# without it does not start (env.ts).
+ARG BUILD_SHA
+`;
 
 /** The last line of the Dockerfile, in the exec form: `node` with the arguments. */
 export function startCommand(args: string[]): string {
@@ -23,8 +31,11 @@ export function startCommand(args: string[]): string {
   return `CMD [${words.join(', ')}]`;
 }
 
-/** From the stage `manifests`: the stage that installs what the image runs, and the head of the one that builds it. */
-export function installStages(packageName: string): string {
+/** From the stage `manifests`: the stage that installs what the image runs, and the head of the one that gets the source. */
+export function installStages(
+  packageName: string,
+  sourceStage = 'build',
+): string {
   return `
 FROM manifests AS dependencies
 # npm ci also installs an optional peer that the lockfile holds for a
@@ -32,19 +43,17 @@ FROM manifests AS dependencies
 RUN npm pkg delete devDependencies --workspaces --include-workspace-root \\
  && npm ci --omit=dev --ignore-scripts --workspace ${packageName}
 
-FROM manifests AS build
+FROM manifests AS ${sourceStage}
 ENV NX_DAEMON=false
 RUN npm ci --ignore-scripts
 `;
 }
 
-/** The stages that end with every build of the image in `/workspace`: `manifests`, `dependencies` and `build`. */
-export function buildStages({
-  projectName,
-  packageName,
-  workspaces,
-  spa,
-}: Image): string {
+/** The stages that end with every build of the image in `/workspace`: `manifests`, `dependencies` and `build`. With `watch`, the stage of that name comes before `build`. */
+export function buildStages(
+  { projectName, packageName, workspaces, spa }: Image,
+  { watch }: { watch: boolean },
+): string {
   const manifests = workspaces
     .map((workspace) => `${workspace.replace(/\/+$/, '')}/package.json`)
     .join(' ');
@@ -60,9 +69,21 @@ WORKDIR /workspace
 # the generator ran: a new workspace needs its manifest here.
 COPY package-lock.json package.json .npmrc ./
 COPY --parents ${manifests} ./
-${installStages(packageName)}# .dockerignore keeps node_modules, dist, .nx, .git, .env* and generated
+${installStages(packageName, watch ? 'source' : 'build')}# .dockerignore keeps node_modules, dist, .nx, .git, .env* and generated
 # sdk-it output out of the context.
 COPY . .
-RUN NODE_ENV=production npx nx run-many --targets build --configuration production --projects ${buildProjects}
+${watch ? watchStages(projectName) : ''}RUN NODE_ENV=production npx nx run-many --targets build --configuration production --projects ${buildProjects}
+`;
+}
+
+/** From the stage `source`: the stage of a laptop, and the head of the one that builds the image. */
+export function watchStages(projectName: string): string {
+  return `
+# A laptop runs the source here (compose.yml). It builds only the packages that
+# the app imports, so a type error of the app does not stop the start.
+FROM source AS watch
+RUN NODE_ENV=production npx nx run ${projectName}:build-deps
+
+FROM source AS build
 `;
 }

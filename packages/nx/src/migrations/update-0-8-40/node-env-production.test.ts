@@ -9,6 +9,7 @@ import nodeAppGenerator from '../../generators/node-app/generator.ts';
 import prismaGenerator from '../../generators/prisma/generator.ts';
 import reactAppGenerator from '../../generators/react-app/generator.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
+import { restoreHostServe } from '../../testing/restore-host-serve.ts';
 import nodeEnvProduction from './node-env-production.ts';
 
 interface Target {
@@ -31,6 +32,7 @@ async function workspace(): Promise<Tree> {
     backend: 'apps/backend',
   });
   await dokployGenerator(tree, { api: 'apps/backend', owner: 'acme' });
+  restoreHostServe(tree);
   tree.rename(checkAndTestPath, '.github/workflows/ci.yml');
   for (const path of [
     '.github/workflows/ci.yml',

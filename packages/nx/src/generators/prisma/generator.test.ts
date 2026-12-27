@@ -27,10 +27,13 @@ import {
 } from '../../testing/generator-tree.ts';
 import { lintManifests } from '../../testing/lint-manifests.ts';
 import { captureLogs } from '../../testing/logger.ts';
+import { asRecord } from '../compose.ts';
 import { pluginName } from '../init/nx-json.ts';
 import nodeAppGenerator from '../node-app/generator.ts';
 import { appPackageVersions, zukhrufVersion } from '../versions.ts';
 import prismaGenerator from './generator.ts';
+
+const publishedPort = '127.0.0.1:${DATABASE_PORT:-0}:5432';
 
 test('writes a db package whose client is generated into src/prisma and not committed', async () => {
   const tree = generatorTree();
@@ -145,15 +148,20 @@ test('the manifest exports the client and the test helper, and writes no Prisma 
   assert.deepEqual(Object.keys(manifest.nx.targets), ['up', 'down']);
 });
 
-test('compose.dev.yml runs the image of the deployed stack on 127.0.0.1, at the port option, with a database of the scope', async () => {
+test('compose.yml runs the image of the deployed stack on 127.0.0.1, at the port option of the root env files, with a database of the scope', async () => {
   const tree = generatorTree('@meddit/source');
 
   await prismaGenerator(tree, { directory: 'packages/db', port: 5435 });
 
-  const compose = tree.read('compose.dev.yml', 'utf-8') ?? '';
+  const compose = tree.read('compose.yml', 'utf-8') ?? '';
   assert.match(compose, /^ {4}image: postgres:18-alpine$/m);
-  assert.match(compose, /^ {6}- '127\.0\.0\.1:5435:5432'$/m);
-  assert.match(compose, /^ {6}POSTGRES_DB: 'meddit'$/m);
+  assert.match(compose, /^ {6}- 127\.0\.0\.1:\$\{DATABASE_PORT:-0\}:5432$/m);
+  for (const path of ['.env.example', '.env'])
+    assert.match(
+      generatedFile(tree, path),
+      /^COMPOSE_PROFILES=database\nDATABASE_PORT=5435$/m,
+    );
+  assert.match(compose, /^ {6}POSTGRES_DB: meddit$/m);
   assert.match(compose, /^ {6}- database:\/var\/lib\/postgresql$/m);
   assert.match(compose, /pg_isready/);
   const url = 'postgresql://postgres:postgres@127.0.0.1:5435/meddit';
@@ -176,7 +184,7 @@ test('the up target starts the local Postgres, waits for it, and migrates only i
     executor: 'nx:run-commands',
     options: {
       commands: [
-        'docker compose --file ../../compose.dev.yml up --detach --wait database',
+        'docker compose --file ../../compose.yml up --detach --wait database',
         'prisma migrate deploy',
       ],
       parallel: false,
@@ -189,7 +197,7 @@ test('the up target starts the local Postgres, waits for it, and migrates only i
     },
   });
   assert.deepEqual(down, {
-    command: 'docker compose --file ../../compose.dev.yml down',
+    command: 'docker compose --file ../../compose.yml down database',
     options: { cwd: '{projectRoot}' },
   });
 });
@@ -198,7 +206,9 @@ test('a second db package with a database option names its own database in its u
   const tree = generatorTree('@meddit/source');
   await nodeAppGenerator(tree, { directory: 'apps/evidence' });
   await prismaGenerator(tree, { directory: 'packages/db', port: 5435 });
-  const compose = tree.read('compose.dev.yml', 'utf-8');
+  const database = generatedFile(tree, 'compose.yml').slice(
+    generatedFile(tree, 'compose.yml').indexOf('  database:'),
+  );
 
   await prismaGenerator(tree, {
     directory: 'packages/evidence-db',
@@ -224,18 +234,18 @@ test('a second db package with a database option names its own database in its u
       path,
     );
   }
-  assert.equal(tree.read('compose.dev.yml', 'utf-8'), compose);
+  assert.ok(generatedFile(tree, 'compose.yml').endsWith(database));
 });
 
 void test.each(['evidence', 'e2e_patient-notes', 'a'.repeat(63)], (database) =>
-  test(`the first db package with the database option ${database} makes compose.dev.yml create and check that database`, async () => {
+  test(`the first db package with the database option ${database} makes compose.yml create and check that database`, async () => {
     const tree = generatorTree();
 
     await prismaGenerator(tree, { directory: 'packages/db', database });
 
-    const compose = generatedFile(tree, 'compose.dev.yml');
-    assert.match(compose, new RegExp(`^ {6}POSTGRES_DB: '${database}'$`, 'm'));
-    assert.match(compose, new RegExp(`'-d',\\s+'${database}'`));
+    const compose = generatedFile(tree, 'compose.yml');
+    assert.match(compose, new RegExp(`^ {6}POSTGRES_DB: ${database}$`, 'm'));
+    assert.match(compose, new RegExp(`- -d\\n\\s+- ${database}$`, 'm'));
   }),
 );
 
@@ -312,7 +322,7 @@ test('a later run with another --database and --port keeps those of the package,
       'packages/db keeps its database meddit, because a second run changes no value that is there. For evidence, change CONNECTION_STRING in .env.example, .env and the up target, and in .env.example and .env of each backend that uses the package.',
     ],
     [
-      'packages/db keeps its port 5435, because a second run changes no value that is there. For 5440, compose.dev.yml, which runs the one server of every db package, must publish 5440, and CONNECTION_STRING must name it in .env.example, .env and the up target of each db package, and in .env.example and .env of each backend that uses one.',
+      'packages/db keeps its port 5435, because a second run changes no value that is there. For 5440, compose.yml, which runs the one server of every db package, must publish 5440: DATABASE_PORT in the root .env.example and .env. CONNECTION_STRING must name it in .env.example, .env and the up target of each db package, and in .env.example and .env of each backend that uses one.',
     ],
   ]);
 });
@@ -449,7 +459,7 @@ void test.each(
     }),
 );
 
-test('a later run with no option on a package whose database is not known writes no compose.dev.yml with a guessed port, and says which line to add', async () => {
+test('a later run with no option on a package whose database is not known writes no service with a guessed port, and says which line to add', async () => {
   const tree = generatorTree('@meddit/source');
   await prismaGenerator(tree, { directory: 'packages/db', port: 5435 });
   updateJson(
@@ -461,7 +471,7 @@ test('a later run with no option on a package whose database is not known writes
     },
   );
   tree.write('packages/db/.env.example', 'CONNECTION_STRING=\n');
-  tree.delete('compose.dev.yml');
+  tree.delete('compose.yml');
   const before = changes(tree);
 
   const { warn } = await captureLogs(() =>
@@ -471,30 +481,30 @@ test('a later run with no option on a package whose database is not known writes
   assert.deepEqual(changes(tree), before);
   assert.deepEqual(warn, [
     [
-      'compose.dev.yml is missing, and this run does not write it, because neither the up target of packages/db nor packages/db/.env.example has a CONNECTION_STRING that is a Postgres URL with a database name. To get the file, put CONNECTION_STRING=postgresql://postgres:postgres@127.0.0.1:<port>/<database> into the up target of packages/db, or into packages/db/.env.example when up has none, and run the generator again.',
+      'compose.yml has no service database, and this run does not add it, because neither the up target of packages/db nor packages/db/.env.example has a CONNECTION_STRING that is a Postgres URL with a database name. To get the service, put CONNECTION_STRING=postgresql://postgres:postgres@127.0.0.1:<port>/<database> into the up target of packages/db, or into packages/db/.env.example when up has none, and run the generator again.',
     ],
   ]);
 });
 
-test('a later run writes a missing compose.dev.yml with the port and the database of the package', async () => {
+test('a later run writes a missing compose.yml with the port and the database of the package', async () => {
   const tree = generatorTree('@meddit/source');
   await prismaGenerator(tree, {
     directory: 'packages/db',
     port: 5435,
     database: 'patients',
   });
-  const compose = generatedFile(tree, 'compose.dev.yml');
-  tree.delete('compose.dev.yml');
+  const compose = generatedFile(tree, 'compose.yml');
+  tree.delete('compose.yml');
 
   const { warn } = await captureLogs(() =>
     prismaGenerator(tree, { directory: 'packages/db' }),
   );
 
-  assert.equal(generatedFile(tree, 'compose.dev.yml'), compose);
+  assert.equal(generatedFile(tree, 'compose.yml'), compose);
   assert.deepEqual(warn, []);
 });
 
-test('a later run on a package with a remote database writes no missing compose.dev.yml, and says why', async () => {
+test('a later run on a package with a remote database writes no missing service, and says why', async () => {
   const tree = generatorTree('@meddit/source');
   await prismaGenerator(tree, { directory: 'packages/db' });
   updateJson(
@@ -512,16 +522,16 @@ test('a later run on a package with a remote database writes no missing compose.
       return manifest;
     },
   );
-  tree.delete('compose.dev.yml');
+  tree.delete('compose.yml');
 
   const { warn } = await captureLogs(() =>
     prismaGenerator(tree, { directory: 'packages/db' }),
   );
 
-  assert.ok(!tree.exists('compose.dev.yml'));
+  assert.ok(!tree.exists('compose.yml'));
   assert.deepEqual(warn, [
     [
-      'compose.dev.yml is missing, and this run does not write it, because the CONNECTION_STRING of packages/db names a Postgres on another host. To get the file, put CONNECTION_STRING=postgresql://postgres:postgres@127.0.0.1:<port>/<database> into the up target of packages/db, or into packages/db/.env.example when up has none, and run the generator again.',
+      'compose.yml has no service database, and this run does not add it, because the CONNECTION_STRING of packages/db names a Postgres on another host. To get the service, put CONNECTION_STRING=postgresql://postgres:postgres@127.0.0.1:<port>/<database> into the up target of packages/db, or into packages/db/.env.example when up has none, and run the generator again.',
     ],
   ]);
 });
@@ -562,13 +572,14 @@ void test.each(
     { state: 'has a variable for its port', entry: '${PORT:-5432}:5432' },
   ],
   ({ state, entry }) =>
-    test(`a later run with another --port wires the backend and says what the new port needs when compose.dev.yml ${state}`, async () => {
+    test(`a later run with another --port wires the backend and says what the new port needs when compose.yml ${state}`, async () => {
       const tree = generatorTree('@meddit/source');
       await nodeAppGenerator(tree, { directory: 'apps/backend' });
       await prismaGenerator(tree, { directory: 'packages/db' });
-      writeJson(tree, 'compose.dev.yml', {
-        services: { database: { ports: [entry] } },
-      });
+      tree.write(
+        'compose.yml',
+        generatedFile(tree, 'compose.yml').replace(publishedPort, () => entry),
+      );
 
       const { warn } = await captureLogs(() =>
         prismaGenerator(tree, {
@@ -584,7 +595,7 @@ void test.each(
       );
       assert.deepEqual(warn, [
         [
-          'packages/db keeps its port 5432, because a second run changes no value that is there. For 5435, compose.dev.yml, which runs the one server of every db package, must publish 5435, and CONNECTION_STRING must name it in .env.example, .env and the up target of each db package, and in .env.example and .env of each backend that uses one.',
+          'packages/db keeps its port 5432, because a second run changes no value that is there. For 5435, compose.yml, which runs the one server of every db package, must publish 5435: DATABASE_PORT in the root .env.example and .env. CONNECTION_STRING must name it in .env.example, .env and the up target of each db package, and in .env.example and .env of each backend that uses one.',
         ],
       ]);
     }),
@@ -627,7 +638,7 @@ void test.each(
     { path: 'a%24b', written: 'a$$b' },
   ],
   ({ path, written }) =>
-    test(`a later run writes a missing compose.dev.yml whose YAML has the database ${written} for a URL that ends with /${path}`, async () => {
+    test(`a later run writes a missing compose.yml whose YAML has the database ${written} for a URL that ends with /${path}`, async () => {
       const tree = generatorTree('@meddit/source');
       await prismaGenerator(tree, { directory: 'packages/db' });
       updateJson(
@@ -643,23 +654,29 @@ void test.each(
           return manifest;
         },
       );
-      tree.delete('compose.dev.yml');
+      tree.delete('compose.yml');
 
       await prismaGenerator(tree, { directory: 'packages/db' });
 
-      assert.partialDeepStrictEqual(
-        parse(generatedFile(tree, 'compose.dev.yml')),
-        {
-          services: {
-            database: {
-              environment: { POSTGRES_DB: written },
-              healthcheck: {
-                test: ['CMD', 'pg_isready', '-U', 'postgres', '-d', written],
-              },
+      assert.partialDeepStrictEqual(parse(generatedFile(tree, 'compose.yml')), {
+        services: {
+          database: {
+            environment: { POSTGRES_DB: written },
+            healthcheck: {
+              test: [
+                'CMD',
+                'pg_isready',
+                '-h',
+                '127.0.0.1',
+                '-U',
+                'postgres',
+                '-d',
+                written,
+              ],
             },
           },
         },
-      );
+      });
     }),
 );
 
@@ -974,10 +991,10 @@ void test.each(
 
 void test.each(
   [
-    { given: 'no --port', entry: "'127.0.0.1:5435:5432'", option: {} },
+    { given: 'no --port', entry: publishedPort, option: {} },
     {
       given: 'the same --port',
-      entry: "'127.0.0.1:5435:5432'",
+      entry: publishedPort,
       option: { port: 5435 },
     },
     {
@@ -987,14 +1004,14 @@ void test.each(
     },
   ],
   ({ given, entry, option }) =>
-    test(`a second db package with ${given} gets the port of the compose.dev.yml that is there`, async () => {
+    test(`a second db package with ${given} gets the port of the compose.yml that is there`, async () => {
       const tree = generatorTree('@meddit/source');
       await prismaGenerator(tree, { directory: 'packages/db', port: 5435 });
-      const compose = generatedFile(tree, 'compose.dev.yml').replace(
-        "'127.0.0.1:5435:5432'",
-        entry,
+      const compose = generatedFile(tree, 'compose.yml').replace(
+        publishedPort,
+        () => entry,
       );
-      tree.write('compose.dev.yml', compose);
+      tree.write('compose.yml', compose);
 
       await prismaGenerator(tree, {
         directory: 'packages/evidence-db',
@@ -1011,11 +1028,11 @@ void test.each(
           file,
         );
       }
-      assert.equal(generatedFile(tree, 'compose.dev.yml'), compose);
+      assert.equal(generatedFile(tree, 'compose.yml'), compose);
     }),
 );
 
-test('a new db package with another --port than compose.dev.yml stops, and writes nothing', async () => {
+test('a new db package with another --port than compose.yml stops, and writes nothing', async () => {
   const tree = generatorTree('@meddit/source');
   await prismaGenerator(tree, { directory: 'packages/db', port: 5435 });
   // init writes a missing one again, so it also shows a stop after init.
@@ -1030,14 +1047,14 @@ test('a new db package with another --port than compose.dev.yml stops, and write
     }),
     {
       message:
-        'compose.dev.yml runs the Postgres of the workspace on port 5435, and --port is 5440. The workspace has one server, which every db package uses. Leave out --port to use port 5435.',
+        'compose.yml runs the Postgres of the workspace on port 5435, and --port is 5440. The workspace has one server, which every db package uses. Leave out --port to use port 5435.',
     },
   );
 
   assert.deepEqual(changes(tree), before);
 });
 
-test('the first db package with no --port gets 5432, in its files and in compose.dev.yml', async () => {
+test('the first db package with no --port gets 5432, in its files and in the root .env.example', async () => {
   const tree = generatorTree();
 
   await prismaGenerator(tree, { directory: 'packages/db' });
@@ -1046,9 +1063,7 @@ test('the first db package with no --port gets 5432, in its files and in compose
     generatedFile(tree, 'packages/db/.env.example'),
     /^CONNECTION_STRING=postgresql:\/\/postgres:postgres@127\.0\.0\.1:5432\/acme$/m,
   );
-  assert.partialDeepStrictEqual(parse(generatedFile(tree, 'compose.dev.yml')), {
-    services: { database: { ports: ['127.0.0.1:5432:5432'] } },
-  });
+  assert.match(generatedFile(tree, '.env.example'), /^DATABASE_PORT=5432$/m);
 });
 
 test('.gitignore gets one heading for the clients of all db packages, and a second run adds nothing', async () => {
@@ -1113,48 +1128,73 @@ test('an ignore line that .gitignore has with no heading stays where it is, and 
 });
 
 void test.each(['null', 'true'], (database) =>
-  test(`compose.dev.yml creates a database with the name ${database}, which YAML reads as a string`, async () => {
+  test(`compose.yml creates a database with the name ${database}, which YAML reads as a string`, async () => {
     const tree = generatorTree();
 
     await prismaGenerator(tree, { directory: 'packages/db', database });
 
-    assert.partialDeepStrictEqual(
-      parse(generatedFile(tree, 'compose.dev.yml')),
-      { services: { database: { environment: { POSTGRES_DB: database } } } },
-    );
+    assert.partialDeepStrictEqual(parse(generatedFile(tree, 'compose.yml')), {
+      services: { database: { environment: { POSTGRES_DB: database } } },
+    });
   }),
 );
 
-void test.each(
-  [
-    {
-      state: 'no database service',
-      compose: 'services:\n  redis:\n    image: redis:8-alpine\n',
-      option: {},
-    },
-    {
-      state: 'no published port of the database service',
-      compose: 'services:\n  database:\n    image: postgres:18-alpine\n',
-      option: { port: 5435 },
-    },
-  ],
-  ({ state, compose, option }) =>
-    test(`a compose.dev.yml with ${state} stops a new db package, and stays`, async () => {
-      const tree = generatorTree();
-      tree.write('compose.dev.yml', compose);
-      const before = changes(tree);
+test('a compose.yml with a database service and no published port stops a new db package, and stays', async () => {
+  const tree = generatorTree();
+  tree.write(
+    'compose.yml',
+    'services:\n  database:\n    image: postgres:18-alpine\n',
+  );
+  const before = changes(tree);
 
-      await assert.rejects(
-        prismaGenerator(tree, { directory: 'packages/db', ...option }),
-        {
-          message:
-            'compose.dev.yml has no service "database" with a ports entry such as \'127.0.0.1:5432:5432\', so the port of the local Postgres is not known. Give the file that service and that entry, with the port that Postgres gets on this machine.',
-        },
-      );
+  await assert.rejects(
+    prismaGenerator(tree, { directory: 'packages/db', port: 5435 }),
+    {
+      message:
+        'The service "database" of compose.yml has no ports entry such as \'127.0.0.1:5432:5432\', so the port of the local Postgres is not known. Give it that entry, with the port that Postgres gets on this machine.',
+    },
+  );
 
-      assert.deepEqual(changes(tree), before);
-    }),
-);
+  assert.deepEqual(changes(tree), before);
+});
+
+test('a compose.yml that a person wrote gets the services and the volume, and keeps its own with their comments', async () => {
+  const tree = generatorTree();
+  const own = `# Our stack.
+services:
+  # The cache.
+  redis:
+    image: 'redis:8-alpine' # the newest
+`;
+  const volumes = `
+# Kept between runs.
+volumes:
+  redis: {}
+`;
+  tree.write('compose.yml', own + volumes);
+
+  await prismaGenerator(tree, { directory: 'packages/db' });
+
+  const compose = generatedFile(tree, 'compose.yml');
+  assert.ok(compose.startsWith(own), compose);
+  assert.ok(compose.endsWith(`${volumes}  database: {}\n`), compose);
+  assert.deepEqual(
+    Object.keys(asRecord(asRecord(parse(compose))?.['services']) ?? {}),
+    ['redis', 'database', 'migrate', 'migrate-build', 'migrate-build-off'],
+  );
+});
+
+test('the first db package gets the port of a DATABASE_PORT that the root .env.example has', async () => {
+  const tree = generatorTree();
+  tree.write('.env.example', 'DATABASE_PORT=5440\n');
+
+  await prismaGenerator(tree, { directory: 'packages/db' });
+
+  assert.match(
+    generatedFile(tree, 'packages/db/.env.example'),
+    /^CONNECTION_STRING=postgresql:\/\/postgres:postgres@127\.0\.0\.1:5440\/acme$/m,
+  );
+});
 
 void test.each(
   [
@@ -1167,6 +1207,7 @@ void test.each(
     },
     { form: 'another port before it', ports: "['8080:80', '5435:5432']" },
     { form: 'an alias', ports: '*ports' },
+    { form: 'the default of a variable', ports: "['${PORT:-5435}:5432']" },
     {
       form: 'an entry for each loopback address',
       ports: "['127.0.0.1:5435:5432', '[::1]:5435:5432']",
@@ -1181,10 +1222,10 @@ void test.each(
     },
   ],
   ({ form, ports }) =>
-    test(`a new db package gets the port that compose.dev.yml publishes with ${form}`, async () => {
+    test(`a new db package gets the port that compose.yml publishes with ${form}`, async () => {
       const tree = generatorTree();
       tree.write(
-        'compose.dev.yml',
+        'compose.yml',
         `x-ports: &ports ['5435:5432']\nservices:\n  database:\n    ports: ${ports}\n`,
       );
 
@@ -1200,7 +1241,7 @@ void test.each(
 test('a new db package gets the port of a database service that takes its ports through a YAML merge key', async () => {
   const tree = generatorTree();
   tree.write(
-    'compose.dev.yml',
+    'compose.yml',
     "x-postgres: &postgres\n  ports: ['5435:5432']\nservices:\n  database:\n    <<: *postgres\n",
   );
 
@@ -1214,7 +1255,7 @@ test('a new db package gets the port of a database service that takes its ports 
 
 void test.each(
   [
-    { form: 'a variable', ports: ['${PORT:-5432}:5432'] },
+    { form: 'a variable that has no value', ports: ['${PORT}:5432'] },
     { form: 'a range of host ports', ports: ['5435-5440:5432'] },
     { form: 'no host port', ports: ['5432'] },
     { form: 'two host ports', ports: ['5435:5432', '5436:5432'] },
@@ -1223,25 +1264,25 @@ void test.each(
       form: 'host port 0, for which Docker takes a free one',
       ports: ['0:5432'],
     },
-    { form: 'the long form and no host port', ports: [{ target: 5432 }] },
+    { form: 'the long form and no host port', ports: [{ target: '5432' }] },
     { form: 'only a LAN address', ports: ['192.168.1.5:5435:5432'] },
     { form: 'only the IPv6 loopback address', ports: ['[::1]:5435:5432'] },
     {
       form: 'the long form and a LAN address',
-      ports: [{ target: 5432, published: 5435, host_ip: '192.168.1.5' }],
+      ports: [{ target: '5432', published: '5435', host_ip: '192.168.1.5' }],
     },
   ],
   ({ form, ports }) =>
-    test(`a compose.dev.yml that publishes the database with ${form} stops a new db package with an error that quotes it, and nothing is written`, async () => {
+    test(`a compose.yml that publishes the database with ${form} stops a new db package with an error that quotes it, and nothing is written`, async () => {
       const tree = generatorTree();
       // JSON is YAML too.
-      writeJson(tree, 'compose.dev.yml', { services: { database: { ports } } });
+      writeJson(tree, 'compose.yml', { services: { database: { ports } } });
       const before = changes(tree);
 
       await assert.rejects(
         prismaGenerator(tree, { directory: 'packages/db' }),
         {
-          message: `The service "database" of compose.dev.yml has the ports ${ports.map((entry) => JSON.stringify(entry)).join(', ')}, which give port 5432 of the container no single fixed port on 127.0.0.1, so the port of the local Postgres is not known. Give it one entry for 5432, such as '127.0.0.1:5432:5432', with the port that Postgres gets on this machine.`,
+          message: `The service "database" of compose.yml has the ports ${ports.map((entry) => JSON.stringify(entry)).join(', ')}, which give port 5432 of the container no single fixed port on 127.0.0.1, so the port of the local Postgres is not known. Give it one entry for 5432, such as '127.0.0.1:5432:5432', with the port that Postgres gets on this machine. A variable of the entry needs its value in the root .env.example.`,
         },
       );
 
@@ -1263,17 +1304,15 @@ void test.each(
     },
   ],
   ({ error, compose, reason }) =>
-    test(`a compose.dev.yml with ${error} stops a new db package with the message of the YAML parser, and nothing is written`, async () => {
+    test(`a compose.yml with ${error} stops a new db package with the message of the YAML parser, and nothing is written`, async () => {
       const tree = generatorTree();
-      tree.write('compose.dev.yml', compose);
+      tree.write('compose.yml', compose);
       const before = changes(tree);
 
       await assert.rejects(
         prismaGenerator(tree, { directory: 'packages/db' }),
         {
-          message: new RegExp(
-            `^compose\\.dev\\.yml is not valid YAML, so the port of the local Postgres is not known: ${reason}`,
-          ),
+          message: new RegExp(`^compose\\.yml is not valid YAML: ${reason}`),
         },
       );
 
@@ -1532,14 +1571,8 @@ test("the backend's serve runs the up target of the db package it imports first"
   assert.deepEqual(
     readManifest(tree, 'apps/backend/package.json').nx.targets.serve,
     {
-      dependsOn: ['^build', '^up'],
-      options: {
-        env: {
-          NODE_ENV: 'production',
-          NODE_NO_WARNINGS: '1',
-          OTEL_LOG_LEVEL: 'warn',
-        },
-      },
+      command: 'docker compose up --build --watch backend',
+      dependsOn: ['^up'],
     },
   );
 });

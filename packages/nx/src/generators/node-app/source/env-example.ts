@@ -14,16 +14,21 @@ export const deploymentEnvironmentEntry = `# The environment on each log event: 
 DEPLOYMENT_ENVIRONMENT=local
 `;
 
+/** What serve and the image give the server of this file: above the first variable, and above HOST. */
+export const envComments = [
+  `# Copy to \`.env\` (gitignored). In \`serve\` the server gets this one file, by
+# compose.yml. Nx loads \`.env.<target>\` too, but only into its other tasks.
+`,
+  `# Bind address, required. compose.yml and the image set 0.0.0.0 in its place,
+# because no published port reaches 127.0.0.1 in a container.
+`,
+] as const;
+
 export function envExample(port: number): string {
-  return `# Copy to \`.env\` (gitignored). Nx loads this project's \`.env\`, \`.env.<target>\`
-# and \`.env.<target>.<configuration>\` into every task it runs here, so
-# \`nx run <project>:serve\` needs no dotenv.
-# Every setup runs under production; no code reads NODE_ENV (ADR 0016).
+  return `${envComments[0]}# Every setup runs under production; no code reads NODE_ENV (ADR 0016).
 NODE_ENV=production
 PORT=${port}
-# Bind address, required. 127.0.0.1, so portless and the web dev proxy always
-# reach the server; the image binds 0.0.0.0.
-HOST=127.0.0.1
+${envComments[1]}HOST=127.0.0.1
 # Comma-separated browser origins allowed to call the API (CORS).
 ALLOWED_ORIGINS=
 # true prints readable logs; unset prints JSON lines.

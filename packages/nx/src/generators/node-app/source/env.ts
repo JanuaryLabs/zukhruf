@@ -29,6 +29,9 @@ ${envSchemaMarker}  PORT: z.string().optional().default('${port}'),
   OTEL_EXPORTER_OTLP_PROTOCOL: z
     .enum(['http/json', 'http/protobuf'])
     .optional(),
+  OTEL_EXPORTER_OTLP_LOGS_PROTOCOL: z
+    .enum(['http/json', 'http/protobuf'])
+    .optional(),
 });
 
 const parsed = env.safeParse(process.env);

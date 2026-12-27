@@ -243,7 +243,7 @@ const app142: AcceptedDifference[] = [
     'the next step of the 0.8.752 migration: it leaves a Dockerfile that is not the one node-app wrote last, and names the edits to make by hand',
     {
       'apps/backend/Dockerfile': {
-        'line "FROM node:lts-alpine AS build"': ['a line', undefined],
+        'line "FROM node:lts-alpine AS source"': ['a line', undefined],
         'line "ENV NX_DAEMON=false"': [
           '0 shared lines down',
           '4 shared lines down',
@@ -298,7 +298,7 @@ const app142: AcceptedDifference[] = [
           [undefined, 'a line'],
         'line " && npm ci --omit=dev --ignore-scripts --workspace @acme/backend"':
           [undefined, 'a line'],
-        'line "FROM manifests AS build"': [undefined, 'a line'],
+        'line "FROM manifests AS source"': [undefined, 'a line'],
         'line "# sdk-it output out of the context."': [undefined, 'a line'],
         'line "RUN NODE_ENV=production npx nx run-many --targets build --configuration production --projects @acme/backend,@acme/web"':
           [undefined, 'a line'],

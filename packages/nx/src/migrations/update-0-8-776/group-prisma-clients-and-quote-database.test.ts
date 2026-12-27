@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-import type { Tree } from '@nx/devkit';
+import { type Tree, formatFiles } from '@nx/devkit';
 
 import { test } from '@zukhruf/parameterized-test';
 
@@ -14,6 +14,10 @@ import {
   generatorTree,
   initializedTree,
 } from '../../testing/generator-tree.ts';
+import {
+  type FormerPackage,
+  restoreComposeDev,
+} from '../../testing/restore-compose-dev.ts';
 import groupPrismaClientsAndQuoteDatabase from './group-prisma-clients-and-quote-database.ts';
 
 const composePath = 'compose.dev.yml';
@@ -22,6 +26,29 @@ const evidenceDb: PrismaOptions = {
   directory: 'packages/evidence-db',
   database: 'evidence',
 };
+
+const formerPackages: Record<string, FormerPackage> = {
+  'packages/db': { root: 'packages/db', name: '@acme/db', database: 'acme' },
+  'packages/evidence-db': {
+    root: 'packages/evidence-db',
+    name: '@acme/evidence-db',
+    database: 'evidence',
+  },
+};
+
+/** The workspace that prisma 0.8.842 wrote, the last one with a compose.dev.yml. */
+async function workspaceOf842(
+  tree: Tree,
+  packages: PrismaOptions[],
+): Promise<void> {
+  for (const options of packages) await prismaGenerator(tree, options);
+  const [first, ...others] = packages.flatMap(
+    ({ directory }) => formerPackages[directory] ?? [],
+  );
+  if (first === undefined) throw new Error('No package was given.');
+  restoreComposeDev(tree, first, ...others);
+  await formatFiles(tree);
+}
 
 /** The whole compose.dev.yml that the releases up to 0.8.762 wrote for @acme/db. */
 const formerCompose = `# The local Postgres of development, which @zukhruf/nx:prisma writes. \`nx run
@@ -56,15 +83,14 @@ volumes:
 /**
  * A workspace as the releases up to 0.8.762 wrote it. They appended the ignore
  * line of each db package with addLines, and today's generator keeps a line
- * and a compose.dev.yml that are there.
+ * that is there.
  */
 async function formerWorkspace(...packages: PrismaOptions[]): Promise<Tree> {
   const tree = await initializedTree();
+  for (const { directory } of packages)
+    addLines(tree, '.gitignore', `${directory}/src/prisma\n`);
+  await workspaceOf842(tree, packages);
   tree.write(composePath, formerCompose);
-  for (const options of packages) {
-    addLines(tree, '.gitignore', `${options.directory}/src/prisma\n`);
-    await prismaGenerator(tree, options);
-  }
   return tree;
 }
 
@@ -74,9 +100,9 @@ void test.each(
     { count: 'two db packages', packages: [db, evidenceDb] },
   ],
   ({ count, packages }) =>
-    test(`a former workspace with ${count} becomes, file for file, what the generator writes now`, async () => {
+    test(`a former workspace with ${count} becomes, file for file, what prisma 0.8.842 wrote`, async () => {
       const today = generatorTree();
-      for (const options of packages) await prismaGenerator(today, options);
+      await workspaceOf842(today, packages);
       const tree = await formerWorkspace(...packages);
       assert.notDeepEqual(changes(tree), changes(today));
 
@@ -87,10 +113,10 @@ void test.each(
     }),
 );
 
-test('a repo whose Prettier asks for double quotes ends, file for file, where a fresh run of the generator ends', async () => {
+test('a repo whose Prettier asks for double quotes ends, file for file, where a run of prisma 0.8.842 ended', async () => {
   const tree = generatorTree();
   tree.write('.prettierrc', '{ "singleQuote": false }\n');
-  await prismaGenerator(tree, db);
+  await workspaceOf842(tree, [db]);
   const today = changes(tree);
   const compose = generatedFile(tree, composePath);
   assert.match(compose, /POSTGRES_DB: "acme"/);

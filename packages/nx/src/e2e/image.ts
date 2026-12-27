@@ -4,6 +4,7 @@
 // generated the app would ask it. The `e2e:image` target runs it.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setInterval, setTimeout } from 'node:timers/promises';
@@ -22,7 +23,7 @@ import pairGenerator from '../generators/pair/generator.ts';
 import prismaGenerator from '../generators/prisma/generator.ts';
 import reactAppGenerator from '../generators/react-app/generator.ts';
 import { generatorTree } from '../testing/generator-tree.ts';
-import { latestVersion, step } from './generated-workspace.ts';
+import { latestVersion, read, step } from './generated-workspace.ts';
 
 const testbed = new DockerTestbed({ environment: process.env });
 const docker = await testbed.client();
@@ -92,7 +93,7 @@ async function writeWorkspace(tree: Tree) {
   };
 }
 
-/** Builds the Dockerfile of apps/backend, as its docker:build target does. Disposal removes the image. */
+/** Builds the Dockerfile of apps/backend. Disposal removes the image. */
 async function buildImage(root: string, ...options: string[]) {
   const tag = `zukhruf-nx-image:${randomUUID()}`;
   const { Labels: labels } = await testbed.defaults();
@@ -116,6 +117,59 @@ async function buildImage(root: string, ...options: string[]) {
     tag,
     [Symbol.asyncDispose]: () => docker.images.remove(tag, { force: true }),
   };
+}
+
+/** Starts the service `backend` of the compose.yml in `folder`, with the command of Dokploy. Disposal removes the stack. */
+async function startService(folder: string, ...down: string[]) {
+  const compose = ['compose', `--project-name=zukhruf-nx-${randomUUID()}`];
+  await using resources = new AsyncDisposableStack();
+  resources.defer(() =>
+    step(
+      'Remove the stack',
+      'docker',
+      [...compose, 'down', '--volumes', ...down],
+      folder,
+    ),
+  );
+  await step(
+    'Start the service',
+    'docker',
+    [
+      ...compose,
+      '--env-file=.env',
+      'up',
+      '--detach',
+      '--build',
+      '--remove-orphans',
+    ],
+    folder,
+  );
+  const address = await read(
+    'docker',
+    [...compose, 'port', 'backend', String(port)],
+    folder,
+  );
+  const owned = resources.move();
+  return {
+    origin: `http://${address.trim()}`,
+    [Symbol.asyncDispose]: () => owned.disposeAsync(),
+  };
+}
+
+/** The answer of the health route, once the server listens. */
+async function health(origin: string): Promise<unknown> {
+  const signal = AbortSignal.timeout(started.timeout);
+  for await (const _ of setInterval(500, undefined, { signal })) {
+    const response = await fetch(`${origin}/api/healthz`).catch(
+      (error: unknown) => {
+        // The port is open before the server listens.
+        if (error instanceof TypeError) return undefined;
+        throw error;
+      },
+    );
+    if (response?.ok === true) return response.json();
+  }
+  return undefined;
 }
 
 /** The versions of an npm package in the lockfile of a workspace. */
@@ -272,11 +326,35 @@ export default function (router: Hono): void {
       ),
     );
 
+    const switches = tree.read('.env', 'utf-8') ?? '';
+    assert.match(switches, /^BACKEND_PORT=4100$/m);
+    // Any free port, so the test runs beside another stack.
+    tree.write('.env', switches.replace('BACKEND_PORT=4100', 'BACKEND_PORT=0'));
+
     await using workspace = await writeWorkspace(tree);
     const versions = lockedVersions(workspace.root, 'pretty-ms');
     assert.ok(
       versions.includes('10.0.0') && new Set(versions).size === 2,
       `The lockfile must hold pretty-ms 10.0.0 and one other version, or this test no longer covers #10017. It holds ${versions.join(', ')}: take a package that another one still installs at an older version.`,
+    );
+
+    await t.test(
+      'its service in compose.yml runs the source with the .env of a laptop, although the source has a type error',
+      async () => {
+        const wrong = join(workspace.root, 'apps/backend/src/wrong.ts');
+        await writeFile(wrong, "export const wrong: number = 'text';\n");
+        try {
+          await using service = await startService(workspace.root, '--rmi=all');
+
+          // The stage of a laptop has no BUILD_SHA, and the image of none has the default.
+          assert.deepEqual(await health(service.origin), {
+            status: 'ok',
+            sha: bundler === 'esbuild' ? null : 'local',
+          });
+        } finally {
+          await rm(wrong);
+        }
+      },
     );
 
     for (const { runtime, executable, buildArguments } of images) {
@@ -366,6 +444,32 @@ export default function (router: Hono): void {
             assert.ok(lines.includes(runs), `Process 1 runs ${stdout}`);
             assert.deepEqual(lines.slice(-2), [executable, '1000']);
             assert.notEqual(absent.exitCode, 0, absent.stdout);
+          },
+        );
+
+        await t.test(
+          'its service starts from the image in a folder that has only compose.yml and .env',
+          async () => {
+            await using folder = await new TemporaryFiles().directory(
+              'zukhruf-nx-image-',
+              {
+                files: {
+                  'compose.yml': tree.read('compose.yml', 'utf-8') ?? '',
+                  '.env': `COMPOSE_PROFILES=backend
+BACKEND_IMAGE=${image.tag}
+BACKEND_ENV_FILE=.env
+DEPLOYMENT_ENVIRONMENT=test
+`,
+                },
+              },
+            );
+
+            await using service = await startService(folder.path);
+
+            assert.deepEqual(await health(service.origin), {
+              status: 'ok',
+              sha: commit,
+            });
           },
         );
 

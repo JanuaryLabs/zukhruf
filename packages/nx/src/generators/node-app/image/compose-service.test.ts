@@ -14,16 +14,14 @@ import {
 import { captureLogs } from '../../../testing/logger.ts';
 import nodeAppGenerator from '../generator.ts';
 
+/** The service of an app of --bundler=esbuild, and its two parts. */
 const service = `  # @zukhruf/nx:node-app adds this service when it is missing, and keeps the one that is here.
   backend:
     profiles:
       - backend
-    image: \${BACKEND_IMAGE:-acme-backend}
-    build:
-      context: .
-      dockerfile: apps/backend/Dockerfile
-      args:
-        BUILD_SHA: \${BUILD_SHA:-local}
+    extends:
+      service: backend-build\${BACKEND_IMAGE:+-off}
+    image: \${BACKEND_IMAGE:-acme-backend\${BACKEND_WATCH:+-watch}}
     env_file:
       - path: \${BACKEND_ENV_FILE:-apps/backend/.env}
         required: false
@@ -32,7 +30,46 @@ const service = `  # @zukhruf/nx:node-app adds this service when it is missing, 
       PORT: 3000
     ports:
       - 127.0.0.1:\${BACKEND_PORT:-0}:3000
+
+  # Part of backend while BACKEND_IMAGE is empty. It never starts by itself: put its profile in no .env.
+  backend-build:
+    profiles:
+      - backend-build
+    build:
+      context: .
+      dockerfile: apps/backend/Dockerfile
+      args:
+        BUILD_SHA: \${BUILD_SHA:-local}
+      target: \${BACKEND_WATCH:+watch}
+    environment:
+      NODE_ENV: production
+      NODE_NO_WARNINGS: '1'
+      OTEL_LOG_LEVEL: \${OTEL_LOG_LEVEL:-warn}
+    command: \${BACKEND_WATCH:+node --watch --import ./apps/backend/src/env.ts --import ./apps/backend/src/instrumentation.ts apps/backend/src/server.ts}
+    develop:
+      watch:
+        - action: sync
+          path: apps/backend/src
+          target: /workspace/apps/backend/src
+          initial_sync: true
+        - action: rebuild
+          path: apps/backend/package.json
+        - action: rebuild
+          path: package-lock.json
+
+  # Part of backend while BACKEND_IMAGE names an image: with no build, up --build pulls it. Compose refuses a service with no image.
+  backend-build-off:
+    profiles:
+      - backend-build-off
+    image: \${BACKEND_IMAGE:-acme-backend\${BACKEND_WATCH:+-watch}}
 `;
+
+/** The service of an app of --bundler=none, whose image has the source. */
+const sourceService = service
+  .replace('      target: ${BACKEND_WATCH:+watch}\n', '')
+  .replace(/ {4}environment:\n {6}NODE_ENV: production\n.*\n.*\n/, '')
+  .replaceAll('${BACKEND_WATCH:+-watch}', '')
+  .replace('target: /workspace/', 'target: /app/');
 
 test('a new app gets its service in a new compose.yml, and a second run changes nothing', async () => {
   const tree = generatorTree();
@@ -45,6 +82,106 @@ test('a new app gets its service in a new compose.yml, and a second run changes 
   assert.deepEqual(fileContents(tree), written);
 });
 
+test('the service of --bundler=none runs the source in the image itself', async () => {
+  const tree = generatorTree();
+
+  await nodeAppGenerator(tree, { directory: 'apps/backend', bundler: 'none' });
+
+  assert.equal(
+    generatedFile(tree, 'compose.yml'),
+    `services:\n${sourceService}`,
+  );
+});
+
+test('a switch of --bundler gives the service the keys of the other one, and keeps the comments of a person', async () => {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+  const commented = (compose: string) =>
+    [
+      '    ports:\n',
+      '    build:\n',
+      '      args:\n',
+      '        - action: rebuild\n          path: package-lock.json\n',
+    ].reduce(
+      (text, line, index) =>
+        text.replace(
+          line,
+          `${line.slice(0, line.search(/\S/))}# Ours ${index}.\n${line}`,
+        ),
+      compose,
+    );
+  tree.write('compose.yml', commented(generatedFile(tree, 'compose.yml')));
+
+  await nodeAppGenerator(tree, { directory: 'apps/backend', bundler: 'none' });
+
+  assert.equal(
+    generatedFile(tree, 'compose.yml'),
+    commented(`services:\n${sourceService}`),
+  );
+});
+
+void test.each(
+  [
+    ['a key', (compose: string) => `${compose}    restart: always\n`],
+    [
+      'a comment in a key that goes',
+      (compose: string) =>
+        compose.replace('      NODE_ENV:', '      # Ours.\n      NODE_ENV:'),
+    ],
+    [
+      'an anchor in a key that changes',
+      (compose: string) =>
+        `${compose.replace('    build:\n', '    build: &image\n')}  worker:\n    build: *image\n`,
+    ],
+  ] as const,
+  ([change, make]) =>
+    test(`a switch of --bundler keeps the service that has ${change} of a person, and warns with the keys that serve needs`, async () => {
+      const tree = generatorTree();
+      await nodeAppGenerator(tree, { directory: 'apps/backend' });
+      const own = make(generatedFile(tree, 'compose.yml'));
+      tree.write('compose.yml', own);
+
+      const { warn } = await captureLogs(() =>
+        nodeAppGenerator(tree, { directory: 'apps/backend', bundler: 'none' }),
+      );
+
+      assert.equal(generatedFile(tree, 'compose.yml'), own);
+      assert.match(
+        warn.flat().join('\n'),
+        /^The service backend in compose\.yml is not the one that node-app wrote, so it stays\. .*"backend-build":\{"profiles":\["backend-build"\],"build".*"target":"\/app\/apps\/backend\/src"/m,
+      );
+    }),
+);
+
+test('an app stops beside a service of a person that has the name of a part of its service', async () => {
+  const tree = generatorTree();
+  const own = 'services:\n  backend-build:\n    image: ours\n';
+  tree.write('compose.yml', own);
+
+  await assert.rejects(nodeAppGenerator(tree, { directory: 'apps/backend' }), {
+    message:
+      'compose.yml cannot get the service backend, because it has a service backend-build that node-app did not write. Add the service by hand.',
+  });
+
+  assert.equal(generatedFile(tree, 'compose.yml'), own);
+});
+
+test('a backend whose service name another node-app has gets a warning', async () => {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: 'apps/api' });
+  const compose = generatedFile(tree, 'compose.yml');
+
+  const { warn } = await captureLogs(() =>
+    nodeAppGenerator(tree, { directory: 'services/api' }),
+  );
+
+  assert.equal(generatedFile(tree, 'compose.yml'), compose);
+  assert.match(
+    warn.flat().join('\n'),
+    /^services\/api gets no service in compose\.yml: the service api is there and builds apps\/api\/Dockerfile/m,
+  );
+});
+
 test('a second app gets a service with its own port and variables beside the first', async () => {
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
@@ -54,7 +191,10 @@ test('a second app gets a service with its own port and variables beside the fir
   const compose = generatedFile(tree, 'compose.yml');
   assert.ok(compose.startsWith(`services:\n${service}`));
   assert.match(compose, /^ {2}mail-worker:$/m);
-  assert.match(compose, /image: \$\{MAIL_WORKER_IMAGE:-acme-mail-worker\}$/m);
+  assert.match(
+    compose,
+    /image: \$\{MAIL_WORKER_IMAGE:-acme-mail-worker\$\{MAIL_WORKER_WATCH:\+-watch\}\}$/m,
+  );
   assert.match(compose, /- 127\.0\.0\.1:\$\{MAIL_WORKER_PORT:-0\}:4000$/m);
   assert.match(
     compose,
@@ -142,7 +282,7 @@ void test.each(
 
       assert.equal(compose, own);
       assert.deepEqual(warnings, [
-        `services/api gets no service in compose.yml: the service api is there and builds ${dockerfile}, not services/api/Dockerfile. Add a service of another name by hand.`,
+        `services/api gets no service in compose.yml: the service api is there and builds ${dockerfile}, not services/api/Dockerfile. Add a service of another name by hand. The serve target of services/api must name it too.`,
       ]);
     }),
 );
@@ -217,6 +357,8 @@ test('Docker Compose builds the app on a free port when .env names its profile',
     dockerfile: 'apps/backend/Dockerfile',
     args: { BUILD_SHA: 'local' },
   });
+  // Docker runs the CMD of the image for an empty command.
+  assert.deepEqual(backend['command'], []);
   assert.deepEqual(backend['ports'], [
     {
       mode: 'ingress',
@@ -228,8 +370,78 @@ test('Docker Compose builds the app on a free port when .env names its profile',
   ]);
 });
 
+void test.each(['esbuild', 'none'] as const, (bundler) =>
+  test(`Docker Compose reads from the generated .env of a laptop how to watch an app of --bundler=${bundler}`, async (t) => {
+    const tree = generatorTree();
+    await nodeAppGenerator(tree, { directory: 'apps/backend', bundler });
+
+    const { root, config } = await readConfig(
+      {
+        'compose.yml': generatedFile(tree, 'compose.yml'),
+        '.env': generatedFile(tree, '.env'),
+      },
+      t.signal,
+    );
+
+    const { backend } = config.services ?? {};
+    assert.equal(
+      backend?.['image'],
+      bundler === 'esbuild' ? 'acme-backend-watch' : 'acme-backend',
+    );
+    assert.deepEqual(backend['command'], [
+      'node',
+      '--watch',
+      '--import',
+      './apps/backend/src/env.ts',
+      '--import',
+      './apps/backend/src/instrumentation.ts',
+      'apps/backend/src/server.ts',
+    ]);
+    assert.deepEqual(backend['build'], {
+      context: root,
+      dockerfile: 'apps/backend/Dockerfile',
+      args: { BUILD_SHA: 'local' },
+      ...(bundler === 'esbuild' ? { target: 'watch' } : {}),
+    });
+    assert.deepEqual(backend['ports'], [
+      {
+        mode: 'ingress',
+        host_ip: '127.0.0.1',
+        target: 3000,
+        published: '3000',
+        protocol: 'tcp',
+      },
+    ]);
+  }),
+);
+
+void test.each(['', 'BACKEND_WATCH=true\n'], (watch) =>
+  test(`Docker Compose has only the image of a registry when .env names one${watch && ', also with the switch of a laptop'}`, async (t) => {
+    const { config } = await composeConfig(
+      {
+        '.env': `COMPOSE_PROFILES=backend\nBACKEND_IMAGE=ghcr.io/acme/backend:1\n${watch}`,
+      },
+      t.signal,
+    );
+
+    assert.deepEqual(Object.keys(config.services ?? {}), ['backend']);
+    const { backend = {} } = config.services ?? {};
+    assert.equal(backend['image'], 'ghcr.io/acme/backend:1');
+    assert.equal(backend['build'], undefined);
+    assert.equal(backend['develop'], undefined);
+    // Docker runs the CMD of the image.
+    assert.equal(backend['command'], null);
+  }),
+);
+
 // The .env of an app binds 127.0.0.1, which no published port reaches.
-const bind = { HOST: '0.0.0.0', PORT: '3000' };
+const bind = {
+  HOST: '0.0.0.0',
+  PORT: '3000',
+  NODE_ENV: 'production',
+  NODE_NO_WARNINGS: '1',
+  OTEL_LOG_LEVEL: 'warn',
+};
 
 void test.each(
   [
@@ -260,6 +472,8 @@ void test.each(
         {
           '.env': `COMPOSE_PROFILES=backend\nFROM=root\n${variables}`,
           'apps/backend/.env': 'HOST=127.0.0.1\nPORT=9999\nFROM=app\n',
+          // Nx loads it into its tasks, and Compose does not give it to the server.
+          'apps/backend/.env.serve': 'FROM=serve\n',
         },
         t.signal,
       );

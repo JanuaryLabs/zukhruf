@@ -1,7 +1,6 @@
 import { type Tree, updateJson } from '@nx/devkit';
 
 import { addMissingKeys } from '../../add-keys.ts';
-import { unique } from '../../init/nx-json.ts';
 import {
   appPackageVersions as versions,
   zukhrufVersion,
@@ -19,9 +18,10 @@ export interface ProjectPackageJson {
   nx?: { projectType?: string; targets?: ProjectTargets };
 }
 
-/** The targets of a project, with the fields of `serve` that node-app reads. */
+/** The targets of a project, with the fields of `serve` that the migrations read. */
 type ProjectTargets = Record<string, unknown> & {
   serve?: {
+    command?: string;
     dependsOn?: string[];
     options?: { env?: Record<string, string> };
   };
@@ -45,26 +45,9 @@ export function imageTagFor(projectName: string): string {
  */
 export const jsonOnlyEnv = { NODE_NO_WARNINGS: '1', OTEL_LOG_LEVEL: 'warn' };
 
-/**
- * The serve of a backend. @nx/js/node infers its command, `node --watch
- * --import … src/server.ts` in the project root, from the header of
- * src/server.ts; Nx loads the project's .env into it. @nx/node writes serve as continuous,
- * which a project value overrides over the discrete target default. NODE_ENV
- * is production, as in every setup (ADR 0016). The serve that an app has keeps
- * what other generators added to it, such as the `^up` of prisma (#4868).
- */
-function serveTarget(own: ProjectTargets['serve']) {
-  return {
-    ...own,
-    dependsOn: unique([...(own?.dependsOn ?? []), '^build']),
-    options: {
-      ...own?.options,
-      env: addMissingKeys(own?.options?.env, {
-        NODE_ENV: 'production',
-        ...jsonOnlyEnv,
-      }),
-    },
-  };
+/** The command of `serve`. It names the service, so its end stops no other service of the stack. */
+export function serveCommand(service: string): string {
+  return `docker compose up --build --watch ${service}`;
 }
 
 /**
@@ -73,7 +56,6 @@ function serveTarget(own: ProjectTargets['serve']) {
  * build.
  */
 export function writeProjectPackageJson(tree: Tree, app: App): void {
-  const imageTag = imageTagFor(app.projectName);
   updateJson(
     tree,
     `${app.projectRoot}/package.json`,
@@ -116,16 +98,9 @@ export function writeProjectPackageJson(tree: Tree, app: App): void {
         targets: {
           ...targets,
           'build-deps': buildDepsTarget,
-          serve: serveTarget(undefined),
+          serve: { command: serveCommand(app.name) },
           portless: {
             command: `portless --name ${app.name}.${app.scope} --app-port ${app.port} -- nx run ${app.projectName}:serve --output-style=stream-without-prefixes`,
-          },
-          'docker:build': {
-            command: `docker build --file ${app.projectRoot}/Dockerfile --build-arg BUILD_SHA=$(git rev-parse HEAD) --tag ${imageTag} .`,
-            options: { cwd: '{workspaceRoot}' },
-          },
-          'docker:run': {
-            command: `docker run --rm --publish ${app.port}:${app.port} ${imageTag}`,
           },
         },
       };
@@ -155,8 +130,7 @@ export function writeBuildTarget(
 
 /**
  * Adds what the manifest of a new app has and the manifest of the app lacks.
- * A target that is there stays as a whole, except that serve gets each
- * variable and dependency that it lacks.
+ * A target that is there stays as a whole.
  */
 export function completeProjectPackageJson(
   tree: Tree,
@@ -176,12 +150,9 @@ export function completeProjectPackageJson(
       }),
       nx: {
         ...addMissingKeys<unknown>({ ...own.nx }, { ...newApp.nx }),
-        targets: {
-          ...addMissingKeys<unknown>(own.nx?.targets, {
-            ...newApp.nx?.targets,
-          }),
-          serve: serveTarget(own.nx?.targets?.serve),
-        },
+        targets: addMissingKeys<unknown>(own.nx?.targets, {
+          ...newApp.nx?.targets,
+        }),
       },
     }),
   );

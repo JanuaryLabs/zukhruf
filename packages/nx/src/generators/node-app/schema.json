@@ -13,12 +13,12 @@
     },
     "port": {
       "type": "number",
-      "description": "The port of the server in development: PORT in .env.example, portless --app-port, EXPOSE, and PORT and the container port of the app's service in compose.yml. A new app gets 3000 when it is unset, and an app that is there keeps its port."
+      "description": "The port of the server in development: PORT in .env.example, portless --app-port, EXPOSE, PORT and the container port of the app's service in compose.yml, and its published port in the root .env.example and .env. A new app gets the first free one from 3000 when it is unset, and an app that is there keeps its port. The generator stops when another app or a *_PORT of the root env files has the port."
     },
     "bundler": {
       "type": "string",
       "enum": ["esbuild", "none"],
-      "description": "What the image runs: esbuild for a bundle, none for the TypeScript source. A new app gets esbuild when it is unset, and an app that is there keeps what it has. Another value than the app has replaces its build target and its Dockerfile."
+      "description": "What the image runs: esbuild for a bundle, none for the TypeScript source. A new app gets esbuild when it is unset, and an app that is there keeps what it has. Another value than the app has replaces its build target, its Dockerfile and its service in compose.yml."
     }
   },
   "required": ["directory"],

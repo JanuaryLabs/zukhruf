@@ -16,11 +16,11 @@ import {
   updateJson,
   writeJson,
 } from '@nx/devkit';
-import { parse } from 'yaml';
 
 import { addMissingKeys } from '../add-keys.ts';
 import { addLines } from '../add-lines.ts';
 import { appDirectory } from '../app-directory.ts';
+import { asRecord, composePath, readComposeServices } from '../compose.ts';
 import { addEnvEntry } from '../env-file.ts';
 import { scriptsTsconfig } from '../init/files.ts';
 import initGenerator from '../init/generator.ts';
@@ -48,7 +48,6 @@ import { appPackageVersions as versions, zukhrufVersion } from '../versions.ts';
 import { workspaceScope } from '../workspace-scope.ts';
 import {
   type LocalDatabase,
-  composeDevYml,
   databaseTestTs,
   dbScripts,
   envExample,
@@ -64,13 +63,20 @@ import {
   startupClientTs,
   testingTs,
 } from './files.ts';
+import {
+  addDatabaseServices,
+  connectService,
+  laptopSwitches,
+  namesPort,
+  publishedPort,
+} from './stack.ts';
 
 export interface PrismaOptions {
   /** The project root of the db package, for example `packages/db`. */
   directory: string;
   /** The project root of a node-app that connects to the database before it serves, for example `apps/backend`. */
   backend?: string;
-  /** The host port of the local Postgres in compose.dev.yml. Two repos whose stacks run at once need two ports. The db packages of one repo share the server, so a new package gets the port of the compose.dev.yml that is there, and 5432 when there is none. A package that is there keeps its port. */
+  /** The port of this machine that the service database of compose.yml publishes: DATABASE_PORT in the root .env.example and .env. Two repos whose stacks run at once need two ports. The db packages of one repo share the server, so a new package gets the port of the service that is there, and 5432 when there is none. A package that is there keeps its port. */
   port?: number;
   /** The database of the package on the local Postgres. A new package gets the workspace scope when it is unset, so a second db package needs a name of its own. A package that is there keeps its database. */
   database?: string;
@@ -107,22 +113,20 @@ const databaseName = /^[a-z][a-z0-9_-]{0,62}$/;
 
 const clientHeading = '# The Prisma clients that the generate targets write';
 
-const composePath = 'compose.dev.yml';
-
 /** The hosts of the local Postgres. A URL on another host names another server. */
 const loopbackHosts = new Set(['127.0.0.1', 'localhost', '[::1]']);
 
 /** The host addresses of a ports entry that answer on 127.0.0.1, the host of the generated URL. */
 const publishedHosts = new Set(['0.0.0.0', '127.0.0.1']);
 
-/** A database on the Postgres of this machine, which compose.dev.yml runs. */
+/** A database on the Postgres of this machine, which compose.yml runs. */
 interface LocalAddress {
   isLocal: true;
   database: LocalDatabase;
   connectionString: string;
 }
 
-/** A database on another host, so compose.dev.yml says nothing about it. */
+/** A database on another host, so compose.yml says nothing about it. */
 interface RemoteAddress {
   isLocal: false;
   port: number;
@@ -137,7 +141,8 @@ type DatabaseAddress = LocalAddress | RemoteAddress;
  * A Postgres db package on Prisma 7 and @prisma/adapter-pg: the schema, the
  * config, the migrations folder, a client module, a test helper that applies
  * the migrations, and an image that runs `prisma migrate deploy`. The targets
- * come from @zukhruf/nx/prisma. With `backend`, the node-app connects to the
+ * come from @zukhruf/nx/prisma. The Postgres and the migration image are
+ * services of compose.yml. With `backend`, the node-app connects to the
  * database before it serves. It runs `init` first. A second run keeps the
  * files of the package, and a backend gets the connection string that the
  * package has.
@@ -197,7 +202,7 @@ export default async function prismaGenerator(
     const { port } = kept();
     logger.warn(
       known().isLocal
-        ? `${projectRoot} keeps its port ${port}, because a second run changes no value that is there. For ${options.port}, ${composePath}, which runs the one server of every db package, must publish ${options.port}, and CONNECTION_STRING must name it in .env.example, .env and the up target of each db package, and in .env.example and .env of each backend that uses one.`
+        ? `${projectRoot} keeps its port ${port}, because a second run changes no value that is there. For ${options.port}, ${composePath}, which runs the one server of every db package, must publish ${options.port}: DATABASE_PORT in the root .env.example and .env. CONNECTION_STRING must name it in .env.example, .env and the up target of each db package, and in .env.example and .env of each backend that uses one.`
         : keptValueMessage(projectRoot, `port ${port}`, options.port),
     );
   }
@@ -220,12 +225,19 @@ export default async function prismaGenerator(
       database: created.database,
     });
   }
-  if (!tree.exists(composePath)) {
-    if (address?.isLocal) {
-      tree.write(composePath, composeDevYml(address.database, packageName));
-    } else {
-      logger.warn(missingComposeMessage(projectRoot, address));
+  if (address?.isLocal) {
+    const migrated = addDatabaseServices(tree, {
+      ...address,
+      projectRoot,
+      packageName,
+    });
+    if (migrated !== undefined) {
+      logger.info(
+        `The service migrate of ${composePath} is there and builds ${migrated}, so ${projectRoot} gets none. A stack that runs the migrations of ${projectRoot} needs a service of another name for ${projectRoot}/Dockerfile.migration.`,
+      );
     }
+  } else if (readComposeServices(tree)['database'] === undefined) {
+    logger.warn(missingServiceMessage(projectRoot, address));
   }
   addWorkspace(tree, projectRoot);
   ignoreClient(tree, projectRoot);
@@ -236,6 +248,13 @@ export default async function prismaGenerator(
   mergePrismaNxJson(tree);
   if (backend !== undefined) {
     wireBackend(tree, backend.root, packageName, backend.connectionString);
+    const byHand = address?.isLocal
+      ? connectService(tree, backend.root, {
+          projectRoot,
+          connectionString: address.connectionString,
+        })
+      : undefined;
+    if (byHand !== undefined) logger.warn(byHand);
   }
 
   settleRootDependencies(tree, before, {
@@ -258,17 +277,17 @@ export default async function prismaGenerator(
 }
 
 /**
- * The targets of the local Postgres of compose.dev.yml. up starts it, waits
- * for its healthcheck and applies the migrations; its env names the local
- * database, so a CONNECTION_STRING in the shell never gets them. down stops
- * it and keeps the volume. `rootOffset` leads from the db package to the
- * workspace root. The add-local-postgres migration writes the same targets.
+ * The targets of the Postgres of compose.yml. up starts it, waits for its
+ * healthcheck and applies the migrations; its env names the local database, so
+ * a CONNECTION_STRING in the shell never gets them. down stops it, with the
+ * services that need it, and keeps the volume. `rootOffset` leads from the db
+ * package to the workspace root.
  */
 export function localDatabaseTargets(
   rootOffset: string,
   database: LocalDatabase,
 ) {
-  const compose = `docker compose --file ${rootOffset}compose.dev.yml`;
+  const compose = `docker compose --file ${rootOffset}${composePath}`;
   return {
     up: {
       executor: 'nx:run-commands',
@@ -286,7 +305,7 @@ export function localDatabaseTargets(
       },
     },
     down: {
-      command: `${compose} down`,
+      command: `${compose} down database`,
       options: { cwd: '{projectRoot}' },
     },
   };
@@ -325,7 +344,7 @@ type Targets = ProjectConfiguration['targets'];
  * the connection string in its env files, where Nx expands a `$`: the text of
  * `up` has none left, and the text of .env.example is written for such a file.
  */
-function readAddress(
+export function readAddress(
   tree: Tree,
   root: string,
   targets: Targets,
@@ -363,7 +382,7 @@ function keptValueMessage(
   return `${projectRoot} keeps its ${value}, because a second run changes no value that is there. For ${asked}, change CONNECTION_STRING in .env.example, .env and the up target, and in .env.example and .env of each backend that uses the package.`;
 }
 
-function missingComposeMessage(
+function missingServiceMessage(
   projectRoot: string,
   address: DatabaseAddress | undefined,
 ): string {
@@ -371,7 +390,7 @@ function missingComposeMessage(
     address === undefined
       ? `neither the up target of ${projectRoot} nor ${projectRoot}/.env.example has a CONNECTION_STRING that is a Postgres URL with a database name`
       : `the CONNECTION_STRING of ${projectRoot} names a Postgres on another host`;
-  return `${composePath} is missing, and this run does not write it, because ${reason}. To get the file, put CONNECTION_STRING=postgresql://postgres:postgres@127.0.0.1:<port>/<database> into the up target of ${projectRoot}, or into ${projectRoot}/.env.example when up has none, and run the generator again.`;
+  return `${composePath} has no service database, and this run does not add it, because ${reason}. To get the service, put CONNECTION_STRING=postgresql://postgres:postgres@127.0.0.1:<port>/<database> into the up target of ${projectRoot}, or into ${projectRoot}/.env.example when up has none, and run the generator again.`;
 }
 
 /** The database of a new package, on the one server of the workspace. */
@@ -402,21 +421,26 @@ function newDatabase(
   };
 }
 
-/** The port of the `database` service in compose.dev.yml on 127.0.0.1, or undefined when there is no such file. */
+/** The port of this machine that the service `database` of compose.yml publishes, or undefined when nothing names one. */
 function serverPort(tree: Tree): number | undefined {
-  const compose = tree.read(composePath, 'utf-8');
-  if (compose === null) return undefined;
-  const entries = databasePorts(compose);
+  const switches = laptopSwitches(tree);
+  const { database } = readComposeServices(tree);
+  if (database === undefined && !namesPort(switches)) return undefined;
+  const ports =
+    database === undefined ? [publishedPort] : asRecord(database)?.['ports'];
+  const entries: unknown[] = Array.isArray(ports) ? ports : [];
   if (entries.length === 0) {
     throw new Error(
-      `${composePath} has no service "database" with a ports entry such as '127.0.0.1:5432:5432', so the port of the local Postgres is not known. Give the file that service and that entry, with the port that Postgres gets on this machine.`,
+      `The service "database" of ${composePath} has no ports entry such as '127.0.0.1:5432:5432', so the port of the local Postgres is not known. Give it that entry, with the port that Postgres gets on this machine.`,
     );
   }
   // An entry on another address, such as [::1], says nothing about 127.0.0.1.
   const [published, ...others] = new Set(
     entries.flatMap((entry) => {
       const [, host, port] =
-        /^(?:(.*):)?([^:]*):5432(?:\/tcp)?$/.exec(shortSyntax(entry)) ?? [];
+        /^(?:(.*):)?([^:]*):5432(?:\/tcp)?$/.exec(
+          withValues(shortSyntax(entry), switches),
+        ) ?? [];
       return port !== undefined &&
         (host === undefined || publishedHosts.has(host))
         ? [port]
@@ -429,30 +453,21 @@ function serverPort(tree: Tree): number | undefined {
     !/^[1-9]\d*$/.test(published)
   ) {
     throw new Error(
-      `The service "database" of ${composePath} has the ports ${entries.map((entry) => JSON.stringify(entry)).join(', ')}, which give port 5432 of the container no single fixed port on 127.0.0.1, so the port of the local Postgres is not known. Give it one entry for 5432, such as '127.0.0.1:5432:5432', with the port that Postgres gets on this machine.`,
+      `The service "database" of ${composePath} has the ports ${entries.map((entry) => JSON.stringify(entry)).join(', ')}, which give port 5432 of the container no single fixed port on 127.0.0.1, so the port of the local Postgres is not known. Give it one entry for 5432, such as '127.0.0.1:5432:5432', with the port that Postgres gets on this machine. A variable of the entry needs its value in the root .env.example.`,
     );
   }
   return Number(published);
 }
 
-function databasePorts(compose: string): unknown[] {
-  let file: unknown;
-  try {
-    file = parse(compose, { merge: true });
-  } catch (cause) {
-    throw new Error(
-      `${composePath} is not valid YAML, so the port of the local Postgres is not known: ${Error.isError(cause) ? cause.message : String(cause)}`,
-      { cause },
-    );
-  }
-  const ports = ['services', 'database', 'ports'].reduce<unknown>(
-    (value, key) =>
-      typeof value === 'object' && value !== null
-        ? Reflect.get(value, key)
-        : undefined,
-    file,
+/** The text with its variables filled in, as Compose does it. */
+function withValues(text: string, switches: NodeJS.Dict<string>): string {
+  return text.replaceAll(
+    /\$\{(\w+)(?::?-([^}]*))?\}/g,
+    (_, name: string, fallback: string | undefined) => {
+      const { [name]: value = '' } = switches;
+      return value === '' ? (fallback ?? '') : value;
+    },
   );
-  return Array.isArray(ports) ? ports : [];
 }
 
 /** A ports entry as `[host_ip:]published:target[/protocol]`. Compose takes that text, or a map of its parts. */

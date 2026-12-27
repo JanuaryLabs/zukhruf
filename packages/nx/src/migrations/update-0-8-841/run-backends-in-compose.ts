@@ -7,6 +7,7 @@ import { declaredPort } from '../../generators/node-app/node-app.ts';
 import { copyRuntime } from '../../generators/node-app/server-build/none/dockerfile.ts';
 import { none } from '../../generators/node-app/server-build/none/none.ts';
 import { buildExecutor } from '../../generators/node-app/server-build/server-builds.ts';
+import { serviceBeforeWatch } from '../update-0-8-843/written-before-watch.ts';
 import { nodeAppRoots } from '../workspace.ts';
 
 const name = 'run-backends-in-compose';
@@ -40,11 +41,12 @@ function addService(tree: Tree, root: string): string[] {
     ];
   }
   try {
-    const nameTaken = addAppService(tree, {
+    const app = {
       ...appDirectory(root),
       projectName: projectNameOf(tree, root),
       port,
-    });
+    };
+    const nameTaken = addAppService(tree, app, serviceBeforeWatch(app));
     return nameTaken === undefined ? [] : [`${name}: ${nameTaken}`];
   } catch (error) {
     if (!(error instanceof ComposeFileError)) throw error;

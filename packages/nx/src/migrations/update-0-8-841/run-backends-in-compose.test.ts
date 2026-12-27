@@ -21,6 +21,28 @@ COPY --from=build --chown=1000:1000 /workspace/apps/backend/src ./apps/backend/s
 const sourceBefore = `COPY --from=build --parents --exclude=**/node_modules /workspace/./**/dist /workspace/./apps/backend/src ./
 `;
 
+/** The service that node-app 0.8.841 wrote, before Compose watch. */
+const composeOf841 = `services:
+  # @zukhruf/nx:node-app adds this service when it is missing, and keeps the one that is here.
+  backend:
+    profiles:
+      - backend
+    image: \${BACKEND_IMAGE:-acme-backend}
+    build:
+      context: .
+      dockerfile: apps/backend/Dockerfile
+      args:
+        BUILD_SHA: \${BUILD_SHA:-local}
+    env_file:
+      - path: \${BACKEND_ENV_FILE:-apps/backend/.env}
+        required: false
+    environment:
+      HOST: 0.0.0.0
+      PORT: 3000
+    ports:
+      - 127.0.0.1:\${BACKEND_PORT:-0}:3000
+`;
+
 /** The workspace of 0.8.839: no compose.yml, and src of root in the image. */
 async function workspaceBefore(bundler: 'esbuild' | 'none'): Promise<Tree> {
   const tree = generatorTree();
@@ -34,7 +56,7 @@ async function workspaceBefore(bundler: 'esbuild' | 'none'): Promise<Tree> {
 }
 
 void test.each(['esbuild', 'none'] as const, (bundler) =>
-  test(`a backend of --bundler=${bundler} gets what node-app writes now, and a second run writes nothing`, async () => {
+  test(`a backend of --bundler=${bundler} gets what node-app 0.8.841 wrote, and a second run writes nothing`, async () => {
     const today = generatorTree();
     await nodeAppGenerator(today, { directory: 'apps/backend', bundler });
     const tree = await workspaceBefore(bundler);
@@ -47,10 +69,7 @@ void test.each(['esbuild', 'none'] as const, (bundler) =>
     const migrated = fileContents(tree);
     const second = await runBackendsInCompose(tree);
 
-    assert.equal(
-      generatedFile(tree, 'compose.yml'),
-      generatedFile(today, 'compose.yml'),
-    );
+    assert.equal(generatedFile(tree, 'compose.yml'), composeOf841);
     assert.equal(
       generatedFile(tree, dockerfilePath),
       generatedFile(today, dockerfilePath),

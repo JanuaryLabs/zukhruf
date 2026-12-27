@@ -18,6 +18,7 @@ import {
   generatedFile,
   generatorTree,
 } from '../../testing/generator-tree.ts';
+import { restoreHostServe } from '../../testing/restore-host-serve.ts';
 import authGenerator from '../auth/generator.ts';
 import pairGenerator from '../pair/generator.ts';
 import prismaGenerator from '../prisma/generator.ts';
@@ -83,6 +84,7 @@ void test.each(
         backend: 'apps/backend',
       });
       tree.delete('apps/backend/sdk-it.config.ts');
+      restoreHostServe(tree);
       // Each edit puts the backend behind for at least one migration of the table.
       updateJson(
         tree,

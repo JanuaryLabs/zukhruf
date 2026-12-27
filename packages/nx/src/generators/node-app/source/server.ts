@@ -23,9 +23,8 @@ export const onShutdownOption = `async onShutdown() {
 export const portTs = 'const port = Number.parseInt(process.env.PORT, 10);';
 
 /**
- * The entry of the backend. Its header names the serve target that
- * @nx/js/node infers, `node --watch --import … src/server.ts`: Node runs the
- * TypeScript itself, so serve needs no tsx (#9834).
+ * The entry of the backend. Its first line starts the server as a program on
+ * the host: Node runs the TypeScript itself (#9834).
  */
 export const serverTs = `#!/usr/bin/env -S node ${preloadArguments('src', 'ts').join(' ')}
 ${serveHeader}

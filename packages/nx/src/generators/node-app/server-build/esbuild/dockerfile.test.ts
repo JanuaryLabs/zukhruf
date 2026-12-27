@@ -19,10 +19,6 @@ test('the Dockerfile builds on the LTS image with the latest npm', async () => {
   assert.match(dockerfile, /--projects @acme\/backend$/m);
   assert.match(dockerfile, /^USER node$/m);
   assert.ok(tree.exists('.dockerignore'));
-  assert.deepEqual(
-    readManifest(tree, 'apps/backend/package.json').nx.targets['docker:run'],
-    { command: 'docker run --rm --publish 3000:3000 acme-backend' },
-  );
 });
 
 test('both installs run from the root lockfile and the manifest of each workspace, before the tree is copied, and the one for the image takes only what the backend runs', async () => {
@@ -47,9 +43,12 @@ test('both installs run from the root lockfile and the manifest of each workspac
     'COPY --parents apps/*/package.json libs/*/package.json apps/backend/.sdk-it/package.json ./',
     'FROM manifests AS dependencies',
     'RUN npm pkg delete devDependencies --workspaces --include-workspace-root && npm ci --omit=dev --ignore-scripts --workspace @acme/backend',
-    'FROM manifests AS build',
+    'FROM manifests AS source',
     'RUN npm ci --ignore-scripts',
     'COPY . .',
+    'FROM source AS watch',
+    'RUN NODE_ENV=production npx nx run @acme/backend:build-deps',
+    'FROM source AS build',
     'RUN NODE_ENV=production npx nx run-many --targets build --configuration production --projects @acme/backend',
     'FROM node:lts-alpine AS runtime',
     'COPY --from=dependencies /workspace ./',

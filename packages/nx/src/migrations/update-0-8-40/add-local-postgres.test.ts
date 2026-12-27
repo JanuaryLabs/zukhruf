@@ -6,6 +6,7 @@ import { type Tree, readJson, updateJson } from '@nx/devkit';
 import nodeAppGenerator from '../../generators/node-app/generator.ts';
 import prismaGenerator from '../../generators/prisma/generator.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
+import { restoreComposeDev } from '../../testing/restore-compose-dev.ts';
 import addLocalPostgres from './add-local-postgres.ts';
 
 interface Manifest {
@@ -28,7 +29,6 @@ async function oldWorkspace(): Promise<Tree> {
     directory: 'packages/db',
     backend: 'apps/backend',
   });
-  tree.delete('compose.dev.yml');
   updateJson(tree, 'packages/db/package.json', (manifest: Manifest) => {
     delete manifest.nx.targets['up'];
     delete manifest.nx.targets['down'];
@@ -77,12 +77,17 @@ test('a db package gets the local Postgres, its targets, the local URL and ^up o
   );
 });
 
-test('the targets it writes are the ones the prisma generator writes now', async () => {
+test('the targets and the file it writes are the ones that prisma wrote up to 0.8.842', async () => {
   const generated = generatorTree();
   await nodeAppGenerator(generated, { directory: 'apps/backend' });
   await prismaGenerator(generated, {
     directory: 'packages/db',
     backend: 'apps/backend',
+  });
+  restoreComposeDev(generated, {
+    root: 'packages/db',
+    name: '@acme/db',
+    database: 'acme',
   });
   const tree = await oldWorkspace();
 

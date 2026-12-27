@@ -259,24 +259,28 @@ void test.each(collectorsThatAreDown, (how) =>
   }),
 );
 
-test('a start with OTEL_EXPORTER_OTLP_PROTOCOL=grpc, over which evlog sends no log, exits 1 and names the variable', async (t) => {
-  await using app = await appOnDisk();
+void test.each(
+  ['OTEL_EXPORTER_OTLP_PROTOCOL', 'OTEL_EXPORTER_OTLP_LOGS_PROTOCOL'],
+  (variable) =>
+    test(`a start with ${variable}=grpc, over which evlog sends no log, exits 1 and names the variable`, async (t) => {
+      await using app = await appOnDisk();
 
-  const run = await new Command('./src/server.ts', [], {
-    env: {
-      PATH: process.env['PATH'],
-      NODE_NO_WARNINGS: '1',
-      DEPLOYMENT_ENVIRONMENT: 'test',
-      HOST: '127.0.0.1',
-      PORT: '0',
-      OTEL_EXPORTER_OTLP_PROTOCOL: 'grpc',
-    },
-    clock: globalThis,
-    cwd: app.root,
-  }).run({ signal: t.signal });
+      const run = await new Command('./src/server.ts', [], {
+        env: {
+          PATH: process.env['PATH'],
+          NODE_NO_WARNINGS: '1',
+          DEPLOYMENT_ENVIRONMENT: 'test',
+          HOST: '127.0.0.1',
+          PORT: '0',
+          [variable]: 'grpc',
+        },
+        clock: globalThis,
+        cwd: app.root,
+      }).run({ signal: t.signal });
 
-  assert.equal(run.exitCode, 1, run.stderr);
-  const [refusal] = loggedIn(run.stderr);
-  assert.equal(refusal?.event, 'environment.validation.failed');
-  assert.match(run.stderr, /OTEL_EXPORTER_OTLP_PROTOCOL/);
-});
+      assert.equal(run.exitCode, 1, run.stderr);
+      const [refusal] = loggedIn(run.stderr);
+      assert.equal(refusal?.event, 'environment.validation.failed');
+      assert.match(run.stderr, new RegExp(`\\b${variable}\\b`));
+    }),
+);

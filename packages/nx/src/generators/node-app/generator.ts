@@ -11,6 +11,12 @@ import {
 } from '@nx/devkit';
 
 import { appDirectory, projectNameOf } from '../app-directory.ts';
+import {
+  type ServiceKeys,
+  composeEntries,
+  composePath,
+  moveComposeService,
+} from '../compose.ts';
 import initGenerator from '../init/generator.ts';
 import { nxPlugin } from '../nx-plugin.ts';
 import {
@@ -21,10 +27,15 @@ import {
 import { appPackageVersions as versions } from '../versions.ts';
 import { workspaceScope } from '../workspace-scope.ts';
 import { wireSdk } from './client/sdk-it.ts';
-import { addAppService } from './image/compose-service.ts';
+import {
+  addAppService,
+  appService,
+  withDatabase,
+} from './image/compose-service.ts';
 import { dockerignore } from './image/dockerignore.ts';
 import { pairedWeb, writeDockerfile } from './image/image.ts';
-import { type App, declaredPort, isNodeApp } from './node-app.ts';
+import { addStackSwitches } from './image/stack-switches.ts';
+import { type App, declaredPort, freePort, isNodeApp } from './node-app.ts';
 import { eslintConfig } from './project/eslint-config.ts';
 import { mergeNodeNxJson } from './project/nx-json.ts';
 import {
@@ -46,7 +57,7 @@ import { writeSource } from './source/source.ts';
 export interface NodeAppOptions {
   /** The project root, for example `apps/backend`. */
   directory: string;
-  /** The port of the server of a new app, 3000 when unset: in `.env.example`, portless and `EXPOSE`. An app that is there keeps its port. */
+  /** The port of the server of a new app, when unset the first one from 3000 that no other app and no *_PORT of the root env files has: in `.env.example`, portless, `EXPOSE`, and the service and its switches. An app that is there keeps its port. */
   port?: number;
   /** What the image runs: with `esbuild` a bundle, with `none` the TypeScript source. A new app gets `esbuild` when it is unset, and an app that is there keeps what it has. Another value than the app has replaces its `build` target and its Dockerfile. */
   bundler?: Bundler;
@@ -63,6 +74,21 @@ function ownFiles(tree: Tree, projectRoot: string): Map<string, Buffer> {
   return files;
 }
 
+/** Gives the service of an app that takes another server build the keys of that build. */
+function moveService(tree: Tree, app: App, keys: ServiceKeys): void {
+  const moved = Object.values(serverBuilds).some((serverBuild) =>
+    moveComposeService(
+      tree,
+      { name: app.name, ...withDatabase(tree, app.name, keys) },
+      withDatabase(tree, app.name, appService(app, serverBuild)),
+    ),
+  );
+  if (moved) return;
+  logger.warn(
+    `The service ${app.name} in ${composePath} is not the one that node-app wrote, so it stays. serve of ${app.projectRoot} needs the services that a new app of this --bundler gets: ${JSON.stringify(composeEntries(app.name, keys))}`,
+  );
+}
+
 /**
  * A Hono backend on @hono/node-server: evlog, terminus, a zod env, a
  * Dockerfile whose image reports its commit at /api/healthz, its service in the
@@ -70,25 +96,28 @@ function ownFiles(tree: Tree, projectRoot: string): Map<string, Buffer> {
  * first. A second run adds what is missing and keeps what is there (ADR 0017,
  * decision 4); only the Dockerfile is written again, with the web app that pair
  * put in it. With another `bundler` than the app has, it replaces the `build`
- * target too (ADR 0039).
+ * target and the service too (ADR 0039).
  */
 export default async function nodeAppGenerator(
   tree: Tree,
   options: NodeAppOptions,
 ): Promise<GeneratorCallback> {
+  const { projectRoot, name, rootOffset } = appDirectory(options.directory);
+  const newPort = isNodeApp(tree, projectRoot)
+    ? undefined
+    : freePort(tree, { projectRoot, name }, options.port);
   const initTask = await initGenerator(tree);
   const scope = workspaceScope(tree);
-  const { projectRoot, name, rootOffset } = appDirectory(options.directory);
   const packageJsonPath = `${projectRoot}/package.json`;
   const own = ownFiles(tree, projectRoot);
   const ownName = own.has(packageJsonPath)
     ? projectNameOf(tree, projectRoot)
     : undefined;
   const ownPort = own.size === 0 ? undefined : declaredPort(tree, projectRoot);
-  const port = ownPort ?? options.port ?? 3000;
+  const port = ownPort ?? newPort ?? options.port ?? 3000;
   if (options.port !== undefined && options.port !== port) {
     logger.warn(
-      `${projectRoot} keeps its port ${port}, because a second run changes no value that is there. For ${options.port}, change PORT in .env.example, .env and src/env.ts, the port in the portless and docker:run targets of package.json, and the container port of the service in compose.yml. Then run node-app again: it writes the Dockerfile with the port of .env.example.`,
+      `${projectRoot} keeps its port ${port}, because a second run changes no value that is there. For ${options.port}, change PORT in .env.example, .env and src/env.ts, the port in the portless target of package.json, the container port of the service in compose.yml, and its published port in the root .env.example and .env. Then run node-app again: it writes the Dockerfile with the port of .env.example.`,
     );
   }
   const bundler =
@@ -158,8 +187,15 @@ export default async function nodeAppGenerator(
     port,
     spa: pairedWeb(tree, projectRoot, projectName),
   });
-  const nameTaken = addAppService(tree, app);
-  if (nameTaken !== undefined) logger.warn(nameTaken);
+  const service = appService(app, serverBuild);
+  const nameTaken = addAppService(tree, app, service);
+  if (nameTaken !== undefined) {
+    logger.warn(
+      `${nameTaken} The serve target of ${projectRoot} must name it too.`,
+    );
+  }
+  if (switches) moveService(tree, app, service);
+  addStackSwitches(tree, app);
 
   settleRootDependencies(tree, before, {
     devDependencies: {

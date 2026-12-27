@@ -1,22 +1,38 @@
+import { isDeepStrictEqual } from 'node:util';
+
 import type { Tree } from '@nx/devkit';
 import {
   type Document,
+  type Node,
+  type Pair,
   YAMLMap,
   isAlias,
   isMap,
+  isNode,
   isScalar,
+  isSeq,
   parseAllDocuments,
   parseDocument,
   stringify,
+  visit,
 } from 'yaml';
 
 export const composePath = 'compose.yml';
 
-export interface ComposeService {
+type Definition = Record<string, unknown>;
+
+/** The keys of a service and of its parts, without `profiles`. */
+export interface ServiceKeys {
+  definition: Definition;
+  /** The services that `definition` extends, by name. */
+  parts?: Record<string, { comment: string; definition: Definition }>;
+}
+
+export interface ComposeService extends ServiceKeys {
   name: string;
   generator: string;
-  /** The keys of the service, without `profiles`. */
-  definition: Record<string, unknown>;
+  /** The named volumes that the service mounts. */
+  volumes?: string[];
 }
 
 /** `${NAME:?…}` or `${NAME?…}`, also inside the default of another variable; `$${` is Compose's escape of a literal `${`. */
@@ -35,61 +51,290 @@ const asWritten = { schema: 'failsafe' } as const;
 /** The compose file of the workspace cannot get a service, and nothing was written. */
 export class ComposeFileError extends Error {}
 
-/** Keeps all that a person wrote: a service of that name stays and is returned (ADR 0043 decision 7). */
+/** Keeps all that a person wrote: a service of that name stays, and the services of the file are returned (ADR 0043 decision 7). */
 export function addComposeService(
   tree: Tree,
   service: ComposeService,
-): { existing?: unknown } {
-  const { name, generator, definition } = service;
+): { existing?: Record<string, unknown> } {
+  const { name, generator, parts = {}, volumes = [] } = service;
   refuseOtherNames(tree, generator);
   const text = tree.read(composePath, 'utf-8') ?? '';
   const existing = readServices(text).find((services) =>
     Object.hasOwn(services, name),
   );
-  if (existing !== undefined) return { existing: existing[name] };
-
-  const placeholder = requiredVariable.exec(JSON.stringify(definition))?.[0];
-  if (placeholder !== undefined) {
-    throw new Error(
-      `The service ${name} has ${placeholder}. Compose refuses the whole ${composePath} when a required variable is missing, also when the profile of the service is off. Give the variable a default, or name it with no value under environment.`,
-    );
-  }
+  if (existing !== undefined) return { existing };
 
   const document = parseDocument(text, asWritten);
-  const cause = whyNotEditable(document, text);
+  const nodes = serviceNodes(name, service);
+  const taken = [...nodes].find(
+    ([part, node]) =>
+      document.hasIn(['services', part]) &&
+      !isDeepStrictEqual(serviceValues(document, part), node.toJS(document)),
+  );
+  const cause =
+    whyNotEditable(document, text) ??
+    (taken === undefined
+      ? undefined
+      : `it has a service ${taken[0]} that ${generator} did not write`) ??
+    (volumes.length === 0 || isMapOrEmpty(document.get('volumes', true))
+      ? undefined
+      : 'its volumes are no map');
   if (cause !== undefined) {
     throw new ComposeFileError(
       `${composePath} cannot get the service ${name}, because ${cause}. Add the service by hand.`,
     );
   }
 
-  // Printed with the types of YAML first, so a string such as '3000' gets its quotes.
-  const added = parseDocument<YAMLMap>(
-    stringify(
-      { [name]: { profiles: [name], ...definition } },
-      { lineWidth: 0 },
-    ),
-    asWritten,
-  ).contents?.items[0];
-  if (added === undefined) throw new Error(`The service ${name} is empty.`);
-  const key = document.createNode(name);
-  key.commentBefore = ` @zukhruf/nx:${generator} adds this service when it is missing, and keeps the one that is here.`;
-  added.key = key;
-
   const services = document.get('services', true);
-  if (isMap(services)) {
-    key.spaceBefore = true;
-  } else {
+  if (!isMap(services)) {
     const empty = new YAMLMap(document.schema);
     if (isScalar(services)) empty.commentBefore = services.comment ?? null;
     document.set('services', empty);
   }
-  document.addIn(['services'], added);
+  const comments = {
+    [name]: `@zukhruf/nx:${generator} adds this service when it is missing, and keeps the one that is here.`,
+    ...Object.fromEntries(
+      Object.entries(parts).map(([part, { comment }]) => [part, comment]),
+    ),
+  };
+  for (const [added, comment] of Object.entries(comments)) {
+    const node = nodes.get(added);
+    if (node === undefined || document.hasIn(['services', added])) continue;
+    const pair = servicePair(document, added, comment, node);
+    pair.key.spaceBefore = isMap(services) || added !== name;
+    document.addIn(['services'], pair);
+  }
+  addVolumes(document, volumes);
+  writeDocument(tree, document);
+  return {};
+}
+
+function addVolumes(document: Document, volumes: string[]): void {
+  if (volumes.length === 0) return;
+  if (!isMap(document.get('volumes', true))) {
+    const key = document.createNode('volumes');
+    key.spaceBefore = true;
+    document.delete('volumes');
+    document.add(document.createPair(key, new YAMLMap(document.schema)));
+  }
+  for (const volume of volumes) {
+    if (document.hasIn(['volumes', volume])) continue;
+    document.setIn(['volumes', volume], document.createNode({}));
+  }
+}
+
+/**
+ * Adds keys to services that are there, by name, and keeps each value that they
+ * have. Returns false, and writes nothing, when a service is missing or a key
+ * has no place in it, such as a variable in an `environment` that is a list.
+ */
+export function addToComposeServices(
+  tree: Tree,
+  additions: Record<string, Definition>,
+): boolean {
+  const text = tree.read(composePath, 'utf-8') ?? '';
+  const before = readServices(text);
+  const document = parseDocument(text, asWritten);
+  if (whyNotEditable(document, text) !== undefined) return false;
+  const isAdded = Object.entries(additions).every(([name, keys]) => {
+    const service = document.getIn(['services', name], true);
+    return isMap(service) && addMissing(service, valueNode(keys));
+  });
+  if (!isAdded) return false;
+  if (!isDeepStrictEqual(readServices(document.toString()), before))
+    writeDocument(tree, document);
+  return true;
+}
+
+function addMissing(own: YAMLMap, next: YAMLMap): boolean {
+  return next.items.every((item) => {
+    const current = own.get(item.key, true);
+    if (current === undefined) {
+      // Its aliases would get the key too, and a merge key can hold it already.
+      if (own.anchor !== undefined || own.has('<<')) return false;
+      own.items.push(item);
+      return true;
+    }
+    if (!isMap(item.value)) return true;
+    return isMap(current) && addMissing(current, item.value);
+  });
+}
+
+/** The services of compose.yml, with those that an alias or a merge key brings. */
+export function readComposeServices(tree: Tree): Record<string, unknown> {
+  const text = tree.read(composePath, 'utf-8') ?? '';
+  return Object.fromEntries(readServices(text).flatMap(Object.entries));
+}
+
+/** The service and its parts as entries of `services`, for a person to paste. */
+export function composeEntries(
+  name: string,
+  { definition, parts = {} }: ServiceKeys,
+): Record<string, Definition> {
+  const services = [
+    [name, definition] as const,
+    ...Object.entries(parts).map(
+      ([part, { definition: keys }]) => [part, keys] as const,
+    ),
+  ];
+  return Object.fromEntries(
+    services.map(([key, keys]) => [key, { profiles: [key], ...keys }]),
+  );
+}
+
+/**
+ * Moves a service that a generator wrote as `before`, with its parts, to what
+ * `service` says, and keeps its comments and each key that does not change.
+ * Returns whether it is now so: false for a service that is missing, that a
+ * person changed, or whose changed keys hold an anchor or lose a comment.
+ */
+export function moveComposeService(
+  tree: Tree,
+  service: Omit<ComposeService, 'generator'>,
+  before: ServiceKeys,
+): boolean {
+  const { name, parts = {} } = service;
+  const text = tree.read(composePath, 'utf-8') ?? '';
+  // Stops at a file that is not valid YAML.
+  readServices(text);
+  const document = parseDocument(text, asWritten);
+  if (whyNotEditable(document, text) !== undefined) return false;
+  const services = document.get('services', true);
+  if (!isMap(services)) return false;
+
+  const written = serviceNodes(name, before);
+  const nodes = serviceNodes(name, service);
+  const isAs = (wanted: Map<string, YAMLMap>, part: string) =>
+    isDeepStrictEqual(
+      serviceValues(document, part),
+      wanted.get(part)?.toJS(document),
+    );
+  if (nodes.keys().every((part) => isAs(nodes, part))) return true;
+  if (!nodes.keys().every((part) => isAs(written, part))) return false;
+
+  const own = services.get(name, true);
+  const next = nodes.get(name);
+  if (!isMap(own) || next === undefined) return false;
+  let position = services.items.findIndex(({ value }) => value === own);
+  for (const [part, { comment }] of Object.entries(parts)) {
+    const node = nodes.get(part);
+    if (node === undefined || services.has(part)) continue;
+    // The keys that the service gives up take their comments with them.
+    const moved = new YAMLMap(document.schema);
+    moved.items = own.items.filter(
+      ({ key }) => !next.has(key) && node.has(key),
+    );
+    own.items = own.items.filter((item) => !moved.items.includes(item));
+    const pair = servicePair(document, part, comment, moved);
+    pair.key.spaceBefore = true;
+    position += 1;
+    services.items.splice(position, 0, pair);
+  }
+  for (const [part, node] of nodes) {
+    const current = services.get(part, true);
+    if (!isMap(current) || !merge(document, current, node)) return false;
+  }
+  writeDocument(tree, document);
+  return true;
+}
+
+/** Gives a node the value of `next`, leaf by leaf. Returns false when a comment would go, or when an anchor would change the value of its aliases. */
+function merge(document: Document, own: Node, next: Node): boolean {
+  if (isDeepStrictEqual(own.toJS(document), next.toJS(document))) return true;
+  if (isScalar(own) && isScalar(next) && own.anchor === undefined) {
+    own.value = next.value;
+    if (next.type !== undefined) own.type = next.type;
+    return true;
+  }
+  if (isSeq(own) && isSeq(next) && own.anchor === undefined) {
+    return (
+      own.items.length === next.items.length &&
+      own.items.every((item, index) => {
+        const other = next.items[index];
+        return isNode(item) && isNode(other) && merge(document, item, other);
+      })
+    );
+  }
+  if (!isMap(own) || !isMap(next) || own.anchor !== undefined) return false;
+  const gone = own.items.filter(({ key }) => !next.has(key));
+  if (gone.some(holdsText)) return false;
+  own.items = own.items.filter((item) => !gone.includes(item));
+  return next.items.every((item, index) => {
+    const current = own.get(item.key, true);
+    if (isNode(current) && isNode(item.value)) {
+      return merge(document, current, item.value);
+    }
+    own.items.splice(index, 0, item);
+    return true;
+  });
+}
+
+/** Whether a key or its value holds a comment or an anchor. */
+function holdsText({ key, value }: Pair): boolean {
+  return [key, value].filter(isNode).some((node) => {
+    let found = false;
+    visit(node, (_, item) => {
+      if (!isNode(item)) return;
+      found ||=
+        Boolean(item.comment) ||
+        Boolean(item.commentBefore) ||
+        (!isAlias(item) && item.anchor !== undefined);
+    });
+    return found;
+  });
+}
+
+/** The service and its parts as nodes of the file, each with its own profile. */
+function serviceNodes(name: string, keys: ServiceKeys): Map<string, YAMLMap> {
+  return new Map(
+    Object.entries(composeEntries(name, keys)).map(([part, entry]) => [
+      part,
+      serviceNode(part, entry),
+    ]),
+  );
+}
+
+function serviceNode(name: string, entry: Definition): YAMLMap {
+  const placeholder = requiredVariable.exec(JSON.stringify(entry))?.[0];
+  if (placeholder !== undefined) {
+    throw new Error(
+      `The service ${name} has ${placeholder}. Compose refuses the whole ${composePath} when a required variable is missing, also when the profile of the service is off. Give the variable a default, or name it with no value under environment.`,
+    );
+  }
+  return valueNode(entry);
+}
+
+function valueNode(keys: Definition): YAMLMap {
+  // Printed with the types of YAML first, so a string such as '3000' gets its quotes.
+  const { contents } = parseDocument<YAMLMap>(
+    stringify(keys, { lineWidth: 0 }),
+    asWritten,
+  );
+  if (contents === null) throw new Error('A service with no keys.');
+  return contents;
+}
+
+function serviceValues(document: Document, name: string): unknown {
+  const node = document.getIn(['services', name], true);
+  return isNode(node) ? node.toJS(document) : undefined;
+}
+
+function servicePair(
+  document: Document,
+  name: string,
+  comment: string,
+  node: YAMLMap,
+) {
+  const key = document.createNode(name);
+  key.commentBefore = ` ${comment}`;
+  return document.createPair(key, node);
+}
+
+function writeDocument(tree: Tree, document: Document): void {
   tree.write(
     composePath,
     document.toString({ lineWidth: 0, flowCollectionPadding: false }),
   );
-  return {};
 }
 
 function refuseOtherNames(tree: Tree, generator: string): void {
@@ -137,8 +382,12 @@ function whyNotEditable(document: Document, text: string): string | undefined {
       : undefined;
   }
   if (isAlias(services)) return 'its services are an alias';
-  if (isMap(services) || isNull(services)) return undefined;
+  if (isMapOrEmpty(services)) return undefined;
   return 'its services are no map';
+}
+
+function isMapOrEmpty(node: unknown): boolean {
+  return node === undefined || isMap(node) || isNull(node);
 }
 
 function isNull(node: unknown): boolean {

@@ -24,6 +24,7 @@ import serveBackendsOnNode from '../update-0-8-730/serve-backends-on-node.ts';
 import correctStrictLintFindings from '../update-0-8-759/correct-strict-lint-findings.ts';
 import startBackendsWithOpentelemetry from '../update-0-8-817/start-backends-with-opentelemetry.ts';
 import sendBackendLogsOverOtlp from '../update-0-8-842/send-backend-logs-over-otlp.ts';
+import serveBackendsInCompose from '../update-0-8-843/serve-backends-in-compose.ts';
 import type { ProjectManifest } from '../workspace.ts';
 import {
   answeringRouteImport,
@@ -577,6 +578,7 @@ test('a backend that node-app wrote before @zukhruf/evlog gets the files, the de
   await correctStrictLintFindings(tree);
   await startBackendsWithOpentelemetry(tree);
   await sendBackendLogsOverOtlp(tree);
+  await serveBackendsInCompose(tree);
 
   const paths = [...sources, 'apps/backend/.env.example', 'apps/backend/.env'];
   assert.deepEqual(
@@ -604,6 +606,7 @@ test('the lines that pair, prisma and auth added stay, and the ui route of pair 
   await correctStrictLintFindings(tree);
   await startBackendsWithOpentelemetry(tree);
   await sendBackendLogsOverOtlp(tree);
+  await serveBackendsInCompose(tree);
 
   const paths = [...sources, uiRoutePath];
   assert.deepEqual(

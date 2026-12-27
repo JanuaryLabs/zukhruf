@@ -26,10 +26,13 @@ export const uiMountComment =
 /** The import of the UI route, in the mount of each version of pair. */
 export const uiRouteImport = "import('./routes/ui.route.ts')";
 
+/** The comment above the UI mount. */
+export const uiComment = `${uiMountComment} Unset, there
+// is no UI route.
+`;
+
 /** The lines of app.ts that mount the UI route of pair. */
-export const uiMount = `${uiMountComment} Unset, as in
-// development, where Vite serves the web, there is no UI route.
-const uiRoot = process.env.UI_ROOT;
+export const uiMount = `${uiComment}const uiRoot = process.env.UI_ROOT;
 if (uiRoot !== undefined) {
   await (await ${uiRouteImport}).default(app, uiRoot);
 }`;

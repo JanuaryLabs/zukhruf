@@ -39,14 +39,7 @@ test('the build is an ESM esbuild bundle with each npm package external, whose t
   });
   assert.equal(targets.build.configurations.development.skipTypeCheck, true);
   assert.deepEqual(targets.serve, {
-    dependsOn: ['^build'],
-    options: {
-      env: {
-        NODE_ENV: 'production',
-        NODE_NO_WARNINGS: '1',
-        OTEL_LOG_LEVEL: 'warn',
-      },
-    },
+    command: 'docker compose up --build --watch backend',
   });
   assert.equal(targets['prune-lockfile'], undefined);
   assert.equal(targets['copy-workspace-modules'], undefined);

@@ -4,15 +4,18 @@ import { test } from 'node:test';
 import { generatedFile, generatorTree } from '../../testing/generator-tree.ts';
 import nodeAppGenerator from './generator.ts';
 
-test('serve and the harness of the tests load env.ts and then instrumentation.ts before the server', async () => {
+test('src/server.ts, the watch command of compose.yml and the harness of the tests load env.ts and then instrumentation.ts before the server', async () => {
   const tree = generatorTree();
 
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
 
-  // @nx/js/node infers serve from these two lines.
   assert.match(
     generatedFile(tree, 'apps/backend/src/server.ts'),
     /^#!\/usr\/bin\/env -S node --import \.\/src\/env\.ts --import \.\/src\/instrumentation\.ts\n\/\/ @nx-target-name: serve\n/,
+  );
+  assert.match(
+    generatedFile(tree, 'compose.yml'),
+    /:\+node --watch --import \.\/apps\/backend\/src\/env\.ts --import \.\/apps\/backend\/src\/instrumentation\.ts apps\/backend\/src\/server\.ts\}$/m,
   );
   assert.match(
     generatedFile(tree, 'apps/backend/src/testing/server.ts'),

@@ -11,11 +11,13 @@ import { addEnvEntry } from '../../generators/env-file.ts';
 import { unique } from '../../generators/init/nx-json.ts';
 import {
   type LocalDatabase,
-  composeDevYml,
   localConnectionString,
 } from '../../generators/prisma/files.ts';
-import { localDatabaseTargets } from '../../generators/prisma/generator.ts';
 import { workspaceScope } from '../../generators/workspace-scope.ts';
+import {
+  composeDevTargets,
+  composeDevYml,
+} from '../update-0-8-843/written-before-stack-database.ts';
 import {
   type ProjectManifest,
   envValue,
@@ -66,7 +68,7 @@ export default async function addLocalPostgres(
           ...manifest.nx,
           targets: addMissingKeys(
             manifest.nx?.targets,
-            localDatabaseTargets(offsetFromRoot(db.root), database),
+            composeDevTargets(offsetFromRoot(db.root), database),
           ),
         };
       },
@@ -146,7 +148,7 @@ function localDatabase(
 }
 
 /** Each node-app whose source imports the db package, as the prisma generator wires one: `from '<package>'` in its src. */
-function backendsOf(tree: Tree, packageName: string): string[] {
+export function backendsOf(tree: Tree, packageName: string): string[] {
   const escaped = packageName.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
   const imports = new RegExp(`['"]${escaped}(?:/[^'"]*)?['"]`);
   return nodeAppRoots(tree).filter((root) =>

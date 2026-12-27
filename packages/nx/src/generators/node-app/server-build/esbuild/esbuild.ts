@@ -2,7 +2,7 @@ import { type NxJsonConfiguration, type Tree, updateJson } from '@nx/devkit';
 
 import { unique, updateTargetDefault } from '../../../init/nx-json.ts';
 import { appPackageVersions as versions } from '../../../versions.ts';
-import { writeBuildTarget } from '../../project/package-json.ts';
+import { jsonOnlyEnv, writeBuildTarget } from '../../project/package-json.ts';
 import { preloads } from '../../start-command.ts';
 import type { ServerBuild } from '../contract.ts';
 import { dockerfile } from './dockerfile.ts';
@@ -96,4 +96,14 @@ export const esbuild: ServerBuild = {
   // the image and dependency-checks need them in the app (ADR 0011).
   dependenciesOn: (library) => library.dependencies,
   dockerfile,
+  // The image has no source.
+  watchStage: {
+    name: 'watch',
+    folder: '/workspace',
+    environment: {
+      NODE_ENV: 'production',
+      NODE_NO_WARNINGS: jsonOnlyEnv.NODE_NO_WARNINGS,
+      OTEL_LOG_LEVEL: `\${OTEL_LOG_LEVEL:-${jsonOnlyEnv.OTEL_LOG_LEVEL}}`,
+    },
+  },
 };
