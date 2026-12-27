@@ -12,6 +12,8 @@ Superseded in part on 2026-12-24 for the reason of decisions 4 and 13. `app.test
 
 Status, 2026-12-27 (#11416): the harness is `src/testing/stack.ts`, which starts the service of `compose.yml` ([ADR 0043](./0043-one-compose-file-is-the-stack-of-a-workspace-and-an-environment-is-a-configuration-of-it.md), decision 12). This generator adds the two variables to its `settings`.
 
+Status, 2026-12-28 (#11673): the fourth guard of the amendment of 2026-12-25 reads another line. This generator stops when the root `.env.example` and `.env` have no `<NAME>_PORT=<number>`, and `BETTER_AUTH_URL` gets that port of this machine, not `PORT`, the port of the container ([ADR 0043](./0043-one-compose-file-is-the-stack-of-a-workspace-and-an-environment-is-a-configuration-of-it.md)). `pair` reads both ports: that one for the `/api` proxy of the web app, and `PORT` for the `Dockerfile`. `dokploy` still reads `PORT`.
+
 Status: Proposed 2026-11-19 (backlog #4719, parts A, B and C). Part B, the Dokploy environment, is decision 18 (backlog #4733).
 
 Superseded in part by [ADR 0016](./0016-the-generated-code-reads-explicit-settings-and-never-nodeenv.md): decision 7 (the targets set `NODE_ENV=production`, and `auth.cli.ts` passes its own secret) and decision 17 (the dynamic `baseURL` in every setup).

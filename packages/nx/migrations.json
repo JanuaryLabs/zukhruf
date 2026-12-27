@@ -357,7 +357,7 @@
     },
     "add-local-telemetry": {
       "version": "0.8.844",
-      "description": "compose.yml gets the local telemetry under the one profile telemetry: ClickHouse with a memory limit of 512 MiB, the ClickStack collector and the MCP server of ClickHouse (#11629, ADR 0043 decision 9). The service of each backend whose serve runs in the stack starts it, and OTEL_EXPORTER_OTLP_ENDPOINT in the .env.example and .env of that backend names the collector; an endpoint that is there stays. The root .env.example and .env get telemetry in COMPOSE_PROFILES, and TELEMETRY_MCP_PORT, a number that comes from the name of the root package, so two workspaces can run at once. .mcp.json gets the server telemetry beside the ones that it has. A service, a value or an entry that is there stays. A backend whose serve runs on the host, a service that is not as node-app wrote it, a compose.yml that cannot be edited or has a volume telemetry-clickhouse of a person, and an .mcp.json that is not JSON stay, each with one next step.",
+      "description": "compose.yml gets the local telemetry under the one profile telemetry: ClickHouse with a memory limit of 512 MiB, the ClickStack collector and the MCP server of ClickHouse (#11629, ADR 0043 decision 9). The service of each backend whose serve runs in the stack starts it, and OTEL_EXPORTER_OTLP_ENDPOINT in the .env.example and .env of that backend names the collector; an endpoint that is there stays. The root .env.example and .env get telemetry in COMPOSE_PROFILES. The migration draw-host-ports (0.8.851) draws the port of the MCP server and writes it as TELEMETRY_MCP_PORT and in the server telemetry of .mcp.json. A service or a value that is there stays. A backend whose serve runs on the host, a service that is not as node-app wrote it, and a compose.yml that cannot be edited or has a volume telemetry-clickhouse of a person stay, each with one next step.",
       "implementation": "./dist/migrations/update-0-8-844/add-local-telemetry.js"
     },
     "complete-database-in-compose": {
@@ -389,6 +389,11 @@
       "version": "0.8.851",
       "description": "The image that a laptop builds for an app and for migrate has the name of the Compose project in it, ${COMPOSE_PROJECT_NAME}-<service>, so the last build of two workspaces with one scope no longer owns the tag of both (#11673, ADR 0043). An image name in compose.yml that you changed stays. Start a running stack of a laptop again after it: it builds the new image, and the old one can be removed.",
       "implementation": "./dist/migrations/update-0-8-851/name-local-images-by-stack.js"
+    },
+    "add-healthcheck-to-watch-stage": {
+      "version": "0.8.853",
+      "description": "The stage watch of the Dockerfile, which a laptop runs with --bundler=esbuild, has the health check of the image, so docker compose up --wait works there (#11683, ADR 0039). The check moves from the stage runtime into a first stage base, which runtime and manifests start from. A Dockerfile whose first line of manifests or of runtime, or whose check, is not as node-app wrote it, or that has a stage of yours, stays, with one next step that gives the lines to add. A stage watch that has a check already, and a backend with --bundler=none, whose laptop runs the image, stay with no step.",
+      "implementation": "./dist/migrations/update-0-8-853/add-healthcheck-to-watch-stage.js"
     }
   },
   "packageJsonUpdates": {

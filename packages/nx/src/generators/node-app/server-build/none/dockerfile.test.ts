@@ -22,6 +22,16 @@ test('RUNTIME names the image of the last stage only, and the installs and the b
   ]);
 });
 
+test('the last stage, which a laptop runs too, has the health check', async () => {
+  const tree = generatorTree();
+
+  await nodeAppGenerator(tree, { directory: 'apps/backend', bundler: 'none' });
+
+  const dockerfile = generatedFile(tree, 'apps/backend/Dockerfile');
+  assert.match(dockerfile, / AS runtime\n(?:(?!FROM ).*\n)*HEALTHCHECK /);
+  assert.equal(dockerfile.split('HEALTHCHECK ').length, 2);
+});
+
 test('the image gives src to the user that runs it, and nothing else', async () => {
   const tree = generatorTree();
 

@@ -22,9 +22,7 @@ test('the health route reports the commit of the image from BUILD_SHA', async ()
     /\{ status: 'ok', sha: 'test' \}/,
   );
   const dockerfile = tree.read('apps/backend/Dockerfile', 'utf-8') ?? '';
-  const runtime = dockerfile.slice(
-    dockerfile.indexOf('FROM node:lts-alpine AS runtime'),
-  );
+  const runtime = dockerfile.slice(dockerfile.indexOf('FROM base AS runtime'));
   assert.match(
     runtime,
     /^ENV NODE_ENV=production HOST=0\.0\.0\.0 PORT=3000 BUILD_SHA=\$BUILD_SHA$/m,

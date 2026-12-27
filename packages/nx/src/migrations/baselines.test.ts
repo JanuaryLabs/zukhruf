@@ -431,7 +431,7 @@ const app142: AcceptedDifference[] = [
         'line "COPY --from=build /workspace/apps/backend/dist/package.json /workspace/apps/backend/dist/package-lock.json ./"':
           ['a line', undefined],
         'line "RUN npm ci --omit=dev --ignore-scripts"': ['a line', undefined],
-        'line "FROM node:lts-alpine AS manifests"': [undefined, 'a line'],
+        'line "FROM base AS manifests"': [undefined, 'a line'],
         'line "# npm ci reads only the lockfile, the root manifest, its .npmrc and the"':
           [undefined, 'a line'],
         'line "# manifest of each workspace, so a change to any other file reuses the"':
@@ -477,6 +477,24 @@ const app142: AcceptedDifference[] = [
           undefined,
         ],
         'nx.targets.prune-lockfile.options.buildTarget': ['"build"', undefined],
+      },
+    },
+  ),
+  ...because(
+    'the next step of the 0.8.853 migration: the 0.8.752 migration left this Dockerfile, so its stages are not the ones of node-app, and a person gives the stage watch the health check',
+    {
+      'apps/backend/Dockerfile': {
+        'line "FROM node:lts-alpine AS runtime"': ['a line', undefined],
+        'line "# No `${}` so /bin/sh never sees a substitution; terminus answers /healthz."':
+          ['23 shared lines down', '0 shared lines down'],
+        'line "HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \\\\"':
+          ['23 shared lines down', '0 shared lines down'],
+        'line "  CMD node -e \\"fetch(\'http://127.0.0.1:\' + process.env.PORT + \'/healthz\').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))\\""':
+          ['23 shared lines down', '0 shared lines down'],
+        'line "# The image and the stage of a laptop both start here, so both have the check."':
+          [undefined, 'a line'],
+        'line "FROM node:lts-alpine AS base"': [undefined, 'a line'],
+        'line "FROM base AS runtime"': [undefined, 'a line'],
       },
     },
   ),

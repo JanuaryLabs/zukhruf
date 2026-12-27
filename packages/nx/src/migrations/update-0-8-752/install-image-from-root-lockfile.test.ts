@@ -15,6 +15,7 @@ import startBackendsWithOpentelemetry from '../update-0-8-817/start-backends-wit
 import sendBackendLogsOverOtlp from '../update-0-8-842/send-backend-logs-over-otlp.ts';
 import serveBackendsInCompose from '../update-0-8-843/serve-backends-in-compose.ts';
 import addLocalTelemetry from '../update-0-8-844/add-local-telemetry.ts';
+import addHealthcheckToWatchStage from '../update-0-8-853/add-healthcheck-to-watch-stage.ts';
 import installImageFromRootLockfile from './install-image-from-root-lockfile.ts';
 
 const dockerfilePath = 'apps/backend/Dockerfile';
@@ -277,6 +278,8 @@ test('a paired backend gets the Dockerfile and the package.json that node-app an
   // That of 0.8.842 moves serve into the stack and takes the docker targets out.
   await serveBackendsInCompose(tree);
   await addLocalTelemetry(tree);
+  // That of 0.8.853 gives the stage of a laptop the health check.
+  await addHealthcheckToWatchStage(tree);
 
   assert.equal(
     generatedFile(tree, dockerfilePath),

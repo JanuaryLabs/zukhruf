@@ -98,7 +98,7 @@ Both copy the generated `infra/` and `compose.yml` to a temp root beside the che
 ## The runtime stage of the image of a node-app
 
 **`src/generators/node-app/server-build/esbuild/dockerfile.ts` → `src/generators/node-app/server-build/none/dockerfile.ts`.**
-Both write `BUILD_SHA`, the `ENV` line with `UI_ROOT`, `EXPOSE` and the health check. What differs: the image of the stage (`RUNTIME` in `none`), what is copied from the build, the user, and the command. The stages before it are one text, `server-build/build-stages.ts`, which also holds the lines that set `NODE_NO_WARNINGS` and `OTEL_LOG_LEVEL` (`jsonOnlyLines`), as the migrations `start-backends-with-opentelemetry` and `send-backend-logs-over-otlp` write them too. Mirror a fix in both, and name both files in the commit. A third server build takes these lines out (ADR 0039, #10194).
+Both write `BUILD_SHA`, the `ENV` line with `UI_ROOT` and `EXPOSE`. What differs: the image of the stage (`RUNTIME` in `none`), what is copied from the build, the user, and the command. The stages before it are one text, `server-build/build-stages.ts`, which also holds the health check (`healthcheckLines`; `esbuild` has it in the stage `base`) and the lines that set `NODE_NO_WARNINGS` and `OTEL_LOG_LEVEL` (`jsonOnlyLines`), as the migrations `start-backends-with-opentelemetry` and `send-backend-logs-over-otlp` write them too. Mirror a fix in both, and name both files in the commit. A third server build takes these lines out (ADR 0039, #10194).
 
 ## The leaves of a JSON value, without the commands (test helper)
 

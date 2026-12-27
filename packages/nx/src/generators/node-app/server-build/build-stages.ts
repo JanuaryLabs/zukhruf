@@ -25,6 +25,17 @@ export const buildShaLines = `# The commit this image is built from; /api/health
 ARG BUILD_SHA
 `;
 
+/** The health check of the server. `compose.yml` gives only its times. */
+export const healthcheckLines = `# No \`\${}\` so /bin/sh never sees a substitution; terminus answers /healthz.
+HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \\
+  CMD node -e "fetch('http://127.0.0.1:' + process.env.PORT + '/healthz').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+`;
+
+/** The stage that `runtime` starts from, and `watch` through `manifests`, so the server has its health check in both. */
+export const baseStage = `# The image and the stage of a laptop both start here, so both have the check.
+FROM node:lts-alpine AS base
+${healthcheckLines}`;
+
 /** The last line of the Dockerfile, in the exec form: `node` with the arguments. */
 export function startCommand(args: string[]): string {
   const words = ['node', ...args].map((word) => JSON.stringify(word));
@@ -49,7 +60,7 @@ RUN npm ci --ignore-scripts
 `;
 }
 
-/** The stages that end with every build of the image in `/workspace`: `manifests`, `dependencies` and `build`. With `watch`, the stage of that name comes before `build`. */
+/** The stages that end with every build of the image in `/workspace`: `manifests`, `dependencies` and `build`. With `watch`, the stage of that name comes before `build`, and `base` is the first. */
 export function buildStages(
   { projectName, packageName, workspaces, spa }: Image,
   { watch }: { watch: boolean },
@@ -58,7 +69,7 @@ export function buildStages(
     .map((workspace) => `${workspace.replace(/\/+$/, '')}/package.json`)
     .join(' ');
   const buildProjects = spa ? `${projectName},${spa.projectName}` : projectName;
-  return `FROM node:lts-alpine AS manifests
+  return `${watch ? `${baseStage}\nFROM base` : 'FROM node:lts-alpine'} AS manifests
 # The lockfile is the latest npm's; the image's bundled npm can be older and
 # resolve peer ranges differently, so it must not decide the tree.
 RUN npm install -g npm@latest

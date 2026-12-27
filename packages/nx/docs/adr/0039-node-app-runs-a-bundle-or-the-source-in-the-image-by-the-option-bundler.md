@@ -4,6 +4,8 @@ Amended on 2026-12-26 (#10195) for one reason in the considered option "A switch
 
 Superseded in part on 2026-12-27 (#11645) by [ADR 0043](./0043-one-compose-file-is-the-stack-of-a-workspace-and-an-environment-is-a-configuration-of-it.md): `serve` runs the app in the stack, and a switch of `--bundler` also moves the service of the app in `compose.yml` (decision 3). With `esbuild`, the stage `build` starts from a stage `source`, and so does `watch`, which a laptop runs (decision 6).
 
+Status, 2026-12-28 (#11683): with `esbuild`, the first stage is `base`, `node:lts-alpine` with the `HEALTHCHECK`. `runtime` starts from it, and `manifests` too, so `watch` has the check through `source`. [ADR 0043](./0043-one-compose-file-is-the-stack-of-a-workspace-and-an-environment-is-a-configuration-of-it.md) gives the service of the app the times of a health check, and without a check in the stage that a laptop runs, `docker compose up --wait` stopped with "has no healthcheck configured". One stage holds it because a second copy in `watch` would drift. With `none` a laptop runs `runtime` itself, which had the check already, and that stage keeps it: it starts from `RUNTIME` and not from a stage of Node. Of the lines that the consequences call a second copy, the check is now one text, `healthcheckLines` of `server-build/build-stages.ts`. The migration `add-healthcheck-to-watch-stage` brings it to an existing app.
+
 Status: Accepted 2026-12-24 (backlog #10000).
 
 Decision-makers: Ezz, who chose `--bundler=esbuild|none` with `esbuild` as the default (2026-12-24); the session of #10000, on the switch, the Dockerfile of `none` and what `@nx/node` gets.

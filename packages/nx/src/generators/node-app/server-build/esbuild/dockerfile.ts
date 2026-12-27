@@ -26,16 +26,13 @@ export function dockerfile(image: Image): string {
   const uiRoot = spa ? ` UI_ROOT=/app/${spa.projectRoot}/dist` : '';
   return `${header(projectRoot)}
 ${buildStages(image, { watch: true })}
-FROM node:lts-alpine AS runtime
+FROM base AS runtime
 ${buildShaLines}ENV NODE_ENV=production HOST=0.0.0.0 PORT=${port} BUILD_SHA=$BUILD_SHA${uiRoot}
 ${jsonOnlyLines}WORKDIR /app
 COPY --from=dependencies /workspace ./
 COPY --from=build /workspace/${projectRoot}/dist ./${projectRoot}/dist
 ${spaCopy}USER node
 EXPOSE ${port}
-# No \`\${}\` so /bin/sh never sees a substitution; terminus answers /healthz.
-HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \\
-  CMD node -e "fetch('http://127.0.0.1:' + process.env.PORT + '/healthz').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
 ${start(projectRoot)}
 `;
 }

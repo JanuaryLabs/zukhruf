@@ -14,7 +14,7 @@ test('the Dockerfile builds on the LTS image with the latest npm', async () => {
 
   const dockerfile = tree.read('apps/backend/Dockerfile', 'utf-8') ?? '';
   assert.match(dockerfile, /^# @zukhruf\/nx:node-app writes this file/m);
-  assert.match(dockerfile, /^FROM node:lts-alpine AS manifests$/m);
+  assert.match(dockerfile, /^FROM node:lts-alpine AS base$/m);
   assert.equal(dockerfile.split('RUN npm install -g npm@latest\n').length, 2);
   assert.match(dockerfile, /--projects @acme\/backend$/m);
   assert.match(dockerfile, /^USER node$/m);
@@ -37,7 +37,8 @@ test('both installs run from the root lockfile and the manifest of each workspac
     .split('\n')
     .filter((line) => /^(?:FROM|COPY|RUN) /.test(line));
   assert.deepEqual(steps, [
-    'FROM node:lts-alpine AS manifests',
+    'FROM node:lts-alpine AS base',
+    'FROM base AS manifests',
     'RUN npm install -g npm@latest',
     'COPY package-lock.json package.json .npmrc ./',
     'COPY --parents apps/*/package.json libs/*/package.json apps/backend/.sdk-it/package.json ./',
@@ -50,10 +51,31 @@ test('both installs run from the root lockfile and the manifest of each workspac
     'RUN NODE_ENV=production npx nx run @acme/backend:build-deps',
     'FROM source AS build',
     'RUN NODE_ENV=production npx nx run-many --targets build --configuration production --projects @acme/backend',
-    'FROM node:lts-alpine AS runtime',
+    'FROM base AS runtime',
     'COPY --from=dependencies /workspace ./',
     'COPY --from=build /workspace/apps/backend/dist ./apps/backend/dist',
   ]);
+});
+
+test('the one health check is in the stage that the image and the stage of a laptop start from', async () => {
+  const tree = generatorTree();
+
+  await nodeAppGenerator(tree, { directory: 'apps/backend' });
+
+  const dockerfile = tree.read('apps/backend/Dockerfile', 'utf-8') ?? '';
+  assert.deepEqual(
+    dockerfile.match(/^(?:FROM|HEALTHCHECK)(?: \S+ AS \S+)?/gm),
+    [
+      'FROM node:lts-alpine AS base',
+      'HEALTHCHECK',
+      'FROM base AS manifests',
+      'FROM manifests AS dependencies',
+      'FROM manifests AS source',
+      'FROM source AS watch',
+      'FROM source AS build',
+      'FROM base AS runtime',
+    ],
+  );
 });
 
 test('npm gets the package name of a backend to which Nx gives another name', async () => {

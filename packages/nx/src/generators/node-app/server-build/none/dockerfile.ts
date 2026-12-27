@@ -3,6 +3,7 @@ import {
   buildShaLines,
   buildStages,
   header,
+  healthcheckLines,
   jsonOnlyLines,
   startCommand,
 } from '../build-stages.ts';
@@ -37,9 +38,6 @@ ${jsonOnlyLines}WORKDIR /app
 COPY --from=dependencies /workspace ./
 ${copyRuntime(projectRoot)}USER 1000
 EXPOSE ${port}
-# No \`\${}\` so /bin/sh never sees a substitution; terminus answers /healthz.
-HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \\
-  CMD node -e "fetch('http://127.0.0.1:' + process.env.PORT + '/healthz').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
-${start(projectRoot)}
+${healthcheckLines}${start(projectRoot)}
 `;
 }
