@@ -15,6 +15,7 @@ import {
 import { type EvlogVariables, evlog } from 'evlog/hono';
 import { Hono } from 'hono';
 
+import { requestLogging } from '../hono/index.ts';
 import { serverPreset } from '../index.ts';
 import { traceContext } from './index.ts';
 
@@ -145,6 +146,168 @@ describe('traceContext', () => {
     } finally {
       context.disable();
       initLogger();
+    }
+  });
+
+  test("a text/event-stream answer whose body ends after the request's span has that span's trace and span ids", async () => {
+    const provider = new TracerProvider();
+    context.setGlobalContextManager(
+      new AsyncLocalStorageContextManager().enable(),
+    );
+    try {
+      const emitted = Promise.withResolvers<WideEvent>();
+      const config = defineEvlog({
+        extends: serverPreset(),
+        service: 'api',
+        silent: true,
+        plugins: [
+          traceContext(),
+          drainPlugin('capture', ({ event }) => {
+            emitted.resolve(event);
+          }),
+        ],
+      });
+      initLogger(toLoggerConfig(config));
+      const app = new Hono();
+      app.use(requestLogging(config));
+      const body = new TransformStream<Uint8Array, Uint8Array>();
+      app.get('/', (c) =>
+        c.body(body.readable, 200, { 'content-type': 'text/event-stream' }),
+      );
+      const tracer = provider.getTracer('test');
+
+      const { response, server } = await tracer.startActiveSpan(
+        'GET /',
+        async (span) => {
+          const answer = await app.request('/');
+          span.end();
+          return { response: answer, server: span.spanContext() };
+        },
+      );
+      // Buffered before it is read, the body ends in the reader's context.
+      await new Response('data: ok\n\n').body?.pipeTo(body.writable);
+      const text = await response.text();
+      const event = await emitted.promise;
+
+      assert.equal(text, 'data: ok\n\n');
+      assert.deepEqual(
+        { traceId: event.traceId, spanId: event.spanId },
+        { traceId: server.traceId, spanId: server.spanId },
+      );
+    } finally {
+      context.disable();
+      initLogger();
+      await provider.shutdown();
+    }
+  });
+
+  test("a text/event-stream answer to a request with a traceparent has the ids of the server's span, not the header's", async () => {
+    const provider = new TracerProvider();
+    context.setGlobalContextManager(
+      new AsyncLocalStorageContextManager().enable(),
+    );
+    try {
+      const emitted = Promise.withResolvers<WideEvent>();
+      const config = defineEvlog({
+        extends: serverPreset(),
+        service: 'api',
+        silent: true,
+        plugins: [
+          traceContext(),
+          drainPlugin('capture', ({ event }) => {
+            emitted.resolve(event);
+          }),
+        ],
+      });
+      initLogger(toLoggerConfig(config));
+      const app = new Hono();
+      app.use(requestLogging(config));
+      const body = new TransformStream<Uint8Array, Uint8Array>();
+      app.get('/', (c) =>
+        c.body(body.readable, 200, { 'content-type': 'text/event-stream' }),
+      );
+      const tracer = provider.getTracer('test');
+
+      const { response, server } = await tracer.startActiveSpan(
+        'GET /',
+        async (span) => {
+          const answer = await app.request('/', {
+            headers: { traceparent: incomingTraceparent },
+          });
+          span.end();
+          return { response: answer, server: span.spanContext() };
+        },
+      );
+      // Buffered before it is read, the body ends in the reader's context.
+      await new Response('data: ok\n\n').body?.pipeTo(body.writable);
+      const text = await response.text();
+      const event = await emitted.promise;
+
+      assert.equal(text, 'data: ok\n\n');
+      assert.deepEqual(
+        { traceId: event.traceId, spanId: event.spanId },
+        { traceId: server.traceId, spanId: server.spanId },
+      );
+    } finally {
+      context.disable();
+      initLogger();
+      await provider.shutdown();
+    }
+  });
+
+  test("a text/event-stream answer whose body is read inside another span has the ids of the request's span", async () => {
+    const provider = new TracerProvider();
+    context.setGlobalContextManager(
+      new AsyncLocalStorageContextManager().enable(),
+    );
+    try {
+      const emitted = Promise.withResolvers<WideEvent>();
+      const config = defineEvlog({
+        extends: serverPreset(),
+        service: 'api',
+        silent: true,
+        plugins: [
+          traceContext(),
+          drainPlugin('capture', ({ event }) => {
+            emitted.resolve(event);
+          }),
+        ],
+      });
+      initLogger(toLoggerConfig(config));
+      const app = new Hono();
+      app.use(requestLogging(config));
+      const body = new TransformStream<Uint8Array, Uint8Array>();
+      app.get('/', (c) =>
+        c.body(body.readable, 200, { 'content-type': 'text/event-stream' }),
+      );
+      const tracer = provider.getTracer('test');
+
+      const { response, server } = await tracer.startActiveSpan(
+        'GET /',
+        async (span) => {
+          const answer = await app.request('/');
+          span.end();
+          return { response: answer, server: span.spanContext() };
+        },
+      );
+      // Buffered before it is read, the body ends in the reader's context.
+      await new Response('data: ok\n\n').body?.pipeTo(body.writable);
+      const text = await tracer.startActiveSpan('read', async (span) => {
+        const read = await response.text();
+        span.end();
+        return read;
+      });
+      const event = await emitted.promise;
+
+      assert.equal(text, 'data: ok\n\n');
+      assert.deepEqual(
+        { traceId: event.traceId, spanId: event.spanId },
+        { traceId: server.traceId, spanId: server.spanId },
+      );
+    } finally {
+      context.disable();
+      initLogger();
+      await provider.shutdown();
     }
   });
 });

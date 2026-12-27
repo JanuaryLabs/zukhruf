@@ -1,5 +1,7 @@
 # evlog's default enrichers are on in every app
 
+Superseded in part on 2026-12-27 (#11634) for when `traceContext()` reads the active span. It reads the span of a request at the request's start, not after the default enrichers, because evlog emits the event of a streamed answer when its body ends, outside the request's span. The default trace enricher keeps a `traceId` that is already set (evlog 2.41.0 `dist/enrichers.mjs:172`), so the active span's ids still win over a `traceparent` header's. An event with no `spanId` at its emit still gets its ids after the default enrichers. ([ADR 0013](./0013-tracecontext-takes-the-ids-of-a-request-when-the-request-starts.md)).
+
 Status: Accepted 2026-12-17 (backlog #6717).
 
 Decision-makers: Ezz ("On everywhere", 2026-12-17).

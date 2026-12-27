@@ -243,7 +243,7 @@ The body is evlog/http's batch: a JSON array of `{ event }`, which `createHttpLo
 
 ## Link logs to traces
 
-`traceContext()` of `@zukhruf/evlog/opentelemetry` sets `traceId` and `spanId` of each wide event from the active OpenTelemetry span. evlog's own trace enricher reads only an incoming `traceparent` header, so a request's server span and a job's span do not reach the event without this plugin. Register it after `serverPreset()`'s plugins, so it overwrites the ids that the header gave.
+`traceContext()` of `@zukhruf/evlog/opentelemetry` sets `traceId` and `spanId` of each wide event from the active OpenTelemetry span. It reads the span of a request when `requestLogging()` starts, because evlog emits the event of a streamed answer (`text/event-stream`) only when its body ends, after the span. So mount the middleware that starts the server span before `requestLogging()`. An event that has no `spanId` yet, such as one of `log.fork()`, takes the ids of the span that is active at its emit. evlog's own trace enricher reads only an incoming `traceparent` header, so a request's server span and a job's span do not reach the event without this plugin. Register it after `serverPreset()`'s plugins, so it overwrites the ids that the header gave.
 
 ## Name auth operations
 
@@ -427,9 +427,10 @@ export function createCloudLoggingDrain(options: {
 - [ADR 0004](./docs/adr/0004-request-logging-is-one-middleware-that-reads-the-request-through-hono-context-storage.md): request logging is one middleware that reads the request through Hono's context storage.
 - [ADR 0005](./docs/adr/0005-a-unit-of-work-outside-a-request-is-one-wide-event-on-evlogs-toolkit.md): a unit of work outside a request is one wide event on evlog's toolkit.
 - [ADR 0006](./docs/adr/0006-three-gaps-of-evlog-are-worked-around-here-until-evlog-fixes-them.md): three gaps of evlog are worked around here until evlog fixes them.
-- [ADR 0007](./docs/adr/0007-evlogs-default-enrichers-are-on-in-every-app.md): evlog's default enrichers are on in every app.
+- [ADR 0007](./docs/adr/0007-evlogs-default-enrichers-are-on-in-every-app.md): evlog's default enrichers are on in every app (superseded in part by ADR 0013).
 - [ADR 0008](./docs/adr/0008-the-fields-on-every-event-live-on-log-sinks.md): the fields on every event live on `LogSinks` (superseded by ADR 0009).
 - [ADR 0009](./docs/adr/0009-each-sink-is-its-own-drain-plugin-and-the-fields-of-every-event-are-their-own-plugin.md): each sink is its own drain plugin, and the fields of every event are their own plugin.
 - [ADR 0010](./docs/adr/0010-an-error-keeps-its-own-scalar-fields-and-those-of-its-causes.md): an error keeps its own scalar fields and those of its causes.
 - [ADR 0011](./docs/adr/0011-errors-go-to-a-sentry-protocol-tracker-as-issues-only-until-evlog-has-the-option.md): errors go to a Sentry-protocol tracker as issues only, until evlog has the option (superseded by ADR 0012).
 - [ADR 0012](./docs/adr/0012-errors-reach-a-sentry-protocol-tracker-through-evlogs-own-sender-given-the-errors-only.md): errors reach a Sentry-protocol tracker through evlog's own sender, given the errors only.
+- [ADR 0013](./docs/adr/0013-tracecontext-takes-the-ids-of-a-request-when-the-request-starts.md): `traceContext()` takes the ids of a request when the request starts.
