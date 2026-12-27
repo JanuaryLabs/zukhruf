@@ -1046,6 +1046,130 @@ test('two disposals that wait for the same connect both settle, and the request 
   `);
 });
 
+// The disposal waits for the held connect of its own test, whose lookup the
+// test releases, so the other connection ends during the wait by construction.
+void test.each(
+  [
+    {
+      name: 'that its client ends while the disposal waits',
+      before: '',
+      during: "client.end(); await once(client, 'close');",
+    },
+    {
+      name: 'that its server ends while the disposal waits',
+      before: '',
+      during: "peer.end(); await once(client, 'close');",
+    },
+    {
+      name: 'that its client ends while the disposal waits and another interception, which stays open, has opened',
+      before: '',
+      during:
+        "await using _other = new Msw().intercept(); client.end(); await once(client, 'close');",
+    },
+    {
+      name: 'that its client ended before the disposal',
+      before: "client.end(); await once(client, 'close');",
+      during: '',
+    },
+    {
+      name: 'that stays open',
+      before: '',
+      during: '',
+    },
+  ],
+  ({ name, before, during }) =>
+    test(`the disposal of the last open interception settles beside a TCP connection that passed through the interceptor and ${name}`, async () => {
+      await inChild(`
+    await using echo = createServer((socket) => { socket.pipe(socket); });
+    echo.listen(0, '127.0.0.1');
+    await once(echo, 'listening');
+    const { port } = echo.address();
+    const interception = new Msw().intercept();
+    const accepted = once(echo, 'connection');
+    const client = connect(port, '127.0.0.1');
+    client.write('ping');
+    await once(client, 'data');
+    const [peer] = await accepted;
+    const asked = Promise.withResolvers();
+    const held = connect({
+      port,
+      host: 'held.example.invalid',
+      lookup: (_host, options, callback) => {
+        asked.resolve(() => {
+          if (options.all) callback(null, [{ address: '127.0.0.1', family: 4 }]);
+          else callback(null, '127.0.0.1', 4);
+        });
+      },
+    });
+    held.write('ping');
+    const release = await asked.promise;
+    ${before}
+
+    const closed = interception.cleanup();
+    ${during}
+    release();
+    await closed;
+
+    client.destroy();
+    held.destroy();
+  `);
+    }),
+);
+
+test('two disposals that wait for the same connect both settle only after the client socket that the disable of the network destroyed has emitted close', async () => {
+  await inChild(`
+    await using echo = createServer((socket) => { socket.pipe(socket); });
+    echo.listen(0, '127.0.0.1');
+    await once(echo, 'listening');
+    const { port } = echo.address();
+    const first = new Msw().intercept();
+    const asked = Promise.withResolvers();
+    const held = connect({
+      port,
+      host: 'held.example.invalid',
+      lookup: (_host, options, callback) => {
+        asked.resolve(() => {
+          if (options.all) callback(null, [{ address: '127.0.0.1', family: 4 }]);
+          else callback(null, '127.0.0.1', 4);
+        });
+      },
+    });
+    held.write('ping');
+    const release = await asked.promise;
+    const idle = connect(port, '127.0.0.1');
+    await once(idle, 'connect');
+    let idleClosed = false;
+    idle.once('close', () => { idleClosed = true; });
+
+    const closedAtEnd = async (interception) => {
+      await interception.cleanup();
+      return idleClosed;
+    };
+    const firstEnd = closedAtEnd(first);
+    const secondEnd = closedAtEnd(new Msw().intercept());
+    release();
+    const closed = await Promise.all([firstEnd, secondEnd]);
+    held.destroy();
+
+    assert.deepEqual(closed, [true, true]);
+  `);
+});
+
+test('a disposal settles after an earlier disposal that destroyed a connected client socket', async () => {
+  await inChild(`
+    await using echo = createServer((socket) => { socket.pipe(socket); });
+    echo.listen(0, '127.0.0.1');
+    await once(echo, 'listening');
+    const interception = new Msw().intercept();
+    const idle = connect(echo.address().port, '127.0.0.1');
+    await once(idle, 'connect');
+    await interception.cleanup();
+    assert.equal(idle.destroyed, true);
+
+    await new Msw().intercept().cleanup();
+  `);
+});
+
 test('a raw TCP socket to an address that is not a loopback address and that reads first fails with ERR_IP_BLOCKED, and the disposal names it', async () => {
   await inChild(`
     const interception = new Msw().intercept();

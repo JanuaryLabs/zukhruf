@@ -61,8 +61,6 @@ export class NetConnectNotAllowedError extends Error {
 interface Open {
   handlers: HandlersController;
   server: MswServer;
-  /** Each socket of the process that has not emitted `close` yet. */
-  sockets: Set<Socket>;
   refused: Set<string>;
 }
 
@@ -169,6 +167,15 @@ function connectedOrClosed(socket: Socket): Promise<void> {
   return settled.wait();
 }
 
+/** Settles once the socket has emitted `close`. */
+function closed(socket: Socket): Promise<void> {
+  const settled = new Latch();
+  socket.once('close', () => {
+    settled.open();
+  });
+  return settled.wait();
+}
+
 /** The open interceptions of the process, and the one msw network that answers with their handlers. */
 class Interceptions {
   static #process: Interceptions | undefined;
@@ -183,6 +190,8 @@ class Interceptions {
   readonly #network: MswNetwork;
   /** Each socket of the process, from the first acquisition on, that has not emitted `close` yet. */
   readonly #sockets = new Set<Socket>();
+  /** Each socket that a disable of the network destroyed and that has not emitted `close` yet. */
+  readonly #closing = new Set<Socket>();
 
   private constructor() {
     this.#network = defineNetwork({
@@ -227,7 +236,9 @@ class Interceptions {
    * the disable destroys with no error each socket that the interceptor has
    * not decided yet, and a fetch on such a socket never settles (ADR 0057).
    * A socket can start to connect during the wait, so the check runs again
-   * until it finds none, and the disable follows it in the same turn.
+   * until it finds none, and the disable follows it in the same turn. Two
+   * closes can wait for the same connect: the first one disables the network,
+   * and both wait for the sockets that this disable destroyed.
    */
   async remove(interception: Open) {
     this.#open.splice(this.#open.indexOf(interception), 1);
@@ -237,11 +248,33 @@ class Interceptions {
       );
       if (connecting.length === 0) {
         if (this.#network.readyState === NetworkReadyState.ENABLED) {
-          this.#network.disable();
+          this.#disable();
         }
+        await Promise.all([...this.#closing].map(closed));
         return;
       }
       await Promise.all(connecting.map(connectedOrClosed));
+    }
+  }
+
+  /**
+   * The disable leaves open each connection whose last exchange passed
+   * through. Each socket that it destroys emits `close`, in the same turn or
+   * later, also the inner socket of a connection that was reused for a mocked
+   * answer, because the mocked client socket does not close the handle that
+   * the two share. The check stays in the turn of the disable: later, the
+   * inner socket of a passthrough that another test ended is destroyed too,
+   * and it never emits `close` (ADR 0028, #11030).
+   */
+  #disable() {
+    const destroyedBefore = new Set(
+      [...this.#sockets].filter((socket) => socket.destroyed),
+    );
+    this.#network.disable();
+    for (const socket of this.#sockets) {
+      if (socket.destroyed && !destroyedBefore.has(socket)) {
+        this.#closing.add(socket);
+      }
     }
   }
 
@@ -287,15 +320,11 @@ class Interceptions {
         }
       },
     );
-    for (const sockets of [
-      this.#sockets,
-      ...this.#open.map((open) => open.sockets),
-    ]) {
-      sockets.add(socket);
-      socket.once('close', () => {
-        sockets.delete(socket);
-      });
-    }
+    this.#sockets.add(socket);
+    socket.once('close', () => {
+      this.#sockets.delete(socket);
+      this.#closing.delete(socket);
+    });
   }
 
   #refuse(host: string) {
@@ -326,7 +355,6 @@ export class Msw {
     const interception: Open = {
       handlers,
       server,
-      sockets: new Set(),
       refused: new Set(),
     };
     const interceptions = Interceptions.process();
@@ -334,23 +362,8 @@ export class Msw {
     openedHere.enterWith([...(openedHere.getStore() ?? []), interception]);
     const owned = new AsyncDisposableStack();
     owned.defer(async () => {
-      const live = [...interception.sockets].filter(
-        (socket) => !socket.destroyed,
-      );
       await interceptions.remove(interception);
       await server.disable();
-      await Promise.all(
-        live
-          .filter(
-            (socket) => socket.destroyed && interception.sockets.has(socket),
-          )
-          .map(
-            (socket) =>
-              new Promise((resolve) => {
-                socket.once('close', resolve);
-              }),
-          ),
-      );
       if (interception.refused.size > 0) {
         throw new NetConnectNotAllowedError([...interception.refused]);
       }

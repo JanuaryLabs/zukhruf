@@ -677,7 +677,7 @@ await using interception = msw.intercept(
 
 Do not use a catch-all handler, such as `http.all('*', …)`, that returns nothing for some requests. msw then sends each of those requests to the network, and the strict strategy has no effect. msw 3.0.2 does this.
 
-`fetch` keeps each connection in its pool and clears the timer of the connection only when the connection emits `close`, a few turns after the network stops. In a test that fakes `setTimeout` with `t.mock.timers`, that timer comes from the fake. If the clear runs after node:test resets the fake timers, Node 26 removes a timer of the next test that fakes them. Thus the disposal waits for those `close` events ([ADR 0028](./docs/adr/0028-an-interceptions-disposal-waits-until-the-client-has-closed-each-connection-that-the-server-closed.md)). It does not close a passthrough connection, which the local server closes.
+`fetch` keeps each connection in its pool and clears the timer of the connection only when the connection emits `close`. In a test that fakes `setTimeout` with `t.mock.timers`, that timer comes from the fake. If the clear runs after node:test resets the fake timers, Node 26 removes a timer of the next test that fakes them. Thus the disposal that stops the network settles only after each connection that it closed has emitted `close` ([ADR 0028](./docs/adr/0028-an-interceptions-disposal-waits-until-the-client-has-closed-each-connection-that-the-server-closed.md)). It does not close a connection whose last exchange passed through: the local server closes that one.
 
 ### Intercept the requests of a child process
 
