@@ -1,5 +1,7 @@
 # unref() lets this program end while a started process runs, and the process still ends with it
 
+Confirmed on 2026-12-27 by Ezz, after the release ("Keep them (Recommended)"): the decision stands.
+
 Changed in part on 2026-12-25 (#11092) for the moment that the grace for the outputs begins. The note of #10846 below says that a child that left the group holds a stop, and so the program, for at most the grace after the group is gone. After a SIGKILL, a killed member that its parent has not reaped yet can still be in the group ([ADR 0005](./0005-a-stop-sends-sigterm-to-the-process-group-and-sigkill-after-a-grace-of-5-seconds.md)). So that grace begins once the program has exited and no member of the group can run on ([ADR 0020](./0020-a-started-process-tells-its-exit-apart-from-the-end-of-its-output-and-a-stop-waits-for-the-outputs-at-most-its-grace.md)).
 
 Superseded in part on 2026-12-25 (#10741) for Windows. `start()` has a Windows path, and its process has `ref()` and `unref()`, with no lifeline to release. The Consequences below ask that the process ends with its parent first. By the source of libuv the program does, at once and with no grace, because a job object of Node.js holds it. What the program started can live on ([ADR 0021](./0021-on-windows-a-run-and-a-start-share-one-start-with-no-keeper-and-a-stop-kills-the-process-tree-at-once.md)).

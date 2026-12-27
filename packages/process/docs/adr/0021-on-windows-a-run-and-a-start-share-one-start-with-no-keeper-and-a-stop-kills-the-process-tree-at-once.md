@@ -1,5 +1,7 @@
 # On Windows a run and a start share one start with no keeper, and a stop kills the process tree at once
 
+Confirmed on 2026-12-27 by Ezz, after the release ("Keep them (Recommended)"): the decision stands.
+
 Status: Accepted 2026-12-25 (backlog #10741).
 
 Decision-makers: the session of #10741 on 2026-12-25, from the source of the leading tools and this package's ADRs, with the owner away; he can overrule it before a release.
