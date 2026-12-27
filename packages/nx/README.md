@@ -2197,6 +2197,7 @@ It runs `init` first, which registers the dataset area in `nx.json`. A second ru
 - [ADR 0040](./docs/adr/0040-a-test-compares-the-migrated-workspace-of-an-old-release-with-a-fresh-one-and-the-generators-keep-one-order-of-plugins.md): a test compares the migrated workspace of an old release with a fresh one, and the generators keep one order of plugins.
 - [ADR 0041](./docs/adr/0041-a-named-test-file-narrows-test-bun-through-a-runner-that-node-starts.md): a named test file narrows `test-bun`, through a runner that Node starts; it supersedes ADR 0038 in part.
 - [ADR 0042](./docs/adr/0042-node-app-writes-an-opentelemetry-start-and-node-loads-env-and-instrumentation-before-the-server.md): `node-app` writes an OpenTelemetry start, and Node loads `env.ts` and `instrumentation.ts` before the server.
+- [ADR 0043](./docs/adr/0043-one-compose-file-is-the-stack-of-a-workspace-and-an-environment-is-a-configuration-of-it.md): one compose file is the stack of a workspace, and an environment is a configuration of it; the generators that it changes are not built yet (#11645).
 
 **Copied code**
 
