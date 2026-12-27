@@ -435,7 +435,7 @@ function readPatterns(
     if (!isPaths(path)) throw dataFilesError(label, files);
     if (typeof split !== 'string' || !isSplitName(split))
       throw new RefusedCardError(
-        `${label} has the split ${shown(split)}, which datasets does not take as the name of a split: a name is words of letters, digits and underscores, joined by dots`,
+        `${label} has the split ${typeof split === 'string' ? quote(split) : shown(split)}, which datasets does not take as the name of a split: a name is words of letters, digits and underscores, joined by dots`,
       );
     if (splits.has(split))
       throw new RefusedCardError(

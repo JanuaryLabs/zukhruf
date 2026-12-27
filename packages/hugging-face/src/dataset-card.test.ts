@@ -274,7 +274,7 @@ void test('the refusal of a split name names the config, the file and the split,
       assert.ok(error instanceof RefusedCardError);
       assert.equal(
         error.message,
-        `README.md: the config "pages" has the split 'held-out', which datasets does not take as the name of a split: a name is words of letters, digits and underscores, joined by dots`,
+        'README.md: the config "pages" has the split "held-out", which datasets does not take as the name of a split: a name is words of letters, digits and underscores, joined by dots',
       );
       return true;
     },
@@ -307,6 +307,10 @@ void test('the refusal of each rule is one line that starts with the file, and n
       'README.md: the config "a" names "./a": a path is relative to the root of the dataset, with no empty, "." or ".." part and no lone surrogate',
     'configs: [{ config_name: a, data_files: [{ split: t, path: a }, { split: t, path: b }] }]':
       'README.md: the config "a" has the split "t" twice',
+    'configs: [{ config_name: a, data_files: [{ split: "a\\nb", path: a }] }]':
+      'README.md: the config "a" has the split "a\\nb", which datasets does not take as the name of a split: a name is words of letters, digits and underscores, joined by dots',
+    'configs: [{ config_name: a, data_files: [{ split: 1, path: a }] }]':
+      'README.md: the config "a" has the split 1, which datasets does not take as the name of a split: a name is words of letters, digits and underscores, joined by dots',
     'configs: [{ config_name: a, data_files: [] }]':
       'README.md: the config "a" has data_files that are a path, a list of paths or a list of { split, path }, and no list is empty, not []',
     '- 1': 'README.md: the YAML is a mapping, not [ 1 ]',

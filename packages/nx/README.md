@@ -2148,7 +2148,7 @@ It runs `init` first, which registers the dataset area in `nx.json`. A second ru
 | `The name "Pages" is not lowercase words joined by dashes, …`                        | `name` is not lowercase words joined by dashes                       |
 | `The name "pages-dataset" already ends in dataset; …`                                | `name` already holds the suffix that the project gets                |
 | `The split "train" is given twice.`                                                  | `splits` names a split twice                                         |
-| `… has the split 'held-out', which datasets does not take as the name of a split: …` | a split name that datasets refuses, such as `held-out` or `my split` |
+| `… has the split "held-out", which datasets does not take as the name of a split: …` | a split name that datasets refuses, such as `held-out` or `my split` |
 | `packages/pages-dataset already belongs to other.`                                   | `directory` holds another project                                    |
 
 ## Documentation
