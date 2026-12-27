@@ -1,9 +1,14 @@
-import type { Tree } from '@nx/devkit';
+import { type Tree, applyChangesToString } from '@nx/devkit';
 import * as ts from 'typescript';
 
+import {
+  ExportRename,
+  type Unfollowed,
+} from '../typescript-rewrite/export-rename.ts';
 import type { FileRewrite } from '../typescript-rewrite/file-rewrite.ts';
 import { rewriteTypeScript } from '../typescript-rewrite/rewrite-typescript.ts';
 import { SqliteDatabaseWraps } from '../typescript-rewrite/sqlite-database-wraps.ts';
+import { StaySteps } from '../typescript-rewrite/stay-steps.ts';
 import {
   importBindings,
   initializer,
@@ -12,6 +17,7 @@ import {
   moduleName,
   statementCall,
 } from '../typescript-rewrite/syntax.ts';
+import { sourceFiles } from '../workspace.ts';
 
 const name = 'move-sqlite-queue-and-notify-to-database';
 
@@ -29,21 +35,13 @@ type NotifyOptions =
 type Export =
   | Store
   | NotifyOptions
-  | 'SqliteJobQueueSettings'
   | 'SqliteJobQueueOptions'
   | 'NotificationsThread'
   | 'open';
 
 /** The modules this reads, and their exports that the new API changes. */
 const exportsOf = new Map<string, ReadonlySet<Export>>([
-  [
-    queue,
-    new Set<Export>([
-      'SqliteJobQueue',
-      'SqliteJobQueueSettings',
-      'SqliteJobQueueOptions',
-    ]),
-  ],
+  [queue, new Set<Export>(['SqliteJobQueue', 'SqliteJobQueueOptions'])],
   [
     notify,
     new Set<Export>([
@@ -59,20 +57,18 @@ const exportsOf = new Map<string, ReadonlySet<Export>>([
 
 /** The imports that go when the rewritten file no longer reads them. */
 const unusedImports = new Map<string, ReadonlySet<string>>([
-  [queue, new Set(['SqliteJobQueue', 'SqliteJobQueueSettings'])],
+  [queue, new Set(['SqliteJobQueue'])],
   [notify, new Set(['Notifications'])],
   [sqliteOpen, new Set(['open'])],
 ]);
 
 /** A name the new code needs, by the module that exports it. */
-type Needed =
-  'SqliteDatabase' | 'open' | 'WriteAheadLog' | 'SqliteJobQueueOptions';
+type Needed = 'SqliteDatabase' | 'open' | 'WriteAheadLog';
 
 const moduleOf: Readonly<Record<Needed, string>> = {
   SqliteDatabase: '@zukhruf/database/sqlite',
   open: sqliteOpen,
   WriteAheadLog: sqliteOpen,
-  SqliteJobQueueOptions: queue,
 };
 
 const journal = "{ journal: new WriteAheadLog({ synchronous: 'full' }) }";
@@ -111,7 +107,8 @@ function queuePathStep(path: string): string {
  * new WriteAheadLog({ synchronous: 'full' }) })), and the close the host now
  * owes is a next step; NotificationsThread.create(O) becomes new
  * NotificationsThread(O); SqliteJobQueueSettings becomes
- * SqliteJobQueueOptions; the imports follow, and the nearest package.json
+ * SqliteJobQueueOptions, in JavaScript files too, and a file that exports it
+ * keeps the name of its export; the imports follow, and the nearest package.json
  * that declares @zukhruf/sqlite-queue or @zukhruf/sqlite-notify gets
  * @zukhruf/database, and @zukhruf/sqlite-open when the file opens one, at
  * that range. A use this cannot rewrite for sure stays, and is a next step with its
@@ -122,7 +119,8 @@ function queuePathStep(path: string): string {
 export default async function moveSqliteQueueAndNotifyToDatabase(
   tree: Tree,
 ): Promise<{ nextSteps: string[] }> {
-  const changed: ts.SourceFile[] = [];
+  const files = renameSettings(tree);
+  let changed = files.values().some(({ renamed }) => renamed);
   const { nextSteps } = await rewriteTypeScript(tree, {
     name,
     reads: [queue, notify],
@@ -134,17 +132,102 @@ export default async function moveSqliteQueueAndNotifyToDatabase(
       alongside: [sqliteOpen],
     },
     rewrite: (file) => {
-      const rewrite = new Rewrite(file);
+      const before = files.get(file.path);
+      file.nextSteps.push(...(before?.nextSteps ?? []));
+      const rewrite = new Rewrite(file, before?.source ?? file.source);
       rewrite.visit(file.source);
       rewrite.finish();
-      if (file.changes.length > 0) changed.push(file.source);
+      if (file.changes.length > 0) changed = true;
     },
   });
-  if (changed.length > 0)
+  if (changed)
     nextSteps.push(
       `${name}: a SQLite file that @zukhruf/sqlite-notify or @zukhruf/sqlite-queue 0.8.x made holds the table zukhruf_notify_version, which the notifications of this release refuse with SchemaDriftError (sqlite-notify ADR 0017): each listen or notify on it, and a queue's send to a notify queue, throws, and a queue's start with useListenNotify warns listen_notify_unavailable and polls; run DROP TABLE zukhruf_notify_version once on each such file, or delete the file, which loses the jobs that still wait in it, by hand.`,
     );
-  return { nextSteps };
+  const inJavaScript = files
+    .entries()
+    .flatMap(([path, file]) => (isJavaScript(path) ? file.nextSteps : []));
+  return { nextSteps: [...inJavaScript, ...nextSteps] };
+}
+
+const oldSettings = 'SqliteJobQueueSettings';
+const newSettings = 'SqliteJobQueueOptions';
+
+/** One file that names the queue, after the rename of SqliteJobQueueSettings. */
+interface RenamedFile {
+  /** Its text before the rename, where each SqliteJobQueueOptions is the host's own. */
+  readonly source: ts.SourceFile;
+  readonly renamed: boolean;
+  readonly nextSteps: readonly string[];
+}
+
+/**
+ * Renames SqliteJobQueueSettings in each source file, by its path. It runs
+ * before the other rewrites, since they replace a whole new
+ * SqliteJobQueue(…), which can hold a use.
+ */
+function renameSettings(tree: Tree): Map<string, RenamedFile> {
+  const names = new Map([[oldSettings, newSettings]]);
+  const rename = new ExportRename({ module: queue, names });
+  const stays = new StaySteps({ module: queue, names });
+  const files = new Map<string, RenamedFile>();
+  for (const path of sourceFiles(tree)) {
+    if (path.split('/').includes('dist')) continue;
+    const before = tree.read(path, 'utf8');
+    if (!before?.includes(queue)) continue;
+    const source = ts.createSourceFile(path, before, ts.ScriptTarget.Latest);
+    const result = rename.in(source);
+    const renamed = result.renamed.length > 0;
+    if (renamed)
+      tree.write(path, applyChangesToString(before, result.changes()));
+    const steps = [
+      ...result.renamed.flatMap((fact) => {
+        const uses = 'uses' in fact ? fact.uses : [];
+        const places =
+          uses.length === 0 && 'specifier' in fact ? [fact.specifier] : uses;
+        return places.map(({ start }) => ({
+          start,
+          message: `${oldSettings} becomes ${newSettings}`,
+        }));
+      }),
+      ...result.unfollowed
+        .filter((place) => !hasImportStep(source, place))
+        .map((place) => {
+          const { what, step } = stays.for(place);
+          return {
+            start: place.start,
+            message: `${what}, so it stays; ${step} by hand.`,
+          };
+        }),
+    ].toSorted((a, b) => a.start - b.start);
+    files.set(path, {
+      source,
+      renamed,
+      nextSteps: steps.map(
+        ({ start, message }) =>
+          `${name}: ${path}:${source.getLineAndCharacterOfPosition(start).line + 1} ${message}`,
+      ),
+    });
+  }
+  return files;
+}
+
+/** Whether a place passes on an import() of the queue, which the other rewrites name in a step of their own, in a TypeScript file alone. */
+function hasImportStep(source: ts.SourceFile, place: Unfollowed): boolean {
+  if (place.kind !== 'passed-on' || isJavaScript(source.fileName)) return false;
+  const holdsImport = (node: ts.Node): boolean =>
+    (ts.isCallExpression(node) &&
+      loadedModule(node) === queue &&
+      place.start <= node.getStart(source) &&
+      node.getEnd() <= place.end) ||
+    (ts.forEachChild(node, (child) => holdsImport(child) || undefined) ??
+      false);
+  return holdsImport(source);
+}
+
+/** Whether rewriteTypeScript leaves out the file at `path`. */
+function isJavaScript(path: string): boolean {
+  return /\.[cm]?jsx?$/.test(path);
 }
 
 /** What becomes of a statement that calls install of a store. */
@@ -161,15 +244,16 @@ type Install =
       readonly step: string;
     };
 
-/** The rewrites of one file, from its first parse. */
+/** The rewrites of one file, after the rename. */
 class Rewrite {
   readonly #file: FileRewrite<Needed>;
   readonly #bindings: ReadonlyMap<string, Export>;
   readonly #wraps: SqliteDatabaseWraps<Needed>;
 
-  constructor(file: FileRewrite<Needed>) {
+  /** `before` is the file before the rename, so that a SqliteJobQueueOptions that the rename wrote is no binding here. */
+  constructor(file: FileRewrite<Needed>, before: ts.SourceFile) {
     this.#file = file;
-    this.#bindings = importBindings(file.source, exportsOf);
+    this.#bindings = importBindings(before, exportsOf);
     this.#wraps = new SqliteDatabaseWraps(file);
   }
 
@@ -441,7 +525,7 @@ class Rewrite {
       visitArguments();
       return true;
     }
-    // A spread of the queue's options is a SqliteJobQueueSettings, which has
+    // A spread of the queue's options is a SqliteJobQueueOptions, which has
     // no path and no database, so it stays as it is (queue ADR 0015).
     const named =
       store === 'SqliteJobQueue'
@@ -553,21 +637,10 @@ class Rewrite {
     );
   }
 
-  /** A use of SqliteJobQueueSettings, SqliteJobQueueOptions or a removed option type of notify. */
+  /** A use of SqliteJobQueueOptions or a removed option type of notify. */
   #typeUse(node: ts.Identifier): void {
     const exported = this.#bindings.get(node.text);
     if (exported === undefined || !isUse(node)) return;
-    if (exported === 'SqliteJobQueueSettings') {
-      this.#file.replace(
-        node,
-        this.#file.imports.type('SqliteJobQueueOptions'),
-      );
-      this.#file.nextStep(
-        node,
-        'SqliteJobQueueSettings becomes SqliteJobQueueOptions',
-      );
-      return;
-    }
     if (exported === 'SqliteJobQueueOptions') {
       if (readsPathOrDatabase(node))
         this.#file.byHand(
@@ -585,7 +658,7 @@ class Rewrite {
     );
   }
 
-  /** `export { … } from '<queue or notify>'`, or a local export of a changed type. */
+  /** `export { … } from '<queue or notify>'`, or a local export, of a removed option type. */
   #export(node: ts.ExportDeclaration): void {
     const module = loadedModule(node);
     const clause = node.exportClause;
@@ -599,12 +672,7 @@ class Rewrite {
               .get(module)
               ?.values()
               .find((each) => each === named);
-      if (exported === 'SqliteJobQueueSettings')
-        this.#file.nextStep(
-          element,
-          'exports SqliteJobQueueSettings, which is SqliteJobQueueOptions now, so it stays; export SqliteJobQueueOptions, and rename it in the files that import it, by hand.',
-        );
-      else if (exported !== undefined && isNotifyOptions(exported))
+      if (exported !== undefined && isNotifyOptions(exported))
         this.#file.nextStep(
           element,
           `exports ${exported}, which ${notify} no longer exports, so it stays; drop it, and ${notifyOptionSteps[exported]} in the files that import it, by hand.`,

@@ -338,6 +338,98 @@ export const defaults: Partial<SqliteJobQueueOptions> = { schedule: false };
   ]);
 });
 
+test('SqliteJobQueueSettings in the options of a queue becomes SqliteJobQueueOptions, and the queue takes new SqliteDatabase(database)', async () => {
+  const tree = sqliteTree();
+  const path = 'apps/api/src/queue.ts';
+  tree.write(
+    path,
+    `import { SqliteJobQueue, type SqliteJobQueueSettings } from '@zukhruf/sqlite-queue';
+
+export const queue = new SqliteJobQueue({ database: connection, ...(settings as SqliteJobQueueSettings) });
+`,
+  );
+
+  const { nextSteps } = await moveSqliteQueueAndNotifyToDatabase(tree);
+
+  assert.equal(
+    tree.read(path, 'utf8'),
+    `import { SqliteJobQueue, type SqliteJobQueueOptions } from '@zukhruf/sqlite-queue';
+import { SqliteDatabase } from '@zukhruf/database/sqlite';
+
+export const queue = new SqliteJobQueue(new SqliteDatabase(connection), { ...(settings as SqliteJobQueueOptions) });
+`,
+  );
+  assert.deepEqual(nextSteps, [
+    `${prefix} ${path}:3 SqliteJobQueueSettings becomes SqliteJobQueueOptions`,
+    `${prefix} ${path}:3 new SqliteJobQueue({ database: connection, … }) becomes new SqliteJobQueue(new SqliteDatabase(connection), { … })`,
+    `${prefix} package.json gets @zukhruf/database ^0.8.70 in dependencies, the range of its @zukhruf/sqlite-queue; run npm install`,
+    dropNotifyVersion,
+  ]);
+});
+
+void test.each(
+  [
+    {
+      title: 'a re-export keeps the name that the file exports',
+      before:
+        "export type { SqliteJobQueueSettings } from '@zukhruf/sqlite-queue';",
+      after:
+        "export type { SqliteJobQueueOptions as SqliteJobQueueSettings } from '@zukhruf/sqlite-queue';",
+      line: 1,
+    },
+    {
+      title: 'an import that the file exports keeps the name of the export',
+      before: `import type { SqliteJobQueueSettings } from '@zukhruf/sqlite-queue';
+
+export type { SqliteJobQueueSettings };`,
+      after: `import type { SqliteJobQueueOptions } from '@zukhruf/sqlite-queue';
+
+export type { SqliteJobQueueOptions as SqliteJobQueueSettings };`,
+      line: 3,
+    },
+    {
+      title: 'an import under another name keeps that name',
+      before: `import type { SqliteJobQueueSettings as Settings } from '@zukhruf/sqlite-queue';
+
+export declare const settings: Settings;`,
+      after: `import type { SqliteJobQueueOptions as Settings } from '@zukhruf/sqlite-queue';
+
+export declare const settings: Settings;`,
+      line: 1,
+    },
+    {
+      title:
+        'an import in a file that has a SqliteJobQueueOptions keeps the old name in the file',
+      before: `import type { SqliteJobQueueSettings } from '@zukhruf/sqlite-queue';
+
+export interface SqliteJobQueueOptions extends SqliteJobQueueSettings {}`,
+      after: `import type { SqliteJobQueueOptions as SqliteJobQueueSettings } from '@zukhruf/sqlite-queue';
+
+export interface SqliteJobQueueOptions extends SqliteJobQueueSettings {}`,
+      line: 1,
+    },
+  ],
+  ({ title, before, after, line }) =>
+    test(`where SqliteJobQueueSettings becomes SqliteJobQueueOptions, ${title}, and a second run changes nothing`, async () => {
+      const tree = sqliteTree();
+      const path = 'apps/api/src/settings.ts';
+      tree.write(path, `${before}\n`);
+
+      const { nextSteps } = await moveSqliteQueueAndNotifyToDatabase(tree);
+      const once = tree.read(path, 'utf8');
+      const { nextSteps: again } =
+        await moveSqliteQueueAndNotifyToDatabase(tree);
+
+      assert.equal(once, `${after}\n`);
+      assert.deepEqual(nextSteps, [
+        `${prefix} ${path}:${line} SqliteJobQueueSettings becomes SqliteJobQueueOptions`,
+        dropNotifyVersion,
+      ]);
+      assert.equal(tree.read(path, 'utf8'), once);
+      assert.deepEqual(again, []);
+    }),
+);
+
 void test.each(
   [
     {
@@ -590,6 +682,208 @@ try {
     }),
 );
 
+void test.each(
+  [
+    {
+      title: 'its own import',
+      before: `import type { SqliteJobQueueSettings } from '@zukhruf/sqlite-queue';
+
+type Settings = Omit<SqliteJobQueueSettings, 'path'>;`,
+      after: `import type { SqliteJobQueueOptions } from '@zukhruf/sqlite-queue';
+
+type Settings = Omit<SqliteJobQueueOptions, 'path'>;`,
+      renamed: 3,
+      stays: [],
+    },
+    {
+      title: 'an import under another name',
+      before: `import type { SqliteJobQueueSettings as Named } from '@zukhruf/sqlite-queue';
+
+type Settings = Omit<Named, 'path'>;`,
+      after: `import type { SqliteJobQueueOptions as Named } from '@zukhruf/sqlite-queue';
+
+type Settings = Omit<Named, 'path'>;`,
+      renamed: 1,
+      stays: [],
+    },
+    {
+      title:
+        'an import beside the SqliteJobQueueOptions of the host, whose read of path does',
+      before: `import type { SqliteJobQueueOptions, SqliteJobQueueSettings } from '@zukhruf/sqlite-queue';
+
+type Settings = Omit<SqliteJobQueueSettings, 'path'>;
+type Options = Omit<SqliteJobQueueOptions, 'path'>;`,
+      after: `import type { SqliteJobQueueOptions, SqliteJobQueueOptions as SqliteJobQueueSettings } from '@zukhruf/sqlite-queue';
+
+type Settings = Omit<SqliteJobQueueSettings, 'path'>;
+type Options = Omit<SqliteJobQueueOptions, 'path'>;`,
+      renamed: 1,
+      stays: [4],
+    },
+  ],
+  ({ title, before, after, renamed, stays }) =>
+    test(`a type argument that names path beside SqliteJobQueueSettings gives no step for a read of path, through ${title}`, async () => {
+      const tree = sqliteTree();
+      const path = 'apps/api/src/settings.ts';
+      tree.write(path, `${before}\n`);
+
+      const { nextSteps } = await moveSqliteQueueAndNotifyToDatabase(tree);
+
+      assert.equal(tree.read(path, 'utf8'), `${after}\n`);
+      assert.deepEqual(nextSteps, [
+        `${prefix} ${path}:${renamed} SqliteJobQueueSettings becomes SqliteJobQueueOptions`,
+        ...stays.map(
+          (line) =>
+            `${prefix} ${path}:${line} reads path or database of SqliteJobQueueOptions, which no longer has them, so it stays; ${optionsStep} by hand.`,
+        ),
+        dropNotifyVersion,
+      ]);
+    }),
+);
+
+const renamed =
+  'SqliteJobQueueOptions in place of SqliteJobQueueSettings by hand.';
+const namespaceStep =
+  "imports '@zukhruf/sqlite-queue' as a namespace, whose install, create and options this cannot follow, so it stays; build each store over a SqliteDatabase by hand.";
+const importStep =
+  "loads '@zukhruf/sqlite-queue' with import(), whose install, create and options this cannot follow, so it stays; build each store over a SqliteDatabase by hand.";
+const passedOnStep = `exports or passes on the whole of '@zukhruf/sqlite-queue', so it stays; where the code that takes it reads an old name, read ${renamed}`;
+
+void test.each(
+  [
+    {
+      title: 'an export * of the queue',
+      path: 'apps/api/src/index.ts',
+      code: "export * from '@zukhruf/sqlite-queue';",
+      steps: [
+        `1 re-exports every name of '@zukhruf/sqlite-queue', which no longer exports SqliteJobQueueSettings, so it stays; where a module takes an old name from this file, take ${renamed}`,
+      ],
+    },
+    {
+      title: 'a require() of the queue',
+      path: 'apps/api/src/index.ts',
+      code: `const queue = require('@zukhruf/sqlite-queue');
+export type Settings = queue.SqliteJobQueueSettings;`,
+      steps: [
+        `1 loads '@zukhruf/sqlite-queue' with a require() that the rename cannot follow, so it stays; where an old name is read from its value, read ${renamed}`,
+      ],
+    },
+    {
+      title: 'code in a string that imports SqliteJobQueueSettings',
+      path: 'apps/api/src/index.ts',
+      code: `export const code = "import type { SqliteJobQueueSettings } from '@zukhruf/sqlite-queue';";`,
+      steps: [
+        `1 has a text or a comment that names '@zukhruf/sqlite-queue' with SqliteJobQueueSettings, so it stays; where it means an export of the module, write ${renamed}`,
+      ],
+    },
+    {
+      title: 'the name of the queue as a string',
+      path: 'apps/api/src/index.ts',
+      code: `mock.module('@zukhruf/sqlite-queue', () => ({ SqliteJobQueueSettings: {} }));`,
+      steps: [
+        `1 names '@zukhruf/sqlite-queue' in a string, so it stays; where the code around it has an old name, write ${renamed}`,
+      ],
+    },
+    {
+      title: 'a cast of a namespace of the queue',
+      path: 'apps/api/src/index.ts',
+      code: `import * as queue from '@zukhruf/sqlite-queue';
+export const settings = (queue as any).SqliteJobQueueSettings;`,
+      steps: [
+        `2 reads '@zukhruf/sqlite-queue' through a cast, which hides its names from the rename, so it stays; where an old name is read through it, read ${renamed}`,
+        `1 ${namespaceStep}`,
+      ],
+    },
+    {
+      title: 'a read of a namespace of the queue by a computed key',
+      path: 'apps/api/src/index.ts',
+      code: `import * as queue from '@zukhruf/sqlite-queue';
+const key = 'SqliteJobQueueSettings';
+export const settings = queue[key];`,
+      steps: [
+        `3 reads '@zukhruf/sqlite-queue' by a key that is no plain name, so it stays; where the key is an old name, read ${renamed}`,
+        `1 ${namespaceStep}`,
+      ],
+    },
+    {
+      title: 'an export of a namespace of the queue',
+      path: 'apps/api/src/index.ts',
+      code: `import * as queue from '@zukhruf/sqlite-queue';
+export { queue };`,
+      steps: [`2 ${passedOnStep}`, `1 ${namespaceStep}`],
+    },
+    {
+      title: 'a declaration of the module of the queue',
+      path: 'apps/api/src/queue.d.ts',
+      code: `declare module '@zukhruf/sqlite-queue' {
+  interface SqliteJobQueueSettings {}
+}`,
+      steps: [
+        `1 has a declare module of '@zukhruf/sqlite-queue', or an import or a re-export of it inside a block, so it stays; where an old name is in it, write ${renamed}`,
+      ],
+    },
+    {
+      title: 'a reference to the types of the queue',
+      path: 'apps/api/src/queue.d.ts',
+      code: '/// <reference types="@zukhruf/sqlite-queue" />',
+      steps: [
+        `1 loads the types of '@zukhruf/sqlite-queue' with a reference directive, so it stays; where an old name is read through them, read ${renamed}`,
+      ],
+    },
+    {
+      title:
+        'an export of an import() of the queue, whose own step names it once,',
+      path: 'apps/api/src/index.ts',
+      code: "export const queue = await import('@zukhruf/sqlite-queue');",
+      steps: [`1 ${importStep}`],
+    },
+    {
+      title:
+        'an export of an import() of the queue in a JavaScript file, whose other rewrites do not run,',
+      path: 'apps/api/src/index.js',
+      code: "export const queue = await import('@zukhruf/sqlite-queue');",
+      steps: [`1 ${passedOnStep}`],
+    },
+  ],
+  ({ title, path, code, steps }) =>
+    test(`${title} stays, named in a next step, since SqliteJobQueueSettings can be read there`, async () => {
+      const tree = sqliteTree();
+      tree.write(path, `${code}\n`);
+
+      const { nextSteps } = await moveSqliteQueueAndNotifyToDatabase(tree);
+
+      assert.equal(tree.read(path, 'utf8'), `${code}\n`);
+      assert.deepEqual(
+        nextSteps,
+        steps.map((step) => `${prefix} ${path}:${step}`),
+      );
+    }),
+);
+
+test('the next steps of a file stand together, the renames of SqliteJobQueueSettings first', async () => {
+  const tree = sqliteTree();
+  const paths = ['apps/api/src/a.ts', 'apps/api/src/b.ts'];
+  for (const path of paths)
+    tree.write(
+      path,
+      `import { SqliteJobQueue, type SqliteJobQueueSettings } from '@zukhruf/sqlite-queue';
+
+SqliteJobQueue.install(database, { rows: 'keep' });
+export declare const settings: SqliteJobQueueSettings;
+`,
+    );
+
+  const { nextSteps } = await moveSqliteQueueAndNotifyToDatabase(tree);
+
+  assert.deepEqual(nextSteps, [
+    ...paths.flatMap((path) => [
+      `${prefix} ${path}:4 SqliteJobQueueSettings becomes SqliteJobQueueOptions`,
+      `${prefix} ${path}:3 drops SqliteJobQueue.install(…): new SqliteJobQueue makes its tables at its first call`,
+    ]),
+    dropNotifyVersion,
+  ]);
+});
+
 test('a file that wraps one connection in two SqliteDatabases is named in a next step at each rewrite, since one connection takes one SqliteDatabase', async () => {
   const tree = sqliteTree();
   const path = 'apps/api/src/store.ts';
@@ -630,14 +924,13 @@ export const other = new SqliteDatabase(replica);
   ]);
 });
 
-test('a namespace import, an import() and an export of a changed type of the queue or notify stay, named in a next step, since this cannot follow what they read', async () => {
+test('a namespace import, an import() and an export of a removed type of notify stay, named in a next step, since this cannot follow what they read', async () => {
   const tree = sqliteTree();
   const path = 'apps/api/src/index.ts';
   const before = `import * as queues from '@zukhruf/sqlite-queue';
 
 const notify = await import('@zukhruf/sqlite-notify/thread');
 export { type FileOptions, Notifications } from '@zukhruf/sqlite-notify';
-export type { SqliteJobQueueSettings } from '@zukhruf/sqlite-queue';
 `;
   tree.write(path, before);
 
@@ -648,7 +941,6 @@ export type { SqliteJobQueueSettings } from '@zukhruf/sqlite-queue';
     `${prefix} ${path}:1 imports '@zukhruf/sqlite-queue' as a namespace, whose install, create and options this cannot follow, so it stays; build each store over a SqliteDatabase by hand.`,
     `${prefix} ${path}:3 loads '@zukhruf/sqlite-notify/thread' with import(), whose install, create and options this cannot follow, so it stays; build each store over a SqliteDatabase by hand.`,
     `${prefix} ${path}:4 exports FileOptions, which @zukhruf/sqlite-notify no longer exports, so it stays; drop it, and type the options of a thread as ConstructorParameters<typeof NotificationsThread>[0], and give a Notifications new SqliteDatabase(open(<its path>, ${journal})) of '@zukhruf/database/sqlite' and '@zukhruf/sqlite-open' in the files that import it, by hand.`,
-    `${prefix} ${path}:5 exports SqliteJobQueueSettings, which is SqliteJobQueueOptions now, so it stays; export SqliteJobQueueOptions, and rename it in the files that import it, by hand.`,
   ]);
 });
 
