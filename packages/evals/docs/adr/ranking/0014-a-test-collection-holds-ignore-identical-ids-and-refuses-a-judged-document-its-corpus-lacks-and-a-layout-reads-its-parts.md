@@ -1,5 +1,7 @@
 # A test collection holds ignoreIdenticalIds and refuses a judged document its corpus lacks, and a layout reads its parts
 
+Moved on 2026-12-27 (#11270) with its code: the decision lives on as [ADR 0002 of `@capricious/collections`](https://github.com/ezzabuzaid/capricious/blob/main/packages/collections/docs/adr/0002-a-test-collection-holds-ignore-identical-ids-and-refuses-a-judged-document-its-corpus-lacks-and-a-layout-reads-its-parts.md), where a later change to it is recorded ([ranking ADR 0030](./0030-evals-holds-judgments-runs-and-measures-and-no-test-collection.md)). The text below stays as it was here.
+
 Superseded in part on 2026-12-13 (#8032) for decision 5. No measure reads `ignoreIdenticalIds`, but `RelevanceEvaluator` drops a query's own document before any measure, and `DepthPool` drops it before the cut, so the host no longer drops it ([ranking ADR 0016](./0016-a-relevance-evaluator-scores-runs-on-a-test-collection-and-a-depth-pool-pools-them-as-the-leaders-of-ranked-lists-do.md)).
 
 Status: Accepted 2026-12-13 (backlog #8018).

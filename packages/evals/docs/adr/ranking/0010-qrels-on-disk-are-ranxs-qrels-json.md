@@ -1,5 +1,7 @@
 # Qrels on disk are ranx's qrels JSON
 
+Amended on 2026-12-27 (#11270): `JsonQrelsLayout`, which the paragraphs below name as code of this package, and the folder of decision 6 are in [`@capricious/collections`](https://github.com/ezzabuzaid/capricious/tree/main/packages/collections#readme), which follows this decision. `JsonQrels` stays in `./ranking`, and the layout reads and writes `qrels.json` with it. Decisions 1 to 5, as the paragraphs below change them, hold here for `JsonQrels` ([ranking ADR 0030](./0030-evals-holds-judgments-runs-and-measures-and-no-test-collection.md)).
+
 Amended on 2026-12-27 (#11495): a query or a document whose key is the empty string is a `RefusedDataError`, as `new Qrels` refuses it: `qrels.json: a query id of the qrels is a non-empty string, not ""` ([ranking ADR 0029](./0029-an-id-is-never-the-empty-string.md)).
 
 Superseded in part on 2026-12-27 (#11270) for the message of a refused `qrels.json`. `JsonQrelsLayout` puts `qrels.json: ` before each refusal of `JsonQrels.parse`, not only for text that is not JSON, and `JsonQrels.parse`, which gets no file, names neither a file nor the format: `qrels.json: not JSON: …` and `not JSON: …`. The `SyntaxError` is still the `cause` ([ranking ADR 0028](./0028-qrels-are-also-built-row-by-row-and-a-layout-names-the-file-of-qrels-that-it-refuses.md)).

@@ -1,5 +1,7 @@
 # Qrels and a run are also JSON Lines, under the keys a host names
 
+Amended on 2026-12-27 (#11270): `JsonLinesFile`, `readQrels` and `HfDatasetLayout` (now `MtebLayout`), which the text names as code of this package, are in [`@capricious/collections`](https://github.com/ezzabuzaid/capricious/tree/main/packages/collections#readme). `JsonLinesQrels` and `JsonLinesRun` stay in `./ranking`, and decisions 1 to 4 hold ([ranking ADR 0030](./0030-evals-holds-judgments-runs-and-measures-and-no-test-collection.md)).
+
 Amended on 2026-12-27 (#11495): an id that is the empty string is a `RefusedDataError` that names its line, in the qrels and in a run. `stringify` cannot write one, since a `Qrels` and a `Run` hold none ([ranking ADR 0029](./0029-an-id-is-never-the-empty-string.md)).
 
 Superseded in part on 2026-12-27 (#11270, #9045) for decision 5 and the second place that reads an MTEB row. A host builds `Qrels` from rows with `QrelsBuilder`, which `JsonLinesQrels.parse` and `readQrels` both use; `Judgments` stays private. The type of the keys is `QrelsKeys` ([ranking ADR 0028](./0028-qrels-are-also-built-row-by-row-and-a-layout-names-the-file-of-qrels-that-it-refuses.md)).

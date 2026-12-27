@@ -274,7 +274,7 @@ The mean squared difference between the probability of each class in the answer 
 ### Ranking
 
 **Id**:
-The string that names one document or one query, the same in the corpus, the queries, the qrels and a run: ir_datasets' `doc_id` and `query_id`. It is never the empty string, which names nothing and which no line of a TREC file can hold, so each part of `./ranking` that takes ids refuses it (ranking ADR 0029). A string of white space only is an id, which the TREC formats cannot write.
+The string that names one document or one query, the same in the qrels and in a run: ir_datasets' `doc_id` and `query_id`. It is never the empty string, which names nothing and which no line of a TREC file can hold, so each part of `./ranking` that takes ids refuses it (ranking ADR 0029). A string of white space only is an id, which the TREC formats cannot write.
 _Avoid_: key, docno (trec_eval's word)
 
 **Ranked list**:
@@ -299,60 +299,28 @@ The order of the documents of one query: the score as a double from the highest,
 The queries that a score of a run counts. trec_eval's default, `'intersection'`, is the queries of the qrels that the run holds; its `-c`, `'complete'`, is every query of the qrels, and a query that the run lacks scores 0. A query of the run that the qrels lack counts in neither. `RunSamples` takes it, with no default (ranking ADR 0011).
 
 **Query**:
-What one topic asks of the corpus, by its id: a string, the default, or a host's record, such as an information need and its keywords. `Topics<Q>` and the classes that extend it hold each query as a `Q`, plain data that survives `structuredClone`. Nothing in the package reads a query: the scorers and the pool read ids only, as ranx and pytrec_eval do, and a layout reads and writes each row of `queries.jsonl` with a `QueryFormat<Q>`. `TextQuery`, the default, reads `text` and ignores the other fields, as BEIR and MTEB read a query (ranking ADR 0019).
+What one topic asks of a search system. The package knows a query by its id alone: the qrels, a run and the scores hold ids, and nothing in the package reads the text of a query, as in ranx and pytrec_eval.
 _Avoid_: question (a query may hold no question), prompt
 
-**Corpus**:
-The documents of a collection, each by its id with its `title` (optional) and its `text`. `Corpus` keeps the documents in their files and holds only the corpus index, as ir_datasets' `docs_store()` does: `size` and `has(id)` read the index, `get(id)` gives a `Promise` of one document, and `for await` gives each document in the order of its file (`docs_iter()`). It opens its file for each `get` and each pass and holds no open file. A layout builds the corpus of a file; `MemoryCorpus` is the corpus of a `Map`, for tests and for hosts that build topics in code (ranking ADR 0022).
-_Avoid_: corpus map (the corpus is no `Map`: its `get` is asynchronous, and it has no `keys` or `values`), docstore (ir_datasets' own file of documents, which the package does not build)
-
-**Corpus index**:
-The map in memory from each id of a corpus to the place of its row in the split: the byte offset of its line in JSON Lines files, or its row number in parquet files, counted on from one file to the next, so the place also names the file. A layout builds it in one pass over the files, the same pass that checks each row. It is the one part of a corpus that grows with the heap: 710 MB for the 8,841,823 passages of MS MARCO (ranking ADR 0022).
-_Avoid_: id map, offsets (a parquet index holds rows, not offsets)
-
 **Row**:
-One JSON object of a JSON Lines file, or one row of a parquet file, that `./ranking` reads: a document, a query, a grade or a ranked list. `Row` holds its fields and `where`, its place, such as `corpus.jsonl: line 2`, or `line 2` for text with no file, with which each refusal starts. `parseRow` reads one from a line. Its id is a string: a number id is its string, as BEIR's Hugging Face loader casts it, so the corpus and the qrels name a document alike. The empty string is no id, and its row is refused (ranking ADR 0029).
+One JSON object of a JSON Lines file, or one row of a file with no text, such as parquet: a grade, a ranked list, or a row that the reader of a host reads. `Row` holds its fields and `where`, its place, such as `qrels.jsonl: line 2`, or `line 2` for text with no file, with which each refusal starts. `parseRow` reads one from a line. Its id is a string: a number id is its string, as BEIR's Hugging Face loader casts it, so the qrels and a run name a document alike. The empty string is no id, and its row is refused (ranking ADR 0029).
 _Avoid_: record (a host's query, ranking ADR 0019)
 
-**Row group**:
-A block of rows of a parquet file, whose columns are compressed one by one, so a reader decodes one row group without the others. The footer of the file counts the rows of each, and names the byte range and the number of values of each of its column chunks, one chunk for each leaf of the schema. A layout refuses a file whose byte ranges or counts do not fit. hyparquet reads a corpus one row group at a time, and `get` of a parquet corpus decodes the one row group that holds its row: 1,000 rows or fewer in each Hugging Face file measured (ranking ADR 0022).
-_Avoid_: page (a part of one column inside a row group), chunk, batch
-
-**Split files**:
-The files that hold one split of one config of a Hugging Face dataset card, in order: the paths of the card, each name as it is and each glob, such as `corpus/test-*`, as its matches in the order of their bytes. `DatasetRepository` of `@zukhruf/hugging-face` gives them. A **shard** is one of these files, such as `test-00000-of-00004.parquet`, which `push_to_hub` writes at about 500 MB each. A split reads its shards one after another, as datasets' parquet builder walks them by `file_idx`, and all of them have one extension, `.jsonl` or `.parquet` (ranking ADR 0022).
-_Avoid_: partition (a word of databases for data split by a key; shards split by size), part, chunk
-
-**Topics**:
-The corpus and the queries of a collection with no grades yet, with `ignoreIdenticalIds`: TREC's word for the queries before any judgment, as trectools and PyTerrier's `get_topics()` use it; ir_datasets' `msmarco-passage/eval` is the same parts. `Topics` holds them and refuses an empty corpus, an empty list of queries, an empty query id and a corpus whose `has('')` is true (ranking ADR 0029). A depth-k pool pools from them, and `layout.readTopics(fileSystem)` reads them from a folder that has no qrels file yet (ranking ADR 0018).
-_Avoid_: unjudged collection, queries alone (the topics hold the corpus too)
-
-**Topics with qrels**:
-Topics and the qrels made so far, which judge one query of the topics or more and may leave others unjudged: the state of a collection between two judgings, as TREC keeps the judgments of earlier rounds when it pools again; ir_datasets' `msmarco-passage/dev` holds qrels for a subset of its queries the same way. `TopicsWithQrels` extends `Topics`, holds them and refuses a judged query that the queries lack and a judged document that the corpus lacks. A depth-k pool keeps their grades (ranking ADR 0018).
-_Avoid_: judged topics (ir_datasets' `/judged` subsets keep only the queries with qrels, a test collection), partial collection
-
 **Test collection**:
-The corpus, the queries and the qrels of a retrieval eval (Cranfield; TREC), with `ignoreIdenticalIds`: topics whose every query is judged. `TestCollection` extends `TopicsWithQrels`, holds them and refuses parts that do not agree: a judged query that the queries lack, a query that the qrels do not judge, and a judged document that the corpus lacks. `ignoreIdenticalIds` says that the queries are documents of the corpus under the same ids, so a ranked document whose id is its query's id is not scored (BEIR's and MTEB's `ignore_identical_ids`). A layout reads the parts and writes a `TestCollection` (ranking ADRs 0008 and 0014).
+The corpus, the queries and the qrels of a retrieval eval (Cranfield; TREC). The package holds the qrels alone. The collection, the layouts of its files, its topics and its pool are in [`@capricious/collections`](https://github.com/ezzabuzaid/capricious/tree/main/packages/collections#readme) (ranking ADR 0030).
 _Avoid_: dataset (it names any data), benchmark (a test collection with its measures)
 
-**Layout**:
-The files of a test collection and the Data Mapper that reads the corpus, the queries and the qrels from them through a `FileSystem` of `@zukhruf/fs`, as a `SplitData` (MTEB's `RetrievalSplitData`), reads the corpus and every query of a folder with no qrels yet as a `TopicsData` (`readTopics`, ranking ADR 0018), and writes `Topics` to a folder, with the qrels file only for a `TopicsWithQrels` such as a `TestCollection`: `BeirLayout` (`corpus.jsonl`, `queries.jsonl`, `qrels/<split>.tsv`), `JsonQrelsLayout` (`qrels.json` in place of the TSV) and `HfDatasetLayout` (the split files that the `configs` of a Hugging Face dataset card name, JSON Lines or parquet, ranking ADRs 0015 and 0022). A layout reads each file of the corpus and the queries in one pass as a stream, and never reads them whole. Each takes an optional `queries`, the `QueryFormat<Q>` of its rows of queries; with none it is a `Layout<string>` that reads `text` (ranking ADR 0019). Its `toJSON()` describes it, `{ format: 'beir', split }`, `{ format: 'json' }` or `{ format: 'hf', subset, split }` (ranking ADR 0013).
-_Avoid_: loader, dataset reader
-
 **Refused data**:
-What a file of a test collection, a run, scores, a verdicts or decision file or a dataset card holds and its reader does not accept, or parts read from the files that do not agree. A `RefusedDataError` says it, and no other error does: an error of the file system or a mistake in the code keeps its own class. The message for a file of a test collection, a run or scores starts with its place: the file, then the line or the row, then the reason. The reason for a verdicts or decision file starts with the JSON path (ranking ADR 0028).
+What the text of qrels, of a run, of scores or of a verdicts or decision file holds, or a row, and its reader does not accept. A `RefusedDataError` says it, and no other error does: an error of the file system or a mistake in the code keeps its own class. The message for qrels, a run or scores starts with its place, the line or the `where` of the row, then gives the reason; a host puts the file before it. The reason for a verdicts or decision file starts with the JSON path (ranking ADR 0028).
 _Avoid_: invalid argument (a caller's value, which a `RangeError` or a `TypeError` refuses), parse error (a file that parses can still be refused)
 
-**Hugging Face subset**:
-A named part of a Hugging Face dataset repository with its own corpus, queries and qrels, as MTEB's `hf_subset`: the configs `<subset>-corpus`, `<subset>-queries` and `<subset>-qrels` of the dataset card (MTEB `retrieval_dataset_loaders.py:155-200`). Each config has splits, and the splits of the qrels are the query sets, such as `dev` and `test`. `HfDatasetLayout` takes it as `subset` (ranking ADR 0015).
-_Avoid_: config (one entry of the card's `configs`; a subset has three), subset alone (in `./structured`, a subset has its own scorers)
-
 **Format**:
-How one file of qrels, of a run or of its scores is written: a Strategy with `parse(text)` and `stringify(value)`. `TrecQrels`, `BeirQrels`, `JsonQrels` and `JsonLinesQrels` implement `QrelsFormat`; `TrecRun` and `JsonLinesRun` implement `RunFormat` (the JSON Lines pair reads the keys a host names, ranking ADR 0024; `QrelsKeys` names those of a grade), whose `parse(text, { name })` is given the run's name (ranking ADR 0013, #8269). A format knows no file: its refusal starts with the line, such as `line 2: `, or is the reason alone, and a layout puts the name of the qrels file before it (ranking ADR 0028); `TrecRes` reads and writes the run scores as trec_eval's `-q` text, trectools' name for that file (ranking ADR 0016). `JsonVerdicts` reads and writes a comparison's result (ranking ADR 0017). `QueryFormat<Q>` is the format of one row of a queries file: `parse(fields)` and `stringify(query)` take and give the row's fields beside its `_id`, its `fields` give the parquet schema of each field (ranking ADR 0023), and `TextQuery` implements it for a string, `text` a UTF8 string (ranking ADR 0019).
+How one file of qrels, of a run or of its scores is written: a Strategy with `parse(text)` and `stringify(value)`. `TrecQrels`, `BeirQrels`, `JsonQrels` and `JsonLinesQrels` implement `QrelsFormat`; `TrecRun` and `JsonLinesRun` implement `RunFormat` (the JSON Lines pair reads the keys a host names, ranking ADR 0024; `QrelsKeys` names those of a grade), whose `parse(text, { name })` is given the run's name (ranking ADR 0013, #8269). A format knows no file: its refusal starts with the line, such as `line 2: `, or is the reason alone, and the host that opened the file puts its name before it (ranking ADR 0028); `TrecRes` reads and writes the run scores as trec_eval's `-q` text, trectools' name for that file (ranking ADR 0016). `JsonVerdicts` reads and writes a comparison's result (ranking ADR 0017).
 _Avoid_: parser, serializer (each names one direction)
 
 **Relevance evaluator**:
-The scorer of runs on qrels alone, as pytrec_eval's `RelevanceEvaluator(qrels, measures).evaluate(run)`, or on one test collection (ranking ADR 0026), with a list of measures, each under its own name. `RelevanceEvaluator` holds the qrels or the collection and the measures, refuses a list that names one twice, and `evaluate(run)` gives the run scores and the mean of each measure (`meanScores`, ranx's `run.mean_scores`, through `Totals`). It scores each judged query, a query that the run lacks as 0 (trec_eval's `-c`), and drops a query's own document first only when given a collection that sets `ignoreIdenticalIds` (ranking ADRs 0016 and 0026).
-_Avoid_: run scorer, evaluator alone (pytrec_eval's full name says what it evaluates)
+The scorer of runs on qrels, as pytrec_eval's `RelevanceEvaluator(qrels, measures).evaluate(run)`, with a list of measures, each under its own name. `RelevanceEvaluator` holds the qrels and the measures, refuses a list that names one twice, and `evaluate(run)` gives the run scores and the mean of each measure (`meanScores`, ranx's `run.mean_scores`, through `Totals`). It scores each judged query, a query that the run lacks as 0 (trec_eval's `-c`), and keeps every document of the run at its rank (ranking ADRs 0016, 0026 and 0030).
+_Avoid_: run scorer, retrieval evaluator (the scorer of a test collection, in `@capricious/collections`), evaluator alone (pytrec_eval's full name says what it evaluates)
 
 **Run scores**:
 The value of each measure for each query of one run, and the run's name: the lines of trec_eval's `-q` output, ranx's `run.scores`. `RunScores` holds them as measure → query → value. The `all` line of each measure in the `-q` text is trec_eval's mean, a plain sum over the count, which can differ from `meanScores` in the last bit (ranking ADR 0016).
@@ -394,7 +362,7 @@ The lowest grade that a binary measure reads as relevant: trec_eval's `-l`, ir_m
 The documents that a test collection graded, as trec_eval reads the qrels: each document that the qrels hold. A grade below 0 is in the pool but unjudged, such as a document that a sampled pool did not grade (trec_eval's `RELVALUE_UNJUDGED`); a document that the qrels do not hold is not in the pool (`RELVALUE_NONPOOL`).
 
 **Depth-k pool**:
-TREC's pool of the pairs to judge: for each query of the topics, the union of each run's first k documents in trec_eval's order (trectools' `TrecPoolMaker.make_pool(runs, strategy="topX")`, which pools from the runs with no qrels). `DepthPool({ depth }).pool(topics, runs)` gives a `Pool`: of `TopicsWithQrels`, a `TestCollection` among them, a pair that their qrels grade keeps its human grade, and any other pooled pair, those of a query that the qrels do not judge too, gets -1, in the pool but not judged; of plain `Topics`, every pooled pair gets -1 (ranking ADR 0018). With `ignoreIdenticalIds`, a query's own document leaves each list before the cut. `select('to-grade')` gives the pairs whose grade is below 0, the ones a judge grades (ranking ADR 0016).
+TREC's pool of the pairs to judge: for each query, the union of each run's first k documents in trec_eval's order (trectools' `TrecPoolMaker.make_pool(runs, strategy="topX")`). The package builds none. It scores the qrels that come from one, where a pair that nobody graded has a grade below 0 (ranking ADR 0004), and `Coverage` names its k.
 _Avoid_: pool alone outside `./ranking` (`@zukhruf/pool` is a worker pool), hole (BEIR's word)
 
 **Unjudged document**:
@@ -523,10 +491,6 @@ The actual record is parsed and agrees with a valid JSON Schema. A scorer that i
 
 **All matched**:
 Every leaf pair of a comparison agrees, and every item has a pair. Under the null rule, a null leaf does not count on either side.
-
-### Hugging Face cards
-
-Card, config, split, pattern, data file and problem are words of [`@zukhruf/hugging-face`](../hugging-face/CONTEXT.md), whose card `HfDatasetLayout` of `./ranking` reads and writes. All splits of a config share its column types, which datasets takes from the parquet schema of the config's first file (ranking ADR 0023). A subset of `./ranking` is three configs, where the Hub calls one config a subset.
 
 ### Reports
 

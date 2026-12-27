@@ -1,5 +1,7 @@
 # A layout reads and writes a test collection, and a format parses and stringifies one file
 
+Superseded in part on 2026-12-27 (#11270) for the layouts. `Layout`, `BeirLayout`, `JsonQrelsLayout` and `TestCollection` are in [`@capricious/collections`](https://github.com/ezzabuzaid/capricious/tree/main/packages/collections#readme), and `HfDatasetLayout` is `MtebLayout` there. The formats stay in `./ranking` as this record says, and `@zukhruf/fs` is a dependency of the tests of evals only ([ranking ADR 0030](./0030-evals-holds-judgments-runs-and-measures-and-no-test-collection.md)).
+
 Superseded in part on 2026-12-17 (#8326) for `write`. `layout.write(topics, directory)` takes `Topics` and writes the qrels only of a `TopicsWithQrels`, of which a `TestCollection` is one, so a host writes topics with no grades yet and no stand-in judgment ([ranking ADR 0021](./0021-a-layout-writes-topics-and-the-qrels-only-of-topics-that-hold-qrels.md)).
 
 Superseded in part on 2026-12-14 (#8269) for `RunFormat`: its `parse(text, { name })` is given the run's name, since the file of a run that answered no query holds none ([ranking ADR 0009](./0009-a-trec-run-is-a-run-and-the-cores-scorecard-run-takes-another-name.md)).

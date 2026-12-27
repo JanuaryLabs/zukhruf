@@ -1,5 +1,7 @@
 # A relevance evaluator scores runs on a test collection, and a depth pool pools them, as the leaders of ranked lists do
 
+Superseded in part on 2026-12-27 (#11270) for decisions 1, 2, 6 and 7. `RelevanceEvaluator` takes `Qrels` alone. `RetrievalEvaluator` of [`@capricious/collections`](https://github.com/ezzabuzaid/capricious/tree/main/packages/collections#readme) takes a `TestCollection` and applies its `ignoreIdenticalIds`, and `DepthPool` and `Pool` are in that package. The evaluation of a run, its query set and `TrecRes` stay as decided here ([ranking ADR 0030](./0030-evals-holds-judgments-runs-and-measures-and-no-test-collection.md)).
+
 Amended on 2026-12-27 (#11495): `new Pool` refuses an empty query id or document id with a `RefusedDataError`. `RunScores` is plain data, so `TrecRes.stringify` still refuses an empty id itself, as decision 5 says ([ranking ADR 0029](./0029-an-id-is-never-the-empty-string.md)).
 
 Superseded in part on 2026-12-17 (#8963) for decision 1. `new RelevanceEvaluator(judged, measures)` takes `Qrels` alone, as pytrec_eval's `RelevanceEvaluator(qrels, measures)` does, or a `TestCollection`, whose `ignoreIdenticalIds` it applies as before ([ranking ADR 0026](./0026-a-relevance-evaluator-also-scores-runs-on-qrels-alone-as-pytrec-eval-does.md)).

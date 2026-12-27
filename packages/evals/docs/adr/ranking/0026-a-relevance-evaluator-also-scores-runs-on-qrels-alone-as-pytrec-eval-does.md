@@ -1,5 +1,7 @@
 # A relevance evaluator also scores runs on qrels alone, as pytrec_eval does
 
+Superseded in part on 2026-12-27 (#11270) for the `TestCollection` of decision 1. The constructor takes `Qrels` alone, and scores them as this record says. A host whose query ids and document ids share a namespace gives its `TestCollection` to `RetrievalEvaluator` of [`@capricious/collections`](https://github.com/ezzabuzaid/capricious/tree/main/packages/collections#readme), so the flag still lives only in a collection ([ranking ADR 0030](./0030-evals-holds-judgments-runs-and-measures-and-no-test-collection.md)).
+
 Status: Accepted 2026-12-17 (backlog #8963). It changes [ranking ADR 0016](./0016-a-relevance-evaluator-scores-runs-on-a-test-collection-and-a-depth-pool-pools-them-as-the-leaders-of-ranked-lists-do.md), decision 1, in part: the constructor takes `Qrels` or a `TestCollection`.
 
 Decision-makers: the zukhruf session that closed the gaps of agent-plugin #8963, from the sources of the leaders and the measurements below.

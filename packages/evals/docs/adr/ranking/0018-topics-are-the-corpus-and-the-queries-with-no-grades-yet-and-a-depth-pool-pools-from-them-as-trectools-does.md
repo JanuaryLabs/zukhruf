@@ -1,5 +1,7 @@
 # Topics are the corpus and the queries with no grades yet, and a depth pool pools from them, as trectools does
 
+Moved on 2026-12-27 (#11270) with its code: the decision lives on as [ADR 0004 of `@capricious/collections`](https://github.com/ezzabuzaid/capricious/blob/main/packages/collections/docs/adr/0004-topics-are-the-corpus-and-the-queries-with-no-grades-yet-and-a-depth-pool-pools-from-them-as-trectools-does.md), where a later change to it is recorded ([ranking ADR 0030](./0030-evals-holds-judgments-runs-and-measures-and-no-test-collection.md)). The text below stays as it was here.
+
 Amended on 2026-12-27 (#11495) for decision 1: `Topics` also refuses an empty query id, and a `Corpus` whose `has('')` is true, each with a `RefusedDataError` ([ranking ADR 0029](./0029-an-id-is-never-the-empty-string.md)).
 
 Status: Accepted 2026-12-14 (backlog #8128). Decisions 2 and 3 amended the same day (backlog #8260, approved by Ezz): `TopicsWithQrels`, topics with the qrels made so far for some of their queries, sits between `Topics` and `TestCollection`, and `pool` keeps its grades, so topics after a first judging pool once, with the grades so far, as TREC keeps the judgments of earlier rounds when it pools again.

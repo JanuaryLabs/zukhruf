@@ -1,5 +1,7 @@
 # One package, with a subpath for each shape of answer
 
+Amended 2026-12-27 (#11270) by [ranking ADR 0030](./ranking/0030-evals-holds-judgments-runs-and-measures-and-no-test-collection.md): the test collection, its files and its pool left `./ranking` for [`@capricious/collections`](https://github.com/ezzabuzaid/capricious/tree/main/packages/collections#readme). To read a corpus scores no answer, so the one concept of this record holds with no exception. Rule 3 holds for `./ranking` again: the three hyparquet packages, which were dependencies and not optional peers, are gone.
+
 Status: Accepted 2026-11-07 by Ezz ("Approved, start #3888").
 
 Amended 2026-12-16 by [ADR 0021](0021-a-hugging-face-dataset-card-is-a-subpath-that-ranking-imports.md): `./hugging-face` is a subpath that is not a family, and `./ranking` imports it (rule 1).

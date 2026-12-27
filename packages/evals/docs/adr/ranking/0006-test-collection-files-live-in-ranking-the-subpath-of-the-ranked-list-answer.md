@@ -1,5 +1,7 @@
 # Test-collection files live in ./ranking, the subpath of the ranked-list answer
 
+Superseded in part on 2026-12-27 (#11270) for `TestCollection` and the files of a corpus and of queries. The collection, its files and its pool are in [`@capricious/collections`](https://github.com/ezzabuzaid/capricious/tree/main/packages/collections#readme). `Qrels`, `Run` and `RunSamples` are still exports of `./ranking`, with no new subpath ([ranking ADR 0030](./0030-evals-holds-judgments-runs-and-measures-and-no-test-collection.md)).
+
 Status: Accepted 2026-12-10 by Ezz ("Build it", backlog #7501).
 
 Decision-makers: Ezz, on the home of the work ("Revive all of #7501", 2026-12-10: the REVIVED note of #7501 puts the item back in `@zukhruf/evals`); the zukhruf session 0271221c, on the subpath, from package ADR 0001 and the copies below.

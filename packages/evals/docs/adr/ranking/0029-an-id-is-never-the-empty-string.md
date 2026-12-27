@@ -1,5 +1,7 @@
 # An id is never the empty string
 
+Amended on 2026-12-27 (#11270): `Topics`, `Pool`, `MemoryCorpus`, `Corpus`, `QueryFormat` and the layouts, which the text names as code of this package, are in [`@capricious/collections`](https://github.com/ezzabuzaid/capricious/tree/main/packages/collections#readme) with their tests. That package follows this decision, with a recorded copy of `emptyId` (#11561). So decision 5, and decision 2 for `new Topics`, `new Pool` and `new MemoryCorpus`, are about code there. Decisions 1, 3, 4, 6 and 7 hold here, for `Qrels`, `Run` and the formats ([ranking ADR 0030](./0030-evals-holds-judgments-runs-and-measures-and-no-test-collection.md)).
+
 Status: Accepted 2026-12-27 (backlog #11495).
 
 Decision-makers: Ezz, on the refusal of a row: to "A row whose id is the empty string is read today, with the id "". What should @zukhruf/evals do (#11495)?" he answered "Refuse it (Recommended)", over "Keep it, pin it" (2026-12-27). The zukhruf session of #11495, on the same rule for each object and on the classes and the words, from the facts below.

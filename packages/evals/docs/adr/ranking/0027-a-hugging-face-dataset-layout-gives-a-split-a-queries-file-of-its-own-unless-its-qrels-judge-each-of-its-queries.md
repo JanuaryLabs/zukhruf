@@ -1,5 +1,7 @@
 # A Hugging Face dataset layout gives a split a queries file of its own unless its qrels judge each of its queries
 
+Moved on 2026-12-27 (#11270) with its code: the decision lives on as [ADR 0009 of `@capricious/collections`](https://github.com/ezzabuzaid/capricious/blob/main/packages/collections/docs/adr/0009-a-hugging-face-dataset-layout-gives-a-split-a-queries-file-of-its-own-unless-its-qrels-judge-each-of-its-queries.md), where a later change to it is recorded ([ranking ADR 0030](./0030-evals-holds-judgments-runs-and-measures-and-no-test-collection.md)). The text below stays as it was here.
+
 Status: Accepted 2026-12-26 (backlog #9635).
 
 Decision-makers: Ezz, on two splits. On 2026-12-25, asked "evals #9635: one queries file per split (changes ranking ADR 0015 and 0021)?", he chose "Go": one queries file for each split, as MTEB's writer has. On 2026-12-26, asked whether to finish with the supported card shapes stated or to stop, he answered, dictated, to use defensive programming. So `write` refuses what it does not know. The zukhruf session of #9635, on the list and the checks below, from the sources of the leaders and the folders that it wrote and loaded.

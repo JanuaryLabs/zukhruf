@@ -881,7 +881,7 @@ class FileNotFoundError extends Error {
 
 **Design for review**
 
-- [Read-only file systems](./docs/design/file-systems/README.md): the API on paper of the read-only file systems, built in 75331964 (#7891), whose Hugging Face file system ADR 0018 removed; its recipes run on the layouts of `@zukhruf/evals/ranking` (#7920).
+- [Read-only file systems](./docs/design/file-systems/README.md): the API on paper of the read-only file systems, built in 75331964 (#7891), whose Hugging Face file system ADR 0018 removed; its recipes run on `@zukhruf/fs`, and one also on the qrels format `BeirQrels` of `@zukhruf/evals/ranking` (#11270).
 
 **Decisions**
 
@@ -909,4 +909,4 @@ class FileNotFoundError extends Error {
 - [ADR 0022](./docs/adr/0022-the-reserved-lock-elects-one-of-the-handles-that-try-a-file-lock-at-one-instant.md): the reserved lock of SQLite elects one of the handles that try a file lock at one instant (accepted).
 - [ADR 0023](./docs/adr/0023-a-permission-error-is-eacces-or-eperm-and-not-a-read-only-file-system.md): a permission error is `EACCES` or `EPERM`, and not a read-only file system (accepted).
 - [ADR 0024](./docs/adr/0024-a-pending-file-replaces-a-path-once-its-caller-wrote-the-draft.md): a pending file replaces a path once its caller wrote the draft (accepted).
-- [ADR 0025](./docs/adr/0025-a-random-access-file-fills-each-range-and-each-decoder-keeps-its-own-set-of-read-errors.md): a random access file fills each range, and each decoder keeps its own set of read errors (accepted; amended 2026-12-26: `slice` also refuses a `start` or an `end` that is no whole number).
+- [ADR 0025](./docs/adr/0025-a-random-access-file-fills-each-range-and-each-decoder-keeps-its-own-set-of-read-errors.md): a random access file fills each range, and each decoder keeps its own set of read errors (accepted; amended 2026-12-26: `slice` also refuses a `start` or an `end` that is no whole number; superseded in part 2026-12-27: the decoder of evals is in `@capricious/collections`).

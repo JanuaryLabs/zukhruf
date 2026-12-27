@@ -1,5 +1,7 @@
 # A random access file fills each range, and each decoder keeps its own set of read errors
 
+Superseded in part on 2026-12-27 (#11270) for the place of the decoder of evals. `@zukhruf/evals` deleted its Parquet reader in f6504c060. Its `Decoder`, with its set of read errors and the check of the footer, is in `packages/collections/src/parquet-file.ts` of `@capricious/collections`, in the [capricious repo](https://github.com/ezzabuzaid/capricious). The [ledger of that package](https://github.com/ezzabuzaid/capricious/blob/main/packages/collections/docs/copied-code.md) keeps the pair now. The other place, `OpenFile` of elt, is unchanged, and so is the decision: each decoder keeps its own set ([ranking ADR 0030](../../../evals/docs/adr/ranking/0030-evals-holds-judgments-runs-and-measures-and-no-test-collection.md)). The text below is kept.
+
 Amended on 2026-12-26 (#11465): `slice` also refuses a `start` or an `end` that is no whole number, with the same `TypeError`, where `NaN` gave an empty range with no error. The first version left this out, because the refusal alone made `@zukhruf/evals` end the process for more damaged Parquet files: hyparquet does not await every read that it starts. It ships with the check of the footer in `@zukhruf/evals`, which refuses such a file before the first read of a column. The text below is kept.
 
 Status: Accepted 2026-12-26 (backlog #8994, #10586).

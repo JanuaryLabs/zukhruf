@@ -1,5 +1,7 @@
 # The dataset card and its data files are a package, since elt needs them without evals
 
+Amended on 2026-12-27 (#11270): `HfDatasetLayout` left `@zukhruf/evals` and is `MtebLayout` of [`@capricious/collections`](https://github.com/ezzabuzaid/capricious/tree/main/packages/collections#readme) ([evals ranking ADR 0030](../../../evals/docs/adr/ranking/0030-evals-holds-judgments-runs-and-measures-and-no-test-collection.md)). So evals does not use this package at all, and where the text below names evals as a user of the card, read `@capricious/collections`. The decision and its reason hold: elt and `@zukhruf/nx` use the card without the scorer and without the collection.
+
 Status: Accepted 2026-12-25 (backlog #10632).
 
 Decision-makers: Ezz, on 2026-12-25, who approved the API ("Go, as on paper") and left the npm name to the session ("go with your pick"). The zukhruf session of that day, on the name, the home and the rest, from the count and the survey below.
@@ -43,7 +45,7 @@ The resolver, which turns the paths of a split into files, was also in more than
 
 ## Confirmation
 
-The move of 2026-12-25 confirms it: `HfDatasetLayout` ([`hf-dataset-layout.test.ts`](../../../evals/src/ranking/hf-dataset-layout.test.ts)) and the dataset check of `@zukhruf/nx` ([`check.test.ts`](../../../nx/src/dataset/scripts/check.test.ts)) run on this package, and `@zukhruf/evals` has no card. What was read on 2026-12-25:
+The move of 2026-12-25 confirms it: `HfDatasetLayout` ([`hf-dataset-layout.test.ts`](https://github.com/JanuaryLabs/zukhruf/blob/5164a5ca59ad6e66411c7d1b2dbfdf49ecc2931f/packages/evals/src/ranking/hf-dataset-layout.test.ts)) and the dataset check of `@zukhruf/nx` ([`check.test.ts`](../../../nx/src/dataset/scripts/check.test.ts)) run on this package, and `@zukhruf/evals` has no card. What was read on 2026-12-25:
 
 - A search for `config_name` and `data_files` over the TypeScript and Python of the owner's repositories found no other implementation.
 - The vendor has two libraries: `huggingface_hub` owns the text of the card (`repocard.py:37`, `:420`), and `datasets` owns the configs and the data files (`utils/metadata.py:46-189`, `data_files.py:303-406`). This package takes the card of the first and the data files of the second.

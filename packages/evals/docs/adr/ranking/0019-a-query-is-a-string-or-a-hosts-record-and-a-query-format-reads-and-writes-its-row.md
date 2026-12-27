@@ -1,5 +1,7 @@
 # A query is a string or a host's record, and a query format reads and writes its row
 
+Moved on 2026-12-27 (#11270) with its code: the decision lives on as [ADR 0005 of `@capricious/collections`](https://github.com/ezzabuzaid/capricious/blob/main/packages/collections/docs/adr/0005-a-query-is-a-string-or-a-hosts-record-and-a-query-format-reads-and-writes-its-row.md), where a later change to it is recorded ([ranking ADR 0030](./0030-evals-holds-judgments-runs-and-measures-and-no-test-collection.md)). The text below stays as it was here.
+
 Status: Accepted 2026-12-14 (backlog #8168, step 1, approved by Ezz). It supersedes [ranking ADR 0008](./0008-a-beir-folder-is-read-as-beirs-generic-data-loader-reads-it.md), rule 2, in part: a layout reads a row of `queries.jsonl` with its `QueryFormat`, and only the default, `TextQuery`, reads `text` and ignores the other fields.
 
 Amended 2026-12-16 by [ADR 0021](../0021-a-hugging-face-dataset-card-is-a-subpath-that-ranking-imports.md): a `QueryFormat` also declares the `features` of the fields it writes.
