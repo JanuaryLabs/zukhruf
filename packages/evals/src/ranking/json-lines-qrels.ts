@@ -12,7 +12,7 @@ import type { Qrels } from './qrels.ts';
 export class JsonLinesQrels implements QrelsFormat {
   readonly #keys: QrelsKeys;
 
-  /** An empty key and a key that another role also takes are each a RangeError. */
+  /** An empty key, an undefined one and a key that another role also takes are each a RangeError. */
   constructor(keys?: Partial<QrelsKeys>) {
     this.#keys = qrelsKeys(keys, 'JSON Lines qrels');
   }

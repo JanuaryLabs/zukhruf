@@ -124,6 +124,19 @@ void test.each(
     }),
 );
 
+// The types refuse an undefined key under exactOptionalPropertyTypes, so
+// Reflect.construct passes it, as a host without that option does.
+void test.each(['query', 'document', 'grade'], (role) =>
+  test(`new QrelsBuilder refuses an undefined ${role} key with a RangeError, not its default`, () => {
+    assert.throws(
+      (): unknown => Reflect.construct(QrelsBuilder, [{ [role]: undefined }]),
+      new RangeError(
+        `The ${role} key of the rows of qrels is a non-empty string, not undefined`,
+      ),
+    );
+  }),
+);
+
 test('new QrelsBuilder takes only the query, the document and the grade of its argument as keys, not an empty title', () => {
   const columns = { query: 'q', document: 'd', grade: 'g', title: '' };
 

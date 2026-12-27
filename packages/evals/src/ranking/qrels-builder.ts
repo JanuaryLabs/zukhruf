@@ -22,7 +22,7 @@ export class QrelsBuilder {
   readonly #keys: QrelsKeys;
   readonly #grades = new Judgments();
 
-  /** An empty key and a key that two roles take are each a `RangeError`, as in `JsonLinesQrels`. */
+  /** An empty key, an undefined one and a key that two roles take are each a `RangeError`, as in `JsonLinesQrels`. */
   constructor(keys?: Partial<QrelsKeys>) {
     this.#keys = qrelsKeys(keys, 'rows of qrels');
   }
@@ -60,29 +60,33 @@ export function qrelsKeys(
   keys: Partial<QrelsKeys> | undefined,
   rows: string,
 ): QrelsKeys {
-  const all = {
+  // A host without exactOptionalPropertyTypes can give a key as undefined,
+  // which replaces the default here.
+  const {
+    query,
+    document,
+    grade,
+  }: Readonly<Record<keyof QrelsKeys, string | undefined>> = {
     query: 'query-id',
     document: 'corpus-id',
     grade: 'score',
     ...keys,
   };
-  checkKeys(
-    { query: all.query, document: all.document, grade: all.grade },
-    rows,
-  );
+  const all = { query, document, grade };
+  checkKeys(all, rows);
   return all;
 }
 
-/** Refuses an empty key, and a key that two roles take. */
-export function checkKeys(
-  keys: Readonly<Record<string, string>>,
+/** Refuses an empty key, an undefined one, and a key that two roles take. */
+export function checkKeys<Role extends string>(
+  keys: Readonly<Record<Role, string | undefined>>,
   format: string,
-): void {
-  const roles = Object.entries(keys);
+): asserts keys is Readonly<Record<Role, string>> {
+  const roles = Object.entries<string | undefined>(keys);
   for (const [at, [role, key]] of roles.entries()) {
-    if (key === '')
+    if (key === undefined || key === '')
       throw new RangeError(
-        `The ${role} key of the ${format} is a non-empty string, not ""`,
+        `The ${role} key of the ${format} is a non-empty string, not ${JSON.stringify(key)}`,
       );
     const other = roles.slice(0, at).find(([, each]) => each === key);
     if (other !== undefined)

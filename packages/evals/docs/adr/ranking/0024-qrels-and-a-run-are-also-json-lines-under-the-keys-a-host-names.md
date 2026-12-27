@@ -1,5 +1,7 @@
 # Qrels and a run are also JSON Lines, under the keys a host names
 
+Amended on 2026-12-27 (#11601) for decision 4: a key given as `undefined` is a `RangeError` too, in the qrels and in a run ([ranking ADR 0028](./0028-qrels-are-also-built-row-by-row-and-a-layout-names-the-file-of-qrels-that-it-refuses.md)).
+
 Amended on 2026-12-27 (#11536) for decision 4: an empty key is a `RangeError` too, in the qrels and in a run ([ranking ADR 0028](./0028-qrels-are-also-built-row-by-row-and-a-layout-names-the-file-of-qrels-that-it-refuses.md)).
 
 Amended on 2026-12-27 (#11270): `JsonLinesFile`, `readQrels` and `HfDatasetLayout` (now `MtebLayout`), which the text names as code of this package, are in [`@capricious/collections`](https://github.com/ezzabuzaid/capricious/tree/main/packages/collections#readme). `JsonLinesQrels` and `JsonLinesRun` stay in `./ranking`, and decisions 1 to 4 hold ([ranking ADR 0030](./0030-evals-holds-judgments-runs-and-measures-and-no-test-collection.md)).

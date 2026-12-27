@@ -28,7 +28,7 @@ export type JsonLinesRunKeys = {
 export class JsonLinesRun implements RunFormat {
   readonly #keys: JsonLinesRunKeys;
 
-  /** An empty key, and a key that another role of a line, or of an entry, also takes, are each a RangeError. */
+  /** An empty key, an undefined one, and a key that another role of a line, or of an entry, also takes, are each a RangeError. */
   constructor(keys: JsonLinesRunKeys) {
     checkKeys(
       { query: keys.query, documents: keys.documents },

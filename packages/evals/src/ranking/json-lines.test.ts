@@ -166,6 +166,19 @@ void test.each(
     }),
 );
 
+// The types refuse an undefined key under exactOptionalPropertyTypes, so
+// Reflect.construct passes it, as a host without that option does.
+void test.each(['query', 'document', 'grade'], (role) =>
+  test(`new JsonLinesQrels refuses an undefined ${role} key with a RangeError, not its default`, () => {
+    assert.throws(
+      (): unknown => Reflect.construct(JsonLinesQrels, [{ [role]: undefined }]),
+      new RangeError(
+        `The ${role} key of the JSON Lines qrels is a non-empty string, not undefined`,
+      ),
+    );
+  }),
+);
+
 test('new JsonLinesQrels refuses two empty keys as an empty key, not as one key for two roles', () => {
   assert.throws(
     () => new JsonLinesQrels({ document: '', grade: '' }),
@@ -362,6 +375,25 @@ void test.each(
         () => new JsonLinesRun({ ...hostKeys, [role]: '' }),
         new RangeError(
           `The ${role} key of the ${holder} of a JSON Lines run is a non-empty string, not ""`,
+        ),
+      );
+    }),
+);
+
+void test.each(
+  [
+    { role: 'query', holder: 'lines' },
+    { role: 'documents', holder: 'lines' },
+    { role: 'document', holder: 'entries' },
+    { role: 'score', holder: 'entries' },
+  ],
+  ({ role, holder }) =>
+    test(`new JsonLinesRun refuses an undefined ${role} key with a RangeError`, () => {
+      assert.throws(
+        (): unknown =>
+          Reflect.construct(JsonLinesRun, [{ ...hostKeys, [role]: undefined }]),
+        new RangeError(
+          `The ${role} key of the ${holder} of a JSON Lines run is a non-empty string, not undefined`,
         ),
       );
     }),
