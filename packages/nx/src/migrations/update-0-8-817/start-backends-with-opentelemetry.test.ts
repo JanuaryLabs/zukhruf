@@ -22,8 +22,9 @@ import {
   type BackendManifest as Manifest,
   imageCommands as commands,
   removeOpentelemetry,
-  replaceIn,
 } from '../../testing/remove-opentelemetry.ts';
+import { replaceIn } from '../../testing/replace-in.ts';
+import { restoreLogFile } from '../../testing/restore-log-file.ts';
 import openOpentelemetryApiRange from './open-opentelemetry-api-range.ts';
 import startBackendsWithOpentelemetry from './start-backends-with-opentelemetry.ts';
 
@@ -97,6 +98,8 @@ void test.each(
   ({ label, stack, bundler }) =>
     test(`an untouched backend of --bundler=${label}, ends as a fresh one, and a second run changes nothing`, async () => {
       const fresh = await today(stack, bundler);
+      // The migration of 0.8.841 then removes the log file.
+      restoreLogFile(fresh);
       const tree = await before(stack, bundler);
 
       const { nextSteps } = await startBackendsWithOpentelemetry(tree);

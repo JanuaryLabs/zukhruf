@@ -21,15 +21,18 @@ import {
 import { start as sourceStart } from '../../generators/node-app/server-build/none/dockerfile.ts';
 import { none } from '../../generators/node-app/server-build/none/none.ts';
 import { appTs } from '../../generators/node-app/source/app.ts';
-import { envExample } from '../../generators/node-app/source/env-example.ts';
-import { envTs } from '../../generators/node-app/source/env.ts';
 import { testingServerTs } from '../../generators/node-app/source/harness.ts';
-import { instrumentationTs } from '../../generators/node-app/source/instrumentation.ts';
-import { loggingTs } from '../../generators/node-app/source/logging.ts';
 import { serverTs } from '../../generators/node-app/source/server.ts';
 import { preloadArguments } from '../../generators/node-app/start-command.ts';
 import { appPackageVersions as versions } from '../../generators/versions.ts';
 import { silencedWarnings } from '../update-0-8-639/move-backends-to-zukhruf-evlog.ts';
+import {
+  endpointOfSpans,
+  instrumentationTsWithResource,
+  loggingTsWithFile,
+  stopWithLogsFirst,
+  tracingEntry,
+} from '../update-0-8-842/written-before-otlp-logs.ts';
 import { nodeAppRoots, updateJsonIfChanged } from '../workspace.ts';
 
 const name = 'start-backends-with-opentelemetry';
@@ -69,10 +72,10 @@ interface ServeTarget {
  * that it writes now. auth, pair and prisma add lines to app.ts, env.ts,
  * server.ts, startup.ts and the harness, but none of these.
  */
-type Edits = readonly (readonly [before: string, after: string])[];
+export type Edits = readonly (readonly [before: string, after: string])[];
 
 /** The text that a generator writes from `start` to the end of the first `end` after it. */
-function part(text: string, start: string, end: string): string {
+export function part(text: string, start: string, end: string): string {
   const from = text.indexOf(start);
   const to = text.indexOf(end, from + start.length);
   if (from === -1 || to === -1)
@@ -96,19 +99,14 @@ const appEdits: Edits = [
 ];
 
 const logPretty = "  LOG_PRETTY: z.enum(['true', 'false']).optional(),\n";
-const envEdits: Edits = [
-  [logPretty, part(envTs(3000), logPretty, 'z.url().optional(),\n')],
-];
+const envEdits: Edits = [[logPretty, `${logPretty}${endpointOfSpans}`]];
 
 const header = part(serverTs, '#!', '\n');
 const appImport = "import app from './app.ts';\n";
 const serverEdits: Edits = [
   ['#!/usr/bin/env node\n', header],
   [appImport, part(serverTs, appImport, "'./instrumentation.ts';\n")],
-  [
-    '    await flushLogs();\n  },\n',
-    part(serverTs, '    await flushLogs();\n', '  },\n'),
-  ],
+  ['    await flushLogs();\n  },\n', `${stopWithLogsFirst}  },\n`],
 ];
 
 const harnessCwd = "      cwd: join(import.meta.dirname, '../..'),\n";
@@ -117,7 +115,7 @@ const harnessEdits: Edits = [
 ];
 
 function loggingEdits(service: string): Edits {
-  const today = loggingTs(service);
+  const written = loggingTsWithFile(service);
   const evlogImport =
     "import { FileSink, serverPreset } from '@zukhruf/evlog';\n";
   const config = `// serverPreset() sets the level from the status and redacts secrets.
@@ -125,14 +123,14 @@ export const config = defineEvlog({
   extends: serverPreset(),
 `;
   return [
-    [evlogImport, part(today, evlogImport, "opentelemetry';\n")],
+    [evlogImport, part(written, evlogImport, "opentelemetry';\n")],
     [
       `${config}  service: '${service}',\n`,
-      part(today, 'export const service', `${config}  service,\n`),
+      part(written, 'export const service', `${config}  service,\n`),
     ],
     [
       '  plugins: file === undefined ? [] : [file.plugin()],\n',
-      part(today, '  plugins: ', '\n'),
+      part(written, '  plugins: ', '\n'),
     ],
   ];
 }
@@ -163,8 +161,9 @@ function dockerfileEdits(
  * of it or nothing (ADR 0017 decision 5): with half of it, the server starts
  * and checks no setting or traces no library, and no error says so. A file that
  * has the new text already counts as moved, because
- * move-backends-to-zukhruf-evlog writes today's logging.ts. A test harness that
- * lost its text holds nothing back: it is a next step.
+ * move-backends-to-zukhruf-evlog writes that logging.ts. A test harness that
+ * lost its text holds nothing back: it is a next step. The log, the endpoint
+ * and the stop are those of 0.8.840, which send-backend-logs-over-otlp moves.
  */
 export default async function startBackendsWithOpentelemetry(
   tree: Tree,
@@ -254,7 +253,7 @@ function moveBackend(tree: Tree, root: string): string[] {
     ];
 
   for (const [file, content] of rewrites) tree.write(file, content);
-  tree.write(path('src/instrumentation.ts'), instrumentationTs);
+  tree.write(path('src/instrumentation.ts'), instrumentationTsWithResource);
   completeManifests(tree, root, manifest);
   for (const file of ['.env.example', '.env'])
     addTracingEntry(tree, path(file));
@@ -265,7 +264,7 @@ function moveBackend(tree: Tree, root: string): string[] {
 }
 
 /** The source with each edit made, or undefined when one does not fit. */
-function edit(source: string, edits: Edits): string | undefined {
+export function edit(source: string, edits: Edits): string | undefined {
   let edited = source;
   for (const [before, after] of edits) {
     if (edited.includes(after)) continue;
@@ -348,12 +347,6 @@ function completeManifests(tree: Tree, root: string, manifest: Manifest): void {
     },
   );
 }
-
-const tracingEntry = part(
-  envExample(3000, 'backend'),
-  '# The OTLP collector',
-  'OTEL_EXPORTER_OTLP_HEADERS=\n',
-);
 
 /** Adds the commented variables below LOG_PRETTY, where node-app writes them, or last. */
 function addTracingEntry(tree: Tree, path: string): void {

@@ -26,6 +26,7 @@ test('the manifest and the portless domain come from the app and the workspace s
     '@opentelemetry/semantic-conventions':
       appPackageVersions['@opentelemetry/semantic-conventions'],
     '@sdk-it/hono': appPackageVersions['@sdk-it/hono'],
+    '@zukhruf/async': zukhrufVersion,
     '@zukhruf/evlog': zukhrufVersion,
     evlog: appPackageVersions.evlog,
     hono: appPackageVersions.hono,

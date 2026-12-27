@@ -18,13 +18,12 @@ test('the .env.example is the generator’s, and a .env that is there stays', as
   assert.match(example, /^PORT=3000$/m);
   assert.match(example, /^HOST=127\.0\.0\.1$/m);
   assert.match(example, /^ALLOWED_ORIGINS=$/m);
-  assert.match(example, /^LOG_DIR=\.evlog\/logs\/backend$/m);
   assert.match(example, /^LOG_PRETTY=true$/m);
   assert.match(example, /^# .+\nNODE_ENV=production$/m);
   assert.equal(tree.read('apps/backend/.env', 'utf-8'), 'PORT=1\n');
 });
 
-test('the example names the variables of tracing and sets none, also after a second run', async () => {
+test('the example names the variables of the collector and sets none, also after a second run', async () => {
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
   const first = generatedFile(tree, 'apps/backend/.env.example');

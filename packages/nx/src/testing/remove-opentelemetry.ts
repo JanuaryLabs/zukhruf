@@ -1,16 +1,15 @@
-import assert from 'node:assert/strict';
-
 import { type Tree, updateJson } from '@nx/devkit';
 
-import { generatedFile } from './generator-tree.ts';
+import { replaceIn } from './replace-in.ts';
+import { restoreLogFile } from './restore-log-file.ts';
 
 const root = 'apps/backend';
 
 export type Bundler = 'esbuild' | 'none';
 
 /**
- * What node-app wrote in 0.8.815, as literals: each text of today, and the one
- * that stood in its place.
+ * What node-app wrote in 0.8.815, as literals: each text of 0.8.840, and the
+ * one that stood in its place.
  */
 const replaced = {
   'src/server.ts': [
@@ -130,21 +129,6 @@ export interface BackendManifest {
   };
 }
 
-/** Replaces each text in a file of the backend, which must hold it once. */
-export function replaceIn(
-  tree: Tree,
-  file: string,
-  edits: readonly (readonly [from: string, to: string])[],
-): void {
-  const path = `${root}/${file}`;
-  let content = generatedFile(tree, path);
-  for (const [from, to] of edits) {
-    assert.equal(content.split(from).length, 2, `${path} has once: ${from}`);
-    content = content.replace(from, () => to);
-  }
-  tree.write(path, content);
-}
-
 /**
  * Brings the backend that today's node-app wrote in `apps/backend` back to the
  * one of 0.8.815, which started no OpenTelemetry: the start of the test of an
@@ -155,6 +139,7 @@ export function removeOpentelemetry(
   tree: Tree,
   bundler: Bundler = 'esbuild',
 ): void {
+  restoreLogFile(tree);
   tree.delete(`${root}/src/instrumentation.ts`);
   for (const [file, edits] of Object.entries(replaced))
     replaceIn(tree, file, edits);

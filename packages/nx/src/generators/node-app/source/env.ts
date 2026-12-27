@@ -19,16 +19,16 @@ ${envSchemaMarker}  PORT: z.string().optional().default('${port}'),
   BUILD_SHA: z.string().min(1).optional(),
   // logging.ts reads these three, and BUILD_SHA, before this check runs. The
   // environment on each log event, which evlog would otherwise take from the
-  // Node environment, production in every setup (ADR 0016). The folder of the
-  // log files (unset: no file), and \`true\` for readable logs (unset: JSON
-  // lines).
+  // Node environment, production in every setup (ADR 0016). \`true\` for
+  // readable logs (unset: JSON lines).
   DEPLOYMENT_ENVIRONMENT: z.enum(['local', 'test', 'production']),
-  LOG_DIR: z.string().min(1).optional(),
   LOG_PRETTY: z.enum(['true', 'false']).optional(),
-  // The OTLP collector of the spans (unset: no tracing). instrumentation.ts
-  // reads it, and so does the OpenTelemetry SDK, which reads each other OTEL_*
-  // variable itself.
+  // The OTLP collector of the logs and the spans (unset: neither is sent).
   OTEL_EXPORTER_OTLP_ENDPOINT: z.url().optional(),
+  // The SDK also takes grpc, over which evlog sends no log.
+  OTEL_EXPORTER_OTLP_PROTOCOL: z
+    .enum(['http/json', 'http/protobuf'])
+    .optional(),
 });
 
 const parsed = env.safeParse(process.env);

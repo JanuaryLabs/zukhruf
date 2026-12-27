@@ -11,6 +11,7 @@ import { readManifest, readNxJson } from '../../testing/generated-json.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
 import { removeOpentelemetry } from '../../testing/remove-opentelemetry.ts';
 import startBackendsWithOpentelemetry from '../update-0-8-817/start-backends-with-opentelemetry.ts';
+import sendBackendLogsOverOtlp from '../update-0-8-842/send-backend-logs-over-otlp.ts';
 import serveBackendsOnNode from './serve-backends-on-node.ts';
 
 const serverPath = 'apps/backend/src/server.ts';
@@ -76,6 +77,8 @@ test('a backend that tsx served gets the server.ts, nx.json and root package.jso
   const { nextSteps } = await serveBackendsOnNode(tree);
   // The migration of 0.8.817 then brings the OpenTelemetry start.
   await startBackendsWithOpentelemetry(tree);
+  // That of 0.8.841 moves the log and the stop.
+  await sendBackendLogsOverOtlp(tree);
 
   assert.equal(
     tree.read(serverPath, 'utf-8'),

@@ -77,8 +77,10 @@ export declare function httpInstrumentationMiddleware(config: {
     files,
   });
   await linkPackages(folder.path, [
+    '@zukhruf/async',
     '@zukhruf/evlog',
     '@opentelemetry/api',
+    '@opentelemetry/semantic-conventions',
     'evlog',
     'hono',
     '@sdk-it/hono',

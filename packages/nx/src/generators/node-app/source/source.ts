@@ -29,8 +29,8 @@ export function writeSource(
   tree.write(`${projectRoot}/src/routes/healthz.route.ts`, healthzRouteTs);
   tree.write(`${projectRoot}/src/server.ts`, serverTs);
   tree.write(`${projectRoot}/src/startup.ts`, startupTs);
-  tree.write(`${projectRoot}/.env.example`, envExample(port, name));
+  tree.write(`${projectRoot}/.env.example`, envExample(port));
   if (!tree.exists(`${projectRoot}/.env`)) {
-    tree.write(`${projectRoot}/.env`, envExample(port, name));
+    tree.write(`${projectRoot}/.env`, envExample(port));
   }
 }

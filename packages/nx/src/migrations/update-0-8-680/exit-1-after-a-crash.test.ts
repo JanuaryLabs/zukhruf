@@ -16,6 +16,7 @@ import { removeOpentelemetry } from '../../testing/remove-opentelemetry.ts';
 import serveBackendsOnNode from '../update-0-8-730/serve-backends-on-node.ts';
 import correctStrictLintFindings from '../update-0-8-759/correct-strict-lint-findings.ts';
 import startBackendsWithOpentelemetry from '../update-0-8-817/start-backends-with-opentelemetry.ts';
+import sendBackendLogsOverOtlp from '../update-0-8-842/send-backend-logs-over-otlp.ts';
 import exit1AfterACrash from './exit-1-after-a-crash.ts';
 
 const serverPath = 'apps/backend/src/server.ts';
@@ -101,6 +102,8 @@ void test.each(
       await serveBackendsOnNode(tree);
       await correctStrictLintFindings(tree);
       await startBackendsWithOpentelemetry(tree);
+      // That of 0.8.841 moves the log and the stop.
+      await sendBackendLogsOverOtlp(tree);
 
       assert.equal(
         tree.read(serverPath, 'utf-8'),

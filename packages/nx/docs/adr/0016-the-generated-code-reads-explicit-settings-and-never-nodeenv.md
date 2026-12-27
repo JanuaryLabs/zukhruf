@@ -1,5 +1,7 @@
 # The generated code reads explicit settings, and never NODE_ENV
 
+Superseded in part on 2026-12-27 (#11645) for the log file: the last sentence of the paragraph of 2026-12-17, `LOG_DIR` in decisions 4 and 7, and the last two consequences. A backend writes no log file, and no generated file names `LOG_DIR`. `logging.ts` sends each event by OTLP, through the `RemoteSink` of `@zukhruf/evlog`, when `OTEL_EXPORTER_OTLP_ENDPOINT` is set, and `.env.example` names that variable in a comment. An event of a start with no `DEPLOYMENT_ENVIRONMENT`, which `env.ts` refuses, says `unknown` ([ADR 0043](./0043-one-compose-file-is-the-stack-of-a-workspace-and-an-environment-is-a-configuration-of-it.md)).
+
 Superseded in part on 2026-12-17 (#6701) for decision 4: the environment label is explicit. evlog took it from NODE_ENV, so every event said `production`. `logging.ts` sets `env.environment` from `DEPLOYMENT_ENVIRONMENT`, which `env.ts` requires (`local`, `test` or `production`) and `.env.example` sets to `local`, and `env.commitHash` from `BUILD_SHA`. The file sink is the `FileSink` of `@zukhruf/evlog`, still only when `LOG_DIR` is set.
 
 Amended on 2026-12-24 (#9896, #9902) for part (d) on CI: the dokploy workflows set `NODE_ENV: production` with no `npm_config_include: dev`, because `setup-workspace` installs the devDependencies whatever NODE_ENV is. The CI workflow is `check-and-test.yml`.

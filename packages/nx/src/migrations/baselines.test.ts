@@ -672,45 +672,14 @@ const app142: AcceptedDifference[] = [
 const app674: AcceptedDifference[] = [
   ...olderApps,
   ...because(
-    'backlog #9850: no migration for an existing app, because what it has works; the 0.8.639 migration writes it only for an app below that release (#10171). The 0.8.817 migration adds OTEL_LOG_LEVEL alone, as NODE_NO_WARNINGS would lose the warnings that this logging.ts does not log (#9833)',
+    'backlog #9850: no migration for an existing app, because what it has works; the 0.8.639 migration writes it only for an app below that release (#10171)',
     {
-      'apps/backend/Dockerfile': {
-        'line "ENV OTEL_LOG_LEVEL=warn"': ['a line', undefined],
-        'line "# Every line of the log is JSON: logging.ts logs each warning of Node, and the"':
-          [undefined, 'a line'],
-        'line "# OpenTelemetry SDK prints a refused batch as JSON at error."': [
-          undefined,
-          'a line',
-        ],
-        'line "ENV NODE_NO_WARNINGS=1 OTEL_LOG_LEVEL=warn"': [
-          undefined,
-          'a line',
-        ],
-      },
-      'apps/backend/package.json': {
-        'nx.targets.serve.options.env.NODE_NO_WARNINGS': [undefined, '"1"'],
-      },
       'apps/backend/src/logging.ts': {
-        'line "import { defineEvlog, initLogger, toLoggerConfig } from \'evlog\';"':
-          ['a line', undefined],
-        'line "import { defineEvlog, initLogger, log, toLoggerConfig } from \'evlog\';"':
-          [undefined, 'a line'],
         'line "    // evlog gives it to an error tracker as the release."': [
           undefined,
           'a line',
         ],
         'line "    version: process.env.BUILD_SHA,"': [undefined, 'a line'],
-        'line "// A warning of Node or of a package, such as the logs that a sink dropped."':
-          [undefined, 'a line'],
-        'line "// NODE_NO_WARNINGS=1, in serve and in the image, stops Node\'s own line on"':
-          [undefined, 'a line'],
-        'line "// stderr, which is not JSON."': [undefined, 'a line'],
-        'line "process.on(\'warning\', (warning) => {"': [undefined, 'a line'],
-        'line "  log.warn({ event: \'process.warning\', error: warning });"': [
-          undefined,
-          'a line',
-        ],
-        'line "});"': [undefined, 'a line'],
       },
     },
   ),

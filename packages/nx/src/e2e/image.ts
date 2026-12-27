@@ -182,9 +182,9 @@ async function serveTraced(image: string, status: number) {
   };
 }
 
-/** The parts of an OTLP trace request that the tests read. */
+/** The parts of an OTLP request that the tests read. One of logs has no spans. */
 interface TraceRequest {
-  resourceSpans: {
+  resourceSpans?: {
     scopeSpans: {
       spans: {
         name: string;
@@ -411,7 +411,7 @@ export default function (router: Hono): void {
             const { output } = await traced.server.container.logs();
             const spans = jsonLines(received.output)
               .map((line) => parseJson<TraceRequest>(line))
-              .flatMap(({ resourceSpans }) => resourceSpans)
+              .flatMap(({ resourceSpans = [] }) => resourceSpans)
               .flatMap(({ scopeSpans }) => scopeSpans)
               .flatMap(({ spans }) => spans);
             assert.deepEqual(

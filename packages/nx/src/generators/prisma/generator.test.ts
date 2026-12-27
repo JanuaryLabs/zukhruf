@@ -1463,7 +1463,7 @@ test('a backend connects to the database before it serves and disconnects on SIG
   assert.match(server, /import \{ prisma \} from '\.\/startup\.ts';/);
   assert.match(
     server,
-    /async onSignal\(\) \{[\s\S]*await prisma\.\$disconnect\(\);\n\s+await flushLogs\(\);\n.*\n\s+await shutdownTelemetry\(\);/,
+    /await prisma\.\$disconnect\(\);\n {4}\/\/.*\n {4}await shutdownTelemetry\(\);\n {4}await flushLogs\(\);\n {2}\},/,
   );
   const manifest = readManifest(tree, 'apps/backend/package.json');
   assert.ok(!('@acme/db' in manifest.dependencies), 'the bundle inlines it');
@@ -1734,7 +1734,7 @@ void test.each(
     ['src/testing/server.ts', '  const server = resources.use(\n'],
     ['src/testing/server.ts', "        HOST: '127.0.0.1',\n"],
     ['src/server.ts', "import './startup.ts';"],
-    ['src/server.ts', '    await flushLogs();\n'],
+    ['src/server.ts', "    log.info({ event: 'server.shutdown.started' });\n"],
   ] as const,
   ([path, marker]) =>
     test(`a backend whose ${path} has no ${JSON.stringify(marker)} stops the generator, which names both`, async () => {

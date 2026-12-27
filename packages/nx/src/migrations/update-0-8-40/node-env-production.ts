@@ -245,7 +245,7 @@ function addNodeEnvReads(tree: Tree, nextSteps: string[]): void {
   }
   if (reads.length === 0) return;
   nextSteps.push(
-    `node-env-production: ${reads.length} NODE_ENV reads in source, which zukhruf/no-node-env refuses. Give each behavior its own setting (ALLOWED_ORIGINS, HOST, LOG_DIR, LOG_PRETTY, UI_ROOT), as ADR 0016 of @zukhruf/nx lists:\n${reads.join('\n')}`,
+    `node-env-production: ${reads.length} NODE_ENV reads in source, which zukhruf/no-node-env refuses. Give each behavior its own setting (ALLOWED_ORIGINS, HOST, LOG_PRETTY, UI_ROOT), as ADR 0016 of @zukhruf/nx lists:\n${reads.join('\n')}`,
   );
 }
 

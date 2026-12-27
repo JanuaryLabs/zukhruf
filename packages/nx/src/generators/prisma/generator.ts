@@ -745,8 +745,8 @@ function wireBackend(
     insertAt(
       tree,
       serverPath,
-      '    await flushLogs();\n',
-      '    await prisma.$disconnect();\n    await flushLogs();\n',
+      "    log.info({ event: 'server.shutdown.started' });\n",
+      "    log.info({ event: 'server.shutdown.started' });\n    await prisma.$disconnect();\n",
       purpose,
     );
   }

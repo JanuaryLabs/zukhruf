@@ -59,9 +59,9 @@ createTerminus(server, {
   healthChecks: { '/healthz': async () => ({ status: 'ok' }) },
   async onSignal() {
     log.info({ event: 'server.shutdown.started' });
-    await flushLogs();
-    // After the logs: a collector that is down holds this line for seconds.
+    // Before the logs: it logs a failed export.
     await shutdownTelemetry();
+    await flushLogs();
   },
   ${onShutdownOption}  useExit0: true,
 });

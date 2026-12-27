@@ -95,6 +95,7 @@ export function writeProjectPackageJson(tree: Tree, app: App): void {
         '@opentelemetry/semantic-conventions':
           versions['@opentelemetry/semantic-conventions'],
         '@sdk-it/hono': versions['@sdk-it/hono'],
+        '@zukhruf/async': zukhrufVersion,
         '@zukhruf/evlog': zukhrufVersion,
         evlog: versions.evlog,
         hono: versions.hono,

@@ -25,14 +25,14 @@ test('a crash ends the server through the drain of terminus and exits 1: each cr
   );
 });
 
-test('a stop writes the logs, and then sends the last spans', async () => {
+test('a stop sends the last spans, and then the logs, so that the event of a failed export goes too', async () => {
   const tree = generatorTree();
 
   await nodeAppGenerator(tree, { directory: 'apps/backend' });
 
   assert.match(
     tree.read('apps/backend/src/server.ts', 'utf-8') ?? '',
-    /async onSignal\(\) \{\n.*\n {4}await flushLogs\(\);\n {4}\/\/.*\n {4}await shutdownTelemetry\(\);\n {2}\},/,
+    /async onSignal\(\) \{\n.*\n {4}\/\/.*\n {4}await shutdownTelemetry\(\);\n {4}await flushLogs\(\);\n {2}\},/,
   );
 });
 

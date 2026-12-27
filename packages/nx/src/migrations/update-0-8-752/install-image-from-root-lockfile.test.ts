@@ -12,6 +12,7 @@ import { readManifest } from '../../testing/generated-json.ts';
 import { changes, generatedFile } from '../../testing/generator-tree.ts';
 import { removeOpentelemetry } from '../../testing/remove-opentelemetry.ts';
 import startBackendsWithOpentelemetry from '../update-0-8-817/start-backends-with-opentelemetry.ts';
+import sendBackendLogsOverOtlp from '../update-0-8-842/send-backend-logs-over-otlp.ts';
 import installImageFromRootLockfile from './install-image-from-root-lockfile.ts';
 
 const dockerfilePath = 'apps/backend/Dockerfile';
@@ -269,6 +270,8 @@ test('a paired backend gets the Dockerfile and the package.json that node-app an
   const afterTwoRuns = changes(tree);
   // The migration of 0.8.817 then brings the OpenTelemetry start.
   await startBackendsWithOpentelemetry(tree);
+  // That of 0.8.841 moves the log and the stop.
+  await sendBackendLogsOverOtlp(tree);
 
   assert.equal(
     generatedFile(tree, dockerfilePath),

@@ -7,12 +7,15 @@ import {
 
 import { addMissingKeys } from '../../generators/add-keys.ts';
 import { deploymentEnvironmentEntry } from '../../generators/node-app/source/env-example.ts';
-import { loggingTs } from '../../generators/node-app/source/logging.ts';
 import { uiRouteTs } from '../../generators/pair/files.ts';
 import {
   appPackageVersions as versions,
   zukhrufVersion,
 } from '../../generators/versions.ts';
+import {
+  logVariablesWithFile,
+  loggingTsWithFile,
+} from '../update-0-8-842/written-before-otlp-logs.ts';
 import {
   type ProjectManifest,
   nodeAppRoots,
@@ -90,14 +93,9 @@ const envEdits: Edits = [
   [
     `  // logging.ts reads these two before this check runs. The folder of the log
   // files (unset: no file), and \`true\` for readable logs (unset: JSON lines).
-  LOG_DIR:`,
-    `  // logging.ts reads these three, and BUILD_SHA, before this check runs. The
-  // environment on each log event, which evlog would otherwise take from the
-  // Node environment, production in every setup (ADR 0016). The folder of the
-  // log files (unset: no file), and \`true\` for readable logs (unset: JSON
-  // lines).
-  DEPLOYMENT_ENVIRONMENT: z.enum(['local', 'test', 'production']),
-  LOG_DIR:`,
+  LOG_DIR: z.string().min(1).optional(),
+`,
+    logVariablesWithFile,
   ],
   [
     `  logError(
@@ -140,8 +138,9 @@ const serverEdits: Edits = [
  * #6701: node-app's logging.ts imports @zukhruf/evlog, whose serverPreset()
  * sets the level from the status and redacts, and whose requestLogging() stamps
  * the request id and the route, in place of the copy it wrote. In each backend
- * that node-app wrote, logging.ts, app.ts, env.ts, server.ts and the
- * ui.route.ts of pair get what the generators write now, the package.json gets
+ * that node-app wrote, app.ts, env.ts, server.ts and the ui.route.ts of pair
+ * get what the generators write now, logging.ts that of 0.8.840, whose log file
+ * send-backend-logs-over-otlp removes, the package.json gets
  * @zukhruf/evlog and @opentelemetry/api, which logging.ts imports through it,
  * and .env.example and .env get DEPLOYMENT_ENVIRONMENT, which env.ts now
  * requires. A file that lost the shape a generator wrote, or another
@@ -179,7 +178,7 @@ function moveBackend(tree: Tree, root: string): string[] {
   const byHand: string[] = [];
   const service = /^ {2}service: '([^']*)',$/m.exec(logging)?.[1];
   if (service !== undefined && loggingVariants(service).includes(logging)) {
-    rewrites.set(path('src/logging.ts'), loggingTs(service));
+    rewrites.set(path('src/logging.ts'), loggingTsWithFile(service));
   } else {
     byHand.push(
       `${path('src/logging.ts')} is not the logging.ts node-app wrote`,
@@ -295,7 +294,7 @@ const silencedWarningsVariable = /\bNODE_NO_WARNINGS\b/;
  * The ENV line of node-app that ends on its own line. Docker continues a line
  * whose backslash has blanks after it too.
  */
-const wholeEnvLine =
+export const wholeEnvLine =
   /^ENV NODE_ENV=production HOST=0\.0\.0\.0 PORT=.*\r?\n(?<!\\[ \t]*\r?\n)/gm;
 
 /**

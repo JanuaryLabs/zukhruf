@@ -18,10 +18,12 @@ import {
 } from '../../testing/backend-today.ts';
 import { changes, generatorTree } from '../../testing/generator-tree.ts';
 import { removeOpentelemetry } from '../../testing/remove-opentelemetry.ts';
+import { restoreLogFile } from '../../testing/restore-log-file.ts';
 import exit1AfterACrash from '../update-0-8-680/exit-1-after-a-crash.ts';
 import serveBackendsOnNode from '../update-0-8-730/serve-backends-on-node.ts';
 import correctStrictLintFindings from '../update-0-8-759/correct-strict-lint-findings.ts';
 import startBackendsWithOpentelemetry from '../update-0-8-817/start-backends-with-opentelemetry.ts';
+import sendBackendLogsOverOtlp from '../update-0-8-842/send-backend-logs-over-otlp.ts';
 import type { ProjectManifest } from '../workspace.ts';
 import {
   answeringRouteImport,
@@ -250,6 +252,8 @@ test('a Dockerfile that a person changed gets NODE_NO_WARNINGS when it still has
 
 test('a backend whose Dockerfile lost the ENV line of node-app moves with NODE_NO_WARNINGS in serve, and a next step names the line that its Dockerfile needs', async () => {
   const expected = await backendToday(backendAlone);
+  // The migration of 0.8.841 then removes the log file.
+  restoreLogFile(expected);
   const dockerfile = dockerfileOf638.replace(
     'ENV NODE_ENV=production HOST=0.0.0.0 PORT=3000 ',
     'ENV PORT=8080 ',
@@ -530,6 +534,8 @@ test('a Dockerfile that has the ENV line of node-app only in an earlier stage st
 
 test('a backend with no serve target moves with NODE_NO_WARNINGS in its Dockerfile, and a next step names the variable that its package.json needs', async () => {
   const expected = await backendToday(backendAlone);
+  // The migration of 0.8.841 then removes the log file.
+  restoreLogFile(expected);
   const tree = backendOf638({
     dockerfile: dockerfileOf638,
     logging: loggingTsBefore('backend'),
@@ -564,11 +570,13 @@ test('a backend that node-app wrote before @zukhruf/evlog gets the files, the de
   const { nextSteps } = await moveBackendsToZukhrufEvlog(tree);
   // The migration of 0.8.680 then brings the crash record of server.ts, that
   // of 0.8.730 its node header, that of 0.8.759 the lines that the strict lint
-  // allows, and that of 0.8.817 the OpenTelemetry start.
+  // allows, that of 0.8.817 the OpenTelemetry start, and that of 0.8.841 the
+  // logs over OTLP.
   await exit1AfterACrash(tree);
   await serveBackendsOnNode(tree);
   await correctStrictLintFindings(tree);
   await startBackendsWithOpentelemetry(tree);
+  await sendBackendLogsOverOtlp(tree);
 
   const paths = [...sources, 'apps/backend/.env.example', 'apps/backend/.env'];
   assert.deepEqual(
@@ -589,11 +597,13 @@ test('the lines that pair, prisma and auth added stay, and the ui route of pair 
   await moveBackendsToZukhrufEvlog(tree);
   // The migration of 0.8.680 then brings the crash record of server.ts, that
   // of 0.8.730 its node header, that of 0.8.759 the lines that the strict lint
-  // allows, and that of 0.8.817 the OpenTelemetry start.
+  // allows, that of 0.8.817 the OpenTelemetry start, and that of 0.8.841 the
+  // logs over OTLP.
   await exit1AfterACrash(tree);
   await serveBackendsOnNode(tree);
   await correctStrictLintFindings(tree);
   await startBackendsWithOpentelemetry(tree);
+  await sendBackendLogsOverOtlp(tree);
 
   const paths = [...sources, uiRoutePath];
   assert.deepEqual(
@@ -616,6 +626,8 @@ test('the lines that pair, prisma and auth added stay, and the ui route of pair 
 
 test('a logging.ts that node-app wrote for Hono 4 moves too, whichever migration of 0.8.639 runs first', async () => {
   const expected = await backendToday(backendAlone);
+  // The migration of 0.8.841 then removes the log file.
+  restoreLogFile(expected);
   const tree = await beforeEvlog(backendAlone);
   tree.write(
     'apps/backend/src/logging.ts',
