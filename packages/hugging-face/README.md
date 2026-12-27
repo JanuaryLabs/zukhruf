@@ -170,7 +170,7 @@ The line numbers are those of `datasets` 5.2.0, `huggingface_hub` 2.8.0 (`repoca
 | `DatasetRepository#resolve`  | `README.md` and `.huggingface.yaml` are read, and each may be absent. Every file is listed once, and `resolve` of the card gets the paths                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            | `load_dataset_builder(folder)`                       |
 | `withSplit`                  | A new config, or the entry of the split replaced. The other splits and keys stay. A config with no `data_files` gets that split alone. The configs are sorted by name. A card that `parse` would refuse is a `RangeError`                                                                                                                                                                                                                                                                                                                                                                                                                                            | `utils/metadata.py:166-177`                          |
 | `withSplits`                 | The config gets the splits of the map and no other, in their order, or it is a new config. Its other keys stay, where `datasets` drops them. The rest is as for `withSplit`, and a map with no split is a `RangeError`                                                                                                                                                                                                                                                                                                                                                                                                                                               | `dataset_dict.py:2642`, `arrow_dataset.py:6993-7009` |
-| `isSplitName`                | Words joined by dots. A word has letters, digits and underscores, of any script                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | `naming.py:29`                                       |
+| `isSplitName`                | Words joined by dots. A word has letters, digits and underscores, of any script. The letters and digits are those of the Unicode version of the running Node.js, so a name with a character that a newer Unicode version added can pass here and fail in a `datasets` that runs on an older Python                                                                                                                                                                                                                                                                                                                                                                   | `naming.py:29`                                       |
 
 The split keywords are `train` and `training`; `validation`, `valid`, `dev` and `val`; `test`, `testing`, `eval` and `evaluation` (`data_files.py:43-47`). They are case-sensitive.
 
@@ -250,6 +250,13 @@ Read on 2026-12-25, each at its newest version. Node.js 26.15.0 has no YAML and 
 | `@huggingface/tasks` 0.22.77  | Tables of tasks and libraries. No card reader                                                                                   |
 | `@huggingface/lerobot` 0.0.14 | Reads LeRobot datasets only                                                                                                     |
 | `@huggingface/datasets`       | Does not exist (404)                                                                                                            |
+
+Two tools that are no npm packages do not fit either (reviewed on 2026-12-26, #11294):
+
+| Tool                                              | Why it does not fit                                                                                                             |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| The DuckDB extension that `hf datasets sql` loads | Asks `/parquet` of the dataset viewer. That gives converted files, and of the head only: that endpoint ignored a false revision |
+| `HfFileSystem.glob` of Python                     | Matches one glob, also at a commit. It knows no configs and has no skip rules                                                   |
 
 Two packages do a part of the work and are dependencies: `yaml` parses the front matter, and `minimatch` matches the globs. The pattern features that `minimatch` reads in another way than fsspec are refused ([ADR 0004](./docs/adr/0004-a-glob-is-matched-by-minimatch-with-braces-off-and-pattern-features-are-refused.md)).
 
@@ -367,7 +374,7 @@ export type DataFilesProblem = {
   | { readonly kind: 'no-data-files'; readonly config: string }
 );
 
-/** Whether Hugging Face datasets takes the name for a split. */
+/** Whether Hugging Face datasets takes the name for a split. The letters and digits are those of the Unicode version of the running Node.js, so a name with a character that a newer Unicode version added can pass here and fail in a `datasets` that runs on an older Python. */
 export function isSplitName(name: string): boolean;
 
 /** Branded by the ErrorScope of the package. */

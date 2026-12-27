@@ -2,9 +2,11 @@
 
 Amended on 2026-12-27 (#11270): `HfDatasetLayout` left `@zukhruf/evals` and is `MtebLayout` of [`@capricious/collections`](https://github.com/ezzabuzaid/capricious/tree/main/packages/collections#readme) ([evals ranking ADR 0030](../../../evals/docs/adr/ranking/0030-evals-holds-judgments-runs-and-measures-and-no-test-collection.md)). So evals does not use this package at all, and where the text below names evals as a user of the card, read `@capricious/collections`. The decision and its reason hold: elt and `@zukhruf/nx` use the card without the scorer and without the collection.
 
+Confirmed on 2026-12-26 (#11294): the package stays. Ezz asked "why we have hugging face package to start with? we already have cli and client library from them". No package of huggingface.js (21 read), no command of `hf` 2.7.0 and no Hub API gives the files of each split for a local folder or a pinned commit. Python `datasets` does, and this record did not name that option, so it is now the last one under Considered Options. Ezz chose "Keep the package (Recommended)" over it. He also chose "Keep (Recommended)" for four rules that none of 110 public datasets and no repository of his reaches: `.huggingface.yaml`, `data_dir`, the refused glob features and the table of YAML scalars. The 110 are those of the 160 most downloaded datasets whose `README.md` could be read with no token.
+
 Status: Accepted 2026-12-25 (backlog #10632).
 
-Decision-makers: Ezz, on 2026-12-25, who approved the API ("Go, as on paper") and left the npm name to the session ("go with your pick"). The zukhruf session of that day, on the name, the home and the rest, from the count and the survey below.
+Decision-makers: Ezz, on 2026-12-25, who approved the API ("Go, as on paper") and left the npm name to the session ("go with your pick"). Ezz, on 2026-12-26, who kept the package over Python `datasets` ("Keep the package (Recommended)") and kept the four rules that no sampled dataset reaches ("Keep (Recommended)"). The zukhruf session of that day, on the name, the home and the rest, from the count and the survey below.
 
 Until this decision, `@zukhruf/evals` held the only reader of a Hugging Face dataset card, as its subpath `./hugging-face`. [evals ADR 0021](../../../evals/docs/adr/0021-a-hugging-face-dataset-card-is-a-subpath-that-ranking-imports.md) considered a package and wrote down when it would come:
 
@@ -34,6 +36,7 @@ The resolver, which turns the paths of a split into files, was also in more than
 - **The name `@zukhruf/hf-datasets`**, the example of ADR 0021. zukhruf writes `hugging-face` everywhere else, and it is as narrow as the first.
 - **A strict check in this package**, as `validateDataset` is. The names of Nx folders and a rule of one owner would sit in a package that strangers install.
 - **`FileNotFoundError` kept for a named file that is not there.** One rule for globs and another for names would stay.
+- **Spawn Python `datasets`** (weighed on 2026-12-26, #11294). Each user of the npm package would need Python. The environment of `datasets` 5.2.0 takes 318 MB on disk, its compressed Linux wheels are 92 MB, and one warm call takes 0.55 s. Its answers are almost the same: of 45 configs of 21 public datasets, 42 have the same files in the same order, 1 is refused by both, and 2 differ by documented choices of this package. In Open-Sora-Plan the videos are no data files here ([ADR 0006](./0006-a-data-file-is-a-file-of-the-table-and-text-builders.md)), and in TinyStories Python drops a file that this package reports.
 
 ## Consequences
 
