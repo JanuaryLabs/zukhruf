@@ -122,6 +122,19 @@ function manifestRoots(tree: Tree): string[] {
     .toSorted();
 }
 
+/** The name of each package that the workspace holds itself, which npm links at any range that its version fits. */
+export function workspacePackageNames(tree: Tree): ReadonlySet<string> {
+  return new Set(
+    manifestRoots(tree).flatMap((root) => {
+      const { name } = readJson<ProjectManifest>(
+        tree,
+        joinPathFragments(root, 'package.json'),
+      );
+      return name ?? [];
+    }),
+  );
+}
+
 /** Whether nx.json registers the plugin, for example `@nx/vite/plugin`. */
 export function hasPlugin(tree: Tree, plugin: string): boolean {
   if (!tree.exists('nx.json')) return false;
