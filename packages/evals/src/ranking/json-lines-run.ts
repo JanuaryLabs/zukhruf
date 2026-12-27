@@ -1,7 +1,7 @@
 import { isJsonObject } from '../json/is-json-object.ts';
 import { RefusedDataError } from '../refused-data-error.ts';
-import { distinct } from './json-lines-qrels.ts';
 import { textRows } from './json-lines-rows.ts';
+import { distinct } from './qrels-builder.ts';
 import { Row } from './row.ts';
 import type { RunFormat } from './run-format.ts';
 import { Run } from './run.ts';
@@ -51,17 +51,18 @@ export class JsonLinesRun implements RunFormat {
    * lacks. The other fields are ignored. Text with no line is the run that
    * answered no query. A line that is not a JSON object, a field of another
    * type, a query listed twice, a document listed twice for a query and a
-   * score that is not finite are each a RefusedDataError that names its line.
+   * score that is not finite are each a RefusedDataError that starts with its
+   * line, such as `line 2: `.
    */
   parse(text: string, { name }: { readonly name: string }): Run {
     const { query, documents } = this.#keys;
     const queries = new Map<string, readonly ScoredDocument[]>();
     const seen = new Set<string>();
-    for (const row of textRows(text, 'the JSON Lines run')) {
+    for (const row of textRows(text)) {
       const queryId = row.id([query]);
       if (seen.has(queryId))
         throw new RefusedDataError(
-          `${row.where} lists the query "${queryId}" a second time`,
+          `${row.where}: the query "${queryId}" is listed a second time`,
         );
       seen.add(queryId);
       const list = row.field(documents);
@@ -105,13 +106,13 @@ export class JsonLinesRun implements RunFormat {
           value,
         );
       const entry = new Row(
-        `${row.where}, entry ${at + 1} of ${documents}`,
+        `${row.where}: entry ${at + 1} of ${documents}`,
         value,
       );
       const id = entry.id([document]);
       if (ids.has(id))
         throw new RefusedDataError(
-          `${row.where} lists the document "${id}" of the query "${queryId}" a second time`,
+          `${row.where}: the document "${id}" of the query "${queryId}" is listed a second time`,
         );
       ids.add(id);
       const given = entry.field(score);

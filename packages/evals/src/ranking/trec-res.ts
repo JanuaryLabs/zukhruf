@@ -30,7 +30,7 @@ export class TrecRes {
         value === undefined
       )
         throw new RefusedDataError(
-          `Line ${number} of the trec_eval -q scores has 3 fields, measure query value, not ${fields.length}: ${JSON.stringify(line)}`,
+          `line ${number}: a line of trec_eval -q scores has 3 fields, measure query value, not ${fields.length}: ${JSON.stringify(line)}`,
         );
       if (measure === RUN_ID && query === ALL) {
         run = value;
@@ -39,7 +39,7 @@ export class TrecRes {
       const parsed = Number(value);
       if (!DECIMAL.test(value) || !Number.isFinite(parsed))
         throw new RefusedDataError(
-          `Line ${number} of the trec_eval -q scores: the value of ${measure} for "${query}" is a finite decimal number, not ${JSON.stringify(value)}`,
+          `line ${number}: the value of ${measure} for "${query}" is a finite decimal number, not ${JSON.stringify(value)}`,
         );
       if (query === ALL) continue;
       const queries = scores.getOrInsertComputed(
@@ -48,13 +48,13 @@ export class TrecRes {
       );
       if (queries.has(query))
         throw new RefusedDataError(
-          `Line ${number} of the trec_eval -q scores gives ${measure} for "${query}" a second time`,
+          `line ${number}: the value of ${measure} for "${query}" is given a second time`,
         );
       queries.set(query, parsed);
     }
     if (run === undefined)
       throw new RefusedDataError(
-        `The trec_eval -q scores hold no line "${RUN_ID} ${ALL} <run>"`,
+        `the scores hold no line "${RUN_ID} ${ALL} <run>"`,
       );
     return { run, scores };
   }

@@ -50,7 +50,7 @@ export class JsonLinesFile implements RowFile {
   }
 
   place(at: number): string {
-    return `the line at byte ${at}`;
+    return `${this.name}: line at byte ${at}`;
   }
 }
 
@@ -78,7 +78,7 @@ export async function* jsonLines(
       yield {
         at: base + start,
         row: parseRow(
-          `Line ${line} of ${name}`,
+          `${name}: line ${line}`,
           bytes.toString('utf8', start, end),
         ),
       };
@@ -91,6 +91,6 @@ export async function* jsonLines(
   if (carry.length > 0)
     yield {
       at: base,
-      row: parseRow(`Line ${line + 1} of ${name}`, carry.toString('utf8')),
+      row: parseRow(`${name}: line ${line + 1}`, carry.toString('utf8')),
     };
 }

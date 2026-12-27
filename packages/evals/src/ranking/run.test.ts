@@ -84,19 +84,19 @@ void test.each(
     {
       refusal: 'a line of 5 fields',
       text: 'q1 Q0 a 1 0.5\n',
-      message: /Line 1 of the TREC run has 6 fields or more/,
+      message: /^line 1: a line of a TREC run has 6 fields or more/,
     },
     {
       refusal: 'a document listed twice for a query',
       text: 'q1 Q0 a 1 0.5 r\nq2 Q0 a 1 0.5 r\nq1 Q0 a 2 0.1 r\n',
       message:
-        /Line 3 of the TREC run lists the document "a" of the query "q1" a second time/,
+        /^line 3: the document "a" of the query "q1" is listed a second time$/,
     },
     {
       refusal: 'a score that is not a number',
       text: 'q1 Q0 a 1 high r\n',
       message:
-        /Line 1 of the TREC run: the score of "a" is a finite decimal number, not "high"/,
+        /^line 1: the score of "a" is a finite decimal number, not "high"/,
     },
     {
       refusal: 'an infinite score, which trec_eval reads',
@@ -116,7 +116,7 @@ void test.each(
     {
       refusal: 'a line that names another run',
       text: 'q1 Q0 a 1 0.5 r\nq1 Q0 b 2 0.4 bm25\n',
-      message: /Line 2 of the TREC run names the run "bm25", not "r"/,
+      message: /^line 2: the line names the run "bm25", not "r"$/,
     },
   ],
   ({ refusal, text, message }) =>

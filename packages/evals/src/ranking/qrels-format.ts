@@ -1,5 +1,6 @@
 import { RefusedDataError } from '../refused-data-error.ts';
 import { Qrels } from './qrels.ts';
+import { valueText } from './row.ts';
 
 /** A file format of qrels: `parse` reads its text, and `stringify` writes the text that `parse` reads back to the same qrels. */
 export interface QrelsFormat {
@@ -11,33 +12,36 @@ export interface QrelsFormat {
 // int(): a whole number in decimal digits with an optional sign.
 const WHOLE_NUMBER = /^[+-]?\d+$/;
 
-// The grades of a qrels file as its lines or rows give them, each named by
-// its place in the file.
+// The grades of qrels as their lines or rows give them, each named by its
+// place, such as `line 2` or `qrels.parquet: row 2`.
 export class Judgments {
-  readonly #file: string;
   readonly #grades = new Map<string, Map<string, number>>();
 
-  constructor(file: string) {
-    this.#file = file;
-  }
-
-  add(where: string, query: string, document: string, grade: string): void {
-    if (!WHOLE_NUMBER.test(grade))
+  // The grade as the row holds it, so that a refusal shows a string in quotes
+  // and a number with none.
+  add(
+    where: string,
+    query: string,
+    document: string,
+    grade: string | number | bigint,
+  ): void {
+    const digits = String(grade);
+    const value = Number(digits);
+    // Digits beyond the doubles read as Infinity, which no Qrels holds.
+    if (!WHOLE_NUMBER.test(digits) || !Number.isFinite(value))
       throw new RefusedDataError(
-        `${where}: the grade of "${document}" is a whole number, not ${JSON.stringify(grade)}`,
+        `${where}: the grade of "${document}" is a whole number, not ${valueText(grade)}`,
       );
     const judged = this.#grades.get(query) ?? new Map<string, number>();
     // pytrec_eval refuses a pair listed twice (pytrec_eval/__init__.py:75).
     if (judged.has(document))
       throw new RefusedDataError(
-        `${where} grades the document "${document}" of the query "${query}" a second time`,
+        `${where}: the document "${document}" of the query "${query}" is graded a second time`,
       );
-    this.#grades.set(query, judged.set(document, Number(grade)));
+    this.#grades.set(query, judged.set(document, value));
   }
 
   qrels(): Qrels {
-    if (this.#grades.size === 0)
-      throw new RefusedDataError(`${upperFirst(this.#file)} hold no judgment`);
     return new Qrels(this.#grades);
   }
 }
@@ -55,8 +59,4 @@ export function gradeLines(
       ),
     )
     .join('');
-}
-
-function upperFirst(text: string): string {
-  return text.charAt(0).toUpperCase() + text.slice(1);
 }

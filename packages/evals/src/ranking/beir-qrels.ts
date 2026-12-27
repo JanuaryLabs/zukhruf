@@ -5,7 +5,7 @@ import type { Qrels } from './qrels.ts';
 /** BEIR's qrels TSV, a header and then `query<TAB>document<TAB>grade` rows, as BEIR's GenericDataLoader reads it. */
 export class BeirQrels implements QrelsFormat {
   parse(tsv: string): Qrels {
-    const grades = new Judgments("BEIR's qrels TSV");
+    const grades = new Judgments();
     const lines = tsv.split('\n');
     // A newline ends the last row and starts no row of its own.
     if (lines.at(-1) === '') lines.pop();
@@ -13,25 +13,21 @@ export class BeirQrels implements QrelsFormat {
     // (beir/datasets/data_loader.py:126).
     for (const [index, line] of lines.entries()) {
       if (index === 0) continue;
+      const where = `line ${index + 1}`;
       const fields = line.replace(/\r$/, '').split('\t');
       const [query, document, grade] = fields;
       if (query === undefined || document === undefined || grade === undefined)
         throw new RefusedDataError(
-          `Line ${index + 1} of BEIR's qrels TSV has 3 fields split by tabs, query document grade, not ${fields.length}: ${JSON.stringify(line)}`,
+          `${where}: a line of BEIR's qrels TSV has 3 fields split by tabs, query document grade, not ${fields.length}: ${JSON.stringify(line)}`,
         );
       // BEIR reads the file with csv.reader and its default quote character
       // (data_loader.py:121-125), so a field that starts with a double quote
       // is a quoted field there, and another text here.
       if (fields.some((field) => field.startsWith('"')))
         throw new RefusedDataError(
-          `Line ${index + 1} of BEIR's qrels TSV has a field that starts with a double quote, which BEIR reads as a quoted field: ${JSON.stringify(line)}`,
+          `${where}: a field starts with a double quote, which BEIR reads as a quoted field: ${JSON.stringify(line)}`,
         );
-      grades.add(
-        `Line ${index + 1} of BEIR's qrels TSV`,
-        query,
-        document,
-        grade,
-      );
+      grades.add(where, query, document, grade);
     }
     return grades.qrels();
   }

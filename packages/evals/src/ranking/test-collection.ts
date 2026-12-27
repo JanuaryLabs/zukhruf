@@ -16,7 +16,7 @@ export class TestCollection<Q = string> extends TopicsWithQrels<Q> {
     for (const query of queries.keys())
       if (!qrels.queries.has(query))
         throw new RefusedDataError(
-          `The test collection holds the query "${query}", which its qrels do not judge`,
+          `the test collection holds the query "${query}", which its qrels do not judge`,
         );
   }
 }

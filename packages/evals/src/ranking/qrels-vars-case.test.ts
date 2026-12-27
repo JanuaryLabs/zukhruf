@@ -47,12 +47,12 @@ void test.each(
     {
       name: 'is not a whole number',
       expected: { d1: 1, d2: 1.5 },
-      message: 'The grade of "d2" is a whole number, not 1.5',
+      message: 'the grade of "d2" is a whole number, not 1.5',
     },
     {
       name: 'is text',
       expected: { d1: '2' },
-      message: 'The grade of "d1" is a whole number, not "2"',
+      message: 'the grade of "d1" is a whole number, not "2"',
     },
   ],
   ({ name, expected, message }) =>

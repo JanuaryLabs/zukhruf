@@ -1,5 +1,7 @@
 # Qrels on disk are ranx's qrels JSON
 
+Superseded in part on 2026-12-27 (#11270) for the message of a refused `qrels.json`. `JsonQrelsLayout` puts `qrels.json: ` before each refusal of `JsonQrels.parse`, not only for text that is not JSON, and `JsonQrels.parse`, which gets no file, names neither a file nor the format: `qrels.json: not JSON: …` and `not JSON: …`. The `SyntaxError` is still the `cause` ([ranking ADR 0028](./0028-qrels-are-also-built-row-by-row-and-a-layout-names-the-file-of-qrels-that-it-refuses.md)).
+
 Superseded in part on 2026-12-11 (#7891) for the API shape: `Qrels.fromJson` and `toJson` become `new JsonQrels().parse(text)` and `stringify(qrels)`, and the folder layout `{ format: 'json' }` becomes `new JsonQrelsLayout()`. Qrels on disk are still ranx's qrels JSON ([ranking ADR 0013](./0013-a-layout-reads-and-writes-a-test-collection-and-a-format-parses-and-stringifies-one-file.md)).
 
 Status: Accepted 2026-12-10 by Ezz ("Build it", backlog #7501).

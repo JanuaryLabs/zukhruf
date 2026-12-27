@@ -1,13 +1,7 @@
 import { textRows } from './json-lines-rows.ts';
-import { Judgments, type QrelsFormat, gradeLines } from './qrels-format.ts';
+import { QrelsBuilder, type QrelsKeys, qrelsKeys } from './qrels-builder.ts';
+import { type QrelsFormat, gradeLines } from './qrels-format.ts';
 import type { Qrels } from './qrels.ts';
-
-/** The keys of a JSON Lines grade: its query, its document and its grade. */
-export type JsonLinesQrelsKeys = {
-  readonly query: string;
-  readonly document: string;
-  readonly grade: string;
-};
 
 /**
  * Qrels as JSON Lines, a JSON object for each grade (ranking ADR 0024). The
@@ -16,37 +10,25 @@ export type JsonLinesQrelsKeys = {
  * a host names its own for any of them.
  */
 export class JsonLinesQrels implements QrelsFormat {
-  readonly #keys: JsonLinesQrelsKeys;
+  readonly #keys: QrelsKeys;
 
   /** A key that another role also takes is a RangeError. */
-  constructor(keys?: Partial<JsonLinesQrelsKeys>) {
-    this.#keys = {
-      query: 'query-id',
-      document: 'corpus-id',
-      grade: 'score',
-      ...keys,
-    };
-    distinct(this.#keys, 'JSON Lines qrels');
+  constructor(keys?: Partial<QrelsKeys>) {
+    this.#keys = qrelsKeys(keys, 'JSON Lines qrels');
   }
 
   /**
    * Reads each line as MTEB reads a row of its qrels: an id that is a number
    * is its string, and a grade is a whole number or its string, as
    * mteb/scifact writes "1". The other fields of a line are ignored. A line
-   * that is not a JSON object, an id or a grade of another type, a pair
-   * graded twice and text with no line are each a RefusedDataError, which
-   * names the line.
+   * that is not a JSON object, an id or a grade of another type and a pair
+   * graded twice are each a RefusedDataError that starts with the line, such
+   * as `line 2: `, and text with no line is one too.
    */
   parse(text: string): Qrels {
-    const { query, document, grade } = this.#keys;
-    const grades = new Judgments('JSON Lines qrels');
-    for (const row of textRows(text, 'the JSON Lines qrels')) {
-      const value = row.field(grade);
-      if (typeof value !== 'number' && typeof value !== 'string')
-        throw row.fieldError(grade, 'a whole number or its string', value);
-      grades.add(row.where, row.id([query]), row.id([document]), String(value));
-    }
-    return grades.qrels();
+    const qrels = new QrelsBuilder(this.#keys);
+    for (const row of textRows(text)) qrels.add(row);
+    return qrels.build();
   }
 
   /** A line `{ query, document, grade }` for each grade under the keys, the grade a number, each ending with a newline. */
@@ -57,20 +39,5 @@ export class JsonLinesQrels implements QrelsFormat {
       (queryId, documentId, value) =>
         `${JSON.stringify({ [query]: queryId, [document]: documentId, [grade]: value })}\n`,
     );
-  }
-}
-
-/** Refuses keys of which two roles take one. */
-export function distinct(
-  keys: Readonly<Record<string, string>>,
-  format: string,
-): void {
-  const roles = Object.entries(keys);
-  for (const [at, [role, key]] of roles.entries()) {
-    const other = roles.slice(0, at).find(([, each]) => each === key);
-    if (other !== undefined)
-      throw new RangeError(
-        `The ${format} take one key for each role, and "${key}" is the key of both ${other[0]} and ${role}`,
-      );
   }
 }

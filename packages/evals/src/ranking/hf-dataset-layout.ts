@@ -200,7 +200,7 @@ export class HfDatasetLayout<Q = string> implements Layout<Q> {
       fulfilled(topics),
       fulfilled(grades),
       (query) =>
-        `${joinedNames(qrelsFiles)} judges the query "${query}", which ${joinedNames(files.queries)} lacks`,
+        `${joinedNames(qrelsFiles)}: the qrels judge the query "${query}", which ${joinedNames(files.queries)} lacks`,
     );
   }
 
@@ -337,7 +337,7 @@ export class HfDatasetLayout<Q = string> implements Layout<Q> {
         : entries.find(([split]) => split === asked);
     if (picked === undefined)
       throw new RefusedDataError(
-        `The config "${config}" of ${CARD} has no split "${asked}", and more than one split: ${[...splits.keys()].join(', ')}`,
+        `${CARD}: the config "${config}" has no split "${asked}", and more than one split: ${[...splits.keys()].join(', ')}`,
       );
     return picked;
   }
@@ -362,19 +362,19 @@ export class HfDatasetLayout<Q = string> implements Layout<Q> {
   ): readonly RowFile[] {
     const splits = this.#splits(dataset, config);
     const [split, names] = this.#pick(config, asked, splits);
-    const named = `The split "${split}" of the config "${config}"`;
+    const named = `the split "${split}" of the config "${config}"`;
     const extensions = new Set(names.map((name) => extname(name)));
     const read = names.map((name) => {
       const reader = READERS.get(extname(name));
       if (reader === undefined)
         throw new RefusedDataError(
-          `${named} names "${name}", which is neither JSON Lines (.jsonl) nor parquet (.parquet)`,
+          `${name}: the file is neither JSON Lines (.jsonl) nor parquet (.parquet), and ${named} names it`,
         );
       return reader(name);
     });
     if (extensions.size > 1)
       throw new RefusedDataError(
-        `${named} names files of the extensions ${[...extensions].join(' and ')}, and one split is read in one form`,
+        `${names.join(', ')}: ${named} names files of the extensions ${[...extensions].join(' and ')}, and one split is read in one form`,
       );
     return read;
   }
@@ -804,7 +804,9 @@ function noConfig({ configs }: DatasetCard, wanted: string): RefusedDataError {
     configs.length === 0
       ? 'it names no configs'
       : `its configs are ${configs.map(({ name }) => name).join(', ')}`;
-  return new RefusedDataError(`${CARD} has no config ${wanted}; ${named}`);
+  return new RefusedDataError(
+    `${CARD}: the card has no config ${wanted}; ${named}`,
+  );
 }
 
 const REWRITE = 'write every split again, into a new folder';

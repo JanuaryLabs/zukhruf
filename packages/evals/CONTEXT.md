@@ -278,7 +278,7 @@ The answer of one query: the ids of documents in the order of their rank, or sco
 _Avoid_: run (the ranked lists of all queries), results
 
 **Qrels**:
-Query relevance judgments: for each query, the grade of each judged document, by its id. The word is trec_eval's (`get_qrels.c`). A grade is a whole number. `Qrels` holds the judgments of every query; a format reads and writes them as TREC qrels lines, BEIR's qrels TSV or ranx's qrels JSON, the on-disk qrels of an eval (ranking ADR 0010). `QrelsCase` holds the judgments of one query, and `QrelsVarsCase` reads them from `vars.expected` of a test.
+Query relevance judgments: for each query, the grade of each judged document, by its id. The word is trec_eval's (`get_qrels.c`). A grade is a whole number. `Qrels` holds the judgments of every query; a format reads and writes them as TREC qrels lines, BEIR's qrels TSV or ranx's qrels JSON, the on-disk qrels of an eval (ranking ADR 0010). `QrelsBuilder` builds them from rows, one grade a row, for a file that has no text, such as parquet (ranking ADR 0028). `QrelsCase` holds the judgments of one query, and `QrelsVarsCase` reads them from `vars.expected` of a test.
 _Avoid_: ground truth, labels (a label is a class of `./classification`)
 
 **Run**:
@@ -307,7 +307,7 @@ The map in memory from each id of a corpus to the place of its row in the split:
 _Avoid_: id map, offsets (a parquet index holds rows, not offsets)
 
 **Row**:
-One JSON object of a JSON Lines file, or one row of a parquet file, that `./ranking` reads: a document, a query, a grade or a ranked list. `Row` holds its fields and `where`, its place in words, such as `Line 2 of corpus.jsonl`, with which each refusal starts. `parseRow` reads one from a line. Its id is a string: a number id is its string, as BEIR's Hugging Face loader casts it, so the corpus and the qrels name a document alike.
+One JSON object of a JSON Lines file, or one row of a parquet file, that `./ranking` reads: a document, a query, a grade or a ranked list. `Row` holds its fields and `where`, its place, such as `corpus.jsonl: line 2`, or `line 2` for text with no file, with which each refusal starts. `parseRow` reads one from a line. Its id is a string: a number id is its string, as BEIR's Hugging Face loader casts it, so the corpus and the qrels name a document alike.
 _Avoid_: record (a host's query, ranking ADR 0019)
 
 **Row group**:
@@ -335,7 +335,7 @@ The files of a test collection and the Data Mapper that reads the corpus, the qu
 _Avoid_: loader, dataset reader
 
 **Refused data**:
-What a file of a test collection, a run, scores, a verdicts or decision file or a dataset card holds and its reader does not accept, or parts read from the files that do not agree. A `RefusedDataError` says it, and no other error does: an error of the file system or a mistake in the code keeps its own class.
+What a file of a test collection, a run, scores, a verdicts or decision file or a dataset card holds and its reader does not accept, or parts read from the files that do not agree. A `RefusedDataError` says it, and no other error does: an error of the file system or a mistake in the code keeps its own class. The message for a file of a test collection, a run or scores starts with its place: the file, then the line or the row, then the reason. The reason for a verdicts or decision file starts with the JSON path (ranking ADR 0028).
 _Avoid_: invalid argument (a caller's value, which a `RangeError` or a `TypeError` refuses), parse error (a file that parses can still be refused)
 
 **Hugging Face subset**:
@@ -343,7 +343,7 @@ A named part of a Hugging Face dataset repository with its own corpus, queries a
 _Avoid_: config (one entry of the card's `configs`; a subset has three), subset alone (in `./structured`, a subset has its own scorers)
 
 **Format**:
-How one file of qrels, of a run or of its scores is written: a Strategy with `parse(text)` and `stringify(value)`. `TrecQrels`, `BeirQrels`, `JsonQrels` and `JsonLinesQrels` implement `QrelsFormat`; `TrecRun` and `JsonLinesRun` implement `RunFormat` (the JSON Lines pair reads the keys a host names, ranking ADR 0024), whose `parse(text, { name })` is given the run's name (ranking ADR 0013, #8269); `TrecRes` reads and writes the run scores as trec_eval's `-q` text, trectools' name for that file (ranking ADR 0016). `JsonVerdicts` reads and writes a comparison's result (ranking ADR 0017). `QueryFormat<Q>` is the format of one row of a queries file: `parse(fields)` and `stringify(query)` take and give the row's fields beside its `_id`, its `fields` give the parquet schema of each field (ranking ADR 0023), and `TextQuery` implements it for a string, `text` a UTF8 string (ranking ADR 0019).
+How one file of qrels, of a run or of its scores is written: a Strategy with `parse(text)` and `stringify(value)`. `TrecQrels`, `BeirQrels`, `JsonQrels` and `JsonLinesQrels` implement `QrelsFormat`; `TrecRun` and `JsonLinesRun` implement `RunFormat` (the JSON Lines pair reads the keys a host names, ranking ADR 0024; `QrelsKeys` names those of a grade), whose `parse(text, { name })` is given the run's name (ranking ADR 0013, #8269). A format knows no file: its refusal starts with the line, such as `line 2: `, or is the reason alone, and a layout puts the name of the qrels file before it (ranking ADR 0028); `TrecRes` reads and writes the run scores as trec_eval's `-q` text, trectools' name for that file (ranking ADR 0016). `JsonVerdicts` reads and writes a comparison's result (ranking ADR 0017). `QueryFormat<Q>` is the format of one row of a queries file: `parse(fields)` and `stringify(query)` take and give the row's fields beside its `_id`, its `fields` give the parquet schema of each field (ranking ADR 0023), and `TextQuery` implements it for a string, `text` a UTF8 string (ranking ADR 0019).
 _Avoid_: parser, serializer (each names one direction)
 
 **Relevance evaluator**:

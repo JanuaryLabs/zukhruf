@@ -72,7 +72,7 @@ export {
   type InferredAveragePrecisionOptions,
 } from './inferred-average-precision.ts';
 export { JsonDecision } from './json-decision.ts';
-export { JsonLinesQrels, type JsonLinesQrelsKeys } from './json-lines-qrels.ts';
+export { JsonLinesQrels } from './json-lines-qrels.ts';
 export { parseRow } from './json-lines-rows.ts';
 export { JsonLinesRun, type JsonLinesRunKeys } from './json-lines-run.ts';
 export { JsonQrels } from './json-qrels.ts';
@@ -98,6 +98,7 @@ export { NormalizedDcg, type NormalizedDcgOptions } from './normalized-dcg.ts';
 export { parseMeasure } from './parse-measure.ts';
 export { type Pair, Pool } from './pool.ts';
 export { Qrels } from './qrels.ts';
+export { QrelsBuilder, type QrelsKeys } from './qrels-builder.ts';
 export { QrelsCase } from './qrels-case.ts';
 export type { QrelsFormat } from './qrels-format.ts';
 export { type QueryFormat, TextQuery, type WhenText } from './query-format.ts';

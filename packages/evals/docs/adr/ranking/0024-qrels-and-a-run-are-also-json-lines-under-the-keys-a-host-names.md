@@ -1,5 +1,7 @@
 # Qrels and a run are also JSON Lines, under the keys a host names
 
+Superseded in part on 2026-12-27 (#11270, #9045) for decision 5 and the second place that reads an MTEB row. A host builds `Qrels` from rows with `QrelsBuilder`, which `JsonLinesQrels.parse` and `readQrels` both use; `Judgments` stays private. The type of the keys is `QrelsKeys` ([ranking ADR 0028](./0028-qrels-are-also-built-row-by-row-and-a-layout-names-the-file-of-qrels-that-it-refuses.md)).
+
 Amended 2026-12-27 (#11270): `textRows` is in `src/ranking/json-lines-rows.ts`, with `parseRow`.
 
 Status: Accepted 2026-12-17 (backlog #8963).

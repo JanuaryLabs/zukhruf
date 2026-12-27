@@ -30,13 +30,13 @@ export class TopicsWithQrels<Q = string> extends Topics<Q> {
     for (const query of qrels.queries)
       if (!this.queries.has(query))
         throw new RefusedDataError(
-          `The qrels of the test collection judge the query "${query}", which its queries lack`,
+          `the qrels of the test collection judge the query "${query}", which its queries lack`,
         );
     for (const query of qrels.queries)
       for (const document of qrels.case(query).expected.keys())
         if (!this.corpus.has(document))
           throw new RefusedDataError(
-            `The qrels of the test collection judge the document "${document}" for the query "${query}", which its corpus lacks`,
+            `the qrels of the test collection judge the document "${document}" for the query "${query}", which its corpus lacks`,
           );
     this.qrels = qrels;
   }

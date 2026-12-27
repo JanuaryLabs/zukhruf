@@ -73,13 +73,13 @@ void test.each(
     {
       refusal: 'a line of 2 fields',
       text: 'runid all bm25\nMRR q1\n',
-      message: /Line 2 of the trec_eval -q scores has 3 fields/,
+      message: /^line 2: a line of trec_eval -q scores has 3 fields/,
     },
     {
       refusal: 'a value that is not a number',
       text: 'runid all bm25\nMRR q1 high\n',
       message:
-        /Line 2 of the trec_eval -q scores: the value of MRR for "q1" is a finite decimal number, not "high"/,
+        /^line 2: the value of MRR for "q1" is a finite decimal number, not "high"/,
     },
     {
       refusal: 'an all line that is not a number',
@@ -94,13 +94,12 @@ void test.each(
     {
       refusal: 'a measure given twice for a query',
       text: 'runid all bm25\nMRR q1 0.5\nMRR q1 1\n',
-      message:
-        /Line 3 of the trec_eval -q scores gives MRR for "q1" a second time/,
+      message: /^line 3: the value of MRR for "q1" is given a second time$/,
     },
     {
       refusal: 'text with no runid line',
       text: 'MRR q1 0.5\n',
-      message: /hold no line "runid all <run>"/,
+      message: /^the scores hold no line "runid all <run>"$/,
     },
   ],
   ({ refusal, text, message }) =>

@@ -6,6 +6,7 @@ import {
   BeirQrels,
   JsonQrels,
   Qrels,
+  QrelsCase,
   RefusedDataError,
   TrecQrels,
 } from './index.ts';
@@ -123,67 +124,159 @@ void test.each(
     {
       reader: 'trecQrels.parse',
       read: () => new TrecQrels().parse('q1 0 d1 1.5\n'),
+      message: 'line 1: the grade of "d1" is a whole number, not "1.5"',
     },
     {
       reader: 'trecQrels.parse',
       read: () => new TrecQrels().parse('q1 0 d1 1e2\n'),
+      message: 'line 1: the grade of "d1" is a whole number, not "1e2"',
     },
     {
       reader: 'trecQrels.parse',
       read: () => new TrecQrels().parse('q1 0 d1 two\n'),
+      message: 'line 1: the grade of "d1" is a whole number, not "two"',
     },
     {
       reader: 'beirQrels.parse',
       read: () => new BeirQrels().parse('h\nq1\td1\t1.5\n'),
+      message: 'line 2: the grade of "d1" is a whole number, not "1.5"',
     },
     {
       reader: 'beirQrels.parse',
       read: () => new BeirQrels().parse('h\nq1\td1\t\n'),
+      message: 'line 2: the grade of "d1" is a whole number, not ""',
     },
     {
       reader: 'jsonQrels.parse',
       read: () => new JsonQrels().parse('{"q1": {"d1": 1.5}}'),
+      message:
+        'the grade of "d1" for the query "q1" is a whole number, not 1.5',
     },
     {
       reader: 'jsonQrels.parse',
       read: () => new JsonQrels().parse('{"q1": {"d1": "1"}}'),
+      message:
+        'the grade of "d1" for the query "q1" is a whole number, not "1"',
+    },
+    {
+      reader: 'jsonQrels.parse',
+      read: () => new JsonQrels().parse('{"q1": {"d1": null}}'),
+      message:
+        'the grade of "d1" for the query "q1" is a whole number, not null',
+    },
+    {
+      reader: 'jsonQrels.parse',
+      read: () =>
+        new JsonQrels().parse('{"q1": {"d1": 1}, "q2": {"d1": 1e400}}'),
+      message:
+        'the grade of "d1" for the query "q2" is a whole number, not Infinity',
     },
     {
       reader: 'new Qrels',
-      read: () => new Qrels(judged({ q1: { d1: 1.5 } })),
+      read: () => new Qrels(judged({ q1: { d1: 1 }, q2: { d1: 1.5 } })),
+      message:
+        'the grade of "d1" for the query "q2" is a whole number, not 1.5',
     },
   ],
-  ({ reader, read }, index) =>
+  ({ reader, read, message }, index) =>
     test(`${reader} refuses a grade that is not a whole number with a RefusedDataError (${index})`, () => {
-      assert.throws(
-        read,
-        (error: unknown) =>
-          error instanceof RefusedDataError &&
-          /the grade of "d1" is a whole number/i.test(error.message),
-      );
+      assert.throws(read, new RefusedDataError(message));
     }),
 );
 
 void test.each(
   [
-    { name: 'an array', text: '[]' },
-    { name: 'null', text: 'null' },
-    { name: 'a string', text: '"q1"' },
-    { name: 'a query whose value is an array', text: '{"q1": ["d1"]}' },
-    { name: 'a query whose value is null', text: '{"q1": null}' },
+    {
+      name: 'an array',
+      text: '[]',
+      message: 'the qrels are an object of queries, not []',
+    },
+    {
+      name: 'null',
+      text: 'null',
+      message: 'the qrels are an object of queries, not null',
+    },
+    {
+      name: 'a string',
+      text: '"q1"',
+      message: 'the qrels are an object of queries, not "q1"',
+    },
+    {
+      name: 'a query whose value is an array',
+      text: '{"q1": ["d1"]}',
+      message:
+        'the judgments of the query "q1" are an object of documents, not ["d1"]',
+    },
+    {
+      name: 'a query whose value is an array of a whole number',
+      text: '{"q1": [1]}',
+      message:
+        'the judgments of the query "q1" are an object of documents, not [1]',
+    },
+    {
+      name: 'a query whose value is null',
+      text: '{"q1": null}',
+      message:
+        'the judgments of the query "q1" are an object of documents, not null',
+    },
   ],
-  ({ name, text }) =>
+  ({ name, text, message }) =>
     test(`jsonQrels.parse refuses ${name} with a RefusedDataError`, () => {
-      assert.throws(() => new JsonQrels().parse(text), RefusedDataError);
+      assert.throws(
+        () => new JsonQrels().parse(text),
+        new RefusedDataError(message),
+      );
     }),
 );
 
-test("jsonQrels.parse refuses text that is not JSON with a RefusedDataError that names the format and has JSON.parse's error as its cause", () => {
+// JSON.parse gives `any`, so a host can pass its grades of another type.
+const parsed: (text: string, reviver?: () => bigint) => number = JSON.parse;
+
+void test.each(
+  [
+    { name: 'a string', grade: parsed('"1"'), shown: '"1"' },
+    { name: 'an empty array', grade: parsed('[]'), shown: '[]' },
+    {
+      name: 'an object with a toString that is no function',
+      grade: parsed('{"toString":1}'),
+      shown: '{"toString":1}',
+    },
+    {
+      name: 'arrays nested deeper than the stack',
+      grade: parsed('['.repeat(100_000) + ']'.repeat(100_000)),
+      shown: '[ [ [ [Array] ] ] ]',
+    },
+    { name: 'null', grade: parsed('null'), shown: 'null' },
+    { name: 'a fraction', grade: 1.5, shown: '1.5' },
+    { name: 'NaN', grade: Number.NaN, shown: 'NaN' },
+    { name: 'Infinity', grade: Infinity, shown: 'Infinity' },
+    { name: 'a bigint', grade: parsed('7', () => 7n), shown: '7' },
+  ],
+  ({ name, grade, shown }) =>
+    test(`new Qrels and new QrelsCase refuse the grade ${name} with a RefusedDataError that shows it`, () => {
+      const expected = new Map([['d1', grade]]);
+
+      assert.throws(
+        () => new Qrels(new Map([['q1', expected]])),
+        new RefusedDataError(
+          `the grade of "d1" for the query "q1" is a whole number, not ${shown}`,
+        ),
+      );
+      assert.throws(
+        () => new QrelsCase({ expected, weight: 1 }),
+        new RefusedDataError(
+          `the grade of "d1" is a whole number, not ${shown}`,
+        ),
+      );
+    }),
+);
+
+test("jsonQrels.parse refuses text that is not JSON with a RefusedDataError that has JSON.parse's error as its cause", () => {
   assert.throws(
     () => new JsonQrels().parse('{"q1": {"d1": 1}'),
     (error: unknown) =>
       error instanceof RefusedDataError &&
-      error.message.startsWith("ranx's qrels JSON is not JSON: ") &&
+      error.message.startsWith('not JSON: ') &&
       error.cause instanceof SyntaxError,
   );
 });
@@ -200,7 +293,7 @@ void test.each(
         (error: unknown) =>
           error instanceof RefusedDataError &&
           error.message.startsWith(
-            `Line ${line} of the TREC qrels has 4 fields`,
+            `line ${line}: a line of TREC qrels has 4 fields`,
           ),
       );
     }),
@@ -218,7 +311,7 @@ void test.each(
         (error: unknown) =>
           error instanceof RefusedDataError &&
           error.message.startsWith(
-            `Line ${line} of BEIR's qrels TSV has 3 fields`,
+            `line ${line}: a line of BEIR's qrels TSV has 3 fields`,
           ),
       );
     }),
@@ -250,10 +343,8 @@ void test.each(
         read,
         (error: unknown) =>
           error instanceof RefusedDataError &&
-          error.message.startsWith(`Line ${line} `) &&
-          error.message.endsWith(
-            'grades the document "d1" of the query "q1" a second time',
-          ),
+          error.message ===
+            `line ${line}: the document "d1" of the query "q1" is graded a second time`,
       );
     }),
 );
@@ -263,28 +354,37 @@ void test.each(
     {
       name: 'trecQrels.parse of an empty file',
       read: () => new TrecQrels().parse(''),
+      message: 'the qrels hold one query or more, not none',
     },
     {
       name: 'trecQrels.parse of blank and # lines only',
       read: () => new TrecQrels().parse('# none\n\n  \n'),
+      message: 'the qrels hold one query or more, not none',
     },
     {
       name: 'beirQrels.parse of an empty file',
       read: () => new BeirQrels().parse(''),
+      message: 'the qrels hold one query or more, not none',
     },
     {
       name: 'beirQrels.parse of a header only',
       read: () => new BeirQrels().parse('query-id\tcorpus-id\tscore\n'),
+      message: 'the qrels hold one query or more, not none',
     },
     {
       name: 'jsonQrels.parse of an empty object',
       read: () => new JsonQrels().parse('{}'),
+      message: 'the qrels hold one query or more, not none',
     },
-    { name: 'new Qrels of no query', read: () => new Qrels(new Map()) },
+    {
+      name: 'new Qrels of no query',
+      read: () => new Qrels(new Map()),
+      message: 'the qrels hold one query or more, not none',
+    },
   ],
-  ({ name, read }) =>
+  ({ name, read, message }) =>
     test(`${name} refuses qrels with no query with a RefusedDataError`, () => {
-      assert.throws(read, RefusedDataError);
+      assert.throws(read, new RefusedDataError(message));
     }),
 );
 

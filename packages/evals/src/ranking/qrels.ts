@@ -1,5 +1,6 @@
 import { RefusedDataError } from '../refused-data-error.ts';
 import { QrelsCase } from './qrels-case.ts';
+import { valueText } from './row.ts';
 
 /**
  * Query relevance judgments: for each query, the whole-number grade of each
@@ -12,13 +13,18 @@ export class Qrels {
 
   constructor(grades: ReadonlyMap<string, ReadonlyMap<string, number>>) {
     if (grades.size === 0)
-      throw new RefusedDataError('Qrels hold one query or more, not none');
+      throw new RefusedDataError('the qrels hold one query or more, not none');
     const cases = new Map<string, QrelsCase>();
     for (const [query, documents] of grades) {
       if (documents.size === 0)
         throw new RefusedDataError(
-          `The query "${query}" of the qrels has one judged document or more, not none`,
+          `the query "${query}" of the qrels has one judged document or more, not none`,
         );
+      for (const [document, grade] of documents)
+        if (!Number.isInteger(grade))
+          throw new RefusedDataError(
+            `the grade of "${document}" for the query "${query}" is a whole number, not ${valueText(grade)}`,
+          );
       cases.set(
         query,
         new QrelsCase({ expected: new Map(documents), weight: 1 }),

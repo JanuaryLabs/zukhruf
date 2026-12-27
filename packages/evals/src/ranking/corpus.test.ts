@@ -117,6 +117,8 @@ test('get of the corpus of a corpus.jsonl that changed after the read rejects wi
     (error: unknown) =>
       Error.isError(error) &&
       error.constructor === Error &&
-      /^corpus\.jsonl changed after the read: /.test(error.message),
+      /^corpus\.jsonl: line at byte 31: the file changed after the read and no longer holds the row of "d2" here$/.test(
+        error.message,
+      ),
   );
 });

@@ -65,9 +65,9 @@ export class CollectionFiles<Q> {
     ]);
     return splitData(
       fulfilled(topics),
-      this.#format.parse(fulfilled(qrels)),
+      this.#parsed(fulfilled(qrels)),
       (query) =>
-        `${this.#qrels} judges the query "${query}", which ${QUERIES} lacks`,
+        `${this.#qrels}: the qrels judge the query "${query}", which ${QUERIES} lacks`,
     );
   }
 
@@ -81,6 +81,20 @@ export class CollectionFiles<Q> {
       IDS,
       this.#queries,
     );
+  }
+
+  // A format knows no file, so the layout puts the name before its refusal.
+  // The cause stays that of the refusal, such as the SyntaxError of JSON.parse.
+  #parsed(text: string): Qrels {
+    try {
+      return this.#format.parse(text);
+    } catch (error) {
+      if (!(error instanceof RefusedDataError)) throw error;
+      throw new RefusedDataError(
+        `${this.#qrels}: ${error.message}`,
+        'cause' in error ? { cause: error.cause } : {},
+      );
+    }
   }
 
   // The qrels file is written only for topics that hold qrels: a Topics has

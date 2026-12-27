@@ -51,10 +51,7 @@ export class JsonDecision {
    */
   parse(text: string): DecisionResult {
     const root = object(
-      parseJson(
-        text,
-        ({ message }) => `The decision JSON is not JSON: ${message}`,
-      ),
+      parseJson(text, ({ message }) => `not JSON: ${message}`),
       '$',
     );
     const rule = readRule(root.rule);
@@ -150,7 +147,7 @@ function refused(
   value: unknown,
 ): RefusedDataError {
   return new RefusedDataError(
-    `${at} of the decision JSON is ${expected}, not ${JSON.stringify(value)}`,
+    `${at} is ${expected}, not ${JSON.stringify(value)}`,
   );
 }
 
@@ -199,7 +196,7 @@ function array<T>(value: unknown, at: string, each: Read<T>): T[] {
 function written(value: unknown, at: string, carried: string): unknown {
   if (value === undefined)
     throw new RefusedDataError(
-      `${at} of the decision JSON is missing: the file was written before ${carried}; decide the runs again`,
+      `${at} is missing: the file was written before ${carried}; decide the runs again`,
     );
   return value;
 }
@@ -225,7 +222,7 @@ function marginalInterval(value: unknown, at: string): MarginalInterval {
   );
   if (read.method === 'percentile')
     throw new RefusedDataError(
-      `${at}.method of the decision JSON is "percentile": the file was written before the marginal interval was BCa; decide the runs again`,
+      `${at}.method is "percentile": the file was written before the marginal interval was BCa; decide the runs again`,
     );
   const level = number(read.level, `${at}.level`);
   if (!(level > 0 && level < 1))
@@ -367,7 +364,7 @@ function bound(
   if (read[other] !== undefined)
     throw refused(
       `${at}.${other}`,
-      `missing: the test reads the ${side} bound`,
+      `left out, since the test reads the ${side} bound`,
       read[other],
     );
   const boundAt = `${at}.${side}`;

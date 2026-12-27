@@ -23,6 +23,6 @@ export interface RowFile {
   rows(fileSystem: FileSystem): AsyncGenerator<Placed>;
   /** The row at the place that `rows` gave, or `undefined` when the file holds none there now. */
   row(fileSystem: FileSystem, at: number): Promise<Row | undefined>;
-  /** The place in words, for an error. */
+  /** The name of the file and the place in it, which an error starts with, such as `corpus.parquet: row 2`. */
   place(at: number): string;
 }

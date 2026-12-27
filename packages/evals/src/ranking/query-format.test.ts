@@ -114,7 +114,7 @@ const QUERIES = [
 // The queries file of a JSON Lines layout: its rows, and the file of rows.
 const jsonLinesQueries = {
   file: 'queries.jsonl',
-  place: 'Line 2 of queries.jsonl',
+  place: 'queries.jsonl: line 2',
   rows: async (path: string): Promise<unknown> =>
     (await readFile(path, 'utf8'))
       .split('\n')
@@ -129,7 +129,7 @@ const jsonLinesQueries = {
 const QUERIES_FILE = 'queries.parquet';
 const parquetQueries = {
   file: QUERIES_FILE,
-  place: `Row 2 of ${QUERIES_FILE}`,
+  place: `${QUERIES_FILE}: row 2`,
   rows: async (path: string): Promise<unknown> =>
     parquetReadObjects({ file: (await readFile(path)).buffer }),
   write: (path: string, rows: readonly Record<string, unknown>[]) =>
@@ -305,6 +305,79 @@ void test('hfDatasetLayout.read gives its QueryFormat the fields of the row with
     ]),
   );
 });
+
+void test('hfDatasetLayout.read refuses a query text that is a parquet INT64 with a RefusedDataError that names the row and shows the number', async () => {
+  // Arrange
+  await using folder = await new TemporaryFiles().directory('int64-');
+  await new HfDatasetLayout({ split: 'test', queries: topicFormat }).write(
+    topics(),
+    folder.path,
+  );
+  await writeFile(
+    join(folder.path, QUERIES_FILE),
+    new Uint8Array(
+      parquetWriteBuffer({
+        columnData: [
+          { name: '_id', data: ['q1', 'q2'], type: 'STRING' },
+          { name: 'text', data: [7n, 8n], type: 'INT64' },
+        ],
+      }),
+    ),
+  );
+
+  // Act
+  const read = new HfDatasetLayout({ split: 'test' }).read(
+    new DirFileSystem(folder.path),
+  );
+
+  // Assert
+  await assert.rejects(read, (error: unknown) => {
+    assert.ok(error instanceof RefusedDataError);
+    assert.equal(
+      error.message,
+      'queries.parquet: row 1: text is a string, not 7',
+    );
+    return true;
+  });
+});
+
+// JSON.parse reads arrays of any depth; JSON.stringify with a replacer recurses.
+const nested: unknown = JSON.parse('['.repeat(5000) + ']'.repeat(5000));
+
+// The text of the nested arrays depends on the size of the stack, so its
+// pattern has no end.
+const refusedTexts: { name: string; text: unknown; message: RegExp }[] = [
+  {
+    name: 'arrays nested 5,000 deep',
+    text: nested,
+    message: /^text is a string, not \[/,
+  },
+  { name: 'a bigint', text: 7n, message: /^text is a string, not 7$/ },
+  { name: 'a number', text: 1.5, message: /^text is a string, not 1\.5$/ },
+  { name: 'null', text: null, message: /^text is a string, not null$/ },
+  {
+    name: 'an object that holds a string',
+    text: { en: 'one' },
+    message: /^text is a string, not \{"en":"one"\}$/,
+  },
+];
+
+void test.each(refusedTexts, ({ name, text, message }) =>
+  test(`textQuery.parse refuses a text that is ${name} with a RefusedDataError that shows it`, () => {
+    // Arrange
+    const format = new TextQuery();
+
+    // Act
+    const parse = () => format.parse({ text });
+
+    // Assert
+    assert.throws(parse, (error: unknown) => {
+      assert.ok(error instanceof RefusedDataError);
+      assert.match(error.message, message);
+      return true;
+    });
+  }),
+);
 
 void test('textQuery.parse reads text and ignores the other fields, and stringify writes text alone', () => {
   // Arrange

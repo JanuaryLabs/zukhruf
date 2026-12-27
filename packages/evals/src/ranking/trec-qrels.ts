@@ -6,7 +6,7 @@ import { trecId, trecLines } from './trec-lines.ts';
 /** TREC qrels lines, `query iteration document grade`, as trec_eval reads them. */
 export class TrecQrels implements QrelsFormat {
   parse(text: string): Qrels {
-    const grades = new Judgments('the TREC qrels');
+    const grades = new Judgments();
     for (const { number, text: line, fields } of trecLines(text)) {
       const [query, , document, grade] = fields;
       if (
@@ -16,9 +16,9 @@ export class TrecQrels implements QrelsFormat {
         grade === undefined
       )
         throw new RefusedDataError(
-          `Line ${number} of the TREC qrels has 4 fields, query iteration document grade, not ${fields.length}: ${JSON.stringify(line)}`,
+          `line ${number}: a line of TREC qrels has 4 fields, query iteration document grade, not ${fields.length}: ${JSON.stringify(line)}`,
         );
-      grades.add(`Line ${number} of the TREC qrels`, query, document, grade);
+      grades.add(`line ${number}`, query, document, grade);
     }
     return grades.qrels();
   }

@@ -50,7 +50,7 @@ class FileCorpus implements Corpus {
     const at = place - start;
     const changed = (cause?: unknown) =>
       new Error(
-        `${file.name} changed after the read: ${file.place(at)} no longer holds the row of "${id}"`,
+        `${file.place(at)}: the file changed after the read and no longer holds the row of "${id}" here`,
         { cause },
       );
     try {

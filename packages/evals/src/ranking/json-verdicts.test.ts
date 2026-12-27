@@ -282,7 +282,7 @@ void test.each(
     {
       refusal: 'an array',
       text: '[]',
-      message: '$ of the verdicts JSON is an object, not []',
+      message: '$ is an object, not []',
     },
     {
       refusal: 'a design of another kind',
@@ -291,7 +291,7 @@ void test.each(
         design: { ...manyToOne.design, kind: 'one-to-one' },
       }),
       message:
-        '$.design.kind of the verdicts JSON is one of "many-to-one", "all-pairs", not "one-to-one"',
+        '$.design.kind is one of "many-to-one", "all-pairs", not "one-to-one"',
     },
     {
       refusal: 'a many-to-one design with no change',
@@ -299,8 +299,7 @@ void test.each(
         ...manyToOne,
         design: { ...manyToOne.design, changes: [] },
       }),
-      message:
-        '$.design.changes of the verdicts JSON is an array of 1 item or more, not []',
+      message: '$.design.changes is an array of 1 item or more, not []',
     },
     {
       refusal: 'an all-pairs design of one run',
@@ -308,8 +307,7 @@ void test.each(
         ...allPairs,
         design: { ...allPairs.design, systems: ['bm25'] },
       }),
-      message:
-        '$.design.systems of the verdicts JSON is an array of 2 items or more, not ["bm25"]',
+      message: '$.design.systems is an array of 2 items or more, not ["bm25"]',
     },
     {
       refusal: 'an open gate whose primary verdict is not better',
@@ -323,7 +321,7 @@ void test.each(
         ],
       }),
       message:
-        '$.verdicts[0].primary.result of the verdicts JSON is one of "better", not "inconclusive"',
+        '$.verdicts[0].primary.result is one of "better", not "inconclusive"',
     },
     {
       refusal: 'a closed gate with a secondary verdict that is better',
@@ -341,7 +339,7 @@ void test.each(
         ],
       }),
       message:
-        '$.verdicts[0].secondaries[0].result of the verdicts JSON is one of "inconclusive", not "better"',
+        '$.verdicts[0].secondaries[0].result is one of "inconclusive", not "better"',
     },
     {
       refusal: 'a tested verdict with no difference',
@@ -358,7 +356,7 @@ void test.each(
         ],
       }),
       message:
-        '$.verdicts[0].primary.verdict.difference of the verdicts JSON is an object, not undefined',
+        '$.verdicts[0].primary.verdict.difference is an object, not undefined',
     },
     {
       refusal:
@@ -373,7 +371,7 @@ void test.each(
         ],
       }),
       message:
-        '$.verdicts[0].primary.simultaneous of the verdicts JSON is missing: the file was written before a verdict carried its simultaneous interval; compare the runs again',
+        '$.verdicts[0].primary.simultaneous is missing: the file was written before a verdict carried its simultaneous interval; compare the runs again',
     },
     {
       refusal:
@@ -384,7 +382,7 @@ void test.each(
         simultaneous: { bounds: 'low', low: 0 },
       }),
       message:
-        '$.families[0].pairs[0].verdict.smallestP of the verdicts JSON is missing: the file was written before a verdict carried its smallest p; compare the runs again',
+        '$.families[0].pairs[0].verdict.smallestP is missing: the file was written before a verdict carried its smallest p; compare the runs again',
     },
     ...[0, -0.5, 1.5].map((smallestP) => ({
       refusal: `a tested verdict whose smallestP is ${smallestP}, outside (0, 1]`,
@@ -393,7 +391,7 @@ void test.each(
         result: 'better',
         simultaneous: { bounds: 'low', low: 0 },
       }),
-      message: `$.families[0].pairs[0].verdict.smallestP of the verdicts JSON is a p above 0 and at most 1, not ${smallestP}`,
+      message: `$.families[0].pairs[0].verdict.smallestP is a p above 0 and at most 1, not ${smallestP}`,
     })),
     {
       refusal: 'a tested verdict whose smallestP is above its p',
@@ -403,7 +401,7 @@ void test.each(
         simultaneous: { bounds: 'low', low: 0 },
       }),
       message:
-        '$.families[0].pairs[0].verdict.smallestP of the verdicts JSON is a number at most p (0.01), not 0.02',
+        '$.families[0].pairs[0].verdict.smallestP is a number at most p (0.01), not 0.02',
     },
     {
       refusal: 'an inconclusive pair whose interval has no high',
@@ -412,7 +410,7 @@ void test.each(
         simultaneous: { bounds: 'both', alpha: 0.05, low: 0 },
       }),
       message:
-        '$.families[0].pairs[0].simultaneous.high of the verdicts JSON is a number, not undefined',
+        '$.families[0].pairs[0].simultaneous.high is a number, not undefined',
     },
     {
       refusal: 'a better pair whose half-line starts at a number other than 0',
@@ -420,8 +418,7 @@ void test.each(
         result: 'better',
         simultaneous: { bounds: 'low', low: 0.01 },
       }),
-      message:
-        '$.families[0].pairs[0].simultaneous.low of the verdicts JSON is 0, not 0.01',
+      message: '$.families[0].pairs[0].simultaneous.low is 0, not 0.01',
     },
     {
       refusal:
@@ -431,7 +428,7 @@ void test.each(
         simultaneous: { bounds: 'both', alpha: 0.05, low: 0.01, high: 0.2 },
       }),
       message:
-        '$.families[0].pairs[0].simultaneous.bounds of the verdicts JSON is one of "low", "high", not "both"',
+        '$.families[0].pairs[0].simultaneous.bounds is one of "low", "high", not "both"',
     },
     {
       refusal:
@@ -441,7 +438,7 @@ void test.each(
         simultaneous: { bounds: 'low', low: 0 },
       }),
       message:
-        '$.families[0].pairs[0].simultaneous.bounds of the verdicts JSON is one of "both", "none", not "low"',
+        '$.families[0].pairs[0].simultaneous.bounds is one of "both", "none", not "low"',
     },
     {
       refusal: 'an inconclusive pair whose low is above its high',
@@ -450,7 +447,7 @@ void test.each(
         simultaneous: { bounds: 'both', alpha: 0.05, low: 0.2, high: 0.1 },
       }),
       message:
-        '$.families[0].pairs[0].simultaneous.high of the verdicts JSON is a number at least low (0.2), not 0.1',
+        '$.families[0].pairs[0].simultaneous.high is a number at least low (0.2), not 0.1',
     },
     ...[0, 1, 1.5].map((alpha) => ({
       refusal: `an inconclusive pair at the local level ${alpha}`,
@@ -458,7 +455,7 @@ void test.each(
         result: 'inconclusive',
         simultaneous: { bounds: 'both', alpha, low: -0.1, high: 0.1 },
       }),
-      message: `$.families[0].pairs[0].simultaneous.alpha of the verdicts JSON is a level above 0 and below 1, not ${alpha}`,
+      message: `$.families[0].pairs[0].simultaneous.alpha is a level above 0 and below 1, not ${alpha}`,
     })),
     {
       refusal:
@@ -468,7 +465,7 @@ void test.each(
         simultaneous: { bounds: 'both', level: 0.975, low: -0.1, high: 0.1 },
       }),
       message:
-        '$.families[0].pairs[0].simultaneous.alpha of the verdicts JSON is missing: the file was written before an inconclusive interval carried its local level alpha; compare the runs again',
+        '$.families[0].pairs[0].simultaneous.alpha is missing: the file was written before an inconclusive interval carried its local level alpha; compare the runs again',
     },
     {
       refusal:
@@ -479,7 +476,7 @@ void test.each(
         simultaneous: { bounds: 'low', low: 0 },
       }),
       message:
-        '$.families[0].pairs[0].verdict.means of the verdicts JSON is missing: the file was written before a verdict carried the means of its runs; compare the runs again',
+        '$.families[0].pairs[0].verdict.means is missing: the file was written before a verdict carried the means of its runs; compare the runs again',
     },
     {
       refusal:
@@ -490,7 +487,7 @@ void test.each(
         simultaneous: { bounds: 'low', low: 0 },
       }),
       message:
-        '$.families[0].pairs[0].verdict.effectSize of the verdicts JSON is missing: the file was written before a verdict carried its effect size; compare the runs again',
+        '$.families[0].pairs[0].verdict.effectSize is missing: the file was written before a verdict carried its effect size; compare the runs again',
     },
     {
       refusal:
@@ -500,7 +497,7 @@ void test.each(
         test: { resamples: 100, seed: 42 },
       }),
       message:
-        '$.test.interval of the verdicts JSON is missing: the file was written before a comparison named its marginal interval; compare the runs again',
+        '$.test.interval is missing: the file was written before a comparison named its marginal interval; compare the runs again',
     },
     {
       refusal: 'a tested verdict whose means differ by another difference',
@@ -510,7 +507,7 @@ void test.each(
         simultaneous: { bounds: 'low', low: 0 },
       }),
       message:
-        '$.families[0].pairs[0].verdict.means of the verdicts JSON is means whose difference is the observed difference (0.1), not {"baseline":0.1,"change":0.3}',
+        '$.families[0].pairs[0].verdict.means is means whose difference is the observed difference (0.1), not {"baseline":0.1,"change":0.3}',
     },
     {
       refusal: 'a tested verdict whose effect size is of another kind',
@@ -520,7 +517,7 @@ void test.each(
         simultaneous: { bounds: 'low', low: 0 },
       }),
       message:
-        '$.families[0].pairs[0].verdict.effectSize.kind of the verdicts JSON is one of "standardized", "constant", not "cohen"',
+        '$.families[0].pairs[0].verdict.effectSize.kind is one of "standardized", "constant", not "cohen"',
     },
     {
       refusal: 'a constant effect size with no difference',
@@ -530,7 +527,7 @@ void test.each(
         simultaneous: { bounds: 'low', low: 0 },
       }),
       message:
-        '$.families[0].pairs[0].verdict.effectSize.difference of the verdicts JSON is a number, not undefined',
+        '$.families[0].pairs[0].verdict.effectSize.difference is a number, not undefined',
     },
     {
       refusal: 'a marginal interval of another method',
@@ -541,8 +538,7 @@ void test.each(
           interval: { ...allPairs.test.interval, method: 'basic' },
         },
       }),
-      message:
-        '$.test.interval.method of the verdicts JSON is one of "bca", not "basic"',
+      message: '$.test.interval.method is one of "bca", not "basic"',
     },
     {
       refusal:
@@ -555,7 +551,7 @@ void test.each(
         },
       }),
       message:
-        '$.test.interval.method of the verdicts JSON is "percentile": the file was written before the marginal interval was BCa; compare the runs again',
+        '$.test.interval.method is "percentile": the file was written before the marginal interval was BCa; compare the runs again',
     },
     ...[0, 1].map((level) => ({
       refusal: `a marginal interval at the level ${level}`,
@@ -566,7 +562,7 @@ void test.each(
           interval: { ...allPairs.test.interval, level },
         },
       }),
-      message: `$.test.interval.level of the verdicts JSON is a level above 0 and below 1, not ${level}`,
+      message: `$.test.interval.level is a level above 0 and below 1, not ${level}`,
     })),
     {
       refusal: 'a marginal interval whose quantile method NumPy does not name',
@@ -578,7 +574,7 @@ void test.each(
         },
       }),
       message:
-        '$.test.interval.quantile of the verdicts JSON is one of "inverted_cdf", "averaged_inverted_cdf", "closest_observation", "interpolated_inverted_cdf", "hazen", "weibull", "linear", "median_unbiased", "normal_unbiased", "lower", "higher", "midpoint", "nearest", not "type7"',
+        '$.test.interval.quantile is one of "inverted_cdf", "averaged_inverted_cdf", "closest_observation", "interpolated_inverted_cdf", "hazen", "weibull", "linear", "median_unbiased", "normal_unbiased", "lower", "higher", "midpoint", "nearest", not "type7"',
     },
     {
       refusal: 'a coverage that is not a number',
@@ -589,8 +585,7 @@ void test.each(
           unjudged: { ...allPairs.coverage.unjudged, dense: '0.05' },
         },
       }),
-      message:
-        '$.coverage.unjudged.dense of the verdicts JSON is a number, not "0.05"',
+      message: '$.coverage.unjudged.dense is a number, not "0.05"',
     },
   ],
   ({ refusal, text, message }) =>
@@ -639,7 +634,7 @@ void test.each(
       edit: 'lacks a run of the design',
       unjudged: { bm25: 0, sparse: 0.2 },
       message:
-        '$.coverage.unjudged of the verdicts JSON: lexical-vs-dense compares dense, and no coverage is of it; coverage of: bm25, sparse',
+        '$.coverage.unjudged: lexical-vs-dense compares dense, and no coverage is of it; coverage of: bm25, sparse',
     },
     {
       kind: 'all-pairs',
@@ -651,7 +646,7 @@ void test.each(
       edit: 'lacks a run of the design',
       unjudged: { bm25: 0, dense: 0.1 },
       message:
-        '$.coverage.unjudged of the verdicts JSON: lexical-vs-dense compares sparse, and no coverage is of it; coverage of: bm25, dense',
+        '$.coverage.unjudged: lexical-vs-dense compares sparse, and no coverage is of it; coverage of: bm25, dense',
     },
     {
       kind: 'many-to-one',
@@ -665,7 +660,7 @@ void test.each(
       edit: 'holds a run outside the design',
       unjudged: { bm25: 0, dense: 0.1, sparse: 0.2, splade: 0.3 },
       message:
-        '$.coverage.unjudged of the verdicts JSON: lexical-vs-dense does not compare splade, and coverage is of it; lexical-vs-dense compares: bm25, dense, sparse',
+        '$.coverage.unjudged: lexical-vs-dense does not compare splade, and coverage is of it; lexical-vs-dense compares: bm25, dense, sparse',
     },
   ] as const,
   ({ kind, design, edit, unjudged, message }) =>

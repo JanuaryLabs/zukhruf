@@ -93,28 +93,27 @@ void test.each(
     {
       refusal: 'a line that is not JSON',
       text: '{"query-id": "q1", "corpus-id": "d1", "score": 1}\nnot json\n',
-      message: /Line 2 of the JSON Lines qrels is not JSON/,
+      message: /^line 2: not JSON: /,
     },
     {
       refusal: 'a blank line before the last',
       text: '{"query-id": "q1", "corpus-id": "d1", "score": 1}\n\n{"query-id": "q2", "corpus-id": "d1", "score": 1}\n',
-      message: /Line 2 of the JSON Lines qrels is not JSON/,
+      message: /^line 2: not JSON: /,
     },
     {
       refusal: 'a line that is a list',
       text: '["q1", "d1", 1]\n',
-      message: /Line 1 of the JSON Lines qrels is a JSON object/,
+      message: /^line 1: a line is a JSON object/,
     },
     {
       refusal: 'a missing query id',
       text: '{"corpus-id": "d1", "score": 1}\n',
-      message:
-        /Line 1 of the JSON Lines qrels: query-id is a string or a number/,
+      message: /^line 1: query-id is a string or a number/,
     },
     {
       refusal: 'a grade that is not a whole number',
       text: '{"query-id": "q1", "corpus-id": "d1", "score": 1.5}\n',
-      message: /the grade of "d1" is a whole number, not "1.5"/,
+      message: /^line 1: the grade of "d1" is a whole number, not 1\.5$/,
     },
     {
       refusal: 'a grade that is a JSON boolean',
@@ -125,12 +124,12 @@ void test.each(
       refusal: 'a pair graded twice',
       text: '{"query-id": "q1", "corpus-id": "d1", "score": 1}\n{"query-id": "q1", "corpus-id": "d1", "score": 0}\n',
       message:
-        /Line 2 of the JSON Lines qrels grades the document "d1" of the query "q1" a second time/,
+        /^line 2: the document "d1" of the query "q1" is graded a second time$/,
     },
     {
       refusal: 'text with no line',
       text: '',
-      message: /JSON Lines qrels hold no judgment/,
+      message: /^the qrels hold one query or more, not none$/,
     },
   ],
   ({ refusal, text, message }) =>
@@ -146,7 +145,9 @@ void test.each(
 test('new JsonLinesQrels refuses one key for two roles with a RangeError', () => {
   assert.throws(
     () => new JsonLinesQrels({ document: 'query-id' }),
-    /"query-id" is the key of both query and document/,
+    new RangeError(
+      'The JSON Lines qrels take one key for each role, and "query-id" is the key of both query and document',
+    ),
   );
 });
 
@@ -255,30 +256,27 @@ void test.each(
     {
       refusal: 'a line that is not JSON',
       text: '{"query": "q1", "top": []}\n{"query": \n',
-      message: /Line 2 of the JSON Lines run is not JSON/,
+      message: /^line 2: not JSON: /,
     },
     {
       refusal: 'a query listed twice',
       text: '{"query": "q1", "top": []}\n{"query": "q1", "top": []}\n',
-      message:
-        /Line 2 of the JSON Lines run lists the query "q1" a second time/,
+      message: /^line 2: the query "q1" is listed a second time$/,
     },
     {
       refusal: 'a list that is an object',
       text: '{"query": "q1", "top": {"a": 0.5}}\n',
-      message:
-        /Line 1 of the JSON Lines run: top is a list of scored documents/,
+      message: /^line 1: top is a list of scored documents/,
     },
     {
       refusal: 'an entry that is not an object',
       text: '{"query": "q1", "top": ["a"]}\n',
-      message: /Line 1 of the JSON Lines run: entry 1 of top is a JSON object/,
+      message: /^line 1: entry 1 of top is a JSON object/,
     },
     {
       refusal: 'an entry with no document id',
       text: '{"query": "q1", "top": [{"score": 0.5}]}\n',
-      message:
-        /Line 1 of the JSON Lines run, entry 1 of top: ref is a string or a number/,
+      message: /^line 1: entry 1 of top: ref is a string or a number/,
     },
     {
       refusal: 'a score that is a string',
@@ -294,7 +292,7 @@ void test.each(
       refusal: 'a document listed twice for a query',
       text: '{"query": "q1", "top": [{"ref": "a", "score": 1}, {"ref": "a", "score": 0}]}\n',
       message:
-        /Line 1 of the JSON Lines run lists the document "a" of the query "q1" a second time/,
+        /^line 1: the document "a" of the query "q1" is listed a second time$/,
     },
   ],
   ({ refusal, text, message }) =>

@@ -53,7 +53,7 @@ export class ParquetFile implements RowFile {
   }
 
   place(at: number): string {
-    return `row ${at + 1}`;
+    return `${this.name}: row ${at + 1}`;
   }
 
   async #file(handle: FileHandle): Promise<RandomAccessFile> {
@@ -69,7 +69,7 @@ export class ParquetFile implements RowFile {
   // None, so the row has no such field.
   #row(at: number, fields: Readonly<Record<string, unknown>>): Row {
     return new Row(
-      `Row ${at + 1} of ${this.name}`,
+      this.place(at),
       Object.fromEntries(
         Object.entries(fields).filter(([, value]) => value !== null),
       ),
@@ -188,11 +188,14 @@ class Decoder {
     } catch (error) {
       if (!Error.isError(error) || this.#readErrors.has(error)) throw error;
       const refusal = NOT_PARQUET.test(error.message)
-        ? 'is not a parquet file'
+        ? 'not a parquet file'
         : 'cannot be decoded as parquet';
-      throw new RefusedDataError(`${this.#name} ${refusal}: ${error.message}`, {
-        cause: error,
-      });
+      throw new RefusedDataError(
+        `${this.#name}: ${refusal}: ${error.message}`,
+        {
+          cause: error,
+        },
+      );
     }
   }
 }

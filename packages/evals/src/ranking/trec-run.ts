@@ -24,23 +24,23 @@ export class TrecRun implements RunFormat {
         runName === undefined
       )
         throw new RefusedDataError(
-          `Line ${number} of the TREC run has 6 fields or more, query iteration document rank score name, not ${fields.length}: ${JSON.stringify(line)}`,
+          `line ${number}: a line of a TREC run has 6 fields or more, query iteration document rank score name, not ${fields.length}: ${JSON.stringify(line)}`,
         );
       if (runName !== name)
         throw new RefusedDataError(
-          `Line ${number} of the TREC run names the run ${JSON.stringify(runName)}, not ${JSON.stringify(name)}`,
+          `line ${number}: the line names the run ${JSON.stringify(runName)}, not ${JSON.stringify(name)}`,
         );
       const value = Number(score);
       if (!DECIMAL.test(score) || !Number.isFinite(value))
         throw new RefusedDataError(
-          `Line ${number} of the TREC run: the score of "${document}" is a finite decimal number, not ${JSON.stringify(score)}`,
+          `line ${number}: the score of "${document}" is a finite decimal number, not ${JSON.stringify(score)}`,
         );
       const scored = scores.get(query) ?? new Map<string, number>();
       // trec_eval refuses a document listed twice for a query
       // (form_res_rels.c:132-137), and pytrec_eval's parse_run asserts it.
       if (scored.has(document))
         throw new RefusedDataError(
-          `Line ${number} of the TREC run lists the document "${document}" of the query "${query}" a second time`,
+          `line ${number}: the document "${document}" of the query "${query}" is listed a second time`,
         );
       scores.set(query, scored.set(document, value));
     }

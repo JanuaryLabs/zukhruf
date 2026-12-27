@@ -60,10 +60,7 @@ export class JsonVerdicts {
    */
   parse(text: string): ComparisonResult {
     const root = object(
-      parseJson(
-        text,
-        ({ message }) => `The verdicts JSON is not JSON: ${message}`,
-      ),
+      parseJson(text, ({ message }) => `not JSON: ${message}`),
       '$',
     );
     const design = object(root.design, '$.design');
@@ -135,7 +132,7 @@ function refused(
   value: unknown,
 ): RefusedDataError {
   return new RefusedDataError(
-    `${at} of the verdicts JSON is ${expected}, not ${JSON.stringify(value)}`,
+    `${at} is ${expected}, not ${JSON.stringify(value)}`,
   );
 }
 
@@ -216,7 +213,7 @@ function marginalInterval(value: unknown, at: string): MarginalInterval {
   );
   if (read.method === 'percentile')
     throw new RefusedDataError(
-      `${at}.method of the verdicts JSON is "percentile": the file was written before the marginal interval was BCa; compare the runs again`,
+      `${at}.method is "percentile": the file was written before the marginal interval was BCa; compare the runs again`,
     );
   const level = number(read.level, `${at}.level`);
   if (!(level > 0 && level < 1))
@@ -249,13 +246,13 @@ function readCoverage(
   );
   if (uncovered.length > 0)
     throw new RefusedDataError(
-      `$.coverage.unjudged of the verdicts JSON: ${comparison} compares ${uncovered.join(', ')}, and no coverage is of ${uncovered.length === 1 ? 'it' : 'them'}; coverage of: ${Object.keys(unjudged).join(', ')}`,
+      `$.coverage.unjudged: ${comparison} compares ${uncovered.join(', ')}, and no coverage is of ${uncovered.length === 1 ? 'it' : 'them'}; coverage of: ${Object.keys(unjudged).join(', ')}`,
     );
   const compared = new Set<string>(systems);
   const outside = Object.keys(unjudged).filter((run) => !compared.has(run));
   if (outside.length > 0)
     throw new RefusedDataError(
-      `$.coverage.unjudged of the verdicts JSON: ${comparison} does not compare ${outside.join(', ')}, and coverage is of ${outside.length === 1 ? 'it' : 'them'}; ${comparison} compares: ${systems.join(', ')}`,
+      `$.coverage.unjudged: ${comparison} does not compare ${outside.join(', ')}, and coverage is of ${outside.length === 1 ? 'it' : 'them'}; ${comparison} compares: ${systems.join(', ')}`,
     );
   return { k, unjudged };
 }
@@ -304,7 +301,7 @@ function tested(value: unknown, at: string): TestedVerdict {
 function written(value: unknown, at: string, carried: string): unknown {
   if (value === undefined)
     throw new RefusedDataError(
-      `${at} of the verdicts JSON is missing: the file was written before ${carried}; compare the runs again`,
+      `${at} is missing: the file was written before ${carried}; compare the runs again`,
     );
   return value;
 }

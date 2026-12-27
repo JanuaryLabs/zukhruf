@@ -1972,7 +1972,7 @@ void test.each(
         ),
       },
       fault:
-        /^The config "corpus" of README\.md has no split "test", and more than one split: dev, train$/,
+        /^README\.md: the config "corpus" has no split "test", and more than one split: dev, train$/,
     },
     {
       name: 'qrels of another form',
@@ -1981,7 +1981,7 @@ void test.each(
         'qrels.tsv': 'g1\t6106\t1\n',
       },
       fault:
-        /^The split "train" of the config "default" names "qrels\.tsv", which is neither JSON Lines \(\.jsonl\) nor parquet \(\.parquet\)$/,
+        /^qrels\.tsv: the file is neither JSON Lines \(\.jsonl\) nor parquet \(\.parquet\), and the split "train" of the config "default" names it$/,
     },
     {
       name: 'a queries file with a row that has no text',
@@ -1995,7 +1995,7 @@ void test.each(
         'queries.parquet': parquet({ _id: ['g1'], title: ['x'] }),
         'qrels/test.parquet': gradeRows('g1'),
       },
-      fault: /^Row 1 of queries\.parquet: text is a string, not undefined$/,
+      fault: /^queries\.parquet: row 1: text is a string, not undefined$/,
     },
   ],
   ({ name, files, fault }) =>

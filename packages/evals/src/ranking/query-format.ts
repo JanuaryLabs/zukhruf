@@ -1,6 +1,7 @@
 import type { SchemaElement } from 'hyparquet';
 
 import { RefusedDataError } from '../refused-data-error.ts';
+import { valueText } from './row.ts';
 
 /**
  * One row of a queries file, JSON Lines or parquet, and a query, as a
@@ -48,9 +49,7 @@ export class TextQuery implements QueryFormat<string> {
   parse(fields: Readonly<Record<string, unknown>>): string {
     const { text } = fields;
     if (typeof text !== 'string')
-      throw new RefusedDataError(
-        `text is a string, not ${JSON.stringify(text)}`,
-      );
+      throw new RefusedDataError(`text is a string, not ${valueText(text)}`);
     return text;
   }
 

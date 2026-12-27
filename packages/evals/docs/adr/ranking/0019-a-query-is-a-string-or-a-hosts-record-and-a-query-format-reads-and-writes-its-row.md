@@ -8,6 +8,8 @@ Amended 2026-12-17 by [ranking ADR 0023](./0023-a-hugging-face-dataset-layout-wr
 
 Amended 2026-12-25 (#10865) for decision 6: when `parse` throws, the layout throws a `RefusedDataError` in place of a `TypeError`. The message and the `cause` stay. A host could not tell a refused row from a mistake in its own `Layout`, since both were a `TypeError`. Any throw of `parse` still refuses the row, a mistake in `parse` too.
 
+Amended 2026-12-27 (#11270) for decision 6: the message starts with the file and then the line or the row, `queries.jsonl: line 2: …` in place of `Line 2 of queries.jsonl: …` ([ranking ADR 0028](./0028-qrels-are-also-built-row-by-row-and-a-layout-names-the-file-of-qrels-that-it-refuses.md)).
+
 Decision-makers: Ezz, on 2026-12-14 (#8168): "Topics becomes generic over a query record (a plain string-like default), so a host's structured query (Meddit's bundle) travels to its system with no side file." The zukhruf session of #8168, on the shape, from the sources below.
 
 `Topics` held each query as a string, and every layout read only `text` from a row of `queries.jsonl` (ranking ADR 0008, rule 2). A host whose query holds more than its text, such as Meddit's evidence search, whose query is a question with its keywords and a PubMed search, kept the other fields in a side file and joined them back by the question's text.

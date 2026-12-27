@@ -39,11 +39,11 @@ export class Topics<Q = string> {
     // of the one or the other.
     if (corpus.size === 0)
       throw new RefusedDataError(
-        'The corpus of a test collection holds one document or more, not none',
+        'the corpus of a test collection holds one document or more, not none',
       );
     if (queries.size === 0)
       throw new RefusedDataError(
-        'A test collection holds one query or more, not none',
+        'a test collection holds one query or more, not none',
       );
     this.corpus = corpus;
     this.queries = new Map(queries);

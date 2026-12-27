@@ -13,14 +13,15 @@ export function newId(
   const id = row.id(names);
   if (seen.has(id))
     throw new RefusedDataError(
-      `${row.where} holds the ${names.join(' or ')} "${id}" a second time`,
+      `${row.where}: the ${names.join(' or ')} "${id}" is listed a second time`,
     );
   return id;
 }
 
 /**
  * The query of the row, which `format` parses from its fields with the id
- * fields `ids` left out; the error of a row that does not parse names it.
+ * fields `ids` left out; the error of a row that does not parse starts with its
+ * place.
  */
 export function parseQuery<Q>(
   row: Row,

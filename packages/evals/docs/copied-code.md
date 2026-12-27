@@ -55,9 +55,16 @@ The paired bootstrap, the shell of the report page and the verdicts of many scor
 **The readers of a JSON result that name the path they refuse (source code).**
 
 - Places: `src/ranking/json-verdicts.ts` (source) and `src/ranking/json-decision.ts` (copy, capricious #8014, [ADR 0020](adr/0020-a-decision-ships-a-change-only-when-its-success-measures-win-and-its-guardrails-hold.md)).
-- Same: `refused`, `object`, `string`, `number`, `oneOf`, `array`, `written`, `readTest` and `marginalInterval`: a `RefusedDataError` "`<path>` of the … JSON is `<expected>`, not `<value as JSON>`". Both check an object with the core's `isJsonObject`.
-- Changed: the copy names "the decision JSON" where the source names "the verdicts JSON", adds `boolean`, and has no `atLeastOne` or `atLeastTwo`. The copy's `written` and `marginalInterval` say "decide the runs again" where the source's say "compare the runs again", and name "a decision" where the source names "a comparison"; a decision's test carries the same marginal interval since zukhruf #8364 ([ADR 0022](adr/0022-a-verdicts-record-carries-its-means-its-effect-size-and-its-intervals-method.md), [ADR 0023](adr/0023-the-marginal-and-simultaneous-interval-of-a-verdict-is-bca.md)).
+- Same: `refused`, `object`, `string`, `number`, `oneOf`, `array`, `written`, `readTest` and `marginalInterval`: a `RefusedDataError` "`<path>` is `<expected>`, not `<value as JSON>`". Both check an object with the core's `isJsonObject`.
+- Changed: the copy adds `boolean`, and has no `atLeastOne` or `atLeastTwo`. The copy's `written` and `marginalInterval` say "decide the runs again" where the source's say "compare the runs again", and name "a decision" where the source names "a comparison"; a decision's test carries the same marginal interval since zukhruf #8364 ([ADR 0022](adr/0022-a-verdicts-record-carries-its-means-its-effect-size-and-its-intervals-method.md), [ADR 0023](adr/0023-the-marginal-and-simultaneous-interval-of-a-verdict-is-bca.md)).
 - A fix to one copy is made in both. A third JSON result format of this package moves the readers into one module of `./ranking`, designed from a schema validator's error paths, and every format uses it.
+
+**The name of a file before a refusal that knows no file (source code).**
+
+- Places: `CollectionFiles.#parsed` of `src/ranking/layout.ts` (source) and `readQrels` of `src/ranking/hf-qrels.ts` (copy, #11270, [ranking ADR 0028](adr/ranking/0028-qrels-are-also-built-row-by-row-and-a-layout-names-the-file-of-qrels-that-it-refuses.md)).
+- Same: a `RefusedDataError` of the reader below becomes a new `RefusedDataError` "`<file>`: `<reason>`". Any other error passes as it is.
+- Changed: `#parsed` puts the name of its one qrels file before each refusal of `QrelsFormat.parse`; `readQrels` puts the names of all its files, with a comma between them, before the refusal of `QrelsBuilder.build` alone, since a refused row names its file. `#parsed` keeps the `cause` of the first refusal, such as the `SyntaxError` of `JSON.parse`; no refusal of `QrelsBuilder.build` has one.
+- A fix to one copy is made in both, and the commit names both files. Hosts do the same by hand in their own error classes: capricious in `packages/stages/src/files.ts` and agent-plugin in `apps/coding/skills/optimize/scripts/ranking-files.ts`. Backlog #9379 holds that open half and the shape that all of them would share.
 
 **The check that a coverage holds each run of the design (source code).**
 
@@ -72,13 +79,6 @@ The paired bootstrap, the shell of the report page and the verdicts of many scor
 - Same: `confusion_matrix(y_true, y_pred, labels=labels)` of scikit-learn: a row for each label of the first list and a column for each label of the second, in the order of the labels, and the count of each pair of labels.
 - Changed: this package adds the weight of each answer into a map of maps, row by row, has no matrix for answers with a set of classes (multilabel), and leaves out a pair with a label outside its class set, as scikit-learn does. The copy keeps a flat array of whole counts and throws a `RangeError` for a label outside `labels` (statistics ADR 0008). This package depends on `@zukhruf/statistics`, so the copy cannot import this matrix.
 - A fix to one copy is made in both, and the commit names both files. A third place moves the confusion matrix into `@zukhruf/statistics`, designed from scikit-learn's `confusion_matrix`, and this package and `CohenKappa` import it.
-
-**The reading of one row of MTEB's qrels (source code).**
-
-- Places: `readQrels` of `src/ranking/hf-qrels.ts` (source) and `JsonLinesQrels.parse` of `src/ranking/json-lines-qrels.ts` (copy, #8963; backlog #9045 waits on a third consumer, [ranking ADR 0024](adr/ranking/0024-qrels-and-a-run-are-also-json-lines-under-the-keys-a-host-names.md)).
-- Same: the grade of a row is a whole number or its string, refused with `row.fieldError` otherwise, and `Judgments.add` takes the row's place, its query id and its document id through `row.id`, and the grade as a string, as MTEB's RetrievalDatasetLoader casts a row.
-- Changed: `readQrels` reads the keys `query-id`, `corpus-id` and `score` from the rows of `RowFile`s, JSON Lines or parquet, and takes a `bigint` grade of parquet's INT64; `JsonLinesQrels.parse` reads the keys that the host names from the lines of a text, where JSON holds no `bigint`.
-- A fix to one copy is made in both, and the commit names both files. A third place moves the reading of a grade row into one function of `src/ranking/qrels-format.ts`, beside `Judgments`, that each reader calls.
 
 ## Copies in test files
 

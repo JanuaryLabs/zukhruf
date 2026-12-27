@@ -41,13 +41,13 @@ void test.each(
       name: 'a judged query that the topics lack',
       qrels: 'q1 0 a 1\nq9 0 a 1\n',
       message:
-        'The qrels of the test collection judge the query "q9", which its queries lack',
+        'the qrels of the test collection judge the query "q9", which its queries lack',
     },
     {
       name: 'a judged document that the corpus lacks',
       qrels: 'q1 0 a 1\nq1 0 d9 0\n',
       message:
-        'The qrels of the test collection judge the document "d9" for the query "q1", which its corpus lacks',
+        'the qrels of the test collection judge the document "d9" for the query "q1", which its corpus lacks',
     },
   ],
   ({ name, qrels, message }) =>

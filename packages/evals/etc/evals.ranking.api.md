@@ -437,17 +437,10 @@ export class JsonDecision {
 
 // @public
 export class JsonLinesQrels implements QrelsFormat {
-    constructor(keys?: Partial<JsonLinesQrelsKeys>);
+    constructor(keys?: Partial<QrelsKeys>);
     parse(text: string): Qrels;
     stringify(qrels: Qrels): string;
 }
-
-// @public
-export type JsonLinesQrelsKeys = {
-    readonly query: string;
-    readonly document: string;
-    readonly grade: string;
-};
 
 // @public
 export class JsonLinesRun implements RunFormat {
@@ -713,6 +706,13 @@ export class Qrels {
     readonly queries: ReadonlySet<string>;
 }
 
+// @public
+export class QrelsBuilder {
+    constructor(keys?: Partial<QrelsKeys>);
+    add(row: Row): void;
+    build(): Qrels;
+}
+
 // @public (undocumented)
 export class QrelsCase implements Weighted {
     constructor(input: {
@@ -732,6 +732,13 @@ export interface QrelsFormat {
     // (undocumented)
     stringify(qrels: Qrels): string;
 }
+
+// @public
+export type QrelsKeys = {
+    readonly query: string;
+    readonly document: string;
+    readonly grade: string;
+};
 
 // @public (undocumented)
 export class QrelsVarsCase implements CaseReader<QrelsCase> {

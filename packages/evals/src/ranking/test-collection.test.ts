@@ -147,24 +147,24 @@ void test.each(
     {
       name: 'an _id that is true',
       corpus: lines({ _id: true, text: 'x' }),
-      message:
-        /^Line 1 of .*corpus\.jsonl: _id is a string or a number, not true$/,
+      message: /^corpus\.jsonl: line 1: _id is a string or a number, not true$/,
     },
     {
       name: 'a text that is missing',
       corpus: lines({ _id: 'd1' }),
-      message: /^Line 1 of .*corpus\.jsonl: text is a string, not undefined$/,
+      message: /^corpus\.jsonl: line 1: text is a string, not undefined$/,
     },
     {
       name: 'a title that is null',
       corpus: lines({ _id: 'd1', title: null, text: 'x' }),
       message:
-        /^Line 1 of .*corpus\.jsonl: title is a string or missing, not null$/,
+        /^corpus\.jsonl: line 1: title is a string or missing, not null$/,
     },
     {
       name: 'a line that is a list',
       corpus: lines(['d1', 'x']),
-      message: /^Line 1 of .*corpus\.jsonl is a JSON object, not \["d1","x"\]$/,
+      message:
+        /^corpus\.jsonl: line 1: a line is a JSON object, not \["d1","x"\]$/,
     },
   ],
   ({ name, corpus, message }) =>
@@ -191,13 +191,13 @@ void test.each(
       name: 'a query _id that is true',
       queries: lines({ _id: true, text: 'one' }),
       message:
-        /^Line 1 of .*queries\.jsonl: _id is a string or a number, not true$/,
+        /^queries\.jsonl: line 1: _id is a string or a number, not true$/,
     },
     {
       name: 'a query line that is a list',
       queries: lines(['q1', 'one']),
       message:
-        /^Line 1 of .*queries\.jsonl is a JSON object, not \["q1","one"\]$/,
+        /^queries\.jsonl: line 1: a line is a JSON object, not \["q1","one"\]$/,
     },
   ],
   ({ name, queries, message }) =>
@@ -224,26 +224,26 @@ void test.each(
       name: 'a document _id listed twice',
       corpus: lines({ _id: 'd1', text: 'x' }, { _id: 'd1', text: 'y' }),
       queries: lines({ _id: 'q1', text: 'one' }),
-      message: /^Line 2 of .*corpus\.jsonl holds the _id "d1" a second time$/,
+      message: /^corpus\.jsonl: line 2: the _id "d1" is listed a second time$/,
     },
     {
       name: 'a number _id and the same _id as a string',
       corpus: lines({ _id: 1, text: 'x' }, { _id: '1', text: 'y' }),
       queries: lines({ _id: 'q1', text: 'one' }),
-      message: /^Line 2 of .*corpus\.jsonl holds the _id "1" a second time$/,
+      message: /^corpus\.jsonl: line 2: the _id "1" is listed a second time$/,
     },
     {
       name: 'a query _id listed twice',
       corpus: lines({ _id: 'd1', text: 'x' }),
       queries: lines({ _id: 'q1', text: 'one' }, { _id: 'q1', text: 'two' }),
-      message: /^Line 2 of .*queries\.jsonl holds the _id "q1" a second time$/,
+      message: /^queries\.jsonl: line 2: the _id "q1" is listed a second time$/,
     },
     {
       name: 'a query of the qrels that queries.jsonl lacks, on which BEIR fails',
       corpus: lines({ _id: 'd1', text: 'x' }),
       queries: lines({ _id: 'q2', text: 'two' }),
       message:
-        /qrels\/test\.tsv judges the query "q1", which .*queries\.jsonl lacks$/,
+        /^qrels\/test\.tsv: the qrels judge the query "q1", which queries\.jsonl lacks$/,
     },
   ],
   ({ name, corpus, queries, message }) =>
@@ -270,13 +270,13 @@ void test.each(
       name: 'a line of corpus.jsonl',
       corpus: '{"_id": "d1", "text": "x"}\n{"_id": "d2",\n',
       queries: lines({ _id: 'q1', text: 'one' }),
-      message: /^Line 2 of .*corpus\.jsonl is not JSON/,
+      message: /^corpus\.jsonl: line 2: not JSON: /,
     },
     {
       name: 'a blank line of queries.jsonl',
       corpus: lines({ _id: 'd1', text: 'x' }),
       queries: '\n{"_id": "q1", "text": "one"}\n',
-      message: /^Line 1 of .*queries\.jsonl is not JSON/,
+      message: /^queries\.jsonl: line 1: not JSON: /,
     },
   ],
   ({ name, corpus, queries, message }) =>
@@ -297,24 +297,6 @@ void test.each(
     }),
 );
 
-test('jsonQrelsLayout.read refuses a qrels.json that is not JSON with a RefusedDataError that names the file', async () => {
-  await using folder = await new TemporaryFiles().directory('syntax-', {
-    files: {
-      'corpus.jsonl': lines({ _id: 'd1', text: 'x' }),
-      'queries.jsonl': lines({ _id: 'q1', text: 'one' }),
-      'qrels.json': '{"q1": ',
-    },
-  });
-
-  await assert.rejects(
-    new JsonQrelsLayout().read(new DirFileSystem(folder.path)),
-    (error: unknown) =>
-      error instanceof RefusedDataError &&
-      error.message.startsWith('qrels.json is not JSON: ') &&
-      error.cause instanceof SyntaxError,
-  );
-});
-
 void test.each(
   [
     {
@@ -322,7 +304,7 @@ void test.each(
       corpus: new MemoryCorpus(new Map()),
       queries: new Map([['q1', 'one']]),
       message:
-        /^The corpus of a test collection holds one document or more, not none$/,
+        /^the corpus of a test collection holds one document or more, not none$/,
     },
     {
       name: 'a query of the qrels with no text',
@@ -330,7 +312,8 @@ void test.each(
         new Map([['d1', { title: undefined, text: 'x' }]]),
       ),
       queries: new Map([['q2', 'two']]),
-      message: /judge the query "q1", which its queries lack$/,
+      message:
+        /^the qrels of the test collection judge the query "q1", which its queries lack$/,
     },
     {
       name: 'a query that the qrels do not judge',
@@ -341,7 +324,8 @@ void test.each(
         ['q1', 'one'],
         ['q2', 'two'],
       ]),
-      message: /holds the query "q2", which its qrels do not judge$/,
+      message:
+        /^the test collection holds the query "q2", which its qrels do not judge$/,
     },
   ],
   ({ name, corpus, queries, message }) =>
@@ -391,7 +375,7 @@ test('new TestCollection refuses a judged document that the corpus lacks with a 
     build,
     (error: unknown) =>
       error instanceof RefusedDataError &&
-      /^The qrels of the test collection judge the document "d9" for the query "q1", which its corpus lacks$/.test(
+      /^the qrels of the test collection judge the document "d9" for the query "q1", which its corpus lacks$/.test(
         error.message,
       ),
   );

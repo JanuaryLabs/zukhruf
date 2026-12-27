@@ -1,11 +1,13 @@
+import { inspect } from 'node:util';
+
 import { RefusedDataError } from '../refused-data-error.ts';
 
 /**
  * One row of a file, a JSON object or a parquet row, whose fields a reader
- * checks; each refusal names the row by `where`.
+ * checks; each refusal starts with `where` and a colon.
  */
 export class Row {
-  /** The row in words, such as `Line 2 of corpus.jsonl`. */
+  /** The place of the row, such as `corpus.jsonl: line 2`, or `line 2` for text with no file. */
   readonly where: string;
   /** The fields of the row. A null of parquet is a field that the row lacks, so its reader leaves it out. */
   readonly fields: Readonly<Record<string, unknown>>;
@@ -52,7 +54,25 @@ export class Row {
   }
 }
 
-// JSON.stringify throws on a bigint, which a parquet INT64 gives.
+// typescript-eslint reads the libs of TypeScript 6, which lack JSON.rawJSON, so
+// its type is written here; TypeScript 7 checks it against its own lib.
+const json: { rawJSON(text: string): unknown } = JSON;
+
+// JSON.stringify throws on a bigint, which a parquet INT64 gives. This replacer
+// writes its digits, and no quotes, which would show it as a string.
 function bigints(_key: string, value: unknown): unknown {
-  return typeof value === 'bigint' ? value.toString() : value;
+  return typeof value === 'bigint' ? json.rawJSON(value.toString()) : value;
+}
+
+// A value as a refusal shows it. JSON has no NaN and no Infinity, and gives
+// null for them. JSON.stringify throws on a value that has no JSON, such as a
+// cycle, and on one nested deeper than the stack, which JSON.parse reads;
+// inspect shows both.
+export function valueText(value: unknown): string {
+  if (typeof value === 'number') return String(value);
+  try {
+    return JSON.stringify(value, bigints);
+  } catch {
+    return inspect(value);
+  }
 }

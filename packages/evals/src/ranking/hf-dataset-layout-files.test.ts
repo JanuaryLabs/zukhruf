@@ -118,7 +118,7 @@ configs:
 ---
 `;
 
-const SHARDS = {
+const TOPIC_SHARDS = {
   'README.md': CARD,
   'corpus/test-00000-of-00002.parquet': parquet([
     strings('_id', ['d1', 'd2', 'd3']),
@@ -134,6 +134,10 @@ const SHARDS = {
     strings('_id', ['q1', 'q2']),
     strings('text', ['one', 'two']),
   ]),
+};
+
+const SHARDS = {
+  ...TOPIC_SHARDS,
   'data/test-00000-of-00001.parquet': parquet([
     strings('query-id', ['q1', 'q2']),
     strings('corpus-id', ['d4', 'd2']),
@@ -245,7 +249,7 @@ void test.each(
         strings('text', ['sixth', 'again']),
       ]),
       error:
-        /^RefusedDataError: Row 2 of corpus\/test-00001-of-00002\.parquet holds the _id or id "d2" a second time$/,
+        /^RefusedDataError: corpus\/test-00001-of-00002\.parquet: row 2: the _id or id "d2" is listed a second time$/,
     },
     {
       name: 'a text that is missing',
@@ -254,7 +258,7 @@ void test.each(
         strings('text', ['sixth', null]),
       ]),
       error:
-        /^RefusedDataError: Row 2 of corpus\/test-00001-of-00002\.parquet: text is a string, not undefined$/,
+        /^RefusedDataError: corpus\/test-00001-of-00002\.parquet: row 2: text is a string, not undefined$/,
     },
   ],
   ({ name, shard, error }) =>
@@ -273,6 +277,107 @@ void test.each(
       await assert.rejects(read, (thrown: unknown) =>
         error.test(String(thrown)),
       );
+    }),
+);
+
+// A shard of qrels as push_to_hub writes it.
+const qrelsShard = (
+  rows: ReadonlyArray<
+    readonly [query: string, document: string, grade: bigint]
+  >,
+) =>
+  parquet([
+    strings(
+      'query-id',
+      rows.map(([query]) => query),
+    ),
+    strings(
+      'corpus-id',
+      rows.map(([, document]) => document),
+    ),
+    { name: 'score', data: rows.map(([, , grade]) => grade), type: 'INT64' },
+  ]);
+
+void test.each(
+  [
+    {
+      name: 'gives the grades of both, also of a query that both grade',
+      first: qrelsShard([['q1', 'd4', 1n]]),
+      second: qrelsShard([
+        ['q1', 'd5', 2n],
+        ['q2', 'd2', 0n],
+      ]),
+      qrels: { q1: { d4: 1, d5: 2 }, q2: { d2: 0 } },
+    },
+    {
+      name: 'of which the first has no row gives the grades of the other',
+      first: qrelsShard([]),
+      second: qrelsShard([['q2', 'd2', 2n]]),
+      qrels: { q2: { d2: 2 } },
+    },
+  ],
+  ({ name, first, second, qrels }) =>
+    test(`read of a split whose qrels are in two files ${name}`, async () => {
+      // Arrange
+      await using folder = await new TemporaryFiles().directory('qrels-', {
+        files: {
+          ...TOPIC_SHARDS,
+          'data/test-00000-of-00002.parquet': first,
+          'data/test-00001-of-00002.parquet': second,
+        },
+      });
+
+      // Act
+      const read = await new HfDatasetLayout({ split: 'test' }).read(
+        new DirFileSystem(folder.path),
+      );
+
+      // Assert
+      assert.deepEqual(
+        JSON.parse(new JsonQrels().stringify(read.qrels)),
+        qrels,
+      );
+    }),
+);
+
+void test.each(
+  [
+    {
+      name: 'a pair graded in both, with the row of the second file',
+      first: qrelsShard([['q1', 'd4', 1n]]),
+      second: qrelsShard([
+        ['q2', 'd2', 0n],
+        ['q1', 'd4', 2n],
+      ]),
+      message:
+        'data/test-00001-of-00002.parquet: row 2: the document "d4" of the query "q1" is graded a second time',
+    },
+    {
+      name: 'no row in either, with the names of both',
+      first: qrelsShard([]),
+      second: qrelsShard([]),
+      message:
+        'data/test-00000-of-00002.parquet, data/test-00001-of-00002.parquet: the qrels hold one query or more, not none',
+    },
+  ],
+  ({ name, first, second, message }) =>
+    test(`read of a split whose qrels are in two files refuses ${name}`, async () => {
+      // Arrange
+      await using folder = await new TemporaryFiles().directory('qrels-', {
+        files: {
+          ...TOPIC_SHARDS,
+          'data/test-00000-of-00002.parquet': first,
+          'data/test-00001-of-00002.parquet': second,
+        },
+      });
+
+      // Act
+      const read = new HfDatasetLayout({ split: 'test' }).read(
+        new DirFileSystem(folder.path),
+      );
+
+      // Assert
+      await assert.rejects(read, new RefusedDataError(message));
     }),
 );
 
@@ -351,7 +456,7 @@ const LONG_SHARD = parquet([
 
 void test.each(
   [
-    { damage: 'is cut short', shard: SHARD.slice(0, 40), says: 'is not a' },
+    { damage: 'is cut short', shard: SHARD.slice(0, 40), says: 'not a' },
     {
       damage: 'has metadata that is no Thrift',
       shard: SHARD.with(-9, 0xff).fill(0xff, -60, -8),
@@ -381,7 +486,7 @@ void test.each(
         assert.ok(error instanceof RefusedDataError);
         assert.ok(
           error.message.startsWith(
-            `corpus/test-00000-of-00002.parquet ${says} parquet`,
+            `corpus/test-00000-of-00002.parquet: ${says} parquet`,
           ),
           error.message,
         );
@@ -571,7 +676,7 @@ void test.each(
         assert.ok(error instanceof RefusedDataError);
         assert.equal(
           error.message,
-          `queries/test-00000-of-00001.parquet cannot be decoded as parquet: column chunk ${chunk} of row group 0 is not in the bytes before the footer`,
+          `queries/test-00000-of-00001.parquet: cannot be decoded as parquet: column chunk ${chunk} of row group 0 is not in the bytes before the footer`,
         );
         return true;
       });
@@ -680,7 +785,7 @@ void test.each(
         assert.ok(error instanceof RefusedDataError);
         assert.equal(
           error.message,
-          `data/test-00000-of-00001.parquet cannot be decoded as parquet: column chunk 0 of row group ${group} is not in the bytes before the footer`,
+          `data/test-00000-of-00001.parquet: cannot be decoded as parquet: column chunk 0 of row group ${group} is not in the bytes before the footer`,
         );
         return true;
       });
@@ -795,7 +900,7 @@ void test.each(
           assert.ok(error instanceof RefusedDataError);
           assert.match(
             error.message,
-            /^data\/test-00000-of-00001\.parquet cannot be decoded as parquet: /,
+            /^data\/test-00000-of-00001\.parquet: cannot be decoded as parquet: /,
           );
           return true;
         });
@@ -902,7 +1007,7 @@ void test.each(
         (error: unknown) =>
           Error.isError(error) &&
           error.constructor === Error &&
-          /^corpus\/test-00001-of-00002\.parquet changed after the read: /.test(
+          /^corpus\/test-00001-of-00002\.parquet: row 2: the file changed after the read and no longer holds the row of "d5" here$/.test(
             error.message,
           ),
       );

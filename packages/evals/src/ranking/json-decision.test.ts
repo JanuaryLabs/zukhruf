@@ -139,7 +139,7 @@ void test.each(
         Object.assign(at(file, 'measures', 0), { status: 'neutral' });
       },
       message:
-        '$.measures[0].status of the decision JSON is "won", which its bounds give, not "neutral"',
+        '$.measures[0].status is "won", which its bounds give, not "neutral"',
     },
     {
       refusal: 'a guardrail status that its bounds do not give',
@@ -147,15 +147,14 @@ void test.each(
         Object.assign(at(file, 'measures', 1, 'nonInferiority'), { high: 13 });
       },
       message:
-        '$.measures[1].status of the decision JSON is "neutral", which its bounds give, not "safe"',
+        '$.measures[1].status is "neutral", which its bounds give, not "safe"',
     },
     {
       refusal: 'a decision that the statuses do not give',
       edit: (file: unknown) => {
         Object.assign(at(file), { decision: 'dont-ship' });
       },
-      message:
-        '$.decision of the decision JSON is "ship", which the statuses give, not "dont-ship"',
+      message: '$.decision is "ship", which the statuses give, not "dont-ship"',
     },
     {
       refusal: 'a rule with no success measure and no guardrail',
@@ -165,7 +164,7 @@ void test.each(
         });
       },
       message:
-        '$.rule of the decision JSON is a rule with a success measure or a guardrail, not {"success":[],"guardrails":[],"secondaries":["MRR"]}',
+        '$.rule is a rule with a success measure or a guardrail, not {"success":[],"guardrails":[],"secondaries":["MRR"]}',
     },
     {
       refusal: 'a rule that names a measure twice',
@@ -173,7 +172,7 @@ void test.each(
         Object.assign(at(file, 'rule'), { secondaries: ['nDCG@10'] });
       },
       message:
-        '$.rule of the decision JSON is a rule that names each measure once, not {"success":["nDCG@10"],"guardrails":[{"measure":"latency","margin":{"relative":0.1}}],"secondaries":["nDCG@10"]}',
+        '$.rule is a rule that names each measure once, not {"success":["nDCG@10"],"guardrails":[{"measure":"latency","margin":{"relative":0.1}}],"secondaries":["nDCG@10"]}',
     },
     {
       refusal: 'a margin with both scales',
@@ -183,7 +182,7 @@ void test.each(
         });
       },
       message:
-        '$.rule.guardrails[0].margin of the decision JSON is one of { "absolute": … } and { "relative": … }, not {"absolute":5,"relative":0.1}',
+        '$.rule.guardrails[0].margin is one of { "absolute": … } and { "relative": … }, not {"absolute":5,"relative":0.1}',
     },
     {
       refusal: 'a negative margin',
@@ -193,7 +192,7 @@ void test.each(
         });
       },
       message:
-        '$.rule.guardrails[0].margin.relative of the decision JSON is a finite number above 0, not -0.1',
+        '$.rule.guardrails[0].margin.relative is a finite number above 0, not -0.1',
     },
     {
       refusal: "a guardrail's margin that is not the rule's",
@@ -201,34 +200,31 @@ void test.each(
         Object.assign(at(file, 'measures', 1), { margin: { relative: 0.2 } });
       },
       message:
-        '$.measures[1].margin of the decision JSON is {"relative":0.1}, the rule\'s margin, not {"relative":0.2}',
+        '$.measures[1].margin is {"relative":0.1}, the rule\'s margin, not {"relative":0.2}',
     },
     {
       refusal: "measures that are not the rule's",
       edit: (file: unknown) => {
         list(file, 'measures').pop();
       },
-      message:
-        '$.measures of the decision JSON is the 3 measures of the rule, not ',
+      message: '$.measures is the 3 measures of the rule, not ',
     },
     {
       refusal: "measures out of the rule's order",
       edit: (file: unknown) => {
         list(file, 'measures').reverse();
       },
-      message:
-        '$.measures[0].role of the decision JSON is one of "success", not "secondary"',
+      message: '$.measures[0].role is one of "success", not "secondary"',
     },
     {
       refusal: 'a bound on the side that its direction does not test',
       edit: (file: unknown) => {
         const superiority = at(file, 'measures', 0, 'superiority');
-        const low: unknown = Reflect.get(superiority, 'low');
-        Object.assign(superiority, { high: low });
+        Object.assign(superiority, { high: 1 });
         Reflect.deleteProperty(superiority, 'low');
       },
       message:
-        '$.measures[0].superiority.high of the decision JSON is missing: the test reads the low bound, not ',
+        '$.measures[0].superiority.high is left out, since the test reads the low bound, not 1',
     },
     {
       refusal: 'a bound at another level than the rule gives',
@@ -236,7 +232,7 @@ void test.each(
         Object.assign(at(file, 'measures', 0, 'superiority'), { level: 0.975 });
       },
       message:
-        '$.measures[0].superiority.level of the decision JSON is 0.95, which the rule gives, not 0.975',
+        '$.measures[0].superiority.level is 0.95, which the rule gives, not 0.975',
     },
     {
       refusal: 'a threshold that the margin and the baseline do not give',
@@ -246,7 +242,7 @@ void test.each(
         });
       },
       message:
-        '$.measures[1].nonInferiority.threshold of the decision JSON is 12, which the rule gives, not 10',
+        '$.measures[1].nonInferiority.threshold is 12, which the rule gives, not 10',
     },
     {
       refusal: 'a secondary interval whose low is above its high',
@@ -254,7 +250,7 @@ void test.each(
         Object.assign(at(file, 'measures', 2, 'interval'), { low: 1 });
       },
       message:
-        '$.measures[2].interval.high of the decision JSON is a number at least low (1), not 0.125',
+        '$.measures[2].interval.high is a number at least low (1), not 0.125',
     },
     {
       refusal: 'a margin of 0',
@@ -264,7 +260,7 @@ void test.each(
         });
       },
       message:
-        '$.rule.guardrails[0].margin.relative of the decision JSON is a finite number above 0, not 0',
+        '$.rule.guardrails[0].margin.relative is a finite number above 0, not 0',
     },
     {
       refusal: 'a relative margin of a measure whose baseline mean is 0',
@@ -272,23 +268,21 @@ void test.each(
         Object.assign(at(file, 'measures', 1), { baseline: 0, change: 0 });
       },
       message:
-        '$.measures[1].baseline of the decision JSON is a mean above 0, as the relative margin of latency is a share of it, not 0',
+        '$.measures[1].baseline is a mean above 0, as the relative margin of latency is a share of it, not 0',
     },
     {
       refusal: 'a difference that is not change − baseline',
       edit: (file: unknown) => {
         Object.assign(at(file, 'measures', 0), { difference: 42 });
       },
-      message:
-        '$.measures[0].difference of the decision JSON is change − baseline (',
+      message: '$.measures[0].difference is change − baseline (',
     },
     {
       refusal: 'a negative paired count',
       edit: (file: unknown) => {
         Object.assign(at(file, 'measures', 0), { paired: -3 });
       },
-      message:
-        '$.measures[0].paired of the decision JSON is a whole number of 0 or more, not -3',
+      message: '$.measures[0].paired is a whole number of 0 or more, not -3',
     },
     {
       refusal: 'more ties than paired tests',
@@ -296,7 +290,7 @@ void test.each(
         Object.assign(at(file, 'measures', 0), { ties: 99 });
       },
       message:
-        '$.measures[0].ties of the decision JSON is a whole number from 0 to paired (30), not 99',
+        '$.measures[0].ties is a whole number from 0 to paired (30), not 99',
     },
     {
       refusal:
@@ -305,7 +299,7 @@ void test.each(
         Object.assign(at(file, 'measures', 0, 'superiority'), { low: 5 });
       },
       message:
-        '$.measures[0].deterioration.high of the decision JSON is a number at least superiority.low (5), as both are quantiles of one distribution, not ',
+        '$.measures[0].deterioration.high is a number at least superiority.low (5), as both are quantiles of one distribution, not ',
     },
     {
       refusal:
@@ -314,7 +308,7 @@ void test.each(
         Object.assign(at(file, 'measures', 1, 'deterioration'), { low: 50 });
       },
       message:
-        '$.measures[1].nonInferiority.high of the decision JSON is a number at least deterioration.low (50), as both are quantiles of one distribution, not ',
+        '$.measures[1].nonInferiority.high is a number at least deterioration.low (50), as both are quantiles of one distribution, not ',
     },
     {
       refusal: 'a deterioration bound at another level than the rule gives',
@@ -324,15 +318,14 @@ void test.each(
         });
       },
       message:
-        '$.measures[0].deterioration.level of the decision JSON is 0.975, which the rule gives, not 0.95',
+        '$.measures[0].deterioration.level is 0.975, which the rule gives, not 0.95',
     },
     {
       refusal: 'a direction that is not a boolean',
       edit: (file: unknown) => {
         Object.assign(at(file, 'measures', 0), { higherIsBetter: 'yes' });
       },
-      message:
-        '$.measures[0].higherIsBetter of the decision JSON is a boolean, not "yes"',
+      message: '$.measures[0].higherIsBetter is a boolean, not "yes"',
     },
     {
       refusal:
@@ -341,7 +334,7 @@ void test.each(
         Reflect.deleteProperty(at(file, 'test'), 'interval');
       },
       message:
-        '$.test.interval of the decision JSON is missing: the file was written before a decision named its marginal interval; decide the runs again',
+        '$.test.interval is missing: the file was written before a decision named its marginal interval; decide the runs again',
     },
     {
       refusal:
@@ -350,15 +343,14 @@ void test.each(
         Object.assign(at(file, 'test', 'interval'), { method: 'percentile' });
       },
       message:
-        '$.test.interval.method of the decision JSON is "percentile": the file was written before the marginal interval was BCa; decide the runs again',
+        '$.test.interval.method is "percentile": the file was written before the marginal interval was BCa; decide the runs again',
     },
     {
       refusal: 'a marginal interval of another method',
       edit: (file: unknown) => {
         Object.assign(at(file, 'test', 'interval'), { method: 'basic' });
       },
-      message:
-        '$.test.interval.method of the decision JSON is one of "bca", not "basic"',
+      message: '$.test.interval.method is one of "bca", not "basic"',
     },
   ] as const,
   ({ refusal, edit, message }) =>

@@ -361,7 +361,7 @@ void test('get of the corpus of a corpus.jsonl whose line is no JSON after the r
     assert.ok(error.cause instanceof RefusedDataError);
     assert.equal(
       error.cause.message,
-      'the line at byte 31 is not JSON: "not json"',
+      'corpus.jsonl: line at byte 31: not JSON: "not json"',
     );
     return true;
   });

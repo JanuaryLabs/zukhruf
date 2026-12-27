@@ -44,7 +44,7 @@ test('new Topics refuses an empty list of queries with a RefusedDataError', () =
     build,
     (error: unknown) =>
       error instanceof RefusedDataError &&
-      error.message === 'A test collection holds one query or more, not none',
+      error.message === 'a test collection holds one query or more, not none',
   );
 });
 
@@ -63,6 +63,6 @@ test('new Topics refuses an empty corpus with a RefusedDataError', () => {
     (error: unknown) =>
       error instanceof RefusedDataError &&
       error.message ===
-        'The corpus of a test collection holds one document or more, not none',
+        'the corpus of a test collection holds one document or more, not none',
   );
 });
