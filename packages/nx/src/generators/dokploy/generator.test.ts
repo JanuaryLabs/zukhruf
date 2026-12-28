@@ -194,6 +194,12 @@ void test.each(Object.entries(hosts), ([hostMode, hostOptions]) =>
         assert.ok(!tree.exists(`${production}/registry.tf`));
         const variables = read(tree, `${production}/variables.tf`);
         assert.equal(/variable "ghcr_pull_token"/.test(variables), registry);
+        assert.equal(
+          variables.includes(
+            '= !contains(["", "null"], var.ghcr_pull_token)\n',
+          ),
+          registry,
+        );
         const envExample = read(tree, 'infra/.env.example');
         assert.match(envExample, /^TF_VAR_otel_exporter_otlp_endpoint=$/m);
         assert.match(
@@ -278,6 +284,51 @@ test(
     }
     assert.equal(set.exitCode, 0, set.stderr);
     assert.equal(port.exitCode, 0, port.stderr);
+  },
+);
+
+test(
+  'a plan stops while the GHCR pull token is empty or the text null, and names the secret to set',
+  {
+    skip: tofuOnPath ? false : 'tofu is not on PATH',
+  },
+  async () => {
+    const tree = await workspace();
+    await dokployGenerator(tree, {
+      api: 'apps/backend',
+      owner: 'acme',
+      registryUser: 'octocat',
+    });
+    await using folder = await new TemporaryFiles().directory('zukhruf-nx-');
+    await writeFile(
+      join(folder.path, 'variables.tf'),
+      read(tree, `${production}/variables.tf`),
+    );
+    const plan = (token: string) =>
+      new Command('tofu', ['plan', '-input=false', '-no-color'], {
+        env: {
+          ...process.env,
+          TF_VAR_dokploy_api_key: 'key',
+          TF_VAR_otel_exporter_otlp_endpoint: 'https://otlp.example.com',
+          TF_VAR_ghcr_pull_token: token,
+        },
+        clock: globalThis,
+        cwd: folder.path,
+      }).run();
+
+    const empty = await plan('');
+    // toJSON() of a secret that is not set.
+    const nothing = await plan('null');
+    const set = await plan('ghp_abc123');
+
+    for (const refused of [empty, nothing]) {
+      assert.equal(refused.exitCode, 1);
+      assert.match(
+        refused.stderr,
+        /The GHCR pull token is not set: set the GHCR_PULL_TOKEN\s+secret\./,
+      );
+    }
+    assert.equal(set.exitCode, 0, set.stderr);
   },
 );
 
@@ -431,7 +482,7 @@ test('each variable of the stack refuses an empty value', async () => {
     variables.map(([, name = '', body = '']) => [
       name,
       new RegExp(
-        `condition {5}= (?:length\\(var\\.${name}\\) > 0|can\\(regex\\(".+", var\\.${name}\\)\\))$`,
+        `condition {5}= (?:length\\(var\\.${name}\\) > 0|!contains\\(\\["", "null"\\], var\\.${name}\\)|can\\(regex\\(".+", var\\.${name}\\)\\))$`,
         'm',
       ).test(body),
     ]),

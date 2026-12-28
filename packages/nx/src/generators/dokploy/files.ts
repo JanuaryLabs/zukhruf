@@ -425,9 +425,10 @@ variable "ghcr_pull_token" {
   type        = string
   sensitive   = true
 
+  # Unlike the other secrets, deploy.yml gives this one through toJSON(), which renders an unset secret as null.
   validation {
-    condition     = length(var.ghcr_pull_token) > 0
-    error_message = "The GHCR pull token is empty: set the GHCR_PULL_TOKEN secret."
+    condition     = !contains(["", "null"], var.ghcr_pull_token)
+    error_message = "The GHCR pull token is not set: set the GHCR_PULL_TOKEN secret."
   }
 }
 `

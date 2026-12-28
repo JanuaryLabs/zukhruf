@@ -427,6 +427,10 @@
     "keep-compile-cache-in-watch": {
       "description": "The watch of a backend keeps Node's compile cache, so a restart after a saved file is faster (#11732, ADR 0043). In compose.yml, the part <name>-build of the service of each backend gets NODE_COMPILE_CACHE: ${<NAME>_WATCH:+/tmp/node-compile-cache} as the first key of its environment. Without <NAME>_WATCH the value is empty, so the image keeps no cache: the start that fills one is slower than a start with none. Each other key and comment stays, and so does a NODE_COMPILE_CACHE that the service or its part has already. When the .env, the .env.example or the Dockerfile of the app names the variable, compose.yml stays, because environment would win over that value, and a next step says how to get the cache of the watch. A service that is not the one of node-app, a part whose environment is a list or holds a merge key, a part with an anchor on it, above it or on its environment, and a compose.yml that is not valid YAML stay, each with a next step that gives the variable. A backend whose serve runs on this machine, with no service of node-app, stays with no step.",
       "implementation": "./dist/migrations/keep-compile-cache-in-watch/keep-compile-cache-in-watch.js"
+    },
+    "refuse-null-secrets": {
+      "description": "A plan of the infra of dokploy with private images refuses a GHCR_PULL_TOKEN that is not set (#11816). deploy.yml gives the text null for it, so the validation of ghcr_pull_token in variables.tf refuses null too. A validation that is not as dokploy wrote it stays, with one next step that gives the condition to write.",
+      "implementation": "./dist/migrations/refuse-null-secrets/refuse-null-secrets.js"
     }
   },
   "packageJsonUpdates": {
