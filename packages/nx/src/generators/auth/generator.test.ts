@@ -3,6 +3,7 @@ import { cp, mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { runInNewContext } from 'node:vm';
 
 import { type Tree, updateJson } from '@nx/devkit';
 
@@ -676,7 +677,7 @@ test('in every setup, better-auth builds its links on the host of an allowed ori
   const startup = tree.read('apps/backend/src/startup.ts', 'utf-8') ?? '';
   assert.match(
     startup,
-    /^ {2}baseURL: \{\n {4}fallback: process\.env\.BETTER_AUTH_URL,\n {4}allowedHosts: allowedOrigins\.map\(\(origin\) => new URL\(origin\)\.host\),\n {2}\},$/m,
+    /^ {2}baseURL: \{\n {4}fallback: process\.env\.BETTER_AUTH_URL,\n {4}allowedHosts: \[process\.env\.BETTER_AUTH_URL, \.\.\.allowedOrigins\]\.map\(\n {6}\(url\) => new URL\(url\)\.host,\n {4}\),\n {2}\},$/m,
   );
   assert.doesNotMatch(startup, /NODE_ENV/);
   const auth = tree.read('apps/backend/src/auth.ts', 'utf-8') ?? '';
@@ -686,6 +687,51 @@ test('in every setup, better-auth builds its links on the host of an allowed ori
   );
   assert.match(auth, /advanced: \{ trustedProxyHeaders: true \}/);
 });
+
+void test.each(
+  [
+    { with: 'no browser origin', origins: '', hosts: ['localhost:20001'] },
+    {
+      with: 'the origin of a web app',
+      origins: 'http://localhost:5173',
+      hosts: ['localhost:20001', 'localhost:5173'],
+    },
+  ],
+  ({ with: list, origins, hosts }) =>
+    test(`with ${list} in ALLOWED_ORIGINS, the hosts of better-auth start with the one of the server`, async () => {
+      const tree = generatorTree();
+      await nodeAppGenerator(tree, { directory: 'apps/backend' });
+      await prismaGenerator(tree, {
+        directory: 'packages/db',
+        backend: 'apps/backend',
+      });
+
+      await authGenerator(tree, options);
+
+      const startup = generatedFile(tree, 'apps/backend/src/startup.ts');
+      const wiring = startup.slice(startup.indexOf('const allowedOrigins'));
+      const given: unknown = runInNewContext(
+        wiring.replace('export const auth = createAuth(', 'JSON.stringify('),
+        {
+          URL,
+          prisma: {},
+          process: {
+            env: {
+              ALLOWED_ORIGINS: origins,
+              BETTER_AUTH_SECRET: 'secret',
+              BETTER_AUTH_URL: 'http://localhost:20001',
+            },
+          },
+        },
+      );
+      assert.deepEqual(JSON.parse(String(given)), {
+        prisma: {},
+        secret: 'secret',
+        baseURL: { fallback: 'http://localhost:20001', allowedHosts: hosts },
+        trustedOrigins: origins === '' ? [] : [origins],
+      });
+    }),
+);
 
 test('the CLI config passes a throwaway secret of 32 characters or more', async () => {
   const tree = generatorTree();

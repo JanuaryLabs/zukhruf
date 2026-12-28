@@ -95,6 +95,17 @@ export const testSettingsTs = `  BETTER_AUTH_SECRET: 'a-secret-that-signs-only-t
   BETTER_AUTH_URL: 'http://localhost',
 `;
 
+/** The end of the comment above the baseURL of startup.ts. */
+export const allowedHostsComment = `  // BETTER_AUTH_URL. better-auth refuses an empty allowedHosts, and
+  // ALLOWED_ORIGINS can be empty, so the host of this server is in the list.
+`;
+
+/** The hosts of the baseURL of startup.ts. */
+export const allowedHostsTs = `    allowedHosts: [process.env.BETTER_AUTH_URL, ...allowedOrigins].map(
+      (url) => new URL(url).host,
+    ),
+`;
+
 /** The lines that startup.ts gets: the auth, on the app's client and validated environment. */
 export const startupAuthTs = `
 // The auth of the app, on the client above. src/routes/auth.route.ts serves it.
@@ -109,12 +120,9 @@ export const auth = createAuth({
   // origin, in every setup: the Vite dev server and portless proxy /api to
   // this server, and in production the backend serves the page, so the
   // cookie that the link sets reaches the page. Any other host gets
-  // BETTER_AUTH_URL. better-auth refuses an empty allowedHosts, so
-  // ALLOWED_ORIGINS names at least one origin.
-  baseURL: {
+${allowedHostsComment}  baseURL: {
     fallback: process.env.BETTER_AUTH_URL,
-    allowedHosts: allowedOrigins.map((origin) => new URL(origin).host),
-  },
+${allowedHostsTs}  },
   trustedOrigins: allowedOrigins,
 });
 `;
