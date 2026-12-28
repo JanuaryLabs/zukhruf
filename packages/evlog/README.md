@@ -2,7 +2,7 @@
 
 Set up [evlog](https://github.com/hugorcd/evlog) the same way in every Node server that uses Hono. evlog writes one **wide event** for each request: one structured record with every field that the request collected. This package gives the parts that each server wrote again for itself: the log level from the HTTP status, the redaction rules, the sinks that send events to a log store, the route template on each event, and one wide event for work outside a request. An app keeps only its own facts: its service name, its excluded routes, its own redaction paths and the field list that it sends to a remote store.
 
-The package uses only evlog's own extension points: an evlog config that an app `extends` (`defineEvlog`), plugins (`definePlugin`, `enricherPlugin`, `drainPlugin`), evlog's adapters, and evlog's toolkit for a unit of work. Where evlog has no extension point for a need, the package works around it until evlog fixes it upstream. [Workarounds until evlog fixes them](#workarounds-until-evlog-fixes-them) lists each one.
+For the logs, the package uses only evlog's own extension points: an evlog config that an app `extends` (`defineEvlog`), plugins (`definePlugin`, `enricherPlugin`, `drainPlugin`), evlog's adapters, and evlog's toolkit for a unit of work. `removeErrorText()` is for spans: it is a span processor that the app gives to its own OpenTelemetry SDK. Where evlog has no extension point for a need, the package works around it until evlog fixes it upstream. [Workarounds until evlog fixes them](#workarounds-until-evlog-fixes-them) lists each one.
 
 The words in these documents have one meaning each. See the glossary in [CONTEXT.md](./CONTEXT.md).
 
