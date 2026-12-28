@@ -57,6 +57,24 @@ The package has no timer. The supervisor owns the deadline of a shutdown:
 | systemd    | 90 s, then SIGKILL (`TimeoutStopSec`)                |
 | Nx         | 5 s, then SIGKILL (`NX_PROCESS_KILL_GRACE_PERIOD`)   |
 
+## End a program that a library keeps alive
+
+A library can leave a timer or a socket open. Then the event loop always has more work, and the process does not end after the cleanup. Call `process.exit()` after the cleanup:
+
+```ts
+const shutdown = new Shutdown();
+const server = await startServer();
+if (!shutdown.signal.aborted) await once(shutdown.signal, 'abort');
+await server.close();
+process.exit();
+```
+
+Give `process.exit()` no exit code. Node.js emits `'exit'`, and there the package gives the exit status of the cause: death by the signal after a termination signal, or exit code 1 after a crash. To give a different failure code after a crash, set `process.exitCode` before the call.
+
+A command-line program whose work only reads the signal does not need this call: its event loop has no more work after the cleanup.
+
+`process.exit()` waits for the thread pool of Node.js ([ADR 0001](./docs/adr/0001-the-process-dies-by-its-termination-signal-after-the-cleanup.md)). After a crash, a call that waits in the thread pool thus keeps the process alive. After a termination signal it does not, because the process dies by the signal at `'exit'`, before that wait. PID 1 cannot die by the signal, so it waits.
+
 ## Handle a crash
 
 A crash is an exception that no code catches, or a rejection that no code handles. Without the package, Node.js writes the error and ends the process at once. With the package, a crash is a stop request:
@@ -107,39 +125,56 @@ With `init: true`, tini is PID 1. The program dies by the signal, and tini gives
 
 ## Stop an HTTP server
 
-The package does not stop a server. Node.js does most of it. An `http.Server` is `AsyncDisposable`, and `server.close()` stops new connections and closes the idle ones:
+The package does not stop a server: the program does. Put the server and the cleanup in one `AsyncDisposableStack`. At the stop, two property writes make each connection close when its request ends:
 
 ```ts
 import { once } from 'node:events';
+import { createServer } from 'node:http';
 
 import { Shutdown } from '@zukhruf/shutdown';
 
-using shutdown = new Shutdown();
-await using server = serve({ fetch: app.fetch, port });
-if (!shutdown.signal.aborted) {
-  await once(shutdown.signal, 'abort');
-}
+const shutdown = new Shutdown();
+
+await using cleanup = new AsyncDisposableStack();
+cleanup.defer(() => database.close());
+const server = cleanup.use(createServer(handler));
+server.listen(port);
+
+if (!shutdown.signal.aborted) await once(shutdown.signal, 'abort');
+
+// From here a connection closes when its request ends, and after 1 s in any case.
+server.keepAliveTimeout = 1;
+server.keepAliveTimeoutBuffer = 0;
 setTimeout(() => server.closeAllConnections(), 1_000).unref();
 ```
 
+The end of the scope closes the server first, because the stack runs its last line first. It takes no new connection, closes each idle one, and waits for the rest. Then `database` closes. Node.js reads the two properties at the end of each response (`lib/internal/http/server.js:1257-1267`, v26.15.0). Write 1 and not 0 for `keepAliveTimeout`: 0 sets no timer.
+
+`HttpServer` of [`@zukhruf/net/http`](../net/README.md#serve-http) is the other way, for a server that the program does not make with `listen()` of `node:http`: its `shutdown(signal)` does the same drain.
+
+When a library keeps the process alive after this, put the stack in a block and call `process.exit()` after the block: see [End a program that a library keeps alive](#end-a-program-that-a-library-keeps-alive).
+
 Check `signal.aborted` before the wait. A signal that aborted before the call emits no `'abort'` event again, so `events.once(signal, 'abort')` alone waits forever.
 
-Do not wait with `util.aborted(signal, resource)` on a resource that nothing else holds. `util.aborted()` holds its resource weakly: when a garbage collection takes the resource before the signal aborts, the promise never settles ([Node.js docs](https://nodejs.org/api/util.html#utilabortedsignal-resource)). In #3929, the websets app of context-compiler waited with `util.aborted(ends, collections)`, and after a garbage collection took the array, the process stayed alive until a second SIGINT. The fix waits on the signal itself (context-compiler commit `2d8c016`). The recipe [Stop an HTTP server at a termination signal](./docs/recipes/stop-an-http-server-at-a-termination-signal.md) shows a full program.
+Do not wait with `util.aborted(signal, resource)` on a resource that nothing else holds. `util.aborted()` holds its resource weakly: when a garbage collection takes the resource before the signal aborts, the promise never settles ([Node.js docs](https://nodejs.org/api/util.html#utilabortedsignal-resource)). In #3929, the websets app of context-compiler waited with `util.aborted(ends, collections)`, and after a garbage collection took the array, the process stayed alive until a second SIGINT. The fix waits on the signal itself (context-compiler commit `2d8c016`). The recipe [Stop an HTTP server at a termination signal](./docs/recipes/stop-an-http-server-at-a-termination-signal.md) shows a full program with `HttpServer`.
 
-A probe on Node.js 26.10.0 compared this with `stoppable`, which `@godaddy/terminus` uses:
+Three probes compared the ways to stop a server. `stoppable` is what `@godaddy/terminus` uses, and `await using server` calls the `close()` of Node.js:
 
-| Case                             | `stoppable` (grace 1000 ms) | `await using server` | With `closeAllConnections()` after 1 s |
-| -------------------------------- | --------------------------- | -------------------- | -------------------------------------- |
-| An idle keep-alive connection    | 0 ms                        | 0 ms                 | 0 ms                                   |
-| A request that answers in 300 ms | 251 ms                      | 6254 ms              | 1001 ms                                |
-| A request that does not answer   | 1001 ms                     | open after 3000 ms   | 1001 ms                                |
-| A new client after the stop      | refused                     | refused              | refused                                |
+| Case                             | `stoppable` (grace 1000 ms) | `await using server` | With `closeAllConnections()` after 1 s | `HttpServer` of `@zukhruf/net/http` (limit 1000 ms) | The program above |
+| -------------------------------- | --------------------------- | -------------------- | -------------------------------------- | --------------------------------------------------- | ----------------- |
+| Node.js                          | 26.10.0                     | 26.10.0              | 26.10.0                                | 26.15.0                                             | 26.15.0           |
+| An idle keep-alive connection    | 0 ms                        | 0 ms                 | 0 ms                                   | 21 ms                                               | 32 ms             |
+| A request that answers in 300 ms | 251 ms                      | 6254 ms              | 1001 ms                                | 257 ms                                              | 301 ms            |
+| A request that does not answer   | 1001 ms                     | open after 3000 ms   | 1001 ms                                | 1005 ms                                             | 1049 ms           |
+| A new client after the stop      | refused                     | refused              | refused                                | refused                                             | refused           |
 
-Node.js keeps a connection that becomes idle after the call to `close()` until `keepAliveTimeout` (5000 ms). It keeps a request that does not answer until `requestTimeout` (300 s). A server that must close faster needs a drainer that ends each connection after its last response, as `stoppable` does.
+The last two columns are the time from SIGTERM to the exit of the process, each from its own probe. In the probe of `HttpServer` (`@zukhruf/net` 0.8.858), terminus took 21 ms, 257 ms and 1005 ms. In the probe of the last column, where `serve()` of `@hono/node-server` made the server, terminus took 24 ms, 283 ms and 1030 ms.
+
+Without the two property writes, Node.js keeps a connection that becomes idle after the call to `close()` until `keepAliveTimeout` (5000 ms). Without the cut after 1 s, a request that does not answer keeps the server open: `close()` stops the check of `requestTimeout`, so Node.js sets no limit.
 
 ## What the package does not do
 
-- Stop an HTTP server, or make a health check answer 503 during a shutdown. Node.js and the HTTP framework do these. See [Stop an HTTP server](#stop-an-http-server).
+- Stop an HTTP server, or make a health check answer 503 during a shutdown. The program stops the server, and a route of the program answers the health check. See [Stop an HTTP server](#stop-an-http-server).
 - Run cleanup hooks. `using`, `await using` and `AsyncDisposableStack` run the cleanup, in reverse order.
 - Stop the work for other causes. `AbortSignal.any([shutdown.signal, failed.signal])` gives a signal that also aborts when the program stops itself.
 - Set a deadline. The supervisor sets it.
@@ -151,17 +186,18 @@ Node.js keeps a connection that becomes idle after the call to `close()` until `
 
 Each consumer below is an entry point that makes one `Shutdown`. The package itself is backlog #3579.
 
-| Consumer                                                                           | How                                                                                                                                                                                                                                                                                                                                      | Record                                   |
-| ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- |
-| context-compiler: logful (`apps/logful/src/main.ts`)                               | `pipeline.run({ signal: shutdown.signal })`. It replaced an `AbortController` for the termination signals that exited with code 0.                                                                                                                                                                                                       | #3580, context-compiler commit `9ea2c89` |
-| context-compiler: startup-credits                                                  | `AbortSignal.any([shutdown.signal, failed.signal])` is the signal of its loops. It throws the failure when only `failed` aborted. It replaced the same `AbortController`.                                                                                                                                                                | #3580, context-compiler commit `9ea2c89` |
-| context-compiler: what-is-going-on                                                 | `await aborted(shutdown.signal, server)`, then `server.close()`. It replaced the same `AbortController`.                                                                                                                                                                                                                                 | #3580, context-compiler commit `9ea2c89` |
-| context-compiler: the MCP server of the Codex plugin                               | `new Shutdown()` for the life of the process, with no dispose. A listener for `'abort'` on `shutdown.signal` calls `mcpServer.close()`. It replaced the same `AbortController`.                                                                                                                                                          | #3580, context-compiler commit `9ea2c89` |
-| context-compiler: websets                                                          | `AbortSignal.any([shutdown.signal, failed.signal])` is the signal of its queue jobs and its loops. `await aborted(watching, server)`, then `server.close()`.                                                                                                                                                                             | context-compiler commit `e9350c6`, #3929 |
-| context-compiler: ipay                                                             | `pipeline.watch({ signal: shutdown.signal })`.                                                                                                                                                                                                                                                                                           | context-compiler commit `e30e754`        |
-| elt: the proactive app                                                             | `pipeline.run({ signal: shutdown.signal })` and `automations.run(shutdown.signal)`. Its `await using` stack closes the Postgres clients before the process dies by the signal. It replaced an `AbortController`.                                                                                                                         | #3581, elt commit `aed72903`             |
-| capricious: the bin (`packages/cli/src`)                                           | `using shutdown = new Shutdown()` twice: in the `staged` kind of command (`command.ts`, since 88a3002), whose body gets its `signal`, and in the `prune` command (`commands.ts`, since 9f01d83), whose signal goes to `Root.prune`. The first one replaced an `AbortController` that exited 130 on the first SIGINT.                     | #8630, capricious commit `9148485`       |
-| capricious: the `capricious-datasets` bin (`packages/datasets/src/command/cli.ts`) | `using shutdown = new Shutdown()` in `main`. Its `build` command gets the `signal`, for the load, the refresh and the loop over the datasets, its `stage` command (capricious b2fb846) for the start of the trial server and each upload, and its `publish` command (capricious d2548a9) for the reads of the repository and the upload. | #11186, capricious commit `59f3684`      |
+| Consumer                                                                                    | How                                                                                                                                                                                                                                                                                                                                      | Record                                   |
+| ------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- |
+| context-compiler: logful (`apps/logful/src/main.ts`)                                        | `pipeline.run({ signal: shutdown.signal })`. It replaced an `AbortController` for the termination signals that exited with code 0.                                                                                                                                                                                                       | #3580, context-compiler commit `9ea2c89` |
+| context-compiler: startup-credits                                                           | `AbortSignal.any([shutdown.signal, failed.signal])` is the signal of its loops. It throws the failure when only `failed` aborted. It replaced the same `AbortController`.                                                                                                                                                                | #3580, context-compiler commit `9ea2c89` |
+| context-compiler: what-is-going-on                                                          | `await aborted(shutdown.signal, server)`, then `server.close()`. It replaced the same `AbortController`.                                                                                                                                                                                                                                 | #3580, context-compiler commit `9ea2c89` |
+| context-compiler: the MCP server of the Codex plugin                                        | `new Shutdown()` for the life of the process, with no dispose. A listener for `'abort'` on `shutdown.signal` calls `mcpServer.close()`. It replaced the same `AbortController`.                                                                                                                                                          | #3580, context-compiler commit `9ea2c89` |
+| context-compiler: websets                                                                   | `AbortSignal.any([shutdown.signal, failed.signal])` is the signal of its queue jobs and its loops. `await aborted(watching, server)`, then `server.close()`.                                                                                                                                                                             | context-compiler commit `e9350c6`, #3929 |
+| context-compiler: ipay                                                                      | `pipeline.watch({ signal: shutdown.signal })`.                                                                                                                                                                                                                                                                                           | context-compiler commit `e30e754`        |
+| elt: the proactive app                                                                      | `pipeline.run({ signal: shutdown.signal })` and `automations.run(shutdown.signal)`. Its `await using` stack closes the Postgres clients before the process dies by the signal. It replaced an `AbortController`.                                                                                                                         | #3581, elt commit `aed72903`             |
+| capricious: the bin (`packages/cli/src`)                                                    | `using shutdown = new Shutdown()` twice: in the `staged` kind of command (`command.ts`, since 88a3002), whose body gets its `signal`, and in the `prune` command (`commands.ts`, since 9f01d83), whose signal goes to `Root.prune`. The first one replaced an `AbortController` that exited 130 on the first SIGINT.                     | #8630, capricious commit `9148485`       |
+| capricious: the `capricious-datasets` bin (`packages/datasets/src/command/cli.ts`)          | `using shutdown = new Shutdown()` in `main`. Its `build` command gets the `signal`, for the load, the refresh and the loop over the datasets, its `stage` command (capricious b2fb846) for the start of the trial server and each upload, and its `publish` command (capricious d2548a9) for the reads of the repository and the upload. | #11186, capricious commit `59f3684`      |
+| `@zukhruf/nx`: the `src/server.ts` that [`node-app`](../nx/README.md#stop-a-backend) writes | `const shutdown = new Shutdown()` for the life of the process. After the signal aborts, it logs the cause by `instanceof TerminationSignalReceived`, and one `AsyncDisposableStack` closes the server and runs the cleanup. Then `process.exit()` ends the process. It replaced `@godaddy/terminus`.                                     | #11692                                   |
 
 ## The same concepts in other systems
 
@@ -196,15 +232,16 @@ export class TerminationSignalReceived extends DOMException {
 }
 ```
 
-| Call or event                       | What the package does                                                                                                                                                                                     |
-| ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `new Shutdown()`                    | `process.on()` for SIGINT, SIGTERM, SIGHUP, `'uncaughtException'`, `'unhandledRejection'` and `'exit'`                                                                                                    |
-| The first termination signal        | `process.off()` for each termination signal listener of the package, then `AbortController.abort()` with a `TerminationSignalReceived`                                                                    |
-| The first crash                     | `console.error()` of the error, `process.off()` for each termination signal and crash listener of the package, then `abort()` with the error                                                              |
-| A crash after a termination signal  | `console.error()` of the error, then `process.exit()`. The `'exit'` listener then ends the process by the signal                                                                                          |
-| `'exit'` after a termination signal | `process.removeAllListeners()` for that termination signal, then `process.kill(process.pid, signal)`. When the process still runs: `process.exitCode = 128 + n` (`util.convertProcessSignalToExitCode()`) |
-| `'exit'` after a crash              | `process.exitCode \|\|= 1`: exit code 1, unless the program set a failure code                                                                                                                            |
-| `[Symbol.dispose]()`                | With no stop request: `process.off()` for each listener of the package, `'exit'` too, then `abort()`. After a stop request: nothing                                                                       |
+| Call or event                                        | What the package does                                                                                                                                                                                     |
+| ---------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `new Shutdown()`                                     | `process.on()` for SIGINT, SIGTERM, SIGHUP, `'uncaughtException'`, `'unhandledRejection'` and `'exit'`                                                                                                    |
+| The first termination signal                         | `process.off()` for each termination signal listener of the package, then `AbortController.abort()` with a `TerminationSignalReceived`                                                                    |
+| The first crash                                      | `console.error()` of the error, `process.off()` for each termination signal and crash listener of the package, then `abort()` with the error                                                              |
+| A crash after a termination signal                   | `console.error()` of the error, then `process.exit()`. The `'exit'` listener then ends the process by the signal                                                                                          |
+| `'exit'` after a termination signal                  | `process.removeAllListeners()` for that termination signal, then `process.kill(process.pid, signal)`. When the process still runs: `process.exitCode = 128 + n` (`util.convertProcessSignalToExitCode()`) |
+| `'exit'` after a crash                               | `process.exitCode \|\|= 1`: exit code 1, unless the program set a failure code                                                                                                                            |
+| `process.exit()` by the program after a stop request | Nothing at the call. Node.js emits `'exit'`, and the row above for the cause applies                                                                                                                      |
+| `[Symbol.dispose]()`                                 | With no stop request: `process.off()` for each listener of the package, `'exit'` too, then `abort()`. After a stop request: nothing                                                                       |
 
 ## Documentation
 
