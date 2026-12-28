@@ -1,20 +1,14 @@
 // What version.mjs writes into migrations.json, on throwaway repositories that
 // use this workspace's node_modules. Run it from the workspace root as
-// `node --test .github/actions/nx-release-version/version.test.mjs`.
+// `node --conditions=@zukhruf/source --test .github/actions/nx-release-version/version.test.mjs`.
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import {
-  chmod,
-  mkdir,
-  mkdtempDisposable,
-  readFile,
-  symlink,
-  writeFile,
-} from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { chmod, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+
+import { TemporaryFiles } from '@zukhruf/fs';
 
 const script = await readFile(
   new URL('./version.mjs', import.meta.url),
@@ -30,7 +24,7 @@ const update = { packages: { hono: { version: '5.0.6' } } };
 // A plugin with these migrations and a plain package, released together. No
 // release tag exists yet.
 async function repository(migrations) {
-  const folder = await mkdtempDisposable(join(tmpdir(), 'release-version-'));
+  const folder = await new TemporaryFiles().directory('release-version-');
   const { path } = folder;
   const env = {
     ...process.env,
@@ -339,7 +333,7 @@ test('a git that cannot read the tagged files stops the release', async () => {
   const git = execFileSync('sh', ['-c', 'command -v git'], {
     encoding: 'utf8',
   }).trimEnd();
-  await using bin = await mkdtempDisposable(join(tmpdir(), 'failing-git-'));
+  await using bin = await new TemporaryFiles().directory('failing-git-');
   await writeFile(
     join(bin.path, 'git'),
     `#!/bin/sh\n[ "$1" = cat-file ] && { echo 'fatal: a bad object' >&2; exit 128; }\nexec '${git}' "$@"\n`,
