@@ -17,9 +17,12 @@ import { start as sourceStart } from '../../generators/node-app/server-build/non
 import { none } from '../../generators/node-app/server-build/none/none.ts';
 import { appTs } from '../../generators/node-app/source/app.ts';
 import { testingServerTs } from '../../generators/node-app/source/harness.ts';
-import { serverTs } from '../../generators/node-app/source/server.ts';
 import { preloadArguments } from '../../generators/node-app/start-command.ts';
 import { appPackageVersions as versions } from '../../generators/versions.ts';
+import {
+  namedImport,
+  serverTsWithConstants,
+} from '../inline-address-and-default-shutdown/written-before-inline-address.ts';
 import { silencedWarnings } from '../update-0-8-639/move-backends-to-zukhruf-evlog.ts';
 import {
   endpointOfSpans,
@@ -96,11 +99,11 @@ const appEdits: Edits = [
 const logPretty = "  LOG_PRETTY: z.enum(['true', 'false']).optional(),\n";
 const envEdits: Edits = [[logPretty, `${logPretty}${endpointOfSpans}`]];
 
-const header = part(serverTs, '#!', '\n');
+const header = part(serverTsWithConstants, '#!', '\n');
 const appImport = "import app from './app.ts';\n";
 const serverEdits: Edits = [
   ['#!/usr/bin/env node\n', header],
-  [appImport, part(serverTs, appImport, "'./instrumentation.ts';\n")],
+  [appImport, `${appImport}${namedImport}`],
   ['    await flushLogs();\n  },\n', `${stopWithLogsFirst}  },\n`],
 ];
 

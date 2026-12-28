@@ -11,6 +11,7 @@ import {
 import { nodeAppRoots } from '../migrations/workspace.ts';
 import { generatedFile } from './generator-tree.ts';
 import { replaceText } from './replace-in.ts';
+import { restoreAddressConstants } from './restore-address-constants.ts';
 
 const requiredEndpoint = `  // The OTLP collector of the logs, the spans and the metrics.
   OTEL_EXPORTER_OTLP_ENDPOINT: z.url({ protocol: /^https?$/ }),
@@ -64,6 +65,7 @@ const harnessLines = [
  * whose endpoint is optional already stays.
  */
 export function restoreOptionalEndpoint(tree: Tree): void {
+  restoreAddressConstants(tree);
   for (const root of nodeAppRoots(tree)) {
     const file = (path: string) => joinPathFragments(root, path);
     if (!generatedFile(tree, file('src/env.ts')).includes(requiredEndpoint))

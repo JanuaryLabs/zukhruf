@@ -3,7 +3,6 @@ import { type Tree, formatFiles, joinPathFragments } from '@nx/devkit';
 import { cliPrismaTs } from '../../generators/auth/files.ts';
 import { causeAssertionsTs } from '../../generators/node-app/source/app-test.ts';
 import { apiRoutesTs } from '../../generators/node-app/source/app.ts';
-import { portTs } from '../../generators/node-app/source/server.ts';
 import { datasourceUrlsTs } from '../../generators/prisma/files.ts';
 import { projectRootsWith } from '../workspace.ts';
 
@@ -51,7 +50,7 @@ const edits: Edit[] = [
       )
         ? content.replace(
             "const port = Number.parseInt(process.env.PORT ?? '3000', 10);",
-            portTs,
+            'const port = Number.parseInt(process.env.PORT, 10);',
           )
         : content,
     refused: /process\.env\.PORT \?\?/,

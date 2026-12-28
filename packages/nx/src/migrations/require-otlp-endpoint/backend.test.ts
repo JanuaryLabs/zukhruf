@@ -14,6 +14,7 @@ import {
 } from '../../testing/generator-tree.ts';
 import { removeOpentelemetry } from '../../testing/remove-opentelemetry.ts';
 import { replaceIn, replaceText } from '../../testing/replace-in.ts';
+import { restoreAddressConstants } from '../../testing/restore-address-constants.ts';
 import { restoreOptionalEndpoint } from '../../testing/restore-optional-endpoint.ts';
 import sendCompactLogs from '../send-compact-logs/send-compact-logs.ts';
 import sendRuntimeMetrics from '../send-runtime-metrics/send-runtime-metrics.ts';
@@ -49,6 +50,7 @@ const envStep = (address: string, last = '') =>
 
 type Wired = 'alone' | 'with prisma and auth';
 
+/** The workspace that the generators write, with the server.ts of 0.8.867. */
 async function today(wired: Wired = 'alone'): Promise<Tree> {
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: root });
@@ -56,6 +58,7 @@ async function today(wired: Wired = 'alone'): Promise<Tree> {
     await prismaGenerator(tree, { directory: 'packages/db', backend: root });
     await authGenerator(tree, { backend: root, db: 'packages/db' });
   }
+  restoreAddressConstants(tree);
   return tree;
 }
 
@@ -123,6 +126,7 @@ test('each of two backends moves', async () => {
   const tree = generatorTree();
   await nodeAppGenerator(tree, { directory: root });
   await nodeAppGenerator(tree, { directory: 'apps/worker' });
+  restoreAddressConstants(tree);
   const fresh = fileContents(tree);
   restoreOptionalEndpoint(tree);
 

@@ -1,9 +1,6 @@
 import { serveHeader } from '../node-app.ts';
 import { preloadArguments } from '../start-command.ts';
 
-/** The line of server.ts that reads the port. env.ts gives PORT its default. */
-export const portTs = 'const port = Number.parseInt(process.env.PORT, 10);';
-
 /** The lines of server.ts that own the cleanup. A step that a generator adds goes after them, so it runs before these. */
 export const cleanupStack = `  // The cleanup, last line first. Each step runs, also after one that throws.
   await using cleanup = new AsyncDisposableStack();
@@ -30,26 +27,23 @@ import { serve } from '@hono/node-server';
 import { Shutdown, TerminationSignalReceived } from '@zukhruf/shutdown';
 
 import app from './app.ts';
-import { shutdownTelemetry } from './instrumentation.ts';
+import shutdownTelemetry from './instrumentation.ts';
 import { flushLogs, log } from './logging.ts';
 
 // A const: its scope never ends, so the process ends by its cause, a
 // termination signal or a crash.
 const shutdown = new Shutdown();
 
-${portTs}
-// HOST is required (env.ts). .env binds 127.0.0.1: the dual-stack wildcard
-// leaves the IPv4 address free for a stray local server to capture proxy
-// traffic. The image binds 0.0.0.0.
-const hostname = process.env.HOST;
-
 try {
 ${cleanupStack}  const server = cleanup.use(
     serve(
       {
         fetch: app.fetch,
-        port,
-        hostname,
+        port: Number(process.env.PORT),
+        // HOST is required (env.ts). .env binds 127.0.0.1: the dual-stack
+        // wildcard leaves the IPv4 address free for a stray local server to
+        // capture proxy traffic. The image binds 0.0.0.0.
+        hostname: process.env.HOST,
         // Above the 90 s that Traefik keeps an idle connection to a backend,
         // so the proxy closes first and never sends a request on a closing one.
         serverOptions: { keepAliveTimeout: 130_000 },

@@ -22,6 +22,17 @@ export const withDatabase: Stack = async (tree) => {
   });
 };
 
+/** The workspace that today's generators write: node-app's backend in `apps/backend`, then `stack` over it. */
+export async function freshBackend(
+  stack: Stack = backendAlone,
+  bundler: Bundler = 'esbuild',
+): Promise<Tree> {
+  const tree = generatorTree();
+  await nodeAppGenerator(tree, { directory: 'apps/backend', bundler });
+  await stack(tree);
+  return tree;
+}
+
 /**
  * A workspace as today's generators write it: node-app's backend in
  * `apps/backend`, then `stack` over it, with the ports of 0.8.850, and the stop
@@ -33,9 +44,7 @@ export async function backendToday(
   stack: Stack = backendAlone,
   bundler: Bundler = 'esbuild',
 ): Promise<Tree> {
-  const tree = generatorTree();
-  await nodeAppGenerator(tree, { directory: 'apps/backend', bundler });
-  await stack(tree);
+  const tree = await freshBackend(stack, bundler);
   restoreDefaultPorts(tree);
   restoreTerminus(tree);
   restoreOptionalEndpoint(tree);

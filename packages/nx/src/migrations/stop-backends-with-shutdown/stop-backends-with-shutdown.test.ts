@@ -7,20 +7,17 @@ import * as ts from 'typescript';
 
 import { test } from '@zukhruf/parameterized-test';
 
-import nodeAppGenerator from '../../generators/node-app/generator.ts';
 import prismaGenerator from '../../generators/prisma/generator.ts';
 import { zukhrufVersion } from '../../generators/versions.ts';
 import {
   type Stack,
   backendAlone,
   backendToday,
+  freshBackend,
 } from '../../testing/backend-today.ts';
-import {
-  fileContents,
-  generatedFile,
-  generatorTree,
-} from '../../testing/generator-tree.ts';
+import { fileContents, generatedFile } from '../../testing/generator-tree.ts';
 import { replaceIn, replaceText } from '../../testing/replace-in.ts';
+import { restoreAddressConstants } from '../../testing/restore-address-constants.ts';
 import { restoreDefaultPorts } from '../../testing/restore-default-ports.ts';
 import stopBackendsWithShutdown from './stop-backends-with-shutdown.ts';
 
@@ -55,12 +52,11 @@ const crashed = new AbortController();
   ['  crashed.abort(reason);\n', ''],
 ] as const;
 
-/** The workspace that today's generators write, with no drawn port. */
+/** The workspace that today's generators write, with no drawn port and the server.ts of 0.8.867. */
 async function fresh(stack: Stack): Promise<Tree> {
-  const tree = generatorTree();
-  await nodeAppGenerator(tree, { directory: root });
-  await stack(tree);
+  const tree = await freshBackend(stack);
   restoreDefaultPorts(tree);
+  restoreAddressConstants(tree);
   return tree;
 }
 

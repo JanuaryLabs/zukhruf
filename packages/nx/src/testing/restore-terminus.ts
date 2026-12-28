@@ -13,6 +13,7 @@ import { stopWithSpansFirst } from '../migrations/update-0-8-842/written-before-
 import { healthcheckBefore } from '../migrations/update-0-8-853/written-before-base.ts';
 import { generatedFile } from './generator-tree.ts';
 import { replaceText } from './replace-in.ts';
+import { restoreAddressConstants } from './restore-address-constants.ts';
 
 /** The end of server.ts, from the start of the server on. */
 const serveAndStop = (
@@ -55,6 +56,7 @@ process.on('unhandledRejection', (reason) => {
  * added there. A backend that has terminus already stays.
  */
 export function restoreTerminus(tree: Tree): void {
+  restoreAddressConstants(tree);
   const root = 'apps/backend';
   const path = `${root}/src/server.ts`;
   const server = generatedFile(tree, path);

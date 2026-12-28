@@ -14,10 +14,9 @@ test('the server binds HOST, which env.ts requires, with no default in code', as
     /^ {2}HOST: z\.string\(\)\.min\(1\),$/m,
   );
   const server = tree.read('apps/backend/src/server.ts', 'utf-8') ?? '';
-  assert.match(server, /^const hostname = process\.env\.HOST;$/m);
   assert.match(
     server,
-    /serve\(\n {6}\{\n {8}fetch: app\.fetch,\n {8}port,\n {8}hostname,$/m,
+    /serve\(\n {6}\{\n {8}fetch: app\.fetch,\n {8}port: Number\(process\.env\.PORT\),\n(?: {8}\/\/.*\n)+ {8}hostname: process\.env\.HOST,$/m,
   );
   assert.match(
     tree.read('apps/backend/.env', 'utf-8') ?? '',

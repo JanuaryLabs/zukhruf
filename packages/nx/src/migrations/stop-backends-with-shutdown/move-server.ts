@@ -8,8 +8,8 @@ import * as ts from 'typescript';
 import {
   cleanupStack,
   prismaCleanup,
-  serverTs,
 } from '../../generators/node-app/source/server.ts';
+import { serverTsWithConstants } from '../inline-address-and-default-shutdown/written-before-inline-address.ts';
 import { crashRecord } from '../update-0-8-680/written-before-shutdown.ts';
 import { part } from '../update-0-8-817/start-backends-with-opentelemetry.ts';
 import {
@@ -36,18 +36,22 @@ const crashEvents = {
 } as const;
 
 const shutdownTs = part(
-  serverTs,
+  serverTsWithConstants,
   '// A const: its scope never ends',
   'new Shutdown();\n',
 ).trimEnd();
-const nodeImports = part(serverTs, 'import { once }', "'node:http';\n");
+const nodeImports = part(
+  serverTsWithConstants,
+  'import { once }',
+  "'node:http';\n",
+);
 const shutdownImport = part(
-  serverTs,
+  serverTsWithConstants,
   'import { Shutdown,',
   "'@zukhruf/shutdown';",
 );
 const serveTs = part(
-  serverTs,
+  serverTsWithConstants,
   `try {\n${cleanupStack}`,
   'process.exit();\n}\n',
 );

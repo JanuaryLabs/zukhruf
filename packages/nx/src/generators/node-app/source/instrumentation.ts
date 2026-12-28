@@ -13,7 +13,7 @@ const sdk = startNodeSdk({
 });
 
 /** Sends the spans still batched. Lost spans never make a clean stop a crash. */
-export async function shutdownTelemetry(): Promise<void> {
+export default async function shutdownTelemetry(): Promise<void> {
   using limit = timeout(lastExportMs, { clock: globalThis });
   try {
     await untilAborted(sdk.shutdown(), limit.signal);
